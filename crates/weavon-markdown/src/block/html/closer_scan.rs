@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::CellExt as _;
 
 mod steps;
 
@@ -269,7 +270,7 @@ impl<'a> CloserScan<'a> {
     /// Tells what the opening tag `tag` of the element `name` starts in the
     /// content of an element, as `Parser::html_element_block` reads it.
     fn nested(self, name: &str, tag: &str, markdown_inside: bool) -> Option<Nested> {
-        if !BLOCK_TAGS.contains(&name) {
+        if !weavon_ast::is_name!(name, in BLOCK_TAGS) {
             return None;
         }
         if name == "div" && self.ext(Extension::NativeDivs) {
@@ -327,8 +328,8 @@ impl<'a> CloserScan<'a> {
     ) -> Option<Pos> {
         let fences_rc = Rc::clone(tokens.ensure_fences());
         let index_rc = Rc::clone(tokens.ensure_index());
-        let mut no_fence_closer = fences_rc.borrow_mut();
-        let mut index = index_rc.borrow_mut();
+        let mut no_fence_closer = fences_rc.write_ref();
+        let mut index = index_rc.write_ref();
         let off = tokens.offset;
         let mut st = RunState {
             block_start: true,

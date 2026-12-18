@@ -1,5 +1,7 @@
 //! Defaults files: YAML or JSON files with the settings of a run.
 
+use weavon::ast::slicing::SliceExt as _;
+use weavon::shared::IntoText;
 mod keys;
 mod value_type;
 
@@ -136,7 +138,7 @@ fn apply_file(
                 referrer,
                 "'",
             )
-            .into(),
+            .into_text(),
         ));
     }
     // Pandoc picks JSON vs YAML on the raw bytes before stripping any UTF-8
@@ -147,7 +149,13 @@ fn apply_file(
         .find(|b| !matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
         == Some(b'{');
     let text = crate::node::utf8_text(&bytes)
-        .map_err(|error| Error::Parse(error.report(Entrance::DefaultsFile { name: &path }).into()))?
+        .map_err(|error| {
+            Error::Parse(
+                error
+                    .report(Entrance::DefaultsFile { name: &path })
+                    .into_text(),
+            )
+        })?
         .to_owned();
     let root = if json {
         match parse_json(&text) {
@@ -164,7 +172,11 @@ fn apply_file(
             ..Limits::default()
         };
         weavon_yaml::parse_single(&text, limits).map_err(|error| {
-            Error::Parse(error.report(Entrance::DefaultsFile { name: &file }).into())
+            Error::Parse(
+                error
+                    .report(Entrance::DefaultsFile { name: &file })
+                    .into_text(),
+            )
         })?
     };
     let source = Source {
@@ -230,7 +242,7 @@ fn apply_file(
                     context.loader.max_depth() as u64,
                 );
                 weavon_data::push3(&mut msg, " levels in '", &file, "'");
-                return Err(Error::Some(msg.into()));
+                return Err(Error::Some(msg.into_text()));
             }
             for nested in names {
                 apply_file(
@@ -408,7 +420,7 @@ impl Source<'_> {
         Error::Parse(
             YamlError::at(self.text, mark, message)
                 .report(Entrance::DefaultsFile { name: file })
-                .into(),
+                .into_text(),
         )
     }
 }
@@ -424,13 +436,13 @@ impl FileContext<'_> {
         let mut out = String::new();
         let mut rest = text;
         while let Some(start) = rest.find("${") {
-            out.push_str(&rest[..start]);
-            let after = &rest[start + 2..];
+            out.push_str(rest.at(..start));
+            let after = rest.at(start + 2..);
             let Some(end) = after.find('}') else {
-                out.push_str(&rest[start..]);
+                out.push_str(rest.at(start..));
                 return out;
             };
-            let name = &after[..end];
+            let name = after.at(..end);
             match name {
                 "." => out.push_str(&self.dir),
                 "USERDATA" => out.push_str(&self.loader.user_data_dir(data_dir)),
@@ -443,7 +455,7 @@ impl FileContext<'_> {
                     )),
                 },
             }
-            rest = &after[end + 1..];
+            rest = after.at(end + 1..);
         }
         out.push_str(rest);
         out

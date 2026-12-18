@@ -59,7 +59,7 @@ impl Html<'_> {
         self.inline_element(name, &[], |w| w.inlines(inlines, depth))
     }
 
-    fn inline(&mut self, inline: &Inline, depth: usize) -> Result<()> {
+    pub(super) fn inline(&mut self, inline: &Inline, depth: usize) -> Result<()> {
         let depth = self.enter(depth)?;
         match inline {
             Inline::Str(text) => self.text(text),
@@ -83,8 +83,9 @@ impl Html<'_> {
                         QuoteType::SingleQuote => ("\u{2018}", "\u{2019}"),
                         QuoteType::DoubleQuote => ("\u{201C}", "\u{201D}"),
                     };
+                    let trailing = std::mem::take(&mut self.trailing);
                     self.text(open);
-                    self.inlines(content, depth)?;
+                    self.inlines_with(content, depth, &trailing)?;
                     self.text(close);
                 }
             }
@@ -126,7 +127,7 @@ impl Html<'_> {
                 }
                 if let Some(index) = variable {
                     let mut attr = attr.clone();
-                    attr.classes.remove(index);
+                    attr.classes.remove_at(index);
                     let attrs = self.attrs(&attr);
                     self.inline_element("var", &attrs, |w| {
                         w.text(code);
@@ -162,7 +163,11 @@ impl Html<'_> {
                 WrapOption::WrapPreserve => self.out.newline(),
             },
             Inline::LineBreak => {
-                self.out.text_sized("<br />", 6);
+                if self.trailing.is_empty() {
+                    self.out.text_sized("<br />", 6);
+                } else {
+                    self.void("br", &[]);
+                }
                 self.out.cr();
             }
             Inline::Math(kind, tex) => self.math(*kind, tex, depth)?,
@@ -229,7 +234,7 @@ impl Html<'_> {
             // The `csl-no-*` classes stay and add their styles before the pairs.
             let mut pairs = Vec::new();
             if !styles.is_empty() {
-                pairs.push((Text::from("style"), Text::from(styles)));
+                pairs.push((weavon_core::shared::text_from("style"), Text::from(styles)));
             }
             pairs.extend(attr.attributes.iter().cloned());
             let (attrs, later) =
@@ -265,7 +270,7 @@ impl Html<'_> {
                 .filter(|c| !is_csl_style_class(c))
                 .cloned()
                 .collect();
-            let mut pairs = vec![(Text::from("style"), Text::from(styles))];
+            let mut pairs = vec![(weavon_core::shared::text_from("style"), Text::from(styles))];
             pairs.extend(attr.attributes.iter().cloned());
             self.warn_later(|w| w.attrs(&Attr::new(attr.id.clone(), rest, pairs)))
         };
@@ -289,7 +294,7 @@ impl Html<'_> {
             .iter()
             .map(|(key, value)| {
                 let key = match key.as_str() {
-                    "author" | "date" => format!("data-{key}").into(),
+                    "author" | "date" => weavon_ast::join_text!("data-", key).into(),
                     _ => key.clone(),
                 };
                 (key, value.clone())
@@ -353,7 +358,7 @@ impl Html<'_> {
         let result = if self.in_cite && self.html5() && target.url.starts_with("#ref-") {
             let mut attr = attr.clone();
             attr.attributes
-                .insert(0, ("role".into(), "doc-biblioref".into()));
+                .insert_at(0, ("role".into(), "doc-biblioref".into()));
             self.link_body(&attr, content, target, depth)
         } else {
             self.link_body(attr, content, target, depth)
@@ -383,7 +388,7 @@ impl Html<'_> {
             // Pandoc encodes the link body as one text: its line ends are character references.
             let text = body.render(None).replace('\n', "&#10;");
             self.out.recycle(body);
-            let mut classes = vec![Text::from("email")];
+            let mut classes = vec![weavon_core::shared::text_from("email")];
             classes.extend(attr.classes.iter().cloned());
             let attrs = self.attrs(&Attr::new(
                 attr.id.clone(),
@@ -394,6 +399,7 @@ impl Html<'_> {
             escaped.extend(
                 attrs
                     .into_iter()
+                    .chain(std::mem::take(&mut self.trailing))
                     .map(|(key, value)| (key, escape_attribute(&value, false))),
             );
             tag_start_escaped(&mut self.out, "a", &escaped);
@@ -468,17 +474,30 @@ impl Html<'_> {
     ) -> Result<()> {
         let (local, domain) = address.split_once('@').unwrap_or((address, ""));
         let address_text = format!("{local} at {}", domain.replace('.', " dot "));
-        let attrs = self.attrs(attr);
-        let mut attributes = String::new();
-        let mut class_suffix = String::new();
-        for (key, value) in attrs {
-            let value = escape_attribute(&value, false);
-            if key == "class" {
-                class_suffix = format!(" {value}");
-            } else {
-                attributes.push_str(&format!(" {key}=\"{value}\""));
-            }
-        }
+        // Pandoc writes the attributes in the script as they are. A name gets
+        // no `data-` prefix, a duplicate key stays, and a class gets no escape.
+        let class_suffix: String = attr
+            .classes
+            .iter()
+            .map(|class| weavon_ast::join_text!(" ", class))
+            .collect();
+        let id = (!attr.id.is_empty()).then(|| self.prefixed(&attr.id));
+        let pairs = attr
+            .attributes
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.as_str()));
+        let attributes: String = id
+            .iter()
+            .map(|id| ("id", id.as_str()))
+            .chain(pairs)
+            .map(|(key, value)| {
+                let value = escape_attribute(value, false)
+                    .replace('\\', "&#92;")
+                    .replace('\n', "&#10;")
+                    .replace('\r', "&#13;");
+                weavon_ast::join_text!(" ", key, "=\"", value, "\"")
+            })
+            .collect();
         let js_escape = |text: &str| {
             text.replace('\\', "\\\\")
                 .replace('\'', "\\'")
@@ -496,7 +515,7 @@ impl Html<'_> {
             let text = label.render(None);
             self.out.recycle(label);
             (
-                format!("'+'{}'+'", js_escape(&text)),
+                weavon_ast::join_text!("'+'", js_escape(&text), "'+'"),
                 format!("{text}{}", obfuscate(&format!(" ({address_text})"))),
             )
         };
@@ -507,11 +526,24 @@ impl Html<'_> {
         let javascript_method = "write";
         let script = format!(
             "\n<!--\n{definitions}e=n+a+h;\n\
-             {javascript_object}.{javascript_method}('<a h'+'ref'+'=\"ma'+'ilto'+':'+e+'\" clas'+'s=\"em' + 'ail{}\"{}>{body}<\\/'+'a'+'>');\n\
-             // -->\n</script><noscript>{fallback}</noscript>",
-            js_escape(&class_suffix),
-            js_escape(&attributes),
+             {javascript_object}.{javascript_method}('<a h'+'ref'+'=\"ma'+'ilto'+':'+e+'\" clas'+'s=\"em' + 'ail{class_suffix}\"{attributes}>{body}<\\/'+'a'+'>');\n\
+             // -->\n</script>",
         );
+        let trailing = std::mem::take(&mut self.trailing);
+        if !trailing.is_empty() {
+            let mut attrs = vec![("type".to_owned(), "text/javascript".to_owned())];
+            attrs.extend(trailing.iter().cloned());
+            self.open("script", &attrs);
+            // Pandoc gives the script text the width of its last line,
+            // `</script>`, and the `noscript` start tag follows with no space.
+            self.out.text_sized("", "</script><noscript".len());
+            self.out.text(&script);
+            self.open("noscript", &trailing);
+            self.out.text(&fallback);
+            self.close("noscript");
+            return Ok(());
+        }
+        let script = format!("{script}<noscript>{fallback}</noscript>");
         let attribute = "type=\"text/javascript\">";
         let continuation = script.lines().next_back().map_or(0, str::len);
         let wrap = self.options.wrap_text == WrapOption::WrapAuto
@@ -553,7 +585,10 @@ impl Html<'_> {
         }
         let mut pairs: Vec<(Text, Text)> = Vec::new();
         if !styles.is_empty() {
-            pairs.push((Text::from("style"), styles.join(";").into()));
+            pairs.push((
+                weavon_core::shared::text_from("style"),
+                styles.join(";").into(),
+            ));
         }
         pairs.extend(
             attr.attributes
@@ -605,8 +640,8 @@ impl Html<'_> {
             }
             HtmlMathMethod::MathJax(_) => {
                 let text = match kind {
-                    MathType::InlineMath => format!("\\({tex}\\)"),
-                    MathType::DisplayMath => format!("\\[{tex}\\]"),
+                    MathType::InlineMath => weavon_ast::join_text!("\\(", tex, "\\)"),
+                    MathType::DisplayMath => weavon_ast::join_text!("\\[", tex, "\\]"),
                 };
                 self.open_str("span", &[("class", class)]);
                 self.quoted_text(&text);
@@ -682,9 +717,9 @@ impl Html<'_> {
         error: &weavon_math::MathError,
     ) {
         self.warnings
-            .borrow_mut()
+            .write_ref()
             .push(LogMessage::CouldNotConvertTexMath(
-                tex.into(),
+                tex.into_text(),
                 error.detail(tex).into(),
             ));
         let delimiter = match kind {
@@ -708,7 +743,7 @@ fn tracked_change_element(attr: &Attr) -> Option<&'static str> {
 
 /// Returns the element of a span class that Pandoc writes as its own element.
 fn special_span_element(class: &str) -> Option<&'static str> {
-    match class {
+    weavon_ast::match_name! { class,
         "smallcaps" => Some("span"),
         "underline" => Some("u"),
         "mark" => Some("mark"),
@@ -755,7 +790,7 @@ pub(crate) const MATH_ENVIRONMENTS: &[&str] = &[
 pub(super) fn starts_math_environment(text: &str) -> bool {
     text.strip_prefix("\\begin{")
         .and_then(|rest| rest.split_once('}'))
-        .is_some_and(|(name, _)| MATH_ENVIRONMENTS.binary_search(&name).is_ok())
+        .is_some_and(|(name, _)| weavon_ast::is_name!(name, in MATH_ENVIRONMENTS))
 }
 
 /// Selects an HTML element for the type of media in an image target.
@@ -827,7 +862,7 @@ fn decode_references(text: &str) -> String {
         out.push_str(before);
         let decoded = reference.find(';').and_then(|end| {
             let name = reference.get(1..end)?;
-            let c = match name {
+            let c = weavon_ast::match_name! { name,
                 "lt" => '<',
                 "gt" => '>',
                 "amp" => '&',
@@ -865,7 +900,7 @@ pub(super) fn obfuscate(text: &str) -> String {
             if code % 2 == 1 {
                 format!("&#x{code:x};")
             } else {
-                format!("&#{code};")
+                weavon_ast::join_text!("&#", code, ";")
             }
         })
         .collect()

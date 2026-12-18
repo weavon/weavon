@@ -1,5 +1,7 @@
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::IntoText as _;
 
 use std::rc::Rc;
 
@@ -8,6 +10,7 @@ use weavon_ast::{Attr, Block, Caption, Format, Inline, MathType, Target, Text};
 use weavon_core::{Error, LogMessage, SourcePos};
 
 use super::blocks::{indented, joined, plain_first, skip_blanks};
+use super::date;
 use super::{
     IncludeFrame, Line, Options, Parser, Role, TargetDef, expand_tabs, key, lines, str_inline,
     too_large,
@@ -235,7 +238,7 @@ fn image_size(text: &str, scale: Option<f64>) -> Option<String> {
     if !value.is_finite() {
         return None;
     }
-    match unit {
+    weavon_ast::match_name! { unit,
         "%" => Some(crate::concat_slices(&[
             &weavon_ast::json::show_double(value),
             "%",
@@ -244,7 +247,7 @@ fn image_size(text: &str, scale: Option<f64>) -> Option<String> {
             let unit = if unit == "inch" { "in" } else { unit };
             let rounded = (value * 1e5).round_ties_even() / 1e5;
             Some(format!("{rounded}{unit}"))
-        }
+        },
         _ => None,
     }
 }
@@ -376,7 +379,7 @@ impl Parser<'_> {
         targets: &mut Vec<Text>,
         classes: &mut Vec<Text>,
     ) -> Result<(Vec<Block>, usize)> {
-        let line = input[i];
+        let line = input.copy_at(i);
         let text = line
             .text
             .strip_prefix("..")
@@ -419,7 +422,7 @@ impl Parser<'_> {
             };
             return Ok((Vec::new(), end));
         }
-        let code = matches!(kind, "code" | "code-block" | "sourcecode" | "raw");
+        let code = weavon_ast::is_name!(kind, "code" | "code-block" | "sourcecode" | "raw");
         let DirectiveHead {
             arg,
             fields,
@@ -545,7 +548,7 @@ impl Parser<'_> {
         depth: usize,
     ) -> Result<Vec<Block>> {
         let line = d.line;
-        let mut last = input[end - 1];
+        let mut last = input.copy_at(end - 1);
         let mut next = None;
         for &row in input
             .get(end..)
@@ -648,8 +651,8 @@ impl Parser<'_> {
             }
             "unicode" if substitution.is_some() => Block::Para(self.inlines(&unicode(arg), &pos)),
             "date" if substitution.is_some() => {
-                let value = self.date(arg);
-                Block::Para(self.inlines(&value, &pos))
+                let value = self.date(arg)?;
+                Block::Para(self.untrimmed_inlines(&value, &pos))
             }
             "table" | "csv-table" | "list-table" => {
                 return self.directive_table(kind, arg, fields, body, line, depth);
@@ -926,32 +929,18 @@ impl Parser<'_> {
         Ok(None)
     }
 
-    fn date(&mut self, pattern: &str) -> String {
-        let days = self
-            .context
-            .host()
-            .current_time()
-            .unix_seconds
-            .div_euclid(86_400);
-        // Convert the day count to a Gregorian date using 400-year cycles.
-        let days = days + 719_468;
-        let cycle = days.div_euclid(146_097);
-        let year_day = days.rem_euclid(146_097);
-        let year = (year_day - year_day / 1460 + year_day / 36_524 - year_day / 146_096) / 365;
-        let day = year_day - (365 * year + year / 4 - year / 100);
-        let month = (5 * day + 2) / 153;
-        let day = day - (153 * month + 2) / 5 + 1;
-        let month = if month < 10 { month + 3 } else { month - 9 };
-        let year = year + cycle * 400 + i64::from(month < 3);
+    fn date(&mut self, pattern: &str) -> Result<String> {
         let pattern = if pattern.is_empty() {
             "%Y-%m-%d"
         } else {
             pattern
         };
-        pattern
-            .replace("%Y", &format!("{year:04}"))
-            .replace("%m", &format!("{month:02}"))
-            .replace("%d", &format!("{day:02}"))
+        let time = date::Time::now(self.context);
+        date::format(pattern, &time, self.substitution_byte_budget()).ok_or_else(|| {
+            crate::BoxError::from(crate::parse_err(
+                "The text of a date directive exceeds the byte limit.",
+            ))
+        })
     }
 }
 
@@ -966,7 +955,7 @@ fn include_loop(source: &str, pos: &SourcePos) -> Error {
             &crate::u64_str(u64::from(pos.column)),
             ")",
         ])
-        .into(),
+        .into_text(),
     )
 }
 

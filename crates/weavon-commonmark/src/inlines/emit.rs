@@ -1,4 +1,6 @@
 use super::*;
+use weavon_ast::slicing::CellExt as _;
+use weavon_core::shared::{IntoText, text_from};
 
 impl<'a, 'e> Parser<'a, 'e> {
     /// Emits the nodes from `first` up to `until`, and applies attribute nodes
@@ -42,7 +44,7 @@ impl<'a, 'e> Parser<'a, 'e> {
                             "data-pos".into(),
                             positions.map_or_else(String::new, |p| p.render(offset..offset + 1)),
                         )];
-                        let inline = add_inline_attrs(&pairs_pos, Inline::Str(symbol.into()));
+                        let inline = add_inline_attrs(&pairs_pos, Inline::Str(symbol.into_text()));
                         out.push(if offset == start {
                             inline
                         } else {
@@ -139,7 +141,7 @@ impl<'a, 'e> Parser<'a, 'e> {
                 if split == 0 {
                     return;
                 }
-                let suffix = Text::new(owned.get(split..).unwrap_or(""));
+                let suffix = text_from(owned.get(split..).unwrap_or(""));
                 owned.truncate(split);
                 Kind::OwnedText(suffix)
             }
@@ -156,7 +158,7 @@ impl<'a, 'e> Parser<'a, 'e> {
         if let (Some(sink), Kind::Inline(inline, _)) = (self.env.spans, &kind)
             && !matches!(inline, Inline::Str(_) | Inline::Space | Inline::SoftBreak)
         {
-            sink.borrow_mut().push((
+            sink.write_ref().push((
                 weavon_core::NodeKind::of_inline(inline),
                 node.source.clone(),
             ));
@@ -175,12 +177,12 @@ impl<'a, 'e> Parser<'a, 'e> {
                     let start = node.source.start;
                     for (offset, symbol) in [(start, "!"), (start + 1, "[")] {
                         let pairs = vec![("data-pos".into(), positions.render(offset..offset + 1))];
-                        out.push(add_inline_attrs(&pairs, Inline::Str(symbol.into())));
+                        out.push(add_inline_attrs(&pairs, Inline::Str(symbol.into_text())));
                     }
                 }
                 Kind::Inline(Inline::Link(b) | Inline::Image(b), _) => {
                     b.0.attributes
-                        .push(("data-pos".into(), weavon_ast::Text::new(&position.1)));
+                        .push(("data-pos".into(), text_from(&position.1)));
                     Self::emit_kind(all_text, kind, out);
                 }
                 _ => {

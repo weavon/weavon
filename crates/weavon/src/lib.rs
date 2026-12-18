@@ -90,7 +90,7 @@ impl StrErr {
     #[cold]
     #[inline(never)]
     pub(crate) fn at_line_str(line: usize, msg: &str) -> Self {
-        Self(Box::new(format!("line {line}: {msg}")))
+        Self(Box::new(weavon_ast::join_text!("line ", line, ": ", msg)))
     }
 }
 
@@ -108,6 +108,7 @@ pub mod citations_lock;
 pub mod config;
 pub mod crossref;
 pub mod diagrams;
+pub mod document_tools;
 #[cfg(feature = "format-markdown")]
 pub mod fmt;
 pub mod formats;
@@ -133,11 +134,12 @@ pub use weavon_citeproc as citeproc;
 pub use weavon_core::*;
 /// The born-digital PDF reader (ADR 34 item 6). Give a [`PdfPageFallback`]
 /// to [`read_pdf_with_fallback`] to extract pages that have no text, for
-/// example with OCR.
+/// example with OCR. [`copy_pdf_page`] gives one page as a PDF file of its
+/// own, for an OCR program.
 #[cfg(feature = "reader-pdf")]
 pub use weavon_pdf::{
     PAGE_TRUNCATED_DIAGNOSTIC_CODE, PdfPageFallback, PdfPageInfo, SCANNED_PAGE_DIAGNOSTIC_CODE,
-    STREAM_SKIPPED_DIAGNOSTIC_CODE, STRUCTURE_TREE_DIAGNOSTIC_CODE, read_pdf,
+    STREAM_SKIPPED_DIAGNOSTIC_CODE, STRUCTURE_TREE_DIAGNOSTIC_CODE, copy_pdf_page, read_pdf,
     read_pdf_with_fallback,
 };
 
@@ -188,8 +190,12 @@ pub fn convert(input: &str, from: &str, to: &str) -> Result<String> {
     match result.output {
         Output::Text(text) => Ok(text.into_string()),
         Output::Binary(_) => Err(Error::Option(
-            format!("format '{to}' produces binary output; use weavon::convert_bytes instead")
-                .into(),
+            weavon_ast::join_text!(
+                "format '",
+                to,
+                "' produces binary output; use weavon::convert_bytes instead"
+            )
+            .into(),
         )),
     }
 }

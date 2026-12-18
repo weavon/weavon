@@ -1,12 +1,16 @@
+use crate::Result;
 use weavon_ast::SortCold as _;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{
     Alignment, Attr, Block, Caption, Cell, ColSpec, ColWidth, Row, Table, TableBody, TableFoot,
     TableHead,
 };
-use weavon_core::{Error, Result};
+use weavon_core::Error;
+use weavon_core::shared::IntoText;
+use weavon_scene::tree::PandocCell;
 
 use super::parts::PartRels;
-use super::{BodyItem, Converter};
+use super::{BodyItem, CellSources, Converter};
 use crate::ns::DocxNs;
 use crate::xml::ElemRef;
 
@@ -15,6 +19,9 @@ struct RawCell {
     col_span: usize,
     v_merge: VMerge,
     align: Alignment,
+    /// The index of the `w:tc` in the table, in document order. `None` for
+    /// a cell that the reader adds.
+    source: Option<u32>,
 }
 
 impl RawCell {
@@ -24,6 +31,7 @@ impl RawCell {
             col_span: 1,
             v_merge: VMerge::None,
             align: Alignment::AlignDefault,
+            source: None,
         }
     }
 }
@@ -53,7 +61,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         ns: &DocxNs,
         part_path: &str,
         rels: PartRels<'_>,
-    ) -> Result<(Box<Table>, Option<i64>)> {
+    ) -> Result<(Box<Table>, Option<i64>, CellSources)> {
         // A list in a cell resets deeper lists in the enclosing document.
         // The cell keeps its own item counts.
         let mut list_level = None;
@@ -73,9 +81,10 @@ impl<'a, 'b> Converter<'a, 'b> {
 
         let mut raw_rows: Vec<RawRow> = Vec::new();
         let mut table_explicit_cells = 0usize;
+        let mut next_tc = 0u32;
         for tr in collect_table_children(tbl, ns, "tr") {
             let (row, explicit_cells) =
-                self.read_table_row(tr, ns, part_path, rels, &mut list_level)?;
+                self.read_table_row(tr, ns, part_path, rels, &mut list_level, &mut next_tc)?;
             table_explicit_cells = table_explicit_cells.saturating_add(explicit_cells);
             raw_rows.push(row);
         }
@@ -102,7 +111,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             .map(|(align, width)| ColSpec { align, width })
             .collect();
 
-        let (head_rows, body_rows) = output_rows(raw_rows, &grid, header_count);
+        let (head_rows, body_rows, sources) = output_rows(raw_rows, &grid, header_count);
         let head = TableHead {
             attr: Attr::default(),
             rows: head_rows,
@@ -120,7 +129,11 @@ impl<'a, 'b> Converter<'a, 'b> {
             .and_then(|style| ns.w_attr(style, "val"))
             .filter(|_| self.keep_styles())
             .map_or_else(Attr::default, |style| {
-                Attr::new("", vec![], vec![("custom-style".into(), style.into())])
+                Attr::new(
+                    "",
+                    vec![],
+                    vec![("custom-style".into_text(), style.into_text())],
+                )
             });
         let table = Box::new(Table {
             attr,
@@ -130,7 +143,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             bodies,
             foot: TableFoot::default(),
         });
-        Ok((table, list_level))
+        Ok((table, list_level, sources))
     }
 
     fn table_grid(&self, tbl: ElemRef<'_>, ns: &DocxNs) -> Result<(Vec<f64>, bool)> {
@@ -141,8 +154,13 @@ impl<'a, 'b> Converter<'a, 'b> {
             for col in ns.w_children(grid, "gridCol") {
                 if grid_widths.len() >= max_cells {
                     return Err(Error::Parse(
-                        format!("DOCX table column count exceeded limit of {max_cells}").into(),
-                    ));
+                        weavon_ast::join_text!(
+                            "DOCX table column count exceeded limit of ",
+                            max_cells
+                        )
+                        .into_text(),
+                    )
+                    .into());
                 }
                 let w = ns.w_attr(col, "w").and_then(parse_grid_width);
                 grid_widths_valid &= w.is_some();
@@ -159,6 +177,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         part_path: &str,
         rels: PartRels<'_>,
         list_level: &mut Option<i64>,
+        next_tc: &mut u32,
     ) -> Result<(RawRow, usize)> {
         let tr_pr = ns.w_child(tr, "trPr");
         let explicit_hdr = tr_pr
@@ -182,7 +201,9 @@ impl<'a, 'b> Converter<'a, 'b> {
             cells.extend(std::iter::repeat_with(RawCell::empty).take(grid_before));
         }
         for tc in collect_table_children(tr, ns, "tc") {
-            let cell = self.read_table_cell(tc, ns, part_path, rels, list_level)?;
+            let mut cell = self.read_table_cell(tc, ns, part_path, rels, list_level)?;
+            cell.source = Some(*next_tc);
+            *next_tc = next_tc.saturating_add(1);
             explicit_cells = explicit_cells.saturating_add(cell.col_span);
             cells.push(cell);
         }
@@ -228,7 +249,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             .iter()
             .filter_map(|item| match item {
                 BodyItem::Para(para) => self.para_list_info(para).map(|(_, level, _)| level),
-                BodyItem::Table(_, level) => *level,
+                BodyItem::Table(_, level, _) => *level,
             })
             .min();
         *list_level = (*list_level).into_iter().chain(cell_list_level).min();
@@ -239,6 +260,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             col_span,
             v_merge,
             align,
+            source: None,
         })
     }
 
@@ -317,11 +339,11 @@ impl<'a, 'b> Converter<'a, 'b> {
             for c_pos in 0..max_cols {
                 let mut anchor: Option<(usize, usize)> = None;
                 for r_idx in start_r..end_r {
-                    let Some(c_idx) = map[r_idx][c_pos] else {
+                    let Some(c_idx) = map.at(r_idx)[c_pos] else {
                         anchor = None;
                         continue;
                     };
-                    if c_pos > 0 && map[r_idx][c_pos - 1] == Some(c_idx) {
+                    if c_pos > 0 && map.at(r_idx)[c_pos - 1] == Some(c_idx) {
                         // A cell that spans this column from the left ends
                         // the merge in this column.
                         anchor = None;
@@ -329,14 +351,14 @@ impl<'a, 'b> Converter<'a, 'b> {
                     }
                     // A continuation joins the cell above it, whatever the
                     // merge value of that cell.
-                    match raw_rows[r_idx].cells[c_idx].v_merge {
+                    match raw_rows.at(r_idx).cells[c_idx].v_merge {
                         VMerge::Restart | VMerge::None => {
                             anchor = Some((r_idx, c_idx));
                         }
                         VMerge::Continue => {
                             if let Some((ar, ac)) = anchor {
                                 row_spans[ar][ac] += 1;
-                                skip[r_idx][c_idx] = true;
+                                skip.at_mut(r_idx)[c_idx] = true;
                             }
                         }
                     }
@@ -384,12 +406,13 @@ impl<'a, 'b> Converter<'a, 'b> {
         self.table_cells_used = self.table_cells_used.saturating_add(count);
         if self.table_cells_used > self.context.limits.max_table_cells {
             return Err(Error::Parse(
-                format!(
-                    "DOCX table cell count exceeded limit of {}",
+                weavon_ast::join_text!(
+                    "DOCX table cell count exceeded limit of ",
                     self.context.limits.max_table_cells
                 )
-                .into(),
-            ));
+                .into_text(),
+            )
+            .into());
         }
         Ok(())
     }
@@ -431,7 +454,7 @@ fn simplify_cells(raw_rows: &mut [RawRow]) {
         for cell in &mut row.cells {
             if let Some(Block::Para(inlines)) = cell.blocks.first_mut() {
                 let taken = std::mem::take(inlines);
-                cell.blocks[0] = Block::Plain(taken);
+                *cell.blocks.at_mut(0) = Block::Plain(taken);
             }
         }
     }
@@ -452,7 +475,7 @@ fn column_alignments(
     };
     if align_row < num_rows {
         for (c_pos, slot) in col_aligns.iter_mut().enumerate() {
-            if let Some(c_idx) = grid.map[align_row][c_pos] {
+            if let Some(c_idx) = grid.map.at(align_row)[c_pos] {
                 *slot = raw_rows[align_row].cells[c_idx].align;
             }
         }
@@ -460,23 +483,32 @@ fn column_alignments(
     col_aligns
 }
 
+/// Returns the head rows, the body rows, and the `w:tc` of each cell.
 fn output_rows(
     raw_rows: Vec<RawRow>,
     grid: &CellGrid,
     header_count: usize,
-) -> (Vec<Row>, Vec<Row>) {
+) -> (Vec<Row>, Vec<Row>, CellSources) {
     let mut head_rows = Vec::new();
     let mut body_rows = Vec::new();
+    let mut sources = Vec::new();
     for (r_idx, row) in raw_rows.into_iter().enumerate() {
         let mut out_cells = Vec::new();
         for (c_idx, cell) in row.cells.into_iter().enumerate() {
-            if grid.skip[r_idx][c_idx] {
+            if grid.skip.at(r_idx)[c_idx] {
                 continue;
+            }
+            if let (Some(tc), Ok(r), Ok(c)) = (
+                cell.source,
+                u32::try_from(r_idx),
+                u32::try_from(out_cells.len()),
+            ) {
+                sources.push((PandocCell::new(r, c), tc));
             }
             out_cells.push(Cell {
                 attr: Attr::default(),
                 align: cell.align,
-                row_span: grid.row_spans[r_idx][c_idx] as i64,
+                row_span: grid.row_spans.at(r_idx)[c_idx] as i64,
                 col_span: cell.col_span as i64,
                 content: cell.blocks,
             });
@@ -491,7 +523,7 @@ fn output_rows(
             body_rows.push(ast_row);
         }
     }
-    (head_rows, body_rows)
+    (head_rows, body_rows, sources)
 }
 
 /// Reads a `w:gridCol/@w:w` value as Pandoc does: an optional minus sign and
@@ -505,7 +537,11 @@ fn parse_grid_width(value: &str) -> Option<f64> {
     value.parse::<f64>().ok()
 }
 
-fn collect_table_children<'a>(parent: ElemRef<'a>, ns: &DocxNs, local: &str) -> Vec<ElemRef<'a>> {
+pub(super) fn collect_table_children<'a>(
+    parent: ElemRef<'a>,
+    ns: &DocxNs,
+    local: &str,
+) -> Vec<ElemRef<'a>> {
     let mut out = Vec::new();
     for child in parent.elements() {
         if ns.is_w(child, local) {

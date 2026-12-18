@@ -1,4 +1,5 @@
 use super::*;
+use weavon_core::shared::text_from;
 
 impl<'a, 'c> Parser<'a, 'c> {
     pub fn blocks(&mut self, end: End) -> R<Vec<Block>> {
@@ -247,7 +248,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                         parser.skip_options()?;
                         let inner = parser.blocks(End::Environment(&environment))?;
                         blocks.push(Block::div(
-                            Attr::new("", vec![Text::new(&*environment)], vec![]),
+                            Attr::new("", vec![text_from(&environment)], vec![]),
                             inner,
                         ));
                         if parser.peek_raw().is_none() {
@@ -307,7 +308,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             )?;
             return Ok(LoopStep::Continue);
         }
-        if !matches!(
+        if !weavon_ast::is_name!(
             &*word,
             "emph" | "textbf" | "textit" | "texttt" | "href" | "url" | "cite" | "footnote"
         ) && (self.cold.block_command)(self, &word, blocks)?
@@ -344,7 +345,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 let expecting = format!("expecting \\end{{{name}}}");
                 self.skip_spaces();
                 match self.peek_raw() {
-                    Some(tok) if tok.kind() != Kind::Open => self.error_at(
+                    Some(tok) if tok.tag() != KindTag::Open => self.error_at(
                         tok,
                         &format!("unexpected {}\n{expecting}", self.tok_first_text(tok)),
                     ),
@@ -388,7 +389,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         let mut before = after_word;
         for _ in 0..len {
             match self.bump() {
-                Some(tok) if before && tok.kind() == Kind::Space => {
+                Some(tok) if before && tok.tag() == KindTag::Space => {
                     let text = self.tok_text_cow(&tok);
                     self.overlay_spaces.push_str(&text);
                 }
@@ -401,21 +402,31 @@ impl<'a, 'c> Parser<'a, 'c> {
 
     /// A control word may have spaces before the overlay. The overlay holds
     /// only letters, digits, spaces, tabs and the characters `, + - | @ :`,
-    /// and is not empty and not only letters.
+    /// and is not empty. An overlay of only letters must be the name of one
+    /// Beamer mode, such as `handout`.
     pub fn overlay_len(&self, skip: usize, after_word: bool) -> Option<usize> {
+        const MODES: [&str; 6] = [
+            "beamer",
+            "second",
+            "handout",
+            "trans",
+            "presentation",
+            "article",
+        ];
         let mut tokens = self.scan().skip(skip).peekable();
         let mut spaces = 0;
         if after_word {
-            while tokens.next_if(|tok| tok.kind() == Kind::Space).is_some() {
+            while tokens.next_if(|tok| tok.tag() == KindTag::Space).is_some() {
                 spaces += 1;
             }
         }
         tokens.next_if(|tok| tok.kind() == Kind::Other('<'))?;
         let mut inside = 0;
         let mut only_letters = true;
+        let mut mode = false;
         for tok in tokens {
             match tok.kind() {
-                Kind::Other('>') if inside > 0 && !only_letters => {
+                Kind::Other('>') if inside > 0 && (!only_letters || mode && inside == 1) => {
                     return Some(spaces + inside + 2);
                 }
                 Kind::Letters if tok.tag() == KindTag::TextRun => {
@@ -423,8 +434,10 @@ impl<'a, 'c> Parser<'a, 'c> {
                     only_letters = false;
                 }
                 Kind::Letters => {
+                    let text = self.tok_text(tok);
+                    mode = inside == 0 && MODES.contains(&text);
                     inside += 1;
-                    only_letters &= self.tok_text(tok).chars().all(char::is_alphabetic);
+                    only_letters &= text.chars().all(char::is_alphabetic);
                 }
                 Kind::Space => {
                     inside += 1;

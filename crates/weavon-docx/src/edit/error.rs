@@ -35,9 +35,9 @@ pub enum DocxEditError {
     /// The address of the edit does not name exactly one part of the current
     /// source (`E_ADDRESS_STALE`).
     Stale(Box<StaleAddress>),
-    /// The text to replace does not occur in the target.
+    /// The text to find does not occur in the target.
     NoMatch,
-    /// The text to replace occurs more than once, and the edit asked for one
+    /// The text to find occurs more than once, and the edit asked for one
     /// match.
     ManyMatches {
         /// The number of matches.
@@ -58,6 +58,19 @@ pub enum DocxEditError {
         locator: Locator,
         /// The problem.
         problem: DataProblem,
+    },
+    /// The table does not exist, or it cannot take the new row at this
+    /// position with this number of cells.
+    TableRow {
+        /// The table, by its position in the main document part.
+        table: NonZeroU32,
+        /// The fault.
+        detail: String,
+    },
+    /// The anchor of a comment is not in the main document part.
+    CommentOutsideBody {
+        /// The part of the anchor.
+        part: String,
     },
     /// The written package did not pass the check before the edit returns it.
     Verify {
@@ -106,9 +119,9 @@ impl fmt::Display for DocxEditError {
                 "the part {part} is not valid at byte {offset} ({detail})"
             ),
             DocxEditError::Stale(stale) => stale.fmt(f),
-            DocxEditError::NoMatch => f.write_str("the text to replace does not occur"),
+            DocxEditError::NoMatch => f.write_str("the text to find does not occur"),
             DocxEditError::ManyMatches { count, .. } => {
-                write!(f, "the text to replace occurs {count} times, not once")
+                write!(f, "the text to find occurs {count} times, not once")
             }
             DocxEditError::Replace(error) => error.fmt(f),
             DocxEditError::Template(issues) => match issues.as_slice() {
@@ -120,6 +133,13 @@ impl fmt::Display for DocxEditError {
                 locator,
                 problem,
             } => write!(f, "the tag {key} in {locator} {problem}"),
+            DocxEditError::TableRow { table, detail } => {
+                write!(f, "table {table} cannot take the new row ({detail})")
+            }
+            DocxEditError::CommentOutsideBody { part } => write!(
+                f,
+                "a comment can mark only text of the main document part, and the anchor is in {part}"
+            ),
             DocxEditError::Verify { part, detail } => match part {
                 Some(part) => write!(f, "the written part {part} failed the check ({detail})"),
                 None => write!(f, "the written package failed the check ({detail})"),

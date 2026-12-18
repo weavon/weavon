@@ -2,19 +2,23 @@
 //!
 //! Supports class blocks with field and method compartments, visibility symbols
 //! (`+`, `-`, `#`, `~`), annotations (`<<interface>>`, `<<abstract>>`, etc.),
-//! generic names (`List~T~`), `namespace` groupings, and UML relationships:
-//! inheritance (`<|--`), realization (`<|..`), composition (`*--`),
-//! aggregation (`o--`), association (`-->`), dependency (`..>`), and labels.
+//! generic names (`List~T~`), `namespace` groupings, `note "text"` and
+//! `note for CLASS "text"` notes, and UML relationships: inheritance (`<|--`),
+//! realization (`<|..`), composition (`*--`), aggregation (`o--`),
+//! association (`-->`), dependency (`..>`), and labels.
 
 use std::collections::HashMap;
+use weavon_ast::slicing::SliceExt as _;
 
 use super::budget::Budget;
 use super::graph::{
-    Direction, Group, Limits, MAX_GROUPS, check_label, compute_layout, draw_edge_label, node_boxes,
-    one_line, place_edge_labels, rect_boundary, self_loop_points,
+    Direction, Endpoint, Group, Limits, MAX_GROUPS, check_label, compute_layout, draw_edge_label,
+    node_boxes, one_line, place_edge_labels, rect_boundary, self_loop_points,
 };
 use super::source::strip_comment;
-use super::svg::{Anchor, FONT_SIZE, LINE_HEIGHT, Marker, Stroke, Svg, text_width};
+use super::svg::{
+    Anchor, FONT_SIZE, LINE_HEIGHT, Marker, Stroke, Svg, label_lines, label_size, text_width,
+};
 use super::theme::Theme;
 
 /// Maximum fields or methods allowed on a single class box.
@@ -25,6 +29,7 @@ const ANN_FONT: f64 = 11.5;
 const ROW_H: f64 = 20.0;
 const PAD_X: f64 = 14.0;
 const PAD_Y: f64 = 8.0;
+const NOTE_PAD: f64 = 10.0;
 
 #[derive(Debug, Clone)]
 struct ClassBox {
@@ -32,6 +37,12 @@ struct ClassBox {
     annotation: Option<String>,
     fields: Vec<String>,
     methods: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+struct ClassNote {
+    text: String,
+    class: Option<usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -49,6 +60,7 @@ struct ClassDiagram {
     classes: Vec<ClassBox>,
     ids: HashMap<String, usize>,
     edges: Vec<ClassEdge>,
+    notes: Vec<ClassNote>,
     groups: Vec<Group>,
     limits: Limits,
 }
@@ -60,6 +72,7 @@ impl ClassDiagram {
             classes: Vec::new(),
             ids: HashMap::new(),
             edges: Vec::new(),
+            notes: Vec::new(),
             groups: Vec::new(),
             limits,
         }
@@ -81,13 +94,7 @@ impl ClassDiagram {
             }
             return Ok(idx);
         }
-        if self.classes.len() >= self.limits.max_nodes {
-            return Err(format!(
-                "the diagram has more than {} classes (the node limit)",
-                self.limits.max_nodes
-            )
-            .into());
-        }
+        self.check_node_limit()?;
         let label = display
             .map(unquote)
             .filter(|s| !s.is_empty())
@@ -140,6 +147,40 @@ impl ClassDiagram {
             g.members.push(idx);
         }
     }
+
+    fn add_note(&mut self, line: &str) -> crate::StrResult<()> {
+        let rest = line.strip_prefix("note").unwrap_or("");
+        let (target, text) = rest.split_once('"').ok_or("a note has no quoted text")?;
+        let text = text.strip_suffix('"').ok_or("a note has no closing '\"'")?;
+        let target = target.trim();
+        let class = if target.is_empty() {
+            None
+        } else {
+            let name = target
+                .strip_prefix("for")
+                .filter(|name| name.starts_with(char::is_whitespace))
+                .ok_or("a note needs 'note \"text\"' or 'note for CLASS \"text\"'")?;
+            Some(self.class_idx(name.trim(), None)?)
+        };
+        self.check_node_limit()?;
+        self.notes.push(ClassNote {
+            text: text.to_owned(),
+            class,
+        });
+        Ok(())
+    }
+
+    fn check_node_limit(&self) -> crate::StrResult<()> {
+        if self.classes.len() + self.notes.len() >= self.limits.max_nodes {
+            return Err(weavon_ast::join_text!(
+                "the diagram has more than ",
+                self.limits.max_nodes,
+                " classes and notes (the node limit)"
+            )
+            .into());
+        }
+        Ok(())
+    }
 }
 
 /// Parses a Mermaid `classDiagram` and renders it to SVG.
@@ -187,18 +228,22 @@ pub(crate) fn render_class(
         }
 
         let first_word = line.split_whitespace().next().unwrap_or_default();
-        match first_word {
+        weavon_ast::match_name! { first_word,
             "direction" => {
                 let token = line
                     .split_whitespace()
                     .nth(1)
                     .ok_or_else(|| fail("missing direction after 'direction'".into()))?;
                 diagram.direction = Direction::parse(token)
-                    .ok_or_else(|| fail(format!("unknown direction '{token}'").into()))?;
+                    .ok_or_else(|| fail(weavon_ast::join_text!("unknown direction '", token, "'").into()))?;
                 continue;
-            }
+            },
             "title" | "accTitle" | "accDescr" | "classDef" | "cssClass" | "style" | "link"
-            | "click" | "callback" | "note" => continue,
+            | "click" | "callback" => continue,
+            "note" => {
+                diagram.add_note(line).map_err(fail)?;
+                continue;
+            },
             "namespace" => {
                 if open_namespace.is_some() {
                     return Err(fail("a namespace block has no closing '}'".into()));
@@ -222,7 +267,7 @@ pub(crate) fn render_class(
                     open_namespace = Some(diagram.groups.len() - 1);
                 }
                 continue;
-            }
+            },
             "class" => {
                 let rest = line.strip_prefix("class").unwrap_or("").trim();
                 let (head, tail_opt) = match rest.split_once('{') {
@@ -246,7 +291,7 @@ pub(crate) fn render_class(
                     }
                 }
                 continue;
-            }
+            },
             _ => {}
         }
 
@@ -268,9 +313,10 @@ pub(crate) fn render_class(
         // Relationship: `Animal <|-- Dog : extends`
         if let Some(edge) = parse_relationship(&mut diagram, line, open_namespace).map_err(fail)? {
             if diagram.edges.len() >= limits.max_edges {
-                return Err(format!(
-                    "the diagram has more than {} relationships (the edge limit)",
-                    limits.max_edges
+                return Err(weavon_ast::join_text!(
+                    "the diagram has more than ",
+                    limits.max_edges,
+                    " relationships (the edge limit)"
                 )
                 .into());
             }
@@ -289,9 +335,9 @@ pub(crate) fn render_class(
             }
         }
 
-        let shown: String = line.chars().take(28).collect();
+        let shown = super::prefix(line, 28);
         return Err(fail(
-            format!("cannot read class statement '{shown}'").into(),
+            weavon_ast::join_text!("cannot read class statement '", shown, "'").into(),
         ));
     }
 
@@ -318,6 +364,9 @@ pub(crate) fn render_class(
         if let Some(label) = &edge.label {
             check_label(label)?;
         }
+    }
+    for note in &diagram.notes {
+        check_label(&note.text)?;
     }
 
     layout_and_draw(&diagram, ids, theme, budget)
@@ -501,7 +550,7 @@ fn find_rel_op(expr: &str) -> Option<RelMatch> {
         let rest = crate::shared::str_from(expr, idx);
         for &(ref op, len, stroke, start_marker, end_marker) in REL_OPS {
             let len = usize::from(len);
-            if rest.as_bytes().starts_with(&op[..len]) {
+            if rest.as_bytes().starts_with(op.at(..len)) {
                 return Some(RelMatch {
                     start: idx,
                     end: idx + len,
@@ -594,7 +643,7 @@ fn measure_class(cls: &ClassBox) -> ClassMetrics {
     let ann_scale = ANN_FONT / FONT_SIZE;
     let mut max_w = text_width(&cls.label);
     if let Some(ann) = &cls.annotation {
-        let ann_text = format!("\u{00AB}{ann}\u{00BB}");
+        let ann_text = weavon_ast::join_text!("«", ann, "»");
         max_w = max_w.max(text_width(&ann_text) * ann_scale);
     }
     for m in cls.fields.iter().chain(&cls.methods) {
@@ -625,21 +674,62 @@ fn measure_class(cls: &ClassBox) -> ClassMetrics {
     }
 }
 
+fn measure_note(text: &str) -> ClassMetrics {
+    let lines = label_lines(text);
+    let (width, height) = label_size(&lines);
+    ClassMetrics {
+        width: (width + NOTE_PAD * 2.0).max(90.0),
+        height: height + NOTE_PAD,
+        header_h: 0.0,
+        fields_h: 0.0,
+    }
+}
+
+fn draw_underline(svg: &mut Svg, x: f64, y: f64, text: &str) {
+    let scale = MEMBER_FONT / FONT_SIZE;
+    let width = text_width(text) * scale;
+    svg.line(
+        (x, y + MEMBER_FONT * 0.6),
+        (x + width, y + MEMBER_FONT * 0.6),
+        false,
+    );
+}
+
 fn layout_and_draw(
     diagram: &ClassDiagram,
     ids: &str,
     theme: &Theme,
     budget: &Budget,
 ) -> crate::StrResult<String> {
+    let class_count = diagram.classes.len();
     let metrics: Vec<ClassMetrics> = diagram.classes.iter().map(measure_class).collect();
-    let sizes: Vec<(f64, f64)> = metrics.iter().map(|m| (m.width, m.height)).collect();
-    let edge_pairs: Vec<(usize, usize)> = diagram.edges.iter().map(|e| (e.from, e.to)).collect();
+    let note_metrics: Vec<ClassMetrics> = diagram
+        .notes
+        .iter()
+        .map(|note| measure_note(&note.text))
+        .collect();
+    let sizes: Vec<(f64, f64)> = metrics
+        .iter()
+        .chain(&note_metrics)
+        .map(|m| (m.width, m.height))
+        .collect();
+    let note_places = diagram
+        .notes
+        .iter()
+        .enumerate()
+        .filter_map(|(index, note)| Some((class_count + index, note.class?)));
+    let layout_pairs: Vec<(Endpoint, Endpoint)> = diagram
+        .edges
+        .iter()
+        .map(|e| (Endpoint::Node(e.from), Endpoint::Node(e.to)))
+        .chain(note_places.map(|(from, to)| (Endpoint::Node(from), Endpoint::Node(to))))
+        .collect();
     let has_labels = diagram.edges.iter().any(|e| e.label.is_some());
 
     let layout = compute_layout(
         diagram.direction,
         &sizes,
-        &edge_pairs,
+        &layout_pairs,
         &diagram.groups,
         has_labels,
         diagram.limits,
@@ -708,12 +798,43 @@ fn layout_and_draw(
     }
 
     // Class boxes with compartments.
-    for ((cls, &(cx, cy)), m) in diagram
-        .classes
-        .iter()
-        .zip(&layout.node_center)
-        .zip(&metrics)
-    {
+    draw_classes(
+        &mut svg,
+        &diagram.classes,
+        &layout.node_center,
+        &metrics,
+        theme,
+        budget,
+    )?;
+
+    draw_notes(
+        &mut svg,
+        &diagram.notes,
+        &note_metrics,
+        layout.node_center.get(class_count..).unwrap_or_default(),
+        theme,
+        budget,
+    )?;
+
+    let boxes = node_boxes(&layout.node_center, &sizes);
+    let placed = place_edge_labels(labels, &boxes, budget);
+    budget.check()?;
+    for ((x, y), label) in placed {
+        draw_edge_label(&mut svg, x, y, &label);
+    }
+
+    svg.finish("Class diagram")
+}
+
+fn draw_classes(
+    svg: &mut Svg,
+    classes: &[ClassBox],
+    centers: &[(f64, f64)],
+    metrics: &[ClassMetrics],
+    theme: &Theme,
+    budget: &Budget,
+) -> crate::StrResult<()> {
+    for ((cls, &(cx, cy)), m) in classes.iter().zip(centers).zip(metrics) {
         budget.step()?;
         let left = cx - m.width / 2.0;
         let top = cy - m.height / 2.0;
@@ -729,7 +850,7 @@ fn layout_and_draw(
         }
 
         if let Some(ann) = &cls.annotation {
-            let ann_text = format!("\u{00AB}{ann}\u{00BB}");
+            let ann_text = weavon_ast::join_text!("«", ann, "»");
             svg.text_styled(
                 cx,
                 top + PAD_Y / 2.0 + LINE_HEIGHT * 0.45,
@@ -762,6 +883,7 @@ fn layout_and_draw(
             for (i, field) in cls.fields.iter().enumerate() {
                 let y = cursor_y + PAD_Y / 2.0 + (i as f64 + 0.5) * ROW_H;
                 let italic = field.ends_with('*');
+                let underline = field.ends_with('$');
                 let display = field.trim_end_matches(['*', '$']);
                 svg.text_styled(
                     left + PAD_X,
@@ -773,6 +895,9 @@ fn layout_and_draw(
                     false,
                     italic,
                 );
+                if underline {
+                    draw_underline(svg, left + PAD_X, y, display);
+                }
             }
             cursor_y += m.fields_h;
             if !cls.methods.is_empty() {
@@ -783,6 +908,7 @@ fn layout_and_draw(
             for (i, method) in cls.methods.iter().enumerate() {
                 let y = cursor_y + PAD_Y / 2.0 + (i as f64 + 0.5) * ROW_H;
                 let italic = method.ends_with('*');
+                let underline = method.ends_with('$');
                 let display = method.trim_end_matches(['*', '$']);
                 svg.text_styled(
                     left + PAD_X,
@@ -794,16 +920,38 @@ fn layout_and_draw(
                     false,
                     italic,
                 );
+                if underline {
+                    draw_underline(svg, left + PAD_X, y, display);
+                }
             }
         }
     }
+    Ok(())
+}
 
-    let boxes = node_boxes(&layout.node_center, &sizes);
-    let placed = place_edge_labels(labels, &boxes, budget);
-    budget.check()?;
-    for ((x, y), label) in placed {
-        draw_edge_label(&mut svg, x, y, &label);
+fn draw_notes(
+    svg: &mut Svg,
+    notes: &[ClassNote],
+    metrics: &[ClassMetrics],
+    centers: &[(f64, f64)],
+    theme: &Theme,
+    budget: &Budget,
+) -> crate::StrResult<()> {
+    for ((note, m), &(cx, cy)) in notes.iter().zip(metrics).zip(centers) {
+        budget.step()?;
+        let left = cx - m.width / 2.0;
+        let top = cy - m.height / 2.0;
+        svg.rect_styled(
+            left,
+            top,
+            m.width,
+            m.height,
+            4.0,
+            theme.note_fill,
+            theme.note_stroke,
+            false,
+        );
+        svg.text(cx, cy, &label_lines(&note.text), Anchor::Middle, false);
     }
-
-    svg.finish("Class diagram")
+    Ok(())
 }

@@ -1,90 +1,102 @@
-//! The conversion deadline inside one diagram render.
-//!
-//! [`expand_diagrams`](crate::diagrams::expand_diagrams) checks the deadline
-//! before each code block, but one drawing can still run long: the layered
-//! layout sweeps a rank order many times, and each label tries many places.
-//! The renderers share a [`Budget`] and stop when it is spent.
-
 use std::cell::Cell;
 use std::time::Instant;
 
-use weavon_core::Context;
-use weavon_core::error::DEADLINE_MESSAGE;
+use weavon_core::{CancelToken, Context, Error};
 
 use crate::{StrErr, StrResult};
 
-/// How many steps run between two reads of the clock.
-const CHECK_EVERY: usize = 1024;
+pub(crate) const CHECK_EVERY: usize = 1024;
 
-/// The deadline of one diagram render, shared by its stages.
-///
-/// The methods take `&self`: a counter in a [`Cell`] lets one budget reach
-/// every loop without a chain of `&mut` borrows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stop {
+    Cancelled,
+    Timeout,
+}
+
+impl From<Stop> for Error {
+    fn from(stop: Stop) -> Error {
+        match stop {
+            Stop::Cancelled => Error::Cancelled,
+            Stop::Timeout => Error::Timeout,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Budget {
     deadline: Option<Instant>,
+    cancel: Option<CancelToken>,
     steps: Cell<usize>,
     spent: Cell<bool>,
 }
 
 impl Budget {
-    /// A budget with no deadline.
     pub(crate) fn none() -> Budget {
         Budget {
             deadline: None,
+            cancel: None,
             steps: Cell::new(0),
             spent: Cell::new(false),
         }
     }
 
-    /// A budget that ends at `deadline`.
-    pub(crate) fn until(deadline: Option<Instant>) -> Budget {
+    pub(crate) fn from_context(context: &Context) -> Budget {
         Budget {
-            deadline,
+            deadline: context.deadline(),
+            cancel: context.cancel_token().cloned(),
             ..Budget::none()
         }
     }
 
-    /// Returns whether the deadline passed, reading the clock now.
-    pub(crate) fn is_expired(&self) -> bool {
-        Context::check_deadline_at(self.deadline).is_err()
-    }
-
-    /// Stops with the deadline message when the deadline passed.
-    pub(crate) fn check(&self) -> StrResult<()> {
-        if self.is_expired() {
-            return Err(StrErr::from(DEADLINE_MESSAGE));
+    pub(crate) fn status(&self) -> Result<(), Stop> {
+        if self.cancel.as_ref().is_some_and(CancelToken::is_cancelled) {
+            return Err(Stop::Cancelled);
         }
-        Ok(())
+        Context::check_deadline_at(self.deadline).map_err(|_| Stop::Timeout)
     }
 
-    /// Counts one step of work and returns whether the budget is spent.
-    ///
-    /// The clock is read once each [`CHECK_EVERY`] steps, and a passed
-    /// deadline is remembered, so a long loop pays one clock read for each
-    /// thousand steps.
+    pub(crate) fn check(&self) -> StrResult<()> {
+        self.status()
+            .map_err(|stop| StrErr::from(Error::from(stop).to_string()))
+    }
+
     pub(crate) fn spent(&self) -> bool {
         if self.spent.get() {
             return true;
         }
-        if self.deadline.is_none() {
+        if self.deadline.is_none() && self.cancel.is_none() {
             return false;
         }
         let steps = self.steps.get().wrapping_add(1);
         self.steps.set(steps);
-        if steps.is_multiple_of(CHECK_EVERY) && self.is_expired() {
+        if steps.is_multiple_of(CHECK_EVERY) && self.status().is_err() {
             self.spent.set(true);
         }
         self.spent.get()
     }
 
-    /// Counts one step and stops when the budget is spent.
     pub(crate) fn step(&self) -> StrResult<()> {
         if self.spent() {
-            return Err(StrErr::from(DEADLINE_MESSAGE));
+            return self.check();
         }
         Ok(())
     }
+}
+
+#[cfg(test)]
+pub(crate) fn ending_at(deadline: Instant) -> Budget {
+    let mut context = Context::pure();
+    context.set_deadline(Some(deadline));
+    Budget::from_context(&context)
+}
+
+/// An instant that has passed. On a clock that started too recently for
+/// the subtraction, it is now, and now also counts as passed.
+#[cfg(test)]
+pub(crate) fn past() -> Instant {
+    Instant::now()
+        .checked_sub(std::time::Duration::from_secs(1))
+        .unwrap_or_else(Instant::now)
 }
 
 #[cfg(test)]
@@ -92,12 +104,8 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
-    fn past() -> Option<Instant> {
-        Some(Instant::now() - Duration::from_secs(1))
-    }
-
-    fn future() -> Option<Instant> {
-        Some(Instant::now() + Duration::from_secs(3600))
+    fn future() -> Instant {
+        Instant::now() + Duration::from_secs(3600)
     }
 
     #[test]
@@ -110,8 +118,24 @@ mod tests {
     }
 
     #[test]
+    fn a_cancel_without_a_deadline_spends_the_budget() {
+        let token = CancelToken::new();
+        let mut context = Context::pure();
+        context.set_cancel_token(Some(token.clone()));
+        let budget = Budget::from_context(&context);
+        assert_eq!(budget.status(), Ok(()));
+        token.cancel();
+        assert_eq!(budget.status(), Err(Stop::Cancelled));
+        assert!((0..CHECK_EVERY).any(|_| budget.spent()));
+        assert_eq!(
+            budget.step().map_err(|error| error.to_string()),
+            Err(Error::Cancelled.to_string())
+        );
+    }
+
+    #[test]
     fn a_passed_deadline_is_seen_at_the_check_and_after_a_thousand_steps() {
-        let budget = Budget::until(past());
+        let budget = ending_at(past());
         assert!(budget.check().is_err());
         for _ in 0..CHECK_EVERY - 1 {
             assert!(!budget.spent());
@@ -123,7 +147,7 @@ mod tests {
 
     #[test]
     fn a_deadline_in_the_future_does_not_spend() {
-        let budget = Budget::until(future());
+        let budget = ending_at(future());
         for _ in 0..(CHECK_EVERY * 2) {
             assert!(!budget.spent());
         }

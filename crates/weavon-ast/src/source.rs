@@ -46,6 +46,8 @@
 //! A step that changes the finished tree, for example a filter, calls
 //! [`SourceMap::follow`] to move the entries to the changed tree.
 
+use crate::slicing::SliceExt as _;
+
 mod follow;
 mod recorder;
 
@@ -53,9 +55,35 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::ops::Range;
 
+use crate::align::Budget;
 use crate::{Block, Caption, Cell, Inline};
 
 pub use recorder::{RecorderMark, SpanRecorder};
+
+const CHECK_INTERVAL: u32 = 256;
+
+struct Poll<'c> {
+    budget: Budget<'c>,
+    count: u32,
+}
+
+impl<'c> Poll<'c> {
+    fn new(steps: usize, check: &'c mut dyn FnMut() -> bool) -> Self {
+        Poll {
+            budget: Budget::new(steps, check),
+            count: 0,
+        }
+    }
+
+    fn keep_going(&mut self) -> bool {
+        self.count += 1;
+        if self.count < CHECK_INTERVAL {
+            return !self.budget.stopped();
+        }
+        self.count = 0;
+        self.budget.poll()
+    }
+}
 
 /// A range of bytes in the reader input. `end` is exclusive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, PartialOrd, Ord)]
@@ -427,7 +455,7 @@ impl LineIndex {
         let Some(range) = self.line_range(text, position.line as usize) else {
             return text.len();
         };
-        let row = &text[range.clone()];
+        let row = text.at(range.clone());
         let wanted = position.character as usize;
         let mut units = 0;
         for (index, c) in row.char_indices() {

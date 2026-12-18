@@ -1,6 +1,7 @@
 use std::fs::Permissions;
 use std::io::{self, Write as _};
 use std::path::{Component, Path, PathBuf};
+use weavon_ast::slicing::SliceExt as _;
 
 #[cfg(unix)]
 use nix::errno::Errno;
@@ -74,7 +75,35 @@ impl McpServer {
             .map_err(|_| ToolError::option("edit changes UTF-8 text files only"))?;
         let target = self.target(path, &destination, cx)?;
         let replace_all = a.flag("replace_all");
-        let replaced = match text.matches(old).count() {
+        let parsed = parse_bytes(Some(path), &bytes, a, cx);
+        let (parsed, range) = if let Some(address) = a.str("address") {
+            if expected.is_none() {
+                return Err(ToolError::option("`address` needs `expect_sha256`"));
+            }
+            let analysis = a.need("analysis_id")?;
+            let doc = parsed?;
+            if doc.revision().analysis.segmentation_version != analysis {
+                return Err(ToolError::new(
+                    "E_ADDRESS_STALE",
+                    "The block analysis changed. Read the file again.",
+                )
+                .untrusted());
+            }
+            let index = doc.resolve_block(address)?;
+            let range = doc
+                .block_range(index)
+                .ok_or_else(|| ToolError::option("This block has no source range."))?;
+            (Some(doc), raw_range(text, range))
+        } else {
+            if a.str("analysis_id").is_some() {
+                return Err(ToolError::option("`analysis_id` needs `address`"));
+            }
+            (parsed.ok(), 0..text.len())
+        };
+        let selection = text
+            .get(range.clone())
+            .ok_or_else(|| ToolError::option("The source range is invalid."))?;
+        let replaced = match selection.matches(old).count() {
             0 => {
                 return Err(ToolError::new(
                     "E_NO_MATCH",
@@ -93,16 +122,16 @@ impl McpServer {
             .and_then(|added| (text.len() - old.len() * replaced).checked_add(added))
             .filter(|&size| fits(size))
             .ok_or_else(|| limit("edited file"))?;
-        let parsed = parse_bytes(Some(path), &bytes, a, cx).ok();
         let mut edited = String::with_capacity(size);
         let mut changes = String::new();
         let mut cursor = DecodeCursor::new(text);
         let mut copied = 0;
-        for (number, (offset, _)) in text.match_indices(old).enumerate() {
+        for (number, (offset, _)) in selection.match_indices(old).enumerate() {
+            let offset = offset + range.start;
             if number % ITEMS_PER_DEADLINE_CHECK == 0 {
                 cx.check_deadline()?;
             }
-            edited.push_str(&text[copied..offset]);
+            edited.push_str(text.at(copied..offset));
             edited.push_str(new);
             copied = offset + old.len();
             let Place {
@@ -124,7 +153,7 @@ impl McpServer {
                 return Err(limit("list of changes"));
             }
         }
-        edited.push_str(&text[copied..]);
+        edited.push_str(text.at(copied..));
         let result = Sha256Digest::of(edited.as_bytes());
         if !dry_run {
             self.publish(path, &destination, &target, edited.as_bytes(), cx)?;
@@ -150,9 +179,9 @@ impl McpServer {
             Destination::NewFile(output) => ("output", output.as_str()),
             Destination::Source { .. } => ("path", path),
         };
-        let name = &shown[shown
+        let name = shown.at(shown
             .rfind(std::path::is_separator)
-            .map_or(0, |end| end + 1)..];
+            .map_or(0, |end| end + 1)..);
         let full = self.full_path(shown)?;
         let mut parts = Path::new(name).components();
         let (Some(Component::Normal(_)), None, Some(folder)) =
@@ -352,6 +381,34 @@ fn writable(source: Permissions) -> Permissions {
     }
 }
 
+fn raw_range(text: &str, range: std::ops::Range<usize>) -> std::ops::Range<usize> {
+    let bom = if text.starts_with('\u{feff}') { 3 } else { 0 };
+    let mut raw = range.start + bom..range.end + bom;
+    for (at, _) in text.match_indices("\r\n") {
+        if at >= raw.end {
+            break;
+        }
+        if at < raw.start {
+            raw.start += 1;
+        }
+        raw.end += 1;
+    }
+    raw
+}
+
+pub(super) fn map_spans(raw: &str, diagnostics: &mut [weavon::Diagnostic]) {
+    let mut offsets: Vec<_> = diagnostics
+        .iter_mut()
+        .filter_map(|d| d.primary.as_mut())
+        .flat_map(|span| [&mut span.start, &mut span.end])
+        .collect();
+    offsets.sort_unstable_by_key(|offset| **offset);
+    let mut cursor = DecodeCursor::new(raw);
+    for offset in offsets {
+        *offset = cursor.advance(*offset as usize).decoded_offset as u32;
+    }
+}
+
 struct DecodeCursor<'t> {
     bytes: &'t [u8],
     at: usize,
@@ -393,7 +450,7 @@ impl<'t> DecodeCursor<'t> {
 
 fn edited_name(path: &str) -> String {
     let name = path.rfind(std::path::is_separator).map_or(0, |end| end + 1);
-    match path[name..].rfind('.') {
+    match path.at(name..).rfind('.') {
         Some(dot) if dot > 0 => {
             let (stem, extension) = path.split_at(name + dot);
             weavon_data::concat3(stem, ".edited", extension)
@@ -407,7 +464,12 @@ fn edited_name(path: &str) -> String {
 fn ambiguous(path: &str, count: usize) -> ToolError {
     ToolError::new(
         "E_AMBIGUOUS",
-        format!("{path} holds `old` {count} times; give more text in `old`, or set `replace_all`"),
+        weavon_ast::join_text!(
+            path,
+            " holds `old` ",
+            count,
+            " times; give more text in `old`, or set `replace_all`"
+        ),
     )
 }
 
@@ -427,6 +489,7 @@ fn stale(path: &str, expected: &Sha256Digest, current: &Sha256Digest) -> ToolErr
         "E_ADDRESS_STALE",
         format!("the SHA-256 of {path} is {current}, not the expected {expected}"),
     )
+    .untrusted()
 }
 
 #[cold]
@@ -525,6 +588,49 @@ mod tests {
         }
         assert_eq!(std::fs::read_to_string(root.join("a.md")).unwrap(), TEXT);
         assert_eq!(names(&root), ["a.edited.md", "a.md"]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn an_address_limits_the_edit_to_one_block_of_one_revision() {
+        let root = temp_root("edit-block");
+        let original = "\u{feff}# Terms\r\n\r\n30 days.\r\n\r\n30 days.\r\n";
+        std::fs::write(root.join("a.md"), original).unwrap();
+        let server = writer(&root);
+        let (_, read) = structured(&server, "read", json!({"address":"a.md#b3"}));
+        let rev = &read["revision"];
+        let args = json!({"path":"a.md","address":"b3","expect_sha256":rev["source_sha256"],
+            "analysis_id":rev["analysis_id"],"old":"30 days","new":"45 days"});
+        for (key, value, code) in [
+            ("address", Some("b1"), "E_NO_MATCH"),
+            ("address", Some("other.md#b3"), "E_OPTION"),
+            ("address", None, "E_OPTION"),
+            ("analysis_id", None, "E_OPTION"),
+            ("analysis_id", Some("older"), "E_ADDRESS_STALE"),
+            ("expect_sha256", None, "E_OPTION"),
+        ] {
+            let mut request = args.clone();
+            if let Some(value) = value {
+                request[key] = json!(value);
+            } else {
+                request.as_object_mut().unwrap().remove(key);
+            }
+            let (failed, result) = structured(&server, "edit", request);
+            assert!(failed, "{result}");
+            assert_eq!(refusal(&result).0, code, "{result}");
+            assert_eq!(names(&root), ["a.md"]);
+        }
+        let (failed, result) = structured(&server, "edit", args);
+        assert!(!failed, "{result}");
+        assert_eq!(result["changes"], json!([{"line":5,"address":"a.md#b3"}]));
+        assert_eq!(
+            std::fs::read_to_string(root.join("a.edited.md")).unwrap(),
+            "\u{feff}# Terms\r\n\r\n30 days.\r\n\r\n45 days.\r\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("a.md")).unwrap(),
+            original
+        );
         std::fs::remove_dir_all(&root).unwrap();
     }
 

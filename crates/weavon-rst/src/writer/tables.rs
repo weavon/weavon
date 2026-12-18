@@ -1,7 +1,8 @@
 use crate::CrateResult as Result;
 use weavon_ast::SortCold as _;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Block, ColWidth, Row, Table};
-use weavon_core::Error;
+use weavon_core::{Error, WrapOption};
 use weavon_layout::{Doc, hang, literal, nest, real_length, vcat};
 
 use super::Writer;
@@ -114,7 +115,7 @@ impl Writer<'_> {
         for (r, row) in rows.iter().enumerate() {
             let mut col = 0;
             for cell in &row.cells {
-                while col < cols && slots[r][col].is_some() {
+                while col < cols && slots.at(r)[col].is_some() {
                     col += 1;
                 }
                 if col >= cols {
@@ -152,9 +153,14 @@ impl Writer<'_> {
             }
         }
         let mut min_widths = vec![1; cols];
+        let unwrapped = self.options.wrap_text == WrapOption::WrapNone;
         for cell in &cells {
             let span = cell.end - cell.start;
-            let min_width = cell.doc.min_offset();
+            let min_width = if unwrapped {
+                cell.doc.offset()
+            } else {
+                cell.doc.min_offset()
+            };
             let needed = min_width
                 .saturating_sub(span.saturating_sub(1) * 3)
                 .div_ceil(span);
@@ -168,7 +174,7 @@ impl Writer<'_> {
                 .sum::<usize>()
                 + span.saturating_sub(1);
             if available < cell.doc.offset() {
-                widths[cell.end - 1] += cell.doc.offset() - available;
+                *widths.at_mut(cell.end - 1) += cell.doc.offset() - available;
             }
         }
         let columns = self
@@ -206,7 +212,7 @@ impl Writer<'_> {
                     ColWidth::ColWidthDefault if constrained => (*w).min(default_cap),
                     ColWidth::ColWidthDefault => *w,
                 };
-                *w = preferred.max(min_widths[i]);
+                *w = preferred.max(min_widths.copy_at(i));
             }
         }
         if explicit {
@@ -223,7 +229,7 @@ impl Writer<'_> {
                     .min(100_000)
                     .saturating_sub(3);
                 let share = room / span.len() + room % span.len();
-                for width in &mut widths[span] {
+                for width in widths.at_mut(span) {
                     *width = (*width).max(share);
                 }
             }
@@ -245,7 +251,7 @@ impl Layout {
         for r in 0..self.slots.len() {
             let mut cells = Vec::new();
             for c in 0..self.widths.len() {
-                let doc = self.slots[r][c]
+                let doc = self.slots.at(r)[c]
                     .and_then(|i| self.cells.get(i))
                     .filter(|cell| cell.row == r && cell.start == c)
                     .map(|cell| cell.doc.clone())
@@ -270,7 +276,7 @@ impl Layout {
             let mut spans = Vec::new();
             let mut c = 0;
             while c < row.len() {
-                let cell = row[c].and_then(|i| self.cells.get(i));
+                let cell = row.at(c).and_then(|i| self.cells.get(i));
                 let end = cell.map_or(c + 1, |cell| cell.end);
                 let width = self
                     .widths
@@ -301,7 +307,7 @@ impl Layout {
                     line.push_str(text);
                     let column_end = if j + 1 < parts.len() {
                         width + 1
-                    } else if spans[j].1 {
+                    } else if spans.at(j).1 {
                         width.saturating_sub(self.widths.last().copied().unwrap_or(0))
                     } else {
                         0
@@ -361,7 +367,7 @@ impl Layout {
                 .sum::<usize>()
                 + (cell.bottom - cell.row - 1);
             if previously < lines.len() {
-                heights[cell.bottom - 1] += lines.len() - previously;
+                *heights.at_mut(cell.bottom - 1) += lines.len() - previously;
             }
         }
         let mut lines = Vec::new();
@@ -371,8 +377,8 @@ impl Layout {
                 let mut line = "|".to_owned();
                 let mut i = 0;
                 while i < cols {
-                    let index = self.slots[row][i];
-                    let end = index.map_or(i + 1, |id| self.cells[id].end);
+                    let index = self.slots.at(row)[i];
+                    let end = index.map_or(i + 1, |id| self.cells.at(id).end);
                     let width = self
                         .widths
                         .get(i..end)
@@ -414,15 +420,15 @@ impl Layout {
         let mut col = 0;
         let mut prev_span = false;
         while col < cols {
-            let a = above.and_then(|r| r[col]);
-            let b = below.and_then(|r| r[col]);
+            let a = above.and_then(|r| r.copy_at(col));
+            let b = below.and_then(|r| r.copy_at(col));
             let span = a.filter(|_| a == b);
             let end = span.map_or_else(
                 || {
                     let mut next = col + 1;
                     while next < cols {
-                        let ax = above.and_then(|r| r[next]);
-                        let bx = below.and_then(|r| r[next]);
+                        let ax = above.and_then(|r| r.copy_at(next));
+                        let bx = below.and_then(|r| r.copy_at(next));
                         let same_above = above.is_none() || a.is_some() && ax == a;
                         let same_below = below.is_none() || b.is_some() && bx == b;
                         if !(same_above && same_below) {
@@ -432,7 +438,7 @@ impl Layout {
                     }
                     next
                 },
-                |id| self.cells[id].end,
+                |id| self.cells.at(id).end,
             );
             line.push(if (col == 0 || prev_span) && span.is_some() {
                 '|'

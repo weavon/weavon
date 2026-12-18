@@ -1,4 +1,6 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::text_from;
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
     /// `\newif\ifNAME`, `\NAMEtrue` and `\NAMEfalse`. Returns false for
@@ -9,7 +11,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             let flag = self
                 .ahead()
                 .skip(1)
-                .find(|tok| tok.kind() != Kind::Space)
+                .find(|tok| tok.tag() != KindTag::Space)
                 .and_then(|tok| self.tok_word(tok))
                 .and_then(|word| word.strip_prefix("if"))
                 .map(Text::from);
@@ -31,8 +33,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             Some((flag, value)) if self.flags.contains_key(flag) => {
                 let global = std::mem::take(&mut self.global);
                 let level = self.group_level;
-                self.flags
-                    .define(weavon_ast::Text::new(flag), value, level, global);
+                self.flags.define(text_from(flag), value, level, global);
                 self.bump();
                 self.skip_word_spaces();
                 true
@@ -43,7 +44,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
     #[inline]
     pub(super) fn toggle_command(&mut self, name: &str, depth: u32) -> R<bool> {
-        let arguments = match name {
+        let arguments = weavon_ast::match_name! { name,
             "newtoggle" | "toggletrue" | "togglefalse" => 1,
             "iftoggle" => 3,
             _ => return Ok(false),
@@ -54,7 +55,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         self.bump();
         let flag = self.argument_source_text();
         let level = self.group_level;
-        match name {
+        weavon_ast::match_name! { name,
             "newtoggle" => self.toggles.define(flag, false, level, false),
             "toggletrue" | "togglefalse" => {
                 if self.toggles.contains_key(&flag) {
@@ -64,7 +65,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     let pos = self.position_of_next();
                     self.context.report(LogMessage::UndefinedToggle(flag, pos));
                 }
-            }
+            },
             _ => {
                 let yes = self.argument_tokens().unwrap_or_default();
                 let no = self.argument_tokens().unwrap_or_default();
@@ -123,7 +124,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             };
             let in_true = else_at.is_none_or(|at| offset < at);
             let in_false = else_at.is_some_and(|at| offset > at);
-            let skipped = after_word && tok.kind() == Kind::Space;
+            let skipped = after_word && tok.tag() == KindTag::Space;
             after_word = Some(offset) == else_at || skipped;
             if !skipped && ((value && in_true) || (!value && in_false)) {
                 let mut next = tok;
@@ -151,7 +152,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     fn conditional_into_input(&mut self, name: &str, value: bool, depth: u32) -> R<bool> {
         let rest = self.pending.len().saturating_sub(1);
         let (input, pool) = (self.input, &self.pool);
-        if self.pending[..rest].iter().any(|tok| {
+        if self.pending.at(..rest).iter().any(|tok| {
             tok.word(input, pool)
                 .is_some_and(|word| word == "fi" || word == "else" || word.starts_with("if"))
         }) {
@@ -166,14 +167,14 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         while self
             .tokens
             .get(after_fi)
-            .is_some_and(|tok| tok.kind() == Kind::Space)
+            .is_some_and(|tok| tok.tag() == KindTag::Space)
         {
             after_fi += 1;
         }
         let parent = self.branch_at(fi_at).map(|(start, _)| start);
         let depth = depth + 1;
         if value {
-            for tok in &mut self.pending[..rest] {
+            for tok in self.pending.at_mut(..rest) {
                 tok.depth = depth as u16;
             }
             self.profile_valid = 0;
@@ -260,7 +261,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     fn check_branch_depth(&mut self, name: &str, depth: u32) -> R<()> {
         if depth + 1 > MAX_EXPANSION_DEPTH {
             self.budget_spent.set(false);
-            return Err(Stop::Loop(weavon_ast::Text::new(name)));
+            return Err(Stop::Loop(text_from(name)));
         }
         Ok(())
     }
@@ -281,7 +282,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             while self
                 .tokens
                 .get(after_fi)
-                .is_some_and(|tok| tok.kind() == Kind::Space)
+                .is_some_and(|tok| tok.tag() == KindTag::Space)
             {
                 after_fi += 1;
             }
@@ -349,10 +350,12 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         if self.tokens.get(at).is_none() {
             return;
         }
-        let previous = self.tokens[..at]
+        let previous = self
+            .tokens
+            .at(..at)
             .iter()
             .rev()
-            .find(|token| token.kind() != Kind::Space);
+            .find(|token| token.tag() != KindTag::Space);
         if let Some(prev) = previous {
             let ends_line = match prev.kind() {
                 Kind::Newline => true,
@@ -365,8 +368,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
         if let Some(next) = self.tokens[at + 1..]
             .iter_mut()
-            .find(|token| token.kind() != Kind::Space)
-            && next.kind() == Kind::Newline
+            .find(|token| token.tag() != KindTag::Space)
+            && next.tag() == KindTag::Newline
         {
             next.set_kind(Kind::Par);
         }
@@ -456,7 +459,7 @@ pub(super) fn match_conditionals(
     let mut in_verb_comment = false;
     for (index, tok) in tokens.iter().enumerate() {
         if in_verb_comment {
-            if matches!(tok.kind(), Kind::Newline | Kind::Par) {
+            if matches!(tok.tag(), KindTag::Newline | KindTag::Par) {
                 in_verb_comment = false;
             }
             continue;
@@ -482,11 +485,11 @@ pub(super) fn match_conditionals(
                         }
                         if i == start {
                             if i < bytes.len() {
-                                i += text[i..].chars().next().map_or(1, char::len_utf8);
+                                i += text.at(i..).chars().next().map_or(1, char::len_utf8);
                             }
                             continue;
                         }
-                        let word = &text[start..i];
+                        let word = text.at(start..i);
                         match word {
                             "fi" => {
                                 if let Some((cond_start, else_at)) = open.pop()

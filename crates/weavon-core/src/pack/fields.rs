@@ -1,8 +1,7 @@
-//! Typed reads of the JSON objects of a manifest and of an index.
+//! Typed reads of the JSON objects of a manifest, an index and a plugin descriptor.
 //!
 //! An object with a repeated key is an error, so that different readers of
-//! a signed document cannot take different values from it. A key that
-//! the schema does not name is ignored.
+//! a signed document cannot take different values from it.
 
 use weavon_ast::SortCold as _;
 use weavon_ast::json::{JsonItems, JsonKind, JsonTape, JsonValue};
@@ -11,6 +10,12 @@ use crate::revision::Sha256Digest;
 
 pub(super) fn parse(bytes: &[u8], max_values: usize) -> Result<JsonTape<'_>, String> {
     JsonTape::parse_with_max_values(bytes, max_values).map_err(|error| error.to_string())
+}
+
+#[cold]
+#[inline(never)]
+pub(super) fn invalid(field: &str, value: &str, rule: &str) -> String {
+    format!("The {field} {value:?} {rule}")
 }
 
 pub(super) fn first_repeat(mut items: Vec<&str>) -> Option<&str> {
@@ -29,10 +34,15 @@ pub(super) struct Object<'t> {
 impl<'t> Object<'t> {
     pub(super) fn new(value: JsonValue<'t>, what: &'static str) -> Result<Object<'t>, String> {
         if value.kind() != JsonKind::Object {
-            return Err(format!("{what} is not a JSON object."));
+            return Err(weavon_ast::join_text!(what, " is not a JSON object."));
         }
-        let entries: Vec<_> = value.entries().collect();
-        if let Some(key) = first_repeat(entries.iter().map(|(key, _)| *key).collect()) {
+        let mut entries = Vec::new();
+        let mut keys = Vec::new();
+        for (key, value) in value.entries() {
+            entries.push((key, value));
+            keys.push(key);
+        }
+        if let Some(key) = first_repeat(keys) {
             return Err(format!("{what} has the key {key:?} two times."));
         }
         Ok(Object { what, entries })
@@ -44,6 +54,19 @@ impl<'t> Object<'t> {
             .find(|(name, _)| *name == key)
             .map(|(_, value)| *value)
             .ok_or_else(|| self.missing(key))
+    }
+
+    pub(super) fn only(&self, keys: &[&str]) -> Result<(), String> {
+        match self.entries.iter().find(|(key, _)| !keys.contains(key)) {
+            Some((key, _)) => Err(self.unknown(key)),
+            None => Ok(()),
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn unknown(&self, key: &str) -> String {
+        format!("{} has the unknown key {key:?}.", self.what)
     }
 
     #[cold]

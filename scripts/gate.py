@@ -95,7 +95,7 @@ GATE_SCRIPTS = {
 }
 
 # The gate calls of each workflow (scripts/workflow_audit.py checks the structure).
-# True: the call must be in a job without `if:`, so each run of the workflow runs it.
+# True requires an unconditional job except for the audited Rust path filter.
 # False: the call may be in a job with `if:`, because that `if:` turns off the
 # publish of the same job too.
 GATE_WORKFLOWS: dict[str, dict[str, bool]] = {
@@ -108,6 +108,7 @@ GATE_WORKFLOWS: dict[str, dict[str, bool]] = {
         "--profile musl": True,
         "--profile semver": True,
         "--profile linux-packages": True,
+        "--profile plugin-packs": True,
     },
     ".github/workflows/benchmarks.yml": {"--check bench-results": True},
     ".github/workflows/speed-probe.yml": {"--check bench-results": True},
@@ -136,9 +137,10 @@ GATE_WORKFLOWS: dict[str, dict[str, bool]] = {
 }
 
 PINNED_TOOLS = {"cargo-deny": "0.22.1", "cargo-audit": "0.23.0", "cargo-semver-checks": "0.52.0"}
+PLUGIN_PACKS = "plugins/packs/Cargo.toml"
 # The Asciidoctor gem that ci.yml installs for the asciidoc-grid check.
 ASCIIDOCTOR_VERSION = "2.0.26"
-SEMVER_BASELINE = "0.3.0"
+SEMVER_BASELINE = "0.3.1"
 SEMVER_CRATES = ("weavon", "weavon-ast", "weavon-core", "weavon-c")
 SEMVER_CHECKS = [
     "cargo",
@@ -659,6 +661,7 @@ def check_cargo_deny(ctx: GateContext) -> Result:
         ("Cargo.toml", "deny.toml"),
         ("bindings/python/native/Cargo.toml", "bindings/python/native/deny.toml"),
         ("bindings/node/native/Cargo.toml", "bindings/node/native/deny.toml"),
+        (PLUGIN_PACKS, "plugins/packs/deny.toml"),
     ]
     for manifest, config in targets:
         manifest_path = ctx.root / manifest
@@ -1060,6 +1063,9 @@ def check_site_wasm(ctx: GateContext) -> Result:
     return PASSED
 
 
+PDF_EDIT_TESTS = ["cargo", "test", "--locked", "-p", "weavon-cli", "--features", "pdf-edit", "--test", "pdf_ops"]
+
+
 def check_cargo_features(ctx: GateContext) -> Result:
     manifest = tomllib.loads((ctx.root / "crates/weavon/Cargo.toml").read_text(encoding="utf-8"))
     declared = sorted(
@@ -1089,6 +1095,7 @@ def check_cargo_features(ctx: GateContext) -> Result:
             "convert_bytes_handles_1000_random_and_truncated_inputs_per_binary_format",
         ]
     )
+    combos.append(PDF_EDIT_TESTS)
     for argv in combos:
         code, _ = run_cmd(argv, ctx)
         if code != 0:
@@ -1133,6 +1140,25 @@ def check_wasm(ctx: GateContext) -> Result:
         code, _ = run_cmd(argv, ctx, env=env)
         if code != 0:
             return failed(f"wasm check failed: {' '.join(argv)} (exit {code})")
+    return PASSED
+
+
+def check_plugin_packs(ctx: GateContext) -> Result:
+    if missing := missing_wasm_target(ctx):
+        return missing
+    workspace = ["--locked", "--manifest-path", PLUGIN_PACKS, "--workspace"]
+    wasm = ["--target", "wasm32-unknown-unknown"]
+    for argv, env in (
+        (["cargo", "fmt", "--manifest-path", PLUGIN_PACKS, "--all", "--", "--check"], None),
+        (["cargo", "build", *workspace, "--release", *wasm], None),
+        (["cargo", "clippy", *workspace, *wasm, "--", "-D", "warnings"], None),
+        (["cargo", "clippy", *workspace, "--all-targets", "--", "-D", "warnings"], None),
+        (["cargo", "doc", *workspace, "--no-deps"], {"RUSTDOCFLAGS": "-D warnings"}),
+        (["cargo", "test", *workspace], None),
+    ):
+        code, _ = run_cmd(argv, ctx, env=env)
+        if code != 0:
+            return failed(f"exit code {code} of {' '.join(argv)}")
     return PASSED
 
 
@@ -1212,10 +1238,19 @@ def check_ecosystem_tests(ctx: GateContext) -> Result:
     if err or binary is None:
         return failed(err or "no weavon binary")
     env = {"PYTHONDONTWRITEBYTECODE": "1", "WEAVON_BIN": str(binary.resolve())}
-    for script in ("tools/measure/test_installers.py", "tools/measure/test_ecosystem.py"):
-        code, _ = run_cmd([PYTHON, "-B", "-m", "unittest", script], ctx, env=env)
+    suites = [
+        ("tools/measure", "test_installers.py"),
+        ("tools/measure", "test_ecosystem.py"),
+        ("packaging/mcp", "test_mcp_manifests.py"),
+        ("docker/sandbox", "test_sandbox.py"),
+    ]
+    if os.name == "posix":
+        suites.append(("devcontainer-feature", "test_feature.py"))
+    for folder, pattern in suites:
+        command = [PYTHON, "-B", "-m", "unittest", "discover", "-s", folder, "-p", pattern]
+        code, _ = run_cmd(command, ctx, env=env)
         if code != 0:
-            return failed(f"{script} failed (exit {code})")
+            return failed(f"{folder}/{pattern} failed (exit {code})")
     return PASSED
 
 
@@ -1321,17 +1356,32 @@ def check_generated_files(ctx: GateContext) -> Result:
     return failed("; ".join(reasons)) if reasons else PASSED
 
 
+SKIPPED_TEST_FOLDERS = {"__pycache__", "node_modules"}
+TEST_FOLDERS_RUN_ELSEWHERE = ("tools", "tools/measure")
+
+
+def tool_test_folders(root: Path) -> list[Path]:
+    folders: set[Path] = set()
+    for base in [root / "tools", *root.glob("crates/*/tools")]:
+        for parent, names, files in os.walk(base):
+            names[:] = [name for name in names if not name.startswith(".") and name not in SKIPPED_TEST_FOLDERS]
+            if any(name.startswith("test_") and name.endswith(".py") for name in files):
+                folders.add(Path(parent))
+    folders -= {root / name for name in TEST_FOLDERS_RUN_ELSEWHERE}
+
+    def read_from_a_parent(folder: Path) -> bool:
+        while (folder / "__init__.py").is_file():
+            folder = folder.parent
+            if folder in folders:
+                return True
+        return False
+
+    return sorted(folder for folder in folders if not read_from_a_parent(folder))
+
+
 def check_tool_tests(ctx: GateContext) -> Result:
-    folders: list[Path] = []
-    if (ctx.root / "scripts/test_gate.py").is_file():
-        folders.append(ctx.root / "scripts")
-    tool_dirs = sorted(
-        {p.parent for p in ctx.root.glob("tools/*/test_*.py") if p.parent.name != "measure"}
-        | {p.parent for p in ctx.root.glob("tools/*/tests/test_*.py")}
-        | {p.parent for p in ctx.root.glob("crates/*/tools/test_*.py")}
-        | {p.parent for p in ctx.root.glob("crates/*/tools/tests/test_*.py")}
-    )
-    folders.extend(tool_dirs)
+    folders = [ctx.root / name for name in ("scripts", "packaging") if any((ctx.root / name).glob("test_*.py"))]
+    folders.extend(tool_test_folders(ctx.root))
     failures: list[str] = []
     for folder in folders:
         code, _ = run_cmd(
@@ -1418,6 +1468,8 @@ def docs_only_pull_request(ctx: GateContext) -> str | None:
     job of ci.yml still runs them on Linux, and each push to main runs the
     platform profile in full.
     """
+    if os.environ.get("WEAVON_FULL_PLATFORM") == "1":
+        return None
     if ctx.profile != "platform" or os.environ.get("GITHUB_EVENT_NAME") != "pull_request":
         return None
     names, _ = changed_paths(ctx)
@@ -2320,6 +2372,7 @@ CHECKS: list[Check] = [
     Check("no-oracle-call", check_no_oracle_call, ("local", "quick", "ci", "platform", "release", "publish", "measure"), "No Pandoc oracle calls in library crates"),
     Check("msrv-metadata", check_msrv_metadata, ("local", "quick", "ci", "platform", "msrv", "release", "publish", "measure"), "Single-source MSRV metadata consistency"),
     Check("release-manifests", check_release_manifests, ("local", "quick", "ci", "release", "publish", "measure"), "Package manifest versions and internal workspace pins"),
+    Check("packaging-scratch", cmd_check([PYTHON, "-B", "packaging/verify_scratch.py"]), ("local", "quick", "ci", "release", "publish", "precheck"), "The Dockerfile makes a scratch image, and update_manifests.py writes a release into each package manifest"),
     Check("notices-check", cmd_check([PYTHON, "-B", "tools/check_notices.py"]), ("local", "ci", "release", "publish", "publish-crates", "measure"), "Crate third-party NOTICE.md coverage"),
     Check("licence-packs", cmd_check([PYTHON, "-I", "tools/measure/licence_scan.py", "packs"]), ("local", "quick", "ci", "release", "publish", "measure", "precheck"), "Each pack and model weight has a licence on the pack list of docs/DATA_FILES_LICENCES.md"),
     Check("clean-spec", cmd_check([PYTHON, "-I", "tools/measure/licence_scan.py", "clean-spec"]), ("local", "quick", "ci", "release", "publish", "measure", "precheck"), "No file starts with the licence header of a project whose code Weavon never copies"),
@@ -2330,6 +2383,7 @@ CHECKS: list[Check] = [
     Check("adr-records", cmd_check([PYTHON, "-B", "tools/check_adrs.py"]), ("local", "quick", "ci", "platform", "release", "publish", "measure", "precheck"), "docs/adr/ index, record status and required record sections"),
     Check("adr-crates", cmd_check([PYTHON, "-B", "tools/adr/check_crates.py"]), ("local", "quick", "ci", "platform", "release", "publish", "measure", "precheck"), "Crate rows, layers and plane arrows of docs/adr/0006 and 0005 match cargo metadata"),
     Check("site-build", cmd_check([PYTHON, "-B", "tools/site/build_site.py", "--check"]), ("local", "ci", "platform", "pages", "release", "publish", "measure", "precheck", "dashboard"), "site/ matches site generator output"),
+    Check("proof-receipts", cmd_check([PYTHON, "-B", "tools/site/collect_proof.py", "--check"]), ("local", "quick", "ci", "pages", "release", "publish", "precheck"), "Each receipt in spec/proof/ matches the proof schema and the suite, corpus or task file of its gate"),
     Check("dashboard-data", cmd_check([PYTHON, "-B", "tools/site/check_dashboard.py"]), ("dashboard",), "site/data/latest.json matches its schema, and its summary counts match its rows"),
     Check("issues-tidy", cmd_check([PYTHON, "-B", "tools/issues_tidy.py", "--check"]), ("local", "quick", "ci", "platform", "release", "publish", "measure", "precheck"), "docs/ISSUES.md table sorting and closed rows"),
     Check("generated-files", check_generated_files, ("local", "quick", "ci", "platform", "release", "publish", "measure", "precheck"), "Generated files match the output of their generator"),
@@ -2354,8 +2408,9 @@ CHECKS: list[Check] = [
     Check("rust-tests", check_rust_tests, ("local", "ci", "platform"), "Workspace tests and conformance baseline", not_for=docs_only_pull_request),
     Check("trust-check-cost", check_trust_check_cost, ("platform",), "The cost of the owner check of weavon trust on Windows", hosts=("windows",), not_for=docs_only_pull_request),
     Check("trust-second-user", check_trust_second_user, ("ci",), "A second user cannot change a trusted program, in a container with two users", hosts=("linux",)),
-    Check("cargo-features", check_cargo_features, ("ci",), "Each Cargo feature set of weavon, and server isolation"),
+    Check("cargo-features", check_cargo_features, ("ci",), "Each Cargo feature set of weavon, the pdf-edit tests of weavon-cli, and server isolation"),
     Check("wasm-check", check_wasm, ("ci",), "WebAssembly wasm32 build and all-formats tests"),
+    Check("plugin-packs", check_plugin_packs, ("local", "plugin-packs"), "Format, wasm32 build, clippy, rustdoc, and tests of the plugins/packs workspace"),
     Check("docs-fmt", check_docs_fmt, ("local", "ci", "release"), "weavon fmt --check and AST round-trip on repo docs"),
     Check("ecosystem-tests", check_ecosystem_tests, ("local", "ci", "release", "publish"), "Installer and ecosystem integration tests"),
     Check("bench-results", check_bench_results, ("local", "ci", "measure"), "Benchmark result files: fields, medians, inputs, and a measured commit in the history"),

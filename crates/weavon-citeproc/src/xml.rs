@@ -2,6 +2,7 @@
 //! The parser uses the error text of `xml-conduit` in `tests/replay/parse-errors.txt`.
 
 use std::collections::HashMap;
+use weavon_ast::slicing::EditExt as _;
 
 use weavon_core::shared::show_string;
 use weavon_core::shared::xml_scan::{self, Attributes, Error as ScanError, Kind, Scanner};
@@ -464,7 +465,7 @@ impl<'a> Parser<'a> {
                 .entities
                 .binary_search_by(|(k, _)| k.as_str().cmp(name.as_str()))
             {
-                self.entities.insert(idx, (name, value));
+                self.entities.insert_at(idx, (name, value));
             }
         }
         Ok(())
@@ -473,22 +474,15 @@ impl<'a> Parser<'a> {
     /// A character reference or one of the five predefined entities, or
     /// `None` for a name that the DTD must declare.
     fn simple_reference(&mut self, name: &str) -> Option<Result<String, ValueError>> {
-        if let Some(number) = name.strip_prefix('#') {
-            return Some(
-                char_reference(number)
-                    .map(String::from)
-                    .ok_or(ValueError::Syntax),
-            );
-        }
-        let text = match name {
-            "lt" => "<",
-            "gt" => ">",
-            "amp" => "&",
-            "quot" => "\"",
-            "apos" => "'",
-            _ => return None,
+        let Ok(ch) = xml_scan::predefined_or_char_reference(name)? else {
+            return Some(Err(ValueError::Syntax));
         };
-        Some(self.count(text.len()).map(|()| text.to_owned()))
+        let counted = if name.starts_with('#') {
+            Ok(())
+        } else {
+            self.count(ch.len_utf8())
+        };
+        Some(counted.map(|()| String::from(ch)))
     }
 
     fn count(&mut self, bytes: usize) -> Result<(), ValueError> {
@@ -932,23 +926,6 @@ fn parse_error(contexts: &[&str], message: &str, position: &str) -> XmlError {
     ))
 }
 
-fn char_reference(number: &str) -> Option<char> {
-    let value = match number.strip_prefix('x') {
-        Some(hex) if !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit()) => {
-            u32::from_str_radix(hex, 16).ok()?
-        }
-        Some(_) => return None,
-        None if !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()) => {
-            number.parse().ok()?
-        }
-        None => return None,
-    };
-    // The characters that XML allows (production `Char`).
-    char::from_u32(value).filter(|&c| {
-        matches!(c, '\t' | '\n' | '\r' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..)
-    })
-}
-
 /// The `xml-conduit` position of a byte offset: `LINE:COLUMN (OFFSET)`,
 /// counted in characters.
 fn position(input: &str, byte: usize) -> String {
@@ -961,7 +938,7 @@ fn position(input: &str, byte: usize) -> String {
 
 fn show_name(name: &Name) -> String {
     let maybe = |value: &Option<String>| match value {
-        Some(text) => format!("Just {}", show_string(text)),
+        Some(text) => weavon_ast::join_text!("Just ", show_string(text)),
         None => "Nothing".to_owned(),
     };
     format!(
@@ -978,17 +955,27 @@ fn show_event(event: &ShownEvent) -> String {
             let attributes: Vec<String> = attributes
                 .iter()
                 .map(|(name, value)| {
-                    format!("({},[ContentText {}])", show_name(name), show_string(value))
+                    weavon_ast::join_text!(
+                        "(",
+                        show_name(name),
+                        ",[ContentText ",
+                        show_string(value),
+                        "])"
+                    )
                 })
                 .collect();
-            format!(
-                "EventBeginElement ({}) [{}]",
+            weavon_ast::join_text!(
+                "EventBeginElement (",
                 show_name(name),
-                attributes.join(",")
+                ") [",
+                attributes.join(","),
+                "]"
             )
         }
-        ShownEvent::End(name) => format!("EventEndElement ({})", show_name(name)),
-        ShownEvent::Content(text) => format!("EventContent (ContentText {})", show_string(text)),
+        ShownEvent::End(name) => weavon_ast::join_text!("EventEndElement (", show_name(name), ")"),
+        ShownEvent::Content(text) => {
+            weavon_ast::join_text!("EventContent (ContentText ", show_string(text), ")")
+        }
     }
 }
 

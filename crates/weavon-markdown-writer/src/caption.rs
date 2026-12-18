@@ -2,9 +2,11 @@
 //! figure caption as one list of inlines, with a line break between the
 //! lines that the blocks give.
 
+use crate::Result;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Block, Inline, Row};
+use weavon_core::LogMessage;
 use weavon_core::shared::stringify;
-use weavon_core::{LogMessage, Result};
 use weavon_layout::{Doc, empty, literal};
 
 use crate::W;
@@ -275,7 +277,7 @@ impl W<'_> {
     ) -> Result<Line> {
         let mut trimmed = inlines;
         if trim_leading && matches!(trimmed.first(), Some(Inline::Space | Inline::SoftBreak)) {
-            trimmed = &trimmed[1..];
+            trimmed = trimmed.at(1..);
         }
         if trim_trailing && matches!(trimmed.last(), Some(Inline::Space | Inline::SoftBreak)) {
             trimmed = &trimmed[..trimmed.len() - 1];

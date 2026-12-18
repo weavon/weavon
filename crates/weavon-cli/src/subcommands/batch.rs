@@ -14,6 +14,8 @@
 //! cannot stop it. Two inputs with one output path stop the batch before
 //! any conversion starts.
 
+use crate::CliResult;
+use weavon::ast::slicing::SliceExt as _;
 mod assemble;
 mod book_args;
 mod dep_hash;
@@ -93,7 +95,7 @@ const MAX_DEFAULT_JOBS: usize = 8;
 
 /// Returns `true` for file extensions that a folder walk takes as documents.
 fn is_document_extension(ext: &str) -> bool {
-    matches!(
+    weavon::ast::is_name!(
         ext,
         "adoc"
             | "asciidoc"
@@ -132,7 +134,7 @@ fn is_document_extension(ext: &str) -> bool {
 /// beside a markup source file (for example `notes.html` or `notes.docx`
 /// alongside `notes.md`).
 fn is_rendered_output_extension(ext: &str) -> bool {
-    matches!(
+    weavon::ast::is_name!(
         ext,
         "docx" | "epub" | "htm" | "html" | "odt" | "rtf" | "xhtml"
     )
@@ -146,9 +148,9 @@ fn name_key(name: &str) -> String {
 
 fn relative_stem_key(relative: &str) -> Option<String> {
     let slash = relative.rfind('/').map_or(0, |idx| idx + 1);
-    let name = &relative[slash..];
+    let name = relative.at(slash..);
     let (stem, _) = name.rsplit_once('.')?;
-    Some(name_key(&relative[..slash + stem.len()]))
+    Some(name_key(relative.at(..slash + stem.len())))
 }
 
 /// One file of the batch.
@@ -160,10 +162,15 @@ struct Job {
     relative: String,
 }
 
-/// The result of one file.
-struct Done {
-    error: Option<String>,
-    llms: Option<LlmsEntry>,
+#[derive(Debug)]
+struct BookHashes {
+    output: String,
+    search: Option<String>,
+}
+
+fn write_and_hash(path: &Path, bytes: &[u8]) -> Result<String> {
+    write_bytes_atomic(path, bytes)?;
+    Ok(weavon::shared::sha256_hex(bytes))
 }
 
 /// Resolved destination paths for one book target, pre-validated for
@@ -192,7 +199,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                 "weavon build: option {unsupported} cannot be used with --target.\nTry omitting --target for batch conversion, or set the option in weavon.yaml."
             )));
         }
-        return run_project_build(&cli, loaded);
+        return run_project_build(&cli, loaded).map_err(Into::into);
     }
     if cli.positionals.is_empty()
         && !cli.has_legacy_flags
@@ -200,7 +207,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             .as_ref()
             .is_some_and(|loaded| loaded.config.base.is_multi_target())
     {
-        return run_project_build(&cli, loaded);
+        return run_project_build(&cli, loaded).map_err(Into::into);
     }
     if let Some(loaded) = &loaded
         && !loaded.trust.is_trusted()
@@ -265,11 +272,15 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                 );
             }
             run_conversion_batch_inner(*settings, positional, cli.clean_output, cli.force)
+                .map_err(Into::into)
         }
     }
 }
 
-fn run_project_build(cli: &BookCli, loaded: Option<crate::native::config::Loaded>) -> Result<i32> {
+fn run_project_build(
+    cli: &BookCli,
+    loaded: Option<crate::native::config::Loaded>,
+) -> CliResult<i32> {
     let (mut config, trusted, scripts) = match loaded {
         Some(loaded) => {
             let trusted = loaded.trust.is_trusted();
@@ -283,7 +294,8 @@ fn run_project_build(cli: &BookCli, loaded: Option<crate::native::config::Loaded
             if let Some(profile) = &cli.profile {
                 return Err(crate::opt_err_fmt(format_args!(
                     "--profile {profile} needs a weavon.yaml file."
-                )));
+                ))
+                .into());
             }
             (ResolvedConfig::default(), true, None)
         }
@@ -317,13 +329,15 @@ fn note_summary(
 ) {
     let not_started = total.saturating_sub(done + failed);
     let groups = match not_started {
-        0 => format!("{failed} failed"),
-        _ => format!("{failed} failed, {not_started} not started"),
+        0 => weavon::ast::join_text!(failed, " failed"),
+        _ => weavon::ast::join_text!(failed, " failed, ", not_started, " not started"),
     };
     note(&line(&format!("{done}/{total} {items} ({groups})")));
     if not_started > 0 {
-        note(&format!(
-            "hint: add --keep-going to build the other {items} after a failure"
+        note(&weavon::ast::join_text!(
+            "hint: add --keep-going to build the other ",
+            items,
+            " after a failure"
         ));
     }
 }
@@ -354,7 +368,7 @@ fn run_multi_target_book(
     config: ResolvedConfig,
     trusted: bool,
     scripts: Option<Arc<crate::native::trust::TrustedScripts>>,
-) -> Result<i32> {
+) -> CliResult<i32> {
     let started = Instant::now();
     let project_dir = config
         .config_path
@@ -455,7 +469,7 @@ fn run_multi_target_book(
     let next = AtomicUsize::new(0);
     let stop = AtomicBool::new(false);
     let keep_going = cli.keep_going || config.keep_going.unwrap_or(false);
-    let results: Vec<Mutex<Option<std::result::Result<String, String>>>> =
+    let results: Vec<Mutex<Option<CliResult<()>>>> =
         plans.iter().map(|_| Mutex::new(None)).collect();
     let progress = book_progress_status(cli, plans.len())
         .and_then(|status| crate::terminal::Progress::start(crate::terminal::Kind::Steps, status));
@@ -494,20 +508,19 @@ fn run_multi_target_book(
                 &emitted_asset_urls,
                 persistent_cache.as_deref(),
             )
-            .map_err(|err| err.to_string());
-            if outcome.is_ok() {
-                journal.written(&plan.output_path, None);
+            .map(|hashes| {
+                journal.written(&plan.output_path, None, Some(hashes.output));
                 if let Some(search_path) = &plan.search_path {
-                    journal.written(search_path, None);
+                    journal.written(search_path, None, hashes.search);
                 }
-            }
+            });
             if outcome.is_err() && !keep_going {
                 stop.store(true, Ordering::Relaxed);
             }
             if let Some(progress) = &progress {
                 progress.step(outcome.is_ok());
             }
-            if let Ok(mut slot) = results[index].lock() {
+            if let Ok(mut slot) = results.at(index).lock() {
                 *slot = Some(outcome);
             }
         }
@@ -516,14 +529,11 @@ fn run_multi_target_book(
     run_workers(threads, &worker);
     drop(progress);
 
-    let (built, failed, written_book_outputs) = tally_book_targets(&plans, results);
+    let (built, failed) = tally_book_targets(&plans, results);
     if built > 0 {
         mark_weavon_output_dir(&approved_output_root, Some(&canonical_project_root));
     }
-    for path in &written_book_outputs {
-        record.record_written(path, None);
-    }
-    record.finish();
+    journal.finish(&mut record);
     if let Some(summary) = asset_summary {
         note(&summary);
     }
@@ -544,21 +554,22 @@ fn run_multi_target_book(
 }
 
 /// The chapters of `weavon.yaml`, or else the input files of the command line.
-fn book_chapters(cli: &BookCli, config: &ResolvedConfig) -> Result<Vec<String>> {
+fn book_chapters(cli: &BookCli, config: &ResolvedConfig) -> CliResult<Vec<String>> {
     if !config.chapters.is_empty() {
         if !cli.positionals.is_empty() {
             return Err(crate::opt_err_fmt(format_args!(
                 "weavon build: unexpected input '{}' when 'chapters' is already set in weavon.yaml.\nhint: edit 'chapters' in weavon.yaml, or pass --no-config to build explicit files.",
                 cli.positionals[0]
-            )));
+            )).into());
         }
         Ok(config.chapters.clone())
     } else if !cli.positionals.is_empty() {
         Ok(cli.positionals.clone())
     } else {
-        Err(crate::opt_err(
-            "weavon build: no chapters or input files declared in weavon.yaml.",
-        ))
+        Err(
+            crate::opt_err("weavon build: no chapters or input files declared in weavon.yaml.")
+                .into(),
+        )
     }
 }
 
@@ -570,7 +581,7 @@ fn book_output_root(
     config: &ResolvedConfig,
     project_dir: &str,
     canonical_project_root: &Path,
-) -> Result<(String, PathBuf)> {
+) -> CliResult<(String, PathBuf)> {
     Ok(match &cli.output_dir {
         Some(dir) => {
             let root = resolve_real_path(Path::new(dir))
@@ -612,7 +623,7 @@ fn optimize_book_assets(
     approved_output_root: &Path,
     assembled: &mut Pandoc,
     context: &mut Context,
-) -> Result<(HashSet<String>, Option<String>)> {
+) -> CliResult<(HashSet<String>, Option<String>)> {
     let max_w = cli
         .max_image_width
         .or(config.max_image_width)
@@ -640,38 +651,28 @@ fn optimize_book_assets(
     ))
 }
 
-/// Counts the built and the failed targets, writes a note for each
-/// failure, and gives the outputs that the targets wrote.
 fn tally_book_targets(
     plans: &[TargetPlan],
-    results: Vec<Mutex<Option<std::result::Result<String, String>>>>,
-) -> (usize, usize, Vec<PathBuf>) {
+    results: Vec<Mutex<Option<CliResult<()>>>>,
+) -> (usize, usize) {
     let mut built = 0usize;
     let mut failed = 0usize;
-    let mut written_book_outputs = Vec::new();
     for (plan, slot) in plans.iter().zip(results) {
         match slot.into_inner().ok().flatten() {
-            Some(Ok(_out_path)) => {
-                built += 1;
-                written_book_outputs.push(plan.output_path.clone());
-                if let Some(search_path) = &plan.search_path
-                    && search_path.is_file()
-                {
-                    written_book_outputs.push(search_path.clone());
-                }
-            }
+            Some(Ok(())) => built += 1,
             Some(Err(err)) => {
                 failed += 1;
-                note(&format!(
-                    "target {}: {}",
+                note(&weavon::ast::join_text!(
+                    "target ",
                     plan.target.format,
-                    err.trim_end()
+                    ": ",
+                    err.to_string().trim_end()
                 ));
             }
             None => {}
         }
     }
-    (built, failed, written_book_outputs)
+    (built, failed)
 }
 
 /// The status line of a run of `total` steps. The label is `verb`, then
@@ -698,7 +699,7 @@ fn report_cache_and_summary(
     elapsed_ms: u128,
     output_dir: &str,
     persistent_cache: Option<&PersistentCache>,
-) -> Result<()> {
+) -> CliResult<()> {
     if verbose && let Some(pc) = persistent_cache {
         note(&pc.stats().summary_line());
     }
@@ -788,7 +789,7 @@ fn emit_book_target(
     book_media: &weavon::MediaBag,
     emitted_asset_urls: &HashSet<String>,
     persistent_cache: Option<&PersistentCache>,
-) -> Result<String> {
+) -> CliResult<BookHashes> {
     let target = &plan.target;
     let out_path = &plan.output_path;
     let mut ctx = book_context(
@@ -830,7 +831,7 @@ fn emit_book_target(
 
     let syntax_definitions = load_book_syntax_definitions(target, config, &mut ctx)?;
 
-    match FormatId::from_name(format) {
+    let bytes = match FormatId::from_name(format) {
         Some(FormatId::Pdf) => {
             let mut opts = WriterOptions::default();
             opts.native_features = true;
@@ -882,7 +883,7 @@ fn emit_book_target(
             }
             let bytes = weavon_pdf::write_embedded_pdf_from_writer_options(&doc, &opts, &mut ctx)?;
             note_diagnostics(&ctx);
-            write_bytes_atomic(out_path, &bytes)?;
+            bytes
         }
         Some(FormatId::Html | FormatId::Html5 | FormatId::Html4) => {
             rewrite_book_markdown_links(&mut doc, chapter_anchors);
@@ -899,7 +900,7 @@ fn emit_book_target(
                     reservations,
                 )?;
             }
-            render_html_book(&mut doc, config, plan, cache, syntax_definitions, &mut ctx)?;
+            return render_html_book(&mut doc, config, plan, cache, syntax_definitions, &mut ctx);
         }
         Some(FormatId::Epub | FormatId::Epub3 | FormatId::Epub2) => {
             let epub2 = format == FormatId::Epub2;
@@ -923,8 +924,7 @@ fn emit_book_target(
                 ctx.limits.max_nesting_depth,
             )?);
             apply_writer_css(&mut opts, target, config);
-            let bytes = writer.write(&doc, &opts, &mut ctx)?.into_bytes();
-            write_bytes_atomic(out_path, &bytes)?;
+            writer.write(&doc, &opts, &mut ctx)?.into_bytes()
         }
         _ => {
             let writer = formats::writer_with_mode(format, CompatMode::Native)
@@ -952,11 +952,13 @@ fn emit_book_target(
                 )?);
             }
             apply_writer_css(&mut opts, target, config);
-            let bytes = writer.write(&doc, &opts, &mut ctx)?.into_bytes();
-            write_bytes_atomic(out_path, &bytes)?;
+            writer.write(&doc, &opts, &mut ctx)?.into_bytes()
         }
-    }
-    Ok(out_path.to_string_lossy().into_owned())
+    };
+    Ok(BookHashes {
+        output: write_and_hash(out_path, &bytes)?,
+        search: None,
+    })
 }
 
 fn resolve_book_dir(meta: &weavon::ast::Meta, lang: &str) -> Option<String> {

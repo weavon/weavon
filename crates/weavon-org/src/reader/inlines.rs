@@ -4,6 +4,7 @@ mod latex;
 mod links;
 
 use crate::CrateResult as Result;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Format, Inline, QuoteType, Target, Text};
 use weavon_core::{Error, Extension};
 
@@ -11,6 +12,10 @@ use self::index::{Index, pre_char};
 use self::latex::latex_math;
 use self::links::{bare_uri, org_ref_citation, standard_uri, valid_target};
 use super::{Footnote, Parser};
+
+fn inline_space(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n')
+}
 
 impl Parser<'_> {
     pub(super) fn inlines(&mut self, text: &str, depth: usize) -> Result<Vec<Inline>> {
@@ -27,9 +32,9 @@ impl Parser<'_> {
         let following = text
             .chars()
             .next_back()
-            .filter(|c| c.is_whitespace())
+            .filter(|&c| inline_space(c))
             .or(following);
-        let text = text.trim_matches(char::is_whitespace);
+        let text = text.trim_matches(inline_space);
         let index = Index::new(text, following);
         let mut output = Vec::new();
         let mut plain = Text::default();
@@ -42,9 +47,9 @@ impl Parser<'_> {
             let after = cursor + c.len_utf8();
             let previous = prefix.chars().next_back();
             let pre = previous.is_none_or(pre_char);
-            let recognized = if c.is_whitespace() {
+            let recognized = if inline_space(c) {
                 let mut end = after;
-                while next(text, end).is_some_and(char::is_whitespace) {
+                while next(text, end).is_some_and(inline_space) {
                     end += next(text, end).map_or(0, char::len_utf8);
                 }
                 let newline = text
@@ -207,7 +212,7 @@ impl Parser<'_> {
         if c == '['
             && self.enabled(Extension::Citations)
             && let Some(close) = index.citation(pos)
-            && let Some(cite) = self.citation(&text[pos..=close], depth)?
+            && let Some(cite) = self.citation(text.at(pos..=close), depth)?
         {
             return Ok(token(close + 1, cite));
         }

@@ -1,9 +1,13 @@
 //! The conversion of a document tree to HTML.
 
+use weavon_ast::slicing::CellExt as _;
+use weavon_ast::slicing::EditExt as _;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{
     Attr, Block, Caption, Format, Inline, ListAttributes, ListNumberStyle, MathType, Pandoc,
     QuoteType, Target,
 };
+use weavon_core::shared::IntoText as _;
 use weavon_core::{
     Context, Error, Extension, HighlightMethod, HtmlMathMethod, LogMessage, ObfuscationMethod,
     ReferenceLocation, Result, Text, WrapOption, WriterOptions,
@@ -24,7 +28,7 @@ use weavon_layout::{Doc, Sink, Tape};
 
 use crate::shared::{Dimension, escape_attribute, escape_text_borrowed};
 use weavon_core::shared::{stringify, stringify_blocks};
-use weavon_html_core::{escape_attribute_borrowed, write_words};
+use weavon_html_core::{escape_attribute_borrowed, write_attr_name, write_words};
 
 mod blocks;
 mod inlines;
@@ -38,7 +42,9 @@ use blocks::{
 #[cfg(test)]
 pub(crate) use inlines::MATH_ENVIRONMENTS;
 use inlines::{obfuscate, starts_math_environment};
-use sections::{DivPart, LooseSection, SectionNumber, div_part, holds_a_section_div};
+use sections::{
+    DivPart, LooseSection, SectionCounters, SectionNumber, div_part, holds_a_section_div,
+};
 
 /// Renders a document: through the template of the options, or as an HTML
 /// fragment without a final newline when the options have no template.
@@ -65,9 +71,7 @@ pub(crate) fn write_with_slides(
         None
     };
     let mut writer = Html::new(options, version, context, min_level.unwrap_or(1));
-    if writer.native {
-        writer.taken_note_ids = Some(footnote_like_ids(&doc.blocks));
-    }
+    writer.note_source = &doc.blocks;
     let slides = format.map(|format| Slides {
         format,
         level: options
@@ -94,7 +98,7 @@ pub(crate) fn write_with_slides(
         let untitled = Block::header(
             slides.level,
             Attr::default(),
-            vec![Inline::Str("\0".into())],
+            vec![Inline::Str("\0".into_text())],
         );
         let blocks = slides.prepare(&doc.blocks, &untitled, writer.max_depth)?;
         if options.number_sections && blocks.iter().any(|block| std::ptr::eq(*block, &untitled)) {
@@ -106,11 +110,11 @@ pub(crate) fn write_with_slides(
     }
     // The notes that no section has taken go at the end of the document. A
     // section that does not write its notes drops them (`flush_leaf_section_notes`).
-    writer.end_notes(ReferenceLocation::EndOfDocument, "")?;
+    writer.end_notes(ReferenceLocation::EndOfDocument, &[])?;
     let out = std::mem::replace(&mut writer.out, Sink::recorder());
     let mut out = match (&options.template, template_context.as_mut()) {
         (Some(template), Some(fields)) => {
-            writer.add_writer_fields(fields, &doc.meta, context)?;
+            writer.add_writer_fields(fields, doc, context)?;
             writer.add_slide_fields(fields, context)?;
             if writer.wrote_highlighting
                 && let Some(style) = &options.highlight_style
@@ -199,7 +203,7 @@ pub(crate) fn write_epub_chapter(
         }
         let end = after_open.find(|c: char| c == '>' || c.is_ascii_whitespace() || c == '/');
         let Some(end) = end else { break };
-        match &after_open[..end] {
+        weavon_ast::match_name! { &after_open[..end],
             "math" => chapter.has_math = true,
             "svg" => chapter.has_svg = true,
             "script" => chapter.has_script = true,
@@ -270,9 +274,7 @@ fn render_fragment(
         },
     );
     writer.registry = weavon_highlight::load_registry(options)?;
-    if writer.native {
-        writer.taken_note_ids = Some(footnote_like_ids(blocks));
-    }
+    writer.note_source = blocks;
     let width = match options.wrap_text {
         WrapOption::WrapAuto if !writer.epub() => usize::try_from(options.columns).ok(),
         _ => None,
@@ -280,7 +282,7 @@ fn render_fragment(
     writer.out = output_sink(width, context);
     writer.out.reserve(blocks.len().saturating_mul(64));
     writer.section_blocks(blocks, 0)?;
-    writer.end_notes(ReferenceLocation::EndOfDocument, "")?;
+    writer.end_notes(ReferenceLocation::EndOfDocument, &[])?;
     let out = std::mem::replace(&mut writer.out, Sink::recorder());
     let mut out = finish_output(out, width, context)?;
     out.truncate(out.trim_end_matches('\n').len());
@@ -329,9 +331,9 @@ pub(crate) fn with_forced_live_sink<T>(f: impl FnOnce() -> T) -> T {
     f()
 }
 
-/// Returns the sink of a fragment: it lays the text out at `width` as the
-/// writer writes it, within the output limit and the deadline of the
-/// context. A test build records the text unless `FORCE_LIVE_SINK` is active,
+/// Returns the sink of a fragment. The sink lays the text out at `width` as
+/// the writer writes it, and stops at the output limit, at a cancel, or at
+/// the deadline of the context. A test build records the text unless `FORCE_LIVE_SINK` is active,
 /// so that `finish_output` compares recorded layout against `Doc` while the
 /// caller also checks live `try_fast_line` emission byte-for-byte.
 fn output_sink(width: Option<usize>, context: &Context) -> Sink {
@@ -340,25 +342,24 @@ fn output_sink(width: Option<usize>, context: &Context) -> Sink {
         return Sink::recorder();
     }
     let limit = usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX);
-    Sink::with_deadline(width, limit, context.deadline())
+    Sink::with_stop(width, limit, context.layout_stop())
 }
 
 /// Ends the layout of a fragment from `output_sink`.
 fn finish_output(out: Sink, width: Option<usize>, context: &Context) -> Result<Text> {
     let limit = usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX);
-    let deadline = context.deadline();
     let text = if out.is_recorder() {
         let tape = out.into_tape();
-        let text = tape.render_limited_until(width, limit, deadline);
+        let text = tape.render_limited_with_stop(width, limit, context.layout_stop());
         #[cfg(test)]
-        check_layout(&tape, &text, width, limit, deadline);
+        check_layout(&tape, &text, width, limit, context);
         text
     } else {
         out.finish()
     };
     context.check_deadline()?;
     text.map(Text::from)
-        .ok_or_else(|| Error::App("The HTML output exceeds the output limit.".into()))
+        .ok_or_else(|| Error::App("The HTML output exceeds the output limit.".into_text()))
 }
 
 /// The differential check of the test builds: the streaming sink and the
@@ -369,14 +370,14 @@ fn check_layout(
     text: &Option<String>,
     width: Option<usize>,
     limit: usize,
-    deadline: Option<Instant>,
+    context: &Context,
 ) {
-    let mut live = Sink::with_deadline(width, limit, deadline);
+    let mut live = Sink::with_stop(width, limit, context.layout_stop());
     live.append(tape);
     assert_eq!(&live.finish(), text, "the streaming layout differs");
     let doc = weavon_layout::tape_to_doc(tape);
     assert_eq!(
-        &doc.render_limited_until(width, limit, deadline),
+        &doc.render_limited_with_stop(width, limit, context.layout_stop()),
         text,
         "the streaming layout differs from the layout of the document"
     );
@@ -406,19 +407,21 @@ pub(crate) struct Html<'a> {
     notes: Vec<(usize, Tape)>,
     pending_from: usize,
     /// The counters of the numbered section levels. They start at the offsets.
-    section_numbers: Vec<i64>,
+    section_numbers: SectionCounters,
     /// The number of notes that are in the output already or dropped.
     flushed: usize,
     /// The number of notes sections in the output.
     note_groups: usize,
-    /// The number of block containers around the blocks that the writer
-    /// renders now. A div with the class `section` does not count. Pandoc
-    /// writes the notes for `--reference-location=block` after each block
-    /// with a note at level 0, and after a section at level 1.
-    pub(crate) block_level: usize,
+    /// The number of blocks around the blocks that the writer renders now.
+    /// A section, a div with the class `section`, and the block of a wrapper
+    /// div do not count. Pandoc writes the notes for
+    /// `--reference-location=block` after each block at level 0, and after a
+    /// section at level 1.
+    block_level: usize,
     /// `true` inside a div with the class `csl-entry`: Pandoc writes each
     /// paragraph in it, also in a note, as plain text.
     plain_paragraphs: bool,
+    trailing: Attrs,
     /// `true` when lists get the class `incremental`: with `--incremental`,
     /// or inside a div with the class `incremental`. A div with the class
     /// `nonincremental` and not `incremental` turns it off.
@@ -466,9 +469,8 @@ pub(crate) struct Html<'a> {
     /// `true` in native mode: the writer renders callouts and tracked
     /// changes with their own elements. Compat mode keeps the Pandoc output.
     pub(crate) native: bool,
-    /// In native mode, the identifiers that a notes section must not take:
-    /// those of the document and those of the notes sections so far. Compat
-    /// mode has `None` and keeps the Pandoc identifiers.
+    /// The first notes section checks the identifiers of the entire document.
+    note_source: &'a [Block],
     taken_note_ids: Option<Vec<Text>>,
     /// Reusable buffer for MathML serialization across formulas.
     pub(crate) math_buf: String,
@@ -500,15 +502,19 @@ impl<'a> Html<'a> {
             out: Sink::recorder(),
             notes: Vec::new(),
             pending_from: 0,
-            section_numbers: if matches!(version, Version::Epub2 | Version::Epub3) {
-                Vec::new()
-            } else {
-                options.number_offset.clone()
-            },
+            section_numbers: SectionCounters::new(
+                if matches!(version, Version::Epub2 | Version::Epub3) {
+                    &[]
+                } else {
+                    &options.number_offset
+                },
+                usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX),
+            ),
             flushed: 0,
             note_groups: 0,
             block_level: 0,
             plain_paragraphs: false,
+            trailing: Attrs::new(),
             incremental: options.incremental,
             in_link: false,
             in_cite: false,
@@ -527,6 +533,7 @@ impl<'a> Html<'a> {
             code_blocks: 0,
             wrote_highlighting: false,
             native: options.native_features,
+            note_source: &[],
             taken_note_ids: None,
             math_buf: String::new(),
             code_buf: String::new(),
@@ -571,7 +578,7 @@ impl Html<'_> {
     /// Returns the next depth, or an error when the document is too deep.
     pub(crate) fn enter(&self, depth: usize) -> Result<usize> {
         if depth >= self.max_depth {
-            return Err(Error::App(Text::from(
+            return Err(Error::App(weavon_core::shared::text_from(
                 "The document is nested too deeply for the HTML writer.",
             )));
         }
@@ -635,7 +642,7 @@ impl Html<'_> {
             }
             if !seen.insert(key.as_str()) {
                 self.warnings
-                    .borrow_mut()
+                    .write_ref()
                     .push(LogMessage::DuplicateAttribute(key.clone(), value.clone()));
                 continue;
             }
@@ -649,7 +656,7 @@ impl Html<'_> {
             && !is_html5_attribute(key)
             && !(self.version == Version::Epub3 && key == "epub:type")
         {
-            format!("data-{key}")
+            weavon_ast::join_text!("data-", key)
         } else {
             key.to_owned()
         }
@@ -667,9 +674,9 @@ impl Html<'_> {
     /// Returns the `href` of a link to an identifier in this document.
     pub(crate) fn fragment_href(&self, id: &str) -> String {
         if self.revealjs() {
-            format!("#/{id}")
+            weavon_ast::join_text!("#/", id)
         } else {
-            self.url(&format!("#{}", self.prefixed(id)))
+            self.url(&weavon_ast::join_text!("#", self.prefixed(id)))
         }
     }
 
@@ -677,9 +684,11 @@ impl Html<'_> {
     pub(crate) fn record(&mut self, write: impl FnOnce(&mut Self) -> Result<()>) -> Result<Tape> {
         #[cfg(test)]
         RECORD_CALLS.with(|c| c.set(c.get() + 1));
+        let trailing = std::mem::take(&mut self.trailing);
         self.out.begin();
         let result = write(self);
         let tape = self.out.end();
+        self.trailing = trailing;
         result.map(|()| tape)
     }
 
@@ -692,9 +701,11 @@ impl Html<'_> {
     ) -> Result<Tape> {
         #[cfg(test)]
         RECORD_CALLS.with(|c| c.set(c.get() + 1));
+        let trailing = std::mem::take(&mut self.trailing);
         self.out.begin_with_capacity(events, text);
         let result = write(self);
         let tape = self.out.end();
+        self.trailing = trailing;
         result.map(|()| tape)
     }
 
@@ -718,48 +729,95 @@ impl Html<'_> {
     /// Computes a value with the warnings of the computation kept back, so
     /// that the caller can report them later with `report_later`.
     pub(crate) fn warn_later<T>(&self, compute: impl FnOnce(&Self) -> T) -> (T, Vec<LogMessage>) {
-        let mark = self.warnings.borrow().len();
+        let mark = self.warnings.read_ref().len();
         let value = compute(self);
-        let later = self.warnings.borrow_mut().split_off(mark);
+        let later = self.warnings.write_ref().split_from(mark);
         (value, later)
     }
 
     /// Reports the warnings that `warn_later` kept back.
     pub(crate) fn report_later(&self, later: Vec<LogMessage>) {
         if !later.is_empty() {
-            self.warnings.borrow_mut().extend(later);
+            self.warnings.write_ref().extend(later);
         }
     }
 
     /// Writes the start tag of an element with no attributes.
     pub(crate) fn open_empty(&mut self, name: &str) {
-        weavon_html_core::write_open_empty(&mut self.out, name);
+        if self.trailing.is_empty() {
+            weavon_html_core::write_open_empty(&mut self.out, name);
+        } else {
+            self.tag_owned(name, &[], "\">");
+        }
     }
 
     /// Writes the start tag of an element with borrowed `(key, value)` pairs.
     pub(crate) fn open_str(&mut self, name: &str, attrs: &[(&str, &str)]) {
-        weavon_html_core::write_tag_attrs_str(&mut self.out, name, attrs, "\">");
+        self.tag_str(name, attrs, "\">");
     }
 
     /// Writes the start tag of an element: `<name attr="value">`.
     pub(crate) fn open(&mut self, name: &str, attrs: &[(String, String)]) {
-        weavon_html_core::write_tag_attrs_owned(&mut self.out, name, attrs, "\">");
+        self.tag_owned(name, attrs, "\">");
     }
 
     /// Writes an empty element with borrowed `(key, value)` pairs: `<name attr="value" />`.
     pub(crate) fn void_str(&mut self, name: &str, attrs: &[(&str, &str)]) {
-        weavon_html_core::write_tag_attrs_str(&mut self.out, name, attrs, "\" />");
+        self.tag_str(name, attrs, "\" />");
     }
 
     /// Writes an empty element: `<name attr="value" />`.
     pub(crate) fn void(&mut self, name: &str, attrs: &[(String, String)]) {
-        weavon_html_core::write_tag_attrs_owned(&mut self.out, name, attrs, "\" />");
+        self.tag_owned(name, attrs, "\" />");
+    }
+
+    fn tag_owned(&mut self, name: &str, attrs: &[(String, String)], suffix: &str) {
+        if self.trailing.is_empty() {
+            weavon_html_core::write_tag_attrs_owned(&mut self.out, name, attrs, suffix);
+        } else {
+            let mut all = attrs.to_vec();
+            all.append(&mut self.trailing);
+            weavon_html_core::write_tag_attrs_owned(&mut self.out, name, &all, suffix);
+        }
+    }
+
+    fn tag_str(&mut self, name: &str, attrs: &[(&str, &str)], suffix: &str) {
+        if self.trailing.is_empty() {
+            weavon_html_core::write_tag_attrs_str(&mut self.out, name, attrs, suffix);
+        } else {
+            let attrs: Attrs = attrs
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                .collect();
+            self.tag_owned(name, &attrs, suffix);
+        }
+    }
+
+    /// Writes inline content whose top-level elements take `attrs` after their
+    /// own attributes, as Pandoc writes the plain content of a wrapper div.
+    pub(crate) fn inlines_with(
+        &mut self,
+        inlines: &[Inline],
+        depth: usize,
+        attrs: &Attrs,
+    ) -> Result<()> {
+        if attrs.is_empty() {
+            return self.inlines(inlines, depth);
+        }
+        for inline in inlines {
+            self.trailing.clone_from(attrs);
+            let result = self.inline(inline, depth);
+            self.trailing.clear();
+            result?;
+        }
+        Ok(())
     }
 
     fn tag_start(&mut self, name: &str, attrs: &[(String, String)]) {
         self.out.text_parts(&["<", name]);
         for (key, value) in attrs {
             self.out.space();
+            let key = write_attr_name(&mut self.out, key);
             self.out
                 .text_parts(&[key, "=\"", &escape_attribute_borrowed(value), "\""]);
         }
@@ -920,14 +978,14 @@ fn ascii_references(text: &str) -> String {
         if bytes[i] < 0x80 {
             i += 1;
         } else {
-            out.push_str(&text[start..i]);
-            let ch = text[i..].chars().next().unwrap_or('\0');
+            out.push_str(text.at(start..i));
+            let ch = text.at(i..).chars().next().unwrap_or('\0');
             let _ = write!(out, "&#x{:X};", u32::from(ch));
             i += ch.len_utf8();
             start = i;
         }
     }
-    out.push_str(&text[start..]);
+    out.push_str(text.at(start..));
     out
 }
 
@@ -936,6 +994,7 @@ fn tag_start_escaped(out: &mut Sink, name: &str, attrs: &[(String, String)]) {
     out.text_parts(&["<", name]);
     for (key, value) in attrs {
         out.space();
+        let key = write_attr_name(out, key);
         out.text_parts(&[key, "=\"", value, "\""]);
     }
 }

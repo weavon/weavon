@@ -1,6 +1,7 @@
 //! The instance and the interpreter.
 
 use std::time::Instant;
+use weavon_ast::slicing::CopyExt as _;
 
 use weavon_core::{CancelToken, Context};
 
@@ -8,7 +9,7 @@ use crate::decode::{ConstExpr, FuncType, Mode, Module, Res, memory_op};
 use crate::plugin::PluginIo;
 use crate::validate::{Code, Op};
 use crate::wasi::{HostFn, Wasi};
-use crate::{WasmError, WasmFilterLimits};
+use crate::{Poller, WasmError, WasmFilterLimits};
 
 mod numeric;
 
@@ -113,9 +114,13 @@ impl<'m> Instance<'m> {
         codes: &'m [Code],
         limits: &WasmFilterLimits,
         io: PluginIo<'m>,
+        poller: Poller,
     ) -> Res<Self> {
         let wasi = Wasi::new(&[], &[], &[], 0);
-        Instance::instantiate(module, codes, limits, wasi, Some(io))
+        let mut instance = Instance::instantiate(module, codes, limits, wasi, Some(io))?;
+        instance.cancel = poller.cancel;
+        instance.deadline = poller.deadline;
+        Ok(instance)
     }
 
     fn instantiate(
@@ -599,7 +604,7 @@ impl<'m> Instance<'m> {
             let step = CHUNK.min(len - done);
             let (from, to) = (s + done..s + done + step, d + done..d + done + step);
             if let (Some(to), Some(from)) = (self.memory.get_mut(to), bytes.get(from)) {
-                to.copy_from_slice(from);
+                to.copy_all(from);
             }
             done += step;
             if done < len {
@@ -623,7 +628,7 @@ impl<'m> Instance<'m> {
         ) {
             (Some((s, se)), Some((d, de))) => {
                 if let (Some(to), Some(from)) = (target.get_mut(d..de), items.get(s..se)) {
-                    to.copy_from_slice(from);
+                    to.copy_all(from);
                 }
                 Ok(())
             }
@@ -700,7 +705,7 @@ impl<'m> Instance<'m> {
                 match check_range(dst, len, target.len()) {
                     Some((d, de)) => {
                         if let Some(to) = target.get_mut(d..de) {
-                            to.copy_from_slice(&copied);
+                            to.copy_all(&copied);
                         }
                     }
                     None => return Err(trap("out of bounds table access")),

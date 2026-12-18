@@ -1,8 +1,11 @@
 //! Bidirectional reordering, line break opportunities and script detection.
 
 use std::ops::Range;
+use weavon_ast::slicing::SliceExt as _;
 
 use unicode_bidi::{BidiInfo, Level};
+
+use crate::bidi::Data;
 
 /// The direction of a run of text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -35,7 +38,7 @@ pub fn reorder_bidi(paragraph: &str, base_dir: Option<Direction>) -> Vec<BidiRun
         Direction::Ltr => Level::ltr(),
         Direction::Rtl => Level::rtl(),
     });
-    let info = BidiInfo::new(paragraph, level);
+    let info = BidiInfo::new_with_data_source(&Data, paragraph, level);
     let mut out = Vec::new();
     for para in &info.paragraphs {
         let (levels, runs) = info.visual_runs(para, para.range.clone());
@@ -59,7 +62,7 @@ pub fn reorder_bidi(paragraph: &str, base_dir: Option<Direction>) -> Vec<BidiRun
 /// directional character (UAX #9 rules P2 and P3), defaulting to
 /// [`Direction::Ltr`].
 pub fn paragraph_direction(paragraph: &str) -> Direction {
-    let info = BidiInfo::new(paragraph, None);
+    let info = BidiInfo::new_with_data_source(&Data, paragraph, None);
     info.paragraphs.first().map_or(Direction::Ltr, |para| {
         if para.level.is_rtl() {
             Direction::Rtl
@@ -314,23 +317,23 @@ pub fn line_break_opportunities_with(
             let mut oi = 0usize;
             let mut ei = 0usize;
             while oi < out.len() && ei < extras.len() {
-                if out[oi].offset < extras[ei] {
-                    merged.push(out[oi]);
+                if out.at(oi).offset < extras.copy_at(ei) {
+                    merged.push(out.copy_at(oi));
                     oi += 1;
-                } else if extras[ei] < out[oi].offset {
+                } else if extras.copy_at(ei) < out.at(oi).offset {
                     merged.push(BreakOpportunity {
-                        offset: extras[ei],
+                        offset: extras.copy_at(ei),
                         mandatory: false,
                     });
                     ei += 1;
                 } else {
-                    merged.push(out[oi]);
+                    merged.push(out.copy_at(oi));
                     oi += 1;
                     ei += 1;
                 }
             }
-            merged.extend_from_slice(&out[oi..]);
-            for &offset in &extras[ei..] {
+            merged.extend_from_slice(out.at(oi..));
+            for &offset in extras.at(ei..) {
                 merged.push(BreakOpportunity {
                     offset,
                     mandatory: false,
@@ -342,36 +345,25 @@ pub fn line_break_opportunities_with(
     out
 }
 
-/// The scripts that need a complex shaper (reordering, conjuncts or mark
-/// positioning) that this crate does not have.
-const COMPLEX: &[(u32, u32, &str)] = &[
-    (0x0900, 0x097F, "Devanagari"),
-    (0x0980, 0x09FF, "Bengali"),
-    (0x0A00, 0x0A7F, "Gurmukhi"),
-    (0x0A80, 0x0AFF, "Gujarati"),
-    (0x0B00, 0x0B7F, "Oriya"),
-    (0x0B80, 0x0BFF, "Tamil"),
-    (0x0C00, 0x0C7F, "Telugu"),
-    (0x0C80, 0x0CFF, "Kannada"),
-    (0x0D00, 0x0D7F, "Malayalam"),
-    (0x0D80, 0x0DFF, "Sinhala"),
-    (0x0E00, 0x0E7F, "Thai"),
-    (0x0E80, 0x0EFF, "Lao"),
-    (0x0F00, 0x0FFF, "Tibetan"),
-    (0x1000, 0x109F, "Myanmar"),
-    (0x1780, 0x17FF, "Khmer"),
-    (0x19E0, 0x19FF, "Khmer"),
-    (0xA8E0, 0xA8FF, "Devanagari"),
-    (0xA9E0, 0xA9FF, "Myanmar"),
-    (0xAA60, 0xAA7F, "Myanmar"),
-];
-
 /// Returns the name of the script of `c` if that script needs a complex
 /// shaper (Indic and Southeast Asian scripts), else `None`.
 pub fn needs_complex_shaper(c: char) -> Option<&'static str> {
-    let cp = u32::from(c);
-    COMPLEX
-        .iter()
-        .find(|(lo, hi, _)| (*lo..=*hi).contains(&cp))
-        .map(|(_, _, name)| *name)
+    Some(match u32::from(c) {
+        0x0900..=0x097F | 0xA8E0..=0xA8FF => "Devanagari",
+        0x0980..=0x09FF => "Bengali",
+        0x0A00..=0x0A7F => "Gurmukhi",
+        0x0A80..=0x0AFF => "Gujarati",
+        0x0B00..=0x0B7F => "Oriya",
+        0x0B80..=0x0BFF => "Tamil",
+        0x0C00..=0x0C7F => "Telugu",
+        0x0C80..=0x0CFF => "Kannada",
+        0x0D00..=0x0D7F => "Malayalam",
+        0x0D80..=0x0DFF => "Sinhala",
+        0x0E00..=0x0E7F => "Thai",
+        0x0E80..=0x0EFF => "Lao",
+        0x0F00..=0x0FFF => "Tibetan",
+        0x1000..=0x109F | 0xA9E0..=0xA9FF | 0xAA60..=0xAA7F => "Myanmar",
+        0x1780..=0x17FF | 0x19E0..=0x19FF => "Khmer",
+        _ => return None,
+    })
 }

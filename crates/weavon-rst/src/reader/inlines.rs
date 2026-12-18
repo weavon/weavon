@@ -1,3 +1,5 @@
+use weavon_ast::slicing::EditExt as _;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Citation, CitationMode, Format, Inline, MathType, QuoteType, Target};
 use weavon_core::{Extension, SourcePos};
 
@@ -13,7 +15,7 @@ thread_local! {
 const DELIMITERS: [&str; 7] = ["**", "*", "``", "`", "|", "'", "\""];
 
 fn before(c: Option<char>) -> bool {
-    c.is_none_or(|c| c.is_whitespace() || "-:/'\"<([{\u{2018}\u{201c}\u{2014}".contains(c))
+    c.is_none_or(|c| c.is_whitespace() || "-:/'\"<([{\u{2018}\u{201c}\u{2019}\u{201d}".contains(c))
 }
 
 fn after(c: Option<char>) -> bool {
@@ -37,9 +39,9 @@ fn first(text: &str) -> Option<char> {
 }
 
 fn opening(text: &str, marker: &str) -> bool {
-    text.strip_prefix(marker)
-        .and_then(first)
-        .is_some_and(|c| !c.is_whitespace() && (marker == "``" || Some(c) != first(marker)))
+    text.strip_prefix(marker).and_then(first).is_some_and(|c| {
+        !c.is_whitespace() && (matches!(marker, "``" | "**") || Some(c) != first(marker))
+    })
 }
 
 fn flush(word: &mut String, out: &mut Vec<Inline>) {
@@ -83,19 +85,18 @@ fn closing(text: &str, start: usize, marker: &str) -> Option<usize> {
         #[cfg(test)]
         CLOSER_STEPS.with(|steps| steps.set(steps.get() + 1));
         let i = start + offset;
+        let after_text = prev.is_some_and(|c| !c.is_whitespace());
+        let tail = weavon_core::shared::str_from(text, i).strip_prefix(marker);
+        // Pandoc ends emphasis at the first marker, also after white space.
         if !escaped
-            && (marker == "`" || prev.is_some_and(|c| !c.is_whitespace()))
-            && weavon_core::shared::str_from(text, i)
-                .strip_prefix(marker)
-                .is_some_and(|tail| {
-                    if marker == "|" {
-                        true
-                    } else if marker == "`" {
-                        first(tail).is_none_or(|c| !c.is_alphanumeric())
-                    } else {
-                        after(first(tail))
-                    }
-                })
+            && tail.is_some_and(|tail| {
+                weavon_ast::match_name! { marker,
+                    "*" | "**" => true,
+                    "`" => first(tail).is_none_or(|c| !c.is_alphanumeric()),
+                    "|" => after_text,
+                    _ => after_text && after(first(tail)),
+                }
+            })
         {
             return Some(i);
         }
@@ -140,6 +141,29 @@ pub(super) fn words(text: &str, east_asian: bool) -> Vec<Inline> {
     out
 }
 
+fn emphasis_words(text: &str, east_asian: bool) -> Vec<Inline> {
+    let mut out = words(text, east_asian);
+    while matches!(out.last(), Some(Inline::Space | Inline::SoftBreak)) {
+        out.pop();
+    }
+    out
+}
+
+/// As in the inline builder of Pandoc, an inline joins its content to an
+/// inline of the same kind just before it.
+fn push_joined(out: &mut Vec<Inline>, inline: Inline) {
+    let inline = match (out.last_mut(), inline) {
+        (Some(Inline::Emph(last)), Inline::Emph(more))
+        | (Some(Inline::Strong(last)), Inline::Strong(more))
+        | (Some(Inline::Subscript(last)), Inline::Subscript(more))
+        | (Some(Inline::Superscript(last)), Inline::Superscript(more)) => {
+            return last.extend(more);
+        }
+        (_, inline) => inline,
+    };
+    out.push(inline);
+}
+
 fn wide(c: char) -> bool {
     weavon_layout::real_length(c.encode_utf8(&mut [0; 4])) == 2
 }
@@ -150,7 +174,7 @@ fn uri_end(text: &str) -> Option<usize> {
         .take(16)
         .take_while(u8::is_ascii_alphabetic)
         .count();
-    if !matches!(
+    if !weavon_ast::is_name!(
         text.get(..scheme)?,
         "http" | "https" | "ftp" | "ftps" | "mailto" | "tel" | "news" | "irc" | "file"
     ) || text.as_bytes().get(scheme) != Some(&b':')
@@ -203,7 +227,7 @@ fn email_end(text: &str) -> (Option<usize>, usize) {
 
 fn autolink(label: &str, email: bool) -> Inline {
     let url = if email {
-        format!("mailto:{label}")
+        weavon_ast::join_text!("mailto:", label)
     } else {
         label.to_owned()
     };
@@ -263,7 +287,7 @@ struct ScanState<'a> {
     word: String,
     cursor: usize,
     prev: Option<char>,
-    boundary: bool,
+    markup_can_start: bool,
     role_end: usize,
     email_end_offset: usize,
     name_start: usize,
@@ -292,7 +316,7 @@ impl ScanState<'_> {
             });
         }
         self.cursor += len;
-        self.boundary = true;
+        self.markup_can_start = true;
     }
 
     #[inline(always)]
@@ -314,8 +338,10 @@ impl ScanState<'_> {
     fn push_parsed(&mut self, parsed: Option<(usize, Inline)>, c: char, rest: &str, next: usize) {
         if let Some((len, inline)) = parsed {
             flush(&mut self.word, &mut self.out);
-            self.out.push(inline);
+            push_joined(&mut self.out, inline);
             self.cursor += len;
+            self.markup_can_start = true;
+            return;
         } else if self.smart && rest.starts_with("...") {
             self.word.push('\u{2026}');
             self.cursor += 3;
@@ -331,7 +357,7 @@ impl ScanState<'_> {
             });
             self.cursor = next;
         }
-        self.boundary = false;
+        self.markup_can_start = false;
     }
 
     #[inline(always)]
@@ -369,7 +395,10 @@ impl ScanState<'_> {
 
 impl Parser<'_> {
     pub(super) fn inlines(&mut self, text: &str, pos: &SourcePos) -> Vec<Inline> {
-        let text = text.trim_matches(inline_whitespace);
+        self.untrimmed_inlines(text.trim_matches(inline_whitespace), pos)
+    }
+
+    pub(super) fn untrimmed_inlines(&mut self, text: &str, pos: &SourcePos) -> Vec<Inline> {
         self.scan(text, pos, 0, text.len(), &mut |_| text.len())
     }
 
@@ -412,7 +441,7 @@ impl Parser<'_> {
             word: String::new(),
             cursor: 0,
             prev: None,
-            boundary: true,
+            markup_can_start: true,
             role_end: 0,
             email_end_offset: 0,
             name_start: 0,
@@ -435,7 +464,7 @@ impl Parser<'_> {
                             s.name_start = 0;
                             s.non_name_end = 0;
                         }
-                        s.boundary = true;
+                        s.markup_can_start = true;
                         s.prev = Some(' ');
                         continue;
                     }
@@ -444,15 +473,15 @@ impl Parser<'_> {
                     s.word.push(c);
                     s.cursor = next;
                 }
-                s.boundary = false;
+                s.markup_can_start = false;
             } else {
                 let mut parsed = None;
-                if (s.boundary || before(s.prev)) && c.is_ascii_alphanumeric() {
+                if (s.markup_can_start || before(s.prev)) && c.is_ascii_alphanumeric() {
                     parsed = s.standalone_uri(rest);
                 }
                 if parsed.is_none()
                     && (before(s.prev)
-                        || s.boundary
+                        || s.markup_can_start
                         || matches!(c, ':' | '|')
                         || rest.starts_with("``")
                         || c == '`' && s.prev == Some('`') && s.word.is_empty())
@@ -538,7 +567,7 @@ impl Parser<'_> {
                     continue;
                 }
                 let start = cursor + offset + marker.len();
-                if s.closers[kind] <= start {
+                if s.closers.copy_at(kind) <= start {
                     s.closers[kind] = if kind == 2 {
                         weavon_core::shared::str_from(text, start)
                             .find(marker)
@@ -573,8 +602,8 @@ impl Parser<'_> {
                     continue;
                 }
                 let inline = match kind {
-                    0 => Inline::Strong(words(value, s.ealb)),
-                    1 => Inline::Emph(words(value, s.ealb)),
+                    0 => Inline::Strong(emphasis_words(value, s.ealb)),
+                    1 => Inline::Emph(emphasis_words(value, s.ealb)),
                     2 => Inline::code(
                         Attr::default(),
                         weavon_core::shared::text_owned(value.trim().replace('\n', " ")),
@@ -643,7 +672,7 @@ impl Parser<'_> {
         {
             return None;
         }
-        let name = s.word.split_off(s.name_start);
+        let name = s.word.split_from(s.name_start);
         let label = vec![str_inline(&name)];
         let reference = if len == 2 {
             Reference::Anonymous(label)
@@ -656,8 +685,10 @@ impl Parser<'_> {
     fn internal_target(&mut self, value: &str) -> Inline {
         let label = words(value, self.enabled(Extension::EastAsianLineBreaks));
         let id = weavon_core::shared::auto_identifier(&label, self.options.extensions);
-        self.targets
-            .insert(key(value), super::TargetDef::Url(format!("#{id}")));
+        self.targets.insert(
+            key(value),
+            super::TargetDef::Url(weavon_ast::join_text!("#", id)),
+        );
         Inline::span(attr(id, &[]), label)
     }
 
@@ -731,7 +762,7 @@ impl Parser<'_> {
             ),
             "math" => Inline::Math(MathType::InlineMath, weavon_core::shared::text_from(value)),
             "mark" => Inline::span(attr("", &["mark"]), text()),
-            "RFC" | "PEP" | "rfc-reference" | "pep-reference" if value.parse::<u64>().is_ok() => {
+            "RFC" | "PEP" | "rfc-reference" | "pep-reference" => {
                 let rfc = matches!(base, "RFC" | "rfc-reference");
                 let name = format!("{} {value}", if rfc { "RFC" } else { "PEP" });
                 let url = if rfc {
@@ -763,7 +794,7 @@ impl Parser<'_> {
 }
 
 fn citation(role: &str, value: &str) -> Inline {
-    let mode = match role {
+    let mode = weavon_ast::match_name! { role,
         "cite:t" | "cite:ct" => CitationMode::AuthorInText,
         "cite:year" | "cite:yearpar" => CitationMode::SuppressAuthor,
         _ => CitationMode::NormalCitation,

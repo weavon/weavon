@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::EditExt as _;
 
 pub(super) fn callout_colors(kind: &CalloutKind) -> (Rgb, Rgb) {
     const BLUE: (Rgb, Rgb) = ([0.16, 0.45, 0.85], [0.93, 0.96, 1.0]);
@@ -33,14 +34,14 @@ pub(super) fn div_style_with_base(mut rule: BoxRule, attr: &Attr, body_size: f64
     let mut decls: Vec<(String, String)> = Vec::new();
     for (key, value) in &attr.attributes {
         let lower = key.to_ascii_lowercase();
-        match lower.as_str() {
+        weavon_ast::match_name! { lower.as_str(),
             "style" => decls.extend(css::declarations(value)),
             "dir" => decls.push(("direction".to_owned(), value.to_string())),
             "color" | "background" | "background-color" | "border" | "border-color"
             | "border-width" | "padding" | "border-radius" | "width" | "gap" | "column-gap"
             | "row-gap" => {
                 decls.push((lower.into_string(), value.to_string()));
-            }
+            },
             _ => {}
         }
     }
@@ -141,7 +142,7 @@ impl<'d> Layout<'d, '_> {
             Ok(i) => self.page_strings[i].1.push((page, clean)),
             Err(i) => self
                 .page_strings
-                .insert(i, (name.to_owned(), vec![(page, clean)])),
+                .insert_at(i, (name.to_owned(), vec![(page, clean)])),
         }
     }
 
@@ -191,14 +192,17 @@ impl<'d> Layout<'d, '_> {
         block: &Block,
     ) -> (Option<BreakBefore>, Option<BreakInside>, Option<BreakAfter>) {
         let (before, inside, after) = self.css_block_breaks(block);
-        let Some(format) = self.s.source.block(block) else {
+        let source = &self.s.source;
+        let before = before.or(source.break_before(block).then_some(BreakBefore::Page));
+        let Some(format) = source.block(block) else {
             return (before, inside, after);
         };
         let page_after = format.break_after.then_some(BreakAfter::Page);
         let keep_next = format.keep_next.then_some(BreakAfter::Avoid);
+        let keep_lines = format.keep_lines.then_some(BreakInside::Avoid);
         (
-            before.or(format.break_before.then_some(BreakBefore::Page)),
-            inside,
+            before,
+            inside.or(keep_lines),
             after.or(page_after).or(keep_next),
         )
     }
@@ -287,6 +291,36 @@ impl<'d> Layout<'d, '_> {
         Ok(())
     }
 
+    fn fresh_room(&self) -> f64 {
+        let next_g = self.page_geom(self.page + 1);
+        (next_g.height - next_g.top - next_g.bottom - 2.0 * self.reserved_bottom_pad()).max(1.0)
+    }
+
+    pub(super) fn kept_height(
+        &mut self,
+        blocks: &'d [Block],
+        idx: usize,
+        w: f64,
+        depth: usize,
+    ) -> Result<f64> {
+        let source = &self.s.source;
+        let keeps = |block| source.block(block).filter(|f| f.keep_next).copied();
+        let room = self.fresh_room();
+        let (mut height, mut at) = (0.0, idx);
+        while let Some(next) = blocks.get(at + 1) {
+            let format = blocks.get(at).and_then(keeps);
+            let gap = format.map_or(0.0, |f| f.after);
+            let chained = format.is_some() && keeps(next).is_some() && at + 2 < blocks.len();
+            if !chained || height > room {
+                let (first, _) = self.block_initial_fit_height(next, w, 0.0, depth)?;
+                return Ok(height + gap + first);
+            }
+            height += gap + self.measure_block_height(next, w, depth)?;
+            at += 1;
+        }
+        Ok(height)
+    }
+
     /// Moves to a fresh page when `full_height` does not fit in the remaining
     /// space on the current page AND DOES fit on a fresh page. Blocks taller
     /// than a full page render normally without causing infinite page breaks.
@@ -299,11 +333,7 @@ impl<'d> Layout<'d, '_> {
         if full_height <= avail + 0.01 {
             return Ok(());
         }
-        let next_g = self.page_geom(self.page + 1);
-        let fresh_room =
-            (next_g.height - next_g.top - next_g.bottom - 2.0 * self.reserved_bottom_pad())
-                .max(1.0);
-        if full_height <= fresh_room + 0.01 {
+        if full_height <= self.fresh_room() + 0.01 {
             self.new_page()?;
             self.pending_gap = 0.0;
         }

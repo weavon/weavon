@@ -1,0 +1,26 @@
+[package]
+name = "weavon-cos"
+description = "Bounded random-access reader and incremental writer of PDF objects"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+
+[features]
+default = ["document"]
+document = ["dep:weavon-core", "dep:flate2"]
+
+[dependencies]
+weavon-core = { workspace = true, optional = true }
+flate2 = { workspace = true, optional = true }
+
+[[test]]
+name = "cos"
+path = "tests/cos/main.rs"
+required-features = ["document"]
+
+[lints]
+workspace = true

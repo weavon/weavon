@@ -3,6 +3,8 @@
     reason = "`NativeHost` makes the real file system, environment and process calls"
 )]
 
+use weavon_ast::slicing::SliceExt as _;
+
 use std::io;
 use std::sync::OnceLock;
 
@@ -83,7 +85,7 @@ pub(super) fn path_text(path: &std::path::Path) -> io::Result<Text> {
     path.to_str().map(Text::from).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("{}: the path is not UTF-8", path.display()),
+            weavon_ast::join_text!(path.display(), ": the path is not UTF-8"),
         )
     })
 }
@@ -245,29 +247,21 @@ fn map_windows_dir_error(path: &str, error: io::Error) -> io::Error {
 pub struct NativeHost;
 
 impl Host for NativeHost {
+    /// Returns `count` bytes from the random number generator of the
+    /// operating system.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the operating system gives no random bytes. On a target
+    /// other than Unix and Windows, panics when `count` is not zero.
+    #[expect(
+        clippy::panic,
+        reason = "the method has no error result, and weak bytes must not take the place of random bytes"
+    )]
     fn random_bytes(&mut self, count: usize) -> Vec<u8> {
-        use std::hash::{BuildHasher, RandomState};
-
         let mut bytes = vec![0; count];
-        if bytes.is_empty() {
-            return bytes;
-        }
-        #[cfg(unix)]
-        {
-            use std::io::Read;
-            if std::fs::File::open("/dev/urandom")
-                .and_then(|mut source| source.read_exact(&mut bytes))
-                .is_ok()
-            {
-                return bytes;
-            }
-        }
-        // Use the standard library's randomized hash seed if the device is unavailable.
-        let seed = RandomState::new();
-        for (index, chunk) in bytes.chunks_mut(8).enumerate() {
-            for (d, s) in chunk.iter_mut().zip(seed.hash_one(index).to_ne_bytes()) {
-                *d = s;
-            }
+        if let Err(error) = fill_random(&mut bytes) {
+            panic!("weavon: the operating system gave no random bytes ({error})");
         }
         bytes
     }
@@ -511,7 +505,7 @@ impl Host for NativeHost {
         if !is_plain_file_name(template) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                format!("{template}: the template is not a plain file name"),
+                weavon_ast::join_text!(template, ": the template is not a plain file name"),
             ));
         }
         #[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix sets a mode"))]
@@ -535,13 +529,30 @@ impl Host for NativeHost {
     }
 }
 
+#[cfg(any(unix, windows))]
+fn fill_random(bytes: &mut [u8]) -> std::result::Result<(), getrandom::Error> {
+    getrandom::fill(bytes)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn fill_random(bytes: &mut [u8]) -> std::result::Result<(), &'static str> {
+    if bytes.is_empty() {
+        Ok(())
+    } else {
+        Err("random bytes need Unix or Windows")
+    }
+}
+
 /// Returns the body and the content type of a successful response, or an
 /// HTTP error with the status.
 pub(super) fn success_body(url: &str, response: FetchResponse) -> Result<(Vec<u8>, Option<Text>)> {
     if response.is_success() {
         Ok((response.body, response.content_type))
     } else {
-        Err(http_error(url, format!("HTTP status {}", response.status)))
+        Err(http_error(
+            url,
+            weavon_ast::join_text!("HTTP status ", response.status),
+        ))
     }
 }
 
@@ -551,7 +562,7 @@ pub(super) fn check_environment_change(name: &str, value: Option<&str>) -> io::R
     if name.is_empty() || name.contains(['=', '\0']) || value.is_some_and(|v| v.contains('\0')) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("{name}: not a valid environment variable"),
+            weavon_ast::join_text!(name, ": not a valid environment variable"),
         ));
     }
     Ok(())
@@ -753,11 +764,11 @@ fn read_process_pipe(
                     if new_len > limit {
                         return Err(io::Error::new(
                             io::ErrorKind::FileTooLarge,
-                            format!("{name} exceeds {limit} bytes."),
+                            weavon_ast::join_text!(name, " exceeds ", limit, " bytes."),
                         ));
                     }
                 }
-                bytes.extend_from_slice(&chunk[..n]);
+                bytes.extend_from_slice(chunk.at(..n));
             }
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             Err(error) => return Err(error),

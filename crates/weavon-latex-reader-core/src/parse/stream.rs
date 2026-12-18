@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
 
 /// The state of the guard of one parser loop: the consumed count at the
 /// start of its last round.
@@ -27,7 +28,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     pub fn tok_text_cow(&self, tok: &Tok) -> std::borrow::Cow<'a, str> {
         if tok.span.is_source() {
             let start = tok.span.byte_start();
-            std::borrow::Cow::Borrowed(&self.input[start..start + tok.span.len()])
+            std::borrow::Cow::Borrowed(self.input.at(start..start + tok.span.len()))
         } else {
             std::borrow::Cow::Owned(tok.text(self.input, &self.pool).to_owned())
         }
@@ -40,12 +41,12 @@ impl<'a, 'c> Parser<'a, 'c> {
 
     #[inline]
     pub fn tok_word_cow(&self, tok: &Tok) -> Option<std::borrow::Cow<'a, str>> {
-        if tok.kind() != Kind::Word {
+        if tok.tag() != KindTag::Word {
             return None;
         }
         if tok.span.is_source() {
             let start = tok.span.byte_start();
-            let text = &self.input[start..start + tok.span.len()];
+            let text = self.input.at(start..start + tok.span.len());
             Some(std::borrow::Cow::Borrowed(
                 text.strip_prefix('\\').unwrap_or(text),
             ))
@@ -316,20 +317,11 @@ impl<'a, 'c> Parser<'a, 'c> {
         if !self.branches.is_empty() {
             index_map.push(expanded.len());
             let at = |i: usize| index_map.get(i).copied().unwrap_or(expanded.len());
-            self.branches = std::mem::take(&mut self.branches)
-                .into_iter()
-                .map(|(start, b)| {
-                    let parent = b.parent.map(at);
-                    (
-                        at(start),
-                        crate::parse::Branch {
-                            end: at(b.end),
-                            parent,
-                            ..b
-                        },
-                    )
-                })
-                .collect();
+            for (start, mut branch) in std::mem::take(&mut self.branches) {
+                branch.parent = branch.parent.map(at);
+                branch.end = at(branch.end);
+                self.branches.insert(at(start), branch);
+            }
         }
         self.tokens = expanded;
         self.position = new_pos;
@@ -483,6 +475,16 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.environments.end_groups(level);
         self.flags.end_groups(level);
         self.toggles.end_groups(level);
+        result
+    }
+
+    /// Runs a rule at the start of a group as if it came before the group,
+    /// so that its local definitions stay after the group ends.
+    pub fn before_group<T>(&mut self, run: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let level = self.group_level;
+        self.group_level = level.saturating_sub(1);
+        let result = run(self);
+        self.group_level = level;
         result
     }
 
@@ -682,14 +684,14 @@ pub fn match_environments(tokens: &[Tok], input: &str, pool: &TextPool) -> HashS
     let mut open: HashMap<Text, Vec<usize>> = HashMap::new();
     let mut closed = HashSet::new();
     for (index, tok) in tokens.iter().enumerate() {
-        if tok.kind() != Kind::Word {
+        if tok.tag() != KindTag::Word {
             continue;
         }
         let begins = tok.is_word("begin", input, pool);
         if !begins && !tok.is_word("end", input, pool) {
             continue;
         }
-        let Some(name) = name_in(tokens[index + 1..].iter().take(64), input, pool) else {
+        let Some(name) = name_in(tokens.at(index + 1..).iter().take(64), input, pool) else {
             continue;
         };
         let stack = open.entry(name).or_default();
@@ -840,12 +842,12 @@ pub fn offset_line_column_in(
 }
 
 pub fn after_document(tokens: &[Tok], input: &str, pool: &TextPool) -> Option<usize> {
-    let first = tokens.iter().position(|tok| tok.kind() != Kind::Space)?;
+    let first = tokens.iter().position(|tok| tok.tag() != KindTag::Space)?;
     match tokens.get(first..first + 3)? {
         [open, name, close]
-            if open.kind() == Kind::Open
+            if open.tag() == KindTag::Open
                 && name.text(input, pool) == "document"
-                && close.kind() == Kind::Close =>
+                && close.tag() == KindTag::Close =>
         {
             Some(first + 3)
         }

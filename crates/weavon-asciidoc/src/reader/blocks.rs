@@ -1,9 +1,11 @@
 use std::path::Path;
 use weavon_ast::SortCold as _;
+use weavon_ast::slicing::EditExt as _;
+use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
 use weavon_ast::{Attr, Block, Caption, Inline, ListAttributes, MathType};
-use weavon_core::{Error, shared};
+use weavon_core::{CompatMode, Error, shared};
 
 use super::{State, attrs, include_key};
 
@@ -39,7 +41,7 @@ impl State<'_> {
             if self.attribute_entry(lines, &mut i) {
                 continue;
             }
-            let attributes = pending(lines, &mut i);
+            let attributes = pending(lines, &mut i, self.context.compat_mode());
             if i >= lines.len() {
                 break;
             }
@@ -129,7 +131,7 @@ impl State<'_> {
                 if !content.is_empty() {
                     content.push('\n');
                 }
-                if matches!(attributes.style(), "latexmath" | "asciimath" | "stem") {
+                if weavon_ast::is_name!(attributes.style(), "latexmath" | "asciimath" | "stem") {
                     vec![Block::Para(vec![Inline::Math(
                         MathType::DisplayMath,
                         content.into(),
@@ -187,7 +189,7 @@ impl State<'_> {
         mut attributes: attrs::Attributes<'_>,
         output: &mut Vec<Block>,
     ) -> Result<()> {
-        let line = lines[*i];
+        let line = lines.copy_at(*i);
         let text = line.trim_end();
         let sections_allowed = !matches!(sections, Sections::Restricted);
         if sections_allowed && let Some((level, heading)) = heading(text) {
@@ -229,6 +231,23 @@ impl State<'_> {
             for field in named {
                 attributes.parse(field);
             }
+            if attributes.attr.id.is_empty()
+                && let Some(anchor) = attributes.anchor
+            {
+                let (id, label) = anchor
+                    .split_once(',')
+                    .map_or((anchor, None), |(id, label)| (id, Some(label)));
+                if !id.is_empty()
+                    && !id.contains(char::is_whitespace)
+                    && (label.is_none() || self.context.compat_mode().is_native())
+                {
+                    attributes.attr.id = weavon_core::shared::text_from(id);
+                    if let Some(label) = label {
+                        let label = self.inlines(label.trim(), depth + 1)?;
+                        self.define_label(id, label);
+                    }
+                }
+            }
             attributes.attr.attributes.sort_cold();
             attributes.title = None;
             output.extend(self.with_title(attributes, vec![figure], depth)?);
@@ -236,7 +255,7 @@ impl State<'_> {
             return Ok(());
         }
         if let Some((marker, language)) = code_fence(text)
-            && !matches!(attributes.style(), "source" | "literal" | "listing")
+            && !weavon_ast::is_name!(attributes.style(), "source" | "literal" | "listing")
         {
             let (_, lines) = take_fence(lines, i, marker);
             let mut attr = Attr::default();
@@ -311,7 +330,7 @@ impl State<'_> {
             return Ok(());
         }
         if text.starts_with([' ', '\t']) && !text.trim().is_empty()
-            || matches!(attributes.style(), "source" | "literal" | "listing")
+            || weavon_ast::is_name!(attributes.style(), "source" | "literal" | "listing")
         {
             return self.literal_paragraph(lines, i, path, depth, attributes, output);
         }
@@ -470,9 +489,10 @@ impl State<'_> {
         let conditional = ["ifdef::", "ifndef::", "ifeval::"]
             .iter()
             .any(|prefix| line.starts_with(prefix));
+        let mode = self.context.compat_mode();
         while lines
             .get(*i)
-            .is_some_and(|line| !interrupt(line, sections_allowed && !conditional))
+            .is_some_and(|line| !interrupt(line, sections_allowed && !conditional, mode))
         {
             *i += 1;
         }
@@ -562,7 +582,7 @@ impl State<'_> {
         if attr.is_empty() && title.is_none() {
             return Ok(blocks);
         }
-        attr.attributes.insert(
+        attr.attributes.insert_at(
             0,
             (
                 weavon_core::shared::text_from("wrapper"),
@@ -582,7 +602,7 @@ impl State<'_> {
         depth: usize,
     ) -> Result<Vec<Block>> {
         if let Some(title) = title {
-            blocks.insert(
+            blocks.insert_at(
                 0,
                 Block::div(
                     Attr::new("", vec![weavon_core::shared::text_from("title")], vec![]),
@@ -646,7 +666,8 @@ impl State<'_> {
     ) -> Block {
         let mut attr = attributes.attr.clone();
         if let Some(style) = attributes.position.first().filter(|value| {
-            !value.is_empty() && !matches!(value.as_str(), "source" | "listing" | "literal")
+            !value.is_empty()
+                && !weavon_ast::is_name!(value.as_str(), "source" | "listing" | "literal")
         }) {
             attr.classes
                 .insert(0, weavon_core::shared::text_from(style.as_str()));
@@ -701,12 +722,16 @@ fn heading(line: &str) -> Option<(usize, &str)> {
     (!title.is_empty()).then_some((count - 1, title))
 }
 
-fn pending<'a>(lines: &[&'a str], i: &mut usize) -> attrs::Attributes<'a> {
+/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads an anchor line
+/// that ends in a space as text.
+fn pending<'a>(lines: &[&'a str], i: &mut usize, mode: CompatMode) -> attrs::Attributes<'a> {
     let mut attributes = attrs::Attributes::default();
-    while let Some(text) = lines.get(*i).map(|line| line.trim_end()) {
+    while let Some(&line) = lines.get(*i) {
+        let text = line.trim_end();
         if let Some(value) = text
             .strip_prefix("[[")
             .and_then(|value| value.strip_suffix("]]"))
+            .filter(|_| mode.is_native() || text.len() == line.len())
         {
             attributes.anchor = Some(value);
         } else if let Some(value) = attribute_line(text) {
@@ -793,30 +818,33 @@ fn take_fence<'a, 'b>(lines: &'a [&'b str], i: &mut usize, fence: &str) -> (usiz
 
 fn horizontal(line: &str) -> bool {
     (line.len() >= 3 && line.bytes().all(|ch| ch == b'\''))
-        || matches!(line, "---" | "***" | "- - -" | "* * *" | "_ _ _")
+        || weavon_ast::is_name!(line, "---" | "***" | "- - -" | "* * *" | "_ _ _")
 }
 
-fn interrupt(line: &str, sections: bool) -> bool {
+/// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> continues the text
+/// over heading, anchor, title and block macro lines.
+fn interrupt(line: &str, sections: bool, mode: CompatMode) -> bool {
     let text = line.trim_end();
     text.trim().is_empty()
-        || sections && heading(text).is_some()
         || fence(text).is_some()
         || horizontal(text)
         || code_fence(text).is_some()
         || text == "<<<"
         || attribute_line(text).is_some()
-        || text.starts_with("[[") && text.ends_with("]]")
-        || title_line(text).is_some()
         || marker(text).is_some()
         || definition(text).is_some()
         || attrs::macro_args(text, "include::").is_some_and(|(_, value)| value.is_empty())
-        || ["image::", "video::", "audio::", "toc::"]
-            .into_iter()
-            .any(|name| attrs::macro_args(text, name).is_some())
+        || mode.is_native()
+            && (sections && heading(text).is_some()
+                || text.starts_with("[[") && text.ends_with("]]")
+                || title_line(text).is_some()
+                || ["image::", "video::", "audio::", "toc::"]
+                    .into_iter()
+                    .any(|name| attrs::macro_args(text, name).is_some()))
 }
 
 fn admonition(style: &str) -> Option<&'static str> {
-    Some(match style {
+    Some(weavon_ast::match_name! { style,
         "NOTE" => "Note",
         "TIP" => "Tip",
         "IMPORTANT" => "Important",

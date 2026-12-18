@@ -7,6 +7,7 @@
 //! entries and all other compression methods.
 
 use std::fmt;
+use weavon_core::shared::IntoText;
 
 use weavon_ast::Text;
 use weavon_core::{CompatMode, Error, Limits};
@@ -318,8 +319,10 @@ impl ArchiveOpenError {
             return None;
         }
         let message = match self {
-            ArchiveOpenError::Truncated => format!(
-                "The {format} file is cut off. Its ZIP archive has no end-of-central-directory record, so the archive is incomplete and invalid. Get a complete copy of the file and convert it again."
+            ArchiveOpenError::Truncated => weavon_ast::join_text!(
+                "The ",
+                format,
+                " file is cut off. Its ZIP archive has no end-of-central-directory record, so the archive is incomplete and invalid. Get a complete copy of the file and convert it again."
             ),
             ArchiveOpenError::CompoundFile(CompoundFile::Encrypted) => format!(
                 "The {format} file is encrypted with a password. It is an encrypted OLE compound file, not a ZIP archive, so Weavon cannot read it. Open it in {} and save it with no password.",
@@ -331,7 +334,7 @@ impl ArchiveOpenError {
             ),
             _ => return None,
         };
-        Some(Error::Parse(message.into()))
+        Some(Error::Parse(message.into_text()))
     }
 
     /// Returns the error for a reference document `name` whose archive does
@@ -344,12 +347,12 @@ impl ArchiveOpenError {
             Some(Error::Parse(refusal)) => refusal.to_string(),
             _ => self.to_string(),
         };
-        Error::Parse(format!("Could not parse reference-doc {name:?}: {cause}").into())
+        Error::Parse(format!("Could not parse reference-doc {name:?}: {cause}").into_text())
     }
 }
 
 fn office_program(format: &str) -> &'static str {
-    match format {
+    weavon_ast::match_name! { format,
         "DOCX" => "Microsoft Word",
         "PPTX" => "Microsoft PowerPoint",
         "XLSX" => "Microsoft Excel",
@@ -365,8 +368,8 @@ fn corrupt(name: &str, detail: impl AsRef<str>) -> ArchiveError {
 #[inline(never)]
 fn corrupt_str(name: &str, detail: &str) -> ArchiveError {
     ArchiveError::Corrupt {
-        name: name.into(),
-        detail: detail.into(),
+        name: name.into_text(),
+        detail: detail.into_text(),
     }
 }
 
@@ -378,7 +381,7 @@ fn write_error(detail: impl AsRef<str>) -> ArchiveError {
 #[inline(never)]
 fn write_error_str(detail: &str) -> ArchiveError {
     ArchiveError::Write {
-        detail: detail.into(),
+        detail: detail.into_text(),
     }
 }
 

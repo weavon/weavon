@@ -84,7 +84,7 @@ the repository; the behaviour was found with the oracle.
 | HTML entity table | `commonmark` 0.3.1 of `commonmark-hs` | BSD-3-Clause | Data | `crates/weavon-core/src/shared/tables.rs` | ADR 7 |
 | ASCII table of CommonMark identifiers | `commonmark-extensions` 0.2.7.3 | BSD-3-Clause | Data | same file | ADR 7 |
 | Emoji tables | `emojis` 0.1.5; GitHub `gemoji` data | BSD-3-Clause; MIT | Data | same file; `crates/weavon-layout-core/src/tables.rs` | ADR 7 |
-| Character classes, decompositions, NFC tables | Unicode Character Database 15.1.0, 16.0.0, 18.0.0 | Unicode-3.0 | Generated tables | `crates/weavon-core/src/shared/`, `crates/weavon-ast/src/json/categories.rs`, `crates/weavon-ast-core/src/ucd.rs`, `crates/weavon-ast-core/src/case_fold.rs` | ADR 7 |
+| Character classes, decompositions, NFC tables, NFKC_Casefold table, compatibility decompositions | Unicode Character Database 15.1.0, 16.0.0, 18.0.0 | Unicode-3.0 | Generated tables | `crates/weavon-core/src/shared/`, `crates/weavon-ast/src/json/categories.rs`, `crates/weavon-ast-core/src/ucd.rs`, `crates/weavon-ast-core/src/case_fold.rs`, `crates/weavon-index/src/fold_table.rs`, `crates/weavon-pdf/src/reader/decrypt/compat.bin` | ADR 7 |
 | JSON error texts | `aeson` 2.2 | BSD-3-Clause | Observed | `crates/weavon-ast/src/json/` | none (no reuse) |
 | Layout rules of the native writer | `pretty-show` 1.10, `pretty` 1.1.3 | MIT; BSD-3-Clause | Observed | `crates/weavon-native` | none (no reuse) |
 | Default abbreviation list | none: 76 entries found with 3,926,072 oracle probes | not applicable | Observed | `crates/weavon-core/src/shared/` | none (no reuse) |
@@ -119,7 +119,7 @@ The versions below come from [`Cargo.lock`](../Cargo.lock).
 | --- | --- | --- | --- | --- |
 | `mlua`, `mlua-sys` | 0.12.2, 0.13.0 | MIT | Run time on native targets | `weavon-lua` (ADR 11) |
 | `zip` | 9.5.0 | MIT | Test tool | `weavon-harness` (ADR 9) |
-| `flate2` | 1.1.11 | MIT OR Apache-2.0 | Run time | `weavon-embed` for gzip decoding, and through `zip` (ADR 9) |
+| `flate2` | 1.1.11 | MIT OR Apache-2.0 | Run time | `weavon-embed` for gzip decoding, `weavon-index` for the CRC-32 of the index file, and through `zip` (ADR 9) |
 | `zlib-rs` | 0.6.8 | Zlib | Run time | Through `flate2` (ADR 9) |
 | `nix` | 0.31.3 | MIT | Run time and tests on Unix | `weavon-core` (features `fs`, `mount`, `signal`, `time` and `user`). Tests in `weavon-native`, `weavon-citeproc`, and `weavon-org`. |
 | `serde` | 1.0.230 | MIT OR Apache-2.0 | Run time and test tool | `weavon-cli`, `weavon-highlight`, `weavon-ipynb`, `weavon-server`, and `weavon-harness` |
@@ -130,7 +130,7 @@ The versions below come from [`Cargo.lock`](../Cargo.lock).
 | `ttf-parser` | 0.25.1 | MIT OR Apache-2.0 | Tests | `weavon-font` (independent outline reader for the CFF subset tests; ADR 38) |
 | `exacl`, `uuid` | 0.13.0, see `Cargo.lock` | MIT; Apache-2.0 OR MIT | Run time on macOS | `weavon-core` reads the ACL of each entry of the path of a trusted program (ADR 39) |
 | `cpu-time`, `winapi` | 1.0.0, 0.3.9 | MIT OR Apache-2.0 | Run time on Windows | `weavon-core` reads the processor time of the process with `GetProcessTimes` (ADR 18) |
-| `getrandom` | 0.4.3 | MIT OR Apache-2.0 | Run time | `weavon-cli` fills the boundary token of `--envelope` from the random number generator of the operating system (ADR 44) |
+| `getrandom` | 0.4.3 | MIT OR Apache-2.0 | Run time | `weavon-cli` fills the boundary token of `--envelope` from the random number generator of the operating system (ADR 44). `NativeHost::random_bytes` of `weavon-core` reads the same generator on Unix and Windows (ADR 45). |
 | `rustix`, `linux-raw-sys` | 1.1.6, 0.12 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | Run time on Linux, and `rustix` on Unix | `weavon-core` reads the extended attribute `system.posix_acl_access` of each entry of the path of a trusted program (ADR 39). `weavon-cli` reads the size of the terminal with `termios::tcgetwinsize` (ADR 42). |
 
 ## Candidates to study

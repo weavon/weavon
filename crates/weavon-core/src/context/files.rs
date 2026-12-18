@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use weavon_ast::SortCold as _;
+use weavon_ast::slicing::SliceExt as _;
 
 use weavon_ast::Text;
 
@@ -15,7 +16,7 @@ use super::{Host, PathKind, Timestamp};
 pub(super) fn too_large(max_bytes: usize) -> io::Error {
     io::Error::new(
         io::ErrorKind::FileTooLarge,
-        format!("the file is larger than {max_bytes} bytes"),
+        weavon_ast::join_text!("the file is larger than ", max_bytes, " bytes"),
     )
 }
 
@@ -24,7 +25,7 @@ pub(super) fn too_large(max_bytes: usize) -> io::Error {
 /// an ASCII control character.
 pub(super) fn is_plain_file_name(name: &str) -> bool {
     let mut components = Path::new(name).components();
-    !matches!(name, "" | "." | "..")
+    !weavon_ast::is_name!(name, "" | "." | "..")
         && !name
             .bytes()
             .any(|b| matches!(b, b'/' | b'\\' | b':') || b.is_ascii_control())
@@ -51,12 +52,12 @@ pub(super) fn is_windows_device_name(segment: &str) -> bool {
     let stem = segment.split('.').next().unwrap_or_default();
     let stem = stem.trim_end_matches(' ').to_ascii_uppercase();
     let port_number = |rest: &str| {
-        matches!(
+        weavon_ast::is_name!(
             rest,
             "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "\u{b9}" | "\u{b2}" | "\u{b3}"
         )
     };
-    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+    weavon_ast::is_name!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
         || stem
             .strip_prefix("COM")
             .or_else(|| stem.strip_prefix("LPT"))
@@ -73,7 +74,7 @@ pub(super) fn validate_relative_media_path(rel_path: &str) -> io::Result<(&str, 
     {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("unsafe media extraction path: {rel_path}"),
+            weavon_ast::join_text!("unsafe media extraction path: ", rel_path),
         ));
     }
     Ok((filename, dirs))
@@ -169,7 +170,7 @@ pub fn write_real_media_file(root_dir: &str, rel_path: &str, contents: &[u8]) ->
             Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
-                    format!("{root}: refuses to follow symlink or non-directory"),
+                    weavon_ast::join_text!(root, ": refuses to follow symlink or non-directory"),
                 ));
             }
             Ok(_) => {}
@@ -185,9 +186,9 @@ pub fn write_real_media_file(root_dir: &str, rel_path: &str, contents: &[u8]) ->
                 Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidInput,
-                        format!(
-                            "{}: refuses to follow symlink or non-directory",
-                            cur.display()
+                        weavon_ast::join_text!(
+                            cur.display(),
+                            ": refuses to follow symlink or non-directory"
                         ),
                     ));
                 }
@@ -223,7 +224,7 @@ pub fn write_real_media_file(root_dir: &str, rel_path: &str, contents: &[u8]) ->
     }
 }
 
-#[cfg(any(not(unix), test))]
+#[cfg(any(not(any(unix, windows)), test))]
 pub(super) fn check_nofollow_symlink_metadata(
     path: &Path,
     sym_meta: &std::fs::Metadata,
@@ -231,19 +232,19 @@ pub(super) fn check_nofollow_symlink_metadata(
     if sym_meta.file_type().is_symlink() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("{}: not a regular file", path.display()),
+            weavon_ast::join_text!(path.display(), ": not a regular file"),
         ));
     }
     if sym_meta.is_dir() {
         return Err(io::Error::new(
             io::ErrorKind::IsADirectory,
-            format!("{}: is a directory", path.display()),
+            weavon_ast::join_text!(path.display(), ": is a directory"),
         ));
     }
     if !sym_meta.file_type().is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("{}: not a regular file", path.display()),
+            weavon_ast::join_text!(path.display(), ": not a regular file"),
         ));
     }
     Ok(())
@@ -255,12 +256,34 @@ pub(super) fn check_nofollow_symlink_metadata(
 /// On Unix, opens with `O_NOFOLLOW | O_NONBLOCK` (with macOS APFS `ENOATTR`
 /// retry/fallback for confirmed non-symlink regular files) and checks
 /// `file.metadata()?.is_file()` on the opened descriptor before returning it.
-/// On non-Unix, verifies `symlink_metadata(path)` is a non-symlink regular file
-/// and re-verifies `file.metadata()?.is_file()` on the opened handle.
+/// On Windows, opens a final reparse point itself with
+/// `FILE_FLAG_OPEN_REPARSE_POINT` and refuses the handle when it has
+/// `FILE_ATTRIBUTE_REPARSE_POINT`, so a link swapped in after a check is never
+/// followed. Elsewhere, verifies `symlink_metadata(path)` is a non-symlink
+/// regular file before the open. Each platform then re-verifies
+/// `file.metadata()?.is_file()` on the opened handle.
 pub fn open_regular_nofollow(path: &Path) -> io::Result<std::fs::File> {
     #[cfg(unix)]
     let file = open_nonblock_unix(path, true)?;
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    let file = {
+        use std::os::windows::fs::{MetadataExt as _, OpenOptionsExt as _};
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)
+            .map_err(|error| map_windows_open_error(path, error))?;
+        if file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                weavon_ast::join_text!(path.display(), ": not a regular file"),
+            ));
+        }
+        file
+    };
+    #[cfg(not(any(unix, windows)))]
     let file = {
         let sym_meta = std::fs::symlink_metadata(path)?;
         check_nofollow_symlink_metadata(path, &sym_meta)?;
@@ -270,13 +293,13 @@ pub fn open_regular_nofollow(path: &Path) -> io::Result<std::fs::File> {
     if meta.is_dir() {
         return Err(io::Error::new(
             io::ErrorKind::IsADirectory,
-            format!("{}: is a directory", path.display()),
+            weavon_ast::join_text!(path.display(), ": is a directory"),
         ));
     }
     if !meta.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            format!("{}: not a regular file", path.display()),
+            weavon_ast::join_text!(path.display(), ": not a regular file"),
         ));
     }
     Ok(file)
@@ -318,13 +341,13 @@ pub(super) fn read_real_regular_file(path: &str, max_bytes: Option<usize>) -> io
     if meta.is_dir() {
         return Err(io::Error::new(
             io::ErrorKind::IsADirectory,
-            format!("{path}: is a directory"),
+            weavon_ast::join_text!(path, ": is a directory"),
         ));
     }
     if !meta.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            format!("{path}: not a regular file"),
+            weavon_ast::join_text!(path, ": not a regular file"),
         ));
     }
     let mut bytes = Vec::new();
@@ -428,7 +451,7 @@ pub(super) fn without_verbatim_prefix(path: &str) -> Option<String> {
         let mut names = unc.split('\\');
         let server = names.next().unwrap_or_default();
         let share = names.next().unwrap_or_default();
-        if matches!(server, "" | "." | "?") || share.is_empty() {
+        if weavon_ast::is_name!(server, "" | "." | "?") || share.is_empty() {
             return None;
         }
         (format!(r"\\{unc}"), unc)
@@ -444,7 +467,7 @@ pub(super) fn without_verbatim_prefix(path: &str) -> Option<String> {
         if rest.len() == 3 {
             return Some(rest.to_owned());
         }
-        (rest.to_owned(), &rest[3..])
+        (rest.to_owned(), rest.at(3..))
     };
     let changes_meaning = |part: &str| {
         part.is_empty()
@@ -459,13 +482,14 @@ pub(super) fn without_verbatim_prefix(path: &str) -> Option<String> {
 /// On Windows, opening a directory returns `PermissionDenied` and traversing
 /// through a non-directory file (`a/x` when `a` is a file) returns `NotFound`;
 /// map both to POSIX/GHC `IsADirectory` and `NotADirectory`.
-pub(super) fn map_windows_open_error(path: &str, error: io::Error) -> io::Error {
+pub(super) fn map_windows_open_error(path: impl AsRef<Path>, error: io::Error) -> io::Error {
+    let path = path.as_ref();
     if cfg!(windows) {
-        if error.kind() == io::ErrorKind::PermissionDenied && Path::new(path).is_dir() {
+        if error.kind() == io::ErrorKind::PermissionDenied && path.is_dir() {
             return io::Error::new(io::ErrorKind::IsADirectory, "Is a directory");
         }
         if error.kind() == io::ErrorKind::NotFound
-            && Path::new(path).ancestors().skip(1).any(|ancestor| {
+            && path.ancestors().skip(1).any(|ancestor| {
                 !ancestor.as_os_str().is_empty()
                     && std::fs::metadata(ancestor).is_ok_and(|meta| !meta.is_dir())
             })
@@ -496,14 +520,14 @@ fn open_without_waiting(path: &str) -> io::Result<std::fs::File> {
 pub(super) fn unsupported(path: &str) -> io::Error {
     io::Error::new(
         io::ErrorKind::Unsupported,
-        format!("{path}: file access is not available"),
+        weavon_ast::join_text!(path, ": file access is not available"),
     )
 }
 
 pub(super) fn not_available(what: &str) -> io::Error {
     io::Error::new(
         io::ErrorKind::Unsupported,
-        format!("{what}: system access is not available"),
+        weavon_ast::join_text!(what, ": system access is not available"),
     )
 }
 
@@ -512,7 +536,7 @@ pub(super) fn copy_real_file(from: &str, to: &str) -> io::Result<()> {
     if destination.file_name().is_none() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("{to}: the destination has no file name"),
+            weavon_ast::join_text!(to, ": the destination has no file name"),
         ));
     }
     let folder = match destination.parent() {
@@ -590,7 +614,7 @@ pub(super) fn list_real_directory(path: &str) -> io::Result<Vec<Text>> {
             name.into_string().map(Text::from).map_err(|name| {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
-                    format!("{}: the name is not UTF-8", name.display()),
+                    weavon_ast::join_text!(name.display(), ": the name is not UTF-8"),
                 )
             })
         })
@@ -651,7 +675,7 @@ impl PureHost {
         let prefix = match path.trim_end_matches('/') {
             "" if path.starts_with('/') => crate::shared::text_from("/"),
             "" | "." => Text::default(),
-            directory => crate::shared::text_owned(format!("{directory}/")),
+            directory => crate::shared::text_owned(weavon_ast::join_text!(directory, "/")),
         };
         self.files
             .range::<str, _>((
@@ -788,5 +812,8 @@ impl Host for PureHost {
 }
 
 fn not_found(path: &str) -> io::Error {
-    io::Error::new(io::ErrorKind::NotFound, format!("{path}: does not exist"))
+    io::Error::new(
+        io::ErrorKind::NotFound,
+        weavon_ast::join_text!(path, ": does not exist"),
+    )
 }

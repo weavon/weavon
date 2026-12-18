@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
 
 impl<'a> Read<'a, '_> {
     pub(crate) fn inlines(&mut self, nodes: &'a [Node], depth: usize) -> Result<Vec<Inline>> {
@@ -144,6 +145,8 @@ impl<'a> Read<'a, '_> {
             | "disp-formula" | "math" | "alternatives" => {
                 if let Some(math) = self.math(el) {
                     math
+                } else if let Some(image) = self.inline_formula_image(el, depth)? {
+                    image
                 } else {
                     return Ok(());
                 }
@@ -239,6 +242,33 @@ impl<'a> Read<'a, '_> {
         Ok(())
     }
 
+    fn inline_formula_image(&mut self, el: &'a Element, depth: usize) -> Result<Option<Inline>> {
+        if !self.dialect.jats()
+            || name(el) != "inline-formula"
+            || !self.context.compat_mode().is_native()
+        {
+            return Ok(None);
+        }
+        let graphic = el
+            .children_local("inline-graphic")
+            .chain(el.child_local("alternatives").into_iter().flat_map(|alt| {
+                alt.children_local("inline-graphic")
+                    .chain(alt.children_local("graphic"))
+            }))
+            .find(|graphic| !attr(graphic, "href").is_empty());
+        let Some(graphic) = graphic else {
+            return Ok(None);
+        };
+        let mut image = self.image(graphic, depth)?;
+        if let Some(Inline::Image(image)) = &mut image
+            && image.1.is_empty()
+            && let Some(alt) = el.child_local("alt-text")
+        {
+            image.1 = self.inlines(&alt.children, depth)?;
+        }
+        Ok(image)
+    }
+
     pub(super) fn math(&self, el: &Element) -> Option<Inline> {
         let formula = el.child_local("alternatives").unwrap_or(el);
         let math = if name(formula) == "math" {
@@ -246,13 +276,14 @@ impl<'a> Read<'a, '_> {
         } else {
             formula.child_local("math")
         };
-        let kind = if matches!(name(el), "disp-formula" | "informalequation" | "equation")
-            || math.is_some_and(|math| attr(math, "display") == "block")
-        {
-            MathType::DisplayMath
-        } else {
-            MathType::InlineMath
-        };
+        let kind =
+            if weavon_ast::is_name!(name(el), "disp-formula" | "informalequation" | "equation")
+                || math.is_some_and(|math| attr(math, "display") == "block")
+            {
+                MathType::DisplayMath
+            } else {
+                MathType::InlineMath
+            };
         let value = if let Some(tex) = formula
             .child_local("tex-math")
             .or_else(|| formula.child_local("mathphrase"))
@@ -394,7 +425,7 @@ impl<'a> Read<'a, '_> {
                     label.into()
                 } else {
                     let tag = name(target);
-                    match tag {
+                    weavon_ast::match_name! { tag,
                         "book" | "chapter" | "part" | "figure" | "table" | "section" | "sect1"
                         | "sect2" | "sect3" | "sect4" | "sect5" => target
                             .child_local("title")
@@ -427,7 +458,7 @@ impl<'a> Read<'a, '_> {
                 .push(((label_key, explicit), computed));
             self.reference_labels.len() - 1
         };
-        let label = self.reference_labels[idx].1.as_str();
+        let label = self.reference_labels.at(idx).1.as_str();
         consume_expansion(&mut self.expansions_left, label.len())?;
         Ok(words(label))
     }
@@ -550,7 +581,7 @@ pub(super) fn jats_nested_block(el: &Element) -> bool {
         && el
             .elements()
             .any(|child| matches!(name(child), "abstract" | "graphic")))
-        || matches!(
+        || weavon_ast::is_name!(
             name(el),
             "p" | "disp-quote" | "list" | "def-list" | "table-wrap" | "fig" | "preformat" | "code"
         )

@@ -4,6 +4,7 @@
 
 use std::rc::Rc;
 use std::sync::Arc;
+use weavon_ast::slicing::SliceExt as _;
 
 use weavon_layout::{literal, space};
 
@@ -28,6 +29,8 @@ const MAX_PARTIAL_NESTING: usize = 50;
 /// template, preventing exponential blowup in branching self-referential partials.
 const MAX_PARTIAL_LOADS: usize = 10_000;
 
+const MAX_OPEN_NESTS: usize = 1_000;
+
 const RESERVED: [&str; 8] = [
     "if", "else", "endif", "elseif", "for", "endfor", "sep", "it",
 ];
@@ -48,6 +51,7 @@ struct UserState {
     inside_directive: bool,
 }
 
+#[derive(Clone)]
 struct Snapshot {
     input: Rc<[char]>,
     idx: usize,
@@ -147,12 +151,12 @@ fn to_breakable(cs: &[char]) -> Node {
 
 fn take_extension(path: &str) -> &str {
     let file = path.rsplit('/').next().unwrap_or(path);
-    file.rfind('.').map_or("", |i| &file[i..])
+    file.rfind('.').map_or("", |i| file.at(i..))
 }
 
 fn split_file_name(path: &str) -> (&str, &str) {
     match path.rfind('/') {
-        Some(i) => (&path[..=i], &path[i + 1..]),
+        Some(i) => (path.at(..=i), path.at(i + 1..)),
         None => ("", path),
     }
 }
@@ -161,9 +165,9 @@ fn combine_always(dir: &str, file: &str) -> String {
     if dir.is_empty() {
         file.to_owned()
     } else if file.is_empty() || dir.ends_with('/') {
-        format!("{dir}{file}")
+        weavon_ast::join_text!(dir, file)
     } else {
-        format!("{dir}/{file}")
+        weavon_ast::join_text!(dir, "/", file)
     }
 }
 
@@ -197,6 +201,7 @@ struct Parser<'a> {
     fatal: Option<Fatal>,
     depth: usize,
     max_depth: usize,
+    open_nests: usize,
     /// Parsed partials that did not load another partial.
     partials: Vec<PartialEntry>,
     partial_loads: usize,
@@ -212,6 +217,7 @@ struct PartialKey {
     text: String,
     nesting: usize,
     depth: usize,
+    open_nests: usize,
     breaking_spaces: bool,
     inside_directive: bool,
 }
@@ -246,6 +252,7 @@ pub(crate) fn compile(
         fatal: None,
         depth: 0,
         max_depth,
+        open_nests: 0,
         partials: Vec::new(),
         partial_loads: 0,
         names: vec![path.to_owned()],

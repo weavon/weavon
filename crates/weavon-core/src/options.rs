@@ -1,5 +1,6 @@
 //! Reader and writer options.
 
+use crate::shared::text_from;
 use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
@@ -32,6 +33,28 @@ pub enum IpynbOutput {
     /// The best output for the target format.
     #[default]
     Best,
+}
+
+/// The password of an encrypted input file. `Debug` does not show it.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Password(Vec<u8>);
+
+impl Password {
+    /// Returns a password with the bytes of `value`.
+    pub fn new(value: impl Into<Vec<u8>>) -> Self {
+        Self(value.into())
+    }
+
+    /// Returns the bytes of the password.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Password {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Password([REDACTED])")
+    }
 }
 
 /// The default abbreviations or a shared set of custom abbreviations.
@@ -148,6 +171,9 @@ pub struct ReaderOptions {
     /// so `version: 3.10` stays `3.10` and does not become `3.1`. The
     /// default is `false`, the behaviour of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
     pub preserve_yaml_types: bool,
+    /// The password of an encrypted PDF input. The empty password, the
+    /// default, opens a file that has only an owner password.
+    pub password: Password,
 }
 
 impl Clone for ReaderOptions {
@@ -168,6 +194,7 @@ impl Clone for ReaderOptions {
             output_format: self.output_format.clone(),
             native_features: self.native_features,
             preserve_yaml_types: self.preserve_yaml_types,
+            password: self.password.clone(),
         }
     }
 }
@@ -189,6 +216,7 @@ impl Default for ReaderOptions {
             output_format: None,
             native_features: false,
             preserve_yaml_types: false,
+            password: Password::default(),
         }
     }
 }
@@ -226,7 +254,7 @@ impl HtmlMathMethod {
     /// Returns the default URL of the math method with the name `method`
     /// (`mathjax`, `katex` or `webtex`), or `None` for a method without a URL.
     pub fn default_url(method: &str) -> Option<&'static str> {
-        match method {
+        weavon_ast::match_name! { method,
             "mathjax" => Some(Self::DEFAULT_MATHJAX_URL),
             "katex" => Some(Self::DEFAULT_KATEX_URL),
             "webtex" => Some(Self::DEFAULT_WEBTEX_URL),
@@ -509,16 +537,16 @@ impl Default for WriterOptions {
             top_level_division: TopLevelDivision::default(),
             listings: false,
             highlight_method: HighlightMethod::default(),
-            highlight_style: Some(Text::from("pygments")),
+            highlight_style: Some(text_from("pygments")),
             highlight_theme: None,
             setext_headers: false,
             list_tables: false,
-            epub_subdirectory: Text::from("EPUB"),
+            epub_subdirectory: text_from("EPUB"),
             epub_metadata: None,
             epub_fonts: Vec::new(),
             epub_title_page: true,
             split_level: 1,
-            chunk_template: Text::from("%s-%i.html"),
+            chunk_template: text_from("%s-%i.html"),
             toc_depth: 3,
             reference_doc: None,
             reference_location: ReferenceLocation::default(),

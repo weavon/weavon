@@ -1,6 +1,9 @@
+use weavon_core::shared::IntoText as _;
+
 mod destinations;
 
 use crate::CrateResult as Result;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{
     Attr, Block, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, Pandoc, Target,
 };
@@ -91,7 +94,7 @@ impl Runs {
         }
         let text = std::mem::take(&mut self.text);
         let mut items = if self.style & MONO != 0 {
-            vec![Inline::code(Attr::default(), text.into())]
+            vec![Inline::code(Attr::default(), text.into_text())]
         } else {
             words(&text)
         };
@@ -259,7 +262,7 @@ struct Style {
 }
 
 fn format_flag(name: &str) -> u8 {
-    match name {
+    weavon_ast::match_name! { name,
         "b" => BOLD,
         "i" => ITALIC,
         "ul" | "ulnone" => UNDERLINE,
@@ -502,7 +505,7 @@ impl Parser<'_> {
         let mut stack = Vec::new();
         let mut skip = 0;
         while index < end {
-            let token = tokens[index];
+            let token = tokens.copy_at(index);
             index += 1;
             if skip > 0 {
                 match token {
@@ -661,8 +664,14 @@ impl Parser<'_> {
             "mac" => state.code_page = CodePage::Mac,
             "pc" => state.code_page = CodePage::Pc,
             "pca" => state.code_page = CodePage::Pca,
-            "ansicpg" if value != 1252 => {
-                self.context.report(LogMessage::UnsupportedCodePage(value))
+            "ansicpg" => {
+                if !self.context.compat_mode().is_compat()
+                    && let Some(page) = CodePage::windows(value)
+                {
+                    state.code_page = page;
+                } else if value != 1252 {
+                    self.context.report(LogMessage::UnsupportedCodePage(value));
+                }
             }
             "uc" if number.is_some() => {
                 state.fallback = usize::try_from(value).unwrap_or_default();

@@ -233,7 +233,7 @@ pub fn fill_docx_template(
     if !lint.is_valid() {
         return Err(DocxEditError::Template(lint.issues));
     }
-    let mut shared = render::Shared::new(Budget::new(limits), package.index.used_para_ids());
+    let mut shared = render::Shared::new(Budget::new(limits), package.index.fresh_para_ids());
     let mut edits = Vec::with_capacity(templates.len());
     for (part, template) in &templates {
         let base = package.paragraphs(part);
@@ -242,7 +242,7 @@ pub fn fill_docx_template(
         edits.push(PartEdit {
             path: part.path.clone(),
             kind: part.kind,
-            base_bytes: &part.bytes,
+            source_bytes: Some(&part.bytes),
             base,
             bytes: filled,
             origins,

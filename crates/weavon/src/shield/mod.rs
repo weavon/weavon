@@ -296,7 +296,7 @@ impl ShieldFinding {
     /// Returns `true` for a finding about a part that the scan could not
     /// read.
     pub fn is_incomplete(&self) -> bool {
-        self.code == rules::INCOMPLETE.code()
+        self.code == rules::INCOMPLETE_CODE
     }
 
     /// Returns the warning diagnostic of `docs/adr/0011-errors.md`. Its
@@ -575,7 +575,11 @@ fn full_locator(source: Option<&str>, part: &str) -> Option<String> {
     let Some(name) = source else {
         return Some(part.to_owned());
     };
-    let part = format!("x#{part}").parse::<Locator>().ok()?.part().clone();
+    let part = weavon_ast::join_text!("x#", part)
+        .parse::<Locator>()
+        .ok()?
+        .part()
+        .clone();
     Locator::new(name, part)
         .ok()
         .map(|locator| locator.to_string())

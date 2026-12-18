@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use weavon_archive::xml::{XmlBudget, XmlElement, XmlLimits, XmlNode, XmlOptions};
 use weavon_archive::zip::{Archive, ArchiveLimits};
+use weavon_ast::SortCold as _;
 use weavon_core::ConversionLimits;
 
 /// The Latin fonts of a Word file and its stored page count.
@@ -32,7 +33,7 @@ pub fn word_fonts(bytes: &[u8], limits: &ConversionLimits) -> Option<WordFonts> 
         .into_iter()
         .map(str::to_owned)
         .collect();
-    names.sort();
+    names.sort_cold();
     let mut parse = |name: &str| {
         let bytes = archive.read(name).ok()??;
         let text = String::from_utf8(bytes).ok()?;
@@ -86,7 +87,7 @@ fn is_text_part(name: &str) -> bool {
         stem.strip_prefix(prefix)
             .is_some_and(|number| number.bytes().all(|byte| byte.is_ascii_digit()))
     };
-    matches!(stem, "document" | "footnotes" | "endnotes" | "comments")
+    weavon_ast::is_name!(stem, "document" | "footnotes" | "endnotes" | "comments")
         || numbered("header")
         || numbered("footer")
 }
@@ -224,11 +225,11 @@ impl Fonts {
 
     fn collect(&mut self, root: &XmlElement, styles: &Styles, theme: &Theme) {
         for element in descendants(root) {
-            let font = match element.name.local.as_str() {
+            let font = weavon_ast::match_name! { element.name.local.as_str(),
                 "rFonts" => rfonts_font(element, theme),
                 "pStyle" | "rStyle" | "tblStyle" => {
                     element.attr_local("val").and_then(|id| styles.font(id))
-                }
+                },
                 _ => None,
             };
             if let Some(font) = font {

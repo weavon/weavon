@@ -3,6 +3,7 @@
 use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use weavon::shared::IntoText;
 
 use weavon::{Error, Result, did_you_mean};
 
@@ -35,7 +36,7 @@ pub(super) fn starter() -> &'static str {
 fn template_files(name: &str) -> Result<(&'static str, Vec<TemplateFile>)> {
     use crate::cold_text as ct;
     let lower = name.trim().to_ascii_lowercase();
-    let (canonical, chunk) = match lower.as_str() {
+    let (canonical, chunk) = weavon::ast::match_name! { lower.as_str(),
         "paper" => ("paper", ct::LOCAL_INIT_PAPER),
         "resume" => ("resume", ct::LOCAL_INIT_RESUME),
         "book" => ("book", ct::LOCAL_INIT_BOOK),
@@ -53,7 +54,7 @@ fn template_files(name: &str) -> Result<(&'static str, Vec<TemplateFile>)> {
             if let Some(near) = did_you_mean(&lower, TEMPLATE_NAMES.iter().copied()) {
                 weavon_data::push3(&mut msg, "\nDid you mean '", near, "'?");
             }
-            return Err(Error::Option(msg.into()));
+            return Err(Error::Option(msg.into_text()));
         }
     };
     let files = ct::local(chunk)

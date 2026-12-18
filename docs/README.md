@@ -12,8 +12,9 @@ first.
 | [Native features guide](NATIVE_FEATURES.md) | User manual and examples for `x_charts`, `x_include`, `x_criticmarkup`, CSS Paged Media, Notion and Confluence importers, `weavon.yaml`, and native subcommands |
 | [Citations](CITATIONS.md) | Built-in citation data, style and locale selection, and optional upstream CSL files |
 | [HTTP and CGI server](SERVER.md) | `weavon server` and `pandoc-server` routes, limits, and production panic profiles |
+| [MCP tools](MCP.md) | How to check a document and edit a block by address |
 | [Integrations](INTEGRATIONS.md) | How to use Weavon with GitHub Actions, Homebrew, Scoop, Docker, pre-commit, editors, Quarto, Python, and Node.js |
-| [Recipes](recipes/README.md) | Tested ways to do one job with `weavon`: a hot folder, device profiles, code tangle, an RSS digest, a finance workbook, writing tools, and clipboard and calendar tools |
+| [Recipes](recipes/README.md) | Tested ways to do one job with `weavon`: a hot folder, device profiles, code tangle, an RSS digest, a finance workbook, writing tools, clipboard and calendar tools, printed sheets, and redacted disclosures |
 | [Changelog](../CHANGELOG.md) | Changes by release |
 | [Security policy](../SECURITY.md) | Vulnerability reporting, response times, and security boundaries |
 | [Governance](../GOVERNANCE.md) | Roles, decisions, and maintainer rules |
@@ -23,7 +24,7 @@ first.
 
 | Document | Purpose |
 | --- | --- |
-| [Architecture](ARCHITECTURE.md) | Conversion pipeline, all <!-- fact:crates -->65<!-- /fact --> workspace crates, shared interfaces, and reader and writer rules |
+| [Architecture](ARCHITECTURE.md) | Conversion pipeline, all <!-- fact:crates -->68<!-- /fact --> workspace crates, shared interfaces, and reader and writer rules |
 | [`ADR.md`](ADR.md) | Architecture decision records through ADR 41 |
 | [`adr/`](adr/README.md) | Decision records for commands, locators, output stability, seams, planes, crate layers, layout input, storage modes, scope, the CSS licence, and errors |
 | [`ISSUES.md`](ISSUES.md) | Known divergences from Pandoc, deliberate safety limits, and open findings |
@@ -56,7 +57,7 @@ first.
 
 | Path | Content |
 | --- | --- |
-| [`Cargo.toml`](../Cargo.toml) | Workspace manifest for the [<!-- fact:crates -->65<!-- /fact --> crates](ARCHITECTURE.md#workspace-crates) |
+| [`Cargo.toml`](../Cargo.toml) | Workspace manifest for the [<!-- fact:crates -->68<!-- /fact --> crates](ARCHITECTURE.md#workspace-crates) |
 | [`install.sh`](../install.sh), [`install.ps1`](../install.ps1) | One-line installers for macOS and Linux, and for Windows. They download a GitHub Release and check its SHA-256 checksum. |
 | [`init.sh`](../init.sh) | Installs the commit-msg hook, builds the workspace, and runs the tests and the baseline |
 | [`action.yml`](../action.yml) | The GitHub Action that installs `weavon` on a Linux, macOS, or Windows runner and can also put a `pandoc` command on the PATH that runs Weavon |
@@ -70,7 +71,7 @@ first.
 | --- | --- |
 | [`crates/`](../crates/) | Weavon library, format support, command-line program, and test harness. [Architecture](ARCHITECTURE.md) lists each crate by family. |
 | [`conformance/`](../conformance/README.md) | Differential test cases (`cases/`), oracle results (`expected/`), and test input files (`fixtures/`) |
-| [`spec/`](../spec/) | <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> feature inventory and oracle SHA-256 (`inventory/`), the no-regression list `baseline.json`, `capabilities.json`, `corpus.json`, the size limits of the release binaries `size-budgets.json`, and the harness settings `normalizations.toml`, `unstable.json`, and `not-applicable.json`. `pandoc-testsuite.json`, `pandoc-testsuite-baseline.json`, and `commonmark-spec.json` are records of runs against <!-- facts:history-start -->Pandoc 3.13<!-- facts:history-end -->. |
+| [`spec/`](../spec/) | <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> feature inventory and oracle SHA-256 (`inventory/`), the no-regression list `baseline.json`, `capabilities.json`, `corpus.json`, the size limits of the release binaries `size-budgets.json`, and the harness settings `normalizations.toml`, `unstable.json`, and `not-applicable.json`. `pandoc-testsuite.json`, `pandoc-testsuite-baseline.json`, and `commonmark-spec.json` are records of runs against <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. |
 | [`scripts/`](../scripts/) | `gate.py` (unified verification gate), `workflow_audit.py` and `workflow_yaml.py` (the audit of the workflows), `linux_packages.py` (the reader of the `.deb` and `.rpm` packages), `gate.sh`, the tests, `fuzz.sh`, `gen_inventory.py`, and the git `hooks/commit-msg` |
 | [`bindings/`](../bindings/) | The Python package (`python/`) and the Node.js package (`node/`) |
 | [`site/`](../site/) | The source and generated pages of [weavon.org](https://weavon.org/). `tools/site/build_site.py` writes the generated files. |
@@ -94,12 +95,17 @@ first.
 
 | Path | Purpose |
 | --- | --- |
+| [`docker/`](../docker/sandbox/README.md) | Agent sandbox and GitHub Actions runner Dockerfiles |
+| [`devcontainer-feature/`](../devcontainer-feature/weavon/README.md) | Install Weavon in a Linux development container |
+| [`packaging/mcp/`](../packaging/mcp/README.md) | MCP Registry and Docker MCP Catalog manifests |
+| [`skills/`](../skills/weavon/SKILL.md) | How an agent uses the CLI and MCP tools |
 | [`packaging/homebrew/weavon.rb`](../packaging/homebrew/weavon.rb) | Homebrew formula for the `weavon/homebrew-tap` repository, with macOS and Linux archives for Arm and Intel |
 | [`packaging/homebrew-core/weavon.rb`](../packaging/homebrew-core/weavon.rb) | Source-build Homebrew formula for submission to `homebrew-core` |
 | [`packaging/scoop/weavon.json`](../packaging/scoop/weavon.json) | Scoop manifest for the 64-bit Windows archive |
 | [`packaging/winget/`](../packaging/winget/) | WinGet manifests (`Weavon.Weavon`) for the 64-bit Windows archive |
+| [`packaging/aur/PKGBUILD`](../packaging/aur/PKGBUILD) | Arch User Repository (AUR) package for the static musl binaries |
 | [`packaging/linux/install-check.sh`](../packaging/linux/install-check.sh) | Installs a `.deb` package with `apt` or an `.rpm` package with `dnf` on a clean Debian, Ubuntu or Fedora system, then checks the package, `weavon --version` and one conversion |
-| [`packaging/update_manifests.py`](../packaging/update_manifests.py) | Writes the version and the SHA-256 values of a release into the Homebrew and Scoop manifests from the `SHA256SUMS.txt` file of the GitHub Release |
+| [`packaging/update_manifests.py`](../packaging/update_manifests.py) | Updates the Homebrew tap, Scoop, WinGet and AUR manifests. Use `--source-sha256` to update Homebrew core. |
 
 ### Tools
 
@@ -114,6 +120,7 @@ first.
 | `tools/roundtrip/` | Round-trip scores of DOCX, ODT, EPUB, HTML, LaTeX, and Markdown through Markdown, against `benchmarks/roundtrip/baseline.json` |
 | `tools/custom-writers/` | Lua custom writer probe suite (10 probes for each of the 400 pivot trees) |
 | `tools/server/` | `pandoc-server` HTTP and CGI compatibility suite |
+| `tools/compat/` | HTTP shims that answer the APIs of Gotenberg, the Apache Tika server, docling-serve, and the Unstructured API with Weavon, and their contract suites ([`README.md`](../tools/compat/README.md)) |
 | `tools/extension-caps/` | Extension capability probes across all 1,719 `(direction, format, extension)` pairs |
 | `tools/pandoc-testsuite/` | Runner for the external Pandoc test suite (`$WEAVON_PANDOC_SRC/test`) |
 | `tools/corpus/` | Open-licence real-document corpus runner (`$WEAVON_CORPUS`) |
@@ -127,6 +134,11 @@ first.
 | `tools/asciidoc-grid/` | Judge of the inline marks of the native AsciiDoc writer, with Asciidoctor 2.0.26 as the judge (CI runs it) |
 | `tools/math-parity/` | Writers of the golden files for the math parity tests |
 | `tools/recipes/` | The scripts, Lua filters, and defaults files of the [recipes](recipes/README.md), the tests of each recipe (`tests/`), and the runner `run_recipes.py` that the `recipes` gate profile and `.github/workflows/recipes.yml` run |
+| `tools/evals/` | The Office edit gate, the PDF edit gate, and the agent benchmark, which measure an editor and an agent ([`README.md`](../tools/evals/README.md)) |
+| `tools/grounding/` | Citation previews, labelled PDFs, review queues, and chunk and table exports ([`README.md`](../tools/grounding/README.md)) |
+| `tools/same_behaviour/` | The kit that `scripts/same-behaviour.sh` runs to prove that a commit keeps the behaviour of Weavon ([`README.md`](../tools/same_behaviour/README.md)) |
+| `tools/mime-table/` | Writes the MIME table of `weavon-archive` (`crates/weavon-archive/data/mime.tsv`) from runs of the Pandoc oracle |
+| `tools/web/` | [Local document toolkit](../tools/web/README.md) for the HTTP server and WebAssembly |
 | `tools/site/` | Site generator (`build_site.py`, with `--check` for CI), the dashboard data check (`check_dashboard.py`), and the IndexNow notifier |
 | `tools/fetch-csl-locales.sh` | Installs the optional upstream CSL style and locale files into a data directory |
 | `tools/icc_gen.py` | Writes the small sRGB ICC profile that the PDF writer embeds |

@@ -1,4 +1,7 @@
 use std::ops::Range;
+use weavon_ast::slicing::EditExt as _;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::{IntoText, text_from};
 
 use weavon_ast::{Attr, Inline, Target, Text};
 
@@ -251,7 +254,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             wrap_with!(Inline::SmallCaps);
         }
         if props.is_on(RunFlag::Highlight) {
-            wrap_with!(|v| Inline::span(Attr::new("", vec!["mark".into()], vec![]), v));
+            wrap_with!(|v| Inline::span(Attr::new("", vec!["mark".into_text()], vec![]), v));
         }
         if props.is_on(RunFlag::Bold) {
             wrap_with!(Inline::Strong);
@@ -267,7 +270,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                 Attr::new(
                     "",
                     vec![],
-                    vec![("custom-style".into(), weavon_ast::Text::new(style_name))],
+                    vec![("custom-style".into_text(), text_from(style_name))],
                 ),
                 v,
             ));
@@ -322,9 +325,9 @@ fn collect_code_atom_range(
     text: &mut Text,
     trailing: &mut Vec<Inline>,
 ) {
-    for atom in &mut atoms[range] {
+    for atom in atoms.at_mut(range) {
         match take_atom(atom) {
-            RunAtom::Text(r) => text.push_str(&text_buf[r]),
+            RunAtom::Text(r) => text.push_str(text_buf.at(r)),
             RunAtom::Tab => text.push('\t'),
             RunAtom::LineBreak => text.push('\n'),
             RunAtom::Inline(inl) => trailing.push(*inl),
@@ -354,7 +357,7 @@ fn finish_code_run(props: &RunProps, text: Text, trailing: Vec<Inline>, out: &mu
     }
     if highlight {
         res = vec![Inline::span(
-            Attr::new("", vec!["mark".into()], vec![]),
+            Attr::new("", vec!["mark".into_text()], vec![]),
             res,
         )];
     }
@@ -369,10 +372,10 @@ fn push_atom_range(
     floor: usize,
 ) -> bool {
     let mut saw_inline = false;
-    for atom in &mut atoms[range] {
+    for atom in atoms.at_mut(range) {
         match take_atom(atom) {
             RunAtom::Text(r) => {
-                let _ = push_text_tokens(&text_buf[r], out, floor);
+                let _ = push_text_tokens(text_buf.at(r), out, floor);
             }
             RunAtom::Tab => push_merging_space_after(out, floor, Inline::Space),
             RunAtom::LineBreak => out.push(Inline::LineBreak),
@@ -391,7 +394,7 @@ pub(super) fn tokenize_plain_inlines(text: &str) -> Vec<Inline> {
         if idx > 0 {
             out.push(Inline::Space);
         }
-        out.push(Inline::Str(weavon_ast::Text::new(word)));
+        out.push(Inline::Str(text_from(word)));
     }
     out
 }
@@ -428,17 +431,17 @@ pub(super) fn push_text_tokens(text: &str, out: &mut Vec<Inline>, floor: usize) 
         }
         if i > start {
             pushed_word = true;
-            let word = &text[start..i];
+            let word = text.at(start..i);
             if can_merge_prev_str {
                 can_merge_prev_str = false;
                 if let Some(Inline::Str(prev)) = out.last_mut() {
                     prev.push_str(word);
                 }
             } else {
-                out.push(Inline::Str(Text::from(word)));
+                out.push(Inline::Str(text_from(word)));
             }
             // Fast path: single ASCII space between two non-whitespace words.
-            if i + 1 < len && bytes[i] == b' ' && bytes[i + 1] > b' ' {
+            if i + 1 < len && bytes.copy_at(i) == b' ' && bytes[i + 1] > b' ' {
                 out.push(Inline::Space);
                 i += 1;
                 continue;
@@ -513,9 +516,9 @@ pub(super) fn flatten_code_inlines(
         for item in items {
             match item {
                 RawInline::Run { atoms: range, .. } => {
-                    for atom in &atoms[range.clone()] {
+                    for atom in atoms.at(range.clone()) {
                         match atom {
-                            RunAtom::Text(r) => out.push_str(&text_buf[r.clone()]),
+                            RunAtom::Text(r) => out.push_str(text_buf.at(r.clone())),
                             RunAtom::Tab => out.push('\t'),
                             RunAtom::LineBreak => out.push('\n'),
                             RunAtom::Inline(_) => {}
@@ -698,7 +701,7 @@ fn push_normalized_after(out: &mut Vec<Inline>, floor: usize, mut inl: Inline) {
 /// with a neighbor or that the next lift changes, so the next barrier
 /// pushes and lifts the items from `stable` again.
 fn settle(settled: &mut Vec<Inline>, stable: &mut usize, pending: Vec<Inline>) {
-    let again = settled.split_off(*stable);
+    let again = settled.split_from(*stable);
     // A push changes only the last items of `settled`. It appends a new item
     // or ends with its changed items, so the length shows the first change.
     let mut touched = settled.len();
@@ -706,7 +709,7 @@ fn settle(settled: &mut Vec<Inline>, stable: &mut usize, pending: Vec<Inline>) {
         push_normalized_inline(settled, inl);
         touched = touched.min(settled.len().saturating_sub(1));
     }
-    let changed = settled.split_off(touched);
+    let changed = settled.split_from(touched);
     *stable = touched + changed.iter().take_while(|inl| is_lifted(inl)).count();
     for item in lift_outer_edge_spaces(changed) {
         push_merging_space(settled, item);
@@ -850,7 +853,7 @@ fn rewrap_formatted(tag: FmtTag, inner: Vec<Inline>) -> Inline {
         FmtTag::SmallCaps => Inline::SmallCaps(inner),
         FmtTag::Superscript => Inline::Superscript(inner),
         FmtTag::Subscript => Inline::Subscript(inner),
-        FmtTag::Mark => Inline::span(Attr::new("", vec!["mark".into()], vec![]), inner),
+        FmtTag::Mark => Inline::span(Attr::new("", vec!["mark".into_text()], vec![]), inner),
     }
 }
 
@@ -948,7 +951,7 @@ fn emit_wrapped_moving_spaces(
 }
 
 fn is_default_char_style(name: &str) -> bool {
-    matches!(
+    weavon_ast::is_name!(
         name.to_ascii_lowercase().as_str(),
         "default paragraph font" | "hyperlink" | "footnote reference" | "endnote reference"
     )

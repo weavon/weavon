@@ -2,6 +2,7 @@
 //! permissions that keep other users from changing them.
 
 use weavon::Host;
+use weavon::ast::SortCold as _;
 use weavon::config::ProjectFile;
 use weavon::shared::sha256_hex;
 
@@ -70,7 +71,7 @@ impl Record {
     }
 
     pub(super) fn to_text(&self) -> String {
-        let mut text = format!("{HEADER}\n");
+        let mut text = weavon::ast::join_text!(HEADER, "\n");
         let lines = std::iter::once(("config", &self.config))
             .chain(self.scripts.iter().map(|entry| ("script", entry)))
             .chain(self.lua.iter().map(|entry| ("lua", entry)));
@@ -154,14 +155,17 @@ impl Store {
                 .filter(|value| !value.is_empty())
         };
         let dir = if cfg!(windows) {
-            variable("LOCALAPPDATA").map(|dir| format!("{dir}\\weavon\\trust"))
+            variable("LOCALAPPDATA").map(|dir| weavon::ast::join_text!(dir, "\\weavon\\trust"))
         } else {
             variable("XDG_STATE_HOME")
                 .filter(|dir| dir.starts_with('/'))
-                .map(|dir| format!("{}/weavon/trust", dir.trim_end_matches('/')))
+                .map(|dir| weavon::ast::join_text!(dir.trim_end_matches('/'), "/weavon/trust"))
                 .or_else(|| {
                     variable("HOME").map(|home| {
-                        format!("{}/.local/state/weavon/trust", home.trim_end_matches('/'))
+                        weavon::ast::join_text!(
+                            home.trim_end_matches('/'),
+                            "/.local/state/weavon/trust"
+                        )
                     })
                 })
         };
@@ -171,7 +175,11 @@ impl Store {
             } else {
                 "HOME"
             };
-            format!("Weavon cannot find the folder for trust records. Set {name}.")
+            weavon::ast::join_text!(
+                "Weavon cannot find the folder for trust records. Set ",
+                name,
+                "."
+            )
         })
     }
 
@@ -209,7 +217,9 @@ impl Store {
         opened
             .take(limit)
             .read_to_end(&mut bytes)
-            .map_err(|error| Unread::Ignored(format!("cannot read {file}: {error}")))?;
+            .map_err(|error| {
+                Unread::Ignored(weavon::ast::join_text!("cannot read ", file, ": ", error))
+            })?;
         Record::parse(&bytes).ok_or_else(|| Unread::Ignored(damaged(&file)))
     }
 
@@ -221,7 +231,8 @@ impl Store {
     /// A folder or a file that cannot be written gives an error message.
     pub fn put(&self, record: &Record, host: &mut dyn Host) -> Result<String, String> {
         let file = self.file(&record.config.path);
-        let failed = |error: std::io::Error| format!("cannot write {file}: {error}");
+        let failed =
+            |error: std::io::Error| weavon::ast::join_text!("cannot write ", file, ": ", error);
         owner_only::create_folder(&self.dir, host).map_err(failed)?;
         rule::check(&self.dir, host)
             .map_err(|refusal| format!("cannot write {file}, because {}", refusal.fact()))?;
@@ -230,7 +241,7 @@ impl Store {
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect();
-        let temporary = format!("{file}.{suffix}.tmp");
+        let temporary = weavon::ast::join_text!(file, ".", suffix, ".tmp");
         owner_only::write_file(&temporary, record.to_text().as_bytes(), host).map_err(failed)?;
         if let Err(refusal) = rule::check(&temporary, host) {
             let canonical = host
@@ -269,7 +280,7 @@ impl Store {
         }
         host.remove_file(&file)
             .map(|()| true)
-            .map_err(|error| format!("cannot remove {file}: {error}"))
+            .map_err(|error| weavon::ast::join_text!("cannot remove ", file, ": ", error))
     }
 
     /// Returns each record, by the path of the project file. A record file
@@ -277,7 +288,7 @@ impl Store {
     pub fn all(&self, host: &mut dyn Host) -> Vec<Result<Record, String>> {
         let separator = if cfg!(windows) { '\\' } else { '/' };
         let mut names = host.list_directory(&self.dir).unwrap_or_default();
-        names.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        names.sort_cold_by(|a, b| a.as_str().cmp(b.as_str()));
         let mut records: Vec<Result<Record, String>> = names
             .iter()
             .filter(|name| name.as_str().ends_with(EXTENSION))
@@ -289,7 +300,7 @@ impl Store {
                 })
             })
             .collect();
-        records.sort_by(|a, b| match (a, b) {
+        records.sort_cold_by(|a, b| match (a, b) {
             (Ok(a), Ok(b)) => a.config.path.cmp(&b.config.path),
             (Ok(_), Err(_)) => std::cmp::Ordering::Less,
             (Err(_), Ok(_)) => std::cmp::Ordering::Greater,
@@ -320,9 +331,9 @@ fn unsafe_record(
     match &refusal.cause {
         rule::Cause::Acl(account) if is_written => {
             let example = if cfg!(target_os = "macos") {
-                format!(", for example with 'chmod -N {dir}',")
+                weavon::ast::join_text!(", for example with 'chmod -N ", dir, "',")
             } else if cfg!(target_os = "linux") {
-                format!(", for example with 'setfacl -k {dir}',")
+                weavon::ast::join_text!(", for example with 'setfacl -k ", dir, "',")
             } else {
                 String::new()
             };
@@ -335,8 +346,10 @@ fn unsafe_record(
 }
 
 fn damaged(file: &str) -> String {
-    format!(
-        "the trust record {file} is damaged, so Weavon ignores it. Run 'weavon trust' to write it again."
+    weavon::ast::join_text!(
+        "the trust record ",
+        file,
+        " is damaged, so Weavon ignores it. Run 'weavon trust' to write it again."
     )
 }
 

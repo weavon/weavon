@@ -8,9 +8,9 @@ The workspace has many crates. A contributor must know which crate owns new code
 
 ## Decision
 
-### Planned crates
+### Plane crates
 
-Each planned crate has a plane of [0005](0005-four-planes.md). A planned crate with no folder in `crates/` is not built yet. When its folder exists, its `weavon-*` dependencies must be in the column "Allowed dependencies". Each allowed dependency has a row in the layer table below. It is not in a higher layer, and it is not a split crate of a different crate. A crate can use an allowed dependency marked "(build only)" only as a build dependency.
+Each crate of this table has a plane of [0005](0005-four-planes.md). A crate of this table with no folder in `crates/` is a planned crate, and it is not built yet. When its folder exists, its `weavon-*` dependencies must be in the column "Allowed dependencies". Each allowed dependency has a row in the layer table below. It is not in a higher layer, and it is not a split crate of a different crate. A crate can use an allowed dependency marked "(build only)" only as a build dependency.
 
 | Crate | Plane | Inputs | Outputs | Allowed dependencies |
 | --- | --- | --- | --- | --- |
@@ -70,6 +70,7 @@ This table has one row for each crate, and the check reads it. In each table tha
 | `weavon-font` | 1 |  |
 | `weavon-highlight` | 1 |  |
 | `weavon-highlight-core` | 1 |  |
+| `weavon-index` | 1 |  |
 | `weavon-math` | 1 |  |
 | `weavon-native` | 1 |  |
 | `weavon-scene` | 1 |  |
@@ -131,6 +132,7 @@ This table has one row for each crate, and the check reads it. In each table tha
 | `weavon-docx` | `weavon-markdown` | Temporary. A dev dependency only. It goes away when the style hierarchy test and the CriticMarkup round trip move to the tests of `weavon`. |
 | `weavon-docx` | `weavon-markdown-writer` | Temporary. A dev dependency only. It goes away with the entry above. |
 | `weavon-pdf` | `weavon-ast` | Temporary. The present PDF writer reads the tree. The entry goes away when the writer reads positioned pages from `weavon-typeset`. |
+| `weavon-pdf` | `weavon-scene` | Temporary. The embedded PDF writer reads the page setup and the paragraph formats of a Word source from its `SceneDoc`. The entry goes away with the entry above. |
 
 ### Disallowed methods
 

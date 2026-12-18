@@ -5,6 +5,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
+use weavon_ast::slicing::SliceExt as _;
 
 /// An XML event type.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -268,13 +269,13 @@ pub fn doctype_subset(bytes: &[u8]) -> Option<std::ops::Range<usize>> {
     if !bytes.get(..KEYWORD.len())?.eq_ignore_ascii_case(KEYWORD) {
         return None;
     }
-    let body = &bytes[KEYWORD.len()..];
+    let body = bytes.at(KEYWORD.len()..);
     let open = unquoted_end(body, true).ok()?;
     if body.get(open) != Some(&b'[') {
         return None;
     }
     let end = doctype_end(body)?;
-    let close = body[..end].iter().rposition(|&b| b == b']')?;
+    let close = body.at(..end).iter().rposition(|&b| b == b']')?;
     Some(KEYWORD.len() + open..KEYWORD.len() + close + 1)
 }
 
@@ -287,6 +288,66 @@ pub fn dtd_markup_len(bytes: &[u8]) -> Option<usize> {
         return terminated(body, b"?>").map(|len| len + 2);
     }
     Some(1 + unquoted_end(bytes.strip_prefix(b"<")?, false).ok()? + 1)
+}
+
+/// A character reference that does not give an XML 1.0 character.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BadReference {
+    /// `&#x` is not followed by hexadecimal digits only.
+    Hex,
+    /// `&#` is not followed by decimal digits only.
+    Decimal,
+    /// The number is not an XML 1.0 `Char`.
+    Char,
+}
+
+impl BadReference {
+    /// The text of the error.
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Hex => "invalid hex character reference",
+            Self::Decimal => "invalid decimal character reference",
+            Self::Char => "invalid XML character reference",
+        }
+    }
+}
+
+/// Resolves the name between `&` and `;` when it is one of the five
+/// predefined entities or a character reference. Returns `None` for
+/// other names, which a document type declaration must declare.
+pub fn predefined_or_char_reference(name: &str) -> Option<Result<char, BadReference>> {
+    let ch = weavon_ast::match_name! { name,
+        "amp" => '&',
+        "lt" => '<',
+        "gt" => '>',
+        "quot" => '"',
+        "apos" => '\'',
+        _ => {
+            let number = name.strip_prefix('#')?;
+            let value = match number.strip_prefix('x') {
+                Some(hex) if !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit()) => {
+                    u32::from_str_radix(hex, 16).ok()
+                }
+                Some(_) => return Some(Err(BadReference::Hex)),
+                None if !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()) => {
+                    number.parse().ok()
+                }
+                None => return Some(Err(BadReference::Decimal)),
+            };
+            return Some(
+                value
+                    .and_then(char::from_u32)
+                    .filter(|&ch| is_valid_xml_char(ch))
+                    .ok_or(BadReference::Char),
+            );
+        }
+    };
+    Some(Ok(ch))
+}
+
+/// Tests for the XML 1.0 `Char` production.
+pub fn is_valid_xml_char(ch: char) -> bool {
+    matches!(ch, '\t' | '\n' | '\r' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..)
 }
 
 /// Tests for XML 1.0 whitespace.
@@ -499,5 +560,33 @@ impl<'a> AttributeNames<'a> {
             self.large = Some(large);
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BadReference, predefined_or_char_reference};
+
+    #[test]
+    fn resolves_predefined_entities_and_character_references() {
+        let cases = [
+            ("amp", Some(Ok('&'))),
+            ("apos", Some(Ok('\''))),
+            ("#65", Some(Ok('A'))),
+            ("#x1F600", Some(Ok('\u{1F600}'))),
+            ("#xZZ", Some(Err(BadReference::Hex))),
+            ("#x", Some(Err(BadReference::Hex))),
+            ("#X41", Some(Err(BadReference::Decimal))),
+            ("#", Some(Err(BadReference::Decimal))),
+            ("#0", Some(Err(BadReference::Char))),
+            ("#xD800", Some(Err(BadReference::Char))),
+            ("#xFFFE", Some(Err(BadReference::Char))),
+            ("#99999999999", Some(Err(BadReference::Char))),
+            ("eacute", None),
+            ("AMP", None),
+        ];
+        for (name, expected) in cases {
+            assert_eq!(predefined_or_char_reference(name), expected, "&{name};");
+        }
     }
 }

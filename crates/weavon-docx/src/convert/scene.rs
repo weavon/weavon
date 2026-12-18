@@ -1,14 +1,23 @@
+use weavon_core::shared::IntoText;
+mod list;
 mod props;
+mod table;
 
-use weavon_scene::tree::{Slot, TreePath};
+use weavon_scene::tree::{PandocCell, Slot, TreePath, table_rows};
 use weavon_scene::{
-    Attach, BreakKind, DocSettings, Family, FieldKind, HeaderSet, Length, NonEmpty, ParaId,
-    ParaPiece, Paragraph, Run, RunFormatId, RunKind, SceneBuilder, SceneDoc, Section, SectionKind,
-    StoryId, TrackChanges as SourceChanges,
+    Attach, BreakKind, DocSettings, Family, FieldKind, FontFace, HeaderSet, Length, LevelDef,
+    ListDef, ListId, ListInstance, ListLevel, ListMark, ListRef, NonEmpty, ParaId, ParaPiece,
+    Paragraph, Run, RunFormat, RunFormatId, RunKind, SceneBuilder, SceneDoc, SceneError, Section,
+    SectionKind, StoryId, TableId, TrackChanges as SourceChanges,
 };
 
-use self::props::{HeaderKind, ParaProps, RunProps, SectionProps, StyleTable, on, twips};
+use self::list::Lists;
+
+use self::props::{
+    HeaderKind, ParaProps, RunProps, SectionProps, StyleTable, ThemeFonts, on, twips,
+};
 use super::parts::RelsIndex;
+use super::tables::collect_table_children;
 use super::*;
 
 const MAX_DEPTH: usize = 64;
@@ -19,10 +28,27 @@ struct SourcePara {
     runs: u32,
 }
 
+struct SourceCell {
+    pandoc: PandocCell,
+    word: u32,
+    paras: Vec<SourcePara>,
+}
+
+/// The source of a body item of the reader.
+enum SourceItem {
+    Para(SourcePara),
+    Table {
+        table: TableId,
+        cells: Vec<SourceCell>,
+    },
+}
+
 pub(super) struct SceneFill {
     b: SceneBuilder,
     styles: StyleTable,
-    items: Vec<Option<SourcePara>>,
+    theme: ThemeFonts,
+    lists: Lists,
+    items: Vec<Option<SourceItem>>,
     keeps_inserted_runs: bool,
     keeps_deleted_runs: bool,
     previous_headers: HeaderSet,
@@ -49,6 +75,8 @@ impl SceneFill {
             load_optional_part(archive, path, limits).ok().flatten()
         };
         let styles = StyleTable::read(part("/styles").as_ref());
+        let theme = ThemeFonts::read(part("/theme").as_ref());
+        let lists = Lists::read(part("/numbering").as_ref());
         let settings = part("/settings");
         let mut fill = Self {
             b: SceneBuilder::new(
@@ -57,6 +85,8 @@ impl SceneFill {
                 max_bytes,
             ),
             styles,
+            theme,
+            lists,
             items: Vec::new(),
             keeps_inserted_runs: track_changes != TrackChanges::RejectChanges,
             keeps_deleted_runs: track_changes != TrackChanges::AcceptChanges,
@@ -67,18 +97,18 @@ impl SceneFill {
             failed: false,
         };
         let para = fill.styles.para.format();
-        let run = fill.styles.run.format();
-        if fill.b.defaults(para, run).is_err() {
-            fill.failed = true;
-        }
+        let run = fill.styles.run.clone();
+        let defaults = fill.format(&run).and_then(|run| fill.b.defaults(para, run));
+        fill.failed = defaults.is_err();
         fill
     }
 
+    /// Reads the body child `child`, which gave the reader the items `added`.
     pub(super) fn body_child(
         &mut self,
         ns: &DocxNs,
         child: ElemRef<'_>,
-        raw_items_added: usize,
+        added: &[BodyItem],
         rels: &RelsIndex,
         rels_part: &str,
     ) {
@@ -88,16 +118,67 @@ impl SceneFill {
                 self.end_section(ns, child, rels, rels_part);
             } else if ns.is_w(child, "p") {
                 let para = self.body_para(ns, child, rels, rels_part);
-                self.items.push(para);
+                self.items.push(para.map(SourceItem::Para));
+            } else if let [BodyItem::Table(_, _, sources)] = added
+                && ns.is_w(child, "tbl")
+            {
+                let table = self.table(ns, child, sources);
+                self.items.push(table);
             } else if ns.is_w(child, "sdt") || ns.is_w(child, "customXml") {
                 let mut found = Vec::new();
                 self.nested_paras(ns, child, rels, rels_part, &mut found, 0);
-                if found.len() == raw_items_added {
-                    self.items.extend(found);
+                if found.len() == added.len() {
+                    self.items
+                        .extend(found.into_iter().map(|p| p.map(SourceItem::Para)));
                 }
             }
         }
-        self.items.resize(start + raw_items_added, None);
+        self.items.resize_with(start + added.len(), || None);
+    }
+
+    /// Adds the table `tbl` to the body. `sources` has the `w:tc` of each
+    /// Pandoc cell.
+    fn table(
+        &mut self,
+        ns: &DocxNs,
+        tbl: ElemRef<'_>,
+        sources: &[(PandocCell, u32)],
+    ) -> Option<SourceItem> {
+        let style = ns
+            .w_child(tbl, "tblPr")
+            .and_then(|pr| ns.w_child(pr, "tblStyle"))
+            .and_then(|style| style.attr_w(ns.w_uri, "val"));
+        let (table, owners) = table::read(ns, tbl, self.styles.table(style), style)?;
+        let body = self.b.body();
+        let Ok((table, stories)) = self.b.table(body, table) else {
+            self.failed = true;
+            return None;
+        };
+        let mut paras = vec![Vec::new(); stories.len()];
+        let tcs = collect_table_children(tbl, ns, "tr")
+            .into_iter()
+            .flat_map(|tr| collect_table_children(tr, ns, "tc"));
+        for (tc, owner) in tcs.zip(&owners) {
+            let Some(at) = owner.map(|at| at as usize) else {
+                continue;
+            };
+            if let (Some(&story), Some(found)) = (stories.get(at), paras.get_mut(at)) {
+                self.story_paras(ns, tc, story, found, 0);
+            }
+        }
+        let cells = sources
+            .iter()
+            .filter_map(|&(pandoc, tc)| {
+                let word = owners.get(tc as usize).copied().flatten()?;
+                let paras = std::mem::take(paras.get_mut(word as usize)?);
+                Some(SourceCell {
+                    pandoc,
+                    word,
+                    paras,
+                })
+            })
+            .collect();
+        Some(SourceItem::Table { table, cells })
     }
 
     fn nested_paras(
@@ -113,15 +194,15 @@ impl SceneFill {
             return;
         }
         for child in parent.elements().filter(|c| ns.in_w(*c)) {
-            match child.local() {
+            weavon_ast::match_name! { child.local(),
                 "p" => {
                     let para = self.body_para(ns, child, rels, rels_part);
                     found.push(para);
-                }
+                },
                 "tbl" => found.push(None),
                 "sdt" | "sdtContent" | "customXml" => {
                     self.nested_paras(ns, child, rels, rels_part, found, depth + 1);
-                }
+                },
                 _ => {}
             }
         }
@@ -217,22 +298,27 @@ impl SceneFill {
                 continue;
             };
             let ns = DocxNs::from_doc(&doc);
-            self.story_paras(&ns, doc.root(), story, 0);
+            self.story_paras(&ns, doc.root(), story, &mut Vec::new(), 0);
         }
     }
 
-    fn story_paras(&mut self, ns: &DocxNs, parent: ElemRef<'_>, story: StoryId, depth: usize) {
+    fn story_paras(
+        &mut self,
+        ns: &DocxNs,
+        parent: ElemRef<'_>,
+        story: StoryId,
+        found: &mut Vec<SourcePara>,
+        depth: usize,
+    ) {
         if depth > MAX_DEPTH {
             return;
         }
         for child in parent.elements().filter(|c| ns.in_w(*c)) {
-            match child.local() {
-                "p" => {
-                    self.para(ns, child, story);
-                }
+            weavon_ast::match_name! { child.local(),
+                "p" => found.extend(self.para(ns, child, story)),
                 "sdt" | "sdtContent" | "customXml" => {
-                    self.story_paras(ns, child, story, depth + 1);
-                }
+                    self.story_paras(ns, child, story, found, depth + 1);
+                },
                 _ => {}
             }
         }
@@ -248,11 +334,20 @@ impl SceneFill {
             .and_then(|style| style.attr_w(ns.w_uri, "val"));
         let style = self.styles.para_style(pstyle).map(str::to_owned);
         let (style_para, style_run) = style.map(|id| self.styles.resolve(&id)).unwrap_or_default();
+        let direct = ppr.map(|ppr| ParaProps::read(ns, ppr)).unwrap_or_default();
         let mut para_props = self.styles.para.clone();
-        para_props.over(&style_para);
-        if let Some(ppr) = ppr {
-            para_props.over(&ParaProps::read(ns, ppr));
-        }
+        let mut level = ParaProps::default();
+        let list = style_para
+            .list(&direct)
+            .and_then(|(num, at)| self.next_list_mark(num, at, &mut level));
+        let (first, second) = if direct.numbered() {
+            (&style_para, &level)
+        } else {
+            (&level, &style_para)
+        };
+        para_props.over(first);
+        para_props.over(second);
+        para_props.over(&direct);
         let mut base = self.styles.run.clone();
         base.over(&style_run);
         let mut mark = base.clone();
@@ -271,6 +366,7 @@ impl SceneFill {
         let count = u32::try_from(runs.len()).ok()?;
         let mut para = Paragraph::new(format, mark);
         para.runs = runs;
+        para.list = list;
         match self.b.para(story, para) {
             Ok(para) => Some(SourcePara { para, runs: count }),
             Err(_) => {
@@ -280,14 +376,71 @@ impl SceneFill {
         }
     }
 
-    fn run_format(&mut self, props: &RunProps) -> Option<RunFormatId> {
-        match self.b.run_format(props.format()) {
-            Ok(id) => Some(id),
-            Err(_) => {
-                self.failed = true;
-                None
-            }
+    /// Counts the next paragraph of the list `num` at `level`, gives `props`
+    /// the properties of the level, and returns the label of the paragraph.
+    #[inline(never)]
+    fn next_list_mark(&mut self, num: u32, level: u8, props: &mut ParaProps) -> Option<ListMark> {
+        let num = self.lists.num(num)?;
+        let list = self.list_id(num)?;
+        let at = ListLevel::new(level)?;
+        let text = self
+            .lists
+            .next_label(num, usize::from(level), &self.theme)?;
+        let def = self.lists.defs.get(self.lists.nums.get(num)?.def)?;
+        props.over(&def.levels.get(usize::from(level))?.para);
+        Some(ListMark::new(ListRef::new(list, at), text.into_text()))
+    }
+
+    /// The scene list of the list `num`. The first call adds its definition.
+    #[inline(never)]
+    fn list_id(&mut self, num: usize) -> Option<ListId> {
+        let entry = self.lists.nums.get(num)?;
+        if let Some(id) = entry.list {
+            return id;
         }
+        let (def, starts) = (entry.def, entry.starts);
+        let levels = std::mem::take(&mut self.lists.defs.get_mut(def)?.levels);
+        let mut defs = Vec::with_capacity(levels.len());
+        for level in &levels {
+            let para = self.b.para_format(level.para.format());
+            let (Ok(para), Some(run)) = (para, self.run_format(&level.run)) else {
+                break;
+            };
+            let mut def = LevelDef::new(level.pattern.as_str().into_text(), run, para);
+            (def.start, def.number_format) = (level.start, level.format.clone());
+            def.suffix = level.suffix;
+            defs.push(def);
+        }
+        if let Some(def) = self.lists.defs.get_mut(def) {
+            def.levels = levels;
+        }
+        let id = defs.try_into().ok().and_then(|levels| {
+            let def = self.b.list_def(ListDef::new(levels)).ok()?;
+            let mut list = ListInstance::new(def);
+            list.start_overrides = starts;
+            self.b.list(list).ok()
+        });
+        self.failed |= id.is_none();
+        if let Some(entry) = self.lists.nums.get_mut(num) {
+            entry.list = Some(id);
+        }
+        id
+    }
+
+    fn format(&mut self, props: &RunProps) -> std::result::Result<RunFormat, SceneError> {
+        let mut format = props.format();
+        if let Some(name) = props.latin_font(&self.theme) {
+            format.fonts.ascii = Some(self.b.font(FontFace::new(name.into_text()))?);
+        }
+        Ok(format)
+    }
+
+    fn run_format(&mut self, props: &RunProps) -> Option<RunFormatId> {
+        let id = self
+            .format(props)
+            .and_then(|format| self.b.run_format(format));
+        self.failed |= id.is_err();
+        id.ok()
     }
 
     fn inlines(
@@ -321,7 +474,7 @@ impl SceneFill {
                     let instruction = child.attr_w(ns.w_uri, "instr").unwrap_or_default();
                     let kind = field_kind(instruction);
                     let begin = RunKind::FieldBegin {
-                        instruction: instruction.into(),
+                        instruction: instruction.into_text(),
                         kind,
                     };
                     runs.push(Run::new(begin, format));
@@ -356,7 +509,9 @@ impl SceneFill {
             return;
         };
         for child in r.elements().filter(|c| ns.in_w(*c)) {
-            let text = |text: &str| RunKind::Text { text: text.into() };
+            let text = |text: &str| RunKind::Text {
+                text: text.into_text(),
+            };
             let kind = match child.local() {
                 "t" => text(&child.text_cow()),
                 "delText" if self.keeps_deleted_runs => text(&child.text_cow()),
@@ -377,7 +532,7 @@ impl SceneFill {
                     Some("begin") => {
                         fields.push(runs.len());
                         RunKind::FieldBegin {
-                            instruction: "".into(),
+                            instruction: "".into_text(),
                             kind: FieldKind::Other,
                         }
                     }
@@ -398,7 +553,7 @@ impl SceneFill {
                         let mut joined = instruction.to_string();
                         joined.push_str(&child.text_cow());
                         *kind = field_kind(&joined);
-                        *instruction = joined.into();
+                        *instruction = joined.into_text();
                     }
                     continue;
                 }
@@ -413,17 +568,23 @@ impl SceneFill {
         doc: &Pandoc,
         origins: &[Option<Range<usize>>],
     ) -> Option<SceneDoc> {
+        let items = std::mem::take(&mut self.items);
         for (index, (block, origin)) in doc.blocks.iter().zip(origins).enumerate() {
             let (Some(range), Ok(index)) = (origin, u32::try_from(index)) else {
                 continue;
             };
-            let paras: Vec<SourcePara> = self
-                .items
-                .get(range.clone())
-                .unwrap_or_default()
+            let items = items.get(range.clone()).unwrap_or_default();
+            for item in items.iter().flatten() {
+                if let (SourceItem::Table { table, cells }, Block::Table(tree)) = (item, block) {
+                    self.attach_table(TreePath::top(index), *table, cells, tree);
+                }
+            }
+            let paras: Vec<SourcePara> = items
                 .iter()
-                .flatten()
-                .copied()
+                .filter_map(|item| match item {
+                    Some(SourceItem::Para(para)) => Some(*para),
+                    _ => None,
+                })
                 .collect();
             if paras.is_empty() {
                 continue;
@@ -442,6 +603,43 @@ impl SceneFill {
             return None;
         }
         Some(self.b.finish(doc).scene)
+    }
+
+    fn attach_table(&mut self, path: TreePath, table: TableId, cells: &[SourceCell], tree: &Table) {
+        if self
+            .b
+            .attach(path.clone(), Attach::Table { table })
+            .is_err()
+        {
+            self.failed = true;
+            return;
+        }
+        for cell in cells {
+            let PandocCell { row, col, .. } = cell.pandoc;
+            self.failed |= self
+                .b
+                .attach_cell(path.clone(), cell.pandoc, cell.word)
+                .is_err();
+            let content = table_rows(tree)
+                .nth(row as usize)
+                .and_then(|tree_row| tree_row.cells.get(col as usize));
+            let Some(content) = content else {
+                continue;
+            };
+            let slot = Slot::Cell { row, col };
+            let mut leaves = Vec::new();
+            for (index, block) in (0..).zip(&content.content) {
+                leaf_paths(block, path.clone().child(slot, index), &mut leaves, 0);
+            }
+            let all = cell.paras.as_slice();
+            let with_runs: Vec<SourcePara> = all.iter().filter(|p| p.runs > 0).copied().collect();
+            let paras = [all, &with_runs]
+                .into_iter()
+                .find(|paras| paras.len() == leaves.len());
+            for (leaf, para) in leaves.into_iter().zip(paras.unwrap_or_default()) {
+                self.attach(leaf, &[*para]);
+            }
+        }
     }
 
     fn attach(&mut self, path: TreePath, paras: &[SourcePara]) {
@@ -491,7 +689,7 @@ fn leaf_paths(block: &Block, path: TreePath, out: &mut Vec<TreePath>, depth: usi
 
 fn field_kind(instruction: &str) -> FieldKind {
     let name = instruction.split_whitespace().next().unwrap_or_default();
-    match name.to_ascii_uppercase().as_str() {
+    weavon_ast::match_name! { name.to_ascii_uppercase().as_str(),
         "PAGE" => FieldKind::Page,
         "NUMPAGES" => FieldKind::NumPages,
         "SECTIONPAGES" => FieldKind::SectionPages,
@@ -530,145 +728,4 @@ fn doc_settings(settings: Option<&CompactDoc>, track_changes: TrackChanges) -> D
 }
 
 #[cfg(test)]
-mod tests {
-    use weavon_archive::zip::ArchiveWriter;
-    use weavon_core::CompatMode;
-    use weavon_scene::{
-        Align, Color, ColorRef, Content, Indent, Orientation, RunKind, SectionKind, SignedLength,
-        Space,
-    };
-
-    use super::*;
-
-    const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-    const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-    const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-
-    fn two_section_docx() -> Vec<u8> {
-        let root = format!(
-            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{REL}/officeDocument" Target="word/document.xml"/></Relationships>"#
-        );
-        let rels = format!(
-            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{REL}/styles" Target="styles.xml"/><Relationship Id="rId2" Type="{REL}/footer" Target="footer1.xml"/></Relationships>"#
-        );
-        let styles = format!(
-            r#"<w:styles xmlns:w="{W}"><w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="22"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="259" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:rPr><w:sz w:val="24"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Indented"><w:basedOn w:val="Normal"/><w:pPr><w:ind w:left="720"/></w:pPr><w:rPr><w:color w:val="404040"/></w:rPr></w:style></w:styles>"#
-        );
-        let document = format!(
-            r#"<w:document xmlns:w="{W}" xmlns:r="{R}"><w:body><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:t>Title</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val="Indented"/><w:sectPr><w:footerReference w:type="default" r:id="rId2"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1417" w:right="1134" w:bottom="1134" w:left="1134" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:pPr><w:r><w:t>Quoted</w:t></w:r></w:p><w:p><w:r><w:br w:type="page"/></w:r><w:r><w:t>Wide</w:t></w:r></w:p><w:sectPr><w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/></w:sectPr></w:body></w:document>"#
-        );
-        let footer = format!(
-            r#"<w:ftr xmlns:w="{W}"><w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:ftr>"#
-        );
-        let mut zip = ArchiveWriter::new();
-        for (name, data) in [
-            ("_rels/.rels", root),
-            ("word/_rels/document.xml.rels", rels),
-            ("word/document.xml", document),
-            ("word/styles.xml", styles),
-            ("word/footer1.xml", footer),
-        ] {
-            zip.write_deflated(name, data.as_bytes()).unwrap();
-        }
-        zip.finish().unwrap()
-    }
-
-    fn read(mode: CompatMode, capture: bool) -> (Pandoc, Option<Arc<SceneDoc>>) {
-        let mut context = Context::pure();
-        context.set_compat_mode(mode);
-        context.set_capture_scene(capture);
-        let doc = read_docx(&two_section_docx(), &ReaderOptions::default(), &mut context).unwrap();
-        (doc, context.scene.take())
-    }
-
-    fn word(scene: &SceneDoc, index: usize) -> &weavon_scene::WordSection {
-        match &scene.sections()[index].kind {
-            SectionKind::Word { section } => section,
-            _ => panic!("not a Word section"),
-        }
-    }
-
-    fn source(scene: &SceneDoc, block: usize) -> ParaId {
-        let node = scene.node(scene.node_ix(block).unwrap());
-        scene
-            .attach_paras(node.attach.as_ref().unwrap())
-            .next()
-            .unwrap()
-    }
-
-    #[test]
-    fn a_page_writer_gets_the_sections_and_formats_of_the_source() {
-        let (doc, scene) = read(CompatMode::Native, true);
-        assert_eq!(doc.blocks.len(), 3);
-        let scene = scene.unwrap();
-        assert_eq!(scene.sections().len(), 2);
-        let first = word(&scene, 0);
-        assert_eq!(first.page.size().width.get(), Length::twips(11_906));
-        assert_eq!(first.page.margins().top, SignedLength::twips(1417));
-        assert_eq!(first.page.margins().left, Length::twips(1134));
-        let footer = first.footers.default.unwrap();
-        let page_field = scene.story(footer).items().iter().any(|item| match item {
-            Content::Para { para } => scene.para(*para).runs.iter().any(|run| {
-                matches!(
-                    run.kind,
-                    RunKind::FieldBegin {
-                        kind: FieldKind::Page,
-                        ..
-                    }
-                )
-            }),
-            _ => false,
-        });
-        assert!(page_field);
-        let second = word(&scene, 1);
-        assert_eq!(second.page.orientation(), Orientation::Landscape);
-        assert_eq!(second.footers, first.footers, "the footer carries on");
-
-        let title = scene.para(source(&scene, 0));
-        let format = scene.para_format(title.format);
-        assert_eq!(format.align, Align::Center);
-        assert_eq!(
-            format.space_after,
-            Space::Abs {
-                length: Length::twips(160)
-            }
-        );
-        let run = scene.run_format(title.runs[0].format);
-        assert_eq!(run.size.get(), Length::half_points(24));
-
-        let quote = scene.para(source(&scene, 1));
-        assert_eq!(
-            scene.para_format(quote.format).start,
-            Indent::Abs {
-                length: SignedLength::twips(720)
-            }
-        );
-        let color = scene.run_format(quote.runs[0].format).color;
-        assert_eq!(
-            color,
-            ColorRef::Rgb {
-                color: Color::rgb(0x40, 0x40, 0x40)
-            }
-        );
-
-        let wide = source(&scene, 2);
-        assert!(matches!(
-            scene.para(wide).runs[0].kind,
-            RunKind::Break {
-                kind: BreakKind::Page
-            }
-        ));
-        assert_eq!(scene.para_section(wide), scene.section_id(1));
-    }
-
-    #[test]
-    fn the_tree_does_not_change_with_the_layout_model() {
-        let (with, _) = read(CompatMode::Native, true);
-        let (without, none) = read(CompatMode::Native, false);
-        assert_eq!(with, without);
-        assert!(none.is_none());
-        let (compat, scene) = read(CompatMode::Pandoc3_14, true);
-        assert!(scene.is_none(), "compat mode makes no layout model");
-        assert_eq!(compat.blocks.len(), 3);
-    }
-}
+mod tests;

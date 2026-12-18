@@ -7,8 +7,10 @@
 
 use std::collections::HashMap;
 use weavon_ast::SortCold as _;
+use weavon_ast::slicing::SliceExt as _;
 
 use super::budget::Budget;
+use super::config::MermaidConfig;
 use super::graph::{Limits, MAX_GROUP_DEPTH, MAX_GROUPS, check_label, one_line};
 use super::svg::{Anchor, LINE_HEIGHT, Marker, Stroke, Svg, label_lines, label_size, text_width};
 use super::theme::Theme;
@@ -80,8 +82,6 @@ const ARROWS: &[([u8; 4], u8, Stroke, Option<Marker>)] = &[
     (*b"->  ", 2, Stroke::Solid, None),
 ];
 
-const FRAMES: &str = "alt opt loop par critical break rect";
-
 struct Diagram {
     title: Option<String>,
     participants: Vec<Participant>,
@@ -100,9 +100,10 @@ impl Diagram {
             return Ok(index);
         }
         if self.participants.len() >= self.max_nodes {
-            return Err(format!(
-                "the diagram has more than {} participants (the node limit)",
-                self.max_nodes
+            return Err(weavon_ast::join_text!(
+                "the diagram has more than ",
+                self.max_nodes,
+                " participants (the node limit)"
             )
             .into());
         }
@@ -123,6 +124,7 @@ impl Diagram {
 /// nested at most 16 deep.
 pub(crate) fn render_sequence(
     body: &[(usize, &str)],
+    config: &MermaidConfig,
     limits: Limits,
     ids: &str,
     theme: &Theme,
@@ -136,7 +138,10 @@ pub(crate) fn render_sequence(
         events: Vec::new(),
         max_nodes: limits.max_nodes,
     };
-    let mut autonumber: Option<Numbering> = None;
+    let mut autonumber: Option<Numbering> = config
+        .boolean("sequence.showSequenceNumbers")
+        .unwrap_or(false)
+        .then_some(Numbering { next: 1, step: 1 });
     let mut paused: Option<Numbering> = None;
     let mut frames = 0usize;
     // `true` for a frame, `false` for a `box` that `end` also closes.
@@ -149,14 +154,14 @@ pub(crate) fn render_sequence(
             Some((first, rest)) => (first, rest.trim()),
             None => (line, ""),
         };
-        match first {
-            "" | "accTitle" | "accDescr" | "links" | "link" | "create" | "destroy" => {}
+        weavon_ast::match_name! { first,
+            "" | "accTitle" | "accDescr" | "links" | "link" | "create" | "destroy" => {},
             "title" => {
                 if !rest.is_empty() {
                     check_label(rest).map_err(fail)?;
                     diagram.title = Some(rest.to_owned());
                 }
-            }
+            },
             "activate" | "deactivate" => {
                 let index = diagram.participant(rest).map_err(fail)?;
                 diagram.events.push(if first == "activate" {
@@ -164,7 +169,7 @@ pub(crate) fn render_sequence(
                 } else {
                     Event::Deactivate(index)
                 });
-            }
+            },
             "autonumber" => {
                 let mut words = rest.split_whitespace();
                 match words.next() {
@@ -188,7 +193,7 @@ pub(crate) fn render_sequence(
                         autonumber.get_or_insert(Numbering { next: 1, step: 1 });
                     }
                 }
-            }
+            },
             "participant" | "actor" => {
                 let (id, label) = match rest.split_once(" as ") {
                     Some((id, label)) => (id.trim(), Some(label.trim())),
@@ -201,12 +206,17 @@ pub(crate) fn render_sequence(
                     }
                     participant.actor = first == "actor";
                 }
-            }
+            },
             "box" => {
                 if open.len() >= MAX_GROUP_DEPTH {
-                    return Err(fail(format!(
-                        "the frames are nested more than {MAX_GROUP_DEPTH} deep (the group limit)"
-                    ).into()));
+                    return Err(fail(
+                        weavon_ast::join_text!(
+                            "the frames are nested more than ",
+                            MAX_GROUP_DEPTH,
+                            " deep (the group limit)"
+                        )
+                        .into(),
+                    ));
                 }
                 open.push(false);
                 let (color, title) = split_box_header(rest);
@@ -214,7 +224,7 @@ pub(crate) fn render_sequence(
                     title: title.to_owned(),
                     color,
                 });
-            }
+            },
             "end" => match open.pop() {
                 Some(true) => diagram.events.push(Event::FrameEnd),
                 Some(false) => diagram.events.push(Event::BoxEnd),
@@ -222,50 +232,63 @@ pub(crate) fn render_sequence(
             },
             "else" | "and" => {
                 if !open.last().copied().unwrap_or(false) {
-                    return Err(fail(format!("'{first}' outside a frame").into()));
+                    return Err(fail(
+                        weavon_ast::join_text!("'", first, "' outside a frame").into(),
+                    ));
                 }
                 diagram.events.push(Event::FrameElse {
                     text: rest.to_owned(),
                 });
-            }
-            word if FRAMES.split(' ').any(|f| f == word) => {
+            },
+            "alt" | "opt" | "loop" | "par" | "critical" | "break" | "rect" => {
                 frames += 1;
                 if frames > MAX_GROUPS {
                     return Err(fail(
-                        format!("the diagram has more than {MAX_GROUPS} frames (the group limit)")
-                            .into(),
+                        weavon_ast::join_text!(
+                            "the diagram has more than ",
+                            MAX_GROUPS,
+                            " frames (the group limit)"
+                        )
+                        .into(),
                     ));
                 }
                 if open.len() >= MAX_GROUP_DEPTH {
-                    return Err(fail(format!(
-                        "the frames are nested more than {MAX_GROUP_DEPTH} deep (the group limit)"
-                    ).into()));
+                    return Err(fail(
+                        weavon_ast::join_text!(
+                            "the frames are nested more than ",
+                            MAX_GROUP_DEPTH,
+                            " deep (the group limit)"
+                        )
+                        .into(),
+                    ));
                 }
                 open.push(true);
                 diagram.events.push(Event::FrameStart {
-                    kind: word.to_owned(),
+                    kind: first.to_owned(),
                     text: rest.to_owned(),
                 });
-            }
-            word if word.eq_ignore_ascii_case("note") => {
+            },
+            _ => if first.eq_ignore_ascii_case("note") {
                 let event = parse_note(&mut diagram, rest).map_err(fail)?;
                 diagram.events.push(event);
-            }
-            _ => {
+            } else {
                 let mut event = parse_message(&mut diagram, line).map_err(fail)?;
                 if let Some(Numbering { next, step }) = autonumber.as_mut()
                     && let Event::Message { text, .. } = &mut event
                 {
-                    *text = format!("{next}. {text}");
+                    *text = weavon_ast::join_text!(next, ". ", text);
                     *next = next.saturating_add(*step);
                 }
                 diagram.events.push(event);
             }
         }
         if diagram.events.len() > max_edges {
-            return Err(
-                format!("the diagram has more than {max_edges} events (the edge limit)").into(),
-            );
+            return Err(weavon_ast::join_text!(
+                "the diagram has more than ",
+                max_edges,
+                " events (the edge limit)"
+            )
+            .into());
         }
     }
     if !open.is_empty() {
@@ -287,7 +310,13 @@ pub(crate) fn render_sequence(
             Event::Activate(_) | Event::Deactivate(_) | Event::BoxEnd | Event::FrameEnd => {}
         }
     }
-    layout(&diagram, ids, theme, budget)
+    layout(
+        &diagram,
+        config.boolean("sequence.mirrorActors").unwrap_or(true),
+        ids,
+        theme,
+        budget,
+    )
 }
 
 fn parse_note(diagram: &mut Diagram, rest: &str) -> crate::StrResult<Event> {
@@ -303,7 +332,7 @@ fn parse_note(diagram: &mut Diagram, rest: &str) -> crate::StrResult<Event> {
     } else if lower.starts_with("right of ") {
         (NoteSide::Right, 9)
     } else {
-        return Err(format!("unknown note place '{place}'").into());
+        return Err(weavon_ast::join_text!("unknown note place '", place, "'").into());
     };
     let names = place.get(prefix_len..).unwrap_or("");
     let mut indices = Vec::new();
@@ -331,7 +360,7 @@ fn parse_message(diagram: &mut Diagram, line: &str) -> crate::StrResult<Event> {
         }
         let rest = head.get(index..)?;
         ARROWS.iter().find_map(|&(arrow, len, stroke, marker)| {
-            let arrow = std::str::from_utf8(&arrow[..usize::from(len)]).ok()?;
+            let arrow = std::str::from_utf8(arrow.at(..usize::from(len))).ok()?;
             if rest.starts_with(arrow) {
                 Some((index, (usize::from(len), stroke, marker)))
             } else {
@@ -345,8 +374,8 @@ fn parse_message(diagram: &mut Diagram, line: &str) -> crate::StrResult<Event> {
         })
     });
     let Some((index, (arrow_len, stroke, marker))) = found else {
-        let shown: String = line.chars().take(24).collect();
-        return Err(format!("cannot read the statement '{shown}'").into());
+        let shown = super::prefix(line, 24);
+        return Err(weavon_ast::join_text!("cannot read the statement '", shown, "'").into());
     };
     let from = diagram.participant(head.get(..index).unwrap_or(""))?;
     let raw_target = head.get(index + arrow_len..).unwrap_or("").trim();
@@ -395,6 +424,7 @@ const SELF_WIDTH: f64 = 36.0;
 
 fn layout(
     diagram: &Diagram,
+    mirror_actors: bool,
     ids: &str,
     theme: &Theme,
     budget: &Budget,
@@ -470,9 +500,10 @@ fn layout(
             false,
         );
     }
-    // Participant boxes at the top and the bottom.
+    // Participant boxes at the top and, unless the source turns them off,
+    // at the bottom.
     for ((participant, &x), &w) in diagram.participants.iter().zip(&xs).zip(&widths) {
-        for top in [TOP, bottom] {
+        for &top in [TOP, bottom].iter().take(if mirror_actors { 2 } else { 1 }) {
             draw_participant(&mut svg, participant, x, top, w);
         }
     }
@@ -787,7 +818,7 @@ fn draw_frames(svg: &mut Svg, mut frames: Vec<Frame>, left_edge: f64, right_edge
             svg.text(
                 x0 + tab + 8.0,
                 start + (LINE_HEIGHT + 6.0) / 2.0,
-                &[format!("[{text}]")],
+                &[weavon_ast::join_text!("[", text, "]")],
                 Anchor::Start,
                 false,
             );
@@ -798,7 +829,7 @@ fn draw_frames(svg: &mut Svg, mut frames: Vec<Frame>, left_edge: f64, right_edge
                 svg.text(
                     (x0 + x1) / 2.0,
                     divider + (LINE_HEIGHT + 4.0) / 2.0,
-                    &[format!("[{label}]")],
+                    &[weavon_ast::join_text!("[", label, "]")],
                     Anchor::Middle,
                     false,
                 );

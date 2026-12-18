@@ -10,7 +10,8 @@
 use std::collections::HashMap;
 use weavon_ast::SortCold as _;
 
-use super::graph::{Direction, Edge, Graph, Limits, Shape};
+use super::budget::Budget;
+use super::graph::{Direction, Edge, Endpoint, Graph, Limits, Shape};
 use super::svg::{Marker, Stroke};
 
 /// The largest nesting depth of blocks.
@@ -51,7 +52,7 @@ struct Parser {
     pending: Vec<(String, Pending)>,
 }
 
-pub(crate) fn parse_d2(source: &str, limits: Limits) -> crate::StrResult<Graph> {
+pub(crate) fn parse_d2(source: &str, limits: Limits, budget: &Budget) -> crate::StrResult<Graph> {
     let mut parser = Parser {
         graph: Graph::new(limits),
         groups: HashMap::new(),
@@ -62,6 +63,7 @@ pub(crate) fn parse_d2(source: &str, limits: Limits) -> crate::StrResult<Graph> 
     // The owner paths of the blocks with children.
     let mut containers: Vec<String> = Vec::new();
     for (index, raw) in source.lines().enumerate() {
+        budget.step()?;
         let line_number = index + 1;
         let line = strip_comment(raw).trim();
         if line.is_empty() {
@@ -176,10 +178,10 @@ pub(crate) fn parse_d2(source: &str, limits: Limits) -> crate::StrResult<Graph> 
             && is_property(last)
             && let Some(owner) = path.rsplit_once('.').map(|(owner, _)| owner.to_owned())
         {
-            match last {
+            weavon_ast::match_name! { last,
                 "shape" => {
                     parser.set_shape(&owner, value.map(unquote).unwrap_or_default().as_str())
-                }
+                },
                 "label" => parser.set_label(&owner, value.map(unquote).unwrap_or_default()),
                 "width" => parser.set_size(
                     &owner,
@@ -327,12 +329,12 @@ impl Parser {
         let group = match self.groups.get(path) {
             Some(&group) => group,
             None => {
-                let group = self.graph.group(String::new(), depth)?;
+                let group = self.graph.group(None, String::new(), depth)?;
                 self.groups.insert(path.to_owned(), group);
                 group
             }
         };
-        let prefix = format!("{path}.");
+        let prefix = weavon_ast::join_text!(path, ".");
         let members: Vec<usize> = (0..self.graph.nodes.len())
             .filter(|&node| {
                 self.node_path(node)
@@ -377,7 +379,7 @@ impl Parser {
             while let Some((owner, _)) = parent.rsplit_once('.') {
                 if !owner.is_empty() && !self.groups.contains_key(owner) {
                     let depth = owner.matches('.').count();
-                    let group = self.graph.group(String::new(), depth)?;
+                    let group = self.graph.group(None, String::new(), depth)?;
                     self.groups.insert(owner.to_owned(), group);
                 }
                 parent = owner;
@@ -387,8 +389,8 @@ impl Parser {
         for (pair, &(_, _, head, tail)) in nodes.windows(2).zip(arrows) {
             let &[from, to] = pair else { continue };
             self.graph.edge(Edge {
-                from,
-                to,
+                from: Endpoint::Node(from),
+                to: Endpoint::Node(to),
                 label: label.clone(),
                 stroke: Stroke::Solid,
                 head: head.then_some(Marker::Arrow),
@@ -473,14 +475,14 @@ fn parse_size(text: &str) -> Option<f64> {
     let text = text.trim();
     let number = text.strip_suffix("px").unwrap_or(text).trim();
     let value: f64 = number.parse().ok()?;
-    (value.is_finite() && value > 0.0).then_some(value)
+    (value.is_finite() && value > 0.0).then_some(value.max(1.0))
 }
 
 fn join(prefix: &str, key: &str) -> String {
     if prefix.is_empty() {
         key.to_owned()
     } else {
-        format!("{prefix}.{key}")
+        weavon_ast::join_text!(prefix, ".", key)
     }
 }
 
@@ -490,7 +492,7 @@ fn last_segment(path: &str) -> &str {
 
 /// Keys that set properties, not children.
 fn is_property(key: &str) -> bool {
-    matches!(
+    weavon_ast::is_name!(
         key,
         "shape"
             | "label"
@@ -511,7 +513,7 @@ fn is_property(key: &str) -> bool {
 }
 
 fn shape(name: &str) -> Shape {
-    match name {
+    weavon_ast::match_name! { name,
         "circle" => Shape::Circle,
         "oval" => Shape::Ellipse,
         "diamond" => Shape::Diamond,

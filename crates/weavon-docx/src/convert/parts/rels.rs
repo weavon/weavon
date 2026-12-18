@@ -1,4 +1,6 @@
 use super::*;
+use weavon_core::shared::text_from;
+use weavon_core::shared::xml_scan;
 
 const MAX_DENSE_RIDS: usize = 16_384;
 const REL_EXTERNAL_BIT: u32 = 1 << 30;
@@ -133,7 +135,7 @@ impl RelsIndex {
         limits: &XmlBudget,
     ) -> std::result::Result<Self, XmlParseError> {
         let (source, start_offset) = decode_owned_utf8(bytes)?;
-        let content = &source[start_offset..];
+        let content = source.at(start_offset..);
         let fast = source.len() <= MAX_INDEX
             && first_invalid_xml_char(content).is_none()
             && !prolog_has_doctype(content)
@@ -223,22 +225,12 @@ fn decode_attr_entities(raw: &str, decoded: &mut String, max_attr_bytes: usize) 
     while i < bytes.len() {
         if bytes[i] == b'&' {
             if i > copy_start {
-                decoded.push_str(&raw[copy_start..i]);
+                decoded.push_str(raw.at(copy_start..i));
             }
-            let after = &raw[i + 1..];
+            let after = raw.at(i + 1..);
             let semi = after.find(';')?;
-            let name = &after[..semi];
-            match name {
-                "amp" => decoded.push('&'),
-                "lt" => decoded.push('<'),
-                "gt" => decoded.push('>'),
-                "quot" => decoded.push('"'),
-                "apos" => decoded.push('\''),
-                _ if name.starts_with('#') => {
-                    decoded.push(parse_char_ref(&name[1..])?);
-                }
-                _ => return None,
-            }
+            let name = after.at(..semi);
+            decoded.push(xml_scan::predefined_or_char_reference(name)?.ok()?);
             if decoded.len() - out_start > max_attr_bytes {
                 return None;
             }
@@ -249,7 +241,7 @@ fn decode_attr_entities(raw: &str, decoded: &mut String, max_attr_bytes: usize) 
         }
     }
     if copy_start < bytes.len() {
-        decoded.push_str(&raw[copy_start..]);
+        decoded.push_str(raw.at(copy_start..));
     }
     let len = decoded.len() - out_start;
     if len > max_attr_bytes || decoded.len() > MAX_INDEX {
@@ -300,11 +292,11 @@ impl RelsTables {
             if idx >= self.dense_rids.len() {
                 self.dense_rids.resize(idx + 1, RelSpan::EMPTY);
             }
-            let prev = self.dense_rids[idx];
+            let prev = self.dense_rids.copy_at(idx);
             self.dense_rids[idx] = entry;
             prev.is_present()
         } else {
-            self.sparse.insert(Text::from(id_str), entry).is_some()
+            self.sparse.insert(text_from(id_str), entry).is_some()
         };
         if replaced {
             let decoded = &self.decoded;
@@ -340,7 +332,7 @@ fn parse_rels_body(
     }
     loop {
         pos = rels_skip_ws(bytes, pos);
-        if pos + 1 >= len || bytes[pos] != b'<' {
+        if pos + 1 >= len || bytes.copy_at(pos) != b'<' {
             return None;
         }
         if bytes[pos + 1] == b'/' {
@@ -358,13 +350,13 @@ fn rels_skip_prolog(source: &str, mut pos: usize) -> Option<usize> {
     let bytes = source.as_bytes();
     loop {
         pos = rels_skip_ws(bytes, pos);
-        if pos + 1 >= bytes.len() || bytes[pos] != b'<' {
+        if pos + 1 >= bytes.len() || bytes.copy_at(pos) != b'<' {
             return None;
         }
         if bytes[pos + 1] != b'?' {
             return Some(pos);
         }
-        let rel = source[pos + 2..].find("?>")?;
+        let rel = source.at(pos + 2..).find("?>")?;
         pos += 4 + rel;
     }
 }
@@ -379,7 +371,7 @@ fn rels_scan_root(bytes: &[u8], pos: usize, max_attr_bytes: usize) -> Option<(&[
         }
         p += 1;
     }
-    let root_name = &bytes[root_start..p];
+    let root_name = bytes.at(root_start..p);
     if root_name.is_empty() {
         return None;
     }
@@ -411,8 +403,9 @@ fn rels_scan_root(bytes: &[u8], pos: usize, max_attr_bytes: usize) -> Option<(&[
         if p == ks {
             return None;
         }
-        let attr_name = &bytes[ks..p];
-        if root_attrs[..root_attr_count].contains(&attr_name) || root_attr_count == root_attrs.len()
+        let attr_name = bytes.at(ks..p);
+        if root_attrs.at(..root_attr_count).contains(&attr_name)
+            || root_attr_count == root_attrs.len()
         {
             return None;
         }
@@ -474,7 +467,7 @@ fn rels_scan_relationship(
         }
         np += 1;
     }
-    let tag_name = &bytes[name_start..np];
+    let tag_name = bytes.at(name_start..np);
     if tag_name.len() != 12
         || crate::xml::load_u64_slice(&tag_name[..8]) != u64::from_ne_bytes(*b"Relation")
         || crate::xml::load_u64_slice(&tag_name[4..12]) != u64::from_ne_bytes(*b"tionship")
@@ -522,7 +515,7 @@ fn rels_scan_relationship(
         if ke == ks {
             return None;
         }
-        let key = &bytes[ks..ke];
+        let key = bytes.at(ks..ke);
         // Bail to full XML parser if `xmlns` or prefixed attributes appear on `<Relationship>`.
         if key.contains(&b':') || key == b"xmlns" {
             return None;
@@ -542,7 +535,7 @@ fn rels_scan_relationship(
             }
             SpanRef::from_source(vs, vlen)
         } else {
-            decode_attr_entities(&source[vs..ve], decoded, max_attr_bytes)?
+            decode_attr_entities(source.at(vs..ve), decoded, max_attr_bytes)?
         };
 
         match key.len() {
@@ -589,7 +582,7 @@ fn rels_scan_relationship(
     if !empty {
         pos = rels_skip_ws(bytes, pos);
         const CLOSE: &[u8] = b"</Relationship";
-        if pos + CLOSE.len() >= len || &bytes[pos..pos + CLOSE.len()] != CLOSE {
+        if pos + CLOSE.len() >= len || bytes.at(pos..pos + CLOSE.len()) != CLOSE {
             return None;
         }
         pos = rels_skip_ws(bytes, pos + CLOSE.len());
@@ -625,7 +618,7 @@ fn rels_scan_attr_value(bytes: &[u8], mut pos: usize) -> Option<(usize, usize, b
     let mut has_amp = false;
     if len - pos >= 8 {
         let q_splat = u64::from_ne_bytes([quote; 8]);
-        let (chunks, _) = bytes[pos..].as_chunks::<8>();
+        let (chunks, _) = bytes.at(pos..).as_chunks::<8>();
         for &chunk in chunks {
             let w = u64::from_ne_bytes(chunk);
             let m = swar_eq_mask(w, q_splat)

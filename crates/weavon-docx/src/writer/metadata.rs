@@ -1,11 +1,15 @@
 use std::cell::RefCell;
 use std::fmt::Write;
+use weavon_ast::slicing::CellExt as _;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::{IntoText, text_from};
 
+use crate::Result;
 use weavon_ast::{Block, Inline, Meta, MetaValue, Pandoc};
 use weavon_core::shared::civil_date;
 use weavon_core::shared::meta_context::meta_to_context;
 use weavon_core::shared::stringify_meta;
-use weavon_core::{Error, Result, Term};
+use weavon_core::{Error, Term};
 use weavon_layout::literal;
 use weavon_templates::{Context as TemplateContext, Template, Val};
 
@@ -43,7 +47,7 @@ impl Renderer<'_> {
             &options.variables,
             max_depth,
             &mut |blocks: &[Block]| {
-                let mut renderer = renderer.borrow_mut();
+                let mut renderer = renderer.write_ref();
                 let is_abstract = matches!(abstract_meta, Some(MetaValue::MetaBlocks(value)) if std::ptr::eq(value.as_slice(), blocks));
                 let is_title = ["title", "subtitle", "author", "date"].iter().any(|name| {
                     matches!(doc.meta.0.get(*name), Some(MetaValue::MetaBlocks(value)) if std::ptr::eq(value.as_slice(), blocks))
@@ -67,7 +71,7 @@ impl Renderer<'_> {
                 Ok(literal(out.into_string()?))
             },
             &mut |inlines| {
-                let mut renderer = renderer.borrow_mut();
+                let mut renderer = renderer.write_ref();
                 let mut out = renderer.budget.xml();
                 renderer.inlines(&mut out, inlines, run, 0)?;
                 Ok(literal(out.into_string()?))
@@ -168,7 +172,7 @@ impl Renderer<'_> {
             let value = doc.meta.0.get("toc-title");
             let default_title = [Inline::Str(match value {
                 Some(MetaValue::MetaString(text)) => text.clone(),
-                _ => weavon_ast::Text::new(gallery),
+                _ => text_from(gallery),
             })];
             let title = match value {
                 Some(MetaValue::MetaString(text)) if text.is_empty() => &[][..],
@@ -212,7 +216,7 @@ impl Renderer<'_> {
                     .as_ref()
                     .and_then(|translations| translations.get(term))
                     .cloned()
-                    .unwrap_or_else(|| weavon_ast::Text::new(gallery));
+                    .unwrap_or_else(|| text_from(gallery));
                 let instruction = format!(r#"TOC \h \z \t "{style}" \c"#);
                 fields.insert(
                     field,
@@ -231,13 +235,14 @@ impl Renderer<'_> {
             template
         } else {
             let source = weavon_data::default_template("docx")
-                .ok_or_else(|| Error::Template("The DOCX template is missing.".into()))?;
+                .ok_or_else(|| Error::Template("The DOCX template is missing.".into_text()))?;
             fallback = Template::compile("default.openxml", source, 128, &mut |path| {
                 Err::<String, _>(Error::Template(
-                    format!("The template partial {path} is missing.").into(),
+                    weavon_ast::join_text!("The template partial ", path, " is missing.")
+                        .into_text(),
                 ))
             })
-            .map_err(|error| Error::Template(error.to_string().into()))?;
+            .map_err(|error| Error::Template(error.to_string().into_text()))?;
             &fallback
         };
         let limit = self
@@ -337,7 +342,7 @@ pub(super) fn custom(budget: &Budget, meta: &Meta) -> Result<String> {
         .0
         .iter()
         .filter(|(name, _)| {
-            !matches!(
+            !weavon_ast::is_name!(
                 name.as_str(),
                 "title" | "author" | "description" | "lang" | "subject" | "keywords"
             )
@@ -400,12 +405,12 @@ fn inject_bidi_on_title_block(
     for style_id in title_style_ids {
         let needle = format!(r#"<w:pStyle w:val="{style_id}" />"#);
         let mut search_from = 0;
-        while let Some(rel) = updated[search_from..].find(&needle) {
+        while let Some(rel) = updated.at(search_from..).find(&needle) {
             let tag_end = search_from + rel + needle.len();
-            let Some(ppr_close_rel) = updated[tag_end..].find("</w:pPr>") else {
+            let Some(ppr_close_rel) = updated.at(tag_end..).find("</w:pPr>") else {
                 break;
             };
-            let ppr_tail = &updated[tag_end..tag_end + ppr_close_rel];
+            let ppr_tail = updated.at(tag_end..tag_end + ppr_close_rel);
             if !ppr_tail.contains("<w:bidi") {
                 updated.insert_str(tag_end, "<w:bidi />");
                 search_from = tag_end + "<w:bidi />".len();

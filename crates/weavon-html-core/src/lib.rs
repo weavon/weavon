@@ -4,6 +4,8 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 #![forbid(unsafe_code)]
 
+use weavon_ast::slicing::SliceExt as _;
+
 use std::borrow::Cow;
 
 use weavon_ast::{Alignment, Block, ColSpec, ColWidth, Inline, Row, Table};
@@ -40,7 +42,9 @@ use inlines::{
 pub use tables::{
     try_render_plain_cell_fast, try_render_raw_row_fast, try_render_simple_table_fast,
 };
-pub use tags::{write_close, write_open_empty, write_tag_attrs_owned, write_tag_attrs_str};
+pub use tags::{
+    write_attr_name, write_close, write_open_empty, write_tag_attrs_owned, write_tag_attrs_str,
+};
 
 /// Streams highlighted HTML tokens directly into `out`, returning
 /// `(all_printable_ascii, last_newline_pos)`.
@@ -122,7 +126,7 @@ fn fmt_i64(buf: &mut [u8; 21], value: i64) -> &[u8] {
     let mut n = value.unsigned_abs();
     loop {
         at -= 1;
-        buf[at] = b'0' + (n % 10) as u8;
+        *buf.at_mut(at) = b'0' + (n % 10) as u8;
         n /= 10;
         if n == 0 {
             break;
@@ -130,7 +134,7 @@ fn fmt_i64(buf: &mut [u8; 21], value: i64) -> &[u8] {
     }
     if value < 0 {
         at -= 1;
-        buf[at] = b'-';
+        *buf.at_mut(at) = b'-';
     }
     &buf[at..]
 }

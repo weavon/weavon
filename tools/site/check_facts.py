@@ -1429,11 +1429,12 @@ _STRUCTURED_PANDOC_FILES: tuple[str, ...] = (
     "tools/casegen/casegen.py",
     "tools/corpus/run.py",
     "tools/errors/errors.py",
+    "tools/fetch-csl-locales.sh",
     "tools/measure/test_ecosystem.py",
     "tools/measure/test_site_seo.py",
     "tools/measure/tests/test_suite_lua.py",
 )
-_STRUCTURED_PANDOC_RE = re.compile(r"(?<![A-Za-z0-9_.-])(?i:pandoc)([\s-]+)v?(\d+\.\d+(?:\.\d+)?)\b")
+_STRUCTURED_PANDOC_RE = re.compile(r"(?<![A-Za-z0-9_.-])(?i:pandoc)([\s/-]+)v?(\d+\.\d+(?:\.\d+)?)\b")
 
 # Files whose Weavon release version strings cannot use Markdown `<!-- fact:... -->`
 # spans (manifests, installers, workflows, packaging templates, fenced code blocks,
@@ -1449,6 +1450,8 @@ _STRUCTURED_WEAVON_FILES: tuple[str, ...] = (
     "docs/INTEGRATIONS.md",
     "install.ps1",
     "install.sh",
+    "packaging/mcp/docker-catalog.yaml",
+    "packaging/mcp/server.json",
     "packaging/update_manifests.py",
     "plugins/vscode/README.md",
     "tools/bench/test_suite.py",
@@ -1588,6 +1591,28 @@ def _check_allowlist_present_values(
                     )
                 )
                 break
+    return findings
+
+
+def check_allowlist_oracle_versions(
+    allowlist: dict[tuple[str, str], AllowlistEntry],
+    pandoc_version: str,
+) -> list[Finding]:
+    findings: list[Finding] = []
+    for entry in sorted(allowlist.values(), key=lambda e: (e.path, e.text)):
+        for version in dict.fromkeys(m.group(2) for m in _STRUCTURED_PANDOC_RE.finditer(entry.reason)):
+            if version == pandoc_version or re.search(rf"(?<![\d.]){re.escape(version)}(?!\.?\d)", entry.text):
+                continue
+            findings.append(
+                Finding(
+                    fact="allowlist_oracle_version",
+                    path=ALLOWLIST_REL,
+                    line=0,
+                    status="stale",
+                    found=f"reason for {entry.path} names Pandoc {version}: {entry.reason}",
+                    expected=f"the oracle version Pandoc {pandoc_version} of spec/inventory/oracle.json, or a version that the allowed text names",
+                )
+            )
     return findings
 
 
@@ -1938,6 +1963,7 @@ SCOPE_OF: dict[str, str] = {"pandoc_testsuite_of": "pandoc_testsuite_units"}
 
 def _scope_findings(rel: str, text: str, tokens: dict[str, FactToken]) -> list[Finding]:
     findings: list[Finding] = []
+    text = _mask_ranges(text, _history_ranges(rel, text)[0])
     for shown_key, scope_key in SCOPE_OF.items():
         shown, scope = tokens[shown_key].value, tokens[scope_key].value
         positions = [text.find(form) for form in (shown, shown.replace(" of ", " / ")) if form in text]
@@ -2059,6 +2085,7 @@ def check_repo(
     allowlist, allowlist_errors = load_allowlist(root)
     findings.extend(allowlist_errors)
     findings.extend(_check_allowlist_present_values(root, repo, allowlist, checked_patterns))
+    findings.extend(check_allowlist_oracle_versions(allowlist, repo["pandocVersion"]))
     used_allowlist: set[tuple[str, str]] = set()
 
     for rel in _tracked_files(root):

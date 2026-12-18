@@ -1,4 +1,6 @@
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Inline, Target, Text};
+use weavon_core::shared::text_from;
 
 use super::{Bracket, Kind, LinkDef, Parser};
 use crate::FastHashMap;
@@ -37,7 +39,7 @@ impl<'a, 'e> Parser<'a, 'e> {
                     end = Some(self.link_path(p));
                     prefix = "http://";
                 }
-            } else if matches!(word, "http" | "https" | "ftp")
+            } else if weavon_ast::is_name!(word, "http" | "https" | "ftp")
                 && self.s.get(word_end..word_end + 3) == Some(b"://")
                 && let Some(p) = self.valid_domain(word_end + 3)
             {
@@ -339,7 +341,7 @@ impl<'a, 'e> Parser<'a, 'e> {
                 let mut has_title = false;
                 if space_before && let Some((title_end, raw)) = scan_link_title(self.s, q) {
                     let raw_str = std::str::from_utf8(raw).unwrap_or("");
-                    title = Text::new(unescape_str(raw_str).as_ref());
+                    title = text_from(unescape_str(raw_str).as_ref());
                     q = skip_spnl(self.s, title_end);
                     has_title = true;
                 }
@@ -451,7 +453,7 @@ impl<'a, 'e> Parser<'a, 'e> {
         let (children, depth) = self.take_between(opener.node, None);
         let node = opener.node;
         let inline = make(children);
-        let start = self.nodes[node].source.start + usize::from(bang);
+        let start = self.nodes.at(node).source.start + usize::from(bang);
         let end = if matches!(inline, Inline::Span(..)) {
             self.pos
         } else {

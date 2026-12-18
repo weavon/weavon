@@ -2,6 +2,8 @@
 
 use super::markup::walk_xml_elements;
 use super::*;
+use weavon::ast::slicing::EditExt as _;
+use weavon::shared::IntoText;
 
 const WML_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 
@@ -184,7 +186,8 @@ pub(super) fn harvest_input_sensitive_artifacts(bytes: &[u8]) -> (Vec<String>, V
         && let Ok(surface) = weavon_pdf::extract_pdf_audit_surface(bytes)
     {
         for (key, value) in surface.info_entries {
-            if matches!(key.as_str(), "Author" | "Subject" | "Keywords") && value.trim().len() >= 3
+            if weavon::ast::is_name!(key.as_str(), "Author" | "Subject" | "Keywords")
+                && value.trim().len() >= 3
             {
                 meta_vals.insert(value.trim().to_owned());
             }
@@ -218,7 +221,7 @@ pub fn deep_scrub_docx(bytes: &[u8], scrubs_metadata: bool) -> Result<Vec<u8>> {
         .collect();
     let mut writer = ArchiveWriter::new();
     for name in names {
-        if matches!(
+        if weavon::ast::is_name!(
             name.as_str(),
             "word/commentsExtended.xml" | "word/commentsIds.xml" | "word/commentsExtensible.xml"
         ) {
@@ -328,7 +331,8 @@ fn scrub_wml_element_tree(root: &mut XmlElement) {
         if frame.next_child < frame.elem.children.len() {
             let idx = frame.next_child;
             frame.next_child += 1;
-            let node = std::mem::replace(&mut frame.elem.children[idx], XmlNode::Text("".into()));
+            let node =
+                std::mem::replace(&mut frame.elem.children[idx], XmlNode::Text("".into_text()));
             match node {
                 XmlNode::Text(t) => frame.out_children.push(XmlNode::Text(t)),
                 XmlNode::Element(mut child) => {
@@ -350,7 +354,7 @@ fn scrub_wml_element_tree(root: &mut XmlElement) {
                             }
                         }
                         // Splice unwrapped children directly into the current frame's remaining queue.
-                        let rest = frame.elem.children.split_off(frame.next_child);
+                        let rest = frame.elem.children.split_from(frame.next_child);
                         frame.elem.children.extend(child.children);
                         frame.elem.children.extend(rest);
                         continue;

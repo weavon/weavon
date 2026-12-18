@@ -1,4 +1,5 @@
 use super::*;
+use weavon_core::shared::text_from;
 
 impl Parser {
     pub fn resolve_document(&mut self, blocks: &mut Vec<Block>, top_resolve: &[usize]) {
@@ -29,7 +30,7 @@ impl Parser {
         let mut seen = crate::inline::FastHashSet::default();
         for (key, pos) in self.note_pos.iter().rev() {
             if !used.contains(key.as_ref()) && seen.insert(key.as_ref()) {
-                unused.push((Text::new(key.as_ref()), pos.clone()));
+                unused.push((text_from(key.as_ref()), pos.clone()));
             }
         }
         if unused.is_empty() && self.log.is_empty() {
@@ -73,7 +74,7 @@ impl Parser {
                     if write != read {
                         blocks.swap(write, read);
                     }
-                    self.resolve_block_in_place(&mut blocks[write]);
+                    self.resolve_block_in_place(blocks.at_mut(write));
                     write += 1;
                 }
             }
@@ -356,19 +357,26 @@ impl Parser {
         }
     }
 
-    pub fn resolve_meta(&mut self, value: MetaValue) -> MetaValue {
+    pub fn resolve_meta(&mut self, mut value: MetaValue) -> MetaValue {
+        self.resolve_meta_in_place(&mut value);
+        value
+    }
+
+    pub(in crate::block) fn resolve_meta_in_place(&mut self, value: &mut MetaValue) {
         match value {
-            MetaValue::MetaInlines(xs) => MetaValue::MetaInlines(self.resolve_inlines(xs)),
-            MetaValue::MetaBlocks(xs) => MetaValue::MetaBlocks(self.resolve_blocks(xs)),
+            MetaValue::MetaInlines(xs) => *xs = self.resolve_inlines(std::mem::take(xs)),
+            MetaValue::MetaBlocks(xs) => *xs = self.resolve_blocks(std::mem::take(xs)),
             MetaValue::MetaList(xs) => {
-                MetaValue::MetaList(xs.into_iter().map(|x| self.resolve_meta(x)).collect())
+                for item in xs {
+                    self.resolve_meta_in_place(item);
+                }
             }
-            MetaValue::MetaMap(map) => MetaValue::MetaMap(
-                map.into_iter()
-                    .map(|(k, v)| (k, self.resolve_meta(v)))
-                    .collect(),
-            ),
-            other => other,
+            MetaValue::MetaMap(map) => {
+                for item in map.values_mut() {
+                    self.resolve_meta_in_place(item);
+                }
+            }
+            MetaValue::MetaString(_) | MetaValue::MetaBool(_) => {}
         }
     }
 }

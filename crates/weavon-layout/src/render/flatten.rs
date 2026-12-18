@@ -1,7 +1,9 @@
 // Ported from `doclayout` 0.6 (BSD-3-Clause), Copyright John MacFarlane.
 // See third_party/licences/doclayout.txt.
 
-use super::{Line, expired, line_starts_blank, text_starts_blank};
+use weavon_layout_core::Stop;
+
+use super::{BlockLine, Line, line_starts_blank, stopped, text_starts_blank};
 use crate::style::StyleReq;
 use crate::width::str_length;
 use crate::{Doc, Node};
@@ -14,7 +16,7 @@ const _: () = assert!(std::mem::size_of::<Flat<'static>>() <= 32);
 #[derive(Debug, Clone)]
 pub(super) enum Flat<'a> {
     Text(isize, &'a str),
-    Block(isize, &'a [Line]),
+    Block(isize, &'a [BlockLine]),
     VFill(isize, &'a str),
     // The boxes keep an item at 32 bytes; the layout engine moves many items.
     Cooked(isize, Box<Line>),
@@ -70,7 +72,10 @@ impl<'a> Flat<'a> {
                 Flat::Text(_, text) => text_starts_blank(text),
                 Flat::Cooked(_, line) => line_starts_blank(line),
                 Flat::Block(width, lines) => {
-                    *width > 0 && lines.iter().all(|l| line_starts_blank(l))
+                    *width > 0
+                        && lines
+                            .iter()
+                            .all(|line| line.spaces > 0 || line_starts_blank(&line.line))
                 }
                 Flat::VFill(width, text) => *width > 0 && text_starts_blank(text),
                 Flat::Prefixed(prefixed) => match prefixed.1.first() {
@@ -122,7 +127,7 @@ enum Open<'a> {
 pub(super) fn flatten<'a>(
     mut before: Vec<Flat<'a>>,
     doc: &'a Doc,
-    deadline: Option<std::time::Instant>,
+    stop: &mut Option<Stop>,
 ) -> Option<Vec<Flat<'a>>> {
     enum Work<'a> {
         Doc(&'a Doc),
@@ -132,9 +137,8 @@ pub(super) fn flatten<'a>(
     before.reserve(crate::item_count(doc));
     let mut levels: Vec<Vec<Flat<'_>>> = vec![before];
     let mut work = vec![Work::Doc(doc)];
-    let mut steps = 0usize;
     while let Some(step) = work.pop() {
-        if expired(deadline, &mut steps) {
+        if stopped(stop) {
             for level in levels {
                 dispose(level);
             }

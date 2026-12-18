@@ -1,4 +1,5 @@
 use super::*;
+use weavon_core::shared::text_from;
 
 impl<'a> Parser<'a> {
     /// Fast path for `<tag>text</tag>` avoiding `nested`/`ends`/`inline` loop
@@ -113,8 +114,9 @@ impl<'a> Parser<'a> {
         if self.in_plain {
             !is_block_name(name) && !is_either_name(name)
         } else {
-            // An XML declaration is a processing instruction here.
-            !is_block_name(name) || name == "?xml"
+            // An XML declaration is a processing instruction here, and the
+            // close tag of a `style` or `script` element is raw HTML.
+            !is_block_name(name) || weavon_ast::is_name!(name, "?xml" | "style" | "script")
         }
     }
 
@@ -154,12 +156,12 @@ impl<'a> Parser<'a> {
             "sub" => self.wrapped(name, out, Inline::Subscript),
             "sup" => self.wrapped(name, out, Inline::Superscript),
             "small" => {
-                let attr = Attr::new("", vec![weavon_ast::Text::new(name)], Vec::new());
+                let attr = Attr::new("", vec![text_from(name)], Vec::new());
                 self.wrapped(name, out, |content| Inline::span(attr, content))
             }
             "mark" | "kbd" | "dfn" | "abbr" => {
                 let mut attr = to_attr(&self.clean_attrs(attr_range));
-                attr.classes.insert(0, weavon_ast::Text::new(name));
+                attr.classes.insert(0, text_from(name));
                 let content = self.inlines_or_stop(name)?;
                 let exact = self.finish_inlines(content);
                 out.push(Inline::span(attr, exact));
@@ -170,7 +172,7 @@ impl<'a> Parser<'a> {
                 let mut content = self.inlines_in(name)?;
                 match direction {
                     Some(direction) => {
-                        let pair = (Text::new("dir"), direction);
+                        let pair = (text_from("dir"), direction);
                         let attr = Attr::new("", Vec::new(), vec![pair]);
                         let exact = self.finish_inlines(content);
                         out.push(Inline::span(attr, exact));
@@ -186,13 +188,7 @@ impl<'a> Parser<'a> {
             "a" => self.link(attr_range, out),
             "img" => self.image(attr_range, out),
             "code" | "tt" | "samp" | "var" => self.code(name, attr_range, out),
-            "span" if self.has(Extension::NativeSpans) => self.span(attr_range, out),
-            "span" if !self.has(Extension::RawHtml) => {
-                let mut content = self.inlines_in("span")?;
-                out.append_from(&mut content);
-                self.recycle_inlines(content);
-                Ok(())
-            }
+            "span" => self.span(attr_range, out),
             "svg" if self.has(Extension::RawHtml) => Err(Stop::Fail),
             "svg" => self.svg(attr_range, out),
             "script" => self.script_math(attr_range, out),
@@ -210,7 +206,11 @@ impl<'a> Parser<'a> {
                     self.next_close("style")
                 };
                 let Some(close) = close else {
-                    return Err(Stop::Fail);
+                    return Err(if name == "math" {
+                        self.fail_at_end()
+                    } else {
+                        Stop::Fail
+                    });
                 };
                 let end = close + 1;
                 if name == "math"
@@ -246,7 +246,7 @@ impl<'a> Parser<'a> {
                 ..XmlOptions::default()
             };
             let doc = self.xml_budget.parse(source, options).ok()?;
-            mathml_to_tex(&doc.root, self.xml_budget.limits.max_depth).map(|s| Text::new(&s))
+            mathml_to_tex(&doc.root, self.xml_budget.limits.max_depth).map(|s| text_from(&s))
         })?;
         let kind = if self.raw_attr(attr_range, "display") == Some("block") {
             MathType::DisplayMath
@@ -276,7 +276,7 @@ impl<'a> Parser<'a> {
         }
         let owned_attrs = self
             .raw_attrs_iter(attr_range)
-            .map(|(k, v)| (Text::new(k), Text::new(v)))
+            .map(|(k, v)| (text_from(k), text_from(v)))
             .collect();
         Some(Inline::span(
             Attr::new("", vec![Text::new("math")], owned_attrs),
@@ -314,8 +314,18 @@ impl<'a> Parser<'a> {
     fn inlines_or_stop(&mut self, tag: &str) -> Parse<Inlines> {
         self.furthest_failure = self.pos;
         match self.inlines_in(tag) {
-            Err(Stop::Fail) => Err(Stop::Fatal(self.furthest_failure)),
+            Err(Stop::Fail) => Err(self.stop_at(self.furthest_failure)),
             result => result,
+        }
+    }
+
+    /// Stops the conversion at a token. A paragraph, a heading or a term
+    /// fails instead, and the reader reads its text again as plain inlines.
+    fn stop_at(&self, index: usize) -> Stop {
+        if self.in_plain {
+            Stop::Fatal(index)
+        } else {
+            Stop::Fail
         }
     }
 
@@ -371,7 +381,7 @@ impl<'a> Parser<'a> {
         let content = content?;
         if self.ended_at_eof {
             self.recycle_inlines(content);
-            return Err(Stop::Fatal(self.tokens.tokens.len()));
+            return Err(self.stop_at(self.tokens.tokens.len()));
         }
         let clean = self.clean_attrs(attr_range);
         self.push_wrapped(content, out, |content| {
@@ -403,19 +413,19 @@ impl<'a> Parser<'a> {
         let mut name_attr = None;
         let mut has_other_attrs = false;
         for &(k, v) in clean.as_slice() {
-            match k {
+            weavon_ast::match_name! { k,
                 "role" => {
                     role = Some(v);
                     has_other_attrs = true;
-                }
+                },
                 "epub:type" => {
                     epub_type = Some(v);
                     has_other_attrs = true;
-                }
+                },
                 "type" => {
                     type_attr = Some(v);
                     has_other_attrs = true;
-                }
+                },
                 "href" => href = Some(v),
                 "title" => title = Some(v),
                 "name" => name_attr = Some(v),
@@ -435,7 +445,7 @@ impl<'a> Parser<'a> {
             if let Some(cnt) = self.note_ref_counts.get_mut(id) {
                 *cnt = cnt.saturating_add(1);
             } else {
-                self.note_ref_counts.insert(Text::new(id), 1);
+                self.note_ref_counts.insert(text_from(id), 1);
             }
             out.push(Inline::raw_inline(Format::new(NOTE_REF_FORMAT), reference));
             return Ok(());
@@ -453,7 +463,7 @@ impl<'a> Parser<'a> {
             if attr.id.is_empty()
                 && let Some(n) = name_attr
             {
-                attr.id = weavon_ast::Text::new(n);
+                attr.id = text_from(n);
             }
             attr
         };
@@ -492,7 +502,7 @@ impl<'a> Parser<'a> {
         let content = self.inlines_in("a")?;
         if self.ended_at_eof {
             self.recycle_inlines(content);
-            return Err(Stop::Fail);
+            return Err(self.fail_at_end());
         }
         let attr = build_attr();
         let Some(href) = href else {
@@ -551,7 +561,7 @@ impl<'a> Parser<'a> {
                 self.pos += 3;
                 #[cfg(test)]
                 CODIFY_VISITS.with(|visits| visits.set(visits.get() + 1));
-                out.push(Inline::code(Attr::default(), Text::new(text)));
+                out.push(Inline::code(Attr::default(), text_from(text)));
                 return Ok(());
             }
         }
@@ -567,7 +577,7 @@ impl<'a> Parser<'a> {
         let mut content = content?;
         if self.ended_at_eof {
             self.recycle_inlines(content);
-            return Err(Stop::Fail);
+            return Err(self.fail_at_end());
         }
         if content.is_empty() {
             self.recycle_inlines(content);
@@ -598,6 +608,19 @@ impl<'a> Parser<'a> {
     fn span(&mut self, attr_range: AttrRange, out: &mut Inlines) -> Parse<()> {
         let clean = self.clean_attrs(attr_range);
         let attr = to_attr(&clean);
+        let helper = MathHelper::of(&attr.classes);
+        if helper.is_some() || !self.has(Extension::NativeSpans) {
+            if helper.is_none() && self.has(Extension::RawHtml) {
+                self.raw_inline(out);
+                return Ok(());
+            }
+            let mut content = self.inlines_in("span")?;
+            if helper != Some(MathHelper::Dropped) {
+                out.append_from(&mut content);
+            }
+            self.recycle_inlines(content);
+            return Ok(());
+        }
         let small_caps = attr.classes.iter().any(|class| class == "smallcaps")
             || attribute(&clean, "style")
                 .and_then(|style| style_property(style, "font-variant"))
@@ -653,7 +676,16 @@ impl<'a> Parser<'a> {
     /// has the identifier and the classes of the SVG element.
     fn svg(&mut self, attr_range: AttrRange, out: &mut Inlines) -> Parse<()> {
         let full = to_attr(&self.clean_attrs(attr_range));
-        let attr = Attr::new(full.id, full.classes, Vec::new());
+        let fixed_width = full
+            .classes
+            .iter()
+            .any(|class| weavon_ast::is_name!(class.as_str(), "fa-fw" | "fa-w-14" | "fa-w-16"));
+        let width = if fixed_width {
+            vec![(Text::new("width"), Text::new("1em"))]
+        } else {
+            Vec::new()
+        };
+        let attr = Attr::new(full.id, full.classes, width);
         let end = self.element_end("svg");
         let mut raw = String::new();
         let mut index = self.pos;
@@ -667,7 +699,7 @@ impl<'a> Parser<'a> {
             match (view, next) {
                 (CompactTokenView::Open(name, attrs), Some(CompactTokenView::Close(close)))
                     if close == name
-                        && matches!(
+                        && weavon_ast::is_name!(
                             name,
                             "br" | "col" | "hr" | "img" | "link" | "meta" | "path" | "rect" | "use"
                         ) =>
@@ -698,7 +730,7 @@ impl<'a> Parser<'a> {
             raw.push_str("</svg>");
         }
         self.pos = end;
-        let mut url = Text::new("data:image/svg+xml;base64,");
+        let mut url = text_from("data:image/svg+xml;base64,");
         base64_into(raw.as_bytes(), &mut url);
         out.push(Inline::image(attr, Vec::new(), Target::new(url, "")));
         Ok(())
@@ -714,7 +746,7 @@ impl<'a> Parser<'a> {
             .is_some_and(|kind| kind.contains("mode=display"));
         let end = self.raw_element_end("script");
         let text = match self.view_at(self.pos + 1) {
-            Some(CompactTokenView::Text(text)) if end > self.pos + 1 => Text::new(text.trim()),
+            Some(CompactTokenView::Text(text)) if end > self.pos + 1 => text_from(text.trim()),
             _ => Text::default(),
         };
         self.pos = end;
@@ -811,6 +843,32 @@ fn codify_into(attr: &Attr, inlines: impl ExactSizeIterator<Item = Inline>, out:
         out.push(inner);
     }
     flush(&mut run, out);
+}
+
+/// What Pandoc keeps of a `span` that KaTeX or MathJax writes next to the
+/// math.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MathHelper {
+    Dropped,
+    Unwrapped,
+}
+
+impl MathHelper {
+    fn of(classes: &[Text]) -> Option<Self> {
+        let dropped = |class: &Text| {
+            weavon_ast::is_name!(
+                class.as_str(),
+                "MathJax_Preview" | "MathJax_CHTML" | "mjx-chtml"
+            )
+        };
+        if matches!(classes, [class] if class == "katex-html") || classes.iter().any(dropped) {
+            Some(Self::Dropped)
+        } else if classes.iter().any(|class| class == "MJX_Assistive_MathML") {
+            Some(Self::Unwrapped)
+        } else {
+            None
+        }
+    }
 }
 
 /// Writes the standard base64 form of `bytes`.

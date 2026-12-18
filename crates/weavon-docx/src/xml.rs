@@ -8,13 +8,15 @@
 
 use std::borrow::Cow;
 use std::collections::HashSet;
+use weavon_ast::slicing::SliceExt as _;
 
 pub(crate) use weavon_archive::xml::first_invalid_xml_char;
 use weavon_archive::xml::{
-    self, DomCharge, XmlBudget, XmlDoc, XmlElement, XmlError, XmlNode, XmlOptions, XmlParseError,
-    XmlPos, check_xmlns_binding,
+    DomCharge, XmlBudget, XmlDoc, XmlElement, XmlError, XmlNode, XmlOptions, XmlParseError, XmlPos,
+    check_xmlns_binding,
 };
 use weavon_ast::Text;
+use weavon_core::shared::xml_scan;
 
 use crate::ns::{
     A_NS_STRICT, A_NS_TRANSITIONAL, M_NS_STRICT, M_NS_TRANSITIONAL, MC_NS, PIC_NS_STRICT,
@@ -106,6 +108,7 @@ pub(crate) const V_NS_ID: SymId = 13;
 pub(crate) const MC_NS_ID: SymId = 14;
 pub(crate) const WPS_NS_ID: SymId = 15;
 pub(crate) const W14_NS_ID: SymId = 16;
+pub(crate) const SVG_NS_ID: SymId = 17;
 
 pub(crate) fn decode_owned_utf8(bytes: Vec<u8>) -> Result<(String, usize), XmlError> {
     let bom_len = if bytes.starts_with(b"\xEF\xBB\xBF") {
@@ -163,20 +166,20 @@ pub(crate) fn prolog_has_doctype(content: &str) -> bool {
         while pos < len && is_xml_ws_byte(bytes[pos]) {
             pos += 1;
         }
-        if pos + 1 >= len || bytes[pos] != b'<' {
+        if pos + 1 >= len || bytes.copy_at(pos) != b'<' {
             return false;
         }
         match bytes[pos + 1] {
             b'?' => {
-                let Some(rel) = content[pos + 2..].find("?>") else {
+                let Some(rel) = content.at(pos + 2..).find("?>") else {
                     return false;
                 };
                 pos += 4 + rel;
             }
             b'!' => {
-                let rest = &bytes[pos + 1..];
+                let rest = bytes.at(pos + 1..);
                 if rest.starts_with(b"!--") {
-                    let Some(rel) = content[pos + 4..].find("-->") else {
+                    let Some(rel) = content.at(pos + 4..).find("-->") else {
                         return false;
                     };
                     pos += 7 + rel;
@@ -193,22 +196,6 @@ pub(crate) fn prolog_has_doctype(content: &str) -> bool {
 #[inline]
 fn is_xml_whitespace(text: &str) -> bool {
     text.bytes().all(is_xml_ws_byte)
-}
-
-pub(crate) fn parse_char_ref(body: &str) -> Option<char> {
-    let parsed = if let Some(hex) = body.strip_prefix('x') {
-        if hex.is_empty() || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return None;
-        }
-        u32::from_str_radix(hex, 16).ok()?
-    } else {
-        if body.is_empty() || !body.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        body.parse::<u32>().ok()?
-    };
-    let ch = char::from_u32(parsed)?;
-    xml::is_valid_xml_char(ch).then_some(ch)
 }
 
 #[inline(always)]

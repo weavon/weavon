@@ -6,6 +6,8 @@
     reason = "a broken fixture stops the test"
 )]
 
+mod child_stdin;
+
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
@@ -33,7 +35,6 @@ impl Work {
     }
 
     fn run_with_input(&self, args: &[&str], input: &str) -> Output {
-        use std::io::Write;
         let mut child = Command::new(WEAVON)
             .args(args)
             .current_dir(&self.0)
@@ -44,12 +45,10 @@ impl Work {
             .stderr(Stdio::piped())
             .spawn()
             .expect("weavon starts");
-        child
-            .stdin
-            .take()
-            .expect("standard input")
-            .write_all(input.as_bytes())
-            .expect("the input is written");
+        child_stdin::write(
+            child.stdin.take().expect("standard input"),
+            input.as_bytes(),
+        );
         child.wait_with_output().expect("weavon ends")
     }
 }
@@ -372,7 +371,8 @@ fn audit_reads_standard_input_and_needs_a_target() {
     let missing = work.run(&["audit", "doc.md"]);
     assert_eq!(missing.status.code(), Some(6));
     assert!(text(&missing.stderr).contains("--to FORMAT"));
-    let bad = work.run(&["audit", "doc.md", "--to", "plain", "--fail-on", "warning"]);
+    let bad = work.run(&["audit", "doc.md", "--to", "plain", "--fail-on", "warn"]);
+    assert_eq!(bad.status.code(), Some(6));
     assert!(text(&bad.stderr).contains("unknown --fail-on value"));
 }
 

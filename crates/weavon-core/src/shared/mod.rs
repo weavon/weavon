@@ -51,6 +51,7 @@ mod html_attributes;
 mod identifiers;
 mod inlines;
 mod lang;
+mod md5;
 pub mod meta_context;
 mod nfc;
 mod packed;
@@ -81,6 +82,7 @@ pub use identifiers::{
     CommonmarkIdentifierSet, IdentifierSet, auto_identifier, commonmark_auto_identifier,
     is_haskell_alphanum, is_haskell_space,
 };
+pub use md5::md5_parts;
 
 pub use inlines::{ascii_words_to_inlines, block_kind_name, drain_trimmed_exact, words_to_inlines};
 pub use lang::Bcp47Lang;
@@ -91,6 +93,27 @@ pub use text::{
     stringify_blocks, stringify_meta,
 };
 pub use weavon_ast::json::{show_char, show_string};
+
+/// Converts a string to document text through a shared function.
+/// This keeps one panic location for each input type.
+pub trait IntoText {
+    /// Converts the string to document text.
+    fn into_text(self) -> weavon_ast::Text;
+}
+
+impl IntoText for &str {
+    #[inline]
+    fn into_text(self) -> weavon_ast::Text {
+        text_from(self)
+    }
+}
+
+impl IntoText for String {
+    #[inline]
+    fn into_text(self) -> weavon_ast::Text {
+        text_owned(self)
+    }
+}
 
 /// Converts a string slice into a [`weavon_ast::Text`] out-of-line so cold call
 /// sites do not inline `CompactString::new` or emit per-site panic locations.

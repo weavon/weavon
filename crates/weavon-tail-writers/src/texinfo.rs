@@ -1,4 +1,6 @@
 use std::cell::RefCell;
+use weavon_ast::slicing::CellExt as _;
+use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
 use weavon_ast::{Block, Inline, ListNumberStyle, MathType, MetaValue, Pandoc, QuoteType, Table};
@@ -19,6 +21,7 @@ pub(super) fn write(
         names: Vec::new(),
         strikeout: false,
         link_label: false,
+        output_left: Some(usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX)),
     };
 
     let mut nodes = Vec::new();
@@ -46,7 +49,7 @@ pub(super) fn write(
                 });
                 pending.push((content, Some(index)));
                 if let Some(parent) = parent {
-                    let parent_node: &mut Node<'_> = &mut nodes[parent];
+                    let parent_node: &mut Node<'_> = nodes.at_mut(parent);
                     parent_node.children.push(index);
                 } else {
                     roots.push(index);
@@ -59,7 +62,7 @@ pub(super) fn write(
     let mut pending: Vec<_> = roots.iter().rev().copied().collect();
     let mut order = Vec::new();
     while let Some(index) = pending.pop() {
-        let node = &mut nodes[index];
+        let node = nodes.at_mut(index);
         pending.extend(node.children.iter().rev().copied());
         order.push(index);
         if !(1..=4).contains(&node.level) {
@@ -129,7 +132,7 @@ pub(super) fn write(
     }
     parts.push(top_menu);
     for (position, &index) in order.iter().enumerate() {
-        let node = &nodes[index];
+        let node = nodes.at(index);
         if !(1..=4).contains(&node.level) {
             parts.push(node.title.clone() + cr());
             let (body, line) = render.document_blocks(node.content);
@@ -171,6 +174,7 @@ pub(super) fn write(
     if options.template.is_none() && final_line {
         body += cr();
     }
+    render.check_output()?;
     super::check_layout(&body, context.limits.max_input_size)?;
     let strikeout = render.strikeout;
     let render = RefCell::new(render);
@@ -180,12 +184,14 @@ pub(super) fn write(
         context,
         body,
         &mut |blocks| {
-            let body = chomp(render.borrow_mut().blocks(blocks));
+            let body = chomp(render.write_ref().blocks(blocks));
+            render.read_ref().check_output()?;
             super::check_layout(&body, context.limits.max_input_size)?;
             Ok(body)
         },
         &mut |items| {
-            let body = render.borrow_mut().inlines(items);
+            let body = render.write_ref().inlines(items);
+            render.read_ref().check_output()?;
             super::check_layout(&body, context.limits.max_input_size)?;
             Ok(body)
         },
@@ -280,7 +286,7 @@ fn node_name(title: &str) -> String {
 fn menu(nodes: &[Node<'_>], entries: &[usize], level: i64) -> Doc {
     let mut out = String::new();
     for &i in entries {
-        let item = &nodes[i];
+        let item = nodes.at(i);
         if level <= 4 && item.level == level {
             if !out.is_empty() {
                 out.push('\n');
@@ -343,9 +349,17 @@ struct Renderer<'a> {
     names: Vec<(String, String)>,
     strikeout: bool,
     link_label: bool,
+    output_left: Option<usize>,
 }
 
 impl Renderer<'_> {
+    fn check_output(&self) -> Result<()> {
+        match self.output_left {
+            Some(_) => Ok(()),
+            None => Err(super::output_limit_error().into()),
+        }
+    }
+
     fn document_blocks(&mut self, blocks: &[Block]) -> (Doc, bool) {
         let mut final_line = false;
         let body = hcat(
@@ -533,29 +547,26 @@ impl Renderer<'_> {
     /// end after it. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> ends a document at the `@end float` of a
     /// captioned table.
     fn table_with_caption(&mut self, table: &Table, caption: Option<Doc>) -> (Doc, bool) {
+        // Pandoc writes only the first head row as `@headitem`, and leaves
+        // that row out when no cell has content.
+        let heading = table
+            .head
+            .rows
+            .first()
+            .map(|row| row.cells.iter().any(|cell| !cell.content.is_empty()));
+        let skip = usize::from(heading == Some(false));
         let mut rows = Vec::new();
-        for (head, row) in super::rows(table) {
+        for (index, (_, row)) in super::rows(table).into_iter().enumerate().skip(skip) {
+            let head = index == 0 && heading == Some(true);
             let mut cells = Vec::with_capacity(row.cells.len());
             for cell in &row.cells {
                 let content = match cell.content.as_slice() {
                     [Block::Plain(items) | Block::Para(items)] => self.inlines(items),
-                    _ => chomp(self.blocks(&cell.content)),
+                    _ => self.inner_blocks(&cell.content).0,
                 };
                 cells.push(content);
             }
             rows.push((head, cells));
-        }
-        let mut prototypes = vec![""; table.col_specs.len()];
-        let rendered: Vec<Vec<_>> = rows
-            .iter()
-            .map(|(_, cells)| cells.iter().map(|cell| cell.render(None)).collect())
-            .collect();
-        for cells in &rendered {
-            for (cell, longest) in cells.iter().zip(&mut prototypes) {
-                if weavon_layout::real_length(cell) >= weavon_layout::real_length(longest) {
-                    *longest = cell;
-                }
-            }
         }
         let caption = caption.unwrap_or_else(|| self.caption_blocks(&table.caption.long));
         let mut out = Vec::new();
@@ -577,8 +588,11 @@ impl Renderer<'_> {
                 out.push(text(format!("{width:.2} ")));
             }
         } else {
+            let Some(prototypes) = self.prototypes(&rows, table.col_specs.len()) else {
+                return (Doc::default(), false);
+            };
             for prototype in prototypes {
-                out.push(text(weavon_data::concat3("{", prototype, "} ")));
+                out.push(text(weavon_data::concat3("{", &prototype, "} ")));
             }
         }
         out.push(cr());
@@ -600,6 +614,26 @@ impl Renderer<'_> {
             out.extend([command("caption", caption), cr(), text("@end float"), cr()]);
         }
         (hcat(out), final_line)
+    }
+
+    /// The `@multitable` line holds the text of each nested table again, so
+    /// the output doubles with each level.
+    fn prototypes(&mut self, rows: &[(bool, Vec<Doc>)], columns: usize) -> Option<Vec<String>> {
+        let mut prototypes = vec![String::new(); columns];
+        for (_, cells) in rows {
+            for (cell, longest) in cells.iter().zip(&mut prototypes) {
+                let Some(cell) = self.output_left.and_then(|left| cell.render_limited(left)) else {
+                    self.output_left = None;
+                    return None;
+                };
+                if weavon_layout::real_length(&cell) >= weavon_layout::real_length(longest) {
+                    *longest = cell;
+                }
+            }
+        }
+        let used = prototypes.iter().map(String::len).sum();
+        self.output_left = self.output_left?.checked_sub(used);
+        self.output_left.map(|_| prototypes)
     }
 
     fn inlines(&mut self, items: &[Inline]) -> Doc {

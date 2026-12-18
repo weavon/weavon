@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use weavon_ast::SortCold as _;
 use weavon_core::{ByteSpan, Context, Diagnostic, FileId, PathKind};
 
 use crate::util::{crossref_target, has_scheme, join_path, percent_decode};
@@ -211,14 +212,13 @@ impl Linter<'_> {
         if !self.enabled("W004") {
             return;
         }
-        let mut seen: Vec<(&str, &str)> = Vec::new();
+        let mut seen: HashMap<&str, &str> = HashMap::new();
         for (id, kind, exact) in &facts.ids {
             if *kind == "link" || *kind == "image" || *kind == "code" {
                 continue;
             }
-            match seen.binary_search_by(|(k, _)| (*k).cmp(id.as_str())) {
-                Ok(i) => {
-                    let first = seen[i].1;
+            match seen.get(id.as_str()) {
+                Some(&first) => {
                     let diagnostic = Diagnostic::warning(
                         "W004",
                         format!(
@@ -230,7 +230,9 @@ impl Linter<'_> {
                     let span = exact.or_else(|| self.find(&format!("#{}", id)));
                     self.emit(diagnostic, span);
                 }
-                Err(i) => seen.insert(i, (id, kind)),
+                None => {
+                    seen.insert(id, kind);
+                }
             }
         }
     }
@@ -386,7 +388,7 @@ impl Linter<'_> {
             .filter(|span| Some(span.file) == self.file)
             .map(|span| (span.start as usize, span.end as usize))
             .collect();
-        skip.sort_unstable();
+        skip.sort_cold();
         let mut skip = skip.iter();
         let mut markup = Markup::new(source);
         let bytes = source.as_bytes();

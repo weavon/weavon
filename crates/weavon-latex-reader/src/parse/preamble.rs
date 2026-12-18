@@ -1,4 +1,5 @@
 use super::*;
+use weavon_core::shared::{IntoText, text_from};
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
     /// The preamble after `\documentclass`: definitions and metadata count,
@@ -25,7 +26,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 return Ok(());
             };
             let definition = self.peek_raw().is_some_and(|tok| {
-                tok.kind() == Kind::Word && self.tok_word(tok).is_some_and(is_definition)
+                tok.tag() == KindTag::Word && self.tok_word(tok).is_some_and(is_definition)
             });
             match self.preamble_item(kind, blocks) {
                 Ok(Item::Read) => {}
@@ -50,7 +51,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             // reading its content, and a `$` that no `$` closes.
             if self
                 .peek_raw()
-                .is_some_and(|tok| tok.literal_kind() == Kind::Open)
+                .is_some_and(|tok| tok.literal_tag() == KindTag::Open)
             {
                 self.bump();
                 if !self.skip_until_close_or_end() {
@@ -117,9 +118,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     let mut name = tokens.clone();
                     if let (Some(open), Some(word), Some(close)) =
                         (name.next(), name.next(), name.next())
-                        && open.kind() == Kind::Open
+                        && open.tag() == KindTag::Open
                         && self.tok_text(word) == "document"
-                        && close.kind() == Kind::Close
+                        && close.tag() == KindTag::Close
                     {
                         return false;
                     }
@@ -138,7 +139,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     /// document, such a failure drops each definition of the file, without
     /// a message. In a package file, it fails the `\usepackage` item.
     pub(super) fn use_package(&mut self, name: &str) -> R<()> {
-        let mut path = Text::new(name);
+        let mut path = text_from(name);
         if !name.ends_with(".sty") {
             path.push_str(".sty");
         }
@@ -198,7 +199,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let failed = failed?;
         if let Some(pos) = failed {
             self.context
-                .report(LogMessage::CouldNotParseIncludeFile(name.into(), pos));
+                .report(LogMessage::CouldNotParseIncludeFile(name.into_text(), pos));
         }
         Ok(())
     }
@@ -231,12 +232,12 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 Kind::Dollar => self
                     .scan()
                     .nth(1)
-                    .is_none_or(|next| next.kind() != Kind::Dollar),
+                    .is_none_or(|next| next.tag() != KindTag::Dollar),
                 _ => false,
             });
             // Pandoc skips an xparse definition that fails. When its name is
             // not in braces, the item that fails starts at the name.
-            let start = match self.scan().skip(1).find(|tok| tok.kind() != Kind::Space) {
+            let start = match self.scan().skip(1).find(|tok| tok.tag() != KindTag::Space) {
                 Some(name)
                     if document_definition
                         && matches!(name.kind(), Kind::Word | Kind::Symbol(_)) =>

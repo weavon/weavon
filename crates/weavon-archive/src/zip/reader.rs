@@ -1,6 +1,8 @@
 //! The bounded ZIP archive reader.
 
 use std::collections::{HashMap, HashSet};
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::IntoText;
 
 use flate2::{Decompress, FlushDecompress, Status};
 use weavon_core::CompatMode;
@@ -195,7 +197,7 @@ impl<'a> Archive<'a> {
         let entry = *self
             .entries
             .get(idx)
-            .ok_or_else(|| corrupt("", format!("no entry at index {idx}")))?;
+            .ok_or_else(|| corrupt("", weavon_ast::join_text!("no entry at index ", idx)))?;
         let name = entry.name.unwrap_or("");
         // The size and the CRC-32 that the data must have, when known.
         let (data, expected) = match self.layout {
@@ -209,14 +211,15 @@ impl<'a> Archive<'a> {
                 (data, Some((entry.uncompressed, entry.crc)))
             }
             Layout::Sequential => (
-                &self.bytes[entry.header_start as usize..entry.end as usize],
+                self.bytes
+                    .at(entry.header_start as usize..entry.end as usize),
                 None,
             ),
         };
         if !matches!(entry.method, STORED | DEFLATED) {
             return Err(corrupt(
                 name,
-                format!("unsupported compression method {}", entry.method),
+                weavon_ast::join_text!("unsupported compression method ", entry.method),
             ));
         }
         let compressed = data.len() as u64;
@@ -247,7 +250,7 @@ impl<'a> Archive<'a> {
             let ratio = declared.div_ceil(compressed.max(1));
             if ratio > max_ratio {
                 return Err(ArchiveError::CompressionRatioExceeded {
-                    name: name.into(),
+                    name: name.into_text(),
                     ratio,
                     limit: max_ratio,
                 });
@@ -255,7 +258,7 @@ impl<'a> Archive<'a> {
         }
         if declared > self.limits.max_entry {
             return Err(ArchiveError::EntryTooLarge {
-                name: name.into(),
+                name: name.into_text(),
                 limit: self.limits.max_entry,
             });
         }
@@ -299,7 +302,7 @@ impl<'a> Archive<'a> {
     fn check_actual(&self, name: &str, actual: u64, compressed: u64) -> Result<(), ArchiveError> {
         if actual > self.limits.max_entry {
             return Err(ArchiveError::EntryTooLarge {
-                name: name.into(),
+                name: name.into_text(),
                 limit: self.limits.max_entry,
             });
         }
@@ -309,7 +312,7 @@ impl<'a> Archive<'a> {
             let ratio = actual.div_ceil(compressed.max(1));
             if ratio > max_ratio {
                 return Err(ArchiveError::CompressionRatioExceeded {
-                    name: name.into(),
+                    name: name.into_text(),
                     ratio,
                     limit: max_ratio,
                 });
@@ -360,7 +363,7 @@ impl<'a> Archive<'a> {
             let prev_out = decomp.total_out();
             let prev_len = buf.len();
             let status = decomp
-                .decompress_vec(&data[in_pos..], &mut buf, FlushDecompress::None)
+                .decompress_vec(data.at(in_pos..), &mut buf, FlushDecompress::None)
                 .map_err(|error| corrupt(name, error.to_string()))?;
             let consumed = (decomp.total_in() - prev_in) as usize;
             let produced = decomp.total_out() - prev_out;
@@ -370,7 +373,7 @@ impl<'a> Archive<'a> {
             // cannot escape the cumulative archive budget.
             self.used = self.used.saturating_add(produced);
             if buf.len() > prev_len {
-                crc.update(&buf[prev_len..]);
+                crc.update(buf.at(prev_len..));
             }
             match status {
                 Status::StreamEnd => {
@@ -401,7 +404,7 @@ impl<'a> Archive<'a> {
                 let prev_in = decomp.total_in();
                 let prev_out = decomp.total_out();
                 let status = decomp
-                    .decompress(&data[in_pos..], &mut probe, FlushDecompress::None)
+                    .decompress(data.at(in_pos..), &mut probe, FlushDecompress::None)
                     .map_err(|error| corrupt(name, error.to_string()))?;
                 let consumed = (decomp.total_in() - prev_in) as usize;
                 let produced = decomp.total_out() - prev_out;

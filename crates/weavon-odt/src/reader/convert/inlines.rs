@@ -3,8 +3,9 @@ use weavon_archive::mathml::mathml_to_tex;
 use weavon_archive::media::{base64_decode, image_size_and_mime, is_safe_media_path};
 use weavon_archive::xml::{self, XmlBudget, XmlElement, XmlNode, XmlOptions};
 use weavon_ast::{Attr, Citation, CitationMode, Inline, MathType, Target};
-use weavon_core::shared::{auto_identifier, stringify};
-use weavon_core::{Error, Extensions, MediaItem};
+use weavon_core::shared::IntoText as _;
+use weavon_core::shared::{auto_identifier, percent_decode, stringify, text_owned};
+use weavon_core::{CompatMode, Error, Extensions, MediaItem};
 
 use super::Converter;
 use crate::ns::{DRAW, MATH, OFFICE, SVG, TEXT, XLINK, is_el};
@@ -102,6 +103,8 @@ impl<'a, 'b> Converter<'a, 'b> {
             } else {
                 self.convert_inline_children(el, depth + 1, out)?;
             }
+        } else if is_el(el, TEXT, "ruby") {
+            self.convert_ruby(el, depth + 1, out)?;
         } else if is_el(el, TEXT, "s") {
             let count = space_count(el);
             self.charge_spaces(count)?;
@@ -134,14 +137,11 @@ impl<'a, 'b> Converter<'a, 'b> {
         } else if is_el(el, TEXT, "soft-page-break") {
             // Transparent; does not split Str tokens.
         } else if is_el(el, TEXT, "a") {
-            let href = weavon_ast::Text::new(el.attr(XLINK, "href").unwrap_or(""));
+            let href = el.attr(XLINK, "href").unwrap_or("");
+            let url = self.hyperlink_url(href);
             let title = weavon_ast::Text::new(el.attr(OFFICE, "title").unwrap_or(""));
             let inner = normalize_inlines(self.convert_inlines_raw(el, depth + 1)?);
-            out.push(Inline::link(
-                Attr::default(),
-                inner,
-                Target { url: href, title },
-            ));
+            out.push(Inline::link(Attr::default(), inner, Target { url, title }));
         } else if is_el(el, TEXT, "bookmark") || is_el(el, TEXT, "bookmark-start") {
             if let Some(name) = el.attr(TEXT, "name")
                 && let Some(id) = self.bookmark_ids.get(name)
@@ -243,6 +243,22 @@ impl<'a, 'b> Converter<'a, 'b> {
         Ok(())
     }
 
+    fn hyperlink_url(&self, href: &str) -> weavon_ast::Text {
+        if self.context.compat_mode() == CompatMode::Native
+            && let Some(fragment) = href.strip_prefix('#')
+        {
+            let bookmark = if fragment.contains('%') {
+                self.bookmark_ids.get(&percent_decode(fragment))
+            } else {
+                self.bookmark_ids.get(fragment)
+            };
+            if let Some(id) = bookmark {
+                return text_owned(weavon_data::concat2("#", id));
+            }
+        }
+        weavon_ast::Text::new(href)
+    }
+
     fn convert_inlines_raw(&mut self, parent: &XmlElement, depth: usize) -> Result<Vec<Inline>> {
         let mut out = Vec::new();
         self.convert_inline_children(parent, depth, &mut out)?;
@@ -258,6 +274,23 @@ impl<'a, 'b> Converter<'a, 'b> {
         self.check_depth(depth)?;
         for node in &parent.children {
             self.convert_inline_node(node, depth + 1, out)?;
+        }
+        Ok(())
+    }
+
+    fn convert_ruby(&mut self, el: &XmlElement, depth: usize, out: &mut Vec<Inline>) -> Result<()> {
+        if let Some(base) = el.child(TEXT, "ruby-base") {
+            self.convert_inline_children(base, depth, out)?;
+        }
+        if self.context.compat_mode().is_native()
+            && let Some(reading) = el.child(TEXT, "ruby-text")
+        {
+            let reading = self.convert_inlines(reading, depth)?;
+            if !reading.is_empty() {
+                out.push(Inline::Str("(".into_text()));
+                out.extend(reading);
+                out.push(Inline::Str(")".into_text()));
+            }
         }
         Ok(())
     }
@@ -295,7 +328,8 @@ impl<'a, 'b> Converter<'a, 'b> {
         if let Some(img) = frame.child(DRAW, "image")
             && let Some((attr, target)) = self.extract_frame_image(frame, img)?
         {
-            out.push(Inline::image(attr, Vec::new(), target));
+            let alt = self.image_description(frame).unwrap_or_default();
+            out.push(Inline::image(attr, alt, target));
             return Ok(());
         }
 
@@ -353,6 +387,20 @@ impl<'a, 'b> Converter<'a, 'b> {
         } else {
             Ok(FrameFormula::Fallback)
         }
+    }
+
+    pub(super) fn image_description(&self, frame: &XmlElement) -> Option<Vec<Inline>> {
+        if !self.context.compat_mode().is_native() {
+            return None;
+        }
+        let description = frame.child(SVG, "desc")?.all_text();
+        let description = description.trim();
+        if description.is_empty() {
+            return None;
+        }
+        let mut alt = Vec::new();
+        push_prose_text(description, &mut alt);
+        Some(alt)
     }
 
     pub(super) fn extract_frame_image(
@@ -640,7 +688,7 @@ fn space_count(el: &XmlElement) -> usize {
 }
 
 fn ext_for_mime(mime: &str) -> &'static str {
-    match mime {
+    weavon_ast::match_name! { mime,
         "image/jpeg" | "image/jpg" => "jpg",
         "image/png" => "png",
         "image/gif" => "gif",

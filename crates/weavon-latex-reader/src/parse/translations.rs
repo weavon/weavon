@@ -2,6 +2,8 @@
 
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::IntoText;
 
 use weavon_ast::Text;
 use weavon_ast::json::{JsonKind, parse_value, value_from_json};
@@ -16,7 +18,7 @@ pub(crate) fn caption_term(name: &str) -> Option<Term> {
     if !name.ends_with("name") {
         return None;
     }
-    Some(match name {
+    Some(weavon_ast::match_name! { name,
         "figurename" => Term::Figure,
         "tablename" => Term::Table,
         "contentsname" => Term::Contents,
@@ -75,13 +77,11 @@ fn load(context: &mut Context, tag: &str) -> Option<Table> {
         .flatten()
         .find_map(|tag| {
             user_table(context, tag).or_else(|| {
-                let table = term_table(tag)?;
-                Some(
-                    table
-                        .iter()
-                        .map(|&(key, value)| (key.into(), value.into()))
-                        .collect(),
-                )
+                let mut table = Table::new();
+                for &(key, value) in term_table(tag)? {
+                    table.insert(key.into_text(), value.into_text());
+                }
+                Some(table)
             })
         })
 }
@@ -95,7 +95,7 @@ fn user_table(context: &mut Context, tag: &str) -> Option<Table> {
     let limit = usize::try_from(context.limits.max_resource_size).unwrap_or(usize::MAX);
     for dir in dirs {
         let path = if dir.is_empty() {
-            format!("translations/{tag}.yaml")
+            weavon_ast::join_text!("translations/", tag, ".yaml")
         } else {
             format!("{}/translations/{tag}.yaml", dir.trim_end_matches('/'))
         };
@@ -111,19 +111,16 @@ fn user_table(context: &mut Context, tag: &str) -> Option<Table> {
 /// Reads a flat map of single-line string labels.
 fn parse_table(text: &str) -> Option<Table> {
     let text = text.trim_start_matches('\u{feff}').trim();
+    let mut table = Table::new();
     if text.starts_with('{') {
         let json = parse_value(text, 2).ok()?;
-        return Some(
-            json.root()
-                .entries()
-                .filter_map(|(key, value)| match value.kind() {
-                    JsonKind::String(value) => Some((key.into(), value.into())),
-                    _ => None,
-                })
-                .collect(),
-        );
+        for (key, value) in json.root().entries() {
+            if let JsonKind::String(value) = value.kind() {
+                table.insert(key.into_text(), value.into_text());
+            }
+        }
+        return Some(table);
     }
-    let mut table = Table::new();
     for line in text.lines().map(str::trim) {
         if line.is_empty() || line.starts_with('#') || matches!(line, "---" | "...") {
             continue;
@@ -167,12 +164,12 @@ fn label_scalar(text: &str) -> Option<Text> {
     }
     let end = text
         .match_indices('#')
-        .find(|&(index, _)| index == 0 || text[..index].ends_with(char::is_whitespace))
+        .find(|&(index, _)| index == 0 || text.at(..index).ends_with(char::is_whitespace))
         .map_or(text.len(), |(index, _)| index);
-    let value = text[..end].trim_end();
+    let value = text.at(..end).trim_end();
     if value.is_empty()
         || value.starts_with(['[', '{', '&', '*', '!', '|', '>'])
-        || matches!(
+        || weavon_ast::is_name!(
             value.to_ascii_lowercase().as_str(),
             "null" | "~" | "true" | "false"
         )
@@ -180,7 +177,7 @@ fn label_scalar(text: &str) -> Option<Text> {
     {
         return None;
     }
-    Some(value.into())
+    Some(value.into_text())
 }
 
 #[cfg(test)]

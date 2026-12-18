@@ -1,6 +1,7 @@
 //! The compiled form of a template, the pipes and the renderer
 //! (`Text.DocTemplates.Internal`).
 
+use weavon_ast::slicing::EditExt as _;
 use weavon_layout::{
     Doc, cblock, chomp, lblock, literal, nest, nowrap, rblock, remove_final_newline, vfill,
 };
@@ -368,7 +369,7 @@ fn apply_pipe(pipe: &Pipe, val: Val) -> Val {
         },
         Pipe::Rest => match val {
             Val::List(mut xs) if !xs.is_empty() => {
-                xs.remove(0);
+                xs.remove_at(0);
                 Val::List(xs)
             }
             other => other,
@@ -624,14 +625,7 @@ fn render_node<'a>(
             render_node(node, scope, column, budget)?
         }
         Node::Iterate(branch) => render_loop(branch, scope, column, budget)?,
-        Node::Nested(inner) => {
-            let n = *column;
-            let inner = render_node(inner, scope, column, budget)?;
-            if !inner.is_empty() {
-                budget.charge(n)?;
-            }
-            nest(n, inner)
-        }
+        Node::Nested(inner) => render_nested(inner, scope, column, budget)?,
         Node::Partial(pipes, inner) => {
             let doc = render_node(inner, scope, column, budget)?;
             if pipes.is_empty() {
@@ -655,6 +649,59 @@ fn render_node<'a>(
         }
         Node::Empty => Doc::default(),
     })
+}
+
+fn render_nested<'a>(
+    mut node: &'a Node,
+    scope: &Scope<'a>,
+    column: &mut usize,
+    budget: &mut RenderBudget,
+) -> Option<Doc> {
+    let mut open = Vec::new();
+    let (n, mut doc) = loop {
+        let n = *column;
+        let (head, next) = match node {
+            Node::Nested(next) => (None, next),
+            Node::Concat(items) => match items.split_last() {
+                Some((Node::Nested(next), start)) => {
+                    #[cfg(test)]
+                    crate::steps::step();
+                    budget.charge(std::mem::size_of::<Node>())?;
+                    let mut head = Doc::default();
+                    for node in start {
+                        head += render_node(node, scope, column, budget)?;
+                    }
+                    (Some(head), next)
+                }
+                _ => break (n, render_node(node, scope, column, budget)?),
+            },
+            _ => break (n, render_node(node, scope, column, budget)?),
+        };
+        #[cfg(test)]
+        crate::steps::step();
+        budget.charge(std::mem::size_of::<Node>())?;
+        open.push((n, head));
+        node = next;
+    };
+    doc = nest_at(n, doc, budget)?;
+    while let Some((n, head)) = open.pop() {
+        let template = match head {
+            Some(mut head) => {
+                head += doc;
+                head
+            }
+            None => doc,
+        };
+        doc = nest_at(n, template, budget)?;
+    }
+    Some(doc)
+}
+
+fn nest_at(n: usize, doc: Doc, budget: &mut RenderBudget) -> Option<Doc> {
+    if !doc.is_empty() {
+        budget.charge(n)?;
+    }
+    Some(nest(n, doc))
 }
 
 fn render_loop<'a>(

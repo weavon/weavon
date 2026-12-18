@@ -51,6 +51,10 @@ impl Dict {
         self.0.iter().map(|(k, v)| (k, v))
     }
 
+    pub(super) fn iter_mut(&mut self) -> impl Iterator<Item = (&str, &mut Object)> {
+        self.0.iter_mut().map(|(key, value)| (key.as_str(), value))
+    }
+
     pub(crate) fn values(&self) -> impl Iterator<Item = &Object> {
         self.0.iter().map(|(_, v)| v)
     }
@@ -107,6 +111,9 @@ impl<'a> IntoIterator for &'a Dict {
 pub(crate) struct Stream {
     pub(crate) dict: Rc<Dict>,
     pub(crate) data: Range<usize>,
+    /// The object number and the generation of a stream in an encrypted
+    /// file. They give the key of its data.
+    pub(crate) crypt: Option<(u32, u16)>,
 }
 
 /// One PDF object.
@@ -203,7 +210,9 @@ pub(crate) fn parse_error(message: impl Into<String>) -> BoxError {
 #[cold]
 #[inline(never)]
 fn parse_error_str(message: &str) -> BoxError {
-    BoxError(Box::new(Error::Parse(format!("PDF: {message}").into())))
+    BoxError(Box::new(Error::Parse(
+        weavon_ast::join_text!("PDF: ", message).into(),
+    )))
 }
 
 /// One token of PDF syntax.
@@ -363,7 +372,7 @@ impl<'a> Lexer<'a> {
         if !real && let Ok(value) = text.parse::<i64>() {
             return Token::Int(value);
         }
-        let value = match text {
+        let value = weavon_ast::match_name! { text,
             "" | "+" | "-" | "." | "+." | "-." => 0.0,
             _ => text.parse::<f64>().unwrap_or(0.0),
         };
@@ -398,7 +407,7 @@ impl<'a> Lexer<'a> {
         String::from_utf8_lossy(&out).into_owned()
     }
 
-    fn hex_string(&mut self) -> Result<Vec<u8>> {
+    pub(crate) fn hex_string(&mut self) -> Result<Vec<u8>> {
         self.pos += 1;
         let mut out = Vec::new();
         let mut high: Option<u8> = None;
@@ -424,7 +433,7 @@ impl<'a> Lexer<'a> {
         Ok(out)
     }
 
-    fn literal_string(&mut self) -> Result<Vec<u8>> {
+    pub(crate) fn literal_string(&mut self) -> Result<Vec<u8>> {
         self.pos += 1;
         let mut out = Vec::new();
         let mut depth = 1usize;
@@ -541,9 +550,10 @@ impl<'a> Parser<'a> {
             Token::Keyword(b"false") => Object::Bool(false),
             Token::Keyword(b"null") => Object::Null,
             Token::Keyword(word) => {
-                return Err(parse_error(format!(
-                    "unexpected keyword `{}`",
-                    String::from_utf8_lossy(&word[..word.len().min(32)])
+                return Err(parse_error(weavon_ast::join_text!(
+                    "unexpected keyword `",
+                    String::from_utf8_lossy(&word[..word.len().min(32)]),
+                    "`"
                 )));
             }
             Token::ArrayClose | Token::DictClose => {
@@ -554,9 +564,10 @@ impl<'a> Parser<'a> {
 
     fn check_depth(&self, depth: usize) -> Result<()> {
         if depth >= self.max_depth {
-            return Err(parse_error(format!(
-                "objects nest deeper than {} levels",
-                self.max_depth
+            return Err(parse_error(weavon_ast::join_text!(
+                "objects nest deeper than ",
+                self.max_depth,
+                " levels"
             )));
         }
         Ok(())

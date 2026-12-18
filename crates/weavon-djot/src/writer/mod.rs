@@ -1,3 +1,5 @@
+use weavon_ast::slicing::EditExt as _;
+
 mod attributes;
 mod captions;
 mod tables;
@@ -312,7 +314,7 @@ impl<'a> Render<'a> {
                     && !attr
                         .classes
                         .iter()
-                        .any(|c| matches!(c.as_str(), "cell" | "column" | "columns"))
+                        .any(|c| weavon_ast::is_name!(c.as_str(), "cell" | "column" | "columns"))
                     && let Some((Block::Header(b), rest)) = children.split_first()
                     && !rest.iter().any(|block| has_heading_at_most(block, b.0))
                 {
@@ -481,6 +483,9 @@ impl<'a> Render<'a> {
         let mut after_markup = false;
         let mut after_linebreak = false;
         let mut after_newline = false;
+        // Pandoc writes a space right after a space node or a string that
+        // ends with a space as a literal space.
+        let mut after_space = false;
         let mut prev: Option<&Inline> = None;
         let mut groups = nodes
             .chunk_by(|a, b| matches!((a, b), (Inline::Str(_), Inline::Str(_))))
@@ -512,6 +517,7 @@ impl<'a> Render<'a> {
                 docs.push(layout::after_break("{}"));
             }
             let trailing_dollar = !matches!(next_node, Some(Inline::Space));
+            let mut ends_with_space = matches!(node, Inline::Space);
             let doc = if matches!(node, Inline::Str(_)) {
                 let mut text = match group {
                     [Inline::Str(text)] => Cow::Borrowed(text.as_str()),
@@ -531,19 +537,23 @@ impl<'a> Render<'a> {
                     if let Some(Inline::Str(last)) = group.last() {
                         let kept = last.trim_end_matches([' ', '\t']).len();
                         let end = text.len() - (last.len() - kept);
-                        text.to_mut().truncate(end);
+                        text.to_mut().truncate_at(end);
                     }
                 }
                 let line_start = after_linebreak || after_newline;
                 if !text.is_empty() {
                     after_newline = text.ends_with('\n');
                 }
+                ends_with_space = text.ends_with(' ');
                 let spaces = LoneSpaces {
-                    after_space: matches!(prev, Some(Inline::Space)),
-                    drop: self.in_heading,
+                    after_space,
+                    drop_line_end_spaces: self.in_heading,
                     at_line_end: matches!(next_node, None | Some(Inline::SoftBreak)),
                 };
                 escape(&text, after_markup, trailing_dollar, line_start, spaces)
+            } else if matches!(node, Inline::Space) && after_space {
+                after_newline = false;
+                layout::literal(" ")
             } else {
                 after_newline = false;
                 self.inline(node, depth, after_markup, trailing_dollar)?
@@ -558,6 +568,7 @@ impl<'a> Render<'a> {
             );
             if !empty_str {
                 after_linebreak = matches!(node, Inline::LineBreak);
+                after_space = ends_with_space;
                 prev = group.last();
             }
         }
@@ -732,9 +743,8 @@ impl<'a> Render<'a> {
 /// before it, as Pandoc writes, so that the line keeps its leading space.
 /// `line_start` tells whether the text itself starts a line.
 ///
-/// A lone space at the end of a line becomes a breakable space, which the
-/// layout drops there but still counts in the width, as Pandoc does. See
-/// [`LoneSpaces`].
+/// Each lone space becomes a breakable space, so that a line can wrap
+/// there, as Pandoc does.
 fn escape(
     text: &str,
     after_markup: bool,
@@ -749,15 +759,16 @@ fn escape(
     let mut after_space = spaces.after_space;
     for (offset, c) in text.char_indices() {
         let rest = weavon_core::shared::str_from(text, offset + c.len_utf8());
-        if at_line_start && c == ' ' {
+        let line_space = at_line_start && c == ' ';
+        if line_space {
             result.push_str("{}");
         }
         at_line_start = c == '\n';
-        let lone = c == ' '
-            && !after_space
-            && (rest.starts_with('\n') || (rest.is_empty() && spaces.at_line_end));
+        let line_end = rest.starts_with('\n') || (rest.is_empty() && spaces.at_line_end);
+        let lone = c == ' ' && !after_space;
         after_space = c == ' ';
-        if lone && spaces.drop {
+        let bracket_before = std::mem::replace(&mut after_bracket, c == ']');
+        if lone && line_end && spaces.drop_line_end_spaces {
             continue;
         }
         if lone {
@@ -781,12 +792,11 @@ fn escape(
             }
             '-' if rest.starts_with('-') => result.push_str("\\-"),
             '.' if rest.starts_with("..") => result.push_str("\\."),
-            ':' if after_bracket || rest.chars().next().is_some_and(|c| !c.is_whitespace()) => {
+            ':' if bracket_before || rest.chars().next().is_some_and(|c| !c.is_whitespace()) => {
                 result.push_str("\\:");
             }
             _ => result.push(c),
         }
-        after_bracket = c == ']';
     }
     doc + layout::literal(result)
 }
@@ -799,16 +809,11 @@ fn starts_with_space(group: &[Inline]) -> bool {
     matches!(group.first(), Some(Inline::Space)) || first == Some(' ')
 }
 
-/// Where the text of [`escape`] sits, to find its lone spaces. A space is
-/// lone when no other space comes right before it. Pandoc drops a lone
-/// space before a newline in the text, and at the end of the text when the
-/// line ends there.
+/// Where the text of [`escape`] sits, to find its lone spaces.
 #[derive(Clone, Copy, Default)]
 struct LoneSpaces {
-    /// A space node comes right before the text.
     after_space: bool,
-    /// Drop a lone space instead of writing a breakable space.
-    drop: bool,
+    drop_line_end_spaces: bool,
     /// The line ends after the text: nothing or a soft break follows it.
     at_line_end: bool,
 }
@@ -838,7 +843,7 @@ fn code_inline(text: &str) -> Doc {
 }
 
 fn delimiter_slot(delim: &str) -> usize {
-    match delim {
+    weavon_ast::match_name! { delim,
         "_" => 0,
         "*" => 1,
         "^" => 2,

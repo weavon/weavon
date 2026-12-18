@@ -1,8 +1,12 @@
 use std::ops::Range;
+use weavon_ast::slicing::EditExt as _;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::{IntoText, text_from};
 
+use crate::Result;
 use weavon_ast::{Attr, Block, Caption, Inline, ListAttributes, Text};
 use weavon_core::shared::stringify;
-use weavon_core::{Error, Result, TrackChanges};
+use weavon_core::{Error, TrackChanges};
 
 use super::formatting::{
     is_space, normalize_inline_list, push_normalized_inline, trim_para_edges_in_place,
@@ -114,17 +118,17 @@ impl<'a, 'b> Converter<'a, 'b> {
             // The index of the table, its list level, and the index of its
             // caption paragraph.
             let table = match (current, next) {
-                (BodyItem::Para(p), Some(BodyItem::Table(_, level)))
+                (BodyItem::Para(p), Some(BodyItem::Table(_, level, _)))
                     if is_caption_style(&p.style_names) =>
                 {
                     Some((idx + 1, *level, Some(idx)))
                 }
-                (BodyItem::Table(_, level), Some(BodyItem::Para(p)))
+                (BodyItem::Table(_, level, _), Some(BodyItem::Para(p)))
                     if is_caption_style(&p.style_names) =>
                 {
                     Some((idx, *level, Some(idx + 1)))
                 }
-                (BodyItem::Table(_, level), _) => Some((idx, *level, None)),
+                (BodyItem::Table(_, level, _), _) => Some((idx, *level, None)),
                 _ => None,
             };
             if let Some(place) = table {
@@ -191,8 +195,8 @@ impl<'a, 'b> Converter<'a, 'b> {
                 blocks.push(Block::div(
                     Attr::new(
                         "",
-                        vec!["__docx_meta".into()],
-                        vec![("key".into(), meta_key.into())],
+                        vec!["__docx_meta".into_text()],
+                        vec![("key".into_text(), meta_key.into_text())],
                     ),
                     vec![Block::Para(take_inlines(merged, idx))],
                 ));
@@ -208,7 +212,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             }
 
             if allow_lists && let Some((num_id, ilvl, resolved)) = self.para_list_info(p) {
-                let num_id = Text::from(num_id);
+                let num_id = text_from(num_id);
                 let root = ListRoot {
                     num_id: &num_id,
                     ilvl,
@@ -258,12 +262,12 @@ impl<'a, 'b> Converter<'a, 'b> {
         if let Some(level) = level {
             reset_deeper_lists(list_counters, level);
         }
-        let mut table = match &mut merged[table_idx] {
-            BodyItem::Table(table, _) => std::mem::take(table),
+        let mut table = match merged.at_mut(table_idx) {
+            BodyItem::Table(table, ..) => std::mem::take(table),
             BodyItem::Para(_) => Box::default(),
         };
         let mut caption_extra = Vec::new();
-        if let Some(BodyItem::Para(p)) = caption_idx.map(|i| &mut merged[i]) {
+        if let Some(BodyItem::Para(p)) = caption_idx.map(|i| merged.at_mut(i)) {
             table.caption.long = caption_blocks(p);
             caption_extra = p.take_extra_blocks();
         }
@@ -284,11 +288,11 @@ impl<'a, 'b> Converter<'a, 'b> {
         };
         if self.keep_styles() {
             let name = primary_style_name(&p.style_names).unwrap_or("Source Code");
-            let name_text: Text = name.into();
+            let name_text: Text = name.into_text();
             let rule = p.rule;
             let code = take_source_code_text(merged, idx);
             blocks.push(Block::div(
-                Attr::new("", vec![], vec![("custom-style".into(), name_text)]),
+                Attr::new("", vec![], vec![("custom-style".into_text(), name_text)]),
                 vec![Block::code_block(Attr::default(), code)],
             ));
             if rule {
@@ -376,7 +380,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         }
         let attributes = if self.shadow.is_some() && custom_class.is_some() {
             primary_style_name(&p.style_names)
-                .map(|name| ("custom-style".into(), name.into()))
+                .map(|name| ("custom-style".into_text(), name.into_text()))
                 .into_iter()
                 .collect()
         } else {
@@ -478,7 +482,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             && !is_compact_style_name(&sn)
         {
             blocks.push(Block::div(
-                Attr::new("", vec![], vec![("custom-style".into(), sn)]),
+                Attr::new("", vec![], vec![("custom-style".into_text(), sn)]),
                 vec![bq],
             ));
         } else {
@@ -522,7 +526,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             has_definition = true;
         } else if let Some(sn) = custom_style {
             blocks.push(Block::div(
-                Attr::new("", vec![], vec![("custom-style".into(), sn)]),
+                Attr::new("", vec![], vec![("custom-style".into_text(), sn)]),
                 vec![para],
             ));
         } else {
@@ -556,12 +560,13 @@ fn trimmed_para_edges(inlines: &[Inline]) -> &[Inline] {
     let is_edge = |i: &Inline| matches!(i, Inline::Space | Inline::SoftBreak | Inline::LineBreak);
     let start = inlines.iter().take_while(|i| is_edge(i)).count();
     let end = inlines.len()
-        - inlines[start..]
+        - inlines
+            .at(start..)
             .iter()
             .rev()
             .take_while(|i| is_edge(i))
             .count();
-    &inlines[start..end]
+    inlines.at(start..end)
 }
 
 fn is_image_only_inlines(inlines: &[Inline]) -> bool {
@@ -617,7 +622,7 @@ pub(super) fn is_caption_style(names: &StyleNames) -> bool {
 /// the style name with `-` for each space.
 fn definition_class(names: &StyleNames) -> Option<Text> {
     if names.is_def_term() || names.is_def_body() {
-        primary_style_name(names).map(|name| name.replace(' ', "-").into())
+        primary_style_name(names).map(|name| name.replace(' ', "-").into_text())
     } else {
         None
     }
@@ -646,7 +651,7 @@ fn join_definitions(
     first: usize,
     mut origins: Option<&mut Vec<Option<Range<usize>>>>,
 ) {
-    let tail = blocks.split_off(first);
+    let tail = blocks.split_from(first);
     let tail_origins = origins
         .as_mut()
         .map(|origins| origins.split_off(first.min(origins.len())))
@@ -656,12 +661,12 @@ fn join_definitions(
     let mut index = 0;
     while index < tail.len() {
         let end = (index + 1..tail.len())
-            .find(|&next| definition_part(&tail[next], "Definition").is_none())
+            .find(|&next| definition_part(tail.at(next), "Definition").is_none())
             .unwrap_or(tail.len());
         let Some(term) =
-            definition_part(&tail[index], "Definition-Term").filter(|_| end > index + 1)
+            definition_part(tail.at(index), "Definition-Term").filter(|_| end > index + 1)
         else {
-            blocks.push(tail[index].clone());
+            blocks.push(tail.at(index).clone());
             if let Some(origins) = origins.as_mut() {
                 origins.push(origin(index));
             }
@@ -745,7 +750,7 @@ fn for_each_origin(
     if let Some(origins) = origins {
         let block_count = block_end - previous.1;
         if block_count == 1 {
-            let items = &item_origins[previous.0..item_end];
+            let items = item_origins.at(previous.0..item_end);
             let contiguous = items.iter().all(Option::is_some);
             let range = items
                 .first()
@@ -761,7 +766,7 @@ fn for_each_origin(
 }
 
 fn take_source_code_text(items: &mut [BodyItem], idx: usize) -> Text {
-    let BodyItem::Para(p) = &mut items[idx] else {
+    let BodyItem::Para(p) = items.at_mut(idx) else {
         return Text::default();
     };
     let mut inlines = std::mem::take(&mut p.inlines);

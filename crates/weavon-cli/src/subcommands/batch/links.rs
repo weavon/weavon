@@ -2,6 +2,7 @@
 
 use super::output_plan::{AssetCopyGuard, AssetReservation};
 use super::*;
+use weavon::shared::IntoText;
 
 fn is_non_local_href(url: &str) -> bool {
     let trimmed = url.trim();
@@ -28,7 +29,7 @@ fn is_markdown_extension(path: &str) -> Option<usize> {
 
 fn split_url_suffix(url: &str) -> (&str, &str) {
     match url.find(['?', '#']) {
-        Some(idx) => (&url[..idx], &url[idx..]),
+        Some(idx) => (url.at(..idx), url.at(idx..)),
         None => (url, ""),
     }
 }
@@ -46,7 +47,7 @@ pub(super) fn rewrite_folder_markdown_links(doc: &mut Pandoc) {
         let (path_part, suffix) = split_url_suffix(url);
         if let Some(stem_len) = is_markdown_extension(path_part) {
             let rewritten = format!("{}.html{suffix}", &path_part[..stem_len]);
-            target.url = rewritten.into();
+            target.url = rewritten.into_text();
         }
     });
 }
@@ -81,7 +82,7 @@ pub(super) fn next_unique_heading_id(
     let mut id = base.clone();
     let mut suffix = 1usize;
     while !used_ids.insert(id.clone()) {
-        id = format!("{base}-{suffix}");
+        id = weavon::ast::join_text!(base, "-", suffix);
         suffix += 1;
     }
     (base, id)
@@ -111,7 +112,8 @@ pub(super) fn collect_chapter_anchor(
     }
     ChapterAnchor {
         key: normalize_rel_key(chapter_path, project_dir),
-        anchor: first_heading.unwrap_or_else(|| format!("chapter-{}", chapter_idx + 1)),
+        anchor: first_heading
+            .unwrap_or_else(|| weavon::ast::join_text!("chapter-", chapter_idx + 1)),
         heading_ids,
     }
 }
@@ -139,20 +141,20 @@ pub(super) fn rewrite_book_markdown_links(doc: &mut Pandoc, chapter_anchors: &[C
                 if let Some(hash_pos) = suffix.find('#')
                     && hash_pos + 1 < suffix.len()
                 {
-                    let frag = &suffix[hash_pos + 1..];
+                    let frag = suffix.at(hash_pos + 1..);
                     if let Some((_, resolved_id)) =
                         ch.heading_ids.iter().find(|(orig, _)| *orig == frag)
                     {
-                        target.url = format!("#{resolved_id}").into();
+                        target.url = weavon::ast::join_text!("#", resolved_id).into_text();
                     } else {
-                        target.url = suffix[hash_pos..].into();
+                        target.url = suffix.at(hash_pos..).into_text();
                     }
                 } else {
-                    target.url = format!("#{}", ch.anchor).into();
+                    target.url = weavon::ast::join_text!("#", ch.anchor).into_text();
                 }
             } else {
                 let rewritten = format!("{}.html{suffix}", &path_part[..stem_len]);
-                target.url = rewritten.into();
+                target.url = rewritten.into_text();
             }
         }
     });
@@ -186,7 +188,7 @@ pub(super) fn normalize_chapter_image_urls(
             && let Ok(rel) = resolved.strip_prefix(canonical_project_root)
         {
             let slash = slash_path(rel);
-            target.url = format!("{slash}{suffix}").into();
+            target.url = weavon::ast::join_text!(slash, suffix).into_text();
         }
     });
 }
@@ -258,12 +260,15 @@ pub(super) fn copy_referenced_local_assets(
                     return;
                 }
                 let rel_url = relative_url_between(out_dir, &real_fallback);
-                (real_fallback, Some(format!("{rel_url}{suffix}")))
+                (
+                    real_fallback,
+                    Some(weavon::ast::join_text!(rel_url, suffix)),
+                )
             }
         };
         if dest == real_src {
             if let Some(new_url) = rewritten {
-                target.url = new_url.into();
+                target.url = new_url.into_text();
             }
             return;
         }
@@ -306,12 +311,12 @@ pub(super) fn copy_referenced_local_assets(
                 }
             }
             Err(err) => {
-                first_error = Some(err);
+                first_error = Some(err.into());
                 return;
             }
         }
         if let Some(new_url) = rewritten {
-            target.url = new_url.into();
+            target.url = new_url.into_text();
         }
     });
 
@@ -333,7 +338,7 @@ fn relative_url_between(from_dir: &Path, to_file: &Path) -> String {
     for _ in common..from_parts.len() {
         rel.push("..".to_owned());
     }
-    for comp in &to_parts[common..] {
+    for comp in to_parts.at(common..) {
         rel.push(comp.as_os_str().to_string_lossy().into_owned());
     }
     rel.join("/")

@@ -21,10 +21,12 @@
 //! text. The marker identifiers of a drawing start with the first eight
 //! digits of that key, so two drawings on one HTML page do not share one.
 
+use weavon_core::shared::IntoText;
 pub(crate) use weavon_core::shared::words_to_inlines as words;
 
 mod budget;
 mod class;
+mod config;
 mod d2;
 mod dot;
 mod er;
@@ -35,22 +37,26 @@ mod mermaid;
 mod sequence;
 mod source;
 mod state;
+mod style;
 pub(crate) mod svg;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_group;
 mod theme;
 
 use std::collections::HashMap;
 
-use budget::Budget;
-use weavon_ast::walk::walk_blocks_mut;
+use budget::{Budget, Stop};
+use weavon_ast::source::{NodeRef, for_each_node};
+use weavon_ast::walk::{query_blocks, walk_blocks_mut};
 use weavon_ast::{Attr, Block, Format, Inline, Pandoc, Target};
 use weavon_core::shared::sha256_hex;
 use weavon_core::{ByteSpan, Context, Diagnostic, FileId, FormatId, MediaItem, Result};
 
 /// The version of the renderers. A change of the output changes this value,
 /// so old cache files do not match.
-pub const RENDERER_VERSION: &str = "weavon-diagrams-17";
+pub const RENDERER_VERSION: &str = "weavon-diagrams-27";
 
 /// The code block classes that name a diagram language.
 const CLASSES: &str = "mermaid dot graphviz d2 pikchr";
@@ -163,36 +169,30 @@ pub fn render_diagram_svg(
 ) -> std::result::Result<String, String> {
     render_diagram_svg_until(kind, source, options, &Budget::none()).map_err(|error| match error {
         RenderError::Unsupported(message) => message,
-        RenderError::Timeout => weavon_core::error::DEADLINE_MESSAGE.to_owned(),
+        RenderError::Stopped(stop) => weavon_core::Error::from(stop).to_string(),
     })
 }
 
-/// Why a diagram was not drawn.
 #[derive(Debug)]
 enum RenderError {
-    /// The conversion deadline passed.
-    Timeout,
-    /// The source is unsupported or invalid, so the code block stays.
+    Stopped(Stop),
     Unsupported(String),
 }
 
-/// Renders one diagram and stops when `budget` is spent.
-///
-/// This is the path of [`expand_diagrams`], which gives the budget of the
-/// conversion. The renderers check it in their long loops, so a pathological
-/// source cannot run far past the deadline.
 fn render_diagram_svg_until(
     kind: &str,
     source: &str,
     options: &DiagramOptions,
     budget: &Budget,
 ) -> std::result::Result<String, RenderError> {
+    budget.status().map_err(RenderError::Stopped)?;
     if source.len() > MAX_SOURCE {
-        return Err(RenderError::Unsupported(format!(
-            "the diagram source has more than {MAX_SOURCE} bytes (the source limit)"
+        return Err(RenderError::Unsupported(weavon_ast::join_text!(
+            "the diagram source has more than ",
+            MAX_SOURCE,
+            " bytes (the source limit)"
         )));
     }
-    budget.check().map_err(|_| RenderError::Timeout)?;
     let limits = graph::Limits::new(options.max_nodes, options.max_edges);
     let key = cache_key(kind, source, options);
     let ids = key.get(..8).unwrap_or(&key);
@@ -202,25 +202,23 @@ fn render_diagram_svg_until(
     };
     let drawn = match kind {
         "mermaid" => render_mermaid(source, limits, ids, &theme, budget),
-        "dot" | "graphviz" => dot::parse_dot(source, limits)
+        "dot" | "graphviz" => dot::parse_dot(source, limits, budget)
             .and_then(|graph| graph::render(&graph, "Graphviz diagram", ids, &theme, budget)),
-        "d2" => d2::parse_d2(source, limits)
+        "d2" => d2::parse_d2(source, limits, budget)
             .and_then(|graph| graph::render(&graph, "D2 diagram", ids, &theme, budget)),
-        other => Err(format!("the diagram language '{other}' is not supported").into()),
+        other => Err(
+            weavon_ast::join_text!("the diagram language '", other, "' is not supported").into(),
+        ),
     };
     match drawn {
         Ok(svg) => {
-            budget.check().map_err(|_| RenderError::Timeout)?;
+            budget.status().map_err(RenderError::Stopped)?;
             Ok(svg)
         }
-        Err(error) => {
-            // A stop after the deadline is a timeout, not a bad diagram.
-            if budget.is_expired() {
-                Err(RenderError::Timeout)
-            } else {
-                Err(RenderError::Unsupported(error.to_string()))
-            }
-        }
+        Err(error) => Err(match budget.status() {
+            Err(stop) => RenderError::Stopped(stop),
+            Ok(()) => RenderError::Unsupported(error.to_string()),
+        }),
     }
 }
 
@@ -229,32 +227,56 @@ fn render_mermaid(
     source: &str,
     limits: graph::Limits,
     ids: &str,
-    theme: &theme::Theme,
+    default_theme: &theme::Theme,
     budget: &Budget,
 ) -> crate::StrResult<String> {
     let source = source::MermaidSource::parse(source)?;
+    // The `theme` setting of the source wins over the theme of the language.
+    let theme = source
+        .config
+        .text("theme")
+        .and_then(theme::Theme::mermaid)
+        .unwrap_or(*default_theme);
     let keyword = source
         .header
         .split(|c: char| c.is_whitespace() || c == ';')
         .next()
         .unwrap_or_default();
-    match keyword {
+    weavon_ast::match_name! { keyword,
         "flowchart" | "graph" | "flowchart-elk" => {
-            let graph =
-                mermaid::parse_flowchart(source.header_line, source.header, &source.body, limits)?;
-            graph::render(&graph, "Flowchart", ids, theme, budget)
-        }
-        "sequenceDiagram" => sequence::render_sequence(&source.body, limits, ids, theme, budget),
-        "erDiagram" => er::render_er(&source.body, limits, ids, theme, budget),
+            let graph = mermaid::parse_flowchart(
+                source.header_line,
+                source.header,
+                &source.body,
+                limits,
+                budget,
+            )?;
+            graph::render(&graph, "Flowchart", ids, &theme, budget)
+        },
+        "sequenceDiagram" => {
+            sequence::render_sequence(&source.body, &source.config, limits, ids, &theme, budget)
+        },
+        "erDiagram" => er::render_er(&source.body, limits, ids, &theme, budget),
         "classDiagram" | "classDiagram-v2" => {
-            class::render_class(&source.body, limits, ids, theme, budget)
-        }
+            class::render_class(&source.body, limits, ids, &theme, budget)
+        },
         "stateDiagram" | "stateDiagram-v2" => {
-            state::render_state(&source.body, limits, ids, theme, budget)
+            state::render_state(&source.body, limits, ids, &theme, budget)
+        },
+        "gantt" => gantt::render_gantt(&source.body, limits, ids, &theme, budget),
+        _ => {
+            Err(
+                weavon_ast::join_text!("the Mermaid diagram type '", keyword, "' is not supported")
+                    .into(),
+            )
         }
-        "gantt" => gantt::render_gantt(&source.body, limits, ids, theme, budget),
-        other => Err(format!("the Mermaid diagram type '{other}' is not supported").into()),
     }
+}
+
+fn prefix(text: &str, count: usize) -> &str {
+    text.char_indices()
+        .nth(count)
+        .map_or(text, |(end, _)| &text[..end])
 }
 
 /// Returns the SHA-256 of the parts, as 64 hexadecimal digits.
@@ -370,7 +392,7 @@ impl Cache<'_> {
         if let Err(error) = crate::util::replace_file(context.host(), &path, svg.as_bytes(), true) {
             context.emit_diagnostic(Diagnostic::warning(
                 "W_DIAGRAM_CACHE",
-                format!("cannot write the diagram cache file {path}: {error}"),
+                weavon_ast::join_text!("cannot write the diagram cache file ", path, ": ", error),
             ));
             self.dir = None;
         }
@@ -388,7 +410,7 @@ fn safe_cache_dir(dir: &str) -> bool {
 const SVG_ELEMENTS: &str = "svg defs marker path rect circle ellipse polygon line text tspan";
 
 /// The attributes of a drawing.
-const SVG_ATTRIBUTES: &str = "xmlns viewBox width height role aria-label font-family font-size font-weight font-style id refX refY markerWidth markerHeight orient d fill fill-opacity stroke stroke-opacity stroke-width stroke-dasharray x y rx ry cx cy r points x1 y1 x2 y2 dy text-anchor dominant-baseline marker-start marker-end";
+const SVG_ATTRIBUTES: &str = "xmlns viewBox width height role aria-label font-family font-size font-weight font-style id refX refY markerWidth markerHeight orient d fill fill-opacity stroke stroke-opacity stroke-width stroke-dasharray opacity x y rx ry cx cy r points x1 y1 x2 y2 dy text-anchor dominant-baseline marker-start marker-end";
 
 /// Returns `true` when `text` has the form of a drawing of the renderers:
 /// only their elements and attributes, no comment, no blank line (which
@@ -399,7 +421,7 @@ pub(crate) fn is_safe_svg(text: &str, ids: &str) -> bool {
     if !text.starts_with(SVG_START) || !text.ends_with("</svg>") || text.contains("\n\n") {
         return false;
     }
-    let id_prefix = format!("rd-{ids}-");
+    let id_prefix = weavon_ast::join_text!("rd-", ids, "-");
     let mut rest = text;
     while let Some((before, after)) = rest.split_once('<') {
         if before.contains('>') {
@@ -489,12 +511,14 @@ pub fn expand_diagrams_with_cache(
         .source_map()
         .file_content(FileId(0))
         .map(str::to_owned);
+    let mut code_spans = code_block_spans(doc, context).into_iter();
+    let mut search_from = 0usize;
     let mut stats = DiagramStats::default();
     let mut failure = None;
     #[inline(never)]
     #[allow(
         clippy::too_many_arguments,
-        reason = "the walk passes each cache, statistic and error handle as a separate argument"
+        reason = "the walk passes each cache, statistic and span handle as a separate argument"
     )]
     fn visit(
         block: &mut Block,
@@ -502,6 +526,8 @@ pub fn expand_diagrams_with_cache(
         persistent: Option<&crate::cache::PersistentCache>,
         cache: &mut Cache<'_>,
         source: Option<&str>,
+        search_from: &mut usize,
+        code_spans: &mut std::vec::IntoIter<Option<ByteSpan>>,
         stats: &mut DiagramStats,
         failure: &mut Option<weavon_core::Error>,
         context: &mut Context,
@@ -512,6 +538,7 @@ pub fn expand_diagrams_with_cache(
         let Block::CodeBlock(b) = block else {
             return;
         };
+        let own_span = code_spans.next().flatten();
         let (attr, text) = &**b;
         let Some(kind) = attr
             .classes
@@ -525,7 +552,7 @@ pub fn expand_diagrams_with_cache(
             *failure = Some(error);
             return;
         }
-        let budget = Budget::until(context.deadline());
+        let budget = Budget::from_context(context);
         let key = cache_key(&kind, text, options);
         let ids = key.get(..8).unwrap_or(&key);
         let pkey = persistent.map(|_| persistent_diagram_key(&kind, text, options));
@@ -537,6 +564,10 @@ pub fn expand_diagrams_with_cache(
         });
         let svg = match cached_svg {
             Some(svg) => {
+                if let Err(error) = context.check_deadline() {
+                    *failure = Some(error);
+                    return;
+                }
                 stats.cache_hits += 1;
                 svg
             }
@@ -549,18 +580,27 @@ pub fn expand_diagrams_with_cache(
                     }
                     svg
                 }
-                Err(RenderError::Timeout) => {
-                    *failure = Some(weavon_core::Error::Timeout);
+                Err(RenderError::Stopped(stop)) => {
+                    *failure = Some(stop.into());
                     return;
                 }
                 Err(RenderError::Unsupported(message)) => {
                     stats.unsupported += 1;
                     let mut diagnostic = Diagnostic::warning(
                         "W_DIAGRAM_UNSUPPORTED",
-                        format!("the {kind} diagram is not drawn: {message}"),
+                        weavon_ast::join_text!("the ", kind, " diagram is not drawn: ", message),
                     )
                     .with_help("the code block stays as it is");
-                    if let Some(span) = source.and_then(|source| find_span(source, text)) {
+                    let span = own_span.or_else(|| {
+                        let source = source?;
+                        find_span_from(source, text, *search_from)
+                            .map(|(span, after)| {
+                                *search_from = after;
+                                span
+                            })
+                            .or_else(|| find_span(source, text))
+                    });
+                    if let Some(span) = span {
                         diagnostic = diagnostic.with_span(span);
                     }
                     context.emit_diagnostic(diagnostic);
@@ -577,6 +617,8 @@ pub fn expand_diagrams_with_cache(
             persistent,
             &mut cache,
             source.as_deref(),
+            &mut search_from,
+            &mut code_spans,
             &mut stats,
             &mut failure,
             context,
@@ -588,21 +630,70 @@ pub fn expand_diagrams_with_cache(
     }
 }
 
-/// Returns the span of the first occurrence of `text` in the source.
+/// Returns the exact source span of each code block, in the order of
+/// [`walk_blocks_mut`].
+fn code_block_spans(doc: &Pandoc, context: &Context) -> Vec<Option<ByteSpan>> {
+    let table = context.span_table();
+    if table.is_empty() {
+        return Vec::new();
+    }
+    let push_pathless_code_blocks = |inlines: &Vec<Inline>, spans: &mut Vec<Option<ByteSpan>>| {
+        query_blocks(inlines, |block| {
+            if matches!(block, Block::CodeBlock(_)) {
+                spans.push(None);
+            }
+        });
+    };
+    let mut spans = Vec::new();
+    for_each_node(&doc.blocks, &mut |path, node| {
+        match node {
+            NodeRef::Block(Block::CodeBlock(_)) => spans.push(
+                table
+                    .get_or_ancestor(path)
+                    .and_then(|span| context.source_map().map_reader_span(span)),
+            ),
+            NodeRef::Caption(caption) => {
+                if let Some(short) = &caption.short {
+                    push_pathless_code_blocks(short, &mut spans);
+                }
+            }
+            NodeRef::Inline(Inline::Cite(cite)) => {
+                for citation in &cite.0 {
+                    push_pathless_code_blocks(&citation.prefix, &mut spans);
+                    push_pathless_code_blocks(&citation.suffix, &mut spans);
+                }
+            }
+            _ => {}
+        }
+        true
+    });
+    spans
+}
+
+/// Returns the span of the first non-blank line of `text` in the source.
 pub(crate) fn find_span(source: &str, text: &str) -> Option<ByteSpan> {
+    find_span_from(source, text, 0).map(|(span, _)| span)
+}
+
+/// Returns the span of the first non-blank line of `text` at or after
+/// `from`, and the offset after that span.
+fn find_span_from(source: &str, text: &str, from: usize) -> Option<(ByteSpan, usize)> {
     let needle = text.lines().find(|line| !line.trim().is_empty())?;
-    let start = source.find(needle)?;
-    Some(ByteSpan::new(
-        FileId(0),
-        u32::try_from(start).ok()?,
-        u32::try_from(start + needle.len()).ok()?,
+    let start = from + source.get(from..)?.find(needle)?;
+    Some((
+        ByteSpan::new(
+            FileId(0),
+            u32::try_from(start).ok()?,
+            u32::try_from(start + needle.len()).ok()?,
+        ),
+        start + needle.len(),
     ))
 }
 
 /// Returns the media bag path of a drawing with a cache key.
 pub fn media_path(key: &str) -> String {
-    let prefix: String = key.chars().take(12).collect();
-    format!("media/diagram-{prefix}.svg")
+    let prefix = prefix(key, 12);
+    weavon_ast::join_text!("media/diagram-", prefix, ".svg")
 }
 
 /// Makes the block that holds a drawing. [`DiagramOutput::MediaBagSvg`]
@@ -632,7 +723,7 @@ fn diagram_block(
             );
         }
         DiagramOutput::DataUriImage => {
-            format!("data:image/svg+xml;base64,{}", base64(svg.as_bytes()))
+            weavon_ast::join_text!("data:image/svg+xml;base64,", base64(svg.as_bytes()))
         }
         DiagramOutput::MediaBagSvg => {
             let path = media_path(key);
@@ -650,7 +741,10 @@ fn diagram_block(
         .attributes
         .iter()
         .find(|(key, _)| key == "alt")
-        .map_or_else(|| format!("{kind} diagram"), |(_, value)| value.to_string());
+        .map_or_else(
+            || weavon_ast::join_text!(kind, " diagram"),
+            |(_, value)| value.to_string(),
+        );
     Block::Para(vec![Inline::image(
         Attr {
             id: attr.id.clone(),
@@ -659,7 +753,7 @@ fn diagram_block(
         },
         words(&alt),
         Target {
-            url: url.into(),
+            url: url.into_text(),
             title: Default::default(),
         },
     )])

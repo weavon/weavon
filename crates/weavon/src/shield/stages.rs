@@ -1,4 +1,4 @@
-use super::{Sink, intent, markup, office, pdf, unicode};
+use super::{Sink, Site, intent, markup, office, pdf, unicode};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(
@@ -11,6 +11,9 @@ use super::{Sink, intent, markup, office, pdf, unicode};
 pub(crate) enum Stage {
     Unicode,
     Intent,
+    IntentEncoded,
+    IntentMultilingual,
+    MarkupMarkdown,
     MarkupBasic,
     MarkupHtmlCss,
     MarkupLatexRtf,
@@ -27,6 +30,9 @@ impl Stage {
         match self {
             Stage::Unicode => "unicode",
             Stage::Intent => "intent",
+            Stage::IntentEncoded => "intent-encoded",
+            Stage::IntentMultilingual => "intent-multilingual",
+            Stage::MarkupMarkdown => "markup-markdown",
             Stage::MarkupBasic => "markup-basic",
             Stage::MarkupHtmlCss => "markup-html-css",
             Stage::MarkupLatexRtf => "markup-latex-rtf",
@@ -49,8 +55,11 @@ impl Stage {
 #[doc(hidden)]
 #[derive(Clone, Copy)]
 pub struct ScanStages {
-    pub(super) unicode: Option<fn(&str) -> unicode::Scan>,
+    pub(super) unicode: Option<fn(&mut Sink<'_>, &Site, &str, bool)>,
     pub(super) intent: Option<intent::Intent>,
+    pub(super) intent_encoded: Option<fn(&mut Sink<'_>, &Site, &str)>,
+    pub(super) intent_multilingual: Option<fn() -> &'static intent::Lexicon>,
+    pub(super) markup_markdown: Option<fn(&mut Sink<'_>, &str, &Site)>,
     pub(super) markup_basic: Option<markup::TextScan>,
     pub(super) markup_html_css: Option<markup::Html>,
     pub(super) markup_latex_rtf: Option<markup::TextScan>,
@@ -64,6 +73,9 @@ impl ScanStages {
     pub const NONE: ScanStages = ScanStages {
         unicode: None,
         intent: None,
+        intent_encoded: None,
+        intent_multilingual: None,
+        markup_markdown: None,
         markup_basic: None,
         markup_html_css: None,
         markup_latex_rtf: None,
@@ -76,6 +88,9 @@ impl ScanStages {
     pub const ALL: ScanStages = ScanStages::NONE
         .with_unicode()
         .with_intent()
+        .with_intent_encoded()
+        .with_intent_multilingual()
+        .with_markup_markdown()
         .with_markup_basic()
         .with_markup_html_css()
         .with_markup_latex_rtf()
@@ -88,21 +103,63 @@ impl ScanStages {
     /// Adds the check for invisible Unicode characters.
     #[must_use]
     pub const fn with_unicode(mut self) -> Self {
-        self.unicode = Some(unicode::scan);
+        self.unicode = Some(unicode::report);
         self
     }
 
-    /// Adds the check of text for instructions to an AI model.
+    /// Adds the check of text for instructions in English to an AI model and
+    /// for chat-role tokens.
     #[must_use]
     pub const fn with_intent(mut self) -> Self {
         self.intent = Some(intent::Intent::STAGE);
         self
     }
 
-    /// Adds Markdown, reStructuredText, AsciiDoc, Org and plain text.
+    /// Adds the check of base64 and hexadecimal text for instructions to an
+    /// AI model. It works only with [`with_intent`](Self::with_intent).
+    #[must_use]
+    pub const fn with_intent_encoded(mut self) -> Self {
+        self.intent_encoded = Some(intent::scan_encoded);
+        self
+    }
+
+    /// Adds the patterns that find instructions to an AI model in languages
+    /// other than English. It works only with
+    /// [`with_intent`](Self::with_intent).
+    #[must_use]
+    pub const fn with_intent_multilingual(mut self) -> Self {
+        self.intent_multilingual = Some(intent::multilingual);
+        self
+    }
+
+    /// Adds Markdown. An HTML element in Markdown also needs
+    /// [`with_markup_html`](Self::with_markup_html) or
+    /// [`with_markup_html_css`](Self::with_markup_html_css).
+    #[must_use]
+    pub const fn with_markup_markdown(mut self) -> Self {
+        self.markup_markdown = Some(markup::markdown::scan);
+        self
+    }
+
+    /// Adds reStructuredText, AsciiDoc and Org.
     #[must_use]
     pub const fn with_markup_basic(mut self) -> Self {
         self.markup_basic = Some(markup::basic);
+        self
+    }
+
+    /// Adds HTML and the `style` attributes that hide an element. Markdown
+    /// and EPUB also use this stage. The stage does not read style sheets,
+    /// text colors, or backgrounds. A `<style>` element, a text color, a
+    /// background, or an EPUB CSS file makes the report incomplete, and the
+    /// report names the `markup-html-css` stage.
+    /// [`with_markup_html_css`](Self::with_markup_html_css) reads these parts.
+    /// When the stages already have that stage, this function changes nothing.
+    #[must_use]
+    pub const fn with_markup_html(mut self) -> Self {
+        if self.markup_html_css.is_none() {
+            self.markup_html_css = Some(markup::Html::WITHOUT_CASCADE);
+        }
         self
     }
 

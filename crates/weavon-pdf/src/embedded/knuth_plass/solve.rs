@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
 
 /// Returns the left protrusion in points of the line beginning at `start`,
 /// clamped to the available physical left margin.
@@ -232,14 +233,14 @@ pub(super) fn solve_dp(
                     ragged_slack_body * max_r
                 };
                 if actual_w + max_stretch < config.width - 0.01 {
-                    next_active.extend_from_slice(&active[pos_in_active..]);
+                    next_active.extend_from_slice(active.at(pos_in_active..));
                     break;
                 }
             }
 
             let z = b_z - a.start_z;
             let right_prot = line_right_protrusion(items, prefix, start, b, is_final, config);
-            let line_w = if a.line_no == 0 && config.text_indent > 0.0 {
+            let line_w = if a.line_no == 0 && config.text_indent != 0.0 {
                 (config.width - config.text_indent).max(1.0)
             } else {
                 config.width

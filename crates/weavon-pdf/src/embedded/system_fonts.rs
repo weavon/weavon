@@ -7,6 +7,8 @@
 //! entries, and the candidates are sorted, so one machine always picks the
 //! same font.
 
+use weavon_ast::SortCold as _;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::{Context, PathKind};
 use weavon_font::normalize_nfc;
 
@@ -110,24 +112,7 @@ fn discover_in(
     for (dir, depth) in dirs {
         scan(context, &dir, depth, lang, class, &mut found, &mut budget);
     }
-    found.sort_by(|a, b| {
-        (a.class_tier, a.hint, a.style, a.path.as_str()).cmp(&(
-            b.class_tier,
-            b.hint,
-            b.style,
-            b.path.as_str(),
-        ))
-    });
-    found.dedup_by(|a, b| a.path == b.path);
-    found.truncate(MAX_CANDIDATES);
-    found
-        .into_iter()
-        .map(|candidate| FontFile {
-            path: candidate.path,
-            index: None,
-            lang: Some(lang),
-        })
-        .collect()
+    ranked_files(found, lang)
 }
 
 /// Returns bold companion files for `lang` and `class` in `dirs`, preferring
@@ -157,7 +142,11 @@ fn discover_bold_in(
             &mut budget,
         );
     }
-    found.sort_by(|a, b| {
+    ranked_files(found, lang)
+}
+
+fn ranked_files(mut found: Vec<Candidate>, lang: CjkLang) -> Vec<FontFile> {
+    found.sort_cold_by(|a, b| {
         (a.class_tier, a.hint, a.style, a.path.as_str()).cmp(&(
             b.class_tier,
             b.hint,
@@ -196,7 +185,7 @@ fn scan(
     };
     // The host gives the entries in read_dir order. Sorting first keeps the
     // budget deterministic when a folder is close to `MAX_ENTRIES`.
-    names.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+    names.sort_cold_by(|a, b| a.as_str().cmp(b.as_str()));
     for name in names {
         if !budget.take() {
             return;
@@ -255,7 +244,7 @@ fn scan_bold(
     let Ok(mut names) = context.host().list_directory(dir) else {
         return;
     };
-    names.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+    names.sort_cold_by(|a, b| a.as_str().cmp(b.as_str()));
     for name in names {
         if !budget.take() {
             return;
@@ -315,7 +304,7 @@ fn font_dirs(context: &mut Context) -> Vec<(String, usize)> {
         let mut dirs = vec![(format!("{}/Fonts", windows.trim_end_matches('/')), 1)];
         if let Some(local) = variable(context, "LOCALAPPDATA") {
             dirs.push((
-                format!("{}/Microsoft/Windows/Fonts", local.trim_end_matches('/')),
+                weavon_ast::join_text!(local.trim_end_matches('/'), "/Microsoft/Windows/Fonts"),
                 1,
             ));
         }
@@ -329,7 +318,10 @@ fn font_dirs(context: &mut Context) -> Vec<(String, usize)> {
             ("/Library/Fonts".to_owned(), 1),
         ];
         if let Some(home) = variable(context, "HOME") {
-            dirs.push((format!("{}/Library/Fonts", home.trim_end_matches('/')), 1));
+            dirs.push((
+                weavon_ast::join_text!(home.trim_end_matches('/'), "/Library/Fonts"),
+                1,
+            ));
         }
         dirs
     }
@@ -341,10 +333,13 @@ fn font_dirs(context: &mut Context) -> Vec<(String, usize)> {
         ];
         if let Some(home) = variable(context, "HOME") {
             dirs.push((
-                format!("{}/.local/share/fonts", home.trim_end_matches('/')),
+                weavon_ast::join_text!(home.trim_end_matches('/'), "/.local/share/fonts"),
                 MAX_DEPTH,
             ));
-            dirs.push((format!("{}/.fonts", home.trim_end_matches('/')), MAX_DEPTH));
+            dirs.push((
+                weavon_ast::join_text!(home.trim_end_matches('/'), "/.fonts"),
+                MAX_DEPTH,
+            ));
         }
         dirs
     }
@@ -564,7 +559,7 @@ fn style_penalty(name: &str) -> usize {
         // Check the suffix after the family name, not the last letter of the
         // family itself: `gulim.ttc` and `dotum.ttc` end in `m` but are
         // regular.
-        let suffix = &stem[family.len()..];
+        let suffix = stem.at(family.len()..);
         penalty += if suffix.ends_with("bd") {
             2
         } else {
@@ -619,7 +614,7 @@ fn bold_style_penalty(name: &str) -> Option<usize> {
             .iter()
             .find(|family| stem.starts_with(**family))
         {
-            let suffix = &stem[family.len()..];
+            let suffix = stem.at(family.len()..);
             if suffix.ends_with("bd") || suffix.ends_with('b') {
                 return Some(0);
             }
@@ -640,7 +635,7 @@ fn is_font_name(name: &str) -> bool {
 
 /// Joins a folder and an entry name with `/`, the separator of host paths.
 fn join(dir: &str, name: &str) -> String {
-    format!("{}/{}", dir.trim_end_matches('/'), name)
+    weavon_ast::join_text!(dir.trim_end_matches('/'), "/", name)
 }
 
 #[cfg(test)]

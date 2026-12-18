@@ -7,10 +7,13 @@
 //! from the converted values, and sets `body` and `titleblock` only where a
 //! variable does not already give them.
 
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::sort::SortCold;
+use weavon_core::shared::{IntoText, text_from};
 
+use crate::Result;
 use weavon_ast::{Attr, Block, Inline, Pandoc, Text};
-use weavon_core::{Context, Extension, ReferenceLocation, Result};
+use weavon_core::{Context, Extension, ReferenceLocation};
 use weavon_layout::{
     Doc, blankline, chomp, cr, double_quotes, empty, hang, literal, nest, nowrap, space, vcat,
 };
@@ -26,12 +29,12 @@ impl W<'_> {
         blocks: &[Block],
         template: &Template,
         conversion: &Context,
-    ) -> Result<Text> {
+    ) -> weavon_core::Result<Text> {
         let mut context = self.meta_context(&doc.meta)?;
         let json = context.0.remove("meta-json");
         if let Some(meta_json_value) = doc.meta.0.get("meta-json") {
             let mut single = weavon_ast::Meta::default();
-            single.0.insert("k".into(), meta_json_value.clone());
+            single.0.insert("k".into_text(), meta_json_value.clone());
             let note_count = self.note_count;
             let notes_len = self.notes.len();
             let refs_len = self.refs.len();
@@ -83,7 +86,7 @@ impl W<'_> {
             Some(mut out) => {
                 self.document(blocks, &mut out)?;
                 if let Some(text) = conversion.finish_template_body(out)? {
-                    return Ok(text.into());
+                    return Ok(text.into_text());
                 }
                 Doc::default()
             }
@@ -126,13 +129,13 @@ impl W<'_> {
         for (_, key, value) in entries {
             let doc = match value {
                 Val::List(items) if !items.is_empty() => {
-                    literal(format!("{key}:")) + space() + joined(items, "; ")
+                    literal(weavon_ast::join_text!(key, ":")) + space() + joined(items, "; ")
                 }
                 Val::Simple(doc) if !doc.is_empty() => {
                     // A blank line would end the title block.
                     let dot = cr() + literal(".") + cr();
                     let body = weavon_layout::replace_top_blanklines(chomp(doc.clone()), &dot);
-                    literal(format!("{key}:")) + space() + nest(2, body)
+                    literal(weavon_ast::join_text!(key, ":")) + space() + nest(2, body)
                 }
                 _ => continue,
             };
@@ -364,7 +367,7 @@ impl<'d> TocScan<'d> {
             parts.push(count.to_string());
             current += 1;
         }
-        parts.join(".").into()
+        parts.join(".").into_text()
     }
 }
 
@@ -475,7 +478,7 @@ impl W<'_> {
         scan.open.push((level, hidden));
         // Each open section is one level of the list.
         if scan.open.len() > self.max_depth.saturating_sub(self.depth) {
-            return Err(depth_error());
+            return Err(depth_error().into());
         }
         let id = scan.section_id.take().unwrap_or(&attr.id);
         if !hidden {
@@ -553,12 +556,12 @@ impl W<'_> {
         }
         // A format without link attributes drops the identifier of the entry.
         let id = if self.link_attributes() {
-            format!("toc-{}", entry.id)
+            weavon_ast::join_text!("toc-", entry.id)
         } else {
             String::new()
         };
         let attr = Attr::new(id, Vec::new(), Vec::new());
-        let target = weavon_ast::Target::new(format!("#{}", entry.id), "");
+        let target = weavon_ast::Target::new(weavon_ast::join_text!("#", entry.id), "");
         // The link takes the identifier prefix of the options.
         let collapsed = !self.shortcut_references();
         Ok(self.link_with_inner(&attr, inner, has_image, &target, collapsed))
@@ -569,7 +572,7 @@ impl W<'_> {
             self.inline_list(entry.inlines, entry.id.is_empty() && entry.number.is_none())?;
         Ok(match &entry.number {
             Some(number) => {
-                let attr = Attr::new("", vec![Text::from("toc-section-number")], Vec::new());
+                let attr = Attr::new("", vec![text_from("toc-section-number")], Vec::new());
                 let number = self.span(&attr, &[Inline::Str(number.clone())])?;
                 number + space() + content
             }
@@ -661,15 +664,21 @@ fn yaml_map(map: &TemplateContext) -> Doc {
     for (_, key, value) in entries {
         lines.push(match value {
             Val::List(items) if items.is_empty() => continue,
-            Val::List(items) => literal(format!("{key}:")) + cr() + yaml_list(items),
+            Val::List(items) => literal(weavon_ast::join_text!(key, ":")) + cr() + yaml_list(items),
             Val::Map(inner) if inner.0.is_empty() => literal(format!("{key}: {{}}")),
-            Val::Map(inner) => literal(format!("{key}:")) + cr() + nest(2, yaml_map(inner)),
+            Val::Map(inner) => {
+                literal(weavon_ast::join_text!(key, ":")) + cr() + nest(2, yaml_map(inner))
+            }
             Val::Simple(doc) if doc.is_empty() => continue,
             Val::Null => continue,
             Val::Simple(doc) if is_yaml_block_scalar(doc) => {
-                yaml_block_scalar(&format!("{key}: |"), doc)
+                yaml_block_scalar(&weavon_ast::join_text!(key, ": |"), doc)
             }
-            scalar => hang(2, literal(format!("{key}: ")), yaml_scalar(scalar)),
+            scalar => hang(
+                2,
+                literal(weavon_ast::join_text!(key, ": ")),
+                yaml_scalar(scalar),
+            ),
         });
     }
     vcat(lines)
@@ -790,7 +799,7 @@ fn needs_quotes(text: &str) -> bool {
 fn changes_as_number(text: &str) -> bool {
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     let (mantissa, exponent) = match text.find(['e', 'E']) {
-        Some(i) => (&text[..i], Some(&text[i + 1..])),
+        Some(i) => (text.at(..i), Some(text.at(i + 1..))),
         None => (text, None),
     };
     let (whole, fraction) = match mantissa.split_once('.') {

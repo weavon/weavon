@@ -71,7 +71,7 @@ The macOS runners are the slowest part of CI. The macOS job of `ci.yml` starts o
 
 ## Engineering standards
 
-- **No `unsafe` code.** The workspace enforces `#![forbid(unsafe_code)]` across <!-- fact:crates_forbid_unsafe_of -->61 of 65<!-- /fact --> crates. The only audited exceptions override the lint to `deny` at foreign-function and ABI boundaries in `weavon-lua` (ADRs 11 and 19), `crates/weavon-c/src/lib.rs` (ADR 29), and `crates/weavon-wasm/src/abi.rs` (ADR 29), and at the global allocator in `crates/weavon-alloc/src/lib.rs` (ADR 40). Every exception carries a `SAFETY` comment.
+- **No `unsafe` code.** The workspace enforces `#![forbid(unsafe_code)]` across <!-- fact:crates_forbid_unsafe_of -->64 of 68<!-- /fact --> crates. The only audited exceptions override the lint to `deny` at foreign-function and ABI boundaries in `weavon-lua` (ADRs 11 and 19), `crates/weavon-c/src/lib.rs` (ADR 29), and `crates/weavon-wasm/src/abi.rs` (ADR 29), and at the global allocator in `crates/weavon-alloc/src/lib.rs` (ADR 40). Every exception carries a `SAFETY` comment.
 - **Treat all input as untrusted.** Reachable input paths have no `unwrap()`, `expect()`, `panic!()`, `todo!()`, or `unimplemented!()`. Enforce `context.limits` (`max_nesting_depth`, `max_input_size`, `max_table_cells`, and the archive limits), the LaTeX macro expansion limit, the filter step limits, and the Lua sandbox caps (ADR 30).
 - **Use `Context` and `Host` for system access.** Readers and writers never call `std::fs`, `std::env`, `std::time`, or `std::process` directly. This keeps `--sandbox`, `weavon-c`, `weavon-server`, and WebAssembly builds working from one codebase.
 - **Document public items.** Every public type, function, and module needs rustdoc comments. Clippy and rustdoc run with `-D warnings`.
@@ -193,8 +193,7 @@ Only maintainers make a release. A tag `vX.Y.Z` on `main` starts three workflows
 6. When the GitHub Release exists, install its Linux packages on clean Debian stable, Ubuntu LTS and Fedora VMs. On each VM, download the `.deb` or `.rpm` file for the CPU of the VM and `packaging/linux/install-check.sh`, then run `sudo sh install-check.sh PACKAGE X.Y.Z`. The CI job `linux-packages` runs the same script in clean containers on the CI runner, not on clean VMs.
 7. When the GitHub Release exists, put these changes in one commit:
    - the new result files of the `Benchmarks` workflow in `benchmarks/results/`
-   - the output of `python3 packaging/update_manifests.py vX.Y.Z SHA256SUMS.txt`, run with the checksum file of the release, which updates `packaging/homebrew/weavon.rb` and `packaging/scoop/weavon.json`
-   - `packaging/winget/` and `packaging/homebrew-core/weavon.rb`, updated by hand
+   - the Homebrew tap and core formulas, Scoop and WinGet manifests, and AUR package from [the manifest update command](INTEGRATIONS.md#publish-a-release-to-the-package-managers)
    - the release badge in `README.md`, set to the new tag
    - the output of `build_site.py --update-facts` and `build_site.py`, run again after you add the result files
 

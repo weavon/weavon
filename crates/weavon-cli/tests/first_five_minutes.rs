@@ -9,6 +9,8 @@
     reason = "a failed step stops the test with a panic"
 )]
 
+mod child_stdin;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -67,13 +69,7 @@ impl Work {
         edit(&mut cmd);
         let mut child = cmd.spawn().expect("spawn weavon");
         if let Some(input) = stdin {
-            use std::io::Write as _;
-            child
-                .stdin
-                .take()
-                .unwrap()
-                .write_all(input.as_bytes())
-                .expect("write stdin");
+            child_stdin::write(child.stdin.take().unwrap(), input.as_bytes());
         }
         let output = child.wait_with_output().expect("wait for weavon");
         Run {
@@ -794,6 +790,21 @@ fn version_formats_and_options_hints_preserve_compat_parity() {
         "{}",
         help.stdout
     );
+}
+
+#[test]
+fn input_for_a_program_that_exits_first_is_not_an_error() {
+    let mut child = Command::new(WEAVON)
+        .arg("--from=bogus")
+        .env_remove("WEAVON_COMPAT")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn weavon");
+    let stdin = child.stdin.take().expect("stdin is piped");
+    assert_eq!(child.wait().expect("wait for weavon").code(), Some(21));
+    child_stdin::write(stdin, b"# hi\n".as_slice());
 }
 
 #[test]
@@ -1524,4 +1535,45 @@ fn build_takes_over_the_pending_file_of_a_first_build_that_stopped_before_its_la
     assert_eq!(build_docs(&work, &["--force"]).code, 0);
     assert!(!work.0.join("dist/.weavon-generated.pending").exists());
     assert_eq!(build_docs(&work, &[]).code, 0);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn the_journal_and_record_match_the_bytes_of_each_batch_output() {
+    let work = Work::new("batch-hashes");
+    work.write("docs/a.md", "# A\n");
+    work.write("docs/b.md", "# B\n");
+    let stopped = work.run_with(
+        &["build", "docs", "--no-cache", "--emit-llms-txt", "-j", "2"],
+        None,
+        |cmd| {
+            cmd.env("WEAVON_TEST_STOP_BEFORE_RECORD", "1");
+        },
+    );
+    assert_eq!(stopped.code, 70, "{}", stopped.stderr);
+    let expected: Vec<_> = [
+        ("a.html", "../docs/a.md"),
+        ("b.html", "../docs/b.md"),
+        ("llms-full.txt", ""),
+        ("llms.txt", ""),
+    ]
+    .into_iter()
+    .map(|(name, source)| {
+        let bytes = fs::read(work.0.join("dist").join(name)).unwrap();
+        format!("{}\t{name}\t{source}", weavon::shared::sha256_hex(&bytes))
+    })
+    .collect();
+    let pending = read(&work, "dist/.weavon-generated.pending");
+    let mut written: Vec<_> = pending.lines().filter(|line| line.contains('\t')).collect();
+    written.sort_unstable();
+    let mut sorted = expected.clone();
+    sorted.sort_unstable();
+    assert_eq!(written, sorted);
+    let resumed = build_docs(&work, &["--emit-llms-txt", "-j", "1"]);
+    assert_eq!(resumed.code, 0, "{}", resumed.stderr);
+    assert_eq!(
+        read(&work, "dist/.weavon-generated"),
+        expected.join("\n") + "\n"
+    );
+    assert!(!work.0.join("dist/.weavon-generated.pending").exists());
 }

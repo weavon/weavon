@@ -8,8 +8,13 @@
 
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
+use weavon_ast::slicing::SliceExt as _;
+
+use weavon_core::shared::text_from;
 mod gdocs;
 mod iframe;
+#[cfg(test)]
+mod oracle_tests;
 mod parse;
 mod readability;
 #[cfg(test)]
@@ -103,9 +108,9 @@ fn blank_doctype_subset(input: &str) -> Option<String> {
     let start = bytes
         .windows(9)
         .position(|window| window.eq_ignore_ascii_case(b"<!DOCTYPE"))?;
-    let subset = weavon_core::shared::xml_scan::doctype_subset(&bytes[start..])?;
+    let subset = weavon_core::shared::xml_scan::doctype_subset(bytes.at(start..))?;
     let mut blanked = bytes.to_vec();
-    for byte in &mut blanked[start + subset.start..start + subset.end] {
+    for byte in blanked.at_mut(start + subset.start..start + subset.end) {
         if !matches!(*byte, b'\n' | b'\r') {
             *byte = b' ';
         }
@@ -139,19 +144,13 @@ fn read_document(
             },
         )
     };
-    let mut parser = Parser::new(
-        input,
-        &tokens,
-        extensions,
-        weavon_ast::Text::new(source),
-        &limits,
-    );
+    let mut parser = Parser::new(input, &tokens, extensions, text_from(source), &limits);
     parser.read_iframe = Some(&mut read_iframe);
     parser.spans = track.then(weavon_core::SpanRecorder::new);
     parser.preserve_dir = preserve_dir;
     let mut blocks = parser.document().map_err(|stop| {
         Error::Parse(match stop {
-            Stop::TooDeep => Text::new("the document is nested too deeply"),
+            Stop::TooDeep => text_from("the document is nested too deeply"),
             Stop::TooLarge => {
                 use std::fmt::Write as _;
                 let mut msg = Text::default();
@@ -162,7 +161,7 @@ fn read_document(
                 );
                 msg
             }
-            Stop::Fail | Stop::Budget => Text::new("the document needs too much backtracking"),
+            Stop::Fail | Stop::Budget => text_from("the document needs too much backtracking"),
             Stop::Fatal(index) => {
                 if index < tokens.tokens.len() {
                     Text::new(weavon_tagsoup::show_compact_token(input, &tokens, index))
@@ -243,7 +242,7 @@ use weavon_html_reader_cold::post::{canonicalize_compact, heading_owners, main_c
 /// resolved. Uses randomized `HashMap` because note IDs come from untrusted HTML.
 fn resolve_notes_fast(
     blocks: &mut [Block],
-    notes: Vec<(Text, Vec<Block>, std::ops::Range<usize>, bool)>,
+    notes: Vec<(parse::NoteOwner, Vec<Block>, std::ops::Range<usize>, bool)>,
     ref_counts: &std::collections::HashMap<Text, u32>,
     note_ref_blocks: &[usize],
     total_refs: usize,
@@ -252,7 +251,10 @@ fn resolve_notes_fast(
 ) {
     let mut table: std::collections::HashMap<Text, (Vec<Block>, bool)> =
         std::collections::HashMap::with_capacity(notes.len());
-    for (id, mut content, _, has_refs) in notes {
+    for (owner, mut content, _, has_refs) in notes {
+        let parse::NoteOwner::Note(id) = owner else {
+            continue;
+        };
         if has_refs {
             // A note is not read a second time, so a reference inside a note is empty.
             weavon_ast::walk::walk_inlines_mut(&mut content, |inline| {
@@ -419,10 +421,7 @@ fn replace_note_refs_in_inlines(
                         let index = index.parse::<usize>().unwrap_or(0);
                         missing.push((
                             index,
-                            LogMessage::ReferenceNotFound(
-                                weavon_ast::Text::new(id),
-                                position(index),
-                            ),
+                            LogMessage::ReferenceNotFound(text_from(id), position(index)),
                         ));
                         Vec::new()
                     }
@@ -541,7 +540,7 @@ use weavon_html_reader_cold::post::OWNER_STEPS;
 )]
 fn identify_headings(
     blocks: &mut Vec<Block>,
-    notes: &mut [(Text, Vec<Block>, std::ops::Range<usize>, bool)],
+    notes: &mut [(parse::NoteOwner, Vec<Block>, std::ops::Range<usize>, bool)],
     options: &ReaderOptions,
     ends: &[usize],
     has_nested_headings: bool,

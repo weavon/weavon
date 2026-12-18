@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashSet};
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use weavon::shared::IntoText;
 
 use weavon::ast::{Meta, Text};
 use weavon::{
@@ -238,13 +239,12 @@ impl<'a> Rule<'a> {
 }
 
 fn targets(settings: &Settings) -> Vec<&str> {
-    let outputs = if settings.native.outputs.is_empty() {
-        settings.output_file.as_slice()
-    } else {
-        &settings.native.outputs
-    };
+    let outputs = &settings.native.outputs;
+    let single = settings.output_file.iter().filter(|_| outputs.is_empty());
     outputs
         .iter()
+        .map(|output| &output.path)
+        .chain(single)
         .map(String::as_str)
         .filter(|output| *output != "-")
         .collect()
@@ -271,7 +271,8 @@ fn escape(path: &str, target: bool, windows: bool, out: &mut String) -> Result<(
     let name = slashed.rsplit('/').next().unwrap_or_default();
     let special = name.len() > 1
         && name.starts_with('.')
-        && name[1..]
+        && name
+            .at(1..)
             .bytes()
             .all(|b| b.is_ascii_uppercase() || b == b'_');
     if path.is_empty()
@@ -323,7 +324,7 @@ fn escape(path: &str, target: bool, windows: bool, out: &mut String) -> Result<(
 fn unwritable(path: &str) -> Error {
     Error::Option(
         format!("weavon: --depfile cannot write the path {path:?}, because GNU Make reads this name in another way.")
-            .into(),
+            .into_text(),
     )
 }
 
@@ -433,7 +434,7 @@ impl<H: Host> Host for RecordingHost<H> {
 impl weavon_pdf::PdfHost for RecordingHost<weavon::NativeHost> {
     fn create_new_file(&mut self, path: &str, contents: &[u8]) -> io::Result<()> {
         self.inner.create_new_file(path, contents)?;
-        self.temporary.push(path.into());
+        self.temporary.push(path.into_text());
         Ok(())
     }
 }
@@ -649,7 +650,13 @@ mod tests {
             output_file: output_file.map(str::to_owned),
             ..Settings::default()
         };
-        settings.native.outputs = outputs.iter().map(|output| (*output).to_owned()).collect();
+        settings.native.outputs = outputs
+            .iter()
+            .map(|output| OutputFile {
+                path: (*output).to_owned(),
+                map: Vec::new(),
+            })
+            .collect();
         settings.native.depfile = Some(Depfile::new("out.d".into()));
         settings
     }

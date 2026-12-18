@@ -10,10 +10,7 @@ pub fn write_plain_code_block_fast(
     wraps: bool,
     _limit: usize,
 ) {
-    let buffered_open = match class {
-        Some(c) => !wraps && is_plain_attr_val(c),
-        None => true,
-    };
+    let buffered_open = !wraps && class.is_none_or(is_plain_attr_val);
     if !code.is_empty() {
         code_buf.clear();
         code_buf.reserve(code.len() + 48);
@@ -39,7 +36,7 @@ pub fn write_plain_code_block_fast(
             }
             match b {
                 b'\n' => {
-                    code_buf.push_str(&code[start..=idx]);
+                    code_buf.push_str(code.at(start..=idx));
                     has_nl = true;
                     last_nl = code_buf.len();
                     start = idx + 1;
@@ -52,7 +49,7 @@ pub fn write_plain_code_block_fast(
                         b'"' => "&quot;",
                         _ => "&#39;",
                     };
-                    code_buf.push_str(&code[start..idx]);
+                    code_buf.push_str(code.at(start..idx));
                     code_buf.push_str(esc);
                     start = idx + 1;
                 }
@@ -61,7 +58,7 @@ pub fn write_plain_code_block_fast(
                 }
             }
         }
-        code_buf.push_str(&code[start..]);
+        code_buf.push_str(code.at(start..));
         code_buf.push_str("</code></pre>");
         if buffered_open {
             if all_ascii {
@@ -133,7 +130,7 @@ pub fn write_highlighted_block_html5_fast<'s>(
         line_prefix_buf[id.len()] = b'-';
         Cow::Borrowed(std::str::from_utf8(&line_prefix_buf[..id.len() + 1]).unwrap_or_default())
     } else {
-        Cow::Owned(format!("{id}-"))
+        Cow::Owned(weavon_ast::join_text!(id, "-"))
     };
     code_buf.clear();
     code_buf.reserve(code.len().saturating_mul(4) + 128);
@@ -168,12 +165,14 @@ pub fn write_highlighted_block_html5_fast<'s>(
     const SRC_PREFIX: &[u8] = b"sourceCode ";
     let pre_class: Cow<'_, str> = if SRC_PREFIX.len() + class.len() <= pre_buf.len() {
         pre_buf[..SRC_PREFIX.len()].copy_from_slice(SRC_PREFIX);
-        pre_buf[SRC_PREFIX.len()..SRC_PREFIX.len() + class.len()].copy_from_slice(class.as_bytes());
+        pre_buf
+            .at_mut(SRC_PREFIX.len()..SRC_PREFIX.len() + class.len())
+            .copy_from_slice(class.as_bytes());
         Cow::Borrowed(
             std::str::from_utf8(&pre_buf[..SRC_PREFIX.len() + class.len()]).unwrap_or_default(),
         )
     } else {
-        Cow::Owned(format!("sourceCode {class}"))
+        Cow::Owned(weavon_ast::join_text!("sourceCode ", class))
     };
     write_tag_attrs_str(out, "pre", &[("class", pre_class.as_ref())], "\">");
     const CLOSE: &str = "</pre></div>";

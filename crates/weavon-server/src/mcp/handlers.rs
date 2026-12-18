@@ -1,9 +1,10 @@
 use std::io;
 use std::path::{Component, Path, Prefix};
+use weavon_core::shared::IntoText as _;
 
 use weavon::ast::diff::{DiffOptions, diff_documents_with_check, render_criticmarkup_diff};
 use weavon::ast::walk::query_inlines;
-use weavon::ast::{Block, Inline, Pandoc};
+use weavon::ast::{Inline, Pandoc};
 use weavon::citations_lock::{
     CitationLockOptions, DEFAULT_LOCKFILE, ResolveCitationsMode, resolve_document_citations,
 };
@@ -11,7 +12,6 @@ use weavon::fmt::{FmtOptions, format_markdown};
 use weavon::lint::{LintOptions, lint_document};
 use weavon::pipeline::{PipelineOptions, convert_bytes, read_bytes};
 use weavon::rag::{ChunkOptions, chunk_document, chunks_to_jsonl};
-use weavon::shared::block_kind_name;
 use weavon::{
     CompatMode, Context, HtmlMathMethod, Output, Result as WResult, WrapOption, WriterOptions,
     formats, render_json,
@@ -19,7 +19,6 @@ use weavon::{
 use weavon_archive::media::base64_decode;
 use weavon_core::FormatId;
 
-use super::document::comma_member;
 use super::tools::{Out, ToolError};
 use super::{Args, McpServer, binary_input, too_large};
 use crate::rpc::quote as q;
@@ -221,45 +220,15 @@ impl McpServer {
         })
     }
 
-    pub(super) fn inspect(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
-        let parsed = self.parse(a.str("path"), a, cx)?;
-        let doc = &parsed.doc;
-        let keys: Vec<String> = doc.meta.0.keys().map(|key| q(key)).collect();
-        let mut outline = Vec::new();
-        let mut parts = Vec::with_capacity(doc.blocks.len());
-        for (index, block) in doc.blocks.iter().enumerate() {
-            let address = comma_member("address", parsed.address(index).as_deref());
-            if let Block::Header(b) = block {
-                outline.push(format!(
-                    r#"{{"level":{},"id":{},"text":{}{address}}}"#,
-                    b.0,
-                    q(&b.1.id),
-                    q(&plain(&b.2)),
-                ));
-            }
-            parts.push(format!(
-                r#"{{"kind":"{}"{address}}}"#,
-                block_kind_name(block)
-            ));
-        }
-        Ok(Out::Members(format!(
-            r#""format":{},"blocks":{},"metadata":[{}],"outline":[{}],"revision":{},"parts":[{}]"#,
-            q(&parsed.format),
-            doc.blocks.len(),
-            keys.join(","),
-            outline.join(","),
-            parsed.revision_json(),
-            parts.join(",")
-        )))
-    }
-
     pub(super) fn citations(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
         let lockfile = match a.str("mode").unwrap_or("verify") {
             "verify" => None,
             "update" => Some(self.lockfile()?),
             mode => {
-                return Err(ToolError::option(format!(
-                    "invalid `mode` `{mode}`: expected `verify` or `update`"
+                return Err(ToolError::option(weavon_ast::join_text!(
+                    "invalid `mode` `",
+                    mode,
+                    "`: expected `verify` or `update`"
                 )));
             }
         };
@@ -439,8 +408,12 @@ fn output_with_standalone(output: Output, to: &str, is_standalone: bool) -> Out 
 }
 
 fn math_method(name: &str) -> Result<HtmlMathMethod, ToolError> {
-    let url = |default: &str| HtmlMathMethod::default_url(name).unwrap_or(default).into();
-    Ok(match name {
+    let url = |default: &str| {
+        HtmlMathMethod::default_url(name)
+            .unwrap_or(default)
+            .into_text()
+    };
+    Ok(weavon_ast::match_name! { name,
         "mathml" => HtmlMathMethod::MathMl,
         "plain" => HtmlMathMethod::PlainMath,
         "svg" => HtmlMathMethod::MathSvg,
@@ -524,22 +497,11 @@ pub(crate) fn standalone(options: &mut WriterOptions, to: &str, cx: &mut Context
 pub(super) fn write_doc(doc: &Pandoc, to: &str, cx: &mut Context) -> WResult<Output> {
     let spec = formats::format_spec_with_mode(to, CompatMode::Native);
     let writer = formats::writer_with_mode(&spec.name, CompatMode::Native)
-        .ok_or_else(|| weavon::Error::UnknownWriter(to.into()))?;
+        .ok_or_else(|| weavon::Error::UnknownWriter(to.into_text()))?;
     let mut options = WriterOptions::default();
     options.extensions = spec.extensions_with_mode(CompatMode::Native)?;
     options.native_features = true;
     writer.write(doc, &options, cx)
-}
-
-fn plain(inlines: &Vec<Inline>) -> String {
-    let mut out = String::new();
-    query_inlines(inlines, |inline| match inline {
-        Inline::Str(text) => out.push_str(text),
-        Inline::Code(b) => out.push_str(&b.1),
-        Inline::Space | Inline::SoftBreak | Inline::LineBreak => out.push(' '),
-        _ => {}
-    });
-    out
 }
 
 fn cite_keys(doc: &Pandoc) -> Vec<String> {

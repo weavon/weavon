@@ -19,7 +19,10 @@ pub(crate) use layout::{BoxLayout, compute_layout};
 use std::collections::HashMap;
 
 use super::budget::Budget;
-use super::svg::{Anchor, LINE_HEIGHT, Marker, Stroke, Svg, label_lines, label_size};
+use super::style::{Property, Style, StyleMap};
+use super::svg::{
+    Anchor, LINE_HEIGHT, Marker, Paint, Stroke, Svg, TextPaint, label_lines, label_size,
+};
 use super::theme::Theme;
 use layout::node_size;
 
@@ -40,13 +43,15 @@ pub(crate) enum Direction {
 impl Direction {
     /// Reads `TD`, `TB`, `BT`, `LR` or `RL` (any case).
     pub(crate) fn parse(text: &str) -> Option<Direction> {
-        Some(match text.to_ascii_uppercase().as_str() {
-            "TD" | "TB" => Direction::TopBottom,
-            "BT" => Direction::BottomTop,
-            "LR" => Direction::LeftRight,
-            "RL" => Direction::RightLeft,
-            _ => return None,
-        })
+        Some(
+            weavon_ast::match_name! { text.to_ascii_uppercase().as_str(),
+                "TD" | "TB" => Direction::TopBottom,
+                "BT" => Direction::BottomTop,
+                "LR" => Direction::LeftRight,
+                "RL" => Direction::RightLeft,
+                _ => return None,
+            },
+        )
     }
 
     fn horizontal(self) -> bool {
@@ -87,10 +92,25 @@ pub(crate) struct Node {
     pub(crate) height: Option<f64>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Endpoint {
+    Node(usize),
+    Group(usize),
+}
+
+impl Endpoint {
+    pub(crate) fn node(self) -> Option<usize> {
+        match self {
+            Endpoint::Node(index) => Some(index),
+            Endpoint::Group(_) => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct Edge {
-    pub(crate) from: usize,
-    pub(crate) to: usize,
+    pub(crate) from: Endpoint,
+    pub(crate) to: Endpoint,
     pub(crate) label: Option<String>,
     pub(crate) stroke: Stroke,
     /// A marker at the target.
@@ -140,15 +160,20 @@ impl Limits {
 /// than 16 lines.
 pub(crate) fn check_label(label: &str) -> crate::StrResult<()> {
     if label.chars().count() > MAX_LABEL_CHARS {
-        return Err(format!(
-            "a label has more than {MAX_LABEL_CHARS} characters (the label limit)"
+        return Err(weavon_ast::join_text!(
+            "a label has more than ",
+            MAX_LABEL_CHARS,
+            " characters (the label limit)"
         )
         .into());
     }
     if label_lines(label).len() > MAX_LABEL_LINES {
-        return Err(
-            format!("a label has more than {MAX_LABEL_LINES} lines (the label limit)").into(),
-        );
+        return Err(weavon_ast::join_text!(
+            "a label has more than ",
+            MAX_LABEL_LINES,
+            " lines (the label limit)"
+        )
+        .into());
     }
     Ok(())
 }
@@ -165,11 +190,14 @@ pub(crate) struct Graph {
     pub(crate) direction: Direction,
     pub(crate) nodes: Vec<Node>,
     ids: HashMap<String, usize>,
+    group_ids: HashMap<String, usize>,
     pub(crate) edges: Vec<Edge>,
     pub(crate) groups: Vec<Group>,
     limits: Limits,
     /// The default shape of a new node.
     pub(crate) default_shape: Shape,
+    pub(crate) accessible_name: Option<String>,
+    pub(crate) styles: StyleMap,
 }
 
 impl Graph {
@@ -178,10 +206,13 @@ impl Graph {
             direction: Direction::default(),
             nodes: Vec::new(),
             ids: HashMap::new(),
+            group_ids: HashMap::new(),
             edges: Vec::new(),
             groups: Vec::new(),
             limits,
             default_shape: Shape::Box,
+            accessible_name: None,
+            styles: StyleMap::default(),
         }
     }
 
@@ -192,9 +223,10 @@ impl Graph {
             return Ok(index);
         }
         if self.nodes.len() >= self.limits.max_nodes {
-            return Err(format!(
-                "the diagram has more than {} nodes (the node limit)",
-                self.limits.max_nodes
+            return Err(weavon_ast::join_text!(
+                "the diagram has more than ",
+                self.limits.max_nodes,
+                " nodes (the node limit)"
             )
             .into());
         }
@@ -225,9 +257,10 @@ impl Graph {
     /// Adds an edge.
     pub(crate) fn edge(&mut self, edge: Edge) -> crate::StrResult<()> {
         if self.edges.len() >= self.limits.max_edges {
-            return Err(format!(
-                "the diagram has more than {} edges (the edge limit)",
-                self.limits.max_edges
+            return Err(weavon_ast::join_text!(
+                "the diagram has more than ",
+                self.limits.max_edges,
+                " edges (the edge limit)"
             )
             .into());
         }
@@ -237,15 +270,25 @@ impl Graph {
 
     /// Adds a group and returns its index. A diagram has at most 64
     /// groups, nested at most 16 deep.
-    pub(crate) fn group(&mut self, title: String, depth: usize) -> crate::StrResult<usize> {
+    pub(crate) fn group(
+        &mut self,
+        id: Option<&str>,
+        title: String,
+        depth: usize,
+    ) -> crate::StrResult<usize> {
         if self.groups.len() >= MAX_GROUPS {
-            return Err(
-                format!("the diagram has more than {MAX_GROUPS} groups (the group limit)").into(),
-            );
+            return Err(weavon_ast::join_text!(
+                "the diagram has more than ",
+                MAX_GROUPS,
+                " groups (the group limit)"
+            )
+            .into());
         }
         if depth >= MAX_GROUP_DEPTH {
-            return Err(format!(
-                "the groups are nested more than {MAX_GROUP_DEPTH} deep (the group limit)"
+            return Err(weavon_ast::join_text!(
+                "the groups are nested more than ",
+                MAX_GROUP_DEPTH,
+                " deep (the group limit)"
             )
             .into());
         }
@@ -254,16 +297,26 @@ impl Graph {
             members: Vec::new(),
             depth,
         });
-        Ok(self.groups.len() - 1)
+        let index = self.groups.len() - 1;
+        if let Some(id) = id {
+            self.group_ids.insert(id.to_owned(), index);
+        }
+        Ok(index)
     }
 
-    /// Adds a node to each open group when no group holds it yet. A node
-    /// stays in the first group that names it.
+    pub(crate) fn group_named(&self, id: &str) -> Option<usize> {
+        self.group_ids.get(id).copied()
+    }
+
+    /// Adds a node to each open group. When a group that is not open already
+    /// holds the node, the node joins no new group, so the groups of a node
+    /// nest.
     pub(crate) fn place_in_groups(&mut self, groups: &[usize], node: usize) {
         if self
             .groups
             .iter()
-            .any(|group| group.members.contains(&node))
+            .enumerate()
+            .any(|(index, group)| group.members.contains(&node) && !groups.contains(&index))
         {
             return;
         }
@@ -301,12 +354,14 @@ pub(crate) fn render(
         .map(|node| node.label.as_str())
         .chain(graph.edges.iter().filter_map(|edge| edge.label.as_deref()))
         .chain(graph.groups.iter().map(|group| group.title.as_str()))
+        .chain(graph.accessible_name.as_deref())
     {
         budget.step()?;
         check_label(label)?;
     }
     let sizes: Vec<(f64, f64)> = graph.nodes.iter().map(node_size).collect();
-    let edge_pairs: Vec<(usize, usize)> = graph.edges.iter().map(|e| (e.from, e.to)).collect();
+    let edge_pairs: Vec<(Endpoint, Endpoint)> =
+        graph.edges.iter().map(|e| (e.from, e.to)).collect();
     let has_labels = graph.edges.iter().any(|edge| edge.label.is_some());
     let layout = compute_layout(
         graph.direction,
@@ -347,33 +402,21 @@ pub(crate) fn render(
     }
     // Edges.
     let mut labels = Vec::new();
-    for (edge, middle) in graph.edges.iter().zip(&layout.edge_middle) {
+    for (index, (edge, middle)) in graph.edges.iter().zip(&layout.edge_middle).enumerate() {
         budget.step()?;
-        let Some((from_node, &from_center, &from_size)) = graph
-            .nodes
-            .get(edge.from)
-            .zip(layout.node_center.get(edge.from))
-            .zip(sizes.get(edge.from))
-            .map(|((n, c), s)| (n, c, s))
-        else {
+        let Some(from) = end_geometry(edge.from, graph, &layout, &sizes) else {
             continue;
         };
-        let Some((to_node, &to_center, &to_size)) = graph
-            .nodes
-            .get(edge.to)
-            .zip(layout.node_center.get(edge.to))
-            .zip(sizes.get(edge.to))
-            .map(|((n, c), s)| (n, c, s))
-        else {
+        let Some(to) = end_geometry(edge.to, graph, &layout, &sizes) else {
             continue;
         };
         let mut points: Vec<(f64, f64)> = if edge.from == edge.to {
-            self_loop_points(from_center, from_size)
+            self_loop_points(from.center, from.size)
         } else {
-            let first_toward = middle.first().copied().unwrap_or(to_center);
-            let last_from = middle.last().copied().unwrap_or(from_center);
-            let start = boundary(from_node, from_size, from_center, first_toward);
-            let end = boundary(to_node, to_size, to_center, last_from);
+            let first_toward = middle.first().copied().unwrap_or(to.center);
+            let last_from = middle.last().copied().unwrap_or(from.center);
+            let start = boundary(from.shape, from.size, from.center, first_toward);
+            let end = boundary(to.shape, to.size, to.center, last_from);
             let mut points = vec![start];
             points.extend_from_slice(middle);
             points.push(end);
@@ -382,17 +425,29 @@ pub(crate) fn render(
         points.dedup_by(|a, b| (a.0 - b.0).abs() < 0.05 && (a.1 - b.1).abs() < 0.05);
         let head = edge.head;
         let tail = edge.tail;
-        svg.polyline(&points, edge.stroke, tail, head);
+        let style = graph.styles.edge(index);
+        let paint = Paint {
+            stroke: style.get(Property::Stroke),
+            stroke_width: style.get(Property::StrokeWidth),
+            dasharray: style.get(Property::Dasharray),
+            opacity: style.get(Property::Opacity),
+        };
+        svg.polyline_painted(&points, paint, edge.stroke, tail, head);
         if let Some(label) = &edge.label {
             labels.push((points, label.clone()));
         }
     }
     // Nodes.
-    for ((node, &(x, y)), &(width, height)) in
-        graph.nodes.iter().zip(&layout.node_center).zip(&sizes)
+    let node_styles = graph.styles.resolve(&graph.ids, graph.nodes.len());
+    for (((node, &(x, y)), &(width, height)), style) in graph
+        .nodes
+        .iter()
+        .zip(&layout.node_center)
+        .zip(&sizes)
+        .zip(&node_styles)
     {
         budget.step()?;
-        draw_node(&mut svg, node, x, y, width, height);
+        draw_node(&mut svg, node, style, x, y, width, height);
     }
     // Edge labels go last, so a line does not cross them.
     let boxes = node_boxes(&layout.node_center, &sizes);
@@ -401,7 +456,10 @@ pub(crate) fn render(
     for ((x, y), label) in placed {
         draw_edge_label(&mut svg, x, y, &label);
     }
-    svg.finish(title)
+    match &graph.accessible_name {
+        Some(name) => svg.finish(&one_line(name)),
+        None => svg.finish(title),
+    }
 }
 
 /// Returns a 4-point self-loop polyline on the right side of a node box.
@@ -461,10 +519,39 @@ pub(crate) fn rect_boundary(
     (center.0 + dx * scale, center.1 + dy * scale)
 }
 
+struct EndGeometry {
+    center: (f64, f64),
+    size: (f64, f64),
+    shape: Shape,
+}
+
+fn end_geometry(
+    end: Endpoint,
+    graph: &Graph,
+    layout: &BoxLayout,
+    sizes: &[(f64, f64)],
+) -> Option<EndGeometry> {
+    match end {
+        Endpoint::Node(index) => Some(EndGeometry {
+            center: *layout.node_center.get(index)?,
+            size: *sizes.get(index)?,
+            shape: graph.nodes.get(index)?.shape,
+        }),
+        Endpoint::Group(group) => {
+            let (x0, y0, x1, y1) = layout.group_boxes.get(group).copied().flatten()?;
+            Some(EndGeometry {
+                center: ((x0 + x1) / 2.0, (y0 + y1) / 2.0),
+                size: (x1 - x0, y1 - y0),
+                shape: Shape::Box,
+            })
+        }
+    }
+}
+
 /// Returns the point where the line from `center` toward `toward` leaves
-/// the outline of the node.
+/// the outline of a node shape.
 fn boundary(
-    node: &Node,
+    shape: Shape,
     (width, height): (f64, f64),
     center: (f64, f64),
     toward: (f64, f64),
@@ -474,7 +561,7 @@ fn boundary(
         return center;
     }
     let (half_w, half_h) = (width / 2.0, height / 2.0);
-    let scale = match node.shape {
+    let scale = match shape {
         Shape::Diamond => 1.0 / (dx.abs() / half_w + dy.abs() / half_h),
         Shape::Circle | Shape::Ellipse => {
             1.0 / ((dx / half_w).powi(2) + (dy / half_h).powi(2)).sqrt()
@@ -669,23 +756,34 @@ impl<'a> EdgePath<'a> {
     }
 }
 
-fn draw_node(svg: &mut Svg, node: &Node, x: f64, y: f64, width: f64, height: f64) {
+fn draw_node(svg: &mut Svg, node: &Node, style: &Style, x: f64, y: f64, width: f64, height: f64) {
     let theme = svg.theme();
-    let fill = theme.node_fill;
+    let fill = style.get(Property::Fill).unwrap_or(theme.node_fill);
+    let paint = Paint {
+        stroke: style.get(Property::Stroke),
+        stroke_width: style.get(Property::StrokeWidth),
+        dasharray: style.get(Property::Dasharray),
+        opacity: style.get(Property::Opacity),
+    };
     let (left, top) = (x - width / 2.0, y - height / 2.0);
     match node.shape {
-        Shape::Box => svg.rect(left, top, width, height, 0.0, fill, false),
-        Shape::Rounded => svg.rect(left, top, width, height, 8.0, fill, false),
-        Shape::Stadium => svg.rect(left, top, width, height, height / 2.0, fill, false),
+        Shape::Box => svg.rect_painted(left, top, width, height, 0.0, fill, paint, false),
+        Shape::Rounded => svg.rect_painted(left, top, width, height, 8.0, fill, paint, false),
+        Shape::Stadium => {
+            svg.rect_painted(left, top, width, height, height / 2.0, fill, paint, false);
+        }
         Shape::Plain => {}
-        Shape::Diamond => svg.polygon(
+        Shape::Diamond => svg.polygon_painted(
             &[(x, top), (left + width, y), (x, top + height), (left, y)],
             fill,
+            paint,
         ),
-        Shape::Circle | Shape::Ellipse => svg.ellipse(x, y, width / 2.0, height / 2.0, fill),
+        Shape::Circle | Shape::Ellipse => {
+            svg.ellipse_painted(x, y, width / 2.0, height / 2.0, fill, paint);
+        }
         Shape::Hexagon => {
             let slant = 12.0;
-            svg.polygon(
+            svg.polygon_painted(
                 &[
                     (left + slant, top),
                     (left + width - slant, top),
@@ -695,11 +793,12 @@ fn draw_node(svg: &mut Svg, node: &Node, x: f64, y: f64, width: f64, height: f64
                     (left, y),
                 ],
                 fill,
+                paint,
             );
         }
         Shape::Parallelogram => {
             let slant = 12.0;
-            svg.polygon(
+            svg.polygon_painted(
                 &[
                     (left + slant, top),
                     (left + width, top),
@@ -707,10 +806,11 @@ fn draw_node(svg: &mut Svg, node: &Node, x: f64, y: f64, width: f64, height: f64
                     (left, top + height),
                 ],
                 fill,
+                paint,
             );
         }
         Shape::Subroutine => {
-            svg.rect(left, top, width, height, 0.0, fill, false);
+            svg.rect_painted(left, top, width, height, 0.0, fill, paint, false);
             svg.line((left + 6.0, top), (left + 6.0, top + height), false);
             svg.line(
                 (left + width - 6.0, top),
@@ -720,7 +820,7 @@ fn draw_node(svg: &mut Svg, node: &Node, x: f64, y: f64, width: f64, height: f64
         }
         Shape::Asymmetric => {
             let notch = 10.0;
-            svg.polygon(
+            svg.polygon_painted(
                 &[
                     (left + notch, top),
                     (left + width, top),
@@ -729,6 +829,7 @@ fn draw_node(svg: &mut Svg, node: &Node, x: f64, y: f64, width: f64, height: f64
                     (left, y),
                 ],
                 fill,
+                paint,
             );
         }
         Shape::Database => {
@@ -754,7 +855,7 @@ fn draw_node(svg: &mut Svg, node: &Node, x: f64, y: f64, width: f64, height: f64
             push_pt(" Z M", left, t1);
             push_pt(" A", rx, ry);
             push_pt(" 0 0 0 ", right, t1);
-            svg.raw_path(&data, fill, (left, top, width, height));
+            svg.raw_path(&data, fill, paint, (left, top, width, height));
         }
     }
     let lines = label_lines(&node.label);
@@ -763,5 +864,19 @@ fn draw_node(svg: &mut Svg, node: &Node, x: f64, y: f64, width: f64, height: f64
     } else {
         0.0
     };
-    svg.text(x, y + offset, &lines, Anchor::Middle, false);
+    let bold = match style.get(Property::FontWeight) {
+        Some("bold") => true,
+        Some(weight) => weight.parse::<u32>().is_ok_and(|weight| weight >= 600),
+        None => false,
+    };
+    let text = TextPaint {
+        fill: style.get(Property::Color),
+        font_size: style
+            .get(Property::FontSize)
+            .and_then(|size| size.parse().ok()),
+        bold,
+        italic: style.get(Property::FontStyle) == Some("italic"),
+        opacity: style.get(Property::Opacity),
+    };
+    svg.text_painted(x, y + offset, &lines, Anchor::Middle, text);
 }

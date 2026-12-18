@@ -4,6 +4,8 @@
 //! rules were found with Pandoc as a black box.
 
 use weavon_ast::Text;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::IntoText;
 use weavon_core::{Context, Extension, Extensions};
 
 use crate::parse::translations::caption_term;
@@ -58,7 +60,7 @@ pub struct RawTex {
 pub fn command_class(name: &str) -> CommandClass {
     if parse::is_block_only(name) || matches!(name, "titleformat" | "write") {
         CommandClass::Block
-    } else if matches!(
+    } else if weavon_ast::is_name!(
         name,
         "newpage"
             | "clearpage"
@@ -159,7 +161,7 @@ pub fn raw_tex_block(text: &str) -> Option<(usize, Text)> {
                     break;
                 };
                 let len = 1 + symbol.len_utf8();
-                (len, rest.get(..len)?.into(), false)
+                (len, rest.get(..len)?.into_text(), false)
             }
             _ => break,
         };
@@ -223,7 +225,7 @@ fn bounded(text: &str) -> &str {
     while !text.is_char_boundary(end) {
         end -= 1;
     }
-    &text[..end]
+    text.at(..end)
 }
 
 /// `\begin{name}` to the first `\end{name}` after it.
@@ -239,7 +241,7 @@ fn environment(text: &str) -> Option<RawTex> {
     let end = text.get(body_start..)?.find(&end_marker)? + body_start + end_marker.len();
     Some(RawTex {
         len: end,
-        text: text.get(..end)?.into(),
+        text: text.get(..end)?.into_text(),
         kind: RawKind::Environment {
             math: parse::is_inline_environment(name),
         },
@@ -259,7 +261,7 @@ impl<'t> Scan<'t> {
         Scan {
             text,
             pos,
-            out: text.get(..pos).unwrap_or("").into(),
+            out: text.get(..pos).unwrap_or("").into_text(),
             at_letter: false,
         }
     }
@@ -291,7 +293,7 @@ impl<'t> Scan<'t> {
             let Some(end) = rest.find(['<', '>', '\n', '\r']) else {
                 break;
             };
-            if rest.as_bytes()[end] != b'>' {
+            if rest.as_bytes().copy_at(end) != b'>' {
                 break;
             }
             self.take(end + 2);
@@ -437,7 +439,7 @@ impl<'t> Scan<'t> {
     /// the groups of the body.
     fn definition(&mut self, name: &str) -> Option<()> {
         self.spaces();
-        match name {
+        weavon_ast::match_name! { name,
             "def" | "gdef" | "edef" | "xdef" => {
                 let rest = self.rest();
                 let defined = control_word(rest, self.at_letter)?;
@@ -450,7 +452,7 @@ impl<'t> Scan<'t> {
                 self.take(open);
                 let len = self.group_len()?;
                 self.take(len);
-            }
+            },
             "let" => {
                 let rest = self.rest();
                 let defined = control_word(rest, self.at_letter)?;
@@ -469,7 +471,7 @@ impl<'t> Scan<'t> {
                     return None;
                 }
                 self.take(len);
-            }
+            },
             "global" => return None,
             _ => {
                 self.star();
@@ -529,7 +531,7 @@ fn argument_count(name: &str) -> usize {
     if caption_term(name).is_some() || parse::letter_symbol(name).is_some() {
         return 0;
     }
-    match name {
+    weavon_ast::match_name! { name,
         "ifstrequal" => 4,
         "textfrench" | "textgerman" | "textngerman" | "textswissgerman" | "textnswissgerman"
         | "textenglish" | "textitalian" | "textspanish" | "vref" => 1,
@@ -550,19 +552,19 @@ fn argument_count(name: &str) -> usize {
 fn dimension_len(text: &str) -> usize {
     let number = text.strip_prefix('-').unwrap_or(text);
     let integer = number.bytes().take_while(u8::is_ascii_digit).count();
-    let fraction = number[integer..].strip_prefix('.').map_or(0, |rest| {
+    let fraction = number.at(integer..).strip_prefix('.').map_or(0, |rest| {
         rest.bytes().take_while(u8::is_ascii_digit).count()
     });
     if integer == 0 && fraction == 0 {
         return 0;
     }
     let end = integer + if fraction > 0 { 1 + fraction } else { 0 };
-    let unit = &number[end..];
-    let unit = &unit[..unit
+    let unit = number.at(end..);
+    let unit = unit.at(..unit
         .find(|c: char| !c.is_alphabetic())
-        .unwrap_or(unit.len())];
+        .unwrap_or(unit.len()));
     if unit.is_empty()
-        || matches!(
+        || weavon_ast::is_name!(
             unit,
             "pt" | "pc" | "in" | "bp" | "cm" | "mm" | "dd" | "cc" | "sp" | "em" | "ex" | "mu"
         )
@@ -646,21 +648,21 @@ impl Macros {
     /// Keeps the definitions in a raw TeX block and expands later commands.
     pub fn expand_block(&mut self, raw: &str) -> Text {
         if raw.len() > MAX_RAW_LENGTH || !raw.contains('\\') {
-            return raw.into();
+            return raw.into_text();
         }
         let mut context = Context::pure();
         let Ok(mut parser) = new_parser(raw, macro_extensions(), &mut context) else {
-            return raw.into();
+            return raw.into_text();
         };
         let state = std::mem::take(&mut self.state);
         if Cold(&mut parser).set_macro_state(state).is_err() {
-            return raw.into();
+            return raw.into_text();
         }
         let expanded = Cold(&mut parser).expanded_raw_block();
         if let Ok(state) = Cold(&mut parser).take_macro_state() {
             self.state = state;
         }
-        expanded.unwrap_or_else(|_| raw.into())
+        expanded.unwrap_or_else(|_| raw.into_text())
     }
 
     /// Keeps the definitions in the raw TeX.
@@ -676,9 +678,9 @@ impl Macros {
             for argument in &mut arguments {
                 scan.spaces();
                 let Some(len) = scan.group_len() else {
-                    return raw.into();
+                    return raw.into_text();
                 };
-                *argument = &scan.rest()[1..len - 1];
+                *argument = scan.rest().at(1..len - 1);
                 scan.take(len);
             }
             let [left, right, yes, no] = arguments;
@@ -691,21 +693,21 @@ impl Macros {
     /// fails to expand, for example at the expansion limit, stays as it is.
     pub fn expand_math(&mut self, math: &str) -> Text {
         if self.state.is_empty() || !math.contains('\\') || math.len() > MAX_RAW_LENGTH {
-            return math.into();
+            return math.into_text();
         }
         let mut context = Context::pure();
         let Ok(mut parser) = new_parser(math, macro_extensions(), &mut context) else {
-            return math.into();
+            return math.into_text();
         };
         let state = std::mem::take(&mut self.state);
         if Cold(&mut parser).set_macro_state(state).is_err() {
-            return math.into();
+            return math.into_text();
         }
         let expanded = Cold(&mut parser).expanded_input();
         if let Ok(state) = Cold(&mut parser).take_macro_state() {
             self.state = state;
         }
-        expanded.unwrap_or_else(|_| math.into())
+        expanded.unwrap_or_else(|_| math.into_text())
     }
 }
 

@@ -403,6 +403,21 @@ impl Context {
         Self::check_deadline_at(self.inner.deadline)
     }
 
+    /// Returns a stop that ends a layout when the cancel token is cancelled
+    /// or the deadline passes, or `None` when the context has no cancel
+    /// token and no deadline. The stop keeps the token and the deadline
+    /// that the context has at this call.
+    pub fn layout_stop(&self) -> Option<weavon_layout::Stop> {
+        let token = self.inner.cancel_token.clone();
+        let deadline = self.inner.deadline;
+        (token.is_some() || deadline.is_some()).then(|| {
+            weavon_layout::Stop::new(move || {
+                token.as_ref().is_some_and(CancelToken::is_cancelled)
+                    || Self::check_deadline_at(deadline).is_err()
+            })
+        })
+    }
+
     /// Checks a saved conversion deadline without borrowing the context.
     pub fn check_deadline_at(deadline: Option<Instant>) -> Result<()> {
         if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
@@ -678,14 +693,18 @@ impl Context {
     }
 
     /// Matches the records of a recorder to the finished blocks and puts
-    /// the result in the span table. `None` does nothing.
+    /// the result in the span table. `None` does nothing. When the cancel
+    /// token or the deadline stops the match, the span table is empty and
+    /// the next call to [`Context::check_deadline`] returns the error.
     pub fn store_spans(
         &mut self,
         recorder: Option<crate::SpanRecorder>,
         blocks: &[weavon_ast::Block],
     ) {
         if let Some(recorder) = recorder {
-            self.inner.span_table = recorder.finish(blocks);
+            self.inner.span_table = recorder
+                .finish_with_check(blocks, &mut || self.check_deadline().is_ok())
+                .unwrap_or_default();
         }
     }
 
@@ -808,6 +827,11 @@ impl Context {
     /// Returns the host, for system access.
     pub fn host(&mut self) -> &mut dyn Host {
         &mut self.inner.host
+    }
+
+    /// Returns [`Host::is_sandboxed`] of the host.
+    pub fn is_sandboxed(&self) -> bool {
+        self.inner.host.is_sandboxed()
     }
 
     /// Puts `host` in place of the host and returns the old host. A step
@@ -945,10 +969,11 @@ impl Context {
 
     /// Reads a file and reports a failure as a Pandoc input and output error.
     pub fn read_file(&mut self, path: &str) -> Result<Vec<u8>> {
-        self.inner
-            .host
-            .read_file(path)
-            .map_err(|error| Error::Io(crate::shared::text_owned(format!("{path}: {error}"))))
+        self.inner.host.read_file(path).map_err(|error| {
+            Error::Io(crate::shared::text_owned(weavon_ast::join_text!(
+                path, ": ", error
+            )))
+        })
     }
 
     /// Reads a file of at most `max_bytes` bytes, as
@@ -958,6 +983,10 @@ impl Context {
         self.inner
             .host
             .read_file_limited(path, max_bytes)
-            .map_err(|error| Error::Io(crate::shared::text_owned(format!("{path}: {error}"))))
+            .map_err(|error| {
+                Error::Io(crate::shared::text_owned(weavon_ast::join_text!(
+                    path, ": ", error
+                )))
+            })
     }
 }

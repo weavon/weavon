@@ -1,5 +1,6 @@
 //! The block phase and the driver of the reader.
 
+use weavon_core::shared::{IntoText, text_from};
 pub mod code;
 pub mod containers;
 pub mod headings;
@@ -345,7 +346,7 @@ impl Parser {
             columns: usize::try_from(options.columns).unwrap_or(72),
             tab_stop: usize::try_from(options.tab_stop).unwrap_or(4).clamp(1, 256),
             indented_code_classes: options.indented_code_classes.clone(),
-            source: Text::new(source),
+            source: text_from(source),
             source_lines: Vec::new(),
             source_line: 1,
             inline_directory: Text::default(),
@@ -425,7 +426,7 @@ impl Parser {
         let mut line = 1u32;
         for source in &sources.0 {
             self.source_lines
-                .push((line, source_directory(&source.name).into()));
+                .push((line, source_directory(&source.name).into_text()));
             let newlines = u32::try_from(source.text.bytes().filter(|byte| *byte == b'\n').count())
                 .unwrap_or(u32::MAX);
             let implicit_newline =
@@ -472,7 +473,7 @@ impl Parser {
             return true;
         }
         self.read_error = Some(Error::App(
-            "Markdown references exceed the expansion limit.".into(),
+            "Markdown references exceed the expansion limit.".into_text(),
         ));
         false
     }
@@ -577,9 +578,8 @@ impl Parser {
         }
         let top_headers = std::mem::take(&mut self.top_header_blocks);
         self.assign_top_header_ids(&mut blocks, &top_headers);
-        for (key, value) in std::mem::take(&mut meta.0) {
-            let value = self.resolve_meta(value);
-            meta.insert(key, value);
+        for value in meta.0.values_mut() {
+            self.resolve_meta_in_place(value);
         }
         let top_resolve = std::mem::take(&mut self.top_resolve_blocks);
         self.resolve_document(&mut blocks, &top_resolve);
@@ -608,7 +608,7 @@ impl Parser {
             (self.cold.anchor_block_refs)(&mut doc);
         }
         if self.has_escaped_period && self.ext(Extension::Smart) {
-            let mark = format!("{}.", crate::inline::ESCAPED_PERIOD);
+            let mark = weavon_ast::join_text!(crate::inline::ESCAPED_PERIOD, ".");
             weavon_ast::walk::walk_inlines_mut(&mut doc, |x| {
                 // The character test is fast and rejects almost each string.
                 if let Inline::Str(s) = x
@@ -674,7 +674,7 @@ impl Parser {
             if blank(&text) {
                 return Ok(Vec::new());
             }
-            return Ok(vec![Block::Para(vec![Inline::Str(Text::new(
+            return Ok(vec![Block::Para(vec![Inline::Str(text_from(
                 text.trim_matches(SPACE),
             ))])]);
         }

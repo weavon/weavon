@@ -9,8 +9,8 @@ use std::collections::HashMap;
 
 use super::budget::Budget;
 use super::graph::{
-    Direction, Limits, check_label, compute_layout, draw_edge_label, node_boxes, place_edge_labels,
-    rect_boundary, self_loop_points,
+    Direction, Endpoint, Limits, check_label, compute_layout, draw_edge_label, node_boxes,
+    place_edge_labels, rect_boundary, self_loop_points,
 };
 use super::source::strip_comment as strip_inline_comment;
 use super::svg::{Anchor, Marker, Stroke, Svg, text_width};
@@ -30,6 +30,7 @@ struct Attribute {
     ty: String,
     name: String,
     keys: String,
+    comment: String,
 }
 
 #[derive(Debug, Clone)]
@@ -105,9 +106,10 @@ impl ErDiagram {
             return Ok(idx);
         }
         if self.entities.len() >= self.limits.max_nodes {
-            return Err(format!(
-                "the diagram has more than {} entities (the node limit)",
-                self.limits.max_nodes
+            return Err(weavon_ast::join_text!(
+                "the diagram has more than ",
+                self.limits.max_nodes,
+                " entities (the node limit)"
             )
             .into());
         }
@@ -166,16 +168,16 @@ pub(crate) fn render_er(
         }
 
         let first_word = line.split_whitespace().next().unwrap_or_default();
-        match first_word {
+        weavon_ast::match_name! { first_word,
             "direction" => {
                 let dir_token = line
                     .split_whitespace()
                     .nth(1)
                     .ok_or_else(|| fail("missing direction after 'direction'".into()))?;
                 diagram.direction = Direction::parse(dir_token)
-                    .ok_or_else(|| fail(format!("unknown direction '{dir_token}'").into()))?;
+                    .ok_or_else(|| fail(weavon_ast::join_text!("unknown direction '", dir_token, "'").into()))?;
                 continue;
-            }
+            },
             "title" => {
                 let title = line.strip_prefix("title").unwrap_or("").trim();
                 if !title.is_empty() {
@@ -183,7 +185,7 @@ pub(crate) fn render_er(
                     diagram.title = Some(title.to_owned());
                 }
                 continue;
-            }
+            },
             "accTitle" | "accDescr" | "classDef" | "class" | "style" => continue,
             _ => {}
         }
@@ -192,9 +194,10 @@ pub(crate) fn render_er(
         // cardinality tokens `o{` and `|{` contain `{`).
         if let Some(rel) = parse_relation(&mut diagram, line).map_err(fail)? {
             if diagram.relations.len() >= limits.max_edges {
-                return Err(format!(
-                    "the diagram has more than {} relationships (the edge limit)",
-                    limits.max_edges
+                return Err(weavon_ast::join_text!(
+                    "the diagram has more than ",
+                    limits.max_edges,
+                    " relationships (the edge limit)"
                 )
                 .into());
             }
@@ -230,8 +233,10 @@ pub(crate) fn render_er(
         if is_valid_entity_name(id) {
             diagram.entity(id, alias).map_err(fail)?;
         } else {
-            let shown: String = line.chars().take(28).collect();
-            return Err(fail(format!("cannot read ER statement '{shown}'").into()));
+            let shown = super::prefix(line, 28);
+            return Err(fail(
+                weavon_ast::join_text!("cannot read ER statement '", shown, "'").into(),
+            ));
         }
     }
 
@@ -248,6 +253,7 @@ pub(crate) fn render_er(
             check_label(&attr.ty)?;
             check_label(&attr.name)?;
             check_label(&attr.keys)?;
+            check_label(&attr.comment)?;
         }
     }
     for rel in &diagram.relations {
@@ -301,9 +307,16 @@ fn push_attribute(entity: &mut Entity, line: &str) -> crate::StrResult<()> {
         )
         .into());
     }
-    // Strip optional trailing quoted comment (`"..."`).
-    let without_comment = line.split_once('"').map_or(line, |(b, _)| b).trim();
-    let mut parts = without_comment.split_whitespace();
+    let (line, comment) = match line.split_once('"') {
+        Some((before, rest)) => (
+            before,
+            rest.split_once('"')
+                .map_or(rest, |(comment, _)| comment)
+                .trim(),
+        ),
+        None => (line, ""),
+    };
+    let mut parts = line.split_whitespace();
     let Some(ty) = parts.next() else {
         return Ok(());
     };
@@ -312,6 +325,7 @@ fn push_attribute(entity: &mut Entity, line: &str) -> crate::StrResult<()> {
             ty: String::new(),
             name: ty.to_owned(),
             keys: String::new(),
+            comment: comment.to_owned(),
         });
         return Ok(());
     };
@@ -328,6 +342,7 @@ fn push_attribute(entity: &mut Entity, line: &str) -> crate::StrResult<()> {
         ty: ty.to_owned(),
         name: name.to_owned(),
         keys: key_tokens.join(","),
+        comment: comment.to_owned(),
     });
     Ok(())
 }
@@ -421,6 +436,7 @@ struct EntityMetrics {
     height: f64,
     type_w: f64,
     name_w: f64,
+    key_w: f64,
 }
 
 fn measure_entity(entity: &Entity) -> EntityMetrics {
@@ -429,10 +445,12 @@ fn measure_entity(entity: &Entity) -> EntityMetrics {
     let mut type_w = 0.0_f64;
     let mut name_w = 0.0_f64;
     let mut key_w = 0.0_f64;
+    let mut comment_w = 0.0_f64;
     for attr in &entity.attrs {
         type_w = type_w.max(text_width(&attr.ty) * scale);
         name_w = name_w.max(text_width(&attr.name) * scale);
         key_w = key_w.max(text_width(&attr.keys) * scale);
+        comment_w = comment_w.max(text_width(&attr.comment) * scale);
     }
     let mut row_w = PAD_X * 2.0 + name_w;
     if type_w > 0.0 {
@@ -440,6 +458,9 @@ fn measure_entity(entity: &Entity) -> EntityMetrics {
     }
     if key_w > 0.0 {
         row_w += key_w + COL_GAP;
+    }
+    if comment_w > 0.0 {
+        row_w += comment_w + COL_GAP;
     }
     let width = title_w.max(row_w).max(110.0);
     let height = if entity.attrs.is_empty() {
@@ -452,6 +473,7 @@ fn measure_entity(entity: &Entity) -> EntityMetrics {
         height,
         type_w,
         name_w,
+        key_w,
     }
 }
 
@@ -463,8 +485,11 @@ fn layout_and_draw(
 ) -> crate::StrResult<String> {
     let metrics: Vec<EntityMetrics> = diagram.entities.iter().map(measure_entity).collect();
     let sizes: Vec<(f64, f64)> = metrics.iter().map(|m| (m.width, m.height)).collect();
-    let edge_pairs: Vec<(usize, usize)> =
-        diagram.relations.iter().map(|r| (r.from, r.to)).collect();
+    let edge_pairs: Vec<(Endpoint, Endpoint)> = diagram
+        .relations
+        .iter()
+        .map(|r| (Endpoint::Node(r.from), Endpoint::Node(r.to)))
+        .collect();
     let has_labels = diagram.relations.iter().any(|r| r.label.is_some());
 
     let layout = compute_layout(
@@ -554,6 +579,11 @@ fn layout_and_draw(
             left + PAD_X
         };
         let key_x = name_x + m.name_w + COL_GAP;
+        let comment_x = if m.key_w > 0.0 {
+            key_x + m.key_w + COL_GAP
+        } else {
+            key_x
+        };
 
         for (row_idx, attr) in entity.attrs.iter().enumerate() {
             let row_top = top + HEADER_H + row_idx as f64 * ROW_H;
@@ -606,6 +636,18 @@ fn layout_and_draw(
                     ATTR_FONT,
                     key_color,
                     true,
+                    false,
+                );
+            }
+            if !attr.comment.is_empty() {
+                svg.text_styled(
+                    comment_x,
+                    row_mid,
+                    &attr.comment,
+                    Anchor::Start,
+                    ATTR_FONT,
+                    theme.muted,
+                    false,
                     false,
                 );
             }

@@ -3,6 +3,7 @@
 use super::dep_hash::build_dep_hash_for_batch;
 use super::links::rewrite_folder_markdown_links;
 use super::*;
+use crate::CliResult;
 
 /// Converts each input of a batch with the settings of the command line.
 /// `settings.native.output_dir` is the output folder.
@@ -12,7 +13,7 @@ use super::*;
 /// An input that does not exist, or no input, gives [`Error::Option`]. A
 /// failed file does not give an error: it gives exit code 1.
 pub fn run_conversion_batch(settings: Settings, inputs: Vec<String>) -> Result<i32> {
-    run_conversion_batch_inner(settings, inputs, false, false)
+    run_conversion_batch_inner(settings, inputs, false, false).map_err(Into::into)
 }
 
 pub(super) fn run_conversion_batch_inner(
@@ -20,7 +21,7 @@ pub(super) fn run_conversion_batch_inner(
     inputs: Vec<String>,
     clean_output: bool,
     force: bool,
-) -> Result<i32> {
+) -> CliResult<i32> {
     refuse_single_output_options(&settings)?;
     let started = Instant::now();
     let output_dir = settings.native.output_dir.clone().unwrap_or_default();
@@ -40,7 +41,7 @@ pub(super) fn run_conversion_batch_inner(
     if jobs.is_empty() {
         return Err(crate::opt_err(
             "weavon: the batch has no input files.\nhint: pass a file, folder, or glob, for example: weavon build .",
-        ));
+        ).into());
     }
     let outputs: Vec<String> = jobs
         .iter()
@@ -100,7 +101,7 @@ pub(super) fn run_conversion_batch_inner(
     let reservations = Mutex::new(planner);
     let next = AtomicUsize::new(0);
     let stop = AtomicBool::new(false);
-    let results: Vec<Mutex<Option<Done>>> = jobs.iter().map(|_| Mutex::new(None)).collect();
+    let results: Vec<_> = jobs.iter().map(|_| Mutex::new(None)).collect();
     let progress = crate::terminal::progress(
         &settings,
         crate::terminal::Kind::Steps,
@@ -125,7 +126,7 @@ pub(super) fn run_conversion_batch_inner(
                 job,
                 &to,
                 &format,
-                &outputs[index],
+                outputs.at(index),
                 &approved_output_root,
                 &allowed_asset_roots,
                 &reservations,
@@ -133,18 +134,19 @@ pub(super) fn run_conversion_batch_inner(
                 optimizer.as_deref(),
                 persistent_cache.as_ref(),
                 build_dep_hash.as_deref(),
-            );
-            if done.error.is_none() {
+            )
+            .map(|(hash, llms)| {
                 stop_for_test("WEAVON_TEST_STOP_BEFORE_HASH_LINE");
-                journal.written(&planned_outputs[index], Some(Path::new(&job.input)));
-            }
-            if done.error.is_some() && !settings.native.keep_going {
+                journal.written(planned_outputs.at(index), Some(Path::new(&job.input)), hash);
+                llms
+            });
+            if done.is_err() && !settings.native.keep_going {
                 stop.store(true, Ordering::Relaxed);
             }
             if let Some(progress) = &progress {
-                progress.step(done.error.is_none());
+                progress.step(done.is_ok());
             }
-            if let Ok(mut slot) = results[index].lock() {
+            if let Ok(mut slot) = results.at(index).lock() {
                 *slot = Some(done);
             }
         }
@@ -154,44 +156,37 @@ pub(super) fn run_conversion_batch_inner(
     let mut converted = 0;
     let mut failed = 0;
     let mut entries = Vec::new();
-    let mut written_outputs = Vec::new();
-    for ((job, slot), planned_out) in jobs.iter().zip(results).zip(&planned_outputs) {
+    for (job, slot) in jobs.iter().zip(results) {
         match slot.into_inner().ok().flatten() {
-            Some(Done { error: None, llms }) => {
+            Some(Ok(llms)) => {
                 converted += 1;
                 entries.extend(llms);
-                written_outputs.push((planned_out.clone(), Some(PathBuf::from(&job.input))));
             }
-            Some(Done {
-                error: Some(error), ..
-            }) => {
+            Some(Err(error)) => {
                 failed += 1;
-                note(&weavon_data::concat3(&(job.input), ": ", error.trim_end()));
+                note(&weavon_data::concat3(
+                    &job.input,
+                    ": ",
+                    error.to_string().trim_end(),
+                ));
             }
             None => {}
         }
     }
     if settings.native.emit_llms_txt {
-        write_llms_txt(&output_dir, &entries)?;
-        journal.written(&approved_output_root.join("llms.txt"), None);
-        journal.written(&approved_output_root.join("llms-full.txt"), None);
-        written_outputs.push((approved_output_root.join("llms.txt"), None));
-        written_outputs.push((approved_output_root.join("llms-full.txt"), None));
+        write_llms_txt(&output_dir, &entries, &journal)?;
     }
     if converted > 0 {
         mark_weavon_output_dir(&approved_output_root, None);
     }
-    for (path, source) in &written_outputs {
-        record.record_written(path, source.as_deref());
-    }
     stop_for_test("WEAVON_TEST_STOP_BEFORE_RECORD");
-    record.finish();
+    journal.finish(&mut record);
     if let Some(summary) = optimizer.as_deref().and_then(|o| o.stats().summary_line()) {
         note(&summary);
     }
     let elapsed_ms = started.elapsed().as_millis();
     note_summary(converted, failed, jobs.len(), "files", |counts| {
-        format!("Converted {counts} in {elapsed_ms} ms")
+        weavon::ast::join_text!("Converted ", counts, " in ", elapsed_ms, " ms")
     });
     report_cache_and_summary(
         settings.verbosity == Verbosity::Info,
@@ -207,31 +202,34 @@ pub(super) fn run_conversion_batch_inner(
 
 /// Refuses the options that need one output file. The workers run at the
 /// same time, so each would overwrite the one report file of the others.
-fn refuse_single_output_options(settings: &Settings) -> Result<()> {
+fn refuse_single_output_options(settings: &Settings) -> CliResult<()> {
     if settings.native.loss_report_file.is_some() {
         return Err(crate::opt_err(
             "weavon: --loss-report-file needs one output file, not --output-dir. Use --loss-report to write the report of each file to standard error.",
-        ));
+        ).into());
     }
     if settings.native.depfile.is_some() {
-        return Err(crate::opt_err(
-            "weavon: --depfile needs one conversion, not --output-dir.",
-        ));
+        return Err(
+            crate::opt_err("weavon: --depfile needs one conversion, not --output-dir.").into(),
+        );
     }
     if settings.native.max_memory.is_some() {
         return Err(crate::opt_err(
             "weavon: --max-memory needs one output file, not --output-dir.",
-        ));
+        )
+        .into());
     }
     if !settings.native.outputs.is_empty() {
         return Err(crate::opt_err(
             "weavon: more than one -o needs output files, not --output-dir.",
-        ));
+        )
+        .into());
     }
     if settings.native.envelope {
         return Err(crate::opt_err(
             "weavon: --envelope needs -o or standard output, not --output-dir.",
-        ));
+        )
+        .into());
     }
     Ok(())
 }
@@ -338,7 +336,7 @@ fn convert_one(
     optimizer: Option<&AssetOptimizer>,
     persistent_cache: Option<&Arc<PersistentCache>>,
     build_dep_hash: Option<&str>,
-) -> Done {
+) -> CliResult<(Option<String>, Option<LlmsEntry>)> {
     let mut file_settings = settings.clone();
     file_settings.input_files = None;
     file_settings.output_file = Some(output.to_owned());
@@ -401,30 +399,14 @@ fn convert_one(
         persistent_cache: persistent_cache.cloned(),
         build_dep_hash: build_dep_hash.map(str::to_owned),
     };
-    let converted = crate::convert::run_with(file_settings, vec![job.input.clone()], hooks)
-        .and_then(|()| match bytes {
-            Some(bytes) => write_bytes_atomic(Path::new(output), &bytes),
-            None => Ok(()),
-        });
-    if let Err(error) = converted {
-        return Done {
-            error: Some(error.to_string()),
-            llms: None,
-        };
-    }
-    let llms = match document {
-        Some(document) => match llms_entry(settings, job, output, document) {
-            Ok(entry) => Some(entry),
-            Err(error) => {
-                return Done {
-                    error: Some(error.to_string()),
-                    llms: None,
-                };
-            }
-        },
-        None => None,
-    };
-    Done { error: None, llms }
+    crate::convert::run_with(file_settings, vec![job.input.clone()], hooks)?;
+    let hash = bytes
+        .map(|bytes| write_and_hash(Path::new(output), &bytes))
+        .transpose()?;
+    let llms = document
+        .map(|doc| llms_entry(settings, job, output, doc))
+        .transpose()?;
+    Ok((hash, llms))
 }
 
 /// Writes the document of the conversion again as clean Markdown for
@@ -434,7 +416,7 @@ fn llms_entry(
     job: &Job,
     output: &str,
     mut document: Pandoc,
-) -> Result<LlmsEntry> {
+) -> CliResult<LlmsEntry> {
     clean_ast_for_llm(&mut document, settings.native.base_url.as_deref());
     let writer = formats::writer_with_mode("llm-markdown", CompatMode::Native)
         .ok_or_else(|| crate::unknown_writer_err("llm-markdown"))?;
@@ -471,7 +453,11 @@ fn llms_entry(
     })
 }
 
-fn write_llms_txt(output_dir: &str, entries: &[LlmsEntry]) -> Result<()> {
+fn write_llms_txt(
+    output_dir: &str,
+    entries: &[LlmsEntry],
+    journal: &crate::subcommands::output_record::Journal,
+) -> CliResult<()> {
     let site = Path::new(output_dir).file_name().map_or_else(
         || "Documentation".to_owned(),
         |name| name.to_string_lossy().into_owned(),
@@ -479,7 +465,8 @@ fn write_llms_txt(output_dir: &str, entries: &[LlmsEntry]) -> Result<()> {
     let (index, full) = render_llms_txt(&site, None, entries);
     for (name, text) in [("llms.txt", index), ("llms-full.txt", full)] {
         let path = Path::new(output_dir).join(name);
-        write_bytes_atomic(&path, text.as_bytes())?;
+        let hash = write_and_hash(&path, text.as_bytes())?;
+        journal.written(&path, None, Some(hash));
     }
     Ok(())
 }
@@ -567,7 +554,7 @@ fn expand_inputs(
     output_dir: &Path,
     target_extension: &str,
     force: bool,
-) -> Result<Vec<Job>> {
+) -> CliResult<Vec<Job>> {
     let skip = resolve_real_path(output_dir).ok();
     let record = skip.as_deref().map(OutputRecord::load);
     let mut jobs = Vec::new();
@@ -660,7 +647,7 @@ fn expand_inputs(
         } else {
             return Err(crate::opt_err_fmt(format_args!(
                 "weavon: the input '{input}' is not a file, a folder or a glob pattern that matches files."
-            )));
+            )).into());
         }
     }
     for ((index, _), relative) in files.iter().zip(relative_paths(&files)) {
@@ -714,7 +701,7 @@ fn is_generated_weavon_html(path: &Path) -> bool {
     text.contains("<meta name=\"generator\" content=\"weavon ") || text.contains("id=\"book-toc\"")
 }
 
-fn clean_planned_paths(input_paths: &[PathBuf], outputs: &[PathBuf]) -> Result<()> {
+fn clean_planned_paths(input_paths: &[PathBuf], outputs: &[PathBuf]) -> CliResult<()> {
     let input_set: HashSet<String> = input_paths
         .iter()
         .map(|p| p.to_string_lossy().to_lowercase())
@@ -732,7 +719,8 @@ fn clean_planned_paths(input_paths: &[PathBuf], outputs: &[PathBuf]) -> Result<(
                         &path.to_string_lossy(),
                         "removeFile",
                         &error,
-                    ));
+                    )
+                    .into());
                 }
             }
             _ => {}

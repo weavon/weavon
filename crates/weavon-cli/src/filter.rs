@@ -3,6 +3,7 @@
 
 use weavon::ast::Pandoc;
 use weavon::search_path::Platform;
+use weavon::shared::{IntoText, text_from};
 use weavon::{Context, Error, LogMessage, ReaderOptions, Result, Text, TrackChanges, Verbosity};
 
 use crate::convert::data_file;
@@ -58,7 +59,7 @@ pub(crate) const ENVIRONMENT_VARIABLES: [&str; 4] = [
 /// that is not executable.
 pub(crate) fn interpreter(path: &str) -> Option<&'static str> {
     let extension = path.rsplit_once('.').map(|(_, e)| e)?;
-    Some(match extension {
+    Some(weavon::ast::match_name! { extension,
         "py" => "python",
         "hs" => "runhaskell",
         "pl" => "perl",
@@ -88,7 +89,8 @@ pub(crate) fn candidates_with_extra(
     let mut out = script_candidates(ScriptKind::JsonFilter, path, data_dir, extra_data_dirs);
     if !path.contains(['/', '\\']) {
         out.extend(
-            path_folders(path_variable, Platform::current()).map(|dir| format!("{dir}/{path}")),
+            path_folders(path_variable, Platform::current())
+                .map(|dir| weavon::ast::join_text!(dir, "/", path)),
         );
     }
     out
@@ -169,9 +171,9 @@ fn find(path: &str, data_dir: &str, context: &mut Context) -> Option<Found> {
             if candidate.starts_with('/') || std::path::Path::new(&candidate).is_absolute() {
                 candidate.clone()
             } else if cfg!(windows) {
-                format!(".\\{}", candidate.replace('/', "\\"))
+                weavon::ast::join_text!(".\\", candidate.replace('/', "\\"))
             } else {
-                format!("./{candidate}")
+                weavon::ast::join_text!("./", candidate)
             };
         Found {
             label: candidate.clone(),
@@ -202,11 +204,11 @@ fn find_in<'a>(
     host: &mut dyn weavon::Host,
 ) -> Option<String> {
     folders.find_map(|dir| {
-        let file = format!("{dir}/{name}");
+        let file = weavon::ast::join_text!(dir, "/", name);
         if host.file_exists(&file) {
             return Some(file);
         }
-        let exe = format!("{file}.exe");
+        let exe = weavon::ast::join_text!(file, ".exe");
         (cfg!(windows) && host.file_exists(&exe)).then_some(exe)
     })
 }
@@ -236,11 +238,14 @@ pub(crate) fn run(
     context: &mut Context,
 ) -> Result<Pandoc> {
     let Some(found) = find(path, data_dir, context) else {
-        report_progress(context, LogMessage::RunningFilter(path.into()));
-        return Err(failure(path, format!("Could not find executable {path}")));
+        report_progress(context, LogMessage::RunningFilter(path.into_text()));
+        return Err(failure(
+            path,
+            weavon::ast::join_text!("Could not find executable ", path),
+        ));
     };
     let label = found.label.as_str();
-    report_progress(context, LogMessage::RunningFilter(label.into()));
+    report_progress(context, LogMessage::RunningFilter(label.into_text()));
     let started = std::time::Instant::now();
     let use_v1_22 = context.compat_mode().is_native() && filter_api.is_v1_22();
     let input = if use_v1_22 {
@@ -282,7 +287,8 @@ pub(crate) fn run(
     // The filter shares the standard error of Pandoc.
     crate::stderr::child(&output.stderr);
     if output.exit_code != 0 {
-        let mut message = format!("Filter returned error status {}", output.exit_code);
+        let mut message =
+            weavon::ast::join_text!("Filter returned error status ", output.exit_code);
         if context.compat_mode().is_native()
             && !use_v1_22
             && stderr_mentions_api_version(&output.stderr)
@@ -321,7 +327,7 @@ pub(crate) fn run(
     let milliseconds = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     report_progress(
         context,
-        LogMessage::FilterCompleted(label.into(), milliseconds),
+        LogMessage::FilterCompleted(label.into_text(), milliseconds),
     );
     if let Some(depfile) = depfile {
         depfile.record(&found.file);
@@ -490,12 +496,17 @@ mod wasm {
         context
             .check_contents(&found.program, &bytes)
             .map_err(|error| failure(label, error.to_string()))?;
-        let wasi_args: Vec<Text> = std::iter::once(Text::from(label))
+        let wasi_args: Vec<Text> = std::iter::once(weavon::shared::text_from(label))
             .chain(args.iter().cloned())
             .collect();
         let env: Vec<(Text, Text)> = variables
             .iter()
-            .map(|(name, value)| (Text::from(*name), Text::from(value.as_str())))
+            .map(|(name, value)| {
+                (
+                    weavon::shared::text_from(name),
+                    weavon::shared::text_from(value.as_str()),
+                )
+            })
             .collect();
         let output =
             weavon_wasm_filter::run_module(&bytes, input, &wasi_args, &env, &limits, context);
@@ -550,15 +561,15 @@ mod wasm {
         let mut arguments: Vec<Text> = vec!["run".into()];
         for (name, value) in variables {
             arguments.push("--env".into());
-            arguments.push(format!("{name}={value}").into());
+            arguments.push(weavon::ast::join_text!(name, "=", value).into());
         }
         for limit in [
-            format!("max-memory-size={max_memory_bytes}"),
+            weavon::ast::join_text!("max-memory-size=", max_memory_bytes),
             "max-memories=1".to_owned(),
             "max-tables=64".to_owned(),
-            format!("max-table-elements={max_table_elements}"),
-            format!("max-wasm-stack={MAX_WASM_STACK}"),
-            format!("timeout={}ms", timeout.as_millis()),
+            weavon::ast::join_text!("max-table-elements=", max_table_elements),
+            weavon::ast::join_text!("max-wasm-stack=", MAX_WASM_STACK),
+            weavon::ast::join_text!("timeout=", timeout.as_millis(), "ms"),
         ] {
             arguments.push("-W".into());
             arguments.push(limit.into());
@@ -579,7 +590,7 @@ mod wasm {
                 super::ENVIRONMENT_VARIABLES
                     .iter()
                     .filter(|name| !KEPT_VARIABLES.contains(name))
-                    .map(|name| (Text::from(*name), None)),
+                    .map(|name| (weavon::shared::text_from(name), None)),
             )
             .collect()
     }
@@ -646,7 +657,7 @@ fn start(
                 Some(interpreter) => {
                     return Err(failure(
                         label,
-                        format!("Could not find executable {interpreter}"),
+                        weavon::ast::join_text!("Could not find executable ", interpreter),
                     ));
                 }
                 None => Err(error),
@@ -669,7 +680,7 @@ fn start_script(
     context: &mut Context,
 ) -> std::io::Result<weavon::ProcessOutput> {
     context.check_program(&found.program)?;
-    let arguments: Vec<Text> = std::iter::once(Text::from(found.program.as_str()))
+    let arguments: Vec<Text> = std::iter::once(text_from(found.program.as_str()))
         .chain(args.iter().cloned())
         .collect();
     context.host().run_process(program, &arguments, input)
@@ -685,8 +696,8 @@ pub(crate) fn report_progress(context: &mut Context, message: LogMessage) {
 
 fn failure(label: &str, message: String) -> Error {
     Error::Filter {
-        filter: label.into(),
-        message: message.into(),
+        filter: label.into_text(),
+        message: message.into_text(),
     }
 }
 

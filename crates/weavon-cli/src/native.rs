@@ -11,10 +11,11 @@ pub mod config;
 pub mod hints;
 pub mod trust;
 
+use weavon::ast::slicing::SliceExt as _;
 use weavon::citations_lock::ResolveCitationsMode;
 use weavon::{CompatMode, DiagnosticFormat, Result};
 
-use crate::opts::{NativeAction, NativeDef};
+use crate::opts::{NativeAction, NativeDef, SECRET};
 
 /// The environment variable that selects the mode when the command line
 /// has no `--compat`.
@@ -27,7 +28,7 @@ pub const OFFLINE_VARIABLE: &str = "WEAVON_OFFLINE";
 /// Returns `true` when an environment value requests offline mode.
 pub fn offline_env_enabled(value: Option<&str>) -> bool {
     value.is_some_and(|raw| {
-        matches!(
+        weavon::ast::is_name!(
             raw.trim().to_ascii_lowercase().as_str(),
             "1" | "true" | "yes" | "on"
         )
@@ -98,11 +99,15 @@ pub struct NativeSettings {
     /// read.
     pub depfile: Option<crate::convert::Depfile>,
     /// Each `-o` of a command line with more than one, in order.
-    pub outputs: Vec<String>,
+    pub outputs: Vec<crate::convert::OutputFile>,
+    /// The `--map` steps of the output of this run.
+    pub map: Vec<crate::convert::Step>,
     /// `--clean`.
     pub clean: bool,
     /// `--main-content`.
     pub main_content: bool,
+    /// `--password=PASS` or `--password-env=VAR`.
+    pub password: Option<PasswordOption>,
     /// `--base-url=URL`.
     pub base_url: Option<String>,
     /// `--envelope` puts the text output between the boundary lines of an
@@ -184,6 +189,15 @@ pub struct NativeSettings {
     pub pdf_check: Option<PdfCheckTarget>,
     /// True when `--pdf-check=<STANDARD>` was passed explicitly (rather than bare `--pdf-check`).
     pub pdf_check_explicit: bool,
+}
+
+/// The password of an encrypted PDF input, with the option that gave it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PasswordOption {
+    /// `password` or `password-env`.
+    pub option: &'static str,
+    /// The password.
+    pub password: weavon::Password,
 }
 
 impl NativeSettings {
@@ -295,6 +309,11 @@ pub fn resolve_mode_with_origin(
             rest.extend(iter.by_ref().cloned());
             break;
         }
+        if arg.strip_prefix("--") == Some(SECRET) {
+            rest.push(arg.clone());
+            rest.extend(iter.next().cloned());
+            continue;
+        }
         let value = if let Some(value) = arg.strip_prefix("--compat=") {
             value.to_owned()
         } else if arg == "--compat" {
@@ -349,6 +368,10 @@ pub fn machine_diagnostics(args: &[String]) -> Option<DiagnosticFormat> {
     let mut format = None;
     let mut args = args.iter().take_while(|arg| *arg != "--");
     while let Some(arg) = args.next() {
+        if arg.strip_prefix("--") == Some(SECRET) {
+            args.next();
+            continue;
+        }
         let value = match arg.strip_prefix("--diagnostics") {
             Some("") => args.next().map(String::as_str),
             Some(value) => value.strip_prefix('='),
@@ -366,7 +389,7 @@ pub fn machine_diagnostics(args: &[String]) -> Option<DiagnosticFormat> {
 /// A value of the wrong form gives [`weavon::Error::Option`].
 pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> Result<()> {
     let value = action.value.clone().unwrap_or_default();
-    match action.name {
+    weavon::ast::match_name! { action.name,
         "help-all" => native.help_all = true,
         "diagnostics" => {
             native.diagnostics = Some(DiagnosticFormat::parse(&value).ok_or_else(|| {
@@ -374,7 +397,7 @@ pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> Result<()> {
                     "Unknown --diagnostics value '{value}'. The values are human, json and sarif."
                 ))
             })?);
-        }
+        },
         "filter-api" => native.filter_api = Some(parse_filter_api(&value)?),
         "loss-report" => {
             native.loss_report = Some(match action.value.as_deref() {
@@ -385,7 +408,7 @@ pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> Result<()> {
                     ))
                 })?,
             });
-        }
+        },
         "loss-report-file" => {
             // The file name gives the form when `--loss-report` gives none:
             // `.json` gives JSON and `.sarif` gives SARIF.
@@ -399,7 +422,7 @@ pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> Result<()> {
             };
             native.loss_report.get_or_insert(format);
             native.loss_report_file = Some(value);
-        }
+        },
         "depfile" => {
             if value.is_empty()
                 || value == "-"
@@ -411,9 +434,33 @@ pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> Result<()> {
                 ));
             }
             native.depfile = Some(crate::convert::Depfile::new(value));
-        }
+        },
         "clean" | "clean-markup" => native.clean = true,
         "main-content" => native.main_content = true,
+        "password" | "password-env" => {
+            if native
+                .password
+                .as_ref()
+                .is_some_and(|given| given.option != action.name)
+            {
+                return Err(crate::opt_err(
+                    "Use --password or --password-env, not both.",
+                ));
+            }
+            let password = if action.name == "password" {
+                value
+            } else {
+                std::env::var(&value).map_err(|_| {
+                    crate::opt_err_fmt(format_args!(
+                        "The environment variable '{value}' of --password-env is not set."
+                    ))
+                })?
+            };
+            native.password = Some(PasswordOption {
+                option: action.name,
+                password: weavon::Password::new(password),
+            });
+        },
         "base-url" => native.base_url = Some(value),
         "envelope" => native.envelope = true,
         "profile" => native.profile = Some(value),
@@ -425,7 +472,7 @@ pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> Result<()> {
             let limit = weavon::memory::MemoryLimit::parse_mib(&value)
                 .map_err(|message| crate::opt_err(&message))?;
             native.max_memory = Some(limit);
-        }
+        },
         "keep-going" => native.keep_going = true,
         "emit-llms-txt" => native.emit_llms_txt = true,
         "config" => native.config = Some(value),
@@ -438,7 +485,7 @@ pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> Result<()> {
                     "Unknown --resolve-citations value '{value}'. The values are off, lockfile and update."
                 ))
             })?;
-        }
+        },
         "citations-lockfile" => native.citations_lockfile = Some(value),
         "diagram-cache" => native.diagram_cache = Some(value),
         "cache-dir" => native.cache_dir = Some(value),
@@ -456,13 +503,13 @@ pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> Result<()> {
                 return Err(crate::opt_err("--pdf-prepend requires a file path."));
             }
             native.pdf_prepend.push(value);
-        }
+        },
         "pdf-append" => {
             if value.trim().is_empty() {
                 return Err(crate::opt_err("--pdf-append requires a file path."));
             }
             native.pdf_append.push(value);
-        }
+        },
         "pdf-watermark" => {
             let trimmed = value.trim();
             if trimmed.is_empty() {
@@ -471,7 +518,7 @@ pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> Result<()> {
                 ));
             }
             native.pdf_watermark = Some(trimmed.to_owned());
-        }
+        },
         "pdf-bates" => {
             if weavon_pdf::BatesSpec::parse(&value).is_none() {
                 return Err(crate::opt_err_fmt(format_args!(
@@ -479,7 +526,7 @@ pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> Result<()> {
                 )));
             }
             native.pdf_bates = Some(value.trim().to_owned());
-        }
+        },
         "pdf-check" => {
             let (standard, explicit) = match action.value.as_deref() {
                 None => (
@@ -490,7 +537,7 @@ pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> Result<()> {
             };
             native.pdf_check = Some(standard);
             native.pdf_check_explicit = explicit;
-        }
+        },
         _ => {}
     }
     Ok(())
@@ -520,7 +567,7 @@ pub(crate) fn parse_pdf_preset(value: &str) -> Result<String> {
 /// Normalizes one `--pdf-standard` token (`a-2b`/`pdfa-2b`, `a-2u`/`pdfa-2u`,
 /// `ua-1`/`pdfua-1`, or `none`) to its canonical short form.
 fn normalize_pdf_standard_token(token: &str) -> Option<&'static str> {
-    match token {
+    weavon::ast::match_name! { token,
         "none" => Some("none"),
         "a-2b" | "pdfa-2b" | "pdf/a-2b" => Some("a-2b"),
         "a-2u" | "pdfa-2u" | "pdf/a-2u" => Some("a-2u"),
@@ -718,7 +765,7 @@ pub(crate) fn parse_pdf_standard(value: &str) -> Result<String> {
         };
         tokens.push(canonical);
     }
-    if tokens.len() == 1 && tokens[0] == "none" {
+    if tokens.len() == 1 && tokens.copy_at(0) == "none" {
         return Ok("none".to_owned());
     }
     for token in &tokens {
@@ -925,6 +972,7 @@ mod tests {
             let bad = NativeAction {
                 name,
                 value: Some(val.to_owned()),
+                at: 0,
             };
             assert!(apply(&mut native, &bad).is_err(), "{name}={val}");
         }
@@ -942,6 +990,60 @@ mod tests {
         assert_eq!(parse_pdf_standard("a-2b").unwrap(), "a-2b");
         assert_eq!(parse_pdf_standard("a-2u").unwrap(), "a-2u");
         assert_eq!(parse_pdf_standard("ua-1").unwrap(), "ua-1");
+    }
+
+    #[test]
+    fn password_options_set_the_pdf_password() {
+        let password_after_two_passes = |list: &[&str]| {
+            let parsed = crate::opts::parse_with_native(&args(list), native_options());
+            let mut native = NativeSettings::default();
+            for _ in 0..2 {
+                for action in &parsed.native {
+                    apply(&mut native, action)?;
+                }
+            }
+            Ok::<_, weavon::Error>(native.password.map(|given| given.password))
+        };
+        let given = password_after_two_passes(&["--password=s3cret"]).unwrap();
+        assert_eq!(given, Some(weavon::Password::new("s3cret")));
+        let path = std::env::var("PATH").unwrap();
+        let from_env = password_after_two_passes(&["--password-env", "PATH"]).unwrap();
+        assert_eq!(from_env, Some(weavon::Password::new(path)));
+        let both = password_after_two_passes(&["--password=a", "--password-env=PATH"]).unwrap_err();
+        assert!(both.to_string().contains("not both"), "{both}");
+        let missing =
+            password_after_two_passes(&["--password-env=WEAVON_TEST_UNSET_PASSWORD"]).unwrap_err();
+        assert!(
+            missing.to_string().contains("WEAVON_TEST_UNSET_PASSWORD"),
+            "{missing}"
+        );
+    }
+
+    #[test]
+    fn no_scan_and_no_debug_output_shows_the_password() {
+        let secret = "my-secret-pw";
+        let list = args(&["--password", "--compat=my-secret-pw", "--diagnostics=json"]);
+        let (mode, rest, explicit) = resolve_mode_with_origin(&list, None, "weavon").unwrap();
+        assert_eq!(
+            (mode, rest, explicit),
+            (CompatMode::Native, list.clone(), false)
+        );
+        assert_eq!(
+            machine_diagnostics(&args(&["--password", "--diagnostics=json"])),
+            None
+        );
+        let parsed =
+            crate::opts::parse_with_native(&args(&["--password", secret]), native_options());
+        let mut native = NativeSettings::default();
+        for action in &parsed.native {
+            apply(&mut native, action).unwrap();
+        }
+        let compat = crate::opts::parse(&args(&["--password", "--my-secret-pw"]));
+        assert_eq!(compat.unknown, ["--password"]);
+        for shown in [format!("{parsed:?}"), format!("{native:?}")] {
+            assert!(shown.contains("[REDACTED]"), "{shown}");
+            assert!(!shown.contains(secret), "{shown}");
+        }
     }
 
     #[test]

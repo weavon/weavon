@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::EditExt as _;
 
 /// Returns the index of the heading block that holds `inlines` in the table
 /// of contents order.
@@ -110,7 +111,7 @@ impl<'d> Layout<'d, '_> {
             && let Err(i) = self.anchors.binary_search_by(|(k, _)| k.as_str().cmp(id))
         {
             let place = (self.page_index(), x + self.col_dx, y);
-            self.anchors.insert(i, (id.to_owned(), place));
+            self.anchors.insert_at(i, (id.to_owned(), place));
         }
     }
 
@@ -393,6 +394,10 @@ impl<'d> Layout<'d, '_> {
             cur_w = next_w;
             lines = self.wrap_heading_lines(&pieces, cur_w, size, heading_align, heading_dir);
         }
+        let boxed = source.filter(BlockFormat::boxed);
+        if let Some(format) = &boxed {
+            self.open_box(format, x, w, lh)?;
+        }
         // The outline and the anchor go to the page of the first line, so
         // the notes of that line must fit first. A note follows the open
         // heading element.
@@ -473,6 +478,9 @@ impl<'d> Layout<'d, '_> {
             idx += 1;
         }
         self.tags.end();
+        if let Some(format) = &boxed {
+            self.close_box(format);
+        }
         self.gap(heading.after);
         Ok(())
     }

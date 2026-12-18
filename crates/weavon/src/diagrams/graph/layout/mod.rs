@@ -1,5 +1,6 @@
 //! The layered layout engine that places the nodes, edges and groups of a diagram.
 
+mod block;
 mod coordinate;
 mod cycle;
 mod group;
@@ -7,6 +8,7 @@ mod order;
 mod rank;
 mod route;
 
+use block::collapse;
 use coordinate::{assign_coordinates, node_centers};
 use cycle::mark_back_edges;
 use group::{Nesting, group_boxes, merge, separate_groups};
@@ -17,7 +19,7 @@ use weavon_ast::SortCold as _;
 use crate::diagrams::budget::Budget;
 use crate::diagrams::svg::{LINE_HEIGHT, label_lines, label_size};
 
-use super::{Direction, Group, Limits, Node, Shape, VIRTUAL_POINTS_PER_EDGE};
+use super::{Direction, Endpoint, Group, Limits, Node, Shape, VIRTUAL_POINTS_PER_EDGE};
 
 /// The space between two ranks.
 const RANK_GAP: f64 = 60.0;
@@ -82,20 +84,16 @@ pub(crate) struct BoxLayout {
 
 /// Runs the 5-step layered layout over pre-measured node boxes, edges, and
 /// groups. Shared by flowcharts, DOT, D2, ER, Class, and State diagrams.
-///
-/// `budget` is checked before each step and inside the loops that sweep many
-/// times, so a pathological diagram stops at the conversion deadline.
 pub(crate) fn compute_layout(
     direction: Direction,
     sizes: &[(f64, f64)],
-    edges: &[(usize, usize)],
+    edges: &[(Endpoint, Endpoint)],
     groups: &[Group],
     has_labels: bool,
     limits: Limits,
     budget: &Budget,
 ) -> crate::StrResult<BoxLayout> {
-    let count = sizes.len();
-    if count == 0 {
+    if sizes.is_empty() {
         return Ok(BoxLayout {
             node_center: Vec::new(),
             edge_middle: Vec::new(),
@@ -105,6 +103,10 @@ pub(crate) fn compute_layout(
         });
     }
     budget.check()?;
+    let collapsed = collapse(direction, sizes, edges, groups, has_labels, limits, budget)?;
+    let outer_sizes = &collapsed.sizes;
+    let count = outer_sizes.len();
+    let edges = &collapsed.edges;
     let reversed = mark_back_edges(count, edges);
     let oriented: Vec<(usize, usize)> = edges
         .iter()
@@ -115,7 +117,17 @@ pub(crate) fn compute_layout(
     let rank = rank_nodes(count, &oriented);
     let rank = tighten_ranks(count, &oriented, &rank, budget);
     budget.check()?;
-    let ranks = insert_virtual_points(direction, sizes, &oriented, groups, &rank, limits)?;
+    let outer_groups = collapsed.outer_groups(groups, budget)?;
+    let nesting = Nesting::new(&outer_groups, count, budget)?;
+    let ranks = insert_virtual_points(
+        direction,
+        outer_sizes,
+        &oriented,
+        &nesting.node_parent,
+        &rank,
+        limits,
+        budget,
+    )?;
     budget.check()?;
     let place = order_layers(&ranks.layers, &ranks.chains, budget);
     budget.check()?;
@@ -130,21 +142,23 @@ pub(crate) fn compute_layout(
     budget.check()?;
     let mut group_order: Vec<usize> = (0..groups.len()).collect();
     group_order.sort_cold_by_key(|&index| groups.get(index).map_or(0, |g| g.depth));
-    let nesting = Nesting::new(groups, count);
     separate_groups(
-        sizes,
+        outer_sizes,
         &ranks,
-        groups,
+        &outer_groups,
         &group_order,
         &nesting,
         &mut grid,
         budget,
     );
     budget.check()?;
-    let node_center = node_centers(&grid, &ranks.position);
+    let item_centers = node_centers(&grid, &ranks.position);
+    let node_center = collapsed.place_members(&item_centers, budget)?;
+    let nesting = Nesting::new(groups, sizes.len(), budget)?;
     let group_boxes = group_boxes(groups, &group_order, &nesting, &node_center, sizes);
 
-    let edge_middle = route::edge_middle(&ranks.chains, &reversed, &grid);
+    let mut edge_middle = route::edge_middle(&ranks.chains, &reversed, &grid);
+    collapsed.place_edges(&item_centers, &mut edge_middle, budget)?;
     budget.check()?;
 
     let mut overall: Option<(f64, f64, f64, f64)> = None;
@@ -177,9 +191,10 @@ fn insert_virtual_points(
     direction: Direction,
     sizes: &[(f64, f64)],
     oriented: &[(usize, usize)],
-    groups: &[Group],
+    group_of: &[Option<usize>],
     rank: &[usize],
     limits: Limits,
+    budget: &Budget,
 ) -> crate::StrResult<Ranks> {
     let count = sizes.len();
     let rank_of = |node: usize| rank.get(node).copied().unwrap_or(0);
@@ -189,33 +204,28 @@ fn insert_virtual_points(
         .sum();
     let max_virtual = limits.max_edges.saturating_mul(VIRTUAL_POINTS_PER_EDGE);
     if virtual_points > max_virtual {
-        return Err(format!(
-            "the long edges need more than {max_virtual} bend points (the edge limit)"
+        return Err(weavon_ast::join_text!(
+            "the long edges need more than ",
+            max_virtual,
+            " bend points (the edge limit)"
         )
         .into());
     }
-    let group_of: Vec<Option<usize>> = (0..count)
-        .map(|node| {
-            groups
-                .iter()
-                .enumerate()
-                .filter(|(_, group)| group.members.contains(&node))
-                .max_by_key(|(_, group)| group.depth)
-                .map(|(index, _)| index)
-        })
-        .collect();
     let horizontal = direction.horizontal();
     let rank_count = rank.iter().copied().max().map_or(0, |max| max + 1);
     let mut layers: Vec<Vec<Item>> = vec![Vec::new(); rank_count];
+    let mut position = vec![(0, 0); count];
     for (node, ((&(width, height), &rank), &group)) in
-        sizes.iter().zip(rank).zip(&group_of).enumerate()
+        sizes.iter().zip(rank).zip(group_of).enumerate()
     {
+        budget.step()?;
         let (along, across) = if horizontal {
             (height, width)
         } else {
             (width, height)
         };
         if let Some(layer) = layers.get_mut(rank) {
+            position[node] = (rank, layer.len());
             layer.push(Item {
                 node: Some(node),
                 along,
@@ -225,17 +235,8 @@ fn insert_virtual_points(
         }
     }
     let mut chains: Vec<Vec<(usize, usize)>> = Vec::with_capacity(oriented.len());
-    let mut position: Vec<(usize, usize)> = vec![(0, 0); count];
-    for (layer_index, layer) in layers.iter().enumerate() {
-        for (slot, item) in layer.iter().enumerate() {
-            if let Some(node) = item.node
-                && let Some(pos) = position.get_mut(node)
-            {
-                *pos = (layer_index, slot);
-            }
-        }
-    }
     for &(from, to) in oriented {
+        budget.step()?;
         let mut chain = vec![position.get(from).copied().unwrap_or((0, 0))];
         let shared = match (
             group_of.get(from).copied().flatten(),
@@ -250,6 +251,7 @@ fn insert_virtual_points(
             .take(rank_of(to))
             .skip(rank_of(from) + 1)
         {
+            budget.step()?;
             layer.push(Item {
                 node: None,
                 along: VIRTUAL_WIDTH,

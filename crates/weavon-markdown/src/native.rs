@@ -5,7 +5,10 @@
 //! reader gives the same output as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
 
 use weavon_ast::callout::{Callout, CalloutCollapse, CalloutKind};
+use weavon_ast::slicing::EditExt as _;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Block, Inline, Pandoc, Target, Text};
+use weavon_core::shared::{IntoText, text_from};
 use weavon_core::{Context, Extension, Extensions, ReaderOptions, Result, default_extensions};
 
 use crate::block::SPACE;
@@ -111,7 +114,7 @@ pub(crate) fn strip_comments(text: &str) -> std::borrow::Cow<'_, str> {
             if in_comment {
                 match rest.find("%%") {
                     Some(end) => {
-                        rest = &rest[end + 2..];
+                        rest = rest.at(end + 2..);
                         in_comment = false;
                     }
                     None => {
@@ -125,21 +128,21 @@ pub(crate) fn strip_comments(text: &str) -> std::borrow::Cow<'_, str> {
             let next_comment = rest.find("%%");
             match (next_code, next_comment) {
                 (Some(code), Some(comment)) if comment < code => {
-                    out.push_str(&rest[..comment]);
+                    out.push_str(rest.at(..comment));
                     opened = (offset + line.len() - rest.len() + comment, out.len());
-                    rest = &rest[comment + 2..];
+                    rest = rest.at(comment + 2..);
                     in_comment = true;
                 }
                 (Some(code), _) => {
                     // A code span keeps its text up to its closing backticks.
-                    let end = code + code_span_len(&rest[code..]);
-                    out.push_str(&rest[..end]);
-                    rest = &rest[end..];
+                    let end = code + code_span_len(rest.at(code..));
+                    out.push_str(rest.at(..end));
+                    rest = rest.at(end..);
                 }
                 (None, Some(comment)) => {
-                    out.push_str(&rest[..comment]);
+                    out.push_str(rest.at(..comment));
                     opened = (offset + line.len() - rest.len() + comment, out.len());
-                    rest = &rest[comment + 2..];
+                    rest = rest.at(comment + 2..);
                     in_comment = true;
                 }
                 (None, None) => {
@@ -152,8 +155,8 @@ pub(crate) fn strip_comments(text: &str) -> std::borrow::Cow<'_, str> {
     if in_comment {
         // No closing `%%`: the text from the open `%%` stays as it is.
         let (source, written) = opened;
-        out.truncate(written);
-        out.push_str(&text[source..]);
+        out.truncate_at(written);
+        out.push_str(text.at(source..));
     }
     std::borrow::Cow::Owned(out)
 }
@@ -164,9 +167,9 @@ pub(crate) fn strip_comments(text: &str) -> std::borrow::Cow<'_, str> {
 fn code_span_len(text: &str) -> usize {
     let ticks = text.len() - text.trim_start_matches('`').len();
     let mut index = ticks;
-    while let Some(offset) = text[index..].find('`') {
+    while let Some(offset) = text.at(index..).find('`') {
         let start = index + offset;
-        let run = text[start..].len() - text[start..].trim_start_matches('`').len();
+        let run = text.at(start..).len() - text.at(start..).trim_start_matches('`').len();
         if run == ticks {
             return start + run;
         }
@@ -218,7 +221,7 @@ pub(crate) fn callout_header(line: &str, obsidian: bool) -> Option<Callout> {
     let title = title.trim_matches(SPACE);
     let mut callout = Callout::new(kind, Vec::new());
     callout.collapse = collapse;
-    callout.title = (!title.is_empty()).then(|| Text::new(title));
+    callout.title = (!title.is_empty()).then(|| text_from(title));
     Some(callout)
 }
 
@@ -255,7 +258,7 @@ impl Embed {
         };
         let owned = |s: Option<&str>| s.filter(|s| !s.is_empty()).map(Text::new);
         Some(Embed {
-            target: Text::new(target),
+            target: text_from(target),
             heading: owned(heading),
             block_ref: owned(block_ref),
             alias: owned(alias),
@@ -290,28 +293,31 @@ impl Embed {
             let mut attributes = Vec::new();
             let alt = match self.size() {
                 Some((width, height)) => {
-                    attributes.push(("width".into(), Text::new(width)));
+                    attributes.push(("width".into_text(), text_from(width)));
                     if let Some(height) = height {
-                        attributes.push(("height".into(), Text::new(height)));
+                        attributes.push(("height".into_text(), text_from(height)));
                     }
                     Vec::new()
                 }
                 None => label,
             };
-            let attr = Attr::new("", vec![EMBED_CLASS.into()], attributes);
+            let attr = Attr::new("", vec![EMBED_CLASS.into_text()], attributes);
             return Inline::image(attr, alt, Target::new(self.target, ""));
         }
-        let mut attributes = vec![("data-target".into(), self.target)];
+        let mut attributes = vec![("data-target".into_text(), self.target)];
         if let Some(heading) = self.heading {
-            attributes.push(("data-heading".into(), heading));
+            attributes.push(("data-heading".into_text(), heading));
         }
         if let Some(block_ref) = self.block_ref {
-            attributes.push(("data-block-ref".into(), block_ref));
+            attributes.push(("data-block-ref".into_text(), block_ref));
         }
         if let Some(alias) = self.alias {
-            attributes.push(("data-alias".into(), alias));
+            attributes.push(("data-alias".into_text(), alias));
         }
-        Inline::span(Attr::new("", vec![EMBED_CLASS.into()], attributes), label)
+        Inline::span(
+            Attr::new("", vec![EMBED_CLASS.into_text()], attributes),
+            label,
+        )
     }
 }
 
@@ -337,14 +343,18 @@ pub(crate) fn tag_span(name: Text) -> Inline {
     text.push('#');
     text.push_str(&name);
     Inline::span(
-        Attr::new("", vec![TAG_CLASS.into()], vec![("data-tag".into(), name)]),
+        Attr::new(
+            "",
+            vec![TAG_CLASS.into_text()],
+            vec![("data-tag".into_text(), name)],
+        ),
         vec![Inline::Str(text)],
     )
 }
 
 /// Makes a CriticMarkup span with one class.
 pub(crate) fn critic_span(class: &str, content: Vec<Inline>) -> Inline {
-    Inline::span(Attr::new("", vec![class.into()], vec![]), content)
+    Inline::span(Attr::new("", vec![class.into_text()], vec![]), content)
 }
 
 /// Replaces a trailing ` ^block-id` of each paragraph and plain block of
@@ -377,7 +387,7 @@ fn anchor_trailing_ref(inlines: &mut Vec<Inline>) {
         return;
     }
     let anchor = Inline::span(
-        Attr::new(id, vec![BLOCK_REF_CLASS.into()], vec![]),
+        Attr::new(id, vec![BLOCK_REF_CLASS.into_text()], vec![]),
         Vec::new(),
     );
     inlines.truncate(before.saturating_sub(1));

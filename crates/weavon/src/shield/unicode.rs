@@ -1,21 +1,27 @@
 use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::ops::RangeInclusive;
+use weavon_ast::slicing::SliceExt as _;
 
-use super::ShieldSeverity;
-use super::rules::{self, Rule};
+use super::rules::{self, ConstRule};
+use super::{ShieldSeverity, Sink, Site};
 
 const MAX_HITS: usize = 32;
 
 const CHUNK_BYTES: usize = 1 << 20;
 
-pub(crate) struct Hit {
-    pub(crate) rule: Rule,
-    pub(crate) severity: ShieldSeverity,
-    pub(crate) start: usize,
-    pub(crate) end: usize,
-    pub(crate) snippet: String,
-    pub(crate) message: String,
+const TAG: ConstRule = ConstRule::of(rules::UNI_TAG);
+const BIDI: ConstRule = ConstRule::of(rules::UNI_BIDI);
+const ZW: ConstRule = ConstRule::of(rules::UNI_ZW);
+const VS: ConstRule = ConstRule::of(rules::UNI_VS);
+
+struct Hit {
+    rule: ConstRule,
+    severity: ShieldSeverity,
+    start: usize,
+    end: usize,
+    snippet: String,
+    message: String,
 }
 
 pub(crate) fn is_invisible(c: char) -> bool {
@@ -79,16 +85,50 @@ pub(crate) fn escape_text(text: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-pub(crate) struct Scan {
-    pub(crate) hits: Vec<Hit>,
-    pub(crate) truncated: bool,
+pub(crate) fn report(sink: &mut Sink<'_>, site: &Site, text: &str, spans: bool) {
+    let scan = scan(text);
+    let place = |start, end| {
+        if spans {
+            site.sub(start, end)
+        } else {
+            site.clone()
+        }
+    };
+    for hit in scan.hits {
+        sink.push_const(
+            hit.rule,
+            hit.severity,
+            &place(hit.start, hit.end),
+            &hit.snippet,
+            hit.message,
+        );
+    }
+    for (start, end) in scan.reordered_latin {
+        if let Some(run) = text.get(start..end) {
+            sink.hidden_text(BIDI.rule, &place(start, end), run);
+        }
+    }
+    if scan.truncated {
+        sink.incomplete(
+            site,
+            "The text has more hidden Unicode runs than the scan reports, so the scan did not check the rest of the text.".to_owned(),
+        );
+    }
 }
 
-pub(crate) fn scan(text: &str) -> Scan {
+struct Scan {
+    hits: Vec<Hit>,
+    reordered_latin: Vec<(usize, usize)>,
+    truncated: bool,
+}
+
+fn scan(text: &str) -> Scan {
     let mut hits = Vec::new();
+    let mut reordered_latin = Vec::new();
     if text.is_ascii() {
         return Scan {
             hits,
+            reordered_latin,
             truncated: false,
         };
     }
@@ -111,12 +151,16 @@ pub(crate) fn scan(text: &str) -> Scan {
                 tags(&chars, &mut hits);
                 selectors(&chars, &mut hits);
                 hidden_marks(&chars, rtl, &mut hits);
-                bidi(&chars, rtl, &mut hits);
+                bidi(&chars, rtl, &mut hits, &mut reordered_latin);
             }
             if hits.len() >= MAX_HITS {
                 let truncated = hits.len() > MAX_HITS || line_start + chunk_end < text.len();
                 hits.truncate(MAX_HITS);
-                return Scan { hits, truncated };
+                return Scan {
+                    hits,
+                    reordered_latin,
+                    truncated,
+                };
             }
             chunk_start = chunk_end;
         }
@@ -124,6 +168,7 @@ pub(crate) fn scan(text: &str) -> Scan {
     }
     Scan {
         hits,
+        reordered_latin,
         truncated: false,
     }
 }
@@ -152,7 +197,7 @@ fn tags(chars: &[(usize, char)], hits: &mut Vec<Hit>) {
         while index < chars.len() && is_tag(chars[index].1) {
             index += 1;
         }
-        let run: Vec<char> = chars[start..index].iter().map(|&(_, c)| c).collect();
+        let run: Vec<char> = chars.at(start..index).iter().map(|&(_, c)| c).collect();
         let flag_base = start
             .checked_sub(1)
             .and_then(|before| chars.get(before))
@@ -171,14 +216,15 @@ fn tags(chars: &[(usize, char)], hits: &mut Vec<Hit>) {
             })
             .collect();
         hits.push(Hit {
-            rule: rules::UNI_TAG,
+            rule: TAG,
             severity: ShieldSeverity::High,
             start: chars[start].0,
             end: end_of(chars, index - 1),
-            snippet: format!("decoded tag text \"{decoded}\""),
-            message: format!(
-                "Invisible Unicode tag characters hide {} characters of ASCII text that a person cannot see.",
-                decoded.chars().count()
+            snippet: weavon_ast::join_text!("decoded tag text \"", decoded, "\""),
+            message: weavon_ast::join_text!(
+                "Invisible Unicode tag characters hide ",
+                decoded.chars().count(),
+                " characters of ASCII text that a person cannot see."
             ),
         });
     }
@@ -186,14 +232,15 @@ fn tags(chars: &[(usize, char)], hits: &mut Vec<Hit>) {
         && flags.len() >= FLAG_CHAIN
     {
         hits.push(Hit {
-            rule: rules::UNI_TAG,
+            rule: TAG,
             severity: ShieldSeverity::Medium,
-            start: chars[first].0,
+            start: chars.at(first).0,
             end: end_of(chars, last),
-            snippet: format!("{} subdivision flags", flags.len()),
-            message: format!(
-                "The line has {} subdivision flags, and their order can hide data in tag characters.",
-                flags.len()
+            snippet: weavon_ast::join_text!(flags.len(), " subdivision flags"),
+            message: weavon_ast::join_text!(
+                "The line has ",
+                flags.len(),
+                " subdivision flags, and their order can hide data in tag characters."
             ),
         });
     }
@@ -237,7 +284,7 @@ fn selectors(chars: &[(usize, char)], hits: &mut Vec<Hit>) {
             .and_then(|before| chars.get(before))
             .map(|&(_, c)| c);
         let next = chars.get(index).map(|&(_, c)| c);
-        let run: Vec<char> = chars[start..index].iter().map(|&(_, c)| c).collect();
+        let run: Vec<char> = chars.at(start..index).iter().map(|&(_, c)| c).collect();
         if let ([selector], Some(base)) = (run.as_slice(), base)
             && selector_is_normal(base, *selector, next)
         {
@@ -248,11 +295,11 @@ fn selectors(chars: &[(usize, char)], hits: &mut Vec<Hit>) {
             .ok()
             .filter(|text| text.chars().all(|c| !c.is_control()) && text.len() >= 2);
         let snippet = match &decoded {
-            Some(text) => format!("decoded selector bytes \"{text}\""),
+            Some(text) => weavon_ast::join_text!("decoded selector bytes \"", text, "\""),
             None => sanitize_snippet(&run.iter().collect::<String>()),
         };
         hits.push(Hit {
-            rule: rules::UNI_VS,
+            rule: VS,
             severity: if run.len() >= 4 || decoded.is_some() {
                 ShieldSeverity::High
             } else {
@@ -261,10 +308,7 @@ fn selectors(chars: &[(usize, char)], hits: &mut Vec<Hit>) {
             start: chars[start].0,
             end: end_of(chars, index - 1),
             snippet,
-            message: format!(
-                "A run of {} variation selectors follows no emoji and no ideograph, so it can hide one byte for each selector.",
-                run.len()
-            ),
+            message: weavon_ast::join_text!("A run of ", run.len(), " variation selectors follows no emoji and no ideograph, so it can hide one byte for each selector."),
         });
     }
 }
@@ -461,26 +505,26 @@ const KEYWORDS: &[&str] = &[
 
 fn hidden_marks(chars: &[(usize, char)], rtl: bool, hits: &mut Vec<Hit>) {
     let suspicious: Vec<usize> = (0..chars.len())
-        .filter(|&index| is_hidden_mark(chars[index].1) && !mark_is_normal(chars, index, rtl))
+        .filter(|&index| is_hidden_mark(chars.at(index).1) && !mark_is_normal(chars, index, rtl))
         .collect();
     if suspicious.is_empty() {
         return;
     }
     let mut reported_until = 0;
     let mut report = |hits: &mut Vec<Hit>, first: usize, last: usize, message: String| {
-        if chars[first].0 < reported_until {
+        if chars.at(first).0 < reported_until {
             return;
         }
         reported_until = end_of(chars, last);
-        let region: String = chars[first..=last].iter().map(|&(_, c)| c).collect();
+        let region: String = chars.at(first..=last).iter().map(|&(_, c)| c).collect();
         hits.push(Hit {
-            rule: rules::UNI_ZW,
+            rule: ZW,
             severity: ShieldSeverity::High,
             start: chars[first].0,
             end: reported_until,
             snippet: decode_bits(&region).map_or_else(
                 || sanitize_snippet(&region),
-                |text| format!("decoded zero-width bits \"{text}\""),
+                |text| weavon_ast::join_text!("decoded zero-width bits \"", text, "\""),
             ),
             message,
         });
@@ -500,9 +544,10 @@ fn hidden_marks(chars: &[(usize, char)], rtl: bool, hits: &mut Vec<Hit>) {
                 hits,
                 run_start,
                 run_end,
-                format!(
-                    "A run of {} invisible characters can hide encoded data.",
-                    run_end - run_start + 1
+                weavon_ast::join_text!(
+                    "A run of ",
+                    run_end - run_start + 1,
+                    " invisible characters can hide encoded data."
                 ),
             );
         }
@@ -510,7 +555,7 @@ fn hidden_marks(chars: &[(usize, char)], rtl: bool, hits: &mut Vec<Hit>) {
     }
     for window in suspicious.windows(8) {
         let (first, last) = (window[0], window[7]);
-        if chars[last].0 - chars[first].0 <= 256 {
+        if chars.at(last).0 - chars[first].0 <= 256 {
             report(
                 hits,
                 first,
@@ -542,7 +587,7 @@ fn split_words(
             index += 1;
         }
         let mut last = index - 1;
-        while last > start && is_hidden_mark(chars[last].1) {
+        while last > start && is_hidden_mark(chars.at(last).1) {
             last -= 1;
         }
         while suspicious
@@ -561,7 +606,8 @@ fn split_words(
         if inside == 0 {
             continue;
         }
-        let word: String = chars[start..=last]
+        let word: String = chars
+            .at(start..=last)
             .iter()
             .map(|&(_, c)| c)
             .filter(|&c| !is_hidden_mark(c))
@@ -572,8 +618,10 @@ fn split_words(
                 hits,
                 start,
                 last,
-                format!(
-                    "Invisible characters split the word \"{word}\", so a keyword filter does not see it."
+                weavon_ast::join_text!(
+                    "Invisible characters split the word \"",
+                    word,
+                    "\", so a keyword filter does not see it."
                 ),
             );
         }
@@ -662,7 +710,12 @@ impl Levels {
     }
 }
 
-fn bidi(chars: &[(usize, char)], line_has_rtl: bool, hits: &mut Vec<Hit>) {
+fn bidi(
+    chars: &[(usize, char)],
+    line_has_rtl: bool,
+    hits: &mut Vec<Hit>,
+    reordered_latin: &mut Vec<(usize, usize)>,
+) {
     let controls = chars
         .iter()
         .filter(|&&(_, c)| matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'))
@@ -680,7 +733,19 @@ fn bidi(chars: &[(usize, char)], line_has_rtl: bool, hits: &mut Vec<Hit>) {
             problem = Some((index, text, severity));
         }
     };
-    for (index, &(_, c)) in chars.iter().enumerate() {
+    let mut push_reordered = |open: Option<usize>, end: usize| {
+        if let Some(open) = open {
+            let start = end_of(chars, open);
+            while reordered_latin
+                .last()
+                .is_some_and(|&(inner, _)| inner >= start)
+            {
+                reordered_latin.pop();
+            }
+            reordered_latin.push((start, end));
+        }
+    };
+    for (index, &(at, c)) in chars.iter().enumerate() {
         match c {
             '\u{202A}' | '\u{202B}' | '\u{202D}' | '\u{202E}' => {
                 let kind = if matches!(c, '\u{202D}' | '\u{202E}') {
@@ -711,14 +776,17 @@ fn bidi(chars: &[(usize, char)], line_has_rtl: bool, hits: &mut Vec<Hit>) {
                     .last()
                     .is_some_and(|open| !matches!(open.kind, Bidi::Isolate { .. }))
                 {
-                    close(levels.pop(), line_has_rtl, &mut note);
+                    push_reordered(note_reordering(levels.pop(), line_has_rtl, &mut note), at);
                 }
             }
             '\u{2069}' => {
                 if levels.isolates > 0 {
                     while let Some((open, latin)) = levels.pop() {
                         let isolate = matches!(open.kind, Bidi::Isolate { .. });
-                        close(Some((open, latin)), line_has_rtl, &mut note);
+                        push_reordered(
+                            note_reordering(Some((open, latin)), line_has_rtl, &mut note),
+                            at,
+                        );
                         if isolate {
                             break;
                         }
@@ -737,7 +805,10 @@ fn bidi(chars: &[(usize, char)], line_has_rtl: bool, hits: &mut Vec<Hit>) {
         );
     }
     while let Some(closed) = levels.pop() {
-        close(Some(closed), line_has_rtl, &mut note);
+        push_reordered(
+            note_reordering(Some(closed), line_has_rtl, &mut note),
+            end_of(chars, chars.len() - 1),
+        );
     }
     if controls >= 6 && !line_has_rtl {
         note(
@@ -751,24 +822,26 @@ fn bidi(chars: &[(usize, char)], line_has_rtl: bool, hits: &mut Vec<Hit>) {
         let end = end_of(chars, chars.len().saturating_sub(1));
         let line: String = chars.iter().map(|&(_, c)| c).collect();
         hits.push(Hit {
-            rule: rules::UNI_BIDI,
+            rule: BIDI,
             severity,
             start,
             end,
             snippet: line.trim_end().to_owned(),
-            message: format!("The line {text}, so its display order differs from its byte order."),
+            message: weavon_ast::join_text!(
+                "The line ",
+                text,
+                ", so its display order differs from its byte order."
+            ),
         });
     }
 }
 
-fn close(
+fn note_reordering(
     closed: Option<(Open, bool)>,
     line_has_rtl: bool,
     note: &mut impl FnMut(usize, &'static str, ShieldSeverity),
-) {
-    let Some((open, latin)) = closed else {
-        return;
-    };
+) -> Option<usize> {
+    let (open, latin) = closed?;
     match open.kind {
         Bidi::Override if latin => note(
             open.index,
@@ -782,6 +855,7 @@ fn close(
                 ShieldSeverity::Medium,
             );
         }
-        _ => {}
+        _ => return None,
     }
+    Some(open.index)
 }

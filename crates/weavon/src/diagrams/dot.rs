@@ -5,7 +5,11 @@
 //! and subgraphs. A subgraph with a `label` or a name that starts with
 //! `cluster` becomes a group.
 
-use super::graph::{Direction, Edge, Graph, Limits, Shape};
+use std::collections::HashMap;
+use weavon_ast::slicing::SliceExt as _;
+
+use super::budget::Budget;
+use super::graph::{Direction, Edge, Endpoint, Graph, Limits, Shape};
 use super::svg::{Marker, Stroke};
 
 /// The largest nesting depth of subgraphs.
@@ -117,6 +121,9 @@ fn tokenize(source: &str) -> crate::StrResult<Vec<Token>> {
                         depth += 1;
                         if depth > 1 {
                             in_tag = true;
+                            if is_line_break(chars.get(at..).unwrap_or_default()) {
+                                text.push('\n');
+                            }
                         }
                     }
                     '>' => {
@@ -165,15 +172,17 @@ fn tokenize(source: &str) -> crate::StrResult<Vec<Token>> {
             at += 1;
             continue;
         }
-        return Err(format!("unexpected character '{c}'").into());
+        return Err(weavon_ast::join_text!("unexpected character '", c, "'").into());
     }
     Ok(tokens)
 }
 
-struct Parser {
+struct Parser<'a> {
+    budget: &'a Budget,
     tokens: Vec<Token>,
     at: usize,
     directed: bool,
+    strict_edges: Option<HashMap<(usize, usize), usize>>,
     graph: Graph,
 }
 
@@ -184,16 +193,19 @@ struct Defaults {
     edge_style: Option<Stroke>,
 }
 
-pub(crate) fn parse_dot(source: &str, limits: Limits) -> crate::StrResult<Graph> {
+pub(crate) fn parse_dot(source: &str, limits: Limits, budget: &Budget) -> crate::StrResult<Graph> {
     let tokens = tokenize(source)?;
     let mut parser = Parser {
+        budget,
         tokens,
         at: 0,
         directed: false,
+        strict_edges: None,
         graph: Graph::new(limits),
     };
     parser.graph.default_shape = Shape::Ellipse;
     if parser.peek_word("strict") {
+        parser.strict_edges = Some(HashMap::new());
         parser.at += 1;
     }
     if parser.peek_word("digraph") {
@@ -213,7 +225,7 @@ pub(crate) fn parse_dot(source: &str, limits: Limits) -> crate::StrResult<Graph>
     Ok(parser.graph)
 }
 
-impl Parser {
+impl Parser<'_> {
     fn peek(&self) -> Option<&Token> {
         self.tokens.get(self.at)
     }
@@ -227,7 +239,7 @@ impl Parser {
             self.at += 1;
             Ok(())
         } else {
-            Err(format!("expected '{c}'").into())
+            Err(weavon_ast::join_text!("expected '", c, "'").into())
         }
     }
 
@@ -259,6 +271,7 @@ impl Parser {
         depth: usize,
     ) -> crate::StrResult<()> {
         loop {
+            self.budget.step()?;
             match self.peek() {
                 None => return Err("a '{' has no closing '}'".to_owned().into()),
                 Some(Token::Punct('}')) => {
@@ -275,6 +288,7 @@ impl Parser {
         let mut list = Vec::new();
         while self.eat('[') {
             loop {
+                self.budget.step()?;
                 if self.eat(']') {
                     break;
                 }
@@ -306,6 +320,7 @@ impl Parser {
                 for (key, value) in attributes {
                     match (kind.as_str(), key.as_str()) {
                         ("graph", "rankdir") => self.set_rankdir(&value),
+                        ("graph", "label") => self.set_label(groups, value),
                         ("node", "shape") => defaults.shape = Some(shape(&value)),
                         ("edge", "style") => defaults.edge_style = Some(edge_style(&value)),
                         _ => {}
@@ -324,11 +339,8 @@ impl Parser {
             let value = self.id()?;
             if key == "rankdir" {
                 self.set_rankdir(&value);
-            } else if key == "label"
-                && let Some(&group) = groups.last()
-                && let Some(group) = self.graph.groups.get_mut(group)
-            {
-                group.title = value;
+            } else if key == "label" {
+                self.set_label(groups, value);
             }
             return Ok(());
         }
@@ -343,44 +355,56 @@ impl Parser {
         }
         let mut operands = vec![first];
         while self.peek() == Some(&Token::EdgeOp) {
+            self.budget.step()?;
             self.at += 1;
             operands.push(self.operand(defaults, groups, depth)?);
         }
         let attributes = self.attributes()?;
-        let mut label = None;
-        let mut stroke = defaults.edge_style.unwrap_or_default();
-        let mut head = self.directed.then_some(Marker::Arrow);
-        let mut tail = None;
-        for (key, value) in &attributes {
-            match key.as_str() {
-                "label" | "xlabel" => label = Some(value.clone()),
-                "style" => stroke = edge_style(value),
-                "dir" => {
-                    (head, tail) = match value.as_str() {
-                        "back" => (None, Some(Marker::Arrow)),
-                        "both" => (Some(Marker::Arrow), Some(Marker::Arrow)),
-                        "none" => (None, None),
-                        _ => (Some(Marker::Arrow), None),
-                    }
-                }
-                _ => {}
-            }
-        }
+        let stroke = defaults.edge_style.unwrap_or_default();
+        let head = self.directed.then_some(Marker::Arrow);
         for pair in operands.windows(2) {
             for &from in pair[0].nodes() {
                 for &to in pair[1].nodes() {
-                    self.graph.edge(Edge {
-                        from,
-                        to,
-                        label: label.clone().filter(|text| !text.is_empty()),
+                    self.budget.step()?;
+                    if let Some(strict_edges) = &mut self.strict_edges {
+                        let key = if self.directed || from <= to {
+                            (from, to)
+                        } else {
+                            (to, from)
+                        };
+                        if let Some(&first) = strict_edges.get(&key) {
+                            if let Some(edge) = self.graph.edges.get_mut(first) {
+                                apply_edge(edge, &attributes, self.budget)?;
+                            }
+                            continue;
+                        }
+                        strict_edges.insert(key, self.graph.edges.len());
+                    }
+                    let mut edge = Edge {
+                        from: Endpoint::Node(from),
+                        to: Endpoint::Node(to),
+                        label: None,
                         stroke,
                         head,
-                        tail,
-                    })?;
+                        tail: None,
+                    };
+                    apply_edge(&mut edge, &attributes, self.budget)?;
+                    self.graph.edge(edge)?;
                 }
             }
         }
         Ok(())
+    }
+
+    fn set_label(&mut self, groups: &[usize], value: String) {
+        match groups.last() {
+            Some(&group) => {
+                if let Some(group) = self.graph.groups.get_mut(group) {
+                    group.title = value;
+                }
+            }
+            None => self.graph.accessible_name = Some(value),
+        }
     }
 
     fn set_rankdir(&mut self, value: &str) {
@@ -428,7 +452,7 @@ impl Parser {
             let named_group = name
                 .as_deref()
                 .filter(|name| name.starts_with("cluster"))
-                .map(|_| self.graph.group(String::new(), groups.len()))
+                .map(|_| self.graph.group(None, String::new(), groups.len()))
                 .transpose()?;
             if let Some(group) = named_group {
                 inner_groups.push(group);
@@ -438,8 +462,8 @@ impl Parser {
             self.statements(&mut inner, &inner_groups, depth + 1)?;
             // The nodes of the subgraph: new nodes and the ends of its edges.
             let mut nodes: Vec<usize> = (before..self.graph.nodes.len()).collect();
-            for edge in &self.graph.edges[start_edges..] {
-                for end in [edge.from, edge.to] {
+            for edge in self.graph.edges.at(start_edges..) {
+                for end in [edge.from, edge.to].into_iter().filter_map(Endpoint::node) {
                     if !nodes.contains(&end) {
                         nodes.push(end);
                     }
@@ -483,7 +507,7 @@ impl Operand {
 }
 
 fn shape(name: &str) -> Shape {
-    match name.to_ascii_lowercase().as_str() {
+    weavon_ast::match_name! { name.to_ascii_lowercase().as_str(),
         "box" | "rect" | "rectangle" | "square" | "record" | "component" | "note" | "tab"
         | "folder" => Shape::Box,
         "mrecord" => Shape::Rounded,
@@ -495,8 +519,42 @@ fn shape(name: &str) -> Shape {
     }
 }
 
+fn apply_edge(
+    edge: &mut Edge,
+    attributes: &[(String, String)],
+    budget: &Budget,
+) -> crate::StrResult<()> {
+    for (key, value) in attributes {
+        budget.step()?;
+        weavon_ast::match_name! { key.as_str(),
+            "label" | "xlabel" => edge.label = Some(value.clone()).filter(|text| !text.is_empty()),
+            "style" => edge.stroke = edge_style(value),
+            "dir" => {
+                (edge.head, edge.tail) = weavon_ast::match_name! { value.as_str(),
+                    "back" => (None, Some(Marker::Arrow)),
+                    "both" => (Some(Marker::Arrow), Some(Marker::Arrow)),
+                    "none" => (None, None),
+                    _ => (Some(Marker::Arrow), None),
+                }
+            },
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn is_line_break(tag: &[char]) -> bool {
+    let name = tag.strip_prefix(&['/']).unwrap_or(tag);
+    match name {
+        [b, r, rest @ ..] if b.eq_ignore_ascii_case(&'b') && r.eq_ignore_ascii_case(&'r') => rest
+            .first()
+            .is_none_or(|&c| c == '>' || c == '/' || c.is_ascii_whitespace()),
+        _ => false,
+    }
+}
+
 fn edge_style(value: &str) -> Stroke {
-    match value {
+    weavon_ast::match_name! { value,
         "dashed" | "dotted" => Stroke::Dashed,
         "bold" => Stroke::Thick,
         _ => Stroke::Solid,

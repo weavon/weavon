@@ -1,5 +1,6 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::{Deref, DerefMut};
+use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
 use weavon_archive::opc::{self, Relationship};
@@ -74,12 +75,14 @@ impl<'a> Package<'a> {
     }
 
     /// Reads each entry of the package.
-    pub(crate) fn entries(&mut self) -> Result<std::collections::BTreeMap<String, Vec<u8>>> {
+    pub(crate) fn entries(&mut self) -> Result<BTreeMap<String, Vec<u8>>> {
         let names: Vec<String> = self.entry_names().into_iter().map(str::to_owned).collect();
-        names
-            .into_iter()
-            .map(|name| self.read(&name).map(|bytes| (name, bytes)))
-            .collect()
+        let mut entries = BTreeMap::new();
+        for name in names {
+            let bytes = self.read(&name)?;
+            entries.insert(name, bytes);
+        }
+        Ok(entries)
     }
 
     pub(crate) fn entry_names(&self) -> Vec<&str> {
@@ -230,7 +233,7 @@ pub(crate) fn rel_index(relationships: Vec<Relationship>) -> RelIndex {
     let mut index: HashMap<Text, usize> = HashMap::with_capacity(relationships.len());
     for rel in relationships {
         if let Some(&slot) = index.get(rel.id.as_str()) {
-            entries[slot] = rel;
+            *entries.at_mut(slot) = rel;
         } else {
             let slot = entries.len();
             index.insert(rel.id.clone(), slot);

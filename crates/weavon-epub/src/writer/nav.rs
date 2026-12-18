@@ -1,5 +1,7 @@
 use crate::CrateResult as Result;
 use weavon_ast::Block;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::IntoText;
 use weavon_core::{Context, WriterOptions};
 use weavon_html::{EpubVersion, write_epub_chapter};
 
@@ -78,7 +80,7 @@ pub(super) fn documents(
         entries.push((heading, label));
     }
     if native && entries.is_empty() {
-        entries.push((&book, title.clone().into()));
+        entries.push((&book, title.clone().into_text()));
     }
     let mut levels = Vec::new();
     for (index, (heading, label)) in entries.iter().enumerate() {
@@ -90,7 +92,7 @@ pub(super) fn documents(
                 nav.push_str("</ol>");
             }
         }
-        if !levels.is_empty() && (index == 0 || entries[index - 1].0.level < heading.level) {
+        if !levels.is_empty() && (index == 0 || entries.at(index - 1).0.level < heading.level) {
             nav.push_str("<ol class=\"toc\">");
         }
         levels.push(heading.level);

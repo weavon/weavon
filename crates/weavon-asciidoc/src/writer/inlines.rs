@@ -1,4 +1,6 @@
 use std::borrow::Cow;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::IntoText as _;
 
 use weavon_ast::ucd::{GeneralCategory, general_category_15_1};
 use weavon_ast::{Attr, Block, Inline, MathType, QuoteType, Target};
@@ -244,7 +246,6 @@ impl Renderer<'_> {
             }
             Inline::Note(blocks) => match blocks.as_slice() {
                 [Block::Para(body) | Block::Plain(body)] => wrap("footnote:[", body, "]"),
-                [] => literal("footnote:[]"),
                 _ => literal("[multiblock footnote omitted]"),
             },
             Inline::Span(b) => {
@@ -404,7 +405,11 @@ impl Renderer<'_> {
                 options.push(value);
             }
         }
-        let alt = self.inlines(body, in_link, in_table);
+        let alt = if body.is_empty() || matches!(body, [Inline::Str(value)] if value.is_empty()) {
+            self.inlines(&[url_alt(&target.url)], in_link, in_table)
+        } else {
+            self.inlines(body, in_link, in_table)
+        };
         let options = if options.is_empty() {
             String::new()
         } else {
@@ -414,6 +419,17 @@ impl Renderer<'_> {
             + alt
             + literal(weavon_data::concat2(&options, "]"))
     }
+}
+
+/// Pandoc writes the source of an image with no alt text, without the
+/// extension of its last path segment, as the alt text.
+fn url_alt(url: &str) -> Inline {
+    let name = url.rfind('/').map_or(0, |slash| slash + 1);
+    let end = url
+        .rfind('.')
+        .filter(|&dot| dot >= name)
+        .unwrap_or(url.len());
+    Inline::Str(url.at(..end).into_text())
 }
 
 fn dimension(key: &str, value: &str, dpi: i64) -> Option<String> {
@@ -428,7 +444,7 @@ fn dimension(key: &str, value: &str, dpi: i64) -> Option<String> {
         .parse::<f64>()
         .ok()
         .filter(|value| value.is_finite())?;
-    let pixels = match unit.trim_start_matches(' ') {
+    let pixels = weavon_ast::match_name! { unit.trim_start_matches(' '),
         "%" => return Some(format!("scaled{key}={number:.1}%")),
         "" | "px" => number,
         "in" | "inch" => number * dpi as f64,

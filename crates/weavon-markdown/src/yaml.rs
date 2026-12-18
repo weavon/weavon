@@ -5,6 +5,7 @@
 //! Each rule comes from experiments with the oracle.
 
 use crate::block::{Cold, Ln, SPACE, expand_tabs};
+use weavon_core::shared::{IntoText, text_from};
 use weavon_core::{Error, Result as ReadResult};
 
 use std::collections::BTreeMap;
@@ -48,7 +49,7 @@ pub(crate) fn parse_yaml_metadata(
 ) -> Result<Option<MetaFields>, YamlError> {
     // Pandoc parses the YAML from the opening line on, so that the line
     // numbers of an error count from that line.
-    let yaml = format!("---\n{text}\n");
+    let yaml = weavon_ast::join_text!("---\n", text, "\n");
     let entrance = Entrance::MetadataBlock {
         name: source_name,
         line: usize::try_from(first_line.saturating_sub(1)).unwrap_or(1),
@@ -58,7 +59,7 @@ pub(crate) fn parse_yaml_metadata(
         ..Limits::default()
     };
     let documents = weavon_yaml::parse_all(&yaml, limits).map_err(|error| YamlError {
-        message: error.report(entrance).into(),
+        message: error.report(entrance).into_text(),
     })?;
     // A second document (a line `--- x`) makes the lines no metadata block.
     if documents.len() > 1 {
@@ -87,7 +88,7 @@ fn with_path(path: &str, message: &str) -> String {
     if path.is_empty() {
         message.to_string()
     } else {
-        format!("{path}: {message}")
+        weavon_ast::join_text!(path, ": ", message)
     }
 }
 
@@ -107,7 +108,7 @@ impl Converter<'_> {
         YamlError {
             message: weavon_yaml::YamlError::at(self.yaml, node.mark, message)
                 .report(self.entrance)
-                .into(),
+                .into_text(),
         }
     }
 
@@ -124,11 +125,11 @@ impl Converter<'_> {
             let value_path = if path.is_empty() {
                 name.to_string()
             } else {
-                format!("{path}.{name}")
+                weavon_ast::join_text!(path, ".", name)
             };
             let converted = self.value(value, &value_path, depth + 1)?;
             if !name.ends_with('_') {
-                fields.push((Text::new(name), converted));
+                fields.push((text_from(name), converted));
             }
         }
         Ok(fields)
@@ -150,13 +151,15 @@ impl Converter<'_> {
                 let _ = std::fmt::Write::write_fmt(&mut t, format_args!("{number}"));
                 MetaValue::MetaInlines(vec![Inline::Str(t)])
             }
-            Value::Float(text) => MetaValue::MetaInlines(vec![Inline::Str(Text::new(&text))]),
+            Value::Float(text) => MetaValue::MetaInlines(vec![Inline::Str(text_from(&text))]),
             Value::String(text) => self.string(text, node)?,
             Value::Sequence(items) => MetaValue::MetaList(
                 items
                     .iter()
                     .enumerate()
-                    .map(|(i, item)| self.value(item, &format!("{path}[{i}]"), depth + 1))
+                    .map(|(i, item)| {
+                        self.value(item, &weavon_ast::join_text!(path, "[", i, "]"), depth + 1)
+                    })
                     .collect::<Result<_, _>>()?,
             ),
             Value::Mapping(entries) => {
@@ -256,7 +259,7 @@ fn block_inlines(out: &mut Vec<Inline>, block: &Block, depth: usize) -> Option<(
         Block::DefinitionList(items) => {
             for (term, definitions) in items {
                 append(out, term.clone());
-                append(out, vec![Inline::Str(":".into()), Inline::Space]);
+                append(out, vec![Inline::Str(":".into_text()), Inline::Space]);
                 for definition in definitions {
                     append_part(out, definition, depth)?;
                 }
@@ -384,7 +387,7 @@ impl Cold<'_> {
             self.sub_document(s).map_err(|error| YamlError {
                 message: match error {
                     Error::Parse(message) => message,
-                    other => other.to_string().into(),
+                    other => other.to_string().into_text(),
                 },
             })
         };
@@ -787,7 +790,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "I-MD-53: weavon-yaml counts one more for a metadata block"]
     fn alias_limit_is_the_document_size_when_that_is_larger() {
         let text = format!("a: &a {}\nb: [*a, *a, *a]\n", "x".repeat(100_000));
         let error = parse(&text).err().unwrap_or_default();

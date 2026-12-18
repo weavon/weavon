@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
+use weavon_core::shared::IntoText;
 pub mod compliance;
 mod driver;
 mod embedded;
@@ -62,9 +63,9 @@ pub use embedded::{
 };
 pub use plan::{PDF_ENGINES, PdfPlan, resolve_pdf_plan, validate_pdf_engine};
 pub use reader::{
-    PAGE_TRUNCATED_DIAGNOSTIC_CODE, PdfPageFallback, PdfPageInfo, SCANNED_PAGE_DIAGNOSTIC_CODE,
-    STREAM_SKIPPED_DIAGNOSTIC_CODE, STRUCTURE_TREE_DIAGNOSTIC_CODE, read_pdf,
-    read_pdf_with_fallback,
+    PAGE_TRUNCATED_DIAGNOSTIC_CODE, PdfPageFallback, PdfPageInfo, PdfPages,
+    SCANNED_PAGE_DIAGNOSTIC_CODE, STREAM_SKIPPED_DIAGNOSTIC_CODE, STRUCTURE_TREE_DIAGNOSTIC_CODE,
+    copy_pdf_page, extract_pdf_pages, read_pdf, read_pdf_with_fallback, stream_pdf_pages,
 };
 pub use staging::PdfHost;
 
@@ -105,7 +106,7 @@ pub fn make_pdf(
 ) -> Result<Vec<u8>> {
     if host.is_sandboxed() {
         return Err(Error::Pdf(
-            "The sandbox does not permit PDF engine execution.".into(),
+            "The sandbox does not permit PDF engine execution.".into_text(),
         ));
     }
 
@@ -127,13 +128,15 @@ pub fn make_pdf(
 
 fn check_size(size: usize, limit: u64, label: &str) -> Result<()> {
     if size as u64 > limit {
-        return Err(Error::Pdf(format!("{label} exceeds {limit} bytes.").into()));
+        return Err(Error::Pdf(
+            weavon_ast::join_text!(label, " exceeds ", limit, " bytes.").into(),
+        ));
     }
     Ok(())
 }
 
 fn file_error(path: &str, error: io::Error) -> Error {
-    Error::Pdf(format!("{path}: {error}").into())
+    Error::Pdf(weavon_ast::join_text!(path, ": ", error).into())
 }
 
 /// Returns a reader for the requested format, if available.
@@ -182,14 +185,6 @@ impl<V> U32Map<V> {
         if let Some(&i) = self.idx.get(&key) {
             self.vals[i].1 = value;
         } else {
-            let i = self.vals.len();
-            self.vals.push((key, value));
-            self.idx.insert(key, i);
-        }
-    }
-
-    pub(crate) fn insert_if_absent(&mut self, key: u32, value: V) {
-        if !self.idx.contains_key(&key) {
             let i = self.vals.len();
             self.vals.push((key, value));
             self.idx.insert(key, i);

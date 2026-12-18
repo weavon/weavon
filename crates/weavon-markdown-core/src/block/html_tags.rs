@@ -3,6 +3,8 @@
 //! `weavon-markdown`.
 
 use weavon_ast::Text;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::text_from;
 
 /// Block-level HTML tag names, grouped by role.
 pub const BLOCK_TAGS: &[&str] = &[
@@ -215,16 +217,16 @@ fn html_tag_name_inner(s: &str) -> Option<(Text, bool)> {
                 .map(char::len_utf8)
                 .sum::<usize>()
     };
-    if len == 0 || bytes[len - 1] == b':' {
+    if len == 0 || bytes.copy_at(len - 1) == b':' {
         return None;
     }
     match bytes.get(len) {
         None | Some(b' ' | b'>' | b'/' | b'\n') => {
-            let raw = &t[..len];
+            let raw = t.at(..len);
             let lower = if raw.bytes().all(|b| !b.is_ascii_uppercase()) {
-                Text::new(raw)
+                text_from(raw)
             } else {
-                Text::new(raw).to_ascii_lowercase()
+                text_from(raw).to_ascii_lowercase()
             };
             Some((lower, closing))
         }
@@ -265,7 +267,7 @@ fn ascii_tag_name_lower<'a>(s: &str, buf: &'a mut [u8; 24]) -> Option<(&'a str, 
             break;
         }
     }
-    if buf[len - 1] == b':' {
+    if buf.copy_at(len - 1) == b':' {
         return None;
     }
     match bytes.get(i) {
@@ -304,7 +306,7 @@ pub fn html_comment_or_pi_len(s: &str) -> Option<usize> {
 pub fn is_block_tag_name(s: &str) -> bool {
     let mut buf = [0u8; 24];
     ascii_tag_name_lower(s, &mut buf).is_some_and(|(name, _)| {
-        BLOCK_TAGS.contains(&name) && !NON_INTERRUPTING_TAGS.contains(&name)
+        weavon_ast::is_name!(name, in BLOCK_TAGS) && !NON_INTERRUPTING_TAGS.contains(&name)
     })
 }
 
@@ -313,7 +315,7 @@ pub fn is_block_tag_name(s: &str) -> bool {
 pub fn is_mid_line_block_tag_name(s: &str) -> bool {
     let mut buf = [0u8; 24];
     ascii_tag_name_lower(s, &mut buf).is_some_and(|(name, closing)| {
-        BLOCK_TAGS.contains(&name)
+        weavon_ast::is_name!(name, in BLOCK_TAGS)
             && !NON_INTERRUPTING_TAGS.contains(&name)
             && !MID_LINE_INLINE_TAGS.contains(&name)
             && !(closing && name == "script")

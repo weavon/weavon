@@ -1,6 +1,7 @@
 //! Cold pipe-table, HTML-block, and trailing-attribute scanners split out of `weavon-commonmark`.
 
 use weavon_ast::Text;
+use weavon_core::shared::text_from;
 
 use crate::attrs;
 use crate::sourcepos::{Anchor, CellPos, Point};
@@ -154,7 +155,7 @@ pub fn html_block_start(
         r.iter().take_while(|b| b.is_ascii_alphanumeric()).count()
     });
     let name = lower.get(name_start..name_start + name_len).unwrap_or("");
-    if BLOCK_TAGS.contains(&name) {
+    if weavon_ast::is_name!(name, in BLOCK_TAGS) {
         let after = bytes.get(name_start + name_len..).unwrap_or(&[]);
         if matches!(after.first(), None | Some(b' ' | b'\t' | b'>')) || after.starts_with(b"/>") {
             return Some(6);
@@ -322,7 +323,7 @@ fn make_cell(text: &str, offset: usize, mut escapes: Vec<usize>) -> ParsedCell {
     }
     ParsedCell {
         escapes,
-        text: Text::new(body.trim_end_matches([' ', '\t'])),
+        text: text_from(body.trim_end_matches([' ', '\t'])),
         offset: offset + leading,
     }
 }

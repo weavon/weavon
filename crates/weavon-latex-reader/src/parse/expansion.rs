@@ -1,4 +1,6 @@
 use super::*;
+use weavon_ast::slicing::EditExt as _;
+use weavon_core::shared::{IntoText, text_from};
 
 fn intern_slice(tokens: &mut [Tok], input: &str, pool: &mut TextPool) -> Result<(), SpanLimit> {
     for tok in tokens {
@@ -200,7 +202,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             if word && tok_text.starts_with(char::is_alphabetic) {
                 text.push(' ');
             }
-            word = tok.kind() == Kind::Word && tok_text.ends_with(char::is_alphabetic);
+            word = tok.tag() == KindTag::Word && tok_text.ends_with(char::is_alphabetic);
             text.push_str(tok_text);
         }
         Ok(text)
@@ -350,7 +352,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 continue;
             }
             if self.math_mode.is_some()
-                && matches!(
+                && weavon_ast::is_name!(
                     name_str,
                     "newtoggle" | "toggletrue" | "togglefalse" | "iftoggle"
                 )
@@ -432,7 +434,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             let recorded = self.recorders.mark();
             let call = self.take_call_origin();
             let token = self.bump();
-            if token.is_some_and(|tok| tok.kind() == Kind::Word) {
+            if token.is_some_and(|tok| tok.tag() == KindTag::Word) {
                 self.skip_word_spaces();
             }
             let arguments =
@@ -465,14 +467,14 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         };
         self.skip_word_spaces();
         let mut expanded = self.expand_tokens(vec![second])?;
-        if next.kind() == Kind::Word
+        if next.tag() == KindTag::Word
             && let Some(first) = expanded.first().copied()
             && first.kind() == Kind::Letters
             && self.tok_text(&first).chars().all(char::is_alphabetic)
         {
-            let combined = format!("{}{}", self.tok_text(&next), self.tok_text(&first));
+            let combined = weavon_ast::join_text!(self.tok_text(&next), self.tok_text(&first));
             next.span = self.pool.push_str(&combined)?;
-            expanded.remove(0);
+            expanded.remove_at(0);
         }
         expanded.insert(0, next);
         self.push_tokens("expandafter", depth, expanded)
@@ -568,7 +570,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     /// macro.
     pub(super) fn budget_spent(&self, name: &str) -> Stop {
         self.budget_spent.set(true);
-        Stop::Loop(name.into())
+        Stop::Loop(name.into_text())
     }
 
     fn push_expansion(
@@ -588,7 +590,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         if depth + 1 > MAX_EXPANSION_DEPTH {
             // This stop is not a budget stop, so the flag follows the last stop.
             self.budget_spent.set(false);
-            return Err(Stop::Loop(weavon_ast::Text::new(name)));
+            return Err(Stop::Loop(text_from(name)));
         }
         let cost = token_cost(&out);
         if cost > self.expansion_limit() {
@@ -600,7 +602,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let pool = &self.pool;
         for tok in &mut out {
             tok.depth = next_depth;
-            if tok.kind() == Kind::Word {
+            if tok.tag() == KindTag::Word {
                 if tok.is_word("bgroup", input, pool) {
                     tok.set_group_word(true);
                 } else if tok.is_word("egroup", input, pool) {
@@ -625,8 +627,20 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let call = self.take_call_origin();
         self.bump();
         self.argument_tokens();
+        // Pandoc keeps the end code of an xparse environment in a macro that
+        // the begin code defines.
+        let end_macro = (definition.signature.is_some() && !self.native_features)
+            .then(|| weavon_ast::join_text!("\\pandocxparseenvend", name));
         if !begin {
-            self.push_expansion(&name, depth, &definition.end, &[])?;
+            if let Some(end_macro) = &end_macro {
+                let end = vec![
+                    self.synthetic(Kind::Word, end_macro)?,
+                    self.group_word(false)?,
+                ];
+                self.push_called(&name, depth, end, call.map(|(_, origin, _)| origin))?;
+            } else {
+                self.push_expansion(&name, depth, &definition.end, &[])?;
+            }
             return Ok(true);
         }
         let begin_origin = call.map(|(_, origin, _)| origin);
@@ -656,15 +670,23 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 .pending_origins
                 .last()
                 .map_or(Origin::Included, |&(_, origin)| origin);
+            let rest = limit.saturating_sub(token_cost(&begin));
+            let (mut end, _) = substitute(&definition.end, &arguments, rest)
+                .ok_or_else(|| self.budget_spent(&name))?;
+            let mut open = vec![self.group_word(true)?];
+            if let Some(end_macro) = &end_macro {
+                open.push(self.synthetic(Kind::Word, "\\def")?);
+                open.push(self.synthetic(Kind::Word, end_macro)?);
+                open.push(self.synthetic(Kind::Open, "{")?);
+                open.append(&mut end);
+                open.push(self.synthetic(Kind::Close, "}")?);
+                end.push(self.synthetic(Kind::Word, end_macro)?);
+            }
             if closed {
-                let rest = limit.saturating_sub(token_cost(&begin));
-                let (mut end, _) = substitute(&definition.end, &arguments, rest)
-                    .ok_or_else(|| self.budget_spent(&name))?;
                 end.push(self.group_word(false)?);
                 self.push_called(&name, depth, end, end_origin)?;
             }
             self.push_called(&name, depth, body, Some(body_origin))?;
-            let mut open = vec![self.group_word(true)?];
             open.extend(begin);
             self.push_called(&name, depth, open, begin_origin)?;
             return Ok(true);
@@ -691,8 +713,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let opens_with_line_end = self.block_start
             && all
                 .iter()
-                .find(|token| token.kind() != Kind::Space)
-                .is_some_and(|token| token.kind() == Kind::Newline);
+                .find(|token| token.tag() != KindTag::Space)
+                .is_some_and(|token| token.tag() == KindTag::Newline);
         if !declaration && !opens_with_line_end {
             let open = self.synthetic(Kind::Open, "{")?;
             let close = self.synthetic(Kind::Close, "}")?;
@@ -766,7 +788,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
 #[inline]
 fn is_document_helper_candidate(name: &str) -> bool {
-    matches!(
+    weavon_ast::is_name!(
         name,
         "IfNoValueTF"
             | "IfNoValueT"

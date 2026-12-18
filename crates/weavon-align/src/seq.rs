@@ -1,6 +1,8 @@
 //! Rules 2 to 6 on one sequence: the pairs and the positional pairs.
 
+use weavon_ast::SortCold as _;
 use weavon_ast::align::Budget;
+use weavon_ast::slicing::SliceExt as _;
 
 use crate::chain::{Pair, chain};
 use crate::similar::{Bag, How, Rarity, Side, Units, pair_gap};
@@ -28,7 +30,7 @@ pub(crate) fn align(
     let mut candidates: Vec<(Pair, bool)> = chained.iter().map(|&p| (p, true)).collect();
     let mut crossed: Vec<u32> = Vec::new();
     for &(s, t) in &chained {
-        pairs[t as usize] = Some((s, How::Chain));
+        *pairs.at_mut(t as usize) = Some((s, How::Chain));
     }
     let mut gaps: Vec<Gap> = Vec::new();
     let (mut ps, mut pt) = (0u32, 0u32);
@@ -63,19 +65,19 @@ pub(crate) fn align(
             };
             let before = candidates.len();
             take(&got, &mut pairs, &mut candidates, &mut gap);
-            crossed.extend(candidates[before..].iter().map(|&((_, t), _)| t));
+            crossed.extend(candidates.at(before..).iter().map(|&((_, t), _)| t));
             *from_src = gap.src;
             *to_tree = gap.tree;
         };
         cross(&mut left.src, &mut right.tree);
         cross(&mut right.src, &mut left.tree);
     }
-    candidates.sort_unstable();
+    candidates.sort_cold();
     let mut positional = heaviest(&candidates, budget);
     positional.sort_unstable_by_key(|&(_, t)| t);
     for t in crossed {
         if positional.binary_search_by_key(&t, |&(_, pt)| pt).is_err() {
-            pairs[t as usize] = None;
+            *pairs.at_mut(t as usize) = None;
         }
     }
     Alignment { pairs, positional }
@@ -93,7 +95,7 @@ fn take(
     let mut used_src = Vec::with_capacity(got.len());
     let mut used_tree = Vec::with_capacity(got.len());
     for &(s, t, how) in got {
-        if pairs[t as usize].is_some() {
+        if pairs.at(t as usize).is_some() {
             continue;
         }
         pairs[t as usize] = Some((s, how));
@@ -101,8 +103,8 @@ fn take(
         used_src.push(s);
         used_tree.push(t);
     }
-    used_src.sort_unstable();
-    used_tree.sort_unstable();
+    used_src.sort_cold();
+    used_tree.sort_cold();
     gap.src.retain(|s| used_src.binary_search(s).is_err());
     gap.tree.retain(|t| used_tree.binary_search(t).is_err());
 }
@@ -122,8 +124,8 @@ fn heaviest(pairs: &[(Pair, bool)], budget: &mut Budget<'_>) -> Vec<Pair> {
         let mut found = (0u64, u32::MAX);
         let mut at = t as usize;
         while at > 0 {
-            if tree[at].0 > found.0 {
-                found = tree[at];
+            if tree.at(at).0 > found.0 {
+                found = tree.copy_at(at);
             }
             at &= at - 1;
         }
@@ -135,8 +137,8 @@ fn heaviest(pairs: &[(Pair, bool)], budget: &mut Budget<'_>) -> Vec<Pair> {
         }
         let mut at = t as usize + 1;
         while at <= size {
-            if tree[at].0 < weight {
-                tree[at] = here;
+            if tree.at(at).0 < weight {
+                *tree.at_mut(at) = here;
             }
             at += at & at.wrapping_neg();
         }
@@ -145,7 +147,7 @@ fn heaviest(pairs: &[(Pair, bool)], budget: &mut Budget<'_>) -> Vec<Pair> {
     let mut at = best.1;
     while at != u32::MAX {
         out.push(pairs[at as usize].0);
-        at = prev[at as usize];
+        at = prev.copy_at(at as usize);
     }
     out.reverse();
     out

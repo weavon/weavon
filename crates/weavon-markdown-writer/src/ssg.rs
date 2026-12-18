@@ -4,9 +4,10 @@
 //! front matter, fenced code blocks, and the callout syntax of its site
 //! generator.
 
+use crate::Result;
 use weavon_ast::callout::{Callout, CalloutCollapse, CalloutKind};
 use weavon_ast::{Block, Pandoc, Text};
-use weavon_core::{Context, Extension, Extensions, FormatId, Result, WriterOptions};
+use weavon_core::{Context, Extension, Extensions, FormatId, WriterOptions};
 use weavon_layout::{Doc, blankline, chomp, cr, literal, nest};
 
 use crate::inlines::longest_run;
@@ -116,7 +117,7 @@ pub fn write_ssg_markdown(
     dialect: SsgDialect,
     options: &WriterOptions,
     context: &mut Context,
-) -> Result<Text> {
+) -> weavon_core::Result<Text> {
     let mut options = options.clone();
     options.extensions = dialect.extensions();
     crate::write_dialect(
@@ -158,7 +159,7 @@ impl W<'_> {
                 let fence = ":".repeat((inner + 1).max(3));
                 self.callout_fence = self.callout_fence.max(fence.len());
                 let label = title.map_or_else(String::new, |title| {
-                    format!("[{}]", self.escape_text(&title))
+                    weavon_ast::join_text!("[", self.escape_text(&title), "]")
                 });
                 literal(format!("{fence}{kind}{label}"))
                     + blankline()
@@ -174,7 +175,7 @@ impl W<'_> {
                     CalloutCollapse::Closed => "???",
                 };
                 let title = title.map_or_else(String::new, |title| {
-                    format!(" \"{}\"", title.replace('"', "&quot;"))
+                    weavon_ast::join_text!(" \"", title.replace('"', "&quot;"), "\"")
                 });
                 let header = literal(format!("{marker} {kind}{title}"));
                 if body.is_empty() {
@@ -185,7 +186,11 @@ impl W<'_> {
             }
             SsgDialect::Hugo => {
                 let title = title.map_or_else(String::new, |title| {
-                    format!(" \"{}\"", title.replace('\\', "\\\\").replace('"', "\\\""))
+                    weavon_ast::join_text!(
+                        " \"",
+                        title.replace('\\', "\\\\").replace('"', "\\\""),
+                        "\""
+                    )
                 });
                 literal(format!("{{{{% notice {kind}{title} %}}}}"))
                     + cr()
@@ -221,9 +226,10 @@ impl W<'_> {
         }
         let text = body.render(None);
         let fence = "`".repeat((longest_run(&text, '`') + 1).max(3));
-        let mut doc = literal(format!("{fence}{header}"));
+        let mut doc = literal(weavon_ast::join_text!(fence, header));
         if !classes.is_empty() {
-            doc += cr() + literal(format!(":class: {}", classes.join(" "))) + blankline();
+            doc +=
+                cr() + literal(weavon_ast::join_text!(":class: ", classes.join(" "))) + blankline();
         } else {
             doc += cr();
         }

@@ -15,6 +15,8 @@ fn native_host_generates_random_bytes() {
     assert_eq!(first.len(), 33);
     assert_eq!(second.len(), 33);
     assert_ne!(first, second);
+    assert_ne!(first, [0; 33]);
+    assert_ne!(second, [0; 33]);
 }
 
 #[test]
@@ -662,7 +664,9 @@ fn restricted_limits_without_an_xml_limit_get_the_restricted_xml_limit() {
         context.conversion_limits().max_xml_memory,
         ConversionLimits::restricted().max_xml_memory
     );
+    assert!(context.limits.is_restricted());
     context.limits.max_input_size = Limits::default().max_input_size;
+    assert!(!context.limits.is_restricted());
     assert_eq!(
         context.conversion_limits().max_xml_memory,
         ConversionLimits::default().max_xml_memory
@@ -1777,6 +1781,16 @@ fn open_regular_nofollow_reads_regular_and_rejects_dir_and_symlink() {
             io::ErrorKind::InvalidInput
         );
     }
+    #[cfg(windows)]
+    {
+        let link = dir.join("link.txt");
+        if std::os::windows::fs::symlink_file(&file, &link).is_ok() {
+            assert_eq!(
+                super::open_regular_nofollow(&link).unwrap_err().kind(),
+                io::ErrorKind::PermissionDenied
+            );
+        }
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1853,6 +1867,31 @@ fn a_cancel_token_stops_the_template_renders() {
             .template_body(&template, &mut fields, None)
             .is_none()
     );
+}
+
+#[test]
+fn the_layout_stop_follows_the_cancel_token() {
+    use weavon_layout::{Parts, literal, space};
+    let mut context = Context::pure();
+    assert!(context.layout_stop().is_none());
+    let token = crate::CancelToken::new();
+    context.set_cancel_token(Some(token.clone()));
+    let stop = || context.layout_stop().expect("a token gives a stop");
+    assert!(!stop().step());
+    let template =
+        weavon_templates::Template::compile("t", "<$body$>", 16, &mut |_| Err::<String, ()>(()))
+            .expect("the template compiles");
+    let mut fields = weavon_templates::Context::new();
+    let mut body = context
+        .template_body(&template, &mut fields, Some(40))
+        .expect("the template has one body");
+    body.push(literal("before"));
+    token.cancel();
+    assert!(stop().step());
+    for i in 0..4_000 {
+        body.push(literal(format!("w{i}")) + space());
+    }
+    assert_eq!(context.finish_template_body(body), Err(Error::Cancelled));
 }
 
 #[test]

@@ -1,6 +1,8 @@
 use std::io::{ErrorKind, Read};
 use std::path::Path;
 use std::rc::Rc;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::{IntoText, text_from};
 
 use flate2::read::GzDecoder;
 use weavon_archive::media::{base64_decode_lenient, decode_percent_bytes};
@@ -65,7 +67,7 @@ impl<'a> Fetcher<'a> {
             return Ok(Fetched::Unchanged);
         }
         let hint = hint.filter(|value| !value.is_empty());
-        let key = (hint.map(Text::new), Text::new(url));
+        let key = (hint.map(Text::new), text_from(url));
         if let Some((_, result)) = self.cache.iter().find(|(k, _)| k == &key) {
             return Ok(result.clone());
         }
@@ -81,8 +83,10 @@ impl<'a> Fetcher<'a> {
     }
 
     pub(crate) fn warning(&mut self, url: &str, detail: &str) {
-        self.context
-            .report(LogMessage::CouldNotFetchResource(url.into(), detail.into()));
+        self.context.report(LogMessage::CouldNotFetchResource(
+            url.into_text(),
+            detail.into_text(),
+        ));
     }
 
     fn failed(&mut self, url: &str, detail: &str) -> Result<Fetched> {
@@ -132,7 +136,7 @@ impl<'a> Fetcher<'a> {
             .context
             .media
             .get(url)
-            .map(|item| (Text::from(url), item))
+            .map(|item| (text_from(url), item))
             .or_else(|| self.context.media.get(&key).map(|item| (key.clone(), item)));
         if let Some((media_key, item)) = found {
             if item.contents.len() > self.read_limit(&media_key) {
@@ -145,7 +149,7 @@ impl<'a> Fetcher<'a> {
                 &media_key,
                 mime,
                 contents,
-                Base::MediaBag(directory(&media_key).into()),
+                Base::MediaBag(directory(&media_key).into_text()),
                 media_key.clone(),
             );
         }
@@ -186,7 +190,7 @@ impl<'a> Fetcher<'a> {
                 .as_deref()
                 .and_then(scheme_parts)
                 .map_or("http", |(scheme, _)| scheme);
-            return self.http(&format!("{scheme}:{url}"), hint);
+            return self.http(&weavon_ast::join_text!(scheme, ":", url), hint);
         }
         if let Some(resolved) =
             weavon_core::resolve_resource_url(self.context.state.source_url.as_deref(), url)
@@ -227,10 +231,10 @@ impl<'a> Fetcher<'a> {
             return self.failed(url, SIZE_LIMIT);
         };
         Ok(Fetched::Item(Rc::new(Resource {
-            mime: mime.into(),
+            mime: mime.into_text(),
             bytes,
             base: Base::Document,
-            import_key: url.into(),
+            import_key: url.into_text(),
         })))
     }
 
@@ -240,7 +244,7 @@ impl<'a> Fetcher<'a> {
         if self.host().is_sandboxed() {
             return self.failed(url, "");
         }
-        self.context.report(LogMessage::Fetching(url.into()));
+        self.context.report(LogMessage::Fetching(url.into_text()));
         let request_url = url.split('#').next().unwrap_or(url);
         let Some((_, path)) = http_parts(request_url) else {
             return self.invalid_url(url, "URL must be absolute");
@@ -251,18 +255,18 @@ impl<'a> Fetcher<'a> {
             .any(|(name, _)| name.eq_ignore_ascii_case("user-agent"))
         {
             headers.push((
-                "User-Agent".into(),
-                format!("pandoc/{}", weavon_core::PANDOC_VERSION).into(),
+                "User-Agent".into_text(),
+                weavon_ast::join_text!("pandoc/", weavon_core::PANDOC_VERSION).into_text(),
             ));
         }
         match self.host().fetch_url(request_url, &headers) {
             Ok((bytes, mime)) => self.finish(
                 url,
                 path_part(path),
-                mime.unwrap_or_else(|| fallback_mime(hint).into()),
+                mime.unwrap_or_else(|| fallback_mime(hint).into_text()),
                 bytes,
-                Base::Url(request_url.into()),
-                request_url.into(),
+                Base::Url(request_url.into_text()),
+                request_url.into_text(),
             ),
             Err(Error::Http { message, .. }) => self.failed(url, &message),
             Err(error) => self.failed(url, &error.to_string()),
@@ -280,8 +284,10 @@ impl<'a> Fetcher<'a> {
         let limit = self.read_limit(path);
         match self.host().read_file_limited(path, limit) {
             Ok(bytes) => {
-                self.context
-                    .report(LogMessage::LoadedResource(path.into(), path.into()));
+                self.context.report(LogMessage::LoadedResource(
+                    path.into_text(),
+                    path.into_text(),
+                ));
                 self.local_item(path, path, hint, bytes)
             }
             Err(error) if error.kind() == ErrorKind::FileTooLarge => self.failed(path, SIZE_LIMIT),
@@ -319,7 +325,7 @@ impl<'a> Fetcher<'a> {
                         path.to_owned()
                     } else {
                         let dir = dir.trim_end_matches('/');
-                        format!("{dir}/{path}")
+                        weavon_ast::join_text!(dir, "/", path)
                     }
                 })
                 .collect()
@@ -330,8 +336,8 @@ impl<'a> Fetcher<'a> {
             match self.host().read_file_limited(&candidate, limit) {
                 Ok(bytes) => {
                     self.context.report(LogMessage::LoadedResource(
-                        Text::new(path),
-                        Text::new(&candidate),
+                        text_from(path),
+                        text_from(&candidate),
                     ));
                     return self.local_item(url, path, hint, bytes).map(Some);
                 }
@@ -365,9 +371,9 @@ impl<'a> Fetcher<'a> {
         self.finish(
             url,
             path,
-            mime.into(),
+            mime.into_text(),
             bytes,
-            Base::Path(directory(path_part(url)).into()),
+            Base::Path(directory(path_part(url)).into_text()),
             path_key(path),
         )
     }
@@ -429,7 +435,7 @@ impl<'a> Fetcher<'a> {
 }
 
 fn embed_size_error() -> Error {
-    Error::App("The embedded resources exceed the size limit.".into())
+    Error::App("The embedded resources exceed the size limit.".into_text())
 }
 
 pub(crate) fn scheme_parts(url: &str) -> Option<(&str, &str)> {
@@ -455,7 +461,7 @@ pub(crate) fn http_parts(url: &str) -> Option<(&str, &str)> {
     if end == 0 {
         return None;
     }
-    Some((&url[..scheme.len() + 3 + end], &authority[end..]))
+    Some((url.at(..scheme.len() + 3 + end), authority.at(end..)))
 }
 
 fn fallback_mime(hint: Option<&str>) -> &str {
@@ -487,8 +493,8 @@ fn path_key(path: &str) -> Text {
         }
     }
     if path.starts_with('/') {
-        format!("/{}", keys.join("/")).into()
+        weavon_ast::join_text!("/", keys.join("/")).into_text()
     } else {
-        keys.join("/").into()
+        keys.join("/").into_text()
     }
 }

@@ -1,6 +1,9 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
+use weavon_ast::slicing::EditExt as _;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::IntoText as _;
 
 use crate::CrateResult as Result;
 use weavon_archive::media::{image_size_and_mime, sanitize_media_path};
@@ -336,7 +339,7 @@ impl SlideReader<'_, '_> {
                         column_indices.push((slot, idx));
                         idx
                     };
-                &mut columns[index]
+                columns.at_mut(index)
             } else {
                 &mut *output
             };
@@ -375,7 +378,7 @@ impl SlideReader<'_, '_> {
             }
         }
         if let Some(position) = column_position {
-            output.insert(
+            output.insert_at(
                 position,
                 Block::div(
                     Attr::new("", vec![weavon_core::shared::text_from("columns")], vec![]),
@@ -433,14 +436,19 @@ impl SlideReader<'_, '_> {
             self.media.push((part, name.to_string()));
             name.into_string()
         };
-        let title = shape
+        let properties = shape
             .child(P, "nvPicPr")
-            .and_then(|props| props.child(P, "cNvPr"))
+            .and_then(|props| props.child(P, "cNvPr"));
+        let title = properties
             .and_then(|props| props.attr_unqualified("name"))
             .unwrap_or_default();
+        let alt = properties
+            .and_then(|props| props.attr_unqualified("descr"))
+            .filter(|text| !text.is_empty())
+            .map_or_else(Vec::new, |text| vec![Inline::Str(text.into_text())]);
         Ok(Some(Inline::image(
             Attr::default(),
-            Vec::new(),
+            alt,
             Target::new(url, title),
         )))
     }
@@ -490,6 +498,15 @@ impl SlideReader<'_, '_> {
         }
         let mut block = table(width, rows);
         if self.native
+            && let Some(properties) = element.child(A, "tblPr")
+            && !matches!(properties.attr_unqualified("firstRow"), Some("1" | "true"))
+            && let Block::Table(table) = &mut block
+            && let Some(body) = table.bodies.first_mut()
+            && let Some(row) = table.head.rows.pop()
+        {
+            body.body.insert(0, row);
+        }
+        if self.native
             && let Block::Table(value) = &mut block
             && let Some(grid) = element.child(A, "tblGrid")
         {
@@ -535,7 +552,7 @@ impl SlideReader<'_, '_> {
                 .to_owned(),
             None => String::new(),
         };
-        let mut text: Vec<(&str, String)> = Vec::new();
+        let mut text: Vec<(&str, Vec<Inline>)> = Vec::new();
         let mut root = None;
         if let Some(list) = doc.root.child(DGM, "ptLst") {
             for pt in list.children_ns(DGM, "pt") {
@@ -546,7 +563,7 @@ impl SlideReader<'_, '_> {
                     "doc" => root = Some(id),
                     "node" => {
                         if let Some(body) = pt.child(DGM, "t") {
-                            let val = body_text(body);
+                            let val = body_words(body);
                             if let Some((_, slot)) = text.iter_mut().find(|(k, _)| *k == id) {
                                 *slot = val;
                             } else {
@@ -589,6 +606,12 @@ impl SlideReader<'_, '_> {
                     continue;
                 }
                 seen.push(id);
+                let words = |id| {
+                    text.iter()
+                        .find(|&&(k, _)| k == id)
+                        .map_or(&[][..], |(_, words)| words.as_slice())
+                };
+                let mut has_children = false;
                 let mut items = Vec::new();
                 if let Some((_, sub_children)) = children.iter().find(|&&(k, _)| k == id) {
                     for &child_id in sub_children {
@@ -596,20 +619,19 @@ impl SlideReader<'_, '_> {
                             continue;
                         }
                         seen.push(child_id);
-                        if let Some((_, val)) = text.iter().find(|&&(k, _)| k == child_id) {
-                            items.push(vec![Block::Plain(vec![Inline::Str(
-                                weavon_core::shared::text_owned(val.clone()),
-                            )])]);
+                        has_children = true;
+                        let item = words(child_id);
+                        if !item.is_empty() {
+                            items.push(vec![Block::Plain(item.to_vec())]);
                         }
                     }
                 }
-                if !self.native && items.is_empty() {
+                let title = words(id);
+                if !self.native && (!has_children || title.is_empty()) {
                     continue;
                 }
-                if let Some((_, title)) = text.iter().find(|&&(k, _)| k == id) {
-                    blocks.push(Block::Para(vec![Inline::Strong(vec![Inline::Str(
-                        weavon_core::shared::text_owned(title.clone()),
-                    )])]));
+                if !title.is_empty() {
+                    blocks.push(Block::Para(vec![Inline::Strong(title.to_vec())]));
                 }
                 if !items.is_empty() {
                     blocks.push(Block::BulletList(items));
@@ -634,18 +656,31 @@ impl SlideReader<'_, '_> {
 }
 
 fn paragraph_text(para: &XmlElement) -> String {
-    para.children_ns(A, "r")
-        .filter_map(|run| run.child(A, "t"))
-        .map(XmlElement::text)
-        .collect::<Vec<_>>()
-        .join(" ")
+    let mut text = String::new();
+    for child in para
+        .elements()
+        .filter(|el| el.name.ns.as_deref() == Some(A))
+    {
+        weavon_ast::match_name! { child.name.local.as_str(),
+            "r" | "fld" => {
+                if let Some(run) = child.child(A, "t") {
+                    text.push_str(&run.text());
+                }
+            },
+            "br" => text.push('\n'),
+            _ => {}
+        }
+    }
+    text
 }
 
-fn body_text(body: &XmlElement) -> String {
-    body.children_ns(A, "p")
+fn body_words(body: &XmlElement) -> Vec<Inline> {
+    let text = body
+        .children_ns(A, "p")
         .map(paragraph_text)
         .collect::<Vec<_>>()
-        .join(" ")
+        .join(" ");
+    weavon_core::shared::ascii_words_to_inlines(&text)
 }
 
 fn cell_span(cell: &XmlElement, name: &str, limit: usize) -> i64 {
@@ -657,7 +692,7 @@ fn cell_span(cell: &XmlElement, name: &str, limit: usize) -> i64 {
 }
 
 fn placeholder(shape: &XmlElement) -> Option<&XmlElement> {
-    let properties = match shape.name.local.as_str() {
+    let properties = weavon_ast::match_name! { shape.name.local.as_str(),
         "sp" => "nvSpPr",
         "pic" => "nvPicPr",
         "graphicFrame" => "nvGraphicFramePr",

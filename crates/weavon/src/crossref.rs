@@ -20,6 +20,8 @@
 //! `lstPrefix`, `secPrefix` and `eqnIndexTemplate` (default `($$i$$)`).
 
 use std::collections::BTreeMap;
+use weavon_ast::slicing::EditExt as _;
+use weavon_core::shared::IntoText;
 
 use weavon_ast::{
     Attr, Block, Caption, Citation, CitationMode, Inline, MathType, Meta, MetaValue, Pandoc, Target,
@@ -85,7 +87,7 @@ pub enum CrossrefKind {
 impl CrossrefKind {
     /// Parses a lowercase cross-reference prefix (`fig`, `tbl`, `eq`, `lst`, `sec`).
     pub fn from_prefix(prefix: &str) -> Option<CrossrefKind> {
-        Some(match prefix {
+        Some(weavon_ast::match_name! { prefix,
             "fig" => CrossrefKind::Figure,
             "tbl" => CrossrefKind::Table,
             "eq" => CrossrefKind::Equation,
@@ -217,10 +219,10 @@ pub fn crossref_cache_key(
         .field_bool("number_sections", options.number_sections)
         .field_str("eq_template", &words.eq_template);
     for (idx, title) in words.titles.iter().enumerate() {
-        builder = builder.field_str(&format!("title_{idx}"), title);
+        builder = builder.field_str(&weavon_ast::join_text!("title_", idx), title);
     }
     for (idx, prefix) in words.prefixes.iter().enumerate() {
-        builder = builder.field_str(&format!("prefix_{idx}"), prefix);
+        builder = builder.field_str(&weavon_ast::join_text!("prefix_", idx), prefix);
     }
     if let Some(extra) = extra_dep_hash {
         builder = builder.field_str("extra_deps", extra);
@@ -340,7 +342,7 @@ pub fn resolve_crossrefs_with_cache(
         context.emit_diagnostic(
             Diagnostic::warning(
                 "W_CROSSREF_UNRESOLVED",
-                format!("the cross-reference @{id} has no target"),
+                weavon_ast::join_text!("the cross-reference @", id, " has no target"),
             )
             .with_help(format!(
                 "add the label {{#{id}}} to a figure, table, equation, listing or heading"
@@ -384,7 +386,7 @@ impl Numbering<'_> {
             Kind::Section => {}
         }
         if self.options.chapters && self.chapter > 0 {
-            format!("{}.{}", self.chapter, counter)
+            weavon_ast::join_text!(self.chapter, ".", counter)
         } else {
             counter.to_string()
         }
@@ -413,7 +415,7 @@ impl Numbering<'_> {
         while let Some(block) = blocks.get_mut(index) {
             let inserted = self.block(block);
             if let Some(caption) = inserted {
-                blocks.insert(index, caption);
+                blocks.insert_at(index, caption);
                 index += 1;
             }
             index += 1;
@@ -434,7 +436,7 @@ impl Numbering<'_> {
                 if let Some(id) = id {
                     let number = self.next_for(Kind::Figure, &id);
                     let title = self.words.titles[Kind::Figure.index()].clone();
-                    prepend_caption(caption, &format!("{title} {number}:"));
+                    prepend_caption(caption, &weavon_ast::join_text!(title, " ", number, ":"));
                     self.add(&id, Kind::Figure, number, String::new());
                 }
             }
@@ -446,7 +448,7 @@ impl Numbering<'_> {
                     let id = attr.id.clone();
                     let number = self.next_for(Kind::Figure, &id);
                     let title = self.words.titles[Kind::Figure.index()].clone();
-                    prepend_inlines(alt, &format!("{title} {number}:"));
+                    prepend_inlines(alt, &weavon_ast::join_text!(title, " ", number, ":"));
                     self.add(&id, Kind::Figure, number, String::new());
                 } else {
                     self.equations(inlines);
@@ -459,7 +461,10 @@ impl Numbering<'_> {
                     let id = table.attr.id.clone();
                     let number = self.next_for(Kind::Table, &id);
                     let title = self.words.titles[Kind::Table.index()].clone();
-                    prepend_caption(&mut table.caption, &format!("{title} {number}:"));
+                    prepend_caption(
+                        &mut table.caption,
+                        &weavon_ast::join_text!(title, " ", number, ":"),
+                    );
                     self.add(&id, Kind::Table, number, String::new());
                 }
             }
@@ -472,7 +477,10 @@ impl Numbering<'_> {
                     let id = attr.id.clone();
                     let number = self.next_for(Kind::Table, &id);
                     let title = self.words.titles[Kind::Table.index()].clone();
-                    prepend_caption(&mut table.caption, &format!("{title} {number}:"));
+                    prepend_caption(
+                        &mut table.caption,
+                        &weavon_ast::join_text!(title, " ", number, ":"),
+                    );
                     self.add(&id, Kind::Table, number, String::new());
                     return None;
                 }
@@ -493,7 +501,8 @@ impl Numbering<'_> {
                 self.add(&id, Kind::Listing, number.clone(), String::new());
                 if let Some(caption) = caption {
                     let title = &self.words.titles[Kind::Listing.index()];
-                    let mut inlines = vec![Inline::Str(format!("{title}\u{a0}{number}:").into())];
+                    let mut inlines =
+                        vec![Inline::Str(format!("{title}\u{a0}{number}:").into_text())];
                     inlines.push(Inline::Space);
                     inlines.push(Inline::Str(caption));
                     return Some(Block::Para(inlines));
@@ -560,10 +569,10 @@ impl Numbering<'_> {
                 Inline::Math(MathType::DisplayMath, _) => {
                     if let Some((id, end)) = equation_label(inlines, index + 1) {
                         inlines.drain(index + 1..end);
-                        let math = inlines.remove(index);
+                        let math = inlines.remove_at(index);
                         let mut children = vec![math];
                         let number = self.label_math(&mut children, &id);
-                        inlines.insert(
+                        inlines.insert_at(
                             index,
                             Inline::span(Attr::new(id.clone(), vec![], vec![]), children),
                         );
@@ -671,7 +680,7 @@ fn take_caption_label(caption: &mut Caption, prefix: &str, attr: &mut Attr) {
 fn prepend_caption(caption: &mut Caption, label: &str) {
     match caption.long.first_mut() {
         Some(Block::Plain(inlines) | Block::Para(inlines)) => prepend_inlines(inlines, label),
-        _ => caption.long.insert(
+        _ => caption.long.insert_at(
             0,
             Block::Plain(vec![Inline::Str(weavon_core::shared::text_from(label))]),
         ),
@@ -873,8 +882,8 @@ impl Resolver<'_> {
         }
         out.push(Inline::link(
             Attr::default(),
-            vec![Inline::Str(text.into())],
-            Target::new(format!("#{target}"), ""),
+            vec![Inline::Str(text.into_text())],
+            Target::new(weavon_ast::join_text!("#", target), ""),
         ));
         out.extend(citation.suffix.iter().cloned());
         Some(out)

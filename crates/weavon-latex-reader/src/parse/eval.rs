@@ -1,6 +1,8 @@
 //! Arithmetic in LaTeX evaluator commands.
 
 use weavon_ast::Text;
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::IntoText;
 
 pub(super) fn evaluate(input: &str, integer: bool) -> Option<Text> {
     let mut expr = Expression {
@@ -12,7 +14,7 @@ pub(super) fn evaluate(input: &str, integer: bool) -> Option<Text> {
         return None;
     }
     if value == 0.0 {
-        return Some("0".into());
+        return Some("0".into_text());
     }
     if integer {
         let mut out = Text::default();
@@ -75,7 +77,7 @@ impl Expression<'_> {
             if precedence < min_precedence {
                 break;
             }
-            self.rest = &self.rest[op.len()..];
+            self.rest = self.rest.at(op.len()..);
             let right = self.parse(precedence + u8::from(precedence != 4), depth + 1)?;
             left = match op {
                 "+" => left + right,
@@ -97,7 +99,8 @@ impl Expression<'_> {
         let bytes = self.rest.as_bytes();
         let mut end = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
         if !self.integer && bytes.get(end) == Some(&b'.') {
-            end += 1 + bytes[end + 1..]
+            end += 1 + bytes
+                .at(end + 1..)
                 .iter()
                 .take_while(|b| b.is_ascii_digit())
                 .count();
@@ -105,7 +108,8 @@ impl Expression<'_> {
         if !self.integer && matches!(bytes.get(end), Some(b'e' | b'E')) {
             end += 1;
             end += usize::from(matches!(bytes.get(end), Some(b'+' | b'-')));
-            end += bytes[end..]
+            end += bytes
+                .at(end..)
                 .iter()
                 .take_while(|b| b.is_ascii_digit())
                 .count();
@@ -128,7 +132,7 @@ impl Expression<'_> {
             .count();
         let (name, rest) = self.rest.split_at(end);
         self.rest = rest;
-        match name {
+        weavon_ast::match_name! { name,
             "pi" => return Some(std::f64::consts::PI),
             "inf" | "nan" | "" => return None,
             _ => {}

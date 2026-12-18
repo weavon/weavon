@@ -1,6 +1,9 @@
-//! SHA-512 of FIPS 180-4, the hash function of Ed25519.
+//! SHA-512 of FIPS 180-4, the hash function of Ed25519, and SHA-384. SHA-384
+//! is SHA-512 with other initial values and a shorter digest.
 
 use std::hint::black_box;
+use weavon_ast::slicing::CopyExt as _;
+use weavon_ast::slicing::SliceExt as _;
 
 const K: [u64; 80] = [
     0x428a2f98d728ae22,
@@ -96,6 +99,34 @@ const INITIAL: [u64; 8] = [
     0x5be0cd19137e2179,
 ];
 
+/// The initial hash value of SHA-384 (FIPS 180-4, 5.3.4).
+const INITIAL_384: [u64; 8] = [
+    0xcbbb9d5dc1059ed8,
+    0x629a292a367cd507,
+    0x9159015a3070dd17,
+    0x152fecd8f70e5939,
+    0x67332667ffc00b31,
+    0x8eb44a8768581511,
+    0xdb0c2e0d64f98fa7,
+    0x47b5481dbefa4fa4,
+];
+
+/// Returns the SHA-384 digest of `data`.
+///
+/// ```
+/// let digest = weavon_core::pack::sha384(b"abc");
+/// assert_eq!(digest[..4], [0xcb, 0x00, 0x75, 0x3f]);
+/// ```
+pub fn sha384(data: &[u8]) -> [u8; 48] {
+    let mut hasher = Sha512Hasher {
+        state: INITIAL_384,
+        ..Sha512Hasher::new()
+    };
+    hasher.update(data);
+    let digest = hasher.finish();
+    std::array::from_fn(|index| digest[index])
+}
+
 /// Returns the SHA-512 digest of `data`.
 ///
 /// ```
@@ -142,7 +173,9 @@ impl Sha512Hasher {
         if self.filled > 0 {
             let take = rest.len().min(128 - self.filled);
             let (head, tail) = rest.split_at(take);
-            self.pending[self.filled..self.filled + take].copy_from_slice(head);
+            self.pending
+                .at_mut(self.filled..self.filled + take)
+                .copy_all(head);
             self.filled += take;
             rest = tail;
             if self.filled < 128 {
@@ -155,7 +188,7 @@ impl Sha512Hasher {
         for block in blocks {
             compress(&mut self.state, block);
         }
-        self.pending[..tail.len()].copy_from_slice(tail);
+        self.pending.at_mut(..tail.len()).copy_all(tail);
         self.filled = tail.len();
     }
 
@@ -163,13 +196,15 @@ impl Sha512Hasher {
     pub fn finish(mut self) -> [u8; 64] {
         let bit_length = self.length.wrapping_mul(8);
         let filled = self.filled;
-        self.pending[filled] = 0x80;
-        self.pending[filled + 1..].fill(0);
+        *self.pending.at_mut(filled) = 0x80;
+        self.pending.at_mut(filled + 1..).fill(0);
         if filled >= 112 {
             compress(&mut self.state, &self.pending);
             self.pending = [0u8; 128];
         }
-        self.pending[112..].copy_from_slice(&bit_length.to_be_bytes());
+        self.pending
+            .at_mut(112..)
+            .copy_all(&bit_length.to_be_bytes());
         compress(&mut self.state, &self.pending);
         let mut digest = [0u8; 64];
         for (bytes, word) in digest.as_chunks_mut::<8>().0.iter_mut().zip(self.state) {
@@ -224,7 +259,7 @@ fn compress(state: &mut [u64; 8], block: &[u8; 128]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Sha512Hasher, sha512};
+    use super::{Sha512Hasher, sha384, sha512};
 
     fn hex(bytes: &[u8]) -> String {
         bytes.iter().map(|byte| format!("{byte:02x}")).collect()
@@ -254,6 +289,28 @@ mod tests {
             hex(&sha512(&vec![b'a'; 1_000_000])),
             "e718483d0ce769644e2e42c7bc15b4638e1f98b13b2044285632a803afa973eb\
              de0ff244877ea60a4cb0432ce577c31beb009c5c2c49aa2e4eadb217ad8cc09b"
+        );
+    }
+
+    #[test]
+    fn sha384_gives_the_fips_180_4_example_digests() {
+        assert_eq!(
+            hex(&sha384(b"")),
+            "38b060a751ac96384cd9327eb1b1e36a21fdb71114be0743\
+             4c0cc7bf63f6e1da274edebfe76f65fbd51ad2f14898b95b"
+        );
+        assert_eq!(
+            hex(&sha384(b"abc")),
+            "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded163\
+             1a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7"
+        );
+        assert_eq!(
+            hex(&sha384(
+                b"abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmn\
+                  hijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"
+            )),
+            "09330c33f71147e83d192fc782cd1b4753111b173b3b05d2\
+             2fa08086e3b0f712fcc7c71a557e2db966c3e9fa91746039"
         );
     }
 

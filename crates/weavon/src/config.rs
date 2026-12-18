@@ -30,6 +30,7 @@
 //! value, for `--print-config`.
 
 use std::collections::BTreeMap;
+use weavon_core::shared::IntoText;
 
 use weavon_core::shared::is_scheme_url as is_url;
 use weavon_core::{Error, Host, PathKind, did_you_mean};
@@ -118,8 +119,10 @@ impl ProjectFile {
             .read_regular_file(path, Some(MAX_CONFIG_BYTES))
             .map_err(|error| {
                 let text = error.to_string();
-                let reason = text.strip_prefix(&format!("{path}: ")).unwrap_or(&text);
-                Error::Option(format!("{path}: {reason}").into())
+                let reason = text
+                    .strip_prefix(&weavon_ast::join_text!(path, ": "))
+                    .unwrap_or(&text);
+                Error::Option(weavon_ast::join_text!(path, ": ", reason).into_text())
             })?;
         Ok(ProjectFile {
             path: path.to_owned(),
@@ -553,7 +556,7 @@ pub fn discover_config(start_dir: &str, host: &mut dyn Host) -> Discovery {
             host.path_kind(&git, false),
             Ok(PathKind::Directory | PathKind::File | PathKind::SymbolicLink)
         ) || home.as_deref() == Some(join_path("", &dir).as_str())
-            || matches!(dir.as_str(), "/" | "" | "." | "..")
+            || weavon_ast::is_name!(dir.as_str(), "/" | "" | "." | "..")
             || dir.ends_with("/..")
         {
             break None;
@@ -612,17 +615,18 @@ fn parse_project_text(
     bytes: &[u8],
     profile: Option<&str>,
 ) -> weavon_core::Result<ExtendedConfig> {
-    let text = std::str::from_utf8(bytes)
-        .map_err(|_| Error::Option(format!("{path}: the file is not valid UTF-8").into()))?;
+    let text = std::str::from_utf8(bytes).map_err(|_| {
+        Error::Option(weavon_ast::join_text!(path, ": the file is not valid UTF-8").into_text())
+    })?;
     let root = weavon_yaml::parse_single(text, weavon_yaml::Limits::default())
-        .map_err(|error| Error::Option(error.in_file(path).into()))?;
+        .map_err(|error| Error::Option(error.in_file(path).into_text()))?;
     if let Some((line, control)) = control_character(&root, false) {
         return Err(Error::Option(
             format!(
                 "{path}: line {line}: the file has the control character U+{:04X}",
                 u32::from(control)
             )
-            .into(),
+            .into_text(),
         ));
     }
     let mut config = ExtendedConfig::from(ResolvedConfig {
@@ -634,7 +638,8 @@ fn parse_project_text(
         Kind::Scalar { text, .. } if text.trim().is_empty() => &[],
         _ => {
             return Err(Error::Option(
-                format!("{path}: the project file must be a YAML mapping").into(),
+                weavon_ast::join_text!(path, ": the project file must be a YAML mapping")
+                    .into_text(),
             ));
         }
     };
@@ -664,16 +669,16 @@ fn parse_project_text(
             .ok()
             .map(|idx| &profiles[idx])
         else {
-            let mut message = format!("{path}: unknown profile '{name}'");
+            let mut message = weavon_ast::join_text!(path, ": unknown profile '", name, "'");
             if let Some(near) = did_you_mean(name, profiles.iter().map(|(k, _)| k.as_str())) {
-                message.push_str(&format!(". Did you mean '{near}'?"));
+                message.push_str(&weavon_ast::join_text!(". Did you mean '", near, "'?"));
             } else if !profiles.is_empty() {
-                message.push_str(&format!(
-                    ". The profiles are: {}",
+                message.push_str(&weavon_ast::join_text!(
+                    ". The profiles are: ",
                     config.base.available_profiles.join(", ")
                 ));
             }
-            return Err(Error::Option(message.into()));
+            return Err(Error::Option(message.into_text()));
         };
         let origin = ConfigOrigin::Profile {
             file: path.to_owned(),
@@ -693,9 +698,13 @@ fn parse_project_text(
             }
             Kind::Scalar { text, .. } if text.trim().is_empty() => {}
             _ => {
-                return Err(
-                    type_error(path, &format!("profiles.{name}"), body, "a mapping").into(),
-                );
+                return Err(type_error(
+                    path,
+                    &weavon_ast::join_text!("profiles.", name),
+                    body,
+                    "a mapping",
+                )
+                .into());
             }
         }
     }
@@ -713,7 +722,7 @@ fn resolve_paths(config: &mut ResolvedConfig, dir: &str, host: &mut dyn Host) {
         if value.contains(['/', '\\']) {
             resolve(value);
             if !value.contains(['/', '\\']) {
-                *value = format!("./{value}");
+                *value = weavon_ast::join_text!("./", value);
             }
         } else if !value.is_empty() && host.file_exists(&join_path(dir, value)) {
             *value = join_path(dir, value);
@@ -725,7 +734,7 @@ fn resolve_paths(config: &mut ResolvedConfig, dir: &str, host: &mut dyn Host) {
             let (name, changes) = spec.split_at(name_len);
             let mut name = name.to_owned();
             script(&mut name);
-            *spec = format!("{name}{changes}");
+            *spec = weavon_ast::join_text!(name, changes);
         }
     }
     if let Some(program) = &mut config.pdf_engine
@@ -785,13 +794,14 @@ pub fn format_extended_config(extended: &ExtendedConfig) -> String {
     let cfg = &extended.base;
     let mut out = String::new();
     match &cfg.config_path {
-        Some(path) => out.push_str(&format!("# project file: {path}\n")),
+        Some(path) => out.push_str(&weavon_ast::join_text!("# project file: ", path, "\n")),
         None => out.push_str("# project file: none\n"),
     }
     if !cfg.available_profiles.is_empty() {
-        out.push_str(&format!(
-            "# profiles: {}\n",
-            cfg.available_profiles.join(", ")
+        out.push_str(&weavon_ast::join_text!(
+            "# profiles: ",
+            cfg.available_profiles.join(", "),
+            "\n"
         ));
     }
     let origin = |key: &str| {
@@ -877,19 +887,27 @@ pub fn format_extended_config(extended: &ExtendedConfig) -> String {
         if !items.is_empty() {
             out.push_str(&format!("{key}:  # {}\n", origin(key)));
             for item in items {
-                out.push_str(&format!("  - {}\n", yaml_text(item)));
+                out.push_str(&weavon_ast::join_text!("  - ", yaml_text(item), "\n"));
             }
         }
     }
     if !cfg.targets.is_empty() {
-        out.push_str(&format!("targets:  # {}\n", origin("targets")));
+        out.push_str(&weavon_ast::join_text!(
+            "targets:  # ",
+            origin("targets"),
+            "\n"
+        ));
         for target in &cfg.targets {
-            out.push_str(&format!("  - {}\n", yaml_text(&target.format)));
+            out.push_str(&weavon_ast::join_text!(
+                "  - ",
+                yaml_text(&target.format),
+                "\n"
+            ));
         }
     }
     for (key, map) in [("metadata", &cfg.metadata), ("variables", &cfg.variables)] {
         if !map.is_empty() {
-            out.push_str(&format!("{key}:\n"));
+            out.push_str(&weavon_ast::join_text!(key, ":\n"));
             for (name, value) in map {
                 out.push_str(&format!(
                     "  {}: {}  # {}\n",

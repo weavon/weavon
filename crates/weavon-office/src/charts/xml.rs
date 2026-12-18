@@ -38,7 +38,7 @@ pub(crate) fn top_left() -> Option<Cell> {
 }
 
 pub(crate) fn rel_type(kind: &str) -> String {
-    format!("{REL_NS}/{kind}")
+    weavon_ast::join_text!(REL_NS, "/", kind)
 }
 
 /// A formula names a sheet without quotes only when the name cannot read
@@ -56,7 +56,7 @@ pub(crate) fn sheet_ref(name: &str) -> String {
     if plain {
         name.to_owned()
     } else {
-        format!("'{}'", name.replace('\'', "''"))
+        weavon_ast::join_text!("'", name.replace('\'', "''"), "'")
     }
 }
 
@@ -123,6 +123,26 @@ pub(crate) fn place(spec: &ChartSpec, sheet: &str, at: Cell) -> Result<Placed, C
             "The data table has {rows} rows of {cols} cells, so it does not fit on the sheet at {at}"
         )));
     };
+    let layout = if spec.kind.is_categorical() {
+        Layout::SharedFirstColumn
+    } else {
+        Layout::ColumnPairs
+    };
+    Ok(placed(spec, sheet, at, Cell { col, row }, layout))
+}
+
+pub(crate) fn place_columns(spec: &ChartSpec, sheet: &str, from: Cell, to: Cell) -> Placed {
+    placed(spec, sheet, from, to, Layout::SharedFirstColumn)
+}
+
+#[derive(Clone, Copy)]
+enum Layout {
+    SharedFirstColumn,
+    ColumnPairs,
+}
+
+fn placed(spec: &ChartSpec, sheet: &str, from: Cell, to: Cell, layout: Layout) -> Placed {
+    let (c0, r0) = (usize::from(from.col.get()), from.row.get() as usize);
     let letters = |offset: usize| {
         u16::try_from(c0 + offset)
             .ok()
@@ -132,35 +152,37 @@ pub(crate) fn place(spec: &ChartSpec, sheet: &str, at: Cell) -> Result<Placed, C
     };
     let sheet = sheet_ref(sheet);
     let span = |col: &str, count: usize| format!("{sheet}!${col}${}:${col}${}", r0 + 1, r0 + count);
+    let categorical = spec.kind.is_categorical();
     let refs = spec
         .series
         .iter()
         .enumerate()
         .map(|(idx, series)| {
-            if spec.kind.is_categorical() {
-                let col = letters(idx + 1);
-                Refs {
-                    name: format!("{sheet}!${col}${r0}"),
-                    category: span(&letters(0), spec.categories.len()),
-                    x: String::new(),
-                    values: span(&col, spec.categories.len()),
-                }
+            let (first, value) = match layout {
+                Layout::SharedFirstColumn => (0, idx + 1),
+                Layout::ColumnPairs => (2 * idx, 2 * idx + 1),
+            };
+            let (first, value) = (letters(first), letters(value));
+            let count = if categorical {
+                spec.categories.len()
             } else {
-                let (cx, cy) = (letters(2 * idx), letters(2 * idx + 1));
-                Refs {
-                    name: format!("{sheet}!${cy}${r0}"),
-                    category: String::new(),
-                    x: span(&cx, series.values.len()),
-                    values: span(&cy, series.values.len()),
-                }
+                series.values.len()
+            };
+            let first = span(&first, count);
+            let (category, x) = if categorical {
+                (first, String::new())
+            } else {
+                (String::new(), first)
+            };
+            Refs {
+                name: format!("{sheet}!${value}${r0}"),
+                category,
+                x,
+                values: span(&value, count),
             }
         })
         .collect();
-    Ok(Placed {
-        from: at,
-        to: Cell { col, row },
-        refs,
-    })
+    Placed { from, to, refs }
 }
 
 pub(crate) fn table(spec: &ChartSpec) -> Vec<Vec<CellValue>> {
@@ -579,7 +601,7 @@ fn cell_name(col: usize, row: usize) -> String {
         .and_then(ColNo::new)
         .map(|col| col.to_string())
         .unwrap_or_default();
-    format!("{col}{row}")
+    weavon_ast::join_text!(col, row)
 }
 
 fn worksheet(rows: &[Vec<CellValue>]) -> String {
@@ -587,7 +609,7 @@ fn worksheet(rows: &[Vec<CellValue>]) -> String {
     let dimension = if rows.is_empty() || width == 0 {
         "A1".to_owned()
     } else {
-        format!("A1:{}", cell_name(width, rows.len()))
+        weavon_ast::join_text!("A1:", cell_name(width, rows.len()))
     };
     let mut data = String::new();
     for (idx, row) in rows.iter().enumerate() {
@@ -641,7 +663,10 @@ pub(crate) fn workbook(sheet: &str, rows: &[Vec<CellValue>]) -> Result<Vec<u8>, 
             ]),
         ),
         ("xl/worksheets/sheet1.xml", worksheet(rows)),
-        ("xl/styles.xml", format!("{XML_DECLARATION}{STYLES}")),
+        (
+            "xl/styles.xml",
+            weavon_ast::join_text!(XML_DECLARATION, STYLES),
+        ),
     ];
     let mut writer = ArchiveWriter::new();
     for (name, content) in &entries {

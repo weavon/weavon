@@ -1,4 +1,5 @@
 use super::*;
+use weavon_core::shared::text_from;
 
 /// The kind of a list, for the separator between two adjacent lists.
 #[derive(PartialEq, Eq, Clone, Copy)]
@@ -52,7 +53,7 @@ fn to_roman(mut number: i64) -> Text {
     match number {
         0 => return Text::default(),
         1..4000 => {}
-        _ => return Text::from("?"),
+        _ => return text_from("?"),
     }
     for &(value, digits) in TABLE {
         while number >= value {
@@ -74,12 +75,12 @@ fn alpha_number(start: i64, number: i64) -> i64 {
 
 fn to_alpha(number: i64) -> Text {
     if number < 1 {
-        return Text::from("a");
+        return text_from("a");
     }
     // Pandoc counts from `z` back to `a`: 27 is `a` again.
     let index = (number - 1) % 26;
     let mut buf = [0u8; 4];
-    Text::new(char::from(b'a' + u8::try_from(index).unwrap_or(0)).encode_utf8(&mut buf))
+    text_from(char::from(b'a' + u8::try_from(index).unwrap_or(0)).encode_utf8(&mut buf))
 }
 
 impl W<'_> {
@@ -229,11 +230,11 @@ impl W<'_> {
                 }
                 _ => ".",
             };
-            return format!("{number}{delim}");
+            return weavon_ast::join_text!(number, delim);
         }
         let body: Text = match attrs.style {
             ListNumberStyle::DefaultStyle | ListNumberStyle::Decimal | ListNumberStyle::Example => {
-                Text::from(number.to_string())
+                weavon_core::shared::text_owned(number.to_string())
             }
             ListNumberStyle::LowerRoman => to_roman(number),
             ListNumberStyle::UpperRoman => to_roman(number).to_uppercase(),
@@ -241,10 +242,14 @@ impl W<'_> {
             ListNumberStyle::UpperAlpha => to_alpha(alpha_number(start, number)).to_uppercase(),
         };
         match attrs.delim {
-            ListNumberDelim::OneParen => format!("{body})"),
-            ListNumberDelim::TwoParens if self.variant == Variant::Markua => format!("{body})"),
-            ListNumberDelim::TwoParens => format!("({body})"),
-            ListNumberDelim::Period | ListNumberDelim::DefaultDelim => format!("{body}."),
+            ListNumberDelim::OneParen => weavon_ast::join_text!(body, ")"),
+            ListNumberDelim::TwoParens if self.variant == Variant::Markua => {
+                weavon_ast::join_text!(body, ")")
+            }
+            ListNumberDelim::TwoParens => weavon_ast::join_text!("(", body, ")"),
+            ListNumberDelim::Period | ListNumberDelim::DefaultDelim => {
+                weavon_ast::join_text!(body, ".")
+            }
         }
     }
 
@@ -290,7 +295,7 @@ impl W<'_> {
             let marker = if self.plain() {
                 " ".repeat(width)
             } else {
-                format!(":{}", " ".repeat(width - 1))
+                weavon_ast::join_text!(":", " ".repeat(width - 1))
             };
             let mut defs = if tight { empty() } else { blankline() };
             for (index, definition) in definitions.iter().enumerate() {

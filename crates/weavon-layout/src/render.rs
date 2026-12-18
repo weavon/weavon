@@ -5,6 +5,8 @@
 
 use std::borrow::Cow;
 
+use weavon_layout_core::Stop;
+
 use crate::style::Font;
 use crate::width::{char_width, chars_length, is_space, str_length};
 use crate::{Doc, Node};
@@ -33,6 +35,12 @@ impl Attr {
 
 /// One output line of a block.
 pub(crate) type Line = Vec<Attr>;
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct BlockLine {
+    pub(crate) spaces: isize,
+    pub(crate) line: Line,
+}
 
 pub(crate) fn line_length(line: &[Attr]) -> isize {
     chars_length(line.iter().flat_map(|attr| attr.text.chars()))
@@ -220,15 +228,14 @@ impl<'a> State<'a> {
 
     /// Lays out the items. Each nested list is a frame on an explicit
     /// stack, so the nesting depth does not use the call stack.
-    fn render_list(&mut self, items: Vec<Flat<'a>>, deadline: Option<std::time::Instant>) {
-        let mut steps = 0usize;
+    fn render_list(&mut self, items: Vec<Flat<'a>>, stop: &mut Option<Stop>) {
         let mut frames = vec![Frame {
             items,
             next: 0,
             restore: Restore::Nothing,
         }];
         while let Some(frame) = frames.last_mut() {
-            if self.limit_exceeded || expired(deadline, &mut steps) {
+            if self.limit_exceeded || stopped(stop) {
                 self.limit_exceeded = true;
                 break;
             }
@@ -427,17 +434,19 @@ impl<'a> State<'a> {
                         let missing = height.saturating_sub(lines.len());
                         let width = usize::try_from(*columns).unwrap_or(0);
                         let pad = |n| if padding { n } else { 0 };
-                        lines
-                            .iter()
-                            .fold(pad(width.saturating_mul(missing)), |total, line| {
+                        lines.iter().fold(
+                            pad(width.saturating_mul(missing)),
+                            |total, BlockLine { spaces: left, line }| {
+                                let length = left.wrapping_add(line_length(line));
                                 let spaces =
-                                    usize::try_from(columns.wrapping_sub(line_length(line)))
-                                        .unwrap_or(0);
-                                line.iter()
-                                    .fold(total.saturating_add(pad(spaces)), |total, attr| {
-                                        total.saturating_add(attr.text.len())
-                                    })
-                            })
+                                    usize::try_from(columns.wrapping_sub(length)).unwrap_or(0);
+                                let left = usize::try_from(*left).unwrap_or(0);
+                                line.iter().fold(
+                                    total.saturating_add(left).saturating_add(pad(spaces)),
+                                    |total, attr| total.saturating_add(attr.text.len()),
+                                )
+                            },
+                        )
                     }
                     Flat::VFill(width, text) => {
                         let spaces = if padding {
@@ -459,7 +468,22 @@ impl<'a> State<'a> {
             match b {
                 Flat::Block(width, lines) => (
                     *width,
-                    lines.iter().map(|l| (line_length(l), l.clone())).collect(),
+                    lines
+                        .iter()
+                        .map(
+                            |BlockLine {
+                                 spaces: left,
+                                 line: text,
+                             }| {
+                                let mut line = Vec::with_capacity(text.len() + 1);
+                                if *left > 0 {
+                                    line.push(spaces(*left));
+                                }
+                                line.extend_from_slice(text);
+                                (line_length(&line), line)
+                            },
+                        )
+                        .collect(),
                 ),
                 Flat::VFill(width, text) => {
                     let attr = Attr {
@@ -575,7 +599,7 @@ pub(crate) struct Stream {
     remaining_bytes: Option<usize>,
     limit_exceeded: bool,
     line_length: Option<isize>,
-    deadline: Option<std::time::Instant>,
+    stop: Option<Stop>,
     column: isize,
     newlines: usize,
     carry: Vec<Flat<'static>>,
@@ -587,14 +611,14 @@ impl Stream {
     pub(crate) fn new(
         line_length: Option<isize>,
         remaining_bytes: Option<usize>,
-        deadline: Option<std::time::Instant>,
+        stop: Option<Stop>,
     ) -> Stream {
         Stream {
             output: Vec::new(),
             remaining_bytes,
             limit_exceeded: false,
             line_length,
-            deadline,
+            stop,
             column: 0,
             newlines: 2,
             carry: Vec::new(),
@@ -607,8 +631,8 @@ impl Stream {
         self.chomp = true;
     }
 
-    pub(crate) fn set_deadline(&mut self, deadline: Option<std::time::Instant>) {
-        self.deadline = deadline;
+    pub(crate) fn set_stop(&mut self, stop: Option<Stop>) {
+        self.stop = stop;
     }
 
     pub(crate) fn push(&mut self, doc: Doc) {
@@ -625,7 +649,7 @@ impl Stream {
     fn lay_out(&mut self, doc: &Doc, last: bool) {
         let carry = std::mem::take(&mut self.carry);
         let already_joined = carry.len();
-        let Some(list) = flatten(carry, doc, self.deadline) else {
+        let Some(list) = flatten(carry, doc, &mut self.stop) else {
             self.limit_exceeded = true;
             return;
         };
@@ -654,7 +678,7 @@ impl Stream {
             link: None,
             written: 0,
         };
-        state.render_list(list, self.deadline);
+        state.render_list(list, &mut self.stop);
         crate::spend_kept(state.written);
         self.output = state.output;
         self.remaining_bytes = state.remaining_bytes;
@@ -734,20 +758,17 @@ pub(crate) fn prerender(doc: &Doc, line_length: Option<isize>) -> Vec<Attr> {
     layout(doc, line_length, None, None).unwrap_or_default()
 }
 
-fn expired(deadline: Option<std::time::Instant>, steps: &mut usize) -> bool {
-    deadline.is_some_and(|deadline| {
-        *steps = steps.wrapping_add(1);
-        *steps % 256 == 1 && std::time::Instant::now() >= deadline
-    })
+fn stopped(stop: &mut Option<Stop>) -> bool {
+    stop.as_mut().is_some_and(Stop::step)
 }
 
 fn layout(
     doc: &Doc,
     line_length: Option<isize>,
     remaining_bytes: Option<usize>,
-    deadline: Option<std::time::Instant>,
+    stop: Option<Stop>,
 ) -> Option<Vec<Attr>> {
-    let mut stream = Stream::new(line_length, remaining_bytes, deadline);
+    let mut stream = Stream::new(line_length, remaining_bytes, stop);
     stream.lay_out(doc, true);
     stream.output.retain(|attr| !attr.text.is_empty());
     (!stream.limit_exceeded).then_some(stream.output)
@@ -765,9 +786,9 @@ pub(crate) fn render_plain_limited(
     doc: &Doc,
     line_length: Option<isize>,
     max_bytes: usize,
-    deadline: Option<std::time::Instant>,
+    stop: Option<Stop>,
 ) -> Option<String> {
-    let mut attrs = layout(doc, line_length, Some(max_bytes), deadline)?.into_iter();
+    let mut attrs = layout(doc, line_length, Some(max_bytes), stop)?.into_iter();
     let mut out = attrs.next().map_or_else(String::new, |attr| attr.text);
     for attr in attrs {
         out.push_str(&attr.text);
@@ -790,12 +811,9 @@ pub(crate) fn render_ansi_limited(
     doc: &Doc,
     line_length: Option<isize>,
     max_bytes: usize,
-    deadline: Option<std::time::Instant>,
+    stop: Option<Stop>,
 ) -> Option<String> {
-    encode_ansi(
-        layout(doc, line_length, Some(max_bytes), deadline)?,
-        max_bytes,
-    )
+    encode_ansi(layout(doc, line_length, Some(max_bytes), stop)?, max_bytes)
 }
 
 fn encode_ansi(attrs: Vec<Attr>, max_bytes: usize) -> Option<String> {

@@ -1,6 +1,8 @@
 //! The conversion: read the inputs, call the reader, change the document,
 //! call the writer and write the output.
 
+use weavon::ast::slicing::SliceExt as _;
+use weavon::shared::IntoText;
 mod ast_cache;
 pub(crate) mod clipper;
 mod depfile;
@@ -17,6 +19,7 @@ mod resources;
 mod targets;
 #[cfg(test)]
 mod tests;
+mod tracks;
 
 pub use crate::template::{TemplateCandidate, clean_template, template_candidates};
 pub(crate) use ast_cache::{finalize_recorded_deps, record_host_reads};
@@ -35,6 +38,8 @@ pub use resources::{
     SandboxHost, check_highlight_style, data_file, data_path, print_highlight_style,
     resource_candidates,
 };
+pub(crate) use tracks::outputs;
+pub use tracks::{OutputFile, Step};
 use weavon::ast::SortCold as _;
 pub use weavon::formats::format_from_extension;
 pub(crate) use weavon::formats::is_http_url;
@@ -94,7 +99,7 @@ fn write_error(path: &str, operation: &str, error: &std::io::Error) -> Error {
                 operation,
                 ": inappropriate type (Is a directory)",
             )
-            .into(),
+            .into_text(),
         )
     } else {
         io_error(path, operation, error)
@@ -117,14 +122,14 @@ fn remove_east_asian_line_breaks(doc: &mut Pandoc) {
                     matches!(inlines[i], Inline::SoftBreak)
                         && i > 0
                         && inlines.get(i + 1).is_some_and(|next| {
-                            wide(text(&inlines[i - 1]).chars().next_back())
+                            wide(text(inlines.at(i - 1)).chars().next_back())
                                 && wide(text(next).chars().next())
                         })
                 })
                 .collect();
             let mut index = 0;
             inlines.retain(|_| {
-                let keep = !remove[index];
+                let keep = !remove.copy_at(index);
                 index += 1;
                 keep
             });
@@ -198,7 +203,7 @@ fn writer_options(settings: &Settings, extensions: weavon::Extensions) -> Writer
     options.wrap_text = settings.wrap;
     options.columns = settings.columns;
     options.email_obfuscation = settings.email_obfuscation;
-    options.identifier_prefix = settings.identifier_prefix.as_str().into();
+    options.identifier_prefix = settings.identifier_prefix.as_str().into_text();
     options.cite_method = settings.cite_method;
     options.html_q_tags = settings.html_q_tags;
     options.slide_level = settings.slide_level;
@@ -207,25 +212,25 @@ fn writer_options(settings: &Settings, extensions: weavon::Extensions) -> Writer
         "default" => HighlightMethod::Default,
         "idiomatic" => HighlightMethod::Idiomatic,
         "none" => HighlightMethod::None,
-        style => HighlightMethod::Style(style.into()),
+        style => HighlightMethod::Style(style.into_text()),
     };
     options.listings = settings.syntax_highlighting == "idiomatic";
     options.highlight_style = match settings.syntax_highlighting.as_str() {
         "none" | "idiomatic" => None,
-        "default" => Some("pygments".into()),
-        style => Some(style.into()),
+        "default" => Some("pygments".into_text()),
+        style => Some(style.into_text()),
     };
     options.setext_headers = settings.setext_headings;
     options.list_tables = settings.list_tables;
-    options.epub_subdirectory = settings.epub_subdirectory.as_str().into();
+    options.epub_subdirectory = settings.epub_subdirectory.as_str().into_text();
     options.epub_fonts = settings
         .epub_fonts
         .iter()
-        .map(|s| s.as_str().into())
+        .map(|s| s.as_str().into_text())
         .collect();
     options.epub_title_page = settings.epub_title_page;
     options.split_level = settings.split_level;
-    options.chunk_template = settings.chunk_template.as_str().into();
+    options.chunk_template = settings.chunk_template.as_str().into_text();
     options.toc_depth = settings.toc_depth;
     options.reference_doc = settings.reference_doc.as_deref().map(Into::into);
     options.reference_location = settings.reference_location;
@@ -320,7 +325,7 @@ fn terminal_output_error(format: &str) -> Error {
             " output to terminal.\n\
          Specify an output file using the -o option, or use '-o -' to force output to stdout.",
         )
-        .into(),
+        .into_text(),
     )
 }
 
@@ -332,7 +337,9 @@ pub fn run(settings: Settings, positional: Vec<String>) -> Result<()> {
         .stack_size(crate::CONVERSION_STACK_BYTES)
         .spawn(move || run_with(settings, positional, RunHooks::default()))
         .map_err(|error| {
-            Error::ShouldNeverHappen(format!("The conversion thread: {error}").into())
+            Error::ShouldNeverHappen(
+                weavon::ast::join_text!("The conversion thread: ", error).into(),
+            )
         })?
         .join()
         .unwrap_or_else(|_| {
@@ -639,9 +646,9 @@ fn new_context(
     context.limits.max_nesting_depth = crate::CLI_MAX_NESTING_DEPTH;
     context.state.verbosity = settings.verbosity;
     context.state.trace = settings.trace;
-    context.state.input_files = inputs.iter().map(|s| s.as_str().into()).collect();
+    context.state.input_files = inputs.iter().map(|s| s.as_str().into_text()).collect();
     context.state.output_file = settings.output_file.as_deref().map(Into::into);
-    context.state.user_data_dir = Some(data_dir.into());
+    context.state.user_data_dir = Some(data_dir.into_text());
     context.state.data_dirs = crate::pandoc_data_dirs()
         .into_iter()
         .map(Into::into)
@@ -649,12 +656,12 @@ fn new_context(
     context.state.resource_path = settings
         .resource_path
         .iter()
-        .map(|s| s.as_str().into())
+        .map(|s| s.as_str().into_text())
         .collect();
     context.state.request_headers = settings
         .request_headers
         .iter()
-        .map(|(k, v)| (k.as_str().into(), v.as_str().into()))
+        .map(|(k, v)| (k.as_str().into_text(), v.as_str().into_text()))
         .collect();
     context.state.no_check_certificate = settings.no_check_certificate;
     context.set_compat_mode(settings.native.mode);
@@ -721,7 +728,7 @@ fn check_written_file(
         .native
         .outputs
         .iter()
-        .map(|output| ("an output", output))
+        .map(|output| ("an output", &output.path))
         .chain(
             settings
                 .output_file
@@ -760,7 +767,7 @@ fn overwrite_error(flag: &str, file: &str, role: &str) -> Error {
         what,
         " another file name.",
     ));
-    Error::Option(message.into())
+    Error::Option(message.into_text())
 }
 
 /// Returns `true` when two paths name the same file.
@@ -920,6 +927,7 @@ fn can_passthrough_json(
         || loss.is_some()
         || post_process.is_some()
         || !settings.filters.is_empty()
+        || !settings.native.map.is_empty()
         || !settings.metadata.is_empty()
         || !settings.metadata_files.is_empty()
         || !settings.bibliography.is_empty()

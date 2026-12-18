@@ -1,4 +1,6 @@
 use std::{collections::HashSet, path::Path};
+use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::IntoText;
 
 use weavon_archive::media::{base64_encode, decode_data_uri, mime_from_extension};
 use weavon_ast::sort::SortCold;
@@ -70,7 +72,7 @@ enum CellOutput {
         traceback: Vec<String>,
     },
     ExecuteResult {
-        execution_count: i64,
+        execution_count: Option<i64>,
         metadata: Map,
         data: Map,
     },
@@ -152,7 +154,7 @@ pub(crate) fn write(doc: &Pandoc, options: &WriterOptions, context: &mut Context
     };
     output.write_notebook(&notebook)?;
     output.push('\n')?;
-    Ok(output.out.into())
+    Ok(output.out.into_text())
 }
 
 // Writes one-space-indented notebook JSON within a strict byte limit.
@@ -381,7 +383,10 @@ impl BoundedWriter {
                 self.begin_field(&mut first, "output_type")?;
                 self.write_string("execute_result")?;
                 self.begin_field(&mut first, "execution_count")?;
-                self.write_i64(*execution_count)?;
+                match execution_count {
+                    Some(value) => self.write_i64(*value)?,
+                    None => self.push_str("null")?,
+                }
                 self.begin_field(&mut first, "metadata")?;
                 self.write_map(metadata)?;
                 self.begin_field(&mut first, "data")?;
@@ -516,7 +521,7 @@ impl BoundedWriter {
                 b':' => (i + 1, false),
                 _ => continue,
             };
-            self.push_str(&json[start..end])?;
+            self.push_str(json.at(start..end))?;
             if newline {
                 self.newline_indent(depth)?;
             } else {
@@ -524,7 +529,7 @@ impl BoundedWriter {
             }
             start = end;
         }
-        self.push_str(&json[start..])
+        self.push_str(json.at(start..))
     }
 }
 
@@ -801,7 +806,13 @@ impl NotebookWriter<'_> {
         let data = finish_map(data);
         Ok(Some(if execute {
             CellOutput::ExecuteResult {
-                execution_count: count(attr).unwrap_or_default(),
+                execution_count: if self.context.compat_mode().is_native()
+                    && attr.get("execution_count") == Some("null")
+                {
+                    None
+                } else {
+                    Some(count(attr).unwrap_or_default())
+                },
                 metadata,
                 data,
             }
@@ -837,12 +848,12 @@ impl NotebookWriter<'_> {
                 weavon_core::LocalResource::Path(name)
                 | weavon_core::LocalResource::FileUri { path: name, .. } => name.as_str(),
                 weavon_core::LocalResource::InvalidFileUri => {
-                    return Err(Error::ResourceNotFound(url.into()));
+                    return Err(Error::ResourceNotFound(url.into_text()));
                 }
                 weavon_core::LocalResource::InvalidScheme => {
                     return Err(Error::Http {
-                        url: url.into(),
-                        message: weavon_core::invalid_scheme_message(url).into(),
+                        url: url.into_text(),
+                        message: weavon_core::invalid_scheme_message(url).into_text(),
                     });
                 }
             };
@@ -871,7 +882,7 @@ impl NotebookWriter<'_> {
                     }
                 }
             }
-            let contents = contents.ok_or_else(|| Error::ResourceNotFound(path.into()))?;
+            let contents = contents.ok_or_else(|| Error::ResourceNotFound(path.into_text()))?;
             (guess_mime(resource.mime_source(url, mode)).into(), contents)
         };
         if contents.len() as u64 > limit {
@@ -946,7 +957,7 @@ fn meta_json(value: &MetaValue, depth: usize, max_depth: usize) -> Result<Json> 
 }
 
 fn depth_error() -> Error {
-    Error::App("Notebook exceeds the nesting limit".into())
+    Error::App("Notebook exceeds the nesting limit".into_text())
 }
 
 fn check_depth(doc: &Pandoc, limit: usize) -> Result<()> {

@@ -16,9 +16,10 @@ from __future__ import annotations
 
 import copy as _copy
 import json as _json
-from typing import TYPE_CHECKING as _TYPE_CHECKING
+from typing import TYPE_CHECKING
 
-if _TYPE_CHECKING:
+if TYPE_CHECKING:
+    from ctypes import CDLL
     from typing import Any, Callable, Dict, List, Optional, Sequence, Union
 
 from . import ast, compat
@@ -71,12 +72,15 @@ __all__ = [
     "WeavonUtf8Error",
     "ast",
     "backend",
+    "check",
     "chunk",
     "compat",
     "convert",
     "convert_bytes",
     "default_client",
     "diff",
+    "extract",
+    "inspect",
     "lint",
     "parse",
     "render",
@@ -130,7 +134,19 @@ def backend() -> str:
     return "native" if _native_mod is not None else "ctypes"
 
 
-CancelToken: Any = _native_mod.CancelToken if _native_mod is not None else _CtypesCancelToken
+if TYPE_CHECKING or _native_mod is None:
+    CancelToken = _CtypesCancelToken
+else:
+    class CancelToken(_native_mod.CancelToken):
+        def __init__(self) -> None:
+            self._ctypes = _CtypesCancelToken()
+
+        def cancel(self) -> None:
+            super().cancel()
+            self._ctypes.cancel()
+
+        def _c_handle(self, lib: CDLL) -> Optional[int]:
+            return self._ctypes._c_handle(lib)
 
 
 def _check_not_cancelled(cancel_token: Any) -> None:
@@ -484,6 +500,7 @@ class _CtypesDocument(Document):
             max_tokens=max_tokens,
             overlap_tokens=overlap,
             clean=clean,
+            cancel_token=cancel_token,
         )
 
     def lint(
@@ -725,11 +742,15 @@ def diff(
 
     _check_not_cancelled(cancel_token)
     _emit_progress(progress, "diff")
-    result = default_client().diff(
-        old, new, to_format, old_format=old_format, new_format=new_format, author=author
+    return default_client().diff(
+        old,
+        new,
+        to_format,
+        old_format=old_format,
+        new_format=new_format,
+        author=author,
+        cancel_token=cancel_token,
     )
-    _check_not_cancelled(cancel_token)
-    return result
 
 
 def chunk(
@@ -766,6 +787,79 @@ def chunk(
         overlap_tokens=overlap_tokens if overlap is None else overlap,
         main_content=main_content,
         clean=clean,
+        cancel_token=cancel_token,
+    )
+
+
+def inspect(
+    source: Source,
+    from_format: Optional[str] = None,
+    *,
+    source_name: Optional[str] = None,
+    main_content: bool = False,
+    clean: bool = False,
+    timeout_ms: int = 0,
+    cancel_token: Any = None,
+) -> Dict[str, Any]:
+    """Returns the outline and the address of each top-level block. See ``WeavonClient.inspect``."""
+    return default_client().inspect(
+        source,
+        from_format,
+        source_name=source_name,
+        main_content=main_content,
+        clean=clean,
+        timeout_ms=timeout_ms,
+        cancel_token=cancel_token,
+    )
+
+
+def extract(
+    source: Source,
+    from_format: Optional[str] = None,
+    *,
+    address: Optional[str] = None,
+    tokens: int = 4000,
+    envelope: bool = False,
+    source_name: Optional[str] = None,
+    main_content: bool = False,
+    clean: bool = False,
+    timeout_ms: int = 0,
+    cancel_token: Any = None,
+) -> Dict[str, Any]:
+    """Returns the text of the document or of one block. See ``WeavonClient.extract``."""
+    return default_client().extract(
+        source,
+        from_format,
+        address=address,
+        tokens=tokens,
+        envelope=envelope,
+        source_name=source_name,
+        main_content=main_content,
+        clean=clean,
+        timeout_ms=timeout_ms,
+        cancel_token=cancel_token,
+    )
+
+
+def check(
+    source: Source,
+    from_format: Optional[str] = None,
+    *,
+    source_name: Optional[str] = None,
+    main_content: bool = False,
+    clean: bool = False,
+    timeout_ms: int = 0,
+    cancel_token: Any = None,
+) -> Dict[str, Any]:
+    """Checks a document and gives each finding its address. See ``WeavonClient.check``."""
+    return default_client().check(
+        source,
+        from_format,
+        source_name=source_name,
+        main_content=main_content,
+        clean=clean,
+        timeout_ms=timeout_ms,
+        cancel_token=cancel_token,
     )
 
 
@@ -851,4 +945,4 @@ def render(doc: Document, to_format: str, *, mode: CompatMode = CompatMode.NATIV
     return _decode_text(render_bytes(doc, to_format, mode=mode), to_format, "render_bytes")
 
 
-del annotations, _TYPE_CHECKING
+del annotations, TYPE_CHECKING

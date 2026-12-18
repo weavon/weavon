@@ -1,5 +1,5 @@
-use super::charset;
 use super::transfer::{self, TransferEncoding, hex};
+use super::{AttachmentBodies, charset};
 
 struct Word<'a> {
     charset: &'a str,
@@ -21,15 +21,20 @@ fn word(text: &str) -> Option<Word<'_>> {
     if charset.is_empty() {
         return None;
     }
-    let bytes = match encoding {
+    let bytes = weavon_ast::match_name! { encoding,
         "B" | "b" => {
-            let decoded =
-                transfer::decode(&TransferEncoding::Base64, encoded.as_bytes(), usize::MAX).ok()?;
+            let decoded = transfer::decode(
+                &TransferEncoding::Base64,
+                encoded.as_bytes(),
+                usize::MAX,
+                AttachmentBodies::Keep,
+            )
+            .ok()?;
             if decoded.malformed {
                 return None;
             }
             decoded.bytes
-        }
+        },
         "Q" | "q" => q_decode(encoded.as_bytes()),
         _ => return None,
     };

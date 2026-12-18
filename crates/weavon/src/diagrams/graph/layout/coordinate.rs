@@ -37,27 +37,26 @@ pub(super) fn assign_coordinates(
     } else {
         RANK_GAP
     };
-    let mut across_start = Vec::with_capacity(layers.len());
-    let mut thickness = Vec::with_capacity(layers.len());
-    let mut cursor = 0.0;
-    for layer in layers {
-        let size = layer.iter().map(|item| item.across).fold(0.0, f64::max);
-        across_start.push(cursor);
-        thickness.push(size);
-        cursor += size + rank_gap;
-    }
-    let mut centers: Vec<Vec<(f64, f64)>> = Vec::with_capacity(layers.len());
-    let mut extents = Vec::with_capacity(layers.len());
-    for (((layer, layer_place), &start), &thick) in
-        layers.iter().zip(place).zip(&across_start).zip(&thickness)
-    {
+    let mut centers = Vec::with_capacity(layers.len());
+    let mut start = 0.0;
+    let mut widest = 0.0_f64;
+    for (layer, layer_place) in layers.iter().zip(place) {
+        if budget.spent() {
+            break;
+        }
+        let thickness = layer.iter().map(|item| item.across).fold(0.0, f64::max);
+        let middle = start + thickness / 2.0;
+        start += thickness + rank_gap;
         let mut slots: Vec<usize> = (0..layer.len()).collect();
         let p_of = |i: usize| layer_place.get(i).copied().unwrap_or(0.0);
         slots.sort_cold_by(|a, b| p_of(*a).total_cmp(&p_of(*b)));
-        let mut along = vec![0.0; layer.len()];
+        let mut points = vec![(0.0, middle); layer.len()];
         let mut cursor = 0.0;
         let mut previous_group: Option<Option<usize>> = None;
         for slot in slots {
+            if budget.spent() {
+                break;
+            }
             let Some(&item) = layer.get(slot) else {
                 continue;
             };
@@ -67,23 +66,21 @@ pub(super) fn assign_coordinates(
                     cursor += GROUP_PAD * 2.0;
                 }
             }
-            if let Some(val) = along.get_mut(slot) {
-                *val = cursor + item.along / 2.0;
+            if let Some(point) = points.get_mut(slot) {
+                point.0 = cursor + item.along / 2.0;
             }
             cursor += item.along;
             previous_group = Some(item.group);
         }
-        extents.push(cursor);
-        let middle = start + thick / 2.0;
-        centers.push(along.into_iter().map(|a| (a, middle)).collect());
+        widest = widest.max(cursor);
+        centers.push(points);
     }
-    let widest = extents.iter().copied().fold(0.0, f64::max);
     align_layers(chains, widest, &mut centers, budget);
     normalize(&mut centers);
     Grid {
         direction,
         centers,
-        total_across: cursor - rank_gap,
+        total_across: start - rank_gap,
     }
 }
 
@@ -101,6 +98,9 @@ fn align_layers(
     let mut neighbours: Vec<Vec<(usize, usize, usize)>> = vec![Vec::new(); centers.len()];
     for chain in chains {
         for pair in chain.windows(2) {
+            if budget.spent() {
+                return;
+            }
             let &[(upper_layer, upper), (lower_layer, lower)] = pair else {
                 continue;
             };

@@ -1,6 +1,7 @@
 //! Named text sources for the Lua interface.
 
 use std::cell::Cell;
+use weavon_core::shared::IntoText;
 
 use mlua::{Lua, Table, UserData, UserDataFields, Value};
 use weavon_core::{Source, Sources};
@@ -69,7 +70,7 @@ fn source(cx: &Cx, value: &Value) -> Peek<Source> {
         + "\n";
     Ok(Source {
         name,
-        text: text.into(),
+        text: text.into_text(),
     })
 }
 
@@ -108,7 +109,10 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
                 })?
             } else {
                 let source = source(cx, &value).map_err(|_| {
-                    PeekError::throw(format!("table expected, got {}", described_type(&value)))
+                    PeekError::throw(weavon_ast::join_text!(
+                        "table expected, got ",
+                        described_type(&value)
+                    ))
                 })?;
                 charge(&remaining, &source)?;
                 vec![source]
@@ -155,9 +159,10 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
         }
     };
     if call.name == "set" {
-        return Err(PeekError::string_error(format!(
-            "'{}' is a read-only property.",
-            name
+        return Err(PeekError::string_error(weavon_ast::join_text!(
+            "'",
+            name,
+            "' is a read-only property."
         )));
     }
     Ok(push::text(cx.lua, &text)?)

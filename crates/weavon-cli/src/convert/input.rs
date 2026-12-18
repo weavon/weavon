@@ -1,4 +1,5 @@
 use std::io::Read;
+use weavon::shared::IntoText;
 
 use weavon::ast::walk::{VisitorMut, walk_mut};
 use weavon::ast::{Attr, Block, Inline, Pandoc};
@@ -15,7 +16,7 @@ use weavon::shared::percent_decode;
 pub(super) fn extension_of(path: &str) -> String {
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
     name.rsplit_once('.')
-        .map_or(String::new(), |(_, ext)| format!(".{ext}"))
+        .map_or(String::new(), |(_, ext)| weavon::ast::join_text!(".", ext))
 }
 
 /// Picks the input format from the first input file name with a known
@@ -46,9 +47,9 @@ pub(super) fn guess_format(inputs: &[String], default: &str, context: &mut Conte
     context.report(LogMessage::CouldNotDeduceFormat(
         inputs
             .iter()
-            .map(|path| extension_of(path).into())
+            .map(|path| extension_of(path).into_text())
             .collect(),
-        default.into(),
+        default.into_text(),
     ));
     default.to_owned()
 }
@@ -62,7 +63,8 @@ pub(super) fn guess_output_format(path: Option<&str>, context: &mut Context) -> 
     if let Some(format) = format_from_extension(path) {
         return format.to_owned();
     }
-    let message = LogMessage::CouldNotDeduceFormat(vec![extension_of(path).into()], "html".into());
+    let message =
+        LogMessage::CouldNotDeduceFormat(vec![extension_of(path).into_text()], "html".into_text());
     if !context.shows_messages() {
         // The machine-readable diagnostics take the message from the log.
         context.report(message);
@@ -76,13 +78,18 @@ pub(super) fn guess_output_format(path: Option<&str>, context: &mut Context) -> 
 pub(super) fn format_spec(spec: &str) -> Result<FormatSpec> {
     let unexpected = match spec.chars().next() {
         None => Some("end of input".to_owned()),
-        Some(c @ ('+' | '-')) => Some(format!("'{c}'")),
+        Some(c @ ('+' | '-')) => Some(weavon::ast::join_text!("'", c, "'")),
         Some(_) => None,
     };
     if let Some(unexpected) = unexpected {
         return Err(Error::Format(
-            format!("Error parsing format '{spec}': (line 1, column 1):\nunexpected {unexpected}")
-                .into(),
+            weavon::ast::join_text!(
+                "Error parsing format '",
+                spec,
+                "': (line 1, column 1):\nunexpected ",
+                unexpected
+            )
+            .into_text(),
         ));
     }
     Ok(FormatSpec::parse(spec))
@@ -168,13 +175,13 @@ pub(crate) fn decode_owned(name: &str, bytes: Vec<u8>, context: &mut Context) ->
     let mut text = if context.compat_mode().is_native() {
         let decoded = weavon::decode_text(bytes).map_err(|error| match error {
             DecodeTextError::Binary => weavon::input_not_text_error(name),
-            error => Error::Parse(format!("{source}: {error}").into()),
+            error => Error::Parse(weavon::ast::join_text!(source, ": ", error).into_text()),
         })?;
         if let Some(warning) = decoded.warning(source) {
             context.emit_diagnostic(warning);
             let shows = context.shows_messages();
             context.set_show_messages(false);
-            context.report(LogMessage::NotUtf8Encoded(source.into()));
+            context.report(LogMessage::NotUtf8Encoded(source.into_text()));
             context.set_show_messages(shows);
         }
         decoded.text
@@ -190,7 +197,7 @@ pub(crate) fn decode_owned(name: &str, bytes: Vec<u8>, context: &mut Context) ->
                 if weavon::is_binary_input(error.as_bytes()) {
                     return Err(weavon::input_not_text_error(name));
                 }
-                context.report(LogMessage::NotUtf8Encoded(source.into()));
+                context.report(LogMessage::NotUtf8Encoded(source.into_text()));
                 error.as_bytes().iter().map(|&b| char::from(b)).collect()
             }
         }
@@ -294,7 +301,7 @@ pub(crate) fn decode_input(
         bytes.into_iter().map(char::from).collect()
     } else {
         return Err(Error::UnsupportedCharset(
-            format!("'{}'", charset.to_ascii_uppercase()).into(),
+            weavon::ast::join_text!("'", charset.to_ascii_uppercase(), "'").into_text(),
         ));
     };
     if text.contains('\r') {
@@ -312,11 +319,11 @@ pub(super) fn fetch_input_url(
 ) -> Result<(Vec<u8>, Option<String>)> {
     if url.contains(|c: char| c.is_ascii_control() || c.is_whitespace()) {
         return Err(Error::Http {
-            url: url.into(),
-            message: "URL contains whitespace or control characters".into(),
+            url: url.into_text(),
+            message: "URL contains whitespace or control characters".into_text(),
         });
     }
-    context.report(LogMessage::Fetching(url.into()));
+    context.report(LogMessage::Fetching(url.into_text()));
     let wire_url = url.split('#').next().unwrap_or(url);
     let mut headers = context.state.request_headers.clone();
     if !headers
@@ -325,8 +332,8 @@ pub(super) fn fetch_input_url(
         && !context.compat_mode().is_native()
     {
         headers.push((
-            "User-Agent".into(),
-            format!("pandoc/{}", weavon::PANDOC_VERSION).into(),
+            "User-Agent".into_text(),
+            weavon::ast::join_text!("pandoc/", weavon::PANDOC_VERSION).into_text(),
         ));
     }
     let max_bytes = context.limits.max_input_size.min(MAX_HTTP_INPUT_BYTES);
@@ -350,15 +357,15 @@ pub(super) fn fetch_input_url(
         .fetch_with_idle(&request, Some(idle_timeout))
         .map_err(|err| match err {
             Error::Http { message, .. } => Error::Http {
-                url: url.into(),
+                url: url.into_text(),
                 message,
             },
             other => other,
         })?;
     if !response.is_success() {
         return Err(Error::Http {
-            url: url.into(),
-            message: format!("HTTP status {}", response.status).into(),
+            url: url.into_text(),
+            message: weavon::ast::join_text!("HTTP status ", response.status).into_text(),
         });
     }
     Ok((response.body, response.content_type.map(Text::into_string)))
@@ -445,21 +452,24 @@ pub(super) fn reader_options(
     }
     options.native_features = settings.native.mode.is_native();
     options.preserve_yaml_types = options.native_features && settings.native.preserve_yaml_types;
+    if let Some(given) = &settings.native.password {
+        options.password = given.password.clone();
+    }
     options.standalone = standalone;
     options.columns = settings.columns;
     options.tab_stop = settings.tab_stop;
     options.indented_code_classes = settings
         .indented_code_classes
         .iter()
-        .map(|s| s.as_str().into())
+        .map(|s| s.as_str().into_text())
         .collect();
-    options.default_image_extension = settings.default_image_extension.as_str().into();
+    options.default_image_extension = settings.default_image_extension.as_str().into_text();
     options.track_changes = settings.track_changes;
     options.strip_comments = settings.strip_comments;
     options.typst_inputs = settings
         .typst_inputs
         .iter()
-        .map(|(k, v)| (k.as_str().into(), v.as_str().into()))
+        .map(|(k, v)| (k.as_str().into_text(), v.as_str().into_text()))
         .collect();
     options.ipynb_output = settings.ipynb_output;
     options
@@ -476,7 +486,7 @@ pub(crate) fn check_utf8(name: &str, bytes: &[u8]) -> Result<()> {
 pub(super) fn utf8_decoding_error(name: &str, bytes: &[u8], error: std::str::Utf8Error) -> Error {
     let offset = utf8_error_offset(bytes, error.valid_up_to());
     Error::Utf8Decoding {
-        source: format!("'{name}'").into(),
+        source: weavon::ast::join_text!("'", name, "'").into_text(),
         offset: offset as u64,
         byte: bytes.get(offset).copied().unwrap_or(0),
     }
@@ -516,7 +526,7 @@ pub(super) fn utf8_error_offset(bytes: &[u8], valid: usize) -> usize {
 }
 
 fn file_scope_prefix(path: &str) -> Text {
-    let name = Inline::Str(path.replace('/', "__").into());
+    let name = Inline::Str(path.replace('/', "__").into_text());
     weavon::shared::auto_identifier(&[name], weavon::Extensions::default())
 }
 
@@ -528,7 +538,7 @@ struct FileScope<'a> {
 impl FileScope<'_> {
     fn prefix_id(&self, attr: &mut Attr) {
         if !self.prefix.is_empty() && !attr.id.is_empty() {
-            attr.id = format!("{}__{}", self.prefix, attr.id).into();
+            attr.id = weavon::ast::join_text!(self.prefix, "__", attr.id).into_text();
         }
     }
 
@@ -547,9 +557,9 @@ impl FileScope<'_> {
         };
         let id = percent_decode(id);
         *url = match (prefix.is_empty(), id.is_empty()) {
-            (true, _) => format!("#{id}").into(),
-            (_, true) => format!("#{prefix}").into(),
-            _ => format!("#{prefix}__{id}").into(),
+            (true, _) => weavon::ast::join_text!("#", id).into_text(),
+            (_, true) => weavon::ast::join_text!("#", prefix).into_text(),
+            _ => weavon::ast::join_text!("#", prefix, "__", id).into_text(),
         };
     }
 }
@@ -745,8 +755,8 @@ impl InputReader {
                             ))
                     })?;
                     sources.push(Source {
-                        name: name.into(),
-                        text: text.into(),
+                        name: name.into_text(),
+                        text: text.into_text(),
                     });
                 }
                 let sources = Sources(sources);

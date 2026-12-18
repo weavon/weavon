@@ -1,4 +1,5 @@
 use std::io::{self, Write};
+use weavon_ast::slicing::SliceExt as _;
 
 use weavon_ast::json::{JsonError, JsonTape, JsonWriter};
 use weavon_core::{CancelToken, Output};
@@ -8,6 +9,8 @@ use crate::http::{self, Cors, Deadline, Request, Response};
 use crate::params::Params;
 use crate::{ServerConfig, ServerLimits};
 use weavon_core::shared::{Quotes, escape_html};
+
+pub(crate) mod ui;
 
 const JSON: &str = "application/json;charset=utf-8";
 const PLAIN: &str = "text/plain;charset=utf-8";
@@ -149,7 +152,7 @@ fn cap_response(response: Response, limit: usize) -> Response {
 }
 
 fn preflight(request: &Request, method: &str, cors: Cors<'_>) -> Response {
-    if !matches!(method, "GET" | "HEAD" | "POST") {
+    if !weavon_ast::is_name!(method, "GET" | "HEAD" | "POST") {
         return Response::with_body(
             400,
             CORS_ERROR,
@@ -344,8 +347,8 @@ fn post(request: &Request, batch: bool, scope: &Scope) -> Response {
     if batch {
         return error_response(
             400,
-            format!(
-                "Error in $: parsing [] failed, expected Array, but encountered {}",
+            weavon_ast::join_text!(
+                "Error in $: parsing [] failed, expected Array, but encountered ",
                 value.type_name()
             ),
         );
@@ -420,7 +423,7 @@ fn parse_batch(bytes: &[u8]) -> Result<Vec<(usize, usize)>, String> {
     let mut remaining = MAX_JSON_VALUES;
     loop {
         let start = pos;
-        let (tape, consumed) = JsonTape::parse_prefix_with_max_values(&raw[pos..], remaining)
+        let (tape, consumed) = JsonTape::parse_prefix_with_max_values(raw.at(pos..), remaining)
             .map_err(map_json_error)?;
         if item_ranges.len() >= MAX_BATCH {
             return Err(BATCH_LIMIT_ERROR.to_owned());
@@ -457,11 +460,11 @@ fn batch_response(body: &[u8], item_ranges: &[(usize, usize)], scope: &Scope) ->
     // Validate every batch item before converting any item, dropping each
     // item's JSON tape immediately so peak memory stays bounded to one item.
     for (index, &(start, end)) in item_ranges.iter().enumerate() {
-        let tape = match JsonTape::parse_with_max_values(&body[start..end], MAX_JSON_VALUES) {
+        let tape = match JsonTape::parse_with_max_values(body.at(start..end), MAX_JSON_VALUES) {
             Ok(tape) => tape,
             Err(error) => return error_response(400, map_json_error(error)),
         };
-        if let Err(error) = Params::parse(tape.root(), &format!("$[{index}]")) {
+        if let Err(error) = Params::parse(tape.root(), &weavon_ast::join_text!("$[", index, "]")) {
             return error_response(400, error);
         }
     }
@@ -476,10 +479,10 @@ fn batch_response(body: &[u8], item_ranges: &[(usize, usize)], scope: &Scope) ->
             if index > 0 {
                 bytes.write_all(b",")?;
             }
-            let tape = JsonTape::parse_with_max_values(&body[start..end], MAX_JSON_VALUES)
+            let tape = JsonTape::parse_with_max_values(body.at(start..end), MAX_JSON_VALUES)
                 .map_err(|error| io::Error::other(map_json_error(error)))?;
-            let params =
-                Params::parse(tape.root(), &format!("$[{index}]")).map_err(io::Error::other)?;
+            let params = Params::parse(tape.root(), &weavon_ast::join_text!("$[", index, "]"))
+                .map_err(io::Error::other)?;
             let output = convert::convert(
                 params,
                 &mut budget,
@@ -516,7 +519,7 @@ fn babelmark(query: &str, scope: &Scope) -> Response {
             .split_once('=')
             .map_or((pair, None), |(key, value)| (key, Some(value)));
         let key = form_decode(key);
-        let slot = match key.as_str() {
+        let slot = weavon_ast::match_name! { key.as_str(),
             "text" => &mut text_val,
             "from" => &mut from_val,
             "to" => &mut to_val,
@@ -578,7 +581,7 @@ pub(crate) fn percent_decode(value: &str, plus_as_space: bool) -> String {
                 let low = (tail[1] as char).to_digit(16);
                 if let (Some(high), Some(low)) = (high, low) {
                     decoded.push((high * 16 + low) as u8);
-                    bytes = &tail[2..];
+                    bytes = tail.at(2..);
                 } else {
                     decoded.push(byte);
                 }
