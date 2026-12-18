@@ -1,3 +1,4 @@
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::IntoText;
 mod blocks;
 mod collab;
@@ -646,7 +647,7 @@ impl IdAllocator {
                     .iter()
                     .find(|&&((k, old), _)| k == kind && old == id)
             }) {
-                updated.push_str(&xml[end..value.start]);
+                updated.push_str(xml.at(end..value.start));
                 let _ = write!(updated, "{new}");
                 end = value.end;
             }
@@ -654,7 +655,7 @@ impl IdAllocator {
         if end == 0 {
             Cow::Borrowed(xml)
         } else {
-            updated.push_str(&xml[end..]);
+            updated.push_str(xml.at(end..));
             Cow::Owned(updated)
         }
     }

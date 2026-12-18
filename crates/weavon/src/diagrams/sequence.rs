@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 use weavon_ast::SortCold as _;
+use weavon_ast::slicing::SliceExt as _;
 
 use super::config::MermaidConfig;
 use super::graph::{Limits, MAX_GROUP_DEPTH, MAX_GROUPS, check_label, one_line};
@@ -338,7 +339,7 @@ fn parse_message(diagram: &mut Diagram, line: &str) -> crate::StrResult<Event> {
         }
         let rest = head.get(index..)?;
         ARROWS.iter().find_map(|&(arrow, len, stroke, marker)| {
-            let arrow = std::str::from_utf8(&arrow[..usize::from(len)]).ok()?;
+            let arrow = std::str::from_utf8(arrow.at(..usize::from(len))).ok()?;
             if rest.starts_with(arrow) {
                 Some((index, (usize::from(len), stroke, marker)))
             } else {

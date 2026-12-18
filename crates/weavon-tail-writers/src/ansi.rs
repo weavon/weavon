@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::fmt::Write;
+use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
 use weavon_ast::{
@@ -624,7 +625,7 @@ impl Renderer<'_> {
             let mut rendered = Vec::new();
             let mut last_text = 0;
             while let Some(&width) = widths.get(column) {
-                if active[column] > 0 {
+                if active.copy_at(column) > 0 {
                     active[column] -= 1;
                     rendered.push(lblock(width, Doc::default()));
                     column += 1;

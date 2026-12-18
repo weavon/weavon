@@ -1,3 +1,4 @@
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Inline, QuoteType};
 use weavon_core::ReaderOptions;
 
@@ -174,7 +175,7 @@ impl Matches {
     }
 
     fn next(&mut self, ch: char, start: usize) -> Option<usize> {
-        let (positions, cursor) = &mut self.positions[pos_slot(ch)?];
+        let (positions, cursor) = self.positions.at_mut(pos_slot(ch)?);
         advance(positions, cursor, start)
     }
 

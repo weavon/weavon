@@ -6,6 +6,7 @@
 //! `cluster` becomes a group.
 
 use std::collections::HashMap;
+use weavon_ast::slicing::SliceExt as _;
 
 use super::graph::{Direction, Edge, Graph, Limits, Shape};
 use super::svg::{Marker, Stroke};
@@ -454,7 +455,7 @@ impl Parser {
             self.statements(&mut inner, &inner_groups, depth + 1)?;
             // The nodes of the subgraph: new nodes and the ends of its edges.
             let mut nodes: Vec<usize> = (before..self.graph.nodes.len()).collect();
-            for edge in &self.graph.edges[start_edges..] {
+            for edge in self.graph.edges.at(start_edges..) {
                 for end in [edge.from, edge.to] {
                     if !nodes.contains(&end) {
                         nodes.push(end);

@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
 
 use crate::Result;
@@ -198,7 +199,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         }
 
         if upper.starts_with("XE ") {
-            let args = split_field_args(trimmed[3..].trim());
+            let args = split_field_args(trimmed.at(3..).trim());
             if let Some(entry) = args.first() {
                 return vec![RawInline::Inline(Inline::span(
                     Attr::new(
@@ -495,7 +496,7 @@ pub(super) fn is_caption_label(instr: &str) -> bool {
 }
 
 fn parse_hyperlink_instr(instr: &str) -> Option<(Text, Text)> {
-    let rest = instr.trim()[9..].trim();
+    let rest = instr.trim().at(9..).trim();
     let tokens = split_field_args(rest);
     let mut url: Option<Text> = None;
     let mut anchor: Option<Text> = None;

@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::fmt::Write;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
 
 use crate::Result;
@@ -402,12 +403,12 @@ fn inject_bidi_on_title_block(
     for style_id in title_style_ids {
         let needle = format!(r#"<w:pStyle w:val="{style_id}" />"#);
         let mut search_from = 0;
-        while let Some(rel) = updated[search_from..].find(&needle) {
+        while let Some(rel) = updated.at(search_from..).find(&needle) {
             let tag_end = search_from + rel + needle.len();
-            let Some(ppr_close_rel) = updated[tag_end..].find("</w:pPr>") else {
+            let Some(ppr_close_rel) = updated.at(tag_end..).find("</w:pPr>") else {
                 break;
             };
-            let ppr_tail = &updated[tag_end..tag_end + ppr_close_rel];
+            let ppr_tail = updated.at(tag_end..tag_end + ppr_close_rel);
             if !ppr_tail.contains("<w:bidi") {
                 updated.insert_str(tag_end, "<w:bidi />");
                 search_from = tag_end + "<w:bidi />".len();

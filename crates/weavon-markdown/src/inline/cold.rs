@@ -5,6 +5,7 @@
 //! abbreviation joining.
 
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{
     Attr, Block, Citation, CitationMode, Format, Inline, MathType, QuoteType, Target, Text,
 };
@@ -429,7 +430,7 @@ impl<'a, 's> ColdInl<'_, 'a, 's> {
             if expanded != raw.text {
                 let trimmed = raw.text.trim_end_matches([' ', '\t']);
                 if !expanded.ends_with(char::is_whitespace) {
-                    expanded.push_str(&raw.text[trimmed.len()..]);
+                    expanded.push_str(raw.text.at(trimmed.len()..));
                 }
             }
             expanded

@@ -6,6 +6,7 @@
 use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::IntoText;
 
 use weavon_ast::Text;
@@ -380,7 +381,7 @@ impl XmlPos {
     /// Returns the position of `byte_offset` in `input`. An offset inside a
     /// character counts as the start of that character.
     pub fn at(input: &str, byte_offset: usize) -> Self {
-        let prefix = &input[..floor_char_boundary(input, byte_offset)];
+        let prefix = input.at(..floor_char_boundary(input, byte_offset));
         let mut pos = Self {
             line: 1,
             column: 1,

@@ -1,4 +1,5 @@
 use weavon::Host;
+use weavon::ast::slicing::SliceExt as _;
 
 #[derive(Debug)]
 pub(super) enum Root {
@@ -78,7 +79,7 @@ impl PathStyle {
         let (root, rest) = if self.windows {
             let bytes = path.as_bytes();
             if path.starts_with(r"\\") || path.starts_with("//") {
-                let mut parts = path[2..].splitn(3, |c: char| self.is_separator(c));
+                let mut parts = path.at(2..).splitn(3, |c: char| self.is_separator(c));
                 let server = parts.next().unwrap_or_default();
                 let share = parts.next().unwrap_or_default();
                 (
@@ -86,11 +87,11 @@ impl PathStyle {
                     parts.next().unwrap_or_default().to_owned(),
                 )
             } else if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
-                let drive = path[..2].to_owned();
-                if path[2..].starts_with(['\\', '/']) {
-                    (Root::Absolute(drive), path[2..].to_owned())
+                let drive = path.at(..2).to_owned();
+                if path.at(2..).starts_with(['\\', '/']) {
+                    (Root::Absolute(drive), path.at(2..).to_owned())
                 } else {
-                    (Root::DriveRelative(drive), path[2..].to_owned())
+                    (Root::DriveRelative(drive), path.at(2..).to_owned())
                 }
             } else if path.starts_with(['\\', '/']) {
                 (Root::CurrentDrive, path.clone())
@@ -193,8 +194,8 @@ impl PathStyle {
 
     pub(super) fn parent(self, path: &str) -> (&str, &str) {
         match path.rfind(|c: char| self.is_separator(c)) {
-            Some(0) => (&path[..1], &path[1..]),
-            Some(at) => (&path[..at], &path[at + 1..]),
+            Some(0) => (path.at(..1), path.at(1..)),
+            Some(at) => (path.at(..at), path.at(at + 1..)),
             None => (".", path),
         }
     }
@@ -206,7 +207,9 @@ impl PathStyle {
         let parts = self.split(&absolute).1;
         let cwd_parts = self.split(cwd).1;
         if self.is_inside(&absolute, cwd) && parts.len() > cwd_parts.len() {
-            return parts[cwd_parts.len()..].join(&self.separator().to_string());
+            return parts
+                .at(cwd_parts.len()..)
+                .join(&self.separator().to_string());
         }
         self.plain(&absolute)
     }

@@ -8,6 +8,7 @@
 //! their argument.
 
 use std::borrow::Cow;
+use weavon_ast::slicing::SliceExt as _;
 
 use weavon_font::Direction;
 use weavon_math::layout::{
@@ -48,7 +49,7 @@ fn normalize_mathbf(tex: &str) -> Cow<'_, str> {
                 j += 1;
             }
             if bytes.get(j) == Some(&b'{') {
-                let (inner, after_len) = balanced_braces(&tex[j..]);
+                let (inner, after_len) = balanced_braces(tex.at(j..));
                 if !inner.is_empty()
                     && inner
                         .chars()
@@ -72,7 +73,7 @@ fn normalize_mathbf(tex: &str) -> Cow<'_, str> {
                 continue;
             }
         }
-        let ch = tex[i..].chars().next().unwrap_or(' ');
+        let ch = tex.at(i..).chars().next().unwrap_or(' ');
         out.push(ch);
         i += ch.len_utf8();
     }
@@ -437,7 +438,7 @@ fn draw_vector_symbol(
     let mut i = 0;
     // Divide by exact 1000.0 (not `* 0.001`) so IEEE 754 single rounding
     // reproduces exact decimal literals like `0.35_f64` with zero drift.
-    let u = |idx: usize| f64::from(ops[idx]) / 1000.0;
+    let u = |idx: usize| f64::from(ops.copy_at(idx)) / 1000.0;
     while i < ops.len() {
         match ops[i] {
             OP_M => {

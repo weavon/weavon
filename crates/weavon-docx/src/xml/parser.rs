@@ -45,7 +45,7 @@ impl ParserState {
         end: usize,
         detail: impl Into<Text>,
     ) -> XmlError {
-        let content = &source[self.content_start..];
+        let content = source.at(self.content_start..);
         syntax_at(
             content,
             start.saturating_sub(self.content_start),
@@ -62,7 +62,7 @@ impl ParserState {
         end: usize,
         name: &str,
     ) -> XmlError {
-        let content = &source[self.content_start..];
+        let content = source.at(self.content_start..);
         XmlError::UnknownEntity {
             start: XmlPos::at(content, start.saturating_sub(self.content_start)),
             end: XmlPos::at(content, end.saturating_sub(self.content_start)),
@@ -214,7 +214,7 @@ impl ParserState {
         }
 
         if let Some(open) = self.stack.last() {
-            let raw = &source[open.raw_start..open.raw_end];
+            let raw = source.at(open.raw_start..open.raw_end);
             return Err(self.syntax(source, len, len, format!("unclosed element <{raw}>")));
         }
         if !self.seen_root {
@@ -344,7 +344,7 @@ impl ParserState {
             }
             return Ok(elem_id);
         }
-        let raw_end = &source[name_start..name_end];
+        let raw_end = source.at(name_start..name_end);
         Err(self.syntax(
             source,
             tag_start,

@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::ops::RangeInclusive;
+use weavon_ast::slicing::SliceExt as _;
 
 use super::rules::{self, ConstRule};
 use super::{ShieldSeverity, Sink, Site};
@@ -175,7 +176,7 @@ fn tags(chars: &[(usize, char)], hits: &mut Vec<Hit>) {
         while index < chars.len() && is_tag(chars[index].1) {
             index += 1;
         }
-        let run: Vec<char> = chars[start..index].iter().map(|&(_, c)| c).collect();
+        let run: Vec<char> = chars.at(start..index).iter().map(|&(_, c)| c).collect();
         let flag_base = start
             .checked_sub(1)
             .and_then(|before| chars.get(before))
@@ -211,7 +212,7 @@ fn tags(chars: &[(usize, char)], hits: &mut Vec<Hit>) {
         hits.push(Hit {
             rule: TAG,
             severity: ShieldSeverity::Medium,
-            start: chars[first].0,
+            start: chars.at(first).0,
             end: end_of(chars, last),
             snippet: format!("{} subdivision flags", flags.len()),
             message: format!(
@@ -260,7 +261,7 @@ fn selectors(chars: &[(usize, char)], hits: &mut Vec<Hit>) {
             .and_then(|before| chars.get(before))
             .map(|&(_, c)| c);
         let next = chars.get(index).map(|&(_, c)| c);
-        let run: Vec<char> = chars[start..index].iter().map(|&(_, c)| c).collect();
+        let run: Vec<char> = chars.at(start..index).iter().map(|&(_, c)| c).collect();
         if let ([selector], Some(base)) = (run.as_slice(), base)
             && selector_is_normal(base, *selector, next)
         {
@@ -484,18 +485,18 @@ const KEYWORDS: &[&str] = &[
 
 fn hidden_marks(chars: &[(usize, char)], rtl: bool, hits: &mut Vec<Hit>) {
     let suspicious: Vec<usize> = (0..chars.len())
-        .filter(|&index| is_hidden_mark(chars[index].1) && !mark_is_normal(chars, index, rtl))
+        .filter(|&index| is_hidden_mark(chars.at(index).1) && !mark_is_normal(chars, index, rtl))
         .collect();
     if suspicious.is_empty() {
         return;
     }
     let mut reported_until = 0;
     let mut report = |hits: &mut Vec<Hit>, first: usize, last: usize, message: String| {
-        if chars[first].0 < reported_until {
+        if chars.at(first).0 < reported_until {
             return;
         }
         reported_until = end_of(chars, last);
-        let region: String = chars[first..=last].iter().map(|&(_, c)| c).collect();
+        let region: String = chars.at(first..=last).iter().map(|&(_, c)| c).collect();
         hits.push(Hit {
             rule: ZW,
             severity: ShieldSeverity::High,
@@ -533,7 +534,7 @@ fn hidden_marks(chars: &[(usize, char)], rtl: bool, hits: &mut Vec<Hit>) {
     }
     for window in suspicious.windows(8) {
         let (first, last) = (window[0], window[7]);
-        if chars[last].0 - chars[first].0 <= 256 {
+        if chars.at(last).0 - chars[first].0 <= 256 {
             report(
                 hits,
                 first,
@@ -565,7 +566,7 @@ fn split_words(
             index += 1;
         }
         let mut last = index - 1;
-        while last > start && is_hidden_mark(chars[last].1) {
+        while last > start && is_hidden_mark(chars.at(last).1) {
             last -= 1;
         }
         while suspicious
@@ -584,7 +585,8 @@ fn split_words(
         if inside == 0 {
             continue;
         }
-        let word: String = chars[start..=last]
+        let word: String = chars
+            .at(start..=last)
             .iter()
             .map(|&(_, c)| c)
             .filter(|&c| !is_hidden_mark(c))

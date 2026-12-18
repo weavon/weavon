@@ -1,4 +1,5 @@
 use super::{NodeKind, NodePath, NodeRef, Poll, SourceMap, SourceSpan};
+use crate::slicing::SliceExt as _;
 use crate::{Block, Inline, Pandoc};
 
 /// One record of a [`SpanRecorder`].
@@ -80,7 +81,7 @@ impl SpanRecorder {
     pub fn record(&mut self, kind: NodeKind, span: SourceSpan) {
         self.count += 1;
         let mut first = self.roots.len();
-        while first > self.floor && span.contains_span(self.roots[first - 1].span) {
+        while first > self.floor && span.contains_span(self.roots.at(first - 1).span) {
             first -= 1;
         }
         let children = self.roots.split_off(first);
@@ -188,10 +189,10 @@ fn insert_sorted(list: &mut Vec<Record>, mut record: Record) {
     }
     // The records after the place that the new span holds become children.
     let mut end = at;
-    while end < list.len() && record.span.contains_span(list[end].span) {
+    while end < list.len() && record.span.contains_span(list.at(end).span) {
         end += 1;
     }
-    let first = if at > 0 && record.span.contains_span(list[at - 1].span) {
+    let first = if at > 0 && record.span.contains_span(list.at(at - 1).span) {
         at - 1
     } else {
         at

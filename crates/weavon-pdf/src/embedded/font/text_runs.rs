@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
 
 /// Appends glyph IDs as a `Tj` hex string, or as a `TJ` array when a glyph
 /// has an adjustment.
@@ -161,7 +162,7 @@ impl Fonts {
             };
             let used = &mut face_entry.used;
             let actual = if glyph.mirrored && !chars.is_empty() {
-                let visual = mirror_bidi_char(chars[0]).unwrap_or(chars[0]);
+                let visual = mirror_bidi_char(chars.copy_at(0)).unwrap_or(chars.copy_at(0));
                 if used.get(&GlyphId(glyph.glyph)).is_none() {
                     used.insert(GlyphId(glyph.glyph), vec![visual]);
                 }

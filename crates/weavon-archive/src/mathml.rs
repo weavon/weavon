@@ -1,5 +1,6 @@
 //! Converts presentation MathML to TeX.
 
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::Limits;
 
 use crate::xml::{self, XmlElement, XmlLimits, XmlOptions};
@@ -175,9 +176,9 @@ impl MmlCtx {
     fn parse_msup(&mut self, el: &XmlElement, depth: usize, out: &mut Vec<Tok>) {
         let elems: Vec<&XmlElement> = el.elements().collect();
         if elems.len() >= 2 {
-            let base = self.parse_single_as_toks(elems[0], depth + 1);
-            let sup = self.render_argument(elems[1], depth + 1);
-            let base_str = wrap_script_base(&base, elems[0]);
+            let base = self.parse_single_as_toks(elems.copy_at(0), depth + 1);
+            let sup = self.render_argument(elems.copy_at(1), depth + 1);
+            let base_str = wrap_script_base(&base, elems.copy_at(0));
             let suffix = if sup == "'" {
                 sup
             } else {
@@ -190,9 +191,9 @@ impl MmlCtx {
     fn parse_msub(&mut self, el: &XmlElement, depth: usize, out: &mut Vec<Tok>) {
         let elems: Vec<&XmlElement> = el.elements().collect();
         if elems.len() >= 2 {
-            let base = self.parse_single_as_toks(elems[0], depth + 1);
-            let sub = self.render_argument(elems[1], depth + 1);
-            let base_str = wrap_script_base(&base, elems[0]);
+            let base = self.parse_single_as_toks(elems.copy_at(0), depth + 1);
+            let sub = self.render_argument(elems.copy_at(1), depth + 1);
+            let base_str = wrap_script_base(&base, elems.copy_at(0));
             out.push(Tok::Raw(format!("{base_str}_{{{sub}}}")));
         }
     }
@@ -200,10 +201,10 @@ impl MmlCtx {
     fn parse_msubsup(&mut self, el: &XmlElement, depth: usize, out: &mut Vec<Tok>) {
         let elems: Vec<&XmlElement> = el.elements().collect();
         if elems.len() >= 3 {
-            let base = self.parse_single_as_toks(elems[0], depth + 1);
-            let sub = self.render_argument(elems[1], depth + 1);
-            let sup = self.render_argument(elems[2], depth + 1);
-            let base_str = wrap_script_base(&base, elems[0]);
+            let base = self.parse_single_as_toks(elems.copy_at(0), depth + 1);
+            let sub = self.render_argument(elems.copy_at(1), depth + 1);
+            let sup = self.render_argument(elems.copy_at(2), depth + 1);
+            let base_str = wrap_script_base(&base, elems.copy_at(0));
             out.push(Tok::Raw(format!("{base_str}_{{{sub}}}^{{{sup}}}")));
         }
     }
@@ -211,8 +212,8 @@ impl MmlCtx {
     fn parse_mfrac(&mut self, el: &XmlElement, depth: usize, out: &mut Vec<Tok>) {
         let elems: Vec<&XmlElement> = el.elements().collect();
         if elems.len() >= 2 {
-            let num = self.render_argument(elems[0], depth + 1);
-            let den = self.render_argument(elems[1], depth + 1);
+            let num = self.render_argument(elems.copy_at(0), depth + 1);
+            let den = self.render_argument(elems.copy_at(1), depth + 1);
             out.push(Tok::Raw(format!("\\frac{{{num}}}{{{den}}}")));
         }
     }
@@ -225,8 +226,8 @@ impl MmlCtx {
     fn parse_mroot(&mut self, el: &XmlElement, depth: usize, out: &mut Vec<Tok>) {
         let elems: Vec<&XmlElement> = el.elements().collect();
         if elems.len() >= 2 {
-            let body = self.render_argument(elems[0], depth + 1);
-            let deg = self.render_argument(elems[1], depth + 1);
+            let body = self.render_argument(elems.copy_at(0), depth + 1);
+            let deg = self.render_argument(elems.copy_at(1), depth + 1);
             out.push(Tok::Raw(format!("\\sqrt[{deg}]{{{body}}}")));
         }
     }
@@ -234,13 +235,13 @@ impl MmlCtx {
     fn parse_mover(&mut self, el: &XmlElement, depth: usize, out: &mut Vec<Tok>) {
         let elems: Vec<&XmlElement> = el.elements().collect();
         if elems.len() >= 2 {
-            let base_toks = self.parse_single_as_toks(elems[0], depth + 1);
-            let over_text = elems[1].all_text();
+            let base_toks = self.parse_single_as_toks(elems.copy_at(0), depth + 1);
+            let over_text = elems.at(1).all_text();
             if let Some(cmd) = over_accent_cmd(over_text.trim()) {
                 let base = strip_outer_braces(render_tokens(&base_toks));
                 out.push(Tok::Raw(format!("{cmd}{{{base}}}")));
             } else {
-                let over = self.render_argument(elems[1], depth + 1);
+                let over = self.render_argument(elems.copy_at(1), depth + 1);
                 let tex = if matches!(base_toks.as_slice(), [Tok::Op(_) | Tok::Func(_)]) {
                     format!("{}\\limits^{{{over}}}", render_tokens(&base_toks))
                 } else {
@@ -255,10 +256,10 @@ impl MmlCtx {
     fn parse_munder(&mut self, el: &XmlElement, depth: usize, out: &mut Vec<Tok>) {
         let elems: Vec<&XmlElement> = el.elements().collect();
         if elems.len() >= 2 {
-            let base_toks = self.parse_single_as_toks(elems[0], depth + 1);
+            let base_toks = self.parse_single_as_toks(elems.copy_at(0), depth + 1);
             let base = strip_outer_braces(render_tokens(&base_toks));
-            let under_text = elems[1].all_text();
-            if elems[1].name.local == "mo" && matches!(under_text.trim(), "⏟" | "_") {
+            let under_text = elems.at(1).all_text();
+            if elems.at(1).name.local == "mo" && matches!(under_text.trim(), "⏟" | "_") {
                 let command = if under_text.trim() == "_" {
                     "underline"
                 } else {
@@ -266,7 +267,7 @@ impl MmlCtx {
                 };
                 out.push(Tok::Raw(format!("\\{command}{{{base}}}")));
             } else {
-                let under = self.render_argument(elems[1], depth + 1);
+                let under = self.render_argument(elems.copy_at(1), depth + 1);
                 let tex = if matches!(base_toks.as_slice(), [Tok::Op(_) | Tok::Func(_)]) {
                     format!("{base}\\limits_{{{under}}}")
                 } else {
@@ -280,10 +281,10 @@ impl MmlCtx {
     fn parse_munderover(&mut self, el: &XmlElement, depth: usize, out: &mut Vec<Tok>) {
         let elems: Vec<&XmlElement> = el.elements().collect();
         if elems.len() >= 3 {
-            let base_toks = self.parse_single_as_toks(elems[0], depth + 1);
+            let base_toks = self.parse_single_as_toks(elems.copy_at(0), depth + 1);
             let base = strip_outer_braces(render_tokens(&base_toks));
-            let under = self.render_argument(elems[1], depth + 1);
-            let over = self.render_argument(elems[2], depth + 1);
+            let under = self.render_argument(elems.copy_at(1), depth + 1);
+            let over = self.render_argument(elems.copy_at(2), depth + 1);
             if matches!(base_toks.as_slice(), [Tok::Op(_) | Tok::Func(_)]) {
                 out.push(Tok::Raw(format!("{base}\\limits_{{{under}}}^{{{over}}}")));
             } else {
@@ -480,7 +481,7 @@ impl MmlCtx {
         let mut parts = crate::cold_tables::get(crate::cold_tables::MATHML_MO).split('\0');
         while let (Some(k), Some(v)) = (parts.next(), parts.next()) {
             if k == trimmed {
-                let (tag, tex) = (v.as_bytes()[0], v[1..].to_owned());
+                let (tag, tex) = (v.as_bytes().copy_at(0), v.at(1..).to_owned());
                 out.push(match tag {
                     1 => Tok::Bin(tex),
                     2 => Tok::Rel(tex),
@@ -537,7 +538,7 @@ fn resolve_row_fence(tokens: &mut Vec<Tok>) {
                 depth -= 1;
                 if depth == 0 {
                     if index + 1 == rest.len() {
-                        let tex = format_fence(left, right, &rest[..index], false);
+                        let tex = format_fence(left, right, rest.at(..index), false);
                         *tokens = vec![Tok::Raw(tex)];
                     }
                     return;
@@ -676,7 +677,7 @@ fn strip_outer_braces(mut s: String) -> String {
             }
         }
         if wraps_all && depth == 0 {
-            s = s[1..s.len() - 1].to_owned();
+            s = s.at(1..s.len() - 1).to_owned();
         } else {
             break;
         }

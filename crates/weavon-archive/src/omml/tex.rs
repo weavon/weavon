@@ -6,6 +6,7 @@
 //! group.
 
 use std::borrow::Cow;
+use weavon_ast::slicing::SliceExt as _;
 
 use crate::omml_tex::{CharTex, Spacing, char_tex};
 
@@ -533,15 +534,15 @@ fn render(tokens: &[Tok], out: &mut String) {
         .iter()
         .rposition(|token| !matches!(token, Tok::Space))
         .map_or(start, |index| index + 1);
-    let tokens = &tokens[start..end];
+    let tokens = tokens.at(start..end);
     if let [Tok::Group(inner)] = tokens {
         return render(inner, out);
     }
     // The first character that the tokens from each index render.
     let mut first = vec![None; tokens.len() + 1];
     for index in (0..tokens.len()).rev() {
-        let next = first[index + 1];
-        first[index] = match &tokens[index] {
+        let next = first.copy_at(index + 1);
+        *first.at_mut(index) = match &tokens[index] {
             Tok::Space => next.map(|ch| if matches!(ch, '_' | '^') { ch } else { ' ' }),
             Tok::Lit(text) => text.chars().next().or(next),
             Tok::Cs(text) => text
@@ -556,7 +557,7 @@ fn render(tokens: &[Tok], out: &mut String) {
         };
     }
     for (index, token) in tokens.iter().enumerate() {
-        let next = first[index + 1];
+        let next = first.copy_at(index + 1);
         match token {
             Tok::Space => {
                 if next.is_some_and(|ch| !matches!(ch, ' ' | '_' | '^')) {

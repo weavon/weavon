@@ -9,6 +9,7 @@
 
 use std::ops::Range;
 use std::path::Path;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::IntoText;
 
 use weavon_ast::json::JsonWriter;
@@ -499,7 +500,7 @@ fn cap_tokens<'t, E>(
     }
     let start = start(fits);
     let cut = match start.rfind([' ', '\n']) {
-        Some(end) if !start[..end].trim_end().is_empty() => &start[..end],
+        Some(end) if !start.at(..end).trim_end().is_empty() => start.at(..end),
         _ => start,
     };
     let text = cut.trim_end();

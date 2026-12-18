@@ -1,5 +1,6 @@
 use super::image::MAX_IMAGE_MIB;
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
 
 /// Legal Bates page numbering specification (prefix + zero-padded starting integer).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,13 +27,13 @@ impl BatesSpec {
             .bytes()
             .rposition(|b| !b.is_ascii_digit())
             .map_or(0, |pos| pos + 1);
-        let digits = &trimmed[digit_start..];
+        let digits = trimmed.at(digit_start..);
         if digits.is_empty() {
             return None;
         }
         let start = digits.parse::<u64>().ok()?;
         Some(BatesSpec {
-            prefix: trimmed[..digit_start].to_owned(),
+            prefix: trimmed.at(..digit_start).to_owned(),
             start,
             width: digits.len(),
         })

@@ -2,6 +2,7 @@ mod delimiters;
 mod links;
 
 use crate::CrateResult as Result;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Block, Format, Inline, MathType, QuoteType, Target, Text};
 use weavon_core::Extension;
 use weavon_core::shared::{named_entity, numeric_entity, stringify};
@@ -889,7 +890,7 @@ fn entity(text: &str) -> Option<(usize, String)> {
         )?
         .to_string()
     } else {
-        named_entity(&text[1..=close])?.into()
+        named_entity(text.at(1..=close))?.into()
     };
     Some((close + 1, value))
 }

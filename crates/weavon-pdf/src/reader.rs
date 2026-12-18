@@ -44,6 +44,7 @@ mod tags;
 pub(crate) mod text;
 
 use std::collections::HashMap;
+use weavon_ast::slicing::SliceExt as _;
 
 use weavon_ast::{Block, Meta, MetaValue, Pandoc};
 use weavon_core::{Context, Diagnostic, ReaderOptions, Result};
@@ -374,7 +375,7 @@ fn only_margin_page_numbers(runs: &[&content::TextRun], media_box: [f64; 4]) -> 
         let mut spaced = String::new();
         for (idx, run) in line.iter().enumerate() {
             if idx > 0 {
-                if text::separator(line[idx - 1], run) == text::Separator::Space {
+                if text::separator(line.copy_at(idx - 1), run) == text::Separator::Space {
                     assembled.push(' ');
                 }
                 spaced.push(' ');

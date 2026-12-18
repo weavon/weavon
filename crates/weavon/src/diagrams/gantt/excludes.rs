@@ -1,4 +1,5 @@
 use super::{DateOrder, parse_date, weekday_number, weekday_of};
+use weavon_ast::slicing::SliceExt as _;
 
 const MAX_RANGES: usize = 256;
 
@@ -87,7 +88,7 @@ impl Excludes {
     }
 
     fn skips_weekday(&self, weekday: usize) -> bool {
-        self.weekdays[weekday] || (self.weekends && self.weekend.days().contains(&weekday))
+        self.weekdays.copy_at(weekday) || (self.weekends && self.weekend.days().contains(&weekday))
     }
 
     pub(super) fn task_end(&self, start: f64, duration: f64) -> f64 {

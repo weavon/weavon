@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
+use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
 use weavon_archive::media::{image_size_and_mime, sanitize_media_path};
@@ -336,7 +337,7 @@ impl SlideReader<'_, '_> {
                         column_indices.push((slot, idx));
                         idx
                     };
-                &mut columns[index]
+                columns.at_mut(index)
             } else {
                 &mut *output
             };

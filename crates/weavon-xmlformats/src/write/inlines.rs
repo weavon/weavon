@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::FormatId;
 use weavon_core::shared::Dimension;
 
@@ -387,7 +388,7 @@ impl Write<'_> {
                 (number) as u64,
                 "</p></title>",
             ));
-            self.notes[number - 1] = tagged(
+            *self.notes.at_mut(number - 1) = tagged(
                 "section",
                 &weavon_data::wrap_u64(" id=\"n", (number) as u64, "\""),
                 title + body,
@@ -400,7 +401,7 @@ impl Write<'_> {
                 "]</a>",
             )))
         } else {
-            self.notes[number - 1] = container(
+            *self.notes.at_mut(number - 1) = container(
                 "fn",
                 &self.id(&weavon_data::prefix_u64("fn", (number) as u64)),
                 literal(weavon_data::wrap_u64(

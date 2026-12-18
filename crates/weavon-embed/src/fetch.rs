@@ -1,6 +1,7 @@
 use std::io::{ErrorKind, Read};
 use std::path::Path;
 use std::rc::Rc;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
 
 use flate2::read::GzDecoder;
@@ -460,7 +461,7 @@ pub(crate) fn http_parts(url: &str) -> Option<(&str, &str)> {
     if end == 0 {
         return None;
     }
-    Some((&url[..scheme.len() + 3 + end], &authority[end..]))
+    Some((url.at(..scheme.len() + 3 + end), authority.at(end..)))
 }
 
 fn fallback_mime(hint: Option<&str>) -> &str {

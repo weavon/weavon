@@ -1,5 +1,6 @@
 use std::path::Path;
 use weavon_ast::SortCold as _;
+use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
 use weavon_ast::{Attr, Block, Caption, Inline, ListAttributes, MathType};
@@ -187,7 +188,7 @@ impl State<'_> {
         mut attributes: attrs::Attributes<'_>,
         output: &mut Vec<Block>,
     ) -> Result<()> {
-        let line = lines[*i];
+        let line = lines.copy_at(*i);
         let text = line.trim_end();
         let sections_allowed = !matches!(sections, Sections::Restricted);
         if sections_allowed && let Some((level, heading)) = heading(text) {

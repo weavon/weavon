@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 use std::fmt;
+use weavon_ast::slicing::SliceExt as _;
 
 use weavon_core::shared::xml_scan::{self, AttributeNames, Attributes, Kind, Scanner};
 
@@ -217,7 +218,7 @@ pub(crate) fn svg_root(bytes: &[u8]) -> Option<(&str, usize)> {
     let mut reader = Scanner::new(bytes);
     loop {
         let event = reader.read().ok()?;
-        let body = std::str::from_utf8(&bytes[event.body]).ok()?;
+        let body = std::str::from_utf8(bytes.at(event.body)).ok()?;
         match event.kind {
             Kind::Start | Kind::Empty => {
                 let name = xml_scan::split_name(body).0;
@@ -272,9 +273,9 @@ fn svg_attribute_value(raw: &str) -> Option<Cow<'_, str>> {
     let mut out = String::with_capacity(raw.len());
     let mut rest = raw;
     loop {
-        out.push_str(&rest[..at]);
-        let byte = rest.as_bytes()[at];
-        rest = &rest[at + 1..];
+        out.push_str(rest.at(..at));
+        let byte = rest.as_bytes().copy_at(at);
+        rest = rest.at(at + 1..);
         if byte == b'&' {
             let (name, after) = rest.split_once(';')?;
             out.push(xml_scan::predefined_or_char_reference(name)?.ok()?);

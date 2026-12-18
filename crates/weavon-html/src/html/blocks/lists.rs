@@ -118,7 +118,7 @@ impl Html<'_> {
         } else {
             0
         };
-        for item in &items[start..] {
+        for item in items.at(start..) {
             self.out.cr();
             if no_li_class
                 && self.slides.is_none()

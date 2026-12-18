@@ -1,5 +1,6 @@
 use crate::CrateResult as Result;
 use weavon_archive::media::sha1_hex;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Inline, MetaValue, Target};
 use weavon_core::{Error, MediaItem};
 
@@ -347,7 +348,7 @@ impl Parser<'_> {
         let mut hex = start..start;
         let mut index = start;
         while index < end {
-            match tokens[index] {
+            match tokens.copy_at(index) {
                 Token::Open(close) => index = close,
                 Token::Word("pngblip", _) => format = Some(("png", "image/png")),
                 Token::Word("jpegblip", _) => format = Some(("jpg", "image/jpeg")),
@@ -379,7 +380,7 @@ impl Parser<'_> {
             }
         } else {
             let mut digit = None;
-            for token in &tokens[hex] {
+            for token in tokens.at(hex) {
                 if let Token::Text(text) = token {
                     for character in text.chars() {
                         if let Some(first) = digit.take() {
@@ -481,7 +482,7 @@ fn groups<'a, 't>(
 ) -> impl Iterator<Item = (&'a str, usize, usize)> + use<'a, 't> {
     std::iter::from_fn(move || {
         while start < end {
-            if let Token::Open(close) = tokens[start] {
+            if let Token::Open(close) = tokens.copy_at(start) {
                 let (name, first, _) = destination(tokens, start + 1, close);
                 start = close + 1;
                 return Some((name, first, close));
@@ -499,7 +500,7 @@ fn direct<'a, 't>(
 ) -> impl Iterator<Item = Token<'a>> + use<'a, 't> {
     std::iter::from_fn(move || {
         while start < end {
-            let token = tokens[start];
+            let token = tokens.copy_at(start);
             start += 1;
             if let Token::Open(close) = token {
                 start = close + 1;

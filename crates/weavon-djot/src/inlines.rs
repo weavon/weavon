@@ -1,3 +1,4 @@
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Format, Inline, MathType, QuoteType, SortCold as _, Target};
 use weavon_core::{
     Result,
@@ -241,7 +242,7 @@ impl Scan<'_> {
         let opening = *self.open.get(index)?;
         while self.open.len() > index {
             let item = self.open.pop()?;
-            self.tops[item.slot] = item.previous;
+            *self.tops.at_mut(item.slot) = item.previous;
         }
         let children = collect(self.nodes.split_off(opening.index + 1), self.positions);
         self.nodes.pop();
@@ -403,7 +404,7 @@ impl Scan<'_> {
             return None;
         }
         let index = self.tops[16].max(self.tops[17])?;
-        let opening = self.open[index];
+        let opening = self.open.copy_at(index);
         let label_start = opening.start + if opening.slot == 17 { 2 } else { 1 };
         let label = weavon_core::shared::str_range(self.source, label_start, pos);
         if label.starts_with('^')
@@ -452,7 +453,7 @@ impl Scan<'_> {
         } else {
             while self.open.len() > index {
                 if let Some(item) = self.open.pop() {
-                    self.tops[item.slot] = item.previous;
+                    *self.tops.at_mut(item.slot) = item.previous;
                 }
             }
             self.literal("]");
@@ -499,9 +500,9 @@ impl Scan<'_> {
         let close = prev.is_some_and(|c| !c.is_whitespace())
             && !(c == '\'' && next.is_some_and(char::is_alphanumeric));
         let opening = if explicit_end {
-            self.tops[explicit_slot(marker)].or(self.tops[marker])
+            self.tops.at(explicit_slot(marker)).or(self.tops[marker])
         } else if close {
-            self.tops[marker].filter(|&i| self.open[i].start + 1 < pos)
+            self.tops[marker].filter(|&i| self.open.at(i).start + 1 < pos)
         } else {
             None
         };
@@ -703,7 +704,7 @@ impl Scan<'_> {
                 return;
             }
             self.open.pop();
-            self.tops[opening.slot] = opening.previous;
+            *self.tops.at_mut(opening.slot) = opening.previous;
         }
         if attr.is_empty()
             || self
@@ -739,7 +740,7 @@ impl Scan<'_> {
         if start == len {
             return last;
         }
-        let first = self.nodes[start].start;
+        let first = self.nodes.at(start).start;
         let mut text = String::new();
         for token in self.nodes.drain(start..).chain(std::iter::once(last)) {
             if let Inline::Str(s) = token.node {

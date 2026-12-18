@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use weavon_ast::SortCold as _;
+use weavon_ast::slicing::SliceExt as _;
 
 use weavon_ast::Text;
 
@@ -466,7 +467,7 @@ pub(super) fn without_verbatim_prefix(path: &str) -> Option<String> {
         if rest.len() == 3 {
             return Some(rest.to_owned());
         }
-        (rest.to_owned(), &rest[3..])
+        (rest.to_owned(), rest.at(3..))
     };
     let changes_meaning = |part: &str| {
         part.is_empty()

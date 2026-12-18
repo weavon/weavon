@@ -29,7 +29,7 @@ fn is_markdown_extension(path: &str) -> Option<usize> {
 
 fn split_url_suffix(url: &str) -> (&str, &str) {
     match url.find(['?', '#']) {
-        Some(idx) => (&url[..idx], &url[idx..]),
+        Some(idx) => (url.at(..idx), url.at(idx..)),
         None => (url, ""),
     }
 }
@@ -140,13 +140,13 @@ pub(super) fn rewrite_book_markdown_links(doc: &mut Pandoc, chapter_anchors: &[C
                 if let Some(hash_pos) = suffix.find('#')
                     && hash_pos + 1 < suffix.len()
                 {
-                    let frag = &suffix[hash_pos + 1..];
+                    let frag = suffix.at(hash_pos + 1..);
                     if let Some((_, resolved_id)) =
                         ch.heading_ids.iter().find(|(orig, _)| *orig == frag)
                     {
                         target.url = format!("#{resolved_id}").into_text();
                     } else {
-                        target.url = suffix[hash_pos..].into_text();
+                        target.url = suffix.at(hash_pos..).into_text();
                     }
                 } else {
                     target.url = format!("#{}", ch.anchor).into_text();
@@ -334,7 +334,7 @@ fn relative_url_between(from_dir: &Path, to_file: &Path) -> String {
     for _ in common..from_parts.len() {
         rel.push("..".to_owned());
     }
-    for comp in &to_parts[common..] {
+    for comp in to_parts.at(common..) {
         rel.push(comp.as_os_str().to_string_lossy().into_owned());
     }
     rel.join("/")

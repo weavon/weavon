@@ -1,6 +1,7 @@
 //! `weavon preview`: the live preview server.
 
 use weavon::Result;
+use weavon::ast::slicing::SliceExt as _;
 
 /// The `--format` value of `preview` and `lsp`.
 #[cfg(feature = "server")]
@@ -306,10 +307,10 @@ fn read_request_head(
         if n == 0 {
             return Ok(None);
         }
-        buf.extend_from_slice(&chunk[..n]);
+        buf.extend_from_slice(chunk.at(..n));
     };
-    let head_str = String::from_utf8_lossy(&buf[..head_end]).into_owned();
-    let extra = buf[head_end + 4..].to_vec();
+    let head_str = String::from_utf8_lossy(buf.at(..head_end)).into_owned();
+    let extra = buf.at(head_end + 4..).to_vec();
     let mut lines = head_str.split("\r\n");
     let Some(req_line) = lines.next() else {
         return Ok(None);
@@ -459,8 +460,8 @@ fn proxy_content(client: &mut std::net::TcpStream, req: &ParsedHead, state: &Pro
         let _ = write_http_response(client, 502, &[], b"invalid preview backend response");
         return;
     };
-    let head = String::from_utf8_lossy(&raw[..split]);
-    let body_raw = String::from_utf8_lossy(&raw[split + 4..]).into_owned();
+    let head = String::from_utf8_lossy(raw.at(..split));
+    let body_raw = String::from_utf8_lossy(raw.at(split + 4..)).into_owned();
 
     let mut status_code = 200u16;
     let mut out_headers: Vec<(String, String)> = Vec::new();
@@ -512,7 +513,7 @@ fn inject_content_css(html: &str) -> String {
             let mut out = String::with_capacity(html.len() + css.len() + 20);
             weavon_data::push_slices(
                 &mut out,
-                &[&html[..pos], "<style>", css, "</style>", &html[pos..]],
+                &[html.at(..pos), "<style>", css, "</style>", html.at(pos..)],
             );
             return out;
         }
@@ -636,10 +637,10 @@ fn proxy_passthrough(
             }
             let _ = client.set_read_timeout(Some(remaining_time));
             let want = remaining_bytes.min(buf.len());
-            match client.read(&mut buf[..want]) {
+            match client.read(buf.at_mut(..want)) {
                 Ok(0) => break,
                 Ok(n) => {
-                    if upstream.write_all(&buf[..n]).is_err() {
+                    if upstream.write_all(buf.at(..n)).is_err() {
                         return;
                     }
                     remaining_bytes -= n;
@@ -781,7 +782,7 @@ fn open_and_read_confined_asset_fd(
     let (last, segments) = parse_confined_segments(raw_path)?;
     let step_flags = OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
     let mut owned_dir: Option<std::os::fd::OwnedFd> = None;
-    for seg in &segments[..segments.len() - 1] {
+    for seg in segments.at(..segments.len() - 1) {
         let parent = owned_dir.as_ref().map_or(root_fd, |fd| fd.as_fd());
         let next =
             openat(parent, seg.as_str(), step_flags, Mode::empty()).map_err(|err| match err {

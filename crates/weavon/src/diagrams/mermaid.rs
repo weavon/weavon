@@ -8,6 +8,7 @@
 use super::error::ParseError;
 use super::graph::{Direction, Edge, Graph, Limits, Shape};
 use super::svg::{Marker, Stroke};
+use weavon_ast::slicing::SliceExt as _;
 
 /// Statements that the parser skips.
 const SKIPPED: &str = "click accTitle accDescr direction";
@@ -209,8 +210,8 @@ fn parse_node(graph: &mut Graph, cursor: &mut Cursor, groups: &[usize]) -> crate
     graph.place_in_groups(groups, index);
     for &(ref open_b, ref close_b, len, shape) in SHAPES {
         let n = usize::from(len);
-        let open = std::str::from_utf8(&open_b[..n]).unwrap_or("");
-        let close = std::str::from_utf8(&close_b[..n]).unwrap_or("");
+        let open = std::str::from_utf8(open_b.at(..n)).unwrap_or("");
+        let close = std::str::from_utf8(close_b.at(..n)).unwrap_or("");
         if cursor.eat(open) {
             let label = read_label(cursor, close)?;
             if let Some(node) = graph.nodes.get_mut(index) {

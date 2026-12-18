@@ -1,5 +1,6 @@
 //! Block elements.
 
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
 mod code;
 mod lists;
@@ -576,7 +577,7 @@ impl W<'_> {
             && attr.attributes.is_empty()
             && attr.classes.len() == 1
         {
-            attr.classes[0].clone()
+            attr.classes.at(0).clone()
         } else {
             self.attr_text(&self.prefixed(attr))
         };

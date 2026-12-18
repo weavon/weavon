@@ -10,6 +10,7 @@
 
 use mlua::{Function, MultiValue, Value};
 use weavon_ast::SortCold as _;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Pandoc, Text};
 
 use weavon_core::{
@@ -526,7 +527,7 @@ pub fn parse_interpreter_args(
             return Err(lua_option_error(&format!("unrecognized option `{arg}'")));
         }
         request.raw_options.push(arg.clone());
-        let cluster = &arg[1..];
+        let cluster = arg.at(1..);
         let chars = cluster.char_indices();
         for (pos, ch) in chars {
             match ch {
@@ -535,7 +536,7 @@ pub fn parse_interpreter_args(
                 'W' => request.warnings = true,
                 'E' => request.ignore_env = true,
                 'e' | 'l' => {
-                    let rest = &cluster[pos + ch.len_utf8()..];
+                    let rest = cluster.at(pos + ch.len_utf8()..);
                     let value = if !rest.is_empty() {
                         rest.to_owned()
                     } else {

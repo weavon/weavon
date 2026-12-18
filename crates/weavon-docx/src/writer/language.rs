@@ -1,3 +1,5 @@
+use weavon_ast::slicing::SliceExt as _;
+
 pub(super) struct DefaultLanguage {
     pub(super) script: Script,
     pub(super) tag: String,
@@ -55,7 +57,7 @@ pub(super) fn default_language(lang: &str) -> Option<DefaultLanguage> {
         push(&mut tag, &region.to_ascii_uppercase());
     }
     while let Some(variant) = take(&|token| {
-        alphanum(token, 5, 8) || (alphanum(token, 4, 4) && token.as_bytes()[0].is_ascii_digit())
+        alphanum(token, 5, 8) || (alphanum(token, 4, 4) && token.as_bytes().at(0).is_ascii_digit())
     }) {
         push(&mut tag, &variant.to_ascii_lowercase());
     }

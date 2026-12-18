@@ -8,6 +8,7 @@ use std::process::{self, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+use weavon_ast::slicing::SliceExt as _;
 
 use weavon::memory::{ALLOCATION_FAILURE, MEMORY_EXIT_CODE, MemoryLimit, STOP_MARK};
 
@@ -474,7 +475,7 @@ fn read_tail(mut stream: impl Read) -> Vec<u8> {
         if read == 0 {
             break;
         }
-        tail.extend_from_slice(&buffer[..read]);
+        tail.extend_from_slice(buffer.at(..read));
         if tail.len() > 2 * STDERR_TAIL {
             tail.drain(..tail.len() - STDERR_TAIL);
         }

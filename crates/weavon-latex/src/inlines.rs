@@ -1,6 +1,7 @@
 //! Inline elements.
 
 use std::collections::HashSet;
+use weavon_ast::slicing::SliceExt as _;
 
 use weavon_ast::{
     Attr, Block, Citation, CitationMode, Format, Inline, MathType, QuoteType, Target,
@@ -113,7 +114,7 @@ impl LatexWriter<'_> {
                     continue;
                 }
             }
-            let inline = &inlines[i];
+            let inline = inlines.at(i);
             if (matches!(previous, Some(Inline::Quoted(..)))
                 || matches!(inline, Inline::Quoted(..)))
                 && quote_meets_quote(previous, inline)

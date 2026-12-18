@@ -1,6 +1,7 @@
 //! Cold HTML table grid builder: span clipping, column widths, row-head
 //! detection, and Pandoc `Table` normalization.
 
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::walk::query_inlines;
 use weavon_ast::{
     Alignment, Attr, Block, Caption, Cell, ColSpec, ColWidth, Inline, Row, Table, TableBody,
@@ -45,7 +46,7 @@ pub fn parse_col_width(width_attr: Option<&str>, style_attr: Option<&str>) -> Wi
         ),
     };
     match text.as_deref() {
-        Some(text) if text.ends_with('%') => read_decimal(&text[..text.len() - 1])
+        Some(text) if text.ends_with('%') => read_decimal(text.at(..text.len() - 1))
             .map_or(Width::Unknown, |value| Width::Fraction(value / 100.0)),
         Some(text) if relative_allowed && text.ends_with('*') => {
             let factor = read_integer(&text[..text.len() - 1]).unwrap_or(1);

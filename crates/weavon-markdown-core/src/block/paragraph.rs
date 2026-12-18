@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
 
 /// Tells whether `s` ends with two or more spaces/tabs, which can form a
 /// trailing hard line break when a plain paragraph ends without a blank line.
@@ -192,7 +193,7 @@ impl Parser {
                     }
                     let b = l.t().as_bytes();
                     match b.iter().rposition(|&c| c == b'<') {
-                        Some(lt) => b[lt + 1..].contains(&b'>'),
+                        Some(lt) => b.at(lt + 1..).contains(&b'>'),
                         None => true,
                     }
                 }));

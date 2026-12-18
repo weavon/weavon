@@ -326,8 +326,8 @@ pub(super) fn escape_css_for_style_tag(css: &str) -> String {
     let mut i = 0usize;
     let mut copied = 0usize;
     while i + 7 <= bytes.len() {
-        if &bytes[i..i + 2] == b"</" && bytes[i + 2..i + 7].eq_ignore_ascii_case(b"style") {
-            out.push_str(&css[copied..i]);
+        if bytes.at(i..i + 2) == b"</" && bytes.at(i + 2..i + 7).eq_ignore_ascii_case(b"style") {
+            out.push_str(css.at(copied..i));
             out.push_str("<\\/");
             i += 2;
             copied = i;
@@ -335,7 +335,7 @@ pub(super) fn escape_css_for_style_tag(css: &str) -> String {
             i += 1;
         }
     }
-    out.push_str(&css[copied..]);
+    out.push_str(css.at(copied..));
     out
 }
 
@@ -391,7 +391,7 @@ fn split_chapters(blocks: &[Block]) -> Vec<&[Block]> {
     let mut slices = Vec::with_capacity(starts.len());
     let mut prev = 0usize;
     for &start in &starts[1..] {
-        slices.push(&blocks[prev..start]);
+        slices.push(blocks.at(prev..start));
         prev = start;
     }
     slices.push(&blocks[prev..]);

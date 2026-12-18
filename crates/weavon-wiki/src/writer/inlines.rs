@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::walk::query_inlines;
 use weavon_ast::{Attr, Block, Inline, MathType, QuoteType, Target};
 use weavon_core::shared::stringify;
@@ -233,7 +234,7 @@ impl Writer<'_> {
                     let index = self.notes.len();
                     self.notes.push(String::new());
                     let content = self.blocks(blocks, depth + 1)?;
-                    self.notes[index] = content;
+                    *self.notes.at_mut(index) = content;
                     weavon_data::wrap_u64("[", (index + 1) as u64, "]")
                 }
                 Wiki::Creole => String::new(),

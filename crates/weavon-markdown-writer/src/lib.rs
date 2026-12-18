@@ -8,6 +8,8 @@
 
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
+use weavon_ast::slicing::SliceExt as _;
+
 use weavon_core::shared::{IntoText, text_from};
 mod blocks;
 mod caption;
@@ -259,14 +261,14 @@ impl HashIndex {
         if len == 0 {
             return None;
         }
-        let mut idx = self.heads[(hash as usize) & (len - 1)];
+        let mut idx = self.heads.copy_at((hash as usize) & (len - 1));
         while idx != EMPTY_SLOT {
             #[cfg(test)]
             self.probes.set(self.probes.get() + 1);
-            if self.hashes[idx] == hash && matches(idx) {
+            if self.hashes.copy_at(idx) == hash && matches(idx) {
                 return Some(idx);
             }
-            idx = self.next[idx];
+            idx = self.next.copy_at(idx);
         }
         None
     }
@@ -278,10 +280,10 @@ impl HashIndex {
             self.rehash(new_cap);
         }
         let bucket = (hash as usize) & (self.heads.len() - 1);
-        let prev_head = self.heads[bucket];
+        let prev_head = self.heads.copy_at(bucket);
         self.next.push(prev_head);
         self.hashes.push(hash);
-        self.heads[bucket] = id;
+        *self.heads.at_mut(bucket) = id;
     }
 
     fn rehash(&mut self, new_cap: usize) {
@@ -290,8 +292,8 @@ impl HashIndex {
         let mask = new_cap - 1;
         for (id, &hash) in self.hashes.iter().enumerate() {
             let bucket = (hash as usize) & mask;
-            self.next[id] = self.heads[bucket];
-            self.heads[bucket] = id;
+            *self.next.at_mut(id) = self.heads.copy_at(bucket);
+            *self.heads.at_mut(bucket) = id;
         }
     }
 

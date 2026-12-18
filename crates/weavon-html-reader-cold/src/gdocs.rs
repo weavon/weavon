@@ -11,6 +11,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::text_from;
 
 use weavon_archive::media::decode_percent_bytes;
@@ -248,7 +249,7 @@ pub fn normalize_google_docs_html(input: &str) -> String {
 
     let mut idx = 0usize;
     while idx < tokens.tokens.len() {
-        let token = &tokens.tokens[idx];
+        let token = tokens.tokens.at(idx);
         match &token.kind {
             BorrowedTokenKind::Text(text) => {
                 if skip_depth == 0 {
@@ -559,12 +560,12 @@ fn extract_css_styles(tokens: &BorrowedTokens<'_>) -> HashMap<String, InlineStyl
 fn parse_css_rules(css: &str, out: &mut HashMap<String, InlineStyle>) {
     let mut rest = css;
     while let Some(open) = rest.find('{') {
-        let selectors = rest[..open].trim();
-        let after_open = &rest[open + 1..];
+        let selectors = rest.at(..open).trim();
+        let after_open = rest.at(open + 1..);
         let Some(close) = after_open.find('}') else {
             break;
         };
-        let decls = &after_open[..close];
+        let decls = after_open.at(..close);
         let style = parse_declarations(decls);
         if style != InlineStyle::default() {
             for sel in selectors.split(',') {
@@ -585,7 +586,7 @@ fn parse_css_rules(css: &str, out: &mut HashMap<String, InlineStyle>) {
                 }
             }
         }
-        rest = &after_open[close + 1..];
+        rest = after_open.at(close + 1..);
     }
 }
 
@@ -717,7 +718,8 @@ fn is_gdocs_noise_class(class: &str) -> bool {
 fn is_gdocs_heading_id(id: &str) -> bool {
     id.starts_with("h.")
         && id.len() > 2
-        && id[2..]
+        && id
+            .at(2..)
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }

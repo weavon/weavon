@@ -9,6 +9,7 @@
 //! way, and a step budget stops input that needs more work than that.
 
 use std::collections::hash_map::Entry;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::text_from;
 
 use weavon_archive::mathml::mathml_to_tex;
@@ -343,7 +344,7 @@ fn next_definition_parts(input: &str, tokens: &CompactTokens) -> Vec<usize> {
         if is_part {
             part = index;
         }
-        next[index] = part;
+        *next.at_mut(index) = part;
     }
     next
 }
@@ -687,7 +688,7 @@ impl<'a> Parser<'a> {
         let tokens = &self.tokens.tokens;
         let scan_start = self.pos.saturating_add(1);
         let scan_end = scan_start.saturating_add(64).min(tokens.len());
-        for (offset, tok) in tokens[scan_start..scan_end].iter().enumerate() {
+        for (offset, tok) in tokens.at(scan_start..scan_end).iter().enumerate() {
             if tok.kind() == CompactKind::Close && self.tokens.resolve(self.input, tok.text) == name
             {
                 return Some(scan_start + offset);

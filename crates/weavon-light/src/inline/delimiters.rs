@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Block, Inline};
 use weavon_core::Extension;
 
@@ -249,31 +250,33 @@ impl Parser<'_> {
                     !next.is_some_and(char::is_alphanumeric)
                 });
         let bracket_kind = kind + KIND_COUNT / 2;
-        let close_kind = if bracket_close && bottom[bracket_kind].is_some() {
+        let close_kind = if bracket_close && bottom.at(bracket_kind).is_some() {
             bracket_kind
         } else {
             kind
         };
         let opener = if !bracket && can_close {
-            bottom[close_kind].filter(|&index: &usize| stack[index].start < pos)
+            bottom
+                .at(close_kind)
+                .filter(|&index: &usize| stack.at(index).start < pos)
         } else {
             None
         };
         if let Some(index) = opener {
-            let opening = stack[index].index;
+            let opening = stack.at(index).index;
             if let Some(closed) = closed.as_mut() {
-                closed.push((stack[index].start, pos));
+                closed.push((stack.at(index).start, pos));
             }
             if let Some(scan) = self.scan.as_mut().filter(|_| depth == 0)
                 && self.format == Format::Muse
-                && stack[index].kind == MUSE_CLASS
+                && stack.at(index).kind == MUSE_CLASS
             {
-                scan.pairs.push((stack[index].at, pos + size));
+                scan.pairs.push((stack.at(index).at, pos + size));
             }
             let mut attr = Attr::default();
             while stack.len() > index {
                 if let Some(item) = stack.pop() {
-                    bottom[item.kind] = item.previous;
+                    *bottom.at_mut(item.kind) = item.previous;
                     attr = item.attr;
                 }
             }
@@ -285,7 +288,7 @@ impl Parser<'_> {
                 )));
             }
             let end = tokens.len();
-            tokens[opening] = Token::Open {
+            *tokens.at_mut(opening) = Token::Open {
                 mark,
                 attr: Box::new(attr),
                 end,
@@ -314,7 +317,7 @@ impl Parser<'_> {
                     || next.is_some_and(|c| ")]}>".contains(c)));
             let allowed = !html_close
                 && !muse_word
-                && (self.format != Format::T2t || bottom[kind].is_none())
+                && (self.format != Format::T2t || bottom.at(kind).is_none())
                 && (self.format != Format::Opml || prev.is_none_or(markup_space))
                 && (bracket
                     || self.format != Format::Textile
@@ -330,7 +333,7 @@ impl Parser<'_> {
                 start
             };
             if allowed {
-                let previous = bottom[kind];
+                let previous = bottom.copy_at(kind);
                 bottom[kind] = Some(stack.len());
                 stack.push(Opener {
                     kind,

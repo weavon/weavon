@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
 
 /// Shape of a CJK emphasis mark (`text-emphasis-style`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -74,7 +75,7 @@ pub(in super::super) fn parse_emphasis_style(
         || (trimmed.starts_with('\'') && trimmed.ends_with('\'')))
         && trimmed.len() >= 2
     {
-        let inner = &trimmed[1..trimmed.len() - 1];
+        let inner = trimmed.at(1..trimmed.len() - 1);
         let ch = inner.chars().next()?;
         return Some(Some((EmphasisShape::Char(ch), EmphasisFill::Filled)));
     }

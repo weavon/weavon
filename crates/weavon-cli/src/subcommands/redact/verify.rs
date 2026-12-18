@@ -5,6 +5,7 @@ use super::markup::{
     extract_xml_comments, unescape_markdown_punctuation, unwrap_cdata_markers, walk_xml_elements,
 };
 use super::*;
+use weavon::ast::slicing::SliceExt as _;
 
 /// Structured result of an independent post-write redaction verification pass.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -499,13 +500,13 @@ fn verify_text_output(
     checks.push(weavon_data::concat2(format, ".embedded_data_uris"));
     let mut cursor = 0usize;
     let mut uri_idx = 0usize;
-    while let Some(rel) = text[cursor..].find("data:image/") {
+    while let Some(rel) = text.at(cursor..).find("data:image/") {
         let start = cursor + rel;
-        let tail = &text[start..];
+        let tail = text.at(start..);
         let end_rel = tail
             .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ')' | '>' | '<'))
             .unwrap_or(tail.len());
-        let uri = &tail[..end_rel];
+        let uri = tail.at(..end_rel);
         uri_idx += 1;
         if let Some((_, img_bytes)) = decode_data_uri(uri, 32 << 20) {
             for finding in image_metadata_leaks(&img_bytes) {

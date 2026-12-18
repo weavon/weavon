@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::Path;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
 
 use crate::Result;
@@ -615,7 +616,7 @@ fn inches(value: &str, dpi: f64, max: f64) -> Option<f64> {
     let split = value
         .find(|ch: char| !ch.is_ascii_digit() && ch != '.')
         .unwrap_or(value.len());
-    let number = value[..split].parse::<f64>().ok()?;
+    let number = value.at(..split).parse::<f64>().ok()?;
     let factor = weavon_ast::match_name! { value[split..].trim(),
         "in" => 1.0,
         "cm" => 1.0 / 2.54,
@@ -745,8 +746,9 @@ impl Dimension {
             return None;
         }
         let mut end = integer;
-        if value[end..].starts_with('.') {
-            let fraction = value[end + 1..]
+        if value.at(end..).starts_with('.') {
+            let fraction = value
+                .at(end + 1..)
                 .bytes()
                 .take_while(u8::is_ascii_digit)
                 .count();
@@ -754,7 +756,7 @@ impl Dimension {
                 end += 1 + fraction;
             }
         }
-        let number = value[..end].parse::<f64>().ok()?;
+        let number = value.at(..end).parse::<f64>().ok()?;
         Some(
             weavon_ast::match_name! { value[end..].trim_start_matches(is_haskell_space),
                 "" | "px" => Self::Pixel(number.floor()),
@@ -864,21 +866,25 @@ fn show_fl(value: f64) -> Option<f64> {
                 break;
             }
             index -= 1;
-            if kept[index] == 9 {
-                kept[index] = 0;
+            if kept.copy_at(index) == 9 {
+                *kept.at_mut(index) = 0;
             } else {
-                kept[index] += 1;
+                *kept.at_mut(index) += 1;
                 break;
             }
         }
     }
     let split = kept.len() - usize::try_from(DECIMALS).ok()?;
-    let mut number: String = kept[..split].iter().map(|d| char::from(b'0' + d)).collect();
+    let mut number: String = kept
+        .at(..split)
+        .iter()
+        .map(|d| char::from(b'0' + d))
+        .collect();
     if number.is_empty() {
         number.push('0');
     }
     number.push('.');
-    number.extend(kept[split..].iter().map(|d| char::from(b'0' + d)));
+    number.extend(kept.at(split..).iter().map(|d| char::from(b'0' + d)));
     number.parse().ok()
 }
 

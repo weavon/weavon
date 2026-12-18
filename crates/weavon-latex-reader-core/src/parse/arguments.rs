@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::text_from;
 
 impl<'a, 'c> Parser<'a, 'c> {
@@ -389,7 +390,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 self.position = close_idx + 1;
                 self.bumps += consumed;
                 self.expansion_call = None;
-                return Ok(text_from(&self.input[start_byte..end_byte]));
+                return Ok(text_from(self.input.at(start_byte..end_byte)));
             }
         }
         self.argument_text_with(false, |_| true)
@@ -674,7 +675,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         let index = usize::try_from(line).unwrap_or(1).saturating_sub(1);
         let source_line = offsets.get(index).map_or("", |&start| {
             let end = offsets.get(index + 1).copied().unwrap_or(self.input.len());
-            self.input[start..end].trim_end_matches(['\r', '\n'])
+            self.input.at(start..end).trim_end_matches(['\r', '\n'])
         });
         let caret = " ".repeat(usize::try_from(column).unwrap_or(1).saturating_sub(1));
         let source = if self.source_name.is_empty() {
@@ -794,7 +795,7 @@ pub fn name_in_cow<'a, 't>(
         if second.span.is_source() {
             let start = second.span.byte_start();
             return Some(std::borrow::Cow::Borrowed(
-                &input[start..start + second.span.len()],
+                input.at(start..start + second.span.len()),
             ));
         }
         return Some(std::borrow::Cow::Owned(second.text(input, pool).to_owned()));

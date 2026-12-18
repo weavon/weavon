@@ -1,4 +1,5 @@
 use std::ops::Range;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
 
 use weavon_ast::{Attr, Inline, Target, Text};
@@ -323,9 +324,9 @@ fn collect_code_atom_range(
     text: &mut Text,
     trailing: &mut Vec<Inline>,
 ) {
-    for atom in &mut atoms[range] {
+    for atom in atoms.at_mut(range) {
         match take_atom(atom) {
-            RunAtom::Text(r) => text.push_str(&text_buf[r]),
+            RunAtom::Text(r) => text.push_str(text_buf.at(r)),
             RunAtom::Tab => text.push('\t'),
             RunAtom::LineBreak => text.push('\n'),
             RunAtom::Inline(inl) => trailing.push(*inl),
@@ -370,10 +371,10 @@ fn push_atom_range(
     floor: usize,
 ) -> bool {
     let mut saw_inline = false;
-    for atom in &mut atoms[range] {
+    for atom in atoms.at_mut(range) {
         match take_atom(atom) {
             RunAtom::Text(r) => {
-                let _ = push_text_tokens(&text_buf[r], out, floor);
+                let _ = push_text_tokens(text_buf.at(r), out, floor);
             }
             RunAtom::Tab => push_merging_space_after(out, floor, Inline::Space),
             RunAtom::LineBreak => out.push(Inline::LineBreak),
@@ -429,7 +430,7 @@ pub(super) fn push_text_tokens(text: &str, out: &mut Vec<Inline>, floor: usize) 
         }
         if i > start {
             pushed_word = true;
-            let word = &text[start..i];
+            let word = text.at(start..i);
             if can_merge_prev_str {
                 can_merge_prev_str = false;
                 if let Some(Inline::Str(prev)) = out.last_mut() {
@@ -439,7 +440,7 @@ pub(super) fn push_text_tokens(text: &str, out: &mut Vec<Inline>, floor: usize) 
                 out.push(Inline::Str(text_from(word)));
             }
             // Fast path: single ASCII space between two non-whitespace words.
-            if i + 1 < len && bytes[i] == b' ' && bytes[i + 1] > b' ' {
+            if i + 1 < len && bytes.copy_at(i) == b' ' && bytes[i + 1] > b' ' {
                 out.push(Inline::Space);
                 i += 1;
                 continue;
@@ -514,9 +515,9 @@ pub(super) fn flatten_code_inlines(
         for item in items {
             match item {
                 RawInline::Run { atoms: range, .. } => {
-                    for atom in &atoms[range.clone()] {
+                    for atom in atoms.at(range.clone()) {
                         match atom {
-                            RunAtom::Text(r) => out.push_str(&text_buf[r.clone()]),
+                            RunAtom::Text(r) => out.push_str(text_buf.at(r.clone())),
                             RunAtom::Tab => out.push('\t'),
                             RunAtom::LineBreak => out.push('\n'),
                             RunAtom::Inline(_) => {}

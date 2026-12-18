@@ -1,6 +1,7 @@
 //! Block elements.
 
 use std::borrow::Cow;
+use weavon_ast::slicing::SliceExt as _;
 
 use weavon_ast::{
     Attr, Block, Caption, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, QuoteType, Text,
@@ -699,10 +700,10 @@ impl LatexWriter<'_> {
                             w.leave();
                             first
                         },
-                        &rest[..end],
+                        rest.at(..end),
                     )
                 })?;
-                w.write_blocks_after(&mut wrote, &rest[end..])
+                w.write_blocks_after(&mut wrote, rest.at(end..))
             };
             if wrap_csl {
                 let hanging = if attr.has_class("hanging-indent") {

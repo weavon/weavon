@@ -1,4 +1,5 @@
 use weavon_archive::opc::Relationship;
+use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
 use weavon_ast::{Block, Caption, Table};
@@ -187,7 +188,7 @@ pub(super) fn draw_slide<'d>(
             let slot = if subdivide {
                 100 + index
             } else if native {
-                slots[index]
+                slots.copy_at(index)
             } else {
                 index + 1
             };
@@ -305,7 +306,7 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         slide: usize,
         layout: Layout,
     ) -> Self {
-        let link = relative_target(&state.slide_paths[slide], reference.layout_path(layout));
+        let link = relative_target(state.slide_paths.at(slide), reference.layout_path(layout));
         Self {
             state,
             reference,
@@ -328,8 +329,8 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
 
     fn slide_link(&mut self, target: usize) -> (usize, bool) {
         let path = relative_target(
-            &self.state.slide_paths[self.slide],
-            &self.state.slide_paths[target],
+            self.state.slide_paths.at(self.slide),
+            self.state.slide_paths.at(target),
         );
         (self.add_rel("slide", path, false), true)
     }
@@ -419,7 +420,7 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
 
     fn image_rel(&mut self, source: &str) -> Result<String> {
         let media = self.resolve_media(source)?;
-        let path = relative_target(&self.state.slide_paths[self.slide], &media.path);
+        let path = relative_target(self.state.slide_paths.at(self.slide), &media.path);
         Ok(weavon_data::prefix_u64(
             "rId",
             (self.add_rel("image", path, false)) as u64,

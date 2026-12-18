@@ -11,6 +11,7 @@
 //! `weavon.yaml`, "did you mean?" hints and the subcommands of
 //! [`subcommands`].
 
+use weavon::ast::slicing::SliceExt as _;
 use weavon::shared::IntoText;
 pub mod cli;
 mod cold_text;
@@ -134,8 +135,8 @@ pub fn try_fast_version() -> Option<i32> {
 fn fast_version_program(arg0: &str) -> Option<&'static str> {
     let base = arg0.rsplit(['/', '\\']).next().unwrap_or(arg0);
     let bytes = base.as_bytes();
-    let stem = if bytes.len() >= 4 && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".exe") {
-        &base[..base.len() - 4]
+    let stem = if bytes.len() >= 4 && bytes.at(bytes.len() - 4..).eq_ignore_ascii_case(b".exe") {
+        base.at(..base.len() - 4)
     } else {
         base
     };
@@ -585,7 +586,7 @@ impl defaults::Loader for NativeEnvironment {
         }
         let dir = match path.rfind(['/', '\\']) {
             Some(0) => "/",
-            Some(index) => &path[..index],
+            Some(index) => path.at(..index),
             None => ".",
         };
         self.absolute(dir)

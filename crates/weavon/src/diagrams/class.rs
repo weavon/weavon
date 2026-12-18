@@ -8,6 +8,7 @@
 //! association (`-->`), dependency (`..>`), and labels.
 
 use std::collections::HashMap;
+use weavon_ast::slicing::SliceExt as _;
 
 use super::graph::{
     Direction, Group, Limits, MAX_GROUPS, check_label, compute_layout, draw_edge_label, node_boxes,
@@ -544,7 +545,7 @@ fn find_rel_op(expr: &str) -> Option<RelMatch> {
         let rest = crate::shared::str_from(expr, idx);
         for &(ref op, len, stroke, start_marker, end_marker) in REL_OPS {
             let len = usize::from(len);
-            if rest.as_bytes().starts_with(&op[..len]) {
+            if rest.as_bytes().starts_with(op.at(..len)) {
                 return Some(RelMatch {
                     start: idx,
                     end: idx + len,

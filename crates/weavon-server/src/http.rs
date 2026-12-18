@@ -3,6 +3,7 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Ipv6Addr, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+use weavon_ast::slicing::SliceExt as _;
 
 use weavon_core::CompatMode;
 
@@ -483,7 +484,7 @@ fn read_line(
         if take > *remaining {
             return Err(limit_error);
         }
-        line.extend_from_slice(&bytes[..take]);
+        line.extend_from_slice(bytes.at(..take));
         reader.consume(take);
         *remaining -= take;
         if newline.is_some() {
@@ -646,7 +647,7 @@ fn parse_field(line: &[u8]) -> ReadResult<(String, String)> {
         .position(|&byte| byte == b':')
         .ok_or(ReadError::BadRequest)?;
     let name = &line[..colon];
-    let value = &line[colon + 1..];
+    let value = line.at(colon + 1..);
     if !is_token(name)
         || value
             .iter()
@@ -711,7 +712,7 @@ fn append_bytes(reader: &mut impl Read, body: &mut Vec<u8>, mut count: usize) ->
     let mut buffer = [0; 8192];
     while count > 0 {
         let length = count.min(buffer.len());
-        reader.read_exact(&mut buffer[..length])?;
+        reader.read_exact(buffer.at_mut(..length))?;
         body.extend_from_slice(&buffer[..length]);
         count -= length;
     }
@@ -765,7 +766,7 @@ fn valid_chunk_extensions(mut bytes: &[u8]) -> bool {
         if name_len == 0 {
             return false;
         }
-        bytes = &rest[name_len..];
+        bytes = rest.at(name_len..);
         if let Some(value) = skip_space(bytes).strip_prefix(b"=") {
             let value = skip_space(value);
             if let Some(quoted) = value.strip_prefix(b"\"") {
@@ -778,7 +779,7 @@ fn valid_chunk_extensions(mut bytes: &[u8]) -> bool {
                 if length == 0 {
                     return false;
                 }
-                bytes = &value[length..];
+                bytes = value.at(length..);
             }
         }
     }
@@ -786,10 +787,10 @@ fn valid_chunk_extensions(mut bytes: &[u8]) -> bool {
 }
 
 fn skip_space(bytes: &[u8]) -> &[u8] {
-    &bytes[bytes
+    bytes.at(bytes
         .iter()
         .take_while(|&&byte| matches!(byte, b' ' | b'\t'))
-        .count()..]
+        .count()..)
 }
 
 fn quoted_tail(mut bytes: &[u8]) -> Option<&[u8]> {

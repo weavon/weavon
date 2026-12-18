@@ -21,6 +21,7 @@ use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
+use weavon::ast::slicing::SliceExt as _;
 
 use weavon::ast::SortCold as _;
 
@@ -656,7 +657,8 @@ pub(crate) fn relative_from(root: &Path, target: &Path) -> String {
     }
     let mut parts: Vec<String> = vec!["..".to_owned(); root_parts.len() - common];
     parts.extend(
-        target_parts[common..]
+        target_parts
+            .at(common..)
             .iter()
             .map(|part| part.as_os_str().to_string_lossy().into_owned()),
     );
@@ -681,7 +683,7 @@ fn unescape(text: &str) -> Option<String> {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find('%') {
-        out.push_str(&rest[..at]);
+        out.push_str(rest.at(..at));
         let code = rest.get(at + 1..at + 3)?;
         out.push(weavon::ast::match_name! { code,
             "25" => '%',
@@ -690,7 +692,7 @@ fn unescape(text: &str) -> Option<String> {
             "0D" => '\r',
             _ => return None,
         });
-        rest = &rest[at + 3..];
+        rest = rest.at(at + 3..);
     }
     out.push_str(rest);
     Some(out)

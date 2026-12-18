@@ -8,6 +8,7 @@
 //! same font.
 
 use weavon_ast::SortCold as _;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::{Context, PathKind};
 use weavon_font::normalize_nfc;
 
@@ -552,7 +553,7 @@ fn style_penalty(name: &str) -> usize {
         // Check the suffix after the family name, not the last letter of the
         // family itself: `gulim.ttc` and `dotum.ttc` end in `m` but are
         // regular.
-        let suffix = &stem[family.len()..];
+        let suffix = stem.at(family.len()..);
         penalty += if suffix.ends_with("bd") {
             2
         } else {
@@ -607,7 +608,7 @@ fn bold_style_penalty(name: &str) -> Option<usize> {
             .iter()
             .find(|family| stem.starts_with(**family))
         {
-            let suffix = &stem[family.len()..];
+            let suffix = stem.at(family.len()..);
             if suffix.ends_with("bd") || suffix.ends_with('b') {
                 return Some(0);
             }

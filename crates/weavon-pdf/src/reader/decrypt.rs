@@ -7,6 +7,7 @@ mod saslprep;
 
 use std::fmt;
 use std::rc::Rc;
+use weavon_ast::slicing::SliceExt as _;
 
 use weavon_core::pack::{sha384, sha512};
 use weavon_core::shared::{md5_parts, sha256, sha256_parts};
@@ -67,7 +68,7 @@ impl Cipher {
         if let Self::Aes(_) = self {
             let pad = plain.last().copied().unwrap_or(0);
             let kept = plain.len().saturating_sub(usize::from(pad));
-            if !(1..=16).contains(&pad) || plain[kept..].iter().any(|&byte| byte != pad) {
+            if !(1..=16).contains(&pad) || plain.at(kept..).iter().any(|&byte| byte != pad) {
                 return Ok(None);
             }
             plain.truncate(kept);
@@ -317,7 +318,7 @@ impl Decryptor {
         let hash = md5_parts(&[&self.key, id, &generation.to_le_bytes(), salt]);
         Some(match method {
             Method::Aes => Cipher::Aes(hash.to_vec()),
-            _ => Cipher::Rc4(hash[..(self.key.len() + 5).min(16)].to_vec()),
+            _ => Cipher::Rc4(hash.at(..(self.key.len() + 5).min(16)).to_vec()),
         })
     }
 }
@@ -383,7 +384,7 @@ impl Md5Check<'_> {
     fn more_md5(&self, mut hash: [u8; 16], take: usize) -> [u8; 16] {
         if self.revision >= 3 {
             for _ in 0..50 {
-                hash = md5_parts(&[&hash[..take]]);
+                hash = md5_parts(&[hash.at(..take)]);
             }
         }
         hash
@@ -395,7 +396,7 @@ impl Md5Check<'_> {
             // ISO 32000-1, 7.6.3.4, Algorithms 3 and 7. The owner password
             // decrypts `/O` to the padded user password.
             let hash = self.more_md5(md5_parts(&[&padded]), 16);
-            let key = &hash[..self.key_length];
+            let key = hash.at(..self.key_length);
             let mut user = *self.owner;
             for round in (0..self.rounds()).rev() {
                 Rc4::new(key, round).apply(&mut user);
@@ -421,7 +422,7 @@ impl Md5Check<'_> {
             metadata,
         ];
         let hash = self.more_md5(md5_parts(&parts), self.key_length);
-        let key = &hash[..self.key_length];
+        let key = hash.at(..self.key_length);
         let mut check = PADDING;
         let check = if self.revision == 2 {
             &mut check[..]

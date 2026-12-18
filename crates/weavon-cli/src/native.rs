@@ -11,6 +11,7 @@ pub mod config;
 pub mod hints;
 pub mod trust;
 
+use weavon::ast::slicing::SliceExt as _;
 use weavon::citations_lock::ResolveCitationsMode;
 use weavon::{CompatMode, DiagnosticFormat, Result};
 
@@ -764,7 +765,7 @@ pub(crate) fn parse_pdf_standard(value: &str) -> Result<String> {
         };
         tokens.push(canonical);
     }
-    if tokens.len() == 1 && tokens[0] == "none" {
+    if tokens.len() == 1 && tokens.copy_at(0) == "none" {
         return Ok("none".to_owned());
     }
     for token in &tokens {

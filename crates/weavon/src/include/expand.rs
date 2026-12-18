@@ -1,5 +1,6 @@
 //! Expands the include directives of a document, one file at a time.
 
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Block, Meta};
 use weavon_core::{
     CompatMode, Context, Error, FormatId, ReaderOptions, Source, Sources, default_extensions,
@@ -119,14 +120,14 @@ impl State<'_> {
     ) -> Result<()> {
         let mut index = 0;
         while index < blocks.len() {
-            if let Some(directive) = Directive::from_block(&blocks[index]) {
+            if let Some(directive) = Directive::from_block(blocks.at(index)) {
                 let replacement = self.include(&directive, dir, meta, context)?;
                 let count = replacement.len();
                 blocks.splice(index..=index, replacement);
                 index += count;
                 continue;
             }
-            for list in child_block_lists_mut(&mut blocks[index]) {
+            for list in child_block_lists_mut(blocks.at_mut(index)) {
                 self.expand_list(list, dir, meta, context)?;
             }
             index += 1;

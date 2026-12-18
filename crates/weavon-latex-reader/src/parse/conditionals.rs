@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::text_from;
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
@@ -151,7 +152,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     fn conditional_into_input(&mut self, name: &str, value: bool, depth: u32) -> R<bool> {
         let rest = self.pending.len().saturating_sub(1);
         let (input, pool) = (self.input, &self.pool);
-        if self.pending[..rest].iter().any(|tok| {
+        if self.pending.at(..rest).iter().any(|tok| {
             tok.word(input, pool)
                 .is_some_and(|word| word == "fi" || word == "else" || word.starts_with("if"))
         }) {
@@ -173,7 +174,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let parent = self.branch_at(fi_at).map(|(start, _)| start);
         let depth = depth + 1;
         if value {
-            for tok in &mut self.pending[..rest] {
+            for tok in self.pending.at_mut(..rest) {
                 tok.depth = depth as u16;
             }
             self.profile_valid = 0;
@@ -349,7 +350,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         if self.tokens.get(at).is_none() {
             return;
         }
-        let previous = self.tokens[..at]
+        let previous = self
+            .tokens
+            .at(..at)
             .iter()
             .rev()
             .find(|token| token.kind() != Kind::Space);
@@ -482,11 +485,11 @@ pub(super) fn match_conditionals(
                         }
                         if i == start {
                             if i < bytes.len() {
-                                i += text[i..].chars().next().map_or(1, char::len_utf8);
+                                i += text.at(i..).chars().next().map_or(1, char::len_utf8);
                             }
                             continue;
                         }
-                        let word = &text[start..i];
+                        let word = text.at(start..i);
                         match word {
                             "fi" => {
                                 if let Some((cond_start, else_at)) = open.pop()

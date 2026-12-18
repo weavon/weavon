@@ -15,6 +15,7 @@
 //! any conversion starts.
 
 use crate::CliResult;
+use weavon::ast::slicing::SliceExt as _;
 mod assemble;
 mod book_args;
 mod dep_hash;
@@ -147,9 +148,9 @@ fn name_key(name: &str) -> String {
 
 fn relative_stem_key(relative: &str) -> Option<String> {
     let slash = relative.rfind('/').map_or(0, |idx| idx + 1);
-    let name = &relative[slash..];
+    let name = relative.at(slash..);
     let (stem, _) = name.rsplit_once('.')?;
-    Some(name_key(&relative[..slash + stem.len()]))
+    Some(name_key(relative.at(..slash + stem.len())))
 }
 
 /// One file of the batch.
@@ -513,7 +514,7 @@ fn run_multi_target_book(
             if let Some(progress) = &progress {
                 progress.step(outcome.is_ok());
             }
-            if let Ok(mut slot) = results[index].lock() {
+            if let Ok(mut slot) = results.at(index).lock() {
                 *slot = Some(outcome);
             }
         }

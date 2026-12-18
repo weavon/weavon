@@ -50,6 +50,8 @@ mod drop;
 pub mod json;
 #[doc(hidden)]
 pub mod keyword;
+#[doc(hidden)]
+pub mod slicing;
 pub mod sort;
 pub mod source;
 #[cfg(test)]

@@ -171,7 +171,7 @@ impl SharedRead {
                 key,
                 doc: doc.clone(),
                 media: context.media.clone(),
-                log: context.log()[read_start..].to_vec(),
+                log: context.log().at(read_start..).to_vec(),
             });
         }
     }

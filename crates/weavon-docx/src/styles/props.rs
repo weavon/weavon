@@ -253,7 +253,7 @@ fn first_fonts<'a>(el: ElemRef<'a>, ns: &DocxNs) -> Option<ElemRef<'a>> {
         }
         let start = stack.len();
         stack.extend(next.elements());
-        stack[start..].reverse();
+        stack.at_mut(start..).reverse();
     }
     None
 }

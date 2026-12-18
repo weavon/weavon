@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Block, Format as RawFormat, Inline};
 
 use super::{
@@ -98,7 +99,7 @@ impl State<'_> {
             {
                 out.push(Block::raw_block(
                     RawFormat::new("html"),
-                    weavon_core::shared::text_from(&line[..=end]),
+                    weavon_core::shared::text_from(line.at(..=end)),
                 ));
                 if !weavon_core::shared::str_from(line, end + 1)
                     .trim()

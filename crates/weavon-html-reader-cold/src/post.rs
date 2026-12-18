@@ -2,6 +2,7 @@
 //! canonicalization, footnote resolution, and heading-owner assignment.
 
 use std::collections::HashMap;
+use weavon_ast::slicing::SliceExt as _;
 
 use weavon_ast::walk::walk_inlines_mut;
 use weavon_ast::{Block, Format, Inline, Text};
@@ -111,7 +112,7 @@ pub fn canonicalize_compact(input: &str, tokens: &mut CompactTokens) {
     };
     let tok_len = tokens.tokens.len();
     for i in 0..tok_len {
-        let tok = tokens.tokens[i];
+        let tok = tokens.tokens.copy_at(i);
         match tok.kind() {
             CompactKind::Open => {
                 let name = tokens.resolve(input, tok.text);

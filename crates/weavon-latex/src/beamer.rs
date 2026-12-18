@@ -1,6 +1,7 @@
 //! Beamer slides: frames, blocks, columns and notes.
 
 use std::borrow::Cow;
+use weavon_ast::slicing::SliceExt as _;
 
 use weavon_ast::{Attr, Block, Inline};
 use weavon_core::Result;
@@ -96,7 +97,7 @@ fn sections<'b>(
                 if !holds_heading {
                     Node::Block(block)
                 } else if let Some(Block::Header(b)) = inner.first()
-                    && is_section_div(attr, b.0, &inner[1..])
+                    && is_section_div(attr, b.0, inner.at(1..))
                     && let [
                         Node::Section {
                             attr: section,

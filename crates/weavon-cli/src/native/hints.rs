@@ -4,6 +4,7 @@
 //! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
 
 use std::path::Path;
+use weavon::ast::slicing::SliceExt as _;
 use weavon::shared::IntoText;
 
 use weavon::{CompatMode, Error, did_you_mean, formats, supported_extensions_for_mode};
@@ -176,9 +177,9 @@ fn typed_extension(args: &[String], extension: &str) -> Option<String> {
         let lower = arg.to_lowercase();
         ["+", "-"].iter().find_map(|sign| {
             let start = lower.find(&weavon_data::concat2(sign, &*extension))? + 1;
-            let tail = &lower[start..];
+            let tail = lower.at(start..);
             let end = tail.find('+').unwrap_or(tail.len());
-            (end > extension.len()).then(|| tail[..end].to_owned())
+            (end > extension.len()).then(|| tail.at(..end).to_owned())
         })
     })
 }

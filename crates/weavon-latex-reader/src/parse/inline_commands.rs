@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
 
 mod classify;
@@ -493,7 +494,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             .map_or_else(Text::default, |tokens| self.tokens_text(&tokens));
         let content = self.argument_blocks()?;
         if let Some(&index) = self.footnote_marks.get(&key) {
-            self.footnote_text[index] = Some(content);
+            *self.footnote_text.at_mut(index) = Some(content);
         }
         Ok(())
     }
@@ -526,7 +527,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             .map_or_else(Text::default, |tokens| self.tokens_text(&tokens));
         let content = self.argument_blocks()?;
         if let Some(&index) = self.footnote_marks.get(&key) {
-            self.footnote_text[index] = Some(content);
+            *self.footnote_text.at_mut(index) = Some(content);
         } else {
             let index = self.footnote_text.len();
             self.footnote_text.push(Some(content));

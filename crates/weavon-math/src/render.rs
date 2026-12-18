@@ -2,6 +2,7 @@
 
 use std::fmt::Write as _;
 use std::sync::OnceLock;
+use weavon_ast::slicing::SliceExt as _;
 
 use weavon_ast::{Attr, Inline};
 
@@ -28,7 +29,7 @@ pub(crate) fn class_of(exp: &Exp) -> Class {
 /// without allocating a `Vec<Class>`.
 #[inline]
 fn step_class(items: &[Exp], i: usize, prev: Option<Class>, prev_raw_punct: bool) -> (Class, bool) {
-    let raw = class_of(&items[i]);
+    let raw = class_of(items.at(i));
     let mut class = raw;
     if class == Class::Bin {
         let next = items.get(i + 1).map(class_of);

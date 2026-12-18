@@ -1,6 +1,7 @@
 //! The application of the command-line options to the settings.
 
 use crate::CliResult;
+use weavon::ast::slicing::SliceExt as _;
 use weavon::shared::IntoText;
 #[cfg(test)]
 mod tests;
@@ -126,11 +127,11 @@ pub fn read_int(text: &str) -> Option<i64> {
         None => false,
     };
     let (radix, digits_start) = match rest.get(..2) {
-        Some("0x" | "0X") if rest[2..].starts_with(|c: char| c.is_ascii_hexdigit()) => (16, 2),
-        Some("0o" | "0O") if rest[2..].starts_with(|c: char| c.is_digit(8)) => (8, 2),
+        Some("0x" | "0X") if rest.at(2..).starts_with(|c: char| c.is_ascii_hexdigit()) => (16, 2),
+        Some("0o" | "0O") if rest.at(2..).starts_with(|c: char| c.is_digit(8)) => (8, 2),
         _ => (10, 0),
     };
-    rest = &rest[digits_start..];
+    rest = rest.at(digits_start..);
     let end = rest
         .find(|c: char| !c.is_digit(radix))
         .unwrap_or(rest.len());
@@ -138,12 +139,12 @@ pub fn read_int(text: &str) -> Option<i64> {
         return None;
     }
     let mut value: u64 = 0;
-    for digit in rest[..end].chars().filter_map(|c| c.to_digit(radix)) {
+    for digit in rest.at(..end).chars().filter_map(|c| c.to_digit(radix)) {
         value = value
             .wrapping_mul(u64::from(radix))
             .wrapping_add(u64::from(digit));
     }
-    rest = rest[end..].trim_start();
+    rest = rest.at(end..).trim_start();
     for _ in 0..open {
         rest = rest.strip_prefix(')')?.trim_start();
     }
@@ -182,7 +183,7 @@ fn deprecated(env: &mut dyn Environment, old: &str, new: &str) {
 /// Splits `KEY=VALUE` or `KEY:VALUE` at the first separator.
 pub fn split_key_value(text: &str) -> (&str, Option<&str>) {
     match text.find(['=', ':']) {
-        Some(index) => (&text[..index], Some(&text[index + 1..])),
+        Some(index) => (text.at(..index), Some(text.at(index + 1..))),
         None => (text, None),
     }
 }

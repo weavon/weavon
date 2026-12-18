@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
 use weavon_ast::{
@@ -769,7 +770,7 @@ impl Renderer<'_> {
         let limit = self.limit();
         check_output(output.len(), limit)?;
         for i in 0..columns {
-            let column_width = match table.col_specs[i].width {
+            let column_width = match table.col_specs.at(i).width {
                 weavon_ast::ColWidth::ColWidth(fraction) => weavon_data::concat3(
                     " SingleColumnWidth=\"",
                     &(weavon_ast::json::show_double(fraction * 500.0)),

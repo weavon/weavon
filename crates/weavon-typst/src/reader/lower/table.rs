@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
 
 impl<'a> Evaluator<'a, '_> {
     pub(super) fn table(
@@ -266,7 +267,7 @@ impl<'a> Evaluator<'a, '_> {
                         .unwrap_or_default()
                         .fill(COVERED);
                 }
-                slots[slot] = index + 1;
+                *slots.at_mut(slot) = index + 1;
                 if coordinates == 0 {
                     next = slot + width;
                 }
@@ -282,7 +283,7 @@ impl<'a> Evaluator<'a, '_> {
                     COVERED => {}
                     0 => row.cells.push(Cell::default()),
                     _ => {
-                        let cell = &mut cells[slot - 1];
+                        let cell = cells.at_mut(slot - 1);
                         let value = std::mem::replace(&mut cell.value, Value::None);
                         row.cells.push(Cell {
                             content: finish(self.content(value, depth, cell.origin)?),

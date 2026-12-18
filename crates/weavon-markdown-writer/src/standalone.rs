@@ -7,6 +7,7 @@
 //! from the converted values, and sets `body` and `titleblock` only where a
 //! variable does not already give them.
 
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::sort::SortCold;
 use weavon_core::shared::{IntoText, text_from};
 
@@ -792,7 +793,7 @@ fn needs_quotes(text: &str) -> bool {
 fn changes_as_number(text: &str) -> bool {
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     let (mantissa, exponent) = match text.find(['e', 'E']) {
-        Some(i) => (&text[..i], Some(&text[i + 1..])),
+        Some(i) => (text.at(..i), Some(text.at(i + 1..))),
         None => (text, None),
     };
     let (whole, fraction) = match mantissa.split_once('.') {

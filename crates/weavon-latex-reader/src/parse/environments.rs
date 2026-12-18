@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::read_as_int as decimal_wrapping;
 use weavon_core::shared::{IntoText, text_from};
 
@@ -670,14 +671,15 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
             texts.push(self.argument_text()?);
         }
-        let counter_ok = texts[0]
+        let counter_ok = texts
+            .at(0)
             .strip_prefix("enum")
             .is_some_and(|rest| rest.chars().all(|c| matches!(c, 'i' | 'v')));
         if !counter_ok {
             return Ok(Counter::Other);
         }
         Ok(Counter::Enum(
-            decimal_wrapping(texts[1].trim()).map(|value| value.wrapping_add(1)),
+            decimal_wrapping(texts.at(1).trim()).map(|value| value.wrapping_add(1)),
         ))
     }
 
@@ -964,7 +966,7 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
             if self.is_block_token(tok, self.tokens.get(at + 1..).unwrap_or_default().iter()) {
                 after = u32::try_from(at).unwrap_or(u32::MAX);
             }
-            next[at] = after;
+            *next.at_mut(at) = after;
         }
         next
     }

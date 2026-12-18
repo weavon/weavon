@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::io::Read as _;
 use std::sync::OnceLock;
+use weavon_ast::slicing::SliceExt as _;
 
 use flate2::read::ZlibDecoder;
 
@@ -76,17 +77,17 @@ fn tables() -> &'static Tables {
         let mut single_byte = Vec::with_capacity(SINGLE_BYTE_COUNT);
         for _ in 0..SINGLE_BYTE_COUNT {
             let mut arr = [0u16; SINGLE_BYTE_LEN];
-            arr.copy_from_slice(&u16s[offset..offset + SINGLE_BYTE_LEN]);
+            arr.copy_from_slice(u16s.at(offset..offset + SINGLE_BYTE_LEN));
             single_byte.push(arr);
             offset += SINGLE_BYTE_LEN;
         }
-        let jis0208 = u16s[offset..offset + JIS_LEN].to_vec();
+        let jis0208 = u16s.at(offset..offset + JIS_LEN).to_vec();
         offset += JIS_LEN;
-        let gbk = u16s[offset..offset + GBK_LEN].to_vec();
+        let gbk = u16s.at(offset..offset + GBK_LEN).to_vec();
         offset += GBK_LEN;
-        let big5 = u16s[offset..offset + BIG5_LEN].to_vec();
+        let big5 = u16s.at(offset..offset + BIG5_LEN).to_vec();
         offset += BIG5_LEN;
-        let cp949 = u16s[offset..offset + CP949_LEN].to_vec();
+        let cp949 = u16s.at(offset..offset + CP949_LEN).to_vec();
         Tables {
             single_byte,
             jis0208,
@@ -108,7 +109,9 @@ impl Tables {
             let mut map = HashMap::with_capacity(7000);
             for row in 0..94u8 {
                 for col in 0..94u8 {
-                    let cp = self.jis0208[usize::from(row) * 94 + usize::from(col)];
+                    let cp = self
+                        .jis0208
+                        .copy_at(usize::from(row) * 94 + usize::from(col));
                     if cp != 0 {
                         map.entry(cp).or_insert((row, col));
                     }
@@ -123,7 +126,7 @@ impl Tables {
             let mut map = HashMap::with_capacity(22_000);
             for b1 in 0x81u8..=0xFE {
                 for idx in 0..190usize {
-                    let cp = self.gbk[usize::from(b1 - 0x81) * 190 + idx];
+                    let cp = self.gbk.copy_at(usize::from(b1 - 0x81) * 190 + idx);
                     if cp != 0 {
                         let b2 = gbk_trail_byte(idx);
                         map.entry(cp).or_insert((b1, b2));
@@ -139,7 +142,7 @@ impl Tables {
             let mut map = HashMap::with_capacity(14_000);
             for b1 in 0x81u8..=0xFE {
                 for idx in 0..157usize {
-                    let cp = self.big5[usize::from(b1 - 0x81) * 157 + idx];
+                    let cp = self.big5.copy_at(usize::from(b1 - 0x81) * 157 + idx);
                     if cp != 0 {
                         let b2 = big5_trail_byte(idx);
                         map.entry(cp).or_insert((b1, b2));
@@ -155,7 +158,7 @@ impl Tables {
             let mut map = HashMap::with_capacity(18_000);
             for b1 in 0x81u8..=0xFE {
                 for idx in 0..178usize {
-                    let cp = self.cp949[usize::from(b1 - 0x81) * 178 + idx];
+                    let cp = self.cp949.copy_at(usize::from(b1 - 0x81) * 178 + idx);
                     if cp != 0 {
                         let b2 = cp949_trail_byte(idx);
                         map.entry(cp).or_insert((b1, b2));
@@ -344,7 +347,7 @@ fn decode_single_byte(
     bytes: &[u8],
     out: &mut String,
 ) -> Result<(), u8> {
-    let map = &tbl.single_byte[slot];
+    let map = tbl.single_byte.at(slot);
     for &b in bytes {
         if b < 0x80 {
             out.push(char::from(b));
@@ -378,7 +381,8 @@ fn decode_shift_jis(
         } else if let Some(&b2) = bytes.get(i + 1)
             && let Some((row, col)) = sjis_to_jis(b1, b2)
             && let Some(c) = char::from_u32(u32::from(
-                tbl.jis0208[usize::from(row) * 94 + usize::from(col)],
+                tbl.jis0208
+                    .copy_at(usize::from(row) * 94 + usize::from(col)),
             ))
             .filter(|c| *c != '\0')
         {
@@ -410,7 +414,8 @@ fn decode_euc_jp(tbl: &Tables, mode: ErrorMode, bytes: &[u8], out: &mut String) 
             && let Some(&b2) = bytes.get(i + 1)
             && (0xA1..=0xFE).contains(&b2)
             && let Some(c) = char::from_u32(u32::from(
-                tbl.jis0208[usize::from(b1 - 0xA1) * 94 + usize::from(b2 - 0xA1)],
+                tbl.jis0208
+                    .copy_at(usize::from(b1 - 0xA1) * 94 + usize::from(b2 - 0xA1)),
             ))
             .filter(|c| *c != '\0')
         {
@@ -455,7 +460,8 @@ fn decode_iso_2022_jp(
                 && let Some(&b2) = bytes.get(i + 1)
                 && (0x21..=0x7E).contains(&b2)
                 && let Some(c) = char::from_u32(u32::from(
-                    tbl.jis0208[usize::from(b1 - 0x21) * 94 + usize::from(b2 - 0x21)],
+                    tbl.jis0208
+                        .copy_at(usize::from(b1 - 0x21) * 94 + usize::from(b2 - 0x21)),
                 ))
                 .filter(|c| *c != '\0')
             {
@@ -524,8 +530,10 @@ fn decode_gb(
             && let Some(&b2) = bytes.get(i + 1)
             && (kind != LegacyKind::Gb2312 || (0xA1..=0xFE).contains(&b2))
             && let Some(tidx) = gbk_trail_index(b2)
-            && let Some(c) = char::from_u32(u32::from(tbl.gbk[usize::from(b1 - 0x81) * 190 + tidx]))
-                .filter(|c| *c != '\0')
+            && let Some(c) = char::from_u32(u32::from(
+                tbl.gbk.copy_at(usize::from(b1 - 0x81) * 190 + tidx),
+            ))
+            .filter(|c| *c != '\0')
         {
             out.push(c);
             i += 2;
@@ -546,9 +554,10 @@ fn decode_big5(tbl: &Tables, mode: ErrorMode, bytes: &[u8], out: &mut String) ->
         } else if (0x81..=0xFE).contains(&b1)
             && let Some(&b2) = bytes.get(i + 1)
             && let Some(tidx) = big5_trail_index(b2)
-            && let Some(c) =
-                char::from_u32(u32::from(tbl.big5[usize::from(b1 - 0x81) * 157 + tidx]))
-                    .filter(|c| *c != '\0')
+            && let Some(c) = char::from_u32(u32::from(
+                tbl.big5.copy_at(usize::from(b1 - 0x81) * 157 + tidx),
+            ))
+            .filter(|c| *c != '\0')
         {
             out.push(c);
             i += 2;
@@ -582,9 +591,10 @@ fn decode_euc_kr(
                 && let Some(&b2) = bytes.get(i + 1)
                 && (kind != LegacyKind::EucKr || (0xA1..=0xFE).contains(&b2))
                 && let Some(tidx) = cp949_trail_index(b2)
-                && let Some(c) =
-                    char::from_u32(u32::from(tbl.cp949[usize::from(b1 - 0x81) * 178 + tidx]))
-                        .filter(|c| *c != '\0')
+                && let Some(c) = char::from_u32(u32::from(
+                    tbl.cp949.copy_at(usize::from(b1 - 0x81) * 178 + tidx),
+                ))
+                .filter(|c| *c != '\0')
             {
                 out.push(c);
                 i += 2;
@@ -624,7 +634,7 @@ pub(crate) fn encode_legacy(
                 if code < 0x80 {
                     out.push(code as u8);
                 } else if let Ok(cp16) = u16::try_from(code)
-                    && let Some(pos) = tbl.single_byte[slot].iter().position(|&v| v == cp16)
+                    && let Some(pos) = tbl.single_byte.at(slot).iter().position(|&v| v == cp16)
                 {
                     out.push(0x80 + pos as u8);
                 } else {

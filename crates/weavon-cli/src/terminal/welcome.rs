@@ -6,6 +6,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+use weavon::ast::slicing::SliceExt as _;
 
 use weavon::ast::SortCold as _;
 
@@ -347,7 +348,7 @@ fn typed(text: Text, at: f32) -> String {
     let line = text.line();
     let (from, to) = text.typing();
     let shown = (((at - from) / (to - from)).clamp(0.0, 1.0) * line.len() as f32) as usize;
-    let typed = &line[..shown.min(line.len())];
+    let typed = line.at(..shown.min(line.len()));
     if text != Text::Title {
         return typed.to_owned();
     }

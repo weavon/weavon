@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
 
 impl<'a> Read<'a, '_> {
     pub(crate) fn inlines(&mut self, nodes: &'a [Node], depth: usize) -> Result<Vec<Inline>> {
@@ -457,7 +458,7 @@ impl<'a> Read<'a, '_> {
                 .push(((label_key, explicit), computed));
             self.reference_labels.len() - 1
         };
-        let label = self.reference_labels[idx].1.as_str();
+        let label = self.reference_labels.at(idx).1.as_str();
         consume_expansion(&mut self.expansions_left, label.len())?;
         Ok(words(label))
     }

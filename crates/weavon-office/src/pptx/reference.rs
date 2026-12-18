@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use weavon_ast::SortCold as _;
+use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
 use weavon_archive::opc::{self, Relationship};
@@ -279,7 +280,8 @@ impl Reference {
     }
 
     fn layout(&self, layout: Layout) -> &LayoutPart {
-        &self.layouts[self.selected_layout.unwrap_or_else(|| layout.index())]
+        self.layouts
+            .at(self.selected_layout.unwrap_or_else(|| layout.index()))
     }
 
     pub(super) fn select_layout(&mut self, name: Option<&str>) {
@@ -532,7 +534,7 @@ impl Reference {
             self.next_part_number.len() - 1
         };
         loop {
-            let number = self.next_part_number[idx].1;
+            let number = self.next_part_number.at(idx).1;
             self.next_part_number[idx].1 += 1;
             let path = weavon_data::concat4(prefix, &weavon_data::usize_str(number), ".", ext);
             if !self.parts.contains_key(&path) {

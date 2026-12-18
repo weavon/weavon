@@ -1,6 +1,7 @@
 //! Text helpers: PDF text strings, the joining of text runs into inlines
 //! and the inline clean-up.
 
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Inline};
 use weavon_core::shared::IntoText;
 
@@ -13,7 +14,7 @@ pub(crate) fn text_string(bytes: &[u8]) -> String {
     if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
         let units = rest
             .chunks(2)
-            .map(|pair| u16::from_be_bytes([pair[0], *pair.get(1).unwrap_or(&0)]));
+            .map(|pair| u16::from_be_bytes([pair.copy_at(0), *pair.get(1).unwrap_or(&0)]));
         return char::decode_utf16(units)
             .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
             .collect();

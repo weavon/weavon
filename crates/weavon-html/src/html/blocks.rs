@@ -100,7 +100,7 @@ impl Html<'_> {
                 let mut at = digits.len();
                 loop {
                     at -= 1;
-                    digits[at] = b'0' + (n % 10) as u8;
+                    *digits.at_mut(at) = b'0' + (n % 10) as u8;
                     n /= 10;
                     if n == 0 {
                         break;

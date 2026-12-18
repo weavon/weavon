@@ -15,6 +15,7 @@ use std::io::{self, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
+use weavon_ast::slicing::SliceExt as _;
 
 use weavon::ast::json::JsonValue;
 use weavon::ast::source::{ColumnUnit, LineIndex, LspPosition, NodeRef, for_each_node};
@@ -107,16 +108,18 @@ fn key_char(c: char) -> bool {
 
 /// Returns the byte range of the citation, label or word at a byte offset.
 fn token(text: &str, at: usize) -> (usize, usize) {
-    let start = text[..at]
+    let start = text
+        .at(..at)
         .char_indices()
         .rev()
         .take_while(|&(_, c)| key_char(c))
         .last()
         .map_or(at, |(i, _)| i);
-    let end = text[at..]
+    let end = text
+        .at(at..)
         .find(|c: char| !key_char(c))
         .map_or(text.len(), |i| at + i);
-    let trimmed = text[start..end].trim_end_matches(['.', ':', ',', '-']);
+    let trimmed = text.at(start..end).trim_end_matches(['.', ':', ',', '-']);
     (start, start + trimmed.len())
 }
 
@@ -192,7 +195,7 @@ fn path_uri(path: &Path) -> String {
     }
     for (idx, byte) in normalized.bytes().enumerate() {
         let is_drive_colon =
-            idx == 1 && byte == b':' && normalized.as_bytes()[0].is_ascii_alphabetic();
+            idx == 1 && byte == b':' && normalized.as_bytes().at(0).is_ascii_alphabetic();
         if byte.is_ascii_alphanumeric() || b"/-_.~".contains(&byte) || is_drive_colon {
             out.push(char::from(byte));
         } else {
@@ -693,7 +696,7 @@ impl Lsp<'_> {
                     ..LintOptions::default()
                 };
                 doc.parsed = Parsed::new(&read.document, &cx, shift);
-                let source = &doc.text[shift..];
+                let source = doc.text.at(shift..);
                 let mut all = cx.diagnostics().to_vec();
                 all.extend(lint_document(
                     &read.document,
@@ -749,7 +752,8 @@ fn parse_error_span(message: &str, text: &str, shift: usize) -> Option<weavon::B
                 .nth(target_col)
                 .map_or(line_body.len(), |(b, _)| b);
             let start = offset + col_byte;
-            let end = line_body[col_byte..]
+            let end = line_body
+                .at(col_byte..)
                 .chars()
                 .next()
                 .map_or(start, |c| start + c.len_utf8());

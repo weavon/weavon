@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
 
 /// Strips an ASCII case-insensitive `@page` prefix without slicing mid-UTF-8.
 pub(super) fn strip_at_page_prefix(s: &str) -> Option<&str> {
@@ -71,12 +72,12 @@ pub(super) fn parse_an_plus_b(expr: &str) -> Option<(i64, i64)> {
     let Some(n_at) = compact.find('n') else {
         return Some((0, compact.parse().ok()?));
     };
-    let a = match &compact[..n_at] {
+    let a = match compact.at(..n_at) {
         "" | "+" => 1,
         "-" => -1,
         digits => digits.parse().ok()?,
     };
-    let tail = &compact[n_at + 1..];
+    let tail = compact.at(n_at + 1..);
     let b = if tail.is_empty() {
         0
     } else {

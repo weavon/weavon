@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{
     Attr, Block, Cell, ColSpec, Inline, ListAttributes, Meta, MetaValue, Pandoc, QuoteType, Row,
     Table, TableBody, Target,
@@ -197,7 +198,7 @@ impl<'a, 'text> InlineTokens<'a, 'text> {
                 } else if let Some(&(start, close)) = opens.last()
                     && token.text == close
                 {
-                    closes[start] = index;
+                    *closes.at_mut(start) = index;
                     opens.pop();
                 }
             }

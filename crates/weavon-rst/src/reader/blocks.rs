@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{
     Attr, Block, Inline, ListAttributes, ListNumberDelim as Delim, ListNumberStyle as Style,
 };
@@ -456,7 +457,9 @@ impl Parser<'_> {
         let mut i = start;
         let mut items = Vec::new();
         let is_option_list = option_list(input[start].text).is_some();
-        while definition_start(input, i) && option_list(input[i].text).is_some() == is_option_list {
+        while definition_start(input, i)
+            && option_list(input.at(i).text).is_some() == is_option_list
+        {
             let line = input[i];
             let (body, end) = indented(input, i + 1, 1);
             let (term, body) = if let Some((name, description)) = option_list(line.text) {
@@ -528,15 +531,15 @@ impl Parser<'_> {
                 offsets.push(source.len());
                 (source, offsets)
             });
-            let from = offsets[start];
+            let from = offsets.copy_at(start);
             self.paragraph(
                 weavon_core::shared::str_from(source, from),
-                offsets[i] - from - 1,
+                offsets.copy_at(i) - from - 1,
                 &line.pos(),
                 |close| {
                     let row = offsets.partition_point(|offset| *offset < from + close) - 1;
                     i = paragraph_end(input, row);
-                    offsets[i] - from - 1
+                    offsets.copy_at(i) - from - 1
                 },
             )
         } else {
@@ -627,7 +630,7 @@ impl Parser<'_> {
 fn paragraph_end(input: &[Line<'_>], start: usize) -> usize {
     let mut next = start + 1;
     while input.get(next).is_some_and(|line| !line.blank())
-        && !input[next - 1].text.trim_end().ends_with("::")
+        && !input.at(next - 1).text.trim_end().ends_with("::")
     {
         next += 1;
     }

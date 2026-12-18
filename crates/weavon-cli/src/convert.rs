@@ -1,6 +1,7 @@
 //! The conversion: read the inputs, call the reader, change the document,
 //! call the writer and write the output.
 
+use weavon::ast::slicing::SliceExt as _;
 use weavon::shared::IntoText;
 mod ast_cache;
 pub(crate) mod clipper;
@@ -121,14 +122,14 @@ fn remove_east_asian_line_breaks(doc: &mut Pandoc) {
                     matches!(inlines[i], Inline::SoftBreak)
                         && i > 0
                         && inlines.get(i + 1).is_some_and(|next| {
-                            wide(text(&inlines[i - 1]).chars().next_back())
+                            wide(text(inlines.at(i - 1)).chars().next_back())
                                 && wide(text(next).chars().next())
                         })
                 })
                 .collect();
             let mut index = 0;
             inlines.retain(|_| {
-                let keep = !remove[index];
+                let keep = !remove.copy_at(index);
                 index += 1;
                 keep
             });

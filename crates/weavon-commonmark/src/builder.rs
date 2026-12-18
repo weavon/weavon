@@ -1,5 +1,6 @@
 //! A list of inlines that joins neighbours as the `Inlines` monoid of `pandoc-types` does.
 
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Inline, Text};
 
 /// Inline content under construction.
@@ -116,14 +117,14 @@ impl Inlines {
                 const ADD: u64 = 0x5f5f_5f5f_5f5f_5f5f;
                 while i + 8 <= len {
                     let w = u64::from_le_bytes([
-                        bytes[i],
-                        bytes[i + 1],
-                        bytes[i + 2],
-                        bytes[i + 3],
-                        bytes[i + 4],
-                        bytes[i + 5],
-                        bytes[i + 6],
-                        bytes[i + 7],
+                        bytes.copy_at(i),
+                        bytes.copy_at(i + 1),
+                        bytes.copy_at(i + 2),
+                        bytes.copy_at(i + 3),
+                        bytes.copy_at(i + 4),
+                        bytes.copy_at(i + 5),
+                        bytes.copy_at(i + 6),
+                        bytes.copy_at(i + 7),
                     ]);
                     let mask = (w | ((w & LO7) + ADD)) & HI;
                     if mask == HI {
@@ -141,7 +142,7 @@ impl Inlines {
                 }
                 i += 1;
             }
-            let word = &text[start..i];
+            let word = text.at(start..i);
             if first && let Some(Inline::Str(previous)) = self.0.last_mut() {
                 previous.push_str(word);
             } else {

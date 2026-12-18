@@ -1,6 +1,7 @@
 //! Backslash escapes for text in Markdown output.
 
 use std::fmt::Write;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
 
 use weavon_ast::Text;
@@ -14,14 +15,14 @@ fn starts_with_entity(rest: &str) -> bool {
     let Some(end) = rest.bytes().take(40).position(|b| b == b';') else {
         return false;
     };
-    let body = &rest[..end];
+    let body = rest.at(..end);
     if let Some(number) = body.strip_prefix('#') {
         if let Some(hex) = number.strip_prefix(['x', 'X']) {
             return !hex.is_empty() && hex.chars().all(|c| c.is_ascii_hexdigit());
         }
         return !number.is_empty() && number.chars().all(|c| c.is_ascii_digit());
     }
-    weavon_core::shared::named_entity(&rest[..=end]).is_some()
+    weavon_core::shared::named_entity(rest.at(..=end)).is_some()
 }
 
 /// Returns `true` when the two characters `a` and `b` make a CriticMarkup
@@ -306,7 +307,7 @@ fn marker_parts(text: &str, loose: bool) -> Option<(bool, &str, char)> {
     if delim != '.' && delim != ')' || open && delim != ')' {
         return None;
     }
-    let number = &body[..body.len() - 1];
+    let number = body.at(..body.len() - 1);
     let upper_period = delim == '.' && number.starts_with(|c: char| c.is_ascii_uppercase());
     let valid =
         (number.len() <= 9 && !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()))

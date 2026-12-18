@@ -4,6 +4,7 @@
 //! The parser does not use recursion. The error messages are the messages of
 //! the token parser of the Haskell library `aeson` 2.2, which Pandoc uses.
 
+use crate::slicing::SliceExt as _;
 use std::sync::OnceLock;
 
 use weavon_ast_core::json::unescape::{unescape, unescaped_len};
@@ -472,17 +473,17 @@ impl<'a> Parser<'a> {
                     let number = self.number()?;
                     self.nodes.push(Node::Number(number));
                 }
-                Some(b't') if self.bytes[self.pos..].starts_with(b"true") => {
+                Some(b't') if self.bytes.at(self.pos..).starts_with(b"true") => {
                     self.count_value()?;
                     self.pos += 4;
                     self.nodes.push(Node::Bool(true));
                 }
-                Some(b'f') if self.bytes[self.pos..].starts_with(b"false") => {
+                Some(b'f') if self.bytes.at(self.pos..).starts_with(b"false") => {
                     self.count_value()?;
                     self.pos += 5;
                     self.nodes.push(Node::Bool(false));
                 }
-                Some(b'n') if self.bytes[self.pos..].starts_with(b"null") => {
+                Some(b'n') if self.bytes.at(self.pos..).starts_with(b"null") => {
                     self.count_value()?;
                     self.pos += 4;
                     self.nodes.push(Node::Null);
@@ -671,7 +672,7 @@ impl<'a> Parser<'a> {
                 other => return Err(number_error(other, true)),
             }
         }
-        Ok(&self.text[start..self.pos])
+        Ok(self.text.at(start..self.pos))
     }
 
     fn digits(&mut self) {

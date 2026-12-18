@@ -173,7 +173,7 @@ pub(super) fn read_png_scanline<R: Read>(
 ) -> std::result::Result<(), Failure> {
     let mut filled = 0usize;
     while filled < buf.len() {
-        match reader.read(&mut buf[filled..]) {
+        match reader.read(buf.at_mut(filled..)) {
             Ok(0) => return skip("the PNG image data is truncated"),
             Ok(n) => filled += n,
             Err(_) => return skip("the PNG image data is corrupt"),
@@ -406,8 +406,8 @@ impl PngRows<'_> {
                     context.check_deadline()?;
                 }
                 read_png_scanline(reader, &mut scanline)?;
-                let filter = scanline[0];
-                let current = &mut scanline[1..];
+                let filter = scanline.copy_at(0);
+                let current = scanline.at_mut(1..);
                 unfilter(
                     filter,
                     current,
@@ -442,8 +442,8 @@ impl PngRows<'_> {
                         context.check_deadline()?;
                     }
                     read_png_scanline(reader, &mut scanline)?;
-                    let filter = scanline[0];
-                    let current = &mut scanline[1..];
+                    let filter = scanline.copy_at(0);
+                    let current = scanline.at_mut(1..);
                     unfilter(
                         filter,
                         current,
@@ -466,34 +466,36 @@ impl PngRows<'_> {
                         let dx = sx * dw / width;
                         let di = dx * out_channels;
                         if has_alpha {
-                            let av = u64::from(row_alpha[sx]);
-                            acc_a[dx] += av;
+                            let av = u64::from(row_alpha.copy_at(sx));
+                            *acc_a.at_mut(dx) += av;
                             for (c, &v) in rgb.iter().enumerate() {
-                                acc_c[di + c] += u64::from(v) * av;
+                                *acc_c.at_mut(di + c) += u64::from(v) * av;
                             }
                         } else {
                             for (c, &v) in rgb.iter().enumerate() {
-                                acc_c[di + c] += u64::from(v);
+                                *acc_c.at_mut(di + c) += u64::from(v);
                             }
                         }
-                        acc_n[dx] += 1;
+                        *acc_n.at_mut(dx) += 1;
                     }
                     sy += 1;
                 }
-                for dx in 0..dw {
-                    let n = acc_n[dx].max(1);
+                for (dx, &count) in acc_n.iter().enumerate() {
+                    let n = count.max(1);
                     let di = dx * out_channels;
                     if has_alpha {
-                        let sum_a = acc_a[dx];
+                        let sum_a = acc_a.copy_at(dx);
                         for c in 0..out_channels {
-                            color
-                                .push((acc_c[di + c] + sum_a / 2).checked_div(sum_a).unwrap_or(0)
-                                    as u8);
+                            color.push(
+                                (acc_c.copy_at(di + c) + sum_a / 2)
+                                    .checked_div(sum_a)
+                                    .unwrap_or(0) as u8,
+                            );
                         }
                         alpha.push(((sum_a + n / 2) / n) as u8);
                     } else {
                         for c in 0..out_channels {
-                            color.push(((acc_c[di + c] + n / 2) / n) as u8);
+                            color.push(((acc_c.copy_at(di + c) + n / 2) / n) as u8);
                         }
                     }
                 }
@@ -544,8 +546,8 @@ impl PngRows<'_> {
                     context.check_deadline()?;
                 }
                 read_png_scanline(reader, &mut scanline)?;
-                let filter = scanline[0];
-                let current = &mut scanline[1..];
+                let filter = scanline.copy_at(0);
+                let current = scanline.at_mut(1..);
                 unfilter(
                     filter,
                     current,
@@ -571,7 +573,7 @@ impl PngRows<'_> {
                     color[dst * out_channels..dst * out_channels + out_channels]
                         .copy_from_slice(rgb);
                     if has_alpha {
-                        alpha[dst] = row_alpha[px];
+                        *alpha.at_mut(dst) = row_alpha.copy_at(px);
                     }
                 }
             }
@@ -624,8 +626,8 @@ impl PngRows<'_> {
                     context.check_deadline()?;
                 }
                 read_png_scanline(reader, &mut scanline)?;
-                let filter = scanline[0];
-                let current = &mut scanline[1..];
+                let filter = scanline.copy_at(0);
+                let current = scanline.at_mut(1..);
                 unfilter(
                     filter,
                     current,
@@ -651,29 +653,29 @@ impl PngRows<'_> {
                     let dx = fx * dw / width;
                     let d = dy * dw + dx;
                     if has_alpha {
-                        let av = u64::from(row_alpha[px]);
-                        acc_a[d] += av;
+                        let av = u64::from(row_alpha.copy_at(px));
+                        *acc_a.at_mut(d) += av;
                         for (c, &v) in rgb.iter().enumerate() {
-                            acc_c[d * out_channels + c] += u64::from(v) * av;
+                            *acc_c.at_mut(d * out_channels + c) += u64::from(v) * av;
                         }
                     } else {
                         for (c, &v) in rgb.iter().enumerate() {
-                            acc_c[d * out_channels + c] += u64::from(v);
+                            *acc_c.at_mut(d * out_channels + c) += u64::from(v);
                         }
                     }
-                    acc_n[d] += 1;
+                    *acc_n.at_mut(d) += 1;
                 }
             }
         }
         let mut color = Vec::with_capacity(color_len);
         let mut alpha = Vec::with_capacity(alpha_len);
-        for d in 0..dw * dh {
-            let n = acc_n[d].max(1);
+        for (d, &count) in acc_n.iter().enumerate() {
+            let n = count.max(1);
             if has_alpha {
-                let sum_a = acc_a[d];
+                let sum_a = acc_a.copy_at(d);
                 for c in 0..out_channels {
                     color.push(
-                        (acc_c[d * out_channels + c] + sum_a / 2)
+                        (acc_c.copy_at(d * out_channels + c) + sum_a / 2)
                             .checked_div(sum_a)
                             .unwrap_or(0) as u8,
                     );
@@ -681,7 +683,7 @@ impl PngRows<'_> {
                 alpha.push(((sum_a + n / 2) / n) as u8);
             } else {
                 for c in 0..out_channels {
-                    color.push(((acc_c[d * out_channels + c] + n / 2) / n) as u8);
+                    color.push(((acc_c.copy_at(d * out_channels + c) + n / 2) / n) as u8);
                 }
             }
         }

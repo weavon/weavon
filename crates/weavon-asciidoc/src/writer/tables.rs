@@ -1,3 +1,4 @@
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Alignment, Block, Cell, ColWidth, Row, Table};
 use weavon_core::LogMessage;
 use weavon_layout::{Doc, blankline, chomp, cr, empty, hcat, hsep, literal, vcat, vsep};
@@ -263,7 +264,7 @@ fn visible_rows<'a>(rows: &[&'a Row], width: usize, section: Section) -> Vec<Vec
             cols = cols.saturating_add(span);
         }
         let visible = !cells.is_empty() || occupied.iter().all(|until| *until <= index);
-        count[index + 1] = count[index] + usize::from(visible);
+        *count.at_mut(index + 1) = count.copy_at(index) + usize::from(visible);
         if visible {
             placed.push((index, cells));
         }
@@ -276,7 +277,7 @@ fn visible_rows<'a>(rows: &[&'a Row], width: usize, section: Section) -> Vec<Vec
     for (row, (original, cells)) in placed.into_iter().enumerate() {
         let mut result = Vec::new();
         let mut col = 0;
-        let conts = std::mem::take(&mut pending[row]);
+        let conts = std::mem::take(pending.at_mut(row));
         if cells.is_empty() {
             for _ in 0..width {
                 result.push(Placement {
@@ -290,18 +291,19 @@ fn visible_rows<'a>(rows: &[&'a Row], width: usize, section: Section) -> Vec<Vec
                 fill_gaps(&mut result, &mut spans, &conts, &mut col, start, row);
                 let cols = cell.col_span.max(1) as usize;
                 let raw_rows = cell.row_span.max(1) as usize;
-                let dropped = (clamped_end - original) - (count[clamped_end] - count[original]);
+                let dropped = (clamped_end - original)
+                    - (count.copy_at(clamped_end) - count.copy_at(original));
                 let adjusted = raw_rows.saturating_sub(dropped).max(1);
                 let (emitted_rows, active_until) =
                     if section == Section::Head && row == 0 && total > 1 && adjusted > 1 {
-                        pending[1].push((start, cols, adjusted - 1));
+                        pending.at_mut(1).push((start, cols, adjusted - 1));
                         (1, 1)
                     } else if section == Section::Foot
                         && row < last
                         && total > 1
                         && row.saturating_add(adjusted) > last
                     {
-                        pending[last].push((start, cols, 1));
+                        pending.at_mut(last).push((start, cols, 1));
                         (adjusted.saturating_sub(1).max(1), last)
                     } else {
                         (adjusted, row.saturating_add(adjusted))

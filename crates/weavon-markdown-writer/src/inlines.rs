@@ -1,6 +1,7 @@
 //! Inline elements.
 
 use crate::Result;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Citation, CitationMode, Format, Inline, MathType, QuoteType, Target, Text};
 use weavon_core::shared::{IntoText, text_from};
 use weavon_core::{Extension, FormatId, LogMessage, WrapOption};
@@ -252,7 +253,7 @@ impl W<'_> {
                 Inline::Space | Inline::SoftBreak if self.in_script => literal("\\ "),
                 Inline::Space | Inline::SoftBreak => space(),
                 Inline::LineBreak => self.line_break(),
-                other => self.inline(other, &inlines[index + 1..])?,
+                other => self.inline(other, inlines.at(index + 1..))?,
             };
             // Pandoc separates math from a following digit or empty text
             // with an HTML comment in each form of the math, also when it
@@ -290,7 +291,7 @@ impl W<'_> {
             && matches!(next, Some(Inline::Link(..) | Inline::Span(..)))
             && escaped.ends_with('!')
         {
-            let prefix = &escaped[..escaped.len() - 1];
+            let prefix = escaped.at(..escaped.len() - 1);
             escaped = format!("{prefix}\\!").into_text();
         }
         literal(escaped)
@@ -767,7 +768,9 @@ impl W<'_> {
         let before_notes = self.note_count;
         let before_messages = self.messages.len();
         let first = self.delimited(content, "*", "*")?;
-        let added_math_warn = self.messages[before_messages..]
+        let added_math_warn = self
+            .messages
+            .at(before_messages..)
             .iter()
             .any(|m| matches!(m, LogMessage::CouldNotConvertTexMath(..)));
         if (self.note_count != before_notes || added_math_warn)

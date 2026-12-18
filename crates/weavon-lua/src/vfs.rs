@@ -8,6 +8,7 @@
 //! processes of this program directly.
 
 use std::io;
+use weavon_ast::slicing::SliceExt as _;
 
 use mlua::{Lua, MultiValue, Value, Variadic};
 use weavon_core::{Context, Host, PathKind, StandardStream};
@@ -444,13 +445,13 @@ fn push_int(out: &mut impl Sink, value: i64, width: usize, pad: u8) {
     let mut i = buf.len();
     loop {
         i -= 1;
-        buf[i] = b'0' + (n % 10) as u8;
+        *buf.at_mut(i) = b'0' + (n % 10) as u8;
         n /= 10;
         if n == 0 {
             break;
         }
     }
-    let digits = &buf[i..];
+    let digits = buf.at(i..);
     let total = digits.len() + usize::from(neg);
     if neg && pad == b'0' {
         out.put(b"-");
@@ -500,8 +501,8 @@ fn strftime(format: &[u8], tm: &Tm, offset: i64, out: &mut impl Sink) -> Result<
             strftime(sub, tm, offset, out)?;
             continue;
         }
-        let weekday = WEEKDAYS[tm.weekday as usize].as_bytes();
-        let month = MONTHS[usize::from(tm.month) - 1].as_bytes();
+        let weekday = WEEKDAYS.at(tm.weekday as usize).as_bytes();
+        let month = MONTHS.at(usize::from(tm.month) - 1).as_bytes();
         match spec {
             b'a' => out.put(&weekday[..3]),
             b'A' => out.put(weekday),

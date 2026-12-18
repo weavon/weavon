@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
@@ -309,8 +310,8 @@ fn append_measurement_factor(out: &mut Inlines, value: &str) {
 
 fn split_measurement_exponent(value: &str) -> (&str, Option<i64>) {
     if let Some(pos) = value.rfind(['e', 'E']) {
-        let before = value[..pos].trim_end();
-        let after = value[pos + 1..].trim();
+        let before = value.at(..pos).trim_end();
+        let after = value.at(pos + 1..).trim();
         if !before.is_empty()
             && !before.ends_with('\\')
             && let Ok(exp) = after.parse::<i64>()
@@ -332,9 +333,9 @@ fn format_uncertainty(value: u64, places: usize) -> String {
     if digits.len() > places {
         let split = digits.len() - places;
         let mut out = String::with_capacity(digits.len() + 1);
-        out.push_str(&digits[..split]);
+        out.push_str(digits.at(..split));
         out.push('.');
-        out.push_str(&digits[split..]);
+        out.push_str(digits.at(split..));
         let trimmed = out.trim_end_matches('0').trim_end_matches('.');
         return trimmed.to_owned();
     }

@@ -2,6 +2,7 @@ mod elements;
 mod table;
 
 use std::rc::Rc;
+use weavon_ast::slicing::SliceExt as _;
 
 use weavon_core::Term;
 
@@ -541,7 +542,7 @@ pub(super) fn remove_east_asian_breaks(flow: &mut Flow) {
             Item::Inline(Inline::Str(right)),
         ] = part
         {
-            omit[index + 1] = left
+            *omit.at_mut(index + 1) = left
                 .chars()
                 .next_back()
                 .is_some_and(crate::writer::east_asian)
@@ -550,7 +551,7 @@ pub(super) fn remove_east_asian_breaks(flow: &mut Flow) {
     }
     let mut index = 0;
     flow.items.retain(|_| {
-        let keep = !omit[index];
+        let keep = !omit.copy_at(index);
         index += 1;
         keep
     });

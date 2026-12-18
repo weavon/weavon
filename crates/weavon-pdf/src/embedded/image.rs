@@ -10,6 +10,7 @@
 
 use std::collections::HashMap;
 use std::io::{Read, Write as _};
+use weavon_ast::slicing::SliceExt as _;
 
 use flate2::Compression;
 use flate2::read::ZlibDecoder;
@@ -559,7 +560,7 @@ impl ImageStore {
     }
 
     pub(super) fn get(&self, index: usize) -> &Image {
-        &self.images[index]
+        self.images.at(index)
     }
 
     /// Adds a form XObject image, for example an imported page. Returns
@@ -707,8 +708,8 @@ fn decode(
     }
     if image_decode::is_gif(&bytes) {
         let size = (
-            u32::from(u16::from_le_bytes([bytes[6], bytes[7]])),
-            u32::from(u16::from_le_bytes([bytes[8], bytes[9]])),
+            u32::from(u16::from_le_bytes([bytes.copy_at(6), bytes.copy_at(7)])),
+            u32::from(u16::from_le_bytes([bytes.copy_at(8), bytes.copy_at(9)])),
         );
         return decode_raster(
             &bytes,

@@ -3,6 +3,7 @@
 mod kind;
 
 use std::fmt::Write as _;
+use weavon_ast::slicing::SliceExt as _;
 
 use self::kind::{Kind, kind, unnamed_operator};
 use crate::render::{
@@ -26,7 +27,7 @@ fn list_with_kind(items: &[Exp], display: bool) -> Result<(String, Option<Kind>)
     let mut previous: Option<Kind> = None;
     let mut forced = false;
     for (index, item) in items.iter().enumerate() {
-        let (value, mut kind) = match fences[index] {
+        let (value, mut kind) = match fences.copy_at(index) {
             Some(fence) if fence.left => (fence_text(item, fence, display)?, Kind::LeftFence),
             Some(fence) => (fence_text(item, fence, display)?, Kind::RightFence),
             None => (expression(item, display)?, kind(item, display)),
@@ -163,12 +164,12 @@ fn paired_fences(items: &[Exp]) -> Vec<Option<Fence<'_>>> {
         };
         if let Some((start, left)) = opening {
             let right = if left == "{" { symbol } else { left };
-            matches[start] = Some(Fence {
+            *matches.at_mut(start) = Some(Fence {
                 left: true,
                 text: left,
                 scripted,
             });
-            matches[index] = Some(Fence {
+            *matches.at_mut(index) = Some(Fence {
                 left: false,
                 text: right,
                 scripted,

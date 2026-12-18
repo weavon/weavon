@@ -1,6 +1,8 @@
 //! The conversion mode: strict <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> compatibility or native Weavon
 //! behaviour (ADR 28 and ADR 34 item 1).
 
+use weavon_ast::slicing::SliceExt as _;
+
 /// The behaviour that a conversion follows.
 ///
 /// The command line resolves the mode one time, before it reads a defaults
@@ -39,8 +41,10 @@ impl CompatMode {
     pub fn for_program_name(name: &str) -> Self {
         let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
         let base = match base.len().checked_sub(4) {
-            Some(cut) if base.is_char_boundary(cut) && base[cut..].eq_ignore_ascii_case(".exe") => {
-                &base[..cut]
+            Some(cut)
+                if base.is_char_boundary(cut) && base.at(cut..).eq_ignore_ascii_case(".exe") =>
+            {
+                base.at(..cut)
             }
             _ => base,
         };

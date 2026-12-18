@@ -4,6 +4,7 @@ use crate::{
     render::{Unsupported, accent_char, column_alignment, has_limits},
     tree::{Aligns, Alphabet, Class, Exp, Row},
 };
+use weavon_ast::slicing::SliceExt as _;
 
 pub(crate) fn render(items: &[Exp], display: bool) -> Result<String, Unsupported> {
     let mut writer = Omml {
@@ -550,11 +551,11 @@ fn sized_pairs(items: &[Exp]) -> Vec<Sized<'_>> {
                     ) =>
                 {
                     if let Some(start) = opens.pop() {
-                        pairs[start] = Sized::Open {
+                        *pairs.at_mut(start) = Sized::Open {
                             close: text,
                             end: index,
                         };
-                        pairs[index] = Sized::Close {
+                        *pairs.at_mut(index) = Sized::Close {
                             empty: index == start + 1,
                         };
                     }

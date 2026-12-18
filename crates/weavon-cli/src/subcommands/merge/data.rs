@@ -7,6 +7,7 @@
 use crate::CliResult;
 use std::collections::HashSet;
 use std::ops::ControlFlow;
+use weavon::ast::slicing::SliceExt as _;
 use weavon::shared::IntoText;
 
 use weavon::ast::json::{JsonKind, JsonTape, JsonValue};
@@ -526,7 +527,7 @@ fn select_json_wrapper_key<'t>(root: JsonValue<'t>, path: &str) -> CliResult<&'t
         }
     }
     if array_keys.len() == 1 {
-        return Ok(array_keys[0]);
+        return Ok(array_keys.copy_at(0));
     }
     Err(crate::parse_err_fmt(format_args!(
         "weavon merge: '{path}': expected a JSON array of objects or a top-level object with a 'rows' / 'records' array."

@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
 
 /// Parses `background-color` (`transparent` clears the fill; invalid or
 /// multi-token values return `None` so earlier declarations remain intact).
@@ -96,8 +97,8 @@ pub(super) fn parse_background_shorthand(value: &str) -> Option<Option<Rgb>> {
             if saw_slash || i == 0 || i + 1 >= tokens.len() {
                 return None;
             }
-            let prev = tokens[i - 1].to_ascii_lowercase();
-            let next = tokens[i + 1].to_ascii_lowercase();
+            let prev = tokens.at(i - 1).to_ascii_lowercase();
+            let next = tokens.at(i + 1).to_ascii_lowercase();
             if !is_bg_position_token(&prev) || !is_bg_size_token(&next) {
                 return None;
             }

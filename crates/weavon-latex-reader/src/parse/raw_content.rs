@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
@@ -254,7 +255,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.unknown_command_tokens(&mut consumed);
             if raw_tex {
                 let raw = self.stop_record();
-                let command = &consumed[first..];
+                let command = consumed.at(first..);
                 let raw = if command
                     .iter()
                     .skip(1)
@@ -421,7 +422,7 @@ fn split_balanced_bracket(text: &str) -> Option<(&str, &str)> {
             '\\' => escaped = true,
             '{' => brace_depth += 1,
             '}' => brace_depth = brace_depth.saturating_sub(1),
-            ']' if brace_depth == 0 => return Some((&inner[..offset], &inner[offset + 1..])),
+            ']' if brace_depth == 0 => return Some((inner.at(..offset), inner.at(offset + 1..))),
             _ => {}
         }
     }

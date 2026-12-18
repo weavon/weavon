@@ -36,7 +36,7 @@ pub fn write_plain_code_block_fast(
             }
             match b {
                 b'\n' => {
-                    code_buf.push_str(&code[start..=idx]);
+                    code_buf.push_str(code.at(start..=idx));
                     has_nl = true;
                     last_nl = code_buf.len();
                     start = idx + 1;
@@ -49,7 +49,7 @@ pub fn write_plain_code_block_fast(
                         b'"' => "&quot;",
                         _ => "&#39;",
                     };
-                    code_buf.push_str(&code[start..idx]);
+                    code_buf.push_str(code.at(start..idx));
                     code_buf.push_str(esc);
                     start = idx + 1;
                 }
@@ -58,7 +58,7 @@ pub fn write_plain_code_block_fast(
                 }
             }
         }
-        code_buf.push_str(&code[start..]);
+        code_buf.push_str(code.at(start..));
         code_buf.push_str("</code></pre>");
         if buffered_open {
             if all_ascii {
@@ -165,7 +165,9 @@ pub fn write_highlighted_block_html5_fast<'s>(
     const SRC_PREFIX: &[u8] = b"sourceCode ";
     let pre_class: Cow<'_, str> = if SRC_PREFIX.len() + class.len() <= pre_buf.len() {
         pre_buf[..SRC_PREFIX.len()].copy_from_slice(SRC_PREFIX);
-        pre_buf[SRC_PREFIX.len()..SRC_PREFIX.len() + class.len()].copy_from_slice(class.as_bytes());
+        pre_buf
+            .at_mut(SRC_PREFIX.len()..SRC_PREFIX.len() + class.len())
+            .copy_from_slice(class.as_bytes());
         Cow::Borrowed(
             std::str::from_utf8(&pre_buf[..SRC_PREFIX.len() + class.len()]).unwrap_or_default(),
         )

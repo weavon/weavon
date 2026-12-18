@@ -4,6 +4,7 @@
 
 use std::rc::Rc;
 use std::sync::Arc;
+use weavon_ast::slicing::SliceExt as _;
 
 use weavon_layout::{literal, space};
 
@@ -150,12 +151,12 @@ fn to_breakable(cs: &[char]) -> Node {
 
 fn take_extension(path: &str) -> &str {
     let file = path.rsplit('/').next().unwrap_or(path);
-    file.rfind('.').map_or("", |i| &file[i..])
+    file.rfind('.').map_or("", |i| file.at(i..))
 }
 
 fn split_file_name(path: &str) -> (&str, &str) {
     match path.rfind('/') {
-        Some(i) => (&path[..=i], &path[i + 1..]),
+        Some(i) => (path.at(..=i), path.at(i + 1..)),
         None => ("", path),
     }
 }

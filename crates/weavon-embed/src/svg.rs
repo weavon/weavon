@@ -1,4 +1,5 @@
 use std::rc::Rc;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::IntoText;
 
 use weavon_archive::media::sha1_hex;
@@ -71,7 +72,7 @@ impl Inliner {
                 digests.push((ptr, sha1_hex(bytes)));
                 digests.len() - 1
             };
-            let digest = digests[digest_idx].1.as_str();
+            let digest = digests.at(digest_idx).1.as_str();
             let tokens = if let Some((_, root)) = definitions.iter().find(|(k, _)| k == digest) {
                 duplicate(image.attributes, root)
             } else if let Some((svg_attributes, mut body)) = parse(bytes) {

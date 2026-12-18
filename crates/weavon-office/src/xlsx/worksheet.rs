@@ -98,7 +98,7 @@ fn open_worksheet<'a>(
         }
     };
 
-    let (_, rel_id) = &sheet_entries[chosen_idx];
+    let (_, rel_id) = sheet_entries.at(chosen_idx);
     let rel = rels_map
         .get(rel_id.as_str())
         .ok_or_else(|| package.error("Missing sheet relationship"))?;

@@ -1,6 +1,8 @@
 //! The status line: a glyph, a label, a bar, a count, the time and the item
 //! in work, cut to the width of the terminal.
 
+use weavon::ast::slicing::SliceExt as _;
+
 pub(super) const BOLD: &str = "\x1b[1m";
 pub(super) const FAINT: &str = "\x1b[2m";
 pub(super) const NORMAL: &str = "\x1b[22m";
@@ -27,13 +29,13 @@ fn clusters(text: &str) -> Vec<&str> {
             || weavon_layout::is_skin_tone_modifier(c)
             || previous.is_some_and(weavon_layout::is_zwj);
         if index > 0 && !joins {
-            clusters.push(&text[start..index]);
+            clusters.push(text.at(start..index));
             start = index;
         }
         previous = Some(c);
     }
     if start < text.len() {
-        clusters.push(&text[start..]);
+        clusters.push(text.at(start..));
     }
     clusters
 }
@@ -73,7 +75,7 @@ pub(super) fn tail(text: &str, room: usize) -> String {
     };
     let folders = text
         .rmatch_indices(std::path::is_separator)
-        .map(|(index, _)| &text[index..])
+        .map(|(index, _)| text.at(index..))
         .take_while(|folders| columns(folders) <= room)
         .last();
     let name = text

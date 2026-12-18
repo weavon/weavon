@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
+use weavon_ast::slicing::SliceExt as _;
 
 use crate::syntax::{self, Syntax};
 use crate::token::{SourceLine, TokenType};
@@ -602,7 +603,9 @@ impl Registry {
         let file = if lang.len() + 2 <= stack_buf.len() {
             stack_buf[0] = b'*';
             stack_buf[1] = b'.';
-            stack_buf[2..2 + lang.len()].copy_from_slice(lang.as_bytes());
+            stack_buf
+                .at_mut(2..2 + lang.len())
+                .copy_from_slice(lang.as_bytes());
             std::str::from_utf8(&stack_buf[..2 + lang.len()]).unwrap_or_default()
         } else {
             owned = format!("*.{lang}");
@@ -844,7 +847,7 @@ fn match_glob(glob: &str, name: &str) -> bool {
     };
     for part in parts {
         match remaining.find(part) {
-            Some(i) => remaining = &remaining[i + part.len()..],
+            Some(i) => remaining = remaining.at(i + part.len()..),
             None => return false,
         }
     }

@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
 
 use weavon_ast::Text;
@@ -243,7 +244,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
                 };
                 self.syntax_span(origin.clone().unwrap_or(at..end), error.message())
             })?;
-            let body = &input[event.body];
+            let body = input.at(event.body);
             match event.kind {
                 Kind::Start | Kind::Empty => {
                     self.on_start(body, &span, event.kind == Kind::Empty)?
@@ -563,15 +564,15 @@ impl<'a, 'pi> Parser<'a, 'pi> {
         }
         let mut rest = raw;
         while let Some(amp) = rest.find('&') {
-            out.push_str(&rest[..amp]);
-            let after_amp = &rest[amp + 1..];
+            out.push_str(rest.at(..amp));
+            let after_amp = rest.at(amp + 1..);
             let Some(semi) = after_amp.find(';') else {
                 return Err(
                     self.syntax_span(span.clone(), "unterminated entity reference in attribute")
                 );
             };
-            let name = &after_amp[..semi];
-            rest = &after_amp[semi + 1..];
+            let name = after_amp.at(..semi);
+            rest = after_amp.at(semi + 1..);
             if let Some(resolved) = xml_scan::predefined_or_char_reference(name) {
                 out.push(resolved.map_err(|bad| self.syntax_span(span.clone(), bad.message()))?);
             } else if let Some(replacement) = self.entities.get(name).cloned() {
@@ -672,8 +673,8 @@ impl<'a, 'pi> Parser<'a, 'pi> {
         span: &Range<usize>,
     ) -> Result<(), XmlError> {
         if let Some(colon) = name.local.find(':') {
-            let prefix = &name.local[..colon];
-            let local = &name.local[colon + 1..];
+            let prefix = name.local.at(..colon);
+            let local = name.local.at(colon + 1..);
             if prefix.is_empty() {
                 return Err(self.syntax_span(span.clone(), "empty namespace prefix"));
             }

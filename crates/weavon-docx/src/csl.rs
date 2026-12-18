@@ -11,6 +11,7 @@
 
 use std::collections::HashMap;
 use std::fmt::Write;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::text_from;
 
 use weavon_ast::json::{JsonKind, JsonValue, JsonWriter, parse_value, parse_value_prefix};
@@ -79,7 +80,7 @@ fn keyword_prefix<'a>(text: &'a str, word: &str, rules: Rules) -> Option<&'a str
         Rules::Pandoc => head == word,
         Rules::Native => head.eq_ignore_ascii_case(word),
     };
-    same.then(|| &text[word.len()..])
+    same.then(|| text.at(word.len()..))
 }
 
 /// Parses the items of a citation field instruction. Returns `None` when
@@ -274,7 +275,7 @@ impl Integer {
             None => (false, number),
         };
         let (mantissa, exponent) = match unsigned.find(['e', 'E']) {
-            Some(at) => (&unsigned[..at], &unsigned[at + 1..]),
+            Some(at) => (unsigned.at(..at), unsigned.at(at + 1..)),
             None => (unsigned, ""),
         };
         let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
@@ -335,8 +336,8 @@ fn exponent_value(text: &str) -> Option<i64> {
         return Some(0);
     }
     let (negative, digits) = match text.as_bytes()[0] {
-        b'-' => (true, &text[1..]),
-        b'+' => (false, &text[1..]),
+        b'-' => (true, text.at(1..)),
+        b'+' => (false, text.at(1..)),
         _ => (false, text),
     };
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
@@ -437,7 +438,7 @@ pub(crate) fn split_locator(suffix: &str) -> Locator<'_> {
     let mut end = start + first_part.len();
     // A compound locator, such as `42, 45` or `42–45, 50`, stays together.
     // The punctuation after the locator starts the rest of the suffix.
-    while let Some(next) = suffix[end..].strip_prefix(',') {
+    while let Some(next) = suffix.at(end..).strip_prefix(',') {
         let next = next.trim_start();
         let part = split_word(next).0.trim_end_matches([',', ';']);
         if !is_page_range(part) {
@@ -447,8 +448,8 @@ pub(crate) fn split_locator(suffix: &str) -> Locator<'_> {
     }
     Locator {
         label,
-        locator: Some(&suffix[start..end]),
-        suffix: &suffix[end..],
+        locator: Some(suffix.at(start..end)),
+        suffix: suffix.at(end..),
     }
 }
 

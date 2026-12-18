@@ -4,6 +4,7 @@
 //! completes. A format crate exports a constructor and does not change this file.
 
 use std::sync::Arc;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::text_from;
 
 use weavon_ast::{Pandoc, Text};
@@ -477,7 +478,7 @@ pub fn format_from_extension(path: &str) -> Option<&'static str> {
     let path = if is_http_url(path) {
         let path = path.split(['#', '?']).next().unwrap_or(path);
         let after_scheme = path.split_once("://").map_or("", |(_, rest)| rest);
-        match after_scheme.find('/').map(|slash| &after_scheme[slash..]) {
+        match after_scheme.find('/').map(|slash| after_scheme.at(slash..)) {
             None | Some("/") => return Some("html"),
             Some(url_path) => url_path,
         }

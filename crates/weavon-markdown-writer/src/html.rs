@@ -3,6 +3,7 @@
 //! cannot show.
 
 use crate::Result;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Block, Inline, Text};
 use weavon_core::shared::named_entity;
 use weavon_core::shared::text_from;
@@ -215,7 +216,7 @@ fn html_attr_parts_with_class(attr: &Attr, mdx_safe: bool) -> Vec<String> {
 /// is not an opening tag.
 pub(crate) fn mark_last_open_tag(text: &str) -> Option<Text> {
     let (start, end) = last_tag(text)?;
-    let tag = &text[start + 1..end - 1];
+    let tag = text.at(start + 1..end - 1);
     if !tag.starts_with(|c: char| c.is_ascii_alphabetic()) || tag.ends_with('/') {
         return None;
     }
@@ -223,11 +224,11 @@ pub(crate) fn mark_last_open_tag(text: &str) -> Option<Text> {
         .find(|c: char| c.is_whitespace() || c == '/')
         .unwrap_or(tag.len());
     let mut out = Text::with_capacity(text.len() + 16);
-    out.push_str(&text[..start]);
+    out.push_str(text.at(..start));
     out.push('<');
-    out.push_str(&tag[..name_end]);
+    out.push_str(tag.at(..name_end));
     out.push_str(" markdown=\"1\"");
-    for (key, value) in tag_attributes(&tag[name_end..]) {
+    for (key, value) in tag_attributes(tag.at(name_end..)) {
         // Only the lower-case name is the attribute of Pandoc.
         if key == "markdown" {
             continue;
@@ -246,7 +247,7 @@ pub(crate) fn mark_last_open_tag(text: &str) -> Option<Text> {
         }
     }
     out.push('>');
-    out.push_str(&text[end..]);
+    out.push_str(text.at(end..));
     Some(out)
 }
 
@@ -261,8 +262,8 @@ fn last_tag(text: &str) -> Option<(usize, usize)> {
             i += 1;
             continue;
         }
-        if text[i..].starts_with("<!--") {
-            let close = text[i + 4..].find("-->").map(|p| i + 4 + p + 3)?;
+        if text.at(i..).starts_with("<!--") {
+            let close = text.at(i + 4..).find("-->").map(|p| i + 4 + p + 3)?;
             last = Some((i, close));
             i = close;
             continue;
@@ -305,8 +306,8 @@ fn tag_attributes(mut rest: &str) -> Vec<(&str, Option<&str>)> {
         let name_end = rest
             .find(|c: char| c.is_whitespace() || c == '=' || c == '/')
             .unwrap_or(rest.len());
-        let name = &rest[..name_end];
-        rest = rest[name_end..].trim_start();
+        let name = rest.at(..name_end);
+        rest = rest.at(name_end..).trim_start();
         let Some(after) = rest.strip_prefix('=') else {
             out.push((name, None));
             continue;
@@ -314,13 +315,13 @@ fn tag_attributes(mut rest: &str) -> Vec<(&str, Option<&str>)> {
         let after = after.trim_start();
         let (value, next) = match after.chars().next() {
             Some(q @ ('"' | '\'')) => {
-                let body = &after[1..];
+                let body = after.at(1..);
                 let close = body.find(q).unwrap_or(body.len());
-                (&body[..close], body.get(close + 1..).unwrap_or(""))
+                (body.at(..close), body.get(close + 1..).unwrap_or(""))
             }
             _ => {
                 let close = after.find(char::is_whitespace).unwrap_or(after.len());
-                (&after[..close], &after[close..])
+                (after.at(..close), after.at(close..))
             }
         };
         out.push((name, Some(value)));
@@ -339,12 +340,12 @@ fn decode_entities(value: &str) -> Text {
     let mut out = Text::with_capacity(value.len());
     let mut rest = value;
     while let Some(amp) = rest.find('&') {
-        out.push_str(&rest[..amp]);
-        rest = &rest[amp + 1..];
+        out.push_str(rest.at(..amp));
+        rest = rest.at(amp + 1..);
         match decode_reference(rest) {
             Some((decoded, length)) => {
                 out.push_str(&decoded);
-                rest = &rest[length..];
+                rest = rest.at(length..);
             }
             None => out.push('&'),
         }
@@ -366,7 +367,7 @@ fn decode_reference(rest: &str) -> Option<(Text, usize)> {
             Some(_) => (2, true),
             None => (1, false),
         };
-        let digits = &rest[digits_start..];
+        let digits = rest.at(digits_start..);
         let end = if hex {
             run_end(digits, char::is_ascii_hexdigit)
         } else {
@@ -376,7 +377,7 @@ fn decode_reference(rest: &str) -> Option<(Text, usize)> {
             return None;
         }
         let radix = if hex { 16 } else { 10 };
-        let value = digits[..end].chars().fold(0u32, |value, c| {
+        let value = digits.at(..end).chars().fold(0u32, |value, c| {
             value
                 .saturating_mul(radix)
                 .saturating_add(c.to_digit(radix).unwrap_or(0))
@@ -386,7 +387,7 @@ fn decode_reference(rest: &str) -> Option<(Text, usize)> {
         } else {
             char::from_u32(value).unwrap_or(char::REPLACEMENT_CHARACTER)
         };
-        let semicolon = usize::from(digits[end..].starts_with(';'));
+        let semicolon = usize::from(digits.at(end..).starts_with(';'));
         let mut buf = [0u8; 4];
         return Some((
             text_from(c.encode_utf8(&mut buf)),
@@ -405,9 +406,9 @@ fn decode_reference(rest: &str) -> Option<(Text, usize)> {
     if end == 0 {
         return None;
     }
-    let name = &rest[..end];
-    if rest[end..].starts_with(';') {
-        let text = named_entity(&rest[..=end])?;
+    let name = rest.at(..end);
+    if rest.at(end..).starts_with(';') {
+        let text = named_entity(rest.at(..=end))?;
         return Some((text_from(text), end + 1));
     }
     named_entity(name).map(|text| (text_from(text), end))

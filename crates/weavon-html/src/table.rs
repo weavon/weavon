@@ -1,5 +1,6 @@
 //! Tables: the normalization of rows and spans, and the HTML form.
 
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Alignment, Attr, Block, Cell, ColSpec, ColWidth, Inline, Row, Table};
 use weavon_core::{Error, Result};
 
@@ -37,7 +38,7 @@ fn normalize(rows: &[Row], columns: usize, row_heads: usize) -> Vec<PlacedRow<'_
         let mut placed = Vec::with_capacity(columns);
         let mut column = 0;
         for cell in &row.cells {
-            while column < columns && covered[column] > 0 {
+            while column < columns && covered.copy_at(column) > 0 {
                 column += 1;
             }
             if column >= columns {
@@ -49,16 +50,16 @@ fn normalize(rows: &[Row], columns: usize, row_heads: usize) -> Vec<PlacedRow<'_
                 columns - column
             };
             let wanted = span(cell.col_span).min(limit);
-            let col_span = free_run(&covered[column..column + wanted]);
+            let col_span = free_run(covered.at(column..column + wanted));
             let row_span = span(cell.row_span).min(rows_left);
-            for slot in &mut covered[column..column + col_span] {
+            for slot in covered.at_mut(column..column + col_span) {
                 *slot = row_span;
             }
             placed.push(place(cell, column, row_span, col_span));
             column += col_span;
         }
         while column < columns {
-            if covered[column] == 0 {
+            if covered.copy_at(column) == 0 {
                 placed.push(PlacedCell {
                     column,
                     attr: &EMPTY_ATTR,

@@ -4,6 +4,7 @@ mod lists;
 mod tables;
 
 use std::cell::RefCell;
+use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
 use weavon_ast::{Attr, Block, Inline, Pandoc, Text};
@@ -319,7 +320,7 @@ impl Writer<'_> {
                     };
                     // A MediaWiki `<br />` ends its line already.
                     let end = if self.wiki == Wiki::Media && body.ends_with('\n') {
-                        &end[1..]
+                        end.at(1..)
                     } else {
                         end
                     };

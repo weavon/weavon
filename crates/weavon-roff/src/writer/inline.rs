@@ -2,6 +2,7 @@ use crate::CrateResult as Result;
 use std::borrow::Cow;
 use std::iter::Peekable;
 use std::slice::Iter;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Block, Inline, MathType, QuoteType, Target, Text};
 use weavon_core::shared::stringify;
 use weavon_core::{LogMessage, WrapOption};
@@ -75,8 +76,8 @@ impl<'doc> Renderer<'_, 'doc> {
             return Cow::Borrowed(text);
         };
         let mut out = String::with_capacity(text.len());
-        out.push_str(&text[..start]);
-        for ch in text[start..].chars() {
+        out.push_str(text.at(..start));
+        for ch in text.at(start..).chars() {
             match self.escaped(ch) {
                 Some(escaped) => out.push_str(escaped),
                 None => out.push(ch),

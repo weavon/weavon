@@ -31,6 +31,7 @@
 
 use std::borrow::Cow;
 use std::time::Instant;
+use weavon_ast::slicing::SliceExt as _;
 
 use weavon::ast::diff::{DiffOptions, diff_documents_with_check, render_criticmarkup_diff};
 use weavon::ast::json::{JsonKind, JsonWriter, parse_value};
@@ -329,7 +330,7 @@ fn form_decode(text: &str) -> Result<String, Failure> {
                 let digits = tail.get(..2).ok_or_else(invalid)?;
                 let text = std::str::from_utf8(digits).map_err(|_| invalid())?;
                 bytes.push(u8::from_str_radix(text, 16).map_err(|_| invalid())?);
-                rest = &tail[2..];
+                rest = tail.at(2..);
             }
             _ => bytes.push(byte),
         }

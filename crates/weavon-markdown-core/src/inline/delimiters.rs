@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::text_from;
 
 impl Inl<'_, '_> {
@@ -14,7 +15,7 @@ impl Inl<'_, '_> {
             let limit = (after + 1 + 128).min(hi);
             let mut k = after + 1;
             while k < limit {
-                if bytes[k] == b'`' {
+                if bytes.copy_at(k) == b'`' {
                     let start = k;
                     let mut end = start + 1;
                     while end < bytes.len() && bytes[end] == b'`' {
@@ -68,7 +69,7 @@ impl Inl<'_, '_> {
                 }
                 let len = end - start;
                 if len <= 4 {
-                    tables.code_runs_small[len - 1].push(start);
+                    tables.code_runs_small.at_mut(len - 1).push(start);
                 } else {
                     tables.code_runs_large.entry(len).or_default().push(start);
                 }
@@ -117,14 +118,14 @@ impl Inl<'_, '_> {
             let inner_start = self.i;
             let limit = (inner_start + 64).min(hi);
             let mut k = inner_start;
-            while k < limit && bytes[k] != b'*' {
+            while k < limit && bytes.copy_at(k) != b'*' {
                 k += 1;
             }
             if k > inner_start
                 && k < limit
                 && bytes[k] == b'*'
                 && k + n <= hi
-                && (n == 1 || bytes[k + 1] == b'*')
+                && (n == 1 || bytes.copy_at(k + 1) == b'*')
                 && bytes.get(k + n) != Some(&b'*')
                 && !matches!(bytes[inner_start], b' ' | b'\t' | b'\n')
                 && !matches!(bytes[k - 1], b' ' | b'\t' | b'\n')

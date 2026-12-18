@@ -9,6 +9,7 @@ use super::graph::{Limits, MAX_GROUPS, check_label};
 use super::source::strip_comment;
 use super::svg::{Anchor, FONT_SIZE, Svg, text_width};
 use super::theme::Theme;
+use weavon_ast::slicing::SliceExt as _;
 
 mod excludes;
 mod ticks;
@@ -574,8 +575,8 @@ pub(crate) fn format_axis_day(format: &str, days: i64) -> String {
             'e' => out.push_str(&format!("{day:2}")),
             'b' => out.push_str(abbreviation(month_name(month))),
             'B' => out.push_str(month_name(month)),
-            'a' => out.push_str(abbreviation(WEEKDAY_NAMES[weekday])),
-            'A' => out.push_str(WEEKDAY_NAMES[weekday]),
+            'a' => out.push_str(abbreviation(WEEKDAY_NAMES.copy_at(weekday))),
+            'A' => out.push_str(WEEKDAY_NAMES.copy_at(weekday)),
             'j' => out.push_str(&format!("{day_of_year:03}")),
             'q' => out.push_str(&format!("{}", (month - 1) / 3 + 1)),
             'u' => out.push_str(&format!("{}", monday_weekday + 1)),

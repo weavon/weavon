@@ -1,5 +1,6 @@
 //! Options and block preparation for HTML slide decks.
 
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Block, Inline};
 use weavon_core::shared::sections::prepare_slides;
 use weavon_core::{Context, FormatId, Result};
@@ -133,7 +134,7 @@ pub(crate) fn dzslides_core(context: &mut Context) -> Result<String> {
     let suffix = |asset: &str| {
         asset
             .find(MARKER)
-            .map_or_else(String::new, |start| asset[start..].to_owned())
+            .map_or_else(String::new, |start| asset.at(start..).to_owned())
     };
     if let Some(path) = override_path {
         let max_bytes = usize::try_from(context.limits.max_resource_size).unwrap_or(usize::MAX);

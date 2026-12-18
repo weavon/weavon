@@ -1,4 +1,5 @@
 use std::fmt;
+use weavon_ast::slicing::SliceExt as _;
 
 use crate::ServerConfig;
 
@@ -186,7 +187,7 @@ fn parse(args: &[String], native: bool) -> Result<ServerCliAction, ServerArgErro
                     }
                 };
                 let takes_value = matches!(key, 'p' | 't');
-                let attached = &short[index + key.len_utf8()..];
+                let attached = short.at(index + key.len_utf8()..);
                 let attached = (takes_value && !attached.is_empty()).then_some(attached);
                 push_option(
                     option,

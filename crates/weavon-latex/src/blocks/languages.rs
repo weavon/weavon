@@ -343,7 +343,7 @@ pub(crate) fn listings_language(attr: &Attr) -> Option<&'static str> {
         LISTINGS_LANGUAGES
             .binary_search_by(|&(name, _)| language_text(name).cmp(lower.as_str()))
             .ok()
-            .map(|index| language_text(LISTINGS_LANGUAGES[index].1))
+            .map(|index| language_text(LISTINGS_LANGUAGES.at(index).1))
     })
 }
 

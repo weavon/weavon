@@ -1,6 +1,7 @@
 mod destinations;
 
 use crate::CrateResult as Result;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{
     Attr, Block, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, Pandoc, Target,
 };
@@ -502,7 +503,7 @@ impl Parser<'_> {
         let mut stack = Vec::new();
         let mut skip = 0;
         while index < end {
-            let token = tokens[index];
+            let token = tokens.copy_at(index);
             index += 1;
             if skip > 0 {
                 match token {

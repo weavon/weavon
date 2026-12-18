@@ -1,5 +1,6 @@
 //! Turns the block tree into Pandoc blocks and parses the inline content.
 
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{
     Alignment, Attr, Block, Caption, Cell, ColSpec, ColWidth, Format, Inline, ListAttributes,
     ListNumberDelim, ListNumberStyle, Row, Table, TableBody, TableFoot, TableHead, Text,
@@ -337,7 +338,7 @@ impl Converter<'_> {
                 }
                 spans.record(weavon_core::NodeKind::of_block(block), span);
             }
-            let node = &mut self.nodes[index];
+            let node = self.nodes.at_mut(index);
             let source = self.config.sourcepos.then(|| node.source.take()).flatten();
             let block_attrs = node.block_attrs.take();
             for block in out.iter_mut().skip(before) {
@@ -497,7 +498,7 @@ impl Converter<'_> {
         let Kind::CodeBlock(ci) = self.nodes[index].kind else {
             return None;
         };
-        let code = &self.code_blocks[ci];
+        let code = self.code_blocks.at(ci);
         Some(if code.fenced {
             self.fenced_code(&code.info, text)
         } else {
@@ -686,7 +687,7 @@ impl Converter<'_> {
         }
         let info = crate::scan::unescape_str(info);
         let lang_end = info.find(char::is_whitespace).unwrap_or(info.len());
-        let lang = &info[..lang_end];
+        let lang = info.at(..lang_end);
         let classes = if lang.is_empty() {
             Vec::new()
         } else {

@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
 
 use crate::schema::{
@@ -201,7 +202,7 @@ impl Notebook<'_> {
                 if kind == "heading" {
                     let level = integer(required(cell, "level")?)?.clamp(1, 6) as usize;
                     source = format!("{} {source}", "#".repeat(level));
-                    attr.classes[1] = "markdown".into_text();
+                    *attr.classes.at_mut(1) = "markdown".into_text();
                 }
                 let mut options = self.options.clone();
                 options.standalone = false;

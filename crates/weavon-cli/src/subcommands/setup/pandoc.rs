@@ -3,6 +3,7 @@
 use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use weavon::ast::slicing::SliceExt as _;
 
 use weavon::Result;
 
@@ -280,7 +281,7 @@ fn contains_subslice(haystack: &[u8], needle: &[u8]) -> bool {
         return true;
     };
     let mut offset = 0usize;
-    while let Some(pos) = haystack[offset..].iter().position(|&b| b == first) {
+    while let Some(pos) = haystack.at(offset..).iter().position(|&b| b == first) {
         let after = offset + pos + 1;
         if haystack.get(after..after + rest.len()) == Some(rest) {
             return true;
@@ -322,7 +323,7 @@ fn is_weavon_binary(path: &Path) -> bool {
         let remaining = usize::try_from(MAX_IDENTITY_SCAN_BYTES - total_read)
             .unwrap_or(CHUNK_SIZE)
             .min(CHUNK_SIZE);
-        let n = match file.read(&mut buf[carry..carry + remaining]) {
+        let n = match file.read(buf.at_mut(carry..carry + remaining)) {
             Ok(0) => return false,
             Ok(n) => n,
             Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
@@ -330,7 +331,7 @@ fn is_weavon_binary(path: &Path) -> bool {
         };
         total_read = total_read.saturating_add(n as u64);
         let window_len = carry + n;
-        let window = &buf[..window_len];
+        let window = buf.at(..window_len);
         if !checked_magic {
             if window_len < 4 && !has_native_executable_magic(window) {
                 carry = window_len;

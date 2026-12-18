@@ -10,6 +10,7 @@ mod links;
 mod scanning;
 
 pub(crate) use links::is_word_char;
+use weavon_ast::slicing::SliceExt as _;
 
 use std::cell::Cell;
 
@@ -234,7 +235,7 @@ fn trim_ascii_ws(text: &str) -> &str {
     while end > start && matches!(bytes[end - 1], b' ' | b'\t' | b'\n' | b'\r') {
         end -= 1;
     }
-    &text[start..end]
+    text.at(start..end)
 }
 
 /// Parses inline content. Leading and trailing white space is removed first.
@@ -349,7 +350,7 @@ fn try_parse_plain_inlines(
                 1 | 2 | 5 => break,
                 3 => {
                     if (autolink && i + 1 < len && bytes[i + 1] > b' ')
-                        || (i + 2 < len && bytes[i + 1] == b'.' && bytes[i + 2] == b'.')
+                        || (i + 2 < len && bytes.copy_at(i + 1) == b'.' && bytes[i + 2] == b'.')
                     {
                         if let Some(s) = spans {
                             buffers.keep_plain_spans(s);
@@ -386,7 +387,7 @@ fn try_parse_plain_inlines(
             for (idx, &(ws, we_nl)) in s.iter().enumerate() {
                 let start = ws as usize;
                 let end = (we_nl >> 1) as usize;
-                out.push(Inline::Str(Text::new(&trimmed[start..end])));
+                out.push(Inline::Str(Text::new(trimmed.at(start..end))));
                 if idx + 1 < word_count {
                     out.push(if (we_nl & 1) != 0 {
                         Inline::SoftBreak

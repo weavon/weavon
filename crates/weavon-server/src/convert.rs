@@ -1,4 +1,5 @@
 use std::sync::{Arc, OnceLock};
+use weavon_ast::slicing::SliceExt as _;
 
 use weavon::formats;
 use weavon::templates::{CompileError, Template, Val};
@@ -350,7 +351,7 @@ pub(crate) fn fill_empty_html_title(html: String) -> String {
     }
     let body = html
         .find("<body")
-        .map_or(html.as_str(), |offset| &html[offset..]);
+        .map_or(html.as_str(), |offset| html.at(offset..));
     let title = first_html_heading_text(body)
         .filter(|text| !text.is_empty())
         .unwrap_or_else(|| "Document".to_owned());
@@ -361,18 +362,19 @@ fn first_html_heading_text(html: &str) -> Option<String> {
     let bytes = html.as_bytes();
     let mut i = 0;
     while i + 3 < bytes.len() {
-        if bytes[i] == b'<'
+        if bytes.copy_at(i) == b'<'
             && matches!(bytes[i + 1], b'h' | b'H')
             && matches!(bytes[i + 2], b'1'..=b'6')
             && matches!(bytes[i + 3], b'>' | b' ' | b'\t' | b'\n' | b'\r')
         {
             let level = bytes[i + 2];
-            let open_end = html[i..].find('>')? + i + 1;
+            let open_end = html.at(i..).find('>')? + i + 1;
             let close_tag = format!("</h{}>", level as char);
-            let close_end = html[open_end..]
+            let close_end = html
+                .at(open_end..)
                 .find(&close_tag)
-                .or_else(|| html[open_end..].find(&close_tag.to_ascii_uppercase()))?;
-            let inner = &html[open_end..open_end + close_end];
+                .or_else(|| html.at(open_end..).find(&close_tag.to_ascii_uppercase()))?;
+            let inner = html.at(open_end..open_end + close_end);
             let stripped = strip_html_tags(inner);
             let trimmed = stripped.trim();
             if !trimmed.is_empty() {
@@ -607,7 +609,7 @@ fn markdown_indentation(text: &str, tab_stop: i64, limit: usize) -> Result<Strin
         let in_fence = fence.is_some();
         if let Some((byte, count)) = fence {
             if marker.is_some_and(|(first, length)| {
-                byte == first && length >= count && bare[length..].trim().is_empty()
+                byte == first && length >= count && bare.at(length..).trim().is_empty()
             }) {
                 fence = None;
             }
@@ -619,7 +621,7 @@ fn markdown_indentation(text: &str, tab_stop: i64, limit: usize) -> Result<Strin
             result.push_str(line);
         } else if spaces >= tab_stop {
             result.extend(std::iter::repeat_n(' ', 4));
-            result.push_str(&line[tab_stop..]);
+            result.push_str(line.at(tab_stop..));
         } else {
             let indent = spaces.min(3);
             result.extend(std::iter::repeat_n(' ', indent));

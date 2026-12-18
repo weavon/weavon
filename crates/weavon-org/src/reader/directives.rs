@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
+use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
 use weavon_ast::{Attr, Block, Format, Inline, MetaValue, Text};
@@ -259,7 +260,7 @@ impl Parser<'_> {
                 while index < end {
                     body.push('\n');
                     if let Some(last) = boundaries.opaque_end(index) {
-                        for (offset, line) in lines[index..=last].iter().enumerate() {
+                        for (offset, line) in lines.at(index..=last).iter().enumerate() {
                             if offset > 0 {
                                 body.push('\n');
                             }

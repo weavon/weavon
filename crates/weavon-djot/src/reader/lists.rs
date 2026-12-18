@@ -256,7 +256,7 @@ impl<'s> State<'_, 's> {
                 for line in lines.get_mut(start..stop).unwrap_or_default() {
                     *line = line.trim();
                 }
-                let para = self.inline_lines(&lines[start..stop], depth + chain.len())?;
+                let para = self.inline_lines(lines.at(start..stop), depth + chain.len())?;
                 let mut attr = Attr::default();
                 if self.sourcepos {
                     set_pos(
@@ -292,7 +292,7 @@ impl<'s> State<'_, 's> {
                 set_pos(&mut attr, (first.number, first.column), line_boundary(last));
             }
             chain.push((marker, attr));
-            lines[start] = first.tail(marker.skip);
+            *lines.at_mut(start) = first.tail(marker.skip);
             for line in lines.get_mut(start + 1..).unwrap_or_default() {
                 let width = (first.column + marker.skip).saturating_sub(line.column);
                 *line = remove_indent(*line, width);

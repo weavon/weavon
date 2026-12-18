@@ -455,11 +455,11 @@ impl Cold<'_> {
             return Ok(Some(used));
         }
         while out.len() == start + 1 {
-            let Some(more) = self.raw_tex_unit(&lines[used..], out)? else {
+            let Some(more) = self.raw_tex_unit(lines.at(used..), out)? else {
                 break;
             };
             used += more;
-            let [Block::RawBlock(first), Block::RawBlock(second), ..] = &mut out[start..] else {
+            let [Block::RawBlock(first), Block::RawBlock(second), ..] = out.at_mut(start..) else {
                 break;
             };
             first.1.push('\n');

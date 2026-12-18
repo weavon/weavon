@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::HashMap;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
 
 use crate::Result;
@@ -236,7 +237,7 @@ pub(super) fn load_notes_part(
                 if idx >= dense_notes.len() {
                     dense_notes.resize(idx + 1, NOTE_EMPTY);
                 }
-                dense_notes[idx] = el.id();
+                *dense_notes.at_mut(idx) = el.id();
             } else {
                 notes.insert(text_from(id), el.id());
             }
@@ -762,7 +763,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             }
             let start = stack.len();
             stack.extend(el.elements());
-            stack[start..].reverse();
+            stack.at_mut(start..).reverse();
         }
         Ok(())
     }
@@ -911,7 +912,7 @@ fn find_blip_rids<'a>(el: ElemRef<'a>, ns: &DocxNs) -> [Option<&'a str>; 2] {
         }
         let start = stack.len();
         stack.extend(cur.elements().filter(|&c| !ns.is_wps(c, "txbx")));
-        stack[start..].reverse();
+        stack.at_mut(start..).reverse();
     }
     [None, None]
 }
@@ -927,7 +928,7 @@ fn find_txbx_content<'a>(el: ElemRef<'a>, ns: &DocxNs) -> Option<ElemRef<'a>> {
         }
         let start = stack.len();
         stack.extend(cur.elements());
-        stack[start..].reverse();
+        stack.at_mut(start..).reverse();
     }
     None
 }

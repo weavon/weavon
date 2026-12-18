@@ -297,7 +297,7 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         slot: usize,
     ) -> Result<String> {
         let media = self.resolve_media(&target.url)?;
-        let path = relative_target(&self.state.slide_paths[self.slide], &media.path);
+        let path = relative_target(self.state.slide_paths.at(self.slide), &media.path);
         let rel = self.add_rel("image", path, false);
         let id = self.shape_id();
         let name = if target.title.is_empty() {

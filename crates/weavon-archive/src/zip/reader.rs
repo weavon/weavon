@@ -1,6 +1,7 @@
 //! The bounded ZIP archive reader.
 
 use std::collections::{HashMap, HashSet};
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::IntoText;
 
 use flate2::{Decompress, FlushDecompress, Status};
@@ -210,7 +211,8 @@ impl<'a> Archive<'a> {
                 (data, Some((entry.uncompressed, entry.crc)))
             }
             Layout::Sequential => (
-                &self.bytes[entry.header_start as usize..entry.end as usize],
+                self.bytes
+                    .at(entry.header_start as usize..entry.end as usize),
                 None,
             ),
         };
@@ -361,7 +363,7 @@ impl<'a> Archive<'a> {
             let prev_out = decomp.total_out();
             let prev_len = buf.len();
             let status = decomp
-                .decompress_vec(&data[in_pos..], &mut buf, FlushDecompress::None)
+                .decompress_vec(data.at(in_pos..), &mut buf, FlushDecompress::None)
                 .map_err(|error| corrupt(name, error.to_string()))?;
             let consumed = (decomp.total_in() - prev_in) as usize;
             let produced = decomp.total_out() - prev_out;
@@ -371,7 +373,7 @@ impl<'a> Archive<'a> {
             // cannot escape the cumulative archive budget.
             self.used = self.used.saturating_add(produced);
             if buf.len() > prev_len {
-                crc.update(&buf[prev_len..]);
+                crc.update(buf.at(prev_len..));
             }
             match status {
                 Status::StreamEnd => {
@@ -402,7 +404,7 @@ impl<'a> Archive<'a> {
                 let prev_in = decomp.total_in();
                 let prev_out = decomp.total_out();
                 let status = decomp
-                    .decompress(&data[in_pos..], &mut probe, FlushDecompress::None)
+                    .decompress(data.at(in_pos..), &mut probe, FlushDecompress::None)
                     .map_err(|error| corrupt(name, error.to_string()))?;
                 let consumed = (decomp.total_in() - prev_in) as usize;
                 let produced = decomp.total_out() - prev_out;

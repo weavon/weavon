@@ -230,7 +230,7 @@ impl Html<'_> {
         mut render: impl FnMut(&mut Self, &[B], std::ops::Range<usize>, usize) -> Result<()>,
     ) -> Result<()> {
         let mark = self.out.mark();
-        render(self, &blocks[..first], 0..first, depth)?;
+        render(self, blocks.at(..first), 0..first, depth)?;
         let attrs = [("class".into(), class.into())];
         let mut start = first + 1;
         for end in pauses.chain(std::iter::once(blocks.len())) {

@@ -20,6 +20,7 @@ use std::borrow::Cow;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::{Duration, Instant};
+use weavon_ast::slicing::SliceExt as _;
 
 use weavon_ast::Text;
 
@@ -357,12 +358,12 @@ pub fn local_resource(source: &str, mode: CompatMode) -> LocalResource {
         let Some(start) = after_slashes.find('/') else {
             return LocalResource::InvalidFileUri;
         };
-        let authority = &after_slashes[..start];
+        let authority = after_slashes.at(..start);
         if mode.is_native() && !authority.is_empty() && !authority.eq_ignore_ascii_case("localhost")
         {
             return LocalResource::InvalidFileUri;
         }
-        (&after_slashes[start..], true)
+        (after_slashes.at(start..), true)
     } else {
         (path_part, false)
     };

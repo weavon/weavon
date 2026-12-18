@@ -2,6 +2,7 @@ use crate::CrateResult as Result;
 use weavon_archive::xml::{
     self, QName, XmlBudget, XmlElement, XmlError, XmlNode, XmlOptions, XmlParseError,
 };
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Target};
 use weavon_core::shared::{meta_context, stringify_meta};
 use weavon_core::{Context, Error, Reader, ReaderOptions, Sources, WriterOptions};
@@ -557,7 +558,7 @@ pub(crate) fn write(
                 Block::Header(..) => {
                     let mut current = parent;
                     while let Some(index) = current {
-                        let (parent, ptr) = parents[index];
+                        let (parent, ptr) = parents.copy_at(index);
                         if heading_divs.contains(&ptr) {
                             break;
                         }

@@ -377,7 +377,7 @@ impl<'a> Parser<'a> {
         if self.next_definition_part.is_empty() {
             let tokens = &self.tokens.tokens;
             let scan_end = self.pos.saturating_add(16).min(tokens.len());
-            for (offset, tok) in tokens[self.pos..scan_end].iter().enumerate() {
+            for (offset, tok) in tokens.at(self.pos..scan_end).iter().enumerate() {
                 let is_part = match tok.kind() {
                     CompactKind::Open => {
                         matches!(self.tokens.resolve(self.input, tok.text), "dt" | "dd")

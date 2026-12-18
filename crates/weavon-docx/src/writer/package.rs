@@ -1,3 +1,4 @@
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::IntoText;
 mod source;
 
@@ -497,7 +498,7 @@ fn pandoc_page_points(root: &XmlElement) -> Option<i64> {
         }
         let start = stack.len();
         stack.extend(element.elements());
-        stack[start..].reverse();
+        stack.at_mut(start..).reverse();
     };
     let value = |tag, attr| {
         section
@@ -685,16 +686,18 @@ impl Renderer<'_> {
             .iter()
             .map(|(source, image)| (image.target.as_str(), source.as_str()))
             .collect();
-        self.relations[base_rel_count..].sort_cold_by(|a, b| {
-            let key = |rel: &Relationship| {
-                // Image relationships precede hyperlinks.
-                (
-                    usize::from(rel.external),
-                    sources.get(rel.target.as_str()).copied(),
-                )
-            };
-            key(a).cmp(&key(b)).then_with(|| a.target.cmp(&b.target))
-        });
+        self.relations
+            .at_mut(base_rel_count..)
+            .sort_cold_by(|a, b| {
+                let key = |rel: &Relationship| {
+                    // Image relationships precede hyperlinks.
+                    (
+                        usize::from(rel.external),
+                        sources.get(rel.target.as_str()).copied(),
+                    )
+                };
+                key(a).cmp(&key(b)).then_with(|| a.target.cmp(&b.target))
+            });
         let budget = &self.budget;
         // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes the media parts in the order of their sources.
         let mut images = self.media;

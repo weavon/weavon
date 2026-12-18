@@ -7,6 +7,7 @@ mod inlines;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use weavon_ast::slicing::SliceExt as _;
 
 use weavon_ast::walk::{query_blocks, walk_inlines_mut};
 use weavon_ast::{Attr, Block, Format, Inline, ListAttributes, Pandoc};
@@ -600,7 +601,9 @@ impl<'a> Parser<'a> {
         let source = self
             .names
             .partition_point(|(position, _)| *position <= start);
-        let (source_start, name) = source.checked_sub(1).map_or((0, ""), |i| self.names[i]);
+        let (source_start, name) = source
+            .checked_sub(1)
+            .map_or((0, ""), |i| self.names.copy_at(i));
         let row = line + 1
             - weavon_core::shared::str_to(self.input, source_start)
                 .bytes()

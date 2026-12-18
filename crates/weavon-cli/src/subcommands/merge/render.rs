@@ -3,6 +3,7 @@
 use super::rows::{PlannedRow, RowPlan, RowResult, handle_missing_placeholders};
 use super::*;
 use crate::CliResult;
+use weavon::ast::slicing::SliceExt as _;
 use weavon::shared::IntoText;
 
 /// Shared immutable inputs passed to worker threads.
@@ -106,7 +107,7 @@ pub(super) fn render_rows(
                     }
                 }
             };
-            if let Ok(mut guard) = slots[idx].lock() {
+            if let Ok(mut guard) = slots.at(idx).lock() {
                 *guard = Some(row_result);
             }
         }

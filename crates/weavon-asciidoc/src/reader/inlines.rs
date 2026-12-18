@@ -1,4 +1,5 @@
 use std::cmp::Reverse;
+use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
 use weavon_ast::walk::{Visitor, Walkable};
@@ -93,7 +94,8 @@ impl Index {
                         _ => delimiter,
                     };
                     if tail.starts_with(opener)
-                        && let Some(end) = next[kind]
+                        && let Some(end) = next
+                            .copy_at(kind)
                             .iter()
                             .flatten()
                             .copied()
@@ -373,7 +375,9 @@ impl State<'_> {
                 continue;
             }
             let inner = i + opener.len();
-            let Some(close) = index.closing[kind]
+            let Some(close) = index
+                .closing
+                .at(kind)
                 .get(i)
                 .copied()
                 .filter(|close| *close > inner && *close + delimiter.len() <= end)
@@ -502,8 +506,8 @@ impl State<'_> {
         order.extend(stack.into_iter().rev().map(|(_, index)| index));
         let mut ids = vec![String::new(); headings.len()];
         for i in order {
-            let (_, base, generated, separator) = &headings[i];
-            ids[i] = if *generated {
+            let (_, base, generated, separator) = headings.at(i);
+            *ids.at_mut(i) = if *generated {
                 self.unique_id(base, separator)
             } else {
                 base.clone()

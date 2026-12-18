@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+use weavon_ast::slicing::SliceExt as _;
 
 use weavon::memory::MemoryLimit;
 use weavon_core::{CancelToken, CompatMode, Error, Result};
@@ -428,7 +429,9 @@ impl Service {
                     {
                         let mut initial = [0_u8; 32];
                         let initial_len = prefix.len().min(initial.len());
-                        initial[..initial_len].copy_from_slice(&prefix[..initial_len]);
+                        initial
+                            .at_mut(..initial_len)
+                            .copy_from_slice(&prefix[..initial_len]);
                         let probe = HealthProbe {
                             connection,
                             initial,
@@ -513,7 +516,7 @@ impl Service {
                             Ok(n) => {
                                 self.dispatch_ready(
                                     Connection::new(stream, deadline, accepted),
-                                    &prefix[..n],
+                                    prefix.at(..n),
                                     connections,
                                 )?;
                             }
@@ -563,7 +566,7 @@ impl Service {
                             made_progress = true;
                             self.dispatch_ready(
                                 Connection::new(entry.stream, entry.deadline, entry.accepted),
-                                &prefix[..n],
+                                prefix.at(..n),
                                 connections,
                             )?;
                         }
@@ -644,7 +647,7 @@ fn probe_healthz_stream(stream: &TcpStream, initial: &[u8], stopping: &AtomicBoo
         match stream.peek(&mut buf) {
             Ok(0) => return false,
             Ok(n) => {
-                let slice = &buf[..n];
+                let slice = buf.at(..n);
                 if is_healthz_probe(slice) {
                     return true;
                 }
@@ -676,7 +679,7 @@ struct HealthProbe {
 }
 
 fn serve_health_probe(probe: HealthProbe, shared: &Shared) {
-    let initial = &probe.initial[..probe.initial_len];
+    let initial = probe.initial.at(..probe.initial_len);
     if probe_healthz_stream(&probe.connection.stream, initial, &shared.stopping) {
         serve_health_connection(probe.connection, shared);
     } else {

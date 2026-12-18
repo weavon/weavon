@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Alignment, Block, Cell, ColSpec, ColWidth, Inline, Row, Table, TableBody};
 
 use crate::reader::{Parser, append_paragraph, is_code_block_tag};
@@ -616,9 +617,9 @@ fn after_cell_attribute(text: &str) -> Option<&str> {
     let rest = if let Some(quote @ ('"' | '\'')) = value.chars().next() {
         weavon_core::shared::str_from(value, 1).split_once(quote)?.1
     } else {
-        &value[value
+        value.at(value
             .find(|ch: char| ch == '|' || ch.is_whitespace())
-            .unwrap_or(value.len())..]
+            .unwrap_or(value.len())..)
     };
     Some(rest.trim_start())
 }

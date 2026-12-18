@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::IntoText;
 
 use weavon_ast::SortCold as _;
@@ -87,7 +88,7 @@ fn document(bytes: &[u8], name: &str, budget: &XmlBudget) -> Result<XmlElement> 
 /// goes through the XML parser, which refuses it as for each other XML part.
 fn refuse_external_entities(text: &str, budget: &XmlBudget) -> Result<()> {
     let has_subset = text.find("<!DOCTYPE").is_some_and(|start| {
-        weavon_core::shared::xml_scan::doctype_subset(&text.as_bytes()[start..]).is_some()
+        weavon_core::shared::xml_scan::doctype_subset(text.as_bytes().at(start..)).is_some()
     });
     if !has_subset {
         return Ok(());

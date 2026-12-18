@@ -4,6 +4,7 @@ mod package;
 mod properties;
 
 use weavon_ast::SortCold as _;
+use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
 use weavon_archive::media::{decode_data_uri, extension_for_mime, image_size_and_mime, sha1_hex};
@@ -171,7 +172,7 @@ fn write_inner(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> 
             replay_slide(
                 package,
                 &mut reference,
-                &state.slide_paths[index],
+                state.slide_paths.at(index),
                 state.context,
             )?;
             continue;
@@ -669,7 +670,7 @@ fn write_slide(
     index: usize,
     output: drawing::SlideOutput,
 ) {
-    let path = &state.slide_paths[index];
+    let path = state.slide_paths.at(index);
     let mut relationships = output.relationships;
     if let Some(notes) = output.notes {
         reference.add_notes_master();

@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt::Write;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::IntoText;
 
 use crate::Result;
@@ -281,7 +282,7 @@ impl Styles {
     fn linked_character(&mut self, id: &str, name: &str, properties: &str, fallback: bool) {
         let run = properties
             .find("<w:rPr>")
-            .map_or("", |start| &properties[start..]);
+            .map_or("", |start| properties.at(start..));
         self.styled(
             Kind::Character,
             &format!("{id}Char"),

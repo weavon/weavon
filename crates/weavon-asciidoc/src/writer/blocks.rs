@@ -1,3 +1,4 @@
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Block, Caption, Inline, ListAttributes, ListNumberStyle, MathType};
 use weavon_core::{Extension, FormatId, shared};
 use weavon_layout::{
@@ -289,10 +290,10 @@ impl Renderer<'_> {
                 Inline::LineBreak => literal(" +") + cr(),
                 _ => continue,
             };
-            out = out + self.inlines(&inlines[start..index], false, in_table) + gap;
+            out = out + self.inlines(inlines.at(start..index), false, in_table) + gap;
             start = index + 1;
         }
-        out + self.inlines(&inlines[start..], false, in_table)
+        out + self.inlines(inlines.at(start..), false, in_table)
     }
 
     fn division(&mut self, attr: &Attr, blocks: &[Block], list: ListDepth, table: usize) -> Doc {

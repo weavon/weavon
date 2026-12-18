@@ -1,5 +1,6 @@
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
+use weavon_ast::slicing::SliceExt as _;
 
 use std::rc::Rc;
 
@@ -377,7 +378,7 @@ impl Parser<'_> {
         targets: &mut Vec<Text>,
         classes: &mut Vec<Text>,
     ) -> Result<(Vec<Block>, usize)> {
-        let line = input[i];
+        let line = input.copy_at(i);
         let text = line
             .text
             .strip_prefix("..")
@@ -546,7 +547,7 @@ impl Parser<'_> {
         depth: usize,
     ) -> Result<Vec<Block>> {
         let line = d.line;
-        let mut last = input[end - 1];
+        let mut last = input.copy_at(end - 1);
         let mut next = None;
         for &row in input
             .get(end..)

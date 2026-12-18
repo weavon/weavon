@@ -1,5 +1,6 @@
 //! The conversion of a document tree to HTML.
 
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{
     Attr, Block, Caption, Format, Inline, ListAttributes, ListNumberStyle, MathType, Pandoc,
     QuoteType, Target,
@@ -978,14 +979,14 @@ fn ascii_references(text: &str) -> String {
         if bytes[i] < 0x80 {
             i += 1;
         } else {
-            out.push_str(&text[start..i]);
-            let ch = text[i..].chars().next().unwrap_or('\0');
+            out.push_str(text.at(start..i));
+            let ch = text.at(i..).chars().next().unwrap_or('\0');
             let _ = write!(out, "&#x{:X};", u32::from(ch));
             i += ch.len_utf8();
             start = i;
         }
     }
-    out.push_str(&text[start..]);
+    out.push_str(text.at(start..));
     out
 }
 

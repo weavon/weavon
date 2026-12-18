@@ -2,6 +2,7 @@ mod expand;
 mod table;
 
 use crate::CrateResult as Result;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{
     Attr, Block, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, Meta, MetaValue, Pandoc,
     Target,
@@ -435,7 +436,7 @@ fn inline_request(cursor: &mut Cursor<'_>, line: &Line) -> Vec<Inline> {
     }
     let mut out = Vec::new();
     for (i, arg) in args(rest).into_iter().enumerate() {
-        let font = weavon_core::shared::str_to(&fonts[i % fonts.len()..], 1);
+        let font = weavon_core::shared::str_to(fonts.at(i % fonts.len()..), 1);
         let value = styled(arg.text, Font::Roman);
         if fonts.len() == 1 {
             append(&mut out, value, true);

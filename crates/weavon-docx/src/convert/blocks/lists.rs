@@ -257,7 +257,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         open: OpenItem,
         last: &mut Vec<Block>,
     ) -> usize {
-        let BodyItem::Para(p) = &items[idx] else {
+        let BodyItem::Para(p) = items.at(idx) else {
             return idx + 1;
         };
         let is_cont_para =

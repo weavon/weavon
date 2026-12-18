@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
 
 #[derive(Default)]
 pub(super) struct Entries {
@@ -28,10 +29,10 @@ impl Entries {
         } else {
             self.len += 1;
             if index < self.dense.len() {
-                self.dense[index] = Some(entry);
+                *self.dense.at_mut(index) = Some(entry);
             } else if index <= dense_limit(self.len) {
                 self.dense.resize(index + 1, None);
-                self.dense[index] = Some(entry);
+                *self.dense.at_mut(index) = Some(entry);
             } else {
                 self.sparse.insert(id, entry);
             }

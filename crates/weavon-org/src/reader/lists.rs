@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Block, Inline, ListAttributes, ListNumberDelim, ListNumberStyle};
 use weavon_core::Extension;
 
@@ -343,7 +344,7 @@ impl Parser<'_> {
                 }
                 position += count - 1;
                 if let Some(end) = boundaries.block_end(offset + position) {
-                    child.extend(&lines[position + 1..=end - offset]);
+                    child.extend(lines.at(position + 1..=end - offset));
                     position = end - offset;
                 }
                 position += 1;
@@ -357,7 +358,7 @@ impl Parser<'_> {
             // A block belongs to the item when its first line does. Its other
             // lines keep their indentation.
             if let Some(end) = boundaries.block_end(offset + position) {
-                child.extend(&lines[position + 1..=end - offset]);
+                child.extend(lines.at(position + 1..=end - offset));
                 position = end - offset;
             }
             position += 1;

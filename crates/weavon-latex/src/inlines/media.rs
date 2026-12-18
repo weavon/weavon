@@ -4,7 +4,7 @@ const SVG_RASTER_SCALE: f64 = 2.0;
 
 /// Companion PNG path for a MediaBag SVG path (`media/diagram-1.svg` -> `media/diagram-1.png`).
 fn companion_png_path(path: &str) -> String {
-    if path.len() >= 4 && path[path.len() - 4..].eq_ignore_ascii_case(".svg") {
+    if path.len() >= 4 && path.at(path.len() - 4..).eq_ignore_ascii_case(".svg") {
         format!("{}.png", &path[..path.len() - 4])
     } else {
         format!("{path}.png")

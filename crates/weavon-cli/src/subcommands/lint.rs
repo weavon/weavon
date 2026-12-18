@@ -3,6 +3,7 @@
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use weavon::ast::SortCold as _;
+use weavon::ast::slicing::SliceExt as _;
 use weavon::shared::IntoText;
 
 use weavon::ast::{Meta, MetaValue};
@@ -207,7 +208,7 @@ pub(super) fn findings(lint: Lint) -> Result<(Vec<Diagnostic>, SourceMap)> {
 
     let mut sources = SourceMap::new();
     for idx in 0..prepared.len() {
-        let mut known_targets = match &prepared[idx] {
+        let mut known_targets = match prepared.at(idx) {
             PreparedInput::Loaded { input, .. } if book.has_chapter(input) => book.targets.clone(),
             _ => BTreeSet::new(),
         };
@@ -538,7 +539,8 @@ fn span_from_error_message(message: &str, text: &str, file: FileId) -> Option<By
                 .nth(target_col)
                 .map_or(line_body.len(), |(b, _)| b);
             let start = offset + col_byte;
-            let end = line_body[col_byte..]
+            let end = line_body
+                .at(col_byte..)
                 .chars()
                 .next()
                 .map_or(start, |c| start + c.len_utf8());
@@ -589,10 +591,10 @@ impl BookTargets {
 fn safe_sibling_format(spec: &str) -> String {
     let stripped = weavon::config::strip_charts(&weavon::config::strip_include(spec));
     let start = stripped.find(['+', '-']).unwrap_or(stripped.len());
-    let mut out = stripped[..start].to_owned();
-    let mut rest = &stripped[start..];
+    let mut out = stripped.at(..start).to_owned();
+    let mut rest = stripped.at(start..);
     while let Some(sign) = rest.chars().next() {
-        let tail = &rest[1..];
+        let tail = rest.at(1..);
         let end = tail.find(['+', '-']).unwrap_or(tail.len());
         let (name, next) = tail.split_at(end);
         rest = next;
@@ -724,7 +726,7 @@ fn scan_chapters<'c>(
     let mut unscanned = Vec::new();
     for (index, chapter) in chapters.iter().enumerate() {
         if remaining_chapters == 0 || remaining_bytes == 0 {
-            unscanned.extend(chapters[index..].iter().map(String::as_str));
+            unscanned.extend(chapters.at(index..).iter().map(String::as_str));
             break;
         }
         let canonical = resolve(chapter);

@@ -7,6 +7,7 @@
 use std::collections::VecDeque;
 use std::fmt;
 use std::io;
+use weavon::ast::slicing::SliceExt as _;
 use weavon::shared::IntoText;
 
 use weavon::{
@@ -423,7 +424,7 @@ fn check_windows(
             let target = host
                 .read_link(entry_path)
                 .map_err(|error| unknown(entry_path, &error))?;
-            let folder = entries[index.saturating_sub(1)].as_str();
+            let folder = entries.at(index.saturating_sub(1)).as_str();
             let rest = entries
                 .last()
                 .and_then(|last| last.strip_prefix(entry_path.as_str()))

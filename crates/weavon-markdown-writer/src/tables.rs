@@ -1,5 +1,6 @@
 //! Tables: simple, pipe, multiline and grid tables, and the HTML form.
 
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
 mod grid;
 
@@ -129,7 +130,7 @@ fn layout(table: &Table, columns: usize) -> Layout<'_> {
             let r = start + offset;
             let mut c = 0;
             for cell in &row.cells {
-                while out.owner[r].get(c).is_some_and(Option::is_some) {
+                while out.owner.at(r).get(c).is_some_and(Option::is_some) {
                     c += 1;
                 }
                 if c >= columns {
@@ -137,7 +138,7 @@ fn layout(table: &Table, columns: usize) -> Layout<'_> {
                 }
                 let limit = if c < *row_head { *row_head } else { columns };
                 let wanted = usize::try_from(cell.col_span).unwrap_or(1).max(1);
-                let cols = out.owner[r][c..limit]
+                let cols = out.owner.at(r)[c..limit]
                     .iter()
                     .take(wanted)
                     .take_while(|o| o.is_none())
@@ -145,8 +146,8 @@ fn layout(table: &Table, columns: usize) -> Layout<'_> {
                 let span_rows = usize::try_from(cell.row_span).unwrap_or(1).max(1);
                 let span_rows = span_rows.min(rows.len() - offset);
                 let index = out.cells.len();
-                for line in &mut out.owner[r..r + span_rows] {
-                    for slot in &mut line[c..c + cols] {
+                for line in out.owner.at_mut(r..r + span_rows) {
+                    for slot in line.at_mut(c..c + cols) {
                         slot.get_or_insert(index);
                     }
                 }
@@ -180,7 +181,7 @@ impl<'t> Layout<'t> {
             .map(|(r, line)| {
                 line.iter()
                     .enumerate()
-                    .map(|(c, slot)| match slot.map(|i| &self.cells[i]) {
+                    .map(|(c, slot)| match slot.map(|i| self.cells.at(i)) {
                         Some(p) if p.row == r && p.col == c => p.cell,
                         _ => blank,
                     })
@@ -205,8 +206,8 @@ impl<'t> Layout<'t> {
 
     /// Returns `true` when two positions belong to one cell.
     fn same(&self, row: usize, a: usize, b: usize) -> bool {
-        let line = &self.owner[row];
-        line[a].is_some() && line[a] == line[b]
+        let line = self.owner.at(row);
+        line.at(a).is_some() && line.copy_at(a) == line.copy_at(b)
     }
 }
 

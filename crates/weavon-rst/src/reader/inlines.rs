@@ -1,3 +1,4 @@
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Citation, CitationMode, Format, Inline, MathType, QuoteType, Target};
 use weavon_core::{Extension, SourcePos};
 
@@ -565,7 +566,7 @@ impl Parser<'_> {
                     continue;
                 }
                 let start = cursor + offset + marker.len();
-                if s.closers[kind] <= start {
+                if s.closers.copy_at(kind) <= start {
                     s.closers[kind] = if kind == 2 {
                         weavon_core::shared::str_from(text, start)
                             .find(marker)

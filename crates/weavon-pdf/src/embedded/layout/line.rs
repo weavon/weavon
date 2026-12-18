@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
 
 /// The author's box around inline code: padding, border and corner radius.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -155,7 +156,7 @@ impl Typeset {
 
     #[inline(never)]
     pub(in super::super) fn style(&self, id: StyleId) -> &RunStyle {
-        &self.styles[usize::from(id.0)]
+        self.styles.at(usize::from(id.0))
     }
 
     #[inline(never)]

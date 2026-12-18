@@ -2,6 +2,7 @@
 //! release, for `weavon setup --fonts`.
 
 use std::io::Read as _;
+use weavon::ast::slicing::SliceExt as _;
 
 use weavon_archive::zip::{Archive, ArchiveLimits};
 
@@ -60,7 +61,7 @@ fn tar_member(tar: &[u8], member: &str) -> Result<Vec<u8>, String> {
 /// The path of a ustar header: the prefix field, a slash and the name field.
 fn tar_name(header: &[u8]) -> String {
     let field = |range: std::ops::Range<usize>| {
-        let bytes = &header[range];
+        let bytes = header.at(range);
         let len = bytes
             .iter()
             .position(|&byte| byte == 0)

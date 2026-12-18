@@ -4,6 +4,7 @@
 //! or `-x VALUE`. `--` ends the options, and `-` is standard input.
 
 use crate::CliResult;
+use weavon::ast::slicing::SliceExt as _;
 use weavon::shared::IntoText;
 use weavon::{Error, did_you_mean};
 
@@ -54,7 +55,7 @@ impl<'a> Args<'a> {
                 None => Arg::Option(arg.clone(), None),
             });
         }
-        let mut chars = arg[1..].chars();
+        let mut chars = arg.at(1..).chars();
         let short = chars.next().map(String::from).unwrap_or_default();
         let tail = chars.as_str();
         Some(Arg::Option(

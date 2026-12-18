@@ -139,7 +139,7 @@ pub fn value_type(key: &str) -> Option<ValueType> {
             return None;
         };
         if k == key {
-            break t.as_bytes()[0];
+            break t.as_bytes().copy_at(0);
         }
     };
     Some(match tag {

@@ -1,5 +1,6 @@
 use super::{Content, Kind, ListData, ListKind, Node, NumStyle, Parser, Start};
 use crate::scan::{is_space_or_tab, normalize_label};
+use weavon_ast::slicing::SliceExt as _;
 
 impl Parser<'_> {
     pub(super) fn start_footnote(&mut self, _container: usize) -> Start {
@@ -253,7 +254,7 @@ impl Parser<'_> {
         let term_source = self
             .config
             .positions
-            .then(|| self.nodes[para].source.clone())
+            .then(|| self.nodes.at(para).source.clone())
             .flatten();
         if let Some(node) = self.nodes.get_mut(list) {
             if node.children.is_empty()

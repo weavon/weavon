@@ -19,6 +19,7 @@
 use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use weavon_ast::slicing::SliceExt as _;
 
 use flate2::Compression;
 use flate2::read::ZlibDecoder;
@@ -592,7 +593,7 @@ fn decode_envelope(raw: &[u8], namespace: &str, key: &str) -> Option<Vec<u8>> {
         return None;
     }
     let stored_checksum = std::str::from_utf8(&raw[17..81]).ok()?;
-    let body = &raw[HEADER_LEN..];
+    let body = raw.at(HEADER_LEN..);
     let payload = match flags {
         FLAG_RAW => {
             if body.len() as u64 != uncompressed_len {

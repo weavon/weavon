@@ -204,7 +204,7 @@ pub fn fmt_prefixed_usize<'a>(buf: &'a mut [u8; 32], prefix: &[u8], mut n: usize
     let mut at = digits.len();
     loop {
         at -= 1;
-        digits[at] = b'0' + (n % 10) as u8;
+        *digits.at_mut(at) = b'0' + (n % 10) as u8;
         n /= 10;
         if n == 0 {
             break;

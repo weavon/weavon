@@ -276,7 +276,7 @@ impl W<'_> {
             .pending_target_index
             .find(key_hash, |i| self.pending_targets[i].0 == key)
         {
-            return self.pending_targets[idx].1.clone();
+            return self.pending_targets.at(idx).1.clone();
         }
         let normalized = reference_key(text);
         // A label with a bracket would not read back as a label.
@@ -290,10 +290,10 @@ impl W<'_> {
         let find_target = |w: &Self| {
             w.ref_target_index
                 .find(target_hash, |i| {
-                    let (l, k, _) = &w.ref_targets[i];
+                    let (l, k, _) = w.ref_targets.at(i);
                     l == normalized && k == &key
                 })
-                .map(|i| w.ref_targets[i].2)
+                .map(|i| w.ref_targets.at(i).2)
         };
         let (norm_hash, known) = if text_label {
             let norm_hash = self.hash_value(normalized.as_str());

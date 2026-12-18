@@ -230,7 +230,9 @@ impl W<'_> {
         self.image_label_depth += 1;
         let result = (|| {
             let label = render(self)?;
-            let added_math_warn = self.messages[before_messages..]
+            let added_math_warn = self
+                .messages
+                .at(before_messages..)
                 .iter()
                 .any(|m| matches!(m, LogMessage::CouldNotConvertTexMath(..)));
             if (self.note_count != before || added_math_warn)

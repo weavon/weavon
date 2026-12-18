@@ -1,6 +1,7 @@
 use std::cell::Cell;
 use std::fmt::{self, Write};
 use std::rc::Rc;
+use weavon_ast::slicing::SliceExt as _;
 
 use crate::Result;
 use weavon_archive::xml::{QName, XmlElement, XmlNode, escape_xml_text_apos};
@@ -122,10 +123,10 @@ impl Xml {
     pub(super) fn needs_paragraph_at_cell_end(&self) -> bool {
         let mut rest = self.content.trim_end();
         while let Some(start) = rest.rfind("<w:bookmark")
-            && rest[start..].ends_with(" />")
-            && rest[start..].matches('>').count() == 1
+            && rest.at(start..).ends_with(" />")
+            && rest.at(start..).matches('>').count() == 1
         {
-            rest = rest[..start].trim_end();
+            rest = rest.at(..start).trim_end();
         }
         rest.is_empty() || rest.ends_with("</w:tbl>")
     }

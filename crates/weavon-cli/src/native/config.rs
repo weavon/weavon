@@ -11,6 +11,7 @@
 //! for one run.
 
 use std::sync::Arc;
+use weavon::ast::slicing::SliceExt as _;
 
 use weavon::config::{
     ConfigOrigin, ExtendedConfig, PdfFallback, ProjectFile, ResolvedConfig, discover_config,
@@ -333,8 +334,8 @@ fn read(
 /// `C:\weavon.yaml`.
 pub fn parent_folder(path: &str) -> String {
     match path.rfind(std::path::is_separator) {
-        Some(end) if end == 0 || path[..end].ends_with(':') => path[..end + 1].to_owned(),
-        Some(end) => path[..end].to_owned(),
+        Some(end) if end == 0 || path.at(..end).ends_with(':') => path.at(..end + 1).to_owned(),
+        Some(end) => path.at(..end).to_owned(),
         None => ".".to_owned(),
     }
 }

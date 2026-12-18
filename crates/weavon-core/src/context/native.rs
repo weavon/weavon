@@ -3,6 +3,8 @@
     reason = "`NativeHost` makes the real file system, environment and process calls"
 )]
 
+use weavon_ast::slicing::SliceExt as _;
+
 use std::io;
 use std::sync::OnceLock;
 
@@ -763,7 +765,7 @@ fn read_process_pipe(
                         ));
                     }
                 }
-                bytes.extend_from_slice(&chunk[..n]);
+                bytes.extend_from_slice(chunk.at(..n));
             }
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             Err(error) => return Err(error),

@@ -5,6 +5,7 @@
 //! existing tabular parsers (`weavon-tabular`, `weavon-office`, `weavon-ast::json`).
 
 use std::collections::HashMap;
+use weavon_ast::slicing::SliceExt as _;
 
 use weavon_ast::json::{JsonKind, JsonTape};
 use weavon_core::{Context, PathKind};
@@ -368,7 +369,7 @@ fn parse_json_rows(
                 let mut row = vec![String::new(); headers.len()];
                 for (k, v) in item.entries() {
                     if let Some(&pos) = header_idx.get(k) {
-                        row[pos] = format_json_cell(v);
+                        *row.at_mut(pos) = format_json_cell(v);
                     }
                 }
                 rows.push(row);

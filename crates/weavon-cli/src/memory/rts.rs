@@ -3,6 +3,7 @@
 //!
 //! Pandoc reads these options before its own options.
 
+use weavon::ast::slicing::SliceExt as _;
 use weavon::memory::MemoryLimit;
 
 const OPTION_EXIT_CODE: i32 = 1;
@@ -200,7 +201,7 @@ fn effect(program: &str, option: &str) -> Effect {
         return unknown();
     };
     let value = chars.as_str();
-    let flag = &option[..option.len() - value.len()];
+    let flag = option.at(..option.len() - value.len());
     let built = |way: &str| {
         error(format!(
             "the flag {option} requires the program to be built with -{way}"
@@ -266,7 +267,7 @@ fn effect(program: &str, option: &str) -> Effect {
         },
         'q' => match value.as_bytes().first() {
             None => error(format!("incomplete RTS option: {option}")),
-            Some(b'n') if c_integer(&value[1..]).is_none_or(|count| count < 1) => {
+            Some(b'n') if c_integer(value.at(1..)).is_none_or(|count| count < 1) => {
                 error("-qn must be 1 or greater".to_owned())
             }
             Some(b'a' | b'b' | b'g' | b'i' | b'm' | b'n' | b'w') => Effect::Ignored,
@@ -287,8 +288,8 @@ fn effect(program: &str, option: &str) -> Effect {
                 }
                 Effect::Error(message)
             }
-            Some(b'q') => checked(&value[1..], MIN_HEAP, SIGNED_MAX),
-            Some(b'r') => checked(&value[1..], 1 << 20, u64::MAX),
+            Some(b'q') => checked(value.at(1..), MIN_HEAP, SIGNED_MAX),
+            Some(b'r') => checked(value.at(1..), 1 << 20, u64::MAX),
             Some(b't') => error("The -xt option has been removed (#16795)".to_owned()),
             Some(_) => unknown(),
         },
@@ -358,15 +359,15 @@ fn heap_size(text: &str) -> Option<u64> {
 fn c_integer(text: &str) -> Option<i64> {
     let text = text.trim_start();
     let (negative, digits) = match text.as_bytes().first() {
-        Some(b'-') => (true, &text[1..]),
-        Some(b'+') => (false, &text[1..]),
+        Some(b'-') => (true, text.at(1..)),
+        Some(b'+') => (false, text.at(1..)),
         _ => (false, text),
     };
     let count = digits.bytes().take_while(u8::is_ascii_digit).count();
     if count == 0 {
         return None;
     }
-    let value = digits[..count].parse::<i64>().unwrap_or(i64::MAX);
+    let value = digits.at(..count).parse::<i64>().unwrap_or(i64::MAX);
     Some(if negative { -value } else { value })
 }
 
@@ -384,8 +385,8 @@ fn starts_with_number(text: &str) -> bool {
 fn c_number(text: &str) -> f64 {
     let text = text.trim_start();
     let (sign, body) = match text.as_bytes().first() {
-        Some(b'-') => (-1.0, &text[1..]),
-        Some(b'+') => (1.0, &text[1..]),
+        Some(b'-') => (-1.0, text.at(1..)),
+        Some(b'+') => (1.0, text.at(1..)),
         _ => (1.0, text),
     };
     let lower = body.get(..8).unwrap_or(body).to_ascii_lowercase();
@@ -452,20 +453,20 @@ fn hex_number(text: &str) -> f64 {
         } else {
             break;
         }
-        rest = &rest[1..];
+        rest = rest.at(1..);
     }
     if digits == 0 {
         return 0.0;
     }
     if let Some(exponent) = rest.strip_prefix(['p', 'P']) {
         let (sign, digits) = match exponent.as_bytes().first() {
-            Some(b'-') => (-1, &exponent[1..]),
-            Some(b'+') => (1, &exponent[1..]),
+            Some(b'-') => (-1, exponent.at(1..)),
+            Some(b'+') => (1, exponent.at(1..)),
             _ => (1, exponent),
         };
         let count = digits.bytes().take_while(u8::is_ascii_digit).count();
         if count > 0 {
-            let power: i32 = digits[..count].parse().unwrap_or(i32::MAX);
+            let power: i32 = digits.at(..count).parse().unwrap_or(i32::MAX);
             value *= 2f64.powi(sign * power);
         }
     }

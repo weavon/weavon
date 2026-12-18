@@ -2,6 +2,7 @@ mod lists;
 
 use std::cell::{Cell, RefCell};
 use std::path::Path;
+use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
 use weavon_archive::media::{decode_data_uri, image_size_and_mime};
@@ -417,7 +418,7 @@ impl Renderer<'_> {
                 covered -= 1;
                 continue;
             }
-            if spans[index] > 0 {
+            if spans.copy_at(index) > 0 {
                 spans[index] -= 1;
                 out.push_str("{\\cell}\n");
                 continue;
@@ -427,7 +428,7 @@ impl Renderer<'_> {
                     .unwrap_or(0)
                     .min(spans.len() - index - 1);
                 let rows_left = usize::try_from(cell.row_span.saturating_sub(1)).unwrap_or(0);
-                spans[index..=index + covered].fill(rows_left);
+                spans.at_mut(index..=index + covered).fill(rows_left);
                 out.push('{');
                 let Paragraph { list, marker, .. } = p;
                 let p = Paragraph {

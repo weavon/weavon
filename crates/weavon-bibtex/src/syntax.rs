@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
 use weavon_core::{Error, Limits};
@@ -360,14 +361,14 @@ fn inherit(entries: &mut [Entry], latex: bool, max_depth: usize, budget: &mut u6
     let mut completed: Vec<Option<(Values, usize)>> = (0..entries.len()).map(|_| None).collect();
     let mut active = vec![false; entries.len()];
     for index in 0..entries.len() {
-        if completed[index].is_some() {
+        if completed.at(index).is_some() {
             continue;
         }
-        active[index] = true;
+        *active.at_mut(index) = true;
         let mut path = vec![frame(index, budget)?];
         while let Some(current) = path.last_mut() {
             if let Some(&(parent, crossref)) = current.parents.as_slice().first() {
-                if let Some((fields, height)) = &completed[parent] {
+                if let Some((fields, height)) = completed.at(parent) {
                     current.height = current.height.max(height + 1);
                     if current.height > max_depth {
                         return Err(crate::BoxError::from(depth_error()));
@@ -382,7 +383,7 @@ fn inherit(entries: &mut [Entry], latex: bool, max_depth: usize, budget: &mut u6
                         if latex
                             && crossref
                             && key == "shorttitle"
-                            && entries[current.index].kind != entries[parent].kind
+                            && entries.at(current.index).kind != entries.at(parent).kind
                         {
                             continue;
                         }
@@ -409,14 +410,14 @@ fn inherit(entries: &mut [Entry], latex: bool, max_depth: usize, budget: &mut u6
                         current.fields.insert(key.into(), Arc::clone(value));
                     }
                 } else {
-                    if active[parent] {
+                    if active.copy_at(parent) {
                         return Err(crate::BoxError::from(Error::App(
                             weavon_core::shared::text_from(
                                 "the bibliography has an inheritance cycle",
                             ),
                         )));
                     }
-                    active[parent] = true;
+                    *active.at_mut(parent) = true;
                     if path.len() >= max_depth {
                         return Err(crate::BoxError::from(depth_error()));
                     }
@@ -425,9 +426,9 @@ fn inherit(entries: &mut [Entry], latex: bool, max_depth: usize, budget: &mut u6
             } else if let Some(mut finished) = path.pop() {
                 finished
                     .fields
-                    .extend_from(entries[finished.index].fields.clone());
-                active[finished.index] = false;
-                completed[finished.index] = Some((finished.fields, finished.height));
+                    .extend_from(entries.at(finished.index).fields.clone());
+                *active.at_mut(finished.index) = false;
+                *completed.at_mut(finished.index) = Some((finished.fields, finished.height));
             }
         }
     }

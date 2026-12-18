@@ -1,5 +1,6 @@
 use crate::CrateResult as Result;
 use weavon_archive::xml::XmlElement;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{
     Alignment, Attr, Block, Caption, Cell, ColSpec, ColWidth, ListAttributes, Row, Table,
     TableBody, TableFoot, TableHead,
@@ -266,7 +267,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             let mut cells = std::mem::take(&mut row.cells).into_iter();
             let mut column = 0;
             while column < width {
-                if occupied_until[column] > index {
+                if occupied_until.copy_at(column) > index {
                     self.charge_table_cells(1)?;
                     column += 1;
                     continue;

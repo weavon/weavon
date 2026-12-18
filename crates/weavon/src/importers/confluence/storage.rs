@@ -1,6 +1,7 @@
 //! Reads Confluence Storage Format XML.
 
 use std::collections::HashMap;
+use weavon_ast::slicing::SliceExt as _;
 
 use weavon_archive::xml::{XmlBudget, XmlElement, XmlNode, XmlOptions};
 use weavon_ast::callout::CalloutKind;
@@ -81,16 +82,16 @@ fn self_close_html_void_tags(input: &str) -> String {
     let bytes = input.as_bytes();
     let mut i = 0usize;
     while i < bytes.len() {
-        let rest = &input[i..];
+        let rest = input.at(i..);
         if rest.starts_with("<![CDATA[") {
             let end = rest.find("]]>").map_or(rest.len(), |pos| pos + 3);
-            out.push_str(&rest[..end]);
+            out.push_str(rest.at(..end));
             i += end;
             continue;
         }
         if rest.starts_with("<!--") {
             let end = rest.find("-->").map_or(rest.len(), |pos| pos + 3);
-            out.push_str(&rest[..end]);
+            out.push_str(rest.at(..end));
             i += end;
             continue;
         }
@@ -103,7 +104,7 @@ fn self_close_html_void_tags(input: &str) -> String {
             {
                 name_end += 1;
             }
-            let tag_name = &input[name_start..name_end];
+            let tag_name = input.at(name_start..name_end);
             // Scan to matching `>` respecting quoted attribute values and stopping at an unquoted `<`.
             let mut j = name_end;
             let mut quote: Option<(u8, usize)> = None;
@@ -119,11 +120,11 @@ fn self_close_html_void_tags(input: &str) -> String {
                 j += 1;
             }
             if j < bytes.len() && bytes[j] == b'>' {
-                let raw_tag = &input[i..=j];
+                let raw_tag = input.at(i..=j);
                 let lower = tag_name.to_ascii_lowercase();
-                let already_closed = input[name_end..j].trim_end().ends_with('/');
+                let already_closed = input.at(name_end..j).trim_end().ends_with('/');
                 if is_xhtml_void(&lower) && !already_closed {
-                    out.push_str(&input[i..j]);
+                    out.push_str(input.at(i..j));
                     out.push_str(" />");
                 } else {
                     out.push_str(raw_tag);
@@ -132,12 +133,12 @@ fn self_close_html_void_tags(input: &str) -> String {
                 continue;
             }
             if j < bytes.len() && bytes[j] == b'<' {
-                out.push_str(&input[i..j]);
+                out.push_str(input.at(i..j));
                 i = j;
                 continue;
             }
             if let Some((_, quote_pos)) = quote {
-                out.push_str(&input[i..=quote_pos]);
+                out.push_str(input.at(i..=quote_pos));
                 i = quote_pos + 1;
                 continue;
             }

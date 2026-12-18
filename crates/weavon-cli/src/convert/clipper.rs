@@ -18,6 +18,7 @@
 //! `context.media` has its bytes or when it is a `data:` URI, so that no
 //! writer fetches or reads an image that the checks did not see.
 
+use weavon::ast::slicing::SliceExt as _;
 use weavon::shared::IntoText;
 mod html_metadata;
 
@@ -669,11 +670,11 @@ fn strip_http_scheme(url: &str) -> Option<&str> {
 fn extract_host(authority: &str) -> Option<&str> {
     if let Some(rest) = authority.strip_prefix('[') {
         let end = rest.find(']')?;
-        let after = &rest[end + 1..];
+        let after = rest.at(end + 1..);
         if !after.is_empty() && !after.starts_with(':') {
             return None;
         }
-        Some(&rest[..end])
+        Some(rest.at(..end))
     } else {
         Some(authority.split(':').next().unwrap_or(authority))
     }

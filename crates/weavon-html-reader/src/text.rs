@@ -1,6 +1,7 @@
 //! Helpers below the tree rules: the inline list with the join rules of
 //! `pandoc-types`, the conversion of a text token to inlines, attributes and URLs.
 
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Inline, QuoteType, Text};
 use weavon_core::{Extension, Extensions};
 pub(crate) use weavon_html_reader_cold::special::{TextMode, read_integer, style_property};
@@ -216,7 +217,7 @@ pub(crate) fn plain_words_trimmed_edges(
     }
     let mut hi = len;
     let mut right_nl = false;
-    while hi > lo && is_space_byte(bytes[hi - 1]) {
+    while hi > lo && is_space_byte(bytes.copy_at(hi - 1)) {
         right_nl |= matches!(bytes[hi - 1], b'\n' | b'\r');
         hi -= 1;
     }
@@ -225,7 +226,7 @@ pub(crate) fn plain_words_trimmed_edges(
     } else {
         Inline::Space
     });
-    let trimmed = &text[lo..hi];
+    let trimmed = text.at(lo..hi);
     let tb = trimmed.as_bytes();
     let tlen = tb.len();
     // Scan first word directly without pre-scanning for whitespace count.
@@ -233,7 +234,7 @@ pub(crate) fn plain_words_trimmed_edges(
     while i < tlen && !is_space_byte(tb[i]) {
         i += 1;
     }
-    let first_word = Inline::Str(Text::new(&trimmed[..i]));
+    let first_word = Inline::Str(Text::new(trimmed.at(..i)));
     if i == tlen {
         return Some((left_edge, vec![first_word], right_edge));
     }
@@ -246,7 +247,7 @@ pub(crate) fn plain_words_trimmed_edges(
     out.push(first_word);
     // Emit separator after first word, then loop over remaining words.
     loop {
-        let sep = tb[i];
+        let sep = tb.copy_at(i);
         if (sep == b' ' || sep == b'\n') && i + 1 < tlen && (tb[i + 1] as i8) > 0x20 {
             out.push(if sep == b'\n' {
                 Inline::SoftBreak
@@ -274,7 +275,7 @@ pub(crate) fn plain_words_trimmed_edges(
         while i < tlen && !is_space_byte(tb[i]) {
             i += 1;
         }
-        out.push(Inline::Str(Text::new(&trimmed[start..i])));
+        out.push(Inline::Str(Text::new(trimmed.at(start..i))));
         if i >= tlen {
             break;
         }
@@ -409,7 +410,7 @@ fn split_words(text: &str, out: &mut Inlines) {
                 i += 1;
             }
             out.0
-                .push(Inline::Str(weavon_ast::Text::new(&text[start..i])));
+                .push(Inline::Str(weavon_ast::Text::new(text.at(start..i))));
         }
     }
 }
@@ -481,7 +482,7 @@ impl<'a> CleanAttrs<'a> {
                     *len += 1;
                 } else {
                     let mut vec = Vec::with_capacity(8);
-                    vec.extend_from_slice(&items[..*len]);
+                    vec.extend_from_slice(items.at(..*len));
                     vec.push(item);
                     *self = Self::Heap(vec);
                 }

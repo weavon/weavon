@@ -1,5 +1,6 @@
 //! `weavon help [COMMAND | --all]` in native mode.
 
+use weavon::ast::slicing::SliceExt as _;
 use weavon::shared::IntoText;
 use weavon::{Error, Result};
 
@@ -23,7 +24,7 @@ pub(crate) fn run(arguments: &[String]) -> Result<i32> {
         return Ok(0);
     }
     if matches!(topic, "licenses" | "licences") {
-        return licenses::run(&arguments[1..]);
+        return licenses::run(arguments.at(1..));
     }
     if topic == "version" {
         write_stdout(

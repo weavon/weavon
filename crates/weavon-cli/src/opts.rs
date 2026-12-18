@@ -4,6 +4,8 @@
 //! options and input files can mix, `--` ends the options, a long option can
 //! be abbreviated to a unique prefix, and short options can form a cluster.
 
+use weavon::ast::slicing::SliceExt as _;
+
 /// The argument of an option.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Arg {
@@ -574,7 +576,7 @@ fn parse_short<'a>(
 ) {
     let mut split = false;
     for (index, c) in cluster.char_indices() {
-        let tail = &cluster[index + c.len_utf8()..];
+        let tail = cluster.at(index + c.len_utf8()..);
         let Some(def) = find_short(c) else {
             match native.iter().find(|def| def.short == Some(c)) {
                 Some(def) => {

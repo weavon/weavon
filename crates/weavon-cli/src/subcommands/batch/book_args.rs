@@ -247,7 +247,7 @@ fn scan_short_option(
     arg: &str,
     iter: &mut std::slice::Iter<'_, String>,
 ) -> CliResult<()> {
-    let short = &arg[1..];
+    let short = arg.at(1..);
     let mut chars = short.chars();
     let Some(first) = chars.next() else {
         return Ok(());

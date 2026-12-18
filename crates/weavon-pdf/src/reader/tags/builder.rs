@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::IntoText;
 
 // Blocks.
@@ -246,7 +247,7 @@ impl<'r> Builder<'r> {
                     .heading_ids
                     .binary_search_by_key(&(std::ptr::from_ref(elem) as usize), |&(k, _)| k)
                 {
-                    Ok(i) => Attr::new(self.heading_ids[i].1.as_str(), Vec::new(), Vec::new()),
+                    Ok(i) => Attr::new(self.heading_ids.at(i).1.as_str(), Vec::new(), Vec::new()),
                     Err(_) => Attr::default(),
                 };
                 vec![Block::header(level, attr, inlines)]

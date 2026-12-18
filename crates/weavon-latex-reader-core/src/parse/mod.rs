@@ -19,6 +19,7 @@ pub use options::option_end;
 pub use raw_fast::{code_inlines_into, is_option_space};
 pub use sections::{FloatKey, FloatKind, SectionCounter, SectionUnit, Sectioning};
 pub use stream::{GroupDepths, Rounds, after_document, match_environments, match_groups};
+use weavon_ast::slicing::SliceExt as _;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -389,7 +390,7 @@ impl Delimiter {
             if keys[length] == keys[index] {
                 length += 1;
             }
-            prefix[index] = length;
+            *prefix.at_mut(index) = length;
         }
         Self {
             tokens,
@@ -401,12 +402,12 @@ impl Delimiter {
     /// True when the input token of `kind` and `text` is the delimiter
     /// token at `index`.
     pub fn matches(&self, index: usize, kind: Kind, text: &str) -> bool {
-        self.keys[index].matches(kind, text)
+        self.keys.at(index).matches(kind, text)
     }
 
     pub fn advance(&self, mut length: usize, kind: Kind, text: &str) -> usize {
         while length > 0 && !self.matches(length, kind, text) {
-            length = self.prefix[length - 1];
+            length = self.prefix.copy_at(length - 1);
         }
         length + usize::from(self.matches(length, kind, text))
     }
@@ -875,7 +876,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         {
             let s = letters.span.byte_start();
             return Some(std::borrow::Cow::Borrowed(
-                &self.input[s..s + letters.span.len()],
+                self.input.at(s..s + letters.span.len()),
             ));
         }
         name_in_cow(self.ahead().skip(1).take(64), self.input, &self.pool)
@@ -898,8 +899,8 @@ impl<'a, 'c> Parser<'a, 'c> {
         if bytes.len() < 2 || bytes[0] != b'\\' {
             return false;
         }
-        let w = &bytes[1..];
-        let b0 = w[0];
+        let w = bytes.at(1..);
+        let b0 = w.copy_at(0);
         if !self.macros.is_empty() && self.macros.may_contain_byte(b0) {
             return false;
         }
