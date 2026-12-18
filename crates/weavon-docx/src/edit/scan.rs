@@ -4,10 +4,8 @@ use std::ops::Range;
 use weavon_archive::xml::{first_invalid_xml_char, is_valid_xml_char};
 use weavon_core::shared::xml_scan::{self, Attributes, Kind, Scanner};
 
-const WORD_URIS: [&str; 2] = [
-    "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
-    "http://purl.oclc.org/ooxml/wordprocessingml/main",
-];
+pub(super) const WORD_URI: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+pub(super) const STRICT_WORD_URI: &str = "http://purl.oclc.org/ooxml/wordprocessingml/main";
 const COMPATIBILITY_URI: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
 const WORD_2010_URI: &str = "http://schemas.microsoft.com/office/word/2010/wordml";
 
@@ -26,7 +24,7 @@ enum Namespace {
 impl Namespace {
     fn of_uri(uri: &str) -> Self {
         match uri {
-            _ if WORD_URIS.contains(&uri) => Namespace::Word,
+            WORD_URI | STRICT_WORD_URI => Namespace::Word,
             COMPATIBILITY_URI => Namespace::Compatibility,
             WORD_2010_URI => Namespace::Word2010,
             _ => Namespace::Other,
@@ -79,6 +77,7 @@ pub(super) struct Node {
 pub(super) struct PartTree {
     pub(super) nodes: Vec<Node>,
     pub(super) annotation_ids: Vec<u32>,
+    pub(super) strict: bool,
 }
 
 impl PartTree {
@@ -150,6 +149,11 @@ pub(super) fn scan_part(part: &[u8]) -> Result<PartTree, ScanError> {
                 let (qname, _) = xml_scan::split_name(body);
                 let outer = bindings.len();
                 let attributes = bind(body, body_start, qname, &mut bindings)?;
+                tree.strict |= bindings
+                    .get(outer..)
+                    .unwrap_or_default()
+                    .iter()
+                    .any(|(_, uri)| uri == STRICT_WORD_URI);
                 tree.annotation_ids.extend(
                     attributes
                         .iter()

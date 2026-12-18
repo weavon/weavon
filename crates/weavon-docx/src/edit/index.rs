@@ -353,6 +353,14 @@ impl<'a> Package<'a> {
         }
     }
 
+    pub(super) fn read_entry(&mut self, path: &str) -> Result<Option<Vec<u8>>, DocxEditError> {
+        Ok(self.archive.read(path)?)
+    }
+
+    pub(super) fn has_entry(&self, path: &str) -> bool {
+        self.archive.contains(path)
+    }
+
     pub(super) fn paragraphs(&self, part: &PackagePart) -> &[DocxParagraph] {
         self.index
             .paragraphs

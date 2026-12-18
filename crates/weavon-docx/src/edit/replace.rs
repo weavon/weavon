@@ -174,7 +174,7 @@ pub fn edit_docx_text(
     publish(package.source, &package.index.revision, edits, limits)
 }
 
-fn find_matches<'p, 'e>(
+pub(super) fn find_matches<'p, 'e>(
     package: &'p Package<'_>,
     edit: &'e TextEdit,
 ) -> Result<MatchedParts<'p, 'e>, DocxEditError> {
@@ -218,13 +218,13 @@ pub(super) struct Target<'p> {
     pub(super) paragraphs: Range<usize>,
 }
 
-struct GroupEdit<'e> {
+pub(super) struct GroupEdit<'e> {
     paragraphs: Range<usize>,
     runs: Runs,
     cuts: Cuts<'e>,
 }
 
-type MatchedParts<'p, 'e> = Vec<(&'p PackagePart, Vec<GroupEdit<'e>>)>;
+pub(super) type MatchedParts<'p, 'e> = Vec<(&'p PackagePart, Vec<GroupEdit<'e>>)>;
 
 #[derive(Default)]
 struct Found<'p, 'e> {
@@ -421,7 +421,7 @@ fn find<'p, 'e>(
     Ok(())
 }
 
-fn write_part<'p>(
+pub(super) fn write_part<'p>(
     package: &'p Package<'_>,
     part: &'p PackagePart,
     groups: &[GroupEdit<'_>],

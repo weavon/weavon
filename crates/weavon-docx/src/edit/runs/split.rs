@@ -15,6 +15,7 @@ use super::{Cut, Cuts, Runs, XML_SPACE, element, is_symbol};
 #[derive(Clone, Copy)]
 pub(in crate::edit) enum Markup<'a> {
     Track(&'a Attribution),
+    Comment { id: u32 },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -133,13 +134,14 @@ impl Writer<'_, '_> {
         text: &str,
         sink: &impl Sink,
     ) -> Result<(), DocxEditError> {
-        let Some(first) = own.first() else {
+        let (Some(first), Some(last)) = (own.first(), own.last()) else {
             return Ok(());
         };
         let head = head(self.part, run.clone()).ok_or_else(|| {
             DocxEditError::verify(None, "a run with text has no start tag and end tag")
         })?;
         let leading_blank = self.blank(head.content_start..element(self.part, first).start);
+        let trailing_blank = self.blank(element(self.part, last).end..head.end_tag_start);
         let pieces: Vec<Vec<(Range<usize>, Option<usize>)>> = own
             .iter()
             .map(|piece| self.subs(piece.text.clone()))
@@ -150,6 +152,10 @@ impl Writer<'_, '_> {
             open: None,
             out: String::new(),
         };
+        let early_mark = leading_blank && first_sub.is_some_and(|sub| self.starts_comment(sub));
+        if early_mark {
+            self.push_comment_start(&mut state);
+        }
         let initial = match first_sub {
             Some(sub) if leading_blank => self.class(sub.1),
             _ => Class::Keep,
@@ -161,13 +167,24 @@ impl Writer<'_, '_> {
         self.splice(run.start..run.start, &mut state, sink)?;
         for (at, (piece, subs)) in own.iter().zip(&pieces).enumerate() {
             let place = element(self.part, piece);
-            for sub in subs {
+            let is_last = at + 1 == own.len();
+            for (number, sub) in subs.iter().enumerate() {
+                if self.starts_comment(sub) && !(early_mark && at == 0 && number == 0) {
+                    self.close(&mut state, sink)?;
+                    self.push_comment_start(&mut state);
+                }
                 let class = self.class(sub.1);
                 if state.open != Some(class) {
                     self.close(&mut state, sink)?;
                     self.open(&mut state, class, sink)?;
                 }
                 self.push_sub(&mut state, piece, &place, &sub.0, text);
+                if self.ends_comment(sub)
+                    && !(is_last && number + 1 == subs.len() && trailing_blank)
+                {
+                    self.close(&mut state, sink)?;
+                    self.push_comment_end(&mut state);
+                }
                 self.check(&state, sink)?;
             }
             let gap_end = match own.get(at + 1) {
@@ -184,6 +201,13 @@ impl Writer<'_, '_> {
         if let Some(Class::Delete(cut)) = state.open {
             state.out.push_str(&format!("</{}del>", head.prefix));
             self.push_insert(&mut state, cut)?;
+        }
+        let ends_at_run_end = pieces
+            .last()
+            .and_then(|subs| subs.last())
+            .is_some_and(|sub| self.ends_comment(sub));
+        if ends_at_run_end && trailing_blank {
+            self.push_comment_end(&mut state);
         }
         self.splice(run.end..run.end, &mut state, sink)
     }
@@ -207,8 +231,28 @@ impl Writer<'_, '_> {
             .is_some_and(|bytes| bytes.iter().all(|&byte| xml_scan::is_space(byte)))
     }
 
+    fn comment_cut(&self, sub: &(Range<usize>, Option<usize>)) -> Option<&Cut<'_>> {
+        match self.markup {
+            Markup::Comment { .. } => sub.1.and_then(|cut| self.cuts.get(cut)),
+            Markup::Track(_) => None,
+        }
+    }
+
+    fn starts_comment(&self, sub: &(Range<usize>, Option<usize>)) -> bool {
+        self.comment_cut(sub)
+            .is_some_and(|cut| cut.range.start == sub.0.start)
+    }
+
+    fn ends_comment(&self, sub: &(Range<usize>, Option<usize>)) -> bool {
+        self.comment_cut(sub)
+            .is_some_and(|cut| cut.range.end == sub.0.end)
+    }
+
     fn class(&self, cut: Option<usize>) -> Class {
-        cut.map_or(Class::Keep, Class::Delete)
+        match (self.markup, cut) {
+            (Markup::Track(_), Some(cut)) => Class::Delete(cut),
+            _ => Class::Keep,
+        }
     }
 
     fn subs(&self, text: Range<usize>) -> Vec<(Range<usize>, Option<usize>)> {
@@ -297,11 +341,12 @@ impl Writer<'_, '_> {
         state: &mut RunState<'_>,
         sink: &impl Sink,
     ) -> Result<(), DocxEditError> {
-        let Markup::Track(by) = self.markup;
-        let prefix = &state.head.prefix;
-        state.out.push_str(&format!("<{prefix}del"));
-        by.push_attributes(prefix, self.ids.take()?, &mut state.out);
-        state.out.push('>');
+        if let Markup::Track(by) = self.markup {
+            let prefix = &state.head.prefix;
+            state.out.push_str(&format!("<{prefix}del"));
+            by.push_attributes(prefix, self.ids.take()?, &mut state.out);
+            state.out.push('>');
+        }
         self.check(state, sink)
     }
 
@@ -335,6 +380,18 @@ impl Writer<'_, '_> {
         push_text(prefix, cut.insert, &mut state.out);
         state.out.push_str(&format!("</{prefix}r></{prefix}ins>"));
         Ok(())
+    }
+
+    fn push_comment_start(&self, state: &mut RunState<'_>) {
+        if let Markup::Comment { id } = self.markup {
+            state.out.push_str(&comment_start(&state.head.prefix, id));
+        }
+    }
+
+    fn push_comment_end(&self, state: &mut RunState<'_>) {
+        if let Markup::Comment { id } = self.markup {
+            state.out.push_str(&comment_end(&state.head.prefix, id));
+        }
     }
 
     fn push_sub(
@@ -381,6 +438,16 @@ impl Writer<'_, '_> {
             .and_then(|bytes| std::str::from_utf8(bytes).ok())
             .unwrap_or_default()
     }
+}
+
+pub(in crate::edit) fn comment_start(prefix: &str, id: u32) -> String {
+    format!("<{prefix}commentRangeStart {prefix}id=\"{id}\"/>")
+}
+
+pub(in crate::edit) fn comment_end(prefix: &str, id: u32) -> String {
+    format!(
+        "<{prefix}commentRangeEnd {prefix}id=\"{id}\"/><{prefix}r><{prefix}commentReference {prefix}id=\"{id}\"/></{prefix}r>"
+    )
 }
 
 fn head(part: &[u8], run: Range<usize>) -> Option<Head> {
