@@ -195,7 +195,7 @@ pub fn native_format_spec(spec: &str) -> Option<FormatSpec> {
         .max_by_key(|name| name.len())?;
     let changes = FormatSpec::parse(&format!("markdown{}", &lower[name.len()..])).changes;
     Some(FormatSpec {
-        name: text_from(*name),
+        name: text_from(name),
         changes,
     })
 }

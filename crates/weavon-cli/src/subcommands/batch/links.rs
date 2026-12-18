@@ -307,7 +307,7 @@ pub(super) fn copy_referenced_local_assets(
                 }
             }
             Err(err) => {
-                first_error = Some(err);
+                first_error = Some(err.into());
                 return;
             }
         }

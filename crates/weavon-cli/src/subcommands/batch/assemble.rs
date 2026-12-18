@@ -1,6 +1,7 @@
 //! The assembly of the chapters of a book into one document.
 
 use super::*;
+use crate::CliResult;
 use weavon::shared::IntoText;
 
 pub(super) fn book_context_with_user_data(
@@ -80,7 +81,7 @@ pub(super) fn assemble_book(
     cache: &Arc<BatchCache>,
     persistent_cache: Option<&PersistentCache>,
     book_dep_hash: &str,
-) -> Result<AssembledBook> {
+) -> CliResult<AssembledBook> {
     let mut context = book_context(
         project_dir,
         canonical_project_root,
@@ -279,7 +280,7 @@ fn image_chapter(config: &ResolvedConfig, chapter_path: &str) -> Option<Pandoc> 
 
 /// The reader format of the chapters. The native book extensions are on
 /// unless `from:` turns them off, and `x_charts` needs a trusted project.
-fn book_extensions(config: &ResolvedConfig, trusted: bool) -> Result<(FormatSpec, Extensions)> {
+fn book_extensions(config: &ResolvedConfig, trusted: bool) -> CliResult<(FormatSpec, Extensions)> {
     let default_from = if trusted {
         "markdown+x_include+x_crossref+x_diagrams+x_charts"
     } else {
@@ -355,7 +356,7 @@ fn run_cached_citeproc(
     canonical_project_root: &Path,
     cache: &Arc<BatchCache>,
     context: &mut Context,
-) -> Result<()> {
+) -> CliResult<()> {
     let resource_dirs = VecDeque::from([project_dir.to_owned(), ".".to_owned()]);
     let mut find = |ctx: &mut Context, name: &str| {
         crate::convert::resource_candidates(name, &resource_dirs)
@@ -411,7 +412,7 @@ fn run_cached_citeproc(
         yaml_references: &mut yaml,
         bib_references: Some(&mut bib),
     };
-    weavon_citeproc::filter::process_citations(context, doc, hooks)
+    weavon_citeproc::filter::process_citations(context, doc, hooks).map_err(Into::into)
 }
 
 /// Removes speaker notes divs (`::: {.notes}`) recursively from a slide deck

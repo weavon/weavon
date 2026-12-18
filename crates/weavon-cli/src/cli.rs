@@ -1,5 +1,6 @@
 //! The application of the command-line options to the settings.
 
+use crate::CliResult;
 use weavon::shared::IntoText;
 #[cfg(test)]
 mod tests;
@@ -88,11 +89,11 @@ pub trait Environment {
     fn apply_defaults(&mut self, settings: &mut Settings, name: &str) -> Result<()>;
 }
 
-fn option_error(text: impl AsRef<str>) -> Error {
-    crate::opt_err(text.as_ref())
+fn option_error(text: impl AsRef<str>) -> weavon::error::BoxError {
+    crate::opt_err(text.as_ref()).into()
 }
 
-fn bool_arg(opt: Opt, value: Option<&str>) -> Result<bool> {
+fn bool_arg(opt: Opt, value: Option<&str>) -> CliResult<bool> {
     match value.map(str::to_ascii_lowercase).as_deref() {
         None | Some("true") => Ok(true),
         Some("false") => Ok(false),
@@ -158,13 +159,13 @@ pub fn read_int(text: &str) -> Option<i64> {
     })
 }
 
-fn int_in(value: &str, range: std::ops::RangeInclusive<i64>, message: &str) -> Result<i64> {
+fn int_in(value: &str, range: std::ops::RangeInclusive<i64>, message: &str) -> CliResult<i64> {
     read_int(value)
         .filter(|n| range.contains(n))
         .ok_or_else(|| option_error(message))
 }
 
-fn positive(opt: Opt, value: &str) -> Result<i64> {
+fn positive(opt: Opt, value: &str) -> CliResult<i64> {
     let message = format!(
         "Argument of --{} must be a number greater than 0",
         opt.def().first_long()
@@ -231,7 +232,7 @@ pub(crate) fn math_method_with_mode(text: &str, native: bool) -> Result<HtmlMath
         "gladtex" => HtmlMathMethod::GladTex,
         MATH_SVG | MATH_SVG_ALIAS if native && text == name => HtmlMathMethod::MathSvg,
         _ => {
-            return Err(option_error(if native {
+            let message = if native {
                 format!(
                     "Unknown math-method '{text}'.  Expected one of: plain, mathml, webtex, mathjax, katex, gladtex, mathsvg, svg."
                 )
@@ -239,7 +240,8 @@ pub(crate) fn math_method_with_mode(text: &str, native: bool) -> Result<HtmlMath
                 format!(
                     "Unknown math-method '{text}'.  Expected one of: plain, mathml, webtex, mathjax, katex, gladtex."
                 )
-            }));
+            };
+            return Err(crate::opt_err(&message));
         }
     })
 }
@@ -524,7 +526,7 @@ fn variable(arg: &str) -> (String, VarValue) {
     (key.to_owned(), value)
 }
 
-fn variable_json(arg: &str) -> Result<(String, VarValue)> {
+fn variable_json(arg: &str) -> CliResult<(String, VarValue)> {
     let (key, value) = match split_key_value(arg) {
         (key, Some(text)) => {
             let json = parse_json(text).map_err(|message| {
@@ -537,7 +539,7 @@ fn variable_json(arg: &str) -> Result<(String, VarValue)> {
     Ok((key.to_owned(), value))
 }
 
-fn wrap_option(arg: &str) -> Result<WrapOption> {
+fn wrap_option(arg: &str) -> CliResult<WrapOption> {
     Ok(match arg {
         "auto" => WrapOption::WrapAuto,
         "none" => WrapOption::WrapNone,
@@ -546,7 +548,7 @@ fn wrap_option(arg: &str) -> Result<WrapOption> {
     })
 }
 
-fn apply_number_offset(s: &mut Settings, arg: &str) -> Result<()> {
+fn apply_number_offset(s: &mut Settings, arg: &str) -> CliResult<()> {
     // Pandoc reads `[ARG]` as a list, so an empty argument is an empty list.
     let mut offsets = Vec::new();
     if !arg.trim().is_empty() {
@@ -562,7 +564,7 @@ fn apply_number_offset(s: &mut Settings, arg: &str) -> Result<()> {
     Ok(())
 }
 
-fn top_level_division(arg: &str) -> Result<TopLevelDivision> {
+fn top_level_division(arg: &str) -> CliResult<TopLevelDivision> {
     Ok(match arg {
         "section" => TopLevelDivision::TopLevelSection,
         "chapter" => TopLevelDivision::TopLevelChapter,
@@ -576,7 +578,7 @@ fn top_level_division(arg: &str) -> Result<TopLevelDivision> {
     })
 }
 
-fn eol(arg: &str) -> Result<Eol> {
+fn eol(arg: &str) -> CliResult<Eol> {
     Ok(match arg.to_ascii_lowercase().as_str() {
         "crlf" => Eol::Crlf,
         "lf" => Eol::Lf,
@@ -589,7 +591,7 @@ fn eol(arg: &str) -> Result<Eol> {
     })
 }
 
-fn pdf_engine(arg: &str, native: bool) -> Result<String> {
+fn pdf_engine(arg: &str, native: bool) -> CliResult<String> {
     // Native mode also accepts the built-in engine. Compat mode
     // gives the error of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> for it.
     let embedded = native && arg == weavon_pdf::EMBEDDED_ENGINE;
@@ -618,7 +620,7 @@ fn apply_self_contained(
     s: &mut Settings,
     value: Option<&str>,
     env: &mut dyn Environment,
-) -> Result<()> {
+) -> CliResult<()> {
     deprecated(env, "self-contained", "--embed-resources --standalone");
     let on = bool_arg(Opt::SelfContained, value)?;
     s.embed_resources = on;
@@ -647,12 +649,12 @@ fn code_classes(arg: &str) -> Vec<String> {
         .collect()
 }
 
-fn shift_heading_level_by(arg: &str) -> Result<i64> {
+fn shift_heading_level_by(arg: &str) -> CliResult<i64> {
     read_int(arg)
         .ok_or_else(|| option_error("Argument of --shift-heading-level-by must be an integer"))
 }
 
-fn track_changes(arg: &str) -> Result<TrackChanges> {
+fn track_changes(arg: &str) -> CliResult<TrackChanges> {
     Ok(match arg {
         "accept" => TrackChanges::AcceptChanges,
         "reject" => TrackChanges::RejectChanges,
@@ -665,7 +667,7 @@ fn track_changes(arg: &str) -> Result<TrackChanges> {
     })
 }
 
-fn reference_location(arg: &str) -> Result<ReferenceLocation> {
+fn reference_location(arg: &str) -> CliResult<ReferenceLocation> {
     Ok(match arg {
         "block" => ReferenceLocation::EndOfBlock,
         "section" => ReferenceLocation::EndOfSection,
@@ -678,7 +680,7 @@ fn reference_location(arg: &str) -> Result<ReferenceLocation> {
     })
 }
 
-fn setext_headings(arg: &str) -> Result<bool> {
+fn setext_headings(arg: &str) -> CliResult<bool> {
     Ok(match arg {
         "setext" => true,
         "atx" => false,
@@ -690,7 +692,11 @@ fn setext_headings(arg: &str) -> Result<bool> {
     })
 }
 
-fn apply_listings(s: &mut Settings, value: Option<&str>, env: &mut dyn Environment) -> Result<()> {
+fn apply_listings(
+    s: &mut Settings,
+    value: Option<&str>,
+    env: &mut dyn Environment,
+) -> CliResult<()> {
     deprecated(env, "listings", "--syntax-highlighting=idiomatic");
     if bool_arg(Opt::Listings, value)? {
         s.syntax_highlighting = "idiomatic".to_owned();
@@ -698,7 +704,7 @@ fn apply_listings(s: &mut Settings, value: Option<&str>, env: &mut dyn Environme
     Ok(())
 }
 
-fn slide_level(arg: &str) -> Result<i64> {
+fn slide_level(arg: &str) -> CliResult<i64> {
     int_in(
         arg,
         0..=6,
@@ -706,7 +712,7 @@ fn slide_level(arg: &str) -> Result<i64> {
     )
 }
 
-fn email_obfuscation(arg: &str) -> Result<ObfuscationMethod> {
+fn email_obfuscation(arg: &str) -> CliResult<ObfuscationMethod> {
     Ok(match arg {
         "references" => ObfuscationMethod::ReferenceObfuscation,
         "javascript" => ObfuscationMethod::JavascriptObfuscation,
@@ -725,7 +731,7 @@ fn apply_title_prefix(s: &mut Settings, arg: &str) {
     s.standalone = true;
 }
 
-fn ipynb_output(arg: &str) -> Result<IpynbOutput> {
+fn ipynb_output(arg: &str) -> CliResult<IpynbOutput> {
     Ok(match arg {
         "all" => IpynbOutput::All,
         "none" => IpynbOutput::None,
@@ -746,7 +752,7 @@ fn apply_citation_abbreviations(s: &mut Settings, arg: &str) {
     ));
 }
 
-fn completion_shell(arg: &str) -> Result<Shell> {
+fn completion_shell(arg: &str) -> CliResult<Shell> {
     Ok(match arg {
         "bash" => Shell::Bash,
         "zsh" => Shell::Zsh,
@@ -770,7 +776,7 @@ pub fn filter_for(path: &str) -> Filter {
     }
 }
 
-fn caption(opt: Opt, arg: &str) -> Result<CaptionPosition> {
+fn caption(opt: Opt, arg: &str) -> CliResult<CaptionPosition> {
     match arg {
         "above" => Ok(CaptionPosition::CaptionAbove),
         "below" => Ok(CaptionPosition::CaptionBelow),
@@ -781,7 +787,7 @@ fn caption(opt: Opt, arg: &str) -> Result<CaptionPosition> {
     }
 }
 
-fn split_level(opt: Opt, arg: &str) -> Result<i64> {
+fn split_level(opt: Opt, arg: &str) -> CliResult<i64> {
     let message = format!(
         "Argument of --{} must be a number between 1 and 6",
         opt.def().first_long()

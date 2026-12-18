@@ -3,6 +3,7 @@
 //! filters.
 
 use super::*;
+use crate::CliResult;
 use crate::convert::SandboxHost;
 use crate::native::trust::TrustedScripts;
 use crate::settings::Filter;
@@ -155,7 +156,7 @@ pub(super) fn expand_target_figures(
     canonical_project_root: &Path,
     persistent_cache: Option<&PersistentCache>,
     ctx: &mut Context,
-) -> Result<()> {
+) -> CliResult<()> {
     let Some(diag_out) = DiagramOutput::for_writer(format) else {
         return Ok(());
     };

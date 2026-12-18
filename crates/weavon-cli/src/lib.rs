@@ -42,6 +42,8 @@ use weavon::{CompatMode, Error, FormatId, Result, search_path::Platform};
 use crate::cli::{Environment, Step};
 use crate::settings::Settings;
 
+type CliResult<T> = std::result::Result<T, weavon::error::BoxError>;
+
 /// The stack size of the conversion thread. Deep documents need a large stack.
 /// The system gives memory to the stack only when the program uses it.
 pub(crate) const CONVERSION_STACK_BYTES: usize = 1 << 30;
