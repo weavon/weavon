@@ -1514,6 +1514,31 @@ classDiagram
 }
 
 #[test]
+fn class_style_statements_change_the_box() {
+    let plain = render("mermaid", "classDiagram\n  class A {\n    +int x\n  }\n");
+    let styled = render(
+        "mermaid",
+        "classDiagram\n  class A {\n    +int x\n  }\n  style A fill:#ff0000,stroke:#00ff00,stroke-width:4px,color:#0000ff\n",
+    );
+    assert_svg(&styled);
+    for attribute in [
+        "fill=\"#ff0000\"",
+        "stroke=\"#00ff00\"",
+        "stroke-width=\"4\"",
+        "fill=\"#0000ff\"",
+    ] {
+        assert!(styled.contains(attribute), "{attribute}: {styled}");
+    }
+    assert!(!plain.contains("#ff0000"), "{plain}");
+    // An unknown property and an unknown class are ignored.
+    let ignored = render(
+        "mermaid",
+        "classDiagram\n  class A\n  style A nope:1\n  style B fill:#ff0000\n",
+    );
+    assert!(!ignored.contains("#ff0000"), "{ignored}");
+}
+
+#[test]
 fn state_diagram_draws_pseudo_states_descriptions_and_composite_boxes() {
     let source = "\
 stateDiagram-v2

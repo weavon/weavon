@@ -7,16 +7,21 @@
 //! realization (`<|..`), composition (`*--`), aggregation (`o--`),
 //! association (`-->`), dependency (`..>`), and labels.
 
+mod paint;
+
 use std::collections::HashMap;
 use weavon_ast::slicing::SliceExt as _;
+
+use paint::text_paint;
 
 use super::graph::{
     Direction, Group, Limits, MAX_GROUPS, check_label, compute_layout, draw_edge_label, node_boxes,
     one_line, place_edge_labels, rect_boundary, self_loop_points,
 };
 use super::source::strip_comment;
+use super::style::{Style, StyleMap};
 use super::svg::{
-    Anchor, FONT_SIZE, LINE_HEIGHT, Marker, Stroke, Svg, label_lines, label_size, text_width,
+    Anchor, FONT_SIZE, LINE_HEIGHT, Marker, Paint, Stroke, Svg, label_lines, label_size, text_width,
 };
 use super::theme::Theme;
 
@@ -61,6 +66,7 @@ struct ClassDiagram {
     edges: Vec<ClassEdge>,
     notes: Vec<ClassNote>,
     groups: Vec<Group>,
+    styles: StyleMap,
     limits: Limits,
 }
 
@@ -73,6 +79,7 @@ impl ClassDiagram {
             edges: Vec::new(),
             notes: Vec::new(),
             groups: Vec::new(),
+            styles: StyleMap::default(),
             limits,
         }
     }
@@ -235,8 +242,16 @@ pub(crate) fn render_class(
                     .ok_or_else(|| fail(format!("unknown direction '{token}'").into()))?;
                 continue;
             },
-            "title" | "accTitle" | "accDescr" | "classDef" | "cssClass" | "style" | "link"
-            | "click" | "callback" => continue,
+            "style" => {
+                // The oracle applies a `style` statement to a class diagram,
+                // and it ignores `classDef`, `cssClass` and `:::` there.
+                diagram
+                    .styles
+                    .direct(line.strip_prefix("style").unwrap_or(""));
+                continue;
+            },
+            "title" | "accTitle" | "accDescr" | "classDef" | "cssClass" | "link" | "click"
+            | "callback" => continue,
             "note" => {
                 diagram.add_note(line).map_err(fail)?;
                 continue;
@@ -682,16 +697,6 @@ fn measure_note(text: &str) -> ClassMetrics {
     }
 }
 
-fn draw_underline(svg: &mut Svg, x: f64, y: f64, text: &str) {
-    let scale = MEMBER_FONT / FONT_SIZE;
-    let width = text_width(text) * scale;
-    svg.line(
-        (x, y + MEMBER_FONT * 0.6),
-        (x + width, y + MEMBER_FONT * 0.6),
-        false,
-    );
-}
-
 fn layout_and_draw(diagram: &ClassDiagram, ids: &str, theme: &Theme) -> crate::StrResult<String> {
     let class_count = diagram.classes.len();
     let metrics: Vec<ClassMetrics> = diagram.classes.iter().map(measure_class).collect();
@@ -788,11 +793,13 @@ fn layout_and_draw(diagram: &ClassDiagram, ids: &str, theme: &Theme) -> crate::S
     }
 
     // Class boxes with compartments.
+    let styles = diagram.styles.resolve(&diagram.ids, diagram.classes.len());
     draw_classes(
         &mut svg,
         &diagram.classes,
         &layout.node_center,
         &metrics,
+        &styles,
         theme,
     );
 
@@ -817,96 +824,121 @@ fn draw_classes(
     classes: &[ClassBox],
     centers: &[(f64, f64)],
     metrics: &[ClassMetrics],
+    styles: &[Style],
     theme: &Theme,
 ) {
-    for ((cls, &(cx, cy)), m) in classes.iter().zip(centers).zip(metrics) {
-        let left = cx - m.width / 2.0;
-        let top = cy - m.height / 2.0;
+    for (index, ((cls, &center), m)) in classes.iter().zip(centers).zip(metrics).enumerate() {
+        let style = styles.get(index).cloned().unwrap_or_default();
+        draw_class_box(svg, cls, center, m, &style, theme);
+    }
+}
 
-        svg.rect(left, top, m.width, m.height, 4.0, theme.background, false);
-        svg.rect(left, top, m.width, m.header_h, 4.0, theme.node_fill, false);
-        if !cls.fields.is_empty() || !cls.methods.is_empty() {
-            svg.line(
-                (left, top + m.header_h),
-                (left + m.width, top + m.header_h),
-                false,
-            );
-        }
-
-        if let Some(ann) = &cls.annotation {
-            let ann_text = format!("\u{00AB}{ann}\u{00BB}");
-            svg.text_styled(
-                cx,
-                top + PAD_Y / 2.0 + LINE_HEIGHT * 0.45,
-                &ann_text,
-                Anchor::Middle,
-                ANN_FONT,
-                theme.muted,
-                false,
-                true,
-            );
-            svg.text(
-                cx,
-                top + PAD_Y / 2.0 + LINE_HEIGHT * 1.4,
-                std::slice::from_ref(&cls.label),
-                Anchor::Middle,
-                true,
-            );
+/// Draws one class box with the style of its `style` statement.
+fn draw_class_box(
+    svg: &mut Svg,
+    cls: &ClassBox,
+    (cx, cy): (f64, f64),
+    m: &ClassMetrics,
+    style: &Style,
+    theme: &Theme,
+) {
+    let left = cx - m.width / 2.0;
+    let top = cy - m.height / 2.0;
+    let fill = style.fill.as_deref().unwrap_or(theme.node_fill);
+    let background = style.fill.as_deref().unwrap_or(theme.background);
+    let paint = Paint {
+        stroke: style.stroke.as_deref(),
+        stroke_width: style.stroke_width.as_deref(),
+        dasharray: style.dasharray.as_deref(),
+        opacity: style.opacity.as_deref(),
+    };
+    svg.rect_painted(left, top, m.width, m.height, 4.0, background, paint, false);
+    svg.rect_painted(left, top, m.width, m.header_h, 4.0, fill, paint, false);
+    let divider = |svg: &mut Svg, y: f64| {
+        if style.stroke.is_none()
+            && style.stroke_width.is_none()
+            && style.dasharray.is_none()
+            && style.opacity.is_none()
+        {
+            svg.line((left, y), (left + m.width, y), false);
         } else {
-            svg.text(
-                cx,
-                top + m.header_h / 2.0,
-                std::slice::from_ref(&cls.label),
-                Anchor::Middle,
-                true,
+            svg.polyline_painted(
+                &[(left, y), (left + m.width, y)],
+                paint,
+                Stroke::Solid,
+                None,
+                None,
             );
         }
+    };
+    if !cls.fields.is_empty() || !cls.methods.is_empty() {
+        divider(svg, top + m.header_h);
+    }
 
-        let mut cursor_y = top + m.header_h;
-        if !cls.fields.is_empty() {
-            for (i, field) in cls.fields.iter().enumerate() {
-                let y = cursor_y + PAD_Y / 2.0 + (i as f64 + 0.5) * ROW_H;
-                let italic = field.ends_with('*');
-                let underline = field.ends_with('$');
-                let display = field.trim_end_matches(['*', '$']);
-                svg.text_styled(
-                    left + PAD_X,
-                    y,
-                    display,
-                    Anchor::Start,
-                    MEMBER_FONT,
-                    theme.ink,
-                    false,
-                    italic,
-                );
-                if underline {
-                    draw_underline(svg, left + PAD_X, y, display);
-                }
-            }
-            cursor_y += m.fields_h;
-            if !cls.methods.is_empty() {
-                svg.line((left, cursor_y), (left + m.width, cursor_y), false);
+    if let Some(ann) = &cls.annotation {
+        let ann_text = format!("\u{00AB}{ann}\u{00BB}");
+        svg.text_painted(
+            cx,
+            top + PAD_Y / 2.0 + LINE_HEIGHT * 0.45,
+            std::slice::from_ref(&ann_text),
+            Anchor::Middle,
+            text_paint(style, Some(theme.muted), Some(ANN_FONT), false, true),
+        );
+        svg.text_painted(
+            cx,
+            top + PAD_Y / 2.0 + LINE_HEIGHT * 1.4,
+            std::slice::from_ref(&cls.label),
+            Anchor::Middle,
+            text_paint(style, None, None, true, false),
+        );
+    } else {
+        svg.text_painted(
+            cx,
+            top + m.header_h / 2.0,
+            std::slice::from_ref(&cls.label),
+            Anchor::Middle,
+            text_paint(style, None, None, true, false),
+        );
+    }
+
+    let mut cursor_y = top + m.header_h;
+    if !cls.fields.is_empty() {
+        for (i, field) in cls.fields.iter().enumerate() {
+            let y = cursor_y + PAD_Y / 2.0 + (i as f64 + 0.5) * ROW_H;
+            let italic = field.ends_with('*');
+            let underline = field.ends_with('$');
+            let display = field.trim_end_matches(['*', '$']).to_owned();
+            svg.text_painted(
+                left + PAD_X,
+                y,
+                std::slice::from_ref(&display),
+                Anchor::Start,
+                text_paint(style, Some(theme.ink), Some(MEMBER_FONT), false, italic),
+            );
+            if underline {
+                paint::underline(svg, left + PAD_X, y, &display);
             }
         }
+        cursor_y += m.fields_h;
         if !cls.methods.is_empty() {
-            for (i, method) in cls.methods.iter().enumerate() {
-                let y = cursor_y + PAD_Y / 2.0 + (i as f64 + 0.5) * ROW_H;
-                let italic = method.ends_with('*');
-                let underline = method.ends_with('$');
-                let display = method.trim_end_matches(['*', '$']);
-                svg.text_styled(
-                    left + PAD_X,
-                    y,
-                    display,
-                    Anchor::Start,
-                    MEMBER_FONT,
-                    theme.ink,
-                    false,
-                    italic,
-                );
-                if underline {
-                    draw_underline(svg, left + PAD_X, y, display);
-                }
+            divider(svg, cursor_y);
+        }
+    }
+    if !cls.methods.is_empty() {
+        for (i, method) in cls.methods.iter().enumerate() {
+            let y = cursor_y + PAD_Y / 2.0 + (i as f64 + 0.5) * ROW_H;
+            let italic = method.ends_with('*');
+            let underline = method.ends_with('$');
+            let display = method.trim_end_matches(['*', '$']).to_owned();
+            svg.text_painted(
+                left + PAD_X,
+                y,
+                std::slice::from_ref(&display),
+                Anchor::Start,
+                text_paint(style, Some(theme.ink), Some(MEMBER_FONT), false, italic),
+            );
+            if underline {
+                paint::underline(svg, left + PAD_X, y, &display);
             }
         }
     }
