@@ -267,7 +267,11 @@ fn scan_short_option(
             cli.jobs = Some(crate::native::parse_jobs(&raw)?);
         }
         'f' | 'r' => {
-            cli.from = Some(take_short_val(&format!("-{first}"), rest, iter)?);
+            cli.from = Some(take_short_val(
+                &weavon::ast::join_text!("-", first),
+                rest,
+                iter,
+            )?);
         }
         'M' => {
             let raw = take_short_val("-M", rest, iter)?;
@@ -294,7 +298,7 @@ fn scan_short_option(
         't' | 'w' | 'o' | 'd' => {
             cli.has_legacy_flags = true;
             if cli.unsupported_book_option.is_none() {
-                cli.unsupported_book_option = Some(format!("-{first}"));
+                cli.unsupported_book_option = Some(weavon::ast::join_text!("-", first));
             }
             if rest.is_empty() {
                 let _ = iter.next();

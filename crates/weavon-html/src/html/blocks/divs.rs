@@ -339,11 +339,12 @@ impl Html<'_> {
         if has_div_rule(attr, DivRule::Column) {
             let (widths, mut rest): (Vec<_>, Vec<_>) =
                 pairs.into_iter().partition(|(key, _)| key == "width");
-            rest.extend(
-                widths
-                    .into_iter()
-                    .map(|(_, value)| (Text::from("style"), format!("width:{value};").into())),
-            );
+            rest.extend(widths.into_iter().map(|(_, value)| {
+                (
+                    Text::from("style"),
+                    weavon_ast::join_text!("width:", value, ";").into(),
+                )
+            }));
             pairs = rest;
         }
         if self.html5() {

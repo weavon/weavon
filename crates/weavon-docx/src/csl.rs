@@ -136,8 +136,11 @@ fn item(value: JsonValue<'_>, max_depth: usize, rules: Rules) -> Option<Item> {
         Some(data) if data.is_object() => {
             let json = data.to_compact_json();
             if rules == Rules::Pandoc
-                && weavon_citeproc::csljson::read_references(&format!("[{json}]"), max_depth)
-                    .is_err()
+                && weavon_citeproc::csljson::read_references(
+                    &weavon_ast::join_text!("[", json, "]"),
+                    max_depth,
+                )
+                .is_err()
             {
                 return None;
             }
@@ -646,8 +649,8 @@ pub(crate) fn encode(
         });
         w.field_str("schema", SCHEMA);
     });
-    Some(format!(
-        "ADDIN ZOTERO_ITEM CSL_CITATION {}",
+    Some(weavon_ast::join_text!(
+        "ADDIN ZOTERO_ITEM CSL_CITATION ",
         writer.into_string()
     ))
 }

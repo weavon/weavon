@@ -116,7 +116,7 @@ fn push(item: &Exp, out: &mut Vec<Tok>) {
     match item {
         Exp::Char(ch) => push_char(*ch, out),
         Exp::Number(digits) => out.push(Tok::Lit(Cow::Owned(digits.clone()))),
-        Exp::Operator(name) => out.push(Tok::Cs(Cow::Owned(format!("\\{name}")))),
+        Exp::Operator(name) => out.push(Tok::Cs(Cow::Owned(weavon_ast::join_text!("\\", name)))),
         Exp::Text(text) => {
             out.push(cs("\\text"));
             out.push(Tok::Group(text_tokens(text)));
@@ -374,7 +374,7 @@ fn special(item: &Exp, pair: (&str, &str), out: &mut Vec<Tok>) -> bool {
 
 fn left_right(open: &str, close: &str, sep: &str, parts: &[Vec<Exp>], out: &mut Vec<Tok>) {
     match fence(open) {
-        Some(tex) => out.push(Tok::Lit(Cow::Owned(format!("\\left{tex}")))),
+        Some(tex) => out.push(Tok::Lit(Cow::Owned(weavon_ast::join_text!("\\left", tex)))),
         None => {
             out.push(lit("\\left."));
             out.push(Tok::Space);
@@ -389,7 +389,9 @@ fn left_right(open: &str, close: &str, sep: &str, parts: &[Vec<Exp>], out: &mut 
             match fence(sep) {
                 Some(tex) => {
                     out.push(Tok::Space);
-                    out.push(Tok::Lit(Cow::Owned(format!("\\middle{tex}"))));
+                    out.push(Tok::Lit(Cow::Owned(weavon_ast::join_text!(
+                        "\\middle", tex
+                    ))));
                     out.push(Tok::Space);
                 }
                 None => attribute(sep, out),
@@ -401,7 +403,7 @@ fn left_right(open: &str, close: &str, sep: &str, parts: &[Vec<Exp>], out: &mut 
     }
     out.push(Tok::Space);
     match fence(close) {
-        Some(tex) => out.push(Tok::Lit(Cow::Owned(format!("\\right{tex}")))),
+        Some(tex) => out.push(Tok::Lit(Cow::Owned(weavon_ast::join_text!("\\right", tex)))),
         None => {
             out.push(lit("\\right."));
             attribute(close, out);
@@ -483,7 +485,7 @@ fn environment(name: &str, rows: &[Vec<Vec<Exp>>], out: &mut Vec<Tok>) {
 /// Writes an environment. The cells are not groups: a space at the end of a
 /// cell stays, and ` & ` separates two cells.
 fn block(begin: &str, rows: &[Vec<&[Exp]>], end: &str, out: &mut Vec<Tok>) {
-    out.push(Tok::Lit(Cow::Owned(format!("{begin}\n"))));
+    out.push(Tok::Lit(Cow::Owned(weavon_ast::join_text!(begin, "\n"))));
     for (index, row) in rows.iter().enumerate() {
         if index > 0 {
             out.push(lit(" \\\\\n"));

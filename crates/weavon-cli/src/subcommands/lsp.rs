@@ -40,7 +40,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                 input: None,
                 from: None,
                 format: format.0,
-                addr: format!("127.0.0.1:{port}"),
+                addr: weavon::ast::join_text!("127.0.0.1:", port),
             })
             .map_err(fail)?,
         ),
@@ -104,7 +104,7 @@ impl<R: std::io::Read> std::io::Read for CrlfNormalizingLspReader<R> {
             self.pos = 0;
             std::io::Write::write_all(
                 &mut self.pending,
-                format!("Content-Length: {}\r\n\r\n", body.len()).as_bytes(),
+                weavon::ast::join_text!("Content-Length: ", body.len(), "\r\n\r\n").as_bytes(),
             )?;
             self.pending.extend_from_slice(body);
         }

@@ -861,8 +861,10 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
                 if !font.readable {
                     self.sink.incomplete(
                         self.site,
-                        format!(
-                            "The font {name} has no map to Unicode, so the scan could not read its text."
+                        weavon_ast::join_text!(
+                            "The font ",
+                            name,
+                            " has no map to Unicode, so the scan could not read its text."
                         ),
                     );
                 }

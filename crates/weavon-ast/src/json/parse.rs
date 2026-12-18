@@ -554,7 +554,10 @@ impl<'a> Parser<'a> {
     }
 
     fn end(&self, expected: &str) -> ParseError {
-        ParseError::Syntax(format!("Unexpected end-of-input, expecting {expected}"))
+        ParseError::Syntax(crate::join_text!(
+            "Unexpected end-of-input, expecting ",
+            expected
+        ))
     }
 
     fn unexpected(&self, expected: &str) -> ParseError {
@@ -686,11 +689,12 @@ impl<'a> Parser<'a> {
 fn number_error(byte: Option<u8>, in_exponent: bool) -> ParseError {
     ParseError::Syntax(match byte {
         None => "Unexpected end-of-input while parsing number literal".to_owned(),
-        Some(byte) if in_exponent => format!(
-            "Unexpected {} while parsing number literal",
-            show_byte_char(byte)
+        Some(byte) if in_exponent => crate::join_text!(
+            "Unexpected ",
+            show_byte_char(byte),
+            " while parsing number literal"
         ),
-        Some(byte) => format!("Unexpected {byte} while parsing number literal"),
+        Some(byte) => crate::join_text!("Unexpected ", byte, " while parsing number literal"),
     })
 }
 

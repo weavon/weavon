@@ -15,8 +15,12 @@ pub(super) enum TickInterval {
 
 pub(super) fn parse_tick_interval(text: &str) -> crate::StrResult<TickInterval> {
     let unsupported = || {
-        format!("the tickInterval '{text}' is not N day, N week or N month of up to 10,000 years")
-            .into()
+        weavon_ast::join_text!(
+            "the tickInterval '",
+            text,
+            "' is not N day, N week or N month of up to 10,000 years"
+        )
+        .into()
     };
     let text = text.trim();
     let split = text

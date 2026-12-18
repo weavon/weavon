@@ -158,7 +158,7 @@ impl ParserState {
                 source,
                 tag_start,
                 end,
-                format!("undeclared namespace prefix '{prefix}'"),
+                weavon_ast::join_text!("undeclared namespace prefix '", prefix, "'"),
             ));
         }
         if prefix == "w" {
@@ -215,7 +215,12 @@ impl ParserState {
 
         if let Some(open) = self.stack.last() {
             let raw = source.at(open.raw_start..open.raw_end);
-            return Err(self.syntax(source, len, len, format!("unclosed element <{raw}>")));
+            return Err(self.syntax(
+                source,
+                len,
+                len,
+                weavon_ast::join_text!("unclosed element <", raw, ">"),
+            ));
         }
         if !self.seen_root {
             return Err(self.syntax(source, len, len, "missing root element"));
@@ -349,7 +354,7 @@ impl ParserState {
             source,
             tag_start,
             self.pos,
-            format!("Unexpected close tag {raw_end}"),
+            weavon_ast::join_text!("Unexpected close tag ", raw_end),
         ))
     }
 }

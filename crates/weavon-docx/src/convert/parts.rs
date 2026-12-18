@@ -133,7 +133,7 @@ pub(super) fn main_child_part(
     if native {
         rels.find_internal_target(main_part, kind)
     } else {
-        Some(format!("word{kind}.xml"))
+        Some(weavon_ast::join_text!("word", kind, ".xml"))
     }
 }
 
@@ -338,9 +338,10 @@ impl<'a, 'b> Converter<'a, 'b> {
         self.expanded_nodes_used = self.expanded_nodes_used.saturating_add(1);
         if self.expanded_nodes_used > self.max_expanded_nodes {
             return Err(Error::Parse(
-                format!(
-                    "DOCX note/comment expansion exceeded limit of {} nodes",
-                    self.max_expanded_nodes
+                weavon_ast::join_text!(
+                    "DOCX note/comment expansion exceeded limit of ",
+                    self.max_expanded_nodes,
+                    " nodes"
                 )
                 .into_text(),
             )
@@ -366,9 +367,10 @@ impl<'a, 'b> Converter<'a, 'b> {
                 .saturating_add(text.len() as u64);
             if self.expanded_text_bytes_used > self.max_expanded_text_bytes {
                 return Err(Error::Parse(
-                    format!(
-                        "DOCX note/comment expansion exceeded limit of {} text bytes",
-                        self.max_expanded_text_bytes
+                    weavon_ast::join_text!(
+                        "DOCX note/comment expansion exceeded limit of ",
+                        self.max_expanded_text_bytes,
+                        " text bytes"
                     )
                     .into_text(),
                 )

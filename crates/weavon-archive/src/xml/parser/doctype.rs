@@ -132,7 +132,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
                 return Err(XmlError::UnknownEntity {
                     start: XmlPos::at(self.root_input, span.start),
                     end: XmlPos::at(self.root_input, span.end),
-                    name: format!("%{name}").into_text(),
+                    name: weavon_ast::join_text!("%", name).into_text(),
                 });
             }
         }

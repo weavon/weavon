@@ -23,7 +23,7 @@ pub(crate) fn data_uri(mime: &str, bytes: &[u8]) -> Result<String> {
     }
 
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let mut uri = format!("data:{mime}");
+    let mut uri = weavon_ast::join_text!("data:", mime);
     if !mime.contains(';') {
         uri.push_str(";charset=utf-8");
     }

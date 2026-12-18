@@ -194,7 +194,8 @@ pub fn native_format_spec(spec: &str) -> Option<FormatSpec> {
                 .is_some_and(|rest| rest.is_empty() || rest.starts_with(['+', '-']))
         })
         .max_by_key(|name| name.len())?;
-    let changes = FormatSpec::parse(&format!("markdown{}", &lower[name.len()..])).changes;
+    let changes =
+        FormatSpec::parse(&weavon_ast::join_text!("markdown", &lower[name.len()..])).changes;
     Some(FormatSpec {
         name: text_from(name),
         changes,

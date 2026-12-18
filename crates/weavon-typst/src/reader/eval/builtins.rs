@@ -27,7 +27,10 @@ impl<'a> Evaluator<'a, '_> {
                 "*" => number(a * b),
                 "/" if !float && unit.is_empty() && b == 0. => {
                     return Err(self
-                        .fail(pos, &format!("Can't / VInteger {a} and VInteger {b}"))
+                        .fail(
+                            pos,
+                            &weavon_ast::join_text!("Can't / VInteger ", a, " and VInteger ", b),
+                        )
                         .into());
                 }
                 "/" if unit.is_empty() && (a / b).fract() != 0. => Value::Float(a / b),

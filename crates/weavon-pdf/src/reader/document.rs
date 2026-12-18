@@ -108,8 +108,12 @@ pub(crate) struct Page {
 #[cold]
 #[inline(never)]
 fn limit_error() -> BoxError {
-    parse_error(format!(
-        "a stream decodes to more than {MAX_STREAM} bytes, or all streams to more than {MAX_DECODED} bytes"
+    parse_error(weavon_ast::join_text!(
+        "a stream decodes to more than ",
+        MAX_STREAM,
+        " bytes, or all streams to more than ",
+        MAX_DECODED,
+        " bytes"
     ))
 }
 
@@ -219,9 +223,10 @@ impl<'a> Document<'a> {
     fn open_raw_input(input: Input<'a>, context: &'a Context) -> Result<Self> {
         let len = input.len();
         if len as u64 > context.limits.max_input_size || len > MAX_INPUT {
-            return Err(parse_error(format!(
-                "the input exceeds {} bytes",
-                context.limits.max_input_size.min(MAX_INPUT as u64)
+            return Err(parse_error(weavon_ast::join_text!(
+                "the input exceeds ",
+                context.limits.max_input_size.min(MAX_INPUT as u64),
+                " bytes"
             )));
         }
         let head = input.window(0, 1024)?;
@@ -333,9 +338,10 @@ impl<'a> Document<'a> {
     /// Returns an error when the object parser has used its work.
     fn check_lexed(&self) -> Result<()> {
         if self.lexed > self.lex_limit() {
-            return Err(parse_error(format!(
-                "the objects need more parse work than {} times the file size",
-                LEX_FACTOR
+            return Err(parse_error(weavon_ast::join_text!(
+                "the objects need more parse work than ",
+                LEX_FACTOR,
+                " times the file size"
             )));
         }
         Ok(())
@@ -357,15 +363,21 @@ impl<'a> Document<'a> {
             return cached.clone();
         }
         if self.resolving.contains(&id) {
-            return Err(parse_error(format!("object {id} refers to itself")));
+            return Err(parse_error(weavon_ast::join_text!(
+                "object ",
+                id,
+                " refers to itself"
+            )));
         }
         let Some(entry) = self.entries.get(id) else {
             return Ok(Object::Null);
         };
         self.loaded += 1;
         if self.loaded > MAX_OBJECTS {
-            return Err(parse_error(format!(
-                "the file has more than {MAX_OBJECTS} indirect objects"
+            return Err(parse_error(weavon_ast::join_text!(
+                "the file has more than ",
+                MAX_OBJECTS,
+                " indirect objects"
             )));
         }
         if self.resolving.len() >= 32 {
@@ -790,8 +802,10 @@ impl<'a> Document<'a> {
             self.check_deadline()?;
             nodes += 1;
             if depth > MAX_PAGE_DEPTH {
-                return Err(parse_error(format!(
-                    "the page tree is deeper than {MAX_PAGE_DEPTH} levels"
+                return Err(parse_error(weavon_ast::join_text!(
+                    "the page tree is deeper than ",
+                    MAX_PAGE_DEPTH,
+                    " levels"
                 )));
             }
             let id = node.ref_id();
@@ -839,8 +853,10 @@ impl<'a> Document<'a> {
                     }
                 };
                 if nodes + stack.len() + kids.len() > MAX_PAGE_NODES {
-                    return Err(parse_error(format!(
-                        "the page tree has more than {MAX_PAGE_NODES} nodes"
+                    return Err(parse_error(weavon_ast::join_text!(
+                        "the page tree has more than ",
+                        MAX_PAGE_NODES,
+                        " nodes"
                     )));
                 }
                 let mut inherited = inherited;
@@ -851,8 +867,10 @@ impl<'a> Document<'a> {
                 continue;
             }
             if leaves >= MAX_PAGES {
-                return Err(parse_error(format!(
-                    "the document has more than {MAX_PAGES} pages"
+                return Err(parse_error(weavon_ast::join_text!(
+                    "the document has more than ",
+                    MAX_PAGES,
+                    " pages"
                 )));
             }
             leaves += 1;

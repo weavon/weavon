@@ -179,7 +179,10 @@ fn decode_gif_image(
     };
     pos += 1;
     if !(2..=8).contains(&min_code_size) {
-        return skip(format!("invalid GIF LZW code size {min_code_size}"));
+        return skip(weavon_ast::join_text!(
+            "invalid GIF LZW code size ",
+            min_code_size
+        ));
     }
     let expected_pixels = img_w.saturating_mul(img_h);
     if expected_pixels == 0 || expected_pixels > MAX_INPUT_PIXELS {

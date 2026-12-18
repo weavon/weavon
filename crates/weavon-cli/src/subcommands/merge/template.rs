@@ -810,7 +810,7 @@ fn auto_slug(row: &MergeRow, defaults: Option<&MergeRow>, index: usize) -> Strin
             }
         }
     }
-    format!("row-{index}")
+    weavon::ast::join_text!("row-", index)
 }
 
 #[cfg(test)]

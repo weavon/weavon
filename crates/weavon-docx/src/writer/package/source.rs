@@ -649,7 +649,7 @@ impl PackageUpdate<'_> {
                         .max()
                         .map_or(1, |id| id.saturating_add(1));
                     let rel = Relationship {
-                        id: format!("rId{next_id}").into_text(),
+                        id: weavon_ast::join_text!("rId", next_id).into_text(),
                         kind: CORE_REL_KIND.into_text(),
                         target: core.to_owned().into_text(),
                         external: false,

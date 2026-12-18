@@ -195,9 +195,9 @@ impl Tags {
     }
 
     fn open(&self, local: &str) -> String {
-        let mut tag = format!("<{}", self.name(local));
+        let mut tag = weavon_ast::join_text!("<", self.name(local));
         if let Some(uri) = &self.declared_uri {
-            tag.push_str(&format!(" xmlns:{}=\"", self.prefix));
+            tag.push_str(&weavon_ast::join_text!(" xmlns:", self.prefix, "=\""));
             escape_xml_attr(uri, &mut tag);
             tag.push('"');
         }
@@ -209,11 +209,11 @@ impl Tags {
     }
 
     fn empty(&self, local: &str) -> String {
-        format!("{}/>", self.open(local))
+        weavon_ast::join_text!(self.open(local), "/>")
     }
 
     fn end(&self, local: &str) -> String {
-        format!("</{}>", self.name(local))
+        weavon_ast::join_text!("</", self.name(local), ">")
     }
 }
 

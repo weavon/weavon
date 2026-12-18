@@ -105,9 +105,10 @@ impl ErDiagram {
             return Ok(idx);
         }
         if self.entities.len() >= self.limits.max_nodes {
-            return Err(format!(
-                "the diagram has more than {} entities (the node limit)",
-                self.limits.max_nodes
+            return Err(weavon_ast::join_text!(
+                "the diagram has more than ",
+                self.limits.max_nodes,
+                " entities (the node limit)"
             )
             .into());
         }
@@ -190,9 +191,10 @@ pub(crate) fn render_er(
         // cardinality tokens `o{` and `|{` contain `{`).
         if let Some(rel) = parse_relation(&mut diagram, line).map_err(fail)? {
             if diagram.relations.len() >= limits.max_edges {
-                return Err(format!(
-                    "the diagram has more than {} relationships (the edge limit)",
-                    limits.max_edges
+                return Err(weavon_ast::join_text!(
+                    "the diagram has more than ",
+                    limits.max_edges,
+                    " relationships (the edge limit)"
                 )
                 .into());
             }
@@ -229,7 +231,9 @@ pub(crate) fn render_er(
             diagram.entity(id, alias).map_err(fail)?;
         } else {
             let shown: String = line.chars().take(28).collect();
-            return Err(fail(format!("cannot read ER statement '{shown}'").into()));
+            return Err(fail(
+                weavon_ast::join_text!("cannot read ER statement '", shown, "'").into(),
+            ));
         }
     }
 

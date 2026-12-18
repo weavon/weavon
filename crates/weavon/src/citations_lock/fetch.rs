@@ -62,17 +62,16 @@ fn fetch_body(url: &str, accept: &str, context: &mut Context) -> Result<Vec<u8>>
     if !response.is_success() {
         return Err(Error::Http {
             url: tf(url),
-            message: weavon_core::shared::text_owned(format!(
-                "the server gives the HTTP status {}",
+            message: weavon_core::shared::text_owned(weavon_ast::join_text!(
+                "the server gives the HTTP status ",
                 response.status
             )),
         });
     }
     if response.body.len() > limit {
-        return Err(Error::Parse(weavon_core::shared::text_owned(format!(
-            "{}: the reply has more than {} bytes",
-            url, limit
-        ))));
+        return Err(Error::Parse(weavon_core::shared::text_owned(
+            weavon_ast::join_text!(url, ": the reply has more than ", limit, " bytes"),
+        )));
     }
     Ok(response.body)
 }
@@ -87,7 +86,8 @@ pub(super) fn fetch_entry(
     let url = fetch_url(scheme, id);
     let body = fetch_body(&url, accept(scheme), context)?;
     let text = String::from_utf8_lossy(&body);
-    let invalid = |message: &str| Error::Parse(format!("{}: {}", url, message).into_text());
+    let invalid =
+        |message: &str| Error::Parse(weavon_ast::join_text!(url, ": ", message).into_text());
     let mut entry = weavon_ast::match_name! { scheme,
         "doi" => {
             let tape = parse_value(&text, MAX_JSON_DEPTH).map_err(|e| invalid(&e.to_string()))?;
@@ -208,7 +208,7 @@ pub(super) fn parse_arxiv(key: &str, xml: &str) -> Option<LockEntry> {
 
 /// Returns the content of the first element with the name, or `None`.
 fn element<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
-    let open = format!("<{}", name);
+    let open = weavon_ast::join_text!("<", name);
     let mut rest = xml;
     loop {
         let (_, after) = rest.split_once(&open)?;
@@ -218,7 +218,7 @@ fn element<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
             if tag_attrs.ends_with('/') {
                 return Some("");
             }
-            let close = format!("</{}>", name);
+            let close = weavon_ast::join_text!("</", name, ">");
             let (inner, _) = content.split_once(&close)?;
             return Some(inner);
         }
@@ -291,7 +291,7 @@ pub(super) fn parse_open_library(
     let get = |name: &str| root.lookup(name).and_then(|v| scalar_text(&v));
     let mut title = get("title").unwrap_or_default();
     if let Some(subtitle) = get("subtitle") {
-        title = format!("{}: {}", title, subtitle);
+        title = weavon_ast::join_text!(title, ": ", subtitle);
     }
     let mut author_keys: Vec<String> = Vec::new();
     if let Some(list) = root.lookup("authors") {
@@ -304,9 +304,11 @@ pub(super) fn parse_open_library(
                 && !author_keys.contains(&key)
             {
                 if author_keys.len() == MAX_AUTHOR_LOOKUPS {
-                    return Err(format!(
-                        "the record has more than {} authors, and the resolver fetches at most {}",
-                        MAX_AUTHOR_LOOKUPS, MAX_AUTHOR_LOOKUPS
+                    return Err(weavon_ast::join_text!(
+                        "the record has more than ",
+                        MAX_AUTHOR_LOOKUPS,
+                        " authors, and the resolver fetches at most ",
+                        MAX_AUTHOR_LOOKUPS
                     ));
                 }
                 author_keys.push(key);

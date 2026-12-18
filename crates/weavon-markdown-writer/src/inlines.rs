@@ -101,13 +101,13 @@ impl W<'_> {
                     .replace('\n', "&#10;")
                     .replace('\r', "&#13;")
                     .replace('\t', "&#9;");
-                parts.push(format!("id=\"{value}\""));
+                parts.push(weavon_ast::join_text!("id=\"", value, "\""));
             } else {
-                parts.push(format!("#{id}"));
+                parts.push(weavon_ast::join_text!("#", id));
             }
         }
         for class in attr.classes.iter().filter(|class| !class.is_empty()) {
-            parts.push(format!(".{class}"));
+            parts.push(weavon_ast::join_text!(".", class));
         }
         for (key, value) in &attr.attributes {
             parts.push(format!(
@@ -292,7 +292,7 @@ impl W<'_> {
             && escaped.ends_with('!')
         {
             let prefix = escaped.at(..escaped.len() - 1);
-            escaped = format!("{prefix}\\!").into_text();
+            escaped = weavon_ast::join_text!(prefix, "\\!").into_text();
         }
         literal(escaped)
     }
@@ -512,7 +512,7 @@ impl W<'_> {
             return std::borrow::Cow::Borrowed(attr);
         }
         let mut out = attr.clone();
-        out.id = format!("{}{}", self.opts.identifier_prefix, attr.id).into_text();
+        out.id = weavon_ast::join_text!(self.opts.identifier_prefix, attr.id).into_text();
         std::borrow::Cow::Owned(out)
     }
 
@@ -566,7 +566,7 @@ impl W<'_> {
                     + literal("```")
                     + blankline()
             } else {
-                literal(format!("`{text}`$"))
+                literal(weavon_ast::join_text!("`", text, "`$"))
             });
         }
         let text = if display { text } else { text.trim() };
@@ -584,13 +584,23 @@ impl W<'_> {
                 let text = text.trim_matches('\n');
                 cr() + literal("``` math") + cr() + literal(text) + cr() + literal("```") + cr()
             }
-            (Some(Extension::TexMathGfm), false) => literal(format!("$`{text}`$")),
-            (Some(Extension::TexMathDollars), true) => literal(format!("$${text}$$")),
-            (Some(Extension::TexMathDollars), false) => literal(format!("${text}$")),
-            (Some(Extension::TexMathSingleBackslash), true) => literal(format!("\\[{text}\\]")),
-            (Some(Extension::TexMathSingleBackslash), false) => literal(format!("\\({text}\\)")),
-            (Some(_), true) => literal(format!("\\\\[{text}\\\\]")),
-            (Some(_), false) => literal(format!("\\\\({text}\\\\)")),
+            (Some(Extension::TexMathGfm), false) => {
+                literal(weavon_ast::join_text!("$`", text, "`$"))
+            }
+            (Some(Extension::TexMathDollars), true) => {
+                literal(weavon_ast::join_text!("$$", text, "$$"))
+            }
+            (Some(Extension::TexMathDollars), false) => {
+                literal(weavon_ast::join_text!("$", text, "$"))
+            }
+            (Some(Extension::TexMathSingleBackslash), true) => {
+                literal(weavon_ast::join_text!("\\[", text, "\\]"))
+            }
+            (Some(Extension::TexMathSingleBackslash), false) => {
+                literal(weavon_ast::join_text!("\\(", text, "\\)"))
+            }
+            (Some(_), true) => literal(weavon_ast::join_text!("\\\\[", text, "\\\\]")),
+            (Some(_), false) => literal(weavon_ast::join_text!("\\\\(", text, "\\\\)")),
         })
     }
 
@@ -848,7 +858,7 @@ impl W<'_> {
             if self.has(Extension::Emoji)
                 && let Some(name) = attr.get("data-emoji")
             {
-                return Ok(literal(format!(":{name}:")));
+                return Ok(literal(weavon_ast::join_text!(":", name, ":")));
             }
             return self.inline_list(content, false);
         }

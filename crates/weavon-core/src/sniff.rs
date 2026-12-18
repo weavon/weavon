@@ -30,7 +30,7 @@ pub fn input_not_text_error(name: &str) -> Error {
     let source: Text = if name.is_empty() {
         text_from("stdin")
     } else {
-        format!("file '{name}'").into_text()
+        weavon_ast::join_text!("file '", name, "'").into_text()
     };
     Error::InputNotText(source)
 }

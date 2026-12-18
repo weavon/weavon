@@ -372,7 +372,7 @@ pub(super) fn translated_notes_title(lang: &str, context: &mut Context) -> Optio
     let mut candidates: Vec<String> = Vec::with_capacity(4);
     candidates.push(norm.clone());
     if let Some(sc) = script {
-        candidates.push(format!("{base}-{sc}"));
+        candidates.push(weavon_ast::join_text!(base, "-", sc));
     } else if base.eq_ignore_ascii_case("zh") {
         let likely = match region {
             Some(r)
@@ -565,8 +565,10 @@ pub(super) fn warn_help_str(context: &mut Context, code: &str, message: &str, he
 #[cold]
 #[inline(never)]
 pub(super) fn invalid_max_pages_err() -> crate::BoxError {
-    pdf_err(format!(
-        "Invalid pdf-max-pages value: expected an integer from 1 to {MAX_EMBEDDED_MAX_PAGES}."
+    pdf_err(weavon_ast::join_text!(
+        "Invalid pdf-max-pages value: expected an integer from 1 to ",
+        MAX_EMBEDDED_MAX_PAGES,
+        "."
     ))
 }
 
@@ -574,8 +576,12 @@ pub(super) fn invalid_max_pages_err() -> crate::BoxError {
 pub(super) fn parse_pdf_max_pages(raw: &str) -> PdfResult<usize> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(pdf_err(format!(
-            "Invalid pdf-max-pages value '{trimmed}': expected an integer from 1 to {MAX_EMBEDDED_MAX_PAGES}."
+        return Err(pdf_err(weavon_ast::join_text!(
+            "Invalid pdf-max-pages value '",
+            trimmed,
+            "': expected an integer from 1 to ",
+            MAX_EMBEDDED_MAX_PAGES,
+            "."
         )));
     }
     trimmed
@@ -583,8 +589,12 @@ pub(super) fn parse_pdf_max_pages(raw: &str) -> PdfResult<usize> {
         .ok()
         .filter(|pages| (1..=MAX_EMBEDDED_MAX_PAGES).contains(pages))
         .ok_or_else(|| {
-            pdf_err(format!(
-                "Invalid pdf-max-pages value '{trimmed}': must be from 1 to {MAX_EMBEDDED_MAX_PAGES}."
+            pdf_err(weavon_ast::join_text!(
+                "Invalid pdf-max-pages value '",
+                trimmed,
+                "': must be from 1 to ",
+                MAX_EMBEDDED_MAX_PAGES,
+                "."
             ))
         })
 }
@@ -608,8 +618,12 @@ pub(super) fn parse_pdf_max_image_mib_val(value: &Val) -> PdfResult<u64> {
         .and_then(|text| text.parse::<u64>().ok())
         .filter(|mib| (1..=MAX_IMAGE_MIB).contains(mib))
         .ok_or_else(|| {
-            pdf_err(format!(
-                "Invalid pdf-max-image-mib value '{trimmed}': expected a whole number of MiB from 1 to {MAX_IMAGE_MIB}."
+            pdf_err(weavon_ast::join_text!(
+                "Invalid pdf-max-image-mib value '",
+                trimmed,
+                "': expected a whole number of MiB from 1 to ",
+                MAX_IMAGE_MIB,
+                "."
             ))
         })
 }

@@ -187,7 +187,11 @@ impl std::error::Error for WasmError {}
 #[cold]
 #[inline(never)]
 pub(crate) fn limit_error(what: &str, limit: u64) -> WasmError {
-    WasmError::Limit(format!("{what} exceeds the limit of {limit}"))
+    WasmError::Limit(weavon_ast::join_text!(
+        what,
+        " exceeds the limit of ",
+        limit
+    ))
 }
 
 /// The number of work units between two checks of the cancel token and the
@@ -293,7 +297,11 @@ fn detect(module: &decode::Module<'_>) -> std::result::Result<Abi, WasmError> {
     let optional =
         |name: &str, params: &[decode::ValType], signature: &str| match typed(name, params, &[]) {
             Some(Some(func)) => Ok(Some(func)),
-            Some(None) => Err(WasmError::Abi(format!("{name} must have type {signature}"))),
+            Some(None) => Err(WasmError::Abi(weavon_ast::join_text!(
+                name,
+                " must have type ",
+                signature
+            ))),
             None => Ok(None),
         };
     if let Some(run) = typed("weavon_filter_run", &[I32, I32], &[I64]) {
@@ -363,7 +371,7 @@ fn run(
         Ok(None) => Ok(0),
         Err(WasmError::Exit(code)) => Ok(code),
         Err(WasmError::Trap(message)) if instance.memory_limit_hit => Err(WasmError::Limit(
-            format!("{message}; memory.grow failed at the memory limit"),
+            weavon_ast::join_text!(message, "; memory.grow failed at the memory limit"),
         )),
         Err(error) => Err(error),
     }

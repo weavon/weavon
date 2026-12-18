@@ -137,11 +137,15 @@ fn bits(table: &[(&str, u8)], value: &str) -> Option<u8> {
 }
 
 fn parse_checks(value: &str) -> CliResult<u8> {
-    bits(&CHECKS, value).ok_or_else(|| {
-        option_error(format!(
-            "weavon check: unknown --checks value '{value}'. Give a comma list of lint, audit, fonts, pdf and injection."
-        ))
-    }).map_err(Into::into)
+    bits(&CHECKS, value)
+        .ok_or_else(|| {
+            option_error(weavon::ast::join_text!(
+                "weavon check: unknown --checks value '",
+                value,
+                "'. Give a comma list of lint, audit, fonts, pdf and injection."
+            ))
+        })
+        .map_err(Into::into)
 }
 
 #[inline(never)]
@@ -326,7 +330,7 @@ fn pdf_findings(bytes: &[u8]) -> Vec<Diagnostic> {
         for check in report.checks {
             if !check.passed {
                 findings.push(Diagnostic::warning(
-                    format!("W_PDF_CHECK_{}", check.id.to_ascii_uppercase()),
+                    weavon::ast::join_text!("W_PDF_CHECK_", check.id.to_ascii_uppercase()),
                     format!("{} ({}): {}", standard.as_str(), check.id, check.message),
                 ));
             }
@@ -370,7 +374,9 @@ pub(super) fn convert(mut settings: Settings, input: String) -> CliResult<Conver
             })
         })
         .map_err(|error| {
-            Error::ShouldNeverHappen(format!("The check thread: {error}").into_text())
+            Error::ShouldNeverHappen(
+                weavon::ast::join_text!("The check thread: ", error).into_text(),
+            )
         })?;
     thread
         .join()

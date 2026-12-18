@@ -276,7 +276,7 @@ fn get_rule(
         },
         "DetectSpaces" => Matcher::DetectSpaces,
         "DetectIdentifier" => Matcher::DetectIdentifier,
-        other => return Err(format!("Unknown element {other}")),
+        other => return Err(weavon_ast::join_text!("Unknown element ", other)),
     };
     let attr_name = if attribute.is_empty() {
         context_attribute

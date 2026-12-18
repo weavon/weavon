@@ -66,7 +66,7 @@ pub(crate) fn validate_archive_entry_path(name: &str) -> Result<()> {
         || name.contains('\0')
     {
         return Err(Error::Parse(
-            format!("unsafe archive entry path '{name}'").into_text(),
+            weavon_ast::join_text!("unsafe archive entry path '", name, "'").into_text(),
         ));
     }
     let trimmed = name.trim_end_matches('/');
@@ -81,7 +81,7 @@ pub(crate) fn validate_archive_entry_path(name: &str) -> Result<()> {
             || segment.bytes().any(|b| b < 0x20 || b == 0x7f)
         {
             return Err(Error::Parse(
-                format!("unsafe archive entry path '{name}'").into_text(),
+                weavon_ast::join_text!("unsafe archive entry path '", name, "'").into_text(),
             ));
         }
     }
@@ -136,8 +136,9 @@ pub(crate) fn unpack_zip_entries(
     archive_limits.max_total = archive_limits.max_total.min(budget.remaining_bytes);
     archive_limits.max_entries = archive_limits.max_entries.min(budget.remaining_entries);
 
-    let mut archive = Archive::open(bytes, archive_limits)
-        .map_err(|err| Error::Parse(format!("invalid archive: {err}").into_text()))?;
+    let mut archive = Archive::open(bytes, archive_limits).map_err(|err| {
+        Error::Parse(weavon_ast::join_text!("invalid archive: ", err).into_text())
+    })?;
 
     let names: Vec<String> = archive
         .entry_names()
@@ -162,7 +163,11 @@ pub(crate) fn unpack_zip_entries(
         }
         let data = archive
             .read(&name)
-            .map_err(|err| Error::Parse(format!("archive entry '{name}': {err}").into_text()))?
+            .map_err(|err| {
+                Error::Parse(
+                    weavon_ast::join_text!("archive entry '", name, "': ", err).into_text(),
+                )
+            })?
             .unwrap_or_default();
         let data_len = data.len() as u64;
         if data_len > budget.remaining_bytes {
@@ -175,7 +180,7 @@ pub(crate) fn unpack_zip_entries(
         let full_path = if prefix.is_empty() {
             name.clone()
         } else {
-            format!("{prefix}/{name}")
+            weavon_ast::join_text!(prefix, "/", name)
         };
 
         if name.to_ascii_lowercase().ends_with(".zip") && is_zip_bytes(&data) {
@@ -256,8 +261,10 @@ pub(crate) fn resolve_virtual_path(base_dir: &str, rel: &str) -> Option<String> 
 pub(crate) fn warn_escaping_archive_image(context: &mut Context, raw_url: &str) {
     context.emit_diagnostic(Diagnostic::warning(
         "unsafe-archive-image-path",
-        format!(
-            "archive image URL '{raw_url}' escapes archive root and was cleared to prevent host filesystem reads"
+        weavon_ast::join_text!(
+            "archive image URL '",
+            raw_url,
+            "' escapes archive root and was cleared to prevent host filesystem reads"
         ),
     ));
 }
@@ -284,7 +291,7 @@ pub(crate) fn make_callout_block(
     mut extra_classes: Vec<Text>,
     body: Vec<Block>,
 ) -> Block {
-    let kind_class = Text::from(format!("callout-{}", kind.as_str()));
+    let kind_class = Text::from(weavon_ast::join_text!("callout-", kind.as_str()));
     if !extra_classes.contains(&kind_class) {
         extra_classes.insert(0, kind_class);
     }
@@ -318,8 +325,8 @@ pub(crate) fn store_dedup_media(
 
     let slug = slugify(clean_stem);
     let make_path = |base: &str| match &safe_ext {
-        Some(ext) => format!("media/{base}.{ext}"),
-        None => format!("media/{base}"),
+        Some(ext) => weavon_ast::join_text!("media/", base, ".", ext),
+        None => weavon_ast::join_text!("media/", base),
     };
     let is_taken = |cand: &str, used: &HashSet<String>, ctx: &Context| {
         !is_safe_media_path(cand) || used.contains(cand) || ctx.media.get(cand).is_some()
@@ -327,13 +334,13 @@ pub(crate) fn store_dedup_media(
     let mut candidate = make_path(&slug);
     if is_taken(&candidate, used_keys, context) {
         let short_hash = digest.get(..12.min(digest.len())).unwrap_or(&digest);
-        candidate = make_path(&format!("{slug}-{short_hash}"));
+        candidate = make_path(&weavon_ast::join_text!(slug, "-", short_hash));
         if is_taken(&candidate, used_keys, context) {
             let h16 = digest.get(..16.min(digest.len())).unwrap_or(&digest);
             candidate = make_path(h16);
             let mut suffix = 1usize;
             while is_taken(&candidate, used_keys, context) {
-                candidate = make_path(&format!("{h16}-{suffix}"));
+                candidate = make_path(&weavon_ast::join_text!(h16, "-", suffix));
                 suffix += 1;
             }
         }
@@ -413,7 +420,7 @@ impl SlugPool {
         loop {
             let n = *counter;
             *counter = n + 1;
-            let candidate = format!("{base}-{n}");
+            let candidate = weavon_ast::join_text!(base, "-", n);
             if self.used.insert(candidate.clone()) {
                 return candidate;
             }

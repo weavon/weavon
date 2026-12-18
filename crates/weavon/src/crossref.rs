@@ -218,10 +218,10 @@ pub fn crossref_cache_key(
         .field_bool("number_sections", options.number_sections)
         .field_str("eq_template", &words.eq_template);
     for (idx, title) in words.titles.iter().enumerate() {
-        builder = builder.field_str(&format!("title_{idx}"), title);
+        builder = builder.field_str(&weavon_ast::join_text!("title_", idx), title);
     }
     for (idx, prefix) in words.prefixes.iter().enumerate() {
-        builder = builder.field_str(&format!("prefix_{idx}"), prefix);
+        builder = builder.field_str(&weavon_ast::join_text!("prefix_", idx), prefix);
     }
     if let Some(extra) = extra_dep_hash {
         builder = builder.field_str("extra_deps", extra);
@@ -341,7 +341,7 @@ pub fn resolve_crossrefs_with_cache(
         context.emit_diagnostic(
             Diagnostic::warning(
                 "W_CROSSREF_UNRESOLVED",
-                format!("the cross-reference @{id} has no target"),
+                weavon_ast::join_text!("the cross-reference @", id, " has no target"),
             )
             .with_help(format!(
                 "add the label {{#{id}}} to a figure, table, equation, listing or heading"
@@ -385,7 +385,7 @@ impl Numbering<'_> {
             Kind::Section => {}
         }
         if self.options.chapters && self.chapter > 0 {
-            format!("{}.{}", self.chapter, counter)
+            weavon_ast::join_text!(self.chapter, ".", counter)
         } else {
             counter.to_string()
         }
@@ -435,7 +435,7 @@ impl Numbering<'_> {
                 if let Some(id) = id {
                     let number = self.next_for(Kind::Figure, &id);
                     let title = self.words.titles[Kind::Figure.index()].clone();
-                    prepend_caption(caption, &format!("{title} {number}:"));
+                    prepend_caption(caption, &weavon_ast::join_text!(title, " ", number, ":"));
                     self.add(&id, Kind::Figure, number, String::new());
                 }
             }
@@ -447,7 +447,7 @@ impl Numbering<'_> {
                     let id = attr.id.clone();
                     let number = self.next_for(Kind::Figure, &id);
                     let title = self.words.titles[Kind::Figure.index()].clone();
-                    prepend_inlines(alt, &format!("{title} {number}:"));
+                    prepend_inlines(alt, &weavon_ast::join_text!(title, " ", number, ":"));
                     self.add(&id, Kind::Figure, number, String::new());
                 } else {
                     self.equations(inlines);
@@ -460,7 +460,10 @@ impl Numbering<'_> {
                     let id = table.attr.id.clone();
                     let number = self.next_for(Kind::Table, &id);
                     let title = self.words.titles[Kind::Table.index()].clone();
-                    prepend_caption(&mut table.caption, &format!("{title} {number}:"));
+                    prepend_caption(
+                        &mut table.caption,
+                        &weavon_ast::join_text!(title, " ", number, ":"),
+                    );
                     self.add(&id, Kind::Table, number, String::new());
                 }
             }
@@ -473,7 +476,10 @@ impl Numbering<'_> {
                     let id = attr.id.clone();
                     let number = self.next_for(Kind::Table, &id);
                     let title = self.words.titles[Kind::Table.index()].clone();
-                    prepend_caption(&mut table.caption, &format!("{title} {number}:"));
+                    prepend_caption(
+                        &mut table.caption,
+                        &weavon_ast::join_text!(title, " ", number, ":"),
+                    );
                     self.add(&id, Kind::Table, number, String::new());
                     return None;
                 }
@@ -876,7 +882,7 @@ impl Resolver<'_> {
         out.push(Inline::link(
             Attr::default(),
             vec![Inline::Str(text.into_text())],
-            Target::new(format!("#{target}"), ""),
+            Target::new(weavon_ast::join_text!("#", target), ""),
         ));
         out.extend(citation.suffix.iter().cloned());
         Some(out)

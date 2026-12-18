@@ -197,7 +197,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                     return Err(self.error_at(&tok, "unexpected macro parameter"));
                 }
                 if self.group_level > 0 {
-                    return Err(self.error_at(&tok, &format!("unexpected #{n}")));
+                    return Err(self.error_at(&tok, &weavon_ast::join_text!("unexpected #", n)));
                 }
                 return Err(self.unexpected());
             }

@@ -157,7 +157,7 @@ impl Width {
         let sign = if self.negative { "-" } else { "" };
         let em = self.em();
         if em.is_infinite() {
-            return format!("{sign}Infinityem");
+            return weavon_ast::join_text!(sign, "Infinityem");
         }
         let shortest = em.to_string();
         let (whole, fraction) = shortest.split_once('.').unwrap_or((shortest.as_str(), ""));

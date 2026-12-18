@@ -252,8 +252,13 @@ impl Html<'_> {
                 {
                     let percent = (total_width * 100.0).floor() as i64;
                     let mut attr = table.attr.clone();
-                    attr.attributes
-                        .insert(0, ("style".into(), format!("width:{percent}%;").into()));
+                    attr.attributes.insert(
+                        0,
+                        (
+                            "style".into(),
+                            weavon_ast::join_text!("width:", percent, "%;").into(),
+                        ),
+                    );
                     w.attrs(&attr)
                 } else {
                     w.attrs(&table.attr)
@@ -310,7 +315,7 @@ impl Html<'_> {
                     } else {
                         let percent = format!("{floored:.0}%");
                         if html5 {
-                            let style = format!("width: {percent}");
+                            let style = weavon_ast::join_text!("width: ", percent);
                             self.void_str("col", &[("style", style.as_str())]);
                         } else {
                             self.void_str("col", &[("width", percent.as_str())]);
@@ -779,7 +784,7 @@ impl Html<'_> {
             let generated = if self.html5() {
                 (
                     weavon_ast::Text::from("style"),
-                    format!("text-align: {align};").into(),
+                    weavon_ast::join_text!("text-align: ", align, ";").into(),
                 )
             } else {
                 (
@@ -818,7 +823,7 @@ fn merge_alignment(align: &str, style: &str) -> String {
     }
     declarations
         .iter()
-        .map(|(property, value)| format!("{property}: {value};"))
+        .map(|(property, value)| weavon_ast::join_text!(property, ": ", value, ";"))
         .collect::<Vec<_>>()
         .join(" ")
 }

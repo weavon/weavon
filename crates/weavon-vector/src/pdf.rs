@@ -60,7 +60,7 @@ impl GStateTable {
         } else {
             let id = self.entries.len();
             self.entries.push(PdfExtGState {
-                name: format!("GS{}", id + 1),
+                name: weavon_ast::join_text!("GS", id + 1),
                 fill_alpha: f32::from(fq) / 10_000.0,
                 stroke_alpha: f32::from(sq) / 10_000.0,
             });

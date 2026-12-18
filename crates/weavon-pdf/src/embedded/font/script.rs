@@ -224,9 +224,7 @@ impl Script {
     /// The help text of the warning.
     pub(super) fn help_for(self, pack: Option<&'static str>) -> String {
         match pack {
-            Some(pack) => format!(
-                "Run `weavon setup --fonts {pack}`, set `pdf-font` metadata to a local TTF/OTF/TTC, or use `--pdf-engine=lualatex`."
-            ),
+            Some(pack) => weavon_ast::join_text!("Run `weavon setup --fonts ", pack, "`, set `pdf-font` metadata to a local TTF/OTF/TTC, or use `--pdf-engine=lualatex`."),
             None if self == Script::HangulJamo => "Modern decomposed Hangul composes automatically to syllables. For standalone or archaic Hangul Jamo, set `pdf-font` metadata to a local TTF/OTF/TTC with jamo glyphs, or use `--pdf-engine=lualatex`.".to_owned(),
             None => "Set `pdf-font` metadata to a local TTF/OTF/TTC with these characters, or use `--pdf-engine=lualatex`.".to_owned(),
         }

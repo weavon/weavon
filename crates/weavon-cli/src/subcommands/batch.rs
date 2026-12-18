@@ -324,13 +324,15 @@ fn note_summary(
 ) {
     let not_started = total.saturating_sub(done + failed);
     let groups = match not_started {
-        0 => format!("{failed} failed"),
-        _ => format!("{failed} failed, {not_started} not started"),
+        0 => weavon::ast::join_text!(failed, " failed"),
+        _ => weavon::ast::join_text!(failed, " failed, ", not_started, " not started"),
     };
     note(&line(&format!("{done}/{total} {items} ({groups})")));
     if not_started > 0 {
-        note(&format!(
-            "hint: add --keep-going to build the other {items} after a failure"
+        note(&weavon::ast::join_text!(
+            "hint: add --keep-going to build the other ",
+            items,
+            " after a failure"
         ));
     }
 }
@@ -670,9 +672,10 @@ fn tally_book_targets(
             }
             Some(Err(err)) => {
                 failed += 1;
-                note(&format!(
-                    "target {}: {}",
+                note(&weavon::ast::join_text!(
+                    "target ",
                     plan.target.format,
+                    ": ",
                     err.trim_end()
                 ));
             }

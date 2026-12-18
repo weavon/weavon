@@ -254,7 +254,8 @@ pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>, main: &str, r
             continue;
         };
         let background = slide_background(sink, package, name, &root);
-        let site = Site::part(name.as_str()).with_locator(Some(format!("p{}", index + 1)));
+        let site =
+            Site::part(name.as_str()).with_locator(Some(weavon_ast::join_text!("p", index + 1)));
         let hidden_slide = root
             .attr_unqualified("show")
             .is_some_and(|show| matches!(show, "0" | "false"));
@@ -596,7 +597,7 @@ fn list_look(body: &XmlElement, paragraph: &XmlElement) -> Look {
         .and_then(|properties| properties.attr_unqualified("lvl"))
         .and_then(|level| level.parse::<u8>().ok())
         .unwrap_or(0);
-    let name = format!("lvl{}pPr", u16::from(level) + 1);
+    let name = weavon_ast::join_text!("lvl", u16::from(level) + 1, "pPr");
     let defaults = |properties: Option<&XmlElement>| {
         Look::read(properties.and_then(|properties| properties.child_local("defRPr")))
     };

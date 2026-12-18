@@ -497,7 +497,7 @@ pub fn number_display(token: &str) -> Option<String> {
         && point.saturating_sub(length) <= MAX_ZEROS
     {
         let zeros = usize::try_from(point.saturating_sub(length).max(0)).ok()?;
-        let integer = format!("{}{}", &digits[..after_point], "0".repeat(zeros));
+        let integer = weavon::ast::join_text!(&digits[..after_point], "0".repeat(zeros));
         let integer = integer.trim_start_matches('0');
         return Some(match (integer.is_empty(), negative) {
             (true, _) => "0".to_owned(),

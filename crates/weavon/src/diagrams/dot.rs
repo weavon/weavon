@@ -171,7 +171,7 @@ fn tokenize(source: &str) -> crate::StrResult<Vec<Token>> {
             at += 1;
             continue;
         }
-        return Err(format!("unexpected character '{c}'").into());
+        return Err(weavon_ast::join_text!("unexpected character '", c, "'").into());
     }
     Ok(tokens)
 }
@@ -236,7 +236,7 @@ impl Parser {
             self.at += 1;
             Ok(())
         } else {
-            Err(format!("expected '{c}'").into())
+            Err(weavon_ast::join_text!("expected '", c, "'").into())
         }
     }
 

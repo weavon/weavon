@@ -173,7 +173,7 @@ fn replace_breaks_in_inlines(inlines: &mut [Inline], remaining: usize) {
 /// Builds an opening HTML tag `<tag a="1" b="2">` where `<tag` stays joined
 /// to the first attribute and line breaks are allowed before later attributes.
 pub(crate) fn html_open_tag(tag: &str, parts: &[String]) -> Doc {
-    let mut open = literal(format!("<{tag}"));
+    let mut open = literal(weavon_ast::join_text!("<", tag));
     for (index, part) in parts.iter().enumerate() {
         if index == 0 {
             open += literal(" ");
@@ -189,7 +189,11 @@ pub(crate) fn html_open_tag(tag: &str, parts: &[String]) -> Doc {
 fn html_attr_parts_with_class(attr: &Attr, mdx_safe: bool) -> Vec<String> {
     let mut out = Vec::new();
     if !attr.id.is_empty() {
-        out.push(format!("id=\"{}\"", escape_html(&attr.id, Quotes::Double)));
+        out.push(weavon_ast::join_text!(
+            "id=\"",
+            escape_html(&attr.id, Quotes::Double),
+            "\""
+        ));
     }
     if !attr.classes.is_empty() {
         let class_attr = if mdx_safe { "className" } else { "class" };
@@ -202,7 +206,7 @@ fn html_attr_parts_with_class(attr: &Attr, mdx_safe: bool) -> Vec<String> {
         let name = if is_html5_attribute(key) {
             key.to_string()
         } else {
-            format!("data-{key}")
+            weavon_ast::join_text!("data-", key)
         };
         out.push(format!("{name}=\"{}\"", escape_html(value, Quotes::Double)));
     }

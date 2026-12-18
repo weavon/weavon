@@ -104,7 +104,7 @@ pub(crate) fn fetch_page(url: &str, context: &mut Context) -> Result<ClippedPage
     if !response.is_success() {
         return Err(Error::Http {
             url: url.into_text(),
-            message: format!("HTTP error {}", response.status).into_text(),
+            message: weavon::ast::join_text!("HTTP error ", response.status).into_text(),
         });
     }
     let final_url = if response.final_url.is_empty() {
@@ -350,8 +350,10 @@ fn fetch_article_images(
             continue;
         }
         let skipped = if index >= MAX_CLIPPED_IMAGES {
-            Some(format!(
-                "the article has more than {MAX_CLIPPED_IMAGES} images"
+            Some(weavon::ast::join_text!(
+                "the article has more than ",
+                MAX_CLIPPED_IMAGES,
+                " images"
             ))
         } else if budget.bytes_left == 0 {
             Some("the images of the article exceed 64 MiB".to_owned())
@@ -432,7 +434,7 @@ fn fetch_image(
         other => other.to_string(),
     })?;
     if !response.is_success() {
-        return Err(format!("HTTP status {}", response.status));
+        return Err(weavon::ast::join_text!("HTTP status ", response.status));
     }
     if u64::try_from(response.body.len()).unwrap_or(u64::MAX) > request.max_bytes {
         return Err("the image exceeds the clipper limit".into());

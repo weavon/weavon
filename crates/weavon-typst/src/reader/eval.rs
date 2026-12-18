@@ -448,7 +448,7 @@ impl<'a> Value<'a> {
     fn text(&self) -> String {
         match self {
             Self::Bool(b) => b.to_string(),
-            Self::Number(n, unit) => format!("{n}{unit}"),
+            Self::Number(n, unit) => weavon_ast::join_text!(n, unit),
             Self::Float(n) if *n == f64::INFINITY => "Infinity".into(),
             Self::Float(n) if *n == f64::NEG_INFINITY => "-Infinity".into(),
             Self::Float(n) => format!("{n:?}"),

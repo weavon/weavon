@@ -283,7 +283,7 @@ fn append_measurement_factor(out: &mut Inlines, value: &str) {
     } else if exponent.is_some() && base.parse::<f64>().is_ok() {
         let normalized = base.replace('-', "−");
         if let Some(fraction) = normalized.strip_prefix("−.") {
-            out.push_str(&format!("−0.{fraction}"));
+            out.push_str(&weavon_ast::join_text!("−0.", fraction));
         } else {
             if normalized.starts_with('.') {
                 out.push_str("0");

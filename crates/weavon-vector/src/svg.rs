@@ -550,12 +550,12 @@ impl<'a> SvgParser<'a> {
         if let Some(f) = props.get("filter")
             && !f.eq_ignore_ascii_case("none")
         {
-            self.note_unsupported("filter", format!("filter=\"{f}\""));
+            self.note_unsupported("filter", weavon_ast::join_text!("filter=\"", f, "\""));
         }
         if let Some(m) = props.get("mask")
             && !m.eq_ignore_ascii_case("none")
         {
-            self.note_unsupported("mask", format!("mask=\"{m}\""));
+            self.note_unsupported("mask", weavon_ast::join_text!("mask=\"", m, "\""));
         }
 
         // Handle non-rendered container or unsupported element tags.
@@ -589,7 +589,7 @@ impl<'a> SvgParser<'a> {
                     .to_owned();
                 self.note_unsupported(
                     "image",
-                    format!("<image> reference \"{href}\" is not supported"),
+                    weavon_ast::join_text!("<image> reference \"", href, "\" is not supported"),
                 );
                 true
             }

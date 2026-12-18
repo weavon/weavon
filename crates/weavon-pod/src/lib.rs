@@ -90,7 +90,7 @@ fn resolve_section_links(blocks: &mut Vec<Block>, native: bool) {
         {
             let (_, section) = link.0.attributes.remove(index);
             if let Some(id) = ids.get(&section) {
-                link.2.url = format!("#{id}").into();
+                link.2.url = weavon_ast::join_text!("#", id).into();
             }
         }
     });
@@ -487,7 +487,7 @@ impl<'a> Parser<'a> {
         } else {
             self.block(Block::raw_block(
                 Format::new(format),
-                weavon_core::shared::text_owned(format!("{raw}\n")),
+                weavon_core::shared::text_owned(weavon_ast::join_text!(raw, "\n")),
             ));
         }
         Ok(())

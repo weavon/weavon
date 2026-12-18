@@ -657,7 +657,7 @@ impl Html<'_> {
             && !is_html5_attribute(key)
             && !(self.version == Version::Epub3 && key == "epub:type")
         {
-            format!("data-{key}")
+            weavon_ast::join_text!("data-", key)
         } else {
             key.to_owned()
         }
@@ -675,9 +675,9 @@ impl Html<'_> {
     /// Returns the `href` of a link to an identifier in this document.
     pub(crate) fn fragment_href(&self, id: &str) -> String {
         if self.revealjs() {
-            format!("#/{id}")
+            weavon_ast::join_text!("#/", id)
         } else {
-            self.url(&format!("#{}", self.prefixed(id)))
+            self.url(&weavon_ast::join_text!("#", self.prefixed(id)))
         }
     }
 

@@ -304,7 +304,7 @@ fn font_dirs(context: &mut Context) -> Vec<(String, usize)> {
         let mut dirs = vec![(format!("{}/Fonts", windows.trim_end_matches('/')), 1)];
         if let Some(local) = variable(context, "LOCALAPPDATA") {
             dirs.push((
-                format!("{}/Microsoft/Windows/Fonts", local.trim_end_matches('/')),
+                weavon_ast::join_text!(local.trim_end_matches('/'), "/Microsoft/Windows/Fonts"),
                 1,
             ));
         }
@@ -318,7 +318,10 @@ fn font_dirs(context: &mut Context) -> Vec<(String, usize)> {
             ("/Library/Fonts".to_owned(), 1),
         ];
         if let Some(home) = variable(context, "HOME") {
-            dirs.push((format!("{}/Library/Fonts", home.trim_end_matches('/')), 1));
+            dirs.push((
+                weavon_ast::join_text!(home.trim_end_matches('/'), "/Library/Fonts"),
+                1,
+            ));
         }
         dirs
     }
@@ -330,10 +333,13 @@ fn font_dirs(context: &mut Context) -> Vec<(String, usize)> {
         ];
         if let Some(home) = variable(context, "HOME") {
             dirs.push((
-                format!("{}/.local/share/fonts", home.trim_end_matches('/')),
+                weavon_ast::join_text!(home.trim_end_matches('/'), "/.local/share/fonts"),
                 MAX_DEPTH,
             ));
-            dirs.push((format!("{}/.fonts", home.trim_end_matches('/')), MAX_DEPTH));
+            dirs.push((
+                weavon_ast::join_text!(home.trim_end_matches('/'), "/.fonts"),
+                MAX_DEPTH,
+            ));
         }
         dirs
     }
@@ -629,7 +635,7 @@ fn is_font_name(name: &str) -> bool {
 
 /// Joins a folder and an entry name with `/`, the separator of host paths.
 fn join(dir: &str, name: &str) -> String {
-    format!("{}/{}", dir.trim_end_matches('/'), name)
+    weavon_ast::join_text!(dir.trim_end_matches('/'), "/", name)
 }
 
 #[cfg(test)]

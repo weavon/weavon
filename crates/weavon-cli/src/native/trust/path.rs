@@ -250,12 +250,12 @@ fn drive_folder(drive: &str) -> String {
     std::path::absolute(drive)
         .ok()
         .and_then(|folder| folder.to_str().map(str::to_owned))
-        .unwrap_or_else(|| format!("{drive}\\"))
+        .unwrap_or_else(|| weavon::ast::join_text!(drive, "\\"))
 }
 
 /// Another system has no current folder for a drive, so a drive-relative
 /// path starts at the root of the drive.
 #[cfg(not(windows))]
 fn drive_folder(drive: &str) -> String {
-    format!("{drive}\\")
+    weavon::ast::join_text!(drive, "\\")
 }

@@ -218,12 +218,15 @@ pub fn refusal(file: CompoundFile, name: &str) -> Error {
     let subject = if name.is_empty() {
         "The input".to_owned()
     } else {
-        format!("The file '{name}'")
+        weavon_ast::join_text!("The file '", name, "'")
     };
     let (program, format) = office_program(name);
     let message = match file {
-        CompoundFile::Encrypted => format!(
-            "{subject} is encrypted with a password. It is an encrypted OLE compound file, so Weavon cannot read it. Open it in {program} and save it with no password."
+        CompoundFile::Encrypted => weavon_ast::join_text!(
+            subject,
+            " is encrypted with a password. It is an encrypted OLE compound file, so Weavon cannot read it. Open it in ",
+            program,
+            " and save it with no password."
         ),
         CompoundFile::Binary => format!(
             "{subject} is a legacy binary Office file (an OLE compound file), which Weavon does not read. Open it in {program} and save it in the {format} format."

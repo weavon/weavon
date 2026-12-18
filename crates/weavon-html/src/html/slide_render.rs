@@ -20,7 +20,7 @@ impl Html<'_> {
     pub(super) fn revealjs_code_block(&mut self, attr: &Attr, code: &str, extra: &Attrs) {
         let mut attr = attr.clone();
         if let Some(language) = attr.classes.first_mut() {
-            *language = format!("language-{language}").into();
+            *language = weavon_ast::join_text!("language-", language).into();
         }
         if extra.is_empty() {
             self.out.text("<pre>");
@@ -31,7 +31,8 @@ impl Html<'_> {
         self.out.text("<code");
         for (key, value) in self.attrs(&attr) {
             let value = escape_attribute(&value, false);
-            self.out.text(&format!(" {key}=\"{value}\""));
+            self.out
+                .text(&weavon_ast::join_text!(" ", key, "=\"", value, "\""));
         }
         self.out.text(">");
         self.out.open_flush();

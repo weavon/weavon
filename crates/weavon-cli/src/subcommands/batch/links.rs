@@ -82,7 +82,7 @@ pub(super) fn next_unique_heading_id(
     let mut id = base.clone();
     let mut suffix = 1usize;
     while !used_ids.insert(id.clone()) {
-        id = format!("{base}-{suffix}");
+        id = weavon::ast::join_text!(base, "-", suffix);
         suffix += 1;
     }
     (base, id)
@@ -112,7 +112,8 @@ pub(super) fn collect_chapter_anchor(
     }
     ChapterAnchor {
         key: normalize_rel_key(chapter_path, project_dir),
-        anchor: first_heading.unwrap_or_else(|| format!("chapter-{}", chapter_idx + 1)),
+        anchor: first_heading
+            .unwrap_or_else(|| weavon::ast::join_text!("chapter-", chapter_idx + 1)),
         heading_ids,
     }
 }
@@ -144,12 +145,12 @@ pub(super) fn rewrite_book_markdown_links(doc: &mut Pandoc, chapter_anchors: &[C
                     if let Some((_, resolved_id)) =
                         ch.heading_ids.iter().find(|(orig, _)| *orig == frag)
                     {
-                        target.url = format!("#{resolved_id}").into_text();
+                        target.url = weavon::ast::join_text!("#", resolved_id).into_text();
                     } else {
                         target.url = suffix.at(hash_pos..).into_text();
                     }
                 } else {
-                    target.url = format!("#{}", ch.anchor).into_text();
+                    target.url = weavon::ast::join_text!("#", ch.anchor).into_text();
                 }
             } else {
                 let rewritten = format!("{}.html{suffix}", &path_part[..stem_len]);
@@ -187,7 +188,7 @@ pub(super) fn normalize_chapter_image_urls(
             && let Ok(rel) = resolved.strip_prefix(canonical_project_root)
         {
             let slash = slash_path(rel);
-            target.url = format!("{slash}{suffix}").into_text();
+            target.url = weavon::ast::join_text!(slash, suffix).into_text();
         }
     });
 }
@@ -259,7 +260,10 @@ pub(super) fn copy_referenced_local_assets(
                     return;
                 }
                 let rel_url = relative_url_between(out_dir, &real_fallback);
-                (real_fallback, Some(format!("{rel_url}{suffix}")))
+                (
+                    real_fallback,
+                    Some(weavon::ast::join_text!(rel_url, suffix)),
+                )
             }
         };
         if dest == real_src {

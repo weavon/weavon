@@ -937,7 +937,7 @@ fn position(input: &str, byte: usize) -> String {
 
 fn show_name(name: &Name) -> String {
     let maybe = |value: &Option<String>| match value {
-        Some(text) => format!("Just {}", show_string(text)),
+        Some(text) => weavon_ast::join_text!("Just ", show_string(text)),
         None => "Nothing".to_owned(),
     };
     format!(
@@ -954,17 +954,27 @@ fn show_event(event: &ShownEvent) -> String {
             let attributes: Vec<String> = attributes
                 .iter()
                 .map(|(name, value)| {
-                    format!("({},[ContentText {}])", show_name(name), show_string(value))
+                    weavon_ast::join_text!(
+                        "(",
+                        show_name(name),
+                        ",[ContentText ",
+                        show_string(value),
+                        "])"
+                    )
                 })
                 .collect();
-            format!(
-                "EventBeginElement ({}) [{}]",
+            weavon_ast::join_text!(
+                "EventBeginElement (",
                 show_name(name),
-                attributes.join(",")
+                ") [",
+                attributes.join(","),
+                "]"
             )
         }
-        ShownEvent::End(name) => format!("EventEndElement ({})", show_name(name)),
-        ShownEvent::Content(text) => format!("EventContent (ContentText {})", show_string(text)),
+        ShownEvent::End(name) => weavon_ast::join_text!("EventEndElement (", show_name(name), ")"),
+        ShownEvent::Content(text) => {
+            weavon_ast::join_text!("EventContent (ContentText ", show_string(text), ")")
+        }
     }
 }
 

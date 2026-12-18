@@ -277,9 +277,10 @@ impl ArchiveWriter {
             .checked_sub(size)
             .ok_or_else(|| write_error("ZIP input exceeds the uncompressed byte limit"))?;
         if self.names.contains(name) {
-            return Err(write_error(format!(
-                "duplicate ZIP entry name '{}'",
-                String::from_utf8_lossy(name)
+            return Err(write_error(weavon_ast::join_text!(
+                "duplicate ZIP entry name '",
+                String::from_utf8_lossy(name),
+                "'"
             )));
         }
         Ok(remaining)

@@ -76,7 +76,7 @@ fn remove_old_files(folder: &Path, files: &[VaultFile]) -> Result<()> {
                 continue;
             };
             let path = entry.path();
-            if !kept.contains(format!("{owned}/{name}").as_str())
+            if !kept.contains(weavon::ast::join_text!(owned, "/", name).as_str())
                 && entry.file_type().is_ok_and(|kind| kind.is_file())
             {
                 std::fs::remove_file(&path).map_err(|error| {

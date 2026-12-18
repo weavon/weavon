@@ -259,13 +259,13 @@ impl W<'_> {
             return escaped;
         }
         if raw == "-" || raw == "+" {
-            return format!("\\{raw}").into_text();
+            return weavon_ast::join_text!("\\", raw).into_text();
         }
         if raw == "%"
             && self.has(Extension::PandocTitleBlock)
             && self.has(Extension::AllSymbolsEscapable)
         {
-            return format!("\\{escaped}").into_text();
+            return weavon_ast::join_text!("\\", escaped).into_text();
         }
         if alone && let Some(escaped_ex) = escape_example_marker(raw) {
             return escaped_ex;
@@ -281,7 +281,7 @@ impl W<'_> {
                 .is_some_and(|b| matches!(b, b'.' | b')'))
         {
             return match escaped.split_at_checked(9) {
-                Some((digits, suffix)) => format!("{digits}\\{suffix}").into_text(),
+                Some((digits, suffix)) => weavon_ast::join_text!(digits, "\\", suffix).into_text(),
                 None => escaped,
             };
         }
@@ -327,9 +327,9 @@ fn marker_parts(text: &str, loose: bool) -> Option<(bool, &str, char)> {
 pub(crate) fn ordered_marker(text: &str) -> Option<Text> {
     let (open, number, delim) = marker_parts(text, false)?;
     Some(if open {
-        format!("\\({number}\\{delim}").into_text()
+        weavon_ast::join_text!("\\(", number, "\\", delim).into_text()
     } else {
-        format!("{number}\\{delim}").into_text()
+        weavon_ast::join_text!(number, "\\", delim).into_text()
     })
 }
 
@@ -359,7 +359,7 @@ fn escape_example_marker(raw: &str) -> Option<Text> {
         return Some(text_from("@\\)"));
     }
     let label = raw.strip_prefix("(@")?.strip_suffix(')')?;
-    is_example_label(label).then(|| format!("\\(@{label}\\)").into_text())
+    is_example_label(label).then(|| weavon_ast::join_text!("\\(@", label, "\\)").into_text())
 }
 
 /// Returns `true` when `text` is an example list marker `(@label)`, `@.`, or `@)`.

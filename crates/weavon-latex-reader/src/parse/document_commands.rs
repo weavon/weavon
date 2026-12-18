@@ -410,7 +410,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             .bracket_tokens()
             .map_or_else(Text::default, |tokens| self.tokens_text(&tokens));
         let path = self.argument_text()?;
-        let mut attr = code_attributes("lstlisting", &format!("[{options}]")).0;
+        let mut attr = code_attributes("lstlisting", &weavon_ast::join_text!("[", options, "]")).0;
         if attr.classes.is_empty()
             && let Some(class) = listing_extension(&path)
         {

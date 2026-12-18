@@ -98,9 +98,10 @@ fn bool_arg(opt: Opt, value: Option<&str>) -> CliResult<bool> {
     match value.map(str::to_ascii_lowercase).as_deref() {
         None | Some("true") => Ok(true),
         Some("false") => Ok(false),
-        Some(_) => Err(option_error(format!(
-            "Argument of {} must be either true or false",
-            opt.spellings()
+        Some(_) => Err(option_error(weavon::ast::join_text!(
+            "Argument of ",
+            opt.spellings(),
+            " must be either true or false"
         ))),
     }
 }
@@ -167,16 +168,21 @@ fn int_in(value: &str, range: std::ops::RangeInclusive<i64>, message: &str) -> C
 }
 
 fn positive(opt: Opt, value: &str) -> CliResult<i64> {
-    let message = format!(
-        "Argument of --{} must be a number greater than 0",
-        opt.def().first_long()
+    let message = weavon::ast::join_text!(
+        "Argument of --",
+        opt.def().first_long(),
+        " must be a number greater than 0"
     );
     int_in(value, 1..=i64::MAX, &message)
 }
 
 fn deprecated(env: &mut dyn Environment, old: &str, new: &str) {
-    env.warn(&format!(
-        "[WARNING] Deprecated: --{old}. Use {new} instead.\n"
+    env.warn(&weavon::ast::join_text!(
+        "[WARNING] Deprecated: --",
+        old,
+        ". Use ",
+        new,
+        " instead.\n"
     ));
 }
 
@@ -234,12 +240,16 @@ pub(crate) fn math_method_with_mode(text: &str, native: bool) -> Result<HtmlMath
         MATH_SVG | MATH_SVG_ALIAS if native && text == name => HtmlMathMethod::MathSvg,
         _ => {
             let message = if native {
-                format!(
-                    "Unknown math-method '{text}'.  Expected one of: plain, mathml, webtex, mathjax, katex, gladtex, mathsvg, svg."
+                weavon::ast::join_text!(
+                    "Unknown math-method '",
+                    text,
+                    "'.  Expected one of: plain, mathml, webtex, mathjax, katex, gladtex, mathsvg, svg."
                 )
             } else {
-                format!(
-                    "Unknown math-method '{text}'.  Expected one of: plain, mathml, webtex, mathjax, katex, gladtex."
+                weavon::ast::join_text!(
+                    "Unknown math-method '",
+                    text,
+                    "'.  Expected one of: plain, mathml, webtex, mathjax, katex, gladtex."
                 )
             };
             return Err(crate::opt_err(&message));
@@ -531,7 +541,12 @@ fn variable_json(arg: &str) -> CliResult<(String, VarValue)> {
     let (key, value) = match split_key_value(arg) {
         (key, Some(text)) => {
             let json = parse_json(text).map_err(|message| {
-                option_error(format!("Could not parse '{text}' as JSON:\n{message}"))
+                option_error(weavon::ast::join_text!(
+                    "Could not parse '",
+                    text,
+                    "' as JSON:\n",
+                    message
+                ))
             })?;
             (key, VarValue::Json(json))
         }
@@ -783,17 +798,19 @@ fn caption(opt: Opt, arg: &str) -> CliResult<CaptionPosition> {
     match arg {
         "above" => Ok(CaptionPosition::CaptionAbove),
         "below" => Ok(CaptionPosition::CaptionBelow),
-        _ => Err(option_error(format!(
-            "Argument of --{} must be above or below",
-            opt.def().first_long()
+        _ => Err(option_error(weavon::ast::join_text!(
+            "Argument of --",
+            opt.def().first_long(),
+            " must be above or below"
         ))),
     }
 }
 
 fn split_level(opt: Opt, arg: &str) -> CliResult<i64> {
-    let message = format!(
-        "Argument of --{} must be a number between 1 and 6",
-        opt.def().first_long()
+    let message = weavon::ast::join_text!(
+        "Argument of --",
+        opt.def().first_long(),
+        " must be a number between 1 and 6"
     );
     int_in(arg, 1..=6, &message)
 }

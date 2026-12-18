@@ -42,7 +42,12 @@ impl<'a, 'b> Converter<'a, 'b> {
         let max_depth = self.context.limits.max_nesting_depth;
         if field_depth > max_depth {
             return Err(Error::Parse(
-                format!("DOCX field nesting exceeded limit of {max_depth} levels").into_text(),
+                weavon_ast::join_text!(
+                    "DOCX field nesting exceeded limit of ",
+                    max_depth,
+                    " levels"
+                )
+                .into_text(),
             )
             .into());
         }
@@ -60,8 +65,12 @@ impl<'a, 'b> Converter<'a, 'b> {
                 RawInline::FldBegin => {
                     if stack.len() >= max_depth {
                         return Err(Error::Parse(
-                            format!("DOCX field nesting exceeded limit of {max_depth} levels")
-                                .into_text(),
+                            weavon_ast::join_text!(
+                                "DOCX field nesting exceeded limit of ",
+                                max_depth,
+                                " levels"
+                            )
+                            .into_text(),
                         )
                         .into());
                     }
@@ -290,9 +299,9 @@ impl<'a, 'b> Converter<'a, 'b> {
         } else {
             &mut shadow.live_fields
         };
-        let key = format!(
-            "{}-{}",
+        let key = weavon_ast::join_text!(
             if zotero { "zotero" } else { "field" },
+            "-",
             fields.len() + 1
         );
         fields.insert(key.as_str().into_text(), Arc::from(instruction));

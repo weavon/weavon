@@ -325,7 +325,7 @@ fn windows_prefix(path: &str) -> Option<(String, &str, char)> {
         && bytes[1] == b':'
         && matches!(bytes[2], b'\\' | b'/')
     {
-        let prefix = format!("{}:/", char::from(bytes[0]));
+        let prefix = weavon_ast::join_text!(char::from(bytes[0]), ":/");
         return Some((prefix, path.at(3..), '/'));
     }
     None

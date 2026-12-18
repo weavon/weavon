@@ -408,7 +408,12 @@ fn edited_name(path: &str) -> String {
 fn ambiguous(path: &str, count: usize) -> ToolError {
     ToolError::new(
         "E_AMBIGUOUS",
-        format!("{path} holds `old` {count} times; give more text in `old`, or set `replace_all`"),
+        weavon_ast::join_text!(
+            path,
+            " holds `old` ",
+            count,
+            " times; give more text in `old`, or set `replace_all`"
+        ),
     )
 }
 

@@ -167,9 +167,9 @@ impl Renderer<'_> {
                 Some(Fetched::Failed(FetchFail::InvalidScheme)) => {
                     LogMessage::CouldNotFetchResource(
                         target.url.clone(),
-                        format!(
-                            "{}\nReplacing image with description.",
-                            weavon_core::invalid_scheme_message(&target.url)
+                        weavon_ast::join_text!(
+                            weavon_core::invalid_scheme_message(&target.url),
+                            "\nReplacing image with description."
                         )
                         .into_text(),
                     )
@@ -228,9 +228,9 @@ impl Renderer<'_> {
                     match fail {
                         FetchFail::InvalidScheme => LogMessage::CouldNotFetchResource(
                             source.clone(),
-                            format!(
-                                "{}\nReplacing image with description.",
-                                weavon_core::invalid_scheme_message(&source)
+                            weavon_ast::join_text!(
+                                weavon_core::invalid_scheme_message(&source),
+                                "\nReplacing image with description."
                             )
                             .into_text(),
                         ),
@@ -286,7 +286,11 @@ impl Renderer<'_> {
             )
             .to_owned(),
             Err(error) => {
-                format!("\"check that rsvg-convert is in path.\\nrsvg-convert: {error}\"")
+                weavon_ast::join_text!(
+                    "\"check that rsvg-convert is in path.\\nrsvg-convert: ",
+                    error,
+                    "\""
+                )
             }
         };
         self.context.report(LogMessage::CouldNotConvertImage(
@@ -331,13 +335,13 @@ impl Renderer<'_> {
     /// Returns the part name of a new media file. A name that the reference
     /// document already uses takes the next id.
     fn media_target(&mut self, id: u64, extension: &str) -> String {
-        let mut target = format!("media/rId{id}.{extension}");
+        let mut target = weavon_ast::join_text!("media/rId", id, ".", extension);
         while self
             .inherited_parts
             .contains(&weavon_data::concat2("word/", &target))
         {
             let suffix = self.id();
-            target = format!("media/rId{suffix}.{extension}");
+            target = weavon_ast::join_text!("media/rId", suffix, ".", extension);
         }
         target
     }
@@ -966,7 +970,8 @@ pub(super) fn fetch_url(
     if response.0.len() as u64 > limit {
         return Err(Error::Http {
             url: text_from(source),
-            message: format!("The response exceeds the limit of {limit} bytes.").into_text(),
+            message: weavon_ast::join_text!("The response exceeds the limit of ", limit, " bytes.")
+                .into_text(),
         }
         .into());
     }

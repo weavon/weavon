@@ -62,7 +62,7 @@ pub(super) fn scan_dir_rec(
         if name.is_empty() || name.starts_with('.') {
             continue;
         }
-        let path = format!("{prefix}/{name}");
+        let path = weavon_ast::join_text!(prefix, "/", name);
         let lower = normalize_nfc(name).to_lowercase();
         if is_font_extension(&lower) {
             if is_skipped_non_vector_file(&lower) || !seen_files.insert(path.clone()) {

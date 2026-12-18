@@ -121,7 +121,7 @@ pub fn canonicalize_compact(input: &str, tokens: &mut CompactTokens) {
                         .bytes()
                         .all(|b| b.is_ascii() && !b.is_ascii_lowercase())
                     {
-                        let upper = format!("!{}", declaration.to_uppercase());
+                        let upper = weavon_ast::join_text!("!", declaration.to_uppercase());
                         tokens.tokens[i].text = tokens.push_arena(&upper);
                     }
                 } else {

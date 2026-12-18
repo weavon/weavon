@@ -34,7 +34,9 @@ pub(crate) fn load_style(
     std::str::from_utf8(bytes)
         .ok()
         .and_then(|text| Style::from_json(text).ok())
-        .ok_or_else(|| Error::Option(format!("Could not read highlighting theme {name}").into()))
+        .ok_or_else(|| {
+            Error::Option(weavon_ast::join_text!("Could not read highlighting theme ", name).into())
+        })
 }
 
 impl Html<'_> {

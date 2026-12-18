@@ -260,7 +260,7 @@ impl LatexWriter<'_> {
                     .collect();
             new.push((
                 "pdf-trailer-id",
-                Val::text(format!("<{digest}> <{digest}>")),
+                Val::text(weavon_ast::join_text!("<", digest, "> <", digest, ">")),
             ));
         }
         let zero_width_non_joiner = body_text.contains('\u{200C}')
@@ -464,7 +464,7 @@ fn epoch_seconds(text: &str) -> Option<String> {
     };
     Some(match (decimal.is_empty(), negative) {
         (true, _) => "0".to_owned(),
-        (false, true) => format!("-{decimal}"),
+        (false, true) => weavon_ast::join_text!("-", decimal),
         (false, false) => decimal,
     })
 }
@@ -691,7 +691,9 @@ fn load_style(
     std::str::from_utf8(bytes)
         .ok()
         .and_then(|text| Style::from_json(text).ok())
-        .ok_or_else(|| Error::Option(format!("Could not read highlighting theme {name}").into()))
+        .ok_or_else(|| {
+            Error::Option(weavon_ast::join_text!("Could not read highlighting theme ", name).into())
+        })
 }
 
 #[cfg(test)]

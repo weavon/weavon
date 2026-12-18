@@ -49,7 +49,7 @@ pub(super) fn parse_notion_markdown(
     let mut blocks = Vec::new();
     if let Some(title) = title_line {
         let heading_doc = weavon_markdown::read_markdown(
-            &format!("# {title}\n"),
+            &weavon_ast::join_text!("# ", title, "\n"),
             "notion.md",
             &md_opts,
             context,
@@ -359,8 +359,8 @@ fn starts_with_tag_ci(trimmed: &str, prefix: &str) -> bool {
 
 /// Collects lines from an opening `<tag...>` through its balanced closing `</tag>`.
 fn collect_tag_block(lines: &[&str], start: usize, tag: &str) -> (String, usize) {
-    let open_prefix = format!("<{tag}");
-    let close_tag = format!("</{tag}>");
+    let open_prefix = weavon_ast::join_text!("<", tag);
+    let close_tag = weavon_ast::join_text!("</", tag, ">");
     let first = lines.get(start).map_or("", |l| l.trim());
     let after_open = first.split_once('>').map_or("", |(_, rest)| rest);
 

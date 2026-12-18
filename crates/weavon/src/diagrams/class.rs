@@ -171,9 +171,10 @@ impl ClassDiagram {
 
     fn check_node_limit(&self) -> crate::StrResult<()> {
         if self.classes.len() + self.notes.len() >= self.limits.max_nodes {
-            return Err(format!(
-                "the diagram has more than {} classes and notes (the node limit)",
-                self.limits.max_nodes
+            return Err(weavon_ast::join_text!(
+                "the diagram has more than ",
+                self.limits.max_nodes,
+                " classes and notes (the node limit)"
             )
             .into());
         }
@@ -309,9 +310,10 @@ pub(crate) fn render_class(
         // Relationship: `Animal <|-- Dog : extends`
         if let Some(edge) = parse_relationship(&mut diagram, line, open_namespace).map_err(fail)? {
             if diagram.edges.len() >= limits.max_edges {
-                return Err(format!(
-                    "the diagram has more than {} relationships (the edge limit)",
-                    limits.max_edges
+                return Err(weavon_ast::join_text!(
+                    "the diagram has more than ",
+                    limits.max_edges,
+                    " relationships (the edge limit)"
                 )
                 .into());
             }
@@ -332,7 +334,7 @@ pub(crate) fn render_class(
 
         let shown: String = line.chars().take(28).collect();
         return Err(fail(
-            format!("cannot read class statement '{shown}'").into(),
+            weavon_ast::join_text!("cannot read class statement '", shown, "'").into(),
         ));
     }
 

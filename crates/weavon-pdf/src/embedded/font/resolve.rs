@@ -152,7 +152,7 @@ impl Fonts {
             (2, true, false) => "F6".to_owned(),
             _ => {
                 self.extra_names += 1;
-                format!("F{}", 6 + self.extra_names)
+                weavon_ast::join_text!("F", 6 + self.extra_names)
             }
         };
         self.variants.push(Variant {

@@ -385,7 +385,7 @@ fn native_chapter_ids(dir: &str, spine: &[(&Item<'_>, &XmlElement)]) -> BTreeMap
             let mut id = path::basename(&file).replace(' ', "%20");
             while !used.insert(id.clone()) {
                 suffix += 1;
-                id = format!("epub-chapter-{suffix}");
+                id = weavon_ast::join_text!("epub-chapter-", suffix);
             }
             ids.insert(file, id);
         }
@@ -410,9 +410,9 @@ fn rewrite_native_link(url: &mut Text, file: &str, chapters: &BTreeMap<String, S
     };
     if let Some(id) = id {
         *url = if fragment.is_empty() {
-            format!("#{id}").into_text()
+            weavon_ast::join_text!("#", id).into_text()
         } else {
-            format!("#{id}_{fragment}").into_text()
+            weavon_ast::join_text!("#", id, "_", fragment).into_text()
         };
     }
 }

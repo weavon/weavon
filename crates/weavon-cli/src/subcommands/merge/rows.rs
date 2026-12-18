@@ -233,8 +233,11 @@ pub(super) fn plan_rows(
             Ok(plan) => plans.push(PlannedRow::Ready(plan)),
             Err(err) if keep_going => plans.push(PlannedRow::Failed(RowResult {
                 index,
-                relative: format!("row-{}", index + 1),
-                display_path: join_display_path(output_dir_display, &format!("row-{}", index + 1)),
+                relative: weavon::ast::join_text!("row-", index + 1),
+                display_path: join_display_path(
+                    output_dir_display,
+                    &weavon::ast::join_text!("row-", index + 1),
+                ),
                 format: explicit_to.unwrap_or("unknown").to_owned(),
                 bytes: 0,
                 error: Some(err.to_string()),

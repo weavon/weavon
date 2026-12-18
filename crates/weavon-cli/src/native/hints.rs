@@ -59,14 +59,24 @@ pub fn native_io_error(path: &str, error: &std::io::Error) -> Error {
     let msg = match error.kind() {
         ErrorKind::NotFound => {
             if let Some(near) = nearby_file_hint(path) {
-                format!("error: cannot read {path}: no such file\nhint: did you mean '{near}'?")
+                weavon::ast::join_text!(
+                    "error: cannot read ",
+                    path,
+                    ": no such file\nhint: did you mean '",
+                    near,
+                    "'?"
+                )
             } else {
-                format!("error: cannot read {path}: no such file")
+                weavon::ast::join_text!("error: cannot read ", path, ": no such file")
             }
         }
-        ErrorKind::PermissionDenied => format!("error: cannot read {path}: permission denied"),
-        ErrorKind::IsADirectory => format!("error: cannot read {path}: is a directory"),
-        _ => format!("error: cannot read {path}: {error}"),
+        ErrorKind::PermissionDenied => {
+            weavon::ast::join_text!("error: cannot read ", path, ": permission denied")
+        }
+        ErrorKind::IsADirectory => {
+            weavon::ast::join_text!("error: cannot read ", path, ": is a directory")
+        }
+        _ => weavon::ast::join_text!("error: cannot read ", path, ": ", error),
     };
     Error::Io(msg.into_text())
 }
@@ -152,14 +162,18 @@ pub fn error_hint(error: &Error, args: &[String]) -> Option<String> {
     }
     match error {
         Error::UnknownReader(_) => Some(match error_suggestion(error, args) {
-            Some(near) => format!(
-                "Did you mean '{near}'? Run 'weavon --list-input-formats' to see supported formats."
+            Some(near) => weavon::ast::join_text!(
+                "Did you mean '",
+                near,
+                "'? Run 'weavon --list-input-formats' to see supported formats."
             ),
             None => "Run 'weavon --list-input-formats' to see supported formats.".to_owned(),
         }),
         Error::UnknownWriter(_) => Some(match error_suggestion(error, args) {
-            Some(near) => format!(
-                "Did you mean '{near}'? Run 'weavon --list-output-formats' to see supported formats."
+            Some(near) => weavon::ast::join_text!(
+                "Did you mean '",
+                near,
+                "'? Run 'weavon --list-output-formats' to see supported formats."
             ),
             None => "Run 'weavon --list-output-formats' to see supported formats.".to_owned(),
         }),

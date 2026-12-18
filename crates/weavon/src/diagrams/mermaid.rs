@@ -27,7 +27,7 @@ pub(crate) fn parse_flowchart(
     words.next();
     if let Some(word) = words.next() {
         graph.direction = Direction::parse(word)
-            .ok_or_else(|| format!("unknown flowchart direction '{word}'"))?;
+            .ok_or_else(|| weavon_ast::join_text!("unknown flowchart direction '", word, "'"))?;
     }
     let mut open_groups: Vec<usize> = Vec::new();
     let mut parse_statement = |line_number: usize, statement: &str| -> Result<(), ParseError> {
@@ -202,7 +202,7 @@ fn parse_node(graph: &mut Graph, cursor: &mut Cursor, groups: &[usize]) -> crate
     }
     if end == 0 {
         let shown: String = rest.chars().take(12).collect();
-        return Err(format!("expected a node at '{shown}'").into());
+        return Err(weavon_ast::join_text!("expected a node at '", shown, "'").into());
     }
     let id = rest.get(..end).unwrap_or("");
     cursor.at += end;
@@ -256,7 +256,7 @@ fn read_label(cursor: &mut Cursor, close: &str) -> crate::StrResult<String> {
             cursor.at += before.len() + close.len();
             Ok(unescape_entities(&label))
         }
-        None => Err(format!("a node label has no closing '{close}'").into()),
+        None => Err(weavon_ast::join_text!("a node label has no closing '", close, "'").into()),
     }
 }
 
@@ -418,7 +418,7 @@ fn parse_chain(graph: &mut Graph, statement: &str, groups: &[usize]) -> crate::S
         }
         let Some(link) = parse_link(&mut cursor)? else {
             let shown: String = cursor.rest().chars().take(16).collect();
-            return Err(format!("unexpected text '{shown}'").into());
+            return Err(weavon_ast::join_text!("unexpected text '", shown, "'").into());
         };
         let next = parse_list(graph, &mut cursor, groups)?;
         for &from in &previous {

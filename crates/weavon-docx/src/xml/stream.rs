@@ -202,7 +202,7 @@ impl ParserState {
                 source,
                 len,
                 len,
-                format!("unclosed element <{raw}>"),
+                weavon_ast::join_text!("unclosed element <", raw, ">"),
             )));
         }
         if !self.seen_root {

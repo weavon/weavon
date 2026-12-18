@@ -358,7 +358,7 @@ fn server_result(result: Result<()>) -> i32 {
     match result {
         Ok(()) => 0,
         Err(error) => {
-            let _ = stderr::text(&format!("{error}\n"));
+            let _ = stderr::text(&weavon::ast::join_text!(error, "\n"));
             error.exit_code()
         }
     }
@@ -420,7 +420,7 @@ fn exit_code(result: Result<i32>, native_args: Option<&[String]>) -> i32 {
         let _ = stderr::text(&text);
         return error.exit_code();
     }
-    let _ = stderr::text(&format!("{error}{hint}\n"));
+    let _ = stderr::text(&weavon::ast::join_text!(error, "", hint, "\n"));
     error.exit_code()
 }
 
@@ -968,7 +968,9 @@ pub fn write_stdout(bytes: &[u8]) -> Result<()> {
     match stdout.write_all(bytes).and_then(|()| stdout.flush()) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
-        Err(error) => Err(Error::Io(format!("<stdout>: {error}").into_text())),
+        Err(error) => Err(Error::Io(
+            weavon::ast::join_text!("<stdout>: ", error).into_text(),
+        )),
     }
 }
 

@@ -103,13 +103,18 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     .map_err(|error| crate::app_err_fmt(format_args!("weavon preview: {error}")))?;
     let backend_addr = backend.local_addr();
 
-    let listener = TcpListener::bind(format!("127.0.0.1:{port}"))
+    let listener = TcpListener::bind(weavon::ast::join_text!("127.0.0.1:", port))
         .map_err(|error| crate::app_err_fmt(format_args!("weavon preview: {error}")))?;
     let local_addr = listener
         .local_addr()
         .map_err(|error| crate::app_err_fmt(format_args!("weavon preview: {error}")))?;
     let url = format!("http://{local_addr}/");
-    super::document::note(&format!("weavon preview: {input} at {url}"));
+    super::document::note(&weavon::ast::join_text!(
+        "weavon preview: ",
+        input,
+        " at ",
+        url
+    ));
     if open {
         let opener = if cfg!(target_os = "macos") {
             "open"

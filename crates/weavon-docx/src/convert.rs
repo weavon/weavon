@@ -66,7 +66,7 @@ fn relationship_base(main_part: &str, native: bool) -> String {
     if native {
         main_part.to_owned()
     } else {
-        format!("word/{}", main_part.rsplit('/').next().unwrap_or(main_part))
+        weavon_ast::join_text!("word/", main_part.rsplit('/').next().unwrap_or(main_part))
     }
 }
 
@@ -78,10 +78,12 @@ pub(crate) fn read_docx(
 ) -> weavon_core::Result<Pandoc> {
     if bytes.len() as u64 > context.limits.max_input_size {
         return Err(Error::Parse(
-            format!(
-                "DOCX input size {} exceeds limit of {} bytes",
+            weavon_ast::join_text!(
+                "DOCX input size ",
                 bytes.len(),
-                context.limits.max_input_size
+                " exceeds limit of ",
+                context.limits.max_input_size,
+                " bytes"
             )
             .into_text(),
         ));
@@ -658,9 +660,10 @@ impl<'a, 'b> Converter<'a, 'b> {
     ) -> Result<Vec<BodyItem>> {
         if self.depth > self.context.limits.max_nesting_depth {
             return Err(Error::Parse(
-                format!(
-                    "DOCX nesting exceeded limit of {} levels",
-                    self.context.limits.max_nesting_depth
+                weavon_ast::join_text!(
+                    "DOCX nesting exceeded limit of ",
+                    self.context.limits.max_nesting_depth,
+                    " levels"
                 )
                 .into_text(),
             )

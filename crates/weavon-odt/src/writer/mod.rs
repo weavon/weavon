@@ -234,9 +234,13 @@ fn render(
                 ))
             })?;
             Template::compile("default.opendocument", source, depth, &mut |path| {
-                Err(Error::App(weavon_core::shared::text_owned(format!(
-                    "The OpenDocument template partial {path} is missing."
-                ))))
+                Err(Error::App(weavon_core::shared::text_owned(
+                    weavon_ast::join_text!(
+                        "The OpenDocument template partial ",
+                        path,
+                        " is missing."
+                    ),
+                )))
             })
             .map_err(|error| Error::App(weavon_core::shared::text_owned(error.to_string())))?
         };
@@ -458,12 +462,18 @@ impl Renderer<'_> {
             Block::Header(b) => {
                 let (level, attr, inlines) = &**b;
                 let level = level.clamp(&1, &10);
-                let parent = format!("Heading_20_{level}");
+                let parent = weavon_ast::join_text!("Heading_20_", level);
                 let style = self.directional_style(&parent);
                 let content = self.inlines(inlines, depth + 1)?;
                 tag(
                     "text:h",
-                    &format!(" text:style-name=\"{style}\" text:outline-level=\"{level}\""),
+                    &weavon_ast::join_text!(
+                        " text:style-name=\"",
+                        style,
+                        "\" text:outline-level=\"",
+                        level,
+                        "\""
+                    ),
                     bookmark(&attr.id, content),
                 )
             }
@@ -511,7 +521,7 @@ impl Renderer<'_> {
                     "Quotations".into()
                 } else {
                     let margin = self.quote_depth as f64 * 0.5;
-                    self.paragraph_style("Quotations", &format!("fo:margin-left=\"{margin}in\" fo:margin-right=\"0in\" fo:text-indent=\"0in\" style:auto-text-indent=\"false\""))
+                    self.paragraph_style("Quotations", &weavon_ast::join_text!("fo:margin-left=\"", margin, "in\" fo:margin-right=\"0in\" fo:text-indent=\"0in\" style:auto-text-indent=\"false\""))
                 };
                 self.quote_depth += 1;
                 let body = self.blocks(blocks, Some(&style), depth + 1, true);
@@ -577,7 +587,7 @@ impl Renderer<'_> {
         index: usize,
         depth: usize,
     ) -> Result<Doc> {
-        let style = format!("{label}Caption");
+        let style = weavon_ast::join_text!(label, "Caption");
         if self.has(Extension::NativeNumbering)
             && let Some((Block::Para(inlines) | Block::Plain(inlines), rest)) =
                 caption.long.split_first()
@@ -620,7 +630,7 @@ impl Renderer<'_> {
     }
 
     fn add_paragraph_style(&mut self, parent: &str, properties: &str) -> String {
-        let name = format!("P{}", self.paragraph_styles.len() + 1);
+        let name = weavon_ast::join_text!("P", self.paragraph_styles.len() + 1);
         let parent = escaped(parent);
         self.paragraph_styles.push(format!("<style:style style:name=\"{name}\" style:family=\"paragraph\" style:parent-style-name=\"{parent}\">\n  <style:paragraph-properties {properties} />\n</style:style>"));
         name
@@ -651,7 +661,7 @@ impl Renderer<'_> {
             let mut item = Doc::default();
             for block in blocks {
                 let style = if matches!(block, Block::Plain(_)) {
-                    format!("{family}_20_Tight")
+                    weavon_ast::join_text!(family, "_20_Tight")
                 } else {
                     family.to_owned()
                 };
@@ -686,7 +696,7 @@ impl Renderer<'_> {
             self.list_index.push((key, next));
             next
         };
-        let name = format!("Pandoc_5f_Numbering_5f_{index}");
+        let name = weavon_ast::join_text!("Pandoc_5f_Numbering_5f_", index);
         if index == next {
             let number = match attrs.style {
                 LowerAlpha => "a",
@@ -794,7 +804,7 @@ impl Renderer<'_> {
                     // Pandoc escapes the text of each token on its own.
                     let spans = hcat(line.iter().map(|(kind, value)| {
                         let content = code_text(value, tab_stop, true);
-                        span(&format!("{}Tok", kind.name()), text(content))
+                        span(&weavon_ast::join_text!(kind.name(), "Tok"), text(content))
                     }));
                     para("Preformatted_20_Text", cr() + spans + cr())
                 }))
@@ -859,7 +869,11 @@ fn code_text(value: &str, tab_stop: usize, at_start: bool) -> String {
                 spaces -= 1;
             }
             if spaces > 0 {
-                out.push_str(&format!("<text:s text:c=\"{spaces}\" />"));
+                out.push_str(&weavon_ast::join_text!(
+                    "<text:s text:c=\"",
+                    spaces,
+                    "\" />"
+                ));
             }
             spaces = 0;
         }
@@ -883,7 +897,9 @@ fn attribute(name: &str, value: &str) -> String {
 }
 
 fn tag(name: &str, attributes: &str, content: Doc) -> Doc {
-    text(format!("<{name}{attributes}>")) + content + text(format!("</{name}>"))
+    text(weavon_ast::join_text!("<", name, "", attributes, ">"))
+        + content
+        + text(weavon_ast::join_text!("</", name, ">"))
 }
 
 fn structure(name: &str, attributes: &str, content: Doc) -> Doc {
@@ -903,9 +919,16 @@ fn bookmark(id: &str, content: Doc) -> Doc {
         return content;
     }
     let id = escaped(id);
-    text(format!("<text:bookmark-start text:name=\"{id}\" />"))
-        + content
-        + text(format!("<text:bookmark-end text:name=\"{id}\" />"))
+    text(weavon_ast::join_text!(
+        "<text:bookmark-start text:name=\"",
+        id,
+        "\" />"
+    )) + content
+        + text(weavon_ast::join_text!(
+            "<text:bookmark-end text:name=\"",
+            id,
+            "\" />"
+        ))
 }
 
 #[cfg(test)]

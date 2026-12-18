@@ -338,7 +338,10 @@ impl Html<'_> {
             if self.html5() {
                 attrs.push(("type".into(), letter.into()));
             } else {
-                attrs.push(("style".into(), format!("list-style-type: {css}")));
+                attrs.push((
+                    "style".into(),
+                    weavon_ast::join_text!("list-style-type: ", css),
+                ));
             }
         }
         attrs.extend(extra);

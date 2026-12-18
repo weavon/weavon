@@ -115,9 +115,10 @@ impl<'a> Args<'a> {
         {
             message.push_str(&weavon_data::concat3("\nDid you mean '--", near, "'?"));
         }
-        message.push_str(&format!(
-            "\nTry weavon {} --help for more information.",
-            self.command
+        message.push_str(&weavon::ast::join_text!(
+            "\nTry weavon ",
+            self.command,
+            " --help for more information."
         ));
         Error::Option(message.into_text())
     }

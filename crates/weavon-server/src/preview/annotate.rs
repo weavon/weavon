@@ -74,7 +74,7 @@ impl AnnotationQueues {
         let idx = self.next_id;
         self.next_id += 1;
         if attr_id.is_empty() {
-            format!("wv-block-{}", idx)
+            weavon_ast::join_text!("wv-block-", idx)
         } else {
             attr_id.to_owned()
         }
@@ -490,12 +490,19 @@ fn inject_source_attributes(html: &str, queues: &mut AnnotationQueues) -> String
         if let Some(ann) = annotation {
             let prefix_len = 1 + (trimmed.as_ptr() as usize - inner.as_ptr() as usize) + name_end;
             out.push_str(tag_slice.at(..prefix_len));
-            out.push_str(&format!(
-                " data-source-line=\"{}\" data-source-line-end=\"{}\"",
-                ann.start_line, ann.end_line
+            out.push_str(&weavon_ast::join_text!(
+                " data-source-line=\"",
+                ann.start_line,
+                "\" data-source-line-end=\"",
+                ann.end_line,
+                "\""
             ));
             if is_heading {
-                out.push_str(&format!(" data-wv-line=\"{}\"", ann.start_line));
+                out.push_str(&weavon_ast::join_text!(
+                    " data-wv-line=\"",
+                    ann.start_line,
+                    "\""
+                ));
             }
             out.push_str(tag_slice.at(prefix_len..));
         } else {
@@ -537,7 +544,7 @@ pub(super) fn annotate_headings_fallback(
             ));
             rest = rest.at(1..);
             entries.push(SourceMapEntry {
-                id: format!("wv-block-{}", idx),
+                id: weavon_ast::join_text!("wv-block-", idx),
                 kind: "heading",
                 tag: heading_tag(i64::from(level - b'0')),
                 start_line: line,

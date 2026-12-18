@@ -105,7 +105,13 @@ pub fn image_size(bytes: &[u8], svg_dpi: u32) -> Result<ImageSize, ImageError> {
             "WebP",
         ),
     };
-    size.ok_or_else(|| ImageError(format!("could not determine {name} size")))
+    size.ok_or_else(|| {
+        ImageError(weavon_ast::join_text!(
+            "could not determine ",
+            name,
+            " size"
+        ))
+    })
 }
 
 impl ImageSize {

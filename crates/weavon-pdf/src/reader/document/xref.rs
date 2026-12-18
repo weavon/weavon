@@ -197,8 +197,10 @@ impl<'a> Document<'a> {
                 return Err(parse_error("the cross-reference /Prev chain has a cycle"));
             }
             if visited.len() > MAX_XREF_SECTIONS {
-                return Err(parse_error(format!(
-                    "the cross-reference /Prev chain has more than {MAX_XREF_SECTIONS} sections"
+                return Err(parse_error(weavon_ast::join_text!(
+                    "the cross-reference /Prev chain has more than ",
+                    MAX_XREF_SECTIONS,
+                    " sections"
                 )));
             }
             let section = match self.read_section_at(offset) {

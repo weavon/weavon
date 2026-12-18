@@ -77,7 +77,10 @@ impl Parser {
         match self.token_before(after_name) {
             Some((name, true)) if name.first().is_some_and(|c| c.is_alphabetic()) => {
                 let name: String = name.iter().collect();
-                self.fail_expect(&format!("unexpected control sequence \\{name}"), expect)
+                self.fail_expect(
+                    &weavon_ast::join_text!("unexpected control sequence \\", name),
+                    expect,
+                )
             }
             _ => self.fail_at_cursor(expect),
         }

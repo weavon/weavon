@@ -332,7 +332,7 @@ impl Parser {
                 group
             }
         };
-        let prefix = format!("{path}.");
+        let prefix = weavon_ast::join_text!(path, ".");
         let members: Vec<usize> = (0..self.graph.nodes.len())
             .filter(|&node| {
                 self.node_path(node)
@@ -480,7 +480,7 @@ fn join(prefix: &str, key: &str) -> String {
     if prefix.is_empty() {
         key.to_owned()
     } else {
-        format!("{prefix}.{key}")
+        weavon_ast::join_text!(prefix, ".", key)
     }
 }
 

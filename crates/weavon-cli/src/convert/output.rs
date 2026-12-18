@@ -193,7 +193,9 @@ pub(super) fn stream_json_output(
             {
                 Ok(()) => Ok(()),
                 Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
-                Err(error) => Err(Error::Io(format!("<stdout>: {error}").into_text())),
+                Err(error) => Err(Error::Io(
+                    weavon::ast::join_text!("<stdout>: ", error).into_text(),
+                )),
             }
         }
     }

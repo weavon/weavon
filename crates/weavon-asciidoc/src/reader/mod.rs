@@ -151,7 +151,7 @@ impl State<'_> {
                             Inline::link(
                                 Attr::default(),
                                 vec![Inline::Str(weavon_core::shared::text_from(email))],
-                                Target::new(format!("mailto:{email}"), ""),
+                                Target::new(weavon_ast::join_text!("mailto:", email), ""),
                             ),
                             Inline::Str(weavon_core::shared::text_from(")")),
                         ]);

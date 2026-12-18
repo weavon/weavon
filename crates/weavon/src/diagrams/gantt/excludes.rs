@@ -43,9 +43,12 @@ impl Excludes {
                     (parse_date(first, order)?, parse_date(last, order)?)
                 {
                     if last < first {
-                        return Err(
-                            format!("the excluded range '{item}' ends before it starts").into()
-                        );
+                        return Err(weavon_ast::join_text!(
+                            "the excluded range '",
+                            item,
+                            "' ends before it starts"
+                        )
+                        .into());
                     }
                     self.exclude(first, last)?;
                 }
@@ -62,7 +65,12 @@ impl Excludes {
         } else if text.eq_ignore_ascii_case("saturday") {
             Weekend::Saturday
         } else {
-            return Err(format!("the weekend '{text}' is not friday or saturday").into());
+            return Err(weavon_ast::join_text!(
+                "the weekend '",
+                text,
+                "' is not friday or saturday"
+            )
+            .into());
         };
         Ok(())
     }
@@ -72,8 +80,10 @@ impl Excludes {
         let start = self.ranges.partition_point(|&(_, end)| end + 1 < first);
         let touching = self.ranges[start..].partition_point(|&(begin, _)| begin <= last + 1);
         if touching == 0 && self.ranges.len() >= MAX_RANGES {
-            return Err(format!(
-                "the Gantt chart excludes more than {MAX_RANGES} separate dates and date ranges"
+            return Err(weavon_ast::join_text!(
+                "the Gantt chart excludes more than ",
+                MAX_RANGES,
+                " separate dates and date ranges"
             )
             .into());
         }

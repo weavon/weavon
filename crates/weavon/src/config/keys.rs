@@ -93,7 +93,7 @@ fn text_map(path: &str, key: &str, node: &Node) -> Result<Vec<(String, String)>>
         .iter()
         .map(|(name, value)| {
             let name = name.scalar_text().unwrap_or_default().to_owned();
-            let entry_key = format!("{key}.{name}");
+            let entry_key = weavon_ast::join_text!(key, ".", name);
             let value = match &value.kind {
                 Kind::Sequence(_) => texts(path, &entry_key, value)?.join(", "),
                 _ => text(path, &entry_key, value)?,
@@ -226,7 +226,7 @@ fn parse_target_body(
         _ => {
             return Err(type_error(
                 path,
-                &format!("targets.{format}"),
+                &weavon_ast::join_text!("targets.", format),
                 node,
                 "a mapping",
             ));
@@ -234,7 +234,7 @@ fn parse_target_body(
     };
     for (k_node, v_node) in entries {
         let key = k_node.scalar_text().unwrap_or_default();
-        let full_key = format!("targets.{format}.{key}");
+        let full_key = weavon_ast::join_text!("targets.", format, ".", key);
         weavon_ast::match_name! { key,
             "format" => {},
             "output-file" => cfg.output_file = Some(text(path, &full_key, v_node)?),
@@ -460,7 +460,7 @@ fn lint_rules(path: &str, key: &str, node: &Node) -> Result<Vec<(String, RuleLev
         };
         for (rule, level) in rules {
             let code = rule.scalar_text().unwrap_or_default().to_ascii_uppercase();
-            let rule_key = format!("lint.rules.{code}");
+            let rule_key = weavon_ast::join_text!("lint.rules.", code);
             if !crate::lint::is_known_rule(&code) {
                 return Err(type_error(
                     path,
@@ -575,7 +575,7 @@ fn apply_text_map(
     for (name, value) in text_map(path, key, node)? {
         config
             .origins
-            .insert(format!("{key}.{name}"), origin.clone());
+            .insert(weavon_ast::join_text!(key, ".", name), origin.clone());
         let map = if key == "metadata" {
             &mut config.metadata
         } else {
@@ -590,7 +590,7 @@ fn warn_unknown_key(config: &mut ResolvedConfig, key: &str, node: &Node, path: &
     if !KNOWN_KEYS.split(' ').any(|k| k == key) {
         let mut warning = format!("{path}: line {}: unknown key `{key}`", node.mark.line);
         if let Some(near) = did_you_mean(key, KNOWN_KEYS.split(' ')) {
-            warning.push_str(&format!(". Did you mean `{near}`?"));
+            warning.push_str(&weavon_ast::join_text!(". Did you mean `", near, "`?"));
         }
         config.unknown_key_warnings.push(warning);
     }

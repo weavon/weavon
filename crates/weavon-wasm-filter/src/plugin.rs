@@ -257,7 +257,12 @@ pub(crate) fn link(module: &str, name: &str, ty: &FuncType) -> Res<HostFn> {
         _ => return Err(WasmError::Link(format!("unknown import {MODULE}::{name}"))),
     };
     if ty.params != params || ty.results != [result] {
-        return Err(WasmError::Link(format!("wrong type for {MODULE}::{name}")));
+        return Err(WasmError::Link(weavon_ast::join_text!(
+            "wrong type for ",
+            MODULE,
+            "::",
+            name
+        )));
     }
     Ok(HostFn::Plugin(function))
 }

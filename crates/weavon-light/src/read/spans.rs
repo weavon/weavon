@@ -225,7 +225,7 @@ fn parse_error(
     let name = if name.is_empty() {
         String::new()
     } else {
-        format!("{} ", weavon_ast::json::show_string(name))
+        weavon_ast::join_text!(weavon_ast::json::show_string(name), " ")
     };
     crate::BoxError(Box::new(weavon_core::Error::Parse(
         weavon_core::shared::text_owned(format!(

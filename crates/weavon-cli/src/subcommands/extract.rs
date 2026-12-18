@@ -295,7 +295,12 @@ impl PdfPageFallback for Ocr<'_> {
         let input = match copy_pdf_page(self.bytes, number, &context) {
             Ok(input) => input,
             Err(error) => {
-                note(&format!("Warning: OCR skipped page {number}. {error}"));
+                note(&weavon::ast::join_text!(
+                    "Warning: OCR skipped page ",
+                    number,
+                    ". ",
+                    error
+                ));
                 return None;
             }
         };
@@ -334,7 +339,12 @@ impl PdfPageFallback for Ocr<'_> {
         ) {
             Ok(result) => result,
             Err(error) => {
-                note(&format!("Warning: OCR failed on page {number}. {error}"));
+                note(&weavon::ast::join_text!(
+                    "Warning: OCR failed on page ",
+                    number,
+                    ". ",
+                    error
+                ));
                 return None;
             }
         };
@@ -346,16 +356,21 @@ impl PdfPageFallback for Ocr<'_> {
             return None;
         }
         let Ok(text) = String::from_utf8(result.stdout) else {
-            note(&format!(
-                "Warning: OCR returned invalid UTF-8 on page {number}."
+            note(&weavon::ast::join_text!(
+                "Warning: OCR returned invalid UTF-8 on page ",
+                number,
+                "."
             ));
             return None;
         };
         match ocr_blocks(&text, &mut context) {
             Ok(blocks) => (!blocks.is_empty()).then_some(blocks),
             Err(error) => {
-                note(&format!(
-                    "Warning: Weavon cannot read the OCR output of page {number}. {error}"
+                note(&weavon::ast::join_text!(
+                    "Warning: Weavon cannot read the OCR output of page ",
+                    number,
+                    ". ",
+                    error
                 ));
                 None
             }

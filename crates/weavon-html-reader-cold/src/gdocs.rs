@@ -879,7 +879,7 @@ fn clean_element_attrs(
             let final_href = if let Some(target_id) = unwrapped.strip_prefix('#')
                 && let Some(slug) = heading_id_map.get(target_id)
             {
-                Cow::Owned(format!("#{slug}"))
+                Cow::Owned(weavon_ast::join_text!("#", slug))
             } else {
                 unwrapped
             };

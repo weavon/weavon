@@ -197,7 +197,7 @@ impl<'a> Archive<'a> {
         let entry = *self
             .entries
             .get(idx)
-            .ok_or_else(|| corrupt("", format!("no entry at index {idx}")))?;
+            .ok_or_else(|| corrupt("", weavon_ast::join_text!("no entry at index ", idx)))?;
         let name = entry.name.unwrap_or("");
         // The size and the CRC-32 that the data must have, when known.
         let (data, expected) = match self.layout {
@@ -219,7 +219,7 @@ impl<'a> Archive<'a> {
         if !matches!(entry.method, STORED | DEFLATED) {
             return Err(corrupt(
                 name,
-                format!("unsupported compression method {}", entry.method),
+                weavon_ast::join_text!("unsupported compression method ", entry.method),
             ));
         }
         let compressed = data.len() as u64;

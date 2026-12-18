@@ -757,7 +757,10 @@ fn canonicalize(tokens: &mut BorrowedTokens<'_>) {
                         .bytes()
                         .all(|b| b.is_ascii() && !b.is_ascii_lowercase())
                     {
-                        *name = std::borrow::Cow::Owned(format!("!{}", declaration.to_uppercase()));
+                        *name = std::borrow::Cow::Owned(weavon_ast::join_text!(
+                            "!",
+                            declaration.to_uppercase()
+                        ));
                     }
                 } else {
                     if !canonical_tag(name) {

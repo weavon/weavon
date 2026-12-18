@@ -113,7 +113,11 @@ pub fn split_into_chunked_doc(
         options.base_heading_level,
         depth,
     )?;
-    let mut toc = toc::toc_entries(&sections, &|id| super::text_owned(format!("#{id}")), depth)?;
+    let mut toc = toc::toc_entries(
+        &sections,
+        &|id| super::text_owned(weavon_ast::join_text!("#", id)),
+        depth,
+    )?;
     let level = (options.level > 0).then_some(options.level);
     let mut chunks = split_sections(sections, level, options.path_template);
     let paths = rewrite_links(chunk_blocks(&mut chunks), super::text_from);

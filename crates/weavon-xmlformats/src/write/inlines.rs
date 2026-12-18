@@ -412,7 +412,10 @@ impl Write<'_> {
             );
             Ok(literal(weavon_data::concat5(
                 "<xref ref-type=\"fn\"",
-                &(self.attr("rid", &self.prefixed_id(&format!("fn{number}")))),
+                &(self.attr(
+                    "rid",
+                    &self.prefixed_id(&weavon_ast::join_text!("fn", number)),
+                )),
                 ">",
                 &weavon_data::usize_str(number),
                 "</xref>",

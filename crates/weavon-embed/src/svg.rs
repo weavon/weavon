@@ -78,7 +78,10 @@ impl Inliner {
             } else if let Some((svg_attributes, mut body)) = parse(bytes) {
                 let id = attribute(&image.attributes, "id")
                     .or_else(|| attribute(&svg_attributes, "id"))
-                    .map_or_else(|| format!("svg_{}", &digest[..20]), str::to_owned);
+                    .map_or_else(
+                        || weavon_ast::join_text!("svg_", &digest[..20]),
+                        str::to_owned,
+                    );
                 let mut root = merge(image.attributes, &svg_attributes);
                 root.insert(0, ("id".into_text(), id.clone().into_text()));
                 dimensions(&mut root);
@@ -143,7 +146,7 @@ fn parse(bytes: &[u8]) -> Option<(Attributes, Vec<TokenKind>)> {
 }
 
 fn duplicate(attributes: Attributes, root: &[(Text, Text)]) -> Vec<TokenKind> {
-    let href = format!("#{}", attribute(root, "id").unwrap_or_default());
+    let href = weavon_ast::join_text!("#", attribute(root, "id").unwrap_or_default());
     svg(
         merge(attributes, root),
         vec![
@@ -172,7 +175,7 @@ fn merge(mut image: Attributes, fallback: &[(Text, Text)]) -> Attributes {
     let classes = attribute(fallback, "class").map(|classes| {
         attribute(&image, "class").map_or_else(
             || classes.to_owned(),
-            |image_classes| format!("{image_classes} {classes}"),
+            |image_classes| weavon_ast::join_text!(image_classes, " ", classes),
         )
     });
     image.retain(|(name, _)| !weavon_ast::is_name!(name.as_str(), "src" | "id" | "class"));
@@ -209,7 +212,7 @@ fn dimensions(attributes: &mut Attributes) {
         {
             attributes.push((
                 "viewBox".into_text(),
-                format!("0 0 {width} {height}").into_text(),
+                weavon_ast::join_text!("0 0 ", width, " ", height).into_text(),
             ));
         }
         (None, None, Some(view_box)) => {
@@ -230,13 +233,15 @@ fn dimensions(attributes: &mut Attributes) {
 fn prefix_references(attributes: &mut Attributes, prefix: &str) {
     for (name, value) in attributes {
         if name == "id" {
-            *value = format!("{prefix}_{value}").into_text();
+            *value = weavon_ast::join_text!(prefix, "_", value).into_text();
         } else if matches!(name.as_str(), "href" | "xlink:href")
             && let Some(fragment) = value.strip_prefix('#')
         {
-            *value = format!("#{prefix}_{fragment}").into_text();
+            *value = weavon_ast::join_text!("#", prefix, "_", fragment).into_text();
         } else if value.contains("url(#") {
-            *value = weavon_ast::Text::from(value.replace("url(#", &format!("url(#{prefix}_")));
+            *value = weavon_ast::Text::from(
+                value.replace("url(#", &weavon_ast::join_text!("url(#", prefix, "_")),
+            );
         }
     }
 }

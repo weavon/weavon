@@ -85,7 +85,7 @@ pub(super) fn path_text(path: &std::path::Path) -> io::Result<Text> {
     path.to_str().map(Text::from).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("{}: the path is not UTF-8", path.display()),
+            weavon_ast::join_text!(path.display(), ": the path is not UTF-8"),
         )
     })
 }
@@ -505,7 +505,7 @@ impl Host for NativeHost {
         if !is_plain_file_name(template) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                format!("{template}: the template is not a plain file name"),
+                weavon_ast::join_text!(template, ": the template is not a plain file name"),
             ));
         }
         #[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix sets a mode"))]
@@ -549,7 +549,10 @@ pub(super) fn success_body(url: &str, response: FetchResponse) -> Result<(Vec<u8
     if response.is_success() {
         Ok((response.body, response.content_type))
     } else {
-        Err(http_error(url, format!("HTTP status {}", response.status)))
+        Err(http_error(
+            url,
+            weavon_ast::join_text!("HTTP status ", response.status),
+        ))
     }
 }
 
@@ -559,7 +562,7 @@ pub(super) fn check_environment_change(name: &str, value: Option<&str>) -> io::R
     if name.is_empty() || name.contains(['=', '\0']) || value.is_some_and(|v| v.contains('\0')) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("{name}: not a valid environment variable"),
+            weavon_ast::join_text!(name, ": not a valid environment variable"),
         ));
     }
     Ok(())
@@ -761,7 +764,7 @@ fn read_process_pipe(
                     if new_len > limit {
                         return Err(io::Error::new(
                             io::ErrorKind::FileTooLarge,
-                            format!("{name} exceeds {limit} bytes."),
+                            weavon_ast::join_text!(name, " exceeds ", limit, " bytes."),
                         ));
                     }
                 }

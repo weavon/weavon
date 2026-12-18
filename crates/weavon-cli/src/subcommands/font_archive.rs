@@ -17,9 +17,13 @@ pub(super) fn extract(bytes: &[u8], url: &str, member: &str, max: u64) -> Result
         flate2::read::GzDecoder::new(bytes)
             .take(max.saturating_add(1))
             .read_to_end(&mut tar)
-            .map_err(|error| format!("the archive does not decompress: {error}"))?;
+            .map_err(|error| weavon::ast::join_text!("the archive does not decompress: ", error))?;
         if tar.len() as u64 > max {
-            return Err(format!("the archive is larger than {max} bytes"));
+            return Err(weavon::ast::join_text!(
+                "the archive is larger than ",
+                max,
+                " bytes"
+            ));
         }
         tar_member(&tar, member)
     } else if url.ends_with(".zip") {
@@ -77,7 +81,7 @@ fn tar_name(header: &[u8]) -> String {
     if prefix.is_empty() {
         name
     } else {
-        format!("{prefix}/{name}")
+        weavon::ast::join_text!(prefix, "/", name)
     }
 }
 

@@ -838,7 +838,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.peek_raw()
             .map_or(Stop::Unexpected(Text::default()), |tok| {
                 let spelling = self.diagnostic_spelling(tok, self.scan().nth(1));
-                self.error_at(tok, &format!("unexpected {spelling}"))
+                self.error_at(tok, &weavon_ast::join_text!("unexpected ", spelling))
             })
     }
 

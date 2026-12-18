@@ -130,7 +130,7 @@ pub fn write_highlighted_block_html5_fast<'s>(
         line_prefix_buf[id.len()] = b'-';
         Cow::Borrowed(std::str::from_utf8(&line_prefix_buf[..id.len() + 1]).unwrap_or_default())
     } else {
-        Cow::Owned(format!("{id}-"))
+        Cow::Owned(weavon_ast::join_text!(id, "-"))
     };
     code_buf.clear();
     code_buf.reserve(code.len().saturating_mul(4) + 128);
@@ -172,7 +172,7 @@ pub fn write_highlighted_block_html5_fast<'s>(
             std::str::from_utf8(&pre_buf[..SRC_PREFIX.len() + class.len()]).unwrap_or_default(),
         )
     } else {
-        Cow::Owned(format!("sourceCode {class}"))
+        Cow::Owned(weavon_ast::join_text!("sourceCode ", class))
     };
     write_tag_attrs_str(out, "pre", &[("class", pre_class.as_ref())], "\">");
     const CLOSE: &str = "</pre></div>";

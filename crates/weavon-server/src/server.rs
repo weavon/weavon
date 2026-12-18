@@ -779,7 +779,7 @@ impl<T: Send + 'static> Workers<T> {
             let receiver = Arc::clone(&receiver);
             let run = Arc::clone(&run);
             let task = crate::spawn_boxed(
-                Some(format!("{}-{}", name, index)),
+                Some(weavon_ast::join_text!(name, "-", index)),
                 Some(stack_size),
                 Box::new(move || {
                     while let Some(job) = receive(&receiver) {

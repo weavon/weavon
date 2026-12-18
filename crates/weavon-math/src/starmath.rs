@@ -104,7 +104,7 @@ fn fence_text(item: &Exp, fence: Fence<'_>, display: bool) -> Result<String, Uns
         let brace = if fence.scripted { "{" } else { "" };
         return Ok(format!("{brace}left {} ", delimiter(fence.text, true)));
     }
-    let mut out = format!(" right {}", delimiter(fence.text, false));
+    let mut out = weavon_ast::join_text!(" right ", delimiter(fence.text, false));
     if let Exp::Scripts { sub, sup, .. } = item {
         out.push('}');
         script_suffix(&mut out, sub.as_deref(), sup.as_deref(), display)?;
@@ -202,7 +202,7 @@ fn expression(item: &Exp, display: bool) -> Result<String, Unsupported> {
         Exp::Fenced { open, body, close } => {
             fenced(open.as_deref(), body, close.as_deref(), display)
         }
-        Exp::Middle(text) => Ok(format!("mline {}", delimiter(text, true))),
+        Exp::Middle(text) => Ok(weavon_ast::join_text!("mline ", delimiter(text, true))),
         Exp::Accent { body, mark } => accented(body, mark.mathml, display),
         Exp::Stack { base, under, over } => stack(base, under.as_deref(), over.as_deref(), display),
         Exp::Space(space) => Ok(match space.width.as_str() {
@@ -216,7 +216,7 @@ fn expression(item: &Exp, display: bool) -> Result<String, Unsupported> {
         Exp::Limits(body) | Exp::Sized(_, body) => expression(body, display),
         Exp::Display(on, body) => expression(body, *on),
         Exp::Enclose(notation, body) => enclosed(notation, body, display),
-        Exp::Phantom(body) => Ok(format!("phantom {}", argument(body, display)?)),
+        Exp::Phantom(body) => Ok(weavon_ast::join_text!("phantom ", argument(body, display)?)),
         Exp::Table {
             aligns,
             rows,
@@ -266,7 +266,7 @@ fn root(body: &Exp, index: Option<&Exp>, display: bool) -> Result<String, Unsupp
     let body = operand(body, display)?;
     match index {
         Some(index) => Ok(format!("nroot {} {body}", operand(index, display)?)),
-        None => Ok(format!("sqrt {body}")),
+        None => Ok(weavon_ast::join_text!("sqrt ", body)),
     }
 }
 
@@ -291,9 +291,9 @@ fn accented(body: &Exp, mark: &str, display: bool) -> Result<String, Unsupported
     let name = accent(mark).ok_or(Unsupported)?;
     let body_text = argument(body, display)?;
     if matches!(name, "underbrace" | "overbrace") {
-        Ok(format!("{body_text} {name}"))
+        Ok(weavon_ast::join_text!(body_text, " ", name))
     } else {
-        Ok(format!("{name} {body_text}"))
+        Ok(weavon_ast::join_text!(name, " ", body_text))
     }
 }
 
@@ -317,11 +317,11 @@ fn stack(
 
 fn text_item(style: Option<&Alphabet>, text: &str) -> String {
     match style.map(|style| (style.wrap, style.other)) {
-        Some((Wrap::Strong, _)) => format!("bold {}", braced(quote(text))),
+        Some((Wrap::Strong, _)) => weavon_ast::join_text!("bold ", braced(quote(text))),
         Some((Wrap::Emph, _)) if text.chars().count() > 1 => format!("ital {{{text}}}"),
-        Some((Wrap::Emph, _)) => format!("ital {text}"),
-        Some((_, "sans-serif")) => format!("font sans {}", quote(text)),
-        Some((_, "monospace")) => format!("font fixed {}", quote(text)),
+        Some((Wrap::Emph, _)) => weavon_ast::join_text!("ital ", text),
+        Some((_, "sans-serif")) => weavon_ast::join_text!("font sans ", quote(text)),
+        Some((_, "monospace")) => weavon_ast::join_text!("font fixed ", quote(text)),
         _ => quote(text),
     }
 }
@@ -364,7 +364,7 @@ fn table(
                 body if cells_in_mrow && cell.len() > 1 => braced(body),
                 body => body,
             };
-            cells.push(format!("{align}{body}"));
+            cells.push(weavon_ast::join_text!(align, body));
         }
         rendered.push(cells.join(" # "));
     }
@@ -442,7 +442,7 @@ fn styled(style: &Alphabet, items: &[Exp], display: bool) -> Result<String, Unsu
             } else {
                 alphabet
             };
-            return Ok(format!("nitalic {alphabet}"));
+            return Ok(weavon_ast::join_text!("nitalic ", alphabet));
         }
         let prefix = match style.ident {
             "script" => "ital",
@@ -470,7 +470,7 @@ fn styled(style: &Alphabet, items: &[Exp], display: bool) -> Result<String, Unsu
     } else {
         body
     };
-    Ok(format!("{prefix} {body}"))
+    Ok(weavon_ast::join_text!(prefix, " ", body))
 }
 
 fn scripts(
@@ -578,7 +578,7 @@ fn script_suffix(
 }
 
 fn quote(text: &str) -> String {
-    format!("\"{}\"", text.replace('"', "\\\""))
+    weavon_ast::join_text!("\"", text.replace('"', "\\\""), "\"")
 }
 
 fn braced(body: String) -> String {
@@ -627,9 +627,9 @@ fn function(text: &str) -> String {
     ) {
         text.into()
     } else if text.chars().all(char::is_alphabetic) {
-        format!("func {text}")
+        weavon_ast::join_text!("func ", text)
     } else {
-        format!("func {}", quote(text))
+        weavon_ast::join_text!("func ", quote(text))
     }
 }
 
@@ -680,11 +680,11 @@ fn tex_fragment(item: &Exp) -> Result<String, Unsupported> {
         Exp::Num(value) => Ok(value.to_string()),
         Exp::Sym(_, value) => match value.as_str() {
             "−" => Ok("-".into()),
-            "#" | "$" | "%" | "&" | "_" | "{" | "}" => Ok(format!("\\{value}")),
+            "#" | "$" | "%" | "&" | "_" | "{" | "}" => Ok(weavon_ast::join_text!("\\", value)),
             _ if value.is_ascii() => Ok(value.to_string()),
             _ => crate::symbols::symbols()
                 .find(|&(_, _, mathml, _)| mathml == value.as_str())
-                .map(|(name, ..)| format!("\\{name}"))
+                .map(|(name, ..)| weavon_ast::join_text!("\\", name))
                 .ok_or(Unsupported),
         },
         Exp::Group(items) => items.iter().map(tex_fragment).collect(),

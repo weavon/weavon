@@ -328,7 +328,7 @@ fn cell_to_value(text: &str) -> MergeValue {
 fn next_fallback_col_name(start: usize, used: &mut HashSet<String>) -> String {
     let mut n = start.max(1);
     loop {
-        let candidate = format!("col_{n}");
+        let candidate = weavon::ast::join_text!("col_", n);
         if used.insert(candidate.clone()) {
             return candidate;
         }
@@ -424,7 +424,7 @@ fn load_delimited(
             let mut next_col = cols.len() + 1;
             for cell in fields.iter().skip(cols.len()) {
                 let key = loop {
-                    let candidate = format!("col_{next_col}");
+                    let candidate = weavon::ast::join_text!("col_", next_col);
                     next_col += 1;
                     if !header_set.contains(&candidate) && !row.contains_key(&candidate) {
                         break candidate;

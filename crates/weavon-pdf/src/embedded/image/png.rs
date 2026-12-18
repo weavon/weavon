@@ -65,8 +65,10 @@ impl PngLayout {
         let width = header.width as usize;
         let height = header.height as usize;
         let too_large = || {
-            skip_str(format!(
-                "the decoded image needs more than {MAX_IMAGE_BYTES} bytes"
+            skip_str(weavon_ast::join_text!(
+                "the decoded image needs more than ",
+                MAX_IMAGE_BYTES,
+                " bytes"
             ))
         };
         let raw_len = if header.interlace == 0 {
@@ -342,8 +344,8 @@ fn read_png_chunks<'a>(
             }
             b"IEND" => break,
             _ if kind.first().is_some_and(|b| b & 0x20 == 0) => {
-                return skip(format!(
-                    "the PNG file has the unknown critical chunk {}",
+                return skip(weavon_ast::join_text!(
+                    "the PNG file has the unknown critical chunk ",
                     String::from_utf8_lossy(kind)
                 ));
             }
@@ -701,8 +703,9 @@ pub(super) fn parse_png_header(data: &[u8]) -> std::result::Result<PngHeader, Fa
         return skip("the PNG file uses an unknown compression or filter method");
     }
     if interlace > 1 {
-        return skip(format!(
-            "the PNG file uses an unknown interlace method {interlace}"
+        return skip(weavon_ast::join_text!(
+            "the PNG file uses an unknown interlace method ",
+            interlace
         ));
     }
     let valid = match color_type {
@@ -712,8 +715,11 @@ pub(super) fn parse_png_header(data: &[u8]) -> std::result::Result<PngHeader, Fa
         _ => false,
     };
     if !valid {
-        return skip(format!(
-            "the PNG file has color type {color_type} with bit depth {depth}"
+        return skip(weavon_ast::join_text!(
+            "the PNG file has color type ",
+            color_type,
+            " with bit depth ",
+            depth
         ));
     }
     Ok(PngHeader {
@@ -781,7 +787,12 @@ pub(super) fn unfilter(
                 current[index] = current[index].wrapping_add(paeth(left, above(index), corner));
             }
         }
-        _ => return skip(format!("the PNG file has the unknown row filter {filter}")),
+        _ => {
+            return skip(weavon_ast::join_text!(
+                "the PNG file has the unknown row filter ",
+                filter
+            ));
+        }
     }
     Ok(())
 }

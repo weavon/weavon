@@ -95,7 +95,7 @@ fn user_table(context: &mut Context, tag: &str) -> Option<Table> {
     let limit = usize::try_from(context.limits.max_resource_size).unwrap_or(usize::MAX);
     for dir in dirs {
         let path = if dir.is_empty() {
-            format!("translations/{tag}.yaml")
+            weavon_ast::join_text!("translations/", tag, ".yaml")
         } else {
             format!("{}/translations/{tag}.yaml", dir.trim_end_matches('/'))
         };

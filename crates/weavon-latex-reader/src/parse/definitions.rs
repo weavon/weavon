@@ -70,8 +70,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             _ => match self.peek_raw() {
                 Some(tok) if tok.depth > 0 => Err(self.error_at_origin(
                     origin,
-                    &format!(
-                        "unexpected {}",
+                    &weavon_ast::join_text!(
+                        "unexpected ",
                         self.diagnostic_spelling(tok, self.scan().nth(1))
                     ),
                 )),

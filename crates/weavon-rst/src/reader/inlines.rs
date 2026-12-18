@@ -226,7 +226,7 @@ fn email_end(text: &str) -> (Option<usize>, usize) {
 
 fn autolink(label: &str, email: bool) -> Inline {
     let url = if email {
-        format!("mailto:{label}")
+        weavon_ast::join_text!("mailto:", label)
     } else {
         label.to_owned()
     };
@@ -684,8 +684,10 @@ impl Parser<'_> {
     fn internal_target(&mut self, value: &str) -> Inline {
         let label = words(value, self.enabled(Extension::EastAsianLineBreaks));
         let id = weavon_core::shared::auto_identifier(&label, self.options.extensions);
-        self.targets
-            .insert(key(value), super::TargetDef::Url(format!("#{id}")));
+        self.targets.insert(
+            key(value),
+            super::TargetDef::Url(weavon_ast::join_text!("#", id)),
+        );
         Inline::span(attr(id, &[]), label)
     }
 

@@ -91,8 +91,12 @@ pub(crate) struct Decryptor {
 #[cold]
 #[inline(never)]
 fn unsupported(what: &str, value: &dyn fmt::Display) -> BoxError {
-    parse_error(format!(
-        "the file uses {what}{value}, which the reader does not support"
+    parse_error(weavon_ast::join_text!(
+        "the file uses ",
+        what,
+        "",
+        value,
+        ", which the reader does not support"
     ))
 }
 
@@ -105,7 +109,7 @@ fn not_valid() -> BoxError {
 #[cold]
 #[inline(never)]
 fn object_error(id: u32, what: &str) -> BoxError {
-    parse_error(format!("object {id} has {what}"))
+    parse_error(weavon_ast::join_text!("object ", id, " has ", what))
 }
 
 /// `/AESV3` takes the AES-256 key of `/V 5`, and `/V2` and `/AESV2` take

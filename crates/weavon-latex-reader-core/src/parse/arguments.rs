@@ -624,9 +624,9 @@ impl<'a, 'c> Parser<'a, 'c> {
                 weavon_ast::json::show_string(&spelling)
             )
         } else if let Kind::Param(n @ 1..) = tok.kind() {
-            format!("(Arg {n}) \"#{n}\"")
+            weavon_ast::join_text!("(Arg ", n, ") \"#", n, "\"")
         } else {
-            format!("Symbol \"{}\"", self.tok_first_text(tok))
+            weavon_ast::join_text!("Symbol \"", self.tok_first_text(tok), "\"")
         };
         let SourcePos {
             source,
@@ -636,7 +636,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         let source = if source.is_empty() {
             String::new()
         } else {
-            format!("\"{source}\" ")
+            weavon_ast::join_text!("\"", source, "\" ")
         };
         let message = format!(
             "unexpected Tok {source}(line {line}, column {column}) {shown}\nexpecting end of input"
@@ -645,7 +645,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         // first token of the input.
         if (line, column) == (1, 1) && self.pending.is_empty() {
             return Stop::Unexpected(
-                format!("Error at \"source\" (line 1, column 1):\n{message}").into(),
+                weavon_ast::join_text!("Error at \"source\" (line 1, column 1):\n", message).into(),
             );
         }
         self.error_at(tok, &message)
@@ -681,7 +681,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         let source = if self.source_name.is_empty() {
             String::new()
         } else {
-            format!("\"{}\" ", self.source_name)
+            weavon_ast::join_text!("\"", self.source_name, "\" ")
         };
         Stop::Unexpected(
             format!(

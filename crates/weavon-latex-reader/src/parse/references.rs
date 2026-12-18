@@ -26,7 +26,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 let target = if name == "hyperref" {
                     if let Some(label) = self.bracket_tokens() {
                         self.require_link_text()?;
-                        format!("#{}", self.tokens_text(&label))
+                        weavon_ast::join_text!("#", self.tokens_text(&label))
                     } else {
                         let url = self.argument_text()?;
                         self.as_ref().require_group_arg(true, true)?;
@@ -40,7 +40,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     let label = self.argument_text()?;
                     if name == "hyperlink" {
                         self.require_text_argument()?;
-                        format!("#{label}")
+                        weavon_ast::join_text!("#", label)
                     } else {
                         self.require_link_text()?;
                         label.into_string()
@@ -432,7 +432,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 | Kind::Sup => {
                     if let Some(tok) = self.peek_raw() {
                         let shown = self.tok_first_text(tok);
-                        return Err(self.error_at(tok, &format!("unexpected {shown}")));
+                        return Err(
+                            self.error_at(tok, &weavon_ast::join_text!("unexpected ", shown))
+                        );
                     }
                 }
                 _ => {

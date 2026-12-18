@@ -603,7 +603,7 @@ fn report_citeproc_style(doc: &Pandoc, settings: &Settings, context: &mut Contex
             .map(ToOwned::to_owned)
             .collect();
         dirs.into_iter().find_map(|dir| {
-            let path = format!("{dir}/csl/{name}");
+            let path = weavon::ast::join_text!(dir, "/csl/", name);
             context.host().file_exists(&path).then_some(path)
         })
     });
@@ -719,7 +719,7 @@ fn find_citation_resource(
         .map(ToOwned::to_owned)
         .collect();
     for dir in dirs {
-        let path = format!("{dir}/csl/{name}");
+        let path = weavon::ast::join_text!(dir, "/csl/", name);
         if context.host().file_exists(&path) {
             return Some(path);
         }

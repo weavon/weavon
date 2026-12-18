@@ -286,8 +286,10 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                         Event::Success
                     });
                     progress.update(|status| {
-                        status.label =
-                            format!("Watching {}", crate::terminal::count_of(files, "file"));
+                        status.label = weavon::ast::join_text!(
+                            "Watching ",
+                            crate::terminal::count_of(files, "file")
+                        );
                         status.waiting = true;
                     });
                 }
@@ -391,14 +393,15 @@ fn build(rest: &[String], previous: &Snapshot, progress: &mut Option<Progress>) 
     } else if let Some(progress) = progress.as_ref() {
         progress.react(Event::Poke);
         progress.begin(|status| {
-            status.label = format!("Rebuilding {}", crate::terminal::file_name(&output));
+            status.label =
+                weavon::ast::join_text!("Rebuilding ", crate::terminal::file_name(&output));
             status.waiting = false;
         });
     } else {
         *progress = Progress::start(
             Kind::Watch,
             Status {
-                label: format!("Building {}", crate::terminal::file_name(&output)),
+                label: weavon::ast::join_text!("Building ", crate::terminal::file_name(&output)),
                 ..Status::default()
             },
         );

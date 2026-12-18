@@ -228,8 +228,10 @@ impl McpServer {
             "verify" => None,
             "update" => Some(self.lockfile()?),
             mode => {
-                return Err(ToolError::option(format!(
-                    "invalid `mode` `{mode}`: expected `verify` or `update`"
+                return Err(ToolError::option(weavon_ast::join_text!(
+                    "invalid `mode` `",
+                    mode,
+                    "`: expected `verify` or `update`"
                 )));
             }
         };

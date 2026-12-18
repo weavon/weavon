@@ -41,7 +41,7 @@ impl Write<'_> {
                 let mut attrs = String::new();
                 if let ColWidth::ColWidth(width) = col.width {
                     let width = if db {
-                        format!("{}*", (100.0 * width).trunc())
+                        weavon_ast::join_text!((100.0 * width).trunc(), "*")
                     } else {
                         format!("{:.0}%", 100.0 * width)
                     };

@@ -165,9 +165,9 @@ fn combine_always(dir: &str, file: &str) -> String {
     if dir.is_empty() {
         file.to_owned()
     } else if file.is_empty() || dir.ends_with('/') {
-        format!("{dir}{file}")
+        weavon_ast::join_text!(dir, file)
     } else {
-        format!("{dir}/{file}")
+        weavon_ast::join_text!(dir, "/", file)
     }
 }
 

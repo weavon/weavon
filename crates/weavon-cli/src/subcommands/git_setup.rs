@@ -29,7 +29,7 @@ fn resolved_textconv() -> String {
     if super::doctor::find_program("weavon", &path_var).is_some() {
         "weavon extract --format markdown --".to_owned()
     } else if let Ok(exe) = std::env::current_exe() {
-        format!("{} extract --format markdown --", super::setup::quote(&exe))
+        weavon::ast::join_text!(super::setup::quote(&exe), " extract --format markdown --")
     } else {
         "weavon extract --format markdown --".to_owned()
     }
@@ -285,10 +285,12 @@ fn install_hook(path: &Path, dry: bool) -> CliResult<()> {
         }
         updated.push_str("exec \"$(dirname -- \"$0\")/pre-commit.weavon-original\" \"$@\"\n");
         if dry {
-            report(&format!(
-                "Move {} to {}\n",
+            report(&weavon::ast::join_text!(
+                "Move ",
                 path.display(),
-                backup.display()
+                " to ",
+                backup.display(),
+                "\n"
             ))?;
         }
     }
@@ -323,7 +325,11 @@ fn replace(path: &Path, text: &str, permissions: Option<fs::Permissions>) -> Cli
     if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(dir).map_err(|err| path_error(dir, &err))?;
     }
-    let tmp = path.with_extension(format!("weavon-{}.tmp", std::process::id()));
+    let tmp = path.with_extension(weavon::ast::join_text!(
+        "weavon-",
+        std::process::id(),
+        ".tmp"
+    ));
     let mut file = fs::OpenOptions::new()
         .create_new(true)
         .write(true)

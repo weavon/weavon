@@ -566,7 +566,7 @@ impl Renderer<'_> {
         for (id, anchor) in plan.captions {
             let name = match anchor {
                 Some(anchor) => anchor,
-                None => self.unique_bookmark(&format!("ref_{id}")),
+                None => self.unique_bookmark(&weavon_ast::join_text!("ref_", id)),
             };
             self.caption_bookmarks.entry(id).or_insert(name);
         }
@@ -580,7 +580,7 @@ impl Renderer<'_> {
         let mut number = 1usize;
         while !self.used_bookmarks.insert(self.bookmark_target(&name)) {
             number += 1;
-            name = format!("{base}_{number}");
+            name = weavon_ast::join_text!(base, "_", number);
         }
         name
     }
@@ -697,9 +697,9 @@ fn block_id(block: &Block) -> Option<&str> {
 
 fn bookmark_name(name: &str) -> String {
     if name.chars().count() < 40 && name.chars().all(|ch| ch.is_alphanumeric() || ch == '_') {
-        format!("_{name}")
+        weavon_ast::join_text!("_", name)
     } else {
         let hash = sha1_hex(name.as_bytes());
-        format!("_{}", &hash[1..])
+        weavon_ast::join_text!("_", &hash[1..])
     }
 }

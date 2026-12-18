@@ -942,9 +942,9 @@ impl W<'_> {
         };
         for (index, width) in sep_widths.iter().enumerate() {
             let cell = match align_of(index) {
-                Alignment::AlignLeft => format!(":{}", "-".repeat(width + 1)),
-                Alignment::AlignRight => format!("{}:", "-".repeat(width + 1)),
-                Alignment::AlignCenter => format!(":{}:", "-".repeat(*width)),
+                Alignment::AlignLeft => weavon_ast::join_text!(":", "-".repeat(width + 1)),
+                Alignment::AlignRight => weavon_ast::join_text!("-".repeat(width + 1), ":"),
+                Alignment::AlignCenter => weavon_ast::join_text!(":", "-".repeat(*width), ":"),
                 Alignment::AlignDefault => "-".repeat(width + 2),
             };
             sep.push_str(&cell);

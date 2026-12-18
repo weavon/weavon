@@ -129,7 +129,7 @@ impl Reference {
         } else {
             data_dirs
                 .iter()
-                .map(|dir| format!("{dir}/reference.docx"))
+                .map(|dir| weavon_ast::join_text!(dir, "/reference.docx"))
                 .find(|path| is_file(context, path))
         };
         let mut reference = Self {
@@ -185,7 +185,7 @@ impl Reference {
                 context,
                 &mut |name, context| {
                     for dir in &data_dirs {
-                        let path = format!("{dir}/docx/{name}");
+                        let path = weavon_ast::join_text!(dir, "/docx/", name);
                         if is_file(context, &path) {
                             let limit = context
                                 .limits
@@ -594,7 +594,7 @@ fn is_kind(relation: &Relationship, kind: &str) -> bool {
 
 pub(super) fn relationship(id: u64, kind: &str, target: &str, external: bool) -> Relationship {
     Relationship {
-        id: format!("rId{id}").into_text(),
+        id: weavon_ast::join_text!("rId", id).into_text(),
         kind: weavon_data::concat3(R, "/", kind).into_text(),
         target: target.into_text(),
         external,

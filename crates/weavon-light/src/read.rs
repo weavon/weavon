@@ -315,7 +315,7 @@ impl State<'_> {
                     i += 1;
                 }
                 // The leading space keeps the title out of the first column.
-                let mut text = format!(" {}", trim_line(format, title));
+                let mut text = weavon_ast::join_text!(" ", trim_line(format, title));
                 for line in lines.get(start..i).unwrap_or_default() {
                     text.push('\n');
                     text.push_str(muse_indent_mark(format, line));

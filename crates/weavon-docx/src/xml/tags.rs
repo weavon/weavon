@@ -356,7 +356,7 @@ impl ParserState {
                     source,
                     tag_start,
                     key_end,
-                    format!("duplicated attribute {key}"),
+                    weavon_ast::join_text!("duplicated attribute ", key),
                 ));
             }
         } else if self.attr_keys.len() < OWN_DUPLICATE_CHECK_MAX {
@@ -367,7 +367,7 @@ impl ParserState {
                         source,
                         tag_start,
                         key_end,
-                        format!("duplicated attribute {key}"),
+                        weavon_ast::join_text!("duplicated attribute ", key),
                     ));
                 }
             }
@@ -383,7 +383,7 @@ impl ParserState {
                     source,
                     tag_start,
                     key_end,
-                    format!("duplicated attribute {key}"),
+                    weavon_ast::join_text!("duplicated attribute ", key),
                 ));
             }
             *large_attr_set = Some(set);
@@ -499,7 +499,7 @@ impl ParserState {
                         source,
                         tag_start,
                         ke,
-                        format!("duplicated attribute {}", &source[ks..ke]),
+                        weavon_ast::join_text!("duplicated attribute ", &source[ks..ke]),
                     ));
                 }
             } else if self.resolved_attrs.len() < OWN_DUPLICATE_CHECK_MAX {
@@ -509,7 +509,7 @@ impl ParserState {
                             source,
                             tag_start,
                             ke,
-                            format!("duplicated attribute {}", &source[ks..ke]),
+                            weavon_ast::join_text!("duplicated attribute ", &source[ks..ke]),
                         ));
                     }
                 }
@@ -523,7 +523,7 @@ impl ParserState {
                         source,
                         tag_start,
                         ke,
-                        format!("duplicated attribute {}", &source[ks..ke]),
+                        weavon_ast::join_text!("duplicated attribute ", &source[ks..ke]),
                     ));
                 }
                 large_resolved_set = Some(set);

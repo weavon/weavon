@@ -471,7 +471,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             && first.kind() == Kind::Letters
             && self.tok_text(&first).chars().all(char::is_alphabetic)
         {
-            let combined = format!("{}{}", self.tok_text(&next), self.tok_text(&first));
+            let combined = weavon_ast::join_text!(self.tok_text(&next), self.tok_text(&first));
             next.span = self.pool.push_str(&combined)?;
             expanded.remove(0);
         }
@@ -629,7 +629,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         // Pandoc keeps the end code of an xparse environment in a macro that
         // the begin code defines.
         let end_macro = (definition.signature.is_some() && !self.native_features)
-            .then(|| format!("\\pandocxparseenvend{name}"));
+            .then(|| weavon_ast::join_text!("\\pandocxparseenvend", name));
         if !begin {
             if let Some(end_macro) = &end_macro {
                 let end = vec![

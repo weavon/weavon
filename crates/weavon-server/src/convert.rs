@@ -239,7 +239,7 @@ fn message(message: &LogMessage) -> Message {
         verbosity: message.level().label(),
         message: match message {
             LogMessage::CouldNotFetchResource(path, _) => {
-                format!("Could not fetch resource {path}")
+                weavon_ast::join_text!("Could not fetch resource ", path)
             }
             other => other.text().into_string(),
         },
@@ -303,9 +303,10 @@ fn compile_template_with_mode(
         ) {
         rewritten = raw.replacen(
             "<meta name=\"generator\" content=\"pandoc $pandoc-version$\" />",
-            &format!(
-                "<meta name=\"generator\" content=\"weavon {}\" />",
-                weavon::WEAVON_VERSION
+            &weavon_ast::join_text!(
+                "<meta name=\"generator\" content=\"weavon ",
+                weavon::WEAVON_VERSION,
+                "\" />"
             ),
             1,
         );
@@ -314,9 +315,9 @@ fn compile_template_with_mode(
         raw
     };
     let name = if custom.is_some() {
-        format!("custom.{format}")
+        weavon_ast::join_text!("custom.", format)
     } else {
-        format!("templates/default.{format}")
+        weavon_ast::join_text!("templates/default.", format)
     };
     let max_depth = context.limits.max_nesting_depth;
     let mut load = |path: &str| -> Result<String> {
@@ -326,7 +327,7 @@ fn compile_template_with_mode(
             context.read_file_limited(&path, *budget)?
         } else {
             let name = path.rsplit('/').next().unwrap_or(path);
-            weavon_data::data_file(&format!("templates/{name}"))
+            weavon_data::data_file(&weavon_ast::join_text!("templates/", name))
                 .filter(|bytes| bytes.len() <= *budget)
                 .ok_or_else(|| Error::CouldNotFindDataFile(path.into()))?
                 .to_vec()
@@ -338,7 +339,7 @@ fn compile_template_with_mode(
         .map(Some)
         .map_err(|error| match error {
             CompileError::Partial(error) => error,
-            other => Error::Template(format!("'{}'", other).into()),
+            other => Error::Template(weavon_ast::join_text!("'", other, "'").into()),
         })
 }
 
@@ -355,7 +356,11 @@ pub(crate) fn fill_empty_html_title(html: String) -> String {
     let title = first_html_heading_text(body)
         .filter(|text| !text.is_empty())
         .unwrap_or_else(|| "Document".to_owned());
-    html.replacen(EMPTY, &format!("<title>{title}</title>"), 1)
+    html.replacen(
+        EMPTY,
+        &weavon_ast::join_text!("<title>", title, "</title>"),
+        1,
+    )
 }
 
 fn first_html_heading_text(html: &str) -> Option<String> {
@@ -369,7 +374,7 @@ fn first_html_heading_text(html: &str) -> Option<String> {
         {
             let level = bytes[i + 2];
             let open_end = html.at(i..).find('>')? + i + 1;
-            let close_tag = format!("</h{}>", level as char);
+            let close_tag = weavon_ast::join_text!("</h", level as char, ">");
             let close_end = html
                 .at(open_end..)
                 .find(&close_tag)
@@ -440,7 +445,7 @@ fn set_language(language: Option<&MetaValue>, context: &mut Context) {
                 .script
                 .as_ref()
                 .filter(|_| lang.region.is_some())
-                .map(|script| format!("{base}-{script}"));
+                .map(|script| weavon_ast::join_text!(base, "-", script));
             [Some(full.as_str()), script.as_deref(), Some(base)]
                 .into_iter()
                 .flatten()
@@ -485,7 +490,7 @@ fn configure_highlighting(
         return Ok(());
     }
     Err(Error::Option(
-        format!("Unknown highlight-style {style}").into(),
+        weavon_ast::join_text!("Unknown highlight-style ", style).into(),
     ))
 }
 

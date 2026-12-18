@@ -79,8 +79,8 @@ enum Colour {
 impl Colour {
     fn code(self) -> String {
         match self {
-            Colour::Theme(index) => format!("\x1b[3{index}m"),
-            Colour::Indexed(index) => format!("\x1b[38;5;{index}m"),
+            Colour::Theme(index) => weavon::ast::join_text!("\x1b[3", index, "m"),
+            Colour::Indexed(index) => weavon::ast::join_text!("\x1b[38;5;", index, "m"),
             Colour::Direct([red, green, blue]) => format!("\x1b[38;2;{red};{green};{blue}m"),
         }
     }

@@ -129,13 +129,13 @@ impl W<'_> {
         for (_, key, value) in entries {
             let doc = match value {
                 Val::List(items) if !items.is_empty() => {
-                    literal(format!("{key}:")) + space() + joined(items, "; ")
+                    literal(weavon_ast::join_text!(key, ":")) + space() + joined(items, "; ")
                 }
                 Val::Simple(doc) if !doc.is_empty() => {
                     // A blank line would end the title block.
                     let dot = cr() + literal(".") + cr();
                     let body = weavon_layout::replace_top_blanklines(chomp(doc.clone()), &dot);
-                    literal(format!("{key}:")) + space() + nest(2, body)
+                    literal(weavon_ast::join_text!(key, ":")) + space() + nest(2, body)
                 }
                 _ => continue,
             };
@@ -556,12 +556,12 @@ impl W<'_> {
         }
         // A format without link attributes drops the identifier of the entry.
         let id = if self.link_attributes() {
-            format!("toc-{}", entry.id)
+            weavon_ast::join_text!("toc-", entry.id)
         } else {
             String::new()
         };
         let attr = Attr::new(id, Vec::new(), Vec::new());
-        let target = weavon_ast::Target::new(format!("#{}", entry.id), "");
+        let target = weavon_ast::Target::new(weavon_ast::join_text!("#", entry.id), "");
         // The link takes the identifier prefix of the options.
         let collapsed = !self.shortcut_references();
         Ok(self.link_with_inner(&attr, inner, has_image, &target, collapsed))
@@ -664,15 +664,21 @@ fn yaml_map(map: &TemplateContext) -> Doc {
     for (_, key, value) in entries {
         lines.push(match value {
             Val::List(items) if items.is_empty() => continue,
-            Val::List(items) => literal(format!("{key}:")) + cr() + yaml_list(items),
+            Val::List(items) => literal(weavon_ast::join_text!(key, ":")) + cr() + yaml_list(items),
             Val::Map(inner) if inner.0.is_empty() => literal(format!("{key}: {{}}")),
-            Val::Map(inner) => literal(format!("{key}:")) + cr() + nest(2, yaml_map(inner)),
+            Val::Map(inner) => {
+                literal(weavon_ast::join_text!(key, ":")) + cr() + nest(2, yaml_map(inner))
+            }
             Val::Simple(doc) if doc.is_empty() => continue,
             Val::Null => continue,
             Val::Simple(doc) if is_yaml_block_scalar(doc) => {
-                yaml_block_scalar(&format!("{key}: |"), doc)
+                yaml_block_scalar(&weavon_ast::join_text!(key, ": |"), doc)
             }
-            scalar => hang(2, literal(format!("{key}: ")), yaml_scalar(scalar)),
+            scalar => hang(
+                2,
+                literal(weavon_ast::join_text!(key, ": ")),
+                yaml_scalar(scalar),
+            ),
         });
     }
     vcat(lines)

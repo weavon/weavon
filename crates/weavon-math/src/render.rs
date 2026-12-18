@@ -796,7 +796,7 @@ fn exp_inlines(
         }
         Exp::Middle(text) => leaf(text, style, out),
         Exp::Accent { body, mark } => match (single_ident(body), mark.inline) {
-            (Some(text), Some(m)) => ident(&format!("{text}{m}"), style, out),
+            (Some(text), Some(m)) => ident(&weavon_ast::join_text!(text, m), style, out),
             _ => return Err(Unsupported),
         },
         Exp::Space(space) => match &space.text {

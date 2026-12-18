@@ -347,8 +347,8 @@ fn post(request: &Request, batch: bool, scope: &Scope) -> Response {
     if batch {
         return error_response(
             400,
-            format!(
-                "Error in $: parsing [] failed, expected Array, but encountered {}",
+            weavon_ast::join_text!(
+                "Error in $: parsing [] failed, expected Array, but encountered ",
                 value.type_name()
             ),
         );
@@ -464,7 +464,7 @@ fn batch_response(body: &[u8], item_ranges: &[(usize, usize)], scope: &Scope) ->
             Ok(tape) => tape,
             Err(error) => return error_response(400, map_json_error(error)),
         };
-        if let Err(error) = Params::parse(tape.root(), &format!("$[{index}]")) {
+        if let Err(error) = Params::parse(tape.root(), &weavon_ast::join_text!("$[", index, "]")) {
             return error_response(400, error);
         }
     }
@@ -481,8 +481,8 @@ fn batch_response(body: &[u8], item_ranges: &[(usize, usize)], scope: &Scope) ->
             }
             let tape = JsonTape::parse_with_max_values(body.at(start..end), MAX_JSON_VALUES)
                 .map_err(|error| io::Error::other(map_json_error(error)))?;
-            let params =
-                Params::parse(tape.root(), &format!("$[{index}]")).map_err(io::Error::other)?;
+            let params = Params::parse(tape.root(), &weavon_ast::join_text!("$[", index, "]"))
+                .map_err(io::Error::other)?;
             let output = convert::convert(
                 params,
                 &mut budget,

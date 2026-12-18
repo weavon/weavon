@@ -28,9 +28,10 @@ pub(crate) fn load_external_source(
     context: &mut Context,
 ) -> crate::StrResult<(Vec<String>, Vec<Series>)> {
     if context.host().is_sandboxed() {
-        return Err(format!(
-            "external chart data source '{}' is blocked in sandbox mode",
-            spec.path
+        return Err(weavon_ast::join_text!(
+            "external chart data source '",
+            spec.path,
+            "' is blocked in sandbox mode"
         )
         .into());
     }
@@ -57,8 +58,9 @@ pub(crate) fn load_external_source(
         .read_regular_file(&resolved, Some(limit))
         .map_err(|err| format!("cannot read chart data source '{}': {err}", spec.path))?;
 
-    let fmt = detect_format(&spec.path, spec.format.as_deref())
-        .ok_or_else(|| format!("unsupported chart data format for '{}'", spec.path))?;
+    let fmt = detect_format(&spec.path, spec.format.as_deref()).ok_or_else(|| {
+        weavon_ast::join_text!("unsupported chart data format for '", spec.path, "'")
+    })?;
 
     let max_rows = spec
         .limit
@@ -80,7 +82,9 @@ pub(crate) fn load_external_source(
     };
 
     if rows.is_empty() {
-        return Err(format!("chart data source '{}' has no data rows", spec.path).into());
+        return Err(
+            weavon_ast::join_text!("chart data source '", spec.path, "' has no data rows").into(),
+        );
     }
     build_series_from_table(&headers, &rows, spec, kind, options)
 }
@@ -130,8 +134,12 @@ fn check_within_root(
     let abs_root = make_abs(&root);
     let abs_target = make_abs(resolved);
     if is_absolute_path(raw_file) {
-        return Err(format!(
-            "chart data source '{raw_file}' is outside the allowed root '{abs_root}'"
+        return Err(weavon_ast::join_text!(
+            "chart data source '",
+            raw_file,
+            "' is outside the allowed root '",
+            abs_root,
+            "'"
         )
         .into());
     }
@@ -141,9 +149,7 @@ fn check_within_root(
                 if is_within(&canon_target, &canon_root) {
                     Ok(())
                 } else {
-                    Err(format!(
-                        "chart data source '{raw_file}' is outside the allowed root '{abs_root}'"
-                    ).into())
+                    Err(weavon_ast::join_text!("chart data source '", raw_file, "' is outside the allowed root '", abs_root, "'").into())
                 }
             }
             Err(err) => Err(format!(
@@ -154,9 +160,7 @@ fn check_within_root(
             if is_within(&abs_target, &abs_root) {
                 Ok(())
             } else {
-                Err(format!(
-                    "chart data source '{raw_file}' is outside the allowed root '{abs_root}'"
-                ).into())
+                Err(weavon_ast::join_text!("chart data source '", raw_file, "' is outside the allowed root '", abs_root, "'").into())
             }
         }
         Err(err) => Err(format!(
@@ -173,40 +177,57 @@ fn ensure_regular_file(
     match context.host().path_kind(resolved, true) {
         Ok(PathKind::File) => {}
         Ok(PathKind::Directory) => {
-            return Err(format!(
-                "chart data source '{raw_file}' is a directory, not a regular file"
+            return Err(weavon_ast::join_text!(
+                "chart data source '",
+                raw_file,
+                "' is a directory, not a regular file"
             )
             .into());
         }
         Ok(PathKind::Missing) => {
-            return Err(format!("chart data source '{raw_file}' was not found").into());
+            return Err(
+                weavon_ast::join_text!("chart data source '", raw_file, "' was not found").into(),
+            );
         }
         Ok(PathKind::SymbolicLink) => {
-            return Err(format!("chart data source '{raw_file}' is not a regular file").into());
+            return Err(weavon_ast::join_text!(
+                "chart data source '",
+                raw_file,
+                "' is not a regular file"
+            )
+            .into());
         }
         Err(err) if err.kind() == std::io::ErrorKind::Unsupported => return Ok(()),
         Err(err) => {
-            return Err(format!("cannot inspect chart data source '{raw_file}': {err}").into());
+            return Err(weavon_ast::join_text!(
+                "cannot inspect chart data source '",
+                raw_file,
+                "': ",
+                err
+            )
+            .into());
         }
     }
     let check_target = match context.host().path_kind(resolved, false) {
         Ok(PathKind::SymbolicLink) => match context.host().canonical_path(resolved) {
             Ok(target) => target.into_string(),
             Err(err) => {
-                return Err(format!("cannot resolve chart data source '{raw_file}': {err}").into());
+                return Err(weavon_ast::join_text!(
+                    "cannot resolve chart data source '",
+                    raw_file,
+                    "': ",
+                    err
+                )
+                .into());
             }
         },
         _ => resolved.to_owned(),
     };
     match context.host().is_regular_file(&check_target) {
         Ok(true) => Ok(()),
-        Ok(false) => Err(format!(
-            "chart data source '{raw_file}' is not a regular file (special files such as FIFOs, sockets, and devices are not allowed)"
-        ).into()),
+        Ok(false) => Err(weavon_ast::join_text!("chart data source '", raw_file, "' is not a regular file (special files such as FIFOs, sockets, and devices are not allowed)").into()),
         Err(err) if err.kind() == std::io::ErrorKind::Unsupported => Ok(()),
-        Err(err) => Err(format!(
-            "cannot inspect chart data source '{raw_file}': {err}"
-        ).into()),
+        Err(err) => Err(weavon_ast::join_text!("cannot inspect chart data source '", raw_file, "': ", err).into()),
     }
 }
 
@@ -276,7 +297,7 @@ fn parse_xlsx_rows(
         let range = match spec.range.as_deref() {
             Some(r) => Some(
                 weavon_core::shared::parse_a1_range(r)
-                    .ok_or_else(|| format!("invalid Excel range '{r}'"))?,
+                    .ok_or_else(|| weavon_ast::join_text!("invalid Excel range '", r, "'"))?,
             ),
             None => None,
         };
@@ -325,7 +346,7 @@ fn parse_json_rows(
         .map_err(|e| format!("invalid JSON in '{}': {e}", spec.path))?;
     let root = tape.root();
     let Some(items) = root.as_array() else {
-        return Err(format!("'{}': expected a JSON array", spec.path).into());
+        return Err(weavon_ast::join_text!("'", spec.path, "': expected a JSON array").into());
     };
     if max_rows == 0 {
         return Ok((Vec::new(), Vec::new()));
@@ -346,9 +367,12 @@ fn parse_json_rows(
             let mut header_idx: HashMap<&str, usize> = HashMap::new();
             for item in slice.iter().take(max_rows) {
                 if item.kind() != JsonKind::Object {
-                    return Err(
-                        format!("'{}': JSON array items must all be objects", spec.path).into(),
-                    );
+                    return Err(weavon_ast::join_text!(
+                        "'",
+                        spec.path,
+                        "': JSON array items must all be objects"
+                    )
+                    .into());
                 }
                 for (k, _) in item.entries() {
                     if !header_idx.contains_key(k) {
@@ -380,9 +404,12 @@ fn parse_json_rows(
             let mut text_rows: Vec<Vec<String>> = Vec::with_capacity(slice.len());
             for item in &slice {
                 if item.kind() != JsonKind::Array {
-                    return Err(
-                        format!("'{}': JSON array items must all be arrays", spec.path).into(),
-                    );
+                    return Err(weavon_ast::join_text!(
+                        "'",
+                        spec.path,
+                        "': JSON array items must all be arrays"
+                    )
+                    .into());
                 }
                 let mut row = Vec::new();
                 for cell in item.items() {
@@ -398,9 +425,10 @@ fn parse_json_rows(
             }
             split_header(text_rows, spec.header)
         }
-        _ => Err(format!(
-            "'{}': JSON array items must be objects or arrays",
-            spec.path
+        _ => Err(weavon_ast::join_text!(
+            "'",
+            spec.path,
+            "': JSON array items must be objects or arrays"
         )
         .into()),
     }
@@ -419,7 +447,9 @@ fn split_header(
         header.resize_with(width, String::new);
         Ok((header, rows))
     } else {
-        let header = (1..=width).map(|i| format!("Column {i}")).collect();
+        let header = (1..=width)
+            .map(|i| weavon_ast::join_text!("Column ", i))
+            .collect();
         Ok((header, rows))
     }
 }
@@ -445,7 +475,12 @@ fn build_series_from_table(
     options: &ChartOptions,
 ) -> crate::StrResult<(Vec<String>, Vec<Series>)> {
     if headers.len() < 2 {
-        return Err(format!("chart data source '{}' needs at least 2 columns", spec.path).into());
+        return Err(weavon_ast::join_text!(
+            "chart data source '",
+            spec.path,
+            "' needs at least 2 columns"
+        )
+        .into());
     }
     let x_idx = match spec.x_col.as_deref() {
         Some(col) => resolve_col_index(headers, col)
@@ -464,9 +499,12 @@ fn build_series_from_table(
         out
     };
     if y_indices.len() > options.max_series {
-        return Err(format!(
-            "chart data source '{}' selects more than {} series (the series limit)",
-            spec.path, options.max_series
+        return Err(weavon_ast::join_text!(
+            "chart data source '",
+            spec.path,
+            "' selects more than ",
+            options.max_series,
+            " series (the series limit)"
         )
         .into());
     }
@@ -479,7 +517,7 @@ fn build_series_from_table(
                 .get(idx)
                 .filter(|h| !h.is_empty())
                 .cloned()
-                .unwrap_or_else(|| format!("Series {}", idx + 1));
+                .unwrap_or_else(|| weavon_ast::join_text!("Series ", idx + 1));
             Series {
                 name,
                 color: None,
@@ -533,9 +571,10 @@ fn build_series_from_table(
     }
 
     if series.iter().all(|s| s.points.is_empty()) {
-        return Err(format!(
-            "chart data source '{}' produced no numeric data points",
-            spec.path
+        return Err(weavon_ast::join_text!(
+            "chart data source '",
+            spec.path,
+            "' produced no numeric data points"
         )
         .into());
     }

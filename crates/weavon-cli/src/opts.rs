@@ -343,7 +343,7 @@ impl Opt {
             .long_names()
             .map(|name| weavon_data::concat2("--", name))
             .collect();
-        names.extend(def.short().chars().map(|c| format!("-{c}")));
+        names.extend(def.short().chars().map(|c| weavon::ast::join_text!("-", c)));
         names.join("/")
     }
 }
@@ -592,7 +592,9 @@ fn parse_short<'a>(
                         match rest.next() {
                             Some(value) => value.clone(),
                             None => {
-                                parsed.errors.push(missing(&format!("-{c}"), placeholder));
+                                parsed
+                                    .errors
+                                    .push(missing(&weavon::ast::join_text!("-", c), placeholder));
                                 return;
                             }
                         }
@@ -606,7 +608,7 @@ fn parse_short<'a>(
                     });
                     return;
                 }
-                None => parsed.unknown.push(format!("-{c}")),
+                None => parsed.unknown.push(weavon::ast::join_text!("-", c)),
             }
             continue;
         };
@@ -623,7 +625,9 @@ fn parse_short<'a>(
                     match rest.next() {
                         Some(value) => value.clone(),
                         None => {
-                            parsed.errors.push(missing(&format!("-{c}"), placeholder));
+                            parsed
+                                .errors
+                                .push(missing(&weavon::ast::join_text!("-", c), placeholder));
                             return;
                         }
                     }
@@ -671,9 +675,9 @@ pub fn usage_lines(defs: &[&OptDef]) -> Vec<String> {
                 .short()
                 .chars()
                 .map(|c| match arg {
-                    Arg::None => format!("-{c}"),
-                    Arg::Required(a) => format!("-{c} {a}"),
-                    Arg::Optional(a) => format!("-{c}[{a}]"),
+                    Arg::None => weavon::ast::join_text!("-", c),
+                    Arg::Required(a) => weavon::ast::join_text!("-", c, " ", a),
+                    Arg::Optional(a) => weavon::ast::join_text!("-", c, "[", a, "]"),
                 })
                 .collect();
             let longs: Vec<String> = def

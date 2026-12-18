@@ -800,7 +800,7 @@ fn handle_math_comment(math: &str) -> String {
         previous = c;
     }
     if comment {
-        format!("{math}\n")
+        weavon_ast::join_text!(math, "\n")
     } else {
         math.to_owned()
     }
@@ -819,16 +819,17 @@ fn listings_inline(attr: &Attr, code: &str) -> String {
         escaped.push(c);
     }
     let options: Vec<_> = crate::blocks::listings_language(attr)
-        .map(|language| format!("language={language}"))
+        .map(|language| weavon_ast::join_text!("language=", language))
         .into_iter()
         .chain(
-            crate::blocks::listings_attributes(attr).map(|(key, value)| format!("{key}={value}")),
+            crate::blocks::listings_attributes(attr)
+                .map(|(key, value)| weavon_ast::join_text!(key, "=", value)),
         )
         .collect();
     let options = if options.is_empty() {
         String::new()
     } else {
-        format!("[{}]", options.join(", "))
+        weavon_ast::join_text!("[", options.join(", "), "]")
     };
     format!("\\passthrough{{\\lstinline{options}{delimiter}{escaped}{delimiter}}}")
 }

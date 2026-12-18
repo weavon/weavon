@@ -80,21 +80,16 @@ pub(crate) fn read(
     })?;
     let root = tape.root();
     let root = object(root).map_err(|_| {
-        decoding(&format!(
-            "Error in $: parsing Notebook failed, expected Object, but encountered {}",
+        decoding(&weavon_ast::join_text!(
+            "Error in $: parsing Notebook failed, expected Object, but encountered ",
             root.type_name()
         ))
     })?;
     let version = optional(&root, "nbformat")
         .map(|value| {
             integer(value).map_err(|_| match value.kind() {
-                JsonKind::Number(source) => decoding(&format!(
-                    "Error in $.nbformat: parsing Int failed, value is either floating or will cause over or underflow {source}"
-                )),
-                _ => decoding(&format!(
-                    "Error in $.nbformat: parsing Int failed, expected Number, but encountered {}",
-                    value.type_name()
-                )),
+                JsonKind::Number(source) => decoding(&weavon_ast::join_text!("Error in $.nbformat: parsing Int failed, value is either floating or will cause over or underflow ", source)),
+                _ => decoding(&weavon_ast::join_text!("Error in $.nbformat: parsing Int failed, expected Number, but encountered ", value.type_name())),
             })
         })
         .transpose()?

@@ -353,7 +353,7 @@ pub(crate) fn copy_file(source: &str, target: &str) -> Result<(), CopyFailure> {
     const STEM: &str = "copyFile:atomicCopyFileContents:withReplacementFile";
     let fail = |path: Option<&str>, step: &str, error: io::Error| CopyFailure {
         path: path.map(str::to_string),
-        operation: format!("{STEM}:{step}"),
+        operation: weavon_ast::join_text!(STEM, ":", step),
         error,
     };
     let directory =
@@ -405,7 +405,13 @@ pub(crate) fn copy_file(source: &str, target: &str) -> Result<(), CopyFailure> {
             } else {
                 fail(
                     None,
-                    &format!("renameFile:renamePath:rename '{temporary}' to '{target}'"),
+                    &weavon_ast::join_text!(
+                        "renameFile:renamePath:rename '",
+                        temporary,
+                        "' to '",
+                        target,
+                        "'"
+                    ),
                     e,
                 )
             }
@@ -472,10 +478,10 @@ fn is_executable(path: &std::path::Path) -> bool {
 
 /// A POSIX shell command that runs `command` with only `variables`.
 fn posix_command(env: &str, variables: &Variables, command: &str) -> String {
-    let mut text = format!("exec {} -i --", shell_quote(env));
+    let mut text = weavon_ast::join_text!("exec ", shell_quote(env), " -i --");
     for (name, value) in variables {
         text.push(' ');
-        text.push_str(&shell_quote(&format!("{name}={value}")));
+        text.push_str(&shell_quote(&weavon_ast::join_text!(name, "=", value)));
     }
     text.push_str(" /bin/sh -c ");
     text.push_str(&shell_quote(command));
@@ -484,7 +490,7 @@ fn posix_command(env: &str, variables: &Variables, command: &str) -> String {
 
 /// A word in single quotes for `/bin/sh`.
 fn shell_quote(word: &str) -> String {
-    format!("'{}'", word.replace('\'', r"'\''"))
+    weavon_ast::join_text!("'", word.replace('\'', r"'\''"), "'")
 }
 
 #[cfg(unix)]

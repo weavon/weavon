@@ -192,7 +192,7 @@ pub(super) fn run_conversion_batch_inner(
     }
     let elapsed_ms = started.elapsed().as_millis();
     note_summary(converted, failed, jobs.len(), "files", |counts| {
-        format!("Converted {counts} in {elapsed_ms} ms")
+        weavon::ast::join_text!("Converted ", counts, " in ", elapsed_ms, " ms")
     });
     report_cache_and_summary(
         settings.verbosity == Verbosity::Info,

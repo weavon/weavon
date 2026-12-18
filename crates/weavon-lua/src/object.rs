@@ -264,7 +264,9 @@ fn meta_field_value(
         Some(name) => {
             let metamethods: Table = match table_key {
                 Some(key) => lua.named_registry_value(key)?,
-                None => lua.named_registry_value(&format!("weavon.typed.{}", type_name))?,
+                None => {
+                    lua.named_registry_value(&weavon_ast::join_text!("weavon.typed.", type_name))?
+                }
             };
             crate::push::get_value(&metamethods, name)
         }
@@ -634,9 +636,10 @@ impl<'a> ActiveObject<'a> {
             ));
         }
         if addresses.len() >= MAX_ACTIVE_OBJECTS {
-            return Err(PeekError::throw(format!(
-                "more than {} objects with changed properties are nested in each other",
-                MAX_ACTIVE_OBJECTS
+            return Err(PeekError::throw(weavon_ast::join_text!(
+                "more than ",
+                MAX_ACTIVE_OBJECTS,
+                " objects with changed properties are nested in each other"
             )));
         }
         addresses.push(address);

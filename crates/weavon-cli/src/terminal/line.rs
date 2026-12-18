@@ -83,7 +83,7 @@ pub(super) fn tail(text: &str, room: usize) -> String {
         .next()
         .filter(|name| columns(name) <= room);
     if let Some(end) = folders.or(name) {
-        return format!("…{end}");
+        return weavon::ast::join_text!("…", end);
     }
     let mut kept = fitting(clusters(text).into_iter().rev(), room);
     kept.reverse();
@@ -96,7 +96,7 @@ pub(super) fn elapsed(seconds: f32) -> String {
     if seconds < 10.0 {
         format!("{seconds:.1}s")
     } else if seconds < 60.0 {
-        format!("{}s", seconds as u32)
+        weavon::ast::join_text!(seconds as u32, "s")
     } else {
         let whole = seconds as u32;
         format!("{}m {:02}s", whole / 60, whole % 60)
@@ -151,7 +151,7 @@ impl Line<'_> {
         out.push_str(&label);
         let count = self
             .count
-            .map(|(done, total)| (done, total, format!("  {done}/{total}")))
+            .map(|(done, total)| (done, total, weavon::ast::join_text!("  ", done, "/", total)))
             .filter(|(_, _, text)| take(&mut free, columns(text)));
         let time = self
             .seconds

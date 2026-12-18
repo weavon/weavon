@@ -504,7 +504,7 @@ impl Html<'_> {
             if !self.html5() {
                 classes.push(Text::from("section"));
             }
-            classes.push(format!("level{level}").into());
+            classes.push(weavon_ast::join_text!("level", level).into());
         }
         classes.extend(header.iter().cloned());
         classes.extend(div.iter().cloned());

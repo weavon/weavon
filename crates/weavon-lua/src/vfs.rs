@@ -38,7 +38,7 @@ fn failure(lua: &Lua, path: &str, error: &io::Error) -> mlua::Result<MultiValue>
     let message = if path.is_empty() {
         text
     } else {
-        format!("{path}: {text}")
+        weavon_ast::join_text!(path, ": ", text)
     };
     Ok(MultiValue::from_iter([
         Value::Nil,
@@ -188,8 +188,9 @@ pub(crate) fn call(
             }
             success([Value::Boolean(true)])
         }
-        other => Err(mlua::Error::runtime(format!(
-            "internal error: unknown sandbox operation {other}"
+        other => Err(mlua::Error::runtime(weavon_ast::join_text!(
+            "internal error: unknown sandbox operation ",
+            other
         ))),
     }
 }
@@ -296,7 +297,7 @@ fn temporary_name(host: &mut dyn Host) -> io::Result<String> {
         let random = host.random_bytes(4);
         let mut suffix: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
         suffix.push_str(&format!("{attempt:02x}"));
-        let path = format!("{directory}/lua_{suffix}");
+        let path = weavon_ast::join_text!(directory, "/lua_", suffix);
         if host.file_exists(&path) {
             continue;
         }

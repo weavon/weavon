@@ -367,9 +367,9 @@ fn split_oversized_table_group(
         return Ok(split_lines_preserving_breaks(rendered, max_tokens));
     }
     headers.resize(col_count, String::new());
-    let header_block = format!(
-        "{}\n{}",
+    let header_block = weavon_ast::join_text!(
         format_pipe_row(&headers),
+        "\n",
         format_pipe_separator(col_count)
     );
     let with_header = |cells: &[String]| format!("{header_block}\n{}", format_pipe_row(cells));
@@ -391,7 +391,12 @@ fn split_oversized_table_group(
         *total_bytes = total_bytes.saturating_add(part.len());
         if *total_bytes > byte_limit {
             return Err(Error::App(
-                format!("The chunks exceed the output limit of {byte_limit} bytes.").into_text(),
+                weavon_ast::join_text!(
+                    "The chunks exceed the output limit of ",
+                    byte_limit,
+                    " bytes."
+                )
+                .into_text(),
             ));
         }
         parts.push(part);
@@ -652,9 +657,9 @@ pub(super) fn split_words(text: &str, target_tokens: usize, unit_max_tokens: usi
         let candidate = if current.is_empty() {
             word.to_owned()
         } else if spaced {
-            format!("{current} {word}")
+            weavon_ast::join_text!(current, " ", word)
         } else {
-            format!("{current}{word}")
+            weavon_ast::join_text!(current, word)
         };
         if !current.is_empty() && estimate_tokens(&candidate) > target_tokens {
             parts.push(std::mem::take(&mut current));

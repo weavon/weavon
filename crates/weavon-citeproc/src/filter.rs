@@ -9,6 +9,7 @@ mod citations;
 mod notes;
 
 use std::collections::HashSet;
+use weavon_ast::join_text;
 
 use crate::loader::bibliography::{
     bibliography_files, find_style, format_of, load_references, read_abbreviations, to_inlines,
@@ -284,7 +285,7 @@ fn process_citations_inner(
                     left.1.push(Inline::Space);
                 }
                 Block::div(
-                    Attr::new(format!("ref-{id}"), vec![tf("csl-entry")], Vec::new()),
+                    Attr::new(join_text!("ref-", id), vec![tf("csl-entry")], Vec::new()),
                     vec![Block::Para(inlines)],
                 )
             })

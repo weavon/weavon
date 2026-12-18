@@ -884,7 +884,7 @@ fn wrap(text: &str) -> String {
     if text.chars().count() <= 1 || text.chars().all(char::is_alphanumeric) {
         text.to_owned()
     } else {
-        format!("({text})")
+        weavon_ast::join_text!("(", text, ")")
     }
 }
 

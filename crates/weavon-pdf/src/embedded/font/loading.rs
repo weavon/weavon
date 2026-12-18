@@ -61,9 +61,12 @@ impl Fonts {
                     context.emit_diagnostic(
                         Diagnostic::warning(
                             "W_PDF_FONT_UNAVAILABLE",
-                            format!(
-                                "The embedded PDF engine cannot load the font file {} ({}). It uses the core fonts.",
-                                file.path, error.reason
+                            weavon_ast::join_text!(
+                                "The embedded PDF engine cannot load the font file ",
+                                file.path,
+                                " (",
+                                error.reason,
+                                "). It uses the core fonts."
                             ),
                         )
                         .with_help(help),
@@ -153,10 +156,7 @@ impl Fonts {
                     context.emit_diagnostic(
                         Diagnostic::warning(
                             "W_PDF_FONT_UNAVAILABLE",
-                            format!(
-                                "The embedded PDF engine cannot load the font pack {} ({}).",
-                                file.path, error.reason
-                            ),
+                            weavon_ast::join_text!("The embedded PDF engine cannot load the font pack ", file.path, " (", error.reason, ")."),
                         )
                         .with_help(
                             "Check the file permissions or reinstall the font pack with `weavon setup --fonts`.",
@@ -263,8 +263,10 @@ impl Fonts {
                     .postscript_name()
                     .or_else(|| data.family_name())
                     .unwrap_or("font");
-                return Err(pdf_err(format!(
-                    "The font '{label}' is bitmap-only (sbix/CBDT/CBLC) without embeddable vector outlines (glyf/CFF) and cannot be embedded in PDF."
+                return Err(pdf_err(weavon_ast::join_text!(
+                    "The font '",
+                    label,
+                    "' is bitmap-only (sbix/CBDT/CBLC) without embeddable vector outlines (glyf/CFF) and cannot be embedded in PDF."
                 )));
             }
             let name = data.postscript_name().unwrap_or("").to_ascii_lowercase();

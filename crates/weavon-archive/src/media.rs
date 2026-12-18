@@ -131,7 +131,7 @@ pub fn hashed_media_path(path: &str, contents: &[u8]) -> Text {
 fn hash_with_extension(contents: &[u8], extension: Option<&str>) -> Text {
     let digest = sha1_hex(contents);
     match extension {
-        Some(ext) => format!("{digest}.{ext}").into_text(),
+        Some(ext) => weavon_ast::join_text!(digest, ".", ext).into_text(),
         None => digest.into_text(),
     }
 }

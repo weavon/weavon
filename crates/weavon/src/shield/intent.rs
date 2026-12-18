@@ -122,7 +122,7 @@ impl Intent {
                 ShieldSeverity::High,
                 site,
                 &directive.snippet,
-                format!("{} {}.", rule.subject(), directive.kind.predicate()),
+                weavon_ast::join_text!(rule.subject(), " ", directive.kind.predicate(), "."),
             );
         } else {
             encoded_text(sink, site, text);

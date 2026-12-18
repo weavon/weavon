@@ -726,7 +726,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     None => self.ends_inside("unexpected ()"),
                     Some(tok) => {
                         let shown = self.tok_first_text(tok);
-                        Err(self.error_at(tok, &format!("unexpected {shown}")))
+                        Err(self.error_at(tok, &weavon_ast::join_text!("unexpected ", shown)))
                     }
                 };
             }
@@ -782,7 +782,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         Kind::Newline | Kind::Par => "\n",
                         _ => self.tok_first_text(tok),
                     };
-                    return Err(self.error_at(tok, &format!("unexpected {shown}")));
+                    return Err(self.error_at(tok, &weavon_ast::join_text!("unexpected ", shown)));
                 }
                 None => return self.ends_inside("unexpected ()"),
             }
@@ -800,7 +800,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             Some(tok) => {
                 let first = self.tok_first_text(tok);
                 if first.chars().next().is_some_and(char::is_alphanumeric) {
-                    Err(self.error_at(tok, &format!("unexpected {first}")))
+                    Err(self.error_at(tok, &weavon_ast::join_text!("unexpected ", first)))
                 } else {
                     self.ends_inside("unexpected end of input")
                 }

@@ -337,7 +337,9 @@ pub fn run(settings: Settings, positional: Vec<String>) -> Result<()> {
         .stack_size(crate::CONVERSION_STACK_BYTES)
         .spawn(move || run_with(settings, positional, RunHooks::default()))
         .map_err(|error| {
-            Error::ShouldNeverHappen(format!("The conversion thread: {error}").into())
+            Error::ShouldNeverHappen(
+                weavon::ast::join_text!("The conversion thread: ", error).into(),
+            )
         })?
         .join()
         .unwrap_or_else(|_| {

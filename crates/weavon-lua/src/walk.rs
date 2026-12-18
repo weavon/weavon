@@ -80,9 +80,10 @@ impl Filter {
                 Value::Table(table) => Ok(crate::push::get_value(table, key)?),
                 Value::UserData(userdata) => Ok(userdata.get::<Value>(key)?),
                 Value::String(_) => Ok(Value::Nil),
-                other => Err(PeekError::throw(format!(
-                    "attempt to index a {} value",
-                    lua_type_name(other)
+                other => Err(PeekError::throw(weavon_ast::join_text!(
+                    "attempt to index a ",
+                    lua_type_name(other),
+                    " value"
                 ))),
             }
         };

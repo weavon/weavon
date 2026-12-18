@@ -170,7 +170,7 @@ enum Text {
 impl Text {
     fn line(self) -> String {
         match self {
-            Text::Title => format!("weavon {}", weavon::WEAVON_VERSION),
+            Text::Title => weavon::ast::join_text!("weavon ", weavon::WEAVON_VERSION),
             Text::Example => EXAMPLE.to_owned(),
             Text::Help => HELP.to_owned(),
             Text::ShortHelp => SHORT_HELP.to_owned(),
@@ -269,7 +269,7 @@ fn text_only(at: f32, columns: usize, room: usize) -> Vec<String> {
     shown.sort_cold();
     shown
         .into_iter()
-        .map(|text| format!("  {}", typed(text, at)))
+        .map(|text| weavon::ast::join_text!("  ", typed(text, at)))
         .collect()
 }
 
@@ -291,7 +291,7 @@ fn page(at: f32, pose: Pose, layout: &Layout) -> Vec<String> {
         .enumerate()
         .map(|(row, art)| {
             let ink = inks.get(row).map_or(&[][..], Vec::as_slice);
-            let mut line = format!("  {}", palette.art(&art, ink));
+            let mut line = weavon::ast::join_text!("  ", palette.art(&art, ink));
             if let Some(text) = text_at(row) {
                 line.push_str(GAP);
                 line.push_str(&typed(*text, at));
@@ -305,7 +305,7 @@ fn page(at: f32, pose: Pose, layout: &Layout) -> Vec<String> {
             layout
                 .below
                 .iter()
-                .map(|text| format!("  {}", typed(*text, at))),
+                .map(|text| weavon::ast::join_text!("  ", typed(*text, at))),
         );
     }
     rows

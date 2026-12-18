@@ -44,7 +44,7 @@ impl W<'_> {
             };
             let label = self.add_reference(&label_text, has_nested, target, original, ref_attr);
             return if reference_key(&label) != reference_key(&label_text) {
-                literal("![") + inner + literal(format!("][{label}]"))
+                literal("![") + inner + literal(weavon_ast::join_text!("][", label, "]"))
             } else if self.shortcut_references() {
                 literal("![") + inner + literal("]")
             } else {
@@ -181,7 +181,7 @@ impl W<'_> {
         let attributes = self
             .markua_attrs(attr, &alt, &target.title)
             .map_or_else(empty, |attrs| literal(attrs) + cr());
-        Ok(cr() + attributes + literal(format!("![]({})", target.url)) + cr())
+        Ok(cr() + attributes + literal(weavon_ast::join_text!("![](", target.url, ")")) + cr())
     }
 
     pub(crate) fn is_wikilink_image(&self, attr: &Attr) -> bool {
@@ -210,11 +210,11 @@ impl W<'_> {
             self.add_reference(&inner.render(None), false, target, attr, ref_attr);
         }
         literal(if text == *url {
-            format!("![[{url}]]")
+            weavon_ast::join_text!("![[", url, "]]")
         } else if after_pipe {
-            format!("![[{url}|{text}]]")
+            weavon_ast::join_text!("![[", url, "|", text, "]]")
         } else {
-            format!("![[{text}|{url}]]")
+            weavon_ast::join_text!("![[", text, "|", url, "]]")
         })
     }
 

@@ -285,7 +285,7 @@ pub fn resolve_against(base: &UriParts<'_>, reference: &str) -> Option<Text> {
         )
     } else {
         let merged = if base.authority.is_some() && base.path.is_empty() {
-            format!("/{}", reference.path)
+            weavon_ast::join_text!("/", reference.path)
         } else {
             let directory = base.path.rfind('/').map_or("", |end| base.path.at(..=end));
             format!("{directory}{}", reference.path)

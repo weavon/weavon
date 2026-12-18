@@ -605,7 +605,7 @@ impl LatexWriter<'_> {
             let align = column_align(attr.get("align")).unwrap_or("T");
             let total = attr
                 .get("totalwidth")
-                .map(|width| format!(",totalwidth={width}"))
+                .map(|width| weavon_ast::join_text!(",totalwidth=", width))
                 .unwrap_or_default();
             let text_width = if attr.has_class("onlytextwidth") {
                 ",onlytextwidth"
@@ -626,7 +626,7 @@ impl LatexWriter<'_> {
                 None => "0.48".to_owned(),
             };
             let align = column_align(attr.get("align"))
-                .map(|align| format!("[{align}]"))
+                .map(|align| weavon_ast::join_text!("[", align, "]"))
                 .unwrap_or_default();
             self.out
                 .text_parts(&["\\begin{column}", &align, "{", &width, "\\linewidth}"]);
@@ -670,7 +670,7 @@ fn frame_options(attr: &Attr, has_code: bool) -> String {
     }
     for (key, value) in &attr.attributes {
         if key == "fragile" || FRAME_OPTIONS.contains(&key.as_str()) {
-            options.push(format!("{key}={value}"));
+            options.push(weavon_ast::join_text!(key, "=", value));
         }
     }
     if let Some(extra) = attr.get("frameoptions") {
@@ -679,6 +679,6 @@ fn frame_options(attr: &Attr, has_code: bool) -> String {
     if options.is_empty() {
         String::new()
     } else {
-        format!("[{}]", options.join(","))
+        weavon_ast::join_text!("[", options.join(","), "]")
     }
 }

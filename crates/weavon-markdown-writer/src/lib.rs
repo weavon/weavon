@@ -849,7 +849,7 @@ impl<'a> W<'a> {
     }
 
     fn reference_line(&self, reference: &LinkRef) -> Doc {
-        let label = format!("[{}]:", reference.label);
+        let label = weavon_ast::join_text!("[", reference.label, "]:");
         // The destination goes to the next line only when the last line of the
         // label fills the line (the references have an indent of 2).
         let last_line = label.rsplit('\n').next().unwrap_or("");
@@ -858,7 +858,7 @@ impl<'a> W<'a> {
         let url_str = url_text(&reference.target.url);
         let mut body = literal(url_str.clone());
         if !reference.target.title.is_empty() {
-            body += space() + literal(format!("\"{}\"", reference.target.title));
+            body += space() + literal(weavon_ast::join_text!("\"", reference.target.title, "\""));
         }
         let mut line = if full {
             literal(label) + cr() + nest(2, body)
@@ -1079,7 +1079,7 @@ pub(crate) fn table_size_error() -> Error {
 /// Writes a URL for a link destination.
 pub(crate) fn url_text(url: &str) -> Text {
     if url.contains(crate::inlines::is_haskell_space) {
-        format!("<{url}>").into_text()
+        weavon_ast::join_text!("<", url, ">").into_text()
     } else {
         text_from(url)
     }

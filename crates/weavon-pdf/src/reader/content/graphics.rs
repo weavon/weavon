@@ -193,7 +193,9 @@ impl Interpreter<'_, '_> {
             Some("Image") => {
                 let (key, size) = if self.geometry.is_some() {
                     let key = match entry {
-                        Object::Ref(number, generation) => format!("{number} {generation} R"),
+                        Object::Ref(number, generation) => {
+                            weavon_ast::join_text!(number, " ", generation, " R")
+                        }
                         _ => name.to_owned(),
                     };
                     let mut pixels = |key| -> Result<u32> {

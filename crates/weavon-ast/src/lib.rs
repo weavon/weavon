@@ -46,6 +46,8 @@
 pub mod align;
 pub mod callout;
 pub mod diff;
+#[doc(hidden)]
+pub mod display;
 mod drop;
 pub mod json;
 #[doc(hidden)]

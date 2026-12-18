@@ -164,7 +164,7 @@ impl State<'_> {
             return Err(fail(
                 context,
                 "E_INCLUDE_CYCLE",
-                format!("include cycle: {chain}"),
+                weavon_ast::join_text!("include cycle: ", chain),
                 "remove one include directive of the chain",
             ));
         }
@@ -212,7 +212,7 @@ impl State<'_> {
                 fail(
                     context,
                     "E_INCLUDE_DIRECTIVE",
-                    format!("{path}: `shift-headings` is not a number: {shift}"),
+                    weavon_ast::join_text!(path, ": `shift-headings` is not a number: ", shift),
                     "use a whole number, for example `shift-headings=1`",
                 )
             })?;
@@ -243,7 +243,7 @@ impl State<'_> {
                 return Err(fail(
                     context,
                     "E_INCLUDE_READ",
-                    format!("cannot read the included file {path}: {error}"),
+                    weavon_ast::join_text!("cannot read the included file ", path, ": ", error),
                     "check the path; a relative path starts at the folder of the including file",
                 ));
             }
@@ -277,7 +277,7 @@ impl State<'_> {
                                 fail(
                                     context,
                                     "E_INCLUDE_DIRECTIVE",
-                                    format!("{path}: {message}"),
+                                    weavon_ast::join_text!(path, ": ", message),
                                     "check the `lines`, `start` and `end` attributes",
                                 )
                             },
@@ -320,7 +320,7 @@ impl State<'_> {
                             fail(
                                 context,
                                 "E_INCLUDE_DIRECTIVE",
-                                format!("{path}: {message}"),
+                                weavon_ast::join_text!(path, ": ", message),
                                 "check the `lines`, `start` and `end` attributes",
                             )
                         },
@@ -338,7 +338,7 @@ impl State<'_> {
                 fail(
                     context,
                     "E_INCLUDE_DIRECTIVE",
-                    format!("{path}: {message}"),
+                    weavon_ast::join_text!(path, ": ", message),
                     "check the `lines`, `start` and `end` attributes",
                 )
             })?;

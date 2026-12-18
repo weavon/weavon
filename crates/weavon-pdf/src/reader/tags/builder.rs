@@ -425,7 +425,7 @@ impl<'r> Builder<'r> {
                 if name.starts_with('#') {
                     name.clone()
                 } else {
-                    format!("#{name}")
+                    weavon_ast::join_text!("#", name)
                 }
             }
             AnnotTarget::Explicit { page, y } => {
@@ -485,9 +485,9 @@ impl<'r> Builder<'r> {
                     }
                 }
                 if let Some((_, _, id)) = best {
-                    return format!("#{id}");
+                    return weavon_ast::join_text!("#", id);
                 }
-                format!("#page-{}", page + 1)
+                weavon_ast::join_text!("#page-", page + 1)
             }
         }
     }

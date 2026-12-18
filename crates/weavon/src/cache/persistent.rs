@@ -463,7 +463,11 @@ impl PersistentCache {
         if !is_valid_namespace(namespace) || !is_valid_hex_key(key) {
             return None;
         }
-        Some(self.root.join(namespace).join(format!("{key}.wvc")))
+        Some(
+            self.root
+                .join(namespace)
+                .join(weavon_ast::join_text!(key, ".wvc")),
+        )
     }
 
     fn read_envelope(&self, namespace: &str, key: &str) -> Option<Vec<u8>> {
@@ -637,7 +641,7 @@ fn write_atomic_regular(root: &Path, path: &Path, bytes: &[u8]) -> io::Result<()
     {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("{}: cache root is not a regular directory", root.display()),
+            weavon_ast::join_text!(root.display(), ": cache root is not a regular directory"),
         ));
     }
     let parent = path
@@ -648,9 +652,9 @@ fn write_atomic_regular(root: &Path, path: &Path, bytes: &[u8]) -> io::Result<()
     {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!(
-                "{}: cache directory is not a regular directory",
-                parent.display()
+            weavon_ast::join_text!(
+                parent.display(),
+                ": cache directory is not a regular directory"
             ),
         ));
     }
@@ -658,16 +662,16 @@ fn write_atomic_regular(root: &Path, path: &Path, bytes: &[u8]) -> io::Result<()
     if !is_existing_regular_dir(root) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("{}: cache root is not a regular directory", root.display()),
+            weavon_ast::join_text!(root.display(), ": cache root is not a regular directory"),
         ));
     }
     std::fs::create_dir_all(parent)?;
     if !is_existing_regular_dir(parent) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!(
-                "{}: cache directory is not a regular directory",
-                parent.display()
+            weavon_ast::join_text!(
+                parent.display(),
+                ": cache directory is not a regular directory"
             ),
         ));
     }
@@ -676,7 +680,7 @@ fn write_atomic_regular(root: &Path, path: &Path, bytes: &[u8]) -> io::Result<()
     {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("{}: cache entry is not a regular file", path.display()),
+            weavon_ast::join_text!(path.display(), ": cache entry is not a regular file"),
         ));
     }
     let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("entry");

@@ -451,7 +451,7 @@ impl XmlError {
                 format!("{start}-{end}: Unresolved entity &{name};").into_text()
             }
             XmlError::Depth(limit) => {
-                format!("XML nesting exceeded limit of {limit} levels").into_text()
+                weavon_ast::join_text!("XML nesting exceeded limit of ", limit, " levels").into_text()
             }
             XmlError::EntityBudget => "XML entity expansion exceeded limit".into_text(),
             XmlError::DomBudget => "XML DOM allocation exceeded limit".into_text(),
@@ -478,9 +478,9 @@ const MAX_SHOWN_SYSTEM_ID: usize = 200;
 /// or `%name;` for a parameter entity.
 fn reference(name: &str) -> String {
     if name.starts_with('%') {
-        format!("{name};")
+        weavon_ast::join_text!(name, ";")
     } else {
-        format!("&{name};")
+        weavon_ast::join_text!("&", name, ";")
     }
 }
 

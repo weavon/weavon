@@ -357,7 +357,7 @@ impl Parser {
             return Ok(());
         }
         self.fail_expect(
-            &format!("unexpected control sequence \\{name}"),
+            &weavon_ast::join_text!("unexpected control sequence \\", name),
             Expect::Follow {
                 letter: false,
                 next: Follow::Brace,
@@ -468,7 +468,7 @@ impl Parser {
     fn end_command(&mut self, _name: &str) -> Parsed<Option<Exp>> {
         self.skip_space()?;
         let found = match self.peek() {
-            Some(c) => format!("unexpected {}", quoted(c)),
+            Some(c) => weavon_ast::join_text!("unexpected ", quoted(c)),
             None => "unexpected eof".to_string(),
         };
         self.fail_expect(&found, Expect::Space)
@@ -719,7 +719,7 @@ impl Parser {
         self.skip_space()?;
         if matches!(self.peek(), None | Some('}')) {
             return self.fail_expect(
-                &format!("unexpected control sequence \\{name}"),
+                &weavon_ast::join_text!("unexpected control sequence \\", name),
                 Expect::Modulo,
             );
         }

@@ -15,8 +15,10 @@ pub(in super::super) fn target_dimensions(
     let bpp = out_channels + usize::from(has_alpha);
     let cap = max_bytes.min(MAX_IMAGE_BYTES);
     if cap < bpp {
-        return skip(format!(
-            "the decoded image needs more than {MAX_IMAGE_BYTES} bytes"
+        return skip(weavon_ast::join_text!(
+            "the decoded image needs more than ",
+            MAX_IMAGE_BYTES,
+            " bytes"
         ));
     }
     let mut scale = 1.0f64;

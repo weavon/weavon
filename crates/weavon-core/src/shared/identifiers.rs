@@ -811,7 +811,7 @@ impl CommonmarkIdentifierSet {
         match self.counts.get_mut(base) {
             Some(count) => {
                 *count += 1;
-                super::text_owned(format!("{base}-{count}"))
+                super::text_owned(weavon_ast::join_text!(base, "-", count))
             }
             None => {
                 let text = super::text_from(base);

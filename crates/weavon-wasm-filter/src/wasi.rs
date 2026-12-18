@@ -89,11 +89,17 @@ pub(crate) fn link(module: &str, name: &str, ty: &FuncType) -> Res<HostFn> {
     use ValType::{I32, I64};
     if module != PREVIEW1 {
         if module.starts_with("wasi") {
-            return Err(WasmError::UnsupportedFeature(format!(
-                "the WASI interface {module}"
+            return Err(WasmError::UnsupportedFeature(weavon_ast::join_text!(
+                "the WASI interface ",
+                module
             )));
         }
-        return Err(WasmError::Link(format!("unknown import {module}::{name}")));
+        return Err(WasmError::Link(weavon_ast::join_text!(
+            "unknown import ",
+            module,
+            "::",
+            name
+        )));
     }
     let (host, params): (HostFn, &[ValType]) = weavon_ast::match_name! { name,
         "args_get" => (HostFn::ArgsGet, &[I32, I32]),
@@ -135,8 +141,11 @@ pub(crate) fn link(module: &str, name: &str, ty: &FuncType) -> Res<HostFn> {
 }
 
 fn wrong_type<T>(name: &str) -> Res<T> {
-    Err(WasmError::Link(format!(
-        "wrong type for {PREVIEW1}::{name}"
+    Err(WasmError::Link(weavon_ast::join_text!(
+        "wrong type for ",
+        PREVIEW1,
+        "::",
+        name
     )))
 }
 

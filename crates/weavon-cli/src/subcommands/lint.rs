@@ -340,9 +340,9 @@ fn read_shared_keys(
         if project.trust.is_trusted() {
             files.extend(project.config.base.bibliography.iter().cloned());
         } else {
-            crate::native::config::warn(&format!(
-                "{}: 'bibliography' needs trust and was skipped. Run 'weavon trust' to trust the file.",
-                project.name()
+            crate::native::config::warn(&weavon::ast::join_text!(
+                project.name(),
+                ": 'bibliography' needs trust and was skipped. Run 'weavon trust' to trust the file."
             ));
         }
     }
@@ -477,10 +477,7 @@ fn read_keys(
 ) -> Keys {
     let help = match &reach {
         Reach::Any => None,
-        Reach::Folder(root) => Some(format!(
-            "the front matter can name only a regular file in the project folder {}",
-            root.display()
-        )),
+        Reach::Folder(root) => Some(weavon::ast::join_text!("the front matter can name only a regular file in the project folder ", root.display())),
         Reach::Nothing => Some(
             "standard input has no folder, so its front matter can name no file. Use --bibliography."
                 .to_owned(),
@@ -496,7 +493,10 @@ fn read_keys(
         Err(error) => {
             let mut diagnostic = Diagnostic::error(
                 "E_BIBLIOGRAPHY",
-                format!("the bibliography cannot be read, so W009 did not run: {error}"),
+                weavon::ast::join_text!(
+                    "the bibliography cannot be read, so W009 did not run: ",
+                    error
+                ),
             );
             if let Some(span) = span {
                 diagnostic = diagnostic.with_span(span);
@@ -671,10 +671,7 @@ fn collect_book_chapter_targets(
             "I_BOOK_SCAN",
             match unscanned.len() {
                 1 => "1 book chapter was not scanned for link targets, so a W005 or W008 finding about a target in it can be wrong".to_owned(),
-                count => format!(
-                    "{} book chapters were not scanned for link targets, so a W005 or W008 finding about a target in them can be wrong",
-                    count
-                ),
+                count => weavon::ast::join_text!(count, " book chapters were not scanned for link targets, so a W005 or W008 finding about a target in them can be wrong"),
             },
         )
         .with_help(format!(

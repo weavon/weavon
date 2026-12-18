@@ -237,7 +237,8 @@ impl Renderer<'_> {
                 .ok_or_else(|| Error::Template("The DOCX template is missing.".into_text()))?;
             fallback = Template::compile("default.openxml", source, 128, &mut |path| {
                 Err::<String, _>(Error::Template(
-                    format!("The template partial {path} is missing.").into_text(),
+                    weavon_ast::join_text!("The template partial ", path, " is missing.")
+                        .into_text(),
                 ))
             })
             .map_err(|error| Error::Template(error.to_string().into_text()))?;

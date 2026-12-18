@@ -334,7 +334,11 @@ impl Renderer<'_> {
             },
             ..flow
         };
-        self.open_paragraph(out, &mut flow, Some(&format!("Heading{level}")));
+        self.open_paragraph(
+            out,
+            &mut flow,
+            Some(&weavon_ast::join_text!("Heading", level)),
+        );
         let bookmark = self.bookmark(out, &attr.id);
         if self.options.number_sections && !attr.has_class("unnumbered") {
             self.headings[level - 1] = self.headings[level - 1].saturating_add(1);

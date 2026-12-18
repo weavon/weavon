@@ -294,7 +294,7 @@ impl Html<'_> {
             .iter()
             .map(|(key, value)| {
                 let key = match key.as_str() {
-                    "author" | "date" => format!("data-{key}").into(),
+                    "author" | "date" => weavon_ast::join_text!("data-", key).into(),
                     _ => key.clone(),
                 };
                 (key, value.clone())
@@ -479,7 +479,7 @@ impl Html<'_> {
         let class_suffix: String = attr
             .classes
             .iter()
-            .map(|class| format!(" {class}"))
+            .map(|class| weavon_ast::join_text!(" ", class))
             .collect();
         let id = (!attr.id.is_empty()).then(|| self.prefixed(&attr.id));
         let pairs = attr
@@ -495,7 +495,7 @@ impl Html<'_> {
                     .replace('\\', "&#92;")
                     .replace('\n', "&#10;")
                     .replace('\r', "&#13;");
-                format!(" {key}=\"{value}\"")
+                weavon_ast::join_text!(" ", key, "=\"", value, "\"")
             })
             .collect();
         let js_escape = |text: &str| {
@@ -515,7 +515,7 @@ impl Html<'_> {
             let text = label.render(None);
             self.out.recycle(label);
             (
-                format!("'+'{}'+'", js_escape(&text)),
+                weavon_ast::join_text!("'+'", js_escape(&text), "'+'"),
                 format!("{text}{}", obfuscate(&format!(" ({address_text})"))),
             )
         };
@@ -637,8 +637,8 @@ impl Html<'_> {
             }
             HtmlMathMethod::MathJax(_) => {
                 let text = match kind {
-                    MathType::InlineMath => format!("\\({tex}\\)"),
-                    MathType::DisplayMath => format!("\\[{tex}\\]"),
+                    MathType::InlineMath => weavon_ast::join_text!("\\(", tex, "\\)"),
+                    MathType::DisplayMath => weavon_ast::join_text!("\\[", tex, "\\]"),
                 };
                 self.open_str("span", &[("class", class)]);
                 self.quoted_text(&text);
@@ -897,7 +897,7 @@ pub(super) fn obfuscate(text: &str) -> String {
             if code % 2 == 1 {
                 format!("&#x{code:x};")
             } else {
-                format!("&#{code};")
+                weavon_ast::join_text!("&#", code, ";")
             }
         })
         .collect()

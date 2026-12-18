@@ -58,17 +58,30 @@ impl Refusal {
     pub(super) fn fact(&self) -> String {
         let entry = &self.entry;
         match &self.cause {
-            Cause::Owner(owner) => format!("{entry} is owned by {owner}"),
-            Cause::OtherUsers => format!("{entry} is writable by all users"),
-            Cause::Group(group) => format!("{entry} is writable by group {group}"),
+            Cause::Owner(owner) => weavon::ast::join_text!(entry, " is owned by ", owner),
+            Cause::OtherUsers => weavon::ast::join_text!(entry, " is writable by all users"),
+            Cause::Group(group) => weavon::ast::join_text!(entry, " is writable by group ", group),
             Cause::Acl(account) => {
-                format!("{entry} is writable by {account} through its access control list")
+                weavon::ast::join_text!(
+                    entry,
+                    " is writable by ",
+                    account,
+                    " through its access control list"
+                )
             }
-            Cause::IgnoredOwners => format!(
-                "{entry} is on a volume that ignores the owners of files, and this computer has another login account or a directory binding"
+            Cause::IgnoredOwners => weavon::ast::join_text!(
+                entry,
+                " is on a volume that ignores the owners of files, and this computer has another login account or a directory binding"
             ),
-            Cause::Unknown(error) => format!("Weavon cannot check who can change {entry}: {error}"),
-            Cause::Links => format!("{entry} has more than {MAX_LINKS} symbolic links in its path"),
+            Cause::Unknown(error) => {
+                weavon::ast::join_text!("Weavon cannot check who can change ", entry, ": ", error)
+            }
+            Cause::Links => weavon::ast::join_text!(
+                entry,
+                " has more than ",
+                MAX_LINKS,
+                " symbolic links in its path"
+            ),
         }
     }
 }
@@ -168,8 +181,8 @@ fn acl(entry: &UnixEntry, accounts: &UnixAccounts) -> Option<Cause> {
         .find(|principal| !trusted(principal))
         .map(|principal| {
             Cause::Acl(match principal {
-                Principal::User(name) => format!("user {name}"),
-                Principal::Group(name) => format!("group {name}"),
+                Principal::User(name) => weavon::ast::join_text!("user ", name),
+                Principal::Group(name) => weavon::ast::join_text!("group ", name),
                 _ => "an account".to_owned(),
             })
         })
@@ -326,9 +339,9 @@ fn check_unix(path: &str, accounts: &UnixAccounts, host: &mut dyn Host) -> Resul
             continue;
         }
         let next = if current == "/" {
-            format!("/{part}")
+            weavon::ast::join_text!("/", part)
         } else {
-            format!("{current}/{part}")
+            weavon::ast::join_text!(current, "/", part)
         };
         if unix_entry(&next, accounts, host)? != PathKind::SymbolicLink {
             current = next;
@@ -443,7 +456,7 @@ fn windows_entries(path: &str) -> Vec<String> {
     let Root::Absolute(root) = root else {
         return Vec::new();
     };
-    let mut current = format!("{root}\\");
+    let mut current = weavon::ast::join_text!(root, "\\");
     let mut entries = vec![current.clone()];
     for part in parts {
         if !current.ends_with('\\') {

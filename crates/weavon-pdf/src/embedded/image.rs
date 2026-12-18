@@ -295,9 +295,10 @@ impl Budget {
     /// least `color` bytes of color samples.
     fn decode(self, work: u64, color: u64) -> std::result::Result<(), Failure> {
         if work > self.work {
-            return Err(over_budget(format!(
-                "the images of the document tried to decode more than {} MiB",
-                mib(self.limit.work)
+            return Err(over_budget(weavon_ast::join_text!(
+                "the images of the document tried to decode more than ",
+                mib(self.limit.work),
+                " MiB"
             )));
         }
         // Deflate makes data at most 1032 times smaller, and zlib adds 6 bytes.
@@ -307,9 +308,10 @@ impl Budget {
     /// Fails when the PDF cannot store `stored` more bytes.
     fn store(self, stored: u64) -> std::result::Result<(), Failure> {
         if stored > self.document {
-            return Err(over_budget(format!(
-                "the images of the document need more than {} MiB in the PDF",
-                mib(self.limit.document)
+            return Err(over_budget(weavon_ast::join_text!(
+                "the images of the document need more than ",
+                mib(self.limit.document),
+                " MiB in the PDF"
             )));
         }
         Ok(())
@@ -389,14 +391,16 @@ impl ImageStore {
             if !self.stopped {
                 self.stopped = true;
                 let limit = if self.failed_sources >= MAX_FAILED_SOURCES {
-                    format!("{MAX_FAILED_SOURCES} image sources that fail")
+                    weavon_ast::join_text!(MAX_FAILED_SOURCES, " image sources that fail")
                 } else {
-                    format!("{MAX_IMAGES} images")
+                    weavon_ast::join_text!(MAX_IMAGES, " images")
                 };
                 context.emit_diagnostic(Diagnostic::warning(
                     "W_PDF_IMAGE_FALLBACK",
-                    format!(
-                        "The document has more than {limit}. The PDF shows the alt text for each later image."
+                    weavon_ast::join_text!(
+                        "The document has more than ",
+                        limit,
+                        ". The PDF shows the alt text for each later image."
                     ),
                 ));
             }
@@ -410,10 +414,7 @@ impl ImageStore {
                     context.emit_diagnostic(
                         Diagnostic::warning(
                             "W_PDF_PDFA_CMYK_IMAGE",
-                            format!(
-                                "The image {} is a CMYK JPEG, and PDF/A with an sRGB output intent cannot show CMYK colors. The PDF shows the alt text.",
-                                short_url(url)
-                            ),
+                            weavon_ast::join_text!("The image ", short_url(url), " is a CMYK JPEG, and PDF/A with an sRGB output intent cannot show CMYK colors. The PDF shows the alt text."),
                         )
                         .with_help("Convert the image to RGB, or use --pdf-standard=none or pdfua-1 for a PDF without PDF/A."),
                     );
@@ -438,8 +439,10 @@ impl ImageStore {
                 }
                 FailureKind::Budget(reason) => {
                     let help = if self.limit.can_raise {
-                        format!(
-                            "Raise the limit with -V pdf-max-image-mib=N (up to {MAX_IMAGE_MIB})."
+                        weavon_ast::join_text!(
+                            "Raise the limit with -V pdf-max-image-mib=N (up to ",
+                            MAX_IMAGE_MIB,
+                            ")."
                         )
                     } else {
                         "Use smaller or fewer images.".to_owned()
@@ -489,7 +492,11 @@ impl ImageStore {
             return Ok(index);
         }
         if self.images.len() >= MAX_IMAGES {
-            return skip(format!("the document has more than {MAX_IMAGES} images"));
+            return skip(weavon_ast::join_text!(
+                "the document has more than ",
+                MAX_IMAGES,
+                " images"
+            ));
         }
         let budget = Budget {
             document: self.limit.document.saturating_sub(self.stored),
@@ -505,7 +512,12 @@ impl ImageStore {
             };
             let (scene, unsupported) = match parse_svg(&bytes, &limits) {
                 Ok(parsed) => parsed,
-                Err(error) => return skip(format!("the SVG image does not parse: {error}")),
+                Err(error) => {
+                    return skip(weavon_ast::join_text!(
+                        "the SVG image does not parse: ",
+                        error
+                    ));
+                }
             };
             let mut seen: Vec<&str> = Vec::new();
             for feature in &unsupported {
@@ -518,10 +530,12 @@ impl ImageStore {
                 context.emit_diagnostic(
                     Diagnostic::warning(
                         "W_SVG_FEATURE_UNSUPPORTED",
-                        format!(
-                            "The SVG image {} uses features that the embedded PDF engine does not draw: {}.",
+                        weavon_ast::join_text!(
+                            "The SVG image ",
                             short_url(url),
-                            seen.join(", ")
+                            " uses features that the embedded PDF engine does not draw: ",
+                            seen.join(", "),
+                            "."
                         ),
                     )
                     .with_help("Simplify the SVG image, or convert it to PNG."),
@@ -758,11 +772,11 @@ fn short_url(url: &str) -> String {
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case("data:"))
     {
         let header = url.split([',', ';']).next().unwrap_or("data:");
-        return format!("<{header} URI>");
+        return weavon_ast::join_text!("<", header, " URI>");
     }
     if url.chars().count() > 120 {
         let start: String = url.chars().take(117).collect();
-        return format!("{start}...");
+        return weavon_ast::join_text!(start, "...");
     }
     url.to_owned()
 }

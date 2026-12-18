@@ -238,8 +238,9 @@ fn render(call: &Call, value: &Value) -> Peek<Value> {
             match style.as_str() {
                 "plain" => Ok(false),
                 "ansi" => Ok(true),
-                _ => Err(PeekError::failure(format!(
-                    "Unknown rendering style: {style}"
+                _ => Err(PeekError::failure(weavon_ast::join_text!(
+                    "Unknown rendering style: ",
+                    style
                 ))),
             }
         })?

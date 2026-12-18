@@ -176,7 +176,7 @@ impl Response {
             if value.contains(['\r', '\n']) {
                 continue;
             }
-            head.push_str(&format!("{name}: {value}\r\n"));
+            head.push_str(&weavon_ast::join_text!(name, ": ", value, "\r\n"));
         }
         head.push_str("\r\n");
         head
@@ -606,7 +606,7 @@ fn request_target<'a>(method: &str, target: &'a str) -> Option<Cow<'a, str>> {
     }
     Some(match rest.as_bytes().first() {
         Some(b'/') => Cow::Borrowed(rest),
-        Some(b'?') => Cow::Owned(format!("/{rest}")),
+        Some(b'?') => Cow::Owned(weavon_ast::join_text!("/", rest)),
         _ => Cow::Borrowed("/"),
     })
 }

@@ -262,7 +262,13 @@ impl Html<'_> {
             }
             HtmlMathMethod::KaTex(url) => self
                 .record_doc(|w| {
-                    w.script(&[("defer", ""), ("src", &format!("{url}katex.min.js"))], "");
+                    w.script(
+                        &[
+                            ("defer", ""),
+                            ("src", &weavon_ast::join_text!(url, "katex.min.js")),
+                        ],
+                        "",
+                    );
                     w.out.newline();
                     w.open("script", &[]);
                     w.out.open_flush();
@@ -271,7 +277,7 @@ impl Html<'_> {
                     w.out.newline();
                     w.close("script");
                     w.out.newline();
-                    let href = format!("{url}katex.min.css");
+                    let href = weavon_ast::join_text!(url, "katex.min.css");
                     w.void(
                         "link",
                         &[

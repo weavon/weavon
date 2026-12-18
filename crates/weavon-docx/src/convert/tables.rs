@@ -154,8 +154,11 @@ impl<'a, 'b> Converter<'a, 'b> {
             for col in ns.w_children(grid, "gridCol") {
                 if grid_widths.len() >= max_cells {
                     return Err(Error::Parse(
-                        format!("DOCX table column count exceeded limit of {max_cells}")
-                            .into_text(),
+                        weavon_ast::join_text!(
+                            "DOCX table column count exceeded limit of ",
+                            max_cells
+                        )
+                        .into_text(),
                     )
                     .into());
                 }
@@ -403,8 +406,8 @@ impl<'a, 'b> Converter<'a, 'b> {
         self.table_cells_used = self.table_cells_used.saturating_add(count);
         if self.table_cells_used > self.context.limits.max_table_cells {
             return Err(Error::Parse(
-                format!(
-                    "DOCX table cell count exceeded limit of {}",
+                weavon_ast::join_text!(
+                    "DOCX table cell count exceeded limit of ",
                     self.context.limits.max_table_cells
                 )
                 .into_text(),

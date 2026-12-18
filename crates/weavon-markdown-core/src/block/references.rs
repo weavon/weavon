@@ -135,7 +135,7 @@ impl Parser {
         {
             let pos = self.pos(first.n);
             self.warn(LogMessage::DuplicateLinkReference(
-                format!("[{label}]").into(),
+                weavon_ast::join_text!("[", label, "]").into(),
                 pos,
             ));
         }

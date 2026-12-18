@@ -75,8 +75,8 @@ impl Cx<'_> {
                 _ => Err(mismatch("Attr", value)),
             },
             Value::Table(table) => self.attr_table(value, table),
-            other => Err(PeekError::failure(format!(
-                "Cannot get Attr from {}",
+            other => Err(PeekError::failure(weavon_ast::join_text!(
+                "Cannot get Attr from ",
                 haskell_type_name(other)
             ))),
         };
@@ -107,8 +107,8 @@ impl Cx<'_> {
                 .map_err(PeekError::thrown)
             }
             other if is_none_or_nil(other) => Ok(Attr::default()),
-            other => Err(PeekError::throw(format!(
-                "Cannot create Attr from {}",
+            other => Err(PeekError::throw(weavon_ast::join_text!(
+                "Cannot create Attr from ",
                 haskell_type_name(other)
             ))),
         }

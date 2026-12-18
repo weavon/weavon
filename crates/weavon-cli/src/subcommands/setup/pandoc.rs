@@ -220,7 +220,10 @@ fn user_bin_dir() -> Option<PathBuf> {
 /// removes a probe file, because the permission bits do not show an
 /// access control list or a read-only file system.
 fn is_writable(dir: &Path) -> bool {
-    let probe = dir.join(format!(".weavon-setup-probe-{}", std::process::id()));
+    let probe = dir.join(weavon::ast::join_text!(
+        ".weavon-setup-probe-",
+        std::process::id()
+    ));
     let made = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -570,19 +573,21 @@ fn remove_aside_links(dir: &Path) {
 }
 
 fn aside_prefix() -> String {
-    format!("{PANDOC_FILE}.weavon-old-")
+    weavon::ast::join_text!(PANDOC_FILE, ".weavon-old-")
 }
 
 /// Returns one line that says whether the PATH finds the link.
 fn path_note(dir: &Path, path_var: &OsStr) -> String {
     match Pandoc::find(path_var) {
-        Pandoc::Weavon(found) if same_dir(folder_of(&found), dir) => format!(
-            "Drop-in mode is on. The command pandoc now runs Weavon in Pandoc {} mode.",
-            weavon::PANDOC_VERSION
+        Pandoc::Weavon(found) if same_dir(folder_of(&found), dir) => weavon::ast::join_text!(
+            "Drop-in mode is on. The command pandoc now runs Weavon in Pandoc ",
+            weavon::PANDOC_VERSION,
+            " mode."
         ),
-        Pandoc::Weavon(found) => format!(
-            "Drop-in mode is on, through the link {} that comes first on the PATH.",
-            found.display()
+        Pandoc::Weavon(found) => weavon::ast::join_text!(
+            "Drop-in mode is on, through the link ",
+            found.display(),
+            " that comes first on the PATH."
         ),
         Pandoc::Other(found) => {
             let mut note = format!(
@@ -601,9 +606,9 @@ fn path_note(dir: &Path, path_var: &OsStr) -> String {
             note.push('.');
             note
         }
-        Pandoc::Missing => format!(
-            "{} is not on the PATH. Add it to the PATH to turn drop-in mode on.",
-            dir.display()
+        Pandoc::Missing => weavon::ast::join_text!(
+            dir.display(),
+            " is not on the PATH. Add it to the PATH to turn drop-in mode on."
         ),
     }
 }
@@ -647,13 +652,13 @@ fn undo_in(dir: &Path, spelling: Spelling) -> Result<String> {
     };
     remove_aside_links(dir);
     match (classify(&link), exists(&saved)) {
-        (Existing::Missing, false) => Ok(format!(
-            "{} has no pandoc link. Nothing changed.\n",
-            dir.display()
+        (Existing::Missing, false) => Ok(weavon::ast::join_text!(
+            dir.display(),
+            " has no pandoc link. Nothing changed.\n"
         )),
-        (Existing::Other, false) if spelling == Spelling::New => Ok(format!(
-            "{} is another program. Nothing changed.\n",
-            link.display()
+        (Existing::Other, false) if spelling == Spelling::New => Ok(weavon::ast::join_text!(
+            link.display(),
+            " is another program. Nothing changed.\n"
         )),
         (Existing::Other, false) => Err(crate::app_err_fmt(format_args!(
             "weavon setup: {} is another program, so weavon setup left it in place.",
@@ -662,10 +667,12 @@ fn undo_in(dir: &Path, spelling: Spelling) -> Result<String> {
         (Existing::Other, true) => Err(undo_refusal(dir)),
         (Existing::ThisProgram | Existing::OtherWeavon, false) => {
             remove_link(&link).map_err(|error| io(&link, "removeFile", error))?;
-            Ok(format!(
-                "Removed {}. Drop-in mode is off in {}.\n",
+            Ok(weavon::ast::join_text!(
+                "Removed ",
                 link.display(),
-                dir.display()
+                ". Drop-in mode is off in ",
+                dir.display(),
+                ".\n"
             ))
         }
         (existing, true) => {
@@ -673,10 +680,12 @@ fn undo_in(dir: &Path, spelling: Spelling) -> Result<String> {
                 remove_link(&link).map_err(|error| io(&link, "removeFile", error))?;
             }
             std::fs::rename(&saved, &link).map_err(|error| io(&saved, "renameFile", error))?;
-            Ok(format!(
-                "Restored {} from {}.\n",
+            Ok(weavon::ast::join_text!(
+                "Restored ",
                 link.display(),
-                saved.display()
+                " from ",
+                saved.display(),
+                ".\n"
             ))
         }
     }
@@ -687,13 +696,15 @@ fn undo_in(dir: &Path, spelling: Spelling) -> Result<String> {
 fn undo_note(path_var: &OsStr) -> String {
     match Pandoc::find(path_var) {
         Pandoc::Missing => "Drop-in mode is off. No pandoc is on the PATH.".to_owned(),
-        Pandoc::Other(found) => format!(
-            "Drop-in mode is off. The command pandoc now runs {}.",
-            found.display()
+        Pandoc::Other(found) => weavon::ast::join_text!(
+            "Drop-in mode is off. The command pandoc now runs ",
+            found.display(),
+            "."
         ),
-        Pandoc::Weavon(found) => format!(
-            "Drop-in mode is still on, through {}. Run 'weavon setup pandoc --undo' to remove that link.",
-            found.display()
+        Pandoc::Weavon(found) => weavon::ast::join_text!(
+            "Drop-in mode is still on, through ",
+            found.display(),
+            ". Run 'weavon setup pandoc --undo' to remove that link."
         ),
     }
 }

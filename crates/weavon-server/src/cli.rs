@@ -182,7 +182,7 @@ fn parse(args: &[String], native: bool) -> Result<ServerCliAction, ServerArgErro
                     'h' => "help",
                     'v' => "version",
                     _ => {
-                        errors.push_str(&format!("Unknown option: -{key}\n"));
+                        errors.push_str(&weavon_ast::join_text!("Unknown option: -", key, "\n"));
                         continue;
                     }
                 };
@@ -191,7 +191,7 @@ fn parse(args: &[String], native: bool) -> Result<ServerCliAction, ServerArgErro
                 let attached = (takes_value && !attached.is_empty()).then_some(attached);
                 push_option(
                     option,
-                    &format!("-{key}"),
+                    &weavon_ast::join_text!("-", key),
                     attached,
                     &mut args,
                     &mut options,
@@ -211,9 +211,10 @@ fn parse(args: &[String], native: bool) -> Result<ServerCliAction, ServerArgErro
         return Err(ServerArgError(errors));
     }
     if !positionals.is_empty() {
-        return Err(ServerArgError(format!(
-            "Unknown arguments: {}\n",
-            positionals.join(" ")
+        return Err(ServerArgError(weavon_ast::join_text!(
+            "Unknown arguments: ",
+            positionals.join(" "),
+            "\n"
         )));
     }
 
@@ -238,17 +239,19 @@ fn parse(args: &[String], native: bool) -> Result<ServerCliAction, ServerArgErro
                 return Ok(ServerCliAction::Help(help));
             }
             OptionValue::Version => {
-                return Ok(ServerCliAction::Version(format!(
-                    "weavon {} (compatible with Pandoc {})\nFeatures: +server\n",
+                return Ok(ServerCliAction::Version(weavon_ast::join_text!(
+                    "weavon ",
                     weavon::WEAVON_VERSION,
+                    " (compatible with Pandoc ",
                     weavon::PANDOC_VERSION,
+                    ")\nFeatures: +server\n"
                 )));
             }
             OptionValue::Port(value) => config.port = number(value)?,
             OptionValue::Timeout(value) => config.timeout_secs = number(value)?,
             OptionValue::MaxMemory(value) => {
                 let limit = weavon::memory::MemoryLimit::parse_mib(value)
-                    .map_err(|message| ServerArgError(format!("{message}\n")))?;
+                    .map_err(|message| ServerArgError(weavon_ast::join_text!(message, "\n")))?;
                 config.max_memory = Some(limit);
             }
             OptionValue::Ui(value) => {

@@ -410,9 +410,15 @@ impl Fonts {
             context.emit_diagnostic(
                 Diagnostic::warning(
                     "W_PDF_SCRIPT_NEEDS_SHAPER",
-                    format!("The embedded PDF engine has no complex shaper for {script} text. Rendered glyphs appear without reordering or conjuncts."),
+                    weavon_ast::join_text!(
+                        "The embedded PDF engine has no complex shaper for ",
+                        script,
+                        " text. Rendered glyphs appear without reordering or conjuncts."
+                    ),
                 )
-                .with_help("Use an external engine, for example --pdf-engine=lualatex, for this script."),
+                .with_help(
+                    "Use an external engine, for example --pdf-engine=lualatex, for this script.",
+                ),
             );
         }
         type MissingGroup = ((Script, Option<&'static str>), Vec<char>);

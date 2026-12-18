@@ -804,7 +804,7 @@ fn safe_attachment_href(filename: &str) -> String {
     if clean.is_empty() || clean == "." || clean == ".." {
         "attachments/file".to_owned()
     } else {
-        format!("attachments/{}", clean)
+        weavon_ast::join_text!("attachments/", clean)
     }
 }
 

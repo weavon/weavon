@@ -395,10 +395,13 @@ fn render_one_human(out: &mut TerminalText, diagnostic: &Diagnostic, sources: &S
     let title = if diagnostic.code.is_empty() {
         severity.as_str().to_owned()
     } else {
-        format!("{}[{}]", severity.as_str(), diagnostic.code)
+        weavon_ast::join_text!(severity.as_str(), "[", diagnostic.code, "]")
     };
     out.paint(severity.paint(), &title);
-    out.paint(Paint::Bold, &format!(": {}", diagnostic.message));
+    out.paint(
+        Paint::Bold,
+        &weavon_ast::join_text!(": ", diagnostic.message),
+    );
     out.push("\n");
 
     let primary = diagnostic

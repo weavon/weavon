@@ -769,7 +769,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     fn word_token(&mut self, word: &str) -> R<Tok> {
-        self.synthetic(Kind::Word, &format!("\\{word}"))
+        self.synthetic(Kind::Word, &weavon_ast::join_text!("\\", word))
     }
 
     fn boolean(&mut self, value: bool) -> R<Vec<Tok>> {

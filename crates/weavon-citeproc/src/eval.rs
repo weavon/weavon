@@ -354,7 +354,8 @@ impl<'a> Eval<'a, '_> {
         Ok(match &element.kind {
             ElementType::Text(TextType::Macro(name)) => match self.style.macro_elements(name) {
                 None => {
-                    self.warnings.push(format!("undefined macro {name}"));
+                    self.warnings
+                        .push(weavon_ast::join_text!("undefined macro ", name));
                     Vec::new()
                 }
                 Some(elements) => vec![self.group(true, formatting, elements, depth)?],
@@ -522,7 +523,8 @@ impl<'a> Eval<'a, '_> {
                 Output::Tagged(Tag::Term(Box::new(term.clone())), Box::new(output))
             }
             TextType::Macro(name) => {
-                self.warnings.push(format!("unexpanded macro {name}"));
+                self.warnings
+                    .push(weavon_ast::join_text!("unexpanded macro ", name));
                 Output::Null
             }
             TextType::Variable(form, variable) => self.variable(*form, variable, depth)?,

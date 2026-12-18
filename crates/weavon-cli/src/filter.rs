@@ -89,7 +89,8 @@ pub(crate) fn candidates_with_extra(
     let mut out = script_candidates(ScriptKind::JsonFilter, path, data_dir, extra_data_dirs);
     if !path.contains(['/', '\\']) {
         out.extend(
-            path_folders(path_variable, Platform::current()).map(|dir| format!("{dir}/{path}")),
+            path_folders(path_variable, Platform::current())
+                .map(|dir| weavon::ast::join_text!(dir, "/", path)),
         );
     }
     out
@@ -170,9 +171,9 @@ fn find(path: &str, data_dir: &str, context: &mut Context) -> Option<Found> {
             if candidate.starts_with('/') || std::path::Path::new(&candidate).is_absolute() {
                 candidate.clone()
             } else if cfg!(windows) {
-                format!(".\\{}", candidate.replace('/', "\\"))
+                weavon::ast::join_text!(".\\", candidate.replace('/', "\\"))
             } else {
-                format!("./{candidate}")
+                weavon::ast::join_text!("./", candidate)
             };
         Found {
             label: candidate.clone(),
@@ -203,11 +204,11 @@ fn find_in<'a>(
     host: &mut dyn weavon::Host,
 ) -> Option<String> {
     folders.find_map(|dir| {
-        let file = format!("{dir}/{name}");
+        let file = weavon::ast::join_text!(dir, "/", name);
         if host.file_exists(&file) {
             return Some(file);
         }
-        let exe = format!("{file}.exe");
+        let exe = weavon::ast::join_text!(file, ".exe");
         (cfg!(windows) && host.file_exists(&exe)).then_some(exe)
     })
 }
@@ -238,7 +239,10 @@ pub(crate) fn run(
 ) -> Result<Pandoc> {
     let Some(found) = find(path, data_dir, context) else {
         report_progress(context, LogMessage::RunningFilter(path.into_text()));
-        return Err(failure(path, format!("Could not find executable {path}")));
+        return Err(failure(
+            path,
+            weavon::ast::join_text!("Could not find executable ", path),
+        ));
     };
     let label = found.label.as_str();
     report_progress(context, LogMessage::RunningFilter(label.into_text()));
@@ -283,7 +287,8 @@ pub(crate) fn run(
     // The filter shares the standard error of Pandoc.
     crate::stderr::child(&output.stderr);
     if output.exit_code != 0 {
-        let mut message = format!("Filter returned error status {}", output.exit_code);
+        let mut message =
+            weavon::ast::join_text!("Filter returned error status ", output.exit_code);
         if context.compat_mode().is_native()
             && !use_v1_22
             && stderr_mentions_api_version(&output.stderr)
@@ -551,15 +556,15 @@ mod wasm {
         let mut arguments: Vec<Text> = vec!["run".into()];
         for (name, value) in variables {
             arguments.push("--env".into());
-            arguments.push(format!("{name}={value}").into());
+            arguments.push(weavon::ast::join_text!(name, "=", value).into());
         }
         for limit in [
-            format!("max-memory-size={max_memory_bytes}"),
+            weavon::ast::join_text!("max-memory-size=", max_memory_bytes),
             "max-memories=1".to_owned(),
             "max-tables=64".to_owned(),
-            format!("max-table-elements={max_table_elements}"),
-            format!("max-wasm-stack={MAX_WASM_STACK}"),
-            format!("timeout={}ms", timeout.as_millis()),
+            weavon::ast::join_text!("max-table-elements=", max_table_elements),
+            weavon::ast::join_text!("max-wasm-stack=", MAX_WASM_STACK),
+            weavon::ast::join_text!("timeout=", timeout.as_millis(), "ms"),
         ] {
             arguments.push("-W".into());
             arguments.push(limit.into());
@@ -647,7 +652,7 @@ fn start(
                 Some(interpreter) => {
                     return Err(failure(
                         label,
-                        format!("Could not find executable {interpreter}"),
+                        weavon::ast::join_text!("Could not find executable ", interpreter),
                     ));
                 }
                 None => Err(error),

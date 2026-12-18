@@ -16,7 +16,7 @@ use super::{Host, PathKind, Timestamp};
 pub(super) fn too_large(max_bytes: usize) -> io::Error {
     io::Error::new(
         io::ErrorKind::FileTooLarge,
-        format!("the file is larger than {max_bytes} bytes"),
+        weavon_ast::join_text!("the file is larger than ", max_bytes, " bytes"),
     )
 }
 
@@ -74,7 +74,7 @@ pub(super) fn validate_relative_media_path(rel_path: &str) -> io::Result<(&str, 
     {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("unsafe media extraction path: {rel_path}"),
+            weavon_ast::join_text!("unsafe media extraction path: ", rel_path),
         ));
     }
     Ok((filename, dirs))
@@ -170,7 +170,7 @@ pub fn write_real_media_file(root_dir: &str, rel_path: &str, contents: &[u8]) ->
             Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
-                    format!("{root}: refuses to follow symlink or non-directory"),
+                    weavon_ast::join_text!(root, ": refuses to follow symlink or non-directory"),
                 ));
             }
             Ok(_) => {}
@@ -186,9 +186,9 @@ pub fn write_real_media_file(root_dir: &str, rel_path: &str, contents: &[u8]) ->
                 Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidInput,
-                        format!(
-                            "{}: refuses to follow symlink or non-directory",
-                            cur.display()
+                        weavon_ast::join_text!(
+                            cur.display(),
+                            ": refuses to follow symlink or non-directory"
                         ),
                     ));
                 }
@@ -232,19 +232,19 @@ pub(super) fn check_nofollow_symlink_metadata(
     if sym_meta.file_type().is_symlink() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("{}: not a regular file", path.display()),
+            weavon_ast::join_text!(path.display(), ": not a regular file"),
         ));
     }
     if sym_meta.is_dir() {
         return Err(io::Error::new(
             io::ErrorKind::IsADirectory,
-            format!("{}: is a directory", path.display()),
+            weavon_ast::join_text!(path.display(), ": is a directory"),
         ));
     }
     if !sym_meta.file_type().is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("{}: not a regular file", path.display()),
+            weavon_ast::join_text!(path.display(), ": not a regular file"),
         ));
     }
     Ok(())
@@ -278,7 +278,7 @@ pub fn open_regular_nofollow(path: &Path) -> io::Result<std::fs::File> {
         if file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                format!("{}: not a regular file", path.display()),
+                weavon_ast::join_text!(path.display(), ": not a regular file"),
             ));
         }
         file
@@ -293,13 +293,13 @@ pub fn open_regular_nofollow(path: &Path) -> io::Result<std::fs::File> {
     if meta.is_dir() {
         return Err(io::Error::new(
             io::ErrorKind::IsADirectory,
-            format!("{}: is a directory", path.display()),
+            weavon_ast::join_text!(path.display(), ": is a directory"),
         ));
     }
     if !meta.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            format!("{}: not a regular file", path.display()),
+            weavon_ast::join_text!(path.display(), ": not a regular file"),
         ));
     }
     Ok(file)
@@ -341,13 +341,13 @@ pub(super) fn read_real_regular_file(path: &str, max_bytes: Option<usize>) -> io
     if meta.is_dir() {
         return Err(io::Error::new(
             io::ErrorKind::IsADirectory,
-            format!("{path}: is a directory"),
+            weavon_ast::join_text!(path, ": is a directory"),
         ));
     }
     if !meta.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            format!("{path}: not a regular file"),
+            weavon_ast::join_text!(path, ": not a regular file"),
         ));
     }
     let mut bytes = Vec::new();
@@ -520,14 +520,14 @@ fn open_without_waiting(path: &str) -> io::Result<std::fs::File> {
 pub(super) fn unsupported(path: &str) -> io::Error {
     io::Error::new(
         io::ErrorKind::Unsupported,
-        format!("{path}: file access is not available"),
+        weavon_ast::join_text!(path, ": file access is not available"),
     )
 }
 
 pub(super) fn not_available(what: &str) -> io::Error {
     io::Error::new(
         io::ErrorKind::Unsupported,
-        format!("{what}: system access is not available"),
+        weavon_ast::join_text!(what, ": system access is not available"),
     )
 }
 
@@ -536,7 +536,7 @@ pub(super) fn copy_real_file(from: &str, to: &str) -> io::Result<()> {
     if destination.file_name().is_none() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("{to}: the destination has no file name"),
+            weavon_ast::join_text!(to, ": the destination has no file name"),
         ));
     }
     let folder = match destination.parent() {
@@ -614,7 +614,7 @@ pub(super) fn list_real_directory(path: &str) -> io::Result<Vec<Text>> {
             name.into_string().map(Text::from).map_err(|name| {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
-                    format!("{}: the name is not UTF-8", name.display()),
+                    weavon_ast::join_text!(name.display(), ": the name is not UTF-8"),
                 )
             })
         })
@@ -675,7 +675,7 @@ impl PureHost {
         let prefix = match path.trim_end_matches('/') {
             "" if path.starts_with('/') => crate::shared::text_from("/"),
             "" | "." => Text::default(),
-            directory => crate::shared::text_owned(format!("{directory}/")),
+            directory => crate::shared::text_owned(weavon_ast::join_text!(directory, "/")),
         };
         self.files
             .range::<str, _>((
@@ -812,5 +812,8 @@ impl Host for PureHost {
 }
 
 fn not_found(path: &str) -> io::Error {
-    io::Error::new(io::ErrorKind::NotFound, format!("{path}: does not exist"))
+    io::Error::new(
+        io::ErrorKind::NotFound,
+        weavon_ast::join_text!(path, ": does not exist"),
+    )
 }

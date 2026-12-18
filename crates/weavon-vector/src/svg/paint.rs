@@ -26,7 +26,11 @@ impl SvgParser<'_> {
                     {
                         self.note_unsupported(
                             "pattern",
-                            format!("pattern paint server url(#{id}) is not supported"),
+                            weavon_ast::join_text!(
+                                "pattern paint server url(#",
+                                id,
+                                ") is not supported"
+                            ),
                         );
                     }
                     fallback.map(Paint::Solid)

@@ -184,7 +184,7 @@ impl MmlCtx {
             } else {
                 format!("^{{{sup}}}")
             };
-            out.push(Tok::Raw(format!("{base_str}{suffix}")));
+            out.push(Tok::Raw(weavon_ast::join_text!(base_str, suffix)));
         }
     }
 
@@ -447,7 +447,7 @@ impl MmlCtx {
         }
         let variant = el.attr_local("mathvariant");
         if is_known_func(trimmed) {
-            let function = format!("\\{trimmed}");
+            let function = weavon_ast::join_text!("\\", trimmed);
             out.push(Tok::Func(if variant == Some("normal") {
                 format!("{{{function}}}")
             } else {
@@ -514,7 +514,7 @@ impl MmlCtx {
             }
             other => {
                 if is_known_func(other) {
-                    out.push(Tok::Func(format!("\\{other}")));
+                    out.push(Tok::Func(weavon_ast::join_text!("\\", other)));
                 } else if other.chars().count() > 1 && other.chars().any(char::is_alphabetic) {
                     let name = escape_tex_text(other).replace(' ', "\\ ");
                     out.push(Tok::Func(format!("\\operatorname{{{name}}}")));

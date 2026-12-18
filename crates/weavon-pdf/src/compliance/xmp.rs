@@ -132,14 +132,16 @@ pub(super) fn check_pdfa_xmp(xmp: Option<&str>, level: char) -> (bool, String) {
     match (has_part, has_conf) {
         (true, true) => (
             true,
-            format!(
-                "XMP metadata declares pdfaid:part=2 and pdfaid:conformance satisfying {expected}."
+            weavon_ast::join_text!(
+                "XMP metadata declares pdfaid:part=2 and pdfaid:conformance satisfying ",
+                expected,
+                "."
             ),
         ),
         (false, _) => (false, "XMP metadata is missing pdfaid:part=2.".to_owned()),
         (true, false) => (
             false,
-            format!("XMP metadata is missing pdfaid:conformance={expected}."),
+            weavon_ast::join_text!("XMP metadata is missing pdfaid:conformance=", expected, "."),
         ),
     }
 }
@@ -173,9 +175,10 @@ pub(super) fn check_xmp_title(xmp: Option<&str>) -> (bool, String) {
     } else {
         (
             true,
-            format!(
-                "XMP metadata contains non-empty dc:title ({}).",
-                title.trim()
+            weavon_ast::join_text!(
+                "XMP metadata contains non-empty dc:title (",
+                title.trim(),
+                ")."
             ),
         )
     }
@@ -325,9 +328,11 @@ pub(super) fn extract_stream_xmp(
         Ok(Object::Null) => return,
         Ok(obj) => obj,
         Err(err) => {
-            surface
-                .incomplete_reasons
-                .push(format!("{loc}: could not resolve /Metadata: {err}"));
+            surface.incomplete_reasons.push(weavon_ast::join_text!(
+                loc,
+                ": could not resolve /Metadata: ",
+                err
+            ));
             return;
         }
     };
@@ -337,23 +342,28 @@ pub(super) fn extract_stream_xmp(
     let decoded = match doc.decode_stream(&stream) {
         Ok(Ok(bytes)) => bytes,
         Ok(Err(msg)) => {
-            surface
-                .incomplete_reasons
-                .push(format!("{loc}: /Metadata stream decode failed: {msg}"));
+            surface.incomplete_reasons.push(weavon_ast::join_text!(
+                loc,
+                ": /Metadata stream decode failed: ",
+                msg
+            ));
             return;
         }
         Err(err) => {
-            surface
-                .incomplete_reasons
-                .push(format!("{loc}: /Metadata stream budget error: {err}"));
+            surface.incomplete_reasons.push(weavon_ast::join_text!(
+                loc,
+                ": /Metadata stream budget error: ",
+                err
+            ));
             return;
         }
     };
     match decode_xmp_text(&decoded) {
         Some(xml) if !xml.is_empty() => surface.extra_xmp.push((loc.to_owned(), xml)),
         Some(_) => {}
-        None => surface.incomplete_reasons.push(format!(
-            "{loc}: /Metadata stream is not valid UTF-8 or UTF-16"
+        None => surface.incomplete_reasons.push(weavon_ast::join_text!(
+            loc,
+            ": /Metadata stream is not valid UTF-8 or UTF-16"
         )),
     }
 }

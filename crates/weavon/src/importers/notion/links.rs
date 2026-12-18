@@ -297,7 +297,7 @@ fn rewrite_target(
             && let Some(target) = current_page_idx.and_then(|idx| page_targets.get(idx))
             && let Some(mapped) = resolve_fragment(&target.id_map, frag)
         {
-            return format!("#{mapped}");
+            return weavon_ast::join_text!("#", mapped);
         }
         return raw_url.to_owned();
     }
@@ -355,12 +355,12 @@ fn rewrite_target(
             return match frag {
                 Some(f) if !f.is_empty() => {
                     if let Some(mapped) = resolve_fragment(&target.id_map, f) {
-                        format!("#{mapped}")
+                        weavon_ast::join_text!("#", mapped)
                     } else {
-                        format!("#{}", target.slug)
+                        weavon_ast::join_text!("#", target.slug)
                     }
                 }
-                _ => format!("#{}", target.slug),
+                _ => weavon_ast::join_text!("#", target.slug),
             };
         }
 
@@ -370,7 +370,7 @@ fn rewrite_target(
     }
 
     match frag {
-        Some(f) if !f.is_empty() => format!("{path_part}#{f}"),
+        Some(f) if !f.is_empty() => weavon_ast::join_text!(path_part, "#", f),
         _ => raw_url.to_owned(),
     }
 }

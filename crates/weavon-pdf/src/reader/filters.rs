@@ -77,8 +77,10 @@ pub(crate) fn decode(
             "ASCIIHexDecode" | "AHx" => ascii_hex(input, limit, &mut output),
             "ASCII85Decode" | "A85" => ascii85(input, limit, &mut output),
             "RunLengthDecode" | "RL" => run_length(input, limit, &mut output),
-            other_filter => Err(other(format!(
-                "the stream filter /{other_filter} is not supported"
+            other_filter => Err(other(weavon_ast::join_text!(
+                "the stream filter /",
+                other_filter,
+                " is not supported"
             ))),
         };
         *budget = budget.saturating_sub(output.len());
@@ -141,7 +143,11 @@ fn predict(data: Vec<u8>, parms: Option<&Dict>) -> FilterResult {
     match predictor {
         2 => tiff(data, colors, bits, row_len),
         10..=15 => Ok(png(&data, pixel_bytes, row_len)),
-        _ => Err(other(format!("the predictor {predictor} is not supported"))),
+        _ => Err(other(weavon_ast::join_text!(
+            "the predictor ",
+            predictor,
+            " is not supported"
+        ))),
     }
 }
 

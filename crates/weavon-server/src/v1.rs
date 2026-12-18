@@ -225,9 +225,10 @@ impl Failure {
 /// Makes a response if the body fits the response limit.
 fn reply(content_type: &'static str, body: Vec<u8>, scope: &Scope) -> Outcome {
     if body.len() > scope.limits.max_response_bytes {
-        return Err(Failure::bad(format!(
-            "The response exceeds the response byte limit of {} bytes.",
-            scope.limits.max_response_bytes
+        return Err(Failure::bad(weavon_ast::join_text!(
+            "The response exceeds the response byte limit of ",
+            scope.limits.max_response_bytes,
+            " bytes."
         )));
     }
     Ok(Response::with_body(200, content_type, body))
@@ -272,8 +273,10 @@ impl Query {
             }
             let value = form_decode(value)?;
             if values.iter().any(|(k, _)| k == &name) {
-                return Err(Failure::bad(format!(
-                    "The query parameter '{name}' occurs more than once."
+                return Err(Failure::bad(weavon_ast::join_text!(
+                    "The query parameter '",
+                    name,
+                    "' occurs more than once."
                 )));
             }
             values.push((name, value));
@@ -293,8 +296,10 @@ impl Query {
         match self.get(name) {
             None | Some("false" | "0") => Ok(false),
             Some("" | "true" | "1") => Ok(true),
-            Some(_) => Err(Failure::bad(format!(
-                "The query parameter '{name}' must be true or false."
+            Some(_) => Err(Failure::bad(weavon_ast::join_text!(
+                "The query parameter '",
+                name,
+                "' must be true or false."
             ))),
         }
     }
@@ -309,8 +314,12 @@ impl Query {
             .ok()
             .filter(|number| *number >= min)
             .ok_or_else(|| {
-                Failure::bad(format!(
-                    "The query parameter '{name}' must be a whole number of {min} or more."
+                Failure::bad(weavon_ast::join_text!(
+                    "The query parameter '",
+                    name,
+                    "' must be a whole number of ",
+                    min,
+                    " or more."
                 ))
             })
     }
@@ -696,8 +705,8 @@ impl DiffRequest {
                         value
                             .as_str()
                             .ok_or_else(|| {
-                                invalid(&format!(
-                                    "field `old` must be a string, got {}",
+                                invalid(&weavon_ast::join_text!(
+                                    "field `old` must be a string, got ",
                                     value.type_name()
                                 ))
                             })?
@@ -712,8 +721,8 @@ impl DiffRequest {
                         value
                             .as_str()
                             .ok_or_else(|| {
-                                invalid(&format!(
-                                    "field `new` must be a string, got {}",
+                                invalid(&weavon_ast::join_text!(
+                                    "field `new` must be a string, got ",
                                     value.type_name()
                                 ))
                             })?

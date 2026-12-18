@@ -350,7 +350,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             }
             return Ok(());
         };
-        out.push_str(&nfc(&format!("{base}{combining}")));
+        out.push_str(&nfc(&weavon_ast::join_text!(base, combining)));
         out.push_str(chars.as_str());
         Ok(())
     }

@@ -35,7 +35,7 @@ fn resolve_http(base: &str, relative: &str) -> Text {
     };
     if relative.starts_with("//") {
         let scheme = scheme_parts(origin).map_or("http", |(scheme, _)| scheme);
-        return format!("{scheme}:{relative}").into_text();
+        return weavon_ast::join_text!(scheme, ":", relative).into_text();
     }
     let path = path_part(relative);
     if path.is_empty() {
@@ -49,7 +49,7 @@ fn resolve_http(base: &str, relative: &str) -> Text {
     let full = if path.starts_with('/') {
         path.to_owned()
     } else {
-        format!("{directory}/{path}")
+        weavon_ast::join_text!(directory, "/", path)
     };
     let mut segments = Vec::new();
     let mut parts = full.at(1..).split('/').peekable();

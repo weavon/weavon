@@ -43,10 +43,8 @@ pub(super) fn compile_layout_template(
     crate::convert::check_utf8(path, &bytes)?;
     let text = String::from_utf8_lossy(&crate::convert::clean_template(bytes)).into_owned();
     let mut no_partials = |partial: &str| -> Result<String> {
-        let data_key = format!(
-            "templates/{}",
-            partial.rsplit('/').next().unwrap_or(partial)
-        );
+        let data_key =
+            weavon::ast::join_text!("templates/", partial.rsplit('/').next().unwrap_or(partial));
         weavon_data::data_file(&data_key)
             .map(|b| String::from_utf8_lossy(b).into_owned())
             .ok_or_else(|| crate::data_file_err(&data_key))
@@ -490,9 +488,10 @@ fn load_cached_default_template(
     ) {
         source = source.replacen(
             "<meta name=\"generator\" content=\"pandoc $pandoc-version$\" />",
-            &format!(
-                "<meta name=\"generator\" content=\"weavon {}\" />",
-                weavon::WEAVON_VERSION
+            &weavon::ast::join_text!(
+                "<meta name=\"generator\" content=\"weavon ",
+                weavon::WEAVON_VERSION,
+                "\" />"
             ),
             1,
         );

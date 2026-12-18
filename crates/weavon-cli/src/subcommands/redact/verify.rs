@@ -124,10 +124,18 @@ fn verify_pdf(
         });
     }
     for (page, text) in &surface.page_texts {
-        verifier.scan_text(&format!("pdf:page-{page}:text"), text, leaks);
+        verifier.scan_text(
+            &weavon::ast::join_text!("pdf:page-", page, ":text"),
+            text,
+            leaks,
+        );
     }
     for (page, stream) in &surface.raw_stream_texts {
-        verifier.scan_text(&format!("pdf:page-{page}:stream"), stream, leaks);
+        verifier.scan_text(
+            &weavon::ast::join_text!("pdf:page-", page, ":stream"),
+            stream,
+            leaks,
+        );
     }
     for (loc, val) in &surface.actual_texts {
         verifier.scan_text(loc, val, leaks);
@@ -148,8 +156,10 @@ fn verify_pdf(
             leaks.push(RedactionLeak {
                 location: loc,
                 category: "PDF_METADATA".to_owned(),
-                detail: format!(
-                    "PDF /Info /{key} must be empty when metadata scrubbing is enabled."
+                detail: weavon::ast::join_text!(
+                    "PDF /Info /",
+                    key,
+                    " must be empty when metadata scrubbing is enabled."
                 ),
             });
         }
@@ -337,7 +347,10 @@ fn verify_zip_container(
                     leaks.push(RedactionLeak {
                         location: loc.clone(),
                         category: "AUDIT_INCOMPLETE".to_owned(),
-                        detail: format!("XML part failed bounded parse during verification: {err}"),
+                        detail: weavon::ast::join_text!(
+                            "XML part failed bounded parse during verification: ",
+                            err
+                        ),
                     });
                     let fallback = extract_markup_text_and_attrs(&text);
                     scan_surface(verifier, &loc, &fallback, leaks);
@@ -377,9 +390,10 @@ fn docx_part_leaks(
             leaks.push(RedactionLeak {
                 location: loc.to_owned(),
                 category: "DOCX_REVISION".to_owned(),
-                detail: format!(
-                    "Revision element <{}> survived in DOCX XML.",
-                    elem.name.local
+                detail: weavon::ast::join_text!(
+                    "Revision element <",
+                    elem.name.local,
+                    "> survived in DOCX XML."
                 ),
             });
         }
@@ -389,9 +403,10 @@ fn docx_part_leaks(
             leaks.push(RedactionLeak {
                 location: loc.to_owned(),
                 category: "DOCX_COMMENT".to_owned(),
-                detail: format!(
-                    "Word comment element <{}> survived in DOCX XML.",
-                    elem.name.local
+                detail: weavon::ast::join_text!(
+                    "Word comment element <",
+                    elem.name.local,
+                    "> survived in DOCX XML."
                 ),
             });
         }
@@ -410,9 +425,10 @@ fn docx_part_leaks(
                 leaks.push(RedactionLeak {
                     location: weavon_data::concat3(loc, ":", &(elem.name.local)),
                     category: "DOCX_METADATA".to_owned(),
-                    detail: format!(
-                        "Non-empty <{}> survived in docProps/core.xml.",
-                        elem.name.local
+                    detail: weavon::ast::join_text!(
+                        "Non-empty <",
+                        elem.name.local,
+                        "> survived in docProps/core.xml."
                     ),
                 });
             }
@@ -426,9 +442,10 @@ fn docx_part_leaks(
             leaks.push(RedactionLeak {
                 location: weavon_data::concat3(loc, ":", &(elem.name.local)),
                 category: "DOCX_METADATA".to_owned(),
-                detail: format!(
-                    "Non-empty <{}> survived in docProps/app.xml.",
-                    elem.name.local
+                detail: weavon::ast::join_text!(
+                    "Non-empty <",
+                    elem.name.local,
+                    "> survived in docProps/app.xml."
                 ),
             });
         }
@@ -511,7 +528,7 @@ fn verify_text_output(
         if let Some((_, img_bytes)) = decode_data_uri(uri, 32 << 20) {
             for finding in image_metadata_leaks(&img_bytes) {
                 leaks.push(RedactionLeak {
-                    location: format!("{format}:data-uri-{uri_idx}"),
+                    location: weavon::ast::join_text!(format, ":data-uri-", uri_idx),
                     category: "IMAGE_METADATA".to_owned(),
                     detail: finding,
                 });

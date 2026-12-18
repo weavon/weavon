@@ -199,10 +199,11 @@ fn tags(chars: &[(usize, char)], hits: &mut Vec<Hit>) {
             severity: ShieldSeverity::High,
             start: chars[start].0,
             end: end_of(chars, index - 1),
-            snippet: format!("decoded tag text \"{decoded}\""),
-            message: format!(
-                "Invisible Unicode tag characters hide {} characters of ASCII text that a person cannot see.",
-                decoded.chars().count()
+            snippet: weavon_ast::join_text!("decoded tag text \"", decoded, "\""),
+            message: weavon_ast::join_text!(
+                "Invisible Unicode tag characters hide ",
+                decoded.chars().count(),
+                " characters of ASCII text that a person cannot see."
             ),
         });
     }
@@ -214,10 +215,11 @@ fn tags(chars: &[(usize, char)], hits: &mut Vec<Hit>) {
             severity: ShieldSeverity::Medium,
             start: chars.at(first).0,
             end: end_of(chars, last),
-            snippet: format!("{} subdivision flags", flags.len()),
-            message: format!(
-                "The line has {} subdivision flags, and their order can hide data in tag characters.",
-                flags.len()
+            snippet: weavon_ast::join_text!(flags.len(), " subdivision flags"),
+            message: weavon_ast::join_text!(
+                "The line has ",
+                flags.len(),
+                " subdivision flags, and their order can hide data in tag characters."
             ),
         });
     }
@@ -272,7 +274,7 @@ fn selectors(chars: &[(usize, char)], hits: &mut Vec<Hit>) {
             .ok()
             .filter(|text| text.chars().all(|c| !c.is_control()) && text.len() >= 2);
         let snippet = match &decoded {
-            Some(text) => format!("decoded selector bytes \"{text}\""),
+            Some(text) => weavon_ast::join_text!("decoded selector bytes \"", text, "\""),
             None => sanitize_snippet(&run.iter().collect::<String>()),
         };
         hits.push(Hit {
@@ -285,10 +287,7 @@ fn selectors(chars: &[(usize, char)], hits: &mut Vec<Hit>) {
             start: chars[start].0,
             end: end_of(chars, index - 1),
             snippet,
-            message: format!(
-                "A run of {} variation selectors follows no emoji and no ideograph, so it can hide one byte for each selector.",
-                run.len()
-            ),
+            message: weavon_ast::join_text!("A run of ", run.len(), " variation selectors follows no emoji and no ideograph, so it can hide one byte for each selector."),
         });
     }
 }
@@ -504,7 +503,7 @@ fn hidden_marks(chars: &[(usize, char)], rtl: bool, hits: &mut Vec<Hit>) {
             end: reported_until,
             snippet: decode_bits(&region).map_or_else(
                 || sanitize_snippet(&region),
-                |text| format!("decoded zero-width bits \"{text}\""),
+                |text| weavon_ast::join_text!("decoded zero-width bits \"", text, "\""),
             ),
             message,
         });
@@ -524,9 +523,10 @@ fn hidden_marks(chars: &[(usize, char)], rtl: bool, hits: &mut Vec<Hit>) {
                 hits,
                 run_start,
                 run_end,
-                format!(
-                    "A run of {} invisible characters can hide encoded data.",
-                    run_end - run_start + 1
+                weavon_ast::join_text!(
+                    "A run of ",
+                    run_end - run_start + 1,
+                    " invisible characters can hide encoded data."
                 ),
             );
         }
@@ -597,8 +597,10 @@ fn split_words(
                 hits,
                 start,
                 last,
-                format!(
-                    "Invisible characters split the word \"{word}\", so a keyword filter does not see it."
+                weavon_ast::join_text!(
+                    "Invisible characters split the word \"",
+                    word,
+                    "\", so a keyword filter does not see it."
                 ),
             );
         }
@@ -781,7 +783,11 @@ fn bidi(chars: &[(usize, char)], line_has_rtl: bool, hits: &mut Vec<Hit>) {
             start,
             end,
             snippet: line.trim_end().to_owned(),
-            message: format!("The line {text}, so its display order differs from its byte order."),
+            message: weavon_ast::join_text!(
+                "The line ",
+                text,
+                ", so its display order differs from its byte order."
+            ),
         });
     }
 }

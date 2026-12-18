@@ -346,7 +346,7 @@ impl Cold<'_> {
             // A line ends without a line break, so its final backslash is
             // text and not an escaped line break.
             if ends_with_escape(rest) {
-                inlines.push(self.placeholder(&format!("{rest}\\")));
+                inlines.push(self.placeholder(&weavon_ast::join_text!(rest, "\\")));
             } else if !rest.is_empty() {
                 inlines.push(self.placeholder(rest));
             }

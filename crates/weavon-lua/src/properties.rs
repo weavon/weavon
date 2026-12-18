@@ -294,7 +294,11 @@ pub(crate) fn get_property(lua: &Lua, node: &Node, key: &str) -> mlua::Result<Va
 #[cold]
 #[inline(never)]
 fn unavailable_error(key: &str) -> PeekError {
-    PeekError::throw(format!("Trying to set unavailable property {key}."))
+    PeekError::throw(weavon_ast::join_text!(
+        "Trying to set unavailable property ",
+        key,
+        "."
+    ))
 }
 
 /// Makes the error for a property that the constructor of the object does

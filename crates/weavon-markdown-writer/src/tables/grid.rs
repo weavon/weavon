@@ -535,9 +535,10 @@ impl W<'_> {
                             .get(index)
                             .and_then(|c| c.get(line))
                             .map_or("", Text::as_str);
-                        out.push_str(&format!(
-                            " {} |",
-                            pad_text(Alignment::AlignLeft, width, text)
+                        out.push_str(&weavon_ast::join_text!(
+                            " ",
+                            pad_text(Alignment::AlignLeft, width, text),
+                            " |"
                         ));
                     }
                     out

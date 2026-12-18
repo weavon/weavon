@@ -225,7 +225,7 @@ fn index_text(dir: &str, stats: &UpdateStats, failed: usize) -> String {
         stats.unchanged
     );
     if failed > 0 {
-        text.push_str(&format!("{failed} files gave no text.\n"));
+        text.push_str(&weavon::ast::join_text!(failed, " files gave no text.\n"));
     }
     text
 }
@@ -475,8 +475,12 @@ pub(super) fn read(arguments: &[String]) -> Result<i32> {
         && read.text.is_empty()
         && !read.is_complete()
     {
-        note(&format!(
-            "weavon read: {max_tokens} tokens hold no part of {input}. Give a larger --max-tokens."
+        note(&weavon::ast::join_text!(
+            "weavon read: ",
+            max_tokens,
+            " tokens hold no part of ",
+            input,
+            ". Give a larger --max-tokens."
         ));
     }
     let report = if json {
@@ -499,10 +503,12 @@ fn select(path: &str, text: DocumentText, part: &Part) -> Result<DocumentText> {
         _ => locator == named,
     };
     let range = match (text.blocks.first(), text.blocks.last()) {
-        (Some(first), Some(last)) => format!(
-            "Its parts are {} to {}.",
+        (Some(first), Some(last)) => weavon::ast::join_text!(
+            "Its parts are ",
             first.locator.as_str(),
-            last.locator.as_str()
+            " to ",
+            last.locator.as_str(),
+            "."
         ),
         _ => "It has no text.".to_owned(),
     };

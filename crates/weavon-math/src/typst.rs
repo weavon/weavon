@@ -73,7 +73,7 @@ fn ends_in_prime(item: &Exp) -> bool {
 fn expression(exp: &Exp) -> String {
     match exp {
         Exp::Num(text) => text.to_string(),
-        Exp::Sym(Class::Text, text) => format!("upright({})", quote(text)),
+        Exp::Sym(Class::Text, text) => weavon_ast::join_text!("upright(", quote(text), ")"),
         Exp::Sym(Class::Func | Class::FuncLimits, name) if !builtin_function(name) => quote(name),
         Exp::Sym(_, text) => symbol(text),
         Exp::Group(items) | Exp::PaddedText(items) => list(items),
@@ -86,22 +86,26 @@ fn expression(exp: &Exp) -> String {
             let short = !compound(num) && !compound(den);
             let (num, den) = (expression(num), expression(den));
             if short {
-                format!("{num} / {den}")
+                weavon_ast::join_text!(num, " / ", den)
             } else {
-                format!("frac({num}, {den})")
+                weavon_ast::join_text!("frac(", num, ", ", den, ")")
             }
         }
         Exp::Frac {
             num,
             den,
             line: false,
-        } => format!(
-            "mat(delim: #none, {}; {})",
+        } => weavon_ast::join_text!(
+            "mat(delim: #none, ",
             expression(num),
+            "; ",
             expression(den),
+            ")"
         ),
-        Exp::Sqrt(body) => format!("sqrt({})", expression(body)),
-        Exp::Root(body, index) => format!("root({}, {})", expression(index), expression(body)),
+        Exp::Sqrt(body) => weavon_ast::join_text!("sqrt(", expression(body), ")"),
+        Exp::Root(body, index) => {
+            weavon_ast::join_text!("root(", expression(index), ", ", expression(body), ")")
+        }
         Exp::Fenced { open, body, close } => fenced(open.as_deref(), body, close.as_deref()),
         Exp::Middle(text) => {
             let delimiter = if matches!(text.as_str(), "|" | "∣") {
@@ -109,7 +113,7 @@ fn expression(exp: &Exp) -> String {
             } else {
                 symbol(text)
             };
-            format!("mid({delimiter})")
+            weavon_ast::join_text!("mid(", delimiter, ")")
         }
         Exp::Accent { body, mark } => accent(body, mark.mathml),
         Exp::Stack { base, under, over } => scripts(base, under.as_deref(), over.as_deref(), None),
@@ -121,19 +125,19 @@ fn expression(exp: &Exp) -> String {
             "0.5em" => "#h(0.500em)".into(),
             "1.0em" => "quad".into(),
             "2.0em" => "#h(2em)".into(),
-            width => format!("#h({width})"),
+            width => weavon_ast::join_text!("#h(", width, ")"),
         },
         Exp::Text(style, text) => {
             let text = quote(text);
             style.map_or_else(
-                || format!("upright({text})"),
+                || weavon_ast::join_text!("upright(", text, ")"),
                 |style| styled(style.other, &text),
             )
         }
         Exp::Styled(style, items) => {
             let body = list(items);
             if style.upright_bold {
-                format!("upright(bold({body}))")
+                weavon_ast::join_text!("upright(bold(", body, "))")
             } else {
                 styled(style.other, &body)
             }
@@ -150,7 +154,7 @@ fn expression(exp: &Exp) -> String {
             };
             format!("{open}{body}{close}")
         }
-        Exp::Phantom(body) => format!("#hide[${}$]", expression(body)),
+        Exp::Phantom(body) => weavon_ast::join_text!("#hide[$", expression(body), "$]"),
         Exp::Table { rows, .. } => table_rows(rows, " & ", "\\\n"),
     }
 }
@@ -250,7 +254,7 @@ fn accent(body: &Exp, mark: &str) -> String {
     {
         format!("accent({value}, {})", accent_char(mark))
     } else {
-        format!("{name}({value})")
+        weavon_ast::join_text!(name, "(", value, ")")
     }
 }
 
@@ -296,7 +300,7 @@ fn fenced(open: Option<&str>, body: &[Exp], close: Option<&str>) -> String {
     ] = body
         && pair == ("(", ")")
     {
-        return format!("binom({}, {})", expression(num), expression(den));
+        return weavon_ast::join_text!("binom(", expression(num), ", ", expression(den), ")");
     }
     let value = list(body);
     let (open, close): (std::borrow::Cow<'_, str>, std::borrow::Cow<'_, str>) = match pair {
@@ -310,8 +314,8 @@ fn fenced(open: Option<&str>, body: &[Exp], close: Option<&str>) -> String {
         ("|", "|") | ("∣", "∣") => ("lr(|".into(), "|)".into()),
         ("‖", "‖") => ("lr(bar.v.double ".into(), " bar.v.double)".into()),
         ("(", "]") | ("[", ")") => (
-            format!("lr({}", pair.0).into(),
-            format!("{})", pair.1).into(),
+            weavon_ast::join_text!("lr(", pair.0).into(),
+            weavon_ast::join_text!(pair.1, ")").into(),
         ),
         (open, close) => (
             unpaired_delimiter(open).into(),
@@ -348,13 +352,14 @@ fn styled(style: &str, body: &str) -> String {
 }
 
 fn quote(text: &str) -> String {
-    format!(
-        "\"{}\"",
+    weavon_ast::join_text!(
+        "\"",
         text.replace('\\', "\\\\")
             .replace('"', "\\\"")
             .replace('\n', "\\n")
             .replace('\r', "\\r")
-            .replace('\t', "\\t")
+            .replace('\t', "\\t"),
+        "\""
     )
 }
 

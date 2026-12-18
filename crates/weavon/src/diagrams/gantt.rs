@@ -151,13 +151,14 @@ pub(crate) fn render_gantt(
         let Some((name, meta)) = line.split_once(':') else {
             let shown: String = line.chars().take(28).collect();
             return Err(fail(
-                format!("cannot read Gantt statement '{shown}'").into(),
+                weavon_ast::join_text!("cannot read Gantt statement '", shown, "'").into(),
             ));
         };
         if tasks.len() >= limits.max_nodes {
-            return Err(format!(
-                "the Gantt chart has more than {} tasks (the node limit)",
-                limits.max_nodes
+            return Err(weavon_ast::join_text!(
+                "the Gantt chart has more than ",
+                limits.max_nodes,
+                " tasks (the node limit)"
             )
             .into());
         }
@@ -210,8 +211,10 @@ pub(crate) fn render_gantt(
 
 fn parse_date_format(fmt: &str) -> crate::StrResult<DateOrder> {
     let unsupported = || {
-        format!(
-            "the dateFormat '{fmt}' is not YYYY, MM and DD in any order with an optional HH:mm or HH:mm:ss"
+        weavon_ast::join_text!(
+            "the dateFormat '",
+            fmt,
+            "' is not YYYY, MM and DD in any order with an optional HH:mm or HH:mm:ss"
         )
         .into()
     };
@@ -290,7 +293,7 @@ fn parse_task(
                     .binary_search_by(|(k, _)| k.as_str().cmp(dep))
                     .ok()
                     .map(|i| task_ends[i].1)
-                    .ok_or_else(|| format!("unknown task dependency '{dep}'"))?;
+                    .ok_or_else(|| weavon_ast::join_text!("unknown task dependency '", dep, "'"))?;
                 max_end = Some(max_end.map_or(dep_end, |cur| cur.max(dep_end)));
             }
             if let Some(val) = max_end {
@@ -317,7 +320,12 @@ fn parse_task(
         start_day
     } else if let Some(e) = end {
         if e < start_day {
-            return Err(format!("the Gantt task '{label}' ends before it starts").into());
+            return Err(weavon_ast::join_text!(
+                "the Gantt task '",
+                label,
+                "' ends before it starts"
+            )
+            .into());
         }
         e.max(start_day + 0.5)
     } else if let Some(d) = duration {
@@ -380,11 +388,18 @@ fn parse_duration(tok: &str) -> crate::StrResult<Option<f64>> {
         return Ok(None);
     };
     if !val.is_finite() || val < 0.0 {
-        return Err(format!("Gantt task duration '{tok}' is out of range").into());
+        return Err(
+            weavon_ast::join_text!("Gantt task duration '", tok, "' is out of range").into(),
+        );
     }
     let days = val * multiplier;
     if !days.is_finite() || days > MAX_DURATION_DAYS {
-        return Err(format!("Gantt task duration '{tok}' exceeds the supported limit").into());
+        return Err(weavon_ast::join_text!(
+            "Gantt task duration '",
+            tok,
+            "' exceeds the supported limit"
+        )
+        .into());
     }
     Ok(Some(days))
 }
@@ -428,16 +443,16 @@ fn parse_date(tok: &str, order: DateOrder) -> crate::StrResult<Option<f64>> {
     let mut days = days_from_civil(year, month, day) as f64;
     if let Some(t) = time_part {
         let Some((hh, mm)) = t.split_once(':') else {
-            return Err(format!("the time '{t}' is not HH:mm").into());
+            return Err(weavon_ast::join_text!("the time '", t, "' is not HH:mm").into());
         };
         let (Ok(h), Ok(m)) = (
             hh.parse::<f64>(),
             mm.split(':').next().unwrap_or("0").parse::<f64>(),
         ) else {
-            return Err(format!("the time '{t}' is not a number").into());
+            return Err(weavon_ast::join_text!("the time '", t, "' is not a number").into());
         };
         if !(0.0..=24.0).contains(&h) || !(0.0..=59.0).contains(&m) {
-            return Err(format!("the time '{t}' is not a valid time").into());
+            return Err(weavon_ast::join_text!("the time '", t, "' is not a valid time").into());
         }
         days += (h + m / 60.0) / 24.0;
     }
@@ -540,7 +555,7 @@ fn format_tick_day(day: f64, is_calendar: bool, axis_format: Option<&str>) -> St
         0
     };
     if !is_calendar {
-        return format!("Day {clamped_day}");
+        return weavon_ast::join_text!("Day ", clamped_day);
     }
     match axis_format {
         Some(format) => format_axis_day(format, clamped_day),
