@@ -301,7 +301,8 @@ impl Report {
             .with_markup_html_css()
             .with_markup_latex_rtf()
             .with_office_docx_epub()
-            .with_office_pptx_odf();
+            .with_office_pptx_odf()
+            .with_office_xlsx();
         let report = scan_with_stages(&shield, &ShieldOptions::default(), &stages);
         diagnostics.extend(
             report
