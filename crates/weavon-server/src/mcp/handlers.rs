@@ -914,4 +914,77 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn argument_errors_name_the_rule_that_the_call_broke() {
+        use crate::mcp::structured;
+        use serde_json::json;
+        let root = crate::mcp::temp_root("argument-rules");
+        std::fs::write(root.join("a.md"), "# A\n").unwrap();
+        let server = McpServer::new(McpConfig {
+            root: Some(root.clone()),
+            allow_write: true,
+            ..McpConfig::default()
+        })
+        .unwrap();
+        let outside = |path: &str| {
+            weavon_data::concat2(path, ": outside the workspace root, permission denied")
+        };
+        for (tool, args, path) in [
+            ("inspect", json!({"path": "/etc/hosts"}), "/etc/hosts"),
+            ("read", json!({"path": "../a.md"}), "../a.md"),
+            (
+                "find",
+                json!({"path": "sub/../..", "query": "A"}),
+                "sub/../..",
+            ),
+            (
+                "edit",
+                json!({"path": "a.md", "old": "A", "new": "B", "output": "../b.md"}),
+                "../b.md",
+            ),
+        ] {
+            let (failed, refused) = structured(&server, tool, args);
+            assert!(failed, "{tool}: {refused}");
+            let diagnostic = &refused["diagnostics"][0];
+            assert_eq!(diagnostic["message"], outside(path), "{tool}");
+            assert_eq!(diagnostic["fix"], "--root DIR", "{tool}");
+        }
+
+        for (tool, args) in [
+            (
+                "convert",
+                json!({"path": "a.md", "input": "# B", "to": "html"}),
+            ),
+            ("inspect", json!({"path": "a.md", "input": "# B"})),
+            ("read", json!({"path": "a.md", "input": "# B"})),
+        ] {
+            let (failed, refused) = structured(&server, tool, args);
+            assert!(failed, "{tool}: {refused}");
+            assert_eq!(
+                refused["diagnostics"][0]["message"], "provide either `input` or `path`, not both",
+                "{tool}"
+            );
+        }
+
+        for tokens in [json!(-5), json!("abc"), json!(1.5)] {
+            let reply = call(
+                &server,
+                "read",
+                &json!({"input": "# A", "tokens": tokens}).to_string(),
+            );
+            assert!(
+                reply.contains("argument `tokens` must be an integer of 0 or more"),
+                "{reply}"
+            );
+        }
+        let list = server
+            .handle(br#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#)
+            .unwrap();
+        assert!(
+            list.contains(r#""tokens":{"type":"integer","minimum":0}"#),
+            "{list}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
