@@ -689,6 +689,50 @@ fn compat_pandoc_rejects_all_new_feature_7_flags() {
 }
 
 #[test]
+fn cli_redact_reports_the_docx_parts_that_the_rebuild_omits() {
+    const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    let w = Work::new("redact-omitted");
+    let mut zip = ArchiveWriter::new();
+    let parts = [
+        ("_rels/.rels", r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#.to_owned()),
+        ("word/document.xml", format!(r#"<w:document xmlns:w="{W}"><w:body><w:p><w:commentRangeStart w:id="0"/><w:r><w:t>Body text.</w:t></w:r><w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r><w:del w:id="1" w:author="A"><w:r><w:delText>Removed words</w:delText></w:r></w:del></w:p></w:body></w:document>"#)),
+        ("word/comments.xml", format!(r#"<w:comments xmlns:w="{W}"><w:comment w:id="0" w:author="A"><w:p><w:r><w:t>A note</w:t></w:r></w:p></w:comment></w:comments>"#)),
+        ("word/header1.xml", format!(r#"<w:hdr xmlns:w="{W}"><w:p><w:r><w:t>Header text</w:t></w:r></w:p></w:hdr>"#)),
+        ("word/footer1.xml", format!(r#"<w:ftr xmlns:w="{W}"><w:p><w:r><w:t>Footer text</w:t></w:r></w:p></w:ftr>"#)),
+        ("customXml/item1.xml", "<data>Customer record</data>".to_owned()),
+    ];
+    for (name, xml) in parts {
+        zip.write_deflated(name, xml.as_bytes()).unwrap();
+    }
+    w.write("in.docx", &zip.finish().unwrap());
+
+    let r = w.run(&["redact", "in.docx", "-o", "out.docx", "--report", "json"]);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    let report: serde_json::Value = serde_json::from_str(&r.stdout).unwrap();
+    assert_eq!(report["comments"], 2, "{report}");
+    assert_eq!(
+        report["omitted_parts"],
+        serde_json::json!({"headers": 1, "footers": 1, "custom_xml": 1}),
+        "{report}"
+    );
+
+    let r = w.run(&["redact", "in.docx", "-o", "out.md"]);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert!(
+        r.stderr.contains("1 header") && r.stderr.contains("1 footer"),
+        "{}",
+        r.stderr
+    );
+
+    w.write("in.md", b"Plain text.\n");
+    let r = w.run(&["redact", "in.md", "-o", "out.md", "--report", "json"]);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    let report: serde_json::Value = serde_json::from_str(&r.stdout).unwrap();
+    assert!(report.get("omitted_parts").is_none(), "{report}");
+    assert!(!r.stderr.contains("omits"), "{}", r.stderr);
+}
+
+#[test]
 fn cli_redact_verify_never_publishes_unverified_file_or_stdout() {
     let w = Work::new("verify-atomic");
     w.write(
