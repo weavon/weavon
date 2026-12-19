@@ -2,7 +2,7 @@ use super::*;
 
 /// Extracts `(x, y)` from the first `Td` text line matching `needle` in a
 /// decoded page content stream.
-fn find_text_xy(stream: &str, needle: &str) -> Option<(f64, f64)> {
+pub(super) fn find_text_xy(stream: &str, needle: &str) -> Option<(f64, f64)> {
     for line in stream.lines() {
         if !line.contains(needle) {
             continue;
@@ -23,7 +23,7 @@ fn find_text_xy(stream: &str, needle: &str) -> Option<(f64, f64)> {
 }
 
 /// Collects all `/MediaBox [0 0 w h]` dimensions from the PDF text, in page order.
-fn media_boxes(pdf: &[u8]) -> Vec<(f64, f64)> {
+pub(super) fn media_boxes(pdf: &[u8]) -> Vec<(f64, f64)> {
     let file = String::from_utf8_lossy(pdf);
     let mut out = Vec::new();
     let mut rest = file.as_ref();

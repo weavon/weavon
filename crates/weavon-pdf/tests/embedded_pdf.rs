@@ -1130,6 +1130,8 @@ mod column_regressions;
 mod columns_and_checkboxes;
 #[path = "embedded_pdf/css_paged_media.rs"]
 mod css_paged_media;
+#[path = "embedded_pdf/css_probes.rs"]
+mod css_probes;
 #[path = "embedded_pdf/document.rs"]
 mod document;
 #[path = "embedded_pdf/font_collections.rs"]
