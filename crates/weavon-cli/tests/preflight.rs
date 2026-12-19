@@ -468,3 +468,23 @@ fn separate_pages_and_sheet_offsets() -> Result {
     );
     Ok(())
 }
+
+#[test]
+fn a_box_with_its_own_border_is_not_an_overlap() -> Result {
+    let work = Work::new("bordered")?;
+    fs::write(
+        work.0.join("table.md"),
+        "# T\n\n| a | b |\n|---|---|\n| 1 | 2 |\n",
+    )?;
+    let report: Value = serde_json::from_slice(&work.run(&["preflight", "table.md", "--json"])?)?;
+    assert_eq!(report, serde_json::json!([]));
+
+    let fill = "0.9 g 10 10 30 20 re f";
+    work.pdf(MEDIA, &[&format!("{fill} 0 G 10 10 30 20 re S")])?;
+    let report: Value = serde_json::from_slice(&work.run(&["preflight", "doc.pdf", "--json"])?)?;
+    assert_eq!(report, serde_json::json!([]));
+    work.pdf(MEDIA, &[&format!("{fill} 0 g 10 10 30 20 re f")])?;
+    let report: Value = serde_json::from_slice(&work.run(&["preflight", "doc.pdf", "--json"])?)?;
+    finding(&report, "W_LAYOUT_OVERLAP")?;
+    Ok(())
+}
