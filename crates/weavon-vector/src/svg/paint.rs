@@ -3,68 +3,75 @@ use std::sync::Arc;
 use crate::VecResult;
 use crate::scene::{
     ClipPath, Color, Fill, FillRule, GradientStop, GradientUnits, LinearGradient, Paint, PathSeg,
-    RadialGradient, SpreadMethod, Stroke, Transform,
+    Pattern, RadialGradient, SpreadMethod, Stroke, Transform,
 };
 use crate::svg_path::{parse_transform, path_bounds};
 
 use super::shape::transform_path;
-use super::style::{PaintSpec, StyleState, parse_fraction, parse_length};
-use super::{CachedClip, Child, MAX_GRADIENT_STOPS, Node, SvgParser, ViewportCacheKey, limit_err};
+use super::style::{
+    PaintSpec, StyleState, apply_properties, parse_fraction, parse_length, parse_view_box,
+};
+use super::{
+    CachedClip, Child, MAX_GRADIENT_STOPS, MAX_PATTERN_NESTING, Node, SvgParser, ViewportCacheKey,
+    limit_err,
+};
 
 impl SvgParser<'_> {
-    fn resolve_paint(&mut self, spec: &PaintSpec, current_color: Color) -> Option<Paint> {
-        match spec {
+    fn resolve_paint(
+        &mut self,
+        spec: &PaintSpec,
+        current_color: Color,
+        depth: usize,
+    ) -> VecResult<Option<Paint>> {
+        Ok(match spec {
             PaintSpec::Color(c) => Some(Paint::Solid(*c)),
             PaintSpec::CurrentColor => Some(Paint::Solid(current_color)),
-            PaintSpec::Url(id, fallback) => {
-                if let Some(paint) = self.resolve_gradient(id) {
-                    Some(paint)
-                } else {
-                    if let Some(&target_id) = self.ids.get(id)
-                        && let Some(node) = self.nodes.get(target_id)
-                        && node.tag.eq_ignore_ascii_case("pattern")
-                    {
-                        self.note_unsupported(
-                            "pattern",
-                            weavon_ast::join_text!(
-                                "pattern paint server url(#",
-                                id,
-                                ") is not supported"
-                            ),
-                        );
-                    }
-                    fallback.map(Paint::Solid)
-                }
-            }
-        }
-    }
-
-    pub(super) fn resolve_fill(&mut self, style: &StyleState) -> Option<Fill> {
-        let spec = style.fill.as_ref()?.clone();
-        let paint = self.resolve_paint(&spec, style.color)?;
-        Some(Fill {
-            paint,
-            rule: style.fill_rule,
-            opacity: style.fill_opacity,
+            PaintSpec::Url(id, fallback) => self
+                .resolve_paint_server(id, depth)?
+                .or(fallback.map(Paint::Solid)),
         })
     }
 
-    pub(super) fn resolve_stroke(&mut self, style: &StyleState) -> Option<Stroke> {
+    pub(super) fn resolve_fill(
+        &mut self,
+        style: &StyleState,
+        depth: usize,
+    ) -> VecResult<Option<Fill>> {
+        let Some(spec) = style.fill.clone() else {
+            return Ok(None);
+        };
+        Ok(self
+            .resolve_paint(&spec, style.color, depth)?
+            .map(|paint| Fill {
+                paint,
+                rule: style.fill_rule,
+                opacity: style.fill_opacity,
+            }))
+    }
+
+    pub(super) fn resolve_stroke(
+        &mut self,
+        style: &StyleState,
+        depth: usize,
+    ) -> VecResult<Option<Stroke>> {
         if !(style.stroke_width > 0.0 && style.stroke_width.is_finite()) {
-            return None;
+            return Ok(None);
         }
-        let spec = style.stroke.as_ref()?.clone();
-        let paint = self.resolve_paint(&spec, style.color)?;
-        Some(Stroke {
-            paint,
-            width: style.stroke_width,
-            cap: style.stroke_linecap,
-            join: style.stroke_linejoin,
-            miter_limit: style.stroke_miterlimit,
-            dash_array: style.stroke_dasharray.clone(),
-            dash_offset: style.stroke_dashoffset,
-            opacity: style.stroke_opacity,
-        })
+        let Some(spec) = style.stroke.clone() else {
+            return Ok(None);
+        };
+        Ok(self
+            .resolve_paint(&spec, style.color, depth)?
+            .map(|paint| Stroke {
+                paint,
+                width: style.stroke_width,
+                cap: style.stroke_linecap,
+                join: style.stroke_linejoin,
+                miter_limit: style.stroke_miterlimit,
+                dash_array: style.stroke_dasharray.clone(),
+                dash_offset: style.stroke_dashoffset,
+                opacity: style.stroke_opacity,
+            }))
     }
 
     fn viewport_cache_key(&self, node_id: usize) -> ViewportCacheKey {
@@ -75,26 +82,47 @@ impl SvgParser<'_> {
         )
     }
 
-    fn resolve_gradient(&mut self, id: &str) -> Option<Paint> {
-        let &node_id = self.ids.get(id)?;
+    /// Resolves `url(#id)` to a gradient or a pattern. A missing server, or
+    /// a pattern that refers to itself through its content, gives `None`.
+    fn resolve_paint_server(&mut self, id: &str, depth: usize) -> VecResult<Option<Paint>> {
+        let Some(&node_id) = self.ids.get(id) else {
+            return Ok(None);
+        };
         let key = self.viewport_cache_key(node_id);
-        if let Some((_, cached)) = self.gradient_cache.iter().find(|(k, _)| *k == key) {
-            return cached.clone();
+        if let Some((_, cached)) = self.paint_cache.iter().find(|(k, _)| *k == key) {
+            return Ok(cached.clone());
         }
-        let paint = self.resolve_gradient_uncached(node_id);
-        self.gradient_cache.push((key, paint.clone()));
-        paint
+        let is_pattern = self
+            .nodes
+            .get(node_id)
+            .is_some_and(|n| n.tag.eq_ignore_ascii_case("pattern"));
+        let paint = if !is_pattern {
+            self.resolve_gradient(node_id)
+        } else if self.pattern_stack.contains(&node_id) {
+            return Ok(None);
+        } else if self.pattern_stack.len() >= MAX_PATTERN_NESTING {
+            self.note_unsupported(
+                "pattern",
+                weavon_ast::join_text!(
+                    "patterns nested more than ",
+                    MAX_PATTERN_NESTING,
+                    " levels deep are not drawn"
+                ),
+            );
+            return Ok(None);
+        } else {
+            self.pattern_stack.push(node_id);
+            let paint = self.resolve_pattern(node_id, depth);
+            self.pattern_stack.pop();
+            paint?
+        };
+        self.paint_cache.push((key, paint.clone()));
+        Ok(paint)
     }
 
-    fn resolve_gradient_uncached(&self, node_id: usize) -> Option<Paint> {
-        let node = self.nodes.get(node_id)?;
-        let is_linear = node.tag.eq_ignore_ascii_case("linearGradient");
-        let is_radial = node.tag.eq_ignore_ascii_case("radialGradient");
-        if !is_linear && !is_radial {
-            return None;
-        }
-
-        // Collect href inheritance chain (derived -> base), guarded against cycles.
+    /// Returns `node_id` and the paint servers that it inherits from through
+    /// `href`, nearest first, without cycles.
+    fn href_chain(&self, node_id: usize) -> Vec<usize> {
         let mut chain = Vec::new();
         let mut cur = Some(node_id);
         while let Some(cid) = cur {
@@ -109,12 +137,85 @@ impl SvgParser<'_> {
                 .and_then(|h| h.trim().strip_prefix('#'))
                 .and_then(|name| self.ids.get(name).copied());
         }
+        chain
+    }
 
-        let attr_chain = |name: &str| -> Option<&str> {
-            chain
-                .iter()
-                .find_map(|&cid| self.nodes.get(cid)?.attr(name))
+    fn chain_attr<'s>(&'s self, chain: &[usize], name: &str) -> Option<&'s str> {
+        chain
+            .iter()
+            .find_map(|&cid| self.nodes.get(cid)?.attr(name))
+    }
+
+    fn resolve_pattern(&mut self, node_id: usize, depth: usize) -> VecResult<Option<Paint>> {
+        let chain = self.href_chain(node_id);
+        let attr = |name| self.chain_attr(&chain, name);
+        let units = match attr("patternUnits") {
+            Some(v) if v.eq_ignore_ascii_case("userSpaceOnUse") => GradientUnits::UserSpaceOnUse,
+            _ => GradientUnits::ObjectBoundingBox,
         };
+        let content_units = match attr("patternContentUnits") {
+            Some(v) if v.eq_ignore_ascii_case("objectBoundingBox") => {
+                GradientUnits::ObjectBoundingBox
+            }
+            _ => GradientUnits::UserSpaceOnUse,
+        };
+        let length = |name, reference| {
+            attr(name)
+                .and_then(|raw| match units {
+                    GradientUnits::ObjectBoundingBox => parse_fraction(raw),
+                    GradientUnits::UserSpaceOnUse => parse_length(raw, reference, 16.0),
+                })
+                .unwrap_or(0.0)
+        };
+        let tile = [
+            length("x", self.viewport_w),
+            length("y", self.viewport_h),
+            length("width", self.viewport_w),
+            length("height", self.viewport_h),
+        ];
+        let transform = attr("patternTransform")
+            .map(parse_transform)
+            .unwrap_or_default();
+        let view_box = attr("viewBox").and_then(parse_view_box);
+        let content = chain
+            .iter()
+            .copied()
+            .find(|&cid| !self.element_children(cid).is_empty());
+        let mut items = Vec::new();
+        if let Some(content) = content
+            && tile[2] > 0.0
+            && tile[3] > 0.0
+        {
+            let style = apply_properties(&StyleState::default(), &self.collect_properties(content));
+            let ancestors = std::mem::take(&mut self.ancestors);
+            let res =
+                self.visit_children(content, &style, Transform::identity(), depth, &mut items);
+            self.ancestors = ancestors;
+            res?;
+        }
+        if items.is_empty() {
+            return Ok(Some(Paint::Solid(Color::TRANSPARENT)));
+        }
+        Ok(Some(Paint::Pattern(Pattern {
+            tile,
+            units,
+            content_units,
+            view_box,
+            transform,
+            items: Arc::from(items),
+        })))
+    }
+
+    fn resolve_gradient(&self, node_id: usize) -> Option<Paint> {
+        let node = self.nodes.get(node_id)?;
+        let is_linear = node.tag.eq_ignore_ascii_case("linearGradient");
+        let is_radial = node.tag.eq_ignore_ascii_case("radialGradient");
+        if !is_linear && !is_radial {
+            return None;
+        }
+
+        let chain = self.href_chain(node_id);
+        let attr_chain = |name: &str| self.chain_attr(&chain, name);
 
         let units = match attr_chain("gradientUnits") {
             Some(v) if v.eq_ignore_ascii_case("userSpaceOnUse") => GradientUnits::UserSpaceOnUse,

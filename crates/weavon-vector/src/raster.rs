@@ -27,20 +27,34 @@ use stroke::stroke_to_polygons;
 pub const MAX_TOTAL_FLATTENED_POINTS: usize = 250_000;
 
 /// Cumulative per-render clip-mask rasterization byte budget (128 MiB).
+/// Pattern tiles count against the same budget.
 const MAX_CLIP_MASK_BYTES: usize = 128 * 1024 * 1024;
+
+/// Maximum width or height in pixels of one pattern tile.
+const MAX_TILE_PIXELS: f64 = 1024.0;
 
 /// Scanline strip height for analytic coverage accumulation.
 const STRIP_HEIGHT: usize = 64;
 
 struct FlattenBudget {
     remaining: usize,
+    work_bytes: usize,
 }
 
 impl FlattenBudget {
     fn new(max_points: usize) -> Self {
         Self {
             remaining: max_points,
+            work_bytes: 0,
         }
+    }
+
+    fn charge_work(&mut self, bytes: usize) -> Result<(), VectorError> {
+        self.work_bytes = self.work_bytes.saturating_add(bytes);
+        if self.work_bytes > MAX_CLIP_MASK_BYTES {
+            return Err(VectorError::LimitExceeded("max_clip_mask_bytes"));
+        }
+        Ok(())
     }
 
     #[inline]
@@ -58,7 +72,6 @@ struct RasterScratch {
     clip_mask: Vec<u8>,
     clip_layer: Vec<u8>,
     cached_clip: Option<(*const ClipPath, usize)>,
-    clip_work_bytes: usize,
 }
 
 impl RasterScratch {
@@ -69,7 +82,6 @@ impl RasterScratch {
             clip_mask: Vec::new(),
             clip_layer: Vec::new(),
             cached_clip: None,
-            clip_work_bytes: 0,
         }
     }
 
@@ -100,11 +112,7 @@ impl RasterScratch {
             .iter()
             .map(|c| c.paths.len().max(1))
             .fold(0usize, usize::saturating_add);
-        let needed_work = mask_len.saturating_mul(total_paths);
-        self.clip_work_bytes = self.clip_work_bytes.saturating_add(needed_work);
-        if self.clip_work_bytes > MAX_CLIP_MASK_BYTES {
-            return Err(VectorError::LimitExceeded("max_clip_mask_bytes"));
-        }
+        budget.charge_work(mask_len.saturating_mul(total_paths))?;
 
         let Some((first_clip, rest_clips)) = clips.split_first() else {
             return Ok(false);
@@ -236,12 +244,22 @@ pub fn render(
         height,
         data: vec![0u8; byte_len],
     };
-
     let root_xform = Transform::scale(scale, scale).multiply(scene.view_box_transform());
     let mut budget = FlattenBudget::new(MAX_TOTAL_FLATTENED_POINTS);
-    let mut scratch = RasterScratch::new(width);
+    draw_items(&scene.items, root_xform, outliner, &mut budget, &mut image)?;
+    Ok(image)
+}
 
-    for item in &scene.items {
+fn draw_items(
+    items: &[Item],
+    root_xform: Transform,
+    outliner: Option<&dyn GlyphOutliner>,
+    budget: &mut FlattenBudget,
+    image: &mut Rgba8,
+) -> Result<(), VectorError> {
+    let (width, height) = (image.width, image.height);
+    let mut scratch = RasterScratch::new(width);
+    for item in items {
         match item {
             Item::Path {
                 segs,
@@ -259,7 +277,7 @@ pub fn render(
                     root_xform,
                     width,
                     height,
-                    &mut budget,
+                    budget,
                 )?;
                 let full_xform = root_xform.multiply(*transform);
                 let local_bounds = path_bounds(segs);
@@ -267,14 +285,10 @@ pub fn render(
                 if let Some(f) = fill
                     && f.opacity * *opacity > 0.0
                 {
-                    let edges = flatten_to_edges(
-                        segs,
-                        full_xform,
-                        true,
-                        Some(f64::from(height)),
-                        &mut budget,
-                    )?;
-                    let sampler = PaintSampler::new(&f.paint, full_xform, local_bounds);
+                    let edges =
+                        flatten_to_edges(segs, full_xform, true, Some(f64::from(height)), budget)?;
+                    let sampler =
+                        paint_sampler(&f.paint, full_xform, local_bounds, outliner, budget)?;
                     let clip_mask = has_clip.then_some(scratch.clip_mask.as_slice());
                     rasterize_fill(
                         &edges,
@@ -283,7 +297,7 @@ pub fn render(
                         (f.opacity * *opacity) as f32,
                         clip_mask,
                         &mut scratch.deltas,
-                        &mut image,
+                        image,
                     );
                 }
 
@@ -293,9 +307,10 @@ pub fn render(
                 {
                     let tol = estimate_user_tolerance(full_xform);
                     let stroked =
-                        stroke_to_polygons(segs, s, tol, full_xform, width, height, &mut budget)?;
+                        stroke_to_polygons(segs, s, tol, full_xform, width, height, budget)?;
                     let edges = polygons_to_edges(&stroked, full_xform);
-                    let sampler = PaintSampler::new(&s.paint, full_xform, local_bounds);
+                    let sampler =
+                        paint_sampler(&s.paint, full_xform, local_bounds, outliner, budget)?;
                     let clip_mask = has_clip.then_some(scratch.clip_mask.as_slice());
                     rasterize_fill(
                         &edges,
@@ -304,29 +319,15 @@ pub fn render(
                         (s.opacity * *opacity) as f32,
                         clip_mask,
                         &mut scratch.deltas,
-                        &mut image,
+                        image,
                     );
                 }
             }
             Item::Text(text) => {
-                render_text_item(
-                    text,
-                    root_xform,
-                    outliner,
-                    &mut budget,
-                    &mut scratch,
-                    &mut image,
-                )?;
+                render_text_item(text, root_xform, outliner, budget, &mut scratch, image)?;
             }
             Item::TextChunk(chunk) => {
-                render_text_chunk(
-                    chunk,
-                    root_xform,
-                    outliner,
-                    &mut budget,
-                    &mut scratch,
-                    &mut image,
-                )?;
+                render_text_chunk(chunk, root_xform, outliner, budget, &mut scratch, image)?;
             }
             Item::Image {
                 x,
@@ -353,13 +354,53 @@ pub fn render(
                     rgba,
                     full_xform,
                     *opacity as f32,
-                    &mut image,
+                    image,
                 );
             }
         }
     }
+    Ok(())
+}
 
-    Ok(image)
+/// Returns the sampler of `paint` on a shape with `bounds`. A pattern tile is
+/// drawn once at the device scale of `pixel_from_local`.
+fn paint_sampler<'p>(
+    paint: &'p Paint,
+    pixel_from_local: Transform,
+    bounds: Option<[f64; 4]>,
+    outliner: Option<&dyn GlyphOutliner>,
+    budget: &mut FlattenBudget,
+) -> Result<PaintSampler<'p>, VectorError> {
+    let Paint::Pattern(pattern) = paint else {
+        return Ok(PaintSampler::new(paint, pixel_from_local, bounds));
+    };
+    let clear = PaintSampler::Solid(Color::TRANSPARENT);
+    let Some(([x, y, w, h], content)) = pattern.place(bounds) else {
+        return Ok(clear);
+    };
+    let pixel_from_pattern = pixel_from_local.multiply(pattern.transform);
+    let [a, b, c, d, _, _] = pixel_from_pattern.0;
+    let scale = (a * d - b * c).abs().sqrt();
+    let pixels = |len: f64| (len * scale).ceil().clamp(1.0, MAX_TILE_PIXELS) as u32;
+    let (tile_w, tile_h) = (pixels(w), pixels(h));
+    let tile_from_pattern = Transform::scale(f64::from(tile_w) / w, f64::from(tile_h) / h)
+        .multiply(Transform::translate(-x, -y));
+    let Some(inv) = pixel_from_pattern
+        .inverse()
+        .map(|pattern_from_pixel| tile_from_pattern.multiply(pattern_from_pixel))
+    else {
+        return Ok(clear);
+    };
+    let bytes = tile_w as usize * tile_h as usize * 4;
+    budget.charge_work(bytes)?;
+    let mut tile = Rgba8 {
+        width: tile_w,
+        height: tile_h,
+        data: vec![0; bytes],
+    };
+    let root_xform = tile_from_pattern.multiply(content);
+    draw_items(&pattern.items, root_xform, outliner, budget, &mut tile)?;
+    Ok(PaintSampler::Tile { tile, inv })
 }
 
 fn render_text_chunk(
@@ -461,7 +502,7 @@ fn render_text_item(
                 Some(f64::from(image.height)),
                 budget,
             )?;
-            let sampler = PaintSampler::new(&f.paint, full_xform, bounds);
+            let sampler = paint_sampler(&f.paint, full_xform, bounds, outliner, budget)?;
             rasterize_fill(
                 &edges,
                 f.rule,
@@ -487,7 +528,7 @@ fn render_text_item(
                 budget,
             )?;
             let edges = polygons_to_edges(&stroked, full_xform);
-            let sampler = PaintSampler::new(&s.paint, full_xform, bounds);
+            let sampler = paint_sampler(&s.paint, full_xform, bounds, outliner, budget)?;
             rasterize_fill(
                 &edges,
                 FillRule::NonZero,
@@ -535,7 +576,7 @@ fn render_text_item(
         budget,
     )?;
     let edges = polygons_to_edges(&stroked, full_xform);
-    let sampler = PaintSampler::new(&paint, full_xform, bounds);
+    let sampler = paint_sampler(&paint, full_xform, bounds, outliner, budget)?;
     rasterize_fill(
         &edges,
         FillRule::NonZero,

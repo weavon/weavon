@@ -13,6 +13,9 @@ pub const MAX_SCENE_ITEMS: usize = 50_000;
 /// Maximum number of `<stop>` entries retained for a single SVG gradient.
 pub const MAX_GRADIENT_STOPS: usize = 256;
 
+/// Maximum number of patterns that paint inside the tile of another pattern.
+const MAX_PATTERN_NESTING: usize = 8;
+
 /// Upper bound on total text bytes emitted across all [`TextItem`]s in a [`Scene`].
 const MAX_SCENE_TEXT_BYTES: usize = 4 * 1024 * 1024;
 
@@ -212,7 +215,8 @@ struct SvgParser<'a> {
     use_stack: Vec<usize>,
     ancestors: Vec<usize>,
     clip_cache: Vec<(ViewportCacheKey, CachedClip)>,
-    gradient_cache: Vec<(ViewportCacheKey, Option<Paint>)>,
+    paint_cache: Vec<(ViewportCacheKey, Option<Paint>)>,
+    pattern_stack: Vec<usize>,
     viewport_w: f64,
     viewport_h: f64,
 }
@@ -233,7 +237,8 @@ impl<'a> SvgParser<'a> {
             use_stack: Vec::new(),
             ancestors: Vec::new(),
             clip_cache: Vec::new(),
-            gradient_cache: Vec::new(),
+            paint_cache: Vec::new(),
+            pattern_stack: Vec::new(),
             viewport_w: 300.0,
             viewport_h: 150.0,
         }
@@ -489,8 +494,8 @@ impl<'a> SvgParser<'a> {
                 } else {
                     style.clip.clone()
                 };
-                let fill = self.resolve_fill(&style);
-                let stroke = self.resolve_stroke(&style);
+                let fill = self.resolve_fill(&style, depth)?;
+                let stroke = self.resolve_stroke(&style, depth)?;
                 let stroke_w = stroke.as_ref().map_or(1.0, |s| s.width);
                 let marker_start = props
                     .get("marker-start")
@@ -561,7 +566,7 @@ impl<'a> SvgParser<'a> {
         // Handle non-rendered container or unsupported element tags.
         match tag.to_ascii_lowercase().as_str() {
             "defs" | "style" | "title" | "desc" | "metadata" | "clippath" | "lineargradient"
-            | "radialgradient" | "marker" => true,
+            | "radialgradient" | "marker" | "pattern" => true,
             // A symbol is drawn only as the target of a `<use>` element.
             "symbol" if self.use_stack.last() != Some(&node_id) => true,
             "filter" => {
@@ -570,10 +575,6 @@ impl<'a> SvgParser<'a> {
             }
             "mask" => {
                 self.note_unsupported("mask", "<mask> element is not supported");
-                true
-            }
-            "pattern" => {
-                self.note_unsupported("pattern", "<pattern> element is not supported");
                 true
             }
             "foreignobject" => {

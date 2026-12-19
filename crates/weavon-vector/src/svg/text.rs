@@ -189,14 +189,22 @@ impl SvgParser<'_> {
                     let y_offset =
                         builder.cur_dy + baseline_align_offset(style) + style.baseline_shift;
                     let dx = std::mem::take(&mut builder.pending_dx);
-                    let fill = self.resolve_fill(style).map(|mut f| {
+                    let paints = self
+                        .resolve_fill(style, depth)
+                        .and_then(|fill| Ok((fill, self.resolve_stroke(style, depth)?)));
+                    let (mut fill, mut stroke) = match paints {
+                        Ok(paints) => paints,
+                        Err(err) => {
+                            res = Err(err);
+                            break;
+                        }
+                    };
+                    if let Some(f) = &mut fill {
                         f.opacity *= style.opacity;
-                        f
-                    });
-                    let stroke = self.resolve_stroke(style).map(|mut s| {
+                    }
+                    if let Some(s) = &mut stroke {
                         s.opacity *= style.opacity;
-                        s
-                    });
+                    }
                     builder.has_text = true;
                     builder.prev_ws = !style.preserve_space && normalized.ends_with(' ');
                     builder.spans.push(RawTextSpan {

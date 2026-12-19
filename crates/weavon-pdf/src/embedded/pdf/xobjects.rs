@@ -53,34 +53,18 @@ pub(super) fn write_form(
             ops,
             width,
             height,
-            gstates,
+            resources: vector,
         } => {
             let (w, h) = (width.max(0.01), height.max(0.01));
-            let res_ref = if gstates.is_empty() {
-                weavon_ast::join_text!(resources, " 0 R")
+            let res_id = if vector.gstates.is_empty() && vector.patterns.is_empty() {
+                resources
             } else {
-                let mut gs_dict = String::new();
-                for gs in gstates {
-                    let _ = write!(
-                        gs_dict,
-                        " /{} << /Type /ExtGState /ca {} /CA {} >>",
-                        gs.name,
-                        Real(f64::from(gs.fill_alpha)),
-                        Real(f64::from(gs.stroke_alpha))
-                    );
-                }
-                weavon_ast::join_text!(
-                    "<< /Font <<",
-                    font_entries,
-                    " >> /ExtGState <<",
-                    gs_dict,
-                    " >> /ProcSet [/PDF /Text] >>"
-                )
+                write_vector_resources(file, vector, font_entries, maps)?
             };
             file.flate_stream_fmt(
                 id,
                 format_args!(
-                    " /Type /XObject /Subtype /Form /BBox [0 0 {} {}] /Matrix [{} 0 0 {} 0 0] /Resources {res_ref}",
+                    " /Type /XObject /Subtype /Form /BBox [0 0 {} {}] /Matrix [{} 0 0 {} 0 0] /Resources {res_id} 0 R",
                     Num(w),
                     Num(h),
                     Real(1.0 / w),
@@ -98,6 +82,42 @@ pub(super) fn write_form(
             b"",
         ),
     }
+}
+
+/// Writes the resources object of a vector form and the pattern streams that
+/// it names, which use the same resources object. Returns its number.
+fn write_vector_resources(
+    file: &mut PdfFile,
+    vector: &PdfResources,
+    font_entries: &str,
+    maps: &GlyphMaps,
+) -> Result<u32> {
+    let id = file.alloc();
+    let mut dict = weavon_ast::join_text!("<< /Font <<", font_entries, " >> /ExtGState <<");
+    for gs in &vector.gstates {
+        let _ = write!(
+            dict,
+            " /{} << /Type /ExtGState /ca {} /CA {} >>",
+            gs.name,
+            Real(f64::from(gs.fill_alpha)),
+            Real(f64::from(gs.stroke_alpha))
+        );
+    }
+    dict.push_str(" >> /Pattern <<");
+    let pattern_ids: Vec<u32> = vector.patterns.iter().map(|_| file.alloc()).collect();
+    for (pattern, pattern_id) in vector.patterns.iter().zip(&pattern_ids) {
+        let _ = write!(dict, " /{} {pattern_id} 0 R", pattern.name);
+    }
+    dict.push_str(" >> /ProcSet [/PDF /Text] >>");
+    file.object(id, &dict)?;
+    for (pattern, &pattern_id) in vector.patterns.iter().zip(&pattern_ids) {
+        file.flate_stream_fmt(
+            pattern_id,
+            format_args!("{} /Resources {id} 0 R", pattern.entries),
+            remap_glyphs(&pattern.content, maps).as_bytes(),
+        )?;
+    }
+    Ok(id)
 }
 
 /// Writes an imported PDF's copied objects once and emits each of its pages

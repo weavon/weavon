@@ -18,60 +18,10 @@ use crate::stroke_font::{fallback_run_paths, fallback_text_advance, fallback_tex
 use crate::svg_path::KAPPA;
 use crate::svg_path::path_bounds;
 
-/// A PDF graphics-state resource entry referenced by `/GSn gs` operators
-/// emitted by [`emit_pdf_with_gstates`].
-#[derive(Clone, Debug, PartialEq)]
-pub struct PdfExtGState {
-    /// Resource dictionary key name without leading slash (for example `"GS1"`).
-    pub name: String,
-    /// Non-stroking (fill) alpha in `[0.0, 1.0]` (`/ca`).
-    pub fill_alpha: f32,
-    /// Stroking alpha in `[0.0, 1.0]` (`/CA`).
-    pub stroke_alpha: f32,
-}
+mod resources;
 
-#[derive(Default)]
-struct GStateTable {
-    entries: Vec<PdfExtGState>,
-    index: Vec<((u16, u16), usize)>,
-}
-
-impl GStateTable {
-    fn quantize(alpha: f32) -> u16 {
-        let clamped = if alpha.is_finite() {
-            alpha.clamp(0.0, 1.0)
-        } else {
-            1.0
-        };
-        (clamped * 10_000.0).round() as u16
-    }
-
-    fn emit_if_needed(&mut self, out: &mut Content<'_>, fill_alpha: f32, stroke_alpha: f32) {
-        let fq = Self::quantize(fill_alpha);
-        let sq = Self::quantize(stroke_alpha);
-        if fq >= 10_000 && sq >= 10_000 {
-            return;
-        }
-        self.emit_alpha(out, fq, sq);
-    }
-
-    fn emit_alpha(&mut self, out: &mut Content<'_>, fq: u16, sq: u16) {
-        let idx = if let Some(&(_, id)) = self.index.iter().find(|&&(k, _)| k == (fq, sq)) {
-            id
-        } else {
-            let id = self.entries.len();
-            self.entries.push(PdfExtGState {
-                name: weavon_ast::join_text!("GS", id + 1),
-                fill_alpha: f32::from(fq) / 10_000.0,
-                stroke_alpha: f32::from(sq) / 10_000.0,
-            });
-            self.index.push(((fq, sq), id));
-            id
-        };
-        let name = &self.entries[idx].name;
-        let _ = writeln!(out, "/{name} gs");
-    }
-}
+pub use resources::{PdfExtGState, PdfPattern, PdfResources};
+use resources::{ResourceTable, quantize_alpha};
 
 /// Hook allowing a PDF writer (such as `weavon-pdf`) to emit native embedded
 /// font text operators for [`TextItem`] elements.
@@ -104,7 +54,8 @@ pub trait PdfTextEmitter {
 ///
 /// The emitted operators assume the caller has positioned the PDF current
 /// transformation matrix so that `(0, 0)` is the bottom-left corner of the
-/// target box and `scene.width × scene.height` are in PDF user units.
+/// target box and `scene.width × scene.height` are in PDF user units. The
+/// operators name no resources, so translucency and patterns are not drawn.
 ///
 /// # Errors
 ///
@@ -114,49 +65,42 @@ pub fn emit_pdf(
     out: &mut String,
     text_emitter: Option<&mut dyn PdfTextEmitter>,
 ) -> Result<(), VectorError> {
-    emit_pdf_impl(scene, out, text_emitter, None, MAX_PDF_OPS_BYTES)
+    emit_pdf_impl(scene, out, text_emitter, None, MAX_PDF_OPS_BYTES).map(|_| ())
 }
 
-/// Emits PDF operators and returns the graphics states for `/Resources /ExtGState`.
+/// Emits PDF operators and returns the resources that they name.
 ///
 /// # Errors
 ///
-/// Returns a size limit error and leaves `out` unchanged if the stream is too large.
-pub fn emit_pdf_with_gstates(
-    scene: &Scene,
-    out: &mut String,
-    text_emitter: Option<&mut dyn PdfTextEmitter>,
-) -> Result<Vec<PdfExtGState>, VectorError> {
-    emit_pdf_with_gstates_bounded(scene, out, text_emitter, MAX_PDF_OPS_BYTES)
-}
-
-/// Emits PDF operators and returns the graphics states for `/Resources /ExtGState`.
-///
-/// # Errors
-///
-/// Returns a size limit error and leaves `out` unchanged if the stream exceeds
-/// `max_bytes` or the per-scene limit.
-pub fn emit_pdf_with_gstates_bounded(
+/// Returns a size limit error and leaves `out` unchanged if the stream and
+/// its pattern streams exceed `max_bytes` or the per-scene limit.
+pub fn emit_pdf_with_resources(
     scene: &Scene,
     out: &mut String,
     text_emitter: Option<&mut dyn PdfTextEmitter>,
     max_bytes: usize,
-) -> Result<Vec<PdfExtGState>, VectorError> {
-    let mut gstates = GStateTable::default();
-    emit_pdf_impl(scene, out, text_emitter, Some(&mut gstates), max_bytes)?;
-    Ok(gstates.entries)
+) -> Result<PdfResources, VectorError> {
+    emit_pdf_impl(
+        scene,
+        out,
+        text_emitter,
+        Some(ResourceTable::default()),
+        max_bytes,
+    )
 }
 
 /// Maximum content stream size of one PDF form.
 pub const MAX_PDF_OPS_BYTES: usize = 8 * 1024 * 1024;
 
-struct Content<'a> {
+struct Content<'a, 't> {
     out: &'a mut String,
     end: usize,
     exceeded: bool,
+    text: Option<&'t mut dyn PdfTextEmitter>,
+    table: Option<ResourceTable>,
 }
 
-impl Content<'_> {
+impl Content<'_, '_> {
     fn push_str(&mut self, text: &str) {
         let _ = self.write_str(text);
     }
@@ -166,7 +110,24 @@ impl Content<'_> {
     }
 }
 
-impl fmt::Write for Content<'_> {
+impl<'a, 't> Content<'a, 't> {
+    fn new(
+        out: &'a mut String,
+        max_bytes: usize,
+        text: Option<&'t mut dyn PdfTextEmitter>,
+        table: Option<ResourceTable>,
+    ) -> Self {
+        Self {
+            end: out.len().saturating_add(max_bytes),
+            out,
+            exceeded: false,
+            text,
+            table,
+        }
+    }
+}
+
+impl fmt::Write for Content<'_, '_> {
     fn write_str(&mut self, text: &str) -> fmt::Result {
         if self.exceeded || text.len() > self.end - self.out.len() {
             self.exceeded = true;
@@ -180,30 +141,21 @@ impl fmt::Write for Content<'_> {
 fn emit_pdf_impl(
     scene: &Scene,
     out: &mut String,
-    mut text_emitter: Option<&mut dyn PdfTextEmitter>,
-    mut gstates: Option<&mut GStateTable>,
+    text_emitter: Option<&mut dyn PdfTextEmitter>,
+    table: Option<ResourceTable>,
     max_bytes: usize,
-) -> Result<(), VectorError> {
+) -> Result<PdfResources, VectorError> {
     let start = out.len();
-    let mut content = Content {
-        out,
-        end: start.saturating_add(max_bytes.min(MAX_PDF_OPS_BYTES)),
-        exceeded: false,
-    };
-    emit_scene(scene, &mut content, &mut text_emitter, &mut gstates);
+    let mut content = Content::new(out, max_bytes.min(MAX_PDF_OPS_BYTES), text_emitter, table);
+    emit_scene(scene, &mut content);
     if content.exceeded {
         content.out.truncate_at(start);
         return Err(VectorError::LimitExceeded("max_pdf_ops_bytes"));
     }
-    Ok(())
+    Ok(content.table.map(|t| t.resources).unwrap_or_default())
 }
 
-fn emit_scene(
-    scene: &Scene,
-    out: &mut Content<'_>,
-    text_emitter: &mut Option<&mut dyn PdfTextEmitter>,
-    gstates: &mut Option<&mut GStateTable>,
-) {
+fn emit_scene(scene: &Scene, out: &mut Content<'_, '_>) {
     let h = if scene.height.is_finite() && scene.height > 0.0 {
         scene.height
     } else {
@@ -215,12 +167,19 @@ fn emit_scene(
     }
     out.push_str("q\n");
     // Flip SVG Y-down space into PDF Y-up space.
-    write_cm(out, Transform([1.0, 0.0, 0.0, -1.0, 0.0, h]));
+    let flip = Transform([1.0, 0.0, 0.0, -1.0, 0.0, h]);
+    write_cm(out, flip);
     if !vb.is_identity() {
         write_cm(out, vb);
     }
+    emit_items(out, &scene.items, flip.multiply(vb));
+    out.push_str("Q\n");
+}
 
-    for item in &scene.items {
+/// Emits `items`. `base` maps their user space to the default space of the
+/// stream, as the pattern matrices need.
+fn emit_items(out: &mut Content<'_, '_>, items: &[Item], base: Transform) {
+    for item in items {
         if out.exceeded {
             break;
         }
@@ -244,22 +203,17 @@ fn emit_scene(
                     *transform,
                     clip.as_deref(),
                     *opacity,
-                    gstates.as_deref_mut(),
+                    base,
                 );
             }
-            Item::Text(text) => {
-                emit_text_item(out, text, text_emitter, gstates.as_deref_mut());
-            }
-            Item::TextChunk(chunk) => {
-                emit_text_chunk_item(out, chunk, text_emitter, gstates.as_deref_mut());
-            }
+            Item::Text(text) => emit_text_item(out, text, base),
+            Item::TextChunk(chunk) => emit_text_chunk_item(out, chunk, base),
             Item::Image { .. } => {
                 // Embedded raster images require PDF XObject resources outside the
                 // content stream; callers handle image XObjects at the page level.
             }
         }
     }
-    out.push_str("Q\n");
 }
 
 #[expect(
@@ -267,14 +221,14 @@ fn emit_scene(
     reason = "a path uses separate fill, stroke, transform, and clip settings"
 )]
 fn emit_path_item(
-    out: &mut Content<'_>,
+    out: &mut Content<'_, '_>,
     segs: &[PathSeg],
     fill: Option<&Fill>,
     stroke: Option<&Stroke>,
     transform: Transform,
     clips: Option<&[ClipPath]>,
     opacity: f64,
-    mut gstates: Option<&mut GStateTable>,
+    base: Transform,
 ) {
     if !transform.is_identity() && !is_valid_pdf_cm(transform) {
         return;
@@ -290,17 +244,17 @@ fn emit_path_item(
     if !transform.is_identity() {
         write_cm(out, transform);
     }
+    let ctm = base.multiply(transform);
 
     match (visible_fill, visible_stroke) {
         (Some(f), Some(s)) => match (&f.paint, &s.paint) {
             (Paint::Solid(fc), Paint::Solid(sc)) if fc.a > 0 && sc.a > 0 => {
-                if let Some(gs) = gstates.as_deref_mut() {
-                    let fa = (f.opacity * opacity * (f64::from(fc.a) / 255.0)) as f32;
-                    let sa = (s.opacity * opacity * (f64::from(sc.a) / 255.0)) as f32;
-                    gs.emit_if_needed(out, fa, sa);
-                }
+                let fa = (f.opacity * opacity * (f64::from(fc.a) / 255.0)) as f32;
+                let sa = (s.opacity * opacity * (f64::from(sc.a) / 255.0)) as f32;
+                out.alpha(fa, sa);
                 write_fill_rgb(out, *fc);
-                write_stroke_state(out, s, *sc);
+                write_stroke_rgb(out, *sc);
+                write_stroke_state(out, s);
                 write_path_ops(out, segs);
                 out.push_str(match f.rule {
                     FillRule::NonZero => "B\n",
@@ -308,24 +262,31 @@ fn emit_path_item(
                 });
             }
             _ => {
-                emit_fill_only(out, segs, f, opacity, gstates.as_deref_mut());
-                emit_stroke_only(out, segs, s, opacity, gstates);
+                emit_fill_only(out, segs, f, opacity, ctm);
+                emit_stroke_only(out, segs, s, opacity, ctm);
             }
         },
-        (Some(f), None) => emit_fill_only(out, segs, f, opacity, gstates),
-        (None, Some(s)) => emit_stroke_only(out, segs, s, opacity, gstates),
+        (Some(f), None) => emit_fill_only(out, segs, f, opacity, ctm),
+        (None, Some(s)) => emit_stroke_only(out, segs, s, opacity, ctm),
         (None, None) => {}
     }
 
     out.push_str("Q\n");
 }
 
+fn fill_op(rule: FillRule) -> &'static str {
+    match rule {
+        FillRule::NonZero => "f\n",
+        FillRule::EvenOdd => "f*\n",
+    }
+}
+
 fn emit_fill_only(
-    out: &mut Content<'_>,
+    out: &mut Content<'_, '_>,
     segs: &[PathSeg],
     fill: &Fill,
     item_opacity: f64,
-    gstates: Option<&mut GStateTable>,
+    ctm: Transform,
 ) {
     let eff_opacity = (fill.opacity * item_opacity).clamp(0.0, 1.0);
     match &fill.paint {
@@ -333,48 +294,57 @@ fn emit_fill_only(
             if c.a == 0 {
                 return;
             }
-            if let Some(gs) = gstates {
-                let fa = (eff_opacity * (f64::from(c.a) / 255.0)) as f32;
-                gs.emit_if_needed(out, fa, 1.0);
-            }
+            out.alpha((eff_opacity * (f64::from(c.a) / 255.0)) as f32, 1.0);
             write_fill_rgb(out, *c);
             write_path_ops(out, segs);
-            out.push_str(match fill.rule {
-                FillRule::NonZero => "f\n",
-                FillRule::EvenOdd => "f*\n",
-            });
+            out.push_str(fill_op(fill.rule));
         }
         Paint::LinearGradient(grad) => {
-            emit_linear_gradient_fill(out, segs, fill.rule, grad, eff_opacity, gstates);
+            emit_linear_gradient_fill(out, segs, fill.rule, grad, eff_opacity);
         }
         Paint::RadialGradient(grad) => {
-            emit_radial_gradient_fill(out, segs, fill.rule, grad, eff_opacity, gstates);
+            emit_radial_gradient_fill(out, segs, fill.rule, grad, eff_opacity);
+        }
+        Paint::Pattern(pattern) => {
+            let Some(number) = out.pattern(pattern, ctm, path_bounds(segs)) else {
+                return;
+            };
+            out.alpha(eff_opacity as f32, 1.0);
+            let _ = writeln!(out, "/Pattern cs /P{number} scn");
+            write_path_ops(out, segs);
+            out.push_str(fill_op(fill.rule));
         }
     }
 }
 
 fn emit_stroke_only(
-    out: &mut Content<'_>,
+    out: &mut Content<'_, '_>,
     segs: &[PathSeg],
     stroke: &Stroke,
     item_opacity: f64,
-    gstates: Option<&mut GStateTable>,
+    ctm: Transform,
 ) {
-    let color = paint_color(&stroke.paint);
-    if color.a == 0 {
-        return;
+    let eff_opacity = (stroke.opacity * item_opacity).clamp(0.0, 1.0);
+    if let Paint::Pattern(pattern) = &stroke.paint {
+        let Some(number) = out.pattern(pattern, ctm, path_bounds(segs)) else {
+            return;
+        };
+        out.alpha(1.0, eff_opacity as f32);
+        let _ = writeln!(out, "/Pattern CS /P{number} SCN");
+    } else {
+        let color = stroke.paint.representative_color();
+        if color.a == 0 {
+            return;
+        }
+        out.alpha(1.0, (eff_opacity * (f64::from(color.a) / 255.0)) as f32);
+        write_stroke_rgb(out, color);
     }
-    if let Some(gs) = gstates {
-        let sa =
-            ((stroke.opacity * item_opacity).clamp(0.0, 1.0) * (f64::from(color.a) / 255.0)) as f32;
-        gs.emit_if_needed(out, 1.0, sa);
-    }
-    write_stroke_state(out, stroke, color);
+    write_stroke_state(out, stroke);
     write_path_ops(out, segs);
     out.push_str("S\n");
 }
 
-fn emit_clips(out: &mut Content<'_>, clips: Option<&[ClipPath]>) {
+fn emit_clips(out: &mut Content<'_, '_>, clips: Option<&[ClipPath]>) {
     for clip in clips.unwrap_or_default() {
         if out.exceeded {
             break;
@@ -384,7 +354,7 @@ fn emit_clips(out: &mut Content<'_>, clips: Option<&[ClipPath]>) {
 }
 
 /// Emits a compound path and clips to the union of its child paths.
-fn emit_clip(out: &mut Content<'_>, clip: &ClipPath) {
+fn emit_clip(out: &mut Content<'_, '_>, clip: &ClipPath) {
     let mut emitted_paths = 0usize;
     let mut all_even_odd = true;
     for (cpath, rule) in clip.paths.iter() {
@@ -413,12 +383,11 @@ fn emit_clip(out: &mut Content<'_>, clip: &ClipPath) {
 
 /// Approximates a linear gradient fill using clipped perpendicular color bands.
 fn emit_linear_gradient_fill(
-    out: &mut Content<'_>,
+    out: &mut Content<'_, '_>,
     segs: &[PathSeg],
     rule: FillRule,
     grad: &LinearGradient,
     fill_opacity: f64,
-    mut gstates: Option<&mut GStateTable>,
 ) {
     if grad.stops.is_empty() {
         return;
@@ -444,12 +413,9 @@ fn emit_linear_gradient_fill(
         FillRule::EvenOdd => "W* n\n",
     });
 
-    let solid_fallback = |out: &mut Content<'_>, gstates: Option<&mut GStateTable>| {
+    let solid_fallback = |out: &mut Content<'_, '_>| {
         let c = sample_gradient_stops(&grad.stops, 0.0, grad.spread);
-        if let Some(gs) = gstates {
-            let fa = (fill_opacity * (f64::from(c.a) / 255.0)) as f32;
-            gs.emit_if_needed(out, fa, 1.0);
-        }
+        out.alpha((fill_opacity * (f64::from(c.a) / 255.0)) as f32, 1.0);
         write_fill_rgb(out, c);
         write_rect_fill(out, min_x, min_y, max_x - min_x, max_y - min_y);
         out.push_str("Q\n");
@@ -459,7 +425,7 @@ fn emit_linear_gradient_fill(
         .then(|| g_xform.inverse())
         .flatten();
     let Some(inv) = inv else {
-        solid_fallback(out, gstates);
+        solid_fallback(out);
         return;
     };
 
@@ -503,7 +469,7 @@ fn emit_linear_gradient_fill(
         || !s_max.is_finite()
         || !s_span.is_finite()
     {
-        solid_fallback(out, gstates);
+        solid_fallback(out);
         return;
     }
 
@@ -515,13 +481,10 @@ fn emit_linear_gradient_fill(
         let t1 = t_min + span * ((i + 1) as f64 / BANDS as f64) + span * 0.005;
         let tm = 0.5 * (t0 + t1);
         let c = sample_gradient_stops(&grad.stops, tm, grad.spread);
-        if let Some(gs) = gstates.as_deref_mut() {
-            let fa = (fill_opacity * (f64::from(c.a) / 255.0)) as f32;
-            let q = GStateTable::quantize(fa);
-            if q != cur_alpha {
-                gs.emit_alpha(out, q, 10_000);
-                cur_alpha = q;
-            }
+        let q = quantize_alpha((fill_opacity * (f64::from(c.a) / 255.0)) as f32);
+        if q != cur_alpha {
+            out.quantized_alpha(q, 10_000);
+            cur_alpha = q;
         }
         write_fill_rgb(out, c);
 
@@ -549,12 +512,11 @@ fn emit_linear_gradient_fill(
 
 /// Approximates a radial gradient fill using clipped concentric ellipses.
 fn emit_radial_gradient_fill(
-    out: &mut Content<'_>,
+    out: &mut Content<'_, '_>,
     segs: &[PathSeg],
     rule: FillRule,
     grad: &RadialGradient,
     fill_opacity: f64,
-    mut gstates: Option<&mut GStateTable>,
 ) {
     if grad.stops.is_empty() {
         return;
@@ -579,14 +541,9 @@ fn emit_radial_gradient_fill(
 
     // Base fill with outermost stop color.
     let outer = sample_gradient_stops(&grad.stops, 1.0, grad.spread);
-    let mut cur_alpha = 10_000_u16;
-    if let Some(gs) = gstates.as_deref_mut() {
-        let fa = (fill_opacity * (f64::from(outer.a) / 255.0)) as f32;
-        let q = GStateTable::quantize(fa);
-        if q != cur_alpha {
-            gs.emit_alpha(out, q, 10_000);
-            cur_alpha = q;
-        }
+    let mut cur_alpha = quantize_alpha((fill_opacity * (f64::from(outer.a) / 255.0)) as f32);
+    if cur_alpha != 10_000 {
+        out.quantized_alpha(cur_alpha, 10_000);
     }
     write_fill_rgb(out, outer);
     write_rect_fill(out, min_x, min_y, max_x - min_x, max_y - min_y);
@@ -602,13 +559,10 @@ fn emit_radial_gradient_fill(
             let cx = grad.fx + (grad.cx - grad.fx) * t;
             let cy = grad.fy + (grad.cy - grad.fy) * t;
             let c = sample_gradient_stops(&grad.stops, t, grad.spread);
-            if let Some(gs) = gstates.as_deref_mut() {
-                let fa = (fill_opacity * (f64::from(c.a) / 255.0)) as f32;
-                let q = GStateTable::quantize(fa);
-                if q != cur_alpha {
-                    gs.emit_alpha(out, q, 10_000);
-                    cur_alpha = q;
-                }
+            let q = quantize_alpha((fill_opacity * (f64::from(c.a) / 255.0)) as f32);
+            if q != cur_alpha {
+                out.quantized_alpha(q, 10_000);
+                cur_alpha = q;
             }
             write_fill_rgb(out, c);
             write_circle_fill(out, cx, cy, r);
@@ -617,17 +571,13 @@ fn emit_radial_gradient_fill(
     out.push_str("Q\n");
 }
 
-fn emit_text_item(
-    out: &mut Content<'_>,
-    item: &TextItem,
-    text_emitter: &mut Option<&mut dyn PdfTextEmitter>,
-    gstates: Option<&mut GStateTable>,
-) {
+fn emit_text_item(out: &mut Content<'_, '_>, item: &TextItem, base: Transform) {
     if item.text.is_empty() || (!item.transform.is_identity() && !is_valid_pdf_cm(item.transform)) {
         return;
     }
     let mut ops = String::new();
-    if text_emitter
+    if out
+        .text
         .as_deref_mut()
         .is_some_and(|emitter| emitter.emit_text(item, &mut ops))
     {
@@ -636,17 +586,15 @@ fn emit_text_item(
         }
         out.push_str("q\n");
         emit_clips(out, item.clip.as_deref());
-        if let Some(gs) = gstates {
-            let fill = item
-                .fill
-                .as_ref()
-                .map_or(1.0, |f| paint_alpha(&f.paint, f.opacity));
-            let stroke = item
-                .stroke
-                .as_ref()
-                .map_or(1.0, |s| paint_alpha(&s.paint, s.opacity));
-            gs.emit_if_needed(out, fill, stroke);
-        }
+        let fill = item
+            .fill
+            .as_ref()
+            .map_or(1.0, |f| paint_alpha(&f.paint, f.opacity));
+        let stroke = item
+            .stroke
+            .as_ref()
+            .map_or(1.0, |s| paint_alpha(&s.paint, s.opacity));
+        out.alpha(fill, stroke);
         if !item.transform.is_identity() {
             write_cm(out, item.transform);
         }
@@ -668,7 +616,7 @@ fn emit_text_item(
         .or_else(|| item.stroke.as_ref().map(|s| (&s.paint, s.opacity)))
         .unwrap_or((&Paint::Solid(Color::BLACK), 1.0));
     let stroke = Stroke {
-        paint: Paint::Solid(paint_color(paint)),
+        paint: Paint::Solid(paint.representative_color()),
         width: stroke_w,
         cap: LineCap::Round,
         join: LineJoin::Round,
@@ -682,23 +630,19 @@ fn emit_text_item(
         item.transform,
         item.clip.as_deref(),
         opacity,
-        gstates,
+        base,
     );
 }
 
-fn emit_text_chunk_item(
-    out: &mut Content<'_>,
-    chunk: &TextChunk,
-    text_emitter: &mut Option<&mut dyn PdfTextEmitter>,
-    mut gstates: Option<&mut GStateTable>,
-) {
+fn emit_text_chunk_item(out: &mut Content<'_, '_>, chunk: &TextChunk, base: Transform) {
     if chunk.spans.is_empty()
         || (!chunk.transform.is_identity() && !is_valid_pdf_cm(chunk.transform))
     {
         return;
     }
     let mut ops = String::new();
-    if text_emitter
+    if out
+        .text
         .as_deref_mut()
         .is_some_and(|emitter| emitter.emit_text_chunk(chunk, &mut ops))
     {
@@ -707,19 +651,17 @@ fn emit_text_chunk_item(
         }
         out.push_str("q\n");
         emit_clips(out, chunk.clip.as_deref());
-        if let Some(gs) = gstates {
-            let first_fill = chunk
-                .spans
-                .iter()
-                .find_map(|s| s.fill.as_ref())
-                .map_or(1.0, |f| paint_alpha(&f.paint, f.opacity));
-            let first_stroke = chunk
-                .spans
-                .iter()
-                .find_map(|s| s.stroke.as_ref())
-                .map_or(1.0, |s| paint_alpha(&s.paint, s.opacity));
-            gs.emit_if_needed(out, first_fill, first_stroke);
-        }
+        let first_fill = chunk
+            .spans
+            .iter()
+            .find_map(|s| s.fill.as_ref())
+            .map_or(1.0, |f| paint_alpha(&f.paint, f.opacity));
+        let first_stroke = chunk
+            .spans
+            .iter()
+            .find_map(|s| s.stroke.as_ref())
+            .map_or(1.0, |s| paint_alpha(&s.paint, s.opacity));
+        out.alpha(first_fill, first_stroke);
         if !chunk.transform.is_identity() {
             write_cm(out, chunk.transform);
         }
@@ -763,7 +705,7 @@ fn emit_text_chunk_item(
             .or_else(|| span.stroke.as_ref().map(|s| (&s.paint, s.opacity)))
             .unwrap_or((&Paint::Solid(Color::BLACK), 1.0));
         let stroke = Stroke {
-            paint: Paint::Solid(paint_color(paint)),
+            paint: Paint::Solid(paint.representative_color()),
             width: stroke_w,
             cap: LineCap::Round,
             join: LineJoin::Round,
@@ -777,28 +719,20 @@ fn emit_text_chunk_item(
             chunk.transform,
             chunk.clip.as_deref(),
             opacity,
-            gstates.as_deref_mut(),
+            base,
         );
     }
 }
 
 fn paint_alpha(paint: &Paint, opacity: f64) -> f32 {
-    (opacity * f64::from(paint_color(paint).a) / 255.0) as f32
+    (opacity * f64::from(paint.representative_color().a) / 255.0) as f32
 }
 
-fn paint_color(paint: &Paint) -> Color {
-    match paint {
-        Paint::Solid(c) => *c,
-        Paint::LinearGradient(g) => sample_gradient_stops(&g.stops, 0.5, g.spread),
-        Paint::RadialGradient(g) => sample_gradient_stops(&g.stops, 0.5, g.spread),
-    }
-}
-
-fn write_path_ops(out: &mut Content<'_>, segs: &[PathSeg]) {
+fn write_path_ops(out: &mut Content<'_, '_>, segs: &[PathSeg]) {
     write_transformed_path(out, segs, Transform::identity());
 }
 
-fn write_transformed_path(out: &mut Content<'_>, segs: &[PathSeg], transform: Transform) {
+fn write_transformed_path(out: &mut Content<'_, '_>, segs: &[PathSeg], transform: Transform) {
     let point = |x, y| {
         if transform.is_identity() {
             (x, y)
@@ -862,8 +796,7 @@ fn write_transformed_path(out: &mut Content<'_>, segs: &[PathSeg], transform: Tr
     }
 }
 
-fn write_stroke_state(out: &mut Content<'_>, stroke: &Stroke, color: Color) {
-    write_stroke_rgb(out, color);
+fn write_stroke_state(out: &mut Content<'_, '_>, stroke: &Stroke) {
     write_num(out, stroke.width);
     out.push_str(" w\n");
     let cap = match stroke.cap {
@@ -895,7 +828,7 @@ fn write_stroke_state(out: &mut Content<'_>, stroke: &Stroke, color: Color) {
     }
 }
 
-fn write_fill_rgb(out: &mut Content<'_>, c: Color) {
+fn write_fill_rgb(out: &mut Content<'_, '_>, c: Color) {
     write_num(out, f64::from(c.r) / 255.0);
     out.push(' ');
     write_num(out, f64::from(c.g) / 255.0);
@@ -904,7 +837,7 @@ fn write_fill_rgb(out: &mut Content<'_>, c: Color) {
     out.push_str(" rg\n");
 }
 
-fn write_stroke_rgb(out: &mut Content<'_>, c: Color) {
+fn write_stroke_rgb(out: &mut Content<'_, '_>, c: Color) {
     write_num(out, f64::from(c.r) / 255.0);
     out.push(' ');
     write_num(out, f64::from(c.g) / 255.0);
@@ -913,24 +846,28 @@ fn write_stroke_rgb(out: &mut Content<'_>, c: Color) {
     out.push_str(" RG\n");
 }
 
-fn write_cm(out: &mut Content<'_>, t: Transform) {
+fn write_cm(out: &mut Content<'_, '_>, t: Transform) {
+    write_matrix(out, t);
+    out.push_str(" cm\n");
+}
+
+fn write_matrix(out: &mut Content<'_, '_>, t: Transform) {
     for (i, &v) in t.0.iter().enumerate() {
         if i > 0 {
             out.push(' ');
         }
         write_num(out, v);
     }
-    out.push_str(" cm\n");
 }
 
-fn write_rect_fill(out: &mut Content<'_>, x: f64, y: f64, w: f64, h: f64) {
+fn write_rect_fill(out: &mut Content<'_, '_>, x: f64, y: f64, w: f64, h: f64) {
     write_pt(out, x, y);
     out.push(' ');
     write_pt(out, w, h);
     out.push_str(" re f\n");
 }
 
-fn write_circle_fill(out: &mut Content<'_>, cx: f64, cy: f64, r: f64) {
+fn write_circle_fill(out: &mut Content<'_, '_>, cx: f64, cy: f64, r: f64) {
     let k = r * KAPPA;
     let segs = [
         PathSeg::MoveTo(cx + r, cy),
@@ -944,7 +881,7 @@ fn write_circle_fill(out: &mut Content<'_>, cx: f64, cy: f64, r: f64) {
     out.push_str("f\n");
 }
 
-fn write_pt(out: &mut Content<'_>, x: f64, y: f64) {
+fn write_pt(out: &mut Content<'_, '_>, x: f64, y: f64) {
     write_num(out, x);
     out.push(' ');
     write_num(out, y);
@@ -975,7 +912,7 @@ fn is_valid_pdf_cm(t: Transform) -> bool {
     rdet.is_finite() && rdet.abs() > 1e-12
 }
 
-fn write_num(out: &mut Content<'_>, v: f64) {
+fn write_num(out: &mut Content<'_, '_>, v: f64) {
     let scaled = if v.is_finite() { scaled_pdf_num(v) } else { 0 };
     if scaled < 0 {
         out.push('-');

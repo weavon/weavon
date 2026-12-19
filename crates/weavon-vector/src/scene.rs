@@ -5,6 +5,10 @@
 
 use std::sync::Arc;
 
+mod pattern;
+
+pub use pattern::Pattern;
+
 /// A 2D affine transformation matrix `[a, b, c, d, e, f]`.
 ///
 /// Represents the 3×3 matrix:
@@ -671,6 +675,31 @@ pub enum Paint {
     LinearGradient(LinearGradient),
     /// Radial color gradient.
     RadialGradient(RadialGradient),
+    /// Repeating tile pattern.
+    Pattern(Pattern),
+}
+
+impl Paint {
+    /// Returns one color that stands for this paint where only a solid color
+    /// can be drawn. That color is the middle of a gradient, or the topmost
+    /// fill of a pattern tile.
+    #[must_use]
+    pub fn representative_color(&self) -> Color {
+        match self {
+            Self::Solid(c) => *c,
+            Self::LinearGradient(g) => sample_gradient_stops(&g.stops, 0.5, g.spread),
+            Self::RadialGradient(g) => sample_gradient_stops(&g.stops, 0.5, g.spread),
+            Self::Pattern(p) => p
+                .items
+                .iter()
+                .rev()
+                .find_map(|item| match item {
+                    Item::Path { fill: Some(f), .. } => Some(f.paint.representative_color()),
+                    _ => None,
+                })
+                .unwrap_or(Color::TRANSPARENT),
+        }
+    }
 }
 
 /// A single segment in a 2D vector path.

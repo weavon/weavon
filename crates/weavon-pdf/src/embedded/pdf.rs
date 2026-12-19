@@ -35,6 +35,7 @@ use super::layout::{Action, Outline, Rendered};
 use super::page_import::{ImportedDocument, ImportedPage};
 use super::tags::AnnotRef;
 pub(crate) use weavon_data::push_u64;
+use weavon_vector::PdfResources;
 
 mod fonts;
 mod metadata;

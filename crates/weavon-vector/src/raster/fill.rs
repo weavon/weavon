@@ -7,9 +7,14 @@ use crate::scene::{
 use super::flatten::{Edge, flatten_to_edges};
 use super::{FlattenBudget, Rgba8, STRIP_HEIGHT};
 
-/// Evaluates solid or gradient paint at pixel centers `(x + 0.5, y + 0.5)`.
+/// Evaluates solid, gradient, or pattern paint at pixel centers `(x + 0.5, y + 0.5)`.
 pub(super) enum PaintSampler<'a> {
     Solid(Color),
+    /// A drawn pattern tile, and the map from image pixels to tile pixels.
+    Tile {
+        tile: Rgba8,
+        inv: Transform,
+    },
     Linear {
         grad: &'a LinearGradient,
         inv: Option<Transform>,
@@ -55,12 +60,19 @@ impl<'a> PaintSampler<'a> {
                     .inverse();
                 Self::Radial { grad: g, inv }
             }
+            Paint::Pattern(_) => Self::Solid(paint.representative_color()),
         }
     }
 
     fn sample(&self, px: f64, py: f64) -> Color {
         match self {
             Self::Solid(c) => *c,
+            Self::Tile { tile, inv } => {
+                let (u, v) = inv.apply(px, py);
+                let wrap = |t: f64, len: u32| (t.floor() as i64).rem_euclid(i64::from(len)) as u32;
+                tile.pixel(wrap(u, tile.width), wrap(v, tile.height))
+                    .map_or(Color::TRANSPARENT, |[r, g, b, a]| Color::rgba(r, g, b, a))
+            }
             Self::Linear {
                 grad,
                 inv,
