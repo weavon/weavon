@@ -424,7 +424,7 @@ impl ShieldReport {
 pub fn scan(input: &ShieldInput<'_>, options: &ShieldOptions) -> ShieldReport {
     let mut sink = Sink::new(options);
     let archive = zip_span(input.bytes);
-    let kinds = detect(input, archive.is_some());
+    let kinds = detect(input, archive.as_ref());
     let size = u64::try_from(input.bytes.len()).unwrap_or(u64::MAX);
     if size > options.limits.max_input_size {
         sink.incomplete(
@@ -439,9 +439,14 @@ pub fn scan(input: &ShieldInput<'_>, options: &ShieldOptions) -> ShieldReport {
             .iter()
             .any(|kind| matches!(kind, DocumentKind::Text(_)));
         for &kind in &kinds {
-            read(&mut sink, input.bytes, kind, &Site::default(), Some(0));
-            if kind == DocumentKind::Pdf && !read_as_text {
-                text_after_pdf(&mut sink, input.bytes, archive.clone());
+            if kind == DocumentKind::Pdf {
+                pdf::scan_top(
+                    &mut sink,
+                    input.bytes,
+                    (!read_as_text).then(|| archive.clone()),
+                );
+            } else {
+                read(&mut sink, input.bytes, kind, &Site::default(), Some(0));
             }
         }
     }
@@ -484,10 +489,35 @@ fn read(sink: &mut Sink<'_>, bytes: &[u8], kind: DocumentKind, site: &Site, offs
     }
 }
 
+pub(super) fn scan_pdf_trailing(sink: &mut Sink<'_>, bytes: &[u8], from: usize, to: usize) {
+    let rest = bytes.get(from..to).unwrap_or_default();
+    if rest
+        .iter()
+        .all(|&byte| byte == 0 || byte.is_ascii_whitespace())
+    {
+        return;
+    }
+    if is_binary(rest) {
+        sink.incomplete(
+            &Site::span(from, to),
+            Message::BinaryAfterPdf.text().to_owned(),
+        );
+        return;
+    }
+    let kind = markup::sniff(&decode_lossy(rest));
+    read(
+        sink,
+        rest,
+        DocumentKind::Text(kind),
+        &Site::default(),
+        Some(from),
+    );
+}
+
 /// Reads the bytes after the last `%%EOF` of a PDF as text. The PDF file
 /// ends at that marker (ISO 32000-1, clause 7.5.5), but a program that reads
 /// the file as HTML or text also reads the bytes after it.
-fn text_after_pdf(sink: &mut Sink<'_>, bytes: &[u8], archive: Option<Range<usize>>) {
+pub(super) fn text_after_pdf(sink: &mut Sink<'_>, bytes: &[u8], archive: Option<Range<usize>>) {
     let archive = archive.unwrap_or(bytes.len()..bytes.len());
     let last_end = |from: usize, to: usize| {
         bytes
@@ -504,28 +534,7 @@ fn text_after_pdf(sink: &mut Sink<'_>, bytes: &[u8], archive: Option<Range<usize
         (end, archive.start.max(end)),
         (archive.end.max(end), bytes.len()),
     ] {
-        let rest = bytes.get(from..to).unwrap_or_default();
-        if rest
-            .iter()
-            .all(|&byte| byte == 0 || byte.is_ascii_whitespace())
-        {
-            continue;
-        }
-        if is_binary(rest) {
-            sink.incomplete(
-                &Site::span(from, to),
-                Message::BinaryAfterPdf.text().to_owned(),
-            );
-            continue;
-        }
-        let kind = markup::sniff(&decode_lossy(rest));
-        read(
-            sink,
-            rest,
-            DocumentKind::Text(kind),
-            &Site::default(),
-            Some(from),
-        );
+        scan_pdf_trailing(sink, bytes, from, to);
     }
 }
 
@@ -664,8 +673,9 @@ impl DocumentKind {
 }
 
 /// Returns each kind that the bytes can be read as, the main kind first.
-fn detect(input: &ShieldInput<'_>, has_archive: bool) -> Vec<DocumentKind> {
+fn detect(input: &ShieldInput<'_>, archive: Option<&Range<usize>>) -> Vec<DocumentKind> {
     let bytes = input.bytes;
+    let has_archive = archive.is_some();
     let zip = bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06");
     let pdf = find(bytes.get(..1024).unwrap_or(bytes), b"%PDF-");
     let extension = input
@@ -701,10 +711,17 @@ fn detect(input: &ShieldInput<'_>, has_archive: bool) -> Vec<DocumentKind> {
     if pdf.is_some_and(|at| at > 0) && !zip && (!text || plain) {
         kinds.push(sniffed());
     } else if !zip && pdf.is_none() {
-        if is_binary(bytes) {
+        let non_archive = archive.map_or(bytes, |span| bytes.get(..span.start).unwrap_or(bytes));
+        if is_binary(non_archive) {
             kinds.push(DocumentKind::Binary);
         } else if !text {
             kinds.push(sniffed());
+        } else if plain && input.format.is_none() {
+            let detected = sniffed();
+            if detected != DocumentKind::Text(TextKind::Markdown) {
+                kinds.retain(|&kind| kind != DocumentKind::Text(TextKind::Plain));
+                kinds.push(detected);
+            }
         }
     }
     if has_archive {
@@ -735,9 +752,8 @@ fn format_of_extension(extension: &str) -> Option<FormatId> {
     Some(format)
 }
 
-fn is_binary(bytes: &[u8]) -> bool {
-    let head = bytes.get(..8192).unwrap_or(bytes);
-    !(head.starts_with(&[0xFF, 0xFE]) || head.starts_with(&[0xFE, 0xFF])) && head.contains(&0)
+pub(super) fn is_binary(bytes: &[u8]) -> bool {
+    !(bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF])) && bytes.contains(&0)
 }
 
 pub(crate) fn decode_lossy(bytes: &[u8]) -> String {
@@ -753,7 +769,7 @@ pub(crate) fn decode_lossy(bytes: &[u8]) -> String {
     }
 }
 
-fn decode_utf16(bytes: &[u8], read: fn([u8; 2]) -> u16) -> String {
+pub(super) fn decode_utf16(bytes: &[u8], read: fn([u8; 2]) -> u16) -> String {
     let units = bytes.as_chunks::<2>().0.iter().map(|&pair| read(pair));
     char::decode_utf16(units)
         .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER))

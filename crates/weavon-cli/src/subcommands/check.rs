@@ -160,7 +160,9 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let mut args = Args::new("check", KNOWN, arguments);
     let mut settings = Settings::default();
     let mut format = DiagnosticFormat::Human;
+    let mut format_set = false;
     let mut fail_on = FailOn::ERROR;
+    let mut fail_on_set = false;
     let mut checks = None;
     let mut preflight = false;
     let mut overlay = None;
@@ -194,8 +196,12 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                             "'. The values are human, json and sarif."
                         ))
                     })?;
+                    format_set = true;
                 },
-                "--fail-on" => fail_on = FailOn::parse("check", args.text(name, value)?)?,
+                "--fail-on" => {
+                    fail_on = FailOn::parse("check", args.text(name, value)?)?;
+                    fail_on_set = true;
+                },
                 "--sandbox" => {
                     args.flag(name, value)?;
                     settings.sandbox = true;
@@ -236,12 +242,24 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             "Use --preflight without --checks or --evidence.".to_owned(),
         ));
     }
-    if signing_key.is_some() && (bundle.is_none() || input.is_none()) {
+    let check_flags = checks.is_some()
+        || settings.from.is_some()
+        || settings.to.is_some()
+        || format_set
+        || fail_on_set
+        || settings.sandbox
+        || settings.data_dir.is_some()
+        || !settings.variables.is_empty()
+        || !settings.metadata.is_empty();
+    if signing_key.is_some() && (bundle.is_none() || (input.is_none() && !check_flags)) {
         return Err(crate::opt_err(
             "--signing-key needs --evidence BUNDLE FILE.",
         ));
     }
-    if let (Some(path), None) = (bundle, &input) {
+    if let (Some(path), None) = (bundle, &input)
+        && !check_flags
+        && signing_key.is_none()
+    {
         return evidence::verify(path, verify_key);
     }
     if verify_key.is_some() {
@@ -297,6 +315,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     if checks & AUDIT != 0 {
         settings.native.loss_report = Some(format);
     }
+    let from_format = settings.from.clone();
     let conversion = if converts {
         convert(settings, input.clone(), snapshot.clone())?
     } else {
@@ -322,10 +341,23 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         diagnostics.extend(pdf_findings(&bytes));
     }
     if checks & INJECTION != 0 {
+        let format_id = match from_format.as_deref() {
+            Some(raw) => {
+                let spec = weavon::FormatSpec::parse(raw);
+                let parsed = FormatId::from_name(spec.name.as_str());
+                if parsed.is_none() && !converts {
+                    return Err(option_error(format!(
+                        "weavon check: unknown --from format '{raw}'."
+                    )));
+                }
+                parsed
+            }
+            None => None,
+        };
         Report::injection(
             read()?.into_owned(),
             (!stdin).then_some(input.as_str()),
-            None,
+            format_id,
             &mut sources,
             &mut diagnostics,
         );

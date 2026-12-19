@@ -533,9 +533,9 @@ impl<'a> Source<'a> {
     ) -> IResult<Vec<u8>> {
         let data = self.inflate(dict, raw)?;
         let parms = match dict.get("DecodeParms") {
-            Some(Obj::Array(items)) => items.first().cloned().unwrap_or(Obj::Null),
-            Some(other) => other.clone(),
-            None => Obj::Null,
+            Some(Obj::Array(items)) => items.first().unwrap_or(&Obj::Null),
+            Some(other) => other,
+            None => &Obj::Null,
         };
         let number =
             |key: &str, default: f64| parms.get(key).and_then(Obj::number).unwrap_or(default);
@@ -554,7 +554,7 @@ impl<'a> Source<'a> {
         if columns != row as f64 {
             return Err("the cross-reference stream predictor has the wrong columns".into());
         }
-        crate::png_rows(&data, 1, row, true)
+        weavon_core::shared::png::decode_rows(&data, row)
             .ok_or_else(|| "the cross-reference stream is damaged".into())
     }
 }

@@ -6,7 +6,7 @@ use std::borrow::Cow;
 
 use weavon_ast::{SortCold as _, join_text, slicing::SliceExt as _};
 
-use super::markup::TextKind;
+use super::markup::{self, TextKind};
 use super::rules;
 use super::{DocumentKind, ShieldInput, Sink, Site, decode_lossy, detect, find, read, zip_span};
 
@@ -111,20 +111,22 @@ impl Entity<'_> {
             .map_or("", |field| &field.value)
     }
 
-    /// Returns the media type in lowercase, `text/plain` when the entity
-    /// names none (RFC 2045, section 5.2).
-    fn media_type(&self) -> String {
-        let value = self.field("content-type");
-        let kind = value.split(';').next().unwrap_or("").trim();
-        if kind.contains('/') {
-            kind.to_ascii_lowercase()
-        } else {
-            "text/plain".to_owned()
+    fn content_types(&self) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .fields
+            .iter()
+            .filter(|field| field.name.eq_ignore_ascii_case("content-type"))
+            .map(|field| strip_header_comments(&field.value))
+            .collect();
+        if out.is_empty() {
+            out.push(String::new());
         }
+        out
     }
 
     fn decoded(&self) -> Option<Cow<'_, [u8]>> {
-        let encoding = self.field("content-transfer-encoding").trim();
+        let encoding = strip_header_comments(self.field("content-transfer-encoding"));
+        let encoding = encoding.trim();
         if encoding.eq_ignore_ascii_case("base64") {
             let digits: String = std::str::from_utf8(self.body)
                 .ok()?
@@ -181,6 +183,80 @@ fn parse(bytes: &[u8]) -> Entity<'_> {
     }
 }
 
+/// Strips RFC 2045 / RFC 5322 parenthesized comments outside quoted strings.
+fn strip_header_comments(value: &str) -> String {
+    if !value.contains('(') {
+        return value.to_owned();
+    }
+    let mut out = String::with_capacity(value.len());
+    let mut depth = 0usize;
+    let mut in_quotes = false;
+    let mut escaped = false;
+    for c in value.chars() {
+        if escaped {
+            escaped = false;
+            if depth == 0 {
+                out.push(c);
+            }
+            continue;
+        }
+        if c == '\\' {
+            escaped = true;
+            if depth == 0 {
+                out.push(c);
+            }
+            continue;
+        }
+        if depth == 0 && c == '"' {
+            in_quotes = !in_quotes;
+            out.push(c);
+            continue;
+        }
+        if !in_quotes {
+            if c == '(' {
+                depth += 1;
+                continue;
+            }
+            if c == ')' && depth > 0 {
+                depth -= 1;
+                out.push(' ');
+                continue;
+            }
+        }
+        if depth == 0 {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Returns the media type in lowercase, `text/plain` when the header names
+/// none (RFC 2045, section 5.2).
+fn media_type_of(cleaned: &str) -> String {
+    let kind = cleaned.split(';').next().unwrap_or("").trim();
+    if let Some((main, sub)) = kind.split_once('/') {
+        let main = main.trim().to_ascii_lowercase();
+        let sub = sub.trim().to_ascii_lowercase();
+        if !main.is_empty() && !sub.is_empty() {
+            return join_text!(main, "/", sub);
+        }
+    }
+    "text/plain".to_owned()
+}
+
+fn decode_charset(bytes: &[u8], charset: Option<&str>) -> String {
+    if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) {
+        return decode_lossy(bytes);
+    }
+    match charset.map(|c| c.trim().to_ascii_lowercase()).as_deref() {
+        Some("utf-16le" | "utf16le" | "ucs-2le") => super::decode_utf16(bytes, u16::from_le_bytes),
+        Some("utf-16be" | "utf16be" | "utf-16" | "ucs-2be") => {
+            super::decode_utf16(bytes, u16::from_be_bytes)
+        }
+        _ => decode_lossy(bytes),
+    }
+}
+
 /// Returns the value of the parameter `name` of a header field such as
 /// `Content-Type` (RFC 2045, section 5.1).
 fn parameter<'a>(value: &'a str, name: &str) -> Option<&'a str> {
@@ -199,22 +275,30 @@ fn encoded_words(value: &str) -> String {
     let mut rest = value;
     let mut after_word = false;
     while let Some(start) = rest.find("=?") {
-        let mut fields = rest.at(start + 2..).splitn(4, '?').skip(1);
-        let (Some(encoding), Some(text), Some(tail)) =
-            (fields.next(), fields.next(), fields.next())
-        else {
-            break;
-        };
-        let Some(tail) = tail.strip_prefix('=') else {
-            break;
-        };
-        let bytes = match encoding.to_ascii_lowercase().as_str() {
-            "b" => super::intent::decode_base64(text),
-            "q" => Some(quoted_printable(text.replace('_', " ").as_bytes())),
+        let mut fields = rest.at(start + 2..).splitn(4, '?');
+        let parsed = match (fields.next(), fields.next(), fields.next(), fields.next()) {
+            (Some(charset), Some(encoding), Some(text), Some(tail))
+                if !charset.is_empty()
+                    && !charset.contains(char::is_whitespace)
+                    && !encoding.contains(char::is_whitespace)
+                    && !text.contains(char::is_whitespace) =>
+            {
+                tail.strip_prefix('=').and_then(|tail| {
+                    let bytes = match encoding.to_ascii_lowercase().as_str() {
+                        "b" => super::intent::decode_base64(text),
+                        "q" => Some(quoted_printable(text.replace('_', " ").as_bytes())),
+                        _ => None,
+                    }?;
+                    Some((bytes, tail))
+                })
+            }
             _ => None,
         };
-        let Some(bytes) = bytes else {
-            break;
+        let Some((bytes, tail)) = parsed else {
+            out.push_str(rest.at(..start + 2));
+            rest = rest.at(start + 2..);
+            after_word = false;
+            continue;
         };
         let gap = rest.at(..start);
         if !(after_word && gap.trim().is_empty()) {
@@ -308,60 +392,97 @@ impl Reader<'_, '_> {
                     .hidden(rules::MAIL_HEADER, &field_site, &field.value);
             }
         }
-        let kind = entity.media_type();
         let offset = place.offset.map(|start| start + entity.body_at);
-        let (main, sub) = kind.split_once('/').unwrap_or((&kind, ""));
-        if main == "multipart" {
-            let boundary = parameter(entity.field("content-type"), "boundary");
-            if let Some(boundary) = boundary.filter(|value| !value.is_empty()) {
-                return self.multipart(entity.body, offset, boundary, sub, place, compare);
+        let mut variants: Vec<(String, String)> = Vec::new();
+        for header in entity.content_types() {
+            let kind = media_type_of(&header);
+            if !variants.iter().any(|(_, existing)| existing == &kind) {
+                variants.push((header, kind));
             }
-            self.sink
-                .incomplete(&site, Message::NoBoundary.text().to_owned());
-            return None;
         }
-        if matches!(main, "image" | "audio" | "video" | "font") && kind != "image/svg+xml" {
-            return None;
+        if variants.len() > 4 {
+            self.sink.incomplete(
+                &site,
+                crate::shield::Message::ContentTypeLimit.text().to_owned(),
+            );
+            variants.truncate(4);
         }
-        let size = entity.body.len() as u64;
-        if size > self.sink.options.limits.max_resource_size || size > self.sink.decoded_left {
-            self.sink
-                .incomplete(&site, Message::MailSize.text().to_owned());
-            return None;
-        }
-        self.sink.decoded_left -= size;
-        let Some(body) = entity.decoded() else {
-            self.sink
-                .incomplete(&site, Message::MailEncoding.text().to_owned());
-            return None;
-        };
-        let offset = offset.filter(|_| matches!(body, Cow::Borrowed(_)));
-        match main {
-            "message" if matches!(sub, "rfc822" | "global") => {
-                self.entity(&body, &place.child(1, offset, false), compare)
-            }
-            "text" | "image" => {
-                let html = sub == TextKind::Html.name() || sub == "svg+xml";
-                let kind = if html {
-                    TextKind::Html
-                } else {
-                    TextKind::Plain
-                };
-                self.sink.mail_blocks = compare.then(Vec::new);
-                read(self.sink, &body, DocumentKind::Text(kind), &site, offset);
-                self.sink.mail_blocks.take()
-            }
-            _ => {
-                for kind in detect(&ShieldInput::new(&body), zip_span(&body).is_some()) {
-                    if kind == DocumentKind::Mail {
-                        self.entity(&body, &place.child(1, offset, false), false);
-                    } else {
-                        read(self.sink, &body, kind, &site, offset);
+        let mut decoded_body: Option<Cow<'_, [u8]>> = None;
+        let mut first_blocks: Option<Vec<String>> = None;
+        for (header, kind) in variants {
+            let (main, sub) = kind.split_once('/').unwrap_or((&kind, ""));
+            if main == "multipart" {
+                let boundary = parameter(&header, "boundary");
+                if let Some(boundary) = boundary.filter(|value| !value.is_empty()) {
+                    let blocks = self.multipart(entity.body, offset, boundary, sub, place, compare);
+                    if first_blocks.is_none() {
+                        first_blocks = blocks;
                     }
+                    continue;
                 }
-                None
+                self.sink
+                    .incomplete(&site, Message::NoBoundary.text().to_owned());
+                continue;
+            }
+            if matches!(main, "image" | "audio" | "video" | "font") && kind != "image/svg+xml" {
+                continue;
+            }
+            if decoded_body.is_none() {
+                let size = entity.body.len() as u64;
+                if size > self.sink.options.limits.max_resource_size
+                    || size > self.sink.decoded_left
+                {
+                    self.sink
+                        .incomplete(&site, Message::MailSize.text().to_owned());
+                    return first_blocks;
+                }
+                self.sink.decoded_left -= size;
+                let Some(body) = entity.decoded() else {
+                    self.sink
+                        .incomplete(&site, Message::MailEncoding.text().to_owned());
+                    return first_blocks;
+                };
+                decoded_body = Some(body);
+            }
+            let body = decoded_body.as_deref().unwrap_or(&[]);
+            let body_offset = offset.filter(|_| matches!(decoded_body, Some(Cow::Borrowed(_))));
+            let blocks = match main {
+                "message" if matches!(sub, "rfc822" | "global") => {
+                    self.entity(body, &place.child(1, body_offset, false), compare)
+                }
+                "text" | "image" => {
+                    let html = sub == TextKind::Html.name() || sub == "svg+xml";
+                    let charset = parameter(&header, "charset");
+                    let text = decode_charset(body, charset);
+                    let mut text_site = site.clone();
+                    if text.as_bytes() == body {
+                        text_site.span = body_offset.map(|start| (start, start + text.len()));
+                    }
+                    let text_kind = if html {
+                        TextKind::Html
+                    } else {
+                        TextKind::Plain
+                    };
+                    self.sink.mail_blocks = compare.then(Vec::new);
+                    markup::scan(self.sink, &text, text_kind, &text_site);
+                    self.sink.mail_blocks.take()
+                }
+                _ => {
+                    for detected in detect(&ShieldInput::new(body), zip_span(body).as_ref()) {
+                        if detected == DocumentKind::Mail {
+                            self.entity(body, &place.child(1, body_offset, false), false);
+                        } else {
+                            read(self.sink, body, detected, &site, body_offset);
+                        }
+                    }
+                    None
+                }
+            };
+            if first_blocks.is_none() {
+                first_blocks = blocks;
             }
         }
+        first_blocks
     }
 
     fn multipart(

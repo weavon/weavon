@@ -122,45 +122,72 @@ fn code_ranges(text: &str, metadata: usize) -> Vec<(usize, usize)> {
 fn code_spans(text: &str, start: usize, end: usize, ranges: &mut Vec<(usize, usize)>) {
     let bytes = text.as_bytes();
     let mut at = start;
+    let mut next_comment_close: Option<Option<usize>> = None;
+    let mut para_limit = 0usize;
+    let mut runs_by_len: HashMap<usize, Vec<usize>> = HashMap::new();
     while at < end {
         if bytes
             .get(at..end)
             .is_some_and(|rest| rest.starts_with(b"<!--"))
         {
-            at = text
-                .get(at + 4..end)
-                .and_then(comment_end)
-                .map_or(at + 4, |close| at + 4 + close);
+            let body = text.get(at + 4..end).unwrap_or("");
+            if body.starts_with('>') {
+                at += 5;
+            } else if body.starts_with("->") {
+                at += 6;
+            } else {
+                let need_search = match next_comment_close {
+                    None => true,
+                    Some(Some(pos)) => pos < at + 4,
+                    Some(None) => false,
+                };
+                if need_search {
+                    next_comment_close = Some(body.find("-->").map(|off| at + 4 + off));
+                }
+                at = match next_comment_close {
+                    Some(Some(pos)) => pos + 3,
+                    _ => at + 4,
+                };
+            }
             continue;
         }
         if bytes.get(at) != Some(&b'`') {
             at += 1;
             continue;
         }
-        let run = bytes
-            .get(at..end)
-            .map_or(0, |rest| rest.iter().take_while(|&&b| b == b'`').count());
-        let open_end = at + run;
-        let limit = text
-            .get(open_end..end)
-            .and_then(|rest| rest.find("\n\n"))
-            .map_or(end, |blank| open_end + blank);
-        let mut probe = open_end;
-        let mut close = None;
-        while probe < limit {
-            if bytes.get(probe) == Some(&b'`') {
-                let length = bytes
-                    .get(probe..limit)
-                    .map_or(0, |rest| rest.iter().take_while(|&&b| b == b'`').count());
-                if length == run {
-                    close = Some(probe + length);
-                    break;
+        if at >= para_limit {
+            para_limit = text
+                .get(at..end)
+                .and_then(|rest| rest.find("\n\n"))
+                .map_or(end, |blank| at + blank);
+            runs_by_len.clear();
+            let mut scan = at;
+            while scan < para_limit {
+                if bytes[scan] == b'`' {
+                    let len = bytes[scan..para_limit]
+                        .iter()
+                        .take_while(|&&b| b == b'`')
+                        .count();
+                    runs_by_len.entry(len).or_default().push(scan);
+                    scan += len;
+                } else {
+                    scan += 1;
                 }
-                probe += length;
-            } else {
-                probe += 1;
+            }
+            for offsets in runs_by_len.values_mut() {
+                offsets.reverse();
             }
         }
+        let run = bytes
+            .get(at..para_limit)
+            .map_or(0, |rest| rest.iter().take_while(|&&b| b == b'`').count());
+        let open_end = at + run;
+        let close = runs_by_len.get_mut(&run).and_then(|offsets| {
+            while offsets.last().is_some_and(|&pos| pos < open_end) {
+                offsets.pop();
+            }
+            offsets.last().map(|&pos| pos + run)
+        });
         match close {
             Some(close) => {
                 ranges.push((at, close));
@@ -169,18 +196,6 @@ fn code_spans(text: &str, start: usize, end: usize, ranges: &mut Vec<(usize, usi
             None => at = open_end,
         }
     }
-}
-
-/// Returns the end of an inline HTML comment in the text after its `<!--`
-/// (CommonMark 0.31, clause 6.6).
-fn comment_end(rest: &str) -> Option<usize> {
-    if rest.starts_with('>') {
-        return Some(1);
-    }
-    if rest.starts_with("->") {
-        return Some(2);
-    }
-    rest.find("-->").map(|at| at + 3)
 }
 
 fn metadata_end(text: &str) -> Option<usize> {
@@ -232,7 +247,12 @@ fn image_labels(text: &str) -> HashSet<String> {
 
 fn definitions(sink: &mut Sink<'_>, text: &str, base: &Site, hidden: &mut Vec<(usize, usize)>) {
     let images = image_labels(text);
+    let bytes = text.as_bytes();
+    let mut skip_until = 0usize;
     for (offset, line) in lines_with_offsets(text) {
+        if offset < skip_until {
+            continue;
+        }
         let indent = line.len() - line.trim_start_matches(' ').len();
         let Some(rest) = line.get(indent..).and_then(|rest| rest.strip_prefix('[')) else {
             continue;
@@ -247,21 +267,20 @@ fn definitions(sink: &mut Sink<'_>, text: &str, base: &Site, hidden: &mut Vec<(u
         if label.trim().is_empty() || label.contains(['[', ']']) {
             continue;
         }
-        let after = rest.get(label_end + 2..).unwrap_or("").trim();
-        let (destination, title) = after.split_once(char::is_whitespace).unwrap_or((after, ""));
-        let title = title.trim();
-        let quoted = title.len() >= 2
-            && matches!(
-                (title.chars().next(), title.chars().last()),
-                (Some('"'), Some('"')) | (Some('\''), Some('\'')) | (Some('('), Some(')'))
-            );
-        if destination.is_empty() || !(title.is_empty() || quoted) {
+        let colon_end = offset + indent + 1 + label_end + 2;
+        let Some((dest_start, dest_end, after_dest)) = parse_def_destination(text, colon_end)
+        else {
             continue;
-        }
-        let end = offset + line.trim_end().len();
-        let site = base.sub(offset, end);
-        sink.hidden_text(rules::MD_HIDDEN, &site, line.trim());
-        let destination = destination.trim_start_matches('<').trim_end_matches('>');
+        };
+        let (title_end, line_ok) = parse_def_title(text, after_dest);
+        let Some(end) = title_end.or_else(|| line_ok.then_some(after_dest)) else {
+            continue;
+        };
+        let def_end = end.min(bytes.len());
+        let def_text = text.get(offset..def_end).unwrap_or("").trim();
+        let site = base.sub(offset, def_end);
+        sink.hidden_text(rules::MD_HIDDEN, &site, def_text);
+        let destination = text.get(dest_start..dest_end).unwrap_or("");
         check_url(
             sink,
             &site,
@@ -269,8 +288,104 @@ fn definitions(sink: &mut Sink<'_>, text: &str, base: &Site, hidden: &mut Vec<(u
             "address of a Markdown link reference",
             images.contains(&label_key(label)),
         );
-        hidden.push((offset, end));
+        hidden.push((offset, def_end));
+        skip_until = def_end;
     }
+}
+
+fn skip_hspace(bytes: &[u8], mut at: usize) -> usize {
+    while matches!(bytes.get(at), Some(b' ' | b'\t')) {
+        at += 1;
+    }
+    at
+}
+
+fn skip_one_newline(bytes: &[u8], at: usize) -> Option<usize> {
+    match bytes.get(at) {
+        Some(b'\r') if bytes.get(at + 1) == Some(&b'\n') => Some(at + 2),
+        Some(b'\n' | b'\r') => Some(at + 1),
+        _ => None,
+    }
+}
+
+fn at_line_end(bytes: &[u8], at: usize) -> bool {
+    matches!(bytes.get(at), None | Some(b'\n' | b'\r'))
+}
+
+fn parse_def_destination(text: &str, start: usize) -> Option<(usize, usize, usize)> {
+    let bytes = text.as_bytes();
+    let mut at = skip_hspace(bytes, start);
+    if let Some(next_line) = skip_one_newline(bytes, at) {
+        at = skip_hspace(bytes, next_line);
+    }
+    if bytes.get(at) == Some(&b'<') {
+        let mut cursor = at + 1;
+        while let Some(&b) = bytes.get(cursor) {
+            match b {
+                b'\\' => cursor = (cursor + 2).min(bytes.len()),
+                b'>' => return Some((at + 1, cursor, cursor + 1)),
+                b'\n' | b'\r' | b'<' => return None,
+                _ => cursor += 1,
+            }
+        }
+        return None;
+    }
+    let mut cursor = at;
+    while let Some(&b) = bytes.get(cursor) {
+        if b <= b' ' || b == 0x7F {
+            break;
+        }
+        cursor += 1;
+    }
+    (cursor > at).then_some((at, cursor, cursor))
+}
+
+fn parse_def_title(text: &str, after_dest: usize) -> (Option<usize>, bool) {
+    let bytes = text.as_bytes();
+    let same_line_after_space = skip_hspace(bytes, after_dest);
+    let dest_ends_line = at_line_end(bytes, same_line_after_space);
+    let title_start = if dest_ends_line {
+        match skip_one_newline(bytes, same_line_after_space) {
+            Some(next_line) => skip_hspace(bytes, next_line),
+            None => return (None, true),
+        }
+    } else if same_line_after_space > after_dest {
+        same_line_after_space
+    } else {
+        return (None, false);
+    };
+    let close = match bytes.get(title_start) {
+        Some(b'"') => b'"',
+        Some(b'\'') => b'\'',
+        Some(b'(') => b')',
+        _ => return (None, dest_ends_line),
+    };
+    let mut cursor = title_start + 1;
+    let mut blank_run = 0u8;
+    while let Some(&b) = bytes.get(cursor) {
+        if b == b'\\' {
+            blank_run = 0;
+            cursor = (cursor + 2).min(bytes.len());
+            continue;
+        }
+        if b == close {
+            let after_title = skip_hspace(bytes, cursor + 1);
+            if at_line_end(bytes, after_title) {
+                return (Some(cursor + 1), true);
+            }
+            return (None, dest_ends_line);
+        }
+        if b == b'\n' {
+            blank_run += 1;
+            if blank_run >= 2 {
+                return (None, dest_ends_line);
+            }
+        } else if !matches!(b, b' ' | b'\t' | b'\r') {
+            blank_run = 0;
+        }
+        cursor += 1;
+    }
+    (None, dest_ends_line)
 }
 
 struct Inline {

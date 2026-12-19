@@ -3,11 +3,12 @@ use weavon_archive::xml::XmlElement;
 use crate::shield::color::{Rgb, Shade, parse_css, parse_hex};
 use crate::shield::markup::Words;
 use crate::shield::rules;
+use crate::shield::unicode::has_text;
 use crate::shield::{Sink, Site};
 
 use super::package::{
-    Package, PartKind, alternative_text, branches, check_part, children, has_text, paragraph_text,
-    parts, related, report, target_of, union,
+    Package, PartKind, alternative_text, branches, check_part, children, paragraph_text, parts,
+    related, report, target_of, union,
 };
 use super::style::{Look, TINY_POINTS};
 
@@ -394,7 +395,7 @@ impl Slide<'_, '_> {
             self.budget.spent = true;
             self.sink.incomplete(
                 &self.site,
-                "The presentation has more shapes than the scan compares, so the scan did not check which shapes cover the rest of the text.".to_owned(),
+                crate::shield::Message::ShapeLimit.text().to_owned(),
             );
         }
         found

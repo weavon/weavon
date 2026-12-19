@@ -39,4 +39,26 @@ messages! {
     RtfDepth = "The RTF groups nest deeper than the limit, so the scan did not read the deepest groups.";
     RtfObject = "The RTF file has an embedded object, and the scan does not read embedded objects.";
     UnicodeLimit = "The text has more hidden Unicode runs than the scan reports, so the scan did not check the rest of the text.";
+    ContentTypeLimit = "The mail entity declares more Content-Type headers than the limit.";
+    PageScript = "The page has a script that runs when a browser opens it.";
+    MissingEpubDocument = "The EPUB package names no package document that the scan can read.";
+    EncryptedEpub = "The EPUB package holds encrypted parts, so the scan could not read them.";
+    DocumentScript = "The document holds a script or an event macro, which can run code when a program opens it.";
+    ZipEntryEncoding = "The ZIP package has entries with non-UTF-8 names, so the scan could not read them.";
+    ZipBinaryComment = "The ZIP package has a binary comment that the scan cannot read.";
+    DuplicateParts = "The package has two parts whose names differ only in case, so a program can read either part.";
+    EmbeddedObject = "The part is an embedded object, and the scan does not read embedded objects.";
+    UnknownPackage = "The ZIP package is of no kind that the scan knows, so the scan read only its text entries.";
+    ShapeLimit = "The presentation has more shapes than the scan compares, so the scan did not check which shapes cover the rest of the text.";
+    StyleChain = "The style chain is longer than the nesting limit, so the scan did not read the oldest styles.";
+    MissingPageStream = "The page names a content stream that the scan could not read.";
+    ObjectStreamHeader = "The PDF object stream has an unreadable header, so the scan could not read its objects.";
+    PdfLinkData = "A link of the PDF holds a placeholder for private data, so opening it sends the data to an outside server.";
+    XfaStream = "The PDF has an XFA form stream that the scan could not read.";
+    XfaBinary = "The PDF has an XFA form stream that is not UTF-8 text, so the scan could not read it.";
+    PdfDepth = "The PDF embeds another PDF deeper than the limit, so the scan did not read it.";
+    ArchiveDepth = "The PDF embeds an archive deeper than the limit, so the scan did not read it.";
+    AmbiguousDictionary = "The PDF defines one dictionary more than once without a cross-reference table, so the scan could not tell which revision applies.";
+    CorruptXref = "The cross-reference table of the PDF is corrupt and objects appear more than once, so the scan could not tell which revision applies.";
+    InvisibleText = "Many invisible characters in a short span can hide encoded data.";
 }

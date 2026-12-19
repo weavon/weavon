@@ -361,8 +361,22 @@ impl<'a> Lexer<'a> {
                 self.bytes.get(probe..probe + 9) == Some(b"endstream")
             });
         let end = declared.unwrap_or_else(|| {
-            let found =
-                super::find_from(self.bytes, start, b"endstream").unwrap_or(self.bytes.len());
+            let mut search = start;
+            let mut first = None;
+            let found = loop {
+                let Some(at) = super::find_from(self.bytes, search, b"endstream") else {
+                    break first.unwrap_or(self.bytes.len());
+                };
+                first.get_or_insert(at);
+                let mut probe = at + 9;
+                while self.bytes.get(probe).copied().is_some_and(is_white) {
+                    probe += 1;
+                }
+                if self.bytes.get(probe..probe + 6) == Some(b"endobj") {
+                    break at;
+                }
+                search = at + 9;
+            };
             let mut end = found;
             if end > start && self.bytes.get(end - 1) == Some(&b'\n') {
                 end -= 1;
@@ -393,4 +407,128 @@ fn fold_reference(items: &mut Vec<Object>) {
     {
         items.push(Object::Ref(number));
     }
+}
+
+fn back_ws_and_comments(bytes: &[u8], mut at: usize) -> usize {
+    loop {
+        let mut crossed_eol = false;
+        while at > 0 && bytes.get(at - 1).copied().is_some_and(is_white) {
+            crossed_eol |= matches!(bytes[at - 1], b'\n' | b'\r');
+            at -= 1;
+        }
+        if !crossed_eol || at == 0 {
+            return at;
+        }
+        let mut line_start = at;
+        while line_start > 0 && !matches!(bytes[line_start - 1], b'\n' | b'\r') {
+            line_start -= 1;
+        }
+        if let Some(pct) = bytes[line_start..at].iter().position(|&b| b == b'%') {
+            at = line_start + pct;
+        } else {
+            return at;
+        }
+    }
+}
+
+pub(super) fn object_header(bytes: &[u8], keyword: usize) -> Option<(u32, usize)> {
+    let mut at = keyword;
+    let back_digits = |at: &mut usize| {
+        let end = *at;
+        while *at > 0 && bytes.get(*at - 1).is_some_and(u8::is_ascii_digit) {
+            *at -= 1;
+        }
+        end - *at
+    };
+    let after_gen = back_ws_and_comments(bytes, at);
+    if after_gen == at {
+        return None;
+    }
+    at = after_gen;
+    if back_digits(&mut at) == 0 {
+        return None;
+    }
+    let after_num = back_ws_and_comments(bytes, at);
+    if after_num == at {
+        return None;
+    }
+    at = after_num;
+    let number_end = at;
+    if back_digits(&mut at) == 0 {
+        return None;
+    }
+    if at > 0
+        && bytes
+            .get(at - 1)
+            .is_some_and(|&byte| !is_white(byte) && !is_delimiter(byte))
+    {
+        return None;
+    }
+    let number = std::str::from_utf8(bytes.get(at..number_end)?)
+        .ok()?
+        .parse()
+        .ok()?;
+    Some((number, at))
+}
+
+pub(super) fn text_string(bytes: &[u8]) -> String {
+    if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        return super::font::utf16(&rest[..rest.len() & !1]);
+    }
+    if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+        return String::from_utf8_lossy(rest).into_owned();
+    }
+    bytes.iter().map(|&byte| pdf_doc_char(byte)).collect()
+}
+
+/// Maps one byte of PDFDocEncoding (ISO 32000-1, Annex D) to its character.
+fn pdf_doc_char(byte: u8) -> char {
+    const HIGH: [char; 33] = [
+        '\u{2022}', '\u{2020}', '\u{2021}', '\u{2026}', '\u{2014}', '\u{2013}', '\u{0192}',
+        '\u{2044}', '\u{2039}', '\u{203A}', '\u{2212}', '\u{2030}', '\u{201E}', '\u{201C}',
+        '\u{201D}', '\u{2018}', '\u{2019}', '\u{201A}', '\u{2122}', '\u{FB01}', '\u{FB02}',
+        '\u{0141}', '\u{0152}', '\u{0160}', '\u{0178}', '\u{017D}', '\u{0131}', '\u{0142}',
+        '\u{0153}', '\u{0161}', '\u{017E}', '\u{FFFD}', '\u{20AC}',
+    ];
+    match byte {
+        0x80..=0xA0 => HIGH
+            .get(usize::from(byte - 0x80))
+            .copied()
+            .unwrap_or('\u{FFFD}'),
+        _ => char::from(byte),
+    }
+}
+
+/// Returns the offset of the first byte after `%` of the binary comment
+/// line that follows the header (ISO 32000-1, clause 7.5.2).
+pub(super) fn binary_comment_offset(bytes: &[u8]) -> Option<usize> {
+    let header = super::super::find(bytes.get(..1024).unwrap_or(bytes), b"%PDF-")?;
+    let mut at = header;
+    while bytes
+        .get(at)
+        .is_some_and(|&byte| byte != b'\n' && byte != b'\r')
+    {
+        at += 1;
+    }
+    while bytes
+        .get(at)
+        .is_some_and(|&byte| byte == b'\n' || byte == b'\r')
+    {
+        at += 1;
+    }
+    (bytes.get(at) == Some(&b'%')).then_some(at + 1)
+}
+
+pub(super) fn is_version(text: &str) -> bool {
+    let Some(version) = text.strip_prefix("PDF-") else {
+        return false;
+    };
+    let mut parts = version.split('.');
+    matches!(
+        (parts.next(), parts.next(), parts.next()),
+        (Some(major), Some(minor), None)
+            if !major.is_empty()
+                && !minor.is_empty()
+                && major.bytes().chain(minor.bytes()).all(|byte| byte.is_ascii_digit())
+    )
 }

@@ -137,59 +137,6 @@ pub fn read_chunk(bytes: &[u8], pos: usize) -> Option<(&[u8], &[u8], usize)> {
     (next <= bytes.len()).then_some((chunk.get(4..8)?, data, next))
 }
 
-/// Undo a PNG row filter. An unknown filter leaves the row intact and returns `None`.
-pub fn unfilter_scanline(
-    filter: u8,
-    current: &mut [u8],
-    previous: Option<&[u8]>,
-    step: usize,
-) -> Option<()> {
-    let above = |index: usize| {
-        previous
-            .and_then(|row| row.get(index).copied())
-            .unwrap_or(0)
-    };
-    match filter {
-        0 => {}
-        1 => {
-            for index in step..current.len() {
-                current[index] = current[index].wrapping_add(current[index - step]);
-            }
-        }
-        2 => {
-            if let Some(row) = previous {
-                for (value, up) in current.iter_mut().zip(row) {
-                    *value = value.wrapping_add(*up);
-                }
-            }
-        }
-        3 => {
-            for index in 0..current.len() {
-                let left = if index >= step {
-                    current[index - step]
-                } else {
-                    0
-                };
-                let mean = (u16::from(left) + u16::from(above(index))) / 2;
-                current[index] = current[index].wrapping_add(mean as u8);
-            }
-        }
-        4 => {
-            for index in 0..current.len() {
-                let (left, corner) = if index >= step {
-                    (current[index - step], above(index - step))
-                } else {
-                    (0, 0)
-                };
-                current[index] =
-                    current[index].wrapping_add(paeth_predictor(left, above(index), corner));
-            }
-        }
-        _ => return None,
-    }
-    Some(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -213,11 +160,27 @@ mod tests {
             flate2::read::ZlibDecoder::new(data)
                 .read_to_end(&mut rows)
                 .unwrap();
-            let (first, second) = rows.split_at_mut(1 + 2 * channels);
-            let (filter, top) = first.split_first_mut().unwrap();
-            unfilter_scanline(*filter, top, None, channels).unwrap();
-            let (filter, bottom) = second.split_first_mut().unwrap();
-            unfilter_scanline(*filter, bottom, Some(top), channels).unwrap();
+            let stride = 1 + 2 * channels;
+            for i in 0..rows.len() {
+                if i % stride == 0 {
+                    assert_eq!(rows[i], 4);
+                    continue;
+                }
+                let left = if i % stride > channels {
+                    rows[i - channels]
+                } else {
+                    0
+                };
+                let above = i.checked_sub(stride).map_or(0, |j| rows[j]);
+                let corner = if i % stride > channels {
+                    i.checked_sub(stride + channels).map_or(0, |j| rows[j])
+                } else {
+                    0
+                };
+                rows[i] = rows[i].wrapping_add(paeth_predictor(left, above, corner));
+            }
+            let (first, second) = rows.split_at(stride);
+            let (top, bottom) = (&first[1..], &second[1..]);
             for (pixel, original) in top
                 .chunks_exact(channels)
                 .chain(bottom.chunks_exact(channels))

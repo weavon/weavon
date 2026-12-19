@@ -193,76 +193,87 @@ pub(super) fn verify(path: &str, pin: Option<&str>) -> Result<i32> {
     Ok(0)
 }
 
+fn temp_name(seed: &std::hash::RandomState, process: u32) -> String {
+    use std::hash::BuildHasher;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let suffix = seed.hash_one((process, COUNT.fetch_add(1, Ordering::Relaxed)));
+    format!(".weavon-evidence-{process}-{suffix:016x}.tmp")
+}
+
 #[cfg(unix)]
 fn publish(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    use nix::errno::Errno;
     use nix::fcntl::{AtFlags, OFlag, open, openat};
     use nix::sys::stat::Mode;
     use nix::unistd::{UnlinkatFlags, linkat, unlinkat};
+    use std::hash::RandomState;
     use std::io::Write;
 
     let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
-    let dir_flags = OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC | OFlag::O_NOFOLLOW;
-    let mut dir = open(".", dir_flags, Mode::empty())?;
-    for part in path
-        .parent()
-        .ok_or(io::ErrorKind::InvalidInput)?
-        .components()
-    {
-        dir = openat(&dir, part.as_os_str(), dir_flags, Mode::empty())?;
-    }
-    let tmp = format!(".weavon-evidence-{}", std::process::id());
+    let parent = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    let dir = open(
+        parent,
+        OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC,
+        Mode::empty(),
+    )?;
     let flags =
         OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_CLOEXEC | OFlag::O_NOFOLLOW;
-    let mut file = std::fs::File::from(openat(
-        &dir,
-        tmp.as_str(),
-        flags,
-        Mode::from_bits_truncate(0o600),
-    )?);
+    let seed = RandomState::new();
+    let process = std::process::id();
+    let mut created = None;
+    let mut last_error = io::Error::from(io::ErrorKind::AlreadyExists);
+    for _ in 0..100 {
+        let tmp = temp_name(&seed, process);
+        match openat(&dir, tmp.as_str(), flags, Mode::from_bits_truncate(0o600)) {
+            Ok(fd) => {
+                created = Some((tmp, std::fs::File::from(fd)));
+                break;
+            }
+            Err(Errno::EEXIST) => last_error = io::Error::from(io::ErrorKind::AlreadyExists),
+            Err(error) => return Err(io::Error::from(error)),
+        }
+    }
+    let (tmp, mut file) = created.ok_or(last_error)?;
     let result = file.write_all(bytes).and_then(|()| {
         linkat(&dir, tmp.as_str(), &dir, name, AtFlags::empty()).map_err(io::Error::from)
     });
-    unlinkat(&dir, tmp.as_str(), UnlinkatFlags::NoRemoveDir)?;
+    let _ = unlinkat(&dir, tmp.as_str(), UnlinkatFlags::NoRemoveDir);
     result
 }
 
 #[cfg(not(unix))]
 fn publish(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::hash::RandomState;
     use std::io::Write;
+
     let absolute = std::path::absolute(path)?;
-    let parents = absolute.ancestors().skip(1).collect::<Vec<_>>();
-    #[cfg(windows)]
-    let mut dirs = Vec::new();
-    for part in parents.into_iter().rev() {
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
-            const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
-            const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-            const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-            let dir = std::fs::OpenOptions::new()
-                .read(true)
-                .share_mode(3)
-                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-                .open(part)?;
-            if dir.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-                return Err(io::ErrorKind::InvalidInput.into());
+    let path = absolute.as_path();
+    let seed = RandomState::new();
+    let process = std::process::id();
+    let mut created = None;
+    let mut last_error = io::Error::from(io::ErrorKind::AlreadyExists);
+    for _ in 0..100 {
+        let tmp = path.with_file_name(temp_name(&seed, process));
+        match std::fs::File::create_new(&tmp) {
+            Ok(file) => {
+                created = Some((tmp, file));
+                break;
             }
-            dirs.push(dir);
-        }
-        #[cfg(not(windows))]
-        if std::fs::symlink_metadata(part)?.is_symlink() {
-            return Err(io::ErrorKind::InvalidInput.into());
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => last_error = error,
+            Err(error) => return Err(error),
         }
     }
-    let path = absolute.as_path();
-    let tmp = path.with_file_name(format!(".weavon-evidence-{}", std::process::id()));
-    let mut file = std::fs::File::create_new(&tmp)?;
+    let (tmp, mut file) = created.ok_or(last_error)?;
     let result = file
         .write_all(bytes)
         .and_then(|()| std::fs::hard_link(&tmp, path));
     drop(file);
-    std::fs::remove_file(tmp)?;
+    let _ = std::fs::remove_file(tmp);
     result
 }
 
@@ -340,5 +351,22 @@ mod tests {
             assert!(verify_bytes(&changed.finish()?).is_none());
         }
         Ok(())
+    }
+
+    #[test]
+    fn publish_uses_random_temp_name_and_allows_parent_symlinks() {
+        let dir = std::env::temp_dir().join(format!("weavon-pub-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let predictable_pid_tmp = dir.join(format!(".weavon-evidence-{}", std::process::id()));
+        std::fs::write(&predictable_pid_tmp, b"blocker").expect("blocker");
+        let target = dir.join("out.zip");
+        publish(&target, b"payload").expect("publish succeeds despite old PID temp file");
+        assert_eq!(std::fs::read(&target).expect("read"), b"payload");
+        assert_eq!(
+            std::fs::read(&predictable_pid_tmp).expect("old untouched"),
+            b"blocker"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

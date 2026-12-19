@@ -142,13 +142,22 @@ fn predict(data: Vec<u8>, parms: Option<&Dict>) -> FilterResult {
     let row_len = (pixel_bits * columns).div_ceil(8);
     match predictor {
         2 => tiff(data, colors, bits, row_len),
-        10..=15 => Ok(crate::png_rows(&data, pixel_bytes, row_len, false).unwrap_or_default()),
+        10..=15 => Ok(png(&data, pixel_bytes, row_len)),
         _ => Err(other(weavon_ast::join_text!(
             "the predictor ",
             predictor,
             " is not supported"
         ))),
     }
+}
+
+fn png(data: &[u8], pixel_bytes: usize, row_len: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len());
+    for row in data.chunks(row_len.min(data.len()) + 1) {
+        // The reader accepts incomplete final rows and treats unknown filters as raw bytes.
+        weavon_core::shared::png::append_row(&mut out, row, row_len, pixel_bytes);
+    }
+    out
 }
 
 fn tiff(mut data: Vec<u8>, colors: usize, bits: usize, row_len: usize) -> FilterResult {
@@ -398,11 +407,8 @@ mod tests {
         let unknown = [5, 9, 7];
         let short = [0, 3, 4, 2, 5];
         for (data, expected) in [(&unknown[..], &[9, 7][..]), (&short[..], &[3, 4, 8][..])] {
-            assert_eq!(
-                crate::png_rows(data, 1, 2, false).as_deref(),
-                Some(expected)
-            );
-            assert_eq!(crate::png_rows(data, 1, 2, true), None);
+            assert_eq!(png(data, 1, 2), expected);
+            assert_eq!(weavon_core::shared::png::decode_rows(data, 2), None);
         }
     }
 

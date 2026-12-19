@@ -250,6 +250,42 @@ macro_rules! is_name {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn encoded_names_preserve_case_literals_and_padding() {
+        const ASCII: &[&str] = &[
+            "",
+            "table",
+            "tables",
+            "table:",
+            "table\0",
+            "abcdefghijklmnopqrstuvwxyz",
+            "table_1",
+        ];
+        const WORDS: &[&str] = &["tableÉ", "table𐀀", "table", "table_1"];
+        assert!(super::layout(&[ASCII]).pairs);
+        for name in ASCII.iter().chain(WORDS).copied().chain([
+            "t",
+            "tab",
+            "tabl",
+            "tableé",
+            "Table",
+            "table_10",
+            "table\0x",
+            "table𐀁",
+        ]) {
+            assert_eq!(
+                crate::is_name!(name, in ASCII),
+                ASCII.contains(&name),
+                "{name:?}"
+            );
+            assert_eq!(
+                crate::is_name!(name, in WORDS),
+                WORDS.contains(&name),
+                "{name:?}"
+            );
+        }
+    }
+
+    #[test]
     fn packed_names_require_every_byte_of_each_pair() {
         for name in [
             "the", "th", "t", "their", "another", "other", "é", "the\0", "",

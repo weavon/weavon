@@ -16,6 +16,7 @@ enum Command {
     Verb,
     Link,
     IfFalse,
+    If,
     Begin,
     Phantom,
     TextColor,
@@ -23,6 +24,7 @@ enum Command {
     Tiny,
     FontSize,
     ScaleBox,
+    ResizeBox,
     DefineColor,
     PageColor,
     ColorBox,
@@ -32,17 +34,18 @@ enum Command {
 }
 
 const COMMAND_NAMES: Words = Words(
-    "verb url href iffalse begin phantom hphantom vphantom textcolor color tiny fontsize scalebox definecolor pagecolor colorbox fcolorbox cellcolor rowcolor columncolor setbeamercolor",
+    "verb url href iffalse if begin phantom hphantom vphantom textcolor color tiny fontsize scalebox resizebox definecolor pagecolor colorbox fcolorbox cellcolor rowcolor columncolor setbeamercolor",
 );
 
 impl Command {
-    const ALL: [Command; 21] = {
+    const ALL: [Command; COMMAND_NAMES.count()] = {
         use Command::*;
         [
             Verb,
             Link,
             Link,
             IfFalse,
+            If,
             Begin,
             Phantom,
             Phantom,
@@ -52,6 +55,7 @@ impl Command {
             Tiny,
             FontSize,
             ScaleBox,
+            ResizeBox,
             DefineColor,
             PageColor,
             ColorBox,
@@ -126,6 +130,11 @@ fn groups(bytes: &[u8]) -> Vec<(usize, usize)> {
     while let Some(&byte) = bytes.get(index) {
         match byte {
             b'\\' => index += 1,
+            b'%' => {
+                while bytes.get(index).is_some_and(|&b| b != b'\n') {
+                    index += 1;
+                }
+            }
             b'{' => {
                 open.push(groups.len());
                 groups.push((index, bytes.len()));
@@ -245,6 +254,14 @@ impl<'t> Walker<'t> {
             Command::Verb => self.verb(after),
             Command::Link => self.push_group(Region::Link, at, after).unwrap_or(after),
             Command::IfFalse => self.iffalse(at, after),
+            Command::If => {
+                if self.bytes.get(after) == Some(&b'0') && self.bytes.get(after + 1) != Some(&b'0')
+                {
+                    self.iffalse(at, after + 1)
+                } else {
+                    after
+                }
+            }
             Command::Begin => self.begin(at, after),
             Command::Phantom => self.push_group(Region::Hidden, at, after).unwrap_or(after),
             Command::TextColor => self.textcolor(at, after),
@@ -252,6 +269,7 @@ impl<'t> Walker<'t> {
             Command::Tiny => self.switch(at, after),
             Command::FontSize => self.fontsize(at, after),
             Command::ScaleBox => self.scalebox(at, after),
+            Command::ResizeBox => self.resizebox(at, after),
             Command::DefineColor => self.definecolor(after),
             Command::PageColor => {
                 let (color, end) = self.color_argument(after);
@@ -278,10 +296,16 @@ impl<'t> Walker<'t> {
     }
 
     fn skip_space(&self, mut at: usize) -> usize {
-        while self.bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
-            at += 1;
+        loop {
+            while self.bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
+                at += 1;
+            }
+            if self.bytes.get(at) == Some(&b'%') {
+                at = self.line_end(at);
+            } else {
+                return at;
+            }
         }
-        at
     }
 
     fn group(&self, at: usize) -> Option<Group> {
@@ -334,6 +358,11 @@ impl<'t> Walker<'t> {
                     return index;
                 }
                 b'\\' => index += 1,
+                b'%' => {
+                    while self.bytes.get(index).is_some_and(|&b| b != b'\n') {
+                        index += 1;
+                    }
+                }
                 b'{' => depth += 1,
                 b'}' if depth == 0 => return index,
                 b'}' => depth -= 1,
@@ -491,6 +520,26 @@ impl<'t> Walker<'t> {
         end
     }
 
+    fn resizebox(&mut self, at: usize, after: usize) -> usize {
+        let start = if self.bytes.get(after) == Some(&b'*') {
+            after + 1
+        } else {
+            after
+        };
+        let Some((width, after_w)) = self.argument(start) else {
+            return after;
+        };
+        let Some((height, after_h)) = self.argument(after_w) else {
+            return after_w;
+        };
+        if (is_tiny_dim(width) || is_tiny_dim(height))
+            && let Some(group_end) = self.push_group(Region::Hidden, at, after_h)
+        {
+            return group_end;
+        }
+        after_h
+    }
+
     fn definecolor(&mut self, after: usize) -> usize {
         let Some((name, after_name)) = self.argument(after) else {
             return after;
@@ -586,6 +635,23 @@ impl<'t> Walker<'t> {
         }
         Some(color)
     }
+}
+
+fn is_tiny_dim(dim: &str) -> bool {
+    let dim = dim.trim();
+    if let Some(px) = super::css::pixels(dim) {
+        return px.abs() <= 2.0;
+    }
+    if let Some(bp) = dim.strip_suffix("bp") {
+        return bp.trim().parse::<f32>().is_ok_and(|v| v.abs() <= 1.5);
+    }
+    if let Some(sp) = dim.strip_suffix("sp") {
+        return sp
+            .trim()
+            .parse::<f32>()
+            .is_ok_and(|v| v.abs() <= 1.5 * 65536.0);
+    }
+    false
 }
 
 #[cfg(test)]

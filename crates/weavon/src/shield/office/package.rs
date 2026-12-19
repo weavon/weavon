@@ -3,9 +3,10 @@ use std::collections::HashMap;
 use weavon_archive::xml::{XmlBudget, XmlElement, XmlLimits, XmlNode, XmlOptions};
 use weavon_archive::zip::{Archive, ArchiveLimits};
 
-use crate::shield::markup::{self, Words, check_url};
+use crate::shield::markup::{self, TextKind, Words, check_url};
 use crate::shield::rules::{self, Rule};
-use crate::shield::{ShieldSeverity, Sink, Site, decode_lossy};
+use crate::shield::unicode::has_text;
+use crate::shield::{ShieldSeverity, Sink, Site, decode_lossy, is_binary};
 
 use super::{docx, epub, odf, pptx, xlsx};
 
@@ -78,6 +79,7 @@ impl<'a> Package<'a> {
 
     pub(super) fn xml(&mut self, sink: &mut Sink<'_>, name: &str) -> Option<XmlElement> {
         let text = self.text(sink, name)?;
+        scan_xml_comments(sink, name, &text);
         let budget = XmlBudget::new(XmlLimits::from_limits(&sink.options.limits));
         match budget.parse(text.trim_start_matches('\u{FEFF}'), XmlOptions::default()) {
             Ok(doc) => Some(doc.root),
@@ -309,12 +311,30 @@ pub(crate) fn scan(sink: &mut Sink<'_>, bytes: &[u8]) {
         .into_iter()
         .map(str::to_owned)
         .collect();
+    if names.len() < archive.len() {
+        sink.incomplete(
+            &Site::default(),
+            crate::shield::Message::ZipEntryEncoding.text().to_owned(),
+        );
+    }
+    if let Some(comment) = archive.comment() {
+        let site = Site::part("zip comment");
+        if is_binary(comment) {
+            sink.incomplete(
+                &site,
+                crate::shield::Message::ZipBinaryComment.text().to_owned(),
+            );
+        } else {
+            let text = decode_lossy(comment);
+            report(sink, Some(rules::OFFICE_COMMENT), &site, &text);
+        }
+    }
     let mut by_key = HashMap::with_capacity(names.len());
     for (index, name) in names.iter().enumerate() {
         if by_key.insert(name.to_ascii_lowercase(), index).is_some() {
             sink.incomplete(
                 &Site::part(name.as_str()),
-                "The package has two parts whose names differ only in case, so a program can read either part.".to_owned(),
+                crate::shield::Message::DuplicateParts.text().to_owned(),
             );
         }
     }
@@ -335,7 +355,9 @@ pub(crate) fn scan(sink: &mut Sink<'_>, bytes: &[u8]) {
         known = true;
         odf::scan(sink, &mut package);
     }
-    if !known {
+    if known {
+        scan_unlisted_parts(sink, &mut package);
+    } else {
         other(sink, &mut package);
     }
 }
@@ -400,10 +422,6 @@ pub(super) fn alternative_text(sink: &mut Sink<'_>, site: &Site, element: &XmlEl
             }
         }
     }
-}
-
-pub(super) fn has_text(text: &str) -> bool {
-    text.chars().any(char::is_alphanumeric)
 }
 
 pub(super) fn report(sink: &mut Sink<'_>, rule: Option<Rule>, site: &Site, text: &str) {
@@ -495,11 +513,11 @@ fn properties(sink: &mut Sink<'_>, package: &mut Package<'_>) {
         } else if lower.contains("/embeddings/") {
             sink.incomplete(
                 &Site::part(name.as_str()),
-                "The part is an embedded object, and the scan does not read embedded objects."
-                    .to_owned(),
+                crate::shield::Message::EmbeddedObject.text().to_owned(),
             );
         } else if lower.ends_with(".rels") {
-            for relationship in package.relationship_part(sink, name, "") {
+            let folder = name.rsplit_once("/_rels/").map_or("", |(prefix, _)| prefix);
+            for relationship in package.relationship_part(sink, name, folder) {
                 if relationship.external {
                     let loads = relationship.kind.ends_with("/image")
                         || relationship.kind.ends_with("/frame");
@@ -510,6 +528,38 @@ fn properties(sink: &mut Sink<'_>, package: &mut Package<'_>) {
                         "target of a package relationship",
                         loads,
                     );
+                } else {
+                    let rel_kind = relationship
+                        .kind
+                        .rsplit_once('/')
+                        .map_or(relationship.kind.as_str(), |(_, last)| last)
+                        .to_ascii_lowercase();
+                    match rel_kind.as_str() {
+                        "vbaproject" | "vbadata" | "wordvbadata" | "xlmacrosheet"
+                        | "xlintlmacrosheet" => {
+                            macro_part(
+                                sink,
+                                &relationship.target,
+                                "a VBA macro project",
+                                ShieldSeverity::High,
+                            );
+                        }
+                        "control" => {
+                            macro_part(
+                                sink,
+                                &relationship.target,
+                                "an ActiveX control",
+                                ShieldSeverity::Medium,
+                            );
+                        }
+                        "oleobject" | "package" => {
+                            sink.incomplete(
+                                &Site::part(relationship.target.as_str()),
+                                crate::shield::Message::EmbeddedObject.text().to_owned(),
+                            );
+                        }
+                        _ => {}
+                    }
                 }
             }
         }
@@ -547,13 +597,70 @@ fn other(sink: &mut Sink<'_>, package: &mut Package<'_>) {
     }
     sink.incomplete(
         &Site::default(),
-        "The ZIP package is of no kind that the scan knows, so the scan read only its text entries.".to_owned(),
+        crate::shield::Message::UnknownPackage.text().to_owned(),
     );
+}
+
+fn scan_xml_comments(sink: &mut Sink<'_>, part: &str, text: &str) {
+    if !text.contains("<!--") {
+        return;
+    }
+    let site = Site::part(part);
+    let mut rest = text;
+    while let Some(open) = rest.find('<') {
+        let after = rest.get(open..).unwrap_or("");
+        if let Some(cdata) = after.strip_prefix("<![CDATA[") {
+            rest = cdata.split_once("]]>").map_or("", |(_, tail)| tail);
+        } else if let Some(comment) = after.strip_prefix("<!--") {
+            let (body, tail) = comment.split_once("-->").unwrap_or((comment, ""));
+            report(sink, Some(rules::OFFICE_COMMENT), &site, body);
+            rest = tail;
+        } else {
+            rest = after.get(1..).unwrap_or("");
+        }
+    }
+}
+
+fn scan_unlisted_parts(sink: &mut Sink<'_>, package: &mut Package<'_>) {
+    for (index, name) in package.names.iter().enumerate() {
+        if package.state.get(index).is_some_and(|part| part.read) {
+            continue;
+        }
+        let lower = name.to_ascii_lowercase();
+        let Some(extension) = lower.rfind('.').and_then(|at| lower.get(at..)) else {
+            continue;
+        };
+        let html = weavon_ast::is_name!(extension, ".html" | ".xhtml" | ".htm" | ".svg");
+        if extension == ".js" {
+            macro_part(sink, name, "a script", ShieldSeverity::High);
+        } else if html || weavon_ast::is_name!(extension, ".txt" | ".md" | ".json" | ".csv") {
+            if let Some(text) = package.text(sink, name) {
+                let site = Site {
+                    hidden_part: Some(rules::OFFICE_META),
+                    ..Site::part(name.as_str())
+                };
+                let kind = if html {
+                    TextKind::Html
+                } else {
+                    markup::sniff(&text)
+                };
+                markup::scan(sink, &text, kind, &site);
+            }
+        } else if extension == ".xml"
+            && !weavon_ast::is_name!(
+                lower.as_str(),
+                "[content_types].xml" | "meta-inf/manifest.xml" | "settings.xml"
+            )
+            && let Some(root) = package.xml(sink, name)
+        {
+            part_text(sink, name, &root);
+        }
+    }
 }
 
 pub(super) fn leaves(sink: &mut Sink<'_>, rule: Rule, site: &Site, element: &XmlElement) {
     for (_, value) in &element.attrs {
-        if value.chars().any(char::is_alphabetic) {
+        if has_text(value) {
             sink.hidden(rule, site, value);
         }
     }

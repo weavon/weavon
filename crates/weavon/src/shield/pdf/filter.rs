@@ -42,6 +42,29 @@ pub(super) fn decode(name: &str, data: &[u8], limit: u64) -> Result<Vec<u8>, Fil
     Ok(out.bytes)
 }
 
+/// Reverses PNG row predictors (10..=15) for 8-bit samples (ISO 32000-1, clause 7.4.4.4).
+pub(super) fn unpredict_png(
+    data: &[u8],
+    stride: usize,
+    limit: u64,
+) -> Result<Vec<u8>, FilterError> {
+    if stride == 0 {
+        return Err(FilterError::Corrupt("Predictor"));
+    }
+    let row_bytes = stride
+        .checked_add(1)
+        .ok_or(FilterError::Corrupt("Predictor"))?;
+    if !data.len().is_multiple_of(row_bytes) {
+        return Err(FilterError::Corrupt("Predictor"));
+    }
+    let rows = data.len() / row_bytes;
+    let total = rows.checked_mul(stride).ok_or(FilterError::TooLarge)?;
+    if u64::try_from(total).unwrap_or(u64::MAX) > limit {
+        return Err(FilterError::TooLarge);
+    }
+    weavon_core::shared::png::decode_rows(data, stride).ok_or(FilterError::Corrupt("Predictor"))
+}
+
 /// The decoded bytes of a filter.
 struct Output {
     bytes: Vec<u8>,

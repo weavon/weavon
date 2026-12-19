@@ -30,11 +30,12 @@ use image::{MAX_IMAGE_DIM, detect_verified_image, optimize_image_bytes};
 use weavon::ast::walk::walk_inlines_mut;
 use weavon::ast::{Inline, Pandoc, Text};
 use weavon::shared::is_non_local_url;
+use weavon::shared::png::unfilter;
 use weavon::shared::sha256_hex;
 use weavon::{Context, Error, MediaItem, Result};
 use weavon_archive::image::{ImageType, image_type};
 use weavon_archive::media::image_size_and_mime;
-use weavon_vector::png::{read_chunk as read_png_chunk, unfilter_scanline};
+use weavon_vector::png::read_chunk as read_png_chunk;
 
 /// Default maximum width (in pixels) before raster images are downscaled.
 pub(crate) const DEFAULT_MAX_IMAGE_WIDTH: u32 = 1_600;

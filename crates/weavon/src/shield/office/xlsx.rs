@@ -1,13 +1,14 @@
 use weavon_archive::xml::XmlElement;
 use weavon_ast::SortCold as _;
 
-use crate::shield::color::{Rgb, parse_css, parse_hex};
+use crate::shield::color::{Rgb, Shade, parse_css, parse_hex};
 use crate::shield::rules::{self, Rule};
+use crate::shield::unicode::has_text;
 use crate::shield::{Sink, Site};
 
 use super::package::{
-    Package, PartKind, alternative_text, check_part, children, first_part, has_text,
-    paragraph_text, parts, report, target_of,
+    Package, PartKind, alternative_text, check_part, children, first_part, paragraph_text, parts,
+    report, target_of,
 };
 use super::pptx::shape_text;
 use super::style::TINY_POINTS;
@@ -84,7 +85,11 @@ fn formats(root: &XmlElement) -> Vec<Format> {
             .copied()
             .flatten()
             .unwrap_or(Rgb::WHITE);
-        let color = format_color(code).or(font_color);
+        let color = format_color(code)
+            .map(Shade::Known)
+            .or(font_color)
+            .unwrap_or(Shade::Known(Rgb::BLACK))
+            .known();
         styles.push(Format {
             hidden: shows_nothing(code)
                 || size.is_some_and(|size| size <= TINY_POINTS)
@@ -95,12 +100,16 @@ fn formats(root: &XmlElement) -> Vec<Format> {
     styles
 }
 
-fn font_style(font: &XmlElement) -> (Option<f32>, Option<Rgb>) {
+fn font_style(font: &XmlElement) -> (Option<f32>, Option<Shade>) {
     let size = font
         .child_local("sz")
         .and_then(|size| size.attr_unqualified("val"))
         .and_then(|size| size.parse().ok());
-    (size, font.child_local("color").and_then(spreadsheet_color))
+    (
+        size,
+        font.child_local("color")
+            .map(|c| spreadsheet_color(c).map_or(Shade::Unknown, Shade::Known)),
+    )
 }
 
 fn spreadsheet_color(element: &XmlElement) -> Option<Rgb> {
@@ -158,7 +167,7 @@ fn runs(item: &XmlElement) -> Vec<Run> {
         out.push(Run {
             text,
             size,
-            color,
+            color: color.and_then(Shade::known),
             phonetic: name == "rPh",
         });
     }
@@ -224,7 +233,7 @@ pub(super) fn scan(
     if let Some(names) = workbook.child_local("definedNames") {
         for name in names.children_local("definedName") {
             let text = name.text();
-            if text.chars().any(char::is_alphabetic) {
+            if has_text(&text) {
                 sink.hidden(rules::OFFICE_ATTR, &Site::part(main), &text);
             }
         }
@@ -330,12 +339,14 @@ impl Sheet<'_> {
             let mut visible = Line::default();
             let mut styled = Line::default();
             let mut part_hidden = Line::default();
+            let mut next_column = 1u32;
             for cell_element in row.children_local("c") {
                 let reference = cell_element.attr_unqualified("r").unwrap_or("");
-                let column = column_number(reference).unwrap_or(0);
+                let column = column_number(reference).unwrap_or(next_column);
+                next_column = column.saturating_add(1);
                 if let Some(formula) = cell_element.child_local("f") {
                     let formula = formula.text();
-                    if formula.chars().any(char::is_alphabetic) {
+                    if has_text(&formula) {
                         sink.hidden(
                             rules::OFFICE_ATTR,
                             &self.site(reference, reference),

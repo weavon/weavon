@@ -31,10 +31,8 @@ const WORD_NAMES: Words = Words(
     "u uc par sect page line row cell tab emdash endash bullet lquote rquote ldblquote rdblquote v webhidden deleted plain fs cf cb highlight chcbpat colortbl red green blue annotation fldinst shpinst shptxt object objdata",
 );
 
-const _: () = assert!(WORD_NAMES.count() == Word::ALL.len());
-
 impl Word {
-    const ALL: [Word; 35] = {
+    const ALL: [Word; WORD_NAMES.count()] = {
         use Word::*;
         [
             Unicode,
@@ -81,11 +79,11 @@ impl Word {
 }
 
 const SKIP: Words = Words(
-    "fonttbl stylesheet pict themedata colorschememapping datastore latentstyles listtable listoverridetable rsidtbl xmlnstbl generator pgdsctbl filetbl revtbl nonshppict shppict sp atnid atnauthor bkmkstart bkmkend fldtype mmathPr wgrffmtfilter listtext pntext pntxta pntxtb falt panose",
+    "pict themedata colorschememapping datastore latentstyles listtable listoverridetable rsidtbl xmlnstbl pgdsctbl filetbl revtbl nonshppict shppict fldtype mmathPr wgrffmtfilter listtext pntext pntxta pntxtb panose",
 );
 
 const INFO: Words = Words(
-    "info title subject author operator keywords comment doccomm company category manager hlinkbase userprops",
+    "info title subject author operator keywords comment doccomm company category manager hlinkbase userprops fonttbl stylesheet sp atnid atnauthor bkmkstart bkmkend generator falt",
 );
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -411,17 +409,17 @@ impl Reader<'_, '_, '_, '_> {
             0 => None,
             index => entry(index),
         };
+        let foreground = entry(self.state.color).unwrap_or(Rgb::BLACK);
         self.state.hidden
             || self.state.size <= 3
-            || entry(self.state.color)
-                .is_some_and(|color| color.hides_on(background.unwrap_or(Rgb::WHITE)))
+            || foreground.hides_on(background.unwrap_or(Rgb::WHITE))
     }
 
     fn flush(&mut self) {
         let Some(run) = self.run.take() else {
             return;
         };
-        if !run.text.chars().any(char::is_alphanumeric) {
+        if !crate::shield::unicode::has_text(&run.text) {
             return;
         }
         let site = self.base.sub(run.start, run.end);

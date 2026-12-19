@@ -34,8 +34,6 @@ use jpeg_info::parse_jpeg;
 use png::{PNG_SIGNATURE, decode_png};
 #[cfg(test)]
 use png::{inflate_reserve, sample, to_8_bits, unfilter};
-#[cfg(test)]
-use weavon_vector::png::paeth_predictor as paeth;
 
 /// The largest width or height of an image, in pixels.
 pub(super) const MAX_DIMENSION: u32 = 8192;
@@ -916,7 +914,6 @@ mod tests {
         unfilter(4, &mut paeth_row, Some(&previous), 1).ok();
         assert_eq!(paeth_row, [11, 22, 33, 44]);
         assert!(unfilter(5, &mut [0u8], None, 1).is_err());
-        assert_eq!(paeth(10, 20, 15), 15);
     }
 
     #[test]

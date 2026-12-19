@@ -734,12 +734,14 @@ pub(super) fn unfilter(
     previous: Option<&[u8]>,
     step: usize,
 ) -> std::result::Result<(), Failure> {
-    weavon_vector::png::unfilter_scanline(filter, current, previous, step).ok_or_else(|| {
-        skip_str(weavon_ast::join_text!(
+    if weavon_core::shared::png::unfilter(filter, current, previous, step) {
+        Ok(())
+    } else {
+        skip(weavon_ast::join_text!(
             "the PNG file has the unknown row filter ",
             filter
         ))
-    })
+    }
 }
 
 /// Returns sample `index` of a row at the bit depth of the file.

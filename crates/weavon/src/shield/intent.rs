@@ -620,16 +620,36 @@ impl Lexicon {
                 );
             }
         }
-        let (mut at, mut quotes, mut backticks) = (0, false, false);
-        for found in found.iter_mut().filter(|found| found.folded == folded) {
-            for &byte in text.as_bytes().get(at..found.start).unwrap_or_default() {
-                quotes ^= byte == b'"';
-                backticks ^= byte == b'`';
+        if found.iter().any(|item| item.folded == folded) {
+            let quotes = quoted_spans(text.as_bytes(), b'"');
+            let backticks = quoted_spans(text.as_bytes(), b'`');
+            for item in found.iter_mut().filter(|item| item.folded == folded) {
+                item.quoted = in_spans(&quotes, item.start, item.end)
+                    || in_spans(&backticks, item.start, item.end);
             }
-            at = found.start;
-            found.quoted = quotes || backticks;
         }
     }
+}
+
+fn quoted_spans(bytes: &[u8], delim: u8) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut open = None;
+    for (index, &byte) in bytes.iter().enumerate() {
+        if byte == delim {
+            match open.take() {
+                Some(start) => spans.push((start, index)),
+                None => open = Some(index),
+            }
+        }
+    }
+    spans
+}
+
+fn in_spans(spans: &[(usize, usize)], start: usize, end: usize) -> bool {
+    let idx = spans.partition_point(|&(_, close)| close < end);
+    spans
+        .get(idx)
+        .is_some_and(|&(open, close)| open < start && end <= close)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

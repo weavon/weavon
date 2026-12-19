@@ -14,7 +14,7 @@ const HIGHLIGHTS: Words = Words(
     "black blue cyan darkBlue darkCyan darkGray darkGreen darkMagenta darkRed darkYellow green lightGray magenta red white yellow",
 );
 
-const HIGHLIGHT_COLORS: [[u8; 3]; 16] = [
+const HIGHLIGHT_COLORS: [[u8; 3]; HIGHLIGHTS.count()] = [
     [0, 0, 0],
     [0, 0, 255],
     [0, 255, 255],
@@ -32,8 +32,6 @@ const HIGHLIGHT_COLORS: [[u8; 3]; 16] = [
     [255, 255, 255],
     [255, 255, 0],
 ];
-
-const _: () = assert!(HIGHLIGHTS.count() == HIGHLIGHT_COLORS.len());
 
 fn highlight(name: &str) -> Option<Rgb> {
     let [red, green, blue] = *HIGHLIGHT_COLORS.get(HIGHLIGHTS.position(name)?)?;

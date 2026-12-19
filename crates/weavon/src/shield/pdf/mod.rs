@@ -5,7 +5,9 @@ mod geometry;
 mod layers;
 mod lex;
 mod space;
+mod state;
 mod xmp;
+mod xref;
 
 use crate::shield::tables::Message;
 use std::cell::{Cell, RefCell};
@@ -13,7 +15,10 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use weavon_ast::{SortCold as _, slicing::SliceExt as _};
 
-use lex::{Comment, Dict, Lexer, Object, get};
+use lex::{
+    Comment, Dict, Lexer, Object, binary_comment_offset, get, is_version, object_header,
+    text_string,
+};
 
 use super::markup;
 use super::rules::{self, Rule};
@@ -28,6 +33,8 @@ const MAX_DOCUMENT_FORMS: usize = 1 << 16;
 fn object_site(number: u32) -> Site {
     Site::part(weavon_ast::join_text!("obj ", number))
 }
+
+pub(super) const MAX_EMBEDDED_DEPTH: usize = 4;
 
 fn find_from(bytes: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
     find(bytes.get(from..)?, needle).map(|offset| from + offset)
@@ -87,6 +94,7 @@ impl Outside<'_> {
 struct Revision {
     number: u32,
     offset: usize,
+    source_stm: Option<u32>,
     object: Object,
 }
 
@@ -111,20 +119,45 @@ struct Document<'a> {
 }
 
 pub(crate) fn scan(sink: &mut Sink<'_>, bytes: &[u8]) {
+    scan_depth(sink, bytes, 0, None);
+}
+
+pub(crate) fn scan_top(
+    sink: &mut Sink<'_>,
+    bytes: &[u8],
+    trailing_archive: Option<Option<std::ops::Range<usize>>>,
+) {
+    scan_depth(sink, bytes, 0, trailing_archive);
+}
+
+pub(super) fn scan_depth(
+    sink: &mut Sink<'_>,
+    bytes: &[u8],
+    depth: usize,
+    trailing_archive: Option<Option<std::ops::Range<usize>>>,
+) {
     let Some(document) = Document::load(sink, bytes) else {
+        if let Some(archive) = trailing_archive {
+            super::text_after_pdf(sink, bytes, archive);
+        }
         return;
     };
     document.walk(sink);
     if document.trailer("Encrypt").is_some() {
         sink.incomplete(&Site::default(), Message::Encrypted.text().to_owned());
-        return;
+    } else {
+        document.information(sink);
+        xmp::scan_metadata(&document, sink, depth);
+        document.fields(sink);
+        document.file_comments(sink);
+        document.pages(sink);
+        document.older_text(sink);
     }
-    document.information(sink);
-    document.metadata(sink);
-    document.fields(sink);
-    document.file_comments(sink);
-    document.pages(sink);
-    document.older_text(sink);
+    if let Some(archive) = trailing_archive {
+        for (from, to) in xref::trailing_gaps(&document, archive) {
+            super::scan_pdf_trailing(sink, bytes, from, to);
+        }
+    }
 }
 
 impl<'a> Document<'a> {
@@ -193,6 +226,7 @@ impl<'a> Document<'a> {
             document.revisions.push(Revision {
                 number,
                 offset: start,
+                source_stm: None,
                 object,
             });
             at = end;
@@ -225,13 +259,54 @@ impl<'a> Document<'a> {
             document.index_object(index);
         }
         document.order_objects();
+        document.fix_indirect_lengths();
         document.read_trailers();
+        let direct_replacements = document.older.len();
         document.object_streams(sink);
+        xref::apply(&mut document, sink, direct_replacements);
         document.layers = layers::Layers::read(&document);
         if document.too_deep {
             sink.incomplete(&Site::default(), Message::ObjectDepth.text().to_owned());
         }
         Some(document)
+    }
+
+    fn fix_indirect_lengths(&mut self) {
+        let mut fixes = Vec::new();
+        for (index, revision) in self.revisions.iter().enumerate() {
+            let Object::Stream(dict, start, end) = &revision.object else {
+                continue;
+            };
+            let Some(Object::Ref(_)) = get(dict, "Length") else {
+                continue;
+            };
+            let Some(length) = self
+                .value(dict, "Length")
+                .and_then(Object::number)
+                .and_then(lex::whole)
+            else {
+                continue;
+            };
+            let new_end = start.saturating_add(length);
+            if new_end <= self.bytes.len() && new_end != *end {
+                let after = self.bytes.get(new_end..).unwrap_or(&[]);
+                let mut skip = 0;
+                while after.get(skip).is_some_and(|&b| lex::is_white(b)) {
+                    skip += 1;
+                }
+                if after
+                    .get(skip..)
+                    .is_some_and(|s| s.starts_with(b"endstream"))
+                {
+                    fixes.push((index, new_end));
+                }
+            }
+        }
+        for (index, new_end) in fixes {
+            if let Object::Stream(_, _, ref mut end) = self.revisions[index].object {
+                *end = new_end;
+            }
+        }
     }
 
     fn read_trailers(&mut self) {
@@ -266,7 +341,7 @@ impl<'a> Document<'a> {
                 break;
             }
             if let Some(dict) = revision.object.dict()
-                && get(dict, "Type").and_then(Object::name) == Some("XRef")
+                && self.value(dict, "Type").and_then(Object::name) == Some("XRef")
                 && let Some(value) = get(dict, key)
             {
                 return Some(value);
@@ -283,26 +358,34 @@ impl<'a> Document<'a> {
         for i in 0..self.order.len() {
             let index = self.order.at(i).1;
             let Revision {
-                number,
+                number: stm_number,
                 offset: position,
                 ref object,
+                ..
             } = *self.revisions.at(index);
             let Some(dict) = object.dict() else { continue };
-            if get(dict, "Type").and_then(Object::name) != Some("ObjStm") {
+            if self.value(dict, "Type").and_then(Object::name) != Some("ObjStm") {
                 continue;
             }
-            let site = object_site(number);
+            let site = object_site(stm_number);
             let Some(data) = self.stream_data(sink, object, &site) else {
                 continue;
             };
-            let count = get(dict, "N")
+            let count = self
+                .value(dict, "N")
                 .and_then(Object::number)
-                .and_then(lex::whole)
-                .unwrap_or(0);
-            let first = get(dict, "First")
+                .and_then(lex::whole);
+            let first = self
+                .value(dict, "First")
                 .and_then(Object::number)
-                .and_then(lex::whole)
-                .unwrap_or(0);
+                .and_then(lex::whole);
+            let (Some(count), Some(first)) = (count, first) else {
+                sink.incomplete(
+                    &site,
+                    crate::shield::Message::ObjectStreamHeader.text().to_owned(),
+                );
+                continue;
+            };
             let mut header = Lexer::new(&data, 0, self.max_depth);
             for _ in 0..count.min(data.len()) {
                 let (Some(Object::Number(number)), Some(Object::Number(offset))) =
@@ -328,6 +411,7 @@ impl<'a> Document<'a> {
                     self.revisions.push(Revision {
                         number: inner,
                         offset: position,
+                        source_stm: Some(stm_number),
                         object,
                     });
                     self.index_object(self.revisions.len() - 1);
@@ -375,15 +459,24 @@ impl<'a> Document<'a> {
             Some(name @ Object::Name(_)) => std::slice::from_ref(name),
             _ => &[],
         };
-        let predictor = self
+        let parms = self
             .value(dict, "DecodeParms")
             .and_then(|parameters| match parameters {
                 Object::Array(items) => items.iter().find_map(|item| self.resolve(item).dict()),
                 other => other.dict(),
-            })
-            .and_then(|parameters| self.value(parameters, "Predictor").and_then(Object::number))
-            .is_some_and(|predictor| predictor > 1.0);
-        if predictor {
+            });
+        let parameter = |key, default| {
+            parms
+                .and_then(|d| self.value(d, key))
+                .and_then(Object::number)
+                .and_then(lex::whole)
+                .unwrap_or(default)
+        };
+        let predictor = parameter("Predictor", 1);
+        let png_stride = ((10..=15).contains(&predictor) && parameter("BitsPerComponent", 8) == 8)
+            .then(|| parameter("Columns", 1).saturating_mul(parameter("Colors", 1)))
+            .filter(|&stride| stride > 0);
+        if predictor > 1 && png_stride.is_none() {
             sink.incomplete(site, Message::Predictor.text().to_owned());
             return None;
         }
@@ -398,6 +491,18 @@ impl<'a> Document<'a> {
                             error,
                             "."
                         ),
+                    );
+                    return None;
+                }
+            }
+        }
+        if let Some(stride) = png_stride {
+            match filter::unpredict_png(&data, stride, self.max_stream) {
+                Ok(decoded) => data = decoded,
+                Err(error) => {
+                    sink.incomplete(
+                        site,
+                        format!("The scan could not decode the stream, because {error}."),
                     );
                     return None;
                 }
@@ -450,6 +555,7 @@ impl<'a> Document<'a> {
         let kind = match (action, script) {
             (Some("JavaScript"), _) | (_, Some(_)) => Some(("JavaScript", ShieldSeverity::High)),
             (Some("Launch"), _) => Some(("Launch", ShieldSeverity::High)),
+            (Some("GoToR"), _) => Some(("GoToR", ShieldSeverity::Medium)),
             (Some("SubmitForm"), _) => Some(("SubmitForm", ShieldSeverity::Medium)),
             (Some("ImportData"), _) => Some(("ImportData", ShieldSeverity::Medium)),
             _ => None,
@@ -475,14 +581,22 @@ impl<'a> Document<'a> {
             && let Some(Object::String(uri)) = self.value(dict, "URI")
         {
             let uri = text_string(uri);
-            let lower = uri.trim().to_ascii_lowercase();
-            if lower.starts_with("javascript:") || lower.starts_with("data:text/html") {
+            if markup::is_active_url(&uri) {
                 sink.push(
                     rules::PDF_ACTIVE,
                     ShieldSeverity::High,
                     site,
                     &uri,
                     Message::ActiveLink.text().to_owned(),
+                );
+            }
+            if markup::exfil_url(&uri) {
+                sink.push(
+                    rules::EXFIL_LINK,
+                    ShieldSeverity::High,
+                    site,
+                    &uri,
+                    crate::shield::Message::PdfLinkData.text().to_owned(),
                 );
             }
         }
@@ -523,68 +637,28 @@ impl<'a> Document<'a> {
     }
 
     fn information(&self, sink: &mut Sink<'_>) {
-        let Some(info) = self.resolve_dict(self.trailer("Info")) else {
-            return;
-        };
         let site = Site::part("Info");
-        for (_, value) in info {
-            if let Object::String(bytes) = self.resolve(value) {
-                check(sink, rules::PDF_META, &site, &text_string(bytes));
-            }
-        }
-    }
-
-    fn metadata(&self, sink: &mut Sink<'_>) {
-        let mut files: Vec<(u32, &Object)> = Vec::new();
-        for (number, object, dict) in self.dictionaries() {
-            match self.value(dict, "Type").and_then(Object::name) {
-                Some("Metadata") if matches!(object, Object::Stream(..)) => {
-                    let site = object_site(number);
-                    if let Some(data) = self.stream_data(sink, object, &site) {
-                        let text = xmp::text(sink, &String::from_utf8_lossy(&data));
-                        check(sink, rules::PDF_META, &site, &text);
-                    }
-                }
-                Some("EmbeddedFile") if matches!(object, Object::Stream(..)) => {
-                    files.push((number, object));
-                }
-                _ => {}
-            }
-            let Some(streams) = self.resolve_dict(get(dict, "EF")) else {
-                continue;
-            };
-            for (_, stream) in streams {
-                if let Object::Ref(inner) = stream
-                    && let resolved @ Object::Stream(..) = self.resolve(stream)
-                {
-                    files.push((*inner, resolved));
-                }
-            }
-        }
-        let mut seen = HashSet::new();
-        for (number, object) in files {
-            if let Object::Stream(_, start, _) = object
-                && seen.insert((number, *start))
-            {
-                self.embedded_file(sink, number, object);
-            }
-        }
-    }
-
-    fn embedded_file(&self, sink: &mut Sink<'_>, number: u32, object: &Object) {
-        let site = object_site(number);
-        let Some(data) = self.stream_data(sink, object, &site) else {
+        let Some(info_ref) = self.trailer("Info") else {
             return;
         };
-        let text = std::str::from_utf8(&data)
-            .ok()
-            .filter(|text| !text.contains('\0'));
-        match text {
-            Some(text) => {
-                let kind = markup::sniff(text);
-                markup::scan(sink, text, kind, &site);
+        let mut scan_dict = |dict: &Dict| {
+            for (_, value) in dict {
+                if let Object::String(bytes) = self.resolve(value) {
+                    check(sink, rules::PDF_META, &site, &text_string(bytes));
+                }
             }
-            None => sink.incomplete(&site, Message::UnreadAttachment.text().to_owned()),
+        };
+        if let Some(info) = self.resolve_dict(Some(info_ref)) {
+            scan_dict(info);
+        }
+        if let Object::Ref(number) = info_ref {
+            for &index in &self.older {
+                if self.revisions.at(index).number == *number
+                    && let Some(dict) = self.revisions.at(index).object.dict()
+                {
+                    scan_dict(dict);
+                }
+            }
         }
     }
 
@@ -835,111 +909,8 @@ fn rect(document: &Document<'_>, object: Option<&Object>) -> Option<[f64; 4]> {
     Some([x1.min(*x2), y1.min(*y2), x1.max(*x2), y1.max(*y2)])
 }
 
-fn object_header(bytes: &[u8], keyword: usize) -> Option<(u32, usize)> {
-    let mut at = keyword;
-    let back = |at: &mut usize, digits: bool| {
-        let end = *at;
-        while *at > 0
-            && bytes.get(*at - 1).is_some_and(|&byte| {
-                if digits {
-                    byte.is_ascii_digit()
-                } else {
-                    lex::is_white(byte)
-                }
-            })
-        {
-            *at -= 1;
-        }
-        end - *at
-    };
-    if back(&mut at, false) == 0 || back(&mut at, true) == 0 || back(&mut at, false) == 0 {
-        return None;
-    }
-    let number_end = at;
-    if back(&mut at, true) == 0 {
-        return None;
-    }
-    if at > 0
-        && bytes
-            .get(at - 1)
-            .is_some_and(|&byte| !lex::is_white(byte) && !lex::is_delimiter(byte))
-    {
-        return None;
-    }
-    let number = std::str::from_utf8(bytes.get(at..number_end)?)
-        .ok()?
-        .parse()
-        .ok()?;
-    Some((number, at))
-}
-
 fn check(sink: &mut Sink<'_>, rule: Rule, site: &Site, text: &str) {
-    if text.chars().any(char::is_alphanumeric) {
+    if super::unicode::has_text(text) {
         sink.hidden(rule, site, text);
     }
-}
-
-/// Decodes a PDF text string. Text in UTF-16BE or UTF-8 starts with a byte
-/// order mark, and other text is in PDFDocEncoding.
-fn text_string(bytes: &[u8]) -> String {
-    if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
-        return font::utf16(&rest[..rest.len() & !1]);
-    }
-    if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
-        return String::from_utf8_lossy(rest).into_owned();
-    }
-    bytes.iter().map(|&byte| pdf_doc_char(byte)).collect()
-}
-
-/// Maps one byte of PDFDocEncoding (ISO 32000-1, Annex D) to its character.
-fn pdf_doc_char(byte: u8) -> char {
-    const HIGH: [char; 33] = [
-        '\u{2022}', '\u{2020}', '\u{2021}', '\u{2026}', '\u{2014}', '\u{2013}', '\u{0192}',
-        '\u{2044}', '\u{2039}', '\u{203A}', '\u{2212}', '\u{2030}', '\u{201E}', '\u{201C}',
-        '\u{201D}', '\u{2018}', '\u{2019}', '\u{201A}', '\u{2122}', '\u{FB01}', '\u{FB02}',
-        '\u{0141}', '\u{0152}', '\u{0160}', '\u{0178}', '\u{017D}', '\u{0131}', '\u{0142}',
-        '\u{0153}', '\u{0161}', '\u{017E}', '\u{FFFD}', '\u{20AC}',
-    ];
-    match byte {
-        0x80..=0xA0 => HIGH
-            .get(usize::from(byte - 0x80))
-            .copied()
-            .unwrap_or('\u{FFFD}'),
-        _ => char::from(byte),
-    }
-}
-
-/// Returns the offset of the first byte after `%` of the binary comment
-/// line that follows the header (ISO 32000-1, clause 7.5.2).
-fn binary_comment_offset(bytes: &[u8]) -> Option<usize> {
-    let header = find(bytes.get(..1024).unwrap_or(bytes), b"%PDF-")?;
-    let mut at = header;
-    while bytes
-        .get(at)
-        .is_some_and(|&byte| byte != b'\n' && byte != b'\r')
-    {
-        at += 1;
-    }
-    while bytes
-        .get(at)
-        .is_some_and(|&byte| byte == b'\n' || byte == b'\r')
-    {
-        at += 1;
-    }
-    (bytes.get(at) == Some(&b'%')).then_some(at + 1)
-}
-
-/// Tells if a comment is the version of a header, such as `PDF-1.7`.
-fn is_version(text: &str) -> bool {
-    let Some(version) = text.strip_prefix("PDF-") else {
-        return false;
-    };
-    let mut parts = version.split('.');
-    matches!(
-        (parts.next(), parts.next(), parts.next()),
-        (Some(major), Some(minor), None)
-            if !major.is_empty()
-                && !minor.is_empty()
-                && major.bytes().chain(minor.bytes()).all(|byte| byte.is_ascii_digit())
-    )
 }

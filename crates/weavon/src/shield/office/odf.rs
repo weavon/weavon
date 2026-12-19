@@ -54,6 +54,7 @@ fn tiny(size: &str) -> bool {
 #[derive(Debug, Clone, Copy)]
 enum Element {
     Skip,
+    Form,
     Script,
     Comment,
     Title,
@@ -69,10 +70,10 @@ const ELEMENT_NAMES: Words = Words(
 );
 
 impl Element {
-    const ALL: [Element; 17] = {
+    const ALL: [Element; ELEMENT_NAMES.count()] = {
         use Element::*;
         [
-            Skip, Skip, Skip, Skip, Script, Script, Comment, Comment, Title, Title, HiddenText,
+            Skip, Skip, Skip, Form, Script, Script, Comment, Comment, Title, Title, HiddenText,
             HiddenText, Spaces, Tab, LineBreak, Paragraph, Paragraph,
         ]
     };
@@ -81,8 +82,6 @@ impl Element {
         Element::ALL.get(ELEMENT_NAMES.position(name)?).copied()
     }
 }
-
-const _: () = assert!(ELEMENT_NAMES.count() == Element::ALL.len());
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Channel {
@@ -180,6 +179,7 @@ impl Walker<'_, '_> {
         let kind = Element::named(local);
         match kind {
             Some(Element::Skip) => {}
+            Some(Element::Form) => leaves(self.sink, rules::OFFICE_HIDDEN, &self.site, element),
             Some(Element::Script) => {
                 if element.elements().any(|child| {
                     !child.all_text().trim().is_empty()
@@ -191,7 +191,7 @@ impl Walker<'_, '_> {
                         ShieldSeverity::High,
                         &self.site,
                         local,
-                        "The document holds a script or an event macro, which can run code when a program opens it.".to_owned(),
+                        crate::shield::Message::DocumentScript.text().to_owned(),
                     );
                 }
             }

@@ -265,7 +265,7 @@ pub(crate) fn decode_png_rgba8(bytes: &[u8]) -> Option<RgbaImage> {
         } else {
             None
         };
-        unfilter_scanline(filter_type, current, prev, filter_step)?;
+        unfilter(filter_type, current, prev, filter_step).then_some(())?;
     }
 
     let pixel_count = usize::try_from(width).ok()?.checked_mul(height_usize)?;

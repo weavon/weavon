@@ -1,5 +1,5 @@
 //! Compresses the cold lookup tables and the MIME table of `weavon-archive` into
-//! a single Zopfli-compressed zlib bundle.
+//! one LZMA stream.
 
 #![forbid(unsafe_code)]
 
@@ -77,8 +77,8 @@ fn main() -> io::Result<()> {
     let _ = writeln!(index, "const UNCOMPRESSED_LEN: usize = {};", raw.len());
     let _ = writeln!(index, "static SLOTS: &[(u32, u32)] = &[\n{slots}];");
 
-    let compressed = weavon_buildutil::zlib(&raw)?;
-    fs::write(out.join("cold-tables.zlib"), &compressed)?;
+    let compressed = weavon_buildutil::lzma_compress(&raw)?;
+    fs::write(out.join("cold-tables.lzma"), &compressed)?;
     fs::write(out.join("cold-tables.rs"), &index)?;
     Ok(())
 }
