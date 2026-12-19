@@ -21,12 +21,14 @@ pub(super) fn merge_hits(mut hits: Vec<Hit>) -> Vec<Hit> {
     merged
 }
 
-/// Decodes each `%XX` escape of `text`. The second value gives, for each
+/// Decodes each `%XX` escape of `text`, and each `+` after the first `?`,
+/// which a URL query uses for a space. The second value gives, for each
 /// byte of the decoded text and for its end, the offset in `text`.
 /// Returns `None` when `text` has no escape. An escape that does not give
 /// UTF-8 text stays encoded unless it is ASCII.
 pub(super) fn percent_decoded(text: &str) -> Option<(String, Vec<usize>)> {
-    if !text.contains('%') {
+    let query = text.find('?').map_or(text.len(), |at| at + 1);
+    if !text.contains('%') && !text[query..].contains('+') {
         return None;
     }
     let decode = |ascii_only: bool| {
@@ -48,6 +50,10 @@ pub(super) fn percent_decoded(text: &str) -> Option<(String, Vec<usize>)> {
                     out.push(byte);
                     at += 3;
                 }
+                None if b == b'+' && at >= query => {
+                    out.push(b' ');
+                    at += 1;
+                }
                 None => {
                     out.push(b);
                     at += 1;
@@ -65,7 +71,7 @@ pub(super) fn percent_decoded(text: &str) -> Option<(String, Vec<usize>)> {
             (String::from_utf8(bytes).ok()?, origin)
         }
     };
-    (decoded.len() != text.len()).then_some((decoded, origin))
+    (decoded != text).then_some((decoded, origin))
 }
 
 /// Maps fullwidth ASCII (`U+FF01..=U+FF5E`) to ASCII (`!`..=`~`) and strips
