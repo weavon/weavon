@@ -783,7 +783,7 @@ mod tests {
         assert!(!failed, "{result}");
         let finding = &result["findings"][0];
         assert_eq!(finding["code"], "W_SHIELD_ACTIVE_CONTENT");
-        assert_eq!(finding["severity"], "warning");
+        assert_eq!(finding["severity"], "error");
         assert_eq!(
             finding["location"],
             json!({"start_line":3,"start_col":9,"end_line":3,"end_col":17})
