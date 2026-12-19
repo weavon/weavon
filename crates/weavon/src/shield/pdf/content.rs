@@ -680,7 +680,10 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         if !font.readable {
             return;
         }
-        let (decoded, widths) = font.decode(bytes);
+        let mut entries = self.document.entries.borrow_mut();
+        let (decoded, widths) = font.decode(bytes, &mut entries);
+        entries.report(self.sink, self.site);
+        drop(entries);
         let matrix = multiply(self.text_matrix, self.state.ctm);
         let origin = apply(matrix, 0.0, self.state.rise);
         let glyphs = (if font.wide {

@@ -27,7 +27,7 @@ messages! {
     PaintLimit = "The page has more paints than the scan compares, so the scan did not check which paints hide the rest of the text.";
     FormDepth = "The forms of the page nest too deep, so the scan did not read the deepest form.";
     FormLimit = "The page draws more forms than the limit, so the scan did not read the rest of the forms.";
-    FontLimit = "A font maps more character codes than the limit, so the scan did not read the rest of its map.";
+    FontLimit = "A font maps more character codes or more text than the limit, so the scan did not read the rest of its map.";
     MailLimit = "The message exceeds the limit for the number or depth of mail parts.";
     NoBoundary = "The multipart message has no boundary.";
     MailSize = "The mail part exceeds the size limit.";

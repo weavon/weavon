@@ -69,6 +69,8 @@ pub(super) struct Lexer<'a> {
     /// Tells if an array or a dictionary nests deeper than `max_depth`, so
     /// the lexer read it as `null`.
     pub(super) too_deep: bool,
+    /// The collection items and the comments that the lexer can still keep.
+    pub(super) items_left: usize,
 }
 
 pub(super) fn is_white(byte: u8) -> bool {
@@ -90,7 +92,14 @@ impl<'a> Lexer<'a> {
             max_depth,
             comments: Vec::new(),
             too_deep: false,
+            items_left: usize::MAX,
         }
+    }
+
+    fn take_item(&mut self) -> bool {
+        let keep = self.items_left > 0;
+        self.items_left = self.items_left.saturating_sub(1);
+        keep
     }
 
     fn peek(&self) -> Option<u8> {
@@ -109,7 +118,9 @@ impl<'a> Lexer<'a> {
                 {
                     self.at += 1;
                 }
-                if let Some(comment) = self.bytes.get(start..self.at) {
+                if let Some(comment) = self.bytes.get(start..self.at)
+                    && self.take_item()
+                {
                     self.comments.push((start, comment));
                 }
             } else {
@@ -293,7 +304,11 @@ impl<'a> Lexer<'a> {
                 Some(Token::Keyword("]")) if !dictionary => break,
                 Some(Token::Keyword("R")) => fold_reference(&mut items),
                 Some(Token::Keyword(_)) => {}
-                Some(Token::Object(object)) => items.push(object),
+                Some(Token::Object(object)) => {
+                    if self.take_item() {
+                        items.push(object);
+                    }
+                }
             }
         }
         if !dictionary {

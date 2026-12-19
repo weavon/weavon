@@ -182,10 +182,7 @@ impl<'a> Document<'a> {
             budget: Cell::new(limits.max_archive_size),
             older: Vec::new(),
             fonts: RefCell::default(),
-            entries: RefCell::new(font::Entries {
-                used: 0,
-                capped: false,
-            }),
+            entries: RefCell::default(),
             forms_left: Cell::new(MAX_DOCUMENT_FORMS),
             layers: layers::Layers::default(),
         };
