@@ -35,6 +35,19 @@ pub(super) fn is_plain_file_name(name: &str) -> bool {
         )
 }
 
+/// Returns `true` when the ZIP entry name `name` stays in the folder that a
+/// tool unpacks the archive to. Such a name has no `..` segment, no leading
+/// `/`, no drive letter, and no backslash, which a Windows tool reads as a
+/// separator (APPNOTE 4.4.17).
+pub fn is_relative_entry_name(name: &[u8]) -> bool {
+    !name.starts_with(b"/")
+        && !name.contains(&b'\\')
+        && name.get(1) != Some(&b':')
+        && !name
+            .split(|&byte| byte == b'/')
+            .any(|segment| segment == b"..")
+}
+
 /// Returns `true` if `segment` is a safe file or directory name for one
 /// part of a media path on each platform.
 ///

@@ -169,7 +169,17 @@ fn notion_zip_markdown_export_handles_uuids_callouts_toggles_media_and_tasks() {
 
 #[test]
 fn notion_zip_rejects_path_traversal() {
-    let evil_zip = make_zip(&[("../escape.md", b"# Evil\n")]);
+    let mut evil_zip = make_zip(&[("xx/escape.md", b"# Evil\n")]);
+    let mut at = 0;
+    while let Some(found) = evil_zip[at..]
+        .windows(12)
+        .position(|window| window == b"xx/escape.md")
+    {
+        evil_zip[at + found..at + found + 3].copy_from_slice(b"../");
+        at += found + 12;
+    }
+    let archive = weavon_archive::zip::Archive::open(&evil_zip, Default::default()).unwrap();
+    assert!(archive.contains("../escape.md"));
     let mut ctx = Context::pure().with_compat(CompatMode::Native);
     let err = read_notion(&evil_zip, &ReaderOptions::default(), &mut ctx);
     assert!(err.is_err(), "expected traversal error");

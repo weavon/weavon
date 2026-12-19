@@ -330,9 +330,37 @@ mod tests {
         let wrong = key.sign(body);
         let forged = archive("a.md", b"abc", body, key.public_key(), &wrong).expect("a ZIP");
         assert!(verify_bytes(&forged).is_none());
-        for name in ["../a.md", "..\\a.md", "C:a.md", "a/b.md", "a..md", "NUL"] {
+        for (written, name) in [
+            ("xx/a.md", "../a.md"),
+            ("xxxa.md", "..\\a.md"),
+            ("C:a.md", "C:a.md"),
+            ("a/b.md", "a/b.md"),
+            ("a..md", "a..md"),
+            ("NUL", "NUL"),
+        ] {
             let body = record(name, b"abc", &empty_report());
-            assert!(verify_bytes(&signed(name, b"abc", body.as_bytes(), &key)).is_none());
+            let signature = key.sign_with_domain(DOMAIN, body.as_bytes());
+            let mut zip = archive(
+                written,
+                b"abc",
+                body.as_bytes(),
+                key.public_key(),
+                &signature,
+            )
+            .expect("an evidence ZIP");
+            let (written, name) = (format!("source/{written}"), format!("source/{name}"));
+            let mut at = 0;
+            while let Some(found) = zip[at..]
+                .windows(written.len())
+                .position(|window| window == written.as_bytes())
+            {
+                at += found;
+                zip[at..at + name.len()].copy_from_slice(name.as_bytes());
+                at += name.len();
+            }
+            let entries = Archive::open(&zip, ArchiveLimits::default()).expect("a ZIP");
+            assert!(entries.contains(&name), "{name}");
+            assert!(verify_bytes(&zip).is_none(), "{name}");
         }
     }
 

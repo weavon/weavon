@@ -49,9 +49,9 @@ pub use context::{
     StartGuard, StartRefusal, TemplateBody, Term, Timestamp, TranslationLoader, UnixAccounts,
     UnixEntry, UnixGroup, WindowsAccount, WindowsAccounts, WindowsEntry, WindowsGrant, XmlMemory,
     canonicalize_real_path, check_address, effective_address_policy, find_on_absolute_path,
-    follow_redirects, invalid_scheme_message, is_safe_media_segment, local_resource,
-    open_regular_nofollow, read_real_file_limited, read_regular_nofollow_file, resolve_redirect,
-    resolve_resource_url, set_stream_writer, write_real_media_file,
+    follow_redirects, invalid_scheme_message, is_relative_entry_name, is_safe_media_segment,
+    local_resource, open_regular_nofollow, read_real_file_limited, read_regular_nofollow_file,
+    resolve_redirect, resolve_resource_url, set_stream_writer, write_real_media_file,
 };
 pub use control::{CancelToken, ProgressEvent, ProgressSink, Stage};
 pub use diagnostics::{

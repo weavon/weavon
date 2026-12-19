@@ -273,6 +273,13 @@ impl ArchiveWriter {
     }
 
     fn admit(&self, name: &[u8], size: u64) -> Result<u64, ArchiveError> {
+        if !weavon_core::is_relative_entry_name(name) {
+            return Err(write_error(weavon_ast::join_text!(
+                "unsafe ZIP entry name '",
+                String::from_utf8_lossy(name),
+                "': an entry name is a relative path with no .. segment and no backslash"
+            )));
+        }
         let remaining = self
             .remaining_input
             .checked_sub(size)

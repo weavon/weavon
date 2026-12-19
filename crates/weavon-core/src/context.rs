@@ -41,8 +41,9 @@ pub use access::{
 #[cfg(any(unix, windows))]
 pub use file_source::FileByteSource;
 pub use files::{
-    PureHost, canonicalize_real_path, is_safe_media_segment, open_regular_nofollow,
-    read_real_file_limited, read_regular_nofollow_file, write_real_media_file,
+    PureHost, canonicalize_real_path, is_relative_entry_name, is_safe_media_segment,
+    open_regular_nofollow, read_real_file_limited, read_regular_nofollow_file,
+    write_real_media_file,
 };
 pub use host::{
     FetchRequest, FetchResponse, Host, PathKind, PathTimes, ProcessOutput, ProcessRequest,
