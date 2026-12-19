@@ -534,6 +534,47 @@ fn fill_sets_values_that_survive_a_reopen_and_refuses_an_unknown_field() {
 }
 
 #[test]
+fn fill_draws_text_outside_winansi_in_an_embedded_font_or_refuses_it() {
+    let work = Work::new("fill-unicode");
+    let form = form_pdf(false);
+    work.write("form.pdf", &form);
+    let value = "Zo\u{eb} \u{3a9}\u{3bc}\u{3ad}\u{3b3}\u{3b1} \u{416}\u{443}\u{43a}";
+    let set = format!("name={value}");
+    work.ok(&[
+        "pdf",
+        "fill",
+        "form.pdf",
+        "--set",
+        &set,
+        "--flatten",
+        "-o",
+        "flat.pdf",
+    ]);
+    let shown = work.ok(&["flat.pdf", "-t", "plain"]);
+    assert!(shown.contains(value), "{value} is not in {shown:?}");
+
+    let no_packs = Command::new(env!("CARGO_BIN_EXE_weavon"))
+        .current_dir(&work.0)
+        .env_remove("WEAVON_COMPAT")
+        .env("XDG_DATA_HOME", &work.0)
+        .args([
+            "pdf",
+            "fill",
+            "form.pdf",
+            "--set",
+            "name=\u{65e5}\u{672c}\u{8a9e}",
+        ])
+        .args(["--flatten", "-o", "cjk.pdf"])
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&no_packs.stderr);
+    assert!(!no_packs.status.success(), "{error}");
+    assert!(error.contains("weavon setup --fonts"), "{error}");
+    assert!(!work.exists("cjk.pdf"));
+    work.untouched("form.pdf", &form);
+}
+
+#[test]
 fn fill_flatten_with_no_value_draws_the_values_that_the_form_holds() {
     let work = Work::new("flatten-only");
     let form = form_pdf(false);
