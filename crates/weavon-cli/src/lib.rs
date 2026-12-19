@@ -340,13 +340,8 @@ fn run_server(program: &str, mode: CompatMode, mut arguments: Vec<String>) -> i3
             })
         }),
         Ok(ServerCliAction::Help(_)) if json => help::json(Some("server")).map(drop),
-        Ok(ServerCliAction::Help(text)) => {
-            if mode.is_native() {
-                write_native_server_help(program)
-            } else {
-                write_stdout_text(&text)
-            }
-        }
+        Ok(ServerCliAction::Help(_)) if mode.is_native() => write_native_server_help(program),
+        Ok(ServerCliAction::Help(text)) => write_stdout_text(&text),
         // Pandoc prints the text of `pandoc --version`.
         Ok(ServerCliAction::Version(_)) => write_stdout_text(&info::version_text(
             server_program(program),
