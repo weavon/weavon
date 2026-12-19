@@ -735,8 +735,10 @@ mod tests {
     fn a_remote_extract_reads_the_main_content_of_a_page() {
         let mut context = Context::new(Box::new(PageHost));
         context.set_compat_mode(CompatMode::Native);
-        let mut load = LoadOptions::default();
-        load.main_content = true;
+        let mut load = LoadOptions {
+            main_content: true,
+            ..LoadOptions::default()
+        };
         let deadline = Instant::now() + Duration::from_secs(5);
         let url = "https://news.example/articles/current";
         let read = read_document(url, &mut load, None, deadline, false, &mut context).unwrap();
