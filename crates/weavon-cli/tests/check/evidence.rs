@@ -461,11 +461,12 @@ fn check_evidence_with_only_a_format_verifies_the_bundle_as_json() {
         text(&verified.stderr)
     );
     let report: Value = serde_json::from_slice(&verified.stdout).expect("a JSON report");
-    assert_eq!(report["bundle"], "r.zip", "{report}");
-    assert_eq!(report["verified"], true, "{report}");
-    assert_eq!(
-        report["public_key"].as_str().map(str::len),
-        Some(64),
+    assert_eq!(report[0]["code"], "W_EVIDENCE", "{report}");
+    assert_eq!(report[0]["severity"], "info", "{report}");
+    let message = report[0]["message"].as_str().unwrap_or_default();
+    let key = message.rsplit(' ').next().unwrap_or_default();
+    assert!(
+        key.len() == 64 && key.bytes().all(|byte| byte.is_ascii_hexdigit()),
         "{report}"
     );
     assert_eq!(
@@ -479,7 +480,7 @@ fn check_evidence_with_only_a_format_verifies_the_bundle_as_json() {
     let refused = work.run(&["check", "--format=json", "--evidence=changed.zip"]);
     assert_eq!(refused.status.code(), Some(1));
     let report: Value = serde_json::from_slice(&refused.stdout).expect("a JSON report");
-    assert_eq!(report["verified"], false, "{report}");
+    assert_eq!(report[0]["severity"], "error", "{report}");
 
     let missing = work.command(
         &["check", "--evidence", "new.zip", "--format", "json"],

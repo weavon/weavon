@@ -4,11 +4,13 @@ use std::path::Path;
 use weavon::ast::json::{JsonTape, JsonWriter};
 use weavon::pack::{PublicKey, Signature, SigningKey};
 use weavon::revision::Sha256Digest;
-use weavon::{DiagnosticFormat, Host, Result, WEAVON_VERSION, render_json};
+use weavon::{
+    Diagnostic, DiagnosticFormat, Host, Result, Severity, SourceMap, WEAVON_VERSION, render_json,
+};
 use weavon_archive::media::{base64_decode, base64_encode};
 use weavon_archive::zip::ArchiveWriter;
 
-use super::super::document::{note, write_output};
+use super::super::document::note;
 use super::Report;
 
 const DOMAIN: &[u8] = b"weavon.check.evidence.v1\0";
@@ -182,40 +184,32 @@ fn verify_bytes(bytes: &[u8]) -> Option<PublicKey> {
 }
 
 pub(super) fn verify(path: &str, pin: Option<&str>, format: DiagnosticFormat) -> Result<i32> {
-    if format == DiagnosticFormat::Sarif {
-        return Err(crate::opt_err(
-            "Give --format human or json to verify an evidence bundle.",
-        ));
-    }
     let bytes = weavon::read_regular_nofollow_file(Path::new(path), Some(MAX_BUNDLE))
         .map_err(|e| weavon::error::io_error(path, "readFile", &e))?;
-    let signer = verify_bytes(&bytes);
-    let (verified, message) = match (signer, pin) {
-        (None, _) => (false, "The evidence bundle is invalid or has changed."),
-        (Some(signer), Some(file)) if signer.as_bytes() != &key_bytes(file)? => {
-            (false, "The evidence signer does not match --verify-key.")
-        }
-        (Some(_), _) => (true, "The evidence bundle is intact."),
+    let (severity, message) = match (verify_bytes(&bytes), pin) {
+        (None, _) => (
+            Severity::Error,
+            "The evidence bundle is invalid or has changed.".to_owned(),
+        ),
+        (Some(signer), Some(file)) if signer.as_bytes() != &key_bytes(file)? => (
+            Severity::Error,
+            "The evidence signer does not match --verify-key.".to_owned(),
+        ),
+        (Some(signer), _) => (
+            Severity::Info,
+            format!("The evidence bundle is intact. Ed25519 public key {signer}"),
+        ),
     };
-    if format == DiagnosticFormat::Json {
-        let mut json = JsonWriter::new();
-        json.object(|out| {
-            out.field_str("bundle", path)
-                .field_bool("verified", verified);
-            if let Some(signer) = signer {
-                out.field_str("public_key", &signer.to_string());
-            }
-            out.field_str("message", message);
-        });
-        let mut text = json.into_string();
-        text.push('\n');
-        write_output(None, text.as_bytes())?;
-    } else if let (true, Some(signer)) = (verified, signer) {
-        note(&format!("{message} Ed25519 public key {signer}"));
-    } else {
-        note(message);
+    if format == DiagnosticFormat::Human {
+        note(&message);
+        return Ok(i32::from(severity == Severity::Error));
     }
-    Ok(i32::from(!verified))
+    let finding = Diagnostic::new("W_EVIDENCE", severity, message);
+    Report {
+        diagnostics: Some((vec![finding], SourceMap::new())),
+        loss: None,
+    }
+    .write(format, super::FailOn::ERROR)
 }
 
 fn temp_name(seed: &std::hash::RandomState, process: u32) -> String {
