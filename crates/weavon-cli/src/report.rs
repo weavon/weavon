@@ -68,11 +68,7 @@ impl JsonMode {
                 #[cfg(feature = "index")]
                 "index" | "grep" | "read" => Some("--json"),
                 #[cfg(feature = "server")]
-                "server" | "serve"
-                    if args
-                        .iter()
-                        .any(|arg| matches!(arg.as_str(), "--help" | "-h")) =>
-                {
+                "server" | "serve" if crate::subcommands::asks_help(&args) => {
                     return help::json(Some("server"));
                 }
                 "inspect" | "doctor" | "licenses" | "licences" => Some("--json"),

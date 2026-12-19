@@ -92,9 +92,6 @@ const EXIT_CODES: &[(&str, i32)] = &[
 
 pub(crate) fn json(topic: Option<&str>) -> Result<i32> {
     let mut w = JsonWriter::new();
-    let topic = topic.map(|word| {
-        subcommands::Subcommand::from_alias(word).map_or(word, |(command, _)| command.name())
-    });
     let mut found = topic.is_none() || topic == Some("exit-codes");
     w.object(|w| {
         w.field_usize("schema_version", 1)
@@ -108,7 +105,11 @@ pub(crate) fn json(topic: Option<&str>) -> Result<i32> {
                     }
                 });
                 if let Some(hidden) = topic
-                    .and_then(subcommands::Subcommand::from_name)
+                    .and_then(|word| {
+                        subcommands::Subcommand::from_name(word).or_else(|| {
+                            subcommands::Subcommand::from_alias(word).map(|(command, _)| command)
+                        })
+                    })
                     .filter(|_| !found)
                 {
                     found = true;

@@ -9,7 +9,7 @@ use weavon_core::{Context, ConversionLimits, FormatId};
 use super::DocumentKind;
 use super::markup::{self, TextKind};
 use super::sink::{Sink, Site};
-use crate::util::{stringify, stringify_blocks};
+use crate::util::{meta_text, stringify, stringify_blocks};
 
 pub(super) fn is_data(format: FormatId) -> bool {
     use FormatId as F;
@@ -69,15 +69,13 @@ impl Tree<'_, '_> {
 
     fn meta(&mut self, value: &MetaValue) {
         match value {
-            MetaValue::MetaString(text) => self.text(text),
-            MetaValue::MetaInlines(inlines) => {
-                self.text(&stringify(inlines));
-                query(inlines, self);
-            }
-            MetaValue::MetaBlocks(blocks) => query(blocks, self),
             MetaValue::MetaList(items) => items.iter().for_each(|item| self.meta(item)),
             MetaValue::MetaMap(map) => map.values().for_each(|item| self.meta(item)),
-            MetaValue::MetaBool(_) => {}
+            MetaValue::MetaBlocks(_) => query(value, self),
+            _ => {
+                self.text(&meta_text(value).unwrap_or_default());
+                query(value, self);
+            }
         }
     }
 

@@ -266,17 +266,21 @@ pub fn run(command: Subcommand, arguments: &[String]) -> Result<i32> {
     run_with_mode(command, arguments, crate::JsonMode::Off)
 }
 
+/// Returns whether `-h` or `--help` comes before `--`.
+pub(crate) fn asks_help(arguments: &[String]) -> bool {
+    arguments
+        .iter()
+        .take_while(|arg| *arg != "--")
+        .any(|arg| arg == "-h" || arg == "--help")
+}
+
 pub(crate) fn run_with_mode(
     command: Subcommand,
     arguments: &[String],
     json: crate::JsonMode,
 ) -> Result<i32> {
     let job = index::option_job(command, arguments);
-    let help = arguments
-        .iter()
-        .take_while(|arg| *arg != "--")
-        .any(|arg| arg == "-h" || arg == "--help");
-    if help {
+    if asks_help(arguments) {
         if json == crate::JsonMode::Output {
             return crate::help::json(Some(command.name()));
         }
