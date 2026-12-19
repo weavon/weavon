@@ -110,6 +110,7 @@ impl TokenType {
     /// use weavon_highlight_core::TokenType;
     /// assert_eq!(TokenType::DecVal.name(), "DecVal");
     /// ```
+    #[inline(never)]
     pub fn name(self) -> &'static str {
         match self {
             TokenType::Keyword => "Keyword",
