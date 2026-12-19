@@ -9,6 +9,20 @@ API, and the steps that reproduce the problem. Remove credentials and private
 data from attachments. Keep the report private while the maintainers assess
 it.
 
+## Commands in comments
+
+The maintainers never ask you to run a remote script from an issue, a pull
+request, or a discussion. Do not run a command from a comment that downloads
+and runs code, for example `irm URL | iex` or `curl URL | sh`. Install Weavon
+only with the commands in the [Quick install](README.md#quick-install)
+section of the README.
+
+The workflow `.github/workflows/community-safety-guard.yml` deletes such a
+comment when the author is new to the project. The workflow cannot find each
+harmful comment. If you see one, use **Report content** in the menu of the
+comment. If you ran such a command, disconnect the computer from the network,
+scan it for malware, and change your passwords from a different computer.
+
 ## Response times
 
 The maintainers answer a private report in these times. Each time is in
