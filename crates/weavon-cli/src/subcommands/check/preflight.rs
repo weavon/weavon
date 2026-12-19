@@ -292,42 +292,21 @@ fn save(
     if replaces_input(&out) || findings.is_some() && replaces_input(&sidecar) {
         return Err(opt_err("The output would replace the input.").into());
     }
+    let written = if findings.is_some() { 2 } else { 1 };
+    if let Some(path) = [&out, &sidecar]
+        .into_iter()
+        .take(written)
+        .find(|path| fresh && Path::new(path).symlink_metadata().is_ok())
+    {
+        return Err(crate::opt_err_fmt(format_args!(
+            "{path} exists. Delete it or give --overlay a new name."
+        ))
+        .into());
+    }
     let bytes = weavon_vector::encode_png(image).map_err(|_| limit())?;
-    let write: fn(&str, &[u8]) -> CliResult<()> = if fresh { create } else { replace };
-    write(&out, &bytes)?;
+    crate::convert::replace_atomically(&out, &bytes)?;
     if let Some(items) = findings {
-        write(&sidecar, json(items).as_bytes())?;
+        crate::convert::replace_atomically(&sidecar, json(items).as_bytes())?;
     }
     Ok(())
-}
-
-fn replace(path: &str, bytes: &[u8]) -> CliResult<()> {
-    Ok(crate::convert::replace_atomically(path, bytes)?)
-}
-
-fn create(path: &str, bytes: &[u8]) -> CliResult<()> {
-    let path = Path::new(path);
-    if let Some(parent) = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-    {
-        std::fs::create_dir_all(parent).map_err(|error| {
-            weavon::error::io_error(&parent.to_string_lossy(), "createDirectory", &error)
-        })?;
-    }
-    let shown = path.to_string_lossy();
-    let mut file = std::fs::File::create_new(path).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::AlreadyExists {
-            crate::opt_err_fmt(format_args!(
-                "{shown} exists. Delete it or give --overlay a new name."
-            ))
-        } else {
-            weavon::error::io_error(&shown, "write overlay", &error)
-        }
-    })?;
-    std::io::Write::write_all(&mut file, bytes).map_err(|error| {
-        drop(file);
-        let _ = std::fs::remove_file(path);
-        weavon::error::io_error(&shown, "write overlay", &error).into()
-    })
 }

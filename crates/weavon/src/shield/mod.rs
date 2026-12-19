@@ -475,7 +475,17 @@ fn read(sink: &mut Sink<'_>, bytes: &[u8], kind: DocumentKind, site: &Site, offs
         DocumentKind::Pdf => pdf::scan(sink, bytes),
         DocumentKind::Package => office::scan(sink, bytes),
         DocumentKind::Mail => mail::scan(sink, bytes, offset),
-        DocumentKind::Data(format) => data::scan(sink, bytes, format),
+        DocumentKind::Data(format) => {
+            if !data::scan(sink, bytes, format) {
+                read(
+                    sink,
+                    bytes,
+                    DocumentKind::Text(TextKind::Plain),
+                    site,
+                    offset,
+                );
+            }
+        }
         DocumentKind::Text(text_kind) => {
             let text = decode_lossy(bytes);
             let base = match offset {

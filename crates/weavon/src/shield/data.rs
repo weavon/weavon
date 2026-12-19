@@ -19,7 +19,8 @@ pub(super) fn is_data(format: FormatId) -> bool {
     )
 }
 
-pub(super) fn scan(sink: &mut Sink<'_>, bytes: &[u8], format: FormatId) {
+/// Returns `false` when the reader refuses the input.
+pub(super) fn scan(sink: &mut Sink<'_>, bytes: &[u8], format: FormatId) -> bool {
     let mut context = Context::pure();
     context.set_conversion_limits(ConversionLimits::restricted());
     let read = crate::pipeline::read_bytes(
@@ -31,11 +32,14 @@ pub(super) fn scan(sink: &mut Sink<'_>, bytes: &[u8], format: FormatId) {
         &mut context,
     );
     match read {
-        Ok(read) => Tree {
-            sink,
-            tsv: format == FormatId::Tsv,
+        Ok(read) => {
+            Tree {
+                sink,
+                tsv: format == FormatId::Tsv,
+            }
+            .document(&read.document);
+            true
         }
-        .document(&read.document),
         Err(_) => {
             sink.incomplete(
                 &Site::default(),
@@ -45,8 +49,7 @@ pub(super) fn scan(sink: &mut Sink<'_>, bytes: &[u8], format: FormatId) {
                     ", so it read the input as plain text."
                 ),
             );
-            let text = super::decode_lossy(bytes);
-            markup::scan(sink, &text, TextKind::Plain, &Site::span(0, text.len()));
+            false
         }
     }
 }
