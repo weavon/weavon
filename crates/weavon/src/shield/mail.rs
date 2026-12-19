@@ -193,38 +193,19 @@ fn strip_header_comments(value: &str) -> String {
     let mut in_quotes = false;
     let mut escaped = false;
     for c in value.chars() {
-        if escaped {
-            escaped = false;
-            if depth == 0 {
-                out.push(c);
-            }
-            continue;
-        }
-        if c == '\\' {
-            escaped = true;
-            if depth == 0 {
-                out.push(c);
-            }
-            continue;
-        }
-        if depth == 0 && c == '"' {
-            in_quotes = !in_quotes;
-            out.push(c);
-            continue;
-        }
-        if !in_quotes {
-            if c == '(' {
-                depth += 1;
-                continue;
-            }
-            if c == ')' && depth > 0 {
+        let literal = escaped;
+        escaped = c == '\\' && !literal;
+        match c {
+            '(' if !literal && !in_quotes => depth += 1,
+            ')' if !literal && !in_quotes && depth > 0 => {
                 depth -= 1;
                 out.push(' ');
-                continue;
             }
-        }
-        if depth == 0 {
-            out.push(c);
+            _ if depth > 0 => {}
+            _ => {
+                in_quotes ^= c == '"' && !literal;
+                out.push(c);
+            }
         }
     }
     out
@@ -378,8 +359,7 @@ impl Reader<'_, '_> {
         let limits = &self.sink.options.limits;
         if place.depth > limits.max_nesting_depth.min(64) || self.parts > limits.max_archive_entries
         {
-            self.sink
-                .incomplete(&site, Message::MailLimit.text().to_owned());
+            self.sink.note(&site, Message::MailLimit);
             return None;
         }
         let entity = parse(bytes);
@@ -401,10 +381,8 @@ impl Reader<'_, '_> {
             }
         }
         if variants.len() > 4 {
-            self.sink.incomplete(
-                &site,
-                crate::shield::Message::ContentTypeLimit.text().to_owned(),
-            );
+            self.sink
+                .note(&site, crate::shield::Message::ContentTypeLimit);
             variants.truncate(4);
         }
         let mut decoded_body: Option<Cow<'_, [u8]>> = None;
@@ -415,13 +393,10 @@ impl Reader<'_, '_> {
                 let boundary = parameter(&header, "boundary");
                 if let Some(boundary) = boundary.filter(|value| !value.is_empty()) {
                     let blocks = self.multipart(entity.body, offset, boundary, sub, place, compare);
-                    if first_blocks.is_none() {
-                        first_blocks = blocks;
-                    }
+                    first_blocks = first_blocks.or(blocks);
                     continue;
                 }
-                self.sink
-                    .incomplete(&site, Message::NoBoundary.text().to_owned());
+                self.sink.note(&site, Message::NoBoundary);
                 continue;
             }
             if matches!(main, "image" | "audio" | "video" | "font") && kind != "image/svg+xml" {
@@ -432,14 +407,12 @@ impl Reader<'_, '_> {
                 if size > self.sink.options.limits.max_resource_size
                     || size > self.sink.decoded_left
                 {
-                    self.sink
-                        .incomplete(&site, Message::MailSize.text().to_owned());
+                    self.sink.note(&site, Message::MailSize);
                     return first_blocks;
                 }
                 self.sink.decoded_left -= size;
                 let Some(body) = entity.decoded() else {
-                    self.sink
-                        .incomplete(&site, Message::MailEncoding.text().to_owned());
+                    self.sink.note(&site, Message::MailEncoding);
                     return first_blocks;
                 };
                 decoded_body = Some(body);
@@ -478,9 +451,7 @@ impl Reader<'_, '_> {
                     None
                 }
             };
-            if first_blocks.is_none() {
-                first_blocks = blocks;
-            }
+            first_blocks = first_blocks.or(blocks);
         }
         first_blocks
     }
@@ -518,13 +489,11 @@ impl Reader<'_, '_> {
                 );
                 if let Some(text) = self.entity(body.at(start..at), &child, alternative || compare)
                 {
-                    if alternative {
-                        if let Some((path, other)) = &previous {
-                            self.difference(path, other, &text);
-                            self.difference(&child.path, &text, other);
-                        }
-                        previous = Some((child.path, text));
-                    } else if previous.is_none() {
+                    if alternative && let Some((path, other)) = &previous {
+                        self.difference(path, other, &text);
+                        self.difference(&child.path, &text, other);
+                    }
+                    if alternative || previous.is_none() {
                         previous = Some((child.path, text));
                     }
                 }
@@ -538,8 +507,7 @@ impl Reader<'_, '_> {
             }
             number += 1;
         }
-        self.sink
-            .incomplete(&site, Message::NoClosingBoundary.text().to_owned());
+        self.sink.note(&site, Message::NoClosingBoundary);
         None
     }
 

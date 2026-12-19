@@ -6,6 +6,6 @@
 ### Fixed
 
 - The injection check finds an instruction in a hidden channel when it is written with spaced letters, split by hyphens, in ROT13 or reversed.
-- The injection check gives a note for text that CSS hides from a person, and a warning for a visible sentence that starts by telling an AI model to ignore its instructions.
+- The injection check gives a warning for a visible sentence that starts by telling an AI model to ignore its instructions.
 - The injection check finds a visible instruction that puts private data in the address of a Markdown image.
 - A finding message no longer ends with two periods when the excerpt ends with a period.

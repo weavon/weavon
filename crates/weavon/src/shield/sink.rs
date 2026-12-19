@@ -77,8 +77,42 @@ impl<'a> Sink<'a> {
 
     #[cold]
     #[inline(never)]
+    pub(super) fn active(
+        &mut self,
+        rule: Rule,
+        site: &Site,
+        snippet: &str,
+        message: super::Message,
+    ) {
+        self.push(
+            rule,
+            ShieldSeverity::High,
+            site,
+            snippet,
+            message.text().to_owned(),
+        );
+    }
+
+    #[cold]
+    #[inline(never)]
     pub(crate) fn incomplete(&mut self, site: &Site, message: String) {
         self.push(rules::INCOMPLETE, ShieldSeverity::Low, site, "", message);
+    }
+
+    /// Reports that the scan could not do `what`, because of `error`.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn failed(&mut self, site: &Site, what: &str, error: &dyn std::fmt::Display) {
+        self.incomplete(
+            site,
+            weavon_ast::join_text!("The scan could not ", what, ", because ", error, "."),
+        );
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn note(&mut self, site: &Site, message: super::Message) {
+        self.incomplete(site, message.text().to_owned());
     }
 
     fn admit(

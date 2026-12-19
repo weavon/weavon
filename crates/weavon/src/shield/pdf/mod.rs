@@ -20,6 +20,7 @@ use lex::{
     text_string,
 };
 
+use super::cache::Cache;
 use super::markup;
 use super::rules::{self, Rule};
 use super::{ShieldSeverity, Sink, Site, find};
@@ -112,7 +113,7 @@ struct Document<'a> {
     too_deep: bool,
     max_stream: u64,
     budget: Cell<u64>,
-    fonts: RefCell<HashMap<u32, Rc<font::Font>>>,
+    fonts: RefCell<Cache<Rc<font::Font>>>,
     entries: RefCell<font::Entries>,
     forms_left: Cell<usize>,
     layers: layers::Layers,
@@ -144,7 +145,7 @@ pub(super) fn scan_depth(
     };
     document.walk(sink);
     if document.trailer("Encrypt").is_some() {
-        sink.incomplete(&Site::default(), Message::Encrypted.text().to_owned());
+        sink.note(&Site::default(), Message::Encrypted);
     } else {
         document.information(sink);
         xmp::scan_metadata(&document, sink, depth);
@@ -163,7 +164,7 @@ pub(super) fn scan_depth(
 impl<'a> Document<'a> {
     fn direct(sink: &mut Sink<'_>, bytes: &'a [u8]) -> Option<Self> {
         if find(bytes.get(..1024).unwrap_or(bytes), b"%PDF-").is_none() {
-            sink.incomplete(&Site::default(), Message::NoPdfHeader.text().to_owned());
+            sink.note(&Site::default(), Message::NoPdfHeader);
             return None;
         }
         let limits = &sink.options.limits;
@@ -180,7 +181,7 @@ impl<'a> Document<'a> {
             max_stream: limits.max_resource_size,
             budget: Cell::new(limits.max_archive_size),
             older: Vec::new(),
-            fonts: RefCell::new(HashMap::new()),
+            fonts: RefCell::default(),
             entries: RefCell::new(font::Entries {
                 used: 0,
                 capped: false,
@@ -233,7 +234,7 @@ impl<'a> Document<'a> {
             lines.skip_to(end);
         }
         if document.revisions.is_empty() {
-            sink.incomplete(&Site::default(), Message::NoObjects.text().to_owned());
+            sink.note(&Site::default(), Message::NoObjects);
             return None;
         }
         Some(document)
@@ -266,7 +267,7 @@ impl<'a> Document<'a> {
         xref::apply(&mut document, sink, direct_replacements);
         document.layers = layers::Layers::read(&document);
         if document.too_deep {
-            sink.incomplete(&Site::default(), Message::ObjectDepth.text().to_owned());
+            sink.note(&Site::default(), Message::ObjectDepth);
         }
         Some(document)
     }
@@ -280,11 +281,7 @@ impl<'a> Document<'a> {
             let Some(Object::Ref(_)) = get(dict, "Length") else {
                 continue;
             };
-            let Some(length) = self
-                .value(dict, "Length")
-                .and_then(Object::number)
-                .and_then(lex::whole)
-            else {
+            let Some(length) = self.whole(dict, "Length") else {
                 continue;
             };
             let new_end = start.saturating_add(length);
@@ -341,7 +338,7 @@ impl<'a> Document<'a> {
                 break;
             }
             if let Some(dict) = revision.object.dict()
-                && self.value(dict, "Type").and_then(Object::name) == Some("XRef")
+                && self.name(dict, "Type") == Some("XRef")
                 && let Some(value) = get(dict, key)
             {
                 return Some(value);
@@ -364,26 +361,17 @@ impl<'a> Document<'a> {
                 ..
             } = *self.revisions.at(index);
             let Some(dict) = object.dict() else { continue };
-            if self.value(dict, "Type").and_then(Object::name) != Some("ObjStm") {
+            if self.name(dict, "Type") != Some("ObjStm") {
                 continue;
             }
             let site = object_site(stm_number);
             let Some(data) = self.stream_data(sink, object, &site) else {
                 continue;
             };
-            let count = self
-                .value(dict, "N")
-                .and_then(Object::number)
-                .and_then(lex::whole);
-            let first = self
-                .value(dict, "First")
-                .and_then(Object::number)
-                .and_then(lex::whole);
+            let count = self.whole(dict, "N");
+            let first = self.whole(dict, "First");
             let (Some(count), Some(first)) = (count, first) else {
-                sink.incomplete(
-                    &site,
-                    crate::shield::Message::ObjectStreamHeader.text().to_owned(),
-                );
+                sink.note(&site, crate::shield::Message::ObjectStreamHeader);
                 continue;
             };
             let mut header = Lexer::new(&data, 0, self.max_depth);
@@ -449,16 +437,33 @@ impl<'a> Document<'a> {
         get(dict, key).map(|value| self.resolve(value))
     }
 
+    #[inline(never)]
+    fn name<'o>(&'o self, dict: &'o Dict, key: &str) -> Option<&'o str> {
+        self.value(dict, key).and_then(Object::name)
+    }
+
+    #[inline(never)]
+    fn whole(&self, dict: &Dict, key: &str) -> Option<usize> {
+        self.value(dict, key)
+            .and_then(Object::number)
+            .and_then(lex::whole)
+    }
+
+    /// Returns the items of an array value, or the value as the only item.
+    #[inline(never)]
+    fn items<'o>(&'o self, dict: &'o Dict, key: &str) -> &'o [Object] {
+        match self.value(dict, key) {
+            Some(Object::Array(items)) => items,
+            Some(value) => std::slice::from_ref(value),
+            None => &[],
+        }
+    }
+
     fn stream_data(&self, sink: &mut Sink<'_>, object: &Object, site: &Site) -> Option<Vec<u8>> {
         let Object::Stream(dict, start, end) = self.resolve(object) else {
             return None;
         };
         let mut data = self.bytes.get(*start..*end).unwrap_or(&[]).to_vec();
-        let filters = match self.value(dict, "Filter") {
-            Some(Object::Array(names)) => names.as_slice(),
-            Some(name @ Object::Name(_)) => std::slice::from_ref(name),
-            _ => &[],
-        };
         let parms = self
             .value(dict, "DecodeParms")
             .and_then(|parameters| match parameters {
@@ -477,70 +482,56 @@ impl<'a> Document<'a> {
             .then(|| parameter("Columns", 1).saturating_mul(parameter("Colors", 1)))
             .filter(|&stride| stride > 0);
         if predictor > 1 && png_stride.is_none() {
-            sink.incomplete(site, Message::Predictor.text().to_owned());
+            sink.note(site, Message::Predictor);
             return None;
         }
-        for name in filters.iter().filter_map(|item| self.resolve(item).name()) {
-            match filter::decode(name, &data, self.max_stream) {
-                Ok(decoded) => data = decoded,
-                Err(error) => {
-                    sink.incomplete(
-                        site,
-                        weavon_ast::join_text!(
-                            "The scan could not decode the stream, because ",
-                            error,
-                            "."
-                        ),
-                    );
-                    return None;
-                }
+        let mut decode = || {
+            for name in self
+                .items(dict, "Filter")
+                .iter()
+                .filter_map(|item| self.resolve(item).name())
+            {
+                data = filter::decode(name, &data, self.max_stream)?;
             }
-        }
-        if let Some(stride) = png_stride {
-            match filter::unpredict_png(&data, stride, self.max_stream) {
-                Ok(decoded) => data = decoded,
-                Err(error) => {
-                    sink.incomplete(
-                        site,
-                        format!("The scan could not decode the stream, because {error}."),
-                    );
-                    return None;
-                }
+            if let Some(stride) = png_stride {
+                data = filter::unpredict_png(&data, stride, self.max_stream)?;
             }
+            Ok::<_, filter::FilterError>(())
+        };
+        if let Err(error) = decode() {
+            sink.failed(site, "decode the stream", &error);
+            return None;
         }
         let size = u64::try_from(data.len()).unwrap_or(u64::MAX);
         if size > self.budget.get() {
-            sink.incomplete(site, Message::StreamLimit.text().to_owned());
+            sink.note(site, Message::StreamLimit);
             return None;
         }
         self.budget.set(self.budget.get() - size);
         Some(data)
     }
 
-    fn dictionaries(&self) -> impl Iterator<Item = (u32, &Object, &Dict)> {
-        self.order
-            .iter()
-            .map(|(_, index)| index)
-            .chain(&self.older)
-            .flat_map(|&index| {
-                let Revision {
-                    number, ref object, ..
-                } = *self.revisions.at(index);
-                let mut stack = vec![object];
-                std::iter::from_fn(move || {
-                    while let Some(object) = stack.pop() {
-                        match object {
-                            Object::Dict(dict) | Object::Stream(dict, _, _) => {
-                                stack.extend(dict.iter().map(|(_, value)| value));
-                                return Some((number, object, dict));
-                            }
-                            Object::Array(items) => stack.extend(items),
-                            _ => {}
-                        }
+    #[inline(never)]
+    fn dictionaries(&self) -> Vec<(u32, &Object, &Dict)> {
+        let mut found = Vec::new();
+        let mut stack = Vec::new();
+        for &index in self.order.iter().map(|(_, index)| index).chain(&self.older) {
+            let Revision {
+                number, ref object, ..
+            } = *self.revisions.at(index);
+            stack.push(object);
+            while let Some(object) = stack.pop() {
+                match object {
+                    Object::Dict(dict) | Object::Stream(dict, _, _) => {
+                        stack.extend(dict.iter().map(|(_, value)| value));
+                        found.push((number, object, dict));
                     }
-                    None
-                })
-            })
+                    Object::Array(items) => stack.extend(items),
+                    _ => {}
+                }
+            }
+        }
+        found
     }
 
     fn walk(&self, sink: &mut Sink<'_>) {
@@ -550,7 +541,7 @@ impl<'a> Document<'a> {
     }
 
     fn dictionary(&self, sink: &mut Sink<'_>, site: &Site, dict: &Dict) {
-        let action = self.value(dict, "S").and_then(Object::name);
+        let action = self.name(dict, "S");
         let script = self.value(dict, "JS");
         let kind = match script {
             Some(_) => Some("JavaScript"),
@@ -583,29 +574,48 @@ impl<'a> Document<'a> {
         {
             let uri = text_string(uri);
             if markup::is_active_url(&uri) {
-                sink.push(
+                sink.active(
                     rules::PDF_ACTIVE,
-                    ShieldSeverity::High,
                     site,
                     &uri,
-                    Message::ActiveLink.text().to_owned(),
+                    crate::shield::Message::ActiveLink,
                 );
             }
             if markup::exfil_url(&uri) {
-                sink.push(
+                sink.active(
                     rules::EXFIL_LINK,
-                    ShieldSeverity::High,
                     site,
                     &uri,
-                    crate::shield::Message::PdfLinkData.text().to_owned(),
+                    crate::shield::Message::PdfLinkData,
                 );
             }
         }
-        for key in ["Alt", "ActualText", "E", "TU"] {
-            if let Some(Object::String(value)) = self.value(dict, key) {
-                check(sink, rules::PDF_ATTR, site, &text_string(value));
-            }
+        self.check_keys(sink, rules::PDF_ATTR, site, dict, "Alt ActualText E TU");
+    }
+
+    #[inline(never)]
+    fn check_string(&self, sink: &mut Sink<'_>, rule: Rule, site: &Site, value: &Object) {
+        if let Object::String(bytes) = self.resolve(value) {
+            check(sink, rule, site, &text_string(bytes));
         }
+    }
+
+    #[inline(never)]
+    fn check_keys(&self, sink: &mut Sink<'_>, rule: Rule, site: &Site, dict: &Dict, keys: &str) {
+        for value in keys.split(' ').filter_map(|key| get(dict, key)) {
+            self.check_string(sink, rule, site, value);
+        }
+    }
+
+    /// Returns the numbers of an array value.
+    #[inline(never)]
+    fn numbers(&self, dict: &Dict, key: &str) -> Vec<f64> {
+        self.value(dict, key)
+            .and_then(Object::array)
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(|item| self.resolve(item).number())
+            .collect()
     }
 
     /// Reads the values of the interactive form fields (ISO 32000-1, clause
@@ -620,18 +630,8 @@ impl<'a> Document<'a> {
             }
             let site = object_site(number);
             for key in ["V", "DV"] {
-                match self.value(dict, key) {
-                    Some(Object::String(value)) => {
-                        check(sink, rules::PDF_COMMENT, &site, &text_string(value));
-                    }
-                    Some(Object::Array(values)) => {
-                        for value in values {
-                            if let Object::String(value) = self.resolve(value) {
-                                check(sink, rules::PDF_COMMENT, &site, &text_string(value));
-                            }
-                        }
-                    }
-                    _ => {}
+                for value in self.items(dict, key) {
+                    self.check_string(sink, rules::PDF_COMMENT, &site, value);
                 }
             }
         }
@@ -644,9 +644,7 @@ impl<'a> Document<'a> {
         };
         let mut scan_dict = |dict: &Dict| {
             for (_, value) in dict {
-                if let Object::String(bytes) = self.resolve(value) {
-                    check(sink, rules::PDF_META, &site, &text_string(bytes));
-                }
+                self.check_string(sink, rules::PDF_META, &site, value);
             }
         };
         if let Some(info) = self.resolve_dict(Some(info_ref)) {
@@ -674,8 +672,8 @@ impl<'a> Document<'a> {
             let Object::Stream(dict, start, end) = object else {
                 continue;
             };
-            let kind = self.value(dict, "Type").and_then(Object::name);
-            let subtype = self.value(dict, "Subtype").and_then(Object::name);
+            let kind = self.name(dict, "Type");
+            let subtype = self.name(dict, "Subtype");
             if kind.is_some_and(|kind| kind != "XObject")
                 || subtype.is_some_and(|subtype| subtype != "Form")
             {
@@ -686,8 +684,9 @@ impl<'a> Document<'a> {
                 continue;
             }
             let site = object_site(number);
-            let text = content::loose_text(self, sink, object, &site);
-            check(sink, rules::PDF_INVISIBLE, &site, &text);
+            if let Some(text) = content::loose_text(self, sink, object, &site) {
+                check(sink, rules::PDF_INVISIBLE, &site, &text);
+            }
         }
     }
 
@@ -731,6 +730,13 @@ impl<'a> Document<'a> {
         }
     }
 
+    fn rect(&self, dict: &Dict, key: &str) -> Option<[f64; 4]> {
+        let &[x1, y1, x2, y2] = self.numbers(dict, key).as_slice() else {
+            return None;
+        };
+        Some([x1.min(x2), y1.min(y2), x1.max(x2), y1.max(y2)])
+    }
+
     fn catalog(&self) -> Option<&Dict> {
         self.resolve_dict(self.trailer("Root")).or_else(|| {
             self.order
@@ -757,10 +763,10 @@ impl<'a> Document<'a> {
             );
         }
         if too_deep {
-            sink.incomplete(&Site::default(), Message::PageDepth.text().to_owned());
+            sink.note(&Site::default(), Message::PageDepth);
         }
         if pages.is_empty() {
-            sink.incomplete(&Site::default(), Message::NoPages.text().to_owned());
+            sink.note(&Site::default(), Message::NoPages);
             return;
         }
         for (index, page) in pages.iter().enumerate() {
@@ -776,7 +782,7 @@ impl<'a> Document<'a> {
         node: &'d Object,
         inherited: Inherited<'d>,
         depth: usize,
-        seen: &mut HashSet<u32>,
+        seen: &mut HashSet<usize>,
         pages: &mut Vec<Page<'d>>,
         too_deep: &mut bool,
     ) {
@@ -788,15 +794,15 @@ impl<'a> Document<'a> {
             *too_deep = true;
             return;
         }
-        if number != 0 && !seen.insert(number) {
+        if number != 0 && !seen.insert(number as usize) {
             return;
         }
         let Some(dict) = self.resolve(node).dict() else {
             return;
         };
         let inherited = Inherited {
-            media_box: rect(self, get(dict, "MediaBox")).or(inherited.media_box),
-            crop_box: rect(self, get(dict, "CropBox")).or(inherited.crop_box),
+            media_box: self.rect(dict, "MediaBox").or(inherited.media_box),
+            crop_box: self.rect(dict, "CropBox").or(inherited.crop_box),
             resources: get(dict, "Resources")
                 .map(|resources| self.resolve(resources))
                 .or(inherited.resources),
@@ -831,17 +837,10 @@ impl<'a> Document<'a> {
             let Some(dict) = self.resolve(annotation).dict() else {
                 continue;
             };
-            for key in ["Contents", "RC", "Subj"] {
-                if let Some(Object::String(value)) = self.value(dict, key) {
-                    check(sink, rules::PDF_COMMENT, site, &text_string(value));
-                }
-            }
-            let flags = self
-                .value(dict, "F")
-                .and_then(Object::number)
-                .and_then(lex::whole)
-                .unwrap_or(0);
-            let tiny = rect(self, get(dict, "Rect"))
+            self.check_keys(sink, rules::PDF_COMMENT, site, dict, "Contents RC Subj");
+            let flags = self.whole(dict, "F").unwrap_or(0);
+            let tiny = self
+                .rect(dict, "Rect")
                 .is_none_or(|[x1, y1, x2, y2]| x2 - x1 < 1.0 || y2 - y1 < 1.0);
             let hidden = flags & (ANNOTATION_HIDDEN | ANNOTATION_NO_VIEW) != 0
                 || tiny
@@ -859,7 +858,9 @@ impl<'a> Document<'a> {
                     _ => Vec::new(),
                 };
                 for form in forms {
-                    let text = content::form_text(self, sink, form, page, site);
+                    let Some(text) = content::form_text(self, sink, form, page, site) else {
+                        continue;
+                    };
                     if hidden || key != "N" {
                         check(
                             sink,
@@ -896,18 +897,6 @@ impl Page<'_> {
     fn contents(&self) -> Option<&Object> {
         get(self.dict, "Contents")
     }
-}
-
-fn rect(document: &Document<'_>, object: Option<&Object>) -> Option<[f64; 4]> {
-    let items = document.resolve(object?).array()?;
-    let values: Vec<f64> = items
-        .iter()
-        .filter_map(|item| document.resolve(item).number())
-        .collect();
-    let [x1, y1, x2, y2] = values.as_slice() else {
-        return None;
-    };
-    Some([x1.min(*x2), y1.min(*y2), x1.max(*x2), y1.max(*y2)])
 }
 
 fn check(sink: &mut Sink<'_>, rule: Rule, site: &Site, text: &str) {

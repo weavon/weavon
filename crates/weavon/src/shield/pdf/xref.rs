@@ -203,7 +203,7 @@ fn read_stream(
     let Object::Stream(ref dict, _, _) = object else {
         return false;
     };
-    if document.value(dict, "Type").and_then(Object::name) != Some("XRef") {
+    if document.name(dict, "Type") != Some("XRef") {
         return false;
     }
     push_followups(document, dict, stack);
@@ -225,11 +225,7 @@ fn read_stream(
     if row_len == 0 || w0 > 8 || w1 > 8 || w2 > 8 {
         return false;
     }
-    let size = document
-        .value(dict, "Size")
-        .and_then(Object::number)
-        .and_then(whole)
-        .unwrap_or(0);
+    let size = document.whole(dict, "Size").unwrap_or(0);
     let mut ranges: Vec<(usize, usize)> = Vec::new();
     match document.value(dict, "Index").and_then(Object::array) {
         Some(items) => {
@@ -290,10 +286,7 @@ fn read_stream(
 fn push_followups(document: &Document<'_>, dict: &Dict, stack: &mut Vec<usize>) {
     // XRefStm supplements the current section and takes precedence over Prev (ISO 32000-1, clause 7.5.8.4).
     for key in ["Prev", "XRefStm"] {
-        if let Some(offset) = document
-            .value(dict, key)
-            .and_then(Object::number)
-            .and_then(whole)
+        if let Some(offset) = document.whole(dict, key)
             && offset < document.bytes.len()
         {
             stack.push(offset);
@@ -317,11 +310,9 @@ pub(super) fn apply(document: &mut Document<'_>, sink: &mut Sink<'_>, direct_rep
             .iter()
             .any(|&index| matches!(document.revisions.at(index).object, Object::Dict(_)));
         if ambiguous_dict {
-            sink.incomplete(
+            sink.note(
                 &Site::default(),
-                crate::shield::Message::AmbiguousDictionary
-                    .text()
-                    .to_owned(),
+                crate::shield::Message::AmbiguousDictionary,
             );
         }
         return;
@@ -391,10 +382,7 @@ pub(super) fn apply(document: &mut Document<'_>, sink: &mut Sink<'_>, direct_rep
     }
     document.order_objects();
     if table.corrupt && !document.older.is_empty() {
-        sink.incomplete(
-            &Site::default(),
-            crate::shield::Message::CorruptXref.text().to_owned(),
-        );
+        sink.note(&Site::default(), crate::shield::Message::CorruptXref);
     }
 }
 

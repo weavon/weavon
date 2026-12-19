@@ -181,10 +181,8 @@ impl Reader<'_, '_, '_, '_> {
                     if self.stack.len() >= self.sink.options.limits.max_nesting_depth {
                         if !self.too_deep {
                             self.too_deep = true;
-                            self.sink.incomplete(
-                                &self.base.sub(at, at + 1),
-                                Message::RtfDepth.text().to_owned(),
-                            );
+                            self.sink
+                                .note(&self.base.sub(at, at + 1), Message::RtfDepth);
                         }
                     } else {
                         self.stack.push(self.state);
@@ -335,10 +333,7 @@ impl Reader<'_, '_, '_, '_> {
                 self.state.destination = Destination::Skip;
                 if !self.has_object {
                     self.has_object = true;
-                    self.sink.incomplete(
-                        &self.base.sub(at, end),
-                        Message::RtfObject.text().to_owned(),
-                    );
+                    self.sink.note(&self.base.sub(at, end), Message::RtfObject);
                 }
             }
             _ if SKIP.contains(name) => self.state.destination = Destination::Skip,

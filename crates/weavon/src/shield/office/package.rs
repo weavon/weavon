@@ -60,14 +60,7 @@ impl<'a> Package<'a> {
         match self.archive.read(name) {
             Ok(bytes) => bytes,
             Err(error) => {
-                sink.incomplete(
-                    &Site::part(name),
-                    weavon_ast::join_text!(
-                        "The scan could not read the part, because ",
-                        error,
-                        "."
-                    ),
-                );
+                sink.failed(&Site::part(name), "read the part", &error);
                 None
             }
         }
@@ -84,14 +77,7 @@ impl<'a> Package<'a> {
         match budget.parse(text.trim_start_matches('\u{FEFF}'), XmlOptions::default()) {
             Ok(doc) => Some(doc.root),
             Err(error) => {
-                sink.incomplete(
-                    &Site::part(name),
-                    weavon_ast::join_text!(
-                        "The scan could not parse the XML of the part, because ",
-                        error,
-                        "."
-                    ),
-                );
+                sink.failed(&Site::part(name), "parse the XML of the part", &error);
                 None
             }
         }
@@ -179,20 +165,23 @@ pub(super) fn first_part(
     main: &str,
     kind: &str,
     usual: &str,
-) -> Option<String> {
+) -> Option<(String, XmlElement)> {
     let mut names = related(sink, package, main, &[kind]);
     names.push(usual.to_owned());
-    names
+    let name = names
         .iter()
-        .find_map(|name| package.entry(name).map(str::to_owned))
+        .find_map(|name| package.entry(name).map(str::to_owned))?;
+    let root = package.xml(sink, &name)?;
+    Some((name, root))
 }
 
 /// Adds each name of `more` that `parts` does not hold yet, without regard to
 /// ASCII case.
-pub(super) fn union(parts: &mut Vec<String>, more: Vec<String>) {
+#[inline(never)]
+pub(super) fn union(parts: &mut Vec<String>, more: &[&str]) {
     for name in more {
-        if !parts.iter().any(|part| part.eq_ignore_ascii_case(&name)) {
-            parts.push(name);
+        if !parts.iter().any(|part| part.eq_ignore_ascii_case(name)) {
+            parts.push((*name).to_owned());
         }
     }
 }
@@ -295,14 +284,7 @@ pub(crate) fn scan(sink: &mut Sink<'_>, bytes: &[u8]) {
     let archive = match Archive::open(bytes, ArchiveLimits::from_limits(&sink.options.limits)) {
         Ok(archive) => archive,
         Err(error) => {
-            sink.incomplete(
-                &Site::default(),
-                weavon_ast::join_text!(
-                    "The scan could not open the ZIP package, because ",
-                    error,
-                    "."
-                ),
-            );
+            sink.failed(&Site::default(), "open the ZIP package", &error);
             return;
         }
     };
@@ -312,18 +294,12 @@ pub(crate) fn scan(sink: &mut Sink<'_>, bytes: &[u8]) {
         .map(str::to_owned)
         .collect();
     if names.len() < archive.len() {
-        sink.incomplete(
-            &Site::default(),
-            crate::shield::Message::ZipEntryEncoding.text().to_owned(),
-        );
+        sink.note(&Site::default(), crate::shield::Message::ZipEntryEncoding);
     }
     if let Some(comment) = archive.comment() {
         let site = Site::part("zip comment");
         if is_binary(comment) {
-            sink.incomplete(
-                &site,
-                crate::shield::Message::ZipBinaryComment.text().to_owned(),
-            );
+            sink.note(&site, crate::shield::Message::ZipBinaryComment);
         } else {
             let text = decode_lossy(comment);
             report(sink, Some(rules::OFFICE_COMMENT), &site, &text);
@@ -332,9 +308,9 @@ pub(crate) fn scan(sink: &mut Sink<'_>, bytes: &[u8]) {
     let mut by_key = HashMap::with_capacity(names.len());
     for (index, name) in names.iter().enumerate() {
         if by_key.insert(name.to_ascii_lowercase(), index).is_some() {
-            sink.incomplete(
+            sink.note(
                 &Site::part(name.as_str()),
-                crate::shield::Message::DuplicateParts.text().to_owned(),
+                crate::shield::Message::DuplicateParts,
             );
         }
     }
@@ -368,7 +344,7 @@ pub(crate) fn scan(sink: &mut Sink<'_>, bytes: &[u8]) {
 /// so one package that holds the parts of more than one format gets each scan.
 fn office_open_xml(sink: &mut Sink<'_>, package: &mut Package<'_>) -> bool {
     let mut mains = related(sink, package, "", &["officeDocument"]);
-    union(&mut mains, MAIN_PARTS.map(str::to_owned).to_vec());
+    union(&mut mains, &MAIN_PARTS);
     let mut stored = Vec::new();
     for main in &mains {
         if let Some(name) = package.entry(main) {
@@ -482,20 +458,20 @@ fn properties(sink: &mut Sink<'_>, package: &mut Package<'_>) {
             "custom-properties",
         ],
     );
-    let mut more = [
-        "docProps/core.xml",
-        "docProps/app.xml",
-        "docProps/custom.xml",
-    ]
-    .map(str::to_owned)
-    .to_vec();
+    union(
+        &mut parts,
+        &[
+            "docProps/core.xml",
+            "docProps/app.xml",
+            "docProps/custom.xml",
+        ],
+    );
     for name in package.names("customXml/", ".xml") {
         let key = name.to_ascii_lowercase();
         if !key.contains("/itemprops") && !key.contains("/_rels/") {
-            more.push(name);
+            union(&mut parts, &[&name]);
         }
     }
-    union(&mut parts, more);
     for name in parts {
         let Some(name) = package.entry(&name) else {
             continue;
@@ -511,9 +487,9 @@ fn properties(sink: &mut Sink<'_>, package: &mut Package<'_>) {
         } else if lower.contains("/activex/") && lower.ends_with(".bin") {
             macro_part(sink, name, "an ActiveX control");
         } else if lower.contains("/embeddings/") {
-            sink.incomplete(
+            sink.note(
                 &Site::part(name.as_str()),
-                crate::shield::Message::EmbeddedObject.text().to_owned(),
+                crate::shield::Message::EmbeddedObject,
             );
         } else if lower.ends_with(".rels") {
             let folder = name.rsplit_once("/_rels/").map_or("", |(prefix, _)| prefix);
@@ -543,9 +519,9 @@ fn properties(sink: &mut Sink<'_>, package: &mut Package<'_>) {
                             macro_part(sink, &relationship.target, "an ActiveX control");
                         }
                         "oleobject" | "package" => {
-                            sink.incomplete(
+                            sink.note(
                                 &Site::part(relationship.target.as_str()),
-                                crate::shield::Message::EmbeddedObject.text().to_owned(),
+                                crate::shield::Message::EmbeddedObject,
                             );
                         }
                         _ => {}
@@ -585,10 +561,7 @@ fn other(sink: &mut Sink<'_>, package: &mut Package<'_>) {
             markup::scan(sink, &text, kind, &Site::part(name.as_str()));
         }
     }
-    sink.incomplete(
-        &Site::default(),
-        crate::shield::Message::UnknownPackage.text().to_owned(),
-    );
+    sink.note(&Site::default(), crate::shield::Message::UnknownPackage);
 }
 
 fn scan_xml_comments(sink: &mut Sink<'_>, part: &str, text: &str) {

@@ -155,74 +155,55 @@ pub(crate) fn parse_css(value: &str) -> Option<Rgb> {
     else {
         return named(value);
     };
-    let mut arguments = [None; 5];
-    let parts = inner
-        .split(|c: char| c == ',' || c == '/' || c.is_whitespace())
-        .filter(|part| !part.is_empty());
-    for (slot, part) in arguments.iter_mut().zip(parts) {
-        *slot = Some(part);
+    let mut arguments = Vec::new();
+    for part in inner.split(|c: char| c == ',' || c == '/' || c.is_whitespace()) {
+        if !part.is_empty() {
+            arguments.push(part);
+        }
     }
-    let argument = |index: usize| arguments.get(index).copied().flatten();
+    let argument = |index: usize| arguments.get(index).copied();
+    let read = |index: usize, percent: f32, plain: f32| scaled(argument(index)?, percent, plain);
     let mut alpha_index = 3;
     let rgb = weavon_ast::match_name! { function,
-        "rgb" | "rgba" => {
-            let channel = |text: &str| -> Option<f32> {
-                match text.strip_suffix('%') {
-                    Some(percent) => percent.trim().parse::<f32>().ok().map(|p| p / 100.0),
-                    None => text.trim().parse::<f32>().ok().map(|v| v / 255.0),
-                }
-            };
-            Rgb::new(
-                channel(argument(0)?)?,
-                channel(argument(1)?)?,
-                channel(argument(2)?)?,
-            )
-        },
-        "hsl" | "hsla" => {
+        "rgb" | "rgba" => Rgb::new(
+            read(0, 100.0, 255.0)?,
+            read(1, 100.0, 255.0)?,
+            read(2, 100.0, 255.0)?,
+        ),
+        "hsl" | "hsla" | "hwb" => {
             let hue = parse_angle(argument(0)?)?;
-            let percent = |text: &str| text.trim().trim_end_matches('%').parse::<f32>().ok();
-            hsl(
-                hue,
-                unit(percent(argument(1)?)? / 100.0),
-                unit(percent(argument(2)?)? / 100.0),
-            )
+            let second = unit(read(1, 100.0, 100.0)?);
+            let third = unit(read(2, 100.0, 100.0)?);
+            if function == "hwb" {
+                hwb(hue, second, third)
+            } else {
+                hsl(hue, second, third)
+            }
         },
-        "hwb" => {
-            let hue = parse_angle(argument(0)?)?;
-            let percent = |text: &str| text.trim().trim_end_matches('%').parse::<f32>().ok();
-            hwb(
-                hue,
-                unit(percent(argument(1)?)? / 100.0),
-                unit(percent(argument(2)?)? / 100.0),
-            )
-        },
-        "oklab" => {
-            let l = parse_unit_or_pct(argument(0)?)?;
-            let a = parse_oklab_axis(argument(1)?)?;
-            let b = parse_oklab_axis(argument(2)?)?;
-            oklab(l, a, b)
-        },
-        "oklch" => {
-            let l = parse_unit_or_pct(argument(0)?)?;
-            let c = parse_oklab_axis(argument(1)?)?;
-            let h = parse_angle(argument(2)?)?.to_radians();
-            oklab(l, c * h.cos(), c * h.sin())
+        "oklab" | "oklch" => {
+            let l = read(0, 100.0, 1.0)?;
+            let second = read(1, 250.0, 1.0)?;
+            if function == "oklab" {
+                oklab(l, second, read(2, 250.0, 1.0)?)
+            } else {
+                let hue = parse_angle(argument(2)?)?.to_radians();
+                oklab(l, second * hue.cos(), second * hue.sin())
+            }
         },
         "color" => {
             alpha_index = 4;
-            let space = argument(0)?;
-            let r = parse_unit_or_pct(argument(1)?)?;
-            let g = parse_unit_or_pct(argument(2)?)?;
-            let b = parse_unit_or_pct(argument(3)?)?;
-            match space {
+            let r = read(1, 100.0, 1.0)?;
+            let g = read(2, 100.0, 1.0)?;
+            let b = read(3, 100.0, 1.0)?;
+            match argument(0)? {
                 "srgb" => Rgb::new(r, g, b),
-                "srgb-linear" => Rgb::new(linear_to_srgb(r), linear_to_srgb(g), linear_to_srgb(b)),
+                "srgb-linear" => from_linear(r, g, b),
                 "display-p3" => {
                     let (rl, gl, bl) = (srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b));
-                    Rgb::new(
-                        linear_to_srgb(1.224_940_1 * rl - 0.224_940_4 * gl),
-                        linear_to_srgb(-0.042_056_9 * rl + 1.042_057_1 * gl),
-                        linear_to_srgb(-0.019_637_6 * rl - 0.078_636_1 * gl + 1.098_273_6 * bl),
+                    from_linear(
+                        1.224_940_1 * rl - 0.224_940_4 * gl,
+                        -0.042_056_9 * rl + 1.042_057_1 * gl,
+                        -0.019_637_6 * rl - 0.078_636_1 * gl + 1.098_273_6 * bl,
                     )
                 }
                 _ => return None,
@@ -230,42 +211,34 @@ pub(crate) fn parse_css(value: &str) -> Option<Rgb> {
         },
         _ => return None,
     };
-    let alpha = argument(alpha_index).and_then(|alpha| match alpha.trim().strip_suffix('%') {
-        Some(percent) => percent.trim().parse::<f32>().ok().map(|p| p / 100.0),
-        None => alpha.trim().parse::<f32>().ok(),
-    });
-    Some(rgb.with_alpha(alpha.unwrap_or(1.0)))
+    Some(rgb.with_alpha(read(alpha_index, 100.0, 1.0).unwrap_or(1.0)))
 }
 
+/// Reads a percentage divided by `percent`, or a number divided by `plain`.
+#[inline(never)]
+pub(crate) fn scaled(text: &str, percent: f32, plain: f32) -> Option<f32> {
+    let text = text.trim();
+    let (number, divisor) = match text.strip_suffix('%') {
+        Some(number) => (number.trim(), percent),
+        None => (text, plain),
+    };
+    number.parse::<f32>().ok().map(|number| number / divisor)
+}
+
+/// Reads an angle in degrees.
 fn parse_angle(text: &str) -> Option<f32> {
     let text = text.trim();
-    if let Some(v) = text.strip_suffix("deg") {
-        v.trim().parse::<f32>().ok()
-    } else if let Some(v) = text.strip_suffix("grad") {
-        v.trim().parse::<f32>().ok().map(|g| g * 0.9)
-    } else if let Some(v) = text.strip_suffix("rad") {
-        v.trim().parse::<f32>().ok().map(f32::to_degrees)
-    } else if let Some(v) = text.strip_suffix("turn") {
-        v.trim().parse::<f32>().ok().map(|t| t * 360.0)
-    } else {
-        text.parse::<f32>().ok()
+    for (unit, degrees) in [
+        ("deg", 1.0),
+        ("grad", 0.9),
+        ("rad", 1f32.to_degrees()),
+        ("turn", 360.0),
+    ] {
+        if let Some(number) = text.strip_suffix(unit) {
+            return Some(scaled(number, 1.0, 1.0)? * degrees);
+        }
     }
-}
-
-fn parse_unit_or_pct(text: &str) -> Option<f32> {
-    let text = text.trim();
-    match text.strip_suffix('%') {
-        Some(p) => p.trim().parse::<f32>().ok().map(|v| v / 100.0),
-        None => text.parse::<f32>().ok(),
-    }
-}
-
-fn parse_oklab_axis(text: &str) -> Option<f32> {
-    let text = text.trim();
-    match text.strip_suffix('%') {
-        Some(p) => p.trim().parse::<f32>().ok().map(|v| v * 0.004),
-        None => text.parse::<f32>().ok(),
-    }
+    scaled(text, 1.0, 1.0)
 }
 
 fn hwb(hue: f32, white: f32, black: f32) -> Rgb {
@@ -290,7 +263,16 @@ fn oklab(l: f32, a: f32, b: f32) -> Rgb {
     let r = 4.076_741_7 * l3 - 3.307_711_6 * m3 + 0.230_969_94 * s3;
     let g = -1.268_438 * l3 + 2.609_757_4 * m3 - 0.341_319_38 * s3;
     let bl = -0.004_196_1 * l3 - 0.703_418_6 * m3 + 1.707_614_7 * s3;
-    Rgb::new(linear_to_srgb(r), linear_to_srgb(g), linear_to_srgb(bl))
+    from_linear(r, g, bl)
+}
+
+#[inline(never)]
+fn from_linear(red: f32, green: f32, blue: f32) -> Rgb {
+    Rgb::new(
+        linear_to_srgb(red),
+        linear_to_srgb(green),
+        linear_to_srgb(blue),
+    )
 }
 
 fn linear_to_srgb(c: f32) -> f32 {

@@ -33,6 +33,7 @@
 //! assert_eq!(report.findings()[0].rule_id, "SHIELD-HTML-COMMENT");
 //! ```
 
+mod cache;
 mod color;
 mod data;
 mod envelope;
@@ -506,7 +507,7 @@ fn read(sink: &mut Sink<'_>, bytes: &[u8], kind: DocumentKind, site: &Site, offs
             };
             markup::scan(sink, &text, text_kind, &base);
         }
-        DocumentKind::Binary => sink.incomplete(site, Message::BinaryInput.text().to_owned()),
+        DocumentKind::Binary => sink.note(site, Message::BinaryInput),
     }
 }
 
@@ -519,10 +520,7 @@ pub(super) fn scan_pdf_trailing(sink: &mut Sink<'_>, bytes: &[u8], from: usize, 
         return;
     }
     if is_binary(rest) {
-        sink.incomplete(
-            &Site::span(from, to),
-            Message::BinaryAfterPdf.text().to_owned(),
-        );
+        sink.note(&Site::span(from, to), Message::BinaryAfterPdf);
         return;
     }
     let kind = markup::sniff(&decode_lossy(rest));

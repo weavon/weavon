@@ -1,9 +1,10 @@
 use crate::shield::tables::Message;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use weavon_ast::SortCold as _;
 
-use crate::shield::color::{Rgb, Shade, parse_css, without_important};
+use crate::shield::cache::Cache;
+use crate::shield::color::{Rgb, Shade, parse_css, scaled, without_important};
 use crate::shield::{Sink, Site};
 
 use super::css_syntax::{
@@ -208,11 +209,7 @@ fn number(value: &str) -> Option<f32> {
 
 /// Reads a number, or a percentage divided by one hundred, as a fraction.
 fn fraction(value: &str) -> Option<f32> {
-    let value = value.trim();
-    match value.strip_suffix('%') {
-        Some(percent) => number(percent).map(|percent| percent / 100.0),
-        None => number(value),
-    }
+    scaled(value, 100.0, 1.0)
 }
 
 /// The units of a CSS length and their sizes in CSS pixels (CSS Values 4,
@@ -435,17 +432,18 @@ struct Element<'e> {
 }
 
 impl Element<'_> {
-    fn keys(&self) -> impl Iterator<Item = (usize, &str)> + '_ {
-        self.id
-            .map(|id| (BY_ID, id))
-            .into_iter()
-            .chain(self.classes.iter().map(|class| (BY_CLASS, *class)))
-            .chain(
-                self.attributes
-                    .iter()
-                    .map(|(name, _)| (BY_ATTRIBUTE, *name)),
-            )
-            .chain([(BY_TAG, self.tag)])
+    fn keys(&self) -> Vec<(usize, &str)> {
+        let mut keys = vec![(BY_TAG, self.tag)];
+        if let Some(id) = self.id {
+            keys.push((BY_ID, id));
+        }
+        for class in self.classes {
+            keys.push((BY_CLASS, class));
+        }
+        for (name, _) in self.attributes {
+            keys.push((BY_ATTRIBUTE, name));
+        }
+        keys
     }
 }
 
@@ -468,7 +466,7 @@ const BY_TAG: usize = 3;
 pub(crate) struct Sheet {
     rules: Vec<CssRule>,
     styles: Vec<Style>,
-    index: [HashMap<String, Vec<usize>>; 4],
+    index: [Cache<Vec<usize>>; 4],
     any: Vec<usize>,
     incomplete: bool,
     budget: usize,
@@ -496,7 +494,7 @@ impl Sheet {
             from = body_end;
         }
         if page.incomplete || sheets.is_some_and(|sheets| sheets.incomplete) {
-            sink.incomplete(base, Message::StyleDepth.text().to_owned());
+            sink.note(base, Message::StyleDepth);
         }
         page
     }
@@ -551,7 +549,7 @@ impl Sheet {
             }
             None => {
                 self.budget = 0;
-                sink.incomplete(base, Message::StyleLimit.text().to_owned());
+                sink.note(base, Message::StyleLimit);
                 Style::default()
             }
         }
@@ -621,7 +619,10 @@ impl Sheet {
         let position = self.rules.len();
         let key = rule.last_compound.last().map(Simple::key);
         match key.and_then(|(kind, name)| Some((self.index.get_mut(kind)?, name))) {
-            Some((index, name)) => index.entry(name.to_owned()).or_default().push(position),
+            Some((index, name)) => match index.get_mut(name) {
+                Some(bucket) => bucket.push(position),
+                None => index.insert(name, vec![position]),
+            },
             None => self.any.push(position),
         }
         self.rules.push(rule);

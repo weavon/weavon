@@ -1,11 +1,10 @@
 use weavon_ast::SortCold as _;
 
+use crate::shield::cache::Cache;
 use crate::shield::rules;
 use crate::shield::{Sink, Site};
 
 use super::{VisibleBlock, check_url, decode_entities, html, lines_with_offsets, mask};
-
-use std::collections::{HashMap, HashSet};
 
 pub(crate) fn scan(sink: &mut Sink<'_>, text: &str, base: &Site) {
     let code = code_ranges(text, metadata_end(text).unwrap_or(0));
@@ -119,12 +118,20 @@ fn code_ranges(text: &str, metadata: usize) -> Vec<(usize, usize)> {
     ranges
 }
 
+/// A run of backticks, and the end of the next run of the same length in the
+/// paragraph.
+struct BacktickRun {
+    start: usize,
+    end: usize,
+    close: Option<usize>,
+}
+
 fn code_spans(text: &str, start: usize, end: usize, ranges: &mut Vec<(usize, usize)>) {
     let bytes = text.as_bytes();
     let mut at = start;
-    let mut next_comment_close: Option<Option<usize>> = None;
+    let mut comment_close = 0;
     let mut para_limit = 0usize;
-    let mut runs_by_len: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut runs: Vec<BacktickRun> = Vec::new();
     while at < end {
         if bytes
             .get(at..end)
@@ -136,17 +143,13 @@ fn code_spans(text: &str, start: usize, end: usize, ranges: &mut Vec<(usize, usi
             } else if body.starts_with("->") {
                 at += 6;
             } else {
-                let need_search = match next_comment_close {
-                    None => true,
-                    Some(Some(pos)) => pos < at + 4,
-                    Some(None) => false,
-                };
-                if need_search {
-                    next_comment_close = Some(body.find("-->").map(|off| at + 4 + off));
+                if comment_close < at + 4 {
+                    comment_close = body.find("-->").map_or(usize::MAX, |off| at + 4 + off);
                 }
-                at = match next_comment_close {
-                    Some(Some(pos)) => pos + 3,
-                    _ => at + 4,
+                at = if comment_close == usize::MAX {
+                    at + 4
+                } else {
+                    comment_close + 3
                 };
             }
             continue;
@@ -160,42 +163,51 @@ fn code_spans(text: &str, start: usize, end: usize, ranges: &mut Vec<(usize, usi
                 .get(at..end)
                 .and_then(|rest| rest.find("\n\n"))
                 .map_or(end, |blank| at + blank);
-            runs_by_len.clear();
-            let mut scan = at;
-            while scan < para_limit {
-                if bytes[scan] == b'`' {
-                    let len = bytes[scan..para_limit]
-                        .iter()
-                        .take_while(|&&b| b == b'`')
-                        .count();
-                    runs_by_len.entry(len).or_default().push(scan);
-                    scan += len;
-                } else {
-                    scan += 1;
-                }
-            }
-            for offsets in runs_by_len.values_mut() {
-                offsets.reverse();
-            }
+            runs = backtick_runs(bytes, at, para_limit);
         }
-        let run = bytes
-            .get(at..para_limit)
-            .map_or(0, |rest| rest.iter().take_while(|&&b| b == b'`').count());
-        let open_end = at + run;
-        let close = runs_by_len.get_mut(&run).and_then(|offsets| {
-            while offsets.last().is_some_and(|&pos| pos < open_end) {
-                offsets.pop();
-            }
-            offsets.last().map(|&pos| pos + run)
-        });
-        match close {
+        while runs.last().is_some_and(|run| run.start < at) {
+            runs.pop();
+        }
+        let Some(run) = runs.pop() else {
+            at = para_limit;
+            continue;
+        };
+        at = match run.close {
             Some(close) => {
-                ranges.push((at, close));
-                at = close;
+                ranges.push((run.start, close));
+                close
             }
-            None => at = open_end,
-        }
+            None => run.end,
+        };
     }
+}
+
+/// Returns the backtick runs of a paragraph, the last one first.
+fn backtick_runs(bytes: &[u8], from: usize, limit: usize) -> Vec<BacktickRun> {
+    let mut runs = Vec::new();
+    let mut next_end: Vec<Option<usize>> = Vec::new();
+    let mut end = limit;
+    while end > from {
+        let mut start = end;
+        while start > from && bytes.get(start - 1) == Some(&b'`') {
+            start -= 1;
+        }
+        let length = end - start;
+        if length == 0 {
+            end -= 1;
+            continue;
+        }
+        if next_end.len() <= length {
+            next_end.resize(length + 1, None);
+        }
+        runs.push(BacktickRun {
+            start,
+            end,
+            close: next_end.get_mut(length).and_then(|next| next.replace(end)),
+        });
+        end = start;
+    }
+    runs
 }
 
 fn metadata_end(text: &str) -> Option<usize> {
@@ -222,10 +234,10 @@ fn label_key(label: &str) -> String {
 
 /// Returns the labels that an image uses, as in `![alt][label]`,
 /// `![label][]` and `![label]`.
-fn image_labels(text: &str) -> HashSet<String> {
+fn image_labels(text: &str) -> Cache<()> {
     let bytes = text.as_bytes();
     let (mut alts, mut references) = (Closers::default(), Closers::default());
-    let mut labels = HashSet::new();
+    let mut labels = Cache::default();
     for (at, _) in text.match_indices("![") {
         let Some(alt_end) = alts
             .find(bytes, at + 2, b"]\n")
@@ -240,7 +252,7 @@ fn image_labels(text: &str) -> HashSet<String> {
             .filter(|&end| bytes.get(end) == Some(&b']'))
             .and_then(|end| text.get(alt_end + 2..end))
             .filter(|reference| !reference.trim().is_empty());
-        labels.insert(label_key(reference.unwrap_or(alt)));
+        labels.insert(&label_key(reference.unwrap_or(alt)), ());
     }
     labels
 }
@@ -286,7 +298,7 @@ fn definitions(sink: &mut Sink<'_>, text: &str, base: &Site, hidden: &mut Vec<(u
             &site,
             destination,
             "address of a Markdown link reference",
-            images.contains(&label_key(label)),
+            images.get(&label_key(label)).is_some(),
         );
         hidden.push((offset, def_end));
         skip_until = def_end;
@@ -401,7 +413,11 @@ fn links(sink: &mut Sink<'_>, text: &str, base: &Site, hidden: &mut Vec<(usize, 
     while let Some(offset) = text.get(at..).and_then(|rest| rest.find("](")) {
         let close = at + offset;
         at = close + 2;
-        let Some(&open) = opens.get(&close) else {
+        let Some(&(_, open)) = opens
+            .binary_search_by_key(&close, |&(close, _)| close)
+            .ok()
+            .and_then(|pair| opens.get(pair))
+        else {
             continue;
         };
         let Some(inline) = parse_inline(text, close + 2, &mut closers) else {
@@ -452,10 +468,11 @@ fn links(sink: &mut Sink<'_>, text: &str, base: &Site, hidden: &mut Vec<(usize, 
     }
 }
 
-/// Maps each `]` to the `[` that it closes. A blank line closes each open
-/// bracket, because a link text cannot span paragraphs.
-fn bracket_pairs(text: &str) -> HashMap<usize, usize> {
-    let mut pairs = HashMap::new();
+/// Returns each `]` in the order of the text, with the `[` that it closes. A
+/// blank line closes each open bracket, because a link text cannot span
+/// paragraphs.
+fn bracket_pairs(text: &str) -> Vec<(usize, usize)> {
+    let mut pairs = Vec::new();
     let mut open = Vec::new();
     let mut blank = true;
     for (index, c) in text.char_indices() {
@@ -463,7 +480,7 @@ fn bracket_pairs(text: &str) -> HashMap<usize, usize> {
             '[' => open.push(index),
             ']' => {
                 if let Some(start) = open.pop() {
-                    pairs.insert(index, start);
+                    pairs.push((index, start));
                 }
             }
             '\n' if blank => open.clear(),

@@ -215,7 +215,9 @@ pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>, main: &str, r
             sources.push(target);
         }
     }
-    union(&mut sources, package.names("ppt/slides/slide", ".xml"));
+    for name in package.names("ppt/slides/slide", ".xml") {
+        union(&mut sources, &[&name]);
+    }
     let hidden_parts = parts(sink, package, &sources, &HIDDEN_PARTS);
     let slides = sources.get(1..).unwrap_or(&[]);
     let mut budget = Budget {
@@ -393,10 +395,8 @@ impl Slide<'_, '_> {
         self.budget.checks -= checked;
         if found.is_none() && checked < shapes.len() && !self.budget.spent {
             self.budget.spent = true;
-            self.sink.incomplete(
-                &self.site,
-                crate::shield::Message::ShapeLimit.text().to_owned(),
-            );
+            self.sink
+                .note(&self.site, crate::shield::Message::ShapeLimit);
         }
         found
     }

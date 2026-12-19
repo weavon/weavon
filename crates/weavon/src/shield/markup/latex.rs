@@ -1,13 +1,13 @@
 use std::cell::Cell;
-use std::collections::HashMap;
 
 use weavon_ast::SortCold as _;
 
+use crate::shield::cache::Cache;
 use crate::shield::color::{Rgb, parse_css, parse_hex};
 use crate::shield::rules::{self, Rule};
 use crate::shield::{Sink, Site};
 
-use super::{Words, check_url, mask, visible_paragraphs};
+use super::{Search, Words, check_url, mask, visible_paragraphs};
 
 const VERBATIM: Words = Words("verbatim verbatim* Verbatim lstlisting minted alltt");
 
@@ -31,10 +31,11 @@ enum Command {
     FramedColorBox,
     CellColor,
     BeamerColor,
+    Define,
 }
 
 const COMMAND_NAMES: Words = Words(
-    "verb url href iffalse if begin phantom hphantom vphantom textcolor color tiny fontsize scalebox resizebox definecolor pagecolor colorbox fcolorbox cellcolor rowcolor columncolor setbeamercolor",
+    "verb url href iffalse if begin phantom hphantom vphantom textcolor color tiny fontsize scalebox resizebox definecolor pagecolor colorbox fcolorbox cellcolor rowcolor columncolor setbeamercolor newcommand renewcommand providecommand def",
 );
 
 impl Command {
@@ -64,6 +65,10 @@ impl Command {
             CellColor,
             CellColor,
             BeamerColor,
+            Define,
+            Define,
+            Define,
+            Define,
         ]
     };
 
@@ -87,7 +92,8 @@ pub(super) fn scan(sink: &mut Sink<'_>, text: &str, base: &Site) {
         brackets: Next::new("]"),
         rows: Next::new("\\\\"),
         lines: Next::new("\n"),
-        colors: HashMap::new(),
+        search: Search::new(text),
+        colors: Cache::default(),
         page: Rgb::WHITE,
         boxes: Vec::new(),
         regions: Vec::new(),
@@ -119,7 +125,15 @@ pub(super) fn scan(sink: &mut Sink<'_>, text: &str, base: &Site) {
 
 fn send(sink: &mut Sink<'_>, rule: Rule, site: &Site, text: &str, body: (usize, usize)) {
     if let Some(hidden) = text.get(body.0..body.1) {
-        sink.hidden_text(rule, site, hidden);
+        let mut printed = String::with_capacity(hidden.len());
+        let mut chars = hidden.chars().peekable();
+        while let Some(c) = chars.next() {
+            match chars.peek() {
+                Some(&next) if c == '\\' && "_&%$#{}".contains(next) => {}
+                _ => printed.push(c),
+            }
+        }
+        sink.hidden_text(rule, site, &printed);
     }
 }
 
@@ -193,7 +207,8 @@ struct Walker<'t> {
     brackets: Next,
     rows: Next,
     lines: Next,
-    colors: HashMap<&'t str, Rgb>,
+    search: Search<'t>,
+    colors: Cache<Rgb>,
     page: Rgb,
     boxes: Vec<(usize, Rgb)>,
     regions: Vec<(Region, usize, usize, (usize, usize))>,
@@ -292,6 +307,7 @@ impl<'t> Walker<'t> {
                 end
             }
             Command::BeamerColor => self.beamer_color(after),
+            Command::Define => self.define(at, after),
         }
     }
 
@@ -571,6 +587,26 @@ impl<'t> Walker<'t> {
             self.boxes.push((group.end, color));
         }
         after_spec
+    }
+
+    /// Hides the body of a macro that the document defines and never uses.
+    fn define(&mut self, at: usize, after: usize) -> usize {
+        let start = self.skip_space(after + usize::from(self.bytes.get(after) == Some(&b'*')));
+        let (name, mut end) = match self.argument(start) {
+            Some((name, end)) => (name.trim(), end),
+            None if self.bytes.get(start) == Some(&b'\\') => {
+                let end = self.name_end(start + 1);
+                (self.text.get(start..end).unwrap_or(""), end)
+            }
+            None => return after,
+        };
+        while let (Some(_), next) = self.optional(end) {
+            end = next;
+        }
+        if self.search.finds(name, 2) {
+            return end;
+        }
+        self.push_group(Region::Hidden, at, end).unwrap_or(end)
     }
 
     fn beamer_color(&mut self, after: usize) -> usize {

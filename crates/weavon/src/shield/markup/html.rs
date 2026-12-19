@@ -53,7 +53,6 @@ const RAW_TEXT: Words = Words("script style textarea title xmp");
 const BLOCKS: Words = Words(
     "p div li ul ol h1 h2 h3 h4 h5 h6 td th tr table section article header footer nav aside blockquote pre br hr dd dt dl figure figcaption main form body html head option caption summary details address fieldset legend",
 );
-const CONTROLS: Words = Words("a button input select textarea label option summary form");
 const TEXT_ATTRIBUTES: Words = Words(
     "title alt aria-label aria-description aria-roledescription aria-placeholder placeholder summary label longdesc srcdoc",
 );
@@ -192,18 +191,22 @@ fn tag_name(text: &str) -> String {
     text.get(..end).unwrap_or("").to_ascii_lowercase()
 }
 
+/// Returns the first position from `at` whose byte does not pass `test`.
+#[inline(never)]
+fn skip(bytes: &[u8], mut at: usize, test: fn(u8) -> bool) -> usize {
+    while bytes.get(at).is_some_and(|&byte| test(byte)) {
+        at += 1;
+    }
+    at
+}
+
 fn parse_tag(text: &str, start: usize) -> Tag<'_> {
     let bytes = text.as_bytes();
     let name = tag_name(text.get(start + 1..).unwrap_or(""));
     let mut at = start + 1 + name.len();
     let mut attributes = Vec::new();
     loop {
-        while bytes
-            .get(at)
-            .is_some_and(|b| b.is_ascii_whitespace() || *b == b'/')
-        {
-            at += 1;
-        }
+        at = skip(bytes, at, |b| b.is_ascii_whitespace() || b == b'/');
         match bytes.get(at) {
             None => break,
             Some(b'>') => {
@@ -213,22 +216,14 @@ fn parse_tag(text: &str, start: usize) -> Tag<'_> {
             Some(_) => {}
         }
         let name_start = at;
-        while bytes
-            .get(at)
-            .is_some_and(|b| !b.is_ascii_whitespace() && !matches!(b, b'=' | b'>' | b'/'))
-        {
-            at += 1;
-        }
+        at = skip(bytes, at, |b| {
+            !b.is_ascii_whitespace() && !matches!(b, b'=' | b'>' | b'/')
+        });
         let attribute_name = text.get(name_start..at).unwrap_or("").to_ascii_lowercase();
-        while bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
-            at += 1;
-        }
+        at = skip(bytes, at, |b| b.is_ascii_whitespace());
         let mut value = ("", at);
         if bytes.get(at) == Some(&b'=') {
-            at += 1;
-            while bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
-                at += 1;
-            }
+            at = skip(bytes, at + 1, |b| b.is_ascii_whitespace());
             match bytes.get(at) {
                 Some(&quote @ (b'"' | b'\'')) => {
                     let value_start = at + 1;
@@ -241,12 +236,7 @@ fn parse_tag(text: &str, start: usize) -> Tag<'_> {
                 }
                 _ => {
                     let value_start = at;
-                    while bytes
-                        .get(at)
-                        .is_some_and(|b| !b.is_ascii_whitespace() && *b != b'>')
-                    {
-                        at += 1;
-                    }
+                    at = skip(bytes, at, |b| !b.is_ascii_whitespace() && b != b'>');
                     value = (text.get(value_start..at).unwrap_or(""), value_start);
                 }
             }
@@ -280,7 +270,6 @@ struct Hidden {
     end: usize,
     text: String,
     decoded: bool,
-    prose: bool,
 }
 
 const MAX_DEPTH: usize = 512;
@@ -295,6 +284,7 @@ struct Walker<'s, 'o, 'b> {
     page: Sheet,
     stack: Vec<Frame>,
     hidden: Option<Hidden>,
+    closed: Option<Hidden>,
     block: VisibleBlock,
     script: bool,
     too_deep: bool,
@@ -316,6 +306,7 @@ pub(crate) fn scan(
         page,
         stack: Vec::new(),
         hidden: None,
+        closed: None,
         block: VisibleBlock::default(),
         script: false,
         too_deep: false,
@@ -385,6 +376,11 @@ impl Walker<'_, '_, '_> {
             hidden.decoded |= changed;
             return;
         }
+        if let Some(closed) = self.closed.as_mut().filter(|_| decoded.trim().is_empty()) {
+            closed.text.push_str(&decoded);
+            return;
+        }
+        self.send_hidden();
         if changed {
             let site = self.base.sub(start, start + raw.len());
             self.sink.unicode_decoded(&site, &decoded);
@@ -393,40 +389,35 @@ impl Walker<'_, '_, '_> {
     }
 
     fn active_script(&mut self, start: usize, end: usize, snippet: &str) {
-        self.sink.push(
+        self.sink.active(
             rules::HTML_ACTIVE,
-            ShieldSeverity::High,
             &self.base.sub(start, end),
             snippet,
-            crate::shield::Message::PageScript.text().to_owned(),
+            crate::shield::Message::PageScript,
         );
     }
 
     fn flush(&mut self) {
+        self.send_hidden();
         self.block.flush(self.sink, self.base);
     }
 
+    /// Keeps the text of a closed hidden element open, so that hidden
+    /// siblings with only white space between them are read as one text.
     fn close_hidden(&mut self) {
         if let Some(hidden) = self.hidden.take() {
+            self.closed = Some(hidden);
+        }
+    }
+
+    fn send_hidden(&mut self) {
+        if let Some(hidden) = self.closed.take() {
             let site = self.base.sub(hidden.start, hidden.end);
-            let found = self.sink.findings.len();
             if hidden.decoded {
                 self.sink.unicode_decoded(&site, &hidden.text);
             }
             self.sink
                 .hidden_text(rules::HTML_HIDDEN, &site, &hidden.text);
-            if hidden.prose
-                && self.sink.findings.len() == found
-                && hidden.text.chars().any(char::is_alphabetic)
-            {
-                self.sink.push(
-                    rules::HTML_HIDDEN_TEXT,
-                    ShieldSeverity::Low,
-                    &site,
-                    hidden.text.trim(),
-                    crate::shield::Message::HiddenText.text().to_owned(),
-                );
-            }
         }
     }
 
@@ -475,9 +466,6 @@ impl Walker<'_, '_, '_> {
                 self.active_script(tag.start, tag.end, src);
             }
         }
-        if let Some(hidden) = &mut self.hidden {
-            hidden.prose &= !CONTROLS.contains(&tag.name);
-        }
         if VOID.contains(&tag.name) {
             return;
         }
@@ -506,22 +494,20 @@ impl Walker<'_, '_, '_> {
             || tag
                 .attribute("aria-hidden")
                 .is_some_and(|value| decode_entities(value).trim().eq_ignore_ascii_case("true"))
-            || matches!(tag.name.as_str(), "template" | "noscript" | "desc");
+            || matches!(tag.name.as_str(), "template" | "noscript" | "desc")
+            || (tag.name == "dialog" && tag.attribute("open").is_none());
         if style.hides() || hidden_by_color || hidden_by_markup {
-            self.flush();
-            self.hidden = Some(Hidden {
-                depth: self.stack.len() - 1,
-                start: tag.start,
-                end: tag.end,
-                text: String::new(),
-                decoded: false,
-                prose: style.hides()
-                    && !hidden_by_markup
-                    && tag.attribute("role").is_none()
-                    && !self
-                        .stack
-                        .iter()
-                        .any(|frame| CONTROLS.contains(&frame.name)),
+            self.block.flush(self.sink, self.base);
+            let depth = self.stack.len() - 1;
+            self.hidden = Some(match self.closed.take() {
+                Some(earlier) => Hidden { depth, ..earlier },
+                None => Hidden {
+                    depth,
+                    start: tag.start,
+                    end: tag.end,
+                    text: String::new(),
+                    decoded: false,
+                },
             });
         }
     }
@@ -542,9 +528,12 @@ impl Walker<'_, '_, '_> {
                     ShieldSeverity::High,
                     &site,
                     attribute.value,
-                    format!(
-                        "The {name} attribute of the <{}> element runs a script.",
-                        tag.name
+                    weavon_ast::join_text!(
+                        "The ",
+                        name,
+                        " attribute of the <",
+                        tag.name.as_str(),
+                        "> element runs a script."
                     ),
                 );
             }
@@ -573,7 +562,8 @@ impl Walker<'_, '_, '_> {
             "href" => matches!(tag.name.as_str(), "link" | "image"),
             _ => matches!(name, "background" | "poster"),
         };
-        let owner = format!("{name} attribute of the <{}> element", tag.name);
+        let owner =
+            weavon_ast::join_text!(name, " attribute of the <", tag.name.as_str(), "> element");
         check_url(self.sink, site, url, &owner, loads);
     }
 }

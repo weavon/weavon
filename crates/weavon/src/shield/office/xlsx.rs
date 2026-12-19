@@ -221,13 +221,11 @@ pub(super) fn scan(
     workbook: &XmlElement,
 ) {
     let formats = first_part(sink, package, main, "styles", "xl/styles.xml")
-        .and_then(|name| package.xml(sink, &name))
-        .map(|root| formats(&root))
+        .map(|(_, root)| formats(&root))
         .unwrap_or_default();
     let shared: Vec<Vec<Run>> =
         first_part(sink, package, main, "sharedStrings", "xl/sharedStrings.xml")
-            .and_then(|name| package.xml(sink, &name))
-            .map(|root| root.children_local("si").map(runs).collect())
+            .map(|(_, root)| root.children_local("si").map(runs).collect())
             .unwrap_or_default();
     let relationships = package.relationships(sink, main);
     if let Some(names) = workbook.child_local("definedNames") {
@@ -379,6 +377,15 @@ impl Sheet<'_> {
             self.flush(sink, &visible, None);
             self.flush(sink, &styled, Some(rules::OFFICE_HIDDEN));
             self.flush(sink, &part_hidden, Some(rules::OFFICE_HIDDEN_PART));
+        }
+        for validation in children(root, "dataValidations", "dataValidation") {
+            let cells = validation.attr_unqualified("sqref").unwrap_or("");
+            let first = cells.split([' ', ':']).next().unwrap_or("");
+            for name in ["promptTitle", "prompt", "errorTitle", "error"] {
+                if let Some(message) = validation.attr_unqualified(name) {
+                    sink.hidden(rules::OFFICE_ATTR, &self.site(first, first), message);
+                }
+            }
         }
     }
 

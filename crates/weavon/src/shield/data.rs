@@ -42,7 +42,7 @@ pub(super) fn scan(sink: &mut Sink<'_>, bytes: &[u8], format: FormatId) -> bool 
             true
         }
         Err(_) => {
-            sink.incomplete(&Site::default(), Message::UnreadData.text().to_owned());
+            sink.note(&Site::default(), Message::UnreadData);
             false
         }
     }
