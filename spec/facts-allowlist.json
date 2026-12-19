@@ -349,6 +349,12 @@
       "reason": "binding or editor plugin API example, limit, or dependency version"
     },
     {
+      "path": "bindings/node/tests/test_native.mjs",
+      "text": "[`\"native\"`, `\"pandoc-${version().pandoc_version}\"`, `\"pandoc-3.13\"`].every((value) => err.message.includes(value)),",
+      "class": "not-a-fact",
+      "reason": "binding or editor plugin API example, limit, or dependency version"
+    },
+    {
       "path": "bindings/node/core.d.ts",
       "text": "/** `native` (the default) or `pandoc-3.14` (alias `pandoc-3.13`) for output that is the same as Pandoc 3.14. */",
       "class": "not-a-fact",

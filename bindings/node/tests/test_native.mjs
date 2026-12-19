@@ -422,7 +422,7 @@ test("an unknown compat value names each accepted value", () => {
     (err) =>
       err instanceof WeavonError &&
       err.code === ResultCode.INVALID_ARG &&
-      ["\"native\"", "\"pandoc-3.14\"", "\"pandoc-3.13\""].every((value) => err.message.includes(value)),
+      [`"native"`, `"pandoc-${version().pandoc_version}"`, `"pandoc-3.13"`].every((value) => err.message.includes(value)),
   );
 });
 
