@@ -55,15 +55,6 @@ impl JsonMode {
     pub(crate) fn run(self, program: &str, explicit: bool, mut args: Vec<String>) -> Result<i32> {
         if self == Self::Output {
             let command = args.first().map(String::as_str).unwrap_or_default();
-            if let Some(topic) = help::topic(command)
-                && args
-                    .iter()
-                    .skip(1)
-                    .take_while(|arg| *arg != "--")
-                    .any(|arg| matches!(arg.as_str(), "--help" | "-h"))
-            {
-                return help::json(Some(topic));
-            }
             let flag = match command {
                 "--help" | "-h" => return help::json(None),
                 "help"
@@ -72,11 +63,18 @@ impl JsonMode {
                         Some("licenses" | "licences")
                     ) =>
                 {
-                    let word = args.get(1).map(String::as_str);
-                    return help::json(word.map(|word| help::topic(word).unwrap_or(word)));
+                    return help::json(args.get(1).map(String::as_str));
                 }
                 #[cfg(feature = "index")]
                 "index" | "grep" | "read" => Some("--json"),
+                #[cfg(feature = "server")]
+                "server" | "serve"
+                    if args
+                        .iter()
+                        .any(|arg| matches!(arg.as_str(), "--help" | "-h")) =>
+                {
+                    return help::json(Some("server"));
+                }
                 "inspect" | "doctor" | "licenses" | "licences" => Some("--json"),
                 "help" => {
                     args.push("--json".to_owned());

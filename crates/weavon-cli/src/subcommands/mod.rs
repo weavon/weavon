@@ -277,6 +277,9 @@ pub(crate) fn run_with_mode(
         .take_while(|arg| *arg != "--")
         .any(|arg| arg == "-h" || arg == "--help");
     if help {
+        if json == crate::JsonMode::Output {
+            return crate::help::json(Some(command.name()));
+        }
         let usage = job.map_or_else(|| command.usage(), index::usage);
         crate::write_stdout(usage.as_bytes())?;
         return Ok(0);

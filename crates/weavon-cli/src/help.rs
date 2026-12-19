@@ -92,6 +92,9 @@ const EXIT_CODES: &[(&str, i32)] = &[
 
 pub(crate) fn json(topic: Option<&str>) -> Result<i32> {
     let mut w = JsonWriter::new();
+    let topic = topic.map(|word| {
+        subcommands::Subcommand::from_alias(word).map_or(word, |(command, _)| command.name())
+    });
     let mut found = topic.is_none() || topic == Some("exit-codes");
     w.object(|w| {
         w.field_usize("schema_version", 1)
@@ -136,19 +139,6 @@ pub(crate) fn json(topic: Option<&str>) -> Result<i32> {
     text.push('\n');
     write_stdout(text.as_bytes())?;
     Ok(0)
-}
-
-/// Returns the help topic of a command word, with an old name such as
-/// `preflight` read as its command.
-pub(crate) fn topic(word: &str) -> Option<&str> {
-    match word {
-        "convert" => Some(word),
-        #[cfg(feature = "server")]
-        "server" | "serve" => Some("server"),
-        _ => subcommands::Subcommand::from_name(word)
-            .or_else(|| subcommands::Subcommand::from_alias(word).map(|(command, _)| command))
-            .map(subcommands::Subcommand::name),
-    }
 }
 
 fn command(w: &mut JsonWriter, name: &str, summary: &str) {

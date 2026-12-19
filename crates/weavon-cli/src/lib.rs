@@ -738,6 +738,9 @@ fn run_checked(
                 if arguments.is_empty() && std::io::stdin().is_terminal()
                     || matches!(arguments, [flag] if matches!(flag.as_str(), "-h" | "--help"))
                 {
+                    if json == JsonMode::Output {
+                        return help::json(Some("convert"));
+                    }
                     write_stdout(cold_text::local(cold_text::LOCAL_CONVERT_HELP).as_bytes())?;
                     return Ok(0);
                 }
@@ -750,7 +753,7 @@ fn run_checked(
                 let arguments: Vec<String> = std::iter::once(option.to_owned())
                     .chain(arguments.iter().cloned())
                     .collect();
-                return subcommands::run(command, &arguments);
+                return subcommands::run_with_mode(command, &arguments, json);
             }
         }
         return run_native_with_origin(program, rest, compat_explicit, true, json);
