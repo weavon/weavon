@@ -103,6 +103,13 @@ pub(crate) fn json(topic: Option<&str>) -> Result<i32> {
                         command(w, name, summary);
                     }
                 });
+                if let Some(hidden) = topic
+                    .and_then(subcommands::Subcommand::from_name)
+                    .filter(|_| !found)
+                {
+                    found = true;
+                    command(w, hidden.name(), hidden.summary());
+                }
             });
         });
         w.field("exit_codes", |w| {
@@ -128,6 +135,19 @@ pub(crate) fn json(topic: Option<&str>) -> Result<i32> {
     text.push('\n');
     write_stdout(text.as_bytes())?;
     Ok(0)
+}
+
+/// Returns the help topic of a command word, with an old name such as
+/// `preflight` read as its command.
+pub(crate) fn topic(word: &str) -> Option<&str> {
+    match word {
+        "convert" => Some(word),
+        #[cfg(feature = "server")]
+        "server" | "serve" => Some("server"),
+        _ => subcommands::Subcommand::from_name(word)
+            .or_else(|| subcommands::Subcommand::from_alias(word).map(|(command, _)| command))
+            .map(subcommands::Subcommand::name),
+    }
 }
 
 fn command(w: &mut JsonWriter, name: &str, summary: &str) {

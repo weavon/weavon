@@ -6,8 +6,8 @@ Options:
       --password-env NAME  Read the PDF password from environment variable NAME.
   -f, --from FORMAT       The input format.
   -o, --output PATH       Write the result to PATH.
-  -t, --to FORMAT         Output format: markdown (default), llm-markdown, json, or chunks
-                          (--format is accepted as an alias).
+  -t, --to FORMAT         Output format: markdown (default), llm-markdown, json, or chunks.
+      --format FORMAT     Alias for --to.
       --max-tokens N      Largest chunk size estimate for chunks output.
       --overlap N         Number of tokens that each chunk repeats.
       --clean             Remove markup from the document.

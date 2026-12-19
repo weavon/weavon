@@ -31,8 +31,9 @@ Options:
       --force      With --fonts, install the packs again from the selected
                    source (the download or --from DIR), also when they are
                    installed.
+      --as-pandoc  The old form of pandoc. With --force, it moves another
+                   program named pandoc to pandoc.weavon-saved.
+      --unlink     The old form of pandoc --undo. The old forms use DIR, or
+                   else the folder of weavon or ~/.local/bin, and they refuse
+                   another program named pandoc.
   -h, --help       Show this text.
-
-The old options --as-pandoc and --unlink still work as before. They use DIR,
-or else the folder of weavon or ~/.local/bin, and they refuse another program
-named pandoc. --as-pandoc --force moves that program to pandoc.weavon-saved.

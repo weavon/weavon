@@ -339,6 +339,7 @@ fn run_server(program: &str, mode: CompatMode, mut arguments: Vec<String>) -> i3
                 ..config.with_compat(mode)
             })
         }),
+        Ok(ServerCliAction::Help(_)) if json => help::json(Some("server")).map(drop),
         Ok(ServerCliAction::Help(text)) => {
             if mode.is_native() {
                 write_native_server_help(program)

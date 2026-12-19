@@ -11,7 +11,8 @@ Options:
       --scrub-metadata      Remove document metadata with any profile.
       --term WORD           Replace a literal term (repeatable).
       --terms-file PATH     Read one literal term per line.
-      --ignore-case         Match literal terms case-insensitively (alias --case-insensitive).
+      --ignore-case         Match literal terms case-insensitively.
+      --case-insensitive    Alias for --ignore-case.
       --pattern PAT         Match a glob (*, ?, \d, \w, or ranges like [a-z]).
       --replacement TEXT    Replacement text for each match.
       --typed-placeholders  Include the category in each default placeholder.
