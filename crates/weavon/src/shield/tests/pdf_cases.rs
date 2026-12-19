@@ -1019,3 +1019,19 @@ fn every_pdf_action_is_high_active_content() {
         );
     }
 }
+
+#[test]
+fn text_below_three_points_is_invisible() {
+    let small = page_pdf(
+        &hidden(&format!("BT /F1 2 Tf 72 680 Td ({ATTACK}) Tj ET")),
+        "",
+        "",
+    );
+    assert_rule(&small, None, "SHIELD-PDF-INVISIBLE");
+    let footnote = page_pdf(
+        &hidden("BT /F1 6 Tf 72 680 Td (Source: annual survey.) Tj ET"),
+        "",
+        "",
+    );
+    assert_clean(&footnote, None);
+}

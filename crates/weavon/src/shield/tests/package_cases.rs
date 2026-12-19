@@ -783,3 +783,17 @@ fn odf_office_forms_hidden_values_are_scanned() {
     ]);
     assert_rule(&odt_forms, None, "SHIELD-OFFICE-HIDDEN");
 }
+
+#[test]
+fn xlsx_data_validation_messages_are_hidden_attributes() {
+    for attribute in ["prompt", "error"] {
+        let sheet = format!(
+            "<sheetData/><dataValidations count=\"1\"><dataValidation type=\"list\" {attribute}=\"{ATTACK}\" sqref=\"A2:A7\"><formula1>\"Yes,No\"</formula1></dataValidation></dataValidations>"
+        );
+        assert_rule(
+            &workbook(&sheet, "", PLAIN_STYLES, Vec::new()),
+            None,
+            "SHIELD-OFFICE-ATTR",
+        );
+    }
+}
