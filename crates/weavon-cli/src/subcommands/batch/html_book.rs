@@ -59,6 +59,10 @@ const BOOK_COLUMNS_CSS: &str = "\
 .column{flex:1 1 0;min-width:0}\n\
 @media(max-width:800px){.columns{flex-direction:column}.column{width:100%!important}}\n";
 
+/// Scrolls highlighted code inside the `<pre>`, which holds the background.
+const BOOK_CODE_SCROLL_CSS: &str =
+    "div.sourceCode{overflow:visible}\npre.sourceCode{overflow-x:auto}\n";
+
 pub(super) fn load_book_syntax_definitions(
     target: &TargetConfig,
     config: &ResolvedConfig,
@@ -122,6 +126,49 @@ fn sidebar_list(
     }
     html.push_str("</ul>");
     html
+}
+
+/// Returns the `toc-title` metadata, or the `Contents` label of the book language.
+fn sidebar_label(meta: &weavon::ast::Meta, lang: &str) -> String {
+    if let Some(title) = meta
+        .get("toc-title")
+        .map(|v| stringify_meta(v).into_string())
+        .filter(|title| !title.is_empty())
+    {
+        return title;
+    }
+    let base = lang.split(['-', '_']).next().unwrap_or(lang);
+    [lang, base, "en"]
+        .into_iter()
+        .find_map(|tag| {
+            weavon_data::terms::term_table(tag)?
+                .iter()
+                .find(|(term, value)| *term == "Contents" && !value.is_empty())
+                .map(|(_, value)| *value)
+        })
+        .unwrap_or("Contents")
+        .to_owned()
+}
+
+/// Returns the built-in book styles followed by the user styles, so the user styles win.
+fn book_template_css(highlighting_css: &str, custom_css: &str) -> String {
+    let mut combined = String::with_capacity(
+        BOOK_COLUMNS_CSS.len()
+            + highlighting_css.len()
+            + BOOK_CODE_SCROLL_CSS.len()
+            + custom_css.len()
+            + 1,
+    );
+    combined.push_str(BOOK_COLUMNS_CSS);
+    if !highlighting_css.is_empty() {
+        combined.push_str(highlighting_css);
+        if !combined.ends_with('\n') {
+            combined.push('\n');
+        }
+        combined.push_str(BOOK_CODE_SCROLL_CSS);
+    }
+    combined.push_str(custom_css);
+    combined
 }
 
 pub(super) fn render_html_book(
@@ -270,6 +317,7 @@ pub(super) fn render_html_book(
         vars.insert("author", escaped(&author));
     }
     vars.insert("lang", escaped(&lang));
+    vars.insert("toc-title", escaped(&sidebar_label(&doc.meta, &lang)));
     if let Some(dir) = dir {
         vars.insert("dir", escaped(&dir));
     }
@@ -294,18 +342,7 @@ pub(super) fn render_html_book(
     let effective_custom_css = if is_custom_template {
         custom_css
     } else {
-        let mut combined = String::with_capacity(
-            BOOK_COLUMNS_CSS.len() + highlighting_css.len() + custom_css.len() + 2,
-        );
-        combined.push_str(BOOK_COLUMNS_CSS);
-        if !highlighting_css.is_empty() {
-            combined.push_str(&highlighting_css);
-            if !combined.ends_with('\n') {
-                combined.push('\n');
-            }
-        }
-        combined.push_str(&custom_css);
-        combined
+        book_template_css(&highlighting_css, &custom_css)
     };
     vars.insert(
         "custom-css",
