@@ -474,7 +474,7 @@ pub(crate) fn check_utf8(name: &str, bytes: &[u8]) -> Result<()> {
     Err(utf8_decoding_error(name, bytes, error))
 }
 
-pub(super) fn utf8_decoding_error(name: &str, bytes: &[u8], error: std::str::Utf8Error) -> Error {
+pub(crate) fn utf8_decoding_error(name: &str, bytes: &[u8], error: std::str::Utf8Error) -> Error {
     let offset = utf8_error_offset(bytes, error.valid_up_to());
     Error::Utf8Decoding {
         source: weavon::ast::join_text!("'", name, "'").into_text(),

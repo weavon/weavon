@@ -93,7 +93,13 @@ impl Error {
             FileFailure::Output => "output",
             FileFailure::Permission => "permission",
         };
-        Self::Io(format!("\0{tag}\0{path}\0\0{message}").into())
+        let fix = match (kind, error.kind()) {
+            (FileFailure::Input, std::io::ErrorKind::NotFound) => {
+                "Give the path of an existing file."
+            }
+            _ => "",
+        };
+        Self::Io(format!("\0{tag}\0{path}\0{fix}\0{message}").into())
     }
 
     /// The scan needs an OCR model.

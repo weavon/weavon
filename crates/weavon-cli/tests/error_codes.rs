@@ -70,7 +70,11 @@ fn error_codes_on_stderr() -> Result {
             "E_INPUT",
             "Give the path of an existing file.",
         ),
-        (&["inspect", "note.md"], "E_INPUT", "notes.md"),
+        (
+            &["inspect", "note.md"],
+            "E_INPUT",
+            "Give the path of an existing file.",
+        ),
         (&["-o", "."], "E_OUTPUT", "--output FILE"),
         (
             &["-t", "htlm"],
@@ -323,8 +327,8 @@ fn json_flags_can_be_option_values_or_file_names() -> Result {
 #[test]
 fn a_subcommand_option_keeps_a_value_that_looks_like_a_json_flag() -> Result {
     let work = Work::new("values")?;
-    fs::write(work.0.join("a.md"), "One --json two.\n")?;
-    fs::write(work.0.join("b.md"), "One --json three.\n")?;
+    fs::write(work.0.join("a.md"), "One `--json` two.\n")?;
+    fs::write(work.0.join("b.md"), "One three.\n")?;
     let redact = |args: &[&str]| -> Result<String> {
         let mut line = vec!["redact", "a.md", "--profile", "pii"];
         line.extend(args);
@@ -334,11 +338,11 @@ fn a_subcommand_option_keeps_a_value_that_looks_like_a_json_flag() -> Result {
     };
     assert_eq!(
         redact(&["--term", "--json", "--replacement", "X"])?,
-        "One X two.\n"
+        "One `X` two.\n"
     );
     assert_eq!(
         redact(&["--term", "two", "--replacement", "--error-format=json"])?,
-        "One \\--json \\--error-format=json.\n"
+        "One `--json` \\--error-format=json.\n"
     );
     let out = work.run(&["diff", "--author", "--json", "a.md", "b.md", "-t", "json"])?;
     assert!(String::from_utf8(out.stdout)?.contains("\"--json\""));
@@ -418,7 +422,7 @@ fn json_selects_the_json_form_of_a_diff_and_keeps_a_given_format() -> Result {
     let doc: Value = serde_json::from_slice(&out.stdout)?;
     assert!(doc["blocks"].is_array(), "{doc}");
     let out = work.run(&["diff", "a.md", "b.md", "--json", "-t", "criticmarkup"])?;
-    assert_eq!(String::from_utf8(out.stdout)?, "One {~~two~>three~~}.\n");
+    assert_eq!(String::from_utf8(out.stdout)?, "One {~~two.~>three.~~}\n");
     Ok(())
 }
 

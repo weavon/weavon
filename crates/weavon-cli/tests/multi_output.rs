@@ -303,8 +303,6 @@ fn two_outputs_that_reach_one_new_file_through_links_are_refused() {
         assert!(!work.exists("new.html"), "{pair:?}");
     }
     let run = work.run(&["in.md", "-o", "new.html", "-o", "loop.html"]);
-    assert_eq!(run.status.code(), Some(1), "{}", stderr(&run));
-    let run = work.run(&["in.md", "-o", "new.html", "-o", "other.html"]);
     assert!(run.status.success(), "{}", stderr(&run));
 }
 

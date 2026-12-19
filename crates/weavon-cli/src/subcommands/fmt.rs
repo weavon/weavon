@@ -31,7 +31,12 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                     args.flag(name, value)?;
                     write = true;
                 },
-                "--columns" => options.columns = args.number(name, value)?,
+                "--columns" => {
+                    options.columns = args.number(name, value)?;
+                    if options.columns == 0 {
+                        return Err(crate::opt_err("Use a --columns width of 1 or more."));
+                    }
+                },
                 "--wrap" => {
                     let value = args.text(name, value)?;
                     options.wrap = weavon::ast::match_name! { value,
@@ -57,8 +62,8 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let mut needs_change = false;
     for input in &inputs {
         let path = Some(input.as_str());
-        let source = String::from_utf8(read_bytes(path, &mut native_context())?).map_err(|_| {
-            crate::opt_err_fmt(format_args!("weavon fmt: {input} is not valid UTF-8 text"))
+        let source = String::from_utf8(read_bytes(path, &mut native_context())?).map_err(|e| {
+            crate::convert::utf8_decoding_error(input, e.as_bytes(), e.utf8_error())
         })?;
         let result = format_markdown(&source, &options, &mut native_context())?;
         let name = if is_stdin(path) { "<stdin>" } else { input };

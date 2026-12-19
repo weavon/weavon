@@ -15,6 +15,7 @@ use super::MAX_BYTES;
 use super::flags::{Flags, bad, usage};
 use super::forms::{self, Setting};
 use super::redact;
+use crate::native::hints::{native_io_error, native_write_error};
 
 pub(super) enum Edit<'a> {
     Rotate(PageRange, Rotation),
@@ -66,8 +67,8 @@ fn page_list(list: &str) -> Result<PageRange> {
     list.parse().map_err(|e| Error::Option(sentence(e).into()))
 }
 
-fn io(path: &Path, operation: &str) -> impl Fn(std::io::Error) -> Error {
-    move |e| weavon::error::io_error(&path.to_string_lossy(), operation, &e)
+fn io(path: &Path) -> impl Fn(std::io::Error) -> Error {
+    move |e| native_write_error(path, &e)
 }
 
 pub(super) fn invalid() -> Error {
@@ -136,10 +137,13 @@ fn parse(args: &[String]) -> Result<Job<'_>> {
             Edit::Rotate(pages, rotation)
         }
         ("crop", [x1, y1, x2, y2]) => {
-            let rect =
-                Rect::new(number(x1)?, number(y1)?, number(x2)?, number(y2)?).ok_or_else(|| {
+            let (left, bottom) = (number(x1)?, number(y1)?);
+            let (right, top) = (number(x2)?, number(y2)?);
+            let rect = Rect::new(left, bottom, right, top)
+                .filter(|_| left < right && bottom < top)
+                .ok_or_else(|| {
                     bad(format_args!(
-                        "The crop box {x1} {y1} {x2} {y2} has no area."
+                        "The crop box {x1} {y1} {x2} {y2} has no area. LEFT must be less than RIGHT, and BOTTOM must be less than TOP."
                     ))
                 })?;
             Edit::Crop(pages, rect)
@@ -226,7 +230,7 @@ fn stamp(flags: &Flags<'_>) -> Result<Stamp> {
 
 pub(super) fn read(path: &Path, limit: usize) -> Result<Vec<u8>> {
     weavon::read_regular_nofollow_file(path, Some(limit))
-        .map_err(|err| weavon::error::io_error(&path.to_string_lossy(), "readFile", &err))
+        .map_err(|err| native_io_error(&path.to_string_lossy(), &err))
 }
 
 pub(super) fn limits(repair: bool) -> CosLimits {
@@ -285,9 +289,8 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
     match job.dest {
         Destination::Copy(_) => {
             #[cfg(unix)]
-            super::super::copy_access_mode(input, &staged.0)
-                .map_err(io(input, "setPermissions"))?;
-            fs::hard_link(&staged.0, dest).map_err(io(dest, "createFileLink"))?
+            super::super::copy_access_mode(input, &staged.0).map_err(io(input))?;
+            fs::hard_link(&staged.0, dest).map_err(io(dest))?
         }
         Destination::Replace(hash) => {
             let _lock = TempFile::lock(input)?;
@@ -302,16 +305,21 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
                 Err(e)
                     if e.kind() == ErrorKind::AlreadyExists
                         && read(&undo, sources[0].0.len())? == sources[0].0 => {}
-                Err(e) => return Err(io(&undo, "createFileLink")(e)),
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                    return Err(failed(format_args!(
+                        "{} exists and holds other data. Move it, then repeat the edit.",
+                        undo.display()
+                    )));
+                }
+                Err(e) => return Err(io(&undo)(e)),
             }
             sync_parent(&undo)?;
             if read(input, sources[0].0.len())? != sources[0].0 {
                 return Err(failed("The source changed before replacement."));
             }
             #[cfg(unix)]
-            super::super::copy_access_mode(input, &staged.0)
-                .map_err(io(input, "setPermissions"))?;
-            fs::rename(&staged.0, input).map_err(io(input, "renameFile"))?;
+            super::super::copy_access_mode(input, &staged.0).map_err(io(input))?;
+            fs::rename(&staged.0, input).map_err(io(input))?;
             sync_parent(input)?;
             if matches!(job.op, Edit::Redact(_)) {
                 let note = weavon::ast::join_text!(
@@ -389,7 +397,7 @@ fn sync_parent(path: &Path) -> Result<()> {
         .unwrap_or(Path::new("."));
     fs::File::open(dir)
         .and_then(|dir| dir.sync_all())
-        .map_err(io(dir, "withFile"))
+        .map_err(io(dir))
 }
 
 #[cfg(not(unix))]
@@ -416,9 +424,9 @@ impl TempFile {
         let mut nonce = [0u8; 16];
         getrandom::fill(&mut nonce).map_err(failed)?;
         let path = dest.with_file_name(format!(".weavon-{:032x}.tmp", u128::from_ne_bytes(nonce)));
-        let (temp, mut file) = Self::create(path).map_err(io(dest, "withBinaryFile"))?;
-        file.write_all(bytes).map_err(io(dest, "withBinaryFile"))?;
-        file.sync_all().map_err(io(dest, "withBinaryFile"))?;
+        let (temp, mut file) = Self::create(path).map_err(io(dest))?;
+        file.write_all(bytes).map_err(io(dest))?;
+        file.sync_all().map_err(io(dest))?;
         Ok(temp)
     }
 
@@ -436,7 +444,7 @@ impl TempFile {
                 path.display(),
                 "."
             ))),
-            Err(e) => Err(io(&path, "withFile")(e)),
+            Err(e) => Err(io(&path)(e)),
         }
     }
 }

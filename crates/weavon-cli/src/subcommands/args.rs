@@ -103,10 +103,10 @@ impl<'a> Args<'a> {
     pub(super) fn unknown(&self, name: &str) -> Error {
         let mut message =
             weavon_data::concat5("weavon ", self.command, ": unknown option ", name, ".");
-        if let Some(near) = name
-            .strip_prefix("--")
-            .and_then(|long| did_you_mean(long, self.known.split_ascii_whitespace()))
-        {
+        if let Some(near) = name.strip_prefix("--").and_then(|long| {
+            let mut known = self.known.split_ascii_whitespace();
+            did_you_mean(long, known.clone()).or_else(|| known.find(|name| name.starts_with(long)))
+        }) {
             message.push_str(&weavon_data::concat3("\nDid you mean '--", near, "'?"));
         }
         message.push_str(&weavon::ast::join_text!(

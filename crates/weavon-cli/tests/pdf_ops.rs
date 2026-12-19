@@ -529,10 +529,7 @@ fn pdf_failures_are_plain_sentences_that_name_the_cause() {
         &["pdf", "rotate", "input.pdf", "90", "-o", "no/out.pdf"],
         1,
     );
-    assert!(
-        folder.starts_with("no/out.pdf: withBinaryFile: "),
-        "{folder}"
-    );
+    assert_eq!(folder, "error: cannot write no/out.pdf: no such folder\n");
     assert!(!work.0.join("out.pdf").exists());
 }
 

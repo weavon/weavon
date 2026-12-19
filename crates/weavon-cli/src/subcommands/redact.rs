@@ -127,6 +127,11 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         ));
     }
     let input = input.ok_or_else(|| crate::opt_err("Specify an input for redact."))?;
+    if output.as_deref().is_some_and(|path| {
+        input != "-" && path != "-" && crate::convert::same_file(input.as_ref(), path.as_ref())
+    }) {
+        return Err(crate::opt_err("The output would replace the input."));
+    }
     let input_bytes = read_bytes(Some(&input), &mut context)?;
     let input_name = if input == "-" { "" } else { input.as_str() };
     let (extra_tokens, extra_metadata) = if verify {

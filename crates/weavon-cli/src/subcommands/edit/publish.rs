@@ -3,10 +3,15 @@ use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
-use weavon::Result;
+use weavon::{Error, Result};
 
 use super::args::Destination;
 use super::{app, read};
+use crate::native::hints::native_write_error;
+
+fn io(path: &Path) -> impl Fn(std::io::Error) -> Error {
+    move |error| native_write_error(path, &error)
+}
 
 pub(super) fn publish(
     input: &Path,
@@ -31,14 +36,8 @@ pub(super) fn publish(
     match dest {
         Destination::Copy(path) => {
             #[cfg(unix)]
-            super::super::copy_access_mode(input, &staged.0).map_err(app)?;
-            fs::hard_link(&staged.0, path).map_err(|error| match error.kind() {
-                ErrorKind::AlreadyExists => app(format!(
-                    "{} exists. Use -o to select a new file.",
-                    path.display()
-                )),
-                _ => app(error),
-            })
+            super::super::copy_access_mode(input, &staged.0).map_err(io(input))?;
+            fs::hard_link(&staged.0, path).map_err(io(path))
         }
         Destination::Replace(hash) => replace(input, source, hash, &staged),
     }
@@ -56,15 +55,21 @@ fn replace(input: &Path, source: &[u8], hash: &str, staged: &TempFile) -> Result
         Err(error)
             if error.kind() == ErrorKind::AlreadyExists && read(&undo, source.len())? == source => {
         }
-        Err(error) => return Err(app(error)),
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+            return Err(app(format!(
+                "{} exists and holds other data. Move it, then repeat the edit.",
+                undo.display()
+            )));
+        }
+        Err(error) => return Err(io(&undo)(error)),
     }
     sync_parent(&undo)?;
     if read(input, source.len())? != source {
         return Err(app("The input file changed before the replacement."));
     }
     #[cfg(unix)]
-    super::super::copy_access_mode(input, &staged.0).map_err(app)?;
-    fs::rename(&staged.0, input).map_err(app)?;
+    super::super::copy_access_mode(input, &staged.0).map_err(io(input))?;
+    fs::rename(&staged.0, input).map_err(io(input))?;
     sync_parent(input)
 }
 
@@ -76,7 +81,7 @@ fn sync_parent(path: &Path) -> Result<()> {
         .unwrap_or(Path::new("."));
     fs::File::open(dir)
         .and_then(|dir| dir.sync_all())
-        .map_err(app)
+        .map_err(io(path))
 }
 
 #[cfg(not(unix))]
@@ -103,9 +108,9 @@ impl TempFile {
         let mut nonce = [0u8; 16];
         getrandom::fill(&mut nonce).map_err(app)?;
         let path = dest.with_file_name(format!(".weavon-{:032x}.tmp", u128::from_ne_bytes(nonce)));
-        let (temp, mut file) = Self::create(path).map_err(app)?;
-        file.write_all(bytes).map_err(app)?;
-        file.sync_all().map_err(app)?;
+        let (temp, mut file) = Self::create(path).map_err(io(dest))?;
+        file.write_all(bytes).map_err(io(dest))?;
+        file.sync_all().map_err(io(dest))?;
         Ok(temp)
     }
 
@@ -121,7 +126,7 @@ impl TempFile {
                 input.display(),
                 path.display()
             ))),
-            Err(error) => Err(app(error)),
+            Err(error) => Err(io(&path)(error)),
         }
     }
 }

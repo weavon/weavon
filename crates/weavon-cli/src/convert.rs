@@ -26,7 +26,7 @@ pub(crate) use ast_cache::{finalize_recorded_deps, record_host_reads};
 pub use depfile::Depfile;
 #[cfg(feature = "lua")]
 pub(crate) use depfile::active as active_depfile;
-pub(crate) use input::{check_utf8, native_format_spec, read_stdin_limited};
+pub(crate) use input::{check_utf8, native_format_spec, read_stdin_limited, utf8_decoding_error};
 pub use input::{decode, expand_tabs};
 pub(crate) use metadata::{citation_keys, yaml_references};
 #[cfg(feature = "lua")]
@@ -810,7 +810,13 @@ pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
             && a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
 }
 
+/// Returns the absolute path, with each symbolic link resolved when
+/// `resolve_links` is `true`. The file at the end of the links can be absent.
 fn real_path(path: &Path, resolve_links: bool) -> std::path::PathBuf {
+    follow_links(path, &mut if resolve_links { 40 } else { 0 })
+}
+
+fn follow_links(path: &Path, links: &mut u8) -> std::path::PathBuf {
     let mut real = std::path::PathBuf::new();
     for part in std::path::absolute(path)
         .unwrap_or_else(|_| path.to_path_buf())
@@ -823,11 +829,15 @@ fn real_path(path: &Path, resolve_links: bool) -> std::path::PathBuf {
             }
             part => {
                 real.push(part);
-                if resolve_links
-                    && matches!(part, std::path::Component::Normal(_))
-                    && let Ok(resolved) = real.canonicalize()
-                {
+                if *links == 0 || !matches!(part, std::path::Component::Normal(_)) {
+                    continue;
+                }
+                if let Ok(resolved) = real.canonicalize() {
                     real = resolved;
+                } else if let Ok(target) = std::fs::read_link(&real) {
+                    *links -= 1;
+                    real.pop();
+                    real = follow_links(&real.join(target), links);
                 }
             }
         }
