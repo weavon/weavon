@@ -395,6 +395,53 @@ test("convertAsync runs off the JS event loop and can be cancelled in-flight", a
   }
 });
 
+test("convertAsync stops at timeoutMs with ResultCode.TIMEOUT and finishes inside a generous one", async () => {
+  const large = Array.from({ length: 4000 }, (_, i) => `## Section ${i}\n\nParagraph *${i}* with [link ${i}](https://example.com/${i}).\n`).join("\n");
+  await assert.rejects(
+    convertAsync(large, { from: "markdown", to: "html", timeoutMs: 1 }),
+    (err) => err instanceof WeavonError && err.code === ResultCode.TIMEOUT,
+  );
+  const html = await convertAsync("# Hi", { from: "markdown", to: "html", timeoutMs: 60_000 });
+  assert.ok(html.includes("<h1"));
+  for (const timeoutMs of [0, -1, 1.5, Number.NaN, "100"]) {
+    await assert.rejects(
+      convertAsync("# Hi", { from: "markdown", to: "html", timeoutMs }),
+      (err) => err instanceof WeavonError && err.code === ResultCode.INVALID_ARG && /timeoutMs must be/.test(err.message),
+      String(timeoutMs),
+    );
+  }
+  assert.throws(
+    () => convert("# Hi", { from: "markdown", to: "html", timeoutMs: 100 }),
+    (err) => err instanceof WeavonError && err.code === ResultCode.INVALID_ARG && /convertAsync/.test(err.message),
+  );
+});
+
+test("an unknown compat value names each accepted value", () => {
+  assert.throws(
+    () => convert("# Hi", { from: "markdown", to: "html", compat: "pandoc-9" }),
+    (err) =>
+      err instanceof WeavonError &&
+      err.code === ResultCode.INVALID_ARG &&
+      ["\"native\"", "\"pandoc-3.14\"", "\"pandoc-3.13\""].every((value) => err.message.includes(value)),
+  );
+});
+
+test("a missing input or a missing to format gives a plain WeavonError", async () => {
+  const plain = (pattern) => (err) =>
+    err instanceof WeavonError &&
+    err.code === ResultCode.INVALID_ARG &&
+    pattern.test(err.message) &&
+    !/line \d+ column|Value is none of/.test(err.message);
+  for (const call of [convert, convertAsync]) {
+    await assert.rejects(async () => call(null, { to: "html" }), plain(/input/));
+    await assert.rejects(async () => call(undefined, { to: "html" }), plain(/input/));
+    await assert.rejects(async () => call({ input: null, to: "html" }), plain(/input/));
+    await assert.rejects(async () => call(5, { to: "html" }), plain(/input/));
+    await assert.rejects(async () => call("# Hi", {}), plain(/"to"/));
+    await assert.rejects(async () => call({ input: "# Hi" }), plain(/"to"/));
+  }
+});
+
 test("progress callback receives stage events", async () => {
   const stages = [];
   const html = convert("# Hi\n\nBody.", {

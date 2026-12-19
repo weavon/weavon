@@ -190,6 +190,44 @@ async function cancelLatency(call, delay, kind = "token") {
   }
 }
 
+function isTimedOut(error) {
+  return error instanceof WeavonError && error.code === ResultCode.TIMEOUT;
+}
+
+test("timeoutMs stops each async call with ResultCode.TIMEOUT", async () => {
+  for (const [name, call] of Object.entries(CALLS)) {
+    await assert.rejects(call({ timeoutMs: 1 }), isTimedOut, name);
+  }
+});
+
+test("each async call finishes inside a generous timeoutMs", async () => {
+  const options = { from: "markdown", timeoutMs: 60_000 };
+  assert.deepEqual(await inspectAsync(DOC, options), inspect(DOC, { from: "markdown" }));
+  assert.deepEqual(await chunkAsync(DOC, options), chunk(DOC, { from: "markdown" }));
+  assert.deepEqual(await diffAsync("old text", "new text", { timeoutMs: 60_000 }), diff("old text", "new text"));
+});
+
+test("an invalid timeoutMs fails each async call with ResultCode.INVALID_ARG", async () => {
+  for (const timeoutMs of [0, -5, 1.5, Number.NaN, Infinity, "100", 2 ** 31]) {
+    for (const [name, call] of Object.entries(CALLS)) {
+      await assert.rejects(
+        call({ timeoutMs }),
+        (error) => error instanceof WeavonError && error.code === ResultCode.INVALID_ARG && /timeoutMs must be/.test(error.message),
+        `${name} ${String(timeoutMs)}`,
+      );
+    }
+  }
+});
+
+test("a sync call refuses timeoutMs and names its async call", () => {
+  const refused = (name) => (error) =>
+    error instanceof WeavonError && error.code === ResultCode.INVALID_ARG && error.message.includes(name);
+  assert.throws(() => convert(DOC, { from: "markdown", to: "html", timeoutMs: 100 }), refused("convertAsync"));
+  assert.throws(() => chunk(DOC, { from: "markdown", timeoutMs: 100 }), refused("chunkAsync"));
+  assert.throws(() => diff("a", "b", { timeoutMs: 100 }), refused("diffAsync"));
+  assert.throws(() => inspect(DOC, { from: "markdown", timeoutMs: 100 }), refused("inspectAsync"));
+});
+
 test("a cancelled token or an aborted signal stops each async call", async () => {
   const token = new CancelToken();
   token.cancel();
