@@ -64,6 +64,8 @@ use copier::{Copier, CopyMode};
 use source::Source;
 use syntax::{Parser, serialize_dict_with_length, unescape_name, write_obj};
 
+use crate::reader::budget::{MAX_CMAP_TEXT, Steps};
+use crate::reader::cmap::{CMap, parse_cmap};
 use crate::reader::parser::{find, is_delimiter, is_white};
 
 /// The deepest nesting of arrays and dictionaries.
@@ -169,8 +171,9 @@ impl ImportedDocument {
     /// blocks from imported pages so assembled PDFs with Bates stamps do not show stale per-file
     /// page numbers (such as `1` on every page).
     pub(super) fn strip_bare_pagination_footers(&mut self) {
+        let mut fonts = FooterFonts::new(&self.objects);
         for page in &mut self.pages {
-            strip_bare_pagination_footer(&mut page.content, &page.resources, &self.objects);
+            strip_bare_pagination_footer(&mut page.content, &page.resources, &mut fonts);
         }
     }
 
@@ -244,37 +247,61 @@ fn resolve_imported<'a>(obj: &'a Obj, objects: &'a [Copied]) -> Option<&'a Obj> 
     None
 }
 
-fn decode_imported_font_cmap(
-    font_name: &[u8],
-    resources: &Obj,
-    objects: &[Copied],
-) -> Option<crate::reader::cmap::CMap> {
-    let res = resolve_imported(resources, objects)?;
-    let fonts = resolve_imported(res.get("Font")?, objects)?;
-    let font_entry = fonts.get(std::str::from_utf8(font_name).ok()?)?;
-    let font_dict = resolve_imported(font_entry, objects)?;
-    let tu_ref = font_dict.get("ToUnicode")?;
-    let Obj::Ref(tu_id) = tu_ref else {
-        return None;
-    };
-    let copied = objects.get(*tu_id as usize)?;
-    let raw = copied.stream.as_deref()?;
-    let decoded = if copied
-        .value
-        .get("Filter")
-        .is_some_and(|f| f.is_name("FlateDecode"))
-    {
-        let mut out = Vec::new();
-        ZlibDecoder::new(raw)
-            .take(1 << 20)
-            .read_to_end(&mut out)
-            .ok()?;
-        out
-    } else {
-        raw.to_vec()
-    };
-    let mut steps = crate::reader::budget::Steps::new(50_000, None);
-    crate::reader::cmap::parse_cmap(&decoded, &mut steps, 1 << 20).ok()
+struct FooterFonts<'a> {
+    objects: &'a [Copied],
+    cmaps: HashMap<u32, Option<CMap>>,
+    steps: usize,
+    text: usize,
+}
+
+impl<'a> FooterFonts<'a> {
+    fn new(objects: &'a [Copied]) -> Self {
+        FooterFonts {
+            objects,
+            cmaps: HashMap::new(),
+            steps: 1 << 20,
+            text: MAX_CMAP_TEXT,
+        }
+    }
+
+    fn cmap(&mut self, font_name: &[u8], resources: &Obj) -> Option<&CMap> {
+        let res = resolve_imported(resources, self.objects)?;
+        let fonts = resolve_imported(res.get("Font")?, self.objects)?;
+        let font_entry = fonts.get(std::str::from_utf8(font_name).ok()?)?;
+        let font_dict = resolve_imported(font_entry, self.objects)?;
+        let Obj::Ref(id) = font_dict.get("ToUnicode")? else {
+            return None;
+        };
+        if !self.cmaps.contains_key(id) {
+            let cmap = self.parse(*id);
+            self.cmaps.insert(*id, cmap);
+        }
+        self.cmaps.get(id)?.as_ref()
+    }
+
+    fn parse(&mut self, id: u32) -> Option<CMap> {
+        let copied = self.objects.get(id as usize)?;
+        let raw = copied.stream.as_deref()?;
+        let mut inflated = Vec::new();
+        let data = if copied
+            .value
+            .get("Filter")
+            .is_some_and(|f| f.is_name("FlateDecode"))
+        {
+            ZlibDecoder::new(raw)
+                .take(1 << 20)
+                .read_to_end(&mut inflated)
+                .ok()?;
+            &inflated
+        } else {
+            raw
+        };
+        let mut steps = Steps::new(self.steps.min(50_000), None);
+        let cmap = parse_cmap(data, &mut steps, self.text.min(1 << 20)).ok()?;
+        self.steps -= steps.done();
+        self.text -= cmap.text;
+        Some(cmap)
+    }
 }
 
 fn decode_hex_bytes(hex: &[u8]) -> Option<Vec<u8>> {
@@ -1037,7 +1064,7 @@ mod tests {
             b">".as_slice(),
         ] {
             assert!(
-                !is_bare_page_number_block(block, &empty_res, &[]),
+                !is_bare_page_number_block(block, &empty_res, &mut FooterFonts::new(&[])),
                 "stray delimiter block must terminate and fail closed"
             );
         }
@@ -1046,13 +1073,49 @@ mod tests {
             b"/Artifact <</Type /Pagination /Subtype /Footer>> BDC BT /F1 10 Tf ) (1) Tj ET EMC"
                 .to_vec();
         let original = content.clone();
-        strip_bare_pagination_footer(&mut content, &empty_res, &[]);
+        strip_bare_pagination_footer(&mut content, &empty_res, &mut FooterFonts::new(&[]));
         assert_eq!(content, original);
 
         let mut clean =
             b"/Artifact <</Type /Pagination /Subtype /Footer>> BDC BT /F1 10 Tf (1) Tj ET EMC"
                 .to_vec();
-        strip_bare_pagination_footer(&mut clean, &empty_res, &[]);
+        strip_bare_pagination_footer(&mut clean, &empty_res, &mut FooterFonts::new(&[]));
         assert!(clean.is_empty());
+    }
+
+    #[test]
+    fn footer_fonts_share_one_cmap_budget() {
+        let cmap = |codes: &str| Copied {
+            value: Obj::Dict(Vec::new()),
+            stream: Some(format!("1 beginbfrange {codes} <0031> endbfrange").into_bytes()),
+        };
+        let objects = [cmap("<01> <01>"), cmap("<0001> <9000>"), cmap("<02> <02>")];
+        let entry = |key: &str, value| (key.as_bytes().to_vec(), value);
+        let fonts = (0..3)
+            .map(|id| {
+                let font = Obj::Dict(vec![entry("ToUnicode", Obj::Ref(id))]);
+                entry(&format!("F{id}"), font)
+            })
+            .collect();
+        let resources = Obj::Dict(vec![entry("Font", Obj::Dict(fonts))]);
+        let mut fonts = FooterFonts::new(&objects);
+        fonts.steps = 1_000;
+        let mut strip = |block: &str| {
+            let mut content =
+                format!("/Artifact <</Type /Pagination /Subtype /Footer>> BDC BT {block} ET EMC")
+                    .into_bytes();
+            strip_bare_pagination_footer(&mut content, &resources, &mut fonts);
+            content.is_empty()
+        };
+        assert!(strip("/F0 9 Tf <01> Tj <01> Tj"));
+        assert!(
+            !strip("/F1 9 Tf <9000> Tj"),
+            "the budget ends before this code"
+        );
+        assert!(
+            !strip("/F2 9 Tf <02> Tj"),
+            "no budget is left for a new font"
+        );
+        assert!(strip("/F0 9 Tf <01> Tj"), "a font that is read stays");
     }
 }

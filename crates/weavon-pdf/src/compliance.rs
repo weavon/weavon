@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 use weavon_ast::json::JsonWriter;
 use weavon_core::{Context, Password, Result};
 
-use crate::reader::budget::{Budget, Steps};
+use crate::reader::budget::Budget;
 use crate::reader::cmap;
 use crate::reader::content::{self, ResourceCache, TextRun};
 use crate::reader::document::{Document, Page};

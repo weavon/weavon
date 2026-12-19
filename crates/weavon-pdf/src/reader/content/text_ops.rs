@@ -1,6 +1,8 @@
 use super::*;
 use weavon_ast::slicing::EditExt as _;
 
+const MAX_CACHED_FONTS: usize = 16_384;
+
 impl Interpreter<'_, '_> {
     pub(super) fn font(&mut self, resources: &Dict, name: &str) -> Result<Rc<Font>> {
         let fonts = self.document.lookup_dict(resources, "Font")?;
@@ -18,6 +20,7 @@ impl Interpreter<'_, '_> {
             None => Rc::new(Font::fallback()),
         };
         if let Some(id) = id
+            && self.cache.fonts.len() < MAX_CACHED_FONTS
             && let Err(i) = self.cache.fonts.binary_search_by_key(&id, |&(k, _)| k)
         {
             self.cache.fonts.insert_at(i, (id, Rc::clone(&font)));
