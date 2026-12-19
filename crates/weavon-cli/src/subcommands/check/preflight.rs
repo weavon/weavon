@@ -301,7 +301,10 @@ fn replace(path: &str, bytes: &[u8]) -> CliResult<()> {
 
 fn create(path: &str, bytes: &[u8]) -> CliResult<()> {
     let path = Path::new(path);
-    if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
         std::fs::create_dir_all(parent).map_err(|error| {
             weavon::error::io_error(&parent.to_string_lossy(), "createDirectory", &error)
         })?;

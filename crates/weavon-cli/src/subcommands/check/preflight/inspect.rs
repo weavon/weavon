@@ -63,20 +63,31 @@ fn white(color: Color) -> bool {
     )
 }
 
-fn overlap(a: Rect, text: bool, b: Rect, other_text: bool) -> Option<Rect> {
+/// How a page item paints its box. An outline paints only the edge of its
+/// box, so an outline on the box of another item is a border.
+#[derive(Clone, Copy, PartialEq)]
+enum Paint {
+    Text,
+    Outline,
+    Area,
+}
+
+fn overlap(a: Rect, a_paint: Paint, b: Rect, b_paint: Paint) -> Option<Rect> {
     let shared = a.intersect(b)?;
     let area = shared.area();
     if area <= 0.15 * a.area().min(b.area()) {
         return None;
     }
-    let collides = match (text, other_text) {
+    let collides = match (a_paint == Paint::Text, b_paint == Paint::Text) {
         (true, true) => {
             let em = a.height().min(b.height()).min(a.width().max(b.width()));
             a.contains_rect(b)
                 || b.contains_rect(a)
                 || shared.width().min(shared.height()) > 0.2 * em
         }
-        (false, false) => a == b || !a.contains_rect(b) && !b.contains_rect(a),
+        (false, false) => {
+            a == b && a_paint == b_paint || !a.contains_rect(b) && !b.contains_rect(a)
+        }
         (true, false) => area < a.area() * 0.9,
         (false, true) => area < b.area() * 0.9,
     };
@@ -148,7 +159,12 @@ pub(super) fn page(page: &Page, substitutes: &[usize], out: &mut Vec<Finding>) -
         };
         ink |= rect.area() > 0. || matches!(item,PageItem::Path(path) if path.stroke.is_some());
         if rect.area() > 0. && rect != visible {
-            regions.push((rect, index, matches!(item, PageItem::GlyphRun(_))));
+            let paint = match item {
+                PageItem::GlyphRun(_) => Paint::Text,
+                PageItem::Path(path) if path.fill.is_none() => Paint::Outline,
+                _ => Paint::Area,
+            };
+            regions.push((rect, index, paint));
         }
     }
     if !ink {
@@ -160,8 +176,8 @@ pub(super) fn page(page: &Page, substitutes: &[usize], out: &mut Vec<Finding>) -
     }
     regions.sort_cold_by(|a, b| a.0.y0().total_cmp(&b.0.y0()));
     let mut comparisons = 0;
-    for (i, &(rect, index, text)) in regions.iter().enumerate() {
-        for &(other, _, other_text) in &regions[i + 1..] {
+    for (i, &(rect, index, paint)) in regions.iter().enumerate() {
+        for &(other, _, other_paint) in &regions[i + 1..] {
             if other.y0() >= rect.y1() {
                 break;
             }
@@ -169,7 +185,7 @@ pub(super) fn page(page: &Page, substitutes: &[usize], out: &mut Vec<Finding>) -
             if comparisons > 4_000_000 {
                 return Err(limit());
             }
-            if let Some(shared) = overlap(rect, text, other, other_text) {
+            if let Some(shared) = overlap(rect, paint, other, other_paint) {
                 mark(
                     page,
                     index,
