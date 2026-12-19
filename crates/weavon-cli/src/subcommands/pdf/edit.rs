@@ -327,12 +327,27 @@ fn write(op: &Edit<'_>, docs: &[CosDoc<'_>], out: &mut Vec<u8>) -> Result<()> {
         Edit::Repair => repair_document(doc, out),
         Edit::Fill { values, flatten } => {
             let values = forms::resolve(doc, values)?;
-            let options = if *flatten {
+            let mut options = if *flatten {
                 FillOptions::flatten()
             } else {
                 FillOptions::default()
             };
-            fill_form(doc, &values, &options, out)
+            let text = forms::drawn_text(doc, &values)?;
+            let font = match text.is_ascii() {
+                true => None,
+                false => super::font::covering(&text)?,
+            };
+            let no_font = font.is_none() && !text.is_ascii();
+            if let Some(font) = font {
+                options = options.with_font(font);
+            }
+            let filled = fill_form(doc, &values, &options, out);
+            if no_font && let Err(error @ CosError::Field { .. }) = &filled {
+                return Err(failed(format_args!(
+                    "{error}. Install the font pack of its script with `weavon setup --fonts`, then fill the form again"
+                )));
+            }
+            filled
         }
         Edit::Stamp(range, stamp) => stamp_pages(doc, range, stamp, out),
         Edit::Optimize => optimize_pdf(doc, &OptimizeOptions::default(), out).map(|_| ()),
