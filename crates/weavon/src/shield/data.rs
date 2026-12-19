@@ -9,6 +9,7 @@ use weavon_core::{Context, ConversionLimits, FormatId};
 use super::DocumentKind;
 use super::markup::{self, TextKind};
 use super::sink::{Sink, Site};
+use super::tables::Message;
 use crate::util::{meta_text, stringify, stringify_blocks};
 
 pub(super) fn is_data(format: FormatId) -> bool {
@@ -41,14 +42,7 @@ pub(super) fn scan(sink: &mut Sink<'_>, bytes: &[u8], format: FormatId) -> bool 
             true
         }
         Err(_) => {
-            sink.incomplete(
-                &Site::default(),
-                weavon_ast::join_text!(
-                    "The scan could not read the input as ",
-                    format.as_str(),
-                    ", so it read the input as plain text."
-                ),
-            );
+            sink.incomplete(&Site::default(), Message::UnreadData.text().to_owned());
             false
         }
     }

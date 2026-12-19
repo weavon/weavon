@@ -61,4 +61,5 @@ messages! {
     AmbiguousDictionary = "The PDF defines one dictionary more than once without a cross-reference table, so the scan could not tell which revision applies.";
     CorruptXref = "The cross-reference table of the PDF is corrupt and objects appear more than once, so the scan could not tell which revision applies.";
     InvisibleText = "Many invisible characters in a short span can hide encoded data.";
+    UnreadData = "The reader of the format could not read the input, so the scan read it as plain text.";
 }
