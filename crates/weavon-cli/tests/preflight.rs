@@ -488,3 +488,30 @@ fn a_box_with_its_own_border_is_not_an_overlap() -> Result {
     finding(&report, "W_LAYOUT_OVERLAP")?;
     Ok(())
 }
+
+#[test]
+fn contact_sheet_of_50_letter_pages() -> Result {
+    let work = Work::new("sheet-50")?;
+    let rect = "10 10 30 20 re f";
+    let mut streams = vec![rect.to_owned(); 49];
+    streams.push(format!("{rect} {rect}"));
+    let streams: Vec<&str> = streams.iter().map(String::as_str).collect();
+    work.pdf("/MediaBox [0 0 612 792]", &streams)?;
+    let report: Value = serde_json::from_slice(&work.run(&[
+        "check",
+        "--preflight",
+        "doc.pdf",
+        "--json",
+        "--overlay",
+        "sheet.png",
+        "--contact-sheet",
+    ])?)?;
+    let image = work.png("sheet.png")?;
+    assert_eq!((image.width, image.height), (8 * 612, 7 * 792));
+    let hit = finding(&report, "W_LAYOUT_OVERLAP")?;
+    assert_eq!(hit["page"], 50);
+    let rect: [u32; 4] = serde_json::from_value(hit["bbox_px"].clone())?;
+    assert_eq!(rect, [612 + 10, 6 * 792 + 762, 30, 20]);
+    border(&image, rect, [255, 0, 0, 255]);
+    Ok(())
+}
