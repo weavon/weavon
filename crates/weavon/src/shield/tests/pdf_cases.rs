@@ -990,3 +990,32 @@ fn pdf_uri_control_chars_exfil_and_gotor_are_flagged() {
     };
     assert_rule(&gotor.bytes(), None, "SHIELD-PDF-ACTIVE");
 }
+
+#[test]
+fn every_pdf_action_is_high_active_content() {
+    for action in [
+        "SubmitForm /F (https://collect.example/)",
+        "GoToR /F (other.pdf)",
+        "ImportData /F (data.fdf)",
+        "Launch /F (calc.exe)",
+    ] {
+        let page = Page {
+            catalog: &format!("/OpenAction << /S /{action} >> "),
+            content: "BT /F1 12 Tf 72 700 Td (Hello) Tj ET",
+            ..Page::default()
+        };
+        let report = report(&page.bytes(), None);
+        let severities: Vec<_> = report
+            .findings()
+            .iter()
+            .filter(|finding| finding.rule_id == "SHIELD-PDF-ACTIVE")
+            .map(|finding| finding.severity)
+            .collect();
+        assert_eq!(
+            severities,
+            [ShieldSeverity::High],
+            "{action}: {}",
+            report.render_human()
+        );
+    }
+}

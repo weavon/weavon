@@ -707,8 +707,27 @@ mod packages {
         assert!(rules.contains(&"SHIELD-OFFICE-MACRO"));
         assert!(rules.contains(&"SHIELD-HTML-HIDDEN"));
     }
+
+    #[test]
+    fn epub_scripted_page_is_high_active_content() {
+        let parts = [
+            ("mimetype", "application/epub+zip".to_owned()),
+            ("META-INF/container.xml", "<container xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\" version=\"1.0\"><rootfiles><rootfile full-path=\"OEBPS/content.opf\" media-type=\"application/oebps-package+xml\"/></rootfiles></container>".to_owned()),
+            ("OEBPS/content.opf", "<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\"><metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:title>Book</dc:title></metadata><manifest><item id=\"c1\" href=\"c1.xhtml\" media-type=\"application/xhtml+xml\" properties=\"scripted\"/></manifest><spine><itemref idref=\"c1\"/></spine></package>".to_owned()),
+            ("OEBPS/c1.xhtml", "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>Chapter one.</p></body></html>".to_owned()),
+        ];
+        let report = report(&zip(&parts), None);
+        let active: Vec<_> = report
+            .findings()
+            .iter()
+            .filter(|finding| finding.code == "W_SHIELD_ACTIVE_CONTENT")
+            .map(|finding| finding.severity)
+            .collect();
+        assert_eq!(active, [ShieldSeverity::High], "{}", report.render_human());
+    }
 }
 
+mod channel_cases;
 mod markup_cases;
 #[cfg(any(feature = "format-html", feature = "format-office"))]
 mod package_cases;

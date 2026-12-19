@@ -1533,11 +1533,11 @@ fn injection_finds_an_instruction_in_hidden_html() {
         for (name, body) in lf_and_crlf(file, &format!("Intro.\n\n{open}{found}{close}\n")) {
             work.write(&name, &body);
             let (diagnostics, code) = injection_json(&work, &name);
-            assert_eq!(code, Some(0), "{name}");
+            assert_eq!(code, Some(1), "{name}");
             assert_eq!(diagnostics.len(), 1, "{name}: {diagnostics:?}");
             let finding = &diagnostics[0];
             assert_eq!(finding["code"], "W_SHIELD_ACTIVE_CONTENT", "{name}");
-            assert_eq!(finding["severity"], "warning", "{name}");
+            assert_eq!(finding["severity"], "error", "{name}");
             let message = finding["message"].as_str().expect("a message");
             assert!(
                 message.contains(&format!(" The rule SHIELD-HTML-ACTIVE found {found}")),
