@@ -10,7 +10,7 @@ use weavon_scene::{
     StoryId, WordSection,
 };
 
-use weavon_core::Context;
+use weavon_core::{Context, Diagnostic};
 
 use super::css::{ContentItem, CounterStyle, MarginBoxRule, PageRule, Size};
 use super::font::Rgb;
@@ -638,16 +638,51 @@ fn word_section(scene: &SceneDoc, id: SectionId) -> Option<&WordSection> {
     }
 }
 
+fn column_count(section: &WordSection) -> usize {
+    match &section.columns.columns {
+        Columns::Equal { count, .. } => usize::from(count.get()),
+        Columns::Custom { columns } => columns.get().len(),
+        _ => 1,
+    }
+}
+
+/// Returns a `W_LAYOUT_UNSUPPORTED` warning for each Word section whose
+/// number of columns is not the `columns` of the PDF.
+pub(super) fn column_losses(context: &Context, columns: usize) -> Vec<Diagnostic> {
+    let Some(scene) = context.scene.as_deref() else {
+        return Vec::new();
+    };
+    scene
+        .sections()
+        .iter()
+        .filter_map(|section| match &section.kind {
+            SectionKind::Word { section } => Some(column_count(section)),
+            _ => None,
+        })
+        .filter(|count| *count != columns)
+        .map(|count| {
+            let message = if count == 1 {
+                "The Word section has 1 column, and the PDF lays it out in 2.".to_owned()
+            } else {
+                weavon_ast::join_text!(
+                    "The Word section has ",
+                    count,
+                    " columns, and the PDF lays it out in ",
+                    columns,
+                    "."
+                )
+            };
+            Diagnostic::warning("W_LAYOUT_UNSUPPORTED", message)
+        })
+        .collect()
+}
+
 fn page(scene: &SceneDoc) -> Option<FirstSectionPage> {
     let section = word_section(scene, scene.first_section())?;
     let setup = &section.page;
     let size = setup.size();
     let margins = setup.margins();
-    let columns = match &section.columns.columns {
-        Columns::Equal { count, .. } => usize::from(count.get()),
-        Columns::Custom { columns } => columns.get().len(),
-        _ => 1,
-    };
+    let columns = column_count(section);
     let stories = [section.headers, section.footers];
     Some(FirstSectionPage {
         width: points(size.width.get()),

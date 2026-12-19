@@ -477,6 +477,11 @@ fn render(
         apply_source_page(&mut options, &mut sheet.page.default, &source, lookup);
     }
     apply_sheet_options(&mut options, &sheet, lookup, flag);
+    if source.page.is_some() {
+        for diagnostic in source::column_losses(context, options.columns) {
+            context.emit_diagnostic(diagnostic);
+        }
+    }
 
     let mut settings = settings(&options, &sheet.page.default)?;
     configure_highlighting(&mut settings, &options, context)?;

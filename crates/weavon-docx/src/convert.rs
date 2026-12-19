@@ -931,6 +931,16 @@ impl<'a, 'b> Converter<'a, 'b> {
         } else {
             Some(Box::new(extra))
         };
+        if self.context.capture_scene()
+            && !props.drop_cap
+            && p_pr_el.is_some_and(|p_pr| ns.w_child_tag(p_pr, KnownTag::FramePr).is_some())
+        {
+            self.layout_unsupported(
+                weavon_ast::join_text!(part_path, "#framePr-", el.id()),
+                &weavon_core::shared::stringify(&inlines),
+                "The PDF places the framed paragraph in the document flow.",
+            );
+        }
         let vml_rule = p_pr_el.is_none() && is_vml_rule(el, ns);
         Ok(ParsedPara {
             props,

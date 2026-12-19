@@ -770,6 +770,16 @@ impl<'a, 'b> Converter<'a, 'b> {
         Ok(())
     }
 
+    /// Warns that the PDF cannot hold the layout of the source `text` at
+    /// `address`.
+    pub(super) fn layout_unsupported(&mut self, address: String, text: &str, message: &str) {
+        let file = self.context.source_map_mut().add_file(address, text);
+        self.context.emit_diagnostic(
+            weavon_core::Diagnostic::warning("W_LAYOUT_UNSUPPORTED", message)
+                .with_span(weavon_core::ByteSpan::new(file, 0, text.len() as u32)),
+        );
+    }
+
     fn push_text_box(
         &mut self,
         content: ElemRef<'_>,
@@ -782,18 +792,10 @@ impl<'a, 'b> Converter<'a, 'b> {
         });
         let blocks = self.build_blocks(items, false, true)?;
         if self.context.capture_scene() {
-            let text = weavon_core::shared::stringify_blocks(&blocks);
-            let address = weavon_ast::join_text!(scope.path, "#txbxContent-", content.id());
-            let file = self
-                .context
-                .source_map_mut()
-                .add_file(address, text.as_str());
-            self.context.emit_diagnostic(
-                weavon_core::Diagnostic::warning(
-                    "W_LAYOUT_UNSUPPORTED",
-                    "The PDF places the text box in the document flow.",
-                )
-                .with_span(weavon_core::ByteSpan::new(file, 0, text.len() as u32)),
+            self.layout_unsupported(
+                weavon_ast::join_text!(scope.path, "#txbxContent-", content.id()),
+                &weavon_core::shared::stringify_blocks(&blocks),
+                "The PDF places the text box in the document flow.",
             );
         }
         if is_cap {
