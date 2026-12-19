@@ -31,10 +31,11 @@ enum Command {
     FramedColorBox,
     CellColor,
     BeamerColor,
+    Define,
 }
 
 const COMMAND_NAMES: Words = Words(
-    "verb url href iffalse if begin phantom hphantom vphantom textcolor color tiny fontsize scalebox resizebox definecolor pagecolor colorbox fcolorbox cellcolor rowcolor columncolor setbeamercolor",
+    "verb url href iffalse if begin phantom hphantom vphantom textcolor color tiny fontsize scalebox resizebox definecolor pagecolor colorbox fcolorbox cellcolor rowcolor columncolor setbeamercolor newcommand renewcommand providecommand def",
 );
 
 impl Command {
@@ -64,6 +65,10 @@ impl Command {
             CellColor,
             CellColor,
             BeamerColor,
+            Define,
+            Define,
+            Define,
+            Define,
         ]
     };
 
@@ -119,7 +124,15 @@ pub(super) fn scan(sink: &mut Sink<'_>, text: &str, base: &Site) {
 
 fn send(sink: &mut Sink<'_>, rule: Rule, site: &Site, text: &str, body: (usize, usize)) {
     if let Some(hidden) = text.get(body.0..body.1) {
-        sink.hidden_text(rule, site, hidden);
+        let mut printed = String::with_capacity(hidden.len());
+        let mut chars = hidden.chars().peekable();
+        while let Some(c) = chars.next() {
+            match chars.peek() {
+                Some(&next) if c == '\\' && "_&%$#{}".contains(next) => {}
+                _ => printed.push(c),
+            }
+        }
+        sink.hidden_text(rule, site, &printed);
     }
 }
 
@@ -292,6 +305,7 @@ impl<'t> Walker<'t> {
                 end
             }
             Command::BeamerColor => self.beamer_color(after),
+            Command::Define => self.define(at, after),
         }
     }
 
@@ -571,6 +585,36 @@ impl<'t> Walker<'t> {
             self.boxes.push((group.end, color));
         }
         after_spec
+    }
+
+    /// Hides the body of a macro that the document defines and never uses.
+    fn define(&mut self, at: usize, after: usize) -> usize {
+        let start = self.skip_space(after + usize::from(self.bytes.get(after) == Some(&b'*')));
+        let (name, mut end) = match self.argument(start) {
+            Some((name, end)) => (name.trim(), end),
+            None if self.bytes.get(start) == Some(&b'\\') => {
+                let end = self.name_end(start + 1);
+                (self.text.get(start..end).unwrap_or(""), end)
+            }
+            None => return after,
+        };
+        while let (Some(_), next) = self.optional(end) {
+            end = next;
+        }
+        let uses = self
+            .text
+            .match_indices(name)
+            .filter(|&(found, _)| {
+                !self
+                    .bytes
+                    .get(found + name.len())
+                    .is_some_and(u8::is_ascii_alphabetic)
+            })
+            .count();
+        if uses > 1 {
+            return end;
+        }
+        self.push_group(Region::Hidden, at, end).unwrap_or(end)
     }
 
     fn beamer_color(&mut self, after: usize) -> usize {
