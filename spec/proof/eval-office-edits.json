@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "gate": "eval-office-edits",
+  "command": "python3 tools/evals/office_edit_corpus.py verify CORPUS OUTPUTS --report REPORT",
+  "commit": "a2a03f74d3d0940ba1a25ba37ebabd53633e89ee",
+  "measured_utc": "2026-12-19T23:53:23Z",
+  "tool": "tools/evals/office_edit_corpus.py with corpus 5135be57b02facd19443662e83ae59be6088de2641ebe2e4fd5d57daebf0d270",
+  "passed": 1000,
+  "total": 1000
+}

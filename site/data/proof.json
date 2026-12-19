@@ -2071,6 +2071,76 @@
       "text": "1,454.34",
       "file": "benchmarks/results/0ce1977-windows-x86_64.json",
       "pointer": "/workloads/14/tools/pandoc-tectonic/median_ms"
+    },
+    {
+      "text": "24",
+      "file": "spec/proof/compat-gotenberg.json",
+      "pointer": "/passed"
+    },
+    {
+      "text": "24",
+      "file": "spec/proof/compat-gotenberg.json",
+      "pointer": "/total"
+    },
+    {
+      "text": "26",
+      "file": "spec/proof/compat-tika.json",
+      "pointer": "/passed"
+    },
+    {
+      "text": "26",
+      "file": "spec/proof/compat-tika.json",
+      "pointer": "/total"
+    },
+    {
+      "text": "24",
+      "file": "spec/proof/compat-docling.json",
+      "pointer": "/passed"
+    },
+    {
+      "text": "24",
+      "file": "spec/proof/compat-docling.json",
+      "pointer": "/total"
+    },
+    {
+      "text": "23",
+      "file": "spec/proof/compat-unstructured.json",
+      "pointer": "/passed"
+    },
+    {
+      "text": "23",
+      "file": "spec/proof/compat-unstructured.json",
+      "pointer": "/total"
+    },
+    {
+      "text": "1,000",
+      "file": "spec/proof/eval-office-edits.json",
+      "pointer": "/passed"
+    },
+    {
+      "text": "1,000",
+      "file": "spec/proof/eval-office-edits.json",
+      "pointer": "/total"
+    },
+    {
+      "text": "500",
+      "file": "spec/proof/eval-pdf-edits.json",
+      "pointer": "/passed"
+    },
+    {
+      "text": "500",
+      "file": "spec/proof/eval-pdf-edits.json",
+      "pointer": "/total"
+    },
+    {
+      "text": "1,800",
+      "file": "spec/proof/eval-shield.json",
+      "pointer": "/passed"
+    },
+    {
+      "text": "1,800",
+      "file": "spec/proof/eval-shield.json",
+      "pointer": "/total"
     }
   ],
   "checks": [
@@ -2102,43 +2172,43 @@
       "gate": "compat-gotenberg",
       "name": "Gotenberg compatibility",
       "receipt": "spec/proof/compat-gotenberg.json",
-      "status": "pending"
+      "status": "recorded"
     },
     {
       "gate": "compat-tika",
       "name": "Apache Tika compatibility",
       "receipt": "spec/proof/compat-tika.json",
-      "status": "pending"
+      "status": "recorded"
     },
     {
       "gate": "compat-docling",
       "name": "Docling compatibility",
       "receipt": "spec/proof/compat-docling.json",
-      "status": "pending"
+      "status": "recorded"
     },
     {
       "gate": "compat-unstructured",
       "name": "Unstructured compatibility",
       "receipt": "spec/proof/compat-unstructured.json",
-      "status": "pending"
+      "status": "recorded"
     },
     {
       "gate": "eval-office-edits",
       "name": "Office edits",
       "receipt": "spec/proof/eval-office-edits.json",
-      "status": "pending"
+      "status": "recorded"
     },
     {
       "gate": "eval-pdf-edits",
       "name": "PDF edits",
       "receipt": "spec/proof/eval-pdf-edits.json",
-      "status": "pending"
+      "status": "recorded"
     },
     {
       "gate": "eval-shield",
       "name": "Prompt injection scan",
       "receipt": "spec/proof/eval-shield.json",
-      "status": "pending"
+      "status": "recorded"
     },
     {
       "gate": "eval-omnidoc",
