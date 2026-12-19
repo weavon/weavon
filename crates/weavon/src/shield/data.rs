@@ -80,9 +80,7 @@ impl Tree<'_, '_> {
             .and_then(|inner| inner.strip_suffix('"'))
             .filter(|_| self.tsv)
             .unwrap_or(text);
-        if text.chars().any(char::is_alphanumeric) {
-            self.sink.visible(&Site::default(), text);
-        }
+        self.sink.visible(&Site::default(), text);
     }
 
     fn raw(&mut self, format: &str, text: &str) {
