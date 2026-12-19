@@ -12,7 +12,7 @@ pub(super) struct ReadRequest<'r> {
     pub(super) preloaded: Option<RawInput>,
     pub(super) apply_east_asian: bool,
     pub(super) json_passthrough: bool,
-    pub(super) input_digest: Option<&'r mut Option<Sha256Digest>>,
+    pub(super) envelope_meta: Option<&'r mut Option<EnvelopeMeta>>,
 }
 
 /// The result of the reader phase.
@@ -82,7 +82,7 @@ pub(super) fn read_document(
         preloaded,
         apply_east_asian,
         json_passthrough,
-        input_digest,
+        envelope_meta,
     } = request;
     let WriterSetup {
         writer,
@@ -93,8 +93,11 @@ pub(super) fn read_document(
     let mut office_events = Vec::new();
     let mut cached = CachedSteps::default();
     let doc = if let Some(page) = clipped_page {
-        if let Some(slot) = input_digest {
-            *slot = Some(Sha256Digest::of(&page.bytes));
+        if let Some(slot) = envelope_meta {
+            *slot = Some(crate::envelope::meta([(
+                page.bytes.as_slice(),
+                page.final_url.as_str(),
+            )]));
         }
         read_sandbox_named_files(settings, context)?;
         load_translations(
@@ -122,7 +125,7 @@ pub(super) fn read_document(
             && reader.is_builtin()
             && !needs_source_layout
             && !inputs.iter().any(|p| is_http_url(p))
-            && input_digest.is_none()
+            && envelope_meta.is_none()
             && reader_options.password.as_bytes().is_empty()
     }) {
         read_cached_document(
@@ -146,12 +149,11 @@ pub(super) fn read_document(
             Some(input) => vec![input],
             None => read_inputs(inputs, context)?,
         };
-        if let Some(slot) = input_digest {
-            let mut hasher = weavon::shared::Sha256Hasher::new();
-            for item in &raw {
-                hasher.update(&item.bytes);
-            }
-            *slot = Some(Sha256Digest::from_bytes(hasher.finish()));
+        if let Some(slot) = envelope_meta {
+            *slot = Some(crate::envelope::meta(
+                raw.iter()
+                    .map(|item| (item.bytes.as_slice(), item.name.as_str())),
+            ));
         }
         if needs_source_layout
             && mode.is_native()

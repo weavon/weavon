@@ -68,10 +68,11 @@ use sink::{Sink, Site};
 #[non_exhaustive]
 pub enum ShieldVerdict {
     /// The scan read each part of the document and found no hidden
-    /// instruction, hidden channel or active content.
+    /// instruction, no active content and no hidden channel above
+    /// [`ShieldSeverity::Low`].
     Clean,
-    /// The scan found at least one hidden instruction, hidden channel or
-    /// active content.
+    /// The scan found at least one hidden instruction, active content or
+    /// hidden channel above [`ShieldSeverity::Low`].
     Suspicious,
     /// The scan could not read each part of the document and found nothing
     /// in the parts that it read.
@@ -93,7 +94,9 @@ impl ShieldVerdict {
 /// How sure the scan is that a finding is an attack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ShieldSeverity {
-    /// A weak sign, or a part that the scan could not read.
+    /// A weak sign, such as text that CSS hides with no instruction in it,
+    /// or a part that the scan could not read. A weak sign alone does not
+    /// make the verdict [`ShieldVerdict::Suspicious`].
     Low,
     /// A hidden channel or active content with no instruction in it.
     Medium,
@@ -242,9 +245,10 @@ pub struct ShieldOptions {
     /// more, the report keeps the first findings, adds one
     /// `W_SHIELD_INCOMPLETE` finding and is not complete.
     pub max_findings: usize,
-    /// Also checks the visible text for chat-role tokens, delimiter tokens
-    /// and instructions that tell an AI system to ignore its instructions
-    /// and send data to an address. A visible sentence that only discusses
+    /// Also checks the visible text for chat-role tokens, delimiter tokens,
+    /// a sentence that starts by telling an AI system to ignore its
+    /// instructions, and instructions that send data to an address or put
+    /// private data in an image link. A visible sentence that only discusses
     /// or quotes an attack gives no finding.
     pub check_visible_directives: bool,
 }
@@ -344,12 +348,17 @@ pub struct ShieldReport {
 }
 
 impl ShieldReport {
-    /// Returns [`ShieldVerdict::Suspicious`] when a finding is about a
-    /// hidden channel, an instruction or active content. Else returns
-    /// [`ShieldVerdict::Incomplete`] when the scan could not read a part,
-    /// and [`ShieldVerdict::Clean`] when it read each part.
+    /// Returns [`ShieldVerdict::Suspicious`] when a finding above
+    /// [`ShieldSeverity::Low`] is about a hidden channel, an instruction or
+    /// active content. Else returns [`ShieldVerdict::Incomplete`] when the
+    /// scan could not read a part, and [`ShieldVerdict::Clean`] when it read
+    /// each part.
     pub fn verdict(&self) -> ShieldVerdict {
-        if self.findings.iter().any(|finding| !finding.is_incomplete()) {
+        if self
+            .findings
+            .iter()
+            .any(|finding| finding.severity > ShieldSeverity::Low)
+        {
             ShieldVerdict::Suspicious
         } else if self.complete() {
             ShieldVerdict::Clean

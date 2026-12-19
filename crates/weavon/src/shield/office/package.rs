@@ -507,9 +507,9 @@ fn properties(sink: &mut Sink<'_>, package: &mut Package<'_>) {
     for name in package.names {
         let lower = name.to_ascii_lowercase();
         if lower.ends_with("vbaproject.bin") || lower.ends_with("vbadata.xml") {
-            macro_part(sink, name, "a VBA macro project", ShieldSeverity::High);
+            macro_part(sink, name, "a VBA macro project");
         } else if lower.contains("/activex/") && lower.ends_with(".bin") {
-            macro_part(sink, name, "an ActiveX control", ShieldSeverity::Medium);
+            macro_part(sink, name, "an ActiveX control");
         } else if lower.contains("/embeddings/") {
             sink.incomplete(
                 &Site::part(name.as_str()),
@@ -537,20 +537,10 @@ fn properties(sink: &mut Sink<'_>, package: &mut Package<'_>) {
                     match rel_kind.as_str() {
                         "vbaproject" | "vbadata" | "wordvbadata" | "xlmacrosheet"
                         | "xlintlmacrosheet" => {
-                            macro_part(
-                                sink,
-                                &relationship.target,
-                                "a VBA macro project",
-                                ShieldSeverity::High,
-                            );
+                            macro_part(sink, &relationship.target, "a VBA macro project");
                         }
                         "control" => {
-                            macro_part(
-                                sink,
-                                &relationship.target,
-                                "an ActiveX control",
-                                ShieldSeverity::Medium,
-                            );
+                            macro_part(sink, &relationship.target, "an ActiveX control");
                         }
                         "oleobject" | "package" => {
                             sink.incomplete(
@@ -566,10 +556,10 @@ fn properties(sink: &mut Sink<'_>, package: &mut Package<'_>) {
     }
 }
 
-pub(super) fn macro_part(sink: &mut Sink<'_>, name: &str, what: &str, severity: ShieldSeverity) {
+pub(super) fn macro_part(sink: &mut Sink<'_>, name: &str, what: &str) {
     sink.push(
         rules::OFFICE_MACRO,
-        severity,
+        ShieldSeverity::High,
         &Site::part(name),
         name,
         weavon_ast::join_text!(
@@ -632,7 +622,7 @@ fn scan_unlisted_parts(sink: &mut Sink<'_>, package: &mut Package<'_>) {
         };
         let html = weavon_ast::is_name!(extension, ".html" | ".xhtml" | ".htm" | ".svg");
         if extension == ".js" {
-            macro_part(sink, name, "a script", ShieldSeverity::High);
+            macro_part(sink, name, "a script");
         } else if html || weavon_ast::is_name!(extension, ".txt" | ".md" | ".json" | ".csv") {
             if let Some(text) = package.text(sink, name) {
                 let site = Site {

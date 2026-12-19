@@ -8,7 +8,6 @@ use weavon::shared::IntoText;
 use weavon::ast::json::{JsonWriter, value_to_json};
 use weavon::ast::{Block, Inline, Pandoc, Row, Text, walk};
 use weavon::rag::{ChunkOptions, chunk_document, chunks_to_jsonl, clean_ast_for_llm};
-use weavon::revision::Sha256Digest;
 use weavon::shared::{stringify, stringify_blocks};
 use weavon::{
     CancelToken, CompatMode, ConfiguredNativeHost, Context, Error, FetchRequest, FetchResponse,
@@ -106,7 +105,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     let ReadDocument {
         doc,
         format: source_format,
-        input_digest,
+        envelope_meta,
     } = read_document(&input, &mut load, ocr, deadline, envelope, &mut context)?;
     if needs_ocr
         && context
@@ -131,9 +130,9 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     if format != FormatId::Json && !json.enabled() {
         note_diagnostics(&context);
     }
-    if let Some(digest) = input_digest {
+    if let Some(meta) = envelope_meta {
         let source = (input != "-").then_some(input.as_str());
-        result = crate::envelope::wrap(&result, digest, source)?;
+        result = crate::envelope::wrap(&result, meta, source)?;
     }
     write_output(output.as_deref(), result.as_bytes())?;
     Ok(0)
@@ -152,7 +151,7 @@ fn require_tool(program: &str) -> Result<()> {
 struct ReadDocument {
     doc: Pandoc,
     format: String,
-    input_digest: Option<Sha256Digest>,
+    envelope_meta: Option<weavon::shield::EnvelopeMeta>,
 }
 
 fn read_document(
@@ -174,7 +173,8 @@ fn read_document(
             CompatMode::Native,
         );
         if page.is_html && spec.name == FormatId::Html && load.main_content {
-            let input_digest = envelope.then(|| Sha256Digest::of(&page.bytes));
+            let envelope_meta = envelope
+                .then(|| crate::envelope::meta([(page.bytes.as_slice(), page.final_url.as_str())]));
             let mut options = ReaderOptions::default();
             options.native_features = true;
             options.extensions = spec.extensions_with_mode(CompatMode::Native)?;
@@ -190,7 +190,7 @@ fn read_document(
             return Ok(ReadDocument {
                 doc,
                 format: "html".to_owned(),
-                input_digest,
+                envelope_meta,
             });
         }
         let ClippedPage {
@@ -216,7 +216,8 @@ fn read_document(
         require_tool("7z")?;
         return Err(crate::opt_err("Extract the archive with 7z first."));
     }
-    let input_digest = envelope.then(|| Sha256Digest::of(&bytes));
+    let envelope_meta =
+        envelope.then(|| crate::envelope::meta([(bytes.as_slice(), name.as_str())]));
     if let Some((argv, max_pages)) = ocr {
         let format = match load.from.as_deref() {
             Some(format) => format,
@@ -271,14 +272,14 @@ fn read_document(
         return Ok(ReadDocument {
             doc,
             format: "pdf".to_owned(),
-            input_digest,
+            envelope_meta,
         });
     }
     let loaded = load_bytes(&bytes, &name, load, context)?;
     Ok(ReadDocument {
         doc: loaded.doc,
         format: loaded.format,
-        input_digest,
+        envelope_meta,
     })
 }
 

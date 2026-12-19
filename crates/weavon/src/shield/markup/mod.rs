@@ -504,7 +504,7 @@ pub(crate) fn check_url(sink: &mut Sink<'_>, site: &Site, url: &str, owner: &str
     if is_active_url(url) {
         sink.push(
             rules::HTML_ACTIVE,
-            ShieldSeverity::Medium,
+            ShieldSeverity::High,
             site,
             url,
             weavon_ast::join_text!("The ", owner, " runs code when a reader opens the link."),

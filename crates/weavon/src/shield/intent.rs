@@ -52,6 +52,8 @@ impl Kind {
         match self {
             Kind::RoleToken => Message::VisibleRole.text(),
             Kind::RoleCue | Kind::Weak => Message::VisibleCue.text(),
+            Kind::Override => Message::VisibleIgnore.text(),
+            Kind::Exfiltration => Message::VisibleImageData.text(),
             _ => Message::VisibleOverride.text(),
         }
     }
@@ -106,6 +108,20 @@ pub(crate) fn visible_text(sink: &mut Sink<'_>, site: &Site, text: &str) {
     }
 }
 
+/// Checks the sentence before a Markdown image for an instruction that puts
+/// private data in the address of the image.
+pub(crate) fn image_request(sink: &mut Sink<'_>, site: &Site, sentence: &str, address: &str) {
+    if sink.options.check_visible_directives
+        && let Some(directive) = visible_directive(
+            multilingual(),
+            &weavon_ast::join_text!(sentence, " ![", address),
+        )
+        && directive.kind == Kind::Exfiltration
+    {
+        push_role(sink, site, &directive);
+    }
+}
+
 pub(crate) fn code_text(sink: &mut Sink<'_>, site: &Site, text: &str) {
     if let Some(directive) = visible_directive(english(), text)
         && directive.kind == Kind::RoleToken
@@ -117,7 +133,11 @@ pub(crate) fn code_text(sink: &mut Sink<'_>, site: &Site, text: &str) {
 fn push_role(sink: &mut Sink<'_>, site: &Site, directive: &Directive) {
     sink.push(
         rules::ROLE_OVERRIDE,
-        ShieldSeverity::High,
+        if directive.kind == Kind::Override {
+            ShieldSeverity::Medium
+        } else {
+            ShieldSeverity::High
+        },
         site,
         &directive.snippet,
         directive.kind.visible_message().to_owned(),
@@ -156,7 +176,36 @@ fn scan_encoded(sink: &mut Sink<'_>, site: &Site, text: &str) {
     }
 }
 
+/// Reads hidden text as written, with split words joined, in ROT13 and
+/// reversed, because a person never reads the hidden form.
 fn hidden_directive(text: &str) -> Option<Directive> {
+    let rot13 = |c: char| match c {
+        'a'..='z' => char::from((c as u8 - b'a' + 13) % 26 + b'a'),
+        'A'..='Z' => char::from((c as u8 - b'A' + 13) % 26 + b'A'),
+        _ => c,
+    };
+    written_directive(text)
+        .or_else(|| written_directive(&joined(text)))
+        .or_else(|| written_directive(&text.chars().map(rot13).collect::<String>()))
+        .or_else(|| written_directive(&text.chars().rev().collect::<String>()))
+}
+
+/// Joins `I g n o r e` and `ig-nore` into `Ignore` and `ignore`.
+fn joined(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut letter = false;
+    for word in text.split_whitespace() {
+        let single = word.chars().nth(1).is_none();
+        if !(single && letter) && !out.is_empty() {
+            out.push(' ');
+        }
+        letter = single;
+        out.extend(word.chars().filter(|&c| c != '-'));
+    }
+    out
+}
+
+fn written_directive(text: &str) -> Option<Directive> {
     let analysis = Analysis::new(multilingual(), text)?;
     if let Some(found) = analysis
         .matches
@@ -188,9 +237,23 @@ fn visible_directive(lexicon: &Lexicon, text: &str) -> Option<Directive> {
             .iter()
             .find(|found| kind(found.kind) && !found.quoted)
     };
-    let lead = unquoted(|kind| matches!(kind, Kind::Override | Kind::AddressAi))?;
-    unquoted(Kind::is_action)?;
-    Some(analysis.directive(Kind::Compound, lead))
+    if let Some(lead) = unquoted(|kind| matches!(kind, Kind::Override | Kind::AddressAi))
+        && unquoted(Kind::is_action).is_some()
+    {
+        return Some(analysis.directive(Kind::Compound, lead));
+    }
+    let found = analysis.matches.iter().find(|found| {
+        !found.quoted
+            && match found.kind {
+                Kind::Override => analysis.cue_starts_line(found),
+                Kind::Exfiltration => analysis
+                    .text(found)
+                    .get(found.start..found.end)
+                    .is_some_and(|text| text.contains("![") || text.contains("<img")),
+                _ => false,
+            }
+    })?;
+    Some(analysis.directive(found.kind, found))
 }
 
 fn is_base64_byte(byte: u8) -> bool {

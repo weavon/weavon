@@ -552,22 +552,23 @@ impl<'a> Document<'a> {
     fn dictionary(&self, sink: &mut Sink<'_>, site: &Site, dict: &Dict) {
         let action = self.value(dict, "S").and_then(Object::name);
         let script = self.value(dict, "JS");
-        let kind = match (action, script) {
-            (Some("JavaScript"), _) | (_, Some(_)) => Some(("JavaScript", ShieldSeverity::High)),
-            (Some("Launch"), _) => Some(("Launch", ShieldSeverity::High)),
-            (Some("GoToR"), _) => Some(("GoToR", ShieldSeverity::Medium)),
-            (Some("SubmitForm"), _) => Some(("SubmitForm", ShieldSeverity::Medium)),
-            (Some("ImportData"), _) => Some(("ImportData", ShieldSeverity::Medium)),
-            _ => None,
+        let kind = match script {
+            Some(_) => Some("JavaScript"),
+            None => action.filter(|name| {
+                matches!(
+                    *name,
+                    "JavaScript" | "Launch" | "GoToR" | "SubmitForm" | "ImportData"
+                )
+            }),
         };
-        if let Some((name, severity)) = kind {
+        if let Some(name) = kind {
             let snippet = match script {
                 Some(Object::String(bytes)) => text_string(bytes),
                 _ => weavon_ast::join_text!("/S /", name),
             };
             sink.push(
                 rules::PDF_ACTIVE,
-                severity,
+                ShieldSeverity::High,
                 site,
                 &snippet,
                 weavon_ast::join_text!(

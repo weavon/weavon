@@ -2,7 +2,6 @@
 
 use weavon::Result;
 use weavon::rag::{ChunkOptions, chunk_document, chunks_to_jsonl};
-use weavon::revision::Sha256Digest;
 
 use super::args::{Arg, Args};
 use super::document::{
@@ -65,7 +64,8 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let mut context = native_context();
     let input = input.filter(|path| !is_stdin(Some(path)));
     let bytes = read_bytes(input.as_deref(), &mut context)?;
-    let input_digest = envelope.then(|| Sha256Digest::of(&bytes));
+    let envelope = envelope
+        .then(|| crate::envelope::meta([(bytes.as_slice(), input.as_deref().unwrap_or_default())]));
     let loaded = load_bytes(
         &bytes,
         input.as_deref().unwrap_or_default(),
@@ -76,8 +76,8 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     note_diagnostics(&context);
     let chunks = chunk_document(&loaded.doc, &chunk_options, &mut context)?;
     let mut jsonl = chunks_to_jsonl(&chunks);
-    if let Some(digest) = input_digest {
-        jsonl = crate::envelope::wrap(&jsonl, digest, input.as_deref())?;
+    if let Some(meta) = envelope {
+        jsonl = crate::envelope::wrap(&jsonl, meta, input.as_deref())?;
     }
     write_output(output.as_deref(), jsonl.as_bytes())?;
     Ok(0)

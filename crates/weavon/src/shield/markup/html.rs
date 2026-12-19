@@ -53,6 +53,7 @@ const RAW_TEXT: Words = Words("script style textarea title xmp");
 const BLOCKS: Words = Words(
     "p div li ul ol h1 h2 h3 h4 h5 h6 td th tr table section article header footer nav aside blockquote pre br hr dd dt dl figure figcaption main form body html head option caption summary details address fieldset legend",
 );
+const CONTROLS: Words = Words("a button input select textarea label option summary form");
 const TEXT_ATTRIBUTES: Words = Words(
     "title alt aria-label aria-description aria-roledescription aria-placeholder placeholder summary label longdesc srcdoc",
 );
@@ -279,6 +280,7 @@ struct Hidden {
     end: usize,
     text: String,
     decoded: bool,
+    prose: bool,
 }
 
 const MAX_DEPTH: usize = 512;
@@ -393,7 +395,7 @@ impl Walker<'_, '_, '_> {
     fn active_script(&mut self, start: usize, end: usize, snippet: &str) {
         self.sink.push(
             rules::HTML_ACTIVE,
-            ShieldSeverity::Medium,
+            ShieldSeverity::High,
             &self.base.sub(start, end),
             snippet,
             crate::shield::Message::PageScript.text().to_owned(),
@@ -407,11 +409,24 @@ impl Walker<'_, '_, '_> {
     fn close_hidden(&mut self) {
         if let Some(hidden) = self.hidden.take() {
             let site = self.base.sub(hidden.start, hidden.end);
+            let found = self.sink.findings.len();
             if hidden.decoded {
                 self.sink.unicode_decoded(&site, &hidden.text);
             }
             self.sink
                 .hidden_text(rules::HTML_HIDDEN, &site, &hidden.text);
+            if hidden.prose
+                && self.sink.findings.len() == found
+                && hidden.text.chars().any(char::is_alphabetic)
+            {
+                self.sink.push(
+                    rules::HTML_HIDDEN_TEXT,
+                    ShieldSeverity::Low,
+                    &site,
+                    hidden.text.trim(),
+                    crate::shield::Message::HiddenText.text().to_owned(),
+                );
+            }
         }
     }
 
@@ -460,6 +475,9 @@ impl Walker<'_, '_, '_> {
                 self.active_script(tag.start, tag.end, src);
             }
         }
+        if let Some(hidden) = &mut self.hidden {
+            hidden.prose &= !CONTROLS.contains(&tag.name);
+        }
         if VOID.contains(&tag.name) {
             return;
         }
@@ -497,6 +515,13 @@ impl Walker<'_, '_, '_> {
                 end: tag.end,
                 text: String::new(),
                 decoded: false,
+                prose: style.hides()
+                    && !hidden_by_markup
+                    && tag.attribute("role").is_none()
+                    && !self
+                        .stack
+                        .iter()
+                        .any(|frame| CONTROLS.contains(&frame.name)),
             });
         }
     }
@@ -514,7 +539,7 @@ impl Walker<'_, '_, '_> {
             if name.len() > 2 && name.starts_with("on") && !attribute.value.trim().is_empty() {
                 self.sink.push(
                     rules::HTML_ACTIVE,
-                    ShieldSeverity::Medium,
+                    ShieldSeverity::High,
                     &site,
                     attribute.value,
                     format!(

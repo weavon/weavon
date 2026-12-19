@@ -319,11 +319,11 @@ pub(super) fn write_media(
 
 pub(super) fn envelope(
     converted: Converted,
-    digest: Option<Sha256Digest>,
+    meta: Option<EnvelopeMeta>,
     inputs: &[String],
 ) -> Result<Converted> {
-    let digest = digest
-        .ok_or_else(|| crate::opt_err("weavon: --envelope needs the conversion of an input."))?;
+    let meta =
+        meta.ok_or_else(|| crate::opt_err("weavon: --envelope needs the conversion of an input."))?;
     let source = match inputs {
         [input] if input != "-" => Some(input.as_str()),
         _ => None,
@@ -339,7 +339,7 @@ pub(super) fn envelope(
             )
         })?;
         Ok(Converted::Bytes(
-            crate::envelope::wrap(&text, digest, source)?.into_bytes(),
+            crate::envelope::wrap(&text, meta.clone(), source)?.into_bytes(),
         ))
     };
     match converted {

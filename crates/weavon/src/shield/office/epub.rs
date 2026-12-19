@@ -1,7 +1,7 @@
 use crate::shield::markup::css::Sheet;
 use crate::shield::markup::html::{self, Mode};
 use crate::shield::rules;
-use crate::shield::{ShieldSeverity, Sink, Site};
+use crate::shield::{Sink, Site};
 
 use super::package::{Package, children, leaves, macro_part, paragraph_text, report, resolve};
 
@@ -85,11 +85,11 @@ pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>) {
     }
     for item in &items {
         if item.media_type.contains("javascript") || item.media_type.contains("ecmascript") {
-            macro_part(sink, &item.name, "a script", ShieldSeverity::High);
+            macro_part(sink, &item.name, "a script");
             continue;
         }
         if item.scripted {
-            macro_part(sink, &item.name, "a scripted page", ShieldSeverity::Medium);
+            macro_part(sink, &item.name, "a scripted page");
         }
         let site = Site {
             hidden_part: item.non_linear.then_some(rules::OFFICE_META),
@@ -112,7 +112,7 @@ pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>) {
     }
     for name in package.names("", ".js") {
         if !items.iter().any(|item| item.name == name) {
-            macro_part(sink, &name, "a script", ShieldSeverity::High);
+            macro_part(sink, &name, "a script");
         }
     }
 }

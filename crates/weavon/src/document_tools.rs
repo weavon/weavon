@@ -381,7 +381,9 @@ impl ShieldFinding {
         } else {
             let message = format!(
                 "{} The rule {} found {}.",
-                self.message, self.rule_id, self.snippet
+                self.message,
+                self.rule_id,
+                self.snippet.trim_end_matches('.')
             );
             Diagnostic::new(self.code, severity, message)
         };

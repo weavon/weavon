@@ -157,7 +157,7 @@ pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>) {
     for name in package.names("", "") {
         let key = name.to_ascii_lowercase();
         if (key.starts_with("basic/") || key.starts_with("scripts/")) && !key.ends_with('/') {
-            macro_part(sink, &name, "a macro or a script", ShieldSeverity::High);
+            macro_part(sink, &name, "a macro or a script");
         }
     }
 }

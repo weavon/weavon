@@ -14,6 +14,9 @@ rules! {
     HTML_HIDDEN = "SHIELD-HTML-HIDDEN", Injection, HiddenStyle,
         "Text that CSS or a non-rendered element hides",
         "Remove the hidden element, or show its text to the person who reviews the document.";
+    HTML_HIDDEN_TEXT = "SHIELD-HTML-HIDDEN-TEXT", HiddenChannel, HiddenStyle,
+        "Text that CSS hides",
+        "Show the hidden text to the person who reviews the document, or remove it.";
     HTML_COMMENT = "SHIELD-HTML-COMMENT", Injection, HiddenComment,
         "A hidden HTML comment",
         "Remove the comment before a model reads the document.";

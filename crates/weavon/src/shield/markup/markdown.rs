@@ -423,6 +423,16 @@ fn links(sink: &mut Sink<'_>, text: &str, base: &Site, hidden: &mut Vec<(usize, 
                 "address of a Markdown image",
                 true,
             );
+            let sentence = text
+                .get(..open - 1)
+                .and_then(|before| before.rsplit(['.', '!', '?', '\n']).next())
+                .unwrap_or("");
+            crate::shield::intent::image_request(
+                sink,
+                &base.sub(open - 1 - sentence.len(), inline.end),
+                sentence,
+                destination,
+            );
             hidden.push((open - 1, inline.end));
         } else {
             check_url(
