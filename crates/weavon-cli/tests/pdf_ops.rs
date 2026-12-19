@@ -536,6 +536,30 @@ fn pdf_failures_are_plain_sentences_that_name_the_cause() {
     assert!(!work.0.join("out.pdf").exists());
 }
 
+#[cfg(feature = "pdf-edit")]
+#[test]
+fn a_bad_argument_gets_one_line_that_names_it() {
+    let work = Work::new("usage");
+    for (args, named) in [
+        (&["rotate", "input.pdf", "45"][..], "45"),
+        (&["crop", "input.pdf", "nan", "0", "1", "1"], "nan"),
+        (&["crop", "input.pdf", "0", "0", "0", "1"], "crop box"),
+        (&["set-info", "input.pdf", "Foo", "bar"], "Foo"),
+        (&["stamp", "input.pdf", "--text", ""], "--text"),
+        (
+            &["stamp", "input.pdf", "--text", "Draft", "--size", "big"],
+            "big",
+        ),
+        (&["rotate", "input.pdf", "90", "--color", "red"], "--color"),
+    ] {
+        let full = [&["pdf"], args, &["-o", "out.pdf"]].concat();
+        let stderr = error(&work, &full, 6);
+        assert_eq!(stderr.lines().count(), 1, "{full:?}: {stderr}");
+        assert!(stderr.contains(named), "{full:?}: {stderr}");
+    }
+    assert!(!work.0.join("out.pdf").exists());
+}
+
 #[cfg(unix)]
 #[test]
 fn info_refuses_a_symbolic_link() {
