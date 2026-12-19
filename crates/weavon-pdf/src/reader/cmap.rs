@@ -1010,6 +1010,32 @@ mod tests {
     }
 
     #[test]
+    fn array_operands_count_to_the_operand_limit() {
+        let arrays: String = (0..4)
+            .map(|high| {
+                let items = "<41>".repeat(MAX_CMAP_ENTRIES);
+                format!("<{high:02X}0000> <{high:02X}FFFF> [{items}]")
+            })
+            .collect();
+        let data = format!("4 beginbfrange {arrays} endbfrange");
+        let mut steps = Steps::new(2 * MAX_CMAP_OPERANDS, None);
+        let cmap = parse_cmap(data.as_bytes(), &mut steps, MAX_CMAP_TEXT_PER_CMAP).unwrap();
+        assert_eq!(cmap.get(0), Some("\u{4100}"));
+        assert!(cmap.map.len() <= MAX_CMAP_OPERANDS, "{}", cmap.map.len());
+    }
+
+    #[test]
+    fn decoded_text_stops_at_the_text_limit() {
+        let data = format!("1 beginbfchar <31> <{}> endbfchar", "0031".repeat(32));
+        let cmap = parse(data.as_bytes());
+        assert_eq!(cmap.decode_bytes(b"11").map(|text| text.len()), Some(64));
+        assert_eq!(
+            cmap.decode_bytes(&b"1".repeat(MAX_CMAP_TEXT_PER_CMAP / 16)),
+            None
+        );
+    }
+
+    #[test]
     fn differences_follow_codes() {
         let items = vec![
             Object::Int(65),
