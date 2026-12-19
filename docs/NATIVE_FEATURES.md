@@ -312,7 +312,7 @@ weavon report.md --pdf-check -o report.pdf
 weavon --pdf-check=all --diagnostics=json report.pdf
 ```
 
-`--pdf-check` runs Weavon's built-in structural checks (verifying items such as PDF/A output intents, embedded fonts, Unicode maps, forbidden actions, PDF/UA structure trees, document language, and figure alt text). Use it for quick structural checks in CI, and keep external validators such as veraPDF when you need formal certification.
+`--pdf-check` runs Weavon's built-in structural checks (verifying items such as PDF/A output intents, embedded fonts, Unicode maps, forbidden actions, PDF/UA structure trees, document language, and figure alt text). Use it for quick structural checks in CI, and keep external validators such as veraPDF when you need formal certification. When it checks an existing PDF file, the report goes to standard output whether the checks pass or fail, and a failed check exits with a nonzero status.
 
 ## Notion, Confluence, and Google Docs import
 

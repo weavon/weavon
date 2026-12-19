@@ -459,6 +459,14 @@ fn cli_pdf_check_passes_valid_and_fails_non_compliant_pdfs() {
         r_bad.code, 0,
         "non-compliant PDF must fail standalone --pdf-check"
     );
+    // The report is the output of the check, so a failing check still writes
+    // it to stdout instead of leaving stdout empty.
+    assert!(r_bad.stdout.contains("FAIL"), "{}", r_bad.stdout);
+    assert!(
+        r_bad.stdout.contains("pdfa.fonts_embedded"),
+        "{}",
+        r_bad.stdout
+    );
     assert!(
         r_bad.stderr.contains("pdfa.fonts_embedded"),
         "{}",
@@ -1114,6 +1122,15 @@ fn cli_pdf_assembly_config_dedup_validation_fifo_and_single_diagnostics() {
     let parsed_json: serde_json::Value = serde_json::from_str(&r_json.stderr)
         .unwrap_or_else(|e| panic!("stderr must be single valid JSON: {e}\n{}", r_json.stderr));
     assert!(parsed_json.is_array() && !parsed_json.as_array().unwrap().is_empty());
+    // The machine-readable report stays on stdout when the check fails.
+    let report_json: serde_json::Value = serde_json::from_str(&r_json.stdout)
+        .unwrap_or_else(|e| panic!("stdout must be single valid JSON: {e}\n{}", r_json.stdout));
+    assert_eq!(report_json["passed"], false);
+    assert!(
+        report_json["checks"]
+            .as_array()
+            .is_some_and(|checks| !checks.is_empty())
+    );
 
     let r_sarif = w.run(&["--pdf-check", "--diagnostics=sarif", "bad.pdf"]);
     assert_ne!(r_sarif.code, 0);
