@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use crate::cmap::CMap;
@@ -95,6 +96,9 @@ enum Codes {
     Simple(Box<[Option<char>; 256]>),
     Cmap(CMap),
     TwoByte,
+    /// Two-byte glyph IDs of the `Identity-H` encoding, with the glyph of
+    /// each character.
+    Glyphs(BTreeMap<char, u16>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -113,6 +117,28 @@ const DESCENT: f64 = -200.0;
 impl Font {
     pub(crate) fn standard(font: StandardFont) -> Font {
         Font::simple(BaseEncoding::WinAnsi, Widths::Standard(font.metrics()))
+    }
+
+    /// Returns a font that shows each character of `glyphs` as its
+    /// two-byte glyph ID, with the advance width in 1/1000 of an em.
+    pub(crate) fn glyph_ids(
+        glyphs: &BTreeMap<char, (u16, f64)>,
+        ascent: f64,
+        descent: f64,
+    ) -> Font {
+        Font {
+            codes: Codes::Glyphs(glyphs.iter().map(|(&c, &(glyph, _))| (c, glyph)).collect()),
+            to_unicode: None,
+            widths: Widths::Cid {
+                ranges: glyphs
+                    .values()
+                    .map(|&(glyph, width)| (u32::from(glyph), u32::from(glyph), width))
+                    .collect(),
+                default: 0.0,
+            },
+            ascent,
+            descent,
+        }
     }
 
     fn simple(encoding: BaseEncoding, widths: Widths) -> Font {
@@ -136,7 +162,7 @@ impl Font {
             let len = match &self.codes {
                 Codes::Simple(_) => 1,
                 Codes::Cmap(cmap) => cmap.code_len(&bytes[at..]).unwrap_or(2),
-                Codes::TwoByte => 2,
+                Codes::TwoByte | Codes::Glyphs(_) => 2,
             }
             .min(bytes.len() - at);
             let range = at..at + len;
@@ -160,7 +186,7 @@ impl Font {
         }
         let found = match &self.codes {
             Codes::Simple(table) => table.get(code as usize).copied().flatten(),
-            Codes::Cmap(_) | Codes::TwoByte => None,
+            Codes::Cmap(_) | Codes::TwoByte | Codes::Glyphs(_) => None,
         };
         found.unwrap_or(char::REPLACEMENT_CHARACTER).to_string()
     }
@@ -193,11 +219,14 @@ impl Font {
     }
 
     pub(crate) fn encode(&self, text: &str) -> Option<Vec<u8>> {
-        text.chars().map(|c| self.code(c)).collect()
-    }
-
-    pub(crate) fn encode_lossy(&self, text: &str) -> Vec<u8> {
-        text.chars().map(|c| self.code(c).unwrap_or(b'?')).collect()
+        let mut out = Vec::with_capacity(text.len());
+        for c in text.chars() {
+            match &self.codes {
+                Codes::Glyphs(glyphs) => out.extend(glyphs.get(&c)?.to_be_bytes()),
+                _ => out.push(self.code(c)?),
+            }
+        }
+        Some(out)
     }
 
     /// Returns the width of `bytes` in 1/1000 of a text space unit.
@@ -479,7 +508,6 @@ mod tests {
         let font = Font::standard(StandardFont::Helvetica);
         assert_eq!(font.encode("Hi \u{201C}"), Some(b"Hi \x93".to_vec()));
         assert_eq!(font.encode("Hi \u{4E00}"), None);
-        assert_eq!(font.encode_lossy("Hi \u{4E00}"), b"Hi ?");
         assert_eq!(font.text_width(b"Hi"), 722.0 + 222.0);
         let glyphs = font.glyphs(b"a b");
         assert!(glyphs[1].space);

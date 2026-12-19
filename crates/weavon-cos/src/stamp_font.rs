@@ -7,7 +7,7 @@ use crate::error::{CosError, Result};
 use crate::filters::flate_encode;
 use crate::font::{Font, StandardFont};
 use crate::geometry::number;
-use crate::object::{Dict, Name, Object, PdfString};
+use crate::object::{Dict, Name, ObjRef, Object, PdfString};
 use crate::overlay::{Node, Overlay, Stream};
 
 /// The font of a text stamp.
@@ -124,6 +124,31 @@ impl StampFont {
 
 impl EmbeddedFont {
     fn letter(&self, overlay: &mut Overlay<'_, '_>, text: &str, scale: f64) -> Result<Lettering> {
+        let font = self.embed(overlay)?;
+        let mut encoded = Vec::with_capacity(text.len() * 2);
+        let mut width = 0.0;
+        for c in text.chars() {
+            let &(glyph, advance) = self.glyphs.get(&c).ok_or_else(no_glyph)?;
+            encoded.extend(glyph.to_be_bytes());
+            width += advance;
+        }
+        Ok(Lettering {
+            font: Object::Ref(font),
+            encoded: PdfString::hex(encoded),
+            width: width * scale,
+            ascent: self.ascent * scale,
+            descent: self.descent * scale,
+        })
+    }
+
+    /// Returns the codes and the widths of the font.
+    pub(crate) fn metrics(&self) -> Font {
+        Font::glyph_ids(&self.glyphs, self.ascent, self.descent)
+    }
+
+    /// Puts the font in the file as a `Type0` font and returns the
+    /// reference of its dictionary.
+    pub(crate) fn embed(&self, overlay: &mut Overlay<'_, '_>) -> Result<ObjRef> {
         let metrics = [
             self.ascent,
             self.descent,
@@ -138,13 +163,6 @@ impl EmbeddedFont {
             return Err(CosError::Invalid(
                 "the stamp font has no program or a number that is not finite",
             ));
-        }
-        let mut encoded = Vec::with_capacity(text.len() * 2);
-        let mut width = 0.0;
-        for c in text.chars() {
-            let &(glyph, advance) = self.glyphs.get(&c).ok_or_else(no_glyph)?;
-            encoded.extend(glyph.to_be_bytes());
-            width += advance;
         }
         let name = Name::from(self.tagged_name().as_str());
         let mut program = Dict::new();
@@ -201,14 +219,7 @@ impl EmbeddedFont {
             Object::Array(vec![Object::Ref(cid_font)]),
         );
         font.insert("ToUnicode", Object::Ref(to_unicode));
-        let font = overlay.add(Node::Object(Object::Dict(font)))?;
-        Ok(Lettering {
-            font: Object::Ref(font),
-            encoded: PdfString::hex(encoded),
-            width: width * scale,
-            ascent: self.ascent * scale,
-            descent: self.descent * scale,
-        })
+        overlay.add(Node::Object(Object::Dict(font)))
     }
 
     fn by_glyph(&self) -> BTreeMap<u16, (char, f64)> {

@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use crate::content;
 use crate::error::{CosError, Result};
+use crate::forms::appearance::Fallback;
 use crate::forms::fill::{refresh, update};
 use crate::forms::{FieldKind, FieldTree, TerminalField, has_signature};
 use crate::geometry::{Bounds, Matrix};
@@ -18,6 +19,7 @@ pub(crate) fn flatten(
     tree: &FieldTree,
     signatures: bool,
     drawn: &BTreeSet<ObjRef>,
+    fallback: &mut Fallback<'_>,
 ) -> Result<()> {
     if !signatures && has_signature(overlay, Some(tree))? {
         return Err(CosError::Invalid(
@@ -31,7 +33,7 @@ pub(crate) fn flatten(
             && !drawn.contains(&field.r)
             && (regenerate || !has_appearances(overlay, field)?)
         {
-            refresh(overlay, tree, field)?;
+            refresh(overlay, tree, field, fallback)?;
         }
     }
     let widgets: BTreeSet<ObjRef> = tree

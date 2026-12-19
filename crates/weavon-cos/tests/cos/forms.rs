@@ -1,8 +1,8 @@
 use weavon_core::CancelToken;
 use weavon_core::byte_source::SliceSource;
 use weavon_cos::{
-    CosDoc, CosError, CosLimits, FieldKind, FieldValue, FillOptions, FillValue, FormField, ObjRef,
-    Object, Rect, fill_form, list_form_fields,
+    CosDoc, CosError, CosLimits, EmbeddedFont, FieldKind, FieldValue, FillOptions, FillValue,
+    FormField, ObjRef, Object, Rect, fill_form, list_form_fields,
 };
 
 use crate::common::{Pdf, contains, no_repair};
@@ -715,4 +715,30 @@ fn a_value_that_no_font_can_show_is_refused() {
         matches!(&error, CosError::Field { name, .. } if name == "name"),
         "{error:?}"
     );
+}
+
+#[test]
+fn a_value_that_only_the_fill_font_can_show_draws_in_that_font_once() {
+    let value = "\u{65e5}\u{672c}\u{8a9e} Zo\u{eb}";
+    let mut font = EmbeddedFont::new("Kanji Sans", b"a TrueType program".to_vec());
+    for (index, c) in value.chars().enumerate() {
+        font.glyphs.insert(c, (index as u16 + 1, 1000.0));
+    }
+    font.ascent = 880.0;
+    font.descent = -120.0;
+    let options = FillOptions::flatten().with_font(font);
+    let base = form_pdf(&[REMOVE_SIGNATURE]);
+    let values = [("name", text(value)), ("size", select("Large"))];
+    let out = fill(&base, &values, &options);
+    let fonts = out
+        .windows(b"/Type0".len())
+        .filter(|w| w == b"/Type0")
+        .count();
+    assert_eq!(fonts, 1, "one value needs the font, and it goes in once");
+    let glyphs = br"(\000\001\000\002\000\003\000\004\000\005\000\006\000\007) Tj";
+    assert!(
+        contains(&out, glyphs),
+        "the value shows as the glyph IDs of the font"
+    );
+    assert!(contains(&out, b"(Large) Tj"));
 }
