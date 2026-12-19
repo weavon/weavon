@@ -103,7 +103,7 @@ fn check_evidence_pins_the_signer_and_repeats_with_a_fixed_epoch() {
     );
     let mut zip = weavon_archive::zip::Archive::open(&a, Default::default()).expect("ZIP");
     let record: Value = serde_json::from_slice(&zip.read_index(1).expect("record")).expect("JSON");
-    assert_eq!(record["timestamp"], 0);
+    assert_eq!(record["timestamp"], 123);
     let reports: Vec<Value> = serde_json::Deserializer::from_slice(&expected.stdout)
         .into_iter()
         .collect::<Result<_, _>>()
@@ -489,4 +489,91 @@ fn check_evidence_with_only_a_format_verifies_the_bundle_as_json() {
     );
     assert_ne!(missing.status.code(), Some(0));
     assert!(!work.0.join("new.zip").exists());
+}
+
+#[test]
+fn check_evidence_accepts_an_uppercase_verify_key() {
+    let work = Work::new("evidence-upper");
+    let key = weavon::pack::SigningKey::from_seed([42; 32]);
+    std::fs::write(work.0.join("seed"), [42; 32]).expect("seed");
+    let public = key.public_key().to_string();
+    work.write("upper", &format!("{}\n", public.to_ascii_uppercase()));
+    work.write("short", &public.to_ascii_uppercase()[..62]);
+    work.write("not-hex", &format!("{}zz", &public[..62]));
+    let signed = [
+        "check",
+        "--checks=injection",
+        "--signing-key=seed",
+        "--evidence=a.zip",
+        "both.md",
+    ];
+    assert_eq!(work.code(&signed), 0);
+    let upper = work.run(&["check", "--evidence", "a.zip", "--verify-key=upper"]);
+    assert_eq!(upper.status.code(), Some(0), "{}", text(&upper.stderr));
+    for key in ["short", "not-hex"] {
+        let refused = work.run(&[
+            "check",
+            "--evidence",
+            "a.zip",
+            &format!("--verify-key={key}"),
+        ]);
+        assert_eq!(refused.status.code(), Some(6), "{key}");
+        assert!(text(&refused.stderr).contains("hexadecimal"), "{key}");
+    }
+}
+
+#[test]
+fn check_evidence_writes_source_date_epoch_and_refuses_a_bad_value() {
+    let work = Work::new("evidence-epoch");
+    let args = ["check", "--checks=injection", "--evidence=a.zip", "both.md"];
+    let fixed = work.command(&args, "", |c| {
+        c.env("SOURCE_DATE_EPOCH", "1700000000");
+    });
+    assert_eq!(fixed.status.code(), Some(0), "{}", text(&fixed.stderr));
+    let bytes = std::fs::read(work.0.join("a.zip")).expect("bundle");
+    let mut zip = weavon_archive::zip::Archive::open(&bytes, Default::default()).expect("ZIP");
+    let record: Value = serde_json::from_slice(&zip.read_index(1).expect("record")).expect("JSON");
+    assert_eq!(record["timestamp"], 1_700_000_000);
+    let args = ["check", "--checks=injection", "--evidence=b.zip", "both.md"];
+    let refused = work.command(&args, "", |c| {
+        c.env("SOURCE_DATE_EPOCH", "soon");
+    });
+    assert_eq!(refused.status.code(), Some(6));
+    assert!(text(&refused.stderr).contains("SOURCE_DATE_EPOCH"));
+    assert!(!work.0.join("b.zip").exists());
+}
+
+#[test]
+fn check_evidence_refuses_standard_input_as_the_bundle() {
+    let work = Work::new("evidence-dash");
+    for args in [
+        &["check", "--checks=injection", "--evidence", "-", "both.md"][..],
+        &["check", "--evidence", "-"],
+        &["check", "--evidence=-"],
+    ] {
+        let refused = work.run(args);
+        assert_eq!(refused.status.code(), Some(6), "{args:?}");
+        assert!(
+            text(&refused.stderr).contains("standard input"),
+            "{args:?}: {}",
+            text(&refused.stderr)
+        );
+    }
+    assert!(!work.0.join("-").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn check_evidence_names_a_symlink_bundle() {
+    let work = Work::new("evidence-link");
+    assert_eq!(
+        work.code(&["check", "--checks=injection", "--evidence=a.zip", "both.md"]),
+        0
+    );
+    std::os::unix::fs::symlink("a.zip", work.0.join("link.zip")).expect("link");
+    let refused = work.run(&["check", "--evidence", "link.zip"]);
+    assert_eq!(refused.status.code(), Some(1));
+    let stderr = text(&refused.stderr);
+    assert!(stderr.contains("symbolic link"), "{stderr}");
+    assert!(!stderr.contains("Too many levels"), "{stderr}");
 }
