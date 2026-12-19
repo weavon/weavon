@@ -91,3 +91,41 @@ fn injection_checks_pdf_page_content() {
             .is_some_and(|m| m.contains("SHIELD-PDF-INVISIBLE"))
     }));
 }
+
+#[test]
+fn check_fails_on_a_pdf_that_it_cannot_parse() {
+    let work = Work::new("pdf-parse");
+    let catalog = "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n";
+    let broken = [
+        ("fake.pdf", "not a pdf at all".to_owned()),
+        ("empty.pdf", String::new()),
+        ("header.pdf", "%PDF-1.7\n".to_owned()),
+        ("random.pdf", "%PDF-1.7\n\u{1}\u{7f}#z9q~\n".to_owned()),
+        ("truncated.pdf", catalog.to_owned()),
+        (
+            "cycle.pdf",
+            format!(
+                "{catalog}2 0 obj << /Type /Pages /Kids [2 0 R] /Count 1 >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n"
+            ),
+        ),
+    ];
+    for (name, bytes) in &broken {
+        work.write(name, bytes);
+        let out = work.run(&["check", "--format", "json", name]);
+        let json: serde_json::Value =
+            serde_json::from_slice(&out.stdout).expect("the report is JSON");
+        let unread = json
+            .as_array()
+            .expect("a list of findings")
+            .iter()
+            .filter(|d| {
+                d["code"]
+                    .as_str()
+                    .is_some_and(|code| code.starts_with("W_PDF_CHECK_PDF."))
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(unread.len(), 1, "{name}: {json}");
+        assert_eq!(unread[0]["severity"], "error", "{name}: {json}");
+        assert_eq!(out.status.code(), Some(1), "{name}: {json}");
+    }
+}
