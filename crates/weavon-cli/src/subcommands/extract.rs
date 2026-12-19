@@ -17,7 +17,7 @@ use weavon::{
     copy_pdf_page, formats, read_pdf_with_fallback,
 };
 
-use crate::convert::clipper::{ClippedPage, clip_html_article, fetch_page};
+use crate::convert::clipper::{ClippedPage, clip_html_article, fetch_page, validate_url};
 use crate::convert::is_http_url;
 
 use super::args::{Arg, Args};
@@ -94,7 +94,11 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
                 "Use --allow-network and disable offline mode for URL input.",
             ));
         }
-        Box::new(RemoteHost::new(deadline, &input))
+        validate_url(&input, "").map_err(|message| Error::Http {
+            url: input.as_str().into_text(),
+            message: message.into_text(),
+        })?;
+        Box::new(RemoteHost::new(deadline))
     } else {
         ConfiguredNativeHost::new(NetworkPolicy::Disabled).boxed()
     };
@@ -288,10 +292,10 @@ struct RemoteHost {
 }
 
 impl RemoteHost {
-    fn new(deadline: Instant, input: &str) -> Self {
+    fn new(deadline: Instant) -> Self {
         RemoteHost {
             deadline,
-            host: GuardedNativeHost::for_mode(CompatMode::Native, false, &[input.to_owned()]),
+            host: GuardedNativeHost::for_mode(CompatMode::Native, false, &[]),
         }
     }
 }
@@ -749,7 +753,7 @@ mod tests {
     #[test]
     fn a_remote_extract_refuses_private_and_metadata_addresses() {
         let deadline = Instant::now() + Duration::from_secs(5);
-        let mut host = RemoteHost::new(deadline, "https://example.org/page");
+        let mut host = RemoteHost::new(deadline);
         for url in [
             "http://169.254.169.254/latest/meta-data/",
             "http://127.0.0.1:9/",
