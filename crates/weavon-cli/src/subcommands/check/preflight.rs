@@ -297,10 +297,9 @@ fn save(
             .into_iter()
             .find(|path| Path::new(path).symlink_metadata().is_ok())
     {
-        return Err(crate::opt_err_fmt(format_args!(
-            "{path} exists. Delete it or give --overlay a new name."
-        ))
-        .into());
+        return Err(
+            crate::opt_err_fmt(format_args!("{path} exists. Give --overlay a new name.")).into(),
+        );
     }
     let bytes = weavon_vector::encode_png(image).map_err(|_| limit())?;
     crate::convert::replace_atomically(&out, &bytes)?;

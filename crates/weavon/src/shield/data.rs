@@ -86,9 +86,12 @@ impl Tree<'_, '_> {
     }
 
     fn raw(&mut self, format: &str, text: &str) {
-        let kind = match super::format_of_extension(format).map(DocumentKind::from_format) {
-            Some(DocumentKind::Text(kind)) => kind,
-            _ => TextKind::Plain,
+        let kind = match super::format_of_extension(format) {
+            Some(format) => match DocumentKind::from_format(format) {
+                DocumentKind::Text(kind) => kind,
+                _ => TextKind::Plain,
+            },
+            None => TextKind::Plain,
         };
         markup::scan(self.sink, text, kind, &Site::default());
     }
