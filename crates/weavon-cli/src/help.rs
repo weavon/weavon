@@ -24,7 +24,7 @@ pub(crate) fn run(arguments: &[String]) -> Result<i32> {
         }
         let _ = writeln!(
             out,
-            "\nOther errors give the code of their kind, as in Pandoc {}. The \"code\" of a\n--json error names the kind. --compat=pandoc uses these codes.",
+            "\nOther errors give the code of their kind in Pandoc {}, as with --compat=pandoc.",
             weavon::PANDOC_VERSION
         );
         for (name, code) in pandoc_exit_codes() {
