@@ -371,6 +371,18 @@ fn reused_gradient_resolves_percentages_in_each_viewport() {
 }
 
 #[test]
+fn a_zero_length_arc_ends_the_curve_that_a_smooth_command_continues() {
+    let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20">
+  <path d="M0 10 Q5 0 10 10 A5 5 0 0 1 10 10 T20 10"/>
+</svg>"##;
+    let (scene, _) = parse_svg(svg, &SvgLimits::default()).unwrap();
+    let Some(Item::Path { segs, .. }) = scene.items.first() else {
+        panic!("expected a path");
+    };
+    assert_eq!(segs.last(), Some(&PathSeg::QuadTo(10.0, 10.0, 20.0, 10.0)));
+}
+
+#[test]
 fn gradients_clip_paths_styles_and_transforms_render_accurately() {
     let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
   <style>

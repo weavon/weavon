@@ -55,7 +55,7 @@ pub(crate) use syntax::{
     push_pdf_op, push_pdf_op_sp, push_pdf_op_with, push_rect,
 };
 use syntax::{date_parts, uri_string};
-use xobjects::{write_form, write_image, write_imported_document};
+use xobjects::{rect_text, write_form, write_image, write_imported_documents};
 
 /// External PDF documents to prepend before and append after the body pages.
 #[derive(Default)]
@@ -116,6 +116,23 @@ impl PdfFile {
     fn alloc(&mut self) -> u32 {
         self.offsets.push(None);
         self.offsets.len() as u32
+    }
+
+    #[inline(never)]
+    fn alloc_many(&mut self, count: usize) -> Vec<u32> {
+        (0..count).map(|_| self.alloc()).collect()
+    }
+
+    /// Reserves the object numbers of `count` pages and their contents.
+    #[inline(never)]
+    fn alloc_pages(&mut self, count: usize) -> Vec<(u32, u32)> {
+        (0..count).map(|_| (self.alloc(), self.alloc())).collect()
+    }
+
+    fn alloc_imports(&mut self, docs: &[ImportedDocument]) -> Vec<Vec<(u32, u32)>> {
+        docs.iter()
+            .map(|doc| self.alloc_pages(doc.pages.len()))
+            .collect()
     }
 
     #[inline(never)]
@@ -472,34 +489,12 @@ impl ObjectIds {
         let info_id = file.alloc();
         let resources = file.alloc();
         let watermark_gs_id = stamps.has_watermark.then(|| file.alloc());
-        let prepend_page_ids: Vec<Vec<(u32, u32)>> = attachments
-            .prepend
-            .iter()
-            .map(|doc| {
-                doc.pages
-                    .iter()
-                    .map(|_| (file.alloc(), file.alloc()))
-                    .collect()
-            })
-            .collect();
-        let page_ids: Vec<(u32, u32)> = rendered
-            .pages
-            .iter()
-            .map(|_| (file.alloc(), file.alloc()))
-            .collect();
-        let append_page_ids: Vec<Vec<(u32, u32)>> = attachments
-            .append
-            .iter()
-            .map(|doc| {
-                doc.pages
-                    .iter()
-                    .map(|_| (file.alloc(), file.alloc()))
-                    .collect()
-            })
-            .collect();
-        let annot_ids: Vec<u32> = rendered.annots.iter().map(|_| file.alloc()).collect();
+        let prepend_page_ids = file.alloc_imports(&attachments.prepend);
+        let page_ids = file.alloc_pages(rendered.pages.len());
+        let append_page_ids = file.alloc_imports(&attachments.append);
+        let annot_ids = file.alloc_many(rendered.annots.len());
         let outline_root = (!rendered.outlines.is_empty()).then(|| file.alloc());
-        let outline_ids: Vec<u32> = rendered.outlines.iter().map(|_| file.alloc()).collect();
+        let outline_ids = file.alloc_many(rendered.outlines.len());
         let image_ids: Vec<(u32, Option<u32>)> = rendered
             .images
             .iter()
@@ -543,7 +538,6 @@ fn write_annots(
                 key: next_key - 1,
             }
         });
-        let [x1, y1, x2, y2] = annot.rect;
         let target = match &annot.action {
             Action::Uri(uri) => {
                 weavon_ast::join_text!("/A << /S /URI /URI ", uri_string(uri), " >>")
@@ -565,11 +559,8 @@ fn write_annots(
         file.object_fmt(
             id,
             format_args!(
-                "<< /Type /Annot /Subtype /Link /Rect [{} {} {} {}] /Border [0 0 0] {target} /F 4{contents}{parent} >>",
-                Num(x1),
-                Num(y1),
-                Num(x2),
-                Num(y2)
+                "<< /Type /Annot /Subtype /Link /Rect {} /Border [0 0 0] {target} /F 4{contents}{parent} >>",
+                rect_text(annot.rect)
             ),
         )?;
         annot_refs.push(tagged);
@@ -602,23 +593,19 @@ fn write_page_tree(
     } = fonts;
     let page_count = rendered.pages.len();
     let mut global_page_idx = 0usize;
-    let mut all_page_ids: Vec<u32> = Vec::new();
 
-    for (doc, doc_page_ids) in attachments.prepend.iter().zip(prepend_page_ids) {
-        write_imported_document(
-            file,
-            doc,
-            doc_page_ids,
-            pages,
-            font_entries,
-            watermark_gs_id,
-            maps,
-            &stamps.overlays,
-            &mut global_page_idx,
-            context,
-        )?;
-        all_page_ids.extend(doc_page_ids.iter().map(|(id, _)| *id));
-    }
+    write_imported_documents(
+        file,
+        &attachments.prepend,
+        prepend_page_ids,
+        pages,
+        font_entries,
+        watermark_gs_id,
+        maps,
+        &stamps.overlays,
+        &mut global_page_idx,
+        context,
+    )?;
 
     let mut by_page: Vec<Vec<u32>> = vec![Vec::new(); page_count];
     for (annot, &id) in rendered.annots.iter().zip(annot_ids) {
@@ -664,40 +651,39 @@ fn write_page_tree(
                 "<< /Type /Page /Parent {pages} 0 R /MediaBox {media_box} /Resources {resources} 0 R /Contents {content_id} 0 R{annots} /StructParents {index} /Tabs /S >>"
             ),
         )?;
-        all_page_ids.push(page_id);
     }
 
-    for (doc, doc_page_ids) in attachments.append.iter().zip(append_page_ids) {
-        write_imported_document(
-            file,
-            doc,
-            doc_page_ids,
-            pages,
-            font_entries,
-            watermark_gs_id,
-            maps,
-            &stamps.overlays,
-            &mut global_page_idx,
-            context,
-        )?;
-        all_page_ids.extend(doc_page_ids.iter().map(|(id, _)| *id));
-    }
+    write_imported_documents(
+        file,
+        &attachments.append,
+        append_page_ids,
+        pages,
+        font_entries,
+        watermark_gs_id,
+        maps,
+        &stamps.overlays,
+        &mut global_page_idx,
+        context,
+    )?;
 
+    let all_pages = prepend_page_ids
+        .iter()
+        .flatten()
+        .chain(page_ids)
+        .chain(append_page_ids.iter().flatten());
     let mut kids = String::new();
-    for (idx, id) in all_page_ids.iter().enumerate() {
-        if idx > 0 {
+    let mut count = 0;
+    for (id, _) in all_pages {
+        if count > 0 {
             kids.push(' ');
         }
         let _ = write!(kids, "{id} 0 R");
+        count += 1;
     }
     file.object_fmt(
         pages,
-        format_args!(
-            "<< /Type /Pages /Kids [{kids}] /Count {} >>",
-            all_page_ids.len()
-        ),
-    )?;
-    Ok(())
+        format_args!("<< /Type /Pages /Kids [{kids}] /Count {count} >>"),
+    )
 }
 
 #[cfg(test)]

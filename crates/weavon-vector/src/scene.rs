@@ -8,6 +8,7 @@ use std::sync::Arc;
 mod pattern;
 
 pub use pattern::Pattern;
+pub(crate) use pattern::fit_view_box;
 
 /// A 2D affine transformation matrix `[a, b, c, d, e, f]`.
 ///
@@ -200,23 +201,12 @@ impl Color {
         if lower == "transparent" {
             return Some(Self::TRANSPARENT);
         }
-        if let Some(args) = lower.strip_prefix("rgb(").and_then(|s| s.strip_suffix(')')) {
-            return parse_rgb_func(args);
-        }
-        if let Some(args) = lower
-            .strip_prefix("rgba(")
-            .and_then(|s| s.strip_suffix(')'))
-        {
-            return parse_rgb_func(args);
-        }
-        if let Some(args) = lower.strip_prefix("hsl(").and_then(|s| s.strip_suffix(')')) {
-            return parse_hsl_func(args);
-        }
-        if let Some(args) = lower
-            .strip_prefix("hsla(")
-            .and_then(|s| s.strip_suffix(')'))
-        {
-            return parse_hsl_func(args);
+        if let Some((name, args)) = lower.strip_suffix(')').and_then(|s| s.split_once('(')) {
+            return match name {
+                "rgb" | "rgba" => parse_color_func(args, rgb_channels),
+                "hsl" | "hsla" => parse_color_func(args, hsl_channels),
+                _ => None,
+            };
         }
         named_css_color(&lower)
     }
@@ -231,120 +221,84 @@ fn hex_nibble(b: u8) -> Option<u8> {
     }
 }
 
-fn hex_byte(hi: u8, lo: u8) -> Option<u8> {
-    Some((hex_nibble(hi)? << 4) | hex_nibble(lo)?)
-}
-
 fn parse_hex_color(hex: &str) -> Option<Color> {
-    let b = hex.as_bytes();
-    match b.len() {
-        3 => {
-            let r = hex_nibble(b[0])?;
-            let g = hex_nibble(b[1])?;
-            let bl = hex_nibble(b[2])?;
-            Some(Color::rgb(r * 17, g * 17, bl * 17))
-        }
-        4 => {
-            let r = hex_nibble(b[0])?;
-            let g = hex_nibble(b[1])?;
-            let bl = hex_nibble(b[2])?;
-            let a = hex_nibble(b[3])?;
-            Some(Color::rgba(r * 17, g * 17, bl * 17, a * 17))
-        }
-        6 => Some(Color::rgb(
-            hex_byte(b[0], b[1])?,
-            hex_byte(b[2], b[3])?,
-            hex_byte(b[4], b[5])?,
-        )),
-        8 => Some(Color::rgba(
-            hex_byte(b[0], b[1])?,
-            hex_byte(b[2], b[3])?,
-            hex_byte(b[4], b[5])?,
-            hex_byte(b[6], b[7])?,
-        )),
-        _ => None,
-    }
-}
-
-fn split_func_args(args: &str) -> Vec<&str> {
-    args.split(|c: char| c == ',' || c == '/' || c.is_ascii_whitespace())
-        .filter(|s| !s.is_empty())
-        .collect()
-}
-
-fn parse_channel_u8(token: &str) -> Option<u8> {
-    if let Some(pct) = token.strip_suffix('%') {
-        let v: f64 = pct.parse().ok()?;
-        if !v.is_finite() {
-            return None;
-        }
-        Some((v * 255.0 / 100.0).round().clamp(0.0, 255.0) as u8)
-    } else {
-        let v: f64 = token.parse().ok()?;
-        if !v.is_finite() {
-            return None;
-        }
-        Some(v.round().clamp(0.0, 255.0) as u8)
-    }
-}
-
-fn parse_alpha_u8(token: &str) -> Option<u8> {
-    let frac = if let Some(pct) = token.strip_suffix('%') {
-        pct.parse::<f64>().ok()? / 100.0
-    } else {
-        token.parse::<f64>().ok()?
-    };
-    if !frac.is_finite() {
-        return None;
-    }
-    Some((frac.clamp(0.0, 1.0) * 255.0).round() as u8)
-}
-
-fn parse_rgb_func(args: &str) -> Option<Color> {
-    let parts = split_func_args(args);
-    let (p0, p1, p2, alpha) = match parts.as_slice() {
-        [a, b, c] => (a, b, c, None),
-        [a, b, c, d] => (a, b, c, Some(*d)),
+    let digits = hex.as_bytes();
+    let width = match digits.len() {
+        3 | 4 => 1,
+        6 | 8 => 2,
         _ => return None,
     };
-    let r = parse_channel_u8(p0)?;
-    let g = parse_channel_u8(p1)?;
-    let b = parse_channel_u8(p2)?;
-    let a = match alpha {
-        Some(alpha) => parse_alpha_u8(alpha)?,
-        None => 255,
-    };
+    let mut rgba = [255; 4];
+    for (channel, pair) in rgba.iter_mut().zip(digits.chunks(width)) {
+        let (high, low) = (*pair.first()?, *pair.last()?);
+        *channel = (hex_nibble(high)? << 4) | hex_nibble(low)?;
+    }
+    let [r, g, b, a] = rgba;
     Some(Color::rgba(r, g, b, a))
 }
 
-fn parse_hsl_func(args: &str) -> Option<Color> {
-    let parts = split_func_args(args);
-    let (p0, p1, p2, alpha) = match parts.as_slice() {
-        [a, b, c] => (a, b, c, None),
-        [a, b, c, d] => (a, b, c, Some(*d)),
+/// Reads a finite number and reports whether a `%` sign follows it.
+fn parse_number(token: &str) -> Option<(f64, bool)> {
+    let digits = token.strip_suffix('%');
+    let value: f64 = digits.unwrap_or(token).parse().ok()?;
+    value.is_finite().then_some((value, digits.is_some()))
+}
+
+/// Rounds a channel in `0.0..=255.0` to a byte.
+fn channel_byte(value: f64) -> u8 {
+    value.round().clamp(0.0, 255.0) as u8
+}
+
+fn parse_color_func(args: &str, channels: fn([&str; 3]) -> Option<[u8; 3]>) -> Option<Color> {
+    let parts: Vec<&str> = args
+        .split(|c: char| c == ',' || c == '/' || c.is_ascii_whitespace())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let (color, alpha) = parts.split_first_chunk::<3>()?;
+    let a = match alpha {
+        [] => 255,
+        [alpha] => {
+            let (value, percent) = parse_number(alpha)?;
+            let fraction = if percent { value / 100.0 } else { value };
+            channel_byte(fraction.clamp(0.0, 1.0) * 255.0)
+        }
         _ => return None,
     };
-    let h_str = p0.strip_suffix("deg").unwrap_or(p0);
-    let h: f64 = h_str.parse().ok()?;
-    let s: f64 = p1.strip_suffix('%')?.parse().ok()?;
-    let l: f64 = p2.strip_suffix('%')?.parse().ok()?;
-    if !h.is_finite() || !s.is_finite() || !l.is_finite() {
-        return None;
+    let [r, g, b] = channels(*color)?;
+    Some(Color::rgba(r, g, b, a))
+}
+
+fn rgb_channels(tokens: [&str; 3]) -> Option<[u8; 3]> {
+    let mut out = [0; 3];
+    for (channel, token) in out.iter_mut().zip(tokens) {
+        let (value, percent) = parse_number(token)?;
+        *channel = channel_byte(if percent {
+            value * 255.0 / 100.0
+        } else {
+            value
+        });
     }
-    let a = match alpha {
-        Some(alpha) => parse_alpha_u8(alpha)?,
-        None => 255,
+    Some(out)
+}
+
+fn hsl_channels([hue, saturation, lightness]: [&str; 3]) -> Option<[u8; 3]> {
+    let percent = |token| match parse_number(token)? {
+        (value, true) => Some((value / 100.0).clamp(0.0, 1.0)),
+        _ => None,
     };
+    let (h, false) = parse_number(hue.strip_suffix("deg").unwrap_or(hue))? else {
+        return None;
+    };
+    let (s, l) = (percent(saturation)?, percent(lightness)?);
     let h = ((h % 360.0) + 360.0) % 360.0 / 360.0;
-    let s = (s / 100.0).clamp(0.0, 1.0);
-    let l = (l / 100.0).clamp(0.0, 1.0);
     let q = if l < 0.5 {
         l * (1.0 + s)
     } else {
         l + s - l * s
     };
     let p = 2.0 * l - q;
-    let hue_to_rgb = |mut t: f64| -> u8 {
+    Some([1.0 / 3.0, 0.0, -1.0 / 3.0].map(|offset| {
+        let mut t = h + offset;
         if t < 0.0 {
             t += 1.0;
         }
@@ -360,14 +314,8 @@ fn parse_hsl_func(args: &str) -> Option<Color> {
         } else {
             p
         };
-        (c * 255.0).round().clamp(0.0, 255.0) as u8
-    };
-    Some(Color::rgba(
-        hue_to_rgb(h + 1.0 / 3.0),
-        hue_to_rgb(h),
-        hue_to_rgb(h - 1.0 / 3.0),
-        a,
-    ))
+        channel_byte(c * 255.0)
+    }))
 }
 
 /// Packed SVG / CSS3 named color table: repeated `[name_len, name..., r, g, b]`.
@@ -829,6 +777,17 @@ pub enum TextAnchor {
     End,
 }
 
+impl TextAnchor {
+    /// Returns the left edge of a run that is `advance` wide and anchored at `x`.
+    pub(crate) fn start_x(self, x: f64, advance: f64) -> f64 {
+        match self {
+            Self::Start => x,
+            Self::Middle => x - advance * 0.5,
+            Self::End => x - advance,
+        }
+    }
+}
+
 /// A positioned text run inside a [`Scene`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextItem {
@@ -967,27 +926,6 @@ impl Scene {
     /// Returns [`Transform::identity`] when `view_box` is `None` or degenerate.
     #[must_use]
     pub fn view_box_transform(&self) -> Transform {
-        let Some([vx, vy, vw, vh]) = self.view_box else {
-            return Transform::identity();
-        };
-        if !(vw.is_finite()
-            && vh.is_finite()
-            && vx.is_finite()
-            && vy.is_finite()
-            && vw > 0.0
-            && vh > 0.0
-            && self.width.is_finite()
-            && self.height.is_finite()
-            && self.width > 0.0
-            && self.height > 0.0)
-        {
-            return Transform::identity();
-        }
-        let sx = self.width / vw;
-        let sy = self.height / vh;
-        let s = sx.min(sy);
-        let tx = (self.width - vw * s) * 0.5 - vx * s;
-        let ty = (self.height - vh * s) * 0.5 - vy * s;
-        Transform([s, 0.0, 0.0, s, tx, ty])
+        fit_view_box(self.view_box, self.width, self.height)
     }
 }

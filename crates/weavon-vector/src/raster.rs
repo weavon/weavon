@@ -7,8 +7,8 @@
 //! with a built-in ASCII vector stroke fallback.
 
 use crate::scene::{
-    ClipPath, Color, FillRule, Item, LineCap, LineJoin, Paint, PathSeg, Scene, Stroke, TextAnchor,
-    TextChunk, TextItem, Transform,
+    ClipPath, Color, Fill, FillRule, Item, LineCap, LineJoin, Paint, PathSeg, Scene, Stroke,
+    TextAnchor, TextChunk, TextItem, Transform,
 };
 use crate::stroke_font::{fallback_text_advance, fallback_text_paths};
 use crate::svg_path::path_bounds;
@@ -20,7 +20,7 @@ mod flatten;
 mod stroke;
 
 use fill::{PaintSampler, blit_image, rasterize_fill, rasterize_single_clip};
-use flatten::{flatten_to_edges, polygons_to_edges};
+use flatten::{Edge, flatten_to_edges, polygons_to_edges};
 use stroke::stroke_to_polygons;
 
 /// Cumulative limit on flattened curve/path points across one [`render`] call.
@@ -114,22 +114,7 @@ impl RasterScratch {
             .fold(0usize, usize::saturating_add);
         budget.charge_work(mask_len.saturating_mul(total_paths))?;
 
-        let Some((first_clip, rest_clips)) = clips.split_first() else {
-            return Ok(false);
-        };
-        self.clip_mask.resize(mask_len, 0);
-        self.clip_mask.fill(0);
-        rasterize_single_clip(
-            first_clip,
-            root_xform,
-            width as usize,
-            height as usize,
-            &mut self.deltas,
-            &mut self.clip_mask,
-            budget,
-        )?;
-
-        for clip in rest_clips {
+        for (index, clip) in clips.iter().enumerate() {
             self.clip_layer.resize(mask_len, 0);
             self.clip_layer.fill(0);
             rasterize_single_clip(
@@ -141,6 +126,10 @@ impl RasterScratch {
                 &mut self.clip_layer,
                 budget,
             )?;
+            if index == 0 {
+                std::mem::swap(&mut self.clip_mask, &mut self.clip_layer);
+                continue;
+            }
             for (dst, &src) in self.clip_mask.iter_mut().zip(&self.clip_layer) {
                 *dst = ((u16::from(*dst) * u16::from(src) + 127) / 255) as u8;
             }
@@ -250,6 +239,15 @@ pub fn render(
     Ok(image)
 }
 
+/// The image that receives the items, and what drawing an item needs.
+struct Canvas<'a> {
+    root_xform: Transform,
+    outliner: Option<&'a dyn GlyphOutliner>,
+    budget: &'a mut FlattenBudget,
+    scratch: RasterScratch,
+    image: &'a mut Rgba8,
+}
+
 fn draw_items(
     items: &[Item],
     root_xform: Transform,
@@ -257,8 +255,13 @@ fn draw_items(
     budget: &mut FlattenBudget,
     image: &mut Rgba8,
 ) -> Result<(), VectorError> {
-    let (width, height) = (image.width, image.height);
-    let mut scratch = RasterScratch::new(width);
+    let mut canvas = Canvas {
+        root_xform,
+        outliner,
+        budget,
+        scratch: RasterScratch::new(image.width),
+        image,
+    };
     for item in items {
         match item {
             Item::Path {
@@ -268,67 +271,16 @@ fn draw_items(
                 transform,
                 clip,
                 opacity,
-            } => {
-                if *opacity <= 0.0 || segs.is_empty() {
-                    continue;
-                }
-                let has_clip = scratch.prepare_clip_mask(
-                    clip.as_deref(),
-                    root_xform,
-                    width,
-                    height,
-                    budget,
-                )?;
-                let full_xform = root_xform.multiply(*transform);
-                let local_bounds = path_bounds(segs);
-
-                if let Some(f) = fill
-                    && f.opacity * *opacity > 0.0
-                {
-                    let edges =
-                        flatten_to_edges(segs, full_xform, true, Some(f64::from(height)), budget)?;
-                    let sampler =
-                        paint_sampler(&f.paint, full_xform, local_bounds, outliner, budget)?;
-                    let clip_mask = has_clip.then_some(scratch.clip_mask.as_slice());
-                    rasterize_fill(
-                        &edges,
-                        f.rule,
-                        &sampler,
-                        (f.opacity * *opacity) as f32,
-                        clip_mask,
-                        &mut scratch.deltas,
-                        image,
-                    );
-                }
-
-                if let Some(s) = stroke
-                    && s.width > 0.0
-                    && s.opacity * *opacity > 0.0
-                {
-                    let tol = estimate_user_tolerance(full_xform);
-                    let stroked =
-                        stroke_to_polygons(segs, s, tol, full_xform, width, height, budget)?;
-                    let edges = polygons_to_edges(&stroked, full_xform);
-                    let sampler =
-                        paint_sampler(&s.paint, full_xform, local_bounds, outliner, budget)?;
-                    let clip_mask = has_clip.then_some(scratch.clip_mask.as_slice());
-                    rasterize_fill(
-                        &edges,
-                        FillRule::NonZero,
-                        &sampler,
-                        (s.opacity * *opacity) as f32,
-                        clip_mask,
-                        &mut scratch.deltas,
-                        image,
-                    );
-                }
-            }
-            Item::Text(text) => {
-                render_text_item(text, root_xform, outliner, budget, &mut scratch, image)?;
-            }
-            Item::TextChunk(chunk) => {
-                render_text_chunk(chunk, root_xform, outliner, budget, &mut scratch, image)?;
-            }
+            } => canvas.draw_path(
+                segs,
+                fill.as_ref(),
+                stroke.as_ref(),
+                *transform,
+                clip.as_deref(),
+                *opacity,
+            )?,
+            Item::Text(text) => canvas.draw_text(text)?,
+            Item::TextChunk(chunk) => canvas.draw_text_chunk(chunk)?,
             Item::Image {
                 x,
                 y,
@@ -343,7 +295,6 @@ fn draw_items(
                 if *opacity <= 0.0 || *dst_w <= 0.0 || *dst_h <= 0.0 {
                     continue;
                 }
-                let full_xform = root_xform.multiply(*transform);
                 blit_image(
                     *x,
                     *y,
@@ -352,14 +303,141 @@ fn draw_items(
                     *rgba_width,
                     *rgba_height,
                     rgba,
-                    full_xform,
+                    root_xform.multiply(*transform),
                     *opacity as f32,
-                    image,
+                    canvas.image,
                 );
             }
         }
     }
     Ok(())
+}
+
+impl Canvas<'_> {
+    fn draw_path(
+        &mut self,
+        segs: &[PathSeg],
+        fill: Option<&Fill>,
+        stroke: Option<&Stroke>,
+        transform: Transform,
+        clip: Option<&[ClipPath]>,
+        opacity: f64,
+    ) -> Result<(), VectorError> {
+        if opacity <= 0.0 || segs.is_empty() {
+            return Ok(());
+        }
+        let (width, height) = (self.image.width, self.image.height);
+        let has_clip =
+            self.scratch
+                .prepare_clip_mask(clip, self.root_xform, width, height, self.budget)?;
+        let xform = self.root_xform.multiply(transform);
+        let bounds = path_bounds(segs);
+
+        if let Some(f) = fill
+            && f.opacity * opacity > 0.0
+        {
+            let edges = flatten_to_edges(segs, xform, true, Some(f64::from(height)), self.budget)?;
+            let sampler = paint_sampler(&f.paint, xform, bounds, self.outliner, self.budget)?;
+            self.fill_edges(&edges, f.rule, &sampler, f.opacity * opacity, has_clip);
+        }
+        if let Some(s) = stroke
+            && s.width > 0.0
+            && s.opacity * opacity > 0.0
+        {
+            let tol = estimate_user_tolerance(xform);
+            let stroked = stroke_to_polygons(segs, s, tol, xform, width, height, self.budget)?;
+            let edges = polygons_to_edges(&stroked, xform);
+            let sampler = paint_sampler(&s.paint, xform, bounds, self.outliner, self.budget)?;
+            let opacity = s.opacity * opacity;
+            self.fill_edges(&edges, FillRule::NonZero, &sampler, opacity, has_clip);
+        }
+        Ok(())
+    }
+
+    fn fill_edges(
+        &mut self,
+        edges: &[Edge],
+        rule: FillRule,
+        sampler: &PaintSampler<'_>,
+        opacity: f64,
+        has_clip: bool,
+    ) {
+        rasterize_fill(
+            edges,
+            rule,
+            sampler,
+            opacity as f32,
+            has_clip.then_some(&self.scratch.clip_mask),
+            &mut self.scratch.deltas,
+            self.image,
+        );
+    }
+
+    fn draw_text_chunk(&mut self, chunk: &TextChunk) -> Result<(), VectorError> {
+        let mut total_adv = 0.0;
+        let mut runs = Vec::with_capacity(chunk.spans.len());
+        for span in &chunk.spans {
+            let item = TextItem {
+                text: span.text.clone(),
+                x: 0.0,
+                y: chunk.y + span.y_offset,
+                font_family: span.font_family.clone(),
+                font_size: span.font_size,
+                bold: span.bold,
+                italic: span.italic,
+                anchor: TextAnchor::Start,
+                fill: span.fill.clone(),
+                stroke: span.stroke.clone(),
+                transform: chunk.transform,
+                clip: chunk.clip.clone(),
+            };
+            let adv = self
+                .outliner
+                .and_then(|o| o.measure_text(&item))
+                .unwrap_or_else(|| fallback_text_advance(&span.text, span.font_size));
+            total_adv += span.dx + adv;
+            runs.push((item, span.dx, adv));
+        }
+        let mut pen_x = chunk.anchor.start_x(chunk.x, total_adv);
+        for (mut item, dx, adv) in runs {
+            pen_x += dx;
+            item.x = pen_x;
+            self.draw_text(&item)?;
+            pen_x += adv;
+        }
+        Ok(())
+    }
+
+    fn draw_text(&mut self, item: &TextItem) -> Result<(), VectorError> {
+        if item.text.is_empty() {
+            return Ok(());
+        }
+        let mut outlined = Vec::new();
+        let (fill, stroke) = (item.fill.as_ref(), item.stroke.as_ref());
+        let (transform, clip) = (item.transform, item.clip.as_deref());
+        if self
+            .outliner
+            .is_some_and(|o| o.outline_text(item, &mut outlined))
+        {
+            return self.draw_path(&outlined, fill, stroke, transform, clip, 1.0);
+        }
+
+        // Built-in ASCII vector stroke font fallback.
+        let (segs, width) = fallback_text_paths(item);
+        let (paint, opacity) = match (fill, stroke) {
+            (Some(f), _) => (f.paint.clone(), f.opacity),
+            (None, Some(s)) => (s.paint.clone(), s.opacity),
+            (None, None) => (Paint::Solid(Color::BLACK), 1.0),
+        };
+        let stroke = Stroke {
+            paint,
+            width,
+            cap: LineCap::Round,
+            join: LineJoin::Round,
+            ..Stroke::default()
+        };
+        self.draw_path(&segs, None, Some(&stroke), transform, clip, opacity)
+    }
 }
 
 /// Returns the sampler of `paint` on a shape with `bounds`. A pattern tile is
@@ -401,192 +479,6 @@ fn paint_sampler<'p>(
     let root_xform = tile_from_pattern.multiply(content);
     draw_items(&pattern.items, root_xform, outliner, budget, &mut tile)?;
     Ok(PaintSampler::Tile { tile, inv })
-}
-
-fn render_text_chunk(
-    chunk: &TextChunk,
-    root_xform: Transform,
-    outliner: Option<&dyn GlyphOutliner>,
-    budget: &mut FlattenBudget,
-    scratch: &mut RasterScratch,
-    image: &mut Rgba8,
-) -> Result<(), VectorError> {
-    if chunk.spans.is_empty() {
-        return Ok(());
-    }
-    let mut total_adv = 0.0;
-    let mut advances = Vec::with_capacity(chunk.spans.len());
-    for span in &chunk.spans {
-        let probe = TextItem {
-            text: span.text.clone(),
-            x: 0.0,
-            y: 0.0,
-            font_family: span.font_family.clone(),
-            font_size: span.font_size,
-            bold: span.bold,
-            italic: span.italic,
-            anchor: TextAnchor::Start,
-            fill: span.fill.clone(),
-            stroke: span.stroke.clone(),
-            transform: chunk.transform,
-            clip: chunk.clip.clone(),
-        };
-        let adv = outliner
-            .and_then(|o| o.measure_text(&probe))
-            .unwrap_or_else(|| fallback_text_advance(&span.text, span.font_size));
-        total_adv += span.dx + adv;
-        advances.push(adv);
-    }
-    let mut pen_x = match chunk.anchor {
-        TextAnchor::Start => chunk.x,
-        TextAnchor::Middle => chunk.x - total_adv * 0.5,
-        TextAnchor::End => chunk.x - total_adv,
-    };
-    for (span, adv) in chunk.spans.iter().zip(advances) {
-        pen_x += span.dx;
-        let item = TextItem {
-            text: span.text.clone(),
-            x: pen_x,
-            y: chunk.y + span.y_offset,
-            font_family: span.font_family.clone(),
-            font_size: span.font_size,
-            bold: span.bold,
-            italic: span.italic,
-            anchor: TextAnchor::Start,
-            fill: span.fill.clone(),
-            stroke: span.stroke.clone(),
-            transform: chunk.transform,
-            clip: chunk.clip.clone(),
-        };
-        render_text_item(&item, root_xform, outliner, budget, scratch, image)?;
-        pen_x += adv;
-    }
-    Ok(())
-}
-
-fn render_text_item(
-    item: &TextItem,
-    root_xform: Transform,
-    outliner: Option<&dyn GlyphOutliner>,
-    budget: &mut FlattenBudget,
-    scratch: &mut RasterScratch,
-    image: &mut Rgba8,
-) -> Result<(), VectorError> {
-    if item.text.is_empty() {
-        return Ok(());
-    }
-    let has_clip = scratch.prepare_clip_mask(
-        item.clip.as_deref(),
-        root_xform,
-        image.width,
-        image.height,
-        budget,
-    )?;
-    let clip = has_clip.then_some(scratch.clip_mask.as_slice());
-    let full_xform = root_xform.multiply(item.transform);
-    let mut outlined = Vec::new();
-    let handled = outliner.is_some_and(|o| o.outline_text(item, &mut outlined));
-
-    if handled {
-        if outlined.is_empty() {
-            return Ok(());
-        }
-        let bounds = path_bounds(&outlined);
-        if let Some(f) = &item.fill
-            && f.opacity > 0.0
-        {
-            let edges = flatten_to_edges(
-                &outlined,
-                full_xform,
-                true,
-                Some(f64::from(image.height)),
-                budget,
-            )?;
-            let sampler = paint_sampler(&f.paint, full_xform, bounds, outliner, budget)?;
-            rasterize_fill(
-                &edges,
-                f.rule,
-                &sampler,
-                f.opacity as f32,
-                clip,
-                &mut scratch.deltas,
-                image,
-            );
-        }
-        if let Some(s) = &item.stroke
-            && s.width > 0.0
-            && s.opacity > 0.0
-        {
-            let tol = estimate_user_tolerance(full_xform);
-            let stroked = stroke_to_polygons(
-                &outlined,
-                s,
-                tol,
-                full_xform,
-                image.width,
-                image.height,
-                budget,
-            )?;
-            let edges = polygons_to_edges(&stroked, full_xform);
-            let sampler = paint_sampler(&s.paint, full_xform, bounds, outliner, budget)?;
-            rasterize_fill(
-                &edges,
-                FillRule::NonZero,
-                &sampler,
-                s.opacity as f32,
-                clip,
-                &mut scratch.deltas,
-                image,
-            );
-        }
-        return Ok(());
-    }
-
-    // Built-in ASCII vector stroke font fallback.
-    let (segs, stroke_w) = fallback_text_paths(item);
-    if segs.is_empty() {
-        return Ok(());
-    }
-    let (paint, opacity) = if let Some(f) = &item.fill {
-        (f.paint.clone(), f.opacity)
-    } else if let Some(s) = &item.stroke {
-        (s.paint.clone(), s.opacity)
-    } else {
-        (Paint::Solid(Color::BLACK), 1.0)
-    };
-    if opacity <= 0.0 {
-        return Ok(());
-    }
-    let fallback_stroke = Stroke {
-        paint: paint.clone(),
-        width: stroke_w,
-        cap: LineCap::Round,
-        join: LineJoin::Round,
-        ..Stroke::default()
-    };
-    let bounds = path_bounds(&segs);
-    let tol = estimate_user_tolerance(full_xform);
-    let stroked = stroke_to_polygons(
-        &segs,
-        &fallback_stroke,
-        tol,
-        full_xform,
-        image.width,
-        image.height,
-        budget,
-    )?;
-    let edges = polygons_to_edges(&stroked, full_xform);
-    let sampler = paint_sampler(&paint, full_xform, bounds, outliner, budget)?;
-    rasterize_fill(
-        &edges,
-        FillRule::NonZero,
-        &sampler,
-        opacity as f32,
-        clip,
-        &mut scratch.deltas,
-        image,
-    );
-    Ok(())
 }
 
 fn estimate_user_tolerance(xform: Transform) -> f64 {

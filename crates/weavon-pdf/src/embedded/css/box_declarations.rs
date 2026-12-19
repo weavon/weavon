@@ -93,12 +93,7 @@ pub(in super::super) fn parse_box_declarations(decls: &[(String, String)], out: 
                 }
             },
             "margin" => {
-                let parts: Vec<&str> = value.split_whitespace().collect();
-                let top = parts.first().copied().and_then(size);
-                let bottom = match parts.len() {
-                    3 | 4 => parts.get(2).copied().and_then(size),
-                    _ => top,
-                };
+                let (top, bottom) = margin_ends(value);
                 out.margin_top = top.or(out.margin_top);
                 out.margin_bottom = bottom.or(out.margin_bottom);
             },
@@ -106,13 +101,8 @@ pub(in super::super) fn parse_box_declarations(decls: &[(String, String)], out: 
             "margin-bottom" => out.margin_bottom = size(value).or(out.margin_bottom),
             "font-size" => out.font_size = size(value).or(out.font_size),
             "color" => out.color = parse_color(value).or(out.color),
-            "font-weight" => {
-                out.bold = Some(
-                    matches!(lower.as_str(), "bold" | "bolder")
-                        || lower.parse::<u32>().is_ok_and(|weight| weight >= 600),
-                );
-            },
-            "font-style" => out.italic = Some(lower == "italic" || lower == "oblique"),
+            "font-weight" => out.bold = Some(is_bold(&lower)),
+            "font-style" => out.italic = Some(is_slanted(&lower)),
             "font-family" => out.family = FontFamily::parse(value).or(out.family.take()),
             "text-decoration" | "text-decoration-line" => {
                 out.underline |= lower.contains("underline");
@@ -185,22 +175,8 @@ fn apply_flex_property(name: &str, value: &str, lower: &str, out: &mut BoxRule) 
             _ => {}
         },
         "flex" => apply_flex_shorthand(value, out),
-        "flex-grow" => {
-            if let Ok(v) = lower.parse::<f64>()
-                && v.is_finite()
-                && v >= 0.0
-            {
-                out.flex_grow = Some(v.clamp(0.0, MAX_FLEX_FACTOR));
-            }
-        },
-        "flex-shrink" => {
-            if let Ok(v) = lower.parse::<f64>()
-                && v.is_finite()
-                && v >= 0.0
-            {
-                out.flex_shrink = Some(v.clamp(0.0, MAX_FLEX_FACTOR));
-            }
-        },
+        "flex-grow" => out.flex_grow = flex_factor(lower).or(out.flex_grow),
+        "flex-shrink" => out.flex_shrink = flex_factor(lower).or(out.flex_shrink),
         "flex-basis" => {
             if let Some(basis) = parse_flex_basis(value) {
                 out.flex_basis = Some(basis);
@@ -208,6 +184,11 @@ fn apply_flex_property(name: &str, value: &str, lower: &str, out: &mut BoxRule) 
         },
         _ => {}
     }
+}
+
+fn flex_factor(value: &str) -> Option<f64> {
+    let factor: f64 = value.parse().ok()?;
+    (factor.is_finite() && factor >= 0.0).then(|| factor.min(MAX_FLEX_FACTOR))
 }
 
 fn apply_border_property(name: &str, value: &str, lower: &str, out: &mut BoxRule) {
@@ -264,69 +245,38 @@ fn apply_border_property(name: &str, value: &str, lower: &str, out: &mut BoxRule
 pub(super) fn apply_flex_shorthand(value: &str, out: &mut BoxRule) {
     let trimmed = value.trim();
     let lower = trimmed.to_ascii_lowercase();
-    weavon_ast::match_name! { lower.as_str(),
-        "none" => {
-            out.flex_grow = Some(0.0);
-            out.flex_shrink = Some(0.0);
-            out.flex_basis = Some(FlexBasis::Auto);
+    let keyword = weavon_ast::match_name! { lower.as_str(),
+        "none" => Some((0.0, 0.0)),
+        "auto" => Some((1.0, 1.0)),
+        "initial" => Some((0.0, 1.0)),
+        _ => None,
+    };
+    let (grow, shrink, basis) = if let Some((grow, shrink)) = keyword {
+        (grow, shrink, FlexBasis::Auto)
+    } else {
+        let mut nums = Vec::new();
+        let mut basis: Option<FlexBasis> = None;
+        for tok in split_tokens(trimmed) {
+            if nums.len() < 2
+                && let Some(n) = flex_factor(tok)
+            {
+                nums.push(n);
+            } else if let Some(b) = parse_flex_basis(tok) {
+                basis = Some(b);
+            }
+        }
+        if nums.is_empty() && basis.is_none() {
             return;
-        },
-        "auto" => {
-            out.flex_grow = Some(1.0);
-            out.flex_shrink = Some(1.0);
-            out.flex_basis = Some(FlexBasis::Auto);
-            return;
-        },
-        "initial" => {
-            out.flex_grow = Some(0.0);
-            out.flex_shrink = Some(1.0);
-            out.flex_basis = Some(FlexBasis::Auto);
-            return;
-        },
-        _ => {}
-    }
-    let tokens = split_tokens(trimmed);
-    let mut nums = Vec::new();
-    let mut basis: Option<FlexBasis> = None;
-    for tok in tokens {
-        if let Ok(n) = tok.parse::<f64>()
-            && n.is_finite()
-            && n >= 0.0
-            && nums.len() < 2
-        {
-            nums.push(n.clamp(0.0, MAX_FLEX_FACTOR));
-        } else if let Some(b) = parse_flex_basis(tok) {
-            basis = Some(b);
         }
-    }
-    match (nums.as_slice(), basis) {
-        ([grow], None) => {
-            out.flex_grow = Some(*grow);
-            out.flex_shrink = Some(1.0);
-            out.flex_basis = Some(FlexBasis::Percent(0.0));
-        }
-        ([grow], Some(b)) => {
-            out.flex_grow = Some(*grow);
-            out.flex_shrink = Some(1.0);
-            out.flex_basis = Some(b);
-        }
-        ([grow, shrink], None) => {
-            out.flex_grow = Some(*grow);
-            out.flex_shrink = Some(*shrink);
-            out.flex_basis = Some(FlexBasis::Percent(0.0));
-        }
-        ([grow, shrink], Some(b)) => {
-            out.flex_grow = Some(*grow);
-            out.flex_shrink = Some(*shrink);
-            out.flex_basis = Some(b);
-        }
-        ([], Some(b)) => {
-            out.flex_grow = Some(1.0);
-            out.flex_shrink = Some(1.0);
-            out.flex_basis = Some(b);
-        }
-        _ => {}
-    }
+        (
+            nums.first().copied().unwrap_or(1.0),
+            nums.get(1).copied().unwrap_or(1.0),
+            basis.unwrap_or(FlexBasis::Percent(0.0)),
+        )
+    };
+    out.flex_grow = Some(grow);
+    out.flex_shrink = Some(shrink);
+    out.flex_basis = Some(basis);
 }
 
 /// Parses `auto`, `<length>`, `<percent>`, or `calc(<percent> +/- <length>)`.

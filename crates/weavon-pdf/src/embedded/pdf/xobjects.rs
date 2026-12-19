@@ -104,23 +104,21 @@ fn write_vector_resources(
         );
     }
     dict.push_str(" >> /Pattern <<");
-    let pattern_ids: Vec<u32> = vector.patterns.iter().map(|_| file.alloc()).collect();
-    for (pattern, pattern_id) in vector.patterns.iter().zip(&pattern_ids) {
+    for pattern in &vector.patterns {
+        let pattern_id = file.alloc();
         let _ = write!(dict, " /{} {pattern_id} 0 R", pattern.name);
-    }
-    dict.push_str(" >> /ProcSet [/PDF /Text] >>");
-    file.object(id, &dict)?;
-    for (pattern, &pattern_id) in vector.patterns.iter().zip(&pattern_ids) {
         file.flate_stream_fmt(
             pattern_id,
             format_args!("{} /Resources {id} 0 R", pattern.entries),
             remap_glyphs(&pattern.content, maps).as_bytes(),
         )?;
     }
+    dict.push_str(" >> /ProcSet [/PDF /Text] >>");
+    file.object(id, &dict)?;
     Ok(id)
 }
 
-/// Writes an imported PDF's copied objects once and emits each of its pages
+/// Writes the copied objects of each imported PDF once and emits each of its pages
 /// as a standalone `/Page` object, preserving `/Annots`, `/Group`, and `/UserUnit`.
 /// When stamped with watermark/Bates overlays, wraps the imported page's content
 /// stream inside an isolated Form XObject so unbalanced `q`/`Q` or graphics state
@@ -129,10 +127,10 @@ fn write_vector_resources(
     clippy::too_many_arguments,
     reason = "imported page emission coordinates document objects, stamps, and global page indexing"
 )]
-pub(super) fn write_imported_document(
+pub(super) fn write_imported_documents(
     file: &mut PdfFile,
-    doc: &ImportedDocument,
-    doc_page_ids: &[(u32, u32)],
+    docs: &[ImportedDocument],
+    docs_page_ids: &[Vec<(u32, u32)>],
     pages_parent: u32,
     font_entries: &str,
     watermark_gs_id: Option<u32>,
@@ -141,152 +139,129 @@ pub(super) fn write_imported_document(
     global_page_idx: &mut usize,
     context: &Context,
 ) -> Result<()> {
-    let imported_page_obj_ids: Vec<u32> = doc_page_ids.iter().map(|(id, _)| *id).collect();
-    let obj_ids: Vec<u32> = doc.objects.iter().map(|_| file.alloc()).collect();
-    for (object, &object_id) in doc.objects.iter().zip(&obj_ids) {
-        context.check_deadline()?;
-        file.begin(object_id);
-        match &object.stream {
-            Some(data) => {
-                let dict = doc.serialize_dict(
-                    &object.value,
-                    &obj_ids,
-                    &imported_page_obj_ids,
-                    Some(data.len()),
-                );
-                file.buf.extend(dict.as_bytes());
-                file.buf.extend(b"\nstream\n");
-                file.buf.extend(data);
-                file.buf.extend(b"\nendstream");
-            }
-            None => file.buf.extend(
-                doc.serialize(&object.value, &obj_ids, &imported_page_obj_ids)
-                    .as_bytes(),
-            ),
-        }
-        file.end()?;
-    }
-
-    for (page, &(page_id, content_id)) in doc.pages.iter().zip(doc_page_ids) {
-        context.check_deadline()?;
-        let overlay = overlays
-            .get(*global_page_idx)
-            .map(String::as_str)
-            .unwrap_or("");
-        *global_page_idx += 1;
-
-        let imported_resources = doc.serialize(&page.resources, &obj_ids, &imported_page_obj_ids);
-        let [mx1, my1, mx2, my2] = page.media_box;
-        let resources_str = if overlay.is_empty() {
-            file.flate_stream(content_id, "", &page.content)?;
-            imported_resources
-        } else {
-            // Wrap imported page content in a Form XObject so its graphics state and
-            // resource namespace are completely isolated from our watermark/Bates stamps.
-            let form_id = file.alloc();
-            let [bx1, by1, bx2, by2] = match page.crop_box {
-                Some([cx1, cy1, cx2, cy2]) => {
-                    [mx1.min(cx1), my1.min(cy1), mx2.max(cx2), my2.max(cy2)]
+    for (doc, doc_page_ids) in docs.iter().zip(docs_page_ids) {
+        let imported_page_obj_ids: Vec<u32> = doc_page_ids.iter().map(|(id, _)| *id).collect();
+        let obj_ids = file.alloc_many(doc.objects.len());
+        for (object, &object_id) in doc.objects.iter().zip(&obj_ids) {
+            context.check_deadline()?;
+            let length = object.stream.as_ref().map(Vec::len);
+            let body = match length {
+                Some(_) => {
+                    doc.serialize_dict(&object.value, &obj_ids, &imported_page_obj_ids, length)
                 }
-                None => [mx1, my1, mx2, my2],
+                None => doc.serialize(&object.value, &obj_ids, &imported_page_obj_ids),
             };
-            file.flate_stream(
-                form_id,
-                &format!(
-                    " /Type /XObject /Subtype /Form /BBox [{} {} {} {}] /Resources {imported_resources}",
-                    Num(bx1),
-                    Num(by1),
-                    Num(bx2),
-                    Num(by2),
-                ),
-                &page.content,
-            )?;
+            write_copied_object(file, object_id, &body, object.stream.as_deref())?;
+        }
 
-            let remapped = remap_glyphs(overlay, maps);
-            let mut content = String::with_capacity(remapped.len() + 32);
-            content.push_str("q\n/WvnImpPage Do\nQ\n");
-            content.push_str(&remapped);
-            file.flate_stream(content_id, "", content.as_bytes())?;
+        for (page, &(page_id, content_id)) in doc.pages.iter().zip(doc_page_ids) {
+            context.check_deadline()?;
+            let overlay = overlays
+                .get(*global_page_idx)
+                .map(String::as_str)
+                .unwrap_or("");
+            *global_page_idx += 1;
 
-            let gs_entry = watermark_gs_id.map_or(String::new(), |gs_id| {
-                weavon_ast::join_text!(" /ExtGState << /", WATERMARK_GS_NAME, " ", gs_id, " 0 R >>")
+            let imported_resources =
+                doc.serialize(&page.resources, &obj_ids, &imported_page_obj_ids);
+            let [mx1, my1, mx2, my2] = page.media_box;
+            let resources_str = if overlay.is_empty() {
+                file.flate_stream(content_id, "", &page.content)?;
+                imported_resources
+            } else {
+                // Wrap imported page content in a Form XObject so its graphics state and
+                // resource namespace are completely isolated from our watermark/Bates stamps.
+                let form_id = file.alloc();
+                let [bx1, by1, bx2, by2] = match page.crop_box {
+                    Some([cx1, cy1, cx2, cy2]) => {
+                        [mx1.min(cx1), my1.min(cy1), mx2.max(cx2), my2.max(cy2)]
+                    }
+                    None => [mx1, my1, mx2, my2],
+                };
+                file.flate_stream(
+                    form_id,
+                    &format!(
+                        " /Type /XObject /Subtype /Form /BBox {} /Resources {imported_resources}",
+                        rect_text([bx1, by1, bx2, by2]),
+                    ),
+                    &page.content,
+                )?;
+
+                let remapped = remap_glyphs(overlay, maps);
+                let mut content = String::with_capacity(remapped.len() + 32);
+                content.push_str("q\n/WvnImpPage Do\nQ\n");
+                content.push_str(&remapped);
+                file.flate_stream(content_id, "", content.as_bytes())?;
+
+                let gs_entry = watermark_gs_id.map_or(String::new(), |gs_id| {
+                    weavon_ast::join_text!(
+                        " /ExtGState << /",
+                        WATERMARK_GS_NAME,
+                        " ",
+                        gs_id,
+                        " 0 R >>"
+                    )
+                });
+                format!(
+                    "<< /XObject << /WvnImpPage {form_id} 0 R >> /Font <<{font_entries} >>{gs_entry} /ProcSet [/PDF /Text /ImageB /ImageC /ImageI] >>"
+                )
+            };
+
+            let media_box = rect_text(page.media_box);
+            let crop_box = page.crop_box.map_or(String::new(), |crop_box| {
+                weavon_ast::join_text!(" /CropBox ", rect_text(crop_box))
             });
-            format!(
-                "<< /XObject << /WvnImpPage {form_id} 0 R >> /Font <<{font_entries} >>{gs_entry} /ProcSet [/PDF /Text /ImageB /ImageC /ImageI] >>"
-            )
-        };
-
-        let media_box = format!("[{} {} {} {}]", Num(mx1), Num(my1), Num(mx2), Num(my2));
-        let crop_box = page.crop_box.map_or(String::new(), |[cx1, cy1, cx2, cy2]| {
-            format!(
-                " /CropBox [{} {} {} {}]",
-                Num(cx1),
-                Num(cy1),
-                Num(cx2),
-                Num(cy2)
-            )
-        });
-        let rotate = page
-            .rotate
-            .filter(|&angle| angle != 0)
-            .map_or(String::new(), |angle| {
-                weavon_ast::join_text!(" /Rotate ", angle)
+            let rotate = page
+                .rotate
+                .filter(|&angle| angle != 0)
+                .map_or(String::new(), |angle| {
+                    weavon_ast::join_text!(" /Rotate ", angle)
+                });
+            let annots = page.annots.as_ref().map_or(String::new(), |obj| {
+                weavon_ast::join_text!(
+                    " /Annots ",
+                    doc.serialize(obj, &obj_ids, &imported_page_obj_ids),
+                    " /Tabs /S"
+                )
             });
-        let annots = page.annots.as_ref().map_or(String::new(), |obj| {
-            weavon_ast::join_text!(
-                " /Annots ",
-                doc.serialize(obj, &obj_ids, &imported_page_obj_ids),
-                " /Tabs /S"
-            )
-        });
-        let group = page.group.as_ref().map_or(String::new(), |obj| {
-            weavon_ast::join_text!(
-                " /Group ",
-                doc.serialize(obj, &obj_ids, &imported_page_obj_ids)
-            )
-        });
-        let user_unit = page.user_unit.map_or(String::new(), |u| {
-            weavon_ast::join_text!(" /UserUnit ", Real(u))
-        });
-        file.object_fmt(
+            let group = page.group.as_ref().map_or(String::new(), |obj| {
+                weavon_ast::join_text!(
+                    " /Group ",
+                    doc.serialize(obj, &obj_ids, &imported_page_obj_ids)
+                )
+            });
+            let user_unit = page.user_unit.map_or(String::new(), |u| {
+                weavon_ast::join_text!(" /UserUnit ", Real(u))
+            });
+            file.object_fmt(
             page_id,
             format_args!(
                 "<< /Type /Page /Parent {pages_parent} 0 R /MediaBox {media_box}{crop_box}{rotate}{user_unit}{group}{annots} /Resources {resources_str} /Contents {content_id} 0 R >>"
             ),
         )?;
+        }
     }
     Ok(())
 }
 
 /// Writes an imported page as a form XObject with its objects.
 pub(super) fn write_page_form(file: &mut PdfFile, page: &ImportedPage, id: u32) -> Result<()> {
-    let ids: Vec<u32> = page.objects.iter().map(|_| file.alloc()).collect();
+    let ids = file.alloc_many(page.objects.len());
     for (object, &object_id) in page.objects.iter().zip(&ids) {
-        file.begin(object_id);
-        match &object.stream {
-            Some(data) => {
-                let dict = page.serialize_dict(&object.value, &ids, Some(data.len()));
-                file.buf.extend(dict.as_bytes());
-                file.buf.extend(b"\nstream\n");
-                file.buf.extend(data);
-                file.buf.extend(b"\nendstream");
-            }
-            None => file
-                .buf
-                .extend(page.serialize(&object.value, &ids).as_bytes()),
-        }
-        file.end()?;
+        let length = object.stream.as_ref().map(Vec::len);
+        let body = match length {
+            Some(_) => page.serialize_dict(&object.value, &ids, length),
+            None => page.serialize(&object.value, &ids),
+        };
+        write_copied_object(file, object_id, &body, object.stream.as_deref())?;
     }
     let [x1, y1, x2, y2] = page.bbox;
     let (w, h) = ((x2 - x1).max(0.01), (y2 - y1).max(0.01));
     file.flate_stream(
         id,
         &format!(
-            " /Type /XObject /Subtype /Form /BBox [{} {} {} {}] /Matrix [{} 0 0 {} {} {}] /Resources {}",
-            Num(x1),
-            Num(y1),
-            Num(x2),
-            Num(y2),
+            " /Type /XObject /Subtype /Form /BBox {} /Matrix [{} 0 0 {} {} {}] /Resources {}",
+            rect_text(page.bbox),
             Real(1.0 / w),
             Real(1.0 / h),
             Real(-x1 / w),
@@ -295,4 +270,23 @@ pub(super) fn write_page_form(file: &mut PdfFile, page: &ImportedPage, id: u32) 
         ),
         &page.content,
     )
+}
+
+/// Writes an object of an imported PDF. `body` is its dictionary when it has
+/// stream `data`, else its value.
+fn write_copied_object(file: &mut PdfFile, id: u32, body: &str, data: Option<&[u8]>) -> Result<()> {
+    file.begin(id);
+    file.buf.extend_from_slice(body.as_bytes());
+    if let Some(data) = data {
+        file.buf.extend_from_slice(b"\nstream\n");
+        file.buf.extend_from_slice(data);
+        file.buf.extend_from_slice(b"\nendstream");
+    }
+    file.end()
+}
+
+pub(super) fn rect_text(rect: [f64; 4]) -> String {
+    let mut out = String::new();
+    push_rect(&mut out, rect);
+    out
 }

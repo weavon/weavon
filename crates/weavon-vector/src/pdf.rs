@@ -10,13 +10,12 @@ use weavon_ast::slicing::EditExt as _;
 use crate::VectorError;
 
 use crate::scene::{
-    ClipPath, Color, Fill, FillRule, GradientUnits, Item, LineCap, LineJoin, LinearGradient, Paint,
-    PathSeg, RadialGradient, Scene, Stroke, TextAnchor, TextChunk, TextItem, Transform,
-    sample_gradient_stops,
+    ClipPath, Color, Fill, FillRule, GradientStop, GradientUnits, Item, LineCap, LineJoin,
+    LinearGradient, Paint, PathSeg, RadialGradient, Scene, SpreadMethod, Stroke, TextChunk,
+    TextItem, Transform, sample_gradient_stops,
 };
 use crate::stroke_font::{fallback_run_paths, fallback_text_advance, fallback_text_paths};
-use crate::svg_path::KAPPA;
-use crate::svg_path::path_bounds;
+use crate::svg_path::{ellipse_path, obb_transform, path_bounds, transform_seg};
 
 mod resources;
 
@@ -104,10 +103,6 @@ impl Content<'_, '_> {
     fn push_str(&mut self, text: &str) {
         let _ = self.write_str(text);
     }
-
-    fn push(&mut self, c: char) {
-        let _ = self.write_char(c);
-    }
 }
 
 impl<'a, 't> Content<'a, 't> {
@@ -162,16 +157,14 @@ fn emit_scene(scene: &Scene, out: &mut Content<'_, '_>) {
         0.0
     };
     let vb = scene.view_box_transform();
-    if !vb.is_identity() && !is_valid_pdf_cm(vb) {
+    if !is_valid_pdf_cm(vb) {
         return;
     }
     out.push_str("q\n");
     // Flip SVG Y-down space into PDF Y-up space.
     let flip = Transform([1.0, 0.0, 0.0, -1.0, 0.0, h]);
     write_cm(out, flip);
-    if !vb.is_identity() {
-        write_cm(out, vb);
-    }
+    write_cm(out, vb);
     emit_items(out, &scene.items, flip.multiply(vb));
     out.push_str("Q\n");
 }
@@ -230,7 +223,7 @@ fn emit_path_item(
     opacity: f64,
     base: Transform,
 ) {
-    if !transform.is_identity() && !is_valid_pdf_cm(transform) {
+    if !is_valid_pdf_cm(transform) {
         return;
     }
     let visible_fill = fill.filter(|f| f.opacity * opacity > 0.0);
@@ -241,34 +234,32 @@ fn emit_path_item(
 
     out.push_str("q\n");
     emit_clips(out, clips);
-    if !transform.is_identity() {
-        write_cm(out, transform);
-    }
+    write_cm(out, transform);
     let ctm = base.multiply(transform);
 
-    match (visible_fill, visible_stroke) {
-        (Some(f), Some(s)) => match (&f.paint, &s.paint) {
-            (Paint::Solid(fc), Paint::Solid(sc)) if fc.a > 0 && sc.a > 0 => {
-                let fa = (f.opacity * opacity * (f64::from(fc.a) / 255.0)) as f32;
-                let sa = (s.opacity * opacity * (f64::from(sc.a) / 255.0)) as f32;
-                out.alpha(fa, sa);
-                write_fill_rgb(out, *fc);
-                write_stroke_rgb(out, *sc);
-                write_stroke_state(out, s);
-                write_path_ops(out, segs);
-                out.push_str(match f.rule {
-                    FillRule::NonZero => "B\n",
-                    FillRule::EvenOdd => "B*\n",
-                });
-            }
-            _ => {
-                emit_fill_only(out, segs, f, opacity, ctm);
-                emit_stroke_only(out, segs, s, opacity, ctm);
-            }
-        },
-        (Some(f), None) => emit_fill_only(out, segs, f, opacity, ctm),
-        (None, Some(s)) => emit_stroke_only(out, segs, s, opacity, ctm),
-        (None, None) => {}
+    if let (Some(f), Some(s)) = (visible_fill, visible_stroke)
+        && let (&Paint::Solid(fc), &Paint::Solid(sc)) = (&f.paint, &s.paint)
+        && fc.a > 0
+        && sc.a > 0
+    {
+        let fa = (f.opacity * opacity * (f64::from(fc.a) / 255.0)) as f32;
+        let sa = (s.opacity * opacity * (f64::from(sc.a) / 255.0)) as f32;
+        out.alpha(fa, sa);
+        write_rgb(out, fc, " rg\n");
+        write_rgb(out, sc, " RG\n");
+        write_stroke_state(out, s);
+        write_path_ops(out, segs);
+        out.push_str(match f.rule {
+            FillRule::NonZero => "B\n",
+            FillRule::EvenOdd => "B*\n",
+        });
+    } else {
+        if let Some(f) = visible_fill {
+            emit_fill_only(out, segs, f, opacity, ctm);
+        }
+        if let Some(s) = visible_stroke {
+            emit_stroke_only(out, segs, s, opacity, ctm);
+        }
     }
 
     out.push_str("Q\n");
@@ -278,6 +269,13 @@ fn fill_op(rule: FillRule) -> &'static str {
     match rule {
         FillRule::NonZero => "f\n",
         FillRule::EvenOdd => "f*\n",
+    }
+}
+
+fn clip_op(rule: FillRule) -> &'static str {
+    match rule {
+        FillRule::NonZero => "W n\n",
+        FillRule::EvenOdd => "W* n\n",
     }
 }
 
@@ -295,7 +293,7 @@ fn emit_fill_only(
                 return;
             }
             out.alpha((eff_opacity * (f64::from(c.a) / 255.0)) as f32, 1.0);
-            write_fill_rgb(out, *c);
+            write_rgb(out, *c, " rg\n");
             write_path_ops(out, segs);
             out.push_str(fill_op(fill.rule));
         }
@@ -306,7 +304,7 @@ fn emit_fill_only(
             emit_radial_gradient_fill(out, segs, fill.rule, grad, eff_opacity);
         }
         Paint::Pattern(pattern) => {
-            let Some(number) = out.pattern(pattern, ctm, path_bounds(segs)) else {
+            let Some(number) = out.pattern(pattern, ctm, segs) else {
                 return;
             };
             out.alpha(eff_opacity as f32, 1.0);
@@ -326,7 +324,7 @@ fn emit_stroke_only(
 ) {
     let eff_opacity = (stroke.opacity * item_opacity).clamp(0.0, 1.0);
     if let Paint::Pattern(pattern) = &stroke.paint {
-        let Some(number) = out.pattern(pattern, ctm, path_bounds(segs)) else {
+        let Some(number) = out.pattern(pattern, ctm, segs) else {
             return;
         };
         out.alpha(1.0, eff_opacity as f32);
@@ -337,7 +335,7 @@ fn emit_stroke_only(
             return;
         }
         out.alpha(1.0, (eff_opacity * (f64::from(color.a) / 255.0)) as f32);
-        write_stroke_rgb(out, color);
+        write_rgb(out, color, " RG\n");
     }
     write_stroke_state(out, stroke);
     write_path_ops(out, segs);
@@ -373,11 +371,51 @@ fn emit_clip(out: &mut Content<'_, '_>, clip: &ClipPath) {
     if emitted_paths > 0 {
         // Use even-odd only for a single child path; multiple overlapping even-odd
         // children would cancel in their intersection under `W*`, violating SVG union.
-        out.push_str(if emitted_paths == 1 && all_even_odd {
-            "W* n\n"
+        out.push_str(clip_op(if emitted_paths == 1 && all_even_odd {
+            FillRule::EvenOdd
         } else {
-            "W n\n"
-        });
+            FillRule::NonZero
+        }));
+    }
+}
+
+/// Clips to `segs` inside a new `q` block for a gradient fill. Returns the
+/// bounds of `segs` and the transform from gradient space to user space.
+fn begin_gradient(
+    out: &mut Content<'_, '_>,
+    segs: &[PathSeg],
+    rule: FillRule,
+    units: GradientUnits,
+    transform: Transform,
+) -> Option<([f64; 4], Transform)> {
+    let bounds = path_bounds(segs)?;
+    out.push_str("q\n");
+    write_path_ops(out, segs);
+    out.push_str(clip_op(rule));
+    Some((
+        bounds,
+        obb_transform(units, Some(bounds)).multiply(transform),
+    ))
+}
+
+/// The colors of a gradient fill, and the fill alpha that the stream has now.
+struct GradientInk<'g> {
+    stops: &'g [GradientStop],
+    spread: SpreadMethod,
+    opacity: f64,
+    alpha: u16,
+}
+
+impl GradientInk<'_> {
+    /// Selects the color of the gradient at `t` for the next fill.
+    fn select(&mut self, out: &mut Content<'_, '_>, t: f64) {
+        let c = sample_gradient_stops(self.stops, t, self.spread);
+        let alpha = quantize_alpha((self.opacity * (f64::from(c.a) / 255.0)) as f32);
+        if alpha != self.alpha {
+            out.quantized_alpha(alpha, 10_000);
+            self.alpha = alpha;
+        }
+        write_rgb(out, c, " rg\n");
     }
 }
 
@@ -387,47 +425,43 @@ fn emit_linear_gradient_fill(
     segs: &[PathSeg],
     rule: FillRule,
     grad: &LinearGradient,
-    fill_opacity: f64,
+    opacity: f64,
 ) {
     if grad.stops.is_empty() {
         return;
     }
-    let Some([min_x, min_y, max_x, max_y]) = path_bounds(segs) else {
+    let Some((bounds, g_xform)) = begin_gradient(out, segs, rule, grad.units, grad.transform)
+    else {
         return;
     };
-    let obb = match grad.units {
-        GradientUnits::ObjectBoundingBox => {
-            Transform([max_x - min_x, 0.0, 0.0, max_y - min_y, min_x, min_y])
-        }
-        GradientUnits::UserSpaceOnUse => Transform::identity(),
+    let mut ink = GradientInk {
+        stops: &grad.stops,
+        spread: grad.spread,
+        opacity,
+        alpha: 10_000,
     };
-    let g_xform = obb.multiply(grad.transform);
+    if emit_gradient_bands(out, grad, bounds, g_xform, &mut ink).is_none() {
+        ink.select(out, 0.0);
+        write_bounds_fill(out, bounds);
+    }
+    out.push_str("Q\n");
+}
+
+/// Returns `None` and draws nothing when the gradient has no usable axis.
+fn emit_gradient_bands(
+    out: &mut Content<'_, '_>,
+    grad: &LinearGradient,
+    [min_x, min_y, max_x, max_y]: [f64; 4],
+    g_xform: Transform,
+    ink: &mut GradientInk<'_>,
+) -> Option<()> {
     let dx = grad.x2 - grad.x1;
     let dy = grad.y2 - grad.y1;
     let len_sq = dx * dx + dy * dy;
-
-    out.push_str("q\n");
-    write_path_ops(out, segs);
-    out.push_str(match rule {
-        FillRule::NonZero => "W n\n",
-        FillRule::EvenOdd => "W* n\n",
-    });
-
-    let solid_fallback = |out: &mut Content<'_, '_>| {
-        let c = sample_gradient_stops(&grad.stops, 0.0, grad.spread);
-        out.alpha((fill_opacity * (f64::from(c.a) / 255.0)) as f32, 1.0);
-        write_fill_rgb(out, c);
-        write_rect_fill(out, min_x, min_y, max_x - min_x, max_y - min_y);
-        out.push_str("Q\n");
-    };
-
-    let inv = (len_sq.is_finite() && len_sq > 1e-18)
-        .then(|| g_xform.inverse())
-        .flatten();
-    let Some(inv) = inv else {
-        solid_fallback(out);
-        return;
-    };
+    if !len_sq.is_finite() || len_sq <= 1e-18 {
+        return None;
+    }
+    let inv = g_xform.inverse()?;
 
     let len = len_sq.sqrt();
     let ux = dx / len;
@@ -458,56 +492,35 @@ fn emit_linear_gradient_fill(
         s_max = s_max.max(s);
     }
     let t_span = t_max - t_min;
-    let s_span = s_max - s_min;
-    let pad = s_span.max(1.0) * 0.05;
+    let pad = (s_max - s_min).max(1.0) * 0.05;
     s_min -= pad;
     s_max += pad;
-    if !t_min.is_finite()
-        || !t_max.is_finite()
-        || !t_span.is_finite()
-        || !s_min.is_finite()
-        || !s_max.is_finite()
-        || !s_span.is_finite()
+    if ![t_min, t_max, t_span, s_min, s_max]
+        .iter()
+        .all(|v| v.is_finite())
     {
-        solid_fallback(out);
-        return;
+        return None;
     }
 
     const BANDS: usize = 32;
     let span = t_span.max(1e-6);
-    let mut cur_alpha = 10_000_u16;
     for i in 0..BANDS {
         let t0 = t_min + span * (i as f64 / BANDS as f64);
         let t1 = t_min + span * ((i + 1) as f64 / BANDS as f64) + span * 0.005;
-        let tm = 0.5 * (t0 + t1);
-        let c = sample_gradient_stops(&grad.stops, tm, grad.spread);
-        let q = quantize_alpha((fill_opacity * (f64::from(c.a) / 255.0)) as f32);
-        if q != cur_alpha {
-            out.quantized_alpha(q, 10_000);
-            cur_alpha = q;
+        ink.select(out, 0.5 * (t0 + t1));
+        for (t, s, op) in [
+            (t0, s_min, " m "),
+            (t1, s_min, " l "),
+            (t1, s_max, " l "),
+            (t0, s_max, " l h f\n"),
+        ] {
+            let ax = grad.x1 + ux * (t * len);
+            let ay = grad.y1 + uy * (t * len);
+            let (x, y) = g_xform.apply(ax + nx * s, ay + ny * s);
+            write_nums(out, &[x, y], op);
         }
-        write_fill_rgb(out, c);
-
-        let ax = grad.x1 + ux * (t0 * len);
-        let ay = grad.y1 + uy * (t0 * len);
-        let bx = grad.x1 + ux * (t1 * len);
-        let by = grad.y1 + uy * (t1 * len);
-
-        let (x0, y0) = g_xform.apply(ax + nx * s_min, ay + ny * s_min);
-        let (x1, y1) = g_xform.apply(bx + nx * s_min, by + ny * s_min);
-        let (x2, y2) = g_xform.apply(bx + nx * s_max, by + ny * s_max);
-        let (x3, y3) = g_xform.apply(ax + nx * s_max, ay + ny * s_max);
-
-        write_pt(out, x0, y0);
-        out.push_str(" m ");
-        write_pt(out, x1, y1);
-        out.push_str(" l ");
-        write_pt(out, x2, y2);
-        out.push_str(" l ");
-        write_pt(out, x3, y3);
-        out.push_str(" l h f\n");
     }
-    out.push_str("Q\n");
+    Some(())
 }
 
 /// Approximates a radial gradient fill using clipped concentric ellipses.
@@ -516,158 +529,80 @@ fn emit_radial_gradient_fill(
     segs: &[PathSeg],
     rule: FillRule,
     grad: &RadialGradient,
-    fill_opacity: f64,
+    opacity: f64,
 ) {
     if grad.stops.is_empty() {
         return;
     }
-    let Some([min_x, min_y, max_x, max_y]) = path_bounds(segs) else {
+    let Some((bounds, g_xform)) = begin_gradient(out, segs, rule, grad.units, grad.transform)
+    else {
         return;
     };
-    let obb = match grad.units {
-        GradientUnits::ObjectBoundingBox => {
-            Transform([max_x - min_x, 0.0, 0.0, max_y - min_y, min_x, min_y])
-        }
-        GradientUnits::UserSpaceOnUse => Transform::identity(),
+    let mut ink = GradientInk {
+        stops: &grad.stops,
+        spread: grad.spread,
+        opacity,
+        alpha: 10_000,
     };
-    let g_xform = obb.multiply(grad.transform);
-
-    out.push_str("q\n");
-    write_path_ops(out, segs);
-    out.push_str(match rule {
-        FillRule::NonZero => "W n\n",
-        FillRule::EvenOdd => "W* n\n",
-    });
-
     // Base fill with outermost stop color.
-    let outer = sample_gradient_stops(&grad.stops, 1.0, grad.spread);
-    let mut cur_alpha = quantize_alpha((fill_opacity * (f64::from(outer.a) / 255.0)) as f32);
-    if cur_alpha != 10_000 {
-        out.quantized_alpha(cur_alpha, 10_000);
-    }
-    write_fill_rgb(out, outer);
-    write_rect_fill(out, min_x, min_y, max_x - min_x, max_y - min_y);
+    ink.select(out, 1.0);
+    write_bounds_fill(out, bounds);
 
-    if grad.r > 1e-9 && (g_xform.is_identity() || is_valid_pdf_cm(g_xform)) {
-        if !g_xform.is_identity() {
-            write_cm(out, g_xform);
-        }
+    if grad.r > 1e-9 && is_valid_pdf_cm(g_xform) {
+        write_cm(out, g_xform);
         const RINGS: usize = 24;
         for i in (0..RINGS).rev() {
             let t = (i as f64 + 0.5) / (RINGS as f64);
             let r = grad.r * ((i + 1) as f64 / RINGS as f64);
             let cx = grad.fx + (grad.cx - grad.fx) * t;
             let cy = grad.fy + (grad.cy - grad.fy) * t;
-            let c = sample_gradient_stops(&grad.stops, t, grad.spread);
-            let q = quantize_alpha((fill_opacity * (f64::from(c.a) / 255.0)) as f32);
-            if q != cur_alpha {
-                out.quantized_alpha(q, 10_000);
-                cur_alpha = q;
-            }
-            write_fill_rgb(out, c);
-            write_circle_fill(out, cx, cy, r);
+            ink.select(out, t);
+            write_path_ops(out, &ellipse_path(cx, cy, r, r));
+            out.push_str("f\n");
         }
     }
     out.push_str("Q\n");
 }
 
 fn emit_text_item(out: &mut Content<'_, '_>, item: &TextItem, base: Transform) {
-    if item.text.is_empty() || (!item.transform.is_identity() && !is_valid_pdf_cm(item.transform)) {
+    if item.text.is_empty() || !is_valid_pdf_cm(item.transform) {
         return;
     }
+    let run = TextRun {
+        fill: item.fill.as_ref(),
+        stroke: item.stroke.as_ref(),
+        transform: item.transform,
+        clip: item.clip.as_deref(),
+    };
     let mut ops = String::new();
     if out
         .text
         .as_deref_mut()
         .is_some_and(|emitter| emitter.emit_text(item, &mut ops))
     {
-        if ops.is_empty() {
-            return;
-        }
-        out.push_str("q\n");
-        emit_clips(out, item.clip.as_deref());
-        let fill = item
-            .fill
-            .as_ref()
-            .map_or(1.0, |f| paint_alpha(&f.paint, f.opacity));
-        let stroke = item
-            .stroke
-            .as_ref()
-            .map_or(1.0, |s| paint_alpha(&s.paint, s.opacity));
-        out.alpha(fill, stroke);
-        if !item.transform.is_identity() {
-            write_cm(out, item.transform);
-        }
-        write_cm(out, Transform([1.0, 0.0, 0.0, -1.0, item.x, item.y]));
-        out.push_str(&ops);
-        out.push_str("Q\n");
-        return;
+        run.emit_native(out, &ops, item.x, item.y);
+    } else {
+        run.emit_fallback(out, fallback_text_paths(item), base);
     }
-
-    // Vector stroke fallback when no external PDF font emitter handles the text.
-    let (segs, stroke_w) = fallback_text_paths(item);
-    if segs.is_empty() {
-        return;
-    }
-    let (paint, opacity) = item
-        .fill
-        .as_ref()
-        .map(|f| (&f.paint, f.opacity))
-        .or_else(|| item.stroke.as_ref().map(|s| (&s.paint, s.opacity)))
-        .unwrap_or((&Paint::Solid(Color::BLACK), 1.0));
-    let stroke = Stroke {
-        paint: Paint::Solid(paint.representative_color()),
-        width: stroke_w,
-        cap: LineCap::Round,
-        join: LineJoin::Round,
-        ..Stroke::default()
-    };
-    emit_path_item(
-        out,
-        &segs,
-        None,
-        Some(&stroke),
-        item.transform,
-        item.clip.as_deref(),
-        opacity,
-        base,
-    );
 }
 
 fn emit_text_chunk_item(out: &mut Content<'_, '_>, chunk: &TextChunk, base: Transform) {
-    if chunk.spans.is_empty()
-        || (!chunk.transform.is_identity() && !is_valid_pdf_cm(chunk.transform))
-    {
+    if chunk.spans.is_empty() || !is_valid_pdf_cm(chunk.transform) {
         return;
     }
+    let run = TextRun {
+        fill: chunk.spans.iter().find_map(|s| s.fill.as_ref()),
+        stroke: chunk.spans.iter().find_map(|s| s.stroke.as_ref()),
+        transform: chunk.transform,
+        clip: chunk.clip.as_deref(),
+    };
     let mut ops = String::new();
     if out
         .text
         .as_deref_mut()
         .is_some_and(|emitter| emitter.emit_text_chunk(chunk, &mut ops))
     {
-        if ops.is_empty() {
-            return;
-        }
-        out.push_str("q\n");
-        emit_clips(out, chunk.clip.as_deref());
-        let first_fill = chunk
-            .spans
-            .iter()
-            .find_map(|s| s.fill.as_ref())
-            .map_or(1.0, |f| paint_alpha(&f.paint, f.opacity));
-        let first_stroke = chunk
-            .spans
-            .iter()
-            .find_map(|s| s.stroke.as_ref())
-            .map_or(1.0, |s| paint_alpha(&s.paint, s.opacity));
-        out.alpha(first_fill, first_stroke);
-        if !chunk.transform.is_identity() {
-            write_cm(out, chunk.transform);
-        }
-        write_cm(out, Transform([1.0, 0.0, 0.0, -1.0, chunk.x, chunk.y]));
-        out.push_str(&ops);
-        out.push_str("Q\n");
+        run.emit_native(out, &ops, chunk.x, chunk.y);
         return;
     }
 
@@ -679,14 +614,10 @@ fn emit_text_chunk_item(out: &mut Content<'_, '_>, chunk: &TextChunk, base: Tran
         total_adv += span.dx + adv;
         advances.push(adv);
     }
-    let mut pen_x = match chunk.anchor {
-        TextAnchor::Start => chunk.x,
-        TextAnchor::Middle => chunk.x - total_adv * 0.5,
-        TextAnchor::End => chunk.x - total_adv,
-    };
+    let mut pen_x = chunk.anchor.start_x(chunk.x, total_adv);
     for (span, adv) in chunk.spans.iter().zip(advances) {
         pen_x += span.dx;
-        let (segs, stroke_w) = fallback_run_paths(
+        let paths = fallback_run_paths(
             &span.text,
             pen_x,
             chunk.y + span.y_offset,
@@ -695,18 +626,60 @@ fn emit_text_chunk_item(out: &mut Content<'_, '_>, chunk: &TextChunk, base: Tran
             span.italic,
         );
         pen_x += adv;
-        if segs.is_empty() {
-            continue;
+        TextRun {
+            fill: span.fill.as_ref(),
+            stroke: span.stroke.as_ref(),
+            ..run
         }
-        let (paint, opacity) = span
-            .fill
-            .as_ref()
-            .map(|f| (&f.paint, f.opacity))
-            .or_else(|| span.stroke.as_ref().map(|s| (&s.paint, s.opacity)))
-            .unwrap_or((&Paint::Solid(Color::BLACK), 1.0));
+        .emit_fallback(out, paths, base);
+    }
+}
+
+/// The paint, transform, and clip paths of one text run.
+struct TextRun<'a> {
+    fill: Option<&'a Fill>,
+    stroke: Option<&'a Stroke>,
+    transform: Transform,
+    clip: Option<&'a [ClipPath]>,
+}
+
+impl TextRun<'_> {
+    /// Emits `ops`, which a [`PdfTextEmitter`] wrote for a baseline at `(x, y)`.
+    fn emit_native(&self, out: &mut Content<'_, '_>, ops: &str, x: f64, y: f64) {
+        if ops.is_empty() {
+            return;
+        }
+        out.push_str("q\n");
+        emit_clips(out, self.clip);
+        out.alpha(
+            self.fill.map_or(1.0, |f| paint_alpha(&f.paint, f.opacity)),
+            self.stroke
+                .map_or(1.0, |s| paint_alpha(&s.paint, s.opacity)),
+        );
+        write_cm(out, self.transform);
+        write_cm(out, Transform([1.0, 0.0, 0.0, -1.0, x, y]));
+        out.push_str(ops);
+        out.push_str("Q\n");
+    }
+
+    /// Emits `segs` of the vector stroke font, for text without a font emitter.
+    fn emit_fallback(
+        &self,
+        out: &mut Content<'_, '_>,
+        (segs, width): (Vec<PathSeg>, f64),
+        base: Transform,
+    ) {
+        if segs.is_empty() {
+            return;
+        }
+        let (color, opacity) = match (self.fill, self.stroke) {
+            (Some(f), _) => (f.paint.representative_color(), f.opacity),
+            (None, Some(s)) => (s.paint.representative_color(), s.opacity),
+            (None, None) => (Color::BLACK, 1.0),
+        };
         let stroke = Stroke {
-            paint: Paint::Solid(paint.representative_color()),
-            width: stroke_w,
+            paint: Paint::Solid(color),
+            width,
             cap: LineCap::Round,
             join: LineJoin::Round,
             ..Stroke::default()
@@ -716,8 +689,8 @@ fn emit_text_chunk_item(out: &mut Content<'_, '_>, chunk: &TextChunk, base: Tran
             &segs,
             None,
             Some(&stroke),
-            chunk.transform,
-            chunk.clip.as_deref(),
+            self.transform,
+            self.clip,
             opacity,
             base,
         );
@@ -733,59 +706,38 @@ fn write_path_ops(out: &mut Content<'_, '_>, segs: &[PathSeg]) {
 }
 
 fn write_transformed_path(out: &mut Content<'_, '_>, segs: &[PathSeg], transform: Transform) {
-    let point = |x, y| {
-        if transform.is_identity() {
-            (x, y)
-        } else {
-            transform.apply(x, y)
-        }
-    };
     let mut cur = (0.0_f64, 0.0_f64);
     let mut start = (0.0_f64, 0.0_f64);
-    for &seg in segs {
+    for seg in segs {
         if out.exceeded {
             break;
         }
+        let seg = if transform.is_identity() {
+            *seg
+        } else {
+            transform_seg(*seg, transform)
+        };
         match seg {
             PathSeg::MoveTo(x, y) => {
-                let (x, y) = point(x, y);
-                write_pt(out, x, y);
-                out.push_str(" m\n");
+                write_nums(out, &[x, y], " m\n");
                 cur = (x, y);
                 start = (x, y);
             }
             PathSeg::LineTo(x, y) => {
-                let (x, y) = point(x, y);
-                write_pt(out, x, y);
-                out.push_str(" l\n");
+                write_nums(out, &[x, y], " l\n");
                 cur = (x, y);
             }
             PathSeg::QuadTo(qx, qy, x, y) => {
-                let (qx, qy) = point(qx, qy);
-                let (x, y) = point(x, y);
                 // Exact degree elevation from quadratic to cubic Bézier.
                 let c1x = cur.0 + (2.0 / 3.0) * (qx - cur.0);
                 let c1y = cur.1 + (2.0 / 3.0) * (qy - cur.1);
                 let c2x = x + (2.0 / 3.0) * (qx - x);
                 let c2y = y + (2.0 / 3.0) * (qy - y);
-                write_pt(out, c1x, c1y);
-                out.push(' ');
-                write_pt(out, c2x, c2y);
-                out.push(' ');
-                write_pt(out, x, y);
-                out.push_str(" c\n");
+                write_nums(out, &[c1x, c1y, c2x, c2y, x, y], " c\n");
                 cur = (x, y);
             }
             PathSeg::CubicTo(x1, y1, x2, y2, x, y) => {
-                let (x1, y1) = point(x1, y1);
-                let (x2, y2) = point(x2, y2);
-                let (x, y) = point(x, y);
-                write_pt(out, x1, y1);
-                out.push(' ');
-                write_pt(out, x2, y2);
-                out.push(' ');
-                write_pt(out, x, y);
-                out.push_str(" c\n");
+                write_nums(out, &[x1, y1, x2, y2, x, y], " c\n");
                 cur = (x, y);
             }
             PathSeg::Close => {
@@ -797,94 +749,62 @@ fn write_transformed_path(out: &mut Content<'_, '_>, segs: &[PathSeg], transform
 }
 
 fn write_stroke_state(out: &mut Content<'_, '_>, stroke: &Stroke) {
-    write_num(out, stroke.width);
-    out.push_str(" w\n");
     let cap = match stroke.cap {
-        LineCap::Butt => 0,
-        LineCap::Round => 1,
-        LineCap::Square => 2,
+        LineCap::Butt => 0.0,
+        LineCap::Round => 1.0,
+        LineCap::Square => 2.0,
     };
     let join = match stroke.join {
-        LineJoin::Miter => 0,
-        LineJoin::Round => 1,
-        LineJoin::Bevel => 2,
+        LineJoin::Miter => 0.0,
+        LineJoin::Round => 1.0,
+        LineJoin::Bevel => 2.0,
     };
-    let _ = writeln!(out, "{cap} J\n{join} j");
-    write_num(out, stroke.miter_limit.max(1.0));
-    out.push_str(" M\n");
+    write_nums(out, &[stroke.width], " w\n");
+    write_nums(out, &[cap], " J\n");
+    write_nums(out, &[join], " j\n");
+    write_nums(out, &[stroke.miter_limit.max(1.0)], " M\n[");
     if stroke.dash_array.is_empty() {
-        out.push_str("[] 0 d\n");
+        out.push_str("] 0 d\n");
     } else {
-        out.push('[');
-        for (i, &d) in stroke.dash_array.iter().enumerate() {
-            if i > 0 {
-                out.push(' ');
-            }
-            write_num(out, d.max(0.0));
-        }
-        out.push_str("] ");
-        write_num(out, stroke.dash_offset);
-        out.push_str(" d\n");
+        let dashes: Vec<f64> = stroke.dash_array.iter().map(|d| d.max(0.0)).collect();
+        write_nums(out, &dashes, "] ");
+        write_nums(out, &[stroke.dash_offset], " d\n");
     }
 }
 
-fn write_fill_rgb(out: &mut Content<'_, '_>, c: Color) {
-    write_num(out, f64::from(c.r) / 255.0);
-    out.push(' ');
-    write_num(out, f64::from(c.g) / 255.0);
-    out.push(' ');
-    write_num(out, f64::from(c.b) / 255.0);
-    out.push_str(" rg\n");
+fn write_rgb(out: &mut Content<'_, '_>, c: Color, op: &str) {
+    write_nums(out, &[c.r, c.g, c.b].map(|v| f64::from(v) / 255.0), op);
 }
 
-fn write_stroke_rgb(out: &mut Content<'_, '_>, c: Color) {
-    write_num(out, f64::from(c.r) / 255.0);
-    out.push(' ');
-    write_num(out, f64::from(c.g) / 255.0);
-    out.push(' ');
-    write_num(out, f64::from(c.b) / 255.0);
-    out.push_str(" RG\n");
-}
-
+/// Changes the coordinate system by `t`. The identity needs no operator.
 fn write_cm(out: &mut Content<'_, '_>, t: Transform) {
-    write_matrix(out, t);
-    out.push_str(" cm\n");
-}
-
-fn write_matrix(out: &mut Content<'_, '_>, t: Transform) {
-    for (i, &v) in t.0.iter().enumerate() {
-        if i > 0 {
-            out.push(' ');
-        }
-        write_num(out, v);
+    if !t.is_identity() {
+        write_nums(out, &t.0, " cm\n");
     }
 }
 
-fn write_rect_fill(out: &mut Content<'_, '_>, x: f64, y: f64, w: f64, h: f64) {
-    write_pt(out, x, y);
-    out.push(' ');
-    write_pt(out, w, h);
-    out.push_str(" re f\n");
+fn write_bounds_fill(out: &mut Content<'_, '_>, [x0, y0, x1, y1]: [f64; 4]) {
+    write_nums(out, &[x0, y0, x1 - x0, y1 - y0], " re f\n");
 }
 
-fn write_circle_fill(out: &mut Content<'_, '_>, cx: f64, cy: f64, r: f64) {
-    let k = r * KAPPA;
-    let segs = [
-        PathSeg::MoveTo(cx + r, cy),
-        PathSeg::CubicTo(cx + r, cy + k, cx + k, cy + r, cx, cy + r),
-        PathSeg::CubicTo(cx - k, cy + r, cx - r, cy + k, cx - r, cy),
-        PathSeg::CubicTo(cx - r, cy - k, cx - k, cy - r, cx, cy - r),
-        PathSeg::CubicTo(cx + k, cy - r, cx + r, cy - k, cx + r, cy),
-        PathSeg::Close,
-    ];
-    write_path_ops(out, &segs);
-    out.push_str("f\n");
-}
-
-fn write_pt(out: &mut Content<'_, '_>, x: f64, y: f64) {
-    write_num(out, x);
-    out.push(' ');
-    write_num(out, y);
+/// Writes `nums` with a space between them, then `op`. Writes nothing when
+/// the operator does not fit in the stream.
+fn write_nums(out: &mut Content<'_, '_>, nums: &[f64], op: &str) {
+    if out.exceeded {
+        return;
+    }
+    let start = out.out.len();
+    for (i, &v) in nums.iter().enumerate() {
+        if i > 0 {
+            out.out.push(' ');
+        }
+        push_num(out.out, v);
+    }
+    out.out.push_str(op);
+    if out.out.len() > out.end {
+        out.out.truncate_at(start);
+        out.exceeded = true;
+    }
 }
 
 /// Maximum magnitude emitted for any single PDF number so `v * 10_000.0` stays
@@ -912,7 +832,7 @@ fn is_valid_pdf_cm(t: Transform) -> bool {
     rdet.is_finite() && rdet.abs() > 1e-12
 }
 
-fn write_num(out: &mut Content<'_, '_>, v: f64) {
+fn push_num(out: &mut String, v: f64) {
     let scaled = if v.is_finite() { scaled_pdf_num(v) } else { 0 };
     if scaled < 0 {
         out.push('-');

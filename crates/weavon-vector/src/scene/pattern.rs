@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use super::{GradientUnits, Item, Scene, Transform};
+use super::{GradientUnits, Item, Transform};
 
 /// A tile of drawn items that repeats across the painted area (`<pattern>`).
 #[derive(Clone, Debug, PartialEq)]
@@ -40,13 +40,7 @@ impl Pattern {
             return None;
         }
         let content = match (self.view_box, self.content_units) {
-            (Some(view_box), _) => Scene {
-                width: w,
-                height: h,
-                view_box: Some(view_box),
-                ..Scene::default()
-            }
-            .view_box_transform(),
+            (Some(_), _) => fit_view_box(self.view_box, w, h),
             (None, GradientUnits::ObjectBoundingBox) => {
                 let [_, _, bw, bh] = bbox?;
                 Transform::scale(bw, bh)
@@ -55,4 +49,20 @@ impl Pattern {
         };
         Some(([x, y, w, h], Transform::translate(x, y).multiply(content)))
     }
+}
+
+/// Returns the transform that fits `view_box` into `[0..width, 0..height]`
+/// with `xMidYMid meet`, or the identity when either box is degenerate.
+pub(crate) fn fit_view_box(view_box: Option<[f64; 4]>, width: f64, height: f64) -> Transform {
+    let Some([vx, vy, vw, vh]) = view_box else {
+        return Transform::identity();
+    };
+    let sizes = [vw, vh, width, height];
+    if !(vx.is_finite() && vy.is_finite() && sizes.iter().all(|v| v.is_finite() && *v > 0.0)) {
+        return Transform::identity();
+    }
+    let s = (width / vw).min(height / vh);
+    let tx = (width - vw * s) * 0.5 - vx * s;
+    let ty = (height - vh * s) * 0.5 - vy * s;
+    Transform([s, 0.0, 0.0, s, tx, ty])
 }

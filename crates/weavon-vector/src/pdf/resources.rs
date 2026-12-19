@@ -3,12 +3,10 @@
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use crate::scene::{Item, Pattern, Transform};
+use crate::scene::{Item, PathSeg, Pattern, Transform};
+use crate::svg_path::path_bounds;
 
-use super::{
-    Content, emit_items, is_valid_pdf_cm, scaled_pdf_num, write_cm, write_matrix, write_num,
-    write_pt,
-};
+use super::{Content, emit_items, is_valid_pdf_cm, scaled_pdf_num, write_cm, write_nums};
 
 /// A PDF graphics-state resource entry referenced by `/GSn gs` operators
 /// emitted by [`emit_pdf_with_resources`](crate::emit_pdf_with_resources).
@@ -45,14 +43,15 @@ pub struct PdfResources {
     pub patterns: Vec<PdfPattern>,
 }
 
-/// The tile content, the dictionary entries, and the content transform of
-/// a tiling pattern. Uses with an equal key share one pattern.
-type PatternKey = (Arc<[Item]>, String, Transform);
+/// The tile content and the content transform of a tiling pattern. Uses with
+/// an equal key and equal [`PdfPattern::entries`] share one pattern.
+type PatternKey = (Arc<[Item]>, Transform);
 
 #[derive(Default)]
 pub(super) struct ResourceTable {
     pub(super) resources: PdfResources,
     alphas: Vec<(u16, u16)>,
+    /// The key of each entry of `resources.patterns`.
     pattern_keys: Vec<PatternKey>,
 }
 
@@ -93,53 +92,43 @@ impl Content<'_, '_> {
     }
 
     /// Returns the number `n` of the resource `/Pn`, a tiling pattern that
-    /// paints `pattern` on a shape with `bounds`. `ctm` maps the user space
+    /// paints `pattern` on the shape `segs`. `ctm` maps the user space
     /// of the shape to the default space of this stream. Returns `None` when
     /// the pattern paints nothing.
     pub(super) fn pattern(
         &mut self,
         pattern: &Pattern,
         ctm: Transform,
-        bounds: Option<[f64; 4]>,
+        segs: &[PathSeg],
     ) -> Option<usize> {
         self.table.as_ref()?;
-        let ([x, y, w, h], content) = pattern.place(bounds)?;
+        let ([x, y, w, h], content) = pattern.place(path_bounds(segs))?;
         let matrix = ctm.multiply(pattern.transform);
-        if scaled_pdf_num(w) <= 0 || scaled_pdf_num(h) <= 0 || !is_valid_pdf_cm(matrix) {
-            return None;
-        }
-        if !content.is_identity() && !is_valid_pdf_cm(content) {
+        if scaled_pdf_num(w) <= 0
+            || scaled_pdf_num(h) <= 0
+            || !is_valid_pdf_cm(matrix)
+            || !is_valid_pdf_cm(content)
+        {
             return None;
         }
         let mut entries = String::new();
         let mut dict = Content::new(&mut entries, usize::MAX, None, None);
         dict.push_str(" /Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [");
-        write_pt(&mut dict, x, y);
-        dict.push(' ');
-        write_pt(&mut dict, x + w, y + h);
-        dict.push_str("] /XStep ");
-        write_num(&mut dict, w);
-        dict.push_str(" /YStep ");
-        write_num(&mut dict, h);
-        dict.push_str(" /Matrix [");
-        write_matrix(&mut dict, matrix);
-        dict.push(']');
-        let key = (Arc::clone(&pattern.items), entries, content);
-        if let Some(index) = self
-            .table
-            .as_ref()?
-            .pattern_keys
-            .iter()
-            .position(|k| Arc::ptr_eq(&k.0, &key.0) && k.1 == key.1 && k.2 == key.2)
-        {
+        write_nums(&mut dict, &[x, y, x + w, y + h], "] /XStep ");
+        write_nums(&mut dict, &[w], " /YStep ");
+        write_nums(&mut dict, &[h], " /Matrix [");
+        write_nums(&mut dict, &matrix.0, "]");
+        let table = self.table.as_ref()?;
+        let mut known = table.pattern_keys.iter().zip(&table.resources.patterns);
+        if let Some(index) = known.position(|((items, transform), known)| {
+            Arc::ptr_eq(items, &pattern.items) && *transform == content && known.entries == entries
+        }) {
             return Some(index + 1);
         }
         let mut cell = String::new();
         let budget = self.end - self.out.len();
         let mut inner = Content::new(&mut cell, budget, self.text.take(), self.table.take());
-        if !content.is_identity() {
-            write_cm(&mut inner, content);
-        }
+        write_cm(&mut inner, content);
         emit_items(&mut inner, &pattern.items, content);
         let Content {
             exceeded,
@@ -157,10 +146,12 @@ impl Content<'_, '_> {
         let number = table.pattern_keys.len() + 1;
         table.resources.patterns.push(PdfPattern {
             name: weavon_ast::join_text!("P", number),
-            entries: key.1.clone(),
+            entries,
             content: cell,
         });
-        table.pattern_keys.push(key);
+        table
+            .pattern_keys
+            .push((Arc::clone(&pattern.items), content));
         Some(number)
     }
 }

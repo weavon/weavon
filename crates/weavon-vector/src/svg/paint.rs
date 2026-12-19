@@ -5,9 +5,8 @@ use crate::scene::{
     ClipPath, Color, Fill, FillRule, GradientStop, GradientUnits, LinearGradient, Paint, PathSeg,
     Pattern, RadialGradient, SpreadMethod, Stroke, Transform,
 };
-use crate::svg_path::{parse_transform, path_bounds};
+use crate::svg_path::{obb_transform, parse_transform, path_bounds, transform_seg};
 
-use super::shape::transform_path;
 use super::style::{
     PaintSpec, StyleState, apply_properties, parse_fraction, parse_length, parse_view_box,
 };
@@ -37,11 +36,11 @@ impl SvgParser<'_> {
         style: &StyleState,
         depth: usize,
     ) -> VecResult<Option<Fill>> {
-        let Some(spec) = style.fill.clone() else {
+        let Some(spec) = &style.fill else {
             return Ok(None);
         };
         Ok(self
-            .resolve_paint(&spec, style.color, depth)?
+            .resolve_paint(spec, style.color, depth)?
             .map(|paint| Fill {
                 paint,
                 rule: style.fill_rule,
@@ -57,11 +56,11 @@ impl SvgParser<'_> {
         if !(style.stroke_width > 0.0 && style.stroke_width.is_finite()) {
             return Ok(None);
         }
-        let Some(spec) = style.stroke.clone() else {
+        let Some(spec) = &style.stroke else {
             return Ok(None);
         };
         Ok(self
-            .resolve_paint(&spec, style.color, depth)?
+            .resolve_paint(spec, style.color, depth)?
             .map(|paint| Stroke {
                 paint,
                 width: style.stroke_width,
@@ -92,10 +91,7 @@ impl SvgParser<'_> {
         if let Some((_, cached)) = self.paint_cache.iter().find(|(k, _)| *k == key) {
             return Ok(cached.clone());
         }
-        let is_pattern = self
-            .nodes
-            .get(node_id)
-            .is_some_and(|n| n.tag.eq_ignore_ascii_case("pattern"));
+        let is_pattern = self.nodes.get(node_id).is_some_and(|n| n.tag == "pattern");
         let paint = if !is_pattern {
             self.resolve_gradient(node_id)
         } else if self.pattern_stack.contains(&node_id) {
@@ -103,7 +99,7 @@ impl SvgParser<'_> {
         } else if self.pattern_stack.len() >= MAX_PATTERN_NESTING {
             self.note_unsupported(
                 "pattern",
-                weavon_ast::join_text!(
+                &weavon_ast::join_text!(
                     "patterns nested more than ",
                     MAX_PATTERN_NESTING,
                     " levels deep are not drawn"
@@ -133,9 +129,8 @@ impl SvgParser<'_> {
             cur = self
                 .nodes
                 .get(cid)
-                .and_then(Node::href)
-                .and_then(|h| h.trim().strip_prefix('#'))
-                .and_then(|name| self.ids.get(name).copied());
+                .and_then(Node::href_id)
+                .and_then(|id| self.ids.get(id).copied());
         }
         chain
     }
@@ -149,22 +144,11 @@ impl SvgParser<'_> {
     fn resolve_pattern(&mut self, node_id: usize, depth: usize) -> VecResult<Option<Paint>> {
         let chain = self.href_chain(node_id);
         let attr = |name| self.chain_attr(&chain, name);
-        let units = match attr("patternUnits") {
-            Some(v) if v.eq_ignore_ascii_case("userSpaceOnUse") => GradientUnits::UserSpaceOnUse,
-            _ => GradientUnits::ObjectBoundingBox,
-        };
-        let content_units = match attr("patternContentUnits") {
-            Some(v) if v.eq_ignore_ascii_case("objectBoundingBox") => {
-                GradientUnits::ObjectBoundingBox
-            }
-            _ => GradientUnits::UserSpaceOnUse,
-        };
+        let units = units_or(attr("patternUnits"), GradientUnits::ObjectBoundingBox);
+        let content_units = units_or(attr("patternContentUnits"), GradientUnits::UserSpaceOnUse);
         let length = |name, reference| {
             attr(name)
-                .and_then(|raw| match units {
-                    GradientUnits::ObjectBoundingBox => parse_fraction(raw),
-                    GradientUnits::UserSpaceOnUse => parse_length(raw, reference, 16.0),
-                })
+                .and_then(|raw| server_length(raw, units, reference))
                 .unwrap_or(0.0)
         };
         let tile = [
@@ -208,19 +192,18 @@ impl SvgParser<'_> {
 
     fn resolve_gradient(&self, node_id: usize) -> Option<Paint> {
         let node = self.nodes.get(node_id)?;
-        let is_linear = node.tag.eq_ignore_ascii_case("linearGradient");
-        let is_radial = node.tag.eq_ignore_ascii_case("radialGradient");
-        if !is_linear && !is_radial {
+        let is_linear = node.tag == "lineargradient";
+        if !is_linear && node.tag != "radialgradient" {
             return None;
         }
 
         let chain = self.href_chain(node_id);
         let attr_chain = |name: &str| self.chain_attr(&chain, name);
 
-        let units = match attr_chain("gradientUnits") {
-            Some(v) if v.eq_ignore_ascii_case("userSpaceOnUse") => GradientUnits::UserSpaceOnUse,
-            _ => GradientUnits::ObjectBoundingBox,
-        };
+        let units = units_or(
+            attr_chain("gradientUnits"),
+            GradientUnits::ObjectBoundingBox,
+        );
         let spread = match attr_chain("spreadMethod") {
             Some(v) if v.eq_ignore_ascii_case("reflect") => SpreadMethod::Reflect,
             Some(v) if v.eq_ignore_ascii_case("repeat") => SpreadMethod::Repeat,
@@ -244,7 +227,7 @@ impl SvgParser<'_> {
                 let Some(snode) = self.nodes.get(sid) else {
                     continue;
                 };
-                if !snode.tag.eq_ignore_ascii_case("stop") {
+                if snode.tag != "stop" {
                     continue;
                 }
                 if stops.len() >= MAX_GRADIENT_STOPS {
@@ -277,12 +260,7 @@ impl SvgParser<'_> {
 
         let grad_coord = |name: &str, default_val: f64, ref_len: f64| -> f64 {
             match attr_chain(name) {
-                Some(raw) => match units {
-                    GradientUnits::ObjectBoundingBox => parse_fraction(raw).unwrap_or(default_val),
-                    GradientUnits::UserSpaceOnUse => {
-                        parse_length(raw, ref_len, 16.0).unwrap_or(default_val)
-                    }
-                },
+                Some(raw) => server_length(raw, units, ref_len).unwrap_or(default_val),
                 None => match units {
                     GradientUnits::ObjectBoundingBox => default_val,
                     GradientUnits::UserSpaceOnUse => default_val * ref_len,
@@ -336,27 +314,15 @@ impl SvgParser<'_> {
         if let Some((_, cached)) = self.clip_cache.iter().find(|(k, _)| *k == key) {
             return Ok(cached.clone());
         }
-        let (is_clip, clip_xform, is_obb, children) = {
-            let Some(node) = self.nodes.get(node_id) else {
-                return Ok(None);
-            };
-            let is_clip = node.tag.eq_ignore_ascii_case("clipPath");
-            let clip_xform = node
-                .attr("transform")
-                .map(parse_transform)
-                .unwrap_or_default();
-            let is_obb = node
-                .attr("clipPathUnits")
-                .is_some_and(|u| u.eq_ignore_ascii_case("objectBoundingBox"));
-            let children = self.element_children(node_id);
-            (is_clip, clip_xform, is_obb, children)
-        };
-        if !is_clip {
+        let Some(node) = self.nodes.get(node_id).filter(|n| n.tag == "clippath") else {
             self.clip_cache.push((key, None));
             return Ok(None);
-        }
+        };
+        let clip_xform = node.transform("transform");
+        let is_obb = units_or(node.attr("clipPathUnits"), GradientUnits::UserSpaceOnUse)
+            == GradientUnits::ObjectBoundingBox;
         let mut paths = Vec::new();
-        for cid in children {
+        for cid in self.element_children(node_id) {
             self.collect_clip_shapes(cid, Transform::identity(), depth + 1, &mut paths)?;
         }
         let resolved = if paths.is_empty() {
@@ -376,13 +342,13 @@ impl SvgParser<'_> {
         item_xform: Transform,
         depth: usize,
     ) -> VecResult<Option<ClipPath>> {
-        let Some([min_x, min_y, max_x, max_y]) = path_bounds(segs) else {
+        let Some(bounds) = path_bounds(segs) else {
             return Ok(None);
         };
         let Some((paths, clip_xform, _)) = self.resolve_clip_path(id, depth)? else {
             return Ok(None);
         };
-        let obb = Transform([max_x - min_x, 0.0, 0.0, max_y - min_y, min_x, min_y]);
+        let obb = obb_transform(GradientUnits::ObjectBoundingBox, Some(bounds));
         Ok(Some(ClipPath {
             paths,
             transform: item_xform.multiply(obb).multiply(clip_xform),
@@ -399,7 +365,7 @@ impl SvgParser<'_> {
         if depth > self.limits.max_depth {
             return Err(limit_err("max_depth"));
         }
-        let (tag, local_xform, clip_rule, href) = {
+        let (tag, local_xform, clip_rule, target) = {
             let Some(node) = self.nodes.get(node_id) else {
                 return Ok(());
             };
@@ -410,34 +376,29 @@ impl SvgParser<'_> {
             };
             (
                 node.tag.clone(),
-                node.attr("transform")
-                    .map(parse_transform)
-                    .unwrap_or_default(),
+                node.transform("transform"),
                 rule,
-                node.href().map(str::to_owned),
+                node.href_id().and_then(|id| self.ids.get(id).copied()),
             )
         };
         let xform = parent_xform.multiply(local_xform);
-        weavon_ast::match_name! { tag.to_ascii_lowercase().as_str(),
+        weavon_ast::match_name! { tag.as_str(),
             "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon" | "path" => {
-                let mut segs = self.extract_shape_path(node_id, &tag, 16.0)?;
+                let mut segs = self.extract_shape_path(node_id, 16.0)?;
                 if !segs.is_empty() {
                     if !xform.is_identity() {
-                        transform_path(&mut segs, xform);
+                        for seg in &mut segs {
+                            *seg = transform_seg(*seg, xform);
+                        }
                     }
                     out.push((segs, clip_rule));
                 }
             },
             "use" => {
-                if let Some(href) = href
-                    && let Some(name) = href.trim().strip_prefix('#')
-                    && let Some(&tid) = self.ids.get(name)
+                if let Some(tid) = target
                     && !self.use_stack.contains(&tid)
                 {
-                    self.use_expansions = self.use_expansions.saturating_add(1);
-                    if self.use_expansions > self.limits.max_use_expansions {
-                        return Err(limit_err("max_use_expansions"));
-                    }
+                    self.charge_use()?;
                     self.use_stack.push(tid);
                     let res = self.collect_clip_shapes(tid, xform, depth + 1, out);
                     self.use_stack.pop();
@@ -447,5 +408,21 @@ impl SvgParser<'_> {
             _ => {}
         }
         Ok(())
+    }
+}
+
+fn units_or(attr: Option<&str>, default: GradientUnits) -> GradientUnits {
+    match attr {
+        Some(v) if v.eq_ignore_ascii_case("userSpaceOnUse") => GradientUnits::UserSpaceOnUse,
+        Some(v) if v.eq_ignore_ascii_case("objectBoundingBox") => GradientUnits::ObjectBoundingBox,
+        _ => default,
+    }
+}
+
+/// Parses a coordinate of a gradient or a pattern in `units`.
+fn server_length(raw: &str, units: GradientUnits, reference: f64) -> Option<f64> {
+    match units {
+        GradientUnits::ObjectBoundingBox => parse_fraction(raw),
+        GradientUnits::UserSpaceOnUse => parse_length(raw, reference, 16.0),
     }
 }

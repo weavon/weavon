@@ -1,8 +1,9 @@
 use crate::VectorError;
 use crate::scene::{
-    ClipPath, Color, FillRule, GradientUnits, LinearGradient, Paint, RadialGradient, Transform,
+    ClipPath, Color, FillRule, LinearGradient, Paint, PathSeg, RadialGradient, Transform,
     sample_gradient_stops,
 };
+use crate::svg_path::{obb_transform, path_bounds};
 
 use super::flatten::{Edge, flatten_to_edges};
 use super::{FlattenBudget, Rgba8, STRIP_HEIGHT};
@@ -102,15 +103,6 @@ impl<'a> PaintSampler<'a> {
                 sample_gradient_stops(&grad.stops, t, grad.spread)
             }
         }
-    }
-}
-
-fn obb_transform(units: GradientUnits, bounds: Option<[f64; 4]>) -> Transform {
-    match (units, bounds) {
-        (GradientUnits::ObjectBoundingBox, Some([x0, y0, x1, y1])) => {
-            Transform([x1 - x0, 0.0, 0.0, y1 - y0, x0, y0])
-        }
-        _ => Transform::identity(),
     }
 }
 
@@ -437,35 +429,22 @@ pub(super) fn blit_image(
     }
     let Some(inv) = xform.inverse() else { return };
     let corners = [
-        xform.apply(x, y),
-        xform.apply(x + dst_w, y),
-        xform.apply(x + dst_w, y + dst_h),
-        xform.apply(x, y + dst_h),
-    ];
-    let min_x = corners
-        .iter()
-        .map(|p| p.0)
-        .fold(f64::INFINITY, f64::min)
-        .floor()
-        .max(0.0) as u32;
-    let max_x = corners
-        .iter()
-        .map(|p| p.0)
-        .fold(f64::NEG_INFINITY, f64::max)
-        .ceil()
-        .min(f64::from(image.width)) as u32;
-    let min_y = corners
-        .iter()
-        .map(|p| p.1)
-        .fold(f64::INFINITY, f64::min)
-        .floor()
-        .max(0.0) as u32;
-    let max_y = corners
-        .iter()
-        .map(|p| p.1)
-        .fold(f64::NEG_INFINITY, f64::max)
-        .ceil()
-        .min(f64::from(image.height)) as u32;
+        (x, y),
+        (x + dst_w, y),
+        (x + dst_w, y + dst_h),
+        (x, y + dst_h),
+    ]
+    .map(|(x, y)| {
+        let (x, y) = xform.apply(x, y);
+        PathSeg::LineTo(x, y)
+    });
+    let Some([x0, y0, x1, y1]) = path_bounds(&corners) else {
+        return;
+    };
+    let min_x = x0.floor().max(0.0) as u32;
+    let min_y = y0.floor().max(0.0) as u32;
+    let max_x = x1.ceil().min(f64::from(image.width)) as u32;
+    let max_y = y1.ceil().min(f64::from(image.height)) as u32;
 
     let w = image.width as usize;
     for py in min_y..max_y {

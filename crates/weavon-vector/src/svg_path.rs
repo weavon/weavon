@@ -2,7 +2,7 @@
 
 use std::f64::consts::{PI, TAU};
 
-use crate::scene::{PathSeg, Transform};
+use crate::scene::{GradientUnits, PathSeg, Transform};
 use crate::{SvgLimits, VectorError};
 
 /// Cubic Bézier approximation constant for a quarter circle: `4/3 * tan(pi/8)`.
@@ -48,6 +48,15 @@ impl<'a> Cursor<'a> {
         }
     }
 
+    /// Skips ASCII digits. Returns `true` if there was at least one.
+    fn skip_digits(&mut self) -> bool {
+        let start = self.pos;
+        while matches!(self.peek(), Some(b'0'..=b'9')) {
+            self.pos += 1;
+        }
+        self.pos > start
+    }
+
     /// Reads an SVG number (`[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?`).
     pub(crate) fn next_number(&mut self) -> Option<f64> {
         self.skip_ws_comma();
@@ -55,17 +64,10 @@ impl<'a> Cursor<'a> {
         if matches!(self.peek(), Some(b'+' | b'-')) {
             self.pos += 1;
         }
-        let mut digits = false;
-        while matches!(self.peek(), Some(b'0'..=b'9')) {
-            digits = true;
-            self.pos += 1;
-        }
+        let mut digits = self.skip_digits();
         if self.peek() == Some(b'.') {
             self.pos += 1;
-            while matches!(self.peek(), Some(b'0'..=b'9')) {
-                digits = true;
-                self.pos += 1;
-            }
+            digits |= self.skip_digits();
         }
         if !digits {
             self.pos = start;
@@ -77,12 +79,7 @@ impl<'a> Cursor<'a> {
             if matches!(self.peek(), Some(b'+' | b'-')) {
                 self.pos += 1;
             }
-            let mut exp_digits = false;
-            while matches!(self.peek(), Some(b'0'..=b'9')) {
-                exp_digits = true;
-                self.pos += 1;
-            }
-            if !exp_digits {
+            if !self.skip_digits() {
                 self.pos = exp_mark;
             }
         }
@@ -120,8 +117,22 @@ impl<'a> Cursor<'a> {
     }
 }
 
+/// Adds `count` segments to the running `total` while enforcing
+/// `limits.max_path_segments`.
+pub(crate) fn charge_segments(
+    total: &mut usize,
+    limits: &SvgLimits,
+    count: usize,
+) -> Result<(), VectorError> {
+    *total = total.saturating_add(count);
+    if *total > limits.max_path_segments {
+        return Err(VectorError::LimitExceeded("max_path_segments"));
+    }
+    Ok(())
+}
+
 /// Parses an SVG `d` attribute into [`PathSeg`] commands while enforcing
-/// `limits.max_path_segments` against the running `segment_budget`.
+/// `limits.max_path_segments` against the running `total_segments`.
 pub(crate) fn parse_path_data(
     d: &str,
     limits: &SvgLimits,
@@ -132,12 +143,10 @@ pub(crate) fn parse_path_data(
         segs: Vec::new(),
         total: total_segments,
         limits,
-        cx: 0.0,
-        cy: 0.0,
-        sx: 0.0,
-        sy: 0.0,
-        last_cubic_ctrl: None,
-        last_quad_ctrl: None,
+        pos: (0.0, 0.0),
+        start: (0.0, 0.0),
+        cubic_ctrl: None,
+        quad_ctrl: None,
     };
     let mut cmd: Option<u8> = None;
 
@@ -151,270 +160,172 @@ pub(crate) fn parse_path_data(
             break;
         }
         let Some(active) = cmd else { break };
-        let rel = active.is_ascii_lowercase();
-        let step = match active {
-            b'M' | b'm' => {
-                let step = path.move_to(&mut cur, rel);
-                // Subsequent coordinate pairs after M/m are implicit L/l.
-                cmd = Some(if rel { b'l' } else { b'L' });
-                step
-            }
-            b'L' | b'l' => path.line_to(&mut cur, rel),
-            b'H' | b'h' => path.horizontal_to(&mut cur, rel),
-            b'V' | b'v' => path.vertical_to(&mut cur, rel),
-            b'C' | b'c' => path.cubic_to(&mut cur, rel),
-            b'S' | b's' => path.smooth_cubic_to(&mut cur, rel),
-            b'Q' | b'q' => path.quad_to(&mut cur, rel),
-            b'T' | b't' => path.smooth_quad_to(&mut cur, rel),
-            b'A' | b'a' => path.arc_to(&mut cur, rel),
-            b'Z' | b'z' => {
-                cmd = None;
-                path.close_path()
-            }
-            _ => break,
-        };
-        match step {
-            Ok(()) => {}
-            Err(Stop::Incomplete) => break,
-            Err(Stop::Error(err)) => return Err(err),
+        if matches!(active, b'A' | b'a') {
+            let Some(arc) = path.read_arc(&mut cur, active == b'a') else {
+                break;
+            };
+            path.push_arc(arc)?;
+            continue;
         }
+        let Some(seg) = path.read_segment(&mut cur, active) else {
+            break;
+        };
+        path.push(seg)?;
+        cmd = match active {
+            // Subsequent coordinate pairs after M/m are implicit L/l.
+            b'M' => Some(b'L'),
+            b'm' => Some(b'l'),
+            b'Z' | b'z' => None,
+            _ => cmd,
+        };
     }
     Ok(path.segs)
 }
 
-enum Stop {
-    Incomplete,
-    Error(VectorError),
-}
-
-impl From<VectorError> for Stop {
-    fn from(err: VectorError) -> Self {
-        Self::Error(err)
-    }
-}
-
+/// The path so far. [`PathState::push`] is the only writer of the current
+/// point and of the control points that `S` and `T` reflect.
 struct PathState<'a> {
     segs: Vec<PathSeg>,
     total: &'a mut usize,
     limits: &'a SvgLimits,
-    cx: f64,
-    cy: f64,
-    sx: f64,
-    sy: f64,
-    last_cubic_ctrl: Option<(f64, f64)>,
-    last_quad_ctrl: Option<(f64, f64)>,
+    pos: (f64, f64),
+    start: (f64, f64),
+    cubic_ctrl: Option<(f64, f64)>,
+    quad_ctrl: Option<(f64, f64)>,
+}
+
+/// The arguments of an `A` command, with an absolute end point.
+struct Arc {
+    radii: (f64, f64),
+    x_axis_rot_deg: f64,
+    large_arc: bool,
+    sweep: bool,
+    end: (f64, f64),
 }
 
 impl PathState<'_> {
-    #[inline]
     fn push(&mut self, seg: PathSeg) -> Result<(), VectorError> {
-        *self.total = self.total.saturating_add(1);
-        if *self.total > self.limits.max_path_segments {
-            return Err(VectorError::LimitExceeded("max_path_segments"));
-        }
+        charge_segments(self.total, self.limits, 1)?;
         self.segs.push(seg);
+        (self.cubic_ctrl, self.quad_ctrl) = (None, None);
+        self.pos = match seg {
+            PathSeg::MoveTo(x, y) => {
+                self.start = (x, y);
+                (x, y)
+            }
+            PathSeg::LineTo(x, y) => (x, y),
+            PathSeg::QuadTo(x1, y1, x, y) => {
+                self.quad_ctrl = Some((x1, y1));
+                (x, y)
+            }
+            PathSeg::CubicTo(_, _, x2, y2, x, y) => {
+                self.cubic_ctrl = Some((x2, y2));
+                (x, y)
+            }
+            PathSeg::Close => self.start,
+        };
         Ok(())
     }
 
-    #[inline]
-    fn move_to(&mut self, cur: &mut Cursor<'_>, rel: bool) -> Result<(), Stop> {
-        let (x, y) = cur.next_pair().ok_or(Stop::Incomplete)?;
-        let (nx, ny) = if rel {
-            (self.cx + x, self.cy + y)
+    fn push_arc(&mut self, arc: Arc) -> Result<(), VectorError> {
+        let end = arc.end;
+        arc_to_cubics(self.pos, &arc, &mut |seg| self.push(seg))?;
+        self.pos = end;
+        (self.cubic_ctrl, self.quad_ctrl) = (None, None);
+        Ok(())
+    }
+
+    /// Reads a coordinate pair and makes it absolute.
+    fn point(&self, cur: &mut Cursor<'_>, rel: bool) -> Option<(f64, f64)> {
+        let (x, y) = cur.next_pair()?;
+        Some(if rel {
+            (self.pos.0 + x, self.pos.1 + y)
         } else {
             (x, y)
-        };
-        self.push(PathSeg::MoveTo(nx, ny))?;
-        self.cx = nx;
-        self.cy = ny;
-        self.sx = nx;
-        self.sy = ny;
-        self.last_cubic_ctrl = None;
-        self.last_quad_ctrl = None;
-        Ok(())
+        })
     }
 
-    #[inline]
-    fn line_to(&mut self, cur: &mut Cursor<'_>, rel: bool) -> Result<(), Stop> {
-        let (x, y) = cur.next_pair().ok_or(Stop::Incomplete)?;
-        let (nx, ny) = if rel {
-            (self.cx + x, self.cy + y)
-        } else {
-            (x, y)
-        };
-        self.push(PathSeg::LineTo(nx, ny))?;
-        self.cx = nx;
-        self.cy = ny;
-        self.last_cubic_ctrl = None;
-        self.last_quad_ctrl = None;
-        Ok(())
+    /// Returns the reflection of `ctrl` in the current point, for `S` and `T`.
+    fn reflect(&self, ctrl: Option<(f64, f64)>) -> (f64, f64) {
+        let (cx, cy) = self.pos;
+        ctrl.map_or((cx, cy), |(px, py)| (2.0 * cx - px, 2.0 * cy - py))
     }
 
-    #[inline]
-    fn horizontal_to(&mut self, cur: &mut Cursor<'_>, rel: bool) -> Result<(), Stop> {
-        let x = cur.next_number().ok_or(Stop::Incomplete)?;
-        let nx = if rel { self.cx + x } else { x };
-        self.push(PathSeg::LineTo(nx, self.cy))?;
-        self.cx = nx;
-        self.last_cubic_ctrl = None;
-        self.last_quad_ctrl = None;
-        Ok(())
+    /// Reads the arguments of `cmd` into an absolute segment. Returns `None`
+    /// for an unknown command or an incomplete argument list.
+    fn read_segment(&self, cur: &mut Cursor<'_>, cmd: u8) -> Option<PathSeg> {
+        let rel = cmd.is_ascii_lowercase();
+        let (cx, cy) = self.pos;
+        Some(match cmd.to_ascii_uppercase() {
+            b'M' => {
+                let (x, y) = self.point(cur, rel)?;
+                PathSeg::MoveTo(x, y)
+            }
+            b'L' => {
+                let (x, y) = self.point(cur, rel)?;
+                PathSeg::LineTo(x, y)
+            }
+            b'H' => {
+                let x = cur.next_number()?;
+                PathSeg::LineTo(if rel { cx + x } else { x }, cy)
+            }
+            b'V' => {
+                let y = cur.next_number()?;
+                PathSeg::LineTo(cx, if rel { cy + y } else { y })
+            }
+            b'C' | b'S' => {
+                let (x1, y1) = if cmd.eq_ignore_ascii_case(&b'C') {
+                    self.point(cur, rel)?
+                } else {
+                    self.reflect(self.cubic_ctrl)
+                };
+                let (x2, y2) = self.point(cur, rel)?;
+                let (x, y) = self.point(cur, rel)?;
+                PathSeg::CubicTo(x1, y1, x2, y2, x, y)
+            }
+            b'Q' | b'T' => {
+                let (x1, y1) = if cmd.eq_ignore_ascii_case(&b'Q') {
+                    self.point(cur, rel)?
+                } else {
+                    self.reflect(self.quad_ctrl)
+                };
+                let (x, y) = self.point(cur, rel)?;
+                PathSeg::QuadTo(x1, y1, x, y)
+            }
+            b'Z' => PathSeg::Close,
+            _ => return None,
+        })
     }
 
-    #[inline]
-    fn vertical_to(&mut self, cur: &mut Cursor<'_>, rel: bool) -> Result<(), Stop> {
-        let y = cur.next_number().ok_or(Stop::Incomplete)?;
-        let ny = if rel { self.cy + y } else { y };
-        self.push(PathSeg::LineTo(self.cx, ny))?;
-        self.cy = ny;
-        self.last_cubic_ctrl = None;
-        self.last_quad_ctrl = None;
-        Ok(())
-    }
-
-    #[inline]
-    fn cubic_to(&mut self, cur: &mut Cursor<'_>, rel: bool) -> Result<(), Stop> {
-        let (cx, cy) = (self.cx, self.cy);
-        let (x1, y1) = cur.next_pair().ok_or(Stop::Incomplete)?;
-        let (x2, y2) = cur.next_pair().ok_or(Stop::Incomplete)?;
-        let (x, y) = cur.next_pair().ok_or(Stop::Incomplete)?;
-        let (ax1, ay1, ax2, ay2, ax, ay) = if rel {
-            (cx + x1, cy + y1, cx + x2, cy + y2, cx + x, cy + y)
-        } else {
-            (x1, y1, x2, y2, x, y)
-        };
-        self.push(PathSeg::CubicTo(ax1, ay1, ax2, ay2, ax, ay))?;
-        self.last_cubic_ctrl = Some((ax2, ay2));
-        self.last_quad_ctrl = None;
-        self.cx = ax;
-        self.cy = ay;
-        Ok(())
-    }
-
-    #[inline]
-    fn smooth_cubic_to(&mut self, cur: &mut Cursor<'_>, rel: bool) -> Result<(), Stop> {
-        let (cx, cy) = (self.cx, self.cy);
-        let (x2, y2) = cur.next_pair().ok_or(Stop::Incomplete)?;
-        let (x, y) = cur.next_pair().ok_or(Stop::Incomplete)?;
-        let (ax1, ay1) = match self.last_cubic_ctrl {
-            Some((px, py)) => (2.0 * cx - px, 2.0 * cy - py),
-            None => (cx, cy),
-        };
-        let (ax2, ay2, ax, ay) = if rel {
-            (cx + x2, cy + y2, cx + x, cy + y)
-        } else {
-            (x2, y2, x, y)
-        };
-        self.push(PathSeg::CubicTo(ax1, ay1, ax2, ay2, ax, ay))?;
-        self.last_cubic_ctrl = Some((ax2, ay2));
-        self.last_quad_ctrl = None;
-        self.cx = ax;
-        self.cy = ay;
-        Ok(())
-    }
-
-    #[inline]
-    fn quad_to(&mut self, cur: &mut Cursor<'_>, rel: bool) -> Result<(), Stop> {
-        let (cx, cy) = (self.cx, self.cy);
-        let (x1, y1) = cur.next_pair().ok_or(Stop::Incomplete)?;
-        let (x, y) = cur.next_pair().ok_or(Stop::Incomplete)?;
-        let (ax1, ay1, ax, ay) = if rel {
-            (cx + x1, cy + y1, cx + x, cy + y)
-        } else {
-            (x1, y1, x, y)
-        };
-        self.push(PathSeg::QuadTo(ax1, ay1, ax, ay))?;
-        self.last_quad_ctrl = Some((ax1, ay1));
-        self.last_cubic_ctrl = None;
-        self.cx = ax;
-        self.cy = ay;
-        Ok(())
-    }
-
-    #[inline]
-    fn smooth_quad_to(&mut self, cur: &mut Cursor<'_>, rel: bool) -> Result<(), Stop> {
-        let (cx, cy) = (self.cx, self.cy);
-        let (x, y) = cur.next_pair().ok_or(Stop::Incomplete)?;
-        let (ax1, ay1) = match self.last_quad_ctrl {
-            Some((px, py)) => (2.0 * cx - px, 2.0 * cy - py),
-            None => (cx, cy),
-        };
-        let (ax, ay) = if rel { (cx + x, cy + y) } else { (x, y) };
-        self.push(PathSeg::QuadTo(ax1, ay1, ax, ay))?;
-        self.last_quad_ctrl = Some((ax1, ay1));
-        self.last_cubic_ctrl = None;
-        self.cx = ax;
-        self.cy = ay;
-        Ok(())
-    }
-
-    #[inline]
-    fn arc_to(&mut self, cur: &mut Cursor<'_>, rel: bool) -> Result<(), Stop> {
-        let (cx, cy) = (self.cx, self.cy);
-        let (rx, ry) = cur.next_pair().ok_or(Stop::Incomplete)?;
-        let x_rot = cur.next_number().ok_or(Stop::Incomplete)?;
-        let large_arc = cur.next_flag().ok_or(Stop::Incomplete)?;
-        let sweep = cur.next_flag().ok_or(Stop::Incomplete)?;
-        let (x, y) = cur.next_pair().ok_or(Stop::Incomplete)?;
-        let (nx, ny) = if rel { (cx + x, cy + y) } else { (x, y) };
-        arc_to_cubics(
-            cx,
-            cy,
-            rx,
-            ry,
-            x_rot,
-            large_arc,
-            sweep,
-            nx,
-            ny,
-            &mut |seg| self.push(seg),
-        )?;
-        self.cx = nx;
-        self.cy = ny;
-        self.last_cubic_ctrl = None;
-        self.last_quad_ctrl = None;
-        Ok(())
-    }
-
-    #[inline]
-    fn close_path(&mut self) -> Result<(), Stop> {
-        self.push(PathSeg::Close)?;
-        self.cx = self.sx;
-        self.cy = self.sy;
-        self.last_cubic_ctrl = None;
-        self.last_quad_ctrl = None;
-        Ok(())
+    fn read_arc(&self, cur: &mut Cursor<'_>, rel: bool) -> Option<Arc> {
+        Some(Arc {
+            radii: cur.next_pair()?,
+            x_axis_rot_deg: cur.next_number()?,
+            large_arc: cur.next_flag()?,
+            sweep: cur.next_flag()?,
+            end: self.point(cur, rel)?,
+        })
     }
 }
 
 /// Converts an SVG elliptical arc from `(x1, y1)` to `(x2, y2)` into exact
 /// cubic Bézier segments following SVG 1.1 Appendix F.6.5 / F.6.6.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the function takes the start point, the seven values of the SVG arc command and the output callback"
-)]
 fn arc_to_cubics(
-    x1: f64,
-    y1: f64,
-    rx_in: f64,
-    ry_in: f64,
-    x_axis_rot_deg: f64,
-    large_arc: bool,
-    sweep: bool,
-    x2: f64,
-    y2: f64,
+    (x1, y1): (f64, f64),
+    arc: &Arc,
     emit: &mut impl FnMut(PathSeg) -> Result<(), VectorError>,
 ) -> Result<(), VectorError> {
+    let (x2, y2) = arc.end;
     if (x1 - x2).abs() <= 1e-12 && (y1 - y2).abs() <= 1e-12 {
         return Ok(());
     }
-    let mut rx = rx_in.abs();
-    let mut ry = ry_in.abs();
+    let mut rx = arc.radii.0.abs();
+    let mut ry = arc.radii.1.abs();
     if rx <= 1e-12 || ry <= 1e-12 {
         return emit(PathSeg::LineTo(x2, y2));
     }
 
-    let phi = x_axis_rot_deg.to_radians();
+    let phi = arc.x_axis_rot_deg.to_radians();
     let (sin_phi, cos_phi) = phi.sin_cos();
 
     // Step 1: transform midpoint into rotated ellipse frame.
@@ -441,7 +352,11 @@ fn arc_to_cubics(
     let num = (rx_sq * ry_sq - rx_sq * y1p_sq - ry_sq * x1p_sq).max(0.0);
     let den = rx_sq * y1p_sq + ry_sq * x1p_sq;
     let coef = if den > 1e-18 { (num / den).sqrt() } else { 0.0 };
-    let sign = if large_arc == sweep { -1.0 } else { 1.0 };
+    let sign = if arc.large_arc == arc.sweep {
+        -1.0
+    } else {
+        1.0
+    };
     let cxp = sign * coef * (rx * y1p / ry);
     let cyp = sign * coef * (-ry * x1p / rx);
 
@@ -457,9 +372,9 @@ fn arc_to_cubics(
 
     let theta1 = vec_angle(1.0, 0.0, ux, uy);
     let mut dtheta = vec_angle(ux, uy, vx, vy);
-    if !sweep && dtheta > 0.0 {
+    if !arc.sweep && dtheta > 0.0 {
         dtheta -= TAU;
-    } else if sweep && dtheta < 0.0 {
+    } else if arc.sweep && dtheta < 0.0 {
         dtheta += TAU;
     }
 
@@ -563,10 +478,7 @@ pub(crate) fn parse_points(
     let mut cur = Cursor::new(points);
     let mut segs = Vec::new();
     while let Some((x, y)) = cur.next_pair() {
-        *total_segments = total_segments.saturating_add(1);
-        if *total_segments > limits.max_path_segments {
-            return Err(VectorError::LimitExceeded("max_path_segments"));
-        }
+        charge_segments(total_segments, limits, 1)?;
         if segs.is_empty() {
             segs.push(PathSeg::MoveTo(x, y));
         } else {
@@ -574,10 +486,7 @@ pub(crate) fn parse_points(
         }
     }
     if closed && !segs.is_empty() {
-        *total_segments = total_segments.saturating_add(1);
-        if *total_segments > limits.max_path_segments {
-            return Err(VectorError::LimitExceeded("max_path_segments"));
-        }
+        charge_segments(total_segments, limits, 1)?;
         segs.push(PathSeg::Close);
     }
     Ok(segs)
@@ -598,35 +507,30 @@ pub(crate) fn parse_transform(input: &str) -> Transform {
         rest = tail.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == ',');
 
         let mut cur = Cursor::new(args_str);
-        let mut nums = Vec::with_capacity(6);
-        while let Some(v) = cur.next_number() {
-            nums.push(v);
-            if nums.len() >= 6 {
-                break;
-            }
-        }
-        let step = match (name.to_ascii_lowercase().as_str(), nums.as_slice()) {
-            ("matrix", &[a, b, c, d, e, f]) => Some(Transform([a, b, c, d, e, f])),
-            ("translate", &[tx, ..]) => {
-                let ty = nums.get(1).copied().unwrap_or(0.0);
-                Some(Transform::translate(tx, ty))
-            }
-            ("scale", &[sx, ..]) => {
-                let sy = nums.get(1).copied().unwrap_or(sx);
-                Some(Transform::scale(sx, sy))
-            }
-            ("rotate", &[deg, cx, cy, ..]) => {
-                Some(Transform::rotate_around(deg.to_radians(), cx, cy))
-            }
-            ("rotate", &[deg, ..]) => Some(Transform::rotate(deg.to_radians())),
-            ("skewx", &[deg, ..]) => Some(Transform::skew_x(deg.to_radians())),
-            ("skewy", &[deg, ..]) => Some(Transform::skew_y(deg.to_radians())),
-            _ => None,
-        };
-        if let Some(m) = step
-            && m.is_finite()
+        let mut args = [0.0; 6];
+        let mut count = 0;
+        while let Some(slot) = args.get_mut(count)
+            && let Some(v) = cur.next_number()
         {
-            result = result.multiply(m);
+            *slot = v;
+            count += 1;
+        }
+        if count == 0 {
+            continue;
+        }
+        let [a, b, c, ..] = args;
+        let step = match name.to_ascii_lowercase().as_str() {
+            "matrix" if count == 6 => Transform(args),
+            "translate" => Transform::translate(a, b),
+            "scale" => Transform::scale(a, if count > 1 { b } else { a }),
+            "rotate" if count > 2 => Transform::rotate_around(a.to_radians(), b, c),
+            "rotate" => Transform::rotate(a.to_radians()),
+            "skewx" => Transform::skew_x(a.to_radians()),
+            "skewy" => Transform::skew_y(a.to_radians()),
+            _ => continue,
+        };
+        if step.is_finite() {
+            result = result.multiply(step);
         }
     }
     result
@@ -665,5 +569,40 @@ pub(crate) fn path_bounds(segs: &[PathSeg]) -> Option<[f64; 4]> {
         Some([min_x, min_y, max_x, max_y])
     } else {
         None
+    }
+}
+
+/// Returns the transform from `units` to the user space of a shape with `bounds`.
+pub(crate) fn obb_transform(units: GradientUnits, bounds: Option<[f64; 4]>) -> Transform {
+    match (units, bounds) {
+        (GradientUnits::ObjectBoundingBox, Some([x0, y0, x1, y1])) => {
+            Transform([x1 - x0, 0.0, 0.0, y1 - y0, x0, y0])
+        }
+        _ => Transform::identity(),
+    }
+}
+
+pub(crate) fn transform_seg(seg: PathSeg, xform: Transform) -> PathSeg {
+    match seg {
+        PathSeg::MoveTo(x, y) => {
+            let (x, y) = xform.apply(x, y);
+            PathSeg::MoveTo(x, y)
+        }
+        PathSeg::LineTo(x, y) => {
+            let (x, y) = xform.apply(x, y);
+            PathSeg::LineTo(x, y)
+        }
+        PathSeg::QuadTo(x1, y1, x, y) => {
+            let (x1, y1) = xform.apply(x1, y1);
+            let (x, y) = xform.apply(x, y);
+            PathSeg::QuadTo(x1, y1, x, y)
+        }
+        PathSeg::CubicTo(x1, y1, x2, y2, x, y) => {
+            let (x1, y1) = xform.apply(x1, y1);
+            let (x2, y2) = xform.apply(x2, y2);
+            let (x, y) = xform.apply(x, y);
+            PathSeg::CubicTo(x1, y1, x2, y2, x, y)
+        }
+        PathSeg::Close => PathSeg::Close,
     }
 }
