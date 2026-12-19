@@ -114,7 +114,7 @@ The current help screen lists each command word on its own line. Some words name
 
    - The check divides the overlap area by the area of the smaller box. A warning requires a ratio above 0.15. The check allows for text spacing, backgrounds and boxes inside other boxes.
    - The preview uses the PDF glyph positions and the built-in Arimo font. If the preview cannot decode an image, the report identifies the image area.
-   - `--overlay DIR` writes `page-1.png`, `page-2.png` and one JSON file for each image. With `--overlay out.png`, the names are `out.png`, `out-2.png` and so on. Red boxes mark defects. Grey boxes mark unsupported layout. The label identifies the source or the page item.
+   - `--overlay DIR` writes `page-1.png`, `page-2.png` and one JSON file for each image. With `--overlay out.png`, the names are `out.png`, `out-2.png` and so on. Red boxes mark defects. Grey boxes mark unsupported layout. The label identifies the source or the page item. `check` does not replace a file that exists, as `--evidence` does not.
    - `weavon FILE -o out.png --contact-sheet` tiles the pages in reading order. Add `--overlay` to mark findings and write `out.png.json`.
    - `--json` and the image reports use the same array of findings. The page number starts at 1. Each box gives `[x, y, width, height]`. The origin of `bbox_pt` is the PDF origin with y up. The origin of `bbox_px` is the top left of the image with y down. The preview uses 144 dots per inch. On a contact sheet the pixel coordinates include the tile offset.
 

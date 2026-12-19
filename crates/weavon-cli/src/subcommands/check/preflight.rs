@@ -242,6 +242,7 @@ fn run(
                     page.number.get(),
                     &tile,
                     overlay.then_some(local),
+                    check,
                 )?;
             }
         }
@@ -253,7 +254,14 @@ fn run(
         } else {
             weavon::ast::join_text!(path, "/contact-sheet.png")
         };
-        save(&input, &path, 1, &image, overlay.then_some(&findings))?;
+        save(
+            &input,
+            &path,
+            1,
+            &image,
+            overlay.then_some(&findings),
+            check,
+        )?;
     }
     Ok(findings)
 }
@@ -264,6 +272,7 @@ fn save(
     number: u32,
     image: &weavon_vector::Rgba8,
     findings: Option<&[Finding]>,
+    fresh: bool,
 ) -> CliResult<()> {
     let out = if !is_png(path) {
         weavon::ast::join_text!(path, "/page-", number, ".png")
@@ -278,9 +287,34 @@ fn save(
         return Err(opt_err("The output would replace the input.").into());
     }
     let bytes = weavon_vector::encode_png(image).map_err(|_| limit())?;
-    crate::convert::replace_atomically(&out, &bytes)?;
+    let write: fn(&str, &[u8]) -> CliResult<()> = if fresh { create } else { replace };
+    write(&out, &bytes)?;
     if let Some(items) = findings {
-        crate::convert::replace_atomically(&sidecar, json(items).as_bytes())?;
+        write(&sidecar, json(items).as_bytes())?;
     }
     Ok(())
+}
+
+fn replace(path: &str, bytes: &[u8]) -> CliResult<()> {
+    Ok(crate::convert::replace_atomically(path, bytes)?)
+}
+
+fn create(path: &str, bytes: &[u8]) -> CliResult<()> {
+    let path = Path::new(path);
+    if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|error| {
+            weavon::error::io_error(&parent.to_string_lossy(), "createDirectory", &error)
+        })?;
+    }
+    super::evidence::publish(path, bytes).map_err(|error| {
+        let path = path.to_string_lossy();
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            crate::opt_err_fmt(format_args!(
+                "{path} exists. Delete it or give --overlay a new name."
+            ))
+        } else {
+            weavon::error::io_error(&path, "write overlay", &error)
+        }
+        .into()
+    })
 }
