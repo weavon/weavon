@@ -34,6 +34,7 @@
 //! ```
 
 mod color;
+mod data;
 mod envelope;
 mod intent;
 mod mail;
@@ -437,7 +438,7 @@ pub fn scan(input: &ShieldInput<'_>, options: &ShieldOptions) -> ShieldReport {
     } else {
         let read_as_text = kinds
             .iter()
-            .any(|kind| matches!(kind, DocumentKind::Text(_)));
+            .any(|kind| matches!(kind, DocumentKind::Text(_) | DocumentKind::Data(_)));
         for &kind in &kinds {
             if kind == DocumentKind::Pdf {
                 pdf::scan_top(
@@ -474,6 +475,7 @@ fn read(sink: &mut Sink<'_>, bytes: &[u8], kind: DocumentKind, site: &Site, offs
         DocumentKind::Pdf => pdf::scan(sink, bytes),
         DocumentKind::Package => office::scan(sink, bytes),
         DocumentKind::Mail => mail::scan(sink, bytes, offset),
+        DocumentKind::Data(format) => data::scan(sink, bytes, format),
         DocumentKind::Text(text_kind) => {
             let text = decode_lossy(bytes);
             let base = match offset {
@@ -591,6 +593,7 @@ enum DocumentKind {
     Pdf,
     Package,
     Mail,
+    Data(FormatId),
     Text(TextKind),
     Binary,
 }
@@ -599,6 +602,7 @@ impl DocumentKind {
     fn name(self, hint: Option<FormatId>) -> &'static str {
         match (self, hint) {
             (DocumentKind::Pdf, _) => FormatId::Pdf.as_str(),
+            (DocumentKind::Data(format), _) => format.as_str(),
             (DocumentKind::Package | DocumentKind::Mail | DocumentKind::Text(_), Some(format)) => {
                 format.as_str()
             }
@@ -611,6 +615,9 @@ impl DocumentKind {
 
     fn from_format(format: FormatId) -> Self {
         use FormatId as F;
+        if data::is_data(format) {
+            return DocumentKind::Data(format);
+        }
         match format {
             F::Pdf => DocumentKind::Pdf,
             F::Docx
@@ -642,7 +649,6 @@ impl DocumentKind {
             | F::Tei
             | F::Fb2
             | F::Fodt
-            | F::Opml
             | F::Icml => DocumentKind::Text(TextKind::Html),
             F::Markdown
             | F::Gfm
@@ -698,7 +704,10 @@ fn detect(input: &ShieldInput<'_>, archive: Option<&Range<usize>>) -> Vec<Docume
         kinds.push(DocumentKind::Pdf);
     }
     kinds.extend(declared);
-    let text = matches!(declared, Some(DocumentKind::Text(_)));
+    let text = matches!(
+        declared,
+        Some(DocumentKind::Text(_) | DocumentKind::Data(_))
+    );
     let plain = declared == Some(DocumentKind::Text(TextKind::Plain));
     let sniffed = || {
         if mail || mail::sniff(bytes) {
