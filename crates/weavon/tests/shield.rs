@@ -10,6 +10,9 @@
 mod clean;
 #[path = "shield/content.rs"]
 mod content;
+#[cfg(feature = "all-formats")]
+#[path = "shield/data.rs"]
+mod data;
 #[path = "shield/fixture.rs"]
 mod fixture;
 #[path = "shield/injection.rs"]
