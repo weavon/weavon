@@ -6,6 +6,7 @@ use weavon_ast::walk::{Visitor, query};
 use weavon_ast::{Block, Inline, MetaValue, Pandoc};
 use weavon_core::{Context, ConversionLimits, FormatId};
 
+use super::DocumentKind;
 use super::markup::{self, TextKind};
 use super::sink::{Sink, Site};
 use crate::util::stringify;
@@ -92,9 +93,8 @@ impl Tree<'_, '_> {
     }
 
     fn raw(&mut self, format: &str, text: &str) {
-        let kind = match format {
-            "html" | "html4" | "html5" => TextKind::Html,
-            "latex" | "tex" => TextKind::Latex,
+        let kind = match super::format_of_extension(format).map(DocumentKind::from_format) {
+            Some(DocumentKind::Text(kind)) => kind,
             _ => TextKind::Plain,
         };
         markup::scan(self.sink, text, kind, &Site::default());
