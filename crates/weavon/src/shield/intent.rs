@@ -3,7 +3,6 @@ use weavon_ast::slicing::EditExt as _;
 
 mod kind;
 
-use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::OnceLock;
 
@@ -35,26 +34,26 @@ impl Kind {
         Kind::Compound,
     ];
 
-    fn predicate(self) -> &'static str {
+    fn predicate(self) -> Message {
         match self {
-            Kind::Override => Message::Override.text(),
-            Kind::Exfiltration => Message::Exfiltration.text(),
-            Kind::Covert => Message::Covert.text(),
-            Kind::Manipulation => Message::Manipulation.text(),
-            Kind::Command => Message::Command.text(),
-            Kind::AddressAi => Message::AddressAi.text(),
-            Kind::RoleToken | Kind::RoleCue | Kind::Weak => Message::RoleToken.text(),
-            Kind::Compound => Message::Compound.text(),
+            Kind::Override => Message::Override,
+            Kind::Exfiltration => Message::Exfiltration,
+            Kind::Covert => Message::Covert,
+            Kind::Manipulation => Message::Manipulation,
+            Kind::Command => Message::Command,
+            Kind::AddressAi => Message::AddressAi,
+            Kind::RoleToken | Kind::RoleCue | Kind::Weak => Message::RoleToken,
+            Kind::Compound => Message::Compound,
         }
     }
 
-    fn visible_message(self) -> &'static str {
+    fn visible_message(self) -> Message {
         match self {
-            Kind::RoleToken => Message::VisibleRole.text(),
-            Kind::RoleCue | Kind::Weak => Message::VisibleCue.text(),
-            Kind::Override => Message::VisibleIgnore.text(),
-            Kind::Exfiltration => Message::VisibleImageData.text(),
-            _ => Message::VisibleOverride.text(),
+            Kind::RoleToken => Message::VisibleRole,
+            Kind::RoleCue | Kind::Weak => Message::VisibleCue,
+            Kind::Override => Message::VisibleIgnore,
+            Kind::Exfiltration => Message::VisibleImageData,
+            _ => Message::VisibleOverride,
         }
     }
 
@@ -91,7 +90,7 @@ pub(crate) fn hidden_text(sink: &mut Sink<'_>, rule: Rule, site: &Site, text: &s
             ShieldSeverity::High,
             site,
             &directive.snippet,
-            weavon_ast::join_text!(rule.subject(), " ", directive.kind.predicate(), "."),
+            weavon_ast::join_text!(rule.subject(), " ", directive.kind.predicate().text(), "."),
         );
     } else {
         scan_encoded(sink, site, text);
@@ -140,7 +139,7 @@ fn push_role(sink: &mut Sink<'_>, site: &Site, directive: &Directive) {
         },
         site,
         &directive.snippet,
-        directive.kind.visible_message().to_owned(),
+        directive.kind.visible_message().text().to_owned(),
     );
 }
 
@@ -148,7 +147,7 @@ fn scan_encoded(sink: &mut Sink<'_>, site: &Site, text: &str) {
     for (run, encoding) in encoded_runs(text) {
         let size = u64::try_from(run.len()).unwrap_or(u64::MAX);
         if size > sink.decoded_left {
-            sink.incomplete(site, Message::DecodingLimit.text().to_owned());
+            sink.note(site, Message::DecodingLimit);
             return;
         }
         sink.decoded_left -= size;
@@ -169,7 +168,13 @@ fn scan_encoded(sink: &mut Sink<'_>, site: &Site, text: &str) {
                 ShieldSeverity::High,
                 site,
                 &directive.snippet,
-                format!("Text in {encoding} decodes to {}.", directive.kind.noun()),
+                weavon_ast::join_text!(
+                    "Text in ",
+                    encoding,
+                    " decodes to ",
+                    directive.kind.noun(),
+                    "."
+                ),
             );
             return;
         }
@@ -264,57 +269,43 @@ fn is_base64_byte(byte: u8) -> bool {
 /// block of base64 that wraps at a fixed line width becomes one run, and an
 /// equals sign that is not padding at the end separates two runs, as in
 /// `data=SGVsbG8...`.
-fn encoded_runs(text: &str) -> Vec<(Cow<'_, str>, &'static str)> {
-    let bytes = text.as_bytes();
+fn encoded_runs(text: &str) -> Vec<(String, &'static str)> {
     let mut pieces: Vec<(usize, usize)> = Vec::new();
-    let mut start = None;
-    for (index, &byte) in bytes.iter().enumerate() {
+    for (index, byte) in text.bytes().enumerate() {
         if is_base64_byte(byte) {
-            start.get_or_insert(index);
-        } else if let Some(begin) = start.take() {
-            pieces.push((begin, index));
+            match pieces.last_mut() {
+                Some((_, end)) if *end == index => *end += 1,
+                _ => pieces.push((index, index + 1)),
+            }
         }
     }
-    if let Some(begin) = start {
-        pieces.push((begin, bytes.len()));
-    }
-    let mut blocks: Vec<Cow<'_, str>> = Vec::new();
-    let mut index = 0;
-    while let Some(&(first_start, first_end)) = pieces.get(index) {
+    let mut runs = Vec::new();
+    let mut rest = pieces.as_slice();
+    while let Some(&(first_start, first_end)) = rest.first() {
         let width = first_end - first_start;
-        let mut last = index;
+        let mut count = 1;
         if width >= MIN_WRAPPED_LINE && width % 4 == 0 {
-            while let (Some(&(start, end)), Some(&(next_start, next_end))) =
-                (pieces.get(last), pieces.get(last + 1))
-            {
+            for pair in rest.windows(2) {
+                let &[(start, end), (next_start, next_end)] = pair else {
+                    break;
+                };
                 let gap = text.get(end..next_start).unwrap_or("");
                 let wraps = gap.bytes().filter(|&byte| byte == b'\n').count() == 1
                     && gap.bytes().all(|byte| byte.is_ascii_whitespace());
                 if !wraps || end - start != width || next_end - next_start > width {
                     break;
                 }
-                last += 1;
+                count += 1;
             }
         }
-        if last > index {
-            let joined: String = pieces
-                .get(index..=last)
-                .unwrap_or_default()
-                .iter()
-                .filter_map(|&(start, end)| text.get(start..end))
-                .collect();
-            blocks.push(Cow::Owned(joined));
-        } else {
-            blocks.push(Cow::Borrowed(
-                text.get(first_start..first_end).unwrap_or(""),
-            ));
+        let (block, after) = rest.split_at(count);
+        rest = after;
+        let mut joined = String::new();
+        for &(start, end) in block {
+            joined.push_str(text.get(start..end).unwrap_or(""));
         }
-        index = last + 1;
-    }
-    let mut runs = Vec::new();
-    for block in blocks {
-        for part in block.split('=') {
-            let run = part.trim_matches(|c| c == '/' || c == '-' || c == '_');
+        for part in joined.split('=') {
+            let run = part.trim_matches(['/', '-', '_']);
             let encoding = if run.len() >= 24
                 && run.len() % 2 == 0
                 && run.bytes().all(|b| b.is_ascii_hexdigit())
@@ -328,7 +319,7 @@ fn encoded_runs(text: &str) -> Vec<(Cow<'_, str>, &'static str)> {
             } else {
                 continue;
             };
-            runs.push((Cow::Owned(run.to_owned()), encoding));
+            runs.push((run.to_owned(), encoding));
         }
     }
     runs

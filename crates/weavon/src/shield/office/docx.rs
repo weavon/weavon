@@ -73,10 +73,7 @@ fn shading(properties: Option<&XmlElement>) -> Option<Rgb> {
 
 fn styles(sink: &mut Sink<'_>, package: &mut Package<'_>, main: &str) -> Styles {
     let mut styles = Styles::default();
-    let Some(name) = first_part(sink, package, main, "styles", "word/styles.xml") else {
-        return styles;
-    };
-    let Some(root) = package.xml(sink, &name) else {
+    let Some((name, root)) = first_part(sink, package, main, "styles", "word/styles.xml") else {
         return styles;
     };
     styles.defaults = run_look(
@@ -185,8 +182,7 @@ pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>, main: &str, r
             walk(sink, &name, rule, &root);
         }
     }
-    if let Some(name) = first_part(sink, package, main, "settings", "word/settings.xml")
-        && let Some(root) = package.xml(sink, &name)
+    if let Some((name, root)) = first_part(sink, package, main, "settings", "word/settings.xml")
         && let Some(variables) = root.child_local("docVars")
     {
         leaves(

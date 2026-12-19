@@ -101,7 +101,7 @@ impl Styles {
             }
         }
         if too_deep {
-            sink.incomplete(site, crate::shield::Message::StyleChain.text().to_owned());
+            sink.note(site, crate::shield::Message::StyleChain);
         }
     }
 

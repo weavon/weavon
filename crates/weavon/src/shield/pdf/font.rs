@@ -81,7 +81,7 @@ pub(super) fn load(
     dict: &Dict,
     entries: &mut Entries,
 ) -> Font {
-    let subtype = document.value(dict, "Subtype").and_then(Object::name);
+    let subtype = document.name(dict, "Subtype");
     let composite = subtype == Some("Type0");
     let encoding = document.value(dict, "Encoding");
     let unicode_codes = composite
@@ -108,7 +108,7 @@ pub(super) fn load(
                 entries.used += font.map.len();
                 if full && !entries.capped {
                     entries.capped = true;
-                    sink.incomplete(site, super::Message::FontLimit.text().to_owned());
+                    sink.note(site, super::Message::FontLimit);
                 }
             }
         }

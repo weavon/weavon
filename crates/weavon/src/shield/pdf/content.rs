@@ -2,9 +2,9 @@
 //! writes the text that it reads in render mode 3 on the picture of the
 //! page, so a person sees that text in the picture.
 
-use std::collections::HashMap;
 use std::rc::Rc;
 
+use crate::shield::cache::Cache;
 use crate::shield::color::Rgb;
 use crate::shield::markup::visible_paragraphs;
 use crate::shield::rules;
@@ -79,31 +79,6 @@ struct Scope<'r> {
     spaces: Cache<Space>,
 }
 
-struct Cache<T> {
-    names: HashMap<String, usize>,
-    values: Vec<T>,
-}
-
-impl<T> Default for Cache<T> {
-    fn default() -> Self {
-        Self {
-            names: HashMap::new(),
-            values: Vec::new(),
-        }
-    }
-}
-
-impl<T> Cache<T> {
-    fn get(&self, name: &str) -> Option<&T> {
-        self.values.get(*self.names.get(name)?)
-    }
-
-    fn insert(&mut self, name: &str, value: T) {
-        self.names.insert(name.to_owned(), self.values.len());
-        self.values.push(value);
-    }
-}
-
 struct Interpreter<'d, 'a, 's, 'o> {
     document: &'d Document<'a>,
     sink: &'s mut Sink<'o>,
@@ -159,10 +134,7 @@ pub(super) fn page(document: &Document<'_>, sink: &mut Sink<'_>, page: &Page<'_>
         }
     }
     if missing {
-        sink.incomplete(
-            site,
-            crate::shield::Message::MissingPageStream.text().to_owned(),
-        );
+        sink.note(site, crate::shield::Message::MissingPageStream);
     }
     let mut interpreter = Interpreter::new(document, sink, site, page.visible_box);
     interpreter.run(&data, page.resources, 0);
@@ -180,32 +152,41 @@ pub(super) fn page(document: &Document<'_>, sink: &mut Sink<'_>, page: &Page<'_>
     }
 }
 
-pub(super) fn form_text(
-    document: &Document<'_>,
-    sink: &mut Sink<'_>,
+/// Interprets a stream with its own resources, or else with `resources`, and
+/// with no page area.
+fn form<'d, 'a, 's, 'o>(
+    document: &'d Document<'a>,
+    sink: &'s mut Sink<'o>,
     form: &Object,
-    page: &Page<'_>,
-    site: &Site,
-) -> FormText {
-    let Some(data) = document.stream_data(sink, form, site) else {
-        return FormText {
-            visible: String::new(),
-            hidden: String::new(),
-        };
-    };
+    resources: Option<&Dict>,
+    site: &'s Site,
+) -> Option<Interpreter<'d, 'a, 's, 'o>> {
+    let data = document.stream_data(sink, form, site)?;
     let resources = form
         .dict()
         .and_then(|dict| document.resolve_dict(get(dict, "Resources")))
-        .or(page.resources);
+        .or(resources);
     let area = [f64::MIN, f64::MIN, f64::MAX, f64::MAX];
     let mut interpreter = Interpreter::new(document, sink, site, area);
     interpreter.run(&data, resources, 0);
+    Some(interpreter)
+}
+
+/// Returns the text of a form with the resources of `page` as the default.
+pub(super) fn form_text(
+    document: &Document<'_>,
+    sink: &mut Sink<'_>,
+    stream: &Object,
+    page: &Page<'_>,
+    site: &Site,
+) -> Option<FormText> {
+    let mut interpreter = form(document, sink, stream, page.resources, site)?;
     interpreter.occlude();
     let text = interpreter.text;
-    FormText {
+    Some(FormText {
         visible: text.visible,
         hidden: [text.invisible, text.outside].join("\n"),
-    }
+    })
 }
 
 /// Returns all the text of a content stream, read with the resources of the
@@ -215,18 +196,9 @@ pub(super) fn loose_text(
     sink: &mut Sink<'_>,
     stream: &Object,
     site: &Site,
-) -> String {
-    let Some(data) = document.stream_data(sink, stream, site) else {
-        return String::new();
-    };
-    let resources = stream
-        .dict()
-        .and_then(|dict| document.resolve_dict(get(dict, "Resources")));
-    let area = [f64::MIN, f64::MIN, f64::MAX, f64::MAX];
-    let mut interpreter = Interpreter::new(document, sink, site, area);
-    interpreter.run(&data, resources, 0);
-    let text = interpreter.text;
-    [text.visible, text.invisible, text.outside].join("\n")
+) -> Option<String> {
+    let text = form(document, sink, stream, None, site)?.text;
+    Some([text.visible, text.invisible, text.outside].join("\n"))
 }
 
 impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
@@ -284,8 +256,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         self.hidden = inherited;
         if lexer.too_deep && !self.noted.nesting {
             self.noted.nesting = true;
-            self.sink
-                .incomplete(self.site, super::Message::ContentDepth.text().to_owned());
+            self.sink.note(self.site, super::Message::ContentDepth);
         }
         self.text.comments.extend(
             lexer
@@ -301,8 +272,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         self.checks = self.checks.saturating_sub(checked);
         if stopped && !self.noted.checks {
             self.noted.checks = true;
-            self.sink
-                .incomplete(self.site, super::Message::PaintLimit.text().to_owned());
+            self.sink.note(self.site, super::Message::PaintLimit);
         }
     }
 
@@ -375,14 +345,14 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         self.text.visible.push_str(visible.get(at..).unwrap_or(""));
     }
 
-    fn image_paint(&self, width: Option<f64>, height: Option<f64>) -> (Area, Paint) {
+    fn draw_image(&mut self, width: Option<f64>, height: Option<f64>) {
         let area = transform_area(self.state.ctm, [0.0, 0.0, 1.0, 1.0]);
         let pixels = |value: Option<f64>| value.is_some_and(|value| value >= MIN_SCAN_PIXELS);
         let scan = pixels(width)
             && pixels(height)
             && area[2] - area[0] >= MIN_SCAN_PIXELS / 2.0
             && area[3] - area[1] >= MIN_SCAN_PIXELS / 2.0;
-        (area, Paint::Image { scan })
+        self.paints.push((area, Paint::Image { scan }));
     }
 
     fn inline_image(&mut self, lexer: &mut Lexer<'_>) {
@@ -392,10 +362,6 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
                 Some(_) => {}
             }
         }
-        let paint = (
-            transform_area(self.state.ctm, [0.0, 0.0, 1.0, 1.0]),
-            Paint::Image { scan: false },
-        );
         let mut at = lexer.at + 1;
         loop {
             let Some(found) = super::find_from(lexer.bytes, at, b"EI") else {
@@ -417,7 +383,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             at = found + 2;
         }
         if !self.hidden {
-            self.paints.push(paint);
+            self.draw_image(None, None);
         }
     }
 
@@ -476,35 +442,19 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
                 }
             },
             "re" => {
-                let area = [
+                self.extend_path([
                     matrix[0],
                     matrix[1],
                     matrix[0] + matrix[2],
                     matrix[1] + matrix[3],
-                ];
-                let area = [
-                    area[0].min(area[2]),
-                    area[1].min(area[3]),
-                    area[0].max(area[2]),
-                    area[1].max(area[3]),
-                ];
-                self.extend_path(transform_area(self.state.ctm, area));
+                ]);
             },
-            "m" | "l" => self.extend_path(transform_area(
-                self.state.ctm,
-                [matrix[0], matrix[1], matrix[0], matrix[1]],
-            )),
-            "c" => {
-                for pair in [(0, 1), (2, 3), (4, 5)] {
-                    self.extend_path(transform_area(
-                        self.state.ctm,
-                        [
-                            matrix[pair.0],
-                            matrix[pair.1],
-                            matrix[pair.0],
-                            matrix[pair.1],
-                        ],
-                    ));
+            "m" | "l" | "c" => {
+                let [x1, y1, x2, y2, x3, y3] = matrix;
+                self.extend_path([x1, y1, x1, y1]);
+                if operator == "c" {
+                    self.extend_path([x2, y2, x2, y2]);
+                    self.extend_path([x3, y3, x3, y3]);
                 }
             },
             "f" | "F" | "f*" | "B" | "B*" | "b" | "b*" => {
@@ -604,6 +554,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
     }
 
     fn extend_path(&mut self, area: Area) {
+        let area = transform_area(self.state.ctm, area);
         self.path = Some(match self.path {
             Some(path) => [
                 path[0].min(area[0]),
@@ -803,10 +754,12 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             .and_then(|resources| self.document.resolve_dict(get(resources, "Font")))
             .and_then(|group| get(group, name));
         let number = match entry {
-            Some(Object::Ref(number)) => Some(*number),
+            Some(Object::Ref(number)) => Some(number.to_string()),
             _ => None,
         };
-        let cached = number.and_then(|number| self.document.fonts.borrow().get(&number).cloned());
+        let cached = number
+            .as_deref()
+            .and_then(|number| self.document.fonts.borrow().get(number).cloned());
         let font = match (cached, entry.map(|entry| self.document.resolve(entry))) {
             (Some(font), _) => font,
             (None, Some(Object::Dict(dict) | Object::Stream(dict, _, _))) => {
@@ -833,7 +786,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
                     self.document
                         .fonts
                         .borrow_mut()
-                        .insert(number, Rc::clone(&font));
+                        .insert(&number, Rc::clone(&font));
                 }
                 font
             }
@@ -865,35 +818,30 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             return;
         };
         let hidden = self.hidden || self.document.hidden_layer(get(dict, "OC"));
-        let subtype = self.document.value(dict, "Subtype").and_then(Object::name);
+        let subtype = self.document.name(dict, "Subtype");
         if subtype != Some("Form") {
             if hidden || subtype != Some("Image") {
                 return;
             }
             let has_data = matches!(object, Object::Stream(_, start, end) if end > start);
-            let size = |key: &str| self.document.value(dict, key).and_then(Object::number);
-            let (area, paint) = if has_data {
-                self.image_paint(size("Width"), size("Height"))
-            } else {
-                (
-                    transform_area(self.state.ctm, [0.0, 0.0, 1.0, 1.0]),
-                    Paint::Image { scan: false },
-                )
-            };
-            self.paints.push((area, paint));
+            let [width, height] = ["Width", "Height"].map(|key| {
+                self.document
+                    .value(dict, key)
+                    .and_then(Object::number)
+                    .filter(|_| has_data)
+            });
+            self.draw_image(width, height);
             return;
         }
         if depth >= self.document.max_depth || self.forms.contains(&number) {
-            self.sink
-                .incomplete(self.site, super::Message::FormDepth.text().to_owned());
+            self.sink.note(self.site, super::Message::FormDepth);
             return;
         }
         let left = self.document.forms_left.get();
         if self.forms_drawn >= MAX_PAGE_FORMS || left == 0 {
             if !self.noted.forms {
                 self.noted.forms = true;
-                self.sink
-                    .incomplete(self.site, super::Message::FormLimit.text().to_owned());
+                self.sink.note(self.site, super::Message::FormLimit);
             }
             return;
         }
@@ -904,15 +852,8 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         };
         let matrix = self
             .document
-            .value(dict, "Matrix")
-            .and_then(Object::array)
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(|item| self.document.resolve(item).number())
-                    .collect::<Vec<f64>>()
-            })
-            .and_then(|values| <[f64; 6]>::try_from(values).ok())
+            .numbers(dict, "Matrix")
+            .try_into()
             .unwrap_or(IDENTITY);
         let inner = self
             .document

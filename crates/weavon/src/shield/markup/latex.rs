@@ -1,13 +1,13 @@
 use std::cell::Cell;
-use std::collections::HashMap;
 
 use weavon_ast::SortCold as _;
 
+use crate::shield::cache::Cache;
 use crate::shield::color::{Rgb, parse_css, parse_hex};
 use crate::shield::rules::{self, Rule};
 use crate::shield::{Sink, Site};
 
-use super::{Words, check_url, mask, visible_paragraphs};
+use super::{Search, Words, check_url, mask, visible_paragraphs};
 
 const VERBATIM: Words = Words("verbatim verbatim* Verbatim lstlisting minted alltt");
 
@@ -92,7 +92,8 @@ pub(super) fn scan(sink: &mut Sink<'_>, text: &str, base: &Site) {
         brackets: Next::new("]"),
         rows: Next::new("\\\\"),
         lines: Next::new("\n"),
-        colors: HashMap::new(),
+        search: Search::new(text),
+        colors: Cache::default(),
         page: Rgb::WHITE,
         boxes: Vec::new(),
         regions: Vec::new(),
@@ -206,7 +207,8 @@ struct Walker<'t> {
     brackets: Next,
     rows: Next,
     lines: Next,
-    colors: HashMap<&'t str, Rgb>,
+    search: Search<'t>,
+    colors: Cache<Rgb>,
     page: Rgb,
     boxes: Vec<(usize, Rgb)>,
     regions: Vec<(Region, usize, usize, (usize, usize))>,
@@ -601,17 +603,7 @@ impl<'t> Walker<'t> {
         while let (Some(_), next) = self.optional(end) {
             end = next;
         }
-        let uses = self
-            .text
-            .match_indices(name)
-            .filter(|&(found, _)| {
-                !self
-                    .bytes
-                    .get(found + name.len())
-                    .is_some_and(u8::is_ascii_alphabetic)
-            })
-            .count();
-        if uses > 1 {
+        if self.search.finds(name, 2) {
             return end;
         }
         self.push_group(Region::Hidden, at, end).unwrap_or(end)

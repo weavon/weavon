@@ -4,7 +4,7 @@ use crate::shield::color::{Rgb, Shade, parse_css};
 use crate::shield::markup::Words;
 use crate::shield::markup::css::pixels;
 use crate::shield::rules::{self, Rule};
-use crate::shield::{ShieldSeverity, Sink, Site};
+use crate::shield::{Sink, Site};
 
 use super::package::{Package, leaves, macro_part, paragraph_text, report};
 use super::style::{Look, Styles, TINY_POINTS};
@@ -186,12 +186,11 @@ impl Walker<'_, '_> {
                         || child.elements().next().is_some()
                         || !child.attrs.is_empty()
                 }) {
-                    self.sink.push(
+                    self.sink.active(
                         rules::OFFICE_MACRO,
-                        ShieldSeverity::High,
                         &self.site,
                         local,
-                        crate::shield::Message::DocumentScript.text().to_owned(),
+                        crate::shield::Message::DocumentScript,
                     );
                 }
             }

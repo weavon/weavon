@@ -8,7 +8,7 @@ use super::lex::{Dict, Object, get};
 #[derive(Default)]
 pub(super) struct Layers {
     base_hidden: bool,
-    exceptions: HashSet<u32>,
+    exceptions: HashSet<usize>,
 }
 
 impl Layers {
@@ -21,7 +21,7 @@ impl Layers {
             return Self::default();
         };
         let mut layers = Self {
-            base_hidden: document.value(config, "BaseState").and_then(Object::name) == Some("OFF"),
+            base_hidden: document.name(config, "BaseState") == Some("OFF"),
             exceptions: HashSet::new(),
         };
         for (key, hidden) in [("ON", false), ("OFF", true)] {
@@ -29,9 +29,9 @@ impl Layers {
                 for group in groups {
                     if let Object::Ref(number) = group {
                         if hidden == layers.base_hidden {
-                            layers.exceptions.remove(number);
+                            layers.exceptions.remove(&(*number as usize));
                         } else {
-                            layers.exceptions.insert(*number);
+                            layers.exceptions.insert(*number as usize);
                         }
                     }
                 }
@@ -42,7 +42,9 @@ impl Layers {
 
     fn hidden(&self, reference: &Object) -> bool {
         match reference {
-            Object::Ref(number) => self.base_hidden != self.exceptions.contains(number),
+            Object::Ref(number) => {
+                self.base_hidden != self.exceptions.contains(&(*number as usize))
+            }
             _ => self.base_hidden,
         }
     }
@@ -64,7 +66,7 @@ impl Document<'_> {
         let (Some(reference), Some(dict)) = (reference, self.resolve_dict(reference)) else {
             return false;
         };
-        if self.value(dict, "Type").and_then(Object::name) == Some("OCG") {
+        if self.name(dict, "Type") == Some("OCG") {
             return self.layers.hidden(reference);
         }
         let Some(groups) = get(dict, "OCGs") else {
@@ -78,7 +80,7 @@ impl Document<'_> {
             return false;
         }
         let mut hidden = members.iter().map(|group| self.layers.hidden(group));
-        match self.value(dict, "P").and_then(Object::name) {
+        match self.name(dict, "P") {
             Some("AllOn") => hidden.any(|off| off),
             Some("AnyOff") => !hidden.any(|off| off),
             Some("AllOff") => !hidden.all(|off| off),

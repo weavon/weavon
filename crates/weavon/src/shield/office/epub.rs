@@ -22,11 +22,9 @@ pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>) {
                 .find_map(|file| file.attr_unqualified("full-path").map(str::to_owned))
         });
     let Some(rootfile) = rootfile.filter(|name| package.has(name)) else {
-        sink.incomplete(
+        sink.note(
             &Site::part("META-INF/container.xml"),
-            crate::shield::Message::MissingEpubDocument
-                .text()
-                .to_owned(),
+            crate::shield::Message::MissingEpubDocument,
         );
         return;
     };
@@ -142,10 +140,7 @@ fn check_encryption(sink: &mut Sink<'_>, package: &mut Package<'_>) {
         }
     }
     if entries == 0 || encrypted {
-        sink.incomplete(
-            &Site::part(NAME),
-            crate::shield::Message::EncryptedEpub.text().to_owned(),
-        );
+        sink.note(&Site::part(NAME), crate::shield::Message::EncryptedEpub);
     }
 }
 

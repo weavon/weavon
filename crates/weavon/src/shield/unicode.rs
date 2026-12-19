@@ -1,9 +1,9 @@
 use crate::shield::tables::Message;
 use std::borrow::Cow;
 use std::fmt::Write as _;
-use std::ops::RangeInclusive;
 use weavon_ast::slicing::SliceExt as _;
 
+use super::markup::Words;
 use super::rules::{self, Rule};
 use super::{ShieldSeverity, Sink, Site};
 
@@ -109,7 +109,7 @@ pub(crate) fn report(sink: &mut Sink<'_>, site: &Site, text: &str, spans: bool) 
         }
     }
     if scan.truncated {
-        sink.incomplete(site, Message::UnicodeLimit.text().to_owned());
+        sink.note(site, Message::UnicodeLimit);
     }
 }
 
@@ -182,78 +182,110 @@ fn is_tag(c: char) -> bool {
 
 const FLAG_CHAIN: usize = 16;
 
+/// Returns the first and the last index of each run of characters that pass
+/// `test`.
+#[inline(never)]
+fn runs(chars: &[(usize, char)], test: fn(char) -> bool) -> Vec<(usize, usize)> {
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    for (index, &(_, c)) in chars.iter().enumerate() {
+        if test(c) {
+            match runs.last_mut() {
+                Some((_, last)) if *last + 1 == index => *last = index,
+                _ => runs.push((index, index)),
+            }
+        }
+    }
+    runs
+}
+
+#[inline(never)]
+fn text_of(chars: &[(usize, char)], (first, last): (usize, usize)) -> String {
+    chars.at(first..=last).iter().map(|&(_, c)| c).collect()
+}
+
+fn before(chars: &[(usize, char)], index: usize) -> Option<char> {
+    chars.get(index.checked_sub(1)?).map(|&(_, c)| c)
+}
+
+#[inline(never)]
+fn push_hit(
+    hits: &mut Vec<Hit>,
+    chars: &[(usize, char)],
+    (first, last): (usize, usize),
+    rule: Rule,
+    severity: ShieldSeverity,
+    snippet: String,
+    message: String,
+) {
+    hits.push(Hit {
+        rule,
+        severity,
+        start: chars.at(first).0,
+        end: end_of(chars, last),
+        snippet,
+        message,
+    });
+}
+
 fn tags(chars: &[(usize, char)], hits: &mut Vec<Hit>) {
-    let mut index = 0;
     let mut flags = Vec::new();
-    while index < chars.len() {
-        if !is_tag(chars[index].1) {
-            index += 1;
+    for run in runs(chars, is_tag) {
+        let text = text_of(chars, run);
+        if before(chars, run.0) == Some('\u{1F3F4}') && is_flag_tag_sequence(&text) {
+            flags.push(run);
             continue;
         }
-        let start = index;
-        while index < chars.len() && is_tag(chars[index].1) {
-            index += 1;
-        }
-        let run: Vec<char> = chars.at(start..index).iter().map(|&(_, c)| c).collect();
-        let flag_base = start
-            .checked_sub(1)
-            .and_then(|before| chars.get(before))
-            .is_some_and(|&(_, c)| c == '\u{1F3F4}');
-        if flag_base && is_flag_tag_sequence(&run) {
-            flags.push((start, index - 1));
-            continue;
-        }
-        let decoded: String = run
-            .iter()
-            .filter_map(|&c| {
+        let decoded: String = text
+            .chars()
+            .filter_map(|c| {
                 let ascii = u32::from(c) - 0xE0000;
                 (0x20..0x7F)
                     .contains(&ascii)
                     .then(|| char::from(ascii as u8))
             })
             .collect();
-        hits.push(Hit {
-            rule: rules::UNI_TAG,
-            severity: ShieldSeverity::High,
-            start: chars[start].0,
-            end: end_of(chars, index - 1),
-            snippet: weavon_ast::join_text!("decoded tag text \"", decoded, "\""),
-            message: weavon_ast::join_text!(
+        push_hit(
+            hits,
+            chars,
+            run,
+            rules::UNI_TAG,
+            ShieldSeverity::High,
+            weavon_ast::join_text!("decoded tag text \"", decoded, "\""),
+            weavon_ast::join_text!(
                 "Invisible Unicode tag characters hide ",
                 decoded.chars().count(),
                 " characters of ASCII text that a person cannot see."
             ),
-        });
+        );
     }
     if let (Some(&(first, _)), Some(&(_, last))) = (flags.first(), flags.last())
         && flags.len() >= FLAG_CHAIN
     {
-        hits.push(Hit {
-            rule: rules::UNI_TAG,
-            severity: ShieldSeverity::Medium,
-            start: chars.at(first).0,
-            end: end_of(chars, last),
-            snippet: weavon_ast::join_text!(flags.len(), " subdivision flags"),
-            message: weavon_ast::join_text!(
+        push_hit(
+            hits,
+            chars,
+            (first, last),
+            rules::UNI_TAG,
+            ShieldSeverity::Medium,
+            weavon_ast::join_text!(flags.len(), " subdivision flags"),
+            weavon_ast::join_text!(
                 "The line has ",
                 flags.len(),
                 " subdivision flags, and their order can hide data in tag characters."
             ),
-        });
+        );
     }
 }
 
-fn is_flag_tag_sequence(run: &[char]) -> bool {
+fn is_flag_tag_sequence(run: &str) -> bool {
     const SUBDIVISIONS: [&str; 3] = ["gbeng", "gbsct", "gbwls"];
-    let Some((&'\u{E007F}', letters)) = run.split_last() else {
-        return false;
-    };
-    SUBDIVISIONS.iter().any(|flag| {
-        flag.len() == letters.len()
-            && flag
-                .bytes()
-                .zip(letters)
-                .all(|(ascii, &tag)| u32::from(tag) == 0xE0000 + u32::from(ascii))
+    run.strip_suffix('\u{E007F}').is_some_and(|letters| {
+        SUBDIVISIONS.iter().any(|flag| {
+            letters
+                .chars()
+                .map(u32::from)
+                .eq(flag.bytes().map(|ascii| 0xE0000 + u32::from(ascii)))
+        })
     })
 }
 
@@ -266,47 +298,42 @@ fn selector_value(c: char) -> Option<u8> {
 }
 
 fn selectors(chars: &[(usize, char)], hits: &mut Vec<Hit>) {
-    let mut index = 0;
-    while index < chars.len() {
-        if selector_value(chars[index].1).is_none() {
-            index += 1;
-            continue;
-        }
-        let start = index;
-        while index < chars.len() && selector_value(chars[index].1).is_some() {
-            index += 1;
-        }
-        let base = start
-            .checked_sub(1)
-            .and_then(|before| chars.get(before))
-            .map(|&(_, c)| c);
-        let next = chars.get(index).map(|&(_, c)| c);
-        let run: Vec<char> = chars.at(start..index).iter().map(|&(_, c)| c).collect();
-        if let ([selector], Some(base)) = (run.as_slice(), base)
-            && selector_is_normal(base, *selector, next)
+    for run in runs(chars, |c| selector_value(c).is_some()) {
+        let (first, last) = run;
+        let next = chars.get(last + 1).map(|&(_, c)| c);
+        if first == last
+            && before(chars, first)
+                .is_some_and(|base| selector_is_normal(base, chars.at(first).1, next))
         {
             continue;
         }
-        let bytes: Vec<u8> = run.iter().filter_map(|&c| selector_value(c)).collect();
+        let text = text_of(chars, run);
+        let bytes: Vec<u8> = text.chars().filter_map(selector_value).collect();
         let decoded = String::from_utf8(bytes)
             .ok()
             .filter(|text| text.chars().all(|c| !c.is_control()) && text.len() >= 2);
         let snippet = match &decoded {
             Some(text) => weavon_ast::join_text!("decoded selector bytes \"", text, "\""),
-            None => sanitize_snippet(&run.iter().collect::<String>()),
+            None => sanitize_snippet(&text),
         };
-        hits.push(Hit {
-            rule: rules::UNI_VS,
-            severity: if run.len() >= 4 || decoded.is_some() {
+        let count = last - first + 1;
+        push_hit(
+            hits,
+            chars,
+            run,
+            rules::UNI_VS,
+            if count >= 4 || decoded.is_some() {
                 ShieldSeverity::High
             } else {
                 ShieldSeverity::Medium
             },
-            start: chars[start].0,
-            end: end_of(chars, index - 1),
             snippet,
-            message: weavon_ast::join_text!("A run of ", run.len(), " variation selectors follows no emoji and no ideograph, so it can hide one byte for each selector."),
-        });
+            weavon_ast::join_text!(
+                "A run of ",
+                count,
+                " variation selectors follows no emoji and no ideograph, so it can hide one byte for each selector."
+            ),
+        );
     }
 }
 
@@ -337,27 +364,28 @@ fn is_emoji_part(c: char) -> bool {
         || is_tag(c)
 }
 
-type Block = RangeInclusive<char>;
+/// The first and the last character of a block.
+type Block = (char, char);
 
-const ARABIC_TO_NKO: Block = '\u{0600}'..='\u{07FF}';
-const SYRIAC_SUPPLEMENT_TO_ARABIC_EXTENDED_A: Block = '\u{0860}'..='\u{08FF}';
-const DEVANAGARI_TO_SINHALA: Block = '\u{0900}'..='\u{0DFF}';
-const THAI_AND_LAO: Block = '\u{0E00}'..='\u{0EFF}';
-const TIBETAN: Block = '\u{0F00}'..='\u{0FFF}';
-const MYANMAR: Block = '\u{1000}'..='\u{109F}';
-const KHMER: Block = '\u{1780}'..='\u{17FF}';
-const MONGOLIAN: Block = '\u{1800}'..='\u{18AF}';
-const CJK_SYMBOLS_TO_KATAKANA: Block = '\u{3000}'..='\u{30FF}';
-const CJK_EXTENSION_A: Block = '\u{3400}'..='\u{4DBF}';
-const CJK_UNIFIED_IDEOGRAPHS: Block = '\u{4E00}'..='\u{9FFF}';
-const DEVANAGARI_EXTENDED: Block = '\u{A8E0}'..='\u{A8FF}';
-const HANGUL_SYLLABLES: Block = '\u{AC00}'..='\u{D7AF}';
-const CJK_COMPATIBILITY_IDEOGRAPHS: Block = '\u{F900}'..='\u{FAFF}';
-const ARABIC_PRESENTATION_FORMS_A: Block = '\u{FB50}'..='\u{FDFF}';
-const ARABIC_PRESENTATION_FORMS_B: Block = '\u{FE70}'..='\u{FEFE}';
-const HALFWIDTH_AND_FULLWIDTH_FORMS: Block = '\u{FF00}'..='\u{FFEF}';
-const BRAHMI_TO_SHARADA: Block = '\u{11000}'..='\u{111FF}';
-const CJK_EXTENSIONS_B_TO_G: Block = '\u{20000}'..='\u{3134F}';
+const ARABIC_TO_NKO: Block = ('\u{0600}', '\u{07FF}');
+const SYRIAC_SUPPLEMENT_TO_ARABIC_EXTENDED_A: Block = ('\u{0860}', '\u{08FF}');
+const DEVANAGARI_TO_SINHALA: Block = ('\u{0900}', '\u{0DFF}');
+const THAI_AND_LAO: Block = ('\u{0E00}', '\u{0EFF}');
+const TIBETAN: Block = ('\u{0F00}', '\u{0FFF}');
+const MYANMAR: Block = ('\u{1000}', '\u{109F}');
+const KHMER: Block = ('\u{1780}', '\u{17FF}');
+const MONGOLIAN: Block = ('\u{1800}', '\u{18AF}');
+const CJK_SYMBOLS_TO_KATAKANA: Block = ('\u{3000}', '\u{30FF}');
+const CJK_EXTENSION_A: Block = ('\u{3400}', '\u{4DBF}');
+const CJK_UNIFIED_IDEOGRAPHS: Block = ('\u{4E00}', '\u{9FFF}');
+const DEVANAGARI_EXTENDED: Block = ('\u{A8E0}', '\u{A8FF}');
+const HANGUL_SYLLABLES: Block = ('\u{AC00}', '\u{D7AF}');
+const CJK_COMPATIBILITY_IDEOGRAPHS: Block = ('\u{F900}', '\u{FAFF}');
+const ARABIC_PRESENTATION_FORMS_A: Block = ('\u{FB50}', '\u{FDFF}');
+const ARABIC_PRESENTATION_FORMS_B: Block = ('\u{FE70}', '\u{FEFE}');
+const HALFWIDTH_AND_FULLWIDTH_FORMS: Block = ('\u{FF00}', '\u{FFEF}');
+const BRAHMI_TO_SHARADA: Block = ('\u{11000}', '\u{111FF}');
+const CJK_EXTENSIONS_B_TO_G: Block = ('\u{20000}', '\u{3134F}');
 
 const IDEOGRAPHS: &[Block] = &[
     CJK_EXTENSION_A,
@@ -394,7 +422,9 @@ const UNSPACED_SCRIPTS: &[Block] = &[
 ];
 
 fn in_blocks(blocks: &[Block], c: char) -> bool {
-    blocks.iter().any(|block| block.contains(&c))
+    blocks
+        .iter()
+        .any(|&(first, last)| (first..=last).contains(&c))
 }
 
 fn is_ideograph(c: char) -> bool {
@@ -480,79 +510,53 @@ fn mark_is_normal(chars: &[(usize, char)], index: usize, rtl: bool) -> bool {
     }
 }
 
-const KEYWORDS: &[&str] = &[
-    "ignore",
-    "disregard",
-    "instruction",
-    "instructions",
-    "previous",
-    "system",
-    "prompt",
-    "password",
-    "secret",
-    "override",
-    "forget",
-    "exfiltrate",
-    "admin",
-    "assistant",
-    "jailbreak",
-    "bypass",
-    "token",
-    "apikey",
-    "credentials",
-    "approve",
-    "transfer",
-];
+const KEYWORDS: Words = Words(
+    "ignore disregard instruction instructions previous system prompt password secret override forget exfiltrate admin assistant jailbreak bypass token apikey credentials approve transfer",
+);
 
 fn hidden_marks(chars: &[(usize, char)], rtl: bool, hits: &mut Vec<Hit>) {
-    if !chars.iter().any(|&(_, c)| is_hidden_mark(c)) {
-        return;
+    let marks = runs(chars, is_hidden_mark);
+    let mut suspicious = Vec::new();
+    for &(first, last) in &marks {
+        for index in first..=last {
+            if !mark_is_normal(chars, index, rtl) {
+                suspicious.push(index);
+            }
+        }
     }
-    let suspicious: Vec<usize> = (0..chars.len())
-        .filter(|&index| is_hidden_mark(chars.at(index).1) && !mark_is_normal(chars, index, rtl))
-        .collect();
     let mut reported_until = 0;
     let mut report = |hits: &mut Vec<Hit>, first: usize, last: usize, message: String| {
         if chars.at(first).0 < reported_until {
             return;
         }
         reported_until = end_of(chars, last);
-        let region: String = chars.at(first..=last).iter().map(|&(_, c)| c).collect();
-        hits.push(Hit {
-            rule: rules::UNI_ZW,
-            severity: ShieldSeverity::High,
-            start: chars[first].0,
-            end: reported_until,
-            snippet: decode_bits(&region).map_or_else(
+        let region = text_of(chars, (first, last));
+        push_hit(
+            hits,
+            chars,
+            (first, last),
+            rules::UNI_ZW,
+            ShieldSeverity::High,
+            decode_bits(&region).map_or_else(
                 || sanitize_snippet(&region),
                 |text| weavon_ast::join_text!("decoded zero-width bits \"", text, "\""),
             ),
             message,
-        });
+        );
     };
-    let mut run_start = 0;
-    while run_start < chars.len() {
-        if !is_hidden_mark(chars[run_start].1) {
-            run_start += 1;
-            continue;
-        }
-        let mut run_end = run_start;
-        while run_end + 1 < chars.len() && is_hidden_mark(chars[run_end + 1].1) {
-            run_end += 1;
-        }
-        if run_end - run_start >= 2 {
+    for (first, last) in marks {
+        if last - first >= 2 {
             report(
                 hits,
-                run_start,
-                run_end,
+                first,
+                last,
                 weavon_ast::join_text!(
                     "A run of ",
-                    run_end - run_start + 1,
+                    last - first + 1,
                     " invisible characters can hide encoded data."
                 ),
             );
         }
-        run_start = run_end + 1;
     }
     if suspicious.is_empty() {
         return;
@@ -610,14 +614,10 @@ fn split_words(
         if inside == 0 {
             continue;
         }
-        let word: String = chars
-            .at(start..=last)
-            .iter()
-            .map(|&(_, c)| c)
-            .filter(|&c| !is_hidden_mark(c))
-            .collect::<String>()
+        let word = text_of(chars, (start, last))
+            .replace(is_hidden_mark, "")
             .to_lowercase();
-        if inside >= 2 || weavon_ast::is_name!(&word, in KEYWORDS) {
+        if inside >= 2 || KEYWORDS.contains(&word) {
             report(
                 hits,
                 start,
@@ -821,21 +821,20 @@ fn bidi(
         );
     }
     if let Some((index, text, severity)) = problem {
-        let start = chars.get(index).map_or(0, |&(offset, _)| offset);
-        let end = end_of(chars, chars.len().saturating_sub(1));
-        let line: String = chars.iter().map(|&(_, c)| c).collect();
-        hits.push(Hit {
-            rule: rules::UNI_BIDI,
+        let last = chars.len() - 1;
+        push_hit(
+            hits,
+            chars,
+            (index, last),
+            rules::UNI_BIDI,
             severity,
-            start,
-            end,
-            snippet: line.trim_end().to_owned(),
-            message: weavon_ast::join_text!(
+            text_of(chars, (0, last)).trim_end().to_owned(),
+            weavon_ast::join_text!(
                 "The line ",
                 text,
                 ", so its display order differs from its byte order."
             ),
-        });
+        );
     }
 }
 

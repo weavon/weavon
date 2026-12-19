@@ -191,18 +191,22 @@ fn tag_name(text: &str) -> String {
     text.get(..end).unwrap_or("").to_ascii_lowercase()
 }
 
+/// Returns the first position from `at` whose byte does not pass `test`.
+#[inline(never)]
+fn skip(bytes: &[u8], mut at: usize, test: fn(u8) -> bool) -> usize {
+    while bytes.get(at).is_some_and(|&byte| test(byte)) {
+        at += 1;
+    }
+    at
+}
+
 fn parse_tag(text: &str, start: usize) -> Tag<'_> {
     let bytes = text.as_bytes();
     let name = tag_name(text.get(start + 1..).unwrap_or(""));
     let mut at = start + 1 + name.len();
     let mut attributes = Vec::new();
     loop {
-        while bytes
-            .get(at)
-            .is_some_and(|b| b.is_ascii_whitespace() || *b == b'/')
-        {
-            at += 1;
-        }
+        at = skip(bytes, at, |b| b.is_ascii_whitespace() || b == b'/');
         match bytes.get(at) {
             None => break,
             Some(b'>') => {
@@ -212,22 +216,14 @@ fn parse_tag(text: &str, start: usize) -> Tag<'_> {
             Some(_) => {}
         }
         let name_start = at;
-        while bytes
-            .get(at)
-            .is_some_and(|b| !b.is_ascii_whitespace() && !matches!(b, b'=' | b'>' | b'/'))
-        {
-            at += 1;
-        }
+        at = skip(bytes, at, |b| {
+            !b.is_ascii_whitespace() && !matches!(b, b'=' | b'>' | b'/')
+        });
         let attribute_name = text.get(name_start..at).unwrap_or("").to_ascii_lowercase();
-        while bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
-            at += 1;
-        }
+        at = skip(bytes, at, |b| b.is_ascii_whitespace());
         let mut value = ("", at);
         if bytes.get(at) == Some(&b'=') {
-            at += 1;
-            while bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
-                at += 1;
-            }
+            at = skip(bytes, at + 1, |b| b.is_ascii_whitespace());
             match bytes.get(at) {
                 Some(&quote @ (b'"' | b'\'')) => {
                     let value_start = at + 1;
@@ -240,12 +236,7 @@ fn parse_tag(text: &str, start: usize) -> Tag<'_> {
                 }
                 _ => {
                     let value_start = at;
-                    while bytes
-                        .get(at)
-                        .is_some_and(|b| !b.is_ascii_whitespace() && *b != b'>')
-                    {
-                        at += 1;
-                    }
+                    at = skip(bytes, at, |b| !b.is_ascii_whitespace() && b != b'>');
                     value = (text.get(value_start..at).unwrap_or(""), value_start);
                 }
             }
@@ -398,12 +389,11 @@ impl Walker<'_, '_, '_> {
     }
 
     fn active_script(&mut self, start: usize, end: usize, snippet: &str) {
-        self.sink.push(
+        self.sink.active(
             rules::HTML_ACTIVE,
-            ShieldSeverity::High,
             &self.base.sub(start, end),
             snippet,
-            crate::shield::Message::PageScript.text().to_owned(),
+            crate::shield::Message::PageScript,
         );
     }
 
@@ -538,9 +528,12 @@ impl Walker<'_, '_, '_> {
                     ShieldSeverity::High,
                     &site,
                     attribute.value,
-                    format!(
-                        "The {name} attribute of the <{}> element runs a script.",
-                        tag.name
+                    weavon_ast::join_text!(
+                        "The ",
+                        name,
+                        " attribute of the <",
+                        tag.name.as_str(),
+                        "> element runs a script."
                     ),
                 );
             }
@@ -569,7 +562,8 @@ impl Walker<'_, '_, '_> {
             "href" => matches!(tag.name.as_str(), "link" | "image"),
             _ => matches!(name, "background" | "poster"),
         };
-        let owner = format!("{name} attribute of the <{}> element", tag.name);
+        let owner =
+            weavon_ast::join_text!(name, " attribute of the <", tag.name.as_str(), "> element");
         check_url(self.sink, site, url, &owner, loads);
     }
 }

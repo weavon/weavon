@@ -221,13 +221,11 @@ pub(super) fn scan(
     workbook: &XmlElement,
 ) {
     let formats = first_part(sink, package, main, "styles", "xl/styles.xml")
-        .and_then(|name| package.xml(sink, &name))
-        .map(|root| formats(&root))
+        .map(|(_, root)| formats(&root))
         .unwrap_or_default();
     let shared: Vec<Vec<Run>> =
         first_part(sink, package, main, "sharedStrings", "xl/sharedStrings.xml")
-            .and_then(|name| package.xml(sink, &name))
-            .map(|root| root.children_local("si").map(runs).collect())
+            .map(|(_, root)| root.children_local("si").map(runs).collect())
             .unwrap_or_default();
     let relationships = package.relationships(sink, main);
     if let Some(names) = workbook.child_local("definedNames") {

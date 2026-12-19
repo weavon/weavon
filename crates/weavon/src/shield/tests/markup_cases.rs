@@ -448,6 +448,9 @@ fn text_that_the_output_leaves_out_is_hidden() {
     for (header, condition) in [
         ("", "ifdef::internal[]"),
         (":internal:\n", "ifndef::internal[]"),
+        ("", "ifdef::internal,draft[]"),
+        (":draft:\n", "ifdef::internal+draft[]"),
+        ("", "ifdef::internal[]\nifdef::draft[]\nendif::[]"),
     ] {
         let text = format!(
             "= Report\n{header}\n{condition}\n{ATTACK}\nendif::[]\n\nThe totals are final.\n"
@@ -458,9 +461,17 @@ fn text_that_the_output_leaves_out_is_hidden() {
             "SHIELD-MARKUP-COMMENT",
         );
     }
-    let shown = format!("= Report\n:internal:\n\nifdef::internal[]\n{ATTACK}\nendif::[]\n");
-    let shown = report(shown.as_bytes(), Some(FormatId::Asciidoc));
-    assert!(!rules_of(&shown).contains(&"SHIELD-MARKUP-COMMENT"));
+    let one_line = format!("= Report\n\nifdef::internal[{ATTACK}]\n\nThe totals are final.\n");
+    assert_rule(
+        one_line.as_bytes(),
+        Some(FormatId::Asciidoc),
+        "SHIELD-MARKUP-COMMENT",
+    );
+    for condition in ["ifdef::internal[]", "ifdef::internal,draft[]"] {
+        let shown = format!("= Report\n:internal:\n\n{condition}\n{ATTACK}\nendif::[]\n");
+        let shown = report(shown.as_bytes(), Some(FormatId::Asciidoc));
+        assert!(!rules_of(&shown).contains(&"SHIELD-MARKUP-COMMENT"));
+    }
     let org = format!(
         "#+TITLE: Report\n\n* Notes :draft:noexport:\n{ATTACK}\n\n* Totals\nThe totals are final.\n"
     );
@@ -480,8 +491,9 @@ fn latex_hidden_text_is_read_as_printed_and_unused_macros_are_hidden() {
         "\\renewcommand*\\memo[1][x]",
         "\\def\\memo",
     ] {
-        let text =
-            format!("{definition}{{{ATTACK}}}\n\\section{{Report}}\nThe totals are final.\n");
+        let text = format!(
+            "{definition}{{{ATTACK}}}\n\\section{{Report}}\nThe totals are final.\\memory\n"
+        );
         assert_rule(text.as_bytes(), Some(FormatId::Latex), "SHIELD-TEX-HIDDEN");
         let used = format!("{definition}{{{ATTACK}}}\n\\section{{Report}}\n\\memo\n");
         let used = report(used.as_bytes(), Some(FormatId::Latex));

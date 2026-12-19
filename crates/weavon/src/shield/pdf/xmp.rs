@@ -10,7 +10,7 @@ pub(super) fn scan_metadata(document: &Document<'_>, sink: &mut Sink<'_>, depth:
     let mut files: Vec<(u32, &Object)> = Vec::new();
     let mut xfas: Vec<(u32, &Object)> = Vec::new();
     for (number, object, dict) in document.dictionaries() {
-        match document.value(dict, "Type").and_then(Object::name) {
+        match document.name(dict, "Type") {
             Some("Metadata") if matches!(object, Object::Stream(..)) => {
                 let site = super::object_site(number);
                 if let Some(data) = document.stream_data(sink, object, &site) {
@@ -40,7 +40,7 @@ pub(super) fn scan_metadata(document: &Document<'_>, sink: &mut Sink<'_>, depth:
     let mut seen = HashSet::new();
     for (number, object) in xfas {
         if let Object::Stream(_, start, _) = object
-            && seen.insert((number as usize, *start))
+            && seen.insert(*start)
         {
             xfa_stream(document, sink, number, object);
         }
@@ -48,7 +48,7 @@ pub(super) fn scan_metadata(document: &Document<'_>, sink: &mut Sink<'_>, depth:
     seen.clear();
     for (number, object) in files {
         if let Object::Stream(_, start, _) = object
-            && seen.insert((number as usize, *start))
+            && seen.insert(*start)
         {
             embedded_file(document, sink, number, object, depth);
         }
@@ -90,9 +90,9 @@ fn collect_xfa<'b>(
         _ => missing = true,
     }
     if missing {
-        sink.incomplete(
+        sink.note(
             &super::object_site(owner),
-            crate::shield::Message::XfaStream.text().to_owned(),
+            crate::shield::Message::XfaStream,
         );
     }
 }
@@ -110,7 +110,7 @@ fn xfa_stream(document: &Document<'_>, sink: &mut Sink<'_>, number: u32, object:
         .filter(|text| !text.contains('\0'));
     match text {
         Some(text) => markup::scan(sink, text, TextKind::Html, &site),
-        None => sink.incomplete(&site, crate::shield::Message::XfaBinary.text().to_owned()),
+        None => sink.note(&site, crate::shield::Message::XfaBinary),
     }
 }
 
@@ -129,7 +129,7 @@ fn embedded_file(
         if depth < MAX_EMBEDDED_DEPTH {
             scan_depth(sink, &data, depth + 1, None);
         } else {
-            sink.incomplete(&site, crate::shield::Message::PdfDepth.text().to_owned());
+            sink.note(&site, crate::shield::Message::PdfDepth);
         }
         return;
     }
@@ -137,10 +137,7 @@ fn embedded_file(
         if depth < MAX_EMBEDDED_DEPTH {
             office::scan(sink, &data);
         } else {
-            sink.incomplete(
-                &site,
-                crate::shield::Message::ArchiveDepth.text().to_owned(),
-            );
+            sink.note(&site, crate::shield::Message::ArchiveDepth);
         }
         return;
     }
@@ -156,10 +153,7 @@ fn embedded_file(
             };
             markup::scan(sink, text, kind, &hidden_site);
         }
-        None => sink.incomplete(
-            &site,
-            crate::shield::Message::UnreadAttachment.text().to_owned(),
-        ),
+        None => sink.note(&site, crate::shield::Message::UnreadAttachment),
     }
 }
 
