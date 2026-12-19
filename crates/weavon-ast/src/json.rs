@@ -79,6 +79,7 @@ impl JsonError {
     pub(super) fn from_parse(error: ParseError) -> JsonError {
         match error {
             ParseError::Syntax(message) => JsonError::syntax(message),
+            ParseError::BadString => JsonError::syntax(parse::INVALID_STRING.to_owned()),
             ParseError::TooDeep => JsonError {
                 message: "the document is nested too deeply".to_owned(),
                 kind: JsonErrorKind::TooDeep,
@@ -87,6 +88,15 @@ impl JsonError {
                 message: "The JSON request has too many values.".to_owned(),
                 kind: JsonErrorKind::TooManyValues,
             },
+        }
+    }
+
+    /// Like [`JsonError::from_parse`], for JSON that is not Pandoc input. A bad
+    /// string gets a plain message in place of the Haskell text of Pandoc.
+    pub(super) fn from_bounded_parse(error: ParseError) -> JsonError {
+        match error {
+            ParseError::BadString => JsonError::syntax("a JSON string has a bad escape".to_owned()),
+            other => JsonError::from_parse(other),
         }
     }
 

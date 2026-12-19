@@ -88,7 +88,7 @@ impl<'a> Tape<'a> {
             .map_err(|error| super::JsonError::syntax(error.to_string()))?;
         let initial_cap = (input.len().min(32 * 1024) / 4).min(max_values.min(4096));
         let (tape, end) = parse_with_options(text, BOUNDED_MAX_DEPTH, max_values, initial_cap)
-            .map_err(super::JsonError::from_parse)?;
+            .map_err(super::JsonError::from_bounded_parse)?;
         super::check_rest(text, end)?;
         Ok(tape)
     }
@@ -108,7 +108,7 @@ impl<'a> Tape<'a> {
             .map_err(|error| super::JsonError::syntax(error.to_string()))?;
         let initial_cap = (input.len().min(32 * 1024) / 8).min(max_values.min(4096));
         parse_with_options(text, BOUNDED_MAX_DEPTH, max_values, initial_cap)
-            .map_err(super::JsonError::from_parse)
+            .map_err(super::JsonError::from_bounded_parse)
     }
 }
 
@@ -327,13 +327,15 @@ impl<'t> Iterator for Entries<'t> {
 pub(crate) enum ParseError {
     /// The text is not valid JSON. The message is the text of `aeson`.
     Syntax(String),
+    /// A string has a bad escape or an unpaired surrogate.
+    BadString,
     /// The text has more levels of arrays and objects than the limit.
     TooDeep,
     /// The text has more JSON values than the configured limit.
     TooManyValues,
 }
 
-const INVALID_STRING: &str =
+pub(super) const INVALID_STRING: &str =
     "Cannot decode input: Data.Text.Internal.Encoding.decodeUtf8: Invalid UTF-8 stream";
 
 /// The number of input bytes that a message about unexpected input shows.
@@ -699,7 +701,7 @@ fn number_error(byte: Option<u8>, in_exponent: bool) -> ParseError {
 }
 
 fn invalid_string() -> ParseError {
-    ParseError::Syntax(INVALID_STRING.to_owned())
+    ParseError::BadString
 }
 
 fn unreachable_frame<T>() -> Result<T, ParseError> {
@@ -715,6 +717,7 @@ mod tests {
     fn syntax(text: &str) -> String {
         match parse(text, 100) {
             Err(ParseError::Syntax(message)) => message,
+            Err(ParseError::BadString) => INVALID_STRING.to_owned(),
             Err(other) => format!("{other:?}"),
             Ok(_) => "no error".to_owned(),
         }
@@ -854,6 +857,19 @@ mod tests {
             tape.root().kind(),
             Kind::String("\u{1f600}\u{8}\u{c}\n\r\t\"\\\u{0}")
         );
+    }
+
+    #[test]
+    fn only_the_pandoc_parser_names_a_bad_string_in_haskell_words() {
+        for text in [r#"["\ud83d"]"#, r#"["\q"]"#] {
+            let compat = super::super::parse_value(text, 4).unwrap_err();
+            assert_eq!(compat.to_string(), INVALID_STRING);
+            let plain = "a JSON string has a bad escape";
+            let bounded = Tape::parse_with_max_values(text.as_bytes(), 8).unwrap_err();
+            assert_eq!(bounded.to_string(), plain);
+            let prefix = Tape::parse_prefix_with_max_values(text.as_bytes(), 8).unwrap_err();
+            assert_eq!(prefix.to_string(), plain);
+        }
     }
 
     #[test]

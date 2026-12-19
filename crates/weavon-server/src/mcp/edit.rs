@@ -100,6 +100,7 @@ impl McpServer {
             }
             (parsed.ok(), 0..text.len())
         };
+        let scope = a.str("address").unwrap_or(path);
         let selection = text
             .get(range.clone())
             .ok_or_else(|| ToolError::option("The source range is invalid."))?;
@@ -107,10 +108,10 @@ impl McpServer {
             0 => {
                 return Err(ToolError::new(
                     "E_NO_MATCH",
-                    weavon_data::concat2(path, " does not hold `old`"),
+                    weavon_data::concat2(scope, " does not hold `old`"),
                 ));
             }
-            count if count > 1 && !replace_all => return Err(ambiguous(path, count)),
+            count if count > 1 && !replace_all => return Err(ambiguous(scope, count)),
             count => count,
         };
         let (max_input, max_output) = (cx.limits.max_input_size, cx.limits.max_output_size);
@@ -461,11 +462,11 @@ fn edited_name(path: &str) -> String {
 
 #[cold]
 #[inline(never)]
-fn ambiguous(path: &str, count: usize) -> ToolError {
+fn ambiguous(scope: &str, count: usize) -> ToolError {
     ToolError::new(
         "E_AMBIGUOUS",
         weavon_ast::join_text!(
-            path,
+            scope,
             " holds `old` ",
             count,
             " times; give more text in `old`, or set `replace_all`"
@@ -632,6 +633,36 @@ mod tests {
             std::fs::read_to_string(root.join("a.md")).unwrap(),
             original
         );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_block_edit_names_the_block_where_old_is_missing_or_repeated() {
+        let root = temp_root("edit-block-miss");
+        std::fs::write(root.join("e.md"), "# A\n\nbeta\n\ngamma gamma\n\ndelta\n").unwrap();
+        let server = writer(&root);
+        let (_, read) = structured(&server, "read", json!({"address":"e.md#b3"}));
+        let rev = &read["revision"];
+        let edit = |old: &str| {
+            let args = json!({"path":"e.md","address":"e.md#b3","expect_sha256":rev["source_sha256"],
+                "analysis_id":rev["analysis_id"],"old":old,"new":"x"});
+            let (failed, result) = structured(&server, "edit", args);
+            assert!(failed, "{result}");
+            let (code, message) = refusal(&result);
+            (code.to_owned(), message.to_owned())
+        };
+        assert_eq!(
+            edit("beta"),
+            ("E_NO_MATCH".into(), "e.md#b3 does not hold `old`".into())
+        );
+        assert_eq!(
+            edit("gamma"),
+            (
+                "E_AMBIGUOUS".into(),
+                "e.md#b3 holds `old` 2 times; give more text in `old`, or set `replace_all`".into()
+            )
+        );
+        assert_eq!(names(&root), ["e.md"]);
         std::fs::remove_dir_all(&root).unwrap();
     }
 

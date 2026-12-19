@@ -404,11 +404,11 @@ jobs:
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
-      # The module and licence files are added only in this job, so the
-      # repository does not hold build outputs or duplicate notice files.
-      - name: Add the module and licence files to the package
+      # The licence files are added only in this job, so the repository does
+      # not hold duplicate notice files. package.json already lists the module.
+      - name: Add the licence files to the package
         working-directory: bindings/node
-        run: npm pkg set 'files[]=weavon_wasm.wasm' 'files[]=LICENSE-MIT' 'files[]=LICENSE-APACHE' 'files[]=THIRD_PARTY_NOTICES.md' 'files[]=third_party/licences'
+        run: npm pkg set 'files[]=LICENSE-MIT' 'files[]=LICENSE-APACHE' 'files[]=THIRD_PARTY_NOTICES.md' 'files[]=third_party/licences'
       # The gate tests the package with the packaged module and checks the packed files.
       - name: Run the unified npm gate
         env:
