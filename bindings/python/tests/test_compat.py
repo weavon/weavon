@@ -383,8 +383,9 @@ class ConvertFileTest(CompatTestCase):
 
     def test_the_extension_table_is_the_table_of_the_command_line(self) -> None:
         source = Path(__file__).resolve().parents[3] / "crates/weavon/src/formats.rs"
-        block = source.read_text(encoding="utf-8").split("const EXTENSION_FORMATS")[1].split("];")[0]
-        rows = {f".{ext}": name for ext, name in re.findall(r'\("([^"]+)", "([^"]+)"\)', block)}
+        text = source.read_text(encoding="utf-8").split('const EXTENSION_FORMATS: &str = "')[1].split('";')[0]
+        entries = re.sub(r"\\\n\s*", "", text).split(" ")
+        rows = {f".{ext}": name or ext for ext, _, name in (entry.partition("=") for entry in entries)}
         self.assertEqual(pypandoc._EXTENSION_FORMATS, rows)
 
     def test_a_format_with_no_reader_is_refused_by_name(self) -> None:
