@@ -179,3 +179,41 @@ fn bad_topic_is_a_usage_error() -> Result {
     assert!(error.get("address").is_some_and(Value::is_null));
     Ok(())
 }
+
+#[test]
+fn each_command_gives_json_help_after_its_name() -> Result {
+    let root = help(&["--help", "--json"])?;
+    for command in root["commands"].as_array().ok_or("commands")? {
+        let name = command["name"].as_str().ok_or("name")?;
+        let entry = serde_json::json!([command]);
+        for args in [
+            [name, "--help", "--json"],
+            ["--json", name, "--help"],
+            [name, "-h", "--json"],
+        ] {
+            assert_eq!(help(&args)?["commands"], entry, "{args:?}");
+        }
+    }
+    let check = help(&["help", "check", "--json"])?["commands"].clone();
+    for alias in ["preflight", "scan"] {
+        assert_eq!(help(&[alias, "--help", "--json"])?["commands"], check);
+        assert_eq!(help(&["help", alias, "--json"])?["commands"], check);
+    }
+    let edit = help(&["edit", "--help", "--json"])?;
+    assert_eq!(edit["commands"][0]["name"], "edit");
+    let mut flags = vec![
+        ("extract", "--format"),
+        ("redact", "--case-insensitive"),
+        ("setup", "--as-pandoc"),
+        ("setup", "--unlink"),
+    ];
+    if cfg!(feature = "server") {
+        flags.push(("server", "--bind"));
+    }
+    for (name, flag) in flags {
+        let options = help(&["help", name, "--json"])?["commands"][0]["options"].clone();
+        let options = options.as_array().ok_or("options")?;
+        assert!(options.iter().any(|option| option == flag), "{name} {flag}");
+    }
+    Ok(())
+}
