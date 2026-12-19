@@ -425,23 +425,20 @@ impl McpServer {
     }
 }
 
-/// Returns `true` for an MCP request id: a string or a JSON integer.
+/// MCP permits a string or an integer as a request id.
 fn request_id(id: JsonValue<'_>) -> bool {
     id.is_string()
         || id
             .as_number_str()
-            .is_some_and(|number| !number.contains(['.', 'e', 'E']))
+            .is_some_and(|number| number.bytes().all(|b| b.is_ascii_digit() || b == b'-'))
 }
 
-/// Returns `true` when an object in `value` has a key more than one time.
 fn repeats_a_key(value: JsonValue<'_>) -> bool {
-    let mut keys: Vec<&str> = value.entries().map(|(key, _)| key).collect();
-    keys.sort_unstable();
-    keys.windows(2).any(|pair| pair[0] == pair[1])
+    let mut keys = std::collections::HashSet::new();
+    value.items().any(repeats_a_key)
         || value
-            .items()
-            .chain(value.entries().map(|(_, item)| item))
-            .any(repeats_a_key)
+            .entries()
+            .any(|(key, item)| !keys.insert(key) || repeats_a_key(item))
 }
 
 fn initialize(version: ProtocolVersion) -> String {
@@ -729,7 +726,7 @@ mod tests {
         ] {
             assert_eq!(
                 reply(&server, message),
-                json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "a JSON string has a bad escape or an unpaired surrogate"}})
+                json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "a JSON string has a bad escape"}})
             );
         }
         let bytes = reply(

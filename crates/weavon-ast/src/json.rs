@@ -95,9 +95,7 @@ impl JsonError {
     /// string gets a plain message in place of the Haskell text of Pandoc.
     pub(super) fn from_bounded_parse(error: ParseError) -> JsonError {
         match error {
-            ParseError::BadString => JsonError::syntax(
-                "a JSON string has a bad escape or an unpaired surrogate".to_owned(),
-            ),
+            ParseError::BadString => JsonError::syntax("a JSON string has a bad escape".to_owned()),
             other => JsonError::from_parse(other),
         }
     }

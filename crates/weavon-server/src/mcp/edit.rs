@@ -76,7 +76,7 @@ impl McpServer {
         let target = self.target(path, &destination, cx)?;
         let replace_all = a.flag("replace_all");
         let parsed = parse_bytes(Some(path), &bytes, a, cx);
-        let (parsed, range, scope) = if let Some(address) = a.str("address") {
+        let (parsed, range) = if let Some(address) = a.str("address") {
             if expected.is_none() {
                 return Err(ToolError::option("`address` needs `expect_sha256`"));
             }
@@ -93,15 +93,14 @@ impl McpServer {
             let range = doc
                 .block_range(index)
                 .ok_or_else(|| ToolError::option("This block has no source range."))?;
-            let scope = doc.address(index);
-            (Some(doc), raw_range(text, range), scope)
+            (Some(doc), raw_range(text, range))
         } else {
             if a.str("analysis_id").is_some() {
                 return Err(ToolError::option("`analysis_id` needs `address`"));
             }
-            (parsed.ok(), 0..text.len(), None)
+            (parsed.ok(), 0..text.len())
         };
-        let scope = scope.as_deref().unwrap_or(path);
+        let scope = a.str("address").unwrap_or(path);
         let selection = text
             .get(range.clone())
             .ok_or_else(|| ToolError::option("The source range is invalid."))?;

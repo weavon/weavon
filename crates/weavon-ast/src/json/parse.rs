@@ -864,7 +864,7 @@ mod tests {
         for text in [r#"["\ud83d"]"#, r#"["\q"]"#] {
             let compat = super::super::parse_value(text, 4).unwrap_err();
             assert_eq!(compat.to_string(), INVALID_STRING);
-            let plain = "a JSON string has a bad escape or an unpaired surrogate";
+            let plain = "a JSON string has a bad escape";
             let bounded = Tape::parse_with_max_values(text.as_bytes(), 8).unwrap_err();
             assert_eq!(bounded.to_string(), plain);
             let prefix = Tape::parse_prefix_with_max_values(text.as_bytes(), 8).unwrap_err();
