@@ -15,7 +15,7 @@ use crate::overlay::{Overlay, collect_refs};
 use crate::page_edit::{content_refs, join_content};
 use crate::redact::pattern::{self, Pattern};
 use crate::redact::walk::{Fonts, Glyph, Mark, reading_order, walk};
-use crate::redact::{RedactTarget, is_image};
+use crate::redact::{RedactTarget, glyph_data, is_image};
 use crate::repair;
 use crate::text;
 use crate::xref::XrefEntry;
@@ -143,6 +143,7 @@ pub fn verify_redaction(
         leaks: BTreeSet::new(),
         unchecked: BTreeSet::new(),
         reachable: None,
+        glyph_data: BTreeSet::new(),
         fonts: Fonts::default(),
         page: 0,
     };
@@ -214,6 +215,7 @@ struct Check<'p> {
     leaks: BTreeSet<RedactionLeak>,
     unchecked: BTreeSet<ObjRef>,
     reachable: Option<BTreeSet<ObjRef>>,
+    glyph_data: BTreeSet<ObjRef>,
     fonts: Fonts,
     page: usize,
 }
@@ -293,6 +295,9 @@ impl Check<'_> {
             self.unchecked.insert(r);
             return Ok(());
         }
+        if current && self.glyph_data(doc)?.contains(&r) {
+            return Ok(());
+        }
         let data = match doc.decode_stream(stream) {
             Ok(data) => data,
             Err(error @ (CosError::Cancelled | CosError::Timeout | CosError::Io(_))) => {
@@ -336,7 +341,9 @@ impl Check<'_> {
 
     fn reachable(&mut self, doc: &CosDoc<'_>) -> Result<&BTreeSet<ObjRef>> {
         if self.reachable.is_none() {
-            let mut found = skip_damage(Overlay::new(doc).reachable())?.unwrap_or_default();
+            let overlay = Overlay::new(doc);
+            let mut found = skip_damage(overlay.reachable())?.unwrap_or_default();
+            self.glyph_data = skip_damage(glyph_data(&overlay, &found))?.unwrap_or_default();
             let holders: Vec<ObjRef> = found
                 .iter()
                 .filter_map(|r| match doc.xref_entry(r.num) {
@@ -348,6 +355,11 @@ impl Check<'_> {
             self.reachable = Some(found);
         }
         Ok(self.reachable.get_or_insert_default())
+    }
+
+    fn glyph_data(&mut self, doc: &CosDoc<'_>) -> Result<&BTreeSet<ObjRef>> {
+        self.reachable(doc)?;
+        Ok(&self.glyph_data)
     }
 
     fn pages(&mut self, doc: &CosDoc<'_>) -> Result<()> {

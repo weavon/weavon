@@ -106,6 +106,28 @@ const UNDECODED_IMAGE_FILTERS: [&[u8]; 4] = [
     b"CCITTFaxDecode",
 ];
 
+/// The keys that name a stream of glyph programs or glyph numbers. These
+/// are the embedded font programs of a font descriptor (ISO 32000-1,
+/// Table 122) and the map of a CIDFont from CIDs to glyphs (Table 117).
+const GLYPH_DATA_KEYS: [&[u8]; 4] = [b"FontFile", b"FontFile2", b"FontFile3", b"CIDToGIDMap"];
+
+/// The streams of `reachable` that hold glyph data and not text. A term
+/// can occur in their bytes only by chance, for example in the ordered
+/// code points of a subset font, and a font with no program breaks all
+/// the text that uses it.
+pub(crate) fn glyph_data(
+    overlay: &Overlay<'_, '_>,
+    reachable: &BTreeSet<ObjRef>,
+) -> Result<BTreeSet<ObjRef>> {
+    let mut found = BTreeSet::new();
+    for &r in reachable {
+        if let Node::Object(Object::Dict(dict)) = overlay.get(r)? {
+            found.extend(GLYPH_DATA_KEYS.iter().filter_map(|key| dict.get_ref(key)));
+        }
+    }
+    Ok(found)
+}
+
 pub(crate) fn is_image(dict: &Dict) -> bool {
     let filters = match dict.get(b"Filter") {
         Some(Object::Name(name)) => vec![name.clone()],
@@ -447,7 +469,9 @@ impl Run<'_> {
         {
             overlay.set_info(Some(clean));
         }
-        for r in overlay.reachable()? {
+        let reachable = overlay.reachable()?;
+        let glyph_data = glyph_data(overlay, &reachable)?;
+        for r in reachable {
             overlay.limits().check()?;
             match overlay.get(r)? {
                 Node::Object(object) => {
@@ -464,6 +488,7 @@ impl Run<'_> {
                         changed = true;
                     }
                     if !self.redactor.redacted.contains(&r)
+                        && !glyph_data.contains(&r)
                         && let Some(clean) = self.scrub_stream(overlay, &stream)?
                     {
                         stream = clean;
