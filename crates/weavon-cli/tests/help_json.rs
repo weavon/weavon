@@ -217,3 +217,44 @@ fn each_command_gives_json_help_after_its_name() -> Result {
     }
     Ok(())
 }
+
+#[test]
+fn each_native_error_gives_the_code_of_its_kind() -> Result {
+    let dir = std::env::temp_dir().join(format!("weavon-exit-codes-{}", std::process::id()));
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join("a.md"), "a\n")?;
+    std::fs::write(dir.join("main.md"), "# M\n\n!include main.md\n")?;
+    std::fs::write(dir.join("bad.ipynb"), "{bad")?;
+    std::fs::write(dir.join("fake.pdf"), "junk")?;
+    let codes = help(&["help", "exit-codes", "--json"])?["exit_codes"].clone();
+    for (args, kind) in [
+        (&["-t", "nosuchwriter", "a.md"][..], "E_UNKNOWN_WRITER"),
+        (&["-f", "nosuchreader", "a.md"], "E_UNKNOWN_READER"),
+        (&["bad.ipynb", "-t", "plain"], "E_IPYNB_DECODING"),
+        (&["fake.pdf", "-t", "plain"], "E_PARSE"),
+        (
+            &["-f", "markdown+x_include", "main.md", "-t", "plain"],
+            "E_APP",
+        ),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_weavon"))
+            .args(args)
+            .arg("--json")
+            .current_dir(&dir)
+            .env_remove("WEAVON_COMPAT")
+            .output()?;
+        let record: Value = serde_json::from_slice(&out.stderr)?;
+        assert_eq!(record["code"], kind, "{args:?}");
+        assert_eq!(
+            out.status.code().map(i64::from),
+            codes["pandoc"][kind].as_i64(),
+            "{args:?}"
+        );
+    }
+    assert_eq!(codes["refused"], codes["pandoc"]["E_APP"]);
+    let screen = String::from_utf8(run(&["help", "exit-codes"])?.stdout)?;
+    assert!(screen.contains("4 refused"), "{screen}");
+    assert!(screen.contains("Other errors"), "{screen}");
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
