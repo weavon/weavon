@@ -37,7 +37,8 @@ use box_declarations::{
     parse_hanging_punctuation,
 };
 pub(super) use box_rule::{
-    BoxRule, BoxSelector, IndexedBoxRule, LinkPseudoPos, LinkPseudoRule, Rule, VerticalAlign,
+    BoxRule, BoxSelector, IndexedBoxRule, LinkPseudoPos, LinkPseudoRule, Rule, StringSet,
+    VerticalAlign,
 };
 pub(super) use color::parse_color;
 use color::{parse_background_color, parse_background_shorthand};
@@ -363,6 +364,8 @@ const MAX_CONTENT_ITEMS: usize = 32;
 const MAX_CONTENT_TEXT_BYTES: usize = 512;
 /// The largest byte length of a CSS `string()` / `string-set` identifier.
 const MAX_STRING_NAME_BYTES: usize = 64;
+/// The largest UTF-8 byte length of the literal value of `string-set`.
+const MAX_STRING_SET_LITERAL_BYTES: usize = 512;
 /// Maximum allowed magnitude for `flex-grow` and `flex-shrink`.
 const MAX_FLEX_FACTOR: f64 = 1.0e6;
 
@@ -1041,7 +1044,13 @@ mod tests {
         assert_eq!(sheet.link_pseudo.len(), 3);
         assert_eq!(sheet.headings[0].break_before, Some(BreakBefore::Page));
         assert_eq!(sheet.headings[0].break_after, Some(BreakAfter::Avoid));
-        assert_eq!(sheet.headings[0].string_set.as_deref(), Some("chapter"));
+        assert_eq!(
+            sheet.headings[0]
+                .string_set
+                .as_ref()
+                .map(|set| set.name.as_str()),
+            Some("chapter")
+        );
 
         let grid_attr = Attr::new("", vec!["grid".into()], vec![]);
         let grid = sheet.resolve_box("div", &grid_attr, &[]);

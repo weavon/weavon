@@ -123,7 +123,7 @@ impl<'d> Layout<'d, '_> {
             Block::Div(b) => {
                 let (attr, children) = &**b;
                 let style = self.resolve_div_style(attr);
-                let (_, pad_x) = style.resolved_padding();
+                let padding = style.resolved_padding();
                 let mut widest = 0.0f64;
                 for child in children {
                     let pieces = self.measure_flow(slice::from_ref(child), &base_style, depth)?;
@@ -131,7 +131,8 @@ impl<'d> Layout<'d, '_> {
                     let w = lines.iter().map(|l| l.width).fold(0.0, f64::max);
                     widest = widest.max(w);
                 }
-                Ok((widest + 2.0 * pad_x).clamp(MIN_COLUMN_WIDTH.min(max_w), max_w))
+                Ok((widest + padding.left + padding.right)
+                    .clamp(MIN_COLUMN_WIDTH.min(max_w), max_w))
             }
             other => {
                 let pieces = self.measure_flow(slice::from_ref(other), &base_style, depth)?;

@@ -542,20 +542,42 @@ pub(in super::super) fn parse_content(value: &str) -> Option<Option<Vec<ContentI
     parsed_any.then_some(Some(items))
 }
 
-pub(super) fn parse_string_set(value: &str) -> Option<String> {
+pub(super) fn parse_string_set(value: &str) -> Option<StringSet> {
     let trimmed = value.trim();
     if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("none") {
         return None;
     }
-    let mut parts = trimmed.split_whitespace();
-    let name = parts.next()?;
-    let rest = parts.next().unwrap_or("");
-    if name.len() <= MAX_STRING_NAME_BYTES
-        && is_css_ident(name)
-        && rest.to_ascii_lowercase().starts_with("content(")
+    let split = trimmed.find(char::is_whitespace)?;
+    let name = trimmed[..split].trim();
+    let rest = trimmed[split..].trim();
+    if name.is_empty()
+        || name.len() > MAX_STRING_NAME_BYTES
+        || !is_css_ident(name)
+        || rest.is_empty()
     {
-        Some(name.to_owned())
-    } else {
-        None
+        return None;
     }
+    let lower = rest.to_ascii_lowercase();
+    if lower.starts_with("content(") && lower.ends_with(')') {
+        let inner = rest[..rest.len() - 1].get("content(".len()..)?;
+        if inner.chars().all(|c| !matches!(c, '(' | ')')) {
+            return Some(StringSet {
+                name: name.to_owned(),
+                literal: None,
+            });
+        }
+    }
+    let quote = rest.as_bytes().first().copied()?;
+    if quote != b'"' && quote != b'\'' {
+        return None;
+    }
+    let (text, end) = parse_css_string(rest, 0)?;
+    if end != rest.len() {
+        return None;
+    }
+    let limited = truncate_utf8(&text, MAX_STRING_SET_LITERAL_BYTES);
+    Some(StringSet {
+        name: name.to_owned(),
+        literal: Some(limited.to_owned()),
+    })
 }

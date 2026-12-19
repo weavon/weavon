@@ -143,25 +143,24 @@ impl<'d> Layout<'d, '_> {
             0
         };
         let result = (|| -> Result<(f64, bool)> {
-            let (pad_y, cw, box_min) = if style.has_box() {
-                let (pad_y, pad_x) = style.resolved_padding();
-                let hpad = pad_x.min((w - MIN_COLUMN_WIDTH.min(w * 0.5)).max(0.0) / 2.0);
-                (pad_y, (w - 2.0 * hpad).max(1.0), 2.0 * pad_y + lh)
+            let (padding, cw, box_min) = if style.has_box() {
+                let (padding, cw) = style.content_padding(w);
+                (padding, cw, padding.vertical() + lh)
             } else {
-                (0.0, w, 0.0)
+                (BoxPadding::default(), w, 0.0)
             };
             let mut child_h = 0.0;
             let mut force_break = false;
             for child in children {
                 let (h, fb) =
-                    self.block_initial_fit_height(child, cw, extra_pad + pad_y, depth + 1)?;
+                    self.block_initial_fit_height(child, cw, extra_pad + padding.top, depth + 1)?;
                 if h > 0.0 || fb {
                     child_h = h;
                     force_break = fb;
                     break;
                 }
             }
-            Ok(((2.0 * pad_y + child_h).max(box_min), force_break))
+            Ok(((padding.vertical() + child_h).max(box_min), force_break))
         })();
         self.mods.truncate(self.mods.len().saturating_sub(pushed));
         result
@@ -196,12 +195,17 @@ impl<'d> Layout<'d, '_> {
                 Ok((before + keep, force_break))
             }
             Block::Para(inlines) | Block::Plain(inlines) => {
-                let Some(format) = self.s.source.block(block).copied() else {
-                    return self.para_fit_height(inlines, w, extra_pad, lh);
-                };
-                let (_, lh, _, w) = format.frame(0.0, w);
-                let (height, force) = self.para_fit_height(inlines, w, extra_pad, lh)?;
-                Ok((format.before + height, force))
+                let source = self.s.source.block(block).copied();
+                let w = source.map_or(w, |format| format.frame(0.0, w).3);
+                let (height, force) = self.para_fit_height(inlines, w, extra_pad, source)?;
+                let top = source.map_or(0.0, |format| format.before);
+                let top =
+                    self.s.sheet.para.margin_top.map_or(top, |margin| {
+                        top + margin.resolve(self.inherited_font_size(
+                            source.map_or(self.s.font_size, |format| format.size),
+                        ))
+                    });
+                Ok((top + height, force))
             }
             Block::Figure(b) => {
                 let (_, _, children) = &**b;
@@ -268,7 +272,7 @@ impl<'d> Layout<'d, '_> {
         inlines: &'d [Inline],
         w: f64,
         extra_pad: f64,
-        lh: f64,
+        source: Option<BlockFormat>,
     ) -> Result<(f64, bool)> {
         if let Some((attr, _, target)) = single_image(inlines)
             && let Some(ih) = self.measure_block_image_height(attr, &target.url, w, extra_pad)?
@@ -287,7 +291,8 @@ impl<'d> Layout<'d, '_> {
                 return Ok((ih, false));
             }
         }
-        let style = self.style(self.s.font_size);
+        let (size, lh, _) = self.paragraph_metrics(source.as_ref());
+        let style = self.para_style(size, source);
         let lines = self.measure_inlines_lines(inlines, &style, w, 0)?;
         Ok((if lines >= 2 { 2.0 * lh } else { lh }, false))
     }
@@ -397,21 +402,20 @@ impl<'d> Layout<'d, '_> {
         let (attr, children) = b;
         if attr.classes.iter().any(|c| c == "columns") {
             let style = self.resolve_div_style(attr);
-            let (pad_y, cw, box_min) = if style.has_box() {
-                let (pad_y, pad_x) = style.resolved_padding();
-                let hpad = pad_x.min((w - MIN_COLUMN_WIDTH.min(w * 0.5)).max(0.0) / 2.0);
-                (pad_y, (w - 2.0 * hpad).max(1.0), 2.0 * pad_y + lh)
+            let (padding, cw, box_min) = if style.has_box() {
+                let (padding, cw) = style.content_padding(w);
+                (padding, cw, padding.vertical() + lh)
             } else {
-                (0.0, w, 0.0)
+                (BoxPadding::default(), w, 0.0)
             };
             let (child_h, fb) = self.columns_first_unit_fit_height(
                 children,
                 column_gap(attr),
                 cw,
-                extra_pad + pad_y,
+                extra_pad + padding.top,
                 depth + 1,
             )?;
-            return Ok(((2.0 * pad_y + child_h).max(box_min), fb));
+            return Ok(((padding.vertical() + child_h).max(box_min), fb));
         }
         self.column_initial_fit_height(attr, children, w, extra_pad, depth)
     }

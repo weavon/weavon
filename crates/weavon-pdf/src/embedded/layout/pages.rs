@@ -204,7 +204,7 @@ impl<'d> Layout<'d, '_> {
             + self
                 .frames
                 .iter()
-                .map(|frame| frame.kind.padding())
+                .map(|frame| frame.kind.pad_bottom())
                 .sum::<f64>()
     }
 
@@ -255,13 +255,13 @@ impl<'d> Layout<'d, '_> {
         let mut pad_acc = self.outer_frame_pad;
         for frame in &self.frames {
             prefix_pads.push(pad_acc.min(max_pad));
-            pad_acc += frame.kind.padding();
+            pad_acc += frame.kind.pad_top();
         }
         let mut bottoms = vec![0.0; self.frames.len()];
         let mut bottom = self.y;
         for ((frame, &pad), slot) in self.frames.iter().zip(&prefix_pads).zip(&mut bottoms).rev() {
             let floor = (self.bottom() + pad).min(self.y);
-            bottom = (bottom - frame.kind.padding()).max(floor);
+            bottom = (bottom - frame.kind.pad_bottom()).max(floor);
             *slot = bottom;
         }
         let frames = self.frames.clone();
@@ -376,7 +376,7 @@ impl<'d> Layout<'d, '_> {
                 }
             }
             frame.top = self.y;
-            let next_used = (used_pad + frame.kind.padding()).min(max_pad);
+            let next_used = (used_pad + frame.kind.pad_top()).min(max_pad);
             self.y -= (next_used - used_pad).max(0.0);
             used_pad = next_used;
         }
@@ -416,7 +416,7 @@ impl<'d> Layout<'d, '_> {
             top: self.y,
             z: self.frame_z + self.frames.len() + 1,
         });
-        self.y -= kind.padding();
+        self.y -= kind.pad_top();
         // A frame that opens at the top of a page keeps the page top inside
         // the frame, so the first block does not break the page again.
         if at_top {
@@ -428,7 +428,7 @@ impl<'d> Layout<'d, '_> {
     pub(super) fn end_frame(&mut self) {
         self.pending_gap = 0.0;
         if let Some(frame) = self.frames.pop() {
-            self.y -= frame.kind.padding();
+            self.y -= frame.kind.pad_bottom();
             self.draw_frame(frame, frame.top, self.y);
         }
         let gap = self.para_gap();
@@ -456,26 +456,28 @@ impl<'d> Layout<'d, '_> {
             }
             FrameKind::Box {
                 fill: bg,
-                border,
+                borders,
                 radius,
                 ..
             } => {
+                let uniform =
+                    borders[0].is_some() && borders.iter().all(|border| *border == borders[0]);
                 if radius > 0.01 {
                     if let Some(color) = bg {
                         fill_rounded_rect(out, color, frame.x, bottom, frame.w, height, radius);
                     }
-                    if let Some((color, width)) = border {
+                    if uniform && let Some((color, width)) = borders[0] {
                         stroke_rounded_rect(
                             out, color, width, frame.x, bottom, frame.w, height, radius,
                         );
+                    } else {
+                        stroke_box_borders(out, &borders, [frame.x, bottom, frame.w, height]);
                     }
                 } else {
                     if let Some(color) = bg {
                         fill(out, color, frame.x, bottom, frame.w, height);
                     }
-                    if let Some((color, width)) = border {
-                        stroke_rect_width(out, color, width, frame.x, bottom, frame.w, height);
-                    }
+                    stroke_box_borders(out, &borders, [frame.x, bottom, frame.w, height]);
                 }
             }
             FrameKind::Word {
@@ -564,7 +566,7 @@ impl<'d> Layout<'d, '_> {
         let mut pad_acc = prev_outer_pad;
         for frame in &outer_frames {
             prefix_pads.push(pad_acc.min(max_pad));
-            pad_acc += frame.kind.padding();
+            pad_acc += frame.kind.pad_top();
         }
         let saved_dx = self.col_dx;
         let (start_box_x, start_box_w) = self.content_box_for(start_pos.page);

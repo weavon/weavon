@@ -424,12 +424,13 @@ impl<'d> Layout<'d, '_> {
         };
         if !title.is_empty() {
             const HTAGS: [&str; 6] = ["h1", "h2", "h3", "h4", "h5", "h6"];
-            let string_name = self
+            let string_set = self
                 .resolve_element_box_rule(HTAGS[index], attr)
                 .string_set
                 .or_else(|| heading.string_set.clone());
-            if let Some(name) = string_name {
-                self.record_string_set(&name, page, &title);
+            if let Some(set) = string_set {
+                let value = set.literal.as_deref().unwrap_or(&title);
+                self.record_string_set(&set.name, page, value);
             }
             self.outlines.push(Outline {
                 level: index + 1,

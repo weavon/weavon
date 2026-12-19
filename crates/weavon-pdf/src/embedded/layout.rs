@@ -50,8 +50,8 @@ use super::cjk::{self, EmphasisPosition, EmphasisStyle, TextAutospace, TextSpaci
 use super::css::{
     self, AlignItems, BoxRule, BreakAfter, BreakBefore, BreakInside, ContentItem, CounterStyle,
     Display, FlexBasis, FlexDirection, FlexWrap, FontFamily, JustifyContent, LeaderKind,
-    LinkPseudoPos, MarginBoxPos, MarginBoxRule, PageGroup, PageRules, Sheet, StringPolicy,
-    VerticalAlign,
+    LinkPseudoPos, MarginBoxPos, MarginBoxRule, PageGroup, PageRules, Sheet, Size, StringPolicy,
+    StringSet, VerticalAlign,
 };
 use super::font::{FamilyId, Font, Fonts, Rgb};
 use super::html::{CellRole, HtmlTables};
@@ -134,8 +134,8 @@ pub(super) use notes::{NotePlacement, note_placement};
 use page_setup::PageCounter;
 pub(super) use page_setup::{PageGeom, PageNames, Settings};
 use paint::{
-    fill, fill_rounded_rect, line_to, stroke_cell_edges, stroke_edges, stroke_rect,
-    stroke_rect_width, stroke_rounded_rect,
+    fill, fill_rounded_rect, line_to, stroke_box_borders, stroke_cell_edges, stroke_edges,
+    stroke_rect, stroke_rect_width, stroke_rounded_rect,
 };
 pub(super) use paragraph::push_words;
 use paragraph::push_words_with;
@@ -197,7 +197,7 @@ pub(super) struct HeadingStyle {
     pub(super) align: Align,
     pub(super) break_before: Option<BreakBefore>,
     pub(super) break_after: Option<BreakAfter>,
-    pub(super) string_set: Option<String>,
+    pub(super) string_set: Option<StringSet>,
 }
 
 /// The pages and the navigation data of a finished layout.
@@ -259,6 +259,9 @@ struct DivTextStyle {
     family: Option<FontFamily>,
     underline: bool,
     strike: bool,
+    font_size: Option<Size>,
+    line_height: Option<f64>,
+    text_align: Option<Align>,
 }
 
 impl DivTextStyle {
@@ -271,6 +274,9 @@ impl DivTextStyle {
             family: rule.family.clone(),
             underline: rule.underline,
             strike: rule.strike,
+            font_size: rule.font_size,
+            line_height: rule.line_height,
+            text_align: rule.text_align,
         }
     }
 
@@ -281,16 +287,39 @@ impl DivTextStyle {
             || self.family.is_some()
             || self.underline
             || self.strike
+            || self.font_size.is_some()
+            || self.line_height.is_some()
+            || self.text_align.is_some()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct BoxPadding {
+    pub(super) top: f64,
+    pub(super) right: f64,
+    pub(super) bottom: f64,
+    pub(super) left: f64,
+}
+
+impl BoxPadding {
+    pub(super) fn any_positive(self) -> bool {
+        self.top > 0.0 || self.right > 0.0 || self.bottom > 0.0 || self.left > 0.0
+    }
+
+    pub(super) fn vertical(self) -> f64 {
+        self.top + self.bottom
     }
 }
 
 #[derive(Clone, Default)]
 struct DivStyle {
     fill: Option<Rgb>,
-    border: Option<(Rgb, f64)>,
+    borders: [Option<(Rgb, f64)>; 4],
     border_radius: f64,
-    pad_y: Option<f64>,
-    pad_x: Option<f64>,
+    pad_top: Option<f64>,
+    pad_right: Option<f64>,
+    pad_bottom: Option<f64>,
+    pad_left: Option<f64>,
     margin_top: Option<f64>,
     margin_bottom: Option<f64>,
     text: DivTextStyle,
@@ -306,27 +335,47 @@ struct DivStyle {
     flex_basis: Option<FlexBasis>,
     width: Option<FlexBasis>,
     min_width: Option<f64>,
-    string_set: Option<String>,
+    string_set: Option<StringSet>,
     direction: Option<Direction>,
     page: Option<Option<String>>,
 }
 
 impl DivStyle {
-    fn resolved_padding(&self) -> (f64, f64) {
-        let default = if self.fill.is_some() || self.border.is_some() {
+    fn has_border(&self) -> bool {
+        self.borders.iter().any(Option::is_some)
+    }
+
+    fn resolved_padding(&self) -> BoxPadding {
+        let default = if self.fill.is_some() || self.has_border() {
             6.0
         } else {
             0.0
         };
-        (
-            self.pad_y.unwrap_or(default).clamp(0.0, 36.0),
-            self.pad_x.unwrap_or(default).clamp(0.0, 36.0),
-        )
+        let side = |value: Option<f64>| value.unwrap_or(default).max(0.0);
+        BoxPadding {
+            top: side(self.pad_top),
+            right: side(self.pad_right),
+            bottom: side(self.pad_bottom),
+            left: side(self.pad_left),
+        }
+    }
+
+    /// Resolves the padding and the inner content width for a box of outer
+    /// width `w`, scaling the horizontal insets when they leave no content.
+    fn content_padding(&self, w: f64) -> (BoxPadding, f64) {
+        let mut padding = self.resolved_padding();
+        let max_total = (w - MIN_COLUMN_WIDTH.min(w * 0.5)).max(0.0);
+        let total = padding.left + padding.right;
+        if total > max_total && total > 0.0 {
+            let scale = max_total / total;
+            padding.left *= scale;
+            padding.right *= scale;
+        }
+        (padding, (w - padding.left - padding.right).max(1.0))
     }
 
     fn has_box(&self) -> bool {
-        let (py, px) = self.resolved_padding();
-        self.fill.is_some() || self.border.is_some() || py > 0.0 || px > 0.0
+        self.fill.is_some() || self.has_border() || self.resolved_padding().any_positive()
     }
 }
 
@@ -351,8 +400,9 @@ enum FrameKind {
     },
     Box {
         fill: Option<Rgb>,
-        border: Option<(Rgb, f64)>,
-        pad_y: f64,
+        borders: [Option<(Rgb, f64)>; 4],
+        pad_top: f64,
+        pad_bottom: f64,
         radius: f64,
     },
     /// The fill and the side lines of a Word paragraph.
@@ -364,13 +414,31 @@ enum FrameKind {
 }
 
 impl FrameKind {
+    /// The vertical inset of a fixed symmetric frame, or the top padding of a
+    /// styled box.
     fn padding(self) -> f64 {
         match self {
             FrameKind::Quote => 2.0,
             FrameKind::Callout { .. } => 8.0,
             FrameKind::Code { .. } => 6.0,
-            FrameKind::Box { pad_y, .. } => pad_y,
+            FrameKind::Box { pad_top, .. } => pad_top,
             FrameKind::Word { .. } => 0.0,
+        }
+    }
+
+    /// The vertical padding above the content.
+    fn pad_top(self) -> f64 {
+        match self {
+            FrameKind::Box { pad_top, .. } => pad_top,
+            _ => self.padding(),
+        }
+    }
+
+    /// The vertical padding below the content.
+    fn pad_bottom(self) -> f64 {
+        match self {
+            FrameKind::Box { pad_bottom, .. } => pad_bottom,
+            _ => self.padding(),
         }
     }
 }
@@ -840,7 +908,10 @@ mod tests {
         assert_eq!(css::parse_padding_value("10pt 20pt junk"), None);
         assert_eq!(css::parse_padding_value("10pt -5pt"), None);
         assert_eq!(css::parse_padding_value("1pt 2pt 3pt 4pt 5pt"), None);
-        assert_eq!(css::parse_padding_value("10pt 20pt"), Some((10.0, 20.0)));
+        assert_eq!(
+            css::parse_padding_value("10pt 20pt"),
+            Some([10.0, 20.0, 10.0, 20.0])
+        );
 
         assert_eq!(css::parse_color("rgb(NaN, 0, 0)"), None);
         assert_eq!(css::parse_color("rgb(inf, 0, 0)"), None);
@@ -865,11 +936,13 @@ mod tests {
             ],
         );
         let style = div_style(&bad_attr);
-        assert_eq!(style.pad_y, None);
-        assert_eq!(style.pad_x, None);
+        assert_eq!(style.pad_top, None);
+        assert_eq!(style.pad_right, None);
+        assert_eq!(style.pad_bottom, None);
+        assert_eq!(style.pad_left, None);
         assert_eq!(style.fill, None);
         assert_eq!(style.text.color, None);
-        assert_eq!(style.border, None);
+        assert!(style.borders.iter().all(Option::is_none));
     }
 
     #[test]
@@ -879,14 +952,14 @@ mod tests {
             vec![],
             vec![("style".into(), "border: solid".into())],
         ));
-        assert_eq!(solid.border, Some((CODE_BORDER, 0.75)));
+        assert_eq!(solid.borders, [Some((CODE_BORDER, 0.75)); 4]);
 
         let bool_attr = div_style(&Attr::new(
             "",
             vec![],
             vec![("border".into(), "true".into())],
         ));
-        assert_eq!(bool_attr.border, Some((CODE_BORDER, 0.75)));
+        assert_eq!(bool_attr.borders, [Some((CODE_BORDER, 0.75)); 4]);
 
         let override_zero = div_style(&Attr::new(
             "",
@@ -896,7 +969,7 @@ mod tests {
                 "border-width: 0; border: 1pt solid red".into(),
             )],
         ));
-        assert_eq!(override_zero.border, Some(([1.0, 0.0, 0.0], 1.0)));
+        assert_eq!(override_zero.borders, [Some(([1.0, 0.0, 0.0], 1.0)); 4]);
 
         let override_color_and_width = div_style(&Attr::new(
             "",
@@ -906,7 +979,10 @@ mod tests {
                 "border-color: blue; border-width: 4pt; border: solid".into(),
             )],
         ));
-        assert_eq!(override_color_and_width.border, Some((CODE_BORDER, 0.75)));
+        assert_eq!(
+            override_color_and_width.borders,
+            [Some((CODE_BORDER, 0.75)); 4]
+        );
 
         let longhand_after_shorthand = div_style(&Attr::new(
             "",
@@ -917,8 +993,8 @@ mod tests {
             )],
         ));
         assert_eq!(
-            longhand_after_shorthand.border,
-            Some(([0.0, 0.0, 1.0], 2.0))
+            longhand_after_shorthand.borders,
+            [Some(([0.0, 0.0, 1.0], 2.0)); 4]
         );
     }
 

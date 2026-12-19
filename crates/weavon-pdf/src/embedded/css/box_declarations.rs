@@ -73,23 +73,40 @@ pub(in super::super) fn parse_box_declarations(decls: &[(String, String)], out: 
                     out.fill = Some(color);
                 }
             },
-            "border" | "border-color" | "border-width" | "border-style" | "border-radius" => {
+            "border" | "border-color" | "border-width" | "border-style" | "border-radius"
+            | "border-top" | "border-right" | "border-bottom" | "border-left" | "border-top-color"
+            | "border-right-color" | "border-bottom-color" | "border-left-color"
+            | "border-top-width" | "border-right-width" | "border-bottom-width"
+            | "border-left-width" | "border-top-style" | "border-right-style"
+            | "border-bottom-style" | "border-left-style" => {
                 apply_border_property(name, value, &lower, out);
             },
             "padding" => {
-                if let Some((py, px)) = parse_padding_value(value) {
-                    out.pad_y = Some(py);
-                    out.pad_x = Some(px);
+                if let Some([top, right, bottom, left]) = parse_padding_value(value) {
+                    out.pad_top = Some(top);
+                    out.pad_right = Some(right);
+                    out.pad_bottom = Some(bottom);
+                    out.pad_left = Some(left);
                 }
             },
-            "padding-top" | "padding-bottom" => {
+            "padding-top" => {
                 if let Some(pts) = parse_non_neg_pts(value) {
-                    out.pad_y = Some(pts);
+                    out.pad_top = Some(pts);
                 }
             },
-            "padding-left" | "padding-right" => {
+            "padding-bottom" => {
                 if let Some(pts) = parse_non_neg_pts(value) {
-                    out.pad_x = Some(pts);
+                    out.pad_bottom = Some(pts);
+                }
+            },
+            "padding-left" => {
+                if let Some(pts) = parse_non_neg_pts(value) {
+                    out.pad_left = Some(pts);
+                }
+            },
+            "padding-right" => {
+                if let Some(pts) = parse_non_neg_pts(value) {
+                    out.pad_right = Some(pts);
                 }
             },
             "margin" => {
@@ -105,6 +122,8 @@ pub(in super::super) fn parse_box_declarations(decls: &[(String, String)], out: 
             "margin-top" => out.margin_top = size(value).or(out.margin_top),
             "margin-bottom" => out.margin_bottom = size(value).or(out.margin_bottom),
             "font-size" => out.font_size = size(value).or(out.font_size),
+            "line-height" => out.line_height = line_height(value).or(out.line_height),
+            "text-align" => out.text_align = Align::parse(value).or(out.text_align),
             "color" => out.color = parse_color(value).or(out.color),
             "font-weight" => {
                 out.bold = Some(
@@ -211,45 +230,118 @@ fn apply_flex_property(name: &str, value: &str, lower: &str, out: &mut BoxRule) 
 }
 
 fn apply_border_property(name: &str, value: &str, lower: &str, out: &mut BoxRule) {
+    const ALL: [usize; 4] = [0, 1, 2, 3];
+    const TOP: [usize; 1] = [0];
+    const RIGHT: [usize; 1] = [1];
+    const BOTTOM: [usize; 1] = [2];
+    const LEFT: [usize; 1] = [3];
     weavon_ast::match_name! { name,
         "border" => {
             if let Some(parsed) = parse_border_value(value) {
                 match parsed {
                     Some((color, width)) => {
-                        out.border_style = Some(true);
-                        out.border_color = Some(color);
-                        out.border_width = Some(width);
+                        for side in ALL {
+                            out.borders[side].style = Some(true);
+                            out.borders[side].color = Some(color);
+                            out.borders[side].width = Some(width);
+                        }
                     }
                     None => {
-                        out.border_style = Some(false);
-                        out.border_color = Some(None);
-                        out.border_width = Some(0.75);
+                        for side in ALL {
+                            out.borders[side].style = Some(false);
+                            out.borders[side].color = Some(None);
+                            out.borders[side].width = Some(0.75);
+                        }
                     }
                 }
             }
         },
-        "border-color" => {
-            if let Some(color) = parse_color(value) {
-                out.border_color = Some(Some(color));
+        "border-top" | "border-right" | "border-bottom" | "border-left" => {
+            let side = match name {
+                "border-top" => TOP[0],
+                "border-right" => RIGHT[0],
+                "border-bottom" => BOTTOM[0],
+                _ => LEFT[0],
+            };
+            if let Some(parsed) = parse_border_value(value) {
+                match parsed {
+                    Some((color, width)) => {
+                        out.borders[side].style = Some(true);
+                        out.borders[side].color = Some(color);
+                        out.borders[side].width = Some(width);
+                    }
+                    None => {
+                        out.borders[side].style = Some(false);
+                        out.borders[side].color = Some(None);
+                        out.borders[side].width = Some(0.75);
+                    }
+                }
             }
         },
-        "border-width" => {
-            if let Some(pts) = parse_non_neg_pts(value) {
-                out.border_width = Some(if pts == 0.0 {
+        "border-color" | "border-top-color" | "border-right-color" | "border-bottom-color"
+        | "border-left-color" => {
+            if let Some(color) = parse_color(value) {
+                let sides: &[usize] = match name {
+                    "border-color" => &ALL,
+                    "border-top-color" => &TOP,
+                    "border-right-color" => &RIGHT,
+                    "border-bottom-color" => &BOTTOM,
+                    _ => &LEFT,
+                };
+                for &side in sides {
+                    out.borders[side].color = Some(Some(color));
+                }
+            }
+        },
+        "border-width" | "border-top-width" | "border-right-width" | "border-bottom-width"
+        | "border-left-width" => {
+            if name == "border-width" {
+                if let Some(widths) = parse_four_values(value, parse_non_neg_pts) {
+                    for (side, pts) in ALL.into_iter().zip(widths) {
+                        out.borders[side].width = Some(if pts == 0.0 {
+                            0.0
+                        } else {
+                            pts.clamp(0.25, 6.0)
+                        });
+                    }
+                }
+            } else if let Some(pts) = parse_non_neg_pts(value) {
+                let side = match name {
+                    "border-top-width" => TOP[0],
+                    "border-right-width" => RIGHT[0],
+                    "border-bottom-width" => BOTTOM[0],
+                    _ => LEFT[0],
+                };
+                out.borders[side].width = Some(if pts == 0.0 {
                     0.0
                 } else {
                     pts.clamp(0.25, 6.0)
                 });
             }
         },
-        "border-style" => {
-            if matches!(lower, "none" | "hidden") {
-                out.border_style = Some(false);
+        "border-style" | "border-top-style" | "border-right-style" | "border-bottom-style"
+        | "border-left-style" => {
+            let state = if matches!(lower, "none" | "hidden") {
+                Some(false)
             } else if weavon_ast::is_name!(
                 lower,
                 "solid" | "dashed" | "dotted" | "double" | "groove" | "ridge" | "inset" | "outset"
             ) {
-                out.border_style = Some(true);
+                Some(true)
+            } else {
+                None
+            };
+            if state.is_some() {
+                let sides: &[usize] = match name {
+                    "border-style" => &ALL,
+                    "border-top-style" => &TOP,
+                    "border-right-style" => &RIGHT,
+                    "border-bottom-style" => &BOTTOM,
+                    _ => &LEFT,
+                };
+                for &side in sides {
+                    out.borders[side].style = state;
+                }
             }
         },
         "border-radius" => {
@@ -259,6 +351,27 @@ fn apply_border_property(name: &str, value: &str, lower: &str, out: &mut BoxRule
         },
         _ => {}
     }
+}
+
+fn parse_four_values(value: &str, parse: impl Fn(&str) -> Option<f64>) -> Option<[f64; 4]> {
+    let mut tokens = value.split_whitespace();
+    let first = parse(tokens.next()?)?;
+    let second = match tokens.next() {
+        Some(token) => parse(token)?,
+        None => return Some([first, first, first, first]),
+    };
+    let third = match tokens.next() {
+        Some(token) => parse(token)?,
+        None => return Some([first, second, first, second]),
+    };
+    let fourth = match tokens.next() {
+        Some(token) => parse(token)?,
+        None => return Some([first, second, third, second]),
+    };
+    if tokens.next().is_some() {
+        return None;
+    }
+    Some([first, second, third, fourth])
 }
 
 pub(super) fn apply_flex_shorthand(value: &str, out: &mut BoxRule) {
@@ -459,22 +572,8 @@ pub(super) fn parse_border_value(value: &str) -> Option<Option<(Option<Rgb>, f64
     Some(Some((color, w)))
 }
 
-pub(in super::super) fn parse_padding_value(value: &str) -> Option<(f64, f64)> {
-    let tokens = split_tokens(value);
-    if tokens.is_empty() || tokens.len() > 4 {
-        return None;
-    }
-    let parts: Vec<f64> = tokens
-        .into_iter()
-        .map(parse_non_neg_pts)
-        .collect::<Option<_>>()?;
-    match parts[..] {
-        [all] => Some((all, all)),
-        [vert, horiz] => Some((vert, horiz)),
-        [top, horiz, bottom] => Some(((top + bottom) / 2.0, horiz)),
-        [top, right, bottom, left] => Some(((top + bottom) / 2.0, (left + right) / 2.0)),
-        _ => None,
-    }
+pub(in super::super) fn parse_padding_value(value: &str) -> Option<[f64; 4]> {
+    parse_four_values(value, parse_non_neg_pts)
 }
 
 pub(super) fn parse_hanging_punctuation(value: &str) -> Option<bool> {

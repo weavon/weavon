@@ -200,15 +200,15 @@ impl<'d> Layout<'d, '_> {
         let gap = column_gap(attr);
         let style = self.resolve_div_style(attr);
         let pushed = self.push_div_mods(attr, &style, true);
-        let (pad_y, cw_est, has_box) = if style.has_box() {
-            let (pad_y, pad_x) = style.resolved_padding();
-            let hpad = pad_x.min((w - MIN_COLUMN_WIDTH.min(w * 0.5)).max(0.0) / 2.0);
-            (pad_y, (w - 2.0 * hpad).max(1.0), true)
+        let (padding, cw_est, has_box) = if style.has_box() {
+            let (padding, cw) = style.content_padding(w);
+            (padding, cw, true)
         } else {
-            (0.0, w, false)
+            (BoxPadding::default(), w, false)
         };
         let (initial_h, force_break) =
-            match self.columns_first_unit_fit_height(children, gap, cw_est, pad_y, depth + 1) {
+            match self.columns_first_unit_fit_height(children, gap, cw_est, padding.top, depth + 1)
+            {
                 Ok(fit) => fit,
                 Err(err) => {
                     self.mods.truncate(self.mods.len().saturating_sub(pushed));
@@ -223,7 +223,7 @@ impl<'d> Layout<'d, '_> {
             self.pending_gap = 0.0;
         }
         let min_override = if has_box {
-            Some((2.0 * pad_y + initial_h).max(2.0 * pad_y + self.body_lh()) + 0.05)
+            Some((padding.vertical() + initial_h).max(padding.vertical() + self.body_lh()) + 0.05)
         } else {
             if initial_h > 0.0
                 && let Err(err) = self.ensure(initial_h + 0.05)

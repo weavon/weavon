@@ -17,7 +17,7 @@ impl<'d, 'c> Layout<'d, 'c> {
         known_page_names: PageNames,
         dry_run: bool,
     ) -> Self {
-        let geom0 = settings.page_geom(0, &known_page_names);
+        let geom0 = settings.page_geom(0, &PageNames::default());
         let top0 = geom0.height - geom0.top;
         let width0 = geom0.width - geom0.left - geom0.right;
         let initial_section_numbers = init_section_numbers(&settings.number_offset);
@@ -712,14 +712,16 @@ impl<'d> Layout<'d, '_> {
                     inner.set_family(self.ts.fonts_mut(), family);
                 }
                 let border = rule.resolved_border(CODE_BORDER);
-                if rule.pad_x.is_some()
-                    || rule.pad_y.is_some()
+                if rule.pad_top.is_some()
+                    || rule.pad_right.is_some()
+                    || rule.pad_bottom.is_some()
+                    || rule.pad_left.is_some()
                     || border.is_some()
                     || rule.border_radius.is_some()
                 {
                     inner.code_box = Some(CodeBox {
-                        pad_x: rule.pad_x.unwrap_or(1.5),
-                        pad_y: rule.pad_y.unwrap_or(0.0),
+                        pad_x: rule.pad_left.or(rule.pad_right).unwrap_or(1.5),
+                        pad_y: rule.pad_top.or(rule.pad_bottom).unwrap_or(0.0),
                         border,
                         radius: rule.border_radius.unwrap_or(0.0),
                     });
@@ -818,10 +820,14 @@ impl<'d> Layout<'d, '_> {
             Some(LinkTarget::Anchor(id)) => Some(id.clone()),
             _ => None,
         };
+        let link_color = self
+            .resolve_element_box_rule("a", link_attr)
+            .color
+            .unwrap_or(LINK);
         let link_idx = if let Some(parsed) = parsed_target.filter(|_| !measure) {
             let idx = self.links.len();
             inner.link = Some(idx);
-            inner.color = LINK;
+            inner.color = link_color;
             let text = stringify(children);
             let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
             self.links.push(LinkInfo {

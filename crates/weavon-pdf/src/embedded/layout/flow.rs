@@ -310,7 +310,67 @@ impl<'d> Layout<'d, '_> {
         if let Some(family) = &text.family {
             style.set_family(self.ts.fonts_mut(), family);
         }
+        if let Some(size) = text.font_size {
+            style.size = size.resolve(style.size);
+        }
         style.underline |= text.underline;
         style.strike |= text.strike;
+    }
+
+    /// Applies the `font-size` declarations of enclosing Divs to `base`.
+    pub(super) fn inherited_font_size(&self, base: f64) -> f64 {
+        let mut size = base;
+        for change in &self.mods {
+            if let Mod::Style(text) = change
+                && let Some(font_size) = text.font_size
+            {
+                size = font_size.resolve(size);
+            }
+        }
+        size
+    }
+
+    /// The innermost `line-height` factor of enclosing Divs, or `fallback`.
+    pub(super) fn inherited_line_height(&self, fallback: f64) -> f64 {
+        self.mods
+            .iter()
+            .rev()
+            .find_map(|change| match change {
+                Mod::Style(text) => text.line_height,
+                _ => None,
+            })
+            .unwrap_or(fallback)
+    }
+
+    /// The innermost `text-align` of enclosing Divs, or `fallback`.
+    pub(super) fn inherited_text_align(&self, fallback: Align) -> Align {
+        self.mods
+            .iter()
+            .rev()
+            .find_map(|change| match change {
+                Mod::Style(text) => text.text_align,
+                _ => None,
+            })
+            .unwrap_or(fallback)
+    }
+
+    /// Resolves the font size, line height, and alignment of a paragraph
+    /// under the enclosing Div text styles and optional Word format.
+    pub(super) fn paragraph_metrics(&self, source: Option<&BlockFormat>) -> (f64, f64, Align) {
+        let base_size = source.map_or(self.s.font_size, |format| format.size);
+        let base_lh = source.map_or(
+            self.s.line_height * self.s.font_size,
+            BlockFormat::line_height,
+        );
+        let base_factor = if base_size > 0.0 {
+            base_lh / base_size
+        } else {
+            self.s.line_height
+        };
+        let base_align = source.map_or(self.s.text_align, |format| format.align);
+        let size = self.inherited_font_size(base_size);
+        let lh = size * self.inherited_line_height(base_factor);
+        let align = self.inherited_text_align(base_align);
+        (size, lh, align)
     }
 }

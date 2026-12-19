@@ -25,10 +25,19 @@ pub(in super::super) struct Rule {
     pub(in super::super) break_before: Option<BreakBefore>,
     pub(in super::super) break_inside: Option<BreakInside>,
     pub(in super::super) break_after: Option<BreakAfter>,
-    pub(in super::super) string_set: Option<String>,
+    pub(in super::super) string_set: Option<StringSet>,
     pub(in super::super) display: Option<Display>,
     /// The CSS `page` property, as in [`BoxRule::page`].
     pub(in super::super) page: Option<Option<String>>,
+}
+
+/// One CSS `string-set` declaration: the string name and either the element's
+/// text (`content(...)`) or a literal string.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in super::super) struct StringSet {
+    pub(in super::super) name: String,
+    /// `None` for `content(...)`; `Some(text)` for a quoted literal.
+    pub(in super::super) literal: Option<String>,
 }
 
 pub(super) const MAX_VERTICAL_SHIFT: f64 = 720.0;
@@ -90,6 +99,42 @@ impl VerticalAlign {
     }
 }
 
+/// The border declarations of one side of a box.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(in super::super) struct BorderEdge {
+    /// `Some(true)` when a style is visible, `Some(false)` for `none`.
+    pub(in super::super) style: Option<bool>,
+    pub(in super::super) color: Option<Option<Rgb>>,
+    pub(in super::super) width: Option<f64>,
+}
+
+impl BorderEdge {
+    pub(super) fn merge(&mut self, other: &Self) {
+        if other.style.is_some() {
+            self.style = other.style;
+        }
+        if other.color.is_some() {
+            self.color = other.color;
+        }
+        if other.width.is_some() {
+            self.width = other.width;
+        }
+    }
+
+    pub(in super::super) fn resolved(&self, default_color: Rgb) -> Option<(Rgb, f64)> {
+        if self.style == Some(false) || self.width == Some(0.0) {
+            return None;
+        }
+        if self.style.is_none() && self.color.is_none() && self.width.is_none() {
+            return None;
+        }
+        Some((
+            self.color.flatten().unwrap_or(default_color),
+            self.width.unwrap_or(0.75).clamp(0.25, 6.0),
+        ))
+    }
+}
+
 /// Box, flexbox, visual, and pagination declarations for divs and block elements.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(in super::super) struct BoxRule {
@@ -106,15 +151,17 @@ pub(in super::super) struct BoxRule {
     pub(in super::super) width: Option<FlexBasis>,
     pub(in super::super) min_width: Option<f64>,
     pub(in super::super) fill: Option<Option<Rgb>>,
-    pub(in super::super) border_style: Option<bool>,
-    pub(in super::super) border_color: Option<Option<Rgb>>,
-    pub(in super::super) border_width: Option<f64>,
+    pub(in super::super) borders: [BorderEdge; 4],
     pub(in super::super) border_radius: Option<f64>,
-    pub(in super::super) pad_y: Option<f64>,
-    pub(in super::super) pad_x: Option<f64>,
+    pub(in super::super) pad_top: Option<f64>,
+    pub(in super::super) pad_right: Option<f64>,
+    pub(in super::super) pad_bottom: Option<f64>,
+    pub(in super::super) pad_left: Option<f64>,
     pub(in super::super) margin_top: Option<Size>,
     pub(in super::super) margin_bottom: Option<Size>,
     pub(in super::super) font_size: Option<Size>,
+    pub(in super::super) line_height: Option<f64>,
+    pub(in super::super) text_align: Option<Align>,
     pub(in super::super) color: Option<Rgb>,
     pub(in super::super) bold: Option<bool>,
     pub(in super::super) italic: Option<bool>,
@@ -125,7 +172,7 @@ pub(in super::super) struct BoxRule {
     pub(in super::super) break_before: Option<BreakBefore>,
     pub(in super::super) break_inside: Option<BreakInside>,
     pub(in super::super) break_after: Option<BreakAfter>,
-    pub(in super::super) string_set: Option<String>,
+    pub(in super::super) string_set: Option<StringSet>,
     pub(in super::super) direction: Option<Direction>,
     /// The CSS `page` property: the page name that starts inside this box.
     /// `None` inherits; `Some(None)` is `page: auto`.
@@ -155,15 +202,16 @@ impl BoxRule {
             width,
             min_width,
             fill,
-            border_style,
-            border_color,
-            border_width,
             border_radius,
-            pad_y,
-            pad_x,
+            pad_top,
+            pad_right,
+            pad_bottom,
+            pad_left,
             margin_top,
             margin_bottom,
             font_size,
+            line_height,
+            text_align,
             color,
             bold,
             italic,
@@ -176,24 +224,29 @@ impl BoxRule {
             direction,
             page
         );
+        for (dst, src) in self.borders.iter_mut().zip(&other.borders) {
+            dst.merge(src);
+        }
         self.underline |= other.underline;
         self.strike |= other.strike;
     }
 
-    /// Resolves `border-style`, `border-color`, and `border-width` into a
-    /// stroke when a visible border is active.
+    /// Resolves the border of each side (`top`, `right`, `bottom`, `left`)
+    /// into a stroke when that side is visible.
+    pub(in super::super) fn resolved_borders(&self, default_color: Rgb) -> [Option<(Rgb, f64)>; 4] {
+        std::array::from_fn(|side| self.borders[side].resolved(default_color))
+    }
+
+    /// Resolves a uniform border on all four sides, or `None` when the sides
+    /// differ or no side is visible.
     pub(in super::super) fn resolved_border(&self, default_color: Rgb) -> Option<(Rgb, f64)> {
-        if self.border_style == Some(false) || self.border_width == Some(0.0) {
-            return None;
+        let borders = self.resolved_borders(default_color);
+        let first = borders[0];
+        if borders.iter().all(|border| *border == first) {
+            first
+        } else {
+            None
         }
-        if self.border_style.is_none() && self.border_color.is_none() && self.border_width.is_none()
-        {
-            return None;
-        }
-        Some((
-            self.border_color.flatten().unwrap_or(default_color),
-            self.border_width.unwrap_or(0.75).clamp(0.25, 6.0),
-        ))
     }
 
     pub(super) fn is_empty(&self) -> bool {

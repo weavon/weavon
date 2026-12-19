@@ -258,6 +258,58 @@ fn stylesheets_without_named_pages_keep_the_document_page_count() {
 }
 
 #[test]
+fn named_page_rules_do_not_leak_margins_across_multipass_target_counter() {
+    let css = r#"
+        @page { size: 420pt 600pt; margin: 50pt; }
+        @page cover { size: 420pt 600pt; margin: 80pt 20pt 20pt 20pt; }
+        @page toc { size: 420pt 600pt; margin: 50pt 100pt 50pt 100pt; }
+        .cover { page: cover; break-after: page; }
+        .toc { page: toc; break-after: page; }
+        .toc a::after { content: " " target-counter(attr(href), page); }
+        .body { page: body; }
+    "#;
+    let document = doc(
+        &[],
+        vec![
+            Block::div(
+                Attr::new("", vec!["cover".into()], vec![]),
+                vec![para("CoverMark")],
+            ),
+            Block::div(
+                Attr::new("", vec!["toc".into()], vec![]),
+                vec![Block::Para(vec![link("#body", "ToBody")])],
+            ),
+            Block::div(
+                Attr::new("body", vec!["body".into()], vec![]),
+                vec![para("BodyMark")],
+            ),
+        ],
+    );
+    let pages = render_pages_with_css(&document, css);
+    assert_eq!(pages.len(), 3, "{pages:?}");
+    let (cover_x, cover_y) = text_xy(&pages[0], "CoverMark").expect("cover text");
+    assert!(
+        (cover_x - 20.0).abs() < 1.0,
+        "cover left margin should be 20pt, got {cover_x}"
+    );
+    let cover_drop = 600.0 - 80.0 - cover_y;
+    assert!(
+        cover_drop > 0.0 && cover_drop < 20.0,
+        "cover top margin shifted twice: y={cover_y}"
+    );
+    let (toc_x, _) = text_xy(&pages[1], "ToBody").expect("toc text");
+    assert!(
+        (toc_x - 100.0).abs() < 1.0,
+        "toc left margin should be 100pt, got {toc_x}"
+    );
+    let (body_x, _) = text_xy(&pages[2], "BodyMark").expect("body text");
+    assert!(
+        (body_x - 50.0).abs() < 1.0,
+        "body left margin should be 50pt, got {body_x}"
+    );
+}
+
+#[test]
 fn a_heading_in_a_list_keeps_the_table_of_contents_anchor_of_its_own_page() {
     // The list heading is drawn but not listed. The body heading has no id,
     // so its anchor comes from the shared heading order, and the entry must

@@ -318,13 +318,18 @@ impl<'d> Layout<'d, '_> {
         depth: usize,
     ) -> Result<()> {
         self.ctx.check_deadline()?;
-        let size = self.s.font_size;
-        let lh = self.body_lh();
-        let gap = if is_plain {
-            size * 0.25
-        } else {
-            self.para_gap()
-        };
+        let (size, lh, align) = self.paragraph_metrics(None);
+        if let Some(margin_top) = self.s.sheet.para.margin_top {
+            self.gap(margin_top.resolve(size));
+        }
+        let gap = self.s.sheet.para.margin_bottom.map_or(
+            if is_plain {
+                size * 0.25
+            } else {
+                self.para_gap()
+            },
+            |margin| margin.resolve(size),
+        );
         if depth > self.max_depth {
             let style = self.style(size);
             let mut pieces = Vec::new();
@@ -336,7 +341,7 @@ impl<'d> Layout<'d, '_> {
                 self.words(&mut pieces, &text, &style)?;
             }
             return self.tagged("P", |layout| {
-                layout.paragraph(&pieces, x, w, size, lh, Align::Left, gap)
+                layout.paragraph(&pieces, x, w, size, lh, align, gap)
             });
         }
         if rest_str.is_empty()
@@ -347,7 +352,6 @@ impl<'d> Layout<'d, '_> {
             return Ok(());
         }
         let style = self.style(size);
-        let align = self.s.text_align;
         self.tagged("P", |layout| {
             let mut pieces = Vec::new();
             if !rest_str.is_empty() {

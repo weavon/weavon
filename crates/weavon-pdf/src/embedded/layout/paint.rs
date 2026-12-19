@@ -58,6 +58,22 @@ pub(super) fn stroke_cell_edges(
     out.push_str("S\n");
 }
 
+/// Strokes the sides of a box border that have a stroke.
+pub(super) fn stroke_box_borders(
+    out: &mut String,
+    borders: &[Option<(Rgb, f64)>; 4],
+    rect: [f64; 4],
+) {
+    let edges = borders.map(|border| {
+        border.map(|(color, width)| Edge {
+            width,
+            color,
+            space: 0.0,
+        })
+    });
+    stroke_edges(out, &edges, rect, true, true);
+}
+
 /// Strokes the Word borders `edges` of a box at `[x, y, w, h]`, with square
 /// line ends so that the corners close. `top` and `bottom` say whether to
 /// draw those two borders.

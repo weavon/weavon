@@ -51,9 +51,10 @@ impl<'d> Layout<'d, '_> {
         match block {
             Block::Para(inlines) | Block::Plain(inlines) => {
                 let source = self.s.source.block(block).copied();
+                let (size, lh, align) = self.paragraph_metrics(source.as_ref());
                 let gap = match source {
                     Some(format) => format.after,
-                    None if matches!(block, Block::Plain(_)) => self.s.font_size * 0.25,
+                    None if matches!(block, Block::Plain(_)) => size * 0.25,
                     None => para_gap,
                 };
                 if let Some((attr, _, target)) = single_image(inlines)
@@ -61,10 +62,14 @@ impl<'d> Layout<'d, '_> {
                 {
                     return Ok((ih, gap));
                 }
-                let (size, lh, _, w) =
-                    source.map_or((self.s.font_size, lh, 0.0, w), |f| f.frame(0.0, w));
+                let w = source.map_or(w, |f| f.frame(0.0, w).3);
+                let gap = self
+                    .s
+                    .sheet
+                    .para
+                    .margin_bottom
+                    .map_or(gap, |margin| margin.resolve(size));
                 let style = self.para_style(size, source);
-                let align = source.map_or(self.s.text_align, |f| f.align);
                 let mut pieces = Vec::new();
                 self.measure_inlines_into(inlines, &style, 0, &mut pieces)?;
                 let lines = self.wrap_prose(&pieces, w, size, align);
@@ -75,7 +80,14 @@ impl<'d> Layout<'d, '_> {
                         lh + a.max(0.0) + b.max(0.0)
                     })
                     .sum();
-                Ok((source.map_or(h, |f| f.before + h), gap))
+                let top = source.map_or(0.0, |f| f.before);
+                let top = self
+                    .s
+                    .sheet
+                    .para
+                    .margin_top
+                    .map_or(top, |margin| top + margin.resolve(size));
+                Ok((top + h, gap))
             }
             Block::LineBlock(lines) => Ok((lines.len() as f64 * lh, para_gap)),
             Block::Header(b) => {
@@ -216,12 +228,11 @@ impl<'d> Layout<'d, '_> {
         depth: usize,
         para_gap: f64,
     ) -> Result<(f64, f64)> {
-        let (pad_y, cw) = if style.has_box() {
-            let (pad_y, pad_x) = style.resolved_padding();
-            let hpad = pad_x.min((w - MIN_COLUMN_WIDTH.min(w * 0.5)).max(0.0) / 2.0);
-            (pad_y, (w - 2.0 * hpad).max(1.0))
+        let (padding, cw) = if style.has_box() {
+            let (padding, cw) = style.content_padding(w);
+            (padding, cw)
         } else {
-            (0.0, w)
+            (BoxPadding::default(), w)
         };
         let inner_h = if style.display == Some(Display::Flex) {
             let col_gap = style.column_gap.unwrap_or(0.0).clamp(0.0, cw * 0.5);
@@ -286,7 +297,7 @@ impl<'d> Layout<'d, '_> {
         };
         let mt = style.margin_top.unwrap_or(0.0);
         let gap = style.margin_bottom.unwrap_or(para_gap);
-        Ok((mt + 2.0 * pad_y + inner_h, gap))
+        Ok((mt + padding.vertical() + inner_h, gap))
     }
 
     pub(super) fn measure_heading_lines(
