@@ -63,7 +63,7 @@ impl<'a, 'context> Host<'a, 'context> {
         self.context_dyn(&mut |context| {
             let mode = self.environment.mode;
             let saved = (mode == Mode::Full && self.environment.sandbox)
-                .then(|| context.replace_host(Box::new(NativeHost)));
+                .then(|| context.replace_host(NativeHost.boxed()));
             let result = without_system_access(mode, context, |context| step(context));
             if let Some(saved) = saved {
                 context.replace_host(saved);

@@ -165,9 +165,9 @@ impl<H: Host> PolicyHost<H> {
                 .filter_map(|path| resolve(inner, path))
                 .collect::<Vec<_>>()
         };
-        let read_roots = resolve_all(&mut inner, &mut policy.read_roots.iter());
-        let read_files = resolve_all(&mut inner, &mut policy.allowed_read_files.iter());
-        let write_roots = resolve_all(&mut inner, &mut policy.write_roots.iter());
+        let read_roots = resolve_all(inner.as_dyn(), &mut policy.read_roots.iter());
+        let read_files = resolve_all(inner.as_dyn(), &mut policy.allowed_read_files.iter());
+        let write_roots = resolve_all(inner.as_dyn(), &mut policy.write_roots.iter());
         PolicyHost {
             inner,
             policy,
@@ -199,7 +199,7 @@ impl<H: Host> PolicyHost<H> {
             Access::Read => (&self.read_roots, &self.read_files),
             Access::Write => (&self.write_roots, &[]),
         };
-        permitted_dyn(&mut self.inner, roots, files, path, access)
+        permitted_dyn(self.inner.as_dyn(), roots, files, path, access)
     }
 
     fn check(&mut self, path: &str, access: Access) -> io::Result<()> {
@@ -209,7 +209,7 @@ impl<H: Host> PolicyHost<H> {
     /// Refuses a path that is not a regular file. A host without file kinds
     /// passes.
     fn ensure_regular(&mut self, canonical: &str) -> io::Result<()> {
-        ensure_regular_dyn(&mut self.inner, canonical)
+        ensure_regular_dyn(self.inner.as_dyn(), canonical)
     }
 
     /// Reads a permitted regular file through its canonical path. The
@@ -231,7 +231,7 @@ impl<H: Host> PolicyHost<H> {
     /// Checks a write that removes or moves `path`. The path must be below
     /// a write root, so a write root cannot remove or rename itself.
     fn check_below_write_root(&mut self, path: &str) -> io::Result<()> {
-        check_below_write_root_dyn(&mut self.inner, &self.write_roots, path)
+        check_below_write_root_dyn(self.inner.as_dyn(), &self.write_roots, path)
     }
 
     fn check_process(&self, program: &str) -> io::Result<()> {
@@ -247,7 +247,7 @@ impl<H: Host> PolicyHost<H> {
     /// checks on the outer policy host are denied). Missing paths and hosts
     /// that do not support metadata probes proceed normally.
     fn ensure_writable_regular(&mut self, path: &str) -> io::Result<()> {
-        ensure_writable_regular_dyn(&mut self.inner, path)
+        ensure_writable_regular_dyn(self.inner.as_dyn(), path)
     }
 }
 
@@ -583,7 +583,7 @@ impl<H: Host> Host for PolicyHost<H> {
         request: &FetchRequest<'_>,
         idle_timeout: Option<std::time::Duration>,
     ) -> Result<FetchResponse> {
-        fetch_dyn(&mut self.inner, &self.policy, request, idle_timeout)
+        fetch_dyn(self.inner.as_dyn(), &self.policy, request, idle_timeout)
     }
 
     fn current_time(&mut self) -> Timestamp {

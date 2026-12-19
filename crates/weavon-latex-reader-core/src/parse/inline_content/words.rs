@@ -1,5 +1,5 @@
 use super::*;
-use weavon_core::shared::IntoText as _;
+use weavon_core::shared::{IntoText as _, PushCold as _};
 
 impl<'a, 'c> Parser<'a, 'c> {
     pub fn inline(&mut self, out: &mut Inlines, until: Until) -> R<()> {
@@ -352,8 +352,8 @@ pub fn unescape(text: &str, escaped: &str) -> Text {
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         match chars.next_if(|next| c == '\\' && escaped.contains(*next)) {
-            Some(next) => out.push(next),
-            None => out.push(c),
+            Some(next) => out.push_cold(next),
+            None => out.push_cold(c),
         }
     }
     out

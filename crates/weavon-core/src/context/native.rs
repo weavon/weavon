@@ -247,6 +247,11 @@ fn map_windows_dir_error(path: &str, error: io::Error) -> io::Error {
 pub struct NativeHost;
 
 impl Host for NativeHost {
+    #[inline(never)]
+    fn as_dyn(&mut self) -> &mut dyn Host {
+        self
+    }
+
     /// Returns `count` bytes from the random number generator of the
     /// operating system.
     ///
@@ -885,6 +890,11 @@ macro_rules! native_methods {
 macro_rules! configured_native_host {
     ($host:ty) => {
         impl Host for $host {
+            #[inline(never)]
+            fn as_dyn(&mut self) -> &mut dyn Host {
+                self
+            }
+
             fn supports_single_hop_fetch(&self) -> bool {
                 true
             }

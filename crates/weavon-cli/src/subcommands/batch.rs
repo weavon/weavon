@@ -35,6 +35,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
+use weavon::Host as _;
 use weavon::ast::SortCold as _;
 
 use crate::native::trust::Refusal;
@@ -188,7 +189,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     let mut cli = scan_build_args(arguments)?;
     cli.json = json;
     cli.json_summary |= json == crate::JsonMode::Output;
-    let loaded = load_raw_book_config(&cli, &mut weavon::NativeHost)?;
+    let loaded = load_raw_book_config(&cli, weavon::NativeHost.as_dyn())?;
     let wants_target = !cli.targets.is_empty();
     if wants_target {
         if let Some(unknown) = &cli.unknown_option {
@@ -249,7 +250,12 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         .map(|loaded| crate::native::config::parent_folder(&loaded.file.path))
         .unwrap_or_else(|| ".".to_owned());
     let project = crate::native::config::ProjectConfig::Loaded(loaded.map(Box::new));
-    match crate::native_settings("weavon", &forwarded_args, project, &mut weavon::NativeHost)? {
+    match crate::native_settings(
+        "weavon",
+        &forwarded_args,
+        project,
+        weavon::NativeHost.as_dyn(),
+    )? {
         crate::NativeRun::Exit(code) => Ok(code),
         crate::NativeRun::Convert(mut settings, positional) => {
             settings.native.json = json;

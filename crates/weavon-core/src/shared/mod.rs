@@ -129,6 +129,28 @@ pub fn text_owned(s: String) -> weavon_ast::Text {
     weavon_ast::Text::from(s)
 }
 
+/// Appends to a [`weavon_ast::Text`] through one shared function, so a cold
+/// call site does not get its own copy of the `CompactString` append code.
+pub trait PushCold {
+    /// Appends one character, as `push` does.
+    fn push_cold(&mut self, c: char);
+
+    /// Appends a string, as `push_str` does.
+    fn push_str_cold(&mut self, s: &str);
+}
+
+impl PushCold for weavon_ast::Text {
+    #[inline(never)]
+    fn push_cold(&mut self, c: char) {
+        self.push(c);
+    }
+
+    #[inline(never)]
+    fn push_str_cold(&mut self, s: &str) {
+        self.push_str(s);
+    }
+}
+
 /// Splits a space-delimited literal into a `Vec<Text>` out-of-line.
 #[inline(never)]
 pub fn text_words(s: &str) -> Vec<weavon_ast::Text> {

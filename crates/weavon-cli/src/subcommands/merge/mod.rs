@@ -112,7 +112,7 @@ pub(super) fn run(arguments: &[String], mut json: crate::JsonMode) -> Result<i32
     }
 
     // Load template and data upfront using bounded local reads.
-    let mut load_ctx = Context::new(Box::new(ConfiguredNativeHost::new(NetworkPolicy::Disabled)));
+    let mut load_ctx = Context::new(ConfiguredNativeHost::new(NetworkPolicy::Disabled).boxed());
     load_ctx.set_compat_mode(CompatMode::Native);
     load_ctx.limits.max_nesting_depth = crate::CLI_MAX_NESTING_DEPTH;
 

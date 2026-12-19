@@ -372,9 +372,9 @@ impl weavon_core::BinaryReader for PdfReader {
 #[cfg(feature = "format-markdown")]
 fn native_writer(name: &str) -> Option<Writer> {
     if name == FormatId::LlmMarkdown {
-        return Some(Writer::Text(Arc::new(TemplateWriter::from_fn(
+        return Some(TemplateWriter::writer(
             weavon_markdown_writer::write_llm_markdown,
-        ))));
+        ));
     }
     if !NATIVE_WRITERS.contains(&name) {
         return None;

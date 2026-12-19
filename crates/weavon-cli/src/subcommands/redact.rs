@@ -51,7 +51,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let mut report_format = None;
     let mut dry_run = false;
     let mut verify = false;
-    let mut context = Context::new(Box::new(ConfiguredNativeHost::new(NetworkPolicy::Disabled)));
+    let mut context = Context::new(ConfiguredNativeHost::new(NetworkPolicy::Disabled).boxed());
     context.set_compat_mode(CompatMode::Native);
     context.limits.max_nesting_depth = crate::CLI_MAX_NESTING_DEPTH;
     while let Some(arg) = args.next_arg() {

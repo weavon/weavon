@@ -49,13 +49,11 @@ enum Format {
 
 pub(crate) fn writer(format: &str) -> Option<Writer> {
     match FormatId::from_name(format) {
-        Some(FormatId::Opendocument) => Some(Writer::Text(Arc::new(TemplateWriter::from_fn(
-            write_opendocument,
-        )))),
+        Some(FormatId::Opendocument) => Some(TemplateWriter::writer(write_opendocument)),
         Some(FormatId::Odt) => Some(Writer::Binary(Arc::new(OdtWriter))),
-        Some(FormatId::Fodt) => Some(Writer::Text(Arc::new(TemplateWriter::from_fn(
-            |doc, options, context| package::write_fodt(doc, options, context).map_err(Into::into),
-        )))),
+        Some(FormatId::Fodt) => Some(TemplateWriter::writer(|doc, options, context| {
+            package::write_fodt(doc, options, context).map_err(Into::into)
+        })),
         _ => None,
     }
 }

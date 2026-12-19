@@ -27,9 +27,9 @@ pub fn reader(format: &str) -> Option<Reader> {
 /// Returns the text writer for Org.
 pub fn writer(format: &str) -> Option<Writer> {
     (format == FormatId::Org).then(|| {
-        Writer::Text(Arc::new(TemplateWriter::from_fn(
-            |doc, options, context| writer::write(doc, options, context).map_err(Into::into),
-        )))
+        TemplateWriter::writer(|doc, options, context| {
+            writer::write(doc, options, context).map_err(Into::into)
+        })
     })
 }
 

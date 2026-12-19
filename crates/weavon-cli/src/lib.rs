@@ -802,7 +802,7 @@ fn run_native_with_origin(
         rest,
         compat_explicit,
         native::config::ProjectConfig::Find,
-        &mut weavon::NativeHost,
+        weavon::Host::as_dyn(&mut weavon::NativeHost),
     )?;
     match run {
         NativeRun::Exit(code) => Ok(code),

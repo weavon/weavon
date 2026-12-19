@@ -816,12 +816,12 @@ impl Context {
 
     /// Makes a context with no access to the system.
     pub fn pure() -> Self {
-        Context::new(Box::new(PureHost::default()))
+        Context::new(PureHost::default().boxed())
     }
 
     /// Makes a context with access to the real system.
     pub fn native() -> Self {
-        Context::new(Box::new(NativeHost))
+        Context::new(NativeHost.boxed())
     }
 
     /// Returns the host, for system access.

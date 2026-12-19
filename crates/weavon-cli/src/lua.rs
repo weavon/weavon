@@ -25,7 +25,7 @@ fn find(
         .iter()
         .map(|dir| dir.as_str().to_owned())
         .collect();
-    crate::filter::locate_script(kind, path, data_dir, &extra, &mut NativeHost)
+    crate::filter::locate_script(kind, path, data_dir, &extra, NativeHost.as_dyn())
         .unwrap_or_else(|| path.to_owned())
 }
 
@@ -416,11 +416,11 @@ fn trusted_script(
         use crate::native::trust::GuardDecision;
         use weavon_lua::{LoadDecision, LoadKind};
         match kind {
-            LoadKind::Native if rule.guards(path, &mut NativeHost) => {
+            LoadKind::Native if rule.guards(path, NativeHost.as_dyn()) => {
                 LoadDecision::Refuse(String::new())
             }
             LoadKind::Native => LoadDecision::Outside,
-            LoadKind::Lua => match rule.load(path, &mut NativeHost) {
+            LoadKind::Lua => match rule.load(path, NativeHost.as_dyn()) {
                 GuardDecision::Outside => LoadDecision::Outside,
                 GuardDecision::Load(bytes) => LoadDecision::Load(bytes),
                 GuardDecision::Refuse(message) => LoadDecision::Refuse(message),

@@ -58,6 +58,24 @@ pub fn query<T: Walkable + ?Sized>(node: &T, visitor: &mut dyn Visitor) {
     node.query(visitor);
 }
 
+// Each visitor becomes a trait object in this crate only, so the program
+// keeps one table of the methods of each visitor.
+macro_rules! visitor {
+    ($name:ident: $trait:ident) => {
+        impl<'a> $name<'a> {
+            #[inline(never)]
+            fn visitor(&mut self) -> &mut dyn $trait {
+                self
+            }
+        }
+    };
+}
+
+visitor!(InlineMut: VisitorMut);
+visitor!(BlockMut: VisitorMut);
+visitor!(InlineRef: Visitor);
+visitor!(BlockRef: Visitor);
+
 struct InlineMut<'a>(&'a mut dyn FnMut(&mut Inline));
 impl VisitorMut for InlineMut<'_> {
     fn inline(&mut self, inline: &mut Inline) {
@@ -88,22 +106,22 @@ impl Visitor for BlockRef<'_> {
 
 /// Calls `f` for each inline in `node`, children first.
 pub fn walk_inlines_mut<T: Walkable + ?Sized>(node: &mut T, mut f: impl FnMut(&mut Inline)) {
-    node.walk_mut(&mut InlineMut(&mut f));
+    node.walk_mut(InlineMut(&mut f).visitor());
 }
 
 /// Calls `f` for each block in `node`, children first.
 pub fn walk_blocks_mut<T: Walkable + ?Sized>(node: &mut T, mut f: impl FnMut(&mut Block)) {
-    node.walk_mut(&mut BlockMut(&mut f));
+    node.walk_mut(BlockMut(&mut f).visitor());
 }
 
 /// Calls `f` for each inline in `node`, in document order.
 pub fn query_inlines<T: Walkable + ?Sized>(node: &T, mut f: impl FnMut(&Inline)) {
-    node.query(&mut InlineRef(&mut f));
+    node.query(InlineRef(&mut f).visitor());
 }
 
 /// Calls `f` for each block in `node`, in document order.
 pub fn query_blocks<T: Walkable + ?Sized>(node: &T, mut f: impl FnMut(&Block)) {
-    node.query(&mut BlockRef(&mut f));
+    node.query(BlockRef(&mut f).visitor());
 }
 
 impl Walkable for Pandoc {

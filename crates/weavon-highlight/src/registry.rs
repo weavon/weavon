@@ -292,6 +292,15 @@ fn definition_files(dir: &str, names: Vec<String>) -> Result<Vec<String>, String
     Ok(files)
 }
 
+impl Registry {
+    // Callers in many crates inline the highlight functions, so the registry
+    // becomes a trait object here and the program keeps one method table.
+    #[inline(never)]
+    pub(crate) fn as_lookup(&self) -> &dyn weavon_highlight_core::SyntaxLookup {
+        self
+    }
+}
+
 impl weavon_highlight_core::SyntaxLookup for Registry {
     fn get(&self, name: &str) -> Option<&Syntax> {
         Registry::get(self, name)

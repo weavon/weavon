@@ -177,7 +177,7 @@ pub(super) fn compat_mode(mode: i32) -> Result<CompatMode, Failure> {
 /// Returns a context with no system access and the restricted server limits
 /// (with `max_nesting_depth` raised to [`MAX_NESTING_DEPTH`]).
 pub(super) fn sandboxed_context(mode: CompatMode) -> Context {
-    let mut context = Context::new(Box::new(PureHost::sandboxed()));
+    let mut context = Context::new(PureHost::sandboxed().boxed());
     context.set_conversion_limits(ConversionLimits::restricted());
     context.limits.max_nesting_depth = MAX_NESTING_DEPTH;
     context.set_compat_mode(mode);

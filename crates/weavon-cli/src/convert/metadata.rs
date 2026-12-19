@@ -737,13 +737,9 @@ fn with_citation_hooks<T>(
     context: &mut Context,
     run: impl FnOnce(&mut Context, weavon_citeproc::filter::Hooks<'_>) -> Result<T>,
 ) -> Result<T> {
-    let mut find = |context: &mut Context, name: &str| {
-        find_citation_resource(context, name, resource_path, abbrev_name)
-    };
-    let mut yaml = |context: &mut Context, text: &str, path: &str| {
-        yaml_references(text, path, options, context)
-    };
-    let saved = sandbox.then(|| context.replace_host(Box::new(weavon::NativeHost)));
+    let mut find = resource_lookup(resource_path, abbrev_name);
+    let mut yaml = yaml_lookup(options);
+    let saved = sandbox.then(|| context.replace_host(weavon::NativeHost.boxed()));
     let guard = RestoreHost { context, saved };
     let mut bib = weavon_bibtex::references;
     let hooks = weavon_citeproc::filter::Hooks {
@@ -756,6 +752,25 @@ fn with_citation_hooks<T>(
             .context
             .with_host_layer(|lent| depfile.layer(lent), |context| run(context, hooks)),
         None => run(&mut *guard.context, hooks),
+    }
+}
+
+// The lookups do not depend on `T`, so each citation run shares one copy of
+// them and of their method tables.
+fn resource_lookup<'a>(
+    resource_path: &'a VecDeque<String>,
+    abbrev_name: Option<&'a str>,
+) -> impl FnMut(&mut Context, &str) -> Option<String> + 'a {
+    move |context: &mut Context, name: &str| {
+        find_citation_resource(context, name, resource_path, abbrev_name)
+    }
+}
+
+fn yaml_lookup(
+    options: &ReaderOptions,
+) -> impl FnMut(&mut Context, &str, &str) -> Result<Vec<MetaValue>> + '_ {
+    move |context: &mut Context, text: &str, path: &str| {
+        yaml_references(text, path, options, context)
     }
 }
 

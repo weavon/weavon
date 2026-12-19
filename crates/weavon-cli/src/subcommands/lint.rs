@@ -150,7 +150,7 @@ pub(super) fn findings(
             config: config_path,
             ..Default::default()
         };
-        crate::native::config::load(&native, false, &inputs, None, &mut weavon::NativeHost)?
+        crate::native::config::load(&native, false, &inputs, None, weavon::NativeHost.as_dyn())?
     };
     let rules = project
         .as_ref()
@@ -702,7 +702,7 @@ fn collect_book_chapter_targets(
 /// reads no file and no network resource, so an include, an input or an
 /// image of a chapter from an untrusted `weavon.yaml` stays unread.
 fn sibling_context() -> Context {
-    let mut context = Context::new(Box::new(weavon::PureHost::sandboxed()));
+    let mut context = Context::new(weavon::PureHost::sandboxed().boxed());
     context.set_compat_mode(CompatMode::Native);
     context.limits.max_nesting_depth = crate::CLI_MAX_NESTING_DEPTH;
     context.set_show_messages(false);

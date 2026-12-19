@@ -219,7 +219,7 @@ pub type TextWriterFn = fn(&Pandoc, &WriterOptions, &mut Context) -> Result<Text
 /// it when the writer renders the template.
 ///
 /// Each closure type gives one more copy of the [`TextWriter`] code. A writer
-/// without captured state can use [`TemplateWriter::from_fn`]: all such
+/// without captured state can use [`TemplateWriter::writer`]: all such
 /// writers then share the one type `TemplateWriter<TextWriterFn>`.
 pub struct TemplateWriter<F = TextWriterFn>(pub F);
 
@@ -239,6 +239,13 @@ impl TemplateWriter {
     /// ```
     pub const fn from_fn(write: TextWriterFn) -> Self {
         TemplateWriter(write)
+    }
+
+    /// Returns a writer function as a text [`Writer`]. The writer crates
+    /// share this one function, so the program keeps one method table.
+    #[inline(never)]
+    pub fn writer(write: TextWriterFn) -> Writer {
+        Writer::Text(Arc::new(Self::from_fn(write)))
     }
 }
 

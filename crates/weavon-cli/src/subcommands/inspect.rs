@@ -7,7 +7,9 @@ use weavon::ast::json::JsonWriter;
 use weavon::ast::walk::{Visitor, query};
 use weavon::ast::{Block, Inline, Pandoc};
 use weavon::locator::{BlockNo, Locator, Part};
-use weavon::{CompatMode, FormatId, NativeHost, Result, SniffConfidence, shared::stringify};
+use weavon::{
+    CompatMode, FormatId, Host as _, NativeHost, Result, SniffConfidence, shared::stringify,
+};
 
 use super::args::{Arg, Args};
 use super::document::{LoadOptions, Loaded, load, native_context, write_output};
@@ -131,7 +133,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         .map(|parent| parent.to_string_lossy().into_owned())
         .filter(|parent| !parent.is_empty())
         .unwrap_or_else(|| ".".to_owned());
-    let config = crate::native::config::discover(&start, &mut NativeHost);
+    let config = crate::native::config::discover(&start, NativeHost.as_dyn());
     let sections = Sections {
         summary: !(extensions || meta),
         extensions: extensions || !meta,

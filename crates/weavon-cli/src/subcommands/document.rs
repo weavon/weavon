@@ -49,7 +49,7 @@ pub(super) struct Loaded {
 pub(super) fn native_context() -> Context {
     let offline = crate::native::offline_from_env();
     let host = weavon::GuardedNativeHost::for_mode(CompatMode::Native, offline, &[]);
-    let mut context = Context::new(Box::new(host));
+    let mut context = Context::new(host.boxed());
     context.set_compat_mode(CompatMode::Native);
     context.limits.max_nesting_depth = crate::CLI_MAX_NESTING_DEPTH;
     context

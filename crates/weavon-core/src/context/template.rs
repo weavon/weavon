@@ -56,7 +56,7 @@ impl Context {
         output_bytes: usize,
     ) -> Result<Option<String>> {
         let output = template
-            .render_doc_until(fields, work_bytes, || self.check_deadline().is_err())
+            .render_doc_until(fields, work_bytes, self.template_stop())
             .and_then(|doc| doc.render_limited_with_stop(width, output_bytes, self.layout_stop()));
         self.check_deadline()?;
         Ok(output)
@@ -97,9 +97,7 @@ impl Context {
         if fields.get("body").is_none() && !body.is_empty() {
             let (limit, work_limit) = self.template_limits();
             if let Some((before, after)) =
-                template.render_around_until(&mut fields, "body", work_limit, || {
-                    self.check_deadline().is_err()
-                })
+                template.render_around_until(&mut fields, "body", work_limit, self.template_stop())
                 && let Some(mut tape) = doc_to_tape(&before)
                 && let Some(after) = doc_to_tape(&after)
             {
@@ -128,9 +126,8 @@ impl Context {
         width: Option<usize>,
     ) -> Option<TemplateBody> {
         let (limit, work_limit) = self.template_limits();
-        let (before, after) = template.render_around_until(fields, "body", work_limit, || {
-            self.check_deadline().is_err()
-        })?;
+        let (before, after) =
+            template.render_around_until(fields, "body", work_limit, self.template_stop())?;
         let mut out = Stream::limited(width, limit).with_stop(self.layout_stop());
         out.push(before);
         Some(TemplateBody {
@@ -157,6 +154,12 @@ impl Context {
         let output = body.out.finish_limited();
         self.check_deadline()?;
         output.ok_or_else(output_limit_error)
+    }
+
+    // Each template render uses this one closure type, so the program keeps
+    // one copy of the render code that takes it.
+    fn template_stop(&self) -> impl FnMut() -> bool + '_ {
+        || self.check_deadline().is_err()
     }
 
     fn template_limits(&self) -> (usize, usize) {

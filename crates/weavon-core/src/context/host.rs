@@ -197,6 +197,16 @@ pub enum StandardStream {
 /// Each method has a default that reports "not supported", so that a new
 /// method does not break a host.
 pub trait Host: Send {
+    /// Returns the host as a trait object. A host of `weavon-core`
+    /// implements it with a method that the compiler does not inline, so
+    /// that the program keeps one method table of the host.
+    fn as_dyn(&mut self) -> &mut dyn Host
+    where
+        Self: Sized,
+    {
+        self
+    }
+
     /// Returns `true` if the host runs the conversion in sandbox mode.
     fn is_sandboxed(&self) -> bool {
         false
@@ -538,3 +548,26 @@ pub trait Host: Send {
         Err(files::not_available("the processor time"))
     }
 }
+
+// Each host becomes a trait object in this crate only, so the program keeps
+// one table of the methods of each host. `Host::as_dyn` does the same for a
+// borrowed host.
+macro_rules! host_object {
+    ($($host:ty),+) => {$(
+        impl $host {
+            /// Returns the host as the boxed host of a [`Context`](super::Context).
+            #[inline(never)]
+            #[must_use]
+            pub fn boxed(self) -> Box<dyn Host> {
+                Box::new(self)
+            }
+        }
+    )+};
+}
+
+host_object!(
+    super::PureHost,
+    super::NativeHost,
+    super::GuardedNativeHost,
+    super::ConfiguredNativeHost
+);

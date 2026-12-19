@@ -1,6 +1,7 @@
 use std::fmt::Write as _;
 
 use weavon_ast::Text;
+use weavon_core::shared::PushCold as _;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SectionUnit {
@@ -85,7 +86,7 @@ impl SectionCounter {
         let mut number = Text::with_capacity(4 * (level + 1));
         for (index, count) in self.counts[..=level].iter().enumerate() {
             if index > 0 {
-                number.push('.');
+                number.push_cold('.');
             }
             let _ = write!(number, "{count}");
         }

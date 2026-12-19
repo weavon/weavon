@@ -1,7 +1,7 @@
 use super::*;
 use crate::tables::GRID_MARK;
 use weavon_ast::slicing::SliceExt as _;
-use weavon_core::shared::{IntoText, text_from};
+use weavon_core::shared::{IntoText, PushCold as _, text_from};
 
 mod mmd;
 mod resolve;
@@ -492,9 +492,9 @@ pub fn rebase_target(target: Text, directory: &str) -> Text {
     }
     let dir = directory.trim_end_matches('/');
     let mut out = Text::with_capacity(dir.len() + 1 + target.len());
-    out.push_str(dir);
-    out.push('/');
-    out.push_str(&target);
+    out.push_str_cold(dir);
+    out.push_cold('/');
+    out.push_str_cold(&target);
     out
 }
 
@@ -667,12 +667,12 @@ pub fn escape_uri(url: &str) -> Text {
             let mut buf = [0u8; 4];
             for b in c.encode_utf8(&mut buf).bytes() {
                 const HEX: &[u8; 16] = b"0123456789ABCDEF";
-                out.push('%');
-                out.push(char::from(HEX[usize::from(b >> 4)]));
-                out.push(char::from(HEX[usize::from(b & 0x0f)]));
+                out.push_cold('%');
+                out.push_cold(char::from(HEX[usize::from(b >> 4)]));
+                out.push_cold(char::from(HEX[usize::from(b & 0x0f)]));
             }
         } else {
-            out.push(c);
+            out.push_cold(c);
         }
     }
     out

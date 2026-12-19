@@ -96,7 +96,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         }
         Box::new(RemoteHost::new(deadline, &input))
     } else {
-        Box::new(ConfiguredNativeHost::new(NetworkPolicy::Disabled))
+        ConfiguredNativeHost::new(NetworkPolicy::Disabled).boxed()
     };
     let mut context = Context::new(host);
     context.set_compat_mode(CompatMode::Native);
@@ -237,7 +237,7 @@ fn read_document(
             deadline,
             limits: context.limits,
             cancel: context.cancel_token().cloned(),
-            host: Context::new(Box::new(NativeHost)),
+            host: Context::new(NativeHost.boxed()),
             batch: Vec::new(),
         };
         if max_pages > 1

@@ -28,7 +28,7 @@ pub fn reader(format: &str) -> Option<Reader> {
 /// Returns the writer for the RTF format.
 pub fn writer(format: &str) -> Option<Writer> {
     (format == FormatId::Rtf).then(|| {
-        Writer::Text(Arc::new(TemplateWriter::from_fn(
+        TemplateWriter::writer(
             |doc: &weavon_ast::Pandoc,
              options: &weavon_core::WriterOptions,
              context: &mut weavon_core::Context| {
@@ -36,7 +36,7 @@ pub fn writer(format: &str) -> Option<Writer> {
                     .map(weavon_core::shared::text_owned)
                     .map_err(Into::into)
             },
-        )))
+        )
     })
 }
 

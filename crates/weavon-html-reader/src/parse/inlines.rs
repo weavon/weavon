@@ -1,5 +1,5 @@
 use super::*;
-use weavon_core::shared::text_from;
+use weavon_core::shared::{PushCold as _, text_from};
 
 impl<'a> Parser<'a> {
     /// Fast path for `<tag>text</tag>` avoiding `nested`/`ends`/`inline` loop
@@ -802,15 +802,15 @@ fn codify_into(attr: &Attr, inlines: impl ExactSizeIterator<Item = Inline>, out:
     for inline in inlines {
         let inner = match inline {
             Inline::Str(text) => {
-                run.push_str(&text);
+                run.push_str_cold(&text);
                 continue;
             }
             Inline::Space | Inline::SoftBreak => {
-                run.push(' ');
+                run.push_cold(' ');
                 continue;
             }
             Inline::Quoted(..) => {
-                run.push_str(&stringify(std::slice::from_ref(&inline)));
+                run.push_str_cold(&stringify(std::slice::from_ref(&inline)));
                 continue;
             }
             Inline::Emph(content) => Inline::Emph(codify(attr, content)),

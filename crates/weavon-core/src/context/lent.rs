@@ -23,7 +23,7 @@ pub struct LentHost {
 
 impl Drop for LentHost {
     fn drop(&mut self) {
-        let inner = std::mem::replace(&mut self.inner, Box::new(PureHost::default()));
+        let inner = std::mem::replace(&mut self.inner, PureHost::default().boxed());
         *self.slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(inner);
     }
 }
@@ -42,7 +42,7 @@ impl Context {
         }
         impl Drop for Restore<'_> {
             fn drop(&mut self) {
-                drop(self.context.replace_host(Box::new(PureHost::default())));
+                drop(self.context.replace_host(PureHost::default().boxed()));
                 let inner = self
                     .slot
                     .lock()
@@ -56,7 +56,7 @@ impl Context {
 
         let slot = Slot::default();
         let lent = LentHost {
-            inner: self.replace_host(Box::new(PureHost::default())),
+            inner: self.replace_host(PureHost::default().boxed()),
             slot: Arc::clone(&slot),
         };
         let _ = self.replace_host(wrap(lent));

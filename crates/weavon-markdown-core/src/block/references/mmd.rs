@@ -70,12 +70,12 @@ pub(super) fn mmd_pairs(first: &str, next: &[Ln]) -> Option<(Vec<(Text, Text)>, 
                 loop {
                     crate::step(part.len());
                     if let Some(end) = part.find(quote) {
-                        value.push_str(part.get(..end)?);
+                        value.push_str_cold(part.get(..end)?);
                         pos = line.len() - part.len() + end + 1;
                         break;
                     }
-                    value.push_str(part);
-                    value.push(' ');
+                    value.push_str_cold(part);
+                    value.push_cold(' ');
                     let l = next.get(used).filter(|l| !l.is_blank())?;
                     line = l.t();
                     part = line;

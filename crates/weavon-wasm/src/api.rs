@@ -205,7 +205,7 @@ fn wasm_limits() -> ConversionLimits {
 /// Returns a context with no system access, the limits of the module and
 /// no deadline.
 fn sandboxed_context(mode: CompatMode, source_date_epoch: Option<i64>) -> Context {
-    let mut context = Context::new(Box::new(PureHost::sandboxed()));
+    let mut context = Context::new(PureHost::sandboxed().boxed());
     context.set_conversion_limits(wasm_limits());
     context.set_compat_mode(mode);
     context.set_deadline(None);

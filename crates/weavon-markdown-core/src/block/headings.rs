@@ -1,6 +1,6 @@
 use super::*;
 use weavon_ast::slicing::EditExt as _;
-use weavon_core::shared::text_from;
+use weavon_core::shared::{PushCold as _, text_from};
 
 /// Removes the closing hashes of an ATX heading and the spaces before them.
 fn strip_closing_hashes(text: &str) -> &str {
@@ -326,8 +326,8 @@ impl Parser {
             normalize_key_into(pending.raw_text.as_str(), &mut scratch);
             if !scratch.is_empty() && !self.header_refs.contains_key(scratch.as_str()) {
                 let mut url = Text::with_capacity(1 + id.len());
-                url.push('#');
-                url.push_str(&id);
+                url.push_cold('#');
+                url.push_str_cold(&id);
                 self.header_refs
                     .insert(scratch.clone(), Target::new(url, ""));
             }
@@ -335,8 +335,8 @@ impl Parser {
                 normalize_key_into(label, &mut scratch);
                 if !scratch.is_empty() && !self.header_refs.contains_key(scratch.as_str()) {
                     let mut url = Text::with_capacity(1 + id.len());
-                    url.push('#');
-                    url.push_str(&id);
+                    url.push_cold('#');
+                    url.push_str_cold(&id);
                     self.header_refs
                         .insert(scratch.clone(), Target::new(url, ""));
                 }

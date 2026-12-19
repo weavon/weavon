@@ -238,7 +238,7 @@ fn reply(content_type: &'static str, body: Vec<u8>, scope: &Scope) -> Outcome {
 /// restricted limits with the server byte limits, the request deadline and
 /// the cancel token of the job.
 fn context(scope: &Scope, mode: CompatMode) -> Context {
-    let mut context = Context::new(Box::new(PureHost::sandboxed()));
+    let mut context = Context::new(PureHost::sandboxed().boxed());
     context.set_conversion_limits(conversion_limits(
         scope.limits.max_body_bytes,
         scope.limits.max_response_bytes,

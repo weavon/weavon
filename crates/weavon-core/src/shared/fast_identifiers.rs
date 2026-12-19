@@ -1,4 +1,4 @@
-use crate::shared::text_from;
+use crate::shared::{PushCold as _, text_from};
 use weavon_ast::{Inline, Text};
 
 use super::fx_hash::FastHashMap;
@@ -52,8 +52,8 @@ impl FastIdentifierSet {
         *next_slot = initial_next + 1;
         let mut next = initial_next;
         let mut candidate = Text::with_capacity(base.len() + 8);
-        candidate.push_str(base);
-        candidate.push('-');
+        candidate.push_str_cold(base);
+        candidate.push_cold('-');
         let prefix_len = candidate.len();
         loop {
             candidate.truncate(prefix_len);

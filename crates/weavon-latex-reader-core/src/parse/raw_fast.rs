@@ -3,7 +3,7 @@
 use super::*;
 use weavon_ast::Block;
 use weavon_ast::slicing::SliceExt as _;
-use weavon_core::shared::text_from;
+use weavon_core::shared::{PushCold as _, text_from};
 
 impl<'a, 'c> Parser<'a, 'c> {
     pub fn unknown_inline(&mut self, source: &str, out: &mut Inlines) -> R<()> {
@@ -486,16 +486,16 @@ fn code_into(content: impl Iterator<Item = Inline>, code: &mut Text, out: &mut I
     };
     for inline in content {
         match inline {
-            Inline::Str(text) => code.push_str(&text),
-            Inline::Space | Inline::SoftBreak => code.push(' '),
+            Inline::Str(text) => code.push_str_cold(&text),
+            Inline::Space | Inline::SoftBreak => code.push_cold(' '),
             Inline::Quoted(kind, inner) => {
                 let (open, close) = match kind {
                     QuoteType::DoubleQuote => ('\u{201c}', '\u{201d}'),
                     QuoteType::SingleQuote => ('\u{2018}', '\u{2019}'),
                 };
-                code.push(open);
+                code.push_cold(open);
                 code_into(inner.into_iter(), code, out);
-                code.push(close);
+                code.push_cold(close);
             }
             Inline::Emph(inner) => container(code, out, Inline::Emph(code_inlines(inner).0)),
             Inline::Strong(inner) => container(code, out, Inline::Strong(code_inlines(inner).0)),

@@ -102,7 +102,7 @@ pub(crate) fn convert(
     if params.citeproc {
         crate::citations::seed(&mut host);
     }
-    let mut context = Context::new(Box::new(host));
+    let mut context = Context::new(host.boxed());
     context.set_conversion_limits(conversion_limits(max_body, max_output));
     context.set_deadline(deadline.instant());
     context.set_cancel_token(cancel.cloned());

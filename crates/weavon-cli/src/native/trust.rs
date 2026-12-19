@@ -316,14 +316,16 @@ impl weavon::StartGuard for TrustedScripts {
         &self,
         request: &weavon::ProcessRequest<'_>,
     ) -> Result<weavon::ast::Text, StartRefusal> {
-        let host = &mut weavon::NativeHost;
+        let mut native = weavon::NativeHost;
+        let host = native.as_dyn();
         let file = start_file(request, host)?;
         self.check_program(&file, None, host)?;
         Ok(file.into_text())
     }
 
     fn contents(&self, path: &str, contents: &[u8]) -> Result<(), StartRefusal> {
-        let host = &mut weavon::NativeHost;
+        let mut native = weavon::NativeHost;
+        let host = native.as_dyn();
         let request = weavon::ProcessRequest {
             program: path,
             arguments: &[],

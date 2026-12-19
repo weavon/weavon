@@ -435,7 +435,7 @@ impl State {
     }
 
     fn render(&self, name: &str, bytes: &[u8]) -> Page {
-        let mut cx = Context::new(Box::new(ConfiguredNativeHost::new(NetworkPolicy::Disabled)));
+        let mut cx = Context::new(ConfiguredNativeHost::new(NetworkPolicy::Disabled).boxed());
         cx.set_compat_mode(CompatMode::Native);
         cx.set_track_source_spans(true);
         cx.set_deadline(Instant::now().checked_add(Duration::from_secs(20)));

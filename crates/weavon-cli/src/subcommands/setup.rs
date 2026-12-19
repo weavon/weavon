@@ -122,7 +122,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             });
             let source = match &from {
                 Some(folder) => FontSource::Folder(folder),
-                None => FontSource::Network(&mut host),
+                None => FontSource::Network(host.as_dyn()),
             };
             install_font_packs(&spec, &fonts_dir, force, source)?
         }

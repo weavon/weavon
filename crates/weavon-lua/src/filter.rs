@@ -559,10 +559,10 @@ fn run_scoped_op(
                 .try_borrow_mut()
                 .map_err(|_| PeekError::throw(BUSY.into()))?;
             let mut native = weavon_core::NativeHost;
-            let host: &mut dyn weavon_core::Host = if environment.context_system_host {
+            let host = if environment.context_system_host {
                 context.host()
             } else {
-                &mut native
+                weavon_core::Host::as_dyn(&mut native)
             };
             system::call(&cx, host, &mut os, guard.as_deref(), &name, rest)
         })(),

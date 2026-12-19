@@ -701,6 +701,11 @@ impl PureHost {
 }
 
 impl Host for PureHost {
+    #[inline(never)]
+    fn as_dyn(&mut self) -> &mut dyn Host {
+        self
+    }
+
     fn is_sandboxed(&self) -> bool {
         self.sandboxed
     }
