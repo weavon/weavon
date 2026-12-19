@@ -735,6 +735,16 @@ text"#,
         )),
     ),
     (
+        "pipe_cjk_row_display_width_gives_widths",
+        r#"| a | b |
+|---|---|
+| 1 | 链接工作树链接工作树链接工作树链接工作树链接工作树链接工作树链接工作树 |"#,
+        Some((
+            "cols=D:0.5,D:0.5 head=[a|b] body=[1|链接工作树链接工作树链接工作树链接工作树链接工作树链接工作树链接工作树] foot=[] cap=[] attr=[]",
+            3,
+        )),
+    ),
+    (
         "pipe_no_leading_pipe",
         r#"a | b
 --|--

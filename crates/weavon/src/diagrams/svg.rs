@@ -9,7 +9,8 @@ mod text;
 use crate::util::{cat3, push_parts, push_u64};
 use weavon_ast::slicing::SliceExt as _;
 
-pub(crate) use text::{label_lines, label_size, text_width};
+use text::BOLD_WIDTH_SCALE;
+pub(crate) use text::{bold_text_width, label_lines, label_size, text_width};
 
 use super::theme::Theme;
 
@@ -630,7 +631,8 @@ impl Svg {
     ) -> f64 {
         let scale = paint.font_size.map_or(1.0, |size| size / FONT_SIZE);
         let (width, height) = size;
-        let (width, height) = (width * scale, height * scale);
+        let width = width * scale * if paint.bold { BOLD_WIDTH_SCALE } else { 1.0 };
+        let height = height * scale;
         let left = match anchor {
             Anchor::Start => x,
             Anchor::Middle => x - width / 2.0,

@@ -4,7 +4,7 @@ use crate::diagrams::svg::LINE_HEIGHT;
 use weavon_ast::SortCold as _;
 
 use super::super::{Direction, Endpoint, Group, Limits, one_line};
-use super::{BoxLayout, GROUP_PAD, compute_layout};
+use super::{BoxLayout, GROUP_PAD, compute_layout, group_title_extent};
 
 struct Laid {
     group: usize,
@@ -330,15 +330,15 @@ fn layout_members(
 
     let (min_x, min_y, max_x, max_y) = inner.bounds;
     let (inner_w, inner_h) = ((max_x - min_x).max(0.0), (max_y - min_y).max(0.0));
-    let title_band = groups.get(group).map_or(0.0, |group| {
-        if one_line(&group.title).is_empty() {
-            0.0
-        } else {
-            LINE_HEIGHT + 6.0
-        }
-    });
+    let title = groups.get(group).map_or("", |group| group.title.as_str());
+    let title_extent = group_title_extent(title);
+    let title_band = if one_line(title).is_empty() {
+        0.0
+    } else {
+        LINE_HEIGHT + 6.0
+    };
     let size = (
-        inner_w + 2.0 * GROUP_PAD,
+        (inner_w + 2.0 * GROUP_PAD).max(title_extent),
         inner_h + 2.0 * GROUP_PAD + title_band,
     );
     let left = -size.0 / 2.0 + GROUP_PAD;

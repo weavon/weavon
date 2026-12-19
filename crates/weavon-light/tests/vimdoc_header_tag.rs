@@ -36,7 +36,10 @@ fn header(level: i64, id: &str, text: &str) -> Block {
 }
 
 fn padded(title: &str) -> String {
-    format!("{title}{}\n", " ".repeat(74 - title.chars().count()))
+    format!(
+        "{title}{}\n",
+        " ".repeat(74 - weavon_layout::real_length(title))
+    )
 }
 
 #[test]
@@ -53,6 +56,10 @@ fn vimdoc_writer_pads_a_header_without_an_id_like_pandoc() -> TestResult {
         (header(3, "", "a"), padded("A")),
         (header(5, "", "a"), padded("a")),
         (header(1, "", "été"), format!("{equals}\n{}", padded("été"))),
+        (
+            header(1, "", "中文"),
+            format!("{equals}\n{}", padded("中文")),
+        ),
         (header(1, "", "1"), format!("{equals}\n{}", padded("1"))),
     ];
     for (block, expected) in cases {

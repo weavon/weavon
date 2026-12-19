@@ -17,9 +17,9 @@ use rank::{rank_nodes, tighten_ranks};
 use weavon_ast::SortCold as _;
 
 use crate::diagrams::budget::Budget;
-use crate::diagrams::svg::{LINE_HEIGHT, label_lines, label_size};
+use crate::diagrams::svg::{LINE_HEIGHT, bold_text_width, label_lines, label_size};
 
-use super::{Direction, Endpoint, Group, Limits, Node, Shape, VIRTUAL_POINTS_PER_EDGE};
+use super::{Direction, Endpoint, Group, Limits, Node, Shape, VIRTUAL_POINTS_PER_EDGE, one_line};
 
 /// The space between two ranks.
 const RANK_GAP: f64 = 60.0;
@@ -31,8 +31,21 @@ const VIRTUAL_WIDTH: f64 = 12.0;
 const GROUP_PAD: f64 = 14.0;
 /// The space between two sibling group borders.
 const GROUP_GAP: f64 = 12.0;
+/// The horizontal padding before and after a group title.
+pub(crate) const GROUP_TITLE_PAD: f64 = 8.0;
 /// The number of down and up sweeps of the ordering.
 const SWEEPS: usize = 4;
+
+/// Returns the width of a group title with its horizontal padding, or 0
+/// when the group has no title.
+pub(super) fn group_title_extent(title: &str) -> f64 {
+    let title = one_line(title);
+    if title.is_empty() {
+        0.0
+    } else {
+        bold_text_width(&title) + 2.0 * GROUP_TITLE_PAD
+    }
+}
 
 /// One item of a rank: a node or a virtual point of an edge.
 #[derive(Debug, Clone, Copy)]

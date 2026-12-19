@@ -1,38 +1,10 @@
 use super::*;
 
-/// Returns the display width of a character: 0, 1 or 2 terminal columns.
-pub(super) fn char_width(c: char) -> usize {
-    let code = u32::from(c);
-    let zero = [(0x0300, 0x036F), (0x200B, 0x200F), (0xFE00, 0xFE0F)];
-    let wide = [
-        (0x1100, 0x115F),
-        (0x2E80, 0x303E),
-        (0x3041, 0x33FF),
-        (0x3400, 0x4DBF),
-        (0x4E00, 0x9FFF),
-        (0xA000, 0xA4CF),
-        (0xAC00, 0xD7A3),
-        (0xF900, 0xFAFF),
-        (0xFE30, 0xFE4F),
-        (0xFF00, 0xFF60),
-        (0xFFE0, 0xFFE6),
-        (0x1F300, 0x1F64F),
-        (0x1F900, 0x1F9FF),
-        (0x20000, 0x2FFFD),
-        (0x30000, 0x3FFFD),
-    ];
-    if zero.iter().any(|(lo, hi)| (*lo..=*hi).contains(&code)) {
-        0
-    } else if wide.iter().any(|(lo, hi)| (*lo..=*hi).contains(&code)) {
-        2
-    } else {
-        1
-    }
-}
+pub(super) use weavon_layout::char_width;
 
 /// Returns the display width of a text.
 fn text_width(text: &str) -> usize {
-    text.chars().map(char_width).sum()
+    weavon_layout::real_length(text)
 }
 
 /// One column of a simple or multiline table, from its run of dashes.

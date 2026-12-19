@@ -1295,6 +1295,27 @@ fn flowchart_shapes_have_their_own_outline() {
 }
 
 #[test]
+fn group_boxes_fit_their_titles() {
+    let svg = render(
+        "mermaid",
+        "flowchart TD\n\
+         subgraph LinkedWT2 [链接工作树 Linked Worktree - 文件夹 C]\n\
+           C_Work[工作区] --> C_Stage[暂存区]\n\
+         end\n",
+    );
+    assert_clean_layout(&svg, 1);
+    let (groups, _) = rects(&svg);
+    let (x0, _, x1, _) = groups[0];
+    let title = "链接工作树 Linked Worktree - 文件夹 C";
+    let title_x = text_number(&svg, title, "x");
+    let title_end = title_x + super::svg::bold_text_width(title);
+    assert!(
+        title_x >= x0 && title_end <= x1,
+        "group title {title:?} ends at {title_end} outside {x0}..{x1}\n{svg}"
+    );
+}
+
+#[test]
 fn multiline_group_titles_keep_a_space() {
     let svg = render(
         "dot",

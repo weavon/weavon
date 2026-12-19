@@ -24,7 +24,7 @@ use super::svg::{
     Anchor, LINE_HEIGHT, Marker, Paint, Stroke, Svg, TextPaint, label_lines, label_size,
 };
 use super::theme::Theme;
-use layout::node_size;
+use layout::{GROUP_TITLE_PAD, node_size};
 
 /// The direction of the ranks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -390,7 +390,7 @@ pub(crate) fn render(
                 let title = one_line(&group.title);
                 if !title.is_empty() {
                     svg.text(
-                        x0 + 8.0,
+                        x0 + GROUP_TITLE_PAD,
                         y0 + 4.0 + LINE_HEIGHT / 2.0,
                         &[title],
                         Anchor::Start,

@@ -589,6 +589,7 @@ dependencies = [
  "weavon-ipynb",
  "weavon-latex",
  "weavon-latex-reader",
+ "weavon-layout",
  "weavon-light",
  "weavon-markdown",
  "weavon-markdown-writer",
@@ -944,6 +945,7 @@ dependencies = [
  "weavon-ast",
  "weavon-core",
  "weavon-latex-reader",
+ "weavon-layout",
  "weavon-markdown-core",
  "weavon-yaml",
 ]
@@ -954,6 +956,7 @@ version = "0.3.1"
 dependencies = [
  "weavon-ast",
  "weavon-core",
+ "weavon-layout",
 ]
 
 [[package]]

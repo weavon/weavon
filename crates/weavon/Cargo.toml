@@ -18,6 +18,7 @@ weavon-archive = { workspace = true, optional = true }
 weavon-ast = { workspace = true }
 weavon-core = { workspace = true }
 weavon-data = { workspace = true }
+weavon-layout = { workspace = true }
 weavon-latex = { workspace = true, optional = true }
 weavon-markdown-writer = { workspace = true, optional = true }
 weavon-html = { workspace = true, optional = true }

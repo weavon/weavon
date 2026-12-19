@@ -411,7 +411,7 @@ impl<'a, 'd> State<'a, 'd> {
                 // Only an explicit id becomes a tag. Without one, the title is
                 // padded to the width a tag would end at.
                 let body = if id.is_empty() {
-                    let gap = (self.columns + 2).saturating_sub(title.chars().count());
+                    let gap = (self.columns + 2).saturating_sub(layout::real_length(&title));
                     weavon_data::concat2(&title, &" ".repeat(gap.max(1)))
                 } else {
                     self.vim_tag(&title, id, false)

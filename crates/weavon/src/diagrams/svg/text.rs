@@ -17,55 +17,30 @@ const ASCII_WIDTH: [f64; 95] = [
     3.781, 4.734, 7.781,
 ];
 
+/// The extra width that bold sans-serif text takes over regular text.
+pub(crate) const BOLD_WIDTH_SCALE: f64 = 1.06;
+
 /// Returns the estimated width of one line of text in pixels.
 pub(crate) fn text_width(text: &str) -> f64 {
     text.chars().map(char_width).sum()
 }
 
+/// Returns the estimated width of one line of bold text in pixels.
+pub(crate) fn bold_text_width(text: &str) -> f64 {
+    text_width(text) * BOLD_WIDTH_SCALE
+}
+
 /// The estimated width of one character at the default font size.
 fn char_width(c: char) -> f64 {
-    if is_zero_width(c) {
-        0.0
-    } else if is_wide(c) {
-        FONT_SIZE
-    } else if c.is_ascii() {
-        let index = (c as usize).saturating_sub(32);
-        ASCII_WIDTH.get(index).copied().unwrap_or(FONT_SIZE * 0.6)
-    } else {
-        FONT_SIZE * 0.6
+    match weavon_layout::char_width(c) {
+        0 => 0.0,
+        2 => FONT_SIZE,
+        _ if c.is_ascii() => {
+            let index = (c as usize).saturating_sub(32);
+            ASCII_WIDTH.get(index).copied().unwrap_or(FONT_SIZE * 0.6)
+        }
+        _ => FONT_SIZE * 0.6,
     }
-}
-
-/// Whether `c` takes no horizontal space, for example a combining mark.
-fn is_zero_width(c: char) -> bool {
-    matches!(
-        c as u32,
-        0x0300..=0x036F
-            | 0x1AB0..=0x1AFF
-            | 0x1DC0..=0x1DFF
-            | 0x200B..=0x200F
-            | 0x2060
-            | 0x20D0..=0x20FF
-            | 0xFE00..=0xFE0F
-            | 0xFE20..=0xFE2F
-            | 0xFEFF
-    )
-}
-
-/// Whether `c` is wide, for example CJK or an emoji.
-fn is_wide(c: char) -> bool {
-    matches!(
-        c as u32,
-        0x1100..=0x115F
-            | 0x2E80..=0xA4CF
-            | 0xAC00..=0xD7A3
-            | 0xF900..=0xFAFF
-            | 0xFE30..=0xFE4F
-            | 0xFF00..=0xFF60
-            | 0xFFE0..=0xFFE6
-            | 0x1F300..=0x1FAFF
-            | 0x20000..=0x3FFFD
-    )
 }
 
 /// Returns the width and the height of a label with one or more lines.

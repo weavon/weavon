@@ -612,7 +612,7 @@ pub fn pipe_table<L: AsRef<str>, P: CellParser>(
     let used = lines.get(..pos).unwrap_or(&[]);
     let wide = used.iter().any(|line| {
         let s = line.as_ref();
-        s.len() > options.columns && s.chars().count() > options.columns
+        s.len() > options.columns && weavon_layout::real_length(s) > options.columns
     });
     let total: usize = sep.iter().map(|(_, width)| width).sum();
     let col_specs = sep

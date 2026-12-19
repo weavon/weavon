@@ -1,8 +1,7 @@
 //! Group placement for the layered layout.
 
-use super::super::one_line;
 use super::coordinate::{Grid, node_centers};
-use super::{GROUP_GAP, GROUP_PAD, Group, Item, Ranks};
+use super::{GROUP_GAP, GROUP_PAD, Group, Item, Ranks, group_title_extent};
 use crate::diagrams::budget::Budget;
 use crate::diagrams::svg::LINE_HEIGHT;
 use weavon_ast::SortCold as _;
@@ -294,15 +293,17 @@ pub(super) fn group_boxes(
         }
         if let Some(slot) = group_boxes.get_mut(index) {
             *slot = bounds.map(|(x0, y0, x1, y1)| {
-                let title_band = if one_line(&group.title).is_empty() {
-                    0.0
-                } else {
+                let title_extent = group_title_extent(&group.title);
+                let title_band = if title_extent > 0.0 {
                     LINE_HEIGHT + 6.0
+                } else {
+                    0.0
                 };
+                let x0 = x0 - GROUP_PAD;
                 (
-                    x0 - GROUP_PAD,
+                    x0,
                     y0 - GROUP_PAD - title_band,
-                    x1 + GROUP_PAD,
+                    (x1 + GROUP_PAD).max(x0 + title_extent),
                     y1 + GROUP_PAD,
                 )
             });
