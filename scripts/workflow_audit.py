@@ -138,7 +138,7 @@ NON_CHECK_STEPS: dict[tuple[str, str, str], str] = {
     (PUBLISH, "publish-pypi", "Build the source distribution"): "build: the PyPI gate checks the upload set",
     (PUBLISH, "publish-npm", "Install the Rust toolchain and the WebAssembly target"): _RUST + " and the wasm32 target",
     (PUBLISH, "publish-npm", "Build the WebAssembly module"): "build: the npm gate checks the package",
-    (PUBLISH, "publish-npm", "Add the module and licence files to the package"): "package: lists the files of the npm package",
+    (PUBLISH, "publish-npm", "Add the licence files to the package"): "package: lists the files of the npm package",
     (PUBLISH, "publish-npm", "Install npm 11"): "setup: Trusted Publishing needs npm 11.5.1 or later",
     (PUBLISH, "publish-npm", "Publish to npm with provenance"): "publish: uploads the checked package",
     (PUBLISH, "publish-crates", "Install the Rust toolchain from rust-toolchain.toml"): _RUST,
