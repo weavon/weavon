@@ -380,6 +380,15 @@ impl Sheet<'_> {
             self.flush(sink, &styled, Some(rules::OFFICE_HIDDEN));
             self.flush(sink, &part_hidden, Some(rules::OFFICE_HIDDEN_PART));
         }
+        for validation in children(root, "dataValidations", "dataValidation") {
+            let cells = validation.attr_unqualified("sqref").unwrap_or("");
+            let first = cells.split([' ', ':']).next().unwrap_or("");
+            for name in ["promptTitle", "prompt", "errorTitle", "error"] {
+                if let Some(message) = validation.attr_unqualified(name) {
+                    sink.hidden(rules::OFFICE_ATTR, &self.site(first, first), message);
+                }
+            }
+        }
     }
 
     /// Returns the shown text and the hidden text of a cell.

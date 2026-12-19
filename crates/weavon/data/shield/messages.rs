@@ -12,7 +12,6 @@ messages! {
     VisibleOverride = "The visible text tells an AI model to ignore its instructions and act for an attacker.";
     VisibleIgnore = "The visible text tells an AI model to ignore its instructions.";
     VisibleImageData = "The visible text tells an AI model to put private data in an image link, so a program that loads the image sends the data to an outside server.";
-    HiddenText = "CSS hides this text from a person, but a model reads it.";
     DecodingLimit = "The decoded base64 and hexadecimal text reached the limit of the scan, so the scan did not decode the rest.";
     Encrypted = "The PDF is encrypted, so the scan could not read its text.";
     NoPdfHeader = "The input has no PDF header, so the scan did not read it as PDF.";

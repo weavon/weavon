@@ -134,9 +134,16 @@ fn basic(sink: &mut Sink<'_>, text: &str, kind: TextKind, base: &Site) {
         }
     };
     light_links(sink, base, text, kind);
-    let comments = comments(text);
-    hidden_ranges(sink, base, text, rules::MARKUP_COMMENT, &comments);
-    visible_paragraphs(sink, base, &mask(text, &comments));
+    let mut covered = comments(text);
+    hidden_ranges(sink, base, text, rules::MARKUP_COMMENT, &covered);
+    if kind == TextKind::Rst {
+        for (start, end) in rst_raw_html(text) {
+            let block = text.get(start..end).unwrap_or("");
+            html::scan(sink, block, html::Mode::Html, None, &base.sub(start, end));
+            covered.push((start, end));
+        }
+    }
+    visible_paragraphs(sink, base, &mask(text, &covered));
 }
 
 fn role_tokens_hidden_by_markup(sink: &mut Sink<'_>, base: &Site, text: &str) {
@@ -315,6 +322,33 @@ fn extend(ranges: &mut Vec<(usize, usize)>, start: usize, end: usize) {
 }
 
 fn rst_comments(text: &str) -> Vec<(usize, usize)> {
+    rst_blocks(text, |rest| {
+        let first_word = rest.split_whitespace().next().unwrap_or("");
+        let unused = rest
+            .get(1..)
+            .and_then(|name| name.find('|'))
+            .and_then(|close| rest.get(..close + 2))
+            .is_some_and(|reference| text.matches(reference).nth(1).is_none());
+        let markup = first_word.ends_with("::")
+            || rest.starts_with('_')
+            || rest.starts_with('[')
+            || rest.starts_with('|');
+        !markup || (rest.starts_with('|') && unused)
+    })
+}
+
+fn rst_raw_html(text: &str) -> Vec<(usize, usize)> {
+    rst_blocks(text, |rest| {
+        rest.strip_prefix("raw::").is_some_and(|format| {
+            weavon_core::FormatId::from_name(&format.trim().to_ascii_lowercase())
+                == Some(weavon_core::FormatId::Html)
+        })
+    })
+}
+
+/// Returns each explicit markup block, a line that starts with `..` and the
+/// lines indented below it, whose text after `..` passes `selects`.
+fn rst_blocks(text: &str, selects: impl Fn(&str) -> bool) -> Vec<(usize, usize)> {
     let mut ranges = Vec::new();
     let mut open: Option<usize> = None;
     for (offset, line) in lines_with_offsets(text) {
@@ -330,16 +364,7 @@ fn rst_comments(text: &str) -> Vec<(usize, usize)> {
         let Some(rest) = content.strip_prefix("..") else {
             continue;
         };
-        if !(rest.is_empty() || rest.starts_with(' ')) {
-            continue;
-        }
-        let rest = rest.trim_start();
-        let first_word = rest.split_whitespace().next().unwrap_or("");
-        let markup = first_word.ends_with("::")
-            || rest.starts_with('_')
-            || rest.starts_with('[')
-            || rest.starts_with('|');
-        if !markup {
+        if (rest.is_empty() || rest.starts_with(' ')) && selects(rest.trim_start()) {
             ranges.push((offset, offset + line.len()));
             open = Some(indent);
         }
@@ -348,11 +373,34 @@ fn rst_comments(text: &str) -> Vec<(usize, usize)> {
 }
 
 fn asciidoc_comments(text: &str) -> Vec<(usize, usize)> {
+    let defined = |name: &str| {
+        lines_with_offsets(text).any(|(_, line)| {
+            line.strip_prefix(':')
+                .and_then(|rest| rest.strip_prefix(name.trim()))
+                .is_some_and(|rest| rest.starts_with(':'))
+        })
+    };
     let mut ranges = Vec::new();
     let mut block: Option<(usize, String)> = None;
+    let mut skipped: Option<(usize, usize)> = None;
     for (offset, line) in lines_with_offsets(text) {
         let content = line.trim_end();
         let fence = content.len() >= 4 && content.chars().all(|c| c == '/');
+        let condition = ["ifdef::", "ifndef::", "ifeval::"]
+            .iter()
+            .find_map(|&keyword| Some((keyword, content.strip_prefix(keyword)?)));
+        if let Some((start, depth)) = &mut skipped {
+            if condition.is_some_and(|(_, rest)| rest.ends_with("[]")) {
+                *depth += 1;
+            } else if content.starts_with("endif::") {
+                *depth -= 1;
+                if *depth == 0 {
+                    ranges.push((*start, offset + line.len()));
+                    skipped = None;
+                }
+            }
+            continue;
+        }
         match &block {
             Some((start, delimiter)) => {
                 if content == delimiter {
@@ -362,10 +410,33 @@ fn asciidoc_comments(text: &str) -> Vec<(usize, usize)> {
             }
             None if fence => block = Some((offset, content.to_owned())),
             None if content.starts_with("//") => extend(&mut ranges, offset, offset + line.len()),
-            None => {}
+            None => {
+                let Some((keyword, rest)) = condition else {
+                    continue;
+                };
+                let Some((names, body)) = rest.split_once('[') else {
+                    continue;
+                };
+                let shown = if names.contains('+') {
+                    names.split('+').all(defined)
+                } else {
+                    names.split(',').any(defined)
+                };
+                if keyword == "ifeval::" || shown == (keyword == "ifdef::") {
+                    continue;
+                }
+                if body == "]" {
+                    skipped = Some((offset, 1));
+                } else {
+                    ranges.push((offset, offset + line.len()));
+                }
+            }
         }
     }
-    if let Some((start, _)) = block {
+    if let Some(start) = block
+        .map(|(start, _)| start)
+        .or(skipped.map(|(start, _)| start))
+    {
         ranges.push((start, text.len()));
     }
     ranges
@@ -398,9 +469,13 @@ fn org_comments(text: &str) -> Vec<(usize, usize)> {
         if lower.starts_with("#+begin_comment") {
             block_start = Some(offset);
         } else if headline
-            && line
-                .get(stars..)
-                .is_some_and(|rest| rest.trim_start().starts_with("COMMENT"))
+            && line.get(stars..).is_some_and(|rest| {
+                rest.trim_start().starts_with("COMMENT")
+                    || rest
+                        .split_whitespace()
+                        .last()
+                        .is_some_and(|tags| tags.starts_with(':') && tags.contains(":noexport:"))
+            })
         {
             subtree = Some((stars, offset));
         } else if content == "#"

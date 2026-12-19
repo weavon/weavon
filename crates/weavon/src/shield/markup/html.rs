@@ -53,7 +53,6 @@ const RAW_TEXT: Words = Words("script style textarea title xmp");
 const BLOCKS: Words = Words(
     "p div li ul ol h1 h2 h3 h4 h5 h6 td th tr table section article header footer nav aside blockquote pre br hr dd dt dl figure figcaption main form body html head option caption summary details address fieldset legend",
 );
-const CONTROLS: Words = Words("a button input select textarea label option summary form");
 const TEXT_ATTRIBUTES: Words = Words(
     "title alt aria-label aria-description aria-roledescription aria-placeholder placeholder summary label longdesc srcdoc",
 );
@@ -280,7 +279,6 @@ struct Hidden {
     end: usize,
     text: String,
     decoded: bool,
-    prose: bool,
 }
 
 const MAX_DEPTH: usize = 512;
@@ -295,6 +293,7 @@ struct Walker<'s, 'o, 'b> {
     page: Sheet,
     stack: Vec<Frame>,
     hidden: Option<Hidden>,
+    closed: Option<Hidden>,
     block: VisibleBlock,
     script: bool,
     too_deep: bool,
@@ -316,6 +315,7 @@ pub(crate) fn scan(
         page,
         stack: Vec::new(),
         hidden: None,
+        closed: None,
         block: VisibleBlock::default(),
         script: false,
         too_deep: false,
@@ -385,6 +385,11 @@ impl Walker<'_, '_, '_> {
             hidden.decoded |= changed;
             return;
         }
+        if let Some(closed) = self.closed.as_mut().filter(|_| decoded.trim().is_empty()) {
+            closed.text.push_str(&decoded);
+            return;
+        }
+        self.send_hidden();
         if changed {
             let site = self.base.sub(start, start + raw.len());
             self.sink.unicode_decoded(&site, &decoded);
@@ -403,30 +408,26 @@ impl Walker<'_, '_, '_> {
     }
 
     fn flush(&mut self) {
+        self.send_hidden();
         self.block.flush(self.sink, self.base);
     }
 
+    /// Keeps the text of a closed hidden element open, so that hidden
+    /// siblings with only white space between them are read as one text.
     fn close_hidden(&mut self) {
         if let Some(hidden) = self.hidden.take() {
+            self.closed = Some(hidden);
+        }
+    }
+
+    fn send_hidden(&mut self) {
+        if let Some(hidden) = self.closed.take() {
             let site = self.base.sub(hidden.start, hidden.end);
-            let found = self.sink.findings.len();
             if hidden.decoded {
                 self.sink.unicode_decoded(&site, &hidden.text);
             }
             self.sink
                 .hidden_text(rules::HTML_HIDDEN, &site, &hidden.text);
-            if hidden.prose
-                && self.sink.findings.len() == found
-                && hidden.text.chars().any(char::is_alphabetic)
-            {
-                self.sink.push(
-                    rules::HTML_HIDDEN_TEXT,
-                    ShieldSeverity::Low,
-                    &site,
-                    hidden.text.trim(),
-                    crate::shield::Message::HiddenText.text().to_owned(),
-                );
-            }
         }
     }
 
@@ -475,9 +476,6 @@ impl Walker<'_, '_, '_> {
                 self.active_script(tag.start, tag.end, src);
             }
         }
-        if let Some(hidden) = &mut self.hidden {
-            hidden.prose &= !CONTROLS.contains(&tag.name);
-        }
         if VOID.contains(&tag.name) {
             return;
         }
@@ -506,22 +504,20 @@ impl Walker<'_, '_, '_> {
             || tag
                 .attribute("aria-hidden")
                 .is_some_and(|value| decode_entities(value).trim().eq_ignore_ascii_case("true"))
-            || matches!(tag.name.as_str(), "template" | "noscript" | "desc");
+            || matches!(tag.name.as_str(), "template" | "noscript" | "desc")
+            || (tag.name == "dialog" && tag.attribute("open").is_none());
         if style.hides() || hidden_by_color || hidden_by_markup {
-            self.flush();
-            self.hidden = Some(Hidden {
-                depth: self.stack.len() - 1,
-                start: tag.start,
-                end: tag.end,
-                text: String::new(),
-                decoded: false,
-                prose: style.hides()
-                    && !hidden_by_markup
-                    && tag.attribute("role").is_none()
-                    && !self
-                        .stack
-                        .iter()
-                        .any(|frame| CONTROLS.contains(&frame.name)),
+            self.block.flush(self.sink, self.base);
+            let depth = self.stack.len() - 1;
+            self.hidden = Some(match self.closed.take() {
+                Some(earlier) => Hidden { depth, ..earlier },
+                None => Hidden {
+                    depth,
+                    start: tag.start,
+                    end: tag.end,
+                    text: String::new(),
+                    decoded: false,
+                },
             });
         }
     }

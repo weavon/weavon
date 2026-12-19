@@ -771,7 +771,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         let invisible = self.hidden
             || (matches!(self.state.render, RENDER_INVISIBLE | RENDER_CLIP) && !scanned)
             || alpha < 0.1
-            || height.min(width) <= 1.5
+            || height.min(width) < 3.0
             || blends
             || clipped;
         if invisible {
