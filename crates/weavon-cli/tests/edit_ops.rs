@@ -386,6 +386,37 @@ fn edits_preserve_permissions_and_keep_the_undo_copy_private() {
     );
 }
 
+#[cfg(all(unix, feature = "office-edit"))]
+#[test]
+fn an_in_place_edit_refuses_a_read_only_file() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let work = Work::new("read-only");
+    let input = work.0.join("doc.docx");
+    let doc = work.read("doc.docx");
+    let hash = sha256_hex(&doc);
+    fs::set_permissions(&input, fs::Permissions::from_mode(0o444)).unwrap();
+    let error = work.fails(&[
+        "edit",
+        "replace-text",
+        "doc.docx",
+        "--find",
+        "Net",
+        "--replace",
+        "Gross",
+        "--in-place",
+        "--expect-sha256",
+        &hash,
+    ]);
+    let mode = input.metadata().unwrap().permissions().mode() & 0o7777;
+    fs::set_permissions(&input, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(error.contains("read-only"), "{error}");
+    assert_eq!(mode, 0o444);
+    assert_eq!(work.read("doc.docx"), doc);
+    assert!(!work.exists(&format!("doc.{hash}.undo")));
+    assert_eq!(work.leftovers(), Vec::<String>::new());
+}
+
 #[cfg(feature = "office-edit")]
 #[test]
 fn an_in_place_edit_stops_while_another_edit_holds_the_lock() {
