@@ -9,8 +9,8 @@ use weavon_ast::{Block, Inline, Meta, MetaValue, Pandoc};
 use weavon_core::shared::civil_date;
 use weavon_core::shared::meta_context::meta_to_context;
 use weavon_core::shared::stringify_meta;
-use weavon_core::{Error, Term};
-use weavon_layout::literal;
+use weavon_core::{Context, Error, Term};
+use weavon_layout::{Doc, literal};
 use weavon_templates::{Context as TemplateContext, Template, Val};
 
 use super::Renderer;
@@ -81,7 +81,10 @@ impl Renderer<'_> {
         let title_style_ids = self.title_style_ids(&mut fields)?;
         self.contents_fields(&mut fields, doc, flow)?;
         let body_xml = body.into_string()?;
-        fields.insert("body", Val::text(body_xml.clone()));
+        fields.insert(
+            "body",
+            Val::Simple(literal_with_deadline(&body_xml, self.context)?),
+        );
         fields.insert("sectpr", Val::text(section));
         self.context.check_deadline()?;
         let mut rendered = self.render_template(&fields)?;
@@ -387,6 +390,25 @@ pub(super) fn iso_time(seconds: i64) -> String {
         seconds / 60 % 60,
         seconds % 60
     )
+}
+
+pub(super) const MIN_BODY_PART_BYTES: usize = 1 << 18;
+
+pub(super) fn literal_with_deadline(xml: &str, context: &Context) -> Result<Doc> {
+    let mut text = Doc::default();
+    let mut rest = xml;
+    while !rest.is_empty() {
+        context.check_deadline()?;
+        let newline = rest
+            .bytes()
+            .skip(MIN_BODY_PART_BYTES)
+            .position(|byte| byte == b'\n');
+        let end = newline.map_or(rest.len(), |at| MIN_BODY_PART_BYTES + at + 1);
+        let (part, tail) = rest.split_at(end);
+        text += literal(part);
+        rest = tail;
+    }
+    Ok(text)
 }
 
 fn inject_bidi_on_title_block(

@@ -228,3 +228,24 @@ mod document;
 mod images;
 mod links;
 mod scripts;
+
+#[test]
+fn a_body_text_in_parts_is_the_same_literal_and_stops_on_a_cancel() {
+    use super::metadata::{MIN_BODY_PART_BYTES, literal_with_deadline};
+    use weavon_core::{CancelToken, Error};
+    use weavon_layout::literal;
+
+    let line = format!("<w:p>{}\u{e9}</w:p>\n", "x".repeat(90));
+    let long = line.repeat(3 * MIN_BODY_PART_BYTES / line.len());
+    let token = CancelToken::new();
+    let mut context = Context::pure();
+    context.set_cancel_token(Some(token.clone()));
+    for xml in ["", "<w:p />", "\n\n", &long, long.trim_end()] {
+        let text = literal_with_deadline(xml, &context).unwrap();
+        assert_eq!(text.render(None), literal(xml).render(None));
+    }
+
+    token.cancel();
+    let stopped = literal_with_deadline(&long, &context).map_err(|error| *error.0);
+    assert!(matches!(stopped, Err(Error::Cancelled)));
+}
