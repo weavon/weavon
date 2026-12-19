@@ -99,6 +99,51 @@ fn decode_utf16_bytes(bytes: &[u8], little_endian: bool) -> Option<String> {
     Some(out)
 }
 
+/// The parts of an input DOCX package that the redacted output omits,
+/// because the output is rebuilt from the document body.
+#[derive(Default)]
+pub(super) struct OmittedParts {
+    pub(super) headers: usize,
+    pub(super) footers: usize,
+    pub(super) custom_xml: usize,
+    /// The comments and tracked changes that the DOCX reader drops.
+    pub(super) comments: usize,
+}
+
+impl OmittedParts {
+    pub(super) fn of(bytes: &[u8], context: &Context) -> Result<Self> {
+        let mut parts = OmittedParts::default();
+        if let Ok(archive) = Archive::open(bytes, ArchiveLimits::from_limits(&context.limits)) {
+            for name in archive.entry_names() {
+                if name.starts_with("word/header") {
+                    parts.headers += 1;
+                } else if name.starts_with("word/footer") {
+                    parts.footers += 1;
+                } else if name.starts_with("customXml/") && !name.contains("/_rels/") {
+                    parts.custom_xml += 1;
+                }
+            }
+        }
+        let events = weavon::audit::scan_office_package(
+            bytes,
+            FormatId::Docx.as_str(),
+            &ReaderOptions::default(),
+            context,
+        )?;
+        parts.comments = events
+            .iter()
+            .filter(|event| {
+                weavon::ast::is_name!(
+                    event.code.as_str(),
+                    "office-comment-dropped" | "office-tracked-change-dropped"
+                )
+            })
+            .map(|event| event.count as usize)
+            .sum();
+        Ok(parts)
+    }
+}
+
 /// Harvests sensitive deleted text, comments, and author/creator metadata from
 /// the raw input archive or PDF so `--verify` can prove none of it survived
 /// into the written output.

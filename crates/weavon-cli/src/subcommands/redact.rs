@@ -35,8 +35,9 @@ use super::args::{Arg, Args};
 use super::document::{LoadOptions, load_bytes, note, note_diagnostics, read_bytes, write_output};
 pub use docx::deep_scrub_docx;
 use docx::{
-    CP_NS, DC_NS, EP_NS, EP_STRICT_NS, WML_FORBIDDEN_COMMENTS, WML_FORBIDDEN_REVISIONS,
-    decode_xml_bytes, harvest_input_sensitive_artifacts, is_ns_element, is_wml_element,
+    CP_NS, DC_NS, EP_NS, EP_STRICT_NS, OmittedParts, WML_FORBIDDEN_COMMENTS,
+    WML_FORBIDDEN_REVISIONS, decode_xml_bytes, harvest_input_sensitive_artifacts, is_ns_element,
+    is_wml_element,
 };
 pub use verify::{VerificationReport, verify_redacted_output};
 
@@ -133,7 +134,11 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     } else {
         (Vec::new(), Vec::new())
     };
-    let mut doc = load_bytes(&input_bytes, input_name, &read, &mut context)?.doc;
+    let loaded = load_bytes(&input_bytes, input_name, &read, &mut context)?;
+    let omitted = (loaded.format == FormatId::Docx.as_str())
+        .then(|| OmittedParts::of(&input_bytes, &context))
+        .transpose()?;
+    let mut doc = loaded.doc;
     let json_on_stderr =
         report_format == Some(true) && !dry_run && output.as_deref().is_none_or(|path| path == "-");
     if !json_on_stderr {
@@ -143,6 +148,15 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let mut outcome = redact_document_with_tokens(&mut doc, &mut context.media, &rule)?;
     outcome.redacted_tokens.extend(extra_tokens);
     outcome.removed_metadata_values.extend(extra_metadata);
+    if let Some(parts) = &omitted {
+        outcome.report.comments += parts.comments;
+        if parts.headers + parts.footers + parts.custom_xml > 0 && report_format != Some(true) {
+            note(&format!(
+                "Warning: The output keeps only the document body. It omits {} header(s), {} footer(s) and {} custom XML part(s).",
+                parts.headers, parts.footers, parts.custom_xml
+            ));
+        }
+    }
     let report = &outcome.report;
     if report.skipped_images != 0 && report_format != Some(true) {
         note(&weavon::ast::join_text!(
@@ -154,7 +168,13 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     if dry_run {
         write_output(
             None,
-            report_text(report, None, report_format.unwrap_or(false)).as_bytes(),
+            report_text(
+                report,
+                omitted.as_ref(),
+                None,
+                report_format.unwrap_or(false),
+            )
+            .as_bytes(),
         )?;
         return Ok(0);
     }
@@ -206,7 +226,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     };
 
     if let Some(json) = report_format {
-        let text = report_text(report, verification.as_ref(), json);
+        let text = report_text(report, omitted.as_ref(), verification.as_ref(), json);
         if output.as_deref().is_some_and(|path| path != "-") {
             write_output(None, text.as_bytes())?;
         } else {
@@ -575,6 +595,7 @@ fn embed_images(doc: &mut Pandoc, context: &Context) {
 
 fn report_text(
     report: &RedactReport,
+    omitted: Option<&OmittedParts>,
     verification: Option<&VerificationReport>,
     json: bool,
 ) -> String {
@@ -602,6 +623,15 @@ fn report_text(
                 w.field_str("warning", "Omitted malformed images during redaction.");
             }
             w.field_usize("comments", report.comments);
+            if let Some(parts) = omitted {
+                w.field("omitted_parts", |w| {
+                    w.object(|w| {
+                        w.field_usize("headers", parts.headers);
+                        w.field_usize("footers", parts.footers);
+                        w.field_usize("custom_xml", parts.custom_xml);
+                    });
+                });
+            }
             if let Some(ver) = verification {
                 w.field("verification", |w| {
                     w.object(|w| {
@@ -642,6 +672,13 @@ fn report_text(
         let _ = writeln!(text, "PNG and GIF images {}", report.other_scrubbed_images);
         let _ = writeln!(text, "Omitted malformed images {}", report.skipped_images);
         let _ = write!(text, "Comments and change markers {}", report.comments);
+        if let Some(parts) = omitted {
+            let _ = write!(
+                text,
+                "\nOmitted headers {}\nOmitted footers {}\nOmitted custom XML parts {}",
+                parts.headers, parts.footers, parts.custom_xml
+            );
+        }
         if let Some(ver) = verification {
             text.push('\n');
             text.push_str(ver.format_human().trim_end_matches('\n'));

@@ -834,6 +834,8 @@ weavon redact notes.md --profile pii --term "Project Falcon" --dry-run --report 
 
 Options include `-f`, `-t`, `-o`, `--profile` (`pii`, `secrets`, `metadata`, `all`), `--scrub-metadata`, `--term`, `--terms-file`, `--pattern`, `--replacement`, `--ignore-case` (alias `--case-insensitive`), `--typed-placeholders`, `--report` (`text`, `json`), `--dry-run`, and `--verify`. `--verify` reads back the emitted output bytes and re-checks them for recognized redacted tokens, active profile detectors, and scrubbed metadata (including Word revisions and comments, PDF text and metadata surfaces, and image metadata chunks), so it cannot be combined with `--dry-run`.
 
+`weavon redact` reads the input into a document tree and writes a new file from that tree. A redacted DOCX file keeps only the document body. It does not keep the headers, the footers, the comments, the deleted text of tracked changes, or the `customXml` parts of the input. The report counts the comments and tracked changes in `Comments and change markers` (`comments` in JSON). It counts the other parts in `Omitted headers`, `Omitted footers`, and `Omitted custom XML parts` (`omitted_parts` in JSON). Without `--report`, the command prints a warning when the input has headers, footers, or custom XML parts.
+
 ### `weavon diff`
 
 `weavon diff OLD NEW` compares two documents block by block and word by word across any supported input formats.
