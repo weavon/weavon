@@ -596,6 +596,71 @@ mod with_index {
     }
 
     #[test]
+    fn the_front_matter_gives_the_identifiers_of_a_document() {
+        let work = Work::new();
+        work.put(
+            "docs/doi.md",
+            "---\ntitle: One\nDOI: https://doi.org/10.1000/Yaml.123\n---\n\nText.\n",
+        );
+        work.put(
+            "docs/arxiv.md",
+            "---\ntitle: Two\narxiv: 2101.00010\n---\n\nText.\n",
+        );
+        work.put(
+            "docs/url.md",
+            "---\ntitle: Three\narXiv: https://arxiv.org/abs/1706.03762v5\n---\n\nText.\n",
+        );
+        work.put(
+            "docs/cites.md",
+            "# Review\n\nSee [1], [2] and [3].\n\n# References\n\n\
+             [1] https://doi.org/10.1000/yaml.123\n\n[2] arXiv:2101.00010\n\n[3] arXiv:1706.03762\n",
+        );
+        let want = [
+            ("cites.md", "arxiv.md", "arxiv"),
+            ("cites.md", "doi.md", "doi"),
+            ("cites.md", "url.md", "arxiv"),
+        ];
+        let edges = || {
+            let json = work.ok(&["inspect", "docs", "--citations"]);
+            let graph: Value = serde_json::from_str(&json).unwrap();
+            assert_eq!(graph["unresolved"], serde_json::json!([]));
+            let mut found: Vec<(String, String, String)> = graph["citations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|edge| {
+                    let text = |key: &str| edge[key].as_str().unwrap().to_owned();
+                    (text("from"), text("to"), text("by"))
+                })
+                .collect();
+            found.sort();
+            found
+        };
+        let want = want.map(|(from, to, by)| (from.to_owned(), to.to_owned(), by.to_owned()));
+        assert_eq!(edges(), want);
+        work.ok(&["index", "docs"]);
+        assert_eq!(edges(), want, "from the stored index");
+    }
+
+    #[test]
+    fn a_required_field_with_two_values_is_missing_and_in_conflict() {
+        let work = Work::new();
+        work.put("a.txt", "Total: 5\n\nTotal: 6\n");
+        work.put(
+            "s.json",
+            r#"{"type":"object","properties":{"total":{"type":"number"},"tax":{"type":"number"}},"required":["total","tax"]}"#,
+        );
+        let json = work.ok(&["extract", "a.txt", "--schema", "s.json"]);
+        let found: Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(found["data"], serde_json::json!({}));
+        assert_eq!(
+            found["missing_required"],
+            serde_json::json!(["/total", "/tax"])
+        );
+        assert_eq!(found["conflicts"][0]["pointer"], "/total");
+    }
+
+    #[test]
     fn a_schema_gives_each_number_with_its_evidence_and_invents_no_field() {
         let work = Work::new();
         work.put(

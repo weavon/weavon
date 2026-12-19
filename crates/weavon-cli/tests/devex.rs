@@ -230,6 +230,29 @@ fn doctor_json(work: &Work, path: &Path) -> serde_json::Value {
 }
 
 #[test]
+fn doctor_names_the_optional_features_of_the_build() {
+    let work = Work::new("doctor-features");
+    let names: Vec<&str> = [
+        ("pdf-edit", cfg!(feature = "pdf-edit")),
+        ("office-edit", cfg!(feature = "office-edit")),
+        ("index", cfg!(feature = "index")),
+    ]
+    .into_iter()
+    .filter_map(|(name, built)| built.then_some(name))
+    .collect();
+    let report = doctor_json(&work, &work.path("empty"));
+    let text = run(&work, &["doctor"], |_| {}).stdout;
+    if names.is_empty() {
+        assert_eq!(report.get("features"), None);
+        assert!(!text.contains("features:"), "{text}");
+    } else {
+        assert_eq!(report["features"], serde_json::json!(names));
+        let line = format!("\nfeatures: {}\n", names.join(", "));
+        assert!(text.contains(&line), "{text}");
+    }
+}
+
+#[test]
 fn doctor_reports_the_pandoc_on_the_path() {
     let work = Work::new("doctor");
     let empty = work.path("empty");
@@ -1134,15 +1157,22 @@ fn version_fast_path_matches_worker_path_for_weavon_and_pandoc() {
         assert_eq!(pandoc_long.stdout, pandoc_short.stdout);
         assert_eq!(pandoc_long.stdout, pandoc_worker.stdout);
         assert!(pandoc_long.stdout.starts_with("pandoc 3.14\n"));
-        // Native `weavon --version` has a single version header line (no duplicate Weavon line);
-        // everything from `Features:` onward matches `pandoc --version`.
+        // Native `weavon --version` has a single version header line (no duplicate Weavon line).
+        // From `Features:` onward it matches `pandoc --version`, and it also names the optional
+        // command features of the build.
         fn after_features(s: &str) -> Option<&str> {
             s.find("Features:").map(|idx| &s[idx..])
         }
-        assert_eq!(
-            after_features(&weavon_long.stdout),
-            after_features(&pandoc_long.stdout),
-        );
+        let mut native = after_features(&weavon_long.stdout).map(str::to_owned);
+        for (name, built) in [
+            (" +pdf-edit", cfg!(feature = "pdf-edit")),
+            (" +office-edit", cfg!(feature = "office-edit")),
+            (" +index", cfg!(feature = "index")),
+        ] {
+            assert_eq!(weavon_long.stdout.contains(name), built, "{name}");
+            native = native.map(|text| text.replacen(name, "", 1));
+        }
+        assert_eq!(native.as_deref(), after_features(&pandoc_long.stdout));
         assert!(
             !weavon_long.stdout.contains("\nWeavon "),
             "native --version should not repeat version on two lines: {}",

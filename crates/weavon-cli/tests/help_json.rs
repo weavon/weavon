@@ -7,6 +7,25 @@ use serde_json::Value;
 
 type Result = std::result::Result<(), Box<dyn std::error::Error>>;
 
+/// These options print a text and stop, so a command that converts files does
+/// not take them.
+const INFORMATION_OPTIONS: &[&str] = &[
+    "--bash-completion",
+    "--completion",
+    "--help-all",
+    "--list-extensions",
+    "--list-highlight-languages",
+    "--list-highlight-styles",
+    "--list-input-formats",
+    "--list-output-formats",
+    "--print-default-data-file",
+    "--print-default-template",
+    "-D",
+    "--print-highlight-style",
+    "--version",
+    "-v",
+];
+
 fn run(args: &[&str]) -> std::io::Result<Output> {
     Command::new(env!("CARGO_BIN_EXE_weavon"))
         .args(args)
@@ -81,20 +100,31 @@ fn help_json_matches_the_screen_and_every_topic() -> Result {
         );
         if matches!(name, "convert" | "build" | "watch") {
             let flags = command["options"].as_array().ok_or("options")?;
+            let refused: &[&str] = match name {
+                "build" => &[
+                    "-o",
+                    "--output",
+                    "--depfile",
+                    "--map",
+                    "--envelope",
+                    "--loss-report-file",
+                ],
+                "watch" => &["--output-dir", "--depfile", "--jobs", "-j"],
+                _ => &[],
+            };
+            let shown = |flag: &str| {
+                let listed = flags.iter().any(|option| option == flag);
+                let takes = name == "convert"
+                    || !refused.contains(&flag) && !INFORMATION_OPTIONS.contains(&flag);
+                assert_eq!(listed, takes, "{name} {flag}");
+            };
             for def in weavon_cli::opts::OPTIONS {
-                for spelling in def.id.spellings().split('/') {
-                    assert!(
-                        flags.iter().any(|flag| flag == spelling),
-                        "{name} {spelling}"
-                    );
-                }
+                def.id.spellings().split('/').for_each(shown);
             }
             for def in weavon_cli::native::native_options() {
-                let long = format!("--{}", def.long);
-                assert!(flags.iter().any(|flag| flag == &long), "{name} {long}");
+                shown(&format!("--{}", def.long));
                 if let Some(c) = def.short {
-                    let short = format!("-{c}");
-                    assert!(flags.iter().any(|flag| flag == &short), "{name} {short}");
+                    shown(&format!("-{c}"));
                 }
             }
         }
@@ -214,6 +244,90 @@ fn each_command_gives_json_help_after_its_name() -> Result {
         let options = help(&["help", name, "--json"])?["commands"][0]["options"].clone();
         let options = options.as_array().ok_or("options")?;
         assert!(options.iter().any(|option| option == flag), "{name} {flag}");
+    }
+    Ok(())
+}
+
+fn listed(command: &str) -> std::result::Result<BTreeSet<String>, Box<dyn std::error::Error>> {
+    let root = help(&["help", command, "--json"])?;
+    let options = root["commands"][0]["options"].as_array().ok_or("options")?;
+    Ok(options
+        .iter()
+        .filter_map(|option| option.as_str().map(str::to_owned))
+        .collect())
+}
+
+#[test]
+fn the_option_list_of_a_command_holds_the_options_it_takes() -> Result {
+    let mut cases: Vec<(&str, &[&str])> = Vec::new();
+    if cfg!(feature = "office-edit") {
+        cases.push((
+            "edit",
+            &[
+                "--find",
+                "--replace",
+                "--at",
+                "--value",
+                "--sheet",
+                "--slide",
+                "--in-place",
+                "--expect-sha256",
+                "-o",
+                "--output",
+                "--ops",
+                "--track-changes",
+                "--author",
+                "--date",
+            ],
+        ));
+    }
+    if cfg!(feature = "pdf-edit") {
+        cases.push((
+            "pdf",
+            &["-o", "--output", "--in-place", "--expect-sha256", "--pages"],
+        ));
+    }
+    if cfg!(feature = "index") {
+        cases.push(("extract", &["--schema"]));
+        cases.push(("inspect", &["--citations", "--to"]));
+        cases.push(("build", &["--to", "--title"]));
+    }
+    for (command, flags) in cases {
+        let options = listed(command)?;
+        for flag in flags {
+            assert!(options.contains(*flag), "{command} {flag}");
+        }
+    }
+    let root = help(&["--help", "--json"])?;
+    for command in root["commands"].as_array().ok_or("commands")? {
+        for option in command["options"].as_array().ok_or("options")? {
+            let flag = option.as_str().ok_or("option")?;
+            assert!(
+                flag.len() == 2 || !flag.contains(|c: char| c.is_ascii_uppercase()),
+                "{flag} is a placeholder"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn the_help_names_each_form_of_a_command_that_this_build_has() -> Result {
+    let text = |args: &[&str]| -> std::result::Result<String, Box<dyn std::error::Error>> {
+        Ok(String::from_utf8(run(args)?.stdout)?)
+    };
+    for (command, form) in [
+        ("extract", "--schema SCHEMA"),
+        ("inspect", "--citations"),
+        ("build", "--to vault"),
+    ] {
+        let usage = text(&[command, "--help"])?;
+        assert_eq!(usage.contains(form), cfg!(feature = "index"), "{usage}");
+        assert_eq!(usage, text(&["help", command])?);
+    }
+    let all = text(&["--help-all"])?;
+    for line in ["  --json ", "  --error-format=text|json "] {
+        assert!(all.contains(line), "{line}");
     }
     Ok(())
 }

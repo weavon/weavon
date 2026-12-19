@@ -279,7 +279,11 @@ fn an_edit_writes_a_new_copy_and_never_replaces_a_file() {
             .contains("Gross revenue rose.")
     );
     let edited = work.read("doc.edited.docx");
-    assert!(work.fails(&edit).contains("doc.edited.docx exists"));
+    let taken = "doc.edited.docx exists. Use -o with a new file name.\n";
+    assert_eq!(work.fails(&edit), taken);
+    let mut named = edit.to_vec();
+    named.extend(["-o", "doc.edited.docx"]);
+    assert_eq!(work.fails(&named), taken);
     assert_eq!(work.read("doc.edited.docx"), edited);
     let mut over_input = edit.to_vec();
     over_input.extend(["-o", "doc.docx"]);
@@ -290,6 +294,51 @@ fn an_edit_writes_a_new_copy_and_never_replaces_a_file() {
     work.ok(&other);
     assert_eq!(work.read("other.docx"), edited);
     assert_eq!(work.leftovers(), Vec::<String>::new());
+}
+
+#[cfg(feature = "office-edit")]
+#[test]
+fn a_file_error_names_the_file_and_the_cause() {
+    let work = Work::new("file-errors");
+    let edit = |file: &str, rest: &[&str]| -> serde_json::Value {
+        let head = [
+            "edit",
+            "replace-text",
+            file,
+            "--find",
+            "Net",
+            "--replace",
+            "Gross",
+            "--json",
+        ];
+        let result = work.run_with(&[&head, rest].concat(), b"");
+        assert_eq!(result.status.code(), Some(1), "{file} {rest:?}");
+        serde_json::from_slice(&result.stderr).unwrap()
+    };
+    let found = edit("absent.docx", &[]);
+    assert_eq!(found["code"], "E_INPUT");
+    assert_eq!(found["address"], "absent.docx");
+    assert_eq!(
+        found["message"],
+        "error: cannot read absent.docx: no such file"
+    );
+    let found = edit("doc.docx", &["-o", "no/a.docx"]);
+    assert_eq!(found["code"], "E_OUTPUT");
+    assert_eq!(found["address"], "no/a.docx");
+    assert_eq!(
+        found["message"],
+        "error: cannot write no/a.docx: no such folder"
+    );
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("doc.docx", work.0.join("link.docx")).unwrap();
+        let hash = sha256_hex(&work.read("doc.docx"));
+        let found = edit("link.docx", &["--in-place", "--expect-sha256", &hash]);
+        assert_eq!(
+            found["message"],
+            "error: cannot read link.docx: it is a symbolic link. Give the path of the file."
+        );
+    }
 }
 
 #[cfg(feature = "office-edit")]

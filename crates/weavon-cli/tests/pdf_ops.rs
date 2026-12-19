@@ -565,7 +565,134 @@ fn a_bad_argument_gets_one_line_that_names_it() {
 fn info_refuses_a_symbolic_link() {
     let work = Work::new("symlink");
     std::os::unix::fs::symlink("input.pdf", work.0.join("link.pdf")).unwrap();
-    work.fails(&["pdf", "info", "link.pdf"]);
+    let want = "error: cannot read link.pdf: it is a symbolic link. Give the path of the file.\n";
+    assert_eq!(error(&work, &["pdf", "info", "link.pdf"], 1), want);
     #[cfg(feature = "pdf-edit")]
-    work.fails(&["pdf", "rotate", "input.pdf", "90", "-o", "link.pdf"]);
+    {
+        let hash = sha256_hex(&work.read("input.pdf"));
+        let in_place = [
+            "pdf",
+            "rotate",
+            "link.pdf",
+            "90",
+            "--in-place",
+            "--expect-sha256",
+            &hash,
+        ];
+        assert_eq!(error(&work, &in_place, 1), want);
+        let taken = error(
+            &work,
+            &["pdf", "rotate", "input.pdf", "90", "-o", "link.pdf"],
+            1,
+        );
+        assert!(taken.contains("link.pdf exists."), "{taken}");
+    }
+}
+
+#[test]
+fn info_writes_the_facts_as_json() {
+    let work = Work::new("info-json");
+    let data = work.read("input.pdf");
+    let text = work.ok(&["pdf", "info", "input.pdf", "--json"]);
+    let facts: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        facts,
+        serde_json::json!({
+            "schema_version": 1,
+            "pdf_version": "1.7",
+            "pages": 1,
+            "bytes": data.len(),
+            "sha256": sha256_hex(&data),
+        })
+    );
+}
+
+#[test]
+fn a_missing_file_gives_an_input_error_with_its_path() {
+    let work = Work::new("missing");
+    let record = |args: &[&str]| -> serde_json::Value {
+        let out = work.run(args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        serde_json::from_slice(&out.stderr).unwrap()
+    };
+    let found = record(&["pdf", "info", "absent.pdf", "--json"]);
+    assert_eq!(found["code"], "E_INPUT");
+    assert_eq!(found["address"], "absent.pdf");
+    assert_eq!(
+        found["message"],
+        "error: cannot read absent.pdf: no such file"
+    );
+    #[cfg(feature = "pdf-edit")]
+    {
+        let found = record(&["pdf", "rotate", "absent.pdf", "90", "--json"]);
+        assert_eq!(found["code"], "E_INPUT");
+        let found = record(&[
+            "pdf",
+            "rotate",
+            "input.pdf",
+            "90",
+            "-o",
+            "no/a.pdf",
+            "--json",
+        ]);
+        assert_eq!(found["code"], "E_OUTPUT");
+        assert_eq!(found["address"], "no/a.pdf");
+        assert_eq!(
+            found["message"],
+            "error: cannot write no/a.pdf: no such folder"
+        );
+        work.ok(&["pdf", "rotate", "input.pdf", "90"]);
+        let found = record(&["pdf", "rotate", "input.pdf", "90", "--json"]);
+        assert_eq!(found["code"], "E_OUTPUT");
+        assert_eq!(found["address"], "input.edited.pdf");
+        assert_eq!(
+            found["message"],
+            "input.edited.pdf exists. Use -o with a new file name."
+        );
+        let found = record(&[
+            "pdf",
+            "rotate",
+            "input.pdf",
+            "90",
+            "-o",
+            "input.edited.pdf",
+            "--json",
+        ]);
+        assert_eq!(
+            found["message"],
+            "input.edited.pdf exists. Use -o with a new file name."
+        );
+    }
+}
+
+#[cfg(feature = "pdf-edit")]
+#[test]
+fn crop_refuses_a_box_with_its_corners_in_the_wrong_order() {
+    let work = Work::new("crop-order");
+    for corners in [
+        ["500", "100", "100", "500"],
+        ["100", "500", "500", "100"],
+        ["100", "100", "100", "500"],
+    ] {
+        let args = [
+            &["pdf", "crop", "input.pdf"],
+            &corners[..],
+            &["-o", "out.pdf"],
+        ]
+        .concat();
+        let text = error(&work, &args, 6);
+        assert!(text.contains("LEFT must be less than RIGHT"), "{text}");
+        assert!(!work.0.join("out.pdf").exists());
+    }
+    work.ok(&[
+        "pdf",
+        "crop",
+        "input.pdf",
+        "100",
+        "100",
+        "500",
+        "500",
+        "-o",
+        "out.pdf",
+    ]);
 }

@@ -68,8 +68,9 @@ fn error_codes_on_stderr() -> Result {
         (
             &["inspect", "missing.md"][..],
             "E_INPUT",
-            "weavon inspect FILE",
+            "Give the path of an existing file.",
         ),
+        (&["inspect", "note.md"], "E_INPUT", "notes.md"),
         (&["-o", "."], "E_OUTPUT", "--output FILE"),
         (
             &["-t", "htlm"],
@@ -316,6 +317,108 @@ fn json_flags_can_be_option_values_or_file_names() -> Result {
     let out = work.run(&["-f", "markdown", "-t", "plain", "--", "--json"])?;
     assert!(out.status.success(), "{out:?}");
     assert_eq!(String::from_utf8(out.stdout)?.trim(), "Text");
+    Ok(())
+}
+
+#[test]
+fn a_subcommand_option_keeps_a_value_that_looks_like_a_json_flag() -> Result {
+    let work = Work::new("values")?;
+    fs::write(work.0.join("a.md"), "One --json two.\n")?;
+    fs::write(work.0.join("b.md"), "One --json three.\n")?;
+    let redact = |args: &[&str]| -> Result<String> {
+        let mut line = vec!["redact", "a.md", "--profile", "pii"];
+        line.extend(args);
+        let out = work.run(&line)?;
+        assert!(out.status.success(), "{out:?}");
+        Ok(String::from_utf8(out.stdout)?)
+    };
+    assert_eq!(
+        redact(&["--term", "--json", "--replacement", "X"])?,
+        "One X two.\n"
+    );
+    assert_eq!(
+        redact(&["--term", "two", "--replacement", "--error-format=json"])?,
+        "One \\--json \\--error-format=json.\n"
+    );
+    let out = work.run(&["diff", "--author", "--json", "a.md", "b.md", "-t", "json"])?;
+    assert!(String::from_utf8(out.stdout)?.contains("\"--json\""));
+    if cfg!(feature = "office-edit") {
+        assert!(work.run(&["a.md", "-o", "a.docx"])?.status.success());
+        let out = work.run(&[
+            "edit",
+            "replace-text",
+            "a.docx",
+            "--find",
+            "two",
+            "--replace",
+            "--json",
+            "-o",
+            "b.docx",
+        ])?;
+        assert!(out.status.success(), "{out:?}");
+        let out = work.run(&["b.docx", "-t", "plain"])?;
+        assert_eq!(String::from_utf8(out.stdout)?.trim(), "One --json --json.");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_json_flag_after_an_option_without_a_value_selects_json() -> Result {
+    let work = Work::new("switches")?;
+    fs::write(work.0.join("bad.md"), [0xFF])?;
+    for args in [
+        &["fmt", "-w", "--json", "bad.md"][..],
+        &["fmt", "--write", "--json", "bad.md"],
+        &["fmt", "--error-format", "json", "bad.md"],
+        &["--error-format=json", "fmt", "bad.md"],
+    ] {
+        let out = work.run(args)?;
+        assert!(
+            serde_json::from_slice::<Value>(&out.stderr).is_ok(),
+            "{args:?} {out:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn the_error_format_is_text_or_json() -> Result {
+    let work = Work::new("format")?;
+    fs::write(work.0.join("a.md"), "Text.\n")?;
+    for command in [&[][..], &["lint"], &["inspect"]] {
+        for form in [
+            &["--error-format=yaml"][..],
+            &["--error-format", "yaml"],
+            &["--error-format="],
+            &["--error-format"],
+        ] {
+            let args = [command, &["a.md"], form].concat();
+            let out = work.run(&args)?;
+            assert_eq!(out.status.code(), Some(6), "{args:?}");
+            assert!(out.stdout.is_empty(), "{args:?}");
+            let message = String::from_utf8(out.stderr)?;
+            assert!(message.contains("text or json"), "{args:?} {message}");
+        }
+    }
+    let out = work.run(&["--error-format=text", "a.md", "-t", "plain"])?;
+    assert_eq!(String::from_utf8(out.stdout)?.trim(), "Text.");
+    let out = work.run(&["--error-format=text", "missing.md"])?;
+    assert!(out.stderr.starts_with(b"error: cannot read missing.md"));
+    let out = work.run(&["--compat=pandoc", "--error-format=json", "a.md"])?;
+    assert!(String::from_utf8(out.stderr)?.contains("Unknown option --error-format."));
+    Ok(())
+}
+
+#[test]
+fn json_selects_the_json_form_of_a_diff_and_keeps_a_given_format() -> Result {
+    let work = Work::new("diff")?;
+    fs::write(work.0.join("a.md"), "One two.\n")?;
+    fs::write(work.0.join("b.md"), "One three.\n")?;
+    let out = work.run(&["diff", "a.md", "b.md", "--json"])?;
+    let doc: Value = serde_json::from_slice(&out.stdout)?;
+    assert!(doc["blocks"].is_array(), "{doc}");
+    let out = work.run(&["diff", "a.md", "b.md", "--json", "-t", "criticmarkup"])?;
+    assert_eq!(String::from_utf8(out.stdout)?, "One {~~two~>three~~}.\n");
     Ok(())
 }
 

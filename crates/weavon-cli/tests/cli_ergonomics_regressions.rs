@@ -1554,3 +1554,28 @@ targets:
         "lowercase #intro link must point to #intro-1: {html}"
     );
 }
+
+#[test]
+fn fmt_reports_bad_utf8_with_its_place_and_refuses_a_width_of_zero() {
+    let work = Work::new("fmt-input");
+    work.write_bytes("bad.md", b"ab\xFFc\n");
+    work.write("a.md", "Text.\n");
+    for args in [
+        &["fmt", "bad.md"][..],
+        &["fmt", "--check", "a.md", "bad.md"],
+        &["fmt", "-w", "bad.md"],
+    ] {
+        let out = run_in(&work.0, args);
+        assert_eq!(out.code, 92, "{args:?} {}", out.stderr);
+        assert!(out.stderr.contains("bad.md"), "{}", out.stderr);
+    }
+    let out = run_in(&work.0, &["fmt", "bad.md", "--json"]);
+    let record: serde_json::Value = serde_json::from_str(&out.stderr).expect("a JSON error");
+    assert_eq!(record["code"], "E_UTF8_DECODING");
+    let out = run_in(&work.0, &["fmt", "--wrap=auto", "--columns", "0", "a.md"]);
+    assert_eq!(out.code, 6);
+    assert!(out.stderr.contains("--columns"), "{}", out.stderr);
+    assert!(out.stdout.is_empty());
+    let out = run_in(&work.0, &["fmt", "--wrap=auto", "--columns", "1", "a.md"]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+}

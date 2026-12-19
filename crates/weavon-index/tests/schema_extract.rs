@@ -98,7 +98,7 @@ fn faults_give_conflicts_and_take_no_side() {
         &fixture("invoice-faults.txt"),
     );
     assert_eq!(found.get("/total"), None);
-    assert!(found.missing_required.is_empty());
+    assert_eq!(found.missing_required, ["/total"]);
     let kinds: Vec<(&str, &str)> = found
         .conflicts
         .iter()
@@ -633,10 +633,9 @@ fn a_generated_corpus_gives_its_known_values() {
             Fault::DueBeforeIssue => vec![("/due_date".to_owned(), "x-not-before")],
         };
         assert_eq!(conflicts, want, "{path}\n{}", case.text);
-        let missing: &[&str] = if case.fault == Fault::NoTotal {
-            &["/total"]
-        } else {
-            &[]
+        let missing: &[&str] = match case.fault {
+            Fault::NoTotal | Fault::TwoTotals => &["/total"],
+            _ => &[],
         };
         assert_eq!(found.missing_required, missing, "{path}");
     }
