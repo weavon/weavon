@@ -21,13 +21,14 @@ pub(super) enum UntypedValue {
     List(Vec<String>),
 }
 
-pub(super) fn list(args: &[String]) -> Result<i32> {
+pub(super) fn list(args: &[String], json: bool) -> Result<i32> {
     let flags = Flags::parse(args, &["--format"])?;
     let [file] = flags.files[..] else {
         return Err(usage());
     };
     let json = match flags.one("--format").map(DiagnosticFormat::parse) {
-        None | Some(Some(DiagnosticFormat::Human)) => false,
+        None => json,
+        Some(Some(DiagnosticFormat::Human)) => false,
         Some(Some(DiagnosticFormat::Json)) => true,
         Some(_) => return Err(usage()),
     };

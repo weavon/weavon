@@ -60,7 +60,7 @@ impl DiffFormat {
 }
 
 #[inline(never)]
-pub(super) fn run(arguments: &[String]) -> Result<i32> {
+pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     let mut args = Args::new("diff", KNOWN, arguments);
     let (mut from, mut from_old, mut from_new) = (None, None, None);
     let mut to = None;
@@ -120,7 +120,10 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         return Err(crate::opt_err("The output would replace the input."));
     }
     // A binary output to a terminal fails before any read or render.
-    let format = to.unwrap_or_else(|| DiffFormat::for_output(output.as_deref()));
+    let format = to.unwrap_or_else(|| match output.as_deref() {
+        None if json == crate::JsonMode::Output => DiffFormat::Json,
+        path => DiffFormat::for_output(path),
+    });
     let binary = match format {
         DiffFormat::Docx => Some("docx"),
         DiffFormat::Pdf => Some("pdf"),

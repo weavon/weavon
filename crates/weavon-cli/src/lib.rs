@@ -326,7 +326,13 @@ fn write_native_server_help(program: &str) -> Result<()> {
 fn run_server(program: &str, mode: CompatMode, mut arguments: Vec<String>) -> i32 {
     use weavon_server::ServerCliAction;
 
-    let json = mode.is_native() && JsonMode::take(&mut arguments).enabled();
+    let mut json = false;
+    if mode.is_native() {
+        match JsonMode::take(&mut arguments) {
+            Ok(mode) => json = mode.enabled(),
+            Err(error) => return exit_code(Err(error), None),
+        }
+    }
     let parsed = if mode.is_native() {
         weavon_server::parse_native_server_args(&arguments)
     } else {
@@ -386,13 +392,19 @@ fn run(args: &[String]) -> i32 {
     let (mode, mut rest, compat_explicit) =
         match native::resolve_mode_with_origin(rest, variable.as_deref(), program) {
             Ok(resolved) => resolved,
-            Err(error) if program != "pandoc" && JsonMode::take(&mut rest.to_vec()).enabled() => {
+            Err(error)
+                if program != "pandoc"
+                    && JsonMode::take(&mut rest.to_vec()).is_ok_and(JsonMode::enabled) =>
+            {
                 return report::exit(&error);
             }
             Err(error) => return exit_code(Err(error), None),
         };
     if mode.is_native() {
-        let json = JsonMode::take(&mut rest);
+        let json = match JsonMode::take(&mut rest) {
+            Ok(json) => json,
+            Err(error) => return exit_code(Err(error), None),
+        };
         if json.enabled() {
             return json
                 .run(program, compat_explicit, rest)

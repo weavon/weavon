@@ -36,9 +36,17 @@ JSON. The data of fill is a JSON file or, in SPEC, a JSON object.
 With --track-changes, replace-text writes a tracked deletion and insertion.
 A comment marks the one match of --find, or the paragraph without --find.
 DATE is an ISO 8601 date and time. The default is SOURCE_DATE_EPOCH or now.
-Edits of input.docx create input.edited.docx. Use -o OUT to select a new file.
-To replace the input, use --in-place --expect-sha256 HASH.
-The undo copy is input.HASH.undo. Each job accepts up to 256 MiB.
+Each job accepts up to 256 MiB.
+
+Options:
+      --ops SPEC          Apply the operations of SPEC.
+  -o, --output OUT        Write to the new file OUT. The default is
+                          input.edited.docx for input.docx.
+      --in-place          Replace the input, and keep the undo copy
+                          input.HASH.undo. --expect-sha256 is necessary.
+      --expect-sha256 HASH
+                          Stop when HASH is not the SHA-256 of the input.
+  -h, --help              Show this text.
 "#;
 
 mod args;
@@ -92,5 +100,5 @@ fn app(message: impl fmt::Display) -> Error {
 
 fn read(path: &Path, limit: usize) -> Result<Vec<u8>> {
     weavon::read_regular_nofollow_file(path, Some(limit))
-        .map_err(|error| weavon::error::io_error(&path.to_string_lossy(), "readFile", &error))
+        .map_err(|error| crate::native::hints::native_io_error(&path.to_string_lossy(), &error))
 }

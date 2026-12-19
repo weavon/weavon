@@ -43,6 +43,8 @@ mod setup;
 mod trust;
 mod watch;
 
+use std::borrow::Cow;
+
 use weavon::Result;
 
 #[cfg(all(unix, any(feature = "office-edit", feature = "pdf-edit")))]
@@ -222,9 +224,9 @@ impl Subcommand {
         Some((Subcommand::Check, flag))
     }
 
-    pub(crate) fn usage(self) -> &'static str {
+    pub(crate) fn usage(self) -> Cow<'static, str> {
         use crate::cold_text as ct;
-        match self {
+        let text = match self {
             Subcommand::Build => ct::local(ct::LOCAL_USAGE_BATCH),
             Subcommand::Merge => ct::local(ct::LOCAL_USAGE_MERGE),
             Subcommand::Diff => ct::local(ct::LOCAL_USAGE_DIFF),
@@ -251,6 +253,16 @@ impl Subcommand {
             Subcommand::Grep => index::usage(index::Job::Grep),
             Subcommand::Read => index::usage(index::Job::Read),
             Subcommand::Edit => edit::USAGE,
+        };
+        match index::options(self) {
+            "" => text.into(),
+            more => text
+                .replacen(
+                    "  -h, --help",
+                    &weavon_data::concat2(more, "  -h, --help"),
+                    1,
+                )
+                .into(),
         }
     }
 }
@@ -284,7 +296,7 @@ pub(crate) fn run_with_mode(
         if json == crate::JsonMode::Output {
             return crate::help::json(Some(command.name()));
         }
-        let usage = job.map_or_else(|| command.usage(), index::usage);
+        let usage = job.map_or_else(|| command.usage(), |job| index::usage(job).into());
         crate::write_stdout(usage.as_bytes())?;
         return Ok(0);
     }
@@ -295,7 +307,7 @@ pub(crate) fn run_with_mode(
         Subcommand::Init => init::run(arguments),
         Subcommand::Setup => setup::run(arguments),
         Subcommand::Chunk => chunk::run(arguments),
-        Subcommand::Diff => diff::run(arguments),
+        Subcommand::Diff => diff::run(arguments, json),
         Subcommand::Lint => lint::run(arguments),
         Subcommand::Fmt => fmt::run(arguments),
         Subcommand::Inspect => inspect::run(arguments),
@@ -313,7 +325,7 @@ pub(crate) fn run_with_mode(
         Subcommand::Audit => audit::run(arguments),
         Subcommand::Check => check::run(arguments),
         Subcommand::Trust => trust::run(arguments),
-        Subcommand::Pdf => pdf::run(arguments),
+        Subcommand::Pdf => pdf::run(arguments, json),
         Subcommand::Index => index::run(index::Job::Index, arguments),
         Subcommand::Grep => index::run(index::Job::Grep, arguments),
         Subcommand::Read => index::run(index::Job::Read, arguments),

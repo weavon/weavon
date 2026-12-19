@@ -1,5 +1,6 @@
 //! `weavon help [COMMAND | --all]` in native mode.
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 use weavon::ast::json::JsonWriter;
 use weavon::ast::slicing::SliceExt as _;
@@ -142,13 +143,39 @@ pub(crate) fn json(topic: Option<&str>) -> Result<i32> {
     Ok(0)
 }
 
+/// Returns the usage text of a command word, or an empty text for another
+/// word.
+pub(crate) fn usage(word: &str) -> Cow<'static, str> {
+    use weavon_data::cold;
+    match word {
+        "convert" => local(LOCAL_CONVERT_HELP).into(),
+        "server" | "serve" => cold::get(cold::CLI_LIB_NATIVE_SERVER_HELP).into(),
+        _ => subcommands::Subcommand::from_name(word)
+            .or_else(|| subcommands::Subcommand::from_alias(word).map(|(command, _)| command))
+            .map(subcommands::Subcommand::usage)
+            .unwrap_or_default(),
+    }
+}
+
+/// These options print a text and stop, so `build` and `watch` do not list
+/// them.
+const INFORMATION: &str = "--bash-completion --completion --help-all --list-extensions \
+     --list-highlight-languages --list-highlight-styles --list-input-formats \
+     --list-output-formats --print-default-data-file --print-default-template -D \
+     --print-highlight-style --version -v";
+
+/// Returns the conversion options that a command refuses.
+fn refused(command: &str) -> &'static str {
+    match command {
+        "build" => "-o --output --depfile --map --envelope --loss-report-file",
+        "watch" => "--output-dir --depfile --jobs -j",
+        _ => "",
+    }
+}
+
 fn command(w: &mut JsonWriter, name: &str, summary: &str) {
     use weavon_data::cold;
-    let usage = match name {
-        "convert" => local(LOCAL_CONVERT_HELP),
-        "server" => cold::get(cold::CLI_LIB_NATIVE_SERVER_HELP),
-        _ => subcommands::Subcommand::from_name(name).map_or("", subcommands::Subcommand::usage),
-    };
+    let usage = usage(name);
     let (arguments, example) = cold::lookup(cold::CLI_EXAMPLES, name)
         .and_then(|s| s.split_once('\t'))
         .unwrap_or_default();
@@ -166,8 +193,11 @@ fn command(w: &mut JsonWriter, name: &str, summary: &str) {
             });
             w.field("options", |w| {
                 w.array(|w| {
-                    let mut flags = vec!["--json", "--error-format", "--help", "--compat"];
-                    collect_flags(&mut flags, usage);
+                    let mut flags = ["--json", "--error-format", "--help", "--compat"]
+                        .map(|flag| (flag, false))
+                        .to_vec();
+                    collect_flags(&mut flags, &usage);
+                    let own = flags.len();
                     let all;
                     if matches!(name, "convert" | "build" | "watch") {
                         all = crate::opts::help_text();
@@ -177,8 +207,16 @@ fn command(w: &mut JsonWriter, name: &str, summary: &str) {
                             local(crate::cold_text::LOCAL_NATIVE_OPTIONS_HELP),
                         );
                     }
-                    for flag in flags {
-                        w.item_str(flag);
+                    let hidden = |flag| {
+                        name != "convert"
+                            && [INFORMATION, refused(name)]
+                                .iter()
+                                .any(|list| list.split(' ').any(|option| option == flag))
+                    };
+                    for (at, (flag, _)) in flags.into_iter().enumerate() {
+                        if at < own || !hidden(flag) {
+                            w.item_str(flag);
+                        }
                     }
                 });
             });
@@ -191,30 +229,58 @@ fn command(w: &mut JsonWriter, name: &str, summary: &str) {
     });
 }
 
-fn collect_flags<'a>(flags: &mut Vec<&'a str>, text: &'a str) {
-    for line in text.lines().map(str::trim_start) {
-        if !line.starts_with(['-', '['])
-            && !line.starts_with("Usage:")
-            && !line.starts_with("weavon ")
+/// Returns whether the argument after `arg` is the value of `arg` in the
+/// command with the usage text `usage`.
+pub(crate) fn takes_value(usage: &str, arg: &str) -> bool {
+    let mut flags = Vec::new();
+    collect_flags(&mut flags, usage);
+    flags
+        .iter()
+        .find(|(flag, _)| *flag == arg)
+        .map_or_else(|| crate::opts::requires_value(arg), |(_, value)| *value)
+}
+
+/// Adds each option that a help text lists, with `true` when the option
+/// takes a value. An option that one line shows without a value takes none.
+fn collect_flags<'a>(flags: &mut Vec<(&'a str, bool)>, text: &'a str) {
+    for line in text.lines() {
+        let entry = line.trim_start();
+        if !entry.starts_with(['-', '['])
+            && !entry.starts_with("Usage:")
+            && !entry.starts_with("weavon ")
+            && line.len() - entry.len() != 2
         {
             continue;
         }
-        let options = if line.starts_with('-') && !line.starts_with("--") {
-            line
+        let options = if entry.starts_with('-') && !entry.starts_with("--") {
+            entry
         } else {
-            line.split_once("  ").map_or(line, |(options, _)| options)
+            entry.split_once("  ").map_or(entry, |(options, _)| options)
         };
-        for word in options.split_ascii_whitespace() {
-            let word = word.trim_start_matches(['[', '(', '`']);
-            if word.starts_with('-') {
-                let end = word
-                    .bytes()
-                    .take_while(|b| b.is_ascii_alphanumeric() || *b == b'-')
-                    .count();
-                let flag = &word[..end];
-                if flag.len() > 1 && flag != "--" && !flags.contains(&flag) {
-                    flags.push(flag);
-                }
+        let in_flag = |b: &u8| b.is_ascii_alphanumeric() || *b == b'-';
+        for (at, _) in options.match_indices('-') {
+            if at > 0 && !matches!(options.as_bytes()[at - 1], b' ' | b'[' | b'(' | b'`') {
+                continue;
+            }
+            let end = at + options[at..].bytes().take_while(in_flag).count();
+            let (flag, mut rest) = (&options[at..end], &options[end..]);
+            // `--FIELD` stands for an option name.
+            if matches!(
+                flag.as_bytes(),
+                b"-" | b"--" | [b'-', b'-', b'A'..=b'Z', ..]
+            ) {
+                continue;
+            }
+            while let Some(next) = rest.strip_prefix(", -") {
+                rest = next.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '-');
+            }
+            let value = rest.starts_with('=')
+                || rest
+                    .strip_prefix(' ')
+                    .is_some_and(|word| word.starts_with(|c: char| c.is_ascii_alphanumeric()));
+            match flags.iter_mut().find(|(known, _)| *known == flag) {
+                Some(known) => known.1 &= value,
+                None => flags.push((flag, value)),
             }
         }
     }

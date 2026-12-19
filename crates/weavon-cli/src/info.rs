@@ -77,6 +77,11 @@ pub fn version_text_with_data_dirs(
     text.push_str(SERVER_FEATURE);
     text.push(' ');
     text.push_str(LUA_FEATURE);
+    if program != "pandoc" {
+        for name in COMMAND_FEATURES {
+            weavon_data::push2(&mut text, " +", name);
+        }
+    }
     text.push_str("\nUser data directory: ");
     text.push_str(user_data_dir);
     text.push('\n');
@@ -88,6 +93,16 @@ pub fn version_text_with_data_dirs(
     text.push_str(COPYRIGHT);
     text
 }
+
+/// The optional command features of this build.
+pub(crate) const COMMAND_FEATURES: &[&str] = &[
+    #[cfg(feature = "pdf-edit")]
+    "pdf-edit",
+    #[cfg(feature = "office-edit")]
+    "office-edit",
+    #[cfg(feature = "index")]
+    "index",
+];
 
 const SERVER_FEATURE: &str = if cfg!(feature = "server") {
     "+server"

@@ -409,9 +409,6 @@ impl std::fmt::Debug for NativeAction {
 
 pub(crate) fn requires_value(arg: &str) -> bool {
     let def = if let Some(name) = arg.strip_prefix("--") {
-        if name == "token" {
-            return true;
-        }
         if let Some(option) = crate::native::native_options()
             .iter()
             .find(|def| def.long == name)

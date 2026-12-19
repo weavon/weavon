@@ -9,6 +9,7 @@ use weavon::{Host as _, NativeHost, Result, WEAVON_VERSION};
 
 use super::args::{Arg, Args};
 use super::document::write_output;
+use crate::info::COMMAND_FEATURES;
 
 const KNOWN: &str = "json help";
 
@@ -229,6 +230,9 @@ fn report_text(report: &Report) -> String {
     let _ = writeln!(out, "mode: native (--compat=pandoc selects compat mode)");
     let _ = writeln!(out, "lua: {} (Lua 5.4 with LPeg)", yes_no(report.lua));
     let _ = writeln!(out, "server: {}", yes_no(report.server));
+    if !COMMAND_FEATURES.is_empty() {
+        let _ = writeln!(out, "features: {}", COMMAND_FEATURES.join(", "));
+    }
     let _ = writeln!(out, "highlight syntaxes: {}", report.syntaxes);
     let _ = writeln!(
         out,
@@ -281,8 +285,17 @@ fn report_json(report: &Report) -> String {
     let mut writer = JsonWriter::pretty(2);
     writer.object(|w| {
         w.field_opt_str("config", report.config.as_deref())
-            .field_usize("csl_locales", report.csl_locales)
-            .field_usize("highlight_syntaxes", report.syntaxes)
+            .field_usize("csl_locales", report.csl_locales);
+        if !COMMAND_FEATURES.is_empty() {
+            w.field("features", |w| {
+                w.array(|w| {
+                    for name in COMMAND_FEATURES {
+                        w.item_str(name);
+                    }
+                });
+            });
+        }
+        w.field_usize("highlight_syntaxes", report.syntaxes)
             .field_bool("lpeg", report.lua)
             .field_bool("lua", report.lua)
             .field_str("mode", "native")
