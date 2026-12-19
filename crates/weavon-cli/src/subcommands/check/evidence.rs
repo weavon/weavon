@@ -13,7 +13,7 @@ use super::Report;
 
 const DOMAIN: &[u8] = b"weavon.check.evidence.v1\0";
 const SCHEMA: &str = "weavon.check.evidence";
-pub(super) const MAX_SOURCE: usize = 64 << 20;
+const MAX_SOURCE: usize = 64 << 20;
 const MAX_RECORD: usize = 8 << 20;
 const MAX_BUNDLE: usize = MAX_SOURCE + MAX_RECORD + 1024;
 const MAX_VALUES: usize = 1 << 20;
@@ -83,6 +83,13 @@ fn key_bytes(path: &str) -> Result<[u8; 32]> {
     key.ok_or_else(|| {
         crate::opt_err("Give an Ed25519 key file with 32 bytes or 64 lowercase hexadecimal digits.")
     })
+}
+
+/// Reads the input of a bundle, up to the size that a bundle can hold.
+pub(super) fn snapshot(input: &str) -> Result<Vec<u8>> {
+    let mut context = super::native_context();
+    context.limits.max_input_size = MAX_SOURCE as u64;
+    super::read_bytes(Some(input), &mut context)
 }
 
 pub(super) fn write(

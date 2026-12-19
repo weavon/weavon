@@ -297,13 +297,10 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     {
         return Err(crate::opt_err("The signing key cannot be the input file."));
     }
-    let snapshot = if bundle.is_some() {
-        let mut context = native_context();
-        context.limits.max_input_size = evidence::MAX_SOURCE as u64;
-        Some(read_bytes(Some(&input), &mut context)?)
-    } else {
-        None
-    };
+    let snapshot = bundle
+        .is_some()
+        .then(|| evidence::snapshot(&input))
+        .transpose()?;
     let (mut diagnostics, mut sources) = if checks & LINT != 0 {
         lint::findings(
             Lint::of_check(settings.from.clone(), input.clone(), settings.sandbox),
@@ -341,23 +338,10 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         diagnostics.extend(pdf_findings(&bytes));
     }
     if checks & INJECTION != 0 {
-        let format_id = match from_format.as_deref() {
-            Some(raw) => {
-                let spec = weavon::FormatSpec::parse(raw);
-                let parsed = FormatId::from_name(spec.name.as_str());
-                if parsed.is_none() && !converts {
-                    return Err(option_error(format!(
-                        "weavon check: unknown --from format '{raw}'."
-                    )));
-                }
-                parsed
-            }
-            None => None,
-        };
         Report::injection(
             read()?.into_owned(),
             (!stdin).then_some(input.as_str()),
-            format_id,
+            injection_format(from_format.as_deref(), converts)?,
             &mut sources,
             &mut diagnostics,
         );
@@ -370,6 +354,21 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         evidence::write(path, signing_key, &input, &bytes, &report)?;
     }
     report.write(format, fail_on)
+}
+
+/// The format of `--from` for the injection check. A conversion reports an
+/// unknown name itself.
+fn injection_format(from: Option<&str>, converts: bool) -> Result<Option<FormatId>> {
+    let Some(raw) = from else {
+        return Ok(None);
+    };
+    let parsed = FormatId::from_name(weavon::FormatSpec::parse(raw).name.as_str());
+    if parsed.is_none() && !converts {
+        return Err(option_error(format!(
+            "weavon check: unknown --from format '{raw}'."
+        )));
+    }
+    Ok(parsed)
 }
 
 impl Report {
