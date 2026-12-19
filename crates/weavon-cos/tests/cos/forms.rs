@@ -689,3 +689,30 @@ fn a_cancel_stops_a_fill_before_a_byte_is_written() {
     assert!(matches!(error, CosError::Cancelled), "{error:?}");
     assert!(out.is_empty());
 }
+
+const STANDARD_ENCODING: (&str, &str) = (" /Encoding /WinAnsiEncoding", "");
+
+#[test]
+fn a_value_that_the_field_font_cannot_encode_shows_in_winansi() {
+    let base = form_pdf(&[STANDARD_ENCODING, REMOVE_SIGNATURE]);
+    let value = "Zo\u{eb} \u{c6}r\u{f8} \u{20ac}5";
+    let out = fill(&base, &[("name", text(value))], &FillOptions::default());
+    let (_, data) = normal_appearance(&out, 10);
+    assert!(!contains(&data, b"?"), "{}", String::from_utf8_lossy(&data));
+    let flat = fill(&base, &[("name", text(value))], &FillOptions::flatten());
+    if let Some(shown) = pdftotext(&flat) {
+        assert!(shown.contains(value), "{value} is not in {shown:?}");
+    }
+}
+
+#[test]
+fn a_value_that_no_font_can_show_is_refused() {
+    let error = fill_error(
+        &form_pdf(&[]),
+        &[("name", text("\u{65e5}\u{672c}\u{8a9e} Zo\u{eb}"))],
+    );
+    assert!(
+        matches!(&error, CosError::Field { name, .. } if name == "name"),
+        "{error:?}"
+    );
+}
