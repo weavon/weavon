@@ -9,6 +9,9 @@
 # curl or wget, tar, and sha256sum, shasum or openssl.
 set -eu
 
+# The shell reads the braces to the end before it runs a command, so a
+# download that stops early runs nothing.
+{
 REPO_URL="https://github.com/weavon/weavon"
 API_URL="https://api.github.com/repos/weavon/weavon/releases/latest"
 
@@ -635,3 +638,4 @@ fi
 configure_path
 say "try it:    ${bold}echo '# Hello' | weavon -t html${reset}"
 say "next step: ${bold}weavon doctor${reset}"
+}

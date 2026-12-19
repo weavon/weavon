@@ -134,7 +134,8 @@ class InstallShTest(unittest.TestCase):
         self.server.close()
         shutil.rmtree(self.temp, ignore_errors=True)
 
-    def run_installer(self, *args, target=UNIX_TARGET, extra=None):
+    def run_installer(self, *args, target=UNIX_TARGET, extra=None, piped=None):
+        """Runs install.sh, or pipes the text `piped` into sh as `curl | sh` does."""
         env = {
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
             "HOME": str(self.home),
@@ -145,9 +146,10 @@ class InstallShTest(unittest.TestCase):
         if target is not None:
             env["WEAVON_TARGET"] = target
         env.update(extra or {})
-        return subprocess.run(["sh", str(INSTALL_SH), "--version", TAG, "--dir", str(self.bin),
-                               *args], env=env, capture_output=True, text=True, check=False,
-                              timeout=60)
+        script = [str(INSTALL_SH)] if piped is None else ["-s", "--"]
+        return subprocess.run(["sh", *script, "--version", TAG, "--dir", str(self.bin), *args],
+                              env=env, capture_output=True, text=True, check=False, timeout=60,
+                              input=piped)
 
     def keeps_modes(self):
         probe = self.temp / "mode-probe"
@@ -175,6 +177,19 @@ class InstallShTest(unittest.TestCase):
             check = subprocess.run(["shellcheck", "-s", "sh", str(INSTALL_SH)],
                                    capture_output=True, text=True, check=False)
             self.assertEqual(check.returncode, 0, check.stdout)
+
+    def test_a_cut_off_download_runs_nothing(self):
+        write_release(self.release, UNIX_TARGET)
+        lines = INSTALL_SH.read_text(encoding="utf-8").splitlines(keepends=True)
+        for cut in [*range(20, len(lines), 9), len(lines) - 1]:
+            with self.subTest(lines=cut):
+                self.run_installer(piped="".join(lines[:cut]))
+                self.assertEqual(self.server.server.paths, [])
+                self.assertFalse(self.bin.exists())
+                self.assertEqual(list(self.home.iterdir()), [])
+        result = self.run_installer(piped="".join(lines))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_weavon_runs(self.bin / "weavon")
 
     def test_fresh_install_detects_the_target_and_verifies_the_binary(self):
         target = host_target()
