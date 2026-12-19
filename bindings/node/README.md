@@ -177,6 +177,18 @@ const pending = chunkAsync(text, { from: "markdown", signal: controller.signal }
 controller.abort(); // pending rejects with ResultCode.CANCELLED
 ```
 
+## Timeouts
+
+Give `timeoutMs` to an async function to set its time limit in milliseconds. The value is a whole number from 1 to 2147483647. When the call passes the limit, the promise rejects with `ResultCode.TIMEOUT`. An `AbortSignal` from `AbortSignal.timeout()` gives the same code. A value that is not a whole number in that range throws `ResultCode.INVALID_ARG`.
+
+```js
+import { convertAsync } from "weavon";
+
+const html = await convertAsync(text, { from: "markdown", to: "html", timeoutMs: 5000 });
+```
+
+The sync functions, for example `convert` and `chunk`, refuse `timeoutMs`, because a timer cannot stop a call that holds the thread. Use the async function of the same name.
+
 The methods of a `WeavonClient` run on the calling thread, so a timer on that thread cannot run until the call returns. In a browser, run the client in a Web Worker and call `worker.terminate()` to stop it.
 
 ## Vite and Rollup
@@ -207,7 +219,7 @@ Each method throws a `WeavonError` on failure. The `code` property holds one of 
 | `PANIC` | 3 | Weavon stopped on an internal error. |
 | `UTF8` | 4 | A text input is not valid UTF-8. |
 | `CANCELLED` | 5 | The call was cancelled through its `CancelToken` or `AbortSignal`. |
-| `TIMEOUT` | 6 | The conversion passed its time limit. |
+| `TIMEOUT` | 6 | The call passed its `timeoutMs` limit. |
 
 After an internal error, the instance refuses later calls. Load a new instance.
 

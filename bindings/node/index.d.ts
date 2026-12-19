@@ -272,17 +272,23 @@ export declare function convertWithLog(
   options: ConvertOptions & { cancelToken?: CancelToken; progress?: (event: ProgressEvent) => void },
 ): ConvertWithLogResult<string | Buffer>;
 /**
- * The options that stop an async call. A stopped call rejects with the code
- * `ResultCode.CANCELLED`. With `cancelToken` or `signal`, the call runs the
- * WebAssembly module in a worker thread, and a cancel stops the worker. The
- * exception is `convertAsync` on the native addon, which runs on the libuv
- * thread pool. With neither option, the call runs on the calling thread.
+ * The options that stop an async call. A cancelled call rejects with the code
+ * `ResultCode.CANCELLED`, and a call that passes `timeoutMs` rejects with
+ * `ResultCode.TIMEOUT`. With `cancelToken`, `signal` or `timeoutMs`, the call
+ * runs the WebAssembly module in a worker thread, and a stop ends the worker.
+ * The exception is `convertAsync` on the native addon, which runs on the libuv
+ * thread pool. With none of these options, the call runs on the calling thread.
  */
 export interface StopOptions {
   /** A token whose `cancel()` stops the call. */
   cancelToken?: CancelToken;
   /** A signal whose abort stops the call. */
   signal?: AbortSignal;
+  /**
+   * The time limit of the call in milliseconds, a whole number from 1 to
+   * 2147483647. Only the async calls accept it.
+   */
+  timeoutMs?: number;
 }
 
 /**

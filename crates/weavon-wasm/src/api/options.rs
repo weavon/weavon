@@ -341,8 +341,9 @@ fn positive_option(name: &str, value: Option<i64>) -> Result<Option<i64>, Failur
 fn compat_mode(value: Option<&str>) -> Result<CompatMode, Failure> {
     match value {
         None => Ok(CompatMode::Native),
-        Some(value) => CompatMode::parse(value)
-            .ok_or_else(|| invalid("compat must be \"native\" or \"pandoc-3.14\".")),
+        Some(value) => CompatMode::parse(value).ok_or_else(|| {
+            invalid("compat must be \"native\", \"pandoc-3.14\" or \"pandoc-3.13\".")
+        }),
     }
 }
 
