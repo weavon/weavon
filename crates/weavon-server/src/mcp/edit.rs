@@ -636,6 +636,36 @@ mod tests {
     }
 
     #[test]
+    fn a_block_edit_names_the_block_where_old_is_missing_or_repeated() {
+        let root = temp_root("edit-block-miss");
+        std::fs::write(root.join("e.md"), "# A\n\nbeta\n\ngamma gamma\n\ndelta\n").unwrap();
+        let server = writer(&root);
+        let (_, read) = structured(&server, "read", json!({"address":"e.md#b3"}));
+        let rev = &read["revision"];
+        let edit = |old: &str| {
+            let args = json!({"path":"e.md","address":"e.md#b3","expect_sha256":rev["source_sha256"],
+                "analysis_id":rev["analysis_id"],"old":old,"new":"x"});
+            let (failed, result) = structured(&server, "edit", args);
+            assert!(failed, "{result}");
+            let (code, message) = refusal(&result);
+            (code.to_owned(), message.to_owned())
+        };
+        assert_eq!(
+            edit("beta"),
+            ("E_NO_MATCH".into(), "e.md#b3 does not hold `old`".into())
+        );
+        assert_eq!(
+            edit("gamma"),
+            (
+                "E_AMBIGUOUS".into(),
+                "e.md#b3 holds `old` 2 times; give more text in `old`, or set `replace_all`".into()
+            )
+        );
+        assert_eq!(names(&root), ["e.md"]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn an_edit_in_place_needs_the_current_sha256() {
         let root = temp_root("edit-in-place");
         std::fs::write(root.join("a.md"), TEXT).unwrap();

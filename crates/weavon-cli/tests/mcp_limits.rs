@@ -49,8 +49,9 @@ struct Session {
     stderr: String,
 }
 
-/// Starts `weavon mcp` in the work folder, writes each line to its standard
-/// input, and returns the replies.
+/// Starts `weavon mcp` in the work folder, writes an `initialize` request
+/// and each line to its standard input, and returns the replies after the
+/// reply to `initialize`.
 fn mcp(work: &Work, options: &[&str], lines: &[String]) -> Session {
     let root = work.0.to_string_lossy().into_owned();
     let mut child = Command::new(WEAVON)
@@ -69,8 +70,8 @@ fn mcp(work: &Work, options: &[&str], lines: &[String]) -> Session {
         .spawn()
         .expect("weavon starts");
     let mut stdin = child.stdin.take().expect("stdin is piped");
-    let input: Vec<u8> = lines
-        .iter()
+    let input: Vec<u8> = std::iter::once(&initialize("2025-03-26"))
+        .chain(lines)
         .flat_map(|line| [line.as_bytes(), b"\n"].concat())
         .collect();
     let writer = std::thread::spawn(move || {
@@ -83,6 +84,7 @@ fn mcp(work: &Work, options: &[&str], lines: &[String]) -> Session {
         code: output.status.code().unwrap_or(-1),
         replies: stdout
             .lines()
+            .skip(1)
             .map(|line| serde_json::from_str(line).unwrap_or(Value::Null))
             .collect(),
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),

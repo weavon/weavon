@@ -422,13 +422,10 @@ fn mcp_validates_json_rpc_messages_batches_and_frames() {
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
     assert_eq!(replies.len(), 6, "{output}");
-    assert_eq!(
-        replies[0],
-        json!({"jsonrpc": "2.0", "id": null, "result": {}})
-    );
-    for (reply, id) in replies[1..5]
-        .iter()
-        .zip([Value::Null, json!(3), Value::Null, Value::Null])
+    for (reply, id) in
+        replies[..5]
+            .iter()
+            .zip([Value::Null, Value::Null, json!(3), Value::Null, Value::Null])
     {
         assert_eq!(reply["error"]["code"], -32600, "{reply}");
         assert_eq!(reply["id"], id);

@@ -601,10 +601,103 @@ mod tests {
             "{reply}"
         );
         assert!(server.handle(b"[]").unwrap().contains("-32600"));
-        let null_id = server
-            .handle(br#"{"jsonrpc":"2.0","id":null,"method":"ping"}"#)
-            .unwrap();
-        assert_eq!(null_id, r#"{"jsonrpc":"2.0","id":null,"result":{}}"#);
+    }
+
+    fn invalid_request(message: &str) -> Value {
+        json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32600, "message": message}})
+    }
+
+    fn reply(server: &McpServer, message: &[u8]) -> Value {
+        serde_json::from_str(&server.handle(message).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_request_id_is_a_string_or_an_integer() {
+        let server = McpServer::new(McpConfig::default()).unwrap();
+        let ping = |id: &str| format!(r#"{{"jsonrpc":"2.0","id":{id},"method":"ping"}}"#);
+        for id in [r#""a""#, "7", "-3", "123456789012345678901234567890"] {
+            let pong = format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{}}}}"#);
+            assert_eq!(server.handle(ping(id).as_bytes()).unwrap(), pong);
+        }
+        for id in ["null", "1.5", "1e2"] {
+            assert_eq!(
+                reply(&server, ping(id).as_bytes()),
+                invalid_request("an MCP request id is a string or an integer"),
+                "{id}"
+            );
+        }
+        assert!(
+            server
+                .handle(br#"{"jsonrpc":"2.0","method":"ping"}"#)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_stream_refuses_tools_call_before_initialize() {
+        let server = McpServer::new(McpConfig::default()).unwrap();
+        let fmt = tool_call("fmt", json!({"input": "# A"}));
+        let ping = json!({"jsonrpc": "2.0", "id": 2, "method": "ping"});
+        let init = json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}});
+        let input: String = [&fmt, &ping, &init, &fmt]
+            .iter()
+            .map(|message| weavon_ast::join_text!(message, "\n"))
+            .collect();
+        let mut out = Vec::new();
+        serve_stream(&server, &mut input.as_bytes(), &mut out).unwrap();
+        let replies: Vec<Value> = String::from_utf8(out)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(
+            replies[0],
+            json!({"jsonrpc": "2.0", "id": 1, "error": {"code": -32600, "message": "send initialize before tools/call"}})
+        );
+        assert_eq!(replies[1]["result"], json!({}));
+        assert_eq!(replies[3]["result"]["content"][0]["text"], "# A\n");
+    }
+
+    #[test]
+    fn a_message_that_repeats_a_key_is_refused() {
+        let server = McpServer::new(McpConfig::default()).unwrap();
+        for message in [
+            r##"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"fmt","arguments":{"input":"# A","input":"# B"}}}"##,
+            r#"{"jsonrpc":"2.0","id":1,"id":2,"method":"ping"}"#,
+            r#"[{"jsonrpc":"2.0","id":1,"method":"ping"},{"jsonrpc":"2.0","id":2,"method":"ping","params":{"a":[{"b":1,"b":2}]}}]"#,
+        ] {
+            assert_eq!(
+                reply(&server, message.as_bytes()),
+                invalid_request("a JSON object repeats a key"),
+                "{message}"
+            );
+        }
+        let once = r##"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"fmt","arguments":{"input":"# A"}}}"##;
+        assert_eq!(reply(&server, once.as_bytes())["result"]["isError"], false);
+    }
+
+    #[test]
+    fn a_bad_string_gets_a_parse_error_without_haskell_text() {
+        let server = McpServer::new(McpConfig::default()).unwrap();
+        for message in [
+            &br#"{"jsonrpc":"2.0","id":1,"method":"ping","params":{"x":"\ud83d"}}"#[..],
+            br#"{"jsonrpc":"2.0","id":1,"method":"ping","params":{"x":"\q"}}"#,
+        ] {
+            assert_eq!(
+                reply(&server, message),
+                json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "a JSON string has a bad escape or an unpaired surrogate"}})
+            );
+        }
+        let bytes = reply(
+            &server,
+            b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"\xff\"}",
+        );
+        assert_eq!(bytes["error"]["code"], -32700);
+        let message = bytes["error"]["message"].as_str().unwrap();
+        assert!(
+            message.contains("utf-8") && !message.contains("Data.Text"),
+            "{message}"
+        );
     }
 
     #[test]
