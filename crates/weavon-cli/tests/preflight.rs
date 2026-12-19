@@ -515,3 +515,70 @@ fn contact_sheet_of_50_letter_pages() -> Result {
     border(&image, rect, [255, 0, 0, 255]);
     Ok(())
 }
+
+#[test]
+fn overlay_refuses_a_file_name_that_is_not_png() -> Result {
+    let work = Work::new("overlay-ext")?;
+    work.pdf(MEDIA, &[""])?;
+    for args in [
+        &["--overlay", "out.jpg"][..],
+        &["--contact-sheet", "--overlay", "sheet.jpg"],
+    ] {
+        let mut full = vec!["check", "--preflight"];
+        full.extend(args);
+        full.push("doc.pdf");
+        let output = Command::new(env!("CARGO_BIN_EXE_weavon"))
+            .current_dir(&work.0)
+            .args(&full)
+            .output()?;
+        assert_eq!(output.status.code(), Some(6), "{full:?} {output:?}");
+        let path = args.last().copied().unwrap_or_default();
+        assert!(String::from_utf8(output.stderr)?.contains(path), "{full:?}");
+        assert!(!work.0.join(path).exists(), "{full:?}");
+    }
+    fs::create_dir(work.0.join("run.d"))?;
+    work.run(&["check", "--preflight", "--overlay", "run.d", "doc.pdf"])?;
+    assert!(work.0.join("run.d/page-1.png").is_file());
+    Ok(())
+}
+
+#[test]
+fn preflight_names_a_pdf_with_no_pages_or_no_page_area() -> Result {
+    let work = Work::new("empty-pages")?;
+    for (boxes, streams, args, message) in [
+        (MEDIA, &[][..], &[][..], "no pages"),
+        (MEDIA, &[], &["--overlay", "out"], "no pages"),
+        (
+            MEDIA,
+            &[],
+            &["--contact-sheet", "--overlay", "s.png"],
+            "no pages",
+        ),
+        (
+            "/MediaBox [0 0 0 0]",
+            &[""],
+            &["--overlay", "out"],
+            "no area",
+        ),
+        (
+            "/MediaBox [0 0 0 0]",
+            &[""],
+            &["--contact-sheet", "--overlay", "s.png"],
+            "no area",
+        ),
+    ] {
+        work.pdf(boxes, streams)?;
+        let mut full = vec!["check", "--preflight"];
+        full.extend(args);
+        full.push("doc.pdf");
+        let output = Command::new(env!("CARGO_BIN_EXE_weavon"))
+            .current_dir(&work.0)
+            .args(&full)
+            .output()?;
+        let stderr = String::from_utf8(output.stderr)?;
+        assert_eq!(output.status.code(), Some(43), "{full:?} {stderr}");
+        assert!(stderr.contains(message), "{full:?} {stderr}");
+        assert!(!stderr.contains("size limit"), "{full:?} {stderr}");
+    }
+    Ok(())
+}
