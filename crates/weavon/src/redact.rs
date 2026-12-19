@@ -1011,6 +1011,32 @@ mod tests {
     }
 
     #[test]
+    fn a_term_with_a_plus_for_its_space_in_a_query_is_redacted_and_verified() -> Result<()> {
+        let options = RedactOptions {
+            terms: vec!["Mallory Quint".into()],
+            profile: RedactProfile::Metadata,
+            ..typed()
+        };
+        assert_eq!(
+            engine(
+                "https://example.com/u/Mallory%20Quint?n=Mallory+Quint&q=C++",
+                &options
+            )
+            .0,
+            "https://example.com/u/[REDACTED:TERM]?n=[REDACTED:TERM]&q=C++"
+        );
+        assert_eq!(engine("Mallory+Quint", &options).0, "Mallory+Quint");
+        let mut verifier = RedactionVerifier::new(&options, &[], &[])?;
+        let mut leaks = Vec::new();
+        verifier.scan_text("out", "https://example.com/u?n=Mallory+Quint", &mut leaks);
+        assert!(
+            leaks.iter().any(|leak| leak.category == "TERM"),
+            "{leaks:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn uri_credentials_are_one_secret_before_the_email_rule() {
         for profile in [
             RedactProfile::Pii,
