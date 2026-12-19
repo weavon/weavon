@@ -12,7 +12,7 @@ use weavon_cos::{
 };
 
 use super::MAX_BYTES;
-use super::flags::{Flags, usage};
+use super::flags::{Flags, bad, usage};
 use super::forms::{self, Setting};
 use super::redact;
 
@@ -132,12 +132,16 @@ fn parse(args: &[String]) -> Result<Job<'_>> {
                 .parse()
                 .ok()
                 .and_then(Rotation::from_degrees)
-                .ok_or_else(usage)?;
+                .ok_or_else(|| bad(format_args!("The angle {degrees} is not a multiple of 90.")))?;
             Edit::Rotate(pages, rotation)
         }
         ("crop", [x1, y1, x2, y2]) => {
             let rect =
-                Rect::new(number(x1)?, number(y1)?, number(x2)?, number(y2)?).ok_or_else(usage)?;
+                Rect::new(number(x1)?, number(y1)?, number(x2)?, number(y2)?).ok_or_else(|| {
+                    bad(format_args!(
+                        "The crop box {x1} {y1} {x2} {y2} has no area."
+                    ))
+                })?;
             Edit::Crop(pages, rect)
         }
         ("set-info", [key, text]) => {
@@ -151,7 +155,11 @@ fn parse(args: &[String]) -> Result<Job<'_>> {
             ]
             .into_iter()
             .find(|k| k.name().eq_ignore_ascii_case(key))
-            .ok_or_else(usage)?;
+            .ok_or_else(|| {
+                bad(format_args!(
+                    "{key} is not an information key. Use Title, Author, Subject, Keywords, Creator or Producer."
+                ))
+            })?;
             Edit::Info(field, text)
         }
         ("extract", [list]) => Edit::Extract(page_list(list)?),
@@ -180,7 +188,10 @@ fn parse(args: &[String]) -> Result<Job<'_>> {
 }
 
 fn number(text: &str) -> Result<f64> {
-    text.parse().map_err(|_| usage())
+    text.parse()
+        .ok()
+        .filter(|value: &f64| value.is_finite())
+        .ok_or_else(|| bad(format_args!("{text} is not a number.")))
 }
 
 fn stamp(flags: &Flags<'_>) -> Result<Stamp> {

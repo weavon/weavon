@@ -505,10 +505,18 @@ fn refuse_dependents(
                     && !(local == "f" && matches!(edit, RowEdit::Insert { .. }))
             })
         {
+            let command = match edit {
+                RowEdit::Insert { .. } => "insert-row",
+                RowEdit::Delete { .. } => "delete-row",
+            };
+            let place = tree
+                .ancestors(found)
+                .find(|&at| tree.is(at, Vocab::Spreadsheet, "c"))
+                .and_then(|cell| tree.attr(cell, "r"))
+                .map_or_else(|| format!("a {} element", tree.local(found)), str::to_owned);
             return Err(unsupported(format!(
-                "The sheet {:?} has a formula in {}, and a row edit does not rewrite formulas",
-                other.name,
-                tree.local(found)
+                "The sheet {:?} has a formula in {place}, and {command} does not rewrite formulas",
+                other.name
             )));
         }
         if other.path != sheet.path {

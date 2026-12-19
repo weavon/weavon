@@ -15,6 +15,10 @@ pub(super) fn usage() -> Error {
     Error::Option(USAGE.into())
 }
 
+pub(super) fn bad(message: std::fmt::Arguments<'_>) -> Error {
+    Error::Option(message.to_string().into())
+}
+
 impl<'a> Flags<'a> {
     pub(super) fn parse(args: &'a [String], allowed: &[&'static str]) -> Result<Self> {
         let mut args = args.iter().map(String::as_str);
@@ -38,18 +42,18 @@ impl<'a> Flags<'a> {
             let &name = allowed
                 .iter()
                 .find(|&&name| name == key)
-                .ok_or_else(usage)?;
+                .ok_or_else(|| bad(format_args!("This command has no option {key}.")))?;
             if flags.on(name) && !REPEATS.contains(&name) {
-                return Err(usage());
+                return Err(bad(format_args!("Give {name} one time.")));
             }
             let value = if SWITCHES.contains(&name) {
                 if inline.is_some() {
-                    return Err(usage());
+                    return Err(bad(format_args!("{name} takes no value.")));
                 }
                 None
             } else {
                 let value = inline.or_else(|| args.next()).filter(|v| !v.is_empty());
-                Some(value.ok_or_else(usage)?)
+                Some(value.ok_or_else(|| bad(format_args!("{name} needs a value.")))?)
             };
             flags.given.push((name, value));
         }
