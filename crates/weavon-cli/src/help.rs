@@ -24,7 +24,7 @@ pub(crate) fn run(arguments: &[String]) -> Result<i32> {
         }
         let _ = writeln!(
             out,
-            "\n--compat=pandoc uses the exit codes of Pandoc {}.",
+            "\nOther errors give the code of their kind, as in Pandoc {}. The \"code\" of a\n--json error names the kind. --compat=pandoc uses these codes.",
             weavon::PANDOC_VERSION
         );
         for (name, code) in pandoc_exit_codes() {
@@ -85,6 +85,7 @@ const EXIT_CODES: &[(&str, i32)] = &[
     ("check", 1),
     ("partial", 1),
     ("cancelled", 4),
+    ("refused", 4),
     ("limit", weavon::memory::MEMORY_EXIT_CODE),
     ("internal", 62),
 ];

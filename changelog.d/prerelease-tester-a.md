@@ -9,3 +9,4 @@
 - Make the preflight contact sheet shrink its tiles by a whole factor when the pages do not fit in the 64 MiB pixel limit. Before, a sheet of 31 or more Letter pages failed with exit 6.
 - Make `weavon COMMAND --help --json` print the JSON help of the command for each command, its old names `preflight` and `scan`, and `edit`. Before, each command printed its text help.
 - List `extract --format`, `redact --case-insensitive`, `setup --as-pandoc`, `setup --unlink` and `server --bind` in the option list of the help and the JSON help.
+- List `4 refused` in `weavon help exit-codes` and in the `exit_codes` JSON object, for an include cycle or a changed file, and say that each other error of native mode gives the code of its kind, for example 22 for `E_UNKNOWN_WRITER`.
