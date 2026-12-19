@@ -1477,6 +1477,49 @@ mod tests {
     }
 
     #[test]
+    fn writer_rejects_an_entry_name_that_leaves_the_archive_folder() {
+        for name in [
+            "../../tmp/x.txt",
+            "a/../b.txt",
+            "..",
+            "/abs.txt",
+            "word/media/..\\..\\evil.png",
+            "C:/drive.txt",
+            "c:evil.txt",
+        ] {
+            let mut writer = ArchiveWriter::new();
+            assert!(
+                matches!(
+                    writer.write_stored(name, b"1"),
+                    Err(ArchiveError::Write { .. })
+                ),
+                "{name}"
+            );
+        }
+        let mut writer = ArchiveWriter::new();
+        for name in [
+            "word/document.xml",
+            "META-INF/",
+            "a..b/c.txt",
+            "x/.hidden",
+            "\u{540d}.txt",
+        ] {
+            writer.write_stored(name, b"").unwrap();
+        }
+        let mut bytes = make_zip(&[("ok.txt", b"1", true), ("xx/evil.txt", b"2", true)]);
+        while let Some(at) = bytes.windows(11).position(|w| w == b"xx/evil.txt") {
+            bytes[at..at + 2].copy_from_slice(b"..");
+        }
+        let source = Archive::open(&bytes, ArchiveLimits::default()).unwrap();
+        let mut writer = ArchiveWriter::new();
+        let copied: Vec<bool> = source
+            .raw_entries()
+            .map(|entry| writer.copy_raw(&entry.unwrap()).is_ok())
+            .collect();
+        assert_eq!(copied, [true, false]);
+    }
+
+    #[test]
     fn rejects_out_of_bounds_and_overlapping_local_headers() {
         let bytes = make_zip(&[("a.txt", b"one", true), ("b.txt", b"two", true)]);
         let central = central_start(&bytes);

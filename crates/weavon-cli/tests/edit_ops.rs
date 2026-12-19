@@ -998,3 +998,84 @@ fn inline_notes_flag_selects_the_notes_or_the_slide() {
             .contains("Gross revenue rose.")
     );
 }
+
+/// Returns a ZIP archive of stored entries, with any entry name.
+fn stored_zip(entries: &[(String, Vec<u8>)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    for (name, data) in entries {
+        let mut crc = flate2::Crc::new();
+        crc.update(data);
+        let offset = out.len() as u32;
+        let mut fields = Vec::new();
+        for value in [10u16, 0, 0, 0, 0] {
+            fields.extend(value.to_le_bytes());
+        }
+        for value in [crc.sum(), data.len() as u32, data.len() as u32] {
+            fields.extend(value.to_le_bytes());
+        }
+        fields.extend((name.len() as u16).to_le_bytes());
+        fields.extend(0u16.to_le_bytes());
+        out.extend(0x0403_4b50u32.to_le_bytes());
+        out.extend(&fields);
+        out.extend(name.as_bytes());
+        out.extend(data);
+        central.extend(0x0201_4b50u32.to_le_bytes());
+        central.extend(20u16.to_le_bytes());
+        central.extend(&fields);
+        central.extend([0; 10]);
+        central.extend(offset.to_le_bytes());
+        central.extend(name.as_bytes());
+    }
+    let start = out.len() as u32;
+    let count = entries.len() as u16;
+    out.extend(&central);
+    out.extend(0x0605_4b50u32.to_le_bytes());
+    out.extend([0; 4]);
+    out.extend(count.to_le_bytes());
+    out.extend(count.to_le_bytes());
+    out.extend((central.len() as u32).to_le_bytes());
+    out.extend(start.to_le_bytes());
+    out.extend([0; 2]);
+    out
+}
+
+#[test]
+fn a_package_with_an_unsafe_entry_name_gives_no_output() {
+    let work = Work::new("zip-slip");
+    let docx = work.read("doc.docx");
+    let mut source =
+        weavon_archive::zip::Archive::open(&docx, weavon_archive::zip::ArchiveLimits::default())
+            .unwrap();
+    let names: Vec<String> = source
+        .entry_names()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let parts: Vec<(String, Vec<u8>)> = names
+        .into_iter()
+        .map(|name| {
+            let data = source.read(&name).unwrap().unwrap();
+            (name, data)
+        })
+        .collect();
+    for hostile in [
+        "../../../../tmp/weavon-zip-slip-proof.txt",
+        "/abs-slip.txt",
+        "word/media/..\\..\\..\\evil.png",
+    ] {
+        let mut entries = parts.clone();
+        entries.push((hostile.to_owned(), b"payload".to_vec()));
+        work.write("slip.docx", &stored_zip(&entries));
+        let error = work.fails(&["slip.docx", "-o", "round.docx"]);
+        assert!(error.contains(hostile), "{error}");
+        assert!(!work.exists("round.docx"), "{hostile}");
+        #[cfg(feature = "office-edit")]
+        {
+            let args = ["edit", "replace-text", "slip.docx", "--find", "total"];
+            let edit = [&args[..], &["--replace", "sum", "-o", "edited.docx"]].concat();
+            work.fails(&edit);
+            assert!(!work.exists("edited.docx"), "{hostile}");
+        }
+    }
+}
