@@ -414,7 +414,7 @@ fn pdf_findings(bytes: &[u8]) -> Vec<Diagnostic> {
         weavon_pdf::ComplianceStandard::PdfUa1,
     ] {
         let report = weavon_pdf::check_pdf_compliance(bytes, standard);
-        for check in report.checks.into_iter().filter(|check| !check.passed) {
+        for check in report.checks.iter().filter(|check| !check.passed) {
             let parse = check.id.starts_with("pdf.");
             findings.push(Diagnostic::new(
                 weavon::ast::join_text!("W_PDF_CHECK_", check.id.to_ascii_uppercase()),

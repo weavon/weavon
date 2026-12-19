@@ -292,11 +292,10 @@ fn save(
     if replaces_input(&out) || findings.is_some() && replaces_input(&sidecar) {
         return Err(opt_err("The output would replace the input.").into());
     }
-    let written = if findings.is_some() { 2 } else { 1 };
-    if let Some(path) = [&out, &sidecar]
-        .into_iter()
-        .take(written)
-        .find(|path| fresh && Path::new(path).symlink_metadata().is_ok())
+    if fresh
+        && let Some(path) = [&out, &sidecar]
+            .into_iter()
+            .find(|path| Path::new(path).symlink_metadata().is_ok())
     {
         return Err(crate::opt_err_fmt(format_args!(
             "{path} exists. Delete it or give --overlay a new name."

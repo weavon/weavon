@@ -9,7 +9,7 @@ use weavon_core::{Context, ConversionLimits, FormatId};
 use super::DocumentKind;
 use super::markup::{self, TextKind};
 use super::sink::{Sink, Site};
-use crate::util::stringify;
+use crate::util::{stringify, stringify_blocks};
 
 pub(super) fn is_data(format: FormatId) -> bool {
     use FormatId as F;
@@ -105,12 +105,8 @@ impl Tree<'_, '_> {
 impl Visitor for Tree<'_, '_> {
     fn block(&mut self, block: &Block) {
         match block {
-            Block::Plain(inlines) | Block::Para(inlines) => self.text(&stringify(inlines)),
-            Block::Header(b) => self.text(&stringify(&b.2)),
-            Block::LineBlock(lines) => {
-                for line in lines {
-                    self.text(&stringify(line));
-                }
+            Block::Plain(_) | Block::Para(_) | Block::Header(_) | Block::LineBlock(_) => {
+                self.text(&stringify_blocks(std::slice::from_ref(block)));
             }
             Block::DefinitionList(items) => {
                 for (term, _) in items {
