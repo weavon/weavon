@@ -7,6 +7,12 @@ tests that reach such a block (the test itself, or a test of the same file
 that calls a guarded helper), runs them one at a time with `WEAVON_TIMING=1`,
 and runs a failed test again up to `--attempts` times in total.
 
+A package runs with the Cargo profile `test`. A package with a limit that
+applies to optimized code names its profile in `Cargo.toml`:
+
+    [package.metadata.timing]
+    profile = "release"
+
 A test fails the check when it fails each attempt. A guarded test that no
 run executes (no match, or only `ignored`) also fails the check, because a
 time limit that no run executes is a dead check.
@@ -30,17 +36,21 @@ import wallclock_tests  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 RESULT = re.compile(r"^test (?P<path>\S+) \.\.\. (?P<verdict>ok|FAILED|ignored)\b", re.MULTILINE)
+MESSAGE = re.compile(r"^---- (?P<path>\S+) stdout ----\n(?P<text>.*?)(?=^---- \S+ stdout ----$|^failures:$)", re.MULTILINE | re.DOTALL)
+MESSAGE_LIMIT = 4000
 
 
 @dataclass
 class Package:
     name: str
+    profile: str
     tests: set[str] = field(default_factory=set)
 
 
-def package_name(crate_dir: Path) -> str:
+def read_package(crate_dir: Path) -> Package:
     with open(crate_dir / "Cargo.toml", "rb") as handle:
-        return tomllib.load(handle)["package"]["name"]
+        package = tomllib.load(handle)["package"]
+    return Package(package["name"], package.get("metadata", {}).get("timing", {}).get("profile", "test"))
 
 
 def guarded_tests(root: Path) -> dict[str, Package]:
@@ -64,13 +74,20 @@ def guarded_tests(root: Path) -> dict[str, Package]:
             if not callers:
                 break
             reached |= callers
-        name = package_name(root / Path(rel).parts[0] / Path(rel).parts[1])
-        packages.setdefault(name, Package(name)).tests |= {f.name for f in funcs if f.is_test and f.name in reached}
+        package = read_package(root / Path(rel).parts[0] / Path(rel).parts[1])
+        tests = packages.setdefault(package.name, package).tests
+        tests |= {f.name for f in funcs if f.is_test and f.name in reached}
     return packages
 
 
-def run_tests(root: Path, package: str, filters: list[str], exact: bool = False) -> dict[str, str]:
-    argv = ["cargo", "test", "--locked", "-p", package, "--", "--test-threads=1"]
+@dataclass
+class Run:
+    verdicts: dict[str, str]
+    messages: dict[str, str]
+
+
+def run_tests(root: Path, package: Package, filters: list[str], exact: bool = False) -> Run:
+    argv = ["cargo", "test", "--locked", "--profile", package.profile, "-p", package.name, "--", "--test-threads=1"]
     if exact:
         argv.append("--exact")
     env = dict(os.environ, WEAVON_TIMING="1")
@@ -78,8 +95,8 @@ def run_tests(root: Path, package: str, filters: list[str], exact: bool = False)
     verdicts = {m.group("path"): m.group("verdict") for m in RESULT.finditer(proc.stdout)}
     if proc.returncode != 0 and not any(v == "FAILED" for v in verdicts.values()):
         sys.stderr.write(proc.stdout[-4000:] + proc.stderr[-4000:])
-        raise RuntimeError(f"cargo test -p {package} exited {proc.returncode} with no failed test")
-    return verdicts
+        raise RuntimeError(f"cargo test -p {package.name} exited {proc.returncode} with no failed test")
+    return Run(verdicts, {m.group("path"): m.group("text").strip() for m in MESSAGE.finditer(proc.stdout)})
 
 
 @dataclass
@@ -91,19 +108,25 @@ class Outcome:
 
 def check_package(root: Path, package: Package, attempts: int) -> Outcome:
     filters = sorted(package.tests)
-    verdicts = run_tests(root, package.name, filters)
+    first = run_tests(root, package, filters)
+    verdicts = first.verdicts
     outcome = Outcome(run=sum(1 for v in verdicts.values() if v != "ignored"))
     for name in filters:
         ran = [p for p, v in verdicts.items() if p.rsplit("::", 1)[-1] == name and v != "ignored"]
         if not ran:
             outcome.problems.append(f"{package.name}: {name}: no run executes this guarded test (dead timing check)")
     for path in sorted(p for p, v in verdicts.items() if v == "FAILED"):
+        last = first
         for _ in range(attempts - 1):
-            if run_tests(root, package.name, [path], exact=True).get(path) == "ok":
+            last = run_tests(root, package, [path], exact=True)
+            if last.verdicts.get(path) == "ok":
                 outcome.passed_on_retry.append(f"{package.name}: {path}")
                 break
         else:
-            outcome.problems.append(f"{package.name}: {path}: failed {attempts} of {attempts} attempts")
+            outcome.problems.append(
+                f"{package.name}: {path}: failed {attempts} of {attempts} attempts\n"
+                f"{last.messages.get(path, '')[-MESSAGE_LIMIT:]}"
+            )
     return outcome
 
 

@@ -10,6 +10,9 @@ repository.workspace = true
 homepage.workspace = true
 authors.workspace = true
 
+[package.metadata.timing]
+profile = "release"
+
 [lib]
 crate-type = ["rlib", "staticlib", "cdylib"]
 
