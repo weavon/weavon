@@ -228,7 +228,7 @@ fn temp_name(seed: &std::hash::RandomState, process: u32) -> String {
 }
 
 #[cfg(unix)]
-pub(super) fn publish(path: &Path, bytes: &[u8]) -> io::Result<()> {
+fn publish(path: &Path, bytes: &[u8]) -> io::Result<()> {
     use nix::errno::Errno;
     use nix::fcntl::{AtFlags, OFlag, open, openat};
     use nix::sys::stat::Mode;
@@ -272,7 +272,7 @@ pub(super) fn publish(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 #[cfg(not(unix))]
-pub(super) fn publish(path: &Path, bytes: &[u8]) -> io::Result<()> {
+fn publish(path: &Path, bytes: &[u8]) -> io::Result<()> {
     use std::hash::RandomState;
     use std::io::Write;
 

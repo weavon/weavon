@@ -415,13 +415,19 @@ fn pdf_findings(bytes: &[u8]) -> Vec<Diagnostic> {
     ] {
         let report = weavon_pdf::check_pdf_compliance(bytes, standard);
         for check in report.checks.into_iter().filter(|check| !check.passed) {
-            let code = weavon::ast::join_text!("W_PDF_CHECK_", check.id.to_ascii_uppercase());
-            let message = format!("{} ({}): {}", standard.as_str(), check.id, check.message);
-            if check.id.starts_with("pdf.") {
-                findings.push(Diagnostic::error(code, message));
+            let parse = check.id.starts_with("pdf.");
+            findings.push(Diagnostic::new(
+                weavon::ast::join_text!("W_PDF_CHECK_", check.id.to_ascii_uppercase()),
+                if parse {
+                    Severity::Error
+                } else {
+                    Severity::Warning
+                },
+                format!("{} ({}): {}", standard.as_str(), check.id, check.message),
+            ));
+            if parse {
                 return findings;
             }
-            findings.push(Diagnostic::warning(code, message));
         }
     }
     findings

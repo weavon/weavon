@@ -229,18 +229,12 @@ fn run(
             warnings = pages.diagnostics().len();
         }
         if let Some(path) = &output {
+            let local = findings.at(first..);
             let k = match scale {
                 Some(k) => k,
                 None if sheet => *scale.insert(raster::sheet_scale(pages.page_count(), &scene)?),
                 None => 1,
             };
-            for px in findings.at_mut(first..).iter_mut().map(|f| &mut f.pixels) {
-                let (left, top) = (px.x / k, px.y / k);
-                px.width = (px.x + px.width).div_ceil(k) - left;
-                px.height = (px.y + px.height).div_ceil(k) - top;
-                (px.x, px.y) = (left, top);
-            }
-            let local = findings.at(first..);
             let tile = raster::page(scene, if overlay { local } else { &[] }, k)?;
             if sheet {
                 remaining = remaining
@@ -260,7 +254,7 @@ fn run(
         }
     }
     if sheet && let Some(path) = output {
-        let image = raster::sheet(tiles, &mut findings)?;
+        let image = raster::sheet(tiles, &mut findings, scale.unwrap_or(1), overlay)?;
         let path = if is_png(&path) {
             path
         } else {
@@ -321,15 +315,19 @@ fn create(path: &str, bytes: &[u8]) -> CliResult<()> {
             weavon::error::io_error(&parent.to_string_lossy(), "createDirectory", &error)
         })?;
     }
-    super::evidence::publish(path, bytes).map_err(|error| {
-        let path = path.to_string_lossy();
+    let shown = path.to_string_lossy();
+    let mut file = std::fs::File::create_new(path).map_err(|error| {
         if error.kind() == std::io::ErrorKind::AlreadyExists {
             crate::opt_err_fmt(format_args!(
-                "{path} exists. Delete it or give --overlay a new name."
+                "{shown} exists. Delete it or give --overlay a new name."
             ))
         } else {
-            weavon::error::io_error(&path, "write overlay", &error)
+            weavon::error::io_error(&shown, "write overlay", &error)
         }
-        .into()
+    })?;
+    std::io::Write::write_all(&mut file, bytes).map_err(|error| {
+        drop(file);
+        let _ = std::fs::remove_file(path);
+        weavon::error::io_error(&shown, "write overlay", &error).into()
     })
 }

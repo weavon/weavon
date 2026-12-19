@@ -185,7 +185,7 @@ pub(super) fn scene(
 
 pub(super) fn page(mut scene: Scene, findings: &[Finding], k: u32) -> Result<Rgba8> {
     let limits = v::SvgLimits::default();
-    let scale = f64::from(DPI / 72.) / f64::from(k);
+    let scale = f64::from(DPI / 72.);
     for f in findings {
         let [r, g, b, a] = ink(f);
         let [x, y, _, h] = f.px();
@@ -208,7 +208,7 @@ pub(super) fn page(mut scene: Scene, findings: &[Finding], k: u32) -> Result<Rgb
         .map_err(|_| limit())?;
     let mut image = v::render(
         &scene,
-        scale,
+        scale / f64::from(k),
         &limits,
         Some(&v::FontOutliner::from_face(font)),
     )
@@ -220,7 +220,7 @@ pub(super) fn page(mut scene: Scene, findings: &[Finding], k: u32) -> Result<Rgb
         }
         px[3] = 255;
     }
-    for f in findings {
+    for f in findings.iter().filter(|_| k == 1) {
         border(&mut image, f);
     }
     Ok(image)
@@ -259,7 +259,12 @@ pub(super) fn sheet_scale(count: usize, scene: &Scene) -> Result<u32> {
         .ok_or_else(limit)
 }
 
-pub(super) fn sheet(tiles: Vec<Rgba8>, findings: &mut [Finding]) -> Result<Rgba8> {
+pub(super) fn sheet(
+    tiles: Vec<Rgba8>,
+    findings: &mut [Finding],
+    k: u32,
+    marks: bool,
+) -> Result<Rgba8> {
     let count = tiles.len() as u32;
     let cols = f64::from(count).sqrt().ceil() as u32;
     let w = tiles.iter().map(|t| t.width).max().ok_or_else(limit)?;
@@ -285,8 +290,15 @@ pub(super) fn sheet(tiles: Vec<Rgba8>, findings: &mut [Finding]) -> Result<Rgba8
     }
     for f in findings {
         let (x, y) = offset(f.page - 1);
-        f.pixels.x += x;
-        f.pixels.y += y;
+        let px = &mut f.pixels;
+        let (left, top) = (px.x / k, px.y / k);
+        px.width = (px.x + px.width).div_ceil(k) - left;
+        px.height = (px.y + px.height).div_ceil(k) - top;
+        px.x = left + x;
+        px.y = top + y;
+        if marks {
+            border(&mut image, f);
+        }
     }
     Ok(image)
 }

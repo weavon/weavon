@@ -36,15 +36,13 @@ pub(super) fn scan(sink: &mut Sink<'_>, bytes: &[u8], format: FormatId) {
             tsv: format == FormatId::Tsv,
         }
         .document(&read.document),
-        Err(error) => {
+        Err(_) => {
             sink.incomplete(
                 &Site::default(),
                 weavon_ast::join_text!(
                     "The scan could not read the input as ",
                     format.as_str(),
-                    ", so it read the input as plain text: ",
-                    error.to_string().trim_end_matches('.'),
-                    "."
+                    ", so it read the input as plain text."
                 ),
             );
             let text = super::decode_lossy(bytes);
