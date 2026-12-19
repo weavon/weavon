@@ -183,7 +183,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                     args.flag(name, value)?;
                     settings.native.contact_sheet = true;
                 },
-                "--evidence" => bundle = Some(args.text(name, value)?),
+                "--evidence" => bundle = Some(evidence::bundle(args.text(name, value)?)?),
                 "--signing-key" => signing_key = Some(args.text(name, value)?),
                 "--verify-key" => verify_key = Some(args.text(name, value)?),
                 "--checks" => checks = Some(parse_checks(args.text(name, value)?)?),

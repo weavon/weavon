@@ -24,21 +24,14 @@ fn safe_name(name: &str) -> bool {
     name.len() <= 255 && !name.contains("..") && weavon::is_safe_media_segment(name)
 }
 
-fn record(name: &str, source: &[u8], report: &Report) -> String {
+fn record(name: &str, source: &[u8], report: &Report, timestamp: i64) -> String {
     let mut json = JsonWriter::new();
     json.object(|out| {
         out.field_str("schema", SCHEMA)
             .field_u64("version", 1)
             .field_str("source", name)
             .field_str("sha256", &weavon::shared::sha256_hex(source))
-            .field_i64(
-                "timestamp",
-                if std::env::var_os("SOURCE_DATE_EPOCH").is_some() {
-                    0
-                } else {
-                    weavon::NativeHost.current_time().unix_seconds
-                },
-            );
+            .field_i64("timestamp", timestamp);
         if let Some((diagnostics, sources)) = &report.diagnostics {
             out.field_raw("findings", render_json(diagnostics, sources).trim_end());
         } else {
@@ -78,12 +71,17 @@ fn key_bytes(path: &str) -> Result<[u8; 32]> {
         .map_err(|e| weavon::error::io_error(path, "readFile", &e))?;
     let key = data.as_slice().try_into().ok().or_else(|| {
         let hex = std::str::from_utf8(&data).ok()?.trim_end();
-        Some(*hex.parse::<Sha256Digest>().ok()?.as_bytes())
+        Some(
+            *hex.to_ascii_lowercase()
+                .parse::<Sha256Digest>()
+                .ok()?
+                .as_bytes(),
+        )
     });
     data.fill(0);
     std::hint::black_box(&data);
     key.ok_or_else(|| {
-        crate::opt_err("Give an Ed25519 key file with 32 bytes or 64 lowercase hexadecimal digits.")
+        crate::opt_err("Give an Ed25519 key file with 32 bytes or 64 hexadecimal digits.")
     })
 }
 
@@ -92,6 +90,15 @@ pub(super) fn snapshot(input: &str) -> Result<Vec<u8>> {
     let mut context = super::native_context();
     context.limits.max_input_size = MAX_SOURCE as u64;
     super::read_bytes(Some(input), &mut context)
+}
+
+pub(super) fn bundle(path: &str) -> Result<&str> {
+    if path == "-" {
+        return Err(crate::opt_err(
+            "--evidence needs the path of a bundle file, not - for standard input.",
+        ));
+    }
+    Ok(path)
 }
 
 pub(super) fn write(
@@ -106,7 +113,18 @@ pub(super) fn write(
         .and_then(|n| n.to_str())
         .filter(|n| safe_name(n))
         .unwrap_or("input");
-    let record = record(name, source, report);
+    let timestamp = match std::env::var_os("SOURCE_DATE_EPOCH") {
+        Some(value) => value
+            .to_str()
+            .and_then(|value| value.trim().parse().ok())
+            .ok_or_else(|| {
+                crate::opt_err(
+                    "SOURCE_DATE_EPOCH must be a whole number of seconds since 1970, for example 1700000000.",
+                )
+            })?,
+        None => weavon::NativeHost.current_time().unix_seconds,
+    };
+    let record = record(name, source, report, timestamp);
     if record.len() > MAX_RECORD
         || JsonTape::parse_with_max_values(record.as_bytes(), MAX_VALUES).is_err()
     {
@@ -184,8 +202,19 @@ fn verify_bytes(bytes: &[u8]) -> Option<PublicKey> {
 }
 
 pub(super) fn verify(path: &str, pin: Option<&str>, format: DiagnosticFormat) -> Result<i32> {
-    let bytes = weavon::read_regular_nofollow_file(Path::new(path), Some(MAX_BUNDLE))
-        .map_err(|e| weavon::error::io_error(path, "readFile", &e))?;
+    let bytes =
+        weavon::read_regular_nofollow_file(Path::new(path), Some(MAX_BUNDLE)).map_err(|e| {
+            if Path::new(path)
+                .symlink_metadata()
+                .is_ok_and(|meta| meta.is_symlink())
+            {
+                crate::io_err_fmt(format_args!(
+                    "{path} is a symbolic link. Give the path of the evidence bundle itself."
+                ))
+            } else {
+                weavon::error::io_error(path, "readFile", &e)
+            }
+        })?;
     let (severity, message) = match (verify_bytes(&bytes), pin) {
         (None, _) => (
             Severity::Error,
@@ -317,7 +346,7 @@ mod tests {
     fn check_evidence_rejects_a_change_at_every_byte_and_after_the_end() {
         let key = SigningKey::from_seed([7; 32]);
         let source = b"Hello.\r\n";
-        let body = record("a.md", source, &empty_report());
+        let body = record("a.md", source, &empty_report(), 0);
         let mut bytes = signed("a.md", source, body.as_bytes(), &key);
         assert_eq!(verify_bytes(&bytes), Some(key.public_key()));
         for at in 0..bytes.len() {
@@ -332,7 +361,7 @@ mod tests {
     #[test]
     fn check_evidence_requires_the_digest_name_and_signature_even_with_valid_zip_checksums() {
         let key = SigningKey::from_seed([8; 32]);
-        let body = record("a.md", b"abc", &empty_report());
+        let body = record("a.md", b"abc", &empty_report(), 0);
         let body = body.as_bytes();
         let valid = signed("a.md", b"abc", body, &key);
         assert_eq!(verify_bytes(&valid), Some(key.public_key()));
@@ -350,7 +379,7 @@ mod tests {
             ("a..md", "a..md"),
             ("NUL", "NUL"),
         ] {
-            let body = record(name, b"abc", &empty_report());
+            let body = record(name, b"abc", &empty_report(), 0);
             let signature = key.sign_with_domain(DOMAIN, body.as_bytes());
             let mut zip = archive(
                 written,
@@ -381,7 +410,7 @@ mod tests {
     -> std::result::Result<(), weavon_archive::zip::ArchiveError> {
         let key = SigningKey::from_seed([9; 32]);
         let source = vec![0; 2 << 20];
-        let body = record("a.md", &source, &empty_report());
+        let body = record("a.md", &source, &empty_report(), 0);
         let valid = signed("a.md", &source, body.as_bytes(), &key);
         let zip = Archive::open(&valid, ArchiveLimits::default())?;
         let seal = zip.raw_entry(2)?.data();
