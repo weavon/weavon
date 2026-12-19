@@ -142,6 +142,16 @@ impl OmittedParts {
             .sum();
         Ok(parts)
     }
+
+    /// Warns that the output omits the headers, footers and custom XML parts.
+    pub(super) fn warn(&self) {
+        if self.headers + self.footers + self.custom_xml > 0 {
+            note(&format!(
+                "Warning: The output keeps only the document body. It omits {} header(s), {} footer(s) and {} custom XML part(s).",
+                self.headers, self.footers, self.custom_xml
+            ));
+        }
+    }
 }
 
 /// Harvests sensitive deleted text, comments, and author/creator metadata from

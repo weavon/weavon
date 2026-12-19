@@ -150,11 +150,8 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     outcome.removed_metadata_values.extend(extra_metadata);
     if let Some(parts) = &omitted {
         outcome.report.comments += parts.comments;
-        if parts.headers + parts.footers + parts.custom_xml > 0 && report_format != Some(true) {
-            note(&format!(
-                "Warning: The output keeps only the document body. It omits {} header(s), {} footer(s) and {} custom XML part(s).",
-                parts.headers, parts.footers, parts.custom_xml
-            ));
+        if report_format != Some(true) {
+            parts.warn();
         }
     }
     let report = &outcome.report;
@@ -166,16 +163,8 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         ));
     }
     if dry_run {
-        write_output(
-            None,
-            report_text(
-                report,
-                omitted.as_ref(),
-                None,
-                report_format.unwrap_or(false),
-            )
-            .as_bytes(),
-        )?;
+        let text = report_text(report, omitted.as_ref(), None, report_format == Some(true));
+        write_output(None, text.as_bytes())?;
         return Ok(0);
     }
     let format = to
