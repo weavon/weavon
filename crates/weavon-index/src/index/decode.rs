@@ -8,7 +8,7 @@ use crate::limits::{IndexConfig, IndexLimits, Interrupt, check_limit};
 use crate::segment::SegmenterId;
 
 const TERMS_PER_CHECK: usize = 4096;
-const MIN_DOC: usize = 1 + 1 + 32 + 8 + 4 + 8 + 1 + 1 + 4 + 4;
+const MIN_DOC: usize = 1 + 1 + 32 + 8 + 4 + 8 + 1 + 1 + 1 + 4 + 4;
 const MIN_BLOCK: usize = 1 + 2 + 1 + 1;
 const MIN_TERM: usize = 2 + 1 + 1;
 const MIN_ENTITY: usize = 1 + 2 + 2 + 4;
@@ -104,12 +104,17 @@ fn decode_docs(
         };
         let format = docs.str()?;
         let title = docs.str()?;
+        let ids = docs.str()?;
         let doc_tokens = docs.u32()?;
         let block_count = docs.u32()?;
         if stamp.mtime_nanos >= 1_000_000_000 {
             return Err(docs.corrupt("a time is out of range"));
         }
-        check_limit("max_text_bytes", title.len() as u64, limits.max_text_bytes)?;
+        check_limit(
+            "max_text_bytes",
+            (title.len() + ids.len()) as u64,
+            limits.max_text_bytes,
+        )?;
         check_limit(
             "max_blocks",
             u64::from(block_count),
@@ -125,6 +130,7 @@ fn decode_docs(
             stamp,
             format: push_str(&mut tables.strings, format),
             title: push_str(&mut tables.strings, title),
+            ids: push_str(&mut tables.strings, ids),
             tokens: doc_tokens,
             blocks: block_start..block_end,
         });
@@ -155,7 +161,7 @@ fn decode_blocks(
     tables.blocks.reserve_exact(count);
     let mut offset = 0usize;
     for doc in &tables.docs {
-        let mut text_bytes = u64::from(doc.title.len);
+        let mut text_bytes = u64::from(doc.title.len) + u64::from(doc.ids.len);
         for _ in doc.blocks.clone() {
             let kind = BlockKind::from_code(blocks.u8()?)
                 .ok_or_else(|| blocks.corrupt("a block kind is unknown"))?;

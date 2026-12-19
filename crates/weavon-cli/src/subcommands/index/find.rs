@@ -92,8 +92,8 @@ const SCHEMA_USAGE: &str = "Usage: weavon extract INPUT --schema SCHEMA [OPTIONS
 Finds the fields of the JSON Schema in the file SCHEMA in a document, and
 prints a JSON object. data holds each value found, and evidence gives the
 address and the text of each value. missing_required lists each required
-field with no value, and conflicts lists each field with two different
-values. A field that the document does not give has no value.
+field that data does not hold, and conflicts lists each field with two
+different values. A field that the document does not give has no value.
 
 Options:
       --schema SCHEMA   The JSON Schema of the fields.
@@ -532,8 +532,8 @@ fn select(path: &str, text: DocumentText, part: &Part) -> Result<DocumentText> {
     }
     Ok(DocumentText {
         format: text.format,
-        title: String::new(),
         blocks,
+        ..DocumentText::default()
     })
 }
 

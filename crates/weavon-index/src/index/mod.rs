@@ -37,6 +37,7 @@ pub(crate) struct DocRow {
     pub(crate) stamp: FileStamp,
     pub(crate) format: Str,
     pub(crate) title: Str,
+    pub(crate) ids: Str,
     pub(crate) tokens: u32,
     pub(crate) blocks: Range<u32>,
 }
@@ -307,6 +308,7 @@ impl CorpusIndex {
                 content_hash: row.content_hash,
                 format: row.format.get(&tables.strings).to_owned(),
                 title: row.title.get(&tables.strings).to_owned(),
+                ids: row.ids.get(&tables.strings).to_owned(),
                 blocks: tables.blocks[row.blocks.start as usize..row.blocks.end as usize]
                     .iter()
                     .map(|block| StoredBlock {
@@ -416,12 +418,13 @@ impl<'a> DocumentInfo<'a> {
         self.row.tokens
     }
 
-    /// Returns the format, the title and the blocks, for the functions that
+    /// Returns the format, the title, the identifiers and the blocks, for the functions that
     /// read one document, such as [`read_within`](crate::read_within).
     pub fn text(&self) -> DocumentText {
         DocumentText {
             format: self.format().to_owned(),
             title: self.title().to_owned(),
+            ids: self.row.ids.get(&self.index.tables.strings).to_owned(),
             blocks: self
                 .blocks()
                 .map(|(kind, locator, text, source_span)| TextBlock {

@@ -27,7 +27,7 @@ use crate::limits::Interrupt;
 ///   array of strings) give labels in addition to the property name, so
 ///   `invoice_number` with `"title": "Invoice No."` finds `Invoice #:`.
 /// - `required` lists the properties that [`Extraction::missing_required`]
-///   reports when the document gives no value.
+///   reports when `data` holds no value.
 /// - `enum` and `pattern` limit the values. A string field with one of
 ///   them takes the one distinct value of that kind in the document when
 ///   no label names the field.
@@ -119,8 +119,9 @@ pub struct Extraction {
     pub data: FieldValue,
     /// The place of each value of `data`, in the order of the schema.
     pub evidence: Vec<Evidence>,
-    /// The JSON Pointers of the required fields that have no value and no
-    /// conflict. The required fields of an absent object do not count.
+    /// The JSON Pointers of the required fields that `data` does not hold,
+    /// also when a conflict is the cause. The required fields of an absent
+    /// object do not count.
     pub missing_required: Vec<String>,
     /// The conflicts, in the order of the schema.
     pub conflicts: Vec<Conflict>,
@@ -397,7 +398,6 @@ impl Resolver<'_, '_> {
         for &child in &self.fields.slots[slot].children {
             let node = self.fields.slots[child].node;
             let child_pointer = format!("{pointer}/{}", escape_pointer(&node.name));
-            let conflicts = self.conflicts.len();
             let tree = match &node.shape {
                 Shape::Object(_) => self.object(child, &child_pointer),
                 Shape::Array(item) if matches!(item.shape, Shape::Object(_)) => {
@@ -407,9 +407,7 @@ impl Resolver<'_, '_> {
             };
             match tree {
                 Some(tree) => entries.push((node.name.clone(), tree)),
-                None if node.required && self.conflicts.len() == conflicts => {
-                    missing.push(child_pointer)
-                }
+                None if node.required => missing.push(child_pointer),
                 None => {}
             }
         }

@@ -163,6 +163,10 @@ pub struct DocumentText {
     pub format: String,
     /// The title of the document. It counts for the title field.
     pub title: String,
+    /// The identifiers in the metadata, one on each line, for example
+    /// `doi:10.1000/182` or `arxiv:1706.03762`. The citation graph reads
+    /// them before the first blocks. A search does not find them.
+    pub ids: String,
     /// The blocks in reading order.
     pub blocks: Vec<TextBlock>,
 }
@@ -201,13 +205,14 @@ impl DocumentText {
         DocumentText {
             format: format.to_owned(),
             title: title.to_owned(),
+            ids: String::new(),
             blocks,
         }
     }
 
     pub(crate) fn text_bytes(&self) -> u64 {
         let blocks: usize = self.blocks.iter().map(|block| block.text.len()).sum();
-        (blocks + self.title.len()) as u64
+        (blocks + self.title.len() + self.ids.len()) as u64
     }
 }
 

@@ -1,9 +1,9 @@
-//! The frame of an index file, version 2. All numbers are little endian.
+//! The frame of an index file, version 3. All numbers are little endian.
 //!
 //! | Offset | Size | Field |
 //! | --- | --- | --- |
 //! | 0 | 8 | The magic number `WVIDX\0\r\n` |
-//! | 8 | 2 | The format version, 2 |
+//! | 8 | 2 | The format version, 3 |
 //! | 10 | 2 | The flags, 0 |
 //! | 12 | 4 | The number of sections, 7 |
 //! | 16 | 8 | The length of the file |
@@ -21,7 +21,7 @@ use crate::error::IndexError;
 use crate::limits::IndexLimits;
 
 const MAGIC: [u8; 8] = *b"WVIDX\0\r\n";
-pub(crate) const VERSION: u16 = 2;
+pub(crate) const VERSION: u16 = 3;
 const CHECKSUM_AT: usize = 24;
 const CHECKSUM_END: usize = 28;
 const HEADER_LEN: usize = 32;

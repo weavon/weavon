@@ -160,10 +160,15 @@ pub(super) fn document_text(name: &str, bytes: &[u8]) -> Result<DocumentText> {
     if FormatId::from_name(format) == Some(FormatId::Pdf) {
         return pdf_text(bytes, &context);
     }
-    let loaded = load_bytes(bytes, name, &LoadOptions::default(), &mut context)?;
+    let options = LoadOptions {
+        yaml_text: true,
+        ..LoadOptions::default()
+    };
+    let loaded = load_bytes(bytes, name, &options, &mut context)?;
     Ok(with_fallback_title(DocumentText {
         format: loaded.format,
         title: title(&loaded.doc),
+        ids: ids(&loaded.doc),
         blocks: located(&loaded.doc.blocks, |block| Part::DocBlock { block }),
     }))
 }
@@ -189,6 +194,20 @@ fn title(doc: &Pandoc) -> String {
         .get("title")
         .map(|title| stringify_meta(title).trim().to_owned())
         .unwrap_or_default()
+}
+
+/// Returns the DOI and the arXiv identifier of the metadata, one on a line.
+fn ids(doc: &Pandoc) -> String {
+    let mut ids = String::new();
+    for (key, value) in &doc.meta.0 {
+        if key.eq_ignore_ascii_case("doi") || key.eq_ignore_ascii_case("arxiv") {
+            push_line(
+                &mut ids,
+                &weavon_data::concat3(key, ":", &stringify_meta(value)),
+            );
+        }
+    }
+    ids
 }
 
 fn with_fallback_title(mut text: DocumentText) -> DocumentText {

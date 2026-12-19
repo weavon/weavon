@@ -158,7 +158,7 @@ fn a_wrong_magic_version_or_flag_is_refused() {
     assert!(matches!(error, IndexError::UnsupportedVersion(1)));
     assert_eq!(
         error.to_string(),
-        "The index has format version 1, and this build reads version 2."
+        "The index has format version 1, and this build reads version 3."
     );
     let mut file = bytes.clone();
     file[10] = 1;

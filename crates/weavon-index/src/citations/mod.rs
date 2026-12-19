@@ -534,21 +534,21 @@ fn own_ids(text: &DocumentText) -> (Option<String>, Option<String>) {
     let front = text
         .blocks
         .iter()
-        .skip_while(|block| block.text == text.title);
-    for block in front.take(OWN_ID_BLOCKS) {
-        for line in block.text.lines() {
-            let lower = line.trim_start().to_ascii_lowercase();
-            if lower.starts_with("doi") || lower.starts_with("https://doi.org/") {
-                doi = doi.or_else(|| parse::dois(line).into_iter().next().map(|found| found.1));
-            }
-            if lower.starts_with("arxiv") || lower.starts_with("https://arxiv.org/") {
-                arxiv = arxiv.or_else(|| {
-                    parse::arxiv_ids(line)
-                        .into_iter()
-                        .next()
-                        .map(|found| found.1)
-                });
-            }
+        .skip_while(|block| block.text == text.title)
+        .take(OWN_ID_BLOCKS)
+        .flat_map(|block| block.text.lines());
+    for line in text.ids.lines().chain(front) {
+        let lower = line.trim_start().to_ascii_lowercase();
+        if lower.starts_with("doi") || lower.starts_with("https://doi.org/") {
+            doi = doi.or_else(|| parse::dois(line).into_iter().next().map(|found| found.1));
+        }
+        if lower.starts_with("arxiv") || lower.starts_with("https://arxiv.org/") {
+            arxiv = arxiv.or_else(|| {
+                parse::arxiv_ids(line)
+                    .into_iter()
+                    .next()
+                    .map(|found| found.1)
+            });
         }
     }
     (doi, arxiv)

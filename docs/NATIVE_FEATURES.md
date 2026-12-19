@@ -948,9 +948,9 @@ weavon read 'docs/terms.md#b3' --max-tokens 400
 
 `weavon build DIR --to vault --output-dir FOLDER` writes an offline search page. Open `FOLDER/index.html` in a browser. The page loads nothing from the network. A new vault replaces the old vault in the same folder, and Weavon refuses a folder that holds other files.
 
-`weavon inspect DIR --citations` prints which document of the folder cites which, by DOI, arXiv identifier, or title, with the place of each citation. `--to dot` prints the graph in the DOT language of Graphviz.
+`weavon inspect DIR --citations` prints which document of the folder cites which, by DOI, arXiv identifier, or title, with the place of each citation. The identifiers of a document come from the `doi` and `arxiv` keys of its metadata, or else from its first blocks. `--to dot` prints the graph in the DOT language of Graphviz.
 
-`weavon extract INPUT --schema SCHEMA` finds the fields of a JSON Schema in a document. The output gives each value with the address and the text that it came from. A field that the document does not give has no value, and a required field with no value is in `missing_required`.
+`weavon extract INPUT --schema SCHEMA` finds the fields of a JSON Schema in a document. The output gives each value with the address and the text that it came from. A field that the document does not give has no value. A field with two different values is in `conflicts` and has no value. `missing_required` lists each required field with no value.
 
 Each JSON output has the fields `schema` and `schema_version`. The schemas are `weavon.index`, `weavon.grep`, `weavon.read`, `weavon.citations`, and `weavon.fields`.
 
@@ -968,7 +968,7 @@ weavon fmt --check docs/*.md
 weavon fmt --write --columns 100 --wrap auto docs/*.md
 ```
 
-Options are `--check`, `-w` (`--write`, refuses symlinks), `--columns N`, and `--wrap` (`preserve`, `auto`, `none`).
+Options are `--check`, `-w` (`--write`, refuses symlinks), `--columns N`, and `--wrap` (`preserve`, `auto`, `none`). The width of `--columns` is 1 or more. A file that is not UTF-8 text gives exit code 92.
 
 ### `weavon lint`
 

@@ -43,6 +43,7 @@ pub(super) fn encode(
         doc_section.u64(doc.stamp.size);
         doc_section.str(&doc.format);
         doc_section.str(&doc.title);
+        doc_section.str(&doc.ids);
         doc_section.u32(doc.tokens);
         doc_section.u32(doc.blocks.len() as u32);
         total_tokens += u64::from(doc.tokens);

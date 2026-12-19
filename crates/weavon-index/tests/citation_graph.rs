@@ -242,6 +242,22 @@ fn a_first_block_that_repeats_the_title_is_not_a_block_of_the_front_matter() {
 }
 
 #[test]
+fn the_metadata_gives_the_identifiers_before_the_first_blocks() {
+    let mut cited = common::source_document("a.txt", "");
+    cited.text = DocumentText {
+        ids: "DOI:https://doi.org/10.1000/Yaml.1\narxiv:arXiv:1706.03762v5\n".into(),
+        ..DocumentText::from_plain_text("text", "A Paper", "DOI: 10.1000/other\n\nText.")
+    };
+    let mut builder = IndexBuilder::new(IndexConfig::default());
+    builder.insert(cited).unwrap();
+    let file = builder.encode(&Interrupt::none()).unwrap();
+    let index = CorpusIndex::open(&file, &IndexConfig::default(), &Interrupt::none()).unwrap();
+    let graph = CitationGraph::build(&index, &Interrupt::none()).unwrap();
+    assert_eq!(graph.documents[0].doi.as_deref(), Some("10.1000/yaml.1"));
+    assert_eq!(graph.documents[0].arxiv.as_deref(), Some("1706.03762"));
+}
+
+#[test]
 fn a_cancelled_interrupt_stops_the_build() {
     let token = CancelToken::new();
     token.cancel();

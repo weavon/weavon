@@ -83,6 +83,7 @@ pub(crate) struct AnalyzedDoc {
     pub(crate) content_hash: [u8; 32],
     pub(crate) format: String,
     pub(crate) title: String,
+    pub(crate) ids: String,
     pub(crate) blocks: Vec<StoredBlock>,
     pub(crate) terms: Vec<(Box<str>, FieldTf)>,
     pub(crate) tokens: u32,
@@ -351,6 +352,7 @@ impl IndexBuilder {
             content_hash,
             format: text.format,
             title: text.title,
+            ids: text.ids,
             blocks: text
                 .blocks
                 .into_iter()

@@ -29,6 +29,8 @@ pub(super) struct LoadOptions {
     pub(super) base_url: Option<String>,
     pub(super) password: weavon::Password,
     pub(super) quiet: bool,
+    /// Keeps the source text of each plain YAML scalar in the metadata.
+    pub(super) yaml_text: bool,
 }
 
 /// A document and the facts of its read.
@@ -119,6 +121,7 @@ pub(super) fn load_bytes(
     reader_options.extensions = extensions;
     reader_options.native_features = true;
     reader_options.password = options.password.clone();
+    reader_options.preserve_yaml_types = options.yaml_text;
     let mut text = None;
     let mut doc = match reader {
         Reader::Binary(reader) => reader.read(bytes, &reader_options, context)?,
