@@ -410,7 +410,7 @@ Key service level objectives appear in @tbl:slo.
 
 Usage:
   weavon check [OPTIONS] [FILE]
-  weavon check --evidence BUNDLE [--verify-key PATH]
+  weavon check --evidence BUNDLE [--verify-key PATH] [--format json]
   weavon check --preflight FILE [--json] [--overlay DIR_OR_PNG] [--contact-sheet]
 
 Options:

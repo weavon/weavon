@@ -4,3 +4,4 @@
 - Make `weavon check` fail with exit 1 on a PDF that it cannot parse, or whose catalog or page tree it cannot read. Before, the parse failure was a warning, so the default `--fail-on error` passed a corrupt or empty upload.
 - Make `weavon diff OLD NEW -o FILE` refuse an output that is `OLD` or `NEW`, with `The output would replace the input.` Before, the diff replaced the input file.
 - Make `weavon check --preflight --overlay FILE` refuse a PNG or JSON file that exists, as `--evidence` does. Before, the overlay replaced the file of the user.
+- Make `weavon check --evidence BUNDLE --format json` without FILE verify the bundle and print the result as JSON. Before, `--format` made the command sign standard input into a new bundle, or fail on the existing bundle.
