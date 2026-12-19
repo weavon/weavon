@@ -397,6 +397,70 @@ fn layout_unsupported() -> Result {
     Ok(())
 }
 
+fn word(body: &str) -> Result<Vec<u8>> {
+    let mut zip = ArchiveWriter::new();
+    zip.write_deflated("_rels/.rels", br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#)?;
+    let document = format!(
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{body}</w:body></w:document>"#
+    );
+    zip.write_deflated("word/document.xml", document.as_bytes())?;
+    Ok(zip.finish()?)
+}
+
+fn layout_messages(work: &Work, file: &str) -> Result<Vec<String>> {
+    let audit: Value =
+        serde_json::from_slice(&work.run(&["check", "--checks", "audit", "--json", file])?)?;
+    let events = audit["events"].as_array().ok_or("events")?;
+    Ok(events
+        .iter()
+        .filter(|event| event["code"] == "W_LAYOUT_UNSUPPORTED")
+        .map(|event| event["message"].as_str().unwrap_or_default().to_owned())
+        .collect())
+}
+
+#[test]
+fn word_columns_and_frames_that_the_pdf_cannot_hold() -> Result {
+    let work = Work::new("columns")?;
+    let frame = r#"<w:p><w:pPr><w:framePr w:w="2000" w:h="1000" w:hAnchor="page" w:vAnchor="page" w:x="5000" w:y="3000"/></w:pPr><w:r><w:t>Framed text.</w:t></w:r></w:p>"#;
+    let columns = r#"<w:sectPr><w:cols w:num="3" w:space="720"/></w:sectPr>"#;
+    let body = format!("<w:p><w:r><w:t>Column text.</w:t></w:r></w:p>{frame}{columns}");
+    fs::write(work.0.join("layout.docx"), word(&body)?)?;
+    let messages = layout_messages(&work, "layout.docx")?;
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    assert!(messages.iter().any(|m| m.contains("frame")), "{messages:?}");
+    assert!(
+        messages.iter().any(|m| m.contains("3 columns")),
+        "{messages:?}"
+    );
+
+    let report: Value =
+        serde_json::from_slice(&work.run(&["check", "--preflight", "--json", "layout.docx"])?)?;
+    let findings: Vec<&Value> = report
+        .as_array()
+        .ok_or("report")?
+        .iter()
+        .filter(|item| item["code"] == "W_LAYOUT_UNSUPPORTED")
+        .collect();
+    assert_eq!(findings.len(), 2, "{report}");
+    assert!(
+        findings
+            .iter()
+            .any(|f| f["address"].as_str().is_some_and(|a| a.contains("framePr"))),
+        "{report}"
+    );
+
+    let section = r#"<w:p><w:pPr><w:sectPr/></w:pPr><w:r><w:t>One column.</w:t></w:r></w:p><w:p><w:r><w:t>Two columns.</w:t></w:r></w:p><w:sectPr><w:cols w:num="2"/></w:sectPr>"#;
+    fs::write(work.0.join("sections.docx"), word(section)?)?;
+    let messages = layout_messages(&work, "sections.docx")?;
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert!(messages[0].contains("2 columns"), "{messages:?}");
+
+    let kept = r#"<w:p><w:pPr><w:framePr w:dropCap="drop" w:lines="2"/></w:pPr><w:r><w:t>D</w:t></w:r></w:p><w:p><w:r><w:t>rop cap text.</w:t></w:r></w:p><w:sectPr><w:cols w:num="2"/></w:sectPr>"#;
+    fs::write(work.0.join("kept.docx"), word(kept)?)?;
+    assert_eq!(layout_messages(&work, "kept.docx")?, Vec::<String>::new());
+    Ok(())
+}
+
 #[test]
 fn document_images() -> Result {
     let work = Work::new("images")?;
