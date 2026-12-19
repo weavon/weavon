@@ -420,7 +420,7 @@ Options:
                              signed ZIP file. Without FILE, verify the bundle.
   --signing-key PATH         Ed25519 seed file (default is a new random key)
   --verify-key PATH          Require this Ed25519 public key when verifying
-                             Key files hold 32 bytes or 64 lowercase hex digits.
+                             Key files hold 32 bytes or 64 hex digits.
   --preflight                Check page layout, fonts, and images
   --overlay DIR_OR_PNG       Mark defects at 144 dpi and write PNG.json
   --contact-sheet            Tile the marked pages in one PNG file

@@ -658,7 +658,7 @@ weavon chunk notes.md --envelope -o chunks.jsonl
 The output of the first command has this form:
 
 ```text
-<<<WEAVON_UNTRUSTED_DOCUMENT_5116d110ed1db435 source="report.md" sha256="75669758c70da60d3d0bd7ee3b23cc866fbdcbee217f49b3512cbe46bc0efb65" verdict="incomplete" complete=false findings=0>>>
+<<<WEAVON_UNTRUSTED_DOCUMENT_5116d110ed1db435 source="report.md" sha256="75669758c70da60d3d0bd7ee3b23cc866fbdcbee217f49b3512cbe46bc0efb65" verdict="clean" complete=true findings=0>>>
 # Title
 
 Some *text*.
@@ -668,7 +668,7 @@ Some *text*.
 - The boundary token is 16 lowercase hexadecimal digits from the random number generator of the operating system on each platform. When the operating system gives no random bytes, the command stops with exit code 1 and writes no output. Each run gets a new token, so a document cannot contain the close line of its own envelope. When the content contains the token, Weavon uses a different token.
 - `source` is the input as you give it on the command line. With standard input or more than one input, the open line has no `source`. Weavon escapes each quote, `<`, `>`, control character, and invisible character in the name.
 - `sha256` is the SHA-256 digest of the input bytes that Weavon read. With more than one input, it is the digest of the inputs one after the other. With a URL, it is the digest of the response body.
-- `verdict="incomplete"`, `complete=false`, and `findings=0` tell that no scan read the document. The envelope marks the text as untrusted. It does not find or remove hidden instructions.
+- `verdict`, `complete`, and `findings` give the result of the injection scan of `weavon check --checks injection` on the input. `verdict` is `clean` when the scan read each part of the input and found nothing, `suspicious` when it found a hidden instruction, a hidden channel, or active content, and `incomplete` when it could not read each part. `complete` is `false` when a part was not read. `findings` is the number of findings. With more than one input, the values are for all of the inputs together. The envelope marks the text as untrusted. It does not remove hidden instructions.
 - The content between the lines is the normal output of the command, byte for byte. A line end follows the content when the content does not end with one, and a line end follows the close line. The open line and the close line always end with LF (`\n`), also when the content has CRLF line ends.
 
 The envelope is the same for each output format. With `weavon extract --format json`, `weavon extract --format chunks`, and `weavon chunk`, the JSON or JSON Lines output is between the lines. Remove the first line and the last line to get the normal output.
@@ -785,7 +785,7 @@ weavon check --verify-key public --evidence signed.zip
 
 The signing key file contains the private Ed25519 seed.
 The verification key file contains the public key.
-Each file holds 32 bytes or 64 lowercase hexadecimal digits.
+Each file holds 32 bytes or 64 hexadecimal digits (case-insensitive).
 Keep the seed private. The bundle contains the complete input, including hidden text.
 
 The ZIP file contains three uncompressed entries in this order.

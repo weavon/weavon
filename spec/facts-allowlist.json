@@ -2,13 +2,13 @@
   "entries": [
     {
       "path": "crates/weavon-cli/cold_texts.txt",
-      "text": "                             Key files hold 32 bytes or 64 lowercase hex digits.",
+      "text": "                             Key files hold 32 bytes or 64 hex digits.",
       "class": "not-a-fact",
       "reason": "The Ed25519 key file has a fixed encoding."
     },
     {
       "path": "docs/NATIVE_FEATURES.md",
-      "text": "Each file holds 32 bytes or 64 lowercase hexadecimal digits.",
+      "text": "Each file holds 32 bytes or 64 hexadecimal digits (case-insensitive).",
       "class": "not-a-fact",
       "reason": "The Ed25519 key file has a fixed encoding."
     },
