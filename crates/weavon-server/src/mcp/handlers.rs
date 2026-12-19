@@ -43,10 +43,16 @@ impl McpServer {
         a: Args<'_>,
         cx: &mut Context,
     ) -> Result<(Vec<u8>, Option<String>), ToolError> {
+        let input = a.str("input");
         if let Some(path) = path {
+            if input.is_some() {
+                return Err(ToolError::option(
+                    "provide either `input` or `path`, not both",
+                ));
+            }
             return Ok((self.read_file(path, cx)?, Some(path.to_owned())));
         }
-        let Some(input) = a.str("input") else {
+        let Some(input) = input else {
             return Err(ToolError::option(
                 "missing required argument: provide `input` or `path`",
             ));
@@ -232,11 +238,6 @@ impl McpServer {
                 )));
             }
         };
-        if a.str("input").is_some() && a.str("path").is_some() {
-            return Err(ToolError::option(
-                "provide either `input` or `path`, not both",
-            ));
-        }
         if let Some(path) = a.str("path") {
             if is_http_url(path) {
                 return Err(ToolError::option(
@@ -310,10 +311,42 @@ pub(super) fn io_error(path: &str, kind: io::ErrorKind, limit: u64) -> ToolError
             ));
         }
         io::ErrorKind::NotFound => "does not exist",
+        io::ErrorKind::PermissionDenied if leaves_root(path) => return outside_root(path),
         io::ErrorKind::PermissionDenied => "permission denied",
         _ => "is not a readable file",
     };
     ToolError::new("E_IO", weavon_data::concat3(path, ": ", reason))
+}
+
+/// Tells whether a path that the host refused is outside the root: an
+/// absolute path, or a relative path whose `..` parts climb above its start.
+/// The host permits an absolute path in the root, so it refuses one only
+/// outside the root or when the file permissions refuse the access.
+pub(super) fn leaves_root(path: &str) -> bool {
+    let mut depth = 0usize;
+    for part in Path::new(path).components() {
+        depth = match part {
+            Component::Prefix(_) | Component::RootDir => return true,
+            Component::ParentDir => match depth.checked_sub(1) {
+                Some(depth) => depth,
+                None => return true,
+            },
+            Component::Normal(_) => depth + 1,
+            Component::CurDir => depth,
+        };
+    }
+    false
+}
+
+#[cold]
+#[inline(never)]
+pub(super) fn outside_root(path: &str) -> ToolError {
+    let mut error = ToolError::new(
+        "E_IO",
+        weavon_data::concat2(path, ": outside the workspace root, permission denied"),
+    );
+    error.nearest = Some("--root DIR".to_owned());
+    error
 }
 
 fn is_file_system_root(root: &str) -> bool {

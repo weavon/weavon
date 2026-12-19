@@ -324,11 +324,11 @@ pub(super) fn list(version: ProtocolVersion) -> String {
 }
 
 impl Kind {
-    fn name(self) -> &'static str {
+    fn schema(self) -> &'static str {
         match self {
-            Kind::Text | Kind::Document(_) => "string",
-            Kind::Integer => "integer",
-            Kind::Boolean => "boolean",
+            Kind::Text | Kind::Document(_) => r#"{"type":"string"}"#,
+            Kind::Integer => r#"{"type":"integer","minimum":0}"#,
+            Kind::Boolean => r#"{"type":"boolean"}"#,
         }
     }
 
@@ -363,7 +363,7 @@ impl Tool {
             .iter()
             .map(|param| match param.name {
                 "checks" => r#""checks":{"type":"string","enum":["lint","injection","all"],"default":"all"}"#.to_owned(),
-                _ => format!(r#""{}":{{"type":"{}"}}"#, param.name, param.kind.name()),
+                _ => format!(r#""{}":{}"#, param.name, param.kind.schema()),
             })
             .collect();
         let required: Vec<String> = self
@@ -426,11 +426,14 @@ impl Tool {
                 ));
             };
             if !param.kind.accepts(value) {
-                let kind = param.kind.name();
-                let article = if kind == "integer" { "an" } else { "a" };
+                let rule = match param.kind {
+                    Kind::Integer => "an integer of 0 or more",
+                    Kind::Boolean => "a boolean",
+                    Kind::Text | Kind::Document(_) => "a string",
+                };
                 return Err((
                     INVALID_PARAMS,
-                    format!("argument `{key}` must be {article} {kind}"),
+                    weavon_data::concat4("argument `", key, "` must be ", rule),
                 ));
             }
         }

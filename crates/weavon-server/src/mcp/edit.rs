@@ -10,7 +10,7 @@ use weavon_core::PathKind;
 use weavon_core::revision::Sha256Digest;
 
 use super::document::{ITEMS_PER_DEADLINE_CHECK, comma_member, parse_bytes};
-use super::handlers::io_error;
+use super::handlers::{io_error, leaves_root, outside_root};
 use super::tools::{Out, ToolError};
 use super::{Args, McpServer, too_large};
 use crate::rpc::quote as q;
@@ -496,6 +496,7 @@ fn stale(path: &str, expected: &Sha256Digest, current: &Sha256Digest) -> ToolErr
 #[inline(never)]
 fn write_error(path: &str, kind: io::ErrorKind) -> ToolError {
     let reason = match kind {
+        io::ErrorKind::PermissionDenied if leaves_root(path) => return outside_root(path),
         io::ErrorKind::PermissionDenied => "permission denied",
         io::ErrorKind::ReadOnlyFilesystem => "the file system is read-only",
         io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => "the disk is full",
@@ -986,7 +987,7 @@ mod tests {
         let attempts = [
             (
                 json!({"output": "../outside.md"}),
-                "../outside.md: permission denied",
+                "../outside.md: outside the workspace root, permission denied",
             ),
             (json!({}), "a.edited.md exists"),
             (
