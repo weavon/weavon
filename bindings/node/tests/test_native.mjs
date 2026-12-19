@@ -417,12 +417,14 @@ test("convertAsync stops at timeoutMs with ResultCode.TIMEOUT and finishes insid
 });
 
 test("an unknown compat value names each accepted value", () => {
+  const alias = "pandoc-3.13";
+  const accepted = ["native", `pandoc-${version().pandoc_version}`, alias];
   assert.throws(
     () => convert("# Hi", { from: "markdown", to: "html", compat: "pandoc-9" }),
     (err) =>
       err instanceof WeavonError &&
       err.code === ResultCode.INVALID_ARG &&
-      [`"native"`, `"pandoc-${version().pandoc_version}"`, `"pandoc-3.13"`].every((value) => err.message.includes(value)),
+      accepted.every((value) => err.message.includes(`"${value}"`)),
   );
 });
 

@@ -350,7 +350,7 @@
     },
     {
       "path": "bindings/node/tests/test_native.mjs",
-      "text": "[`\"native\"`, `\"pandoc-${version().pandoc_version}\"`, `\"pandoc-3.13\"`].every((value) => err.message.includes(value)),",
+      "text": "const alias = \"pandoc-3.13\";",
       "class": "not-a-fact",
       "reason": "binding or editor plugin API example, limit, or dependency version"
     },
