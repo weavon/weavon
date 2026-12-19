@@ -52,6 +52,17 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
     let format = ops::Format::of(job.file)?;
     let ops = ops::parse(&job.spec, format).map_err(|error| Error::Option(error.into()))?;
     let source = read(path, MAX_BYTES)?;
+    if matches!(job.dest, args::Destination::Replace(_))
+        && std::fs::metadata(path)
+            .map_err(app)?
+            .permissions()
+            .readonly()
+    {
+        return Err(app(format!(
+            "{} is read-only. Make it writable to edit it in place.",
+            path.display()
+        )));
+    }
     if job
         .expected
         .is_some_and(|hash| !weavon::shared::sha256_hex(&source).eq_ignore_ascii_case(hash))
