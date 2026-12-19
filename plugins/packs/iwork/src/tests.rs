@@ -297,10 +297,27 @@ fn hostile_inputs_end_with_a_status() {
         status(&zip(&[("word/document.xml", b"<w:document/>")])),
         UNKNOWN
     );
-    let escape = zip(&[
-        ("../Index/Document.iwa", b"\0\0\0\0"),
-        ("Index/../Index/Document.iwa", b"\0\0\0\0"),
-    ]);
+    let names = [
+        ("yy/Index/Document.iwa", "../Index/Document.iwa"),
+        ("Index/xx/Index/Document.iwa", "Index/../Index/Document.iwa"),
+    ];
+    let mut escape = zip(&[(names[0].0, b"\0\0\0\0"), (names[1].0, b"\0\0\0\0")]);
+    for (written, name) in names {
+        let mut at = 0;
+        while let Some(found) = escape[at..]
+            .windows(written.len())
+            .position(|window| window == written.as_bytes())
+        {
+            at += found;
+            escape[at..at + name.len()].copy_from_slice(name.as_bytes());
+            at += name.len();
+        }
+    }
+    let archive =
+        weavon_archive::zip::Archive::open(&escape, Default::default()).expect("the archive opens");
+    for (_, name) in names {
+        assert!(archive.contains(name), "{name}");
+    }
     assert_eq!(status(&escape), UNKNOWN);
 
     let document = |data: Vec<u8>| status(&pages_with_document(&data));
