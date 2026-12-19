@@ -455,6 +455,18 @@ fn fresh_name(overlay: &Overlay<'_, '_>, resources: &Dict, name: &Name) -> Resul
         .unwrap_or_else(|| name.clone()))
 }
 
+/// Adds an advance to a `TJ` array and joins it with an advance just
+/// before it, so the array never shows the width of each removed glyph.
+fn push_advance(parts: &mut Vec<Object>, advance: f64) {
+    if let Some(last) = parts.last_mut()
+        && let Some(before) = last.as_number()
+    {
+        *last = number(before + advance);
+    } else {
+        parts.push(number(advance));
+    }
+}
+
 fn text_items(item: &Item, glyphs: &[Glyph], gone: &[bool]) -> Vec<Item> {
     let Item::Op { operands, operator } = item else {
         return vec![item.clone()];
@@ -473,7 +485,7 @@ fn text_items(item: &Item, glyphs: &[Glyph], gone: &[bool]) -> Vec<Item> {
                         form: string.form,
                     }));
                 }
-                out.push(number(glyph.tj_advance));
+                push_advance(out, glyph.tj_advance);
             } else {
                 run.extend_from_slice(&string.bytes[glyph.bytes.clone()]);
             }
@@ -492,7 +504,10 @@ fn text_items(item: &Item, glyphs: &[Glyph], gone: &[bool]) -> Vec<Item> {
             for (part, element) in elements.iter().enumerate() {
                 match element {
                     Object::String(string) => array(part, string, &mut parts),
-                    other => parts.push(other.clone()),
+                    other => match other.as_number() {
+                        Some(advance) => push_advance(&mut parts, advance),
+                        None => parts.push(other.clone()),
+                    },
                 }
             }
         }
