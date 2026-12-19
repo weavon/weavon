@@ -1102,7 +1102,10 @@ export class WeavonClient {
     return this.#core.sniffFormat(input);
   }
 
-  #prepareWasmOptions(options) {
+  #prepareWasmOptions(options, asyncName) {
+    if (asyncName !== undefined) {
+      refuseTimeout(options, asyncName);
+    }
     if (
       !(this.#core instanceof WeavonWasm) ||
       options === null ||
@@ -1119,7 +1122,7 @@ export class WeavonClient {
 
   /** Converts a document and returns the output text. */
   convert(options) {
-    const [clean, cancelToken] = this.#prepareWasmOptions(options);
+    const [clean, cancelToken] = this.#prepareWasmOptions(options, "convertAsync");
     const out = this.#core.convert(clean);
     checkNotCancelled(cancelToken);
     return out;
@@ -1127,7 +1130,7 @@ export class WeavonClient {
 
   /** Converts a document and returns the output bytes. */
   convertBytes(options) {
-    const [clean, cancelToken] = this.#prepareWasmOptions(options);
+    const [clean, cancelToken] = this.#prepareWasmOptions(options, "convertAsync");
     const out = this.#core.convertBytes(clean);
     checkNotCancelled(cancelToken);
     return out;
@@ -1140,7 +1143,7 @@ export class WeavonClient {
    * backend also returns `diagnostics`.
    */
   convertWithLog(options) {
-    const [clean, cancelToken] = this.#prepareWasmOptions(options);
+    const [clean, cancelToken] = this.#prepareWasmOptions(options, "convertAsync");
     const out = this.#core.convertWithLog(clean);
     checkNotCancelled(cancelToken);
     return out;
@@ -1148,7 +1151,7 @@ export class WeavonClient {
 
   /** Converts a document and returns `{ output, log }` with `output` always as `Uint8Array`. */
   convertBytesWithLog(options) {
-    const [clean, cancelToken] = this.#prepareWasmOptions(options);
+    const [clean, cancelToken] = this.#prepareWasmOptions(options, "convertAsync");
     const out = this.#core.convertBytesWithLog(clean);
     checkNotCancelled(cancelToken);
     return out;
@@ -1156,7 +1159,7 @@ export class WeavonClient {
 
   /** Compares two documents. A PDF or DOCX diff gives bytes, other formats give text. */
   diff(options) {
-    const [clean, cancelToken] = this.#prepareWasmOptions(options);
+    const [clean, cancelToken] = this.#prepareWasmOptions(options, "diffAsync");
     const out = this.#core.diff(clean);
     checkNotCancelled(cancelToken);
     return out;
@@ -1164,7 +1167,7 @@ export class WeavonClient {
 
   /** Splits a document into chunks for retrieval. */
   chunk(options) {
-    const [clean, cancelToken] = this.#prepareWasmOptions(options);
+    const [clean, cancelToken] = this.#prepareWasmOptions(options, "chunkAsync");
     const out = this.#core.chunk(clean);
     checkNotCancelled(cancelToken);
     return out;
@@ -1180,19 +1183,19 @@ export class WeavonClient {
 
   /** Returns the format, the outline and the address of each top-level block. */
   inspect(options) {
-    const [clean] = this.#prepareWasmOptions(options);
+    const [clean] = this.#prepareWasmOptions(options, "inspectAsync");
     return this.#core.inspect(clean);
   }
 
   /** Returns the text of the document, or of the block at `address`. */
   extract(options) {
-    const [clean] = this.#prepareWasmOptions(options);
+    const [clean] = this.#prepareWasmOptions(options, "extractAsync");
     return this.#core.extract(clean);
   }
 
   /** Checks a document and returns each finding with the address of its block. */
   check(options) {
-    const [clean] = this.#prepareWasmOptions(options);
+    const [clean] = this.#prepareWasmOptions(options, "checkAsync");
     return this.#core.check(clean);
   }
 
