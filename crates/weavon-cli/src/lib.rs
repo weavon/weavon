@@ -326,13 +326,10 @@ fn write_native_server_help(program: &str) -> Result<()> {
 fn run_server(program: &str, mode: CompatMode, mut arguments: Vec<String>) -> i32 {
     use weavon_server::ServerCliAction;
 
-    let mut json = false;
-    if mode.is_native() {
-        match JsonMode::take(&mut arguments) {
-            Ok(mode) => json = mode.enabled(),
-            Err(error) => return exit_code(Err(error), None),
-        }
-    }
+    let json = match mode.is_native().then(|| JsonMode::take(&mut arguments)) {
+        Some(Err(error)) => return exit_code(Err(error), None),
+        json => json.is_some_and(|json| json.is_ok_and(JsonMode::enabled)),
+    };
     let parsed = if mode.is_native() {
         weavon_server::parse_native_server_args(&arguments)
     } else {
@@ -392,24 +389,15 @@ fn run(args: &[String]) -> i32 {
     let (mode, mut rest, compat_explicit) =
         match native::resolve_mode_with_origin(rest, variable.as_deref(), program) {
             Ok(resolved) => resolved,
-            Err(error)
-                if program != "pandoc"
-                    && JsonMode::take(&mut rest.to_vec()).is_ok_and(JsonMode::enabled) =>
-            {
+            Err(error) if program != "pandoc" && JsonMode::requested(rest) => {
                 return report::exit(&error);
             }
             Err(error) => return exit_code(Err(error), None),
         };
-    if mode.is_native() {
-        let json = match JsonMode::take(&mut rest) {
-            Ok(json) => json,
-            Err(error) => return exit_code(Err(error), None),
-        };
-        if json.enabled() {
-            return json
-                .run(program, compat_explicit, rest)
-                .unwrap_or_else(|error| report::exit(&error));
-        }
+    if mode.is_native()
+        && let Some(code) = JsonMode::dispatch(program, compat_explicit, &mut rest)
+    {
+        return code;
     }
     let result = run_checked(program, mode, compat_explicit, &rest, JsonMode::Off);
     exit_code(result, mode.is_native().then_some(rest.as_slice()))

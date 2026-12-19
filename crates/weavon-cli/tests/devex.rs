@@ -1157,9 +1157,6 @@ fn version_fast_path_matches_worker_path_for_weavon_and_pandoc() {
         assert_eq!(pandoc_long.stdout, pandoc_short.stdout);
         assert_eq!(pandoc_long.stdout, pandoc_worker.stdout);
         assert!(pandoc_long.stdout.starts_with("pandoc 3.14\n"));
-        // Native `weavon --version` has a single version header line (no duplicate Weavon line).
-        // From `Features:` onward it matches `pandoc --version`, and it also names the optional
-        // command features of the build.
         fn after_features(s: &str) -> Option<&str> {
             s.find("Features:").map(|idx| &s[idx..])
         }

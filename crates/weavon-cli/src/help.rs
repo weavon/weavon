@@ -143,8 +143,6 @@ pub(crate) fn json(topic: Option<&str>) -> Result<i32> {
     Ok(0)
 }
 
-/// Returns the usage text of a command word, or an empty text for another
-/// word.
 pub(crate) fn usage(word: &str) -> Cow<'static, str> {
     use weavon_data::cold;
     match word {
@@ -157,14 +155,11 @@ pub(crate) fn usage(word: &str) -> Cow<'static, str> {
     }
 }
 
-/// These options print a text and stop, so `build` and `watch` do not list
-/// them.
 const INFORMATION: &str = "--bash-completion --completion --help-all --list-extensions \
      --list-highlight-languages --list-highlight-styles --list-input-formats \
      --list-output-formats --print-default-data-file --print-default-template -D \
      --print-highlight-style --version -v";
 
-/// Returns the conversion options that a command refuses.
 fn refused(command: &str) -> &'static str {
     match command {
         "build" => "-o --output --depfile --map --envelope --loss-report-file",
@@ -229,8 +224,6 @@ fn command(w: &mut JsonWriter, name: &str, summary: &str) {
     });
 }
 
-/// Returns whether the argument after `arg` is the value of `arg` in the
-/// command with the usage text `usage`.
 pub(crate) fn takes_value(usage: &str, arg: &str) -> bool {
     let mut flags = Vec::new();
     collect_flags(&mut flags, usage);
@@ -240,8 +233,6 @@ pub(crate) fn takes_value(usage: &str, arg: &str) -> bool {
         .map_or_else(|| crate::opts::requires_value(arg), |(_, value)| *value)
 }
 
-/// Adds each option that a help text lists, with `true` when the option
-/// takes a value. An option that one line shows without a value takes none.
 fn collect_flags<'a>(flags: &mut Vec<(&'a str, bool)>, text: &'a str) {
     for line in text.lines() {
         let entry = line.trim_start();
@@ -264,11 +255,8 @@ fn collect_flags<'a>(flags: &mut Vec<(&'a str, bool)>, text: &'a str) {
             }
             let end = at + options[at..].bytes().take_while(in_flag).count();
             let (flag, mut rest) = (&options[at..end], &options[end..]);
-            // `--FIELD` stands for an option name.
-            if matches!(
-                flag.as_bytes(),
-                b"-" | b"--" | [b'-', b'-', b'A'..=b'Z', ..]
-            ) {
+            let placeholder = matches!(flag.as_bytes(), [b'-', b'-', b'A'..=b'Z', ..]);
+            if placeholder || matches!(flag, "-" | "--") {
                 continue;
             }
             while let Some(next) = rest.strip_prefix(", -") {

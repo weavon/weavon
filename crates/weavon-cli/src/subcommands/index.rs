@@ -108,7 +108,6 @@ pub(super) fn usage(job: Job) -> &'static str {
     }
 }
 
-/// Returns the option lines that this build adds to the help of `command`.
 pub(super) fn options(command: Subcommand) -> &'static str {
     if !cfg!(feature = "index") {
         return "";

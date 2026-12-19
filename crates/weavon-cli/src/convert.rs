@@ -810,10 +810,10 @@ pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
             && a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
 }
 
-/// Returns the absolute path, with each symbolic link resolved when
-/// `resolve_links` is `true`. The file at the end of the links can be absent.
+const MAX_LINKS: u8 = 40;
+
 fn real_path(path: &Path, resolve_links: bool) -> std::path::PathBuf {
-    follow_links(path, &mut if resolve_links { 40 } else { 0 })
+    follow_links(path, &mut if resolve_links { MAX_LINKS } else { 0 })
 }
 
 fn follow_links(path: &Path, links: &mut u8) -> std::path::PathBuf {

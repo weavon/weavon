@@ -161,7 +161,7 @@ pub(super) fn document_text(name: &str, bytes: &[u8]) -> Result<DocumentText> {
         return pdf_text(bytes, &context);
     }
     let options = LoadOptions {
-        yaml_text: true,
+        preserve_yaml_types: true,
         ..LoadOptions::default()
     };
     let loaded = load_bytes(bytes, name, &options, &mut context)?;
@@ -196,7 +196,6 @@ fn title(doc: &Pandoc) -> String {
         .unwrap_or_default()
 }
 
-/// Returns the DOI and the arXiv identifier of the metadata, one on a line.
 fn ids(doc: &Pandoc) -> String {
     let mut ids = String::new();
     for (key, value) in &doc.meta.0 {

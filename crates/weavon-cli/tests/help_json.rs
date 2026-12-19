@@ -7,8 +7,6 @@ use serde_json::Value;
 
 type Result = std::result::Result<(), Box<dyn std::error::Error>>;
 
-/// These options print a text and stop, so a command that converts files does
-/// not take them.
 const INFORMATION_OPTIONS: &[&str] = &[
     "--bash-completion",
     "--completion",

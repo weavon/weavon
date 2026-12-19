@@ -1,9 +1,9 @@
-use weavon::{Error, Result};
+use weavon::{DiagnosticFormat, Error, Result};
 
 use crate::{help, stderr};
 
 /// Selects the JSON output of native commands.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum JsonMode {
     /// Keep the default output and error format.
     #[default]
@@ -19,12 +19,21 @@ impl JsonMode {
         self != Self::Off
     }
 
-    /// Removes `--json` and `--error-format` from the command line. A flag
-    /// that is the value of the option before it stays.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::Option`] when `--error-format` is not `text` or `json`.
+    pub(crate) fn requested(args: &[String]) -> bool {
+        Self::take(&mut args.to_vec()).is_ok_and(Self::enabled)
+    }
+
+    pub(crate) fn dispatch(program: &str, explicit: bool, args: &mut Vec<String>) -> Option<i32> {
+        match Self::take(args) {
+            Ok(Self::Off) => None,
+            Ok(json) => Some(
+                json.run(program, explicit, std::mem::take(args))
+                    .unwrap_or_else(|error| exit(&error)),
+            ),
+            Err(error) => Some(crate::exit_code(Err(error), None)),
+        }
+    }
+
     pub(crate) fn take(args: &mut Vec<String>) -> Result<Self> {
         let mut mode = Self::Off;
         if !args
@@ -45,16 +54,13 @@ impl JsonMode {
                 Some(value) => value.strip_prefix('=').map(str::to_owned),
                 None => None,
             };
-            match format.as_deref() {
-                None => {}
-                Some("text") => continue,
-                Some("json") => {
-                    if mode == Self::Off {
-                        mode = Self::Errors;
-                    }
-                    continue;
+            if let Some(format) = format {
+                if DiagnosticFormat::parse(&format) == Some(DiagnosticFormat::Json) {
+                    mode = mode.max(Self::Errors);
+                } else if format != "text" {
+                    return Err(crate::opt_err("Use text or json with --error-format."));
                 }
-                Some(_) => return Err(crate::opt_err("Use text or json with --error-format.")),
+                continue;
             }
             let usage = usage.get_or_insert_with(|| help::usage(&arg));
             let value = help::takes_value(usage, &arg);

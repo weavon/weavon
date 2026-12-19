@@ -94,7 +94,6 @@ pub fn version_text_with_data_dirs(
     text
 }
 
-/// The optional command features of this build.
 pub(crate) const COMMAND_FEATURES: &[&str] = &[
     #[cfg(feature = "pdf-edit")]
     "pdf-edit",

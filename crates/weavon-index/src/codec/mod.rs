@@ -1,9 +1,9 @@
-//! The frame of an index file, version 3. All numbers are little endian.
+//! The frame of an index file. All numbers are little endian.
 //!
 //! | Offset | Size | Field |
 //! | --- | --- | --- |
 //! | 0 | 8 | The magic number `WVIDX\0\r\n` |
-//! | 8 | 2 | The format version, 3 |
+//! | 8 | 2 | The format version, `VERSION` |
 //! | 10 | 2 | The flags, 0 |
 //! | 12 | 4 | The number of sections, 7 |
 //! | 16 | 8 | The length of the file |

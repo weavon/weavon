@@ -84,7 +84,6 @@ pub fn native_io_error(path: &str, error: &std::io::Error) -> Error {
     )
 }
 
-/// Returns the error for a new file that a native command cannot write.
 #[cfg(any(feature = "office-edit", feature = "pdf-edit"))]
 pub(crate) fn native_write_error(path: &Path, error: &std::io::Error) -> Error {
     use std::io::ErrorKind;
