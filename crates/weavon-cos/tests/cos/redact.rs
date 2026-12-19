@@ -715,3 +715,32 @@ fn replacement_text_of_marked_content_fails_the_check_and_leaves_with_its_glyphs
         String::from_utf8_lossy(&content)
     );
 }
+
+#[test]
+fn removed_glyphs_leave_one_total_advance_and_no_width_of_each_glyph() {
+    let base = one_page(b"BT /F1 12 Tf 72 700 Td [(Patient: Jo) 20 (hn Sm) -5 (ith, born 1970)] TJ ET");
+    let (out, _) = redacted(&base, &[secret_target()], &RedactOptions::default());
+    let source = SliceSource(out.as_slice());
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let content = page_content(&doc);
+    // Helvetica widths of "John Smith" sum to 5002. The kerning 20 and -5 adds 15.
+    assert!(
+        contains(&content, b"[(Patient: ) -4987 (, born 1970)] TJ"),
+        "{}",
+        String::from_utf8_lossy(&content)
+    );
+}
+
+fn page_content(doc: &CosDoc<'_>) -> Vec<u8> {
+    let page = &doc.pages().unwrap()[0];
+    let Some(Object::Array(parts)) = page.dict.get(b"Contents") else {
+        return crate::common::contents(doc, page);
+    };
+    let mut content = Vec::new();
+    for part in parts {
+        let found = doc.resolve(part).unwrap();
+        content.extend(doc.decode_stream(found.as_stream().unwrap()).unwrap());
+        content.push(b'\n');
+    }
+    content
+}
