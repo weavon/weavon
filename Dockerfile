@@ -6,6 +6,11 @@
 #   docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/data" ghcr.io/weavon/weavon notes.md -o notes.pdf
 #   docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/data" --entrypoint pandoc ghcr.io/weavon/weavon notes.md -o notes.html
 #
+# weavon server listens on 127.0.0.1:3030 by default, which a published port
+# cannot reach. Give --host 0.0.0.0 to serve outside the container.
+#
+#   docker run -p 3030:3030 ghcr.io/weavon/weavon server --host 0.0.0.0
+#
 # The default build copies the static musl binary of a GitHub Release. It runs
 # no program of the target platform, so a multi-platform build needs no emulator.
 #
