@@ -16,7 +16,8 @@ use crate::sse::{self, ServeHandle};
 /// Serves MCP over a byte stream until its end. The framing comes from the
 /// first byte; each response uses the same framing. The stream is one
 /// session. A tool call gets the results of the protocol version that the
-/// last `initialize` request negotiated.
+/// last `initialize` request negotiated. A tool call before the first
+/// `initialize` request gets an error.
 ///
 /// # Errors
 ///
@@ -30,12 +31,12 @@ pub fn serve_stream(
 ) -> io::Result<()> {
     let config = server.config();
     let mut reader = FrameReader::new(input, None).with_max_frame(config.max_frame());
-    let mut version = ProtocolVersion::ASSUMED;
+    let mut session = None;
     loop {
         let reply = match reader.read_frame() {
-            Ok(Some(frame)) => match server.respond(rpc::parse(&frame), frame.len(), version) {
+            Ok(Some(frame)) => match server.respond(rpc::parse(&frame), frame.len(), session) {
                 Ok(response) => {
-                    version = response.negotiated.unwrap_or(version);
+                    session = response.negotiated.or(session);
                     response.json
                 }
                 Err(refusal) => Some(refusal),
@@ -214,10 +215,10 @@ fn serve_http(state: &HttpState, stream: &TcpStream) {
                 return reply(400, &[], b"missing Mcp-Session-Id");
             }
             let version = if init {
-                ProtocolVersion::ASSUMED
+                None
             } else {
                 match state.touch_session(session, header) {
-                    Ok(version) => version,
+                    Ok(version) => Some(version),
                     Err((status, body)) => return reply(status, &[], body.as_bytes()),
                 }
             };

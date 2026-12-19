@@ -76,7 +76,7 @@ impl McpServer {
         let target = self.target(path, &destination, cx)?;
         let replace_all = a.flag("replace_all");
         let parsed = parse_bytes(Some(path), &bytes, a, cx);
-        let (parsed, range) = if let Some(address) = a.str("address") {
+        let (parsed, range, scope) = if let Some(address) = a.str("address") {
             if expected.is_none() {
                 return Err(ToolError::option("`address` needs `expect_sha256`"));
             }
@@ -93,13 +93,15 @@ impl McpServer {
             let range = doc
                 .block_range(index)
                 .ok_or_else(|| ToolError::option("This block has no source range."))?;
-            (Some(doc), raw_range(text, range))
+            let scope = doc.address(index);
+            (Some(doc), raw_range(text, range), scope)
         } else {
             if a.str("analysis_id").is_some() {
                 return Err(ToolError::option("`analysis_id` needs `address`"));
             }
-            (parsed.ok(), 0..text.len())
+            (parsed.ok(), 0..text.len(), None)
         };
+        let scope = scope.as_deref().unwrap_or(path);
         let selection = text
             .get(range.clone())
             .ok_or_else(|| ToolError::option("The source range is invalid."))?;
@@ -107,10 +109,10 @@ impl McpServer {
             0 => {
                 return Err(ToolError::new(
                     "E_NO_MATCH",
-                    weavon_data::concat2(path, " does not hold `old`"),
+                    weavon_data::concat2(scope, " does not hold `old`"),
                 ));
             }
-            count if count > 1 && !replace_all => return Err(ambiguous(path, count)),
+            count if count > 1 && !replace_all => return Err(ambiguous(scope, count)),
             count => count,
         };
         let (max_input, max_output) = (cx.limits.max_input_size, cx.limits.max_output_size);
@@ -461,11 +463,11 @@ fn edited_name(path: &str) -> String {
 
 #[cold]
 #[inline(never)]
-fn ambiguous(path: &str, count: usize) -> ToolError {
+fn ambiguous(scope: &str, count: usize) -> ToolError {
     ToolError::new(
         "E_AMBIGUOUS",
         weavon_ast::join_text!(
-            path,
+            scope,
             " holds `old` ",
             count,
             " times; give more text in `old`, or set `replace_all`"

@@ -18,7 +18,9 @@ use weavon::{
     LOCAL_SERVER_INPUT, NetworkPolicy, PolicyHost, Reader, formats,
 };
 
-use crate::rpc::{self, Call, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, quote as q};
+use crate::rpc::{
+    self, Call, INTERNAL_ERROR, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, quote as q,
+};
 use crate::worker::Isolation;
 use tools::{Tool, ToolError};
 mod child;
@@ -289,27 +291,44 @@ impl McpServer {
     /// time limit, [`McpConfig::timeout`]. This call keeps no session, so a
     /// tool call gets the results of protocol version `2025-03-26`.
     pub fn handle(&self, bytes: &[u8]) -> Option<String> {
-        match self.respond(rpc::parse(bytes), bytes.len(), ProtocolVersion::ASSUMED) {
+        match self.respond(
+            rpc::parse(bytes),
+            bytes.len(),
+            Some(ProtocolVersion::ASSUMED),
+        ) {
             Ok(response) => response.json,
             Err(refusal) => Some(refusal),
         }
     }
 
+    /// Handles one message of a session. `session` is the negotiated
+    /// protocol version, or `None` before an `initialize` request.
     fn respond(
         &self,
         parsed: Result<JsonTape<'_>, String>,
         message_len: usize,
-        version: ProtocolVersion,
+        session: Option<ProtocolVersion>,
     ) -> Result<Response, String> {
-        if let Ok(tape) = &parsed
-            && let Some(message) = version.refusal(tape.root())
-        {
-            return Err(rpc::error("null", rpc::INVALID_REQUEST, message));
+        let version = session.unwrap_or(ProtocolVersion::ASSUMED);
+        if let Ok(tape) = &parsed {
+            let root = tape.root();
+            let refusal = if repeats_a_key(root) {
+                Some("a JSON object repeats a key")
+            } else {
+                version.refusal(root)
+            };
+            if let Some(message) = refusal {
+                return Err(rpc::error("null", INVALID_REQUEST, message));
+            }
         }
         let deadline = Instant::now().checked_add(self.config.timeout);
         let mut negotiated = None;
         let max_response = self.config.max_response();
         let json = rpc::dispatch_parsed(parsed, deadline, max_response, &mut |call| {
+            if call.id.is_some_and(|id| !request_id(id)) {
+                let message = "an MCP request id is a string or an integer";
+                return Some(rpc::error("null", INVALID_REQUEST, message));
+            }
             let result = match call.method {
                 "initialize" => {
                     let requested = call.param("protocolVersion").and_then(|v| v.as_str());
@@ -321,7 +340,13 @@ impl McpServer {
                 }
                 "ping" => Ok("{}".to_owned()),
                 "tools/list" => Ok(tools::list(version)),
-                "tools/call" => self.tools_call(call, deadline, message_len, version),
+                "tools/call" => match session {
+                    Some(version) => self.tools_call(call, deadline, message_len, version),
+                    None => Err((
+                        INVALID_REQUEST,
+                        "send initialize before tools/call".to_owned(),
+                    )),
+                },
                 method => Err((
                     METHOD_NOT_FOUND,
                     weavon_data::concat2("unknown method ", method),
@@ -398,6 +423,25 @@ impl McpServer {
         }
         Ok(result)
     }
+}
+
+/// Returns `true` for an MCP request id: a string or a JSON integer.
+fn request_id(id: JsonValue<'_>) -> bool {
+    id.is_string()
+        || id
+            .as_number_str()
+            .is_some_and(|number| !number.contains(['.', 'e', 'E']))
+}
+
+/// Returns `true` when an object in `value` has a key more than one time.
+fn repeats_a_key(value: JsonValue<'_>) -> bool {
+    let mut keys: Vec<&str> = value.entries().map(|(key, _)| key).collect();
+    keys.sort_unstable();
+    keys.windows(2).any(|pair| pair[0] == pair[1])
+        || value
+            .items()
+            .chain(value.entries().map(|(_, item)| item))
+            .any(repeats_a_key)
 }
 
 fn initialize(version: ProtocolVersion) -> String {

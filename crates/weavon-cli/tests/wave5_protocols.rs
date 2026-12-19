@@ -459,11 +459,13 @@ fn mcp_pdf_output_expands_includes() {
         json!({"input": "!include nowhere.md\n", "from": "markdown+x_include", "to": "pdf"}),
     );
     let root = work.0.to_string_lossy().into_owned();
-    let input = format!("{call}\n{missing}\n");
+    let init = rpc(0, "initialize", json!({"protocolVersion": "2025-03-26"}));
+    let input = format!("{init}\n{call}\n{missing}\n");
     let (code, output) = run_stdio(&work, &["mcp", "--root", &root], input.as_bytes());
     assert_eq!(code, 0);
     let replies: Vec<Value> = output
         .lines()
+        .skip(1)
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
     let resource = &replies[0]["result"]["content"][0]["resource"];
