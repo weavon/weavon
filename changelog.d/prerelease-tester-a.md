@@ -6,3 +6,4 @@
 - Make `weavon check --preflight --overlay FILE` refuse a PNG or JSON file that exists, as `--evidence` does. Before, the overlay replaced the file of the user.
 - Make `weavon check --evidence BUNDLE --format json` without FILE verify the bundle and print the result as JSON. Before, `--format` made the command sign standard input into a new bundle, or fail on the existing bundle.
 - Stop the `W_LAYOUT_OVERLAP` finding of preflight on a box and its own border, for example each header cell of a table. A border paints only the edge of the box.
+- Make the preflight contact sheet shrink its tiles by a whole factor when the pages do not fit in the 64 MiB pixel limit. Before, a sheet of 31 or more Letter pages failed with exit 6.

@@ -209,6 +209,7 @@ fn run(
     let mut pages = weavon_pdf::extract_pdf_pages(&bytes, &context)?;
     let mut findings = Vec::new();
     let mut tiles = Vec::new();
+    let mut scale = None;
     let mut remaining = context.limits.max_output_size.min(256 << 20);
     let mut warnings = 0;
     while let Some((page, substitutes)) = pages.next_for_preflight()? {
@@ -231,6 +232,11 @@ fn run(
             let local = findings.at(first..);
             let tile = raster::page(scene, if overlay { local } else { &[] })?;
             if sheet {
+                let k = match scale {
+                    Some(k) => k,
+                    None => *scale.insert(raster::sheet_scale(pages.page_count(), &tile)?),
+                };
+                let tile = raster::shrink(tile, k);
                 remaining = remaining
                     .checked_sub(tile.data.len() as u64)
                     .ok_or_else(limit)?;
@@ -248,7 +254,7 @@ fn run(
         }
     }
     if sheet && let Some(path) = output {
-        let image = raster::sheet(tiles, &mut findings)?;
+        let image = raster::sheet(tiles, &mut findings, scale.unwrap_or(1), overlay)?;
         let path = if is_png(&path) {
             path
         } else {
