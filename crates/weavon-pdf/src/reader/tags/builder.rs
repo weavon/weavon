@@ -1,5 +1,6 @@
 use super::*;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_core::Context;
 use weavon_core::shared::IntoText;
 
 // Blocks.
@@ -27,6 +28,7 @@ pub(super) enum Piece<'r> {
 }
 
 pub(super) struct Builder<'r> {
+    context: &'r Context,
     pub(super) runs: Vec<((usize, i64), Vec<&'r TextRun>)>,
     pub(super) used_pages: Vec<usize>,
     pub(super) cells_left: usize,
@@ -38,7 +40,12 @@ pub(super) struct Builder<'r> {
 }
 
 /// Converts a structure tree to blocks.
-pub(crate) fn build(tree: &Tree, contents: &[PageContent], max_cells: usize) -> Built {
+pub(crate) fn build(
+    tree: &Tree,
+    contents: &[PageContent],
+    max_cells: usize,
+    context: &Context,
+) -> Result<Built> {
     let mut flat_runs: Vec<((usize, i64), &TextRun)> = Vec::new();
     for (page, content) in contents.iter().enumerate() {
         for run in &content.runs {
@@ -98,6 +105,7 @@ pub(crate) fn build(tree: &Tree, contents: &[PageContent], max_cells: usize) -> 
     weavon_ast::SortCold::sort_cold_by_key(heading_ids.as_mut_slice(), |&(k, _)| k);
     weavon_ast::SortCold::sort_cold_by_key(note_ids.as_mut_slice(), |&(k, _)| k);
     let mut builder = Builder {
+        context,
         runs,
         used_pages: Vec::new(),
         cells_left: max_cells,
@@ -109,11 +117,11 @@ pub(crate) fn build(tree: &Tree, contents: &[PageContent], max_cells: usize) -> 
     };
     let mut blocks = Vec::new();
     let refs: Vec<&Node> = tree.nodes.iter().collect();
-    builder.top(&refs, &mut blocks);
-    Built {
+    builder.top(&refs, &mut blocks)?;
+    Ok(Built {
         blocks,
         used_pages: builder.used_pages,
-    }
+    })
 }
 
 pub(super) fn is_inline(node: &Node) -> bool {
@@ -178,16 +186,21 @@ impl<'r> Builder<'r> {
 
     /// Adds the blocks of top-level nodes. Containers open, so each block
     /// gets its own first page.
-    pub(super) fn top(&mut self, nodes: &[&Node], out: &mut Vec<(Option<usize>, Block)>) {
+    pub(super) fn top(
+        &mut self,
+        nodes: &[&Node],
+        out: &mut Vec<(Option<usize>, Block)>,
+    ) -> Result<()> {
         let mut index = 0;
         while index < nodes.len() {
+            self.context.check_deadline()?;
             let node = nodes[index];
             if let Node::Elem(elem) = node
                 && crate::cold_tables::text(crate::cold_tables::CONTAINER_TAGS)
                     .split(' ')
                     .any(|name| name == elem.tag)
             {
-                self.top(&elem_kids(elem), out);
+                self.top(&elem_kids(elem), out)?;
                 index += 1;
                 continue;
             }
@@ -207,6 +220,7 @@ impl<'r> Builder<'r> {
             }
             index = end;
         }
+        Ok(())
     }
 
     /// Returns the blocks of nodes. Each group of inline nodes becomes a

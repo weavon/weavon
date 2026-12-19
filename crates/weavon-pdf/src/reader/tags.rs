@@ -495,6 +495,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_cancel_stops_the_blocks_of_a_structure_tree() {
+        let tree = Tree {
+            nodes: vec![Node::Elem(Elem {
+                tag: "P",
+                alt: None,
+                col_span: 1,
+                row_span: 1,
+                writing_mode_rtl: None,
+                kids: vec![Node::Content { page: 0, mcid: 0 }],
+            })],
+            named_dests: Vec::new(),
+            dropped_text: 0,
+        };
+        let contents = [PageContent {
+            runs: vec![TextRun {
+                text: "word".to_owned(),
+                x: 0.0,
+                y: 0.0,
+                end_x: 20.0,
+                font_size: 10.0,
+                bold: false,
+                italic: false,
+                monospace: false,
+                mcid: Some(0),
+                is_artifact: false,
+                rtl_ordered: false,
+            }],
+            ..PageContent::default()
+        }];
+        let token = weavon_core::CancelToken::new();
+        let mut context = weavon_core::Context::pure();
+        context.set_cancel_token(Some(token.clone()));
+        let built = build(&tree, &contents, 10, &context).unwrap();
+        let word = Block::Para(vec![Inline::Str("word".into())]);
+        assert_eq!(built.blocks, [(Some(0), word)]);
+
+        token.cancel();
+        let stopped = build(&tree, &contents, 10, &context).map_err(|error| *error.0);
+        assert!(matches!(stopped, Err(weavon_core::Error::Cancelled)));
+    }
+
+    #[test]
     fn ordered_labels_give_list_attributes() {
         let attributes = ordered_attributes(&["1.", "2.", "3."]).unwrap();
         assert_eq!(attributes.start, 1);
