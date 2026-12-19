@@ -1,7 +1,7 @@
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
-use weavon::ast::json::JsonWriter;
+use weavon::ast::json::{DEFAULT_MAX_DEPTH, JsonKind, JsonWriter, parse_value};
 use weavon::{Error, Result};
 
 use super::USAGE;
@@ -98,11 +98,20 @@ pub(super) fn parse(args: &[String]) -> Result<Job<'_>> {
 }
 
 fn fields_json(op: &str, fields: &[(&str, Field<'_>)]) -> String {
+    let typed = fields.iter().any(|(key, _)| *key == "type");
+    let number = |key: &str, value: &str| {
+        op == "set-cell"
+            && key == "value"
+            && !typed
+            && parse_value(value, DEFAULT_MAX_DEPTH)
+                .is_ok_and(|tape| matches!(tape.root().kind(), JsonKind::Number(_)))
+    };
     let mut json = JsonWriter::new();
     json.object(|json| {
         json.field_str("op", op);
         for (key, value) in fields {
             match value {
+                Field::Text(value) if number(key, value) => json.field_raw(key, value),
                 Field::Text(value) => json.field_str(key, value),
                 Field::Flag(enabled) => json.field_bool(key, *enabled),
             };

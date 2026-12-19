@@ -211,6 +211,7 @@ fn a_formula_edit_removes_the_calculation_chain() {
             "xl/calcChain.xml",
             "xl/workbook.xml",
             SALES,
+            DATA,
         ]
     );
     let text_only = edit(&input, &one("Sales/B1:B1", text("Total")));

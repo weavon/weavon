@@ -27,7 +27,9 @@ PPTX operations:
   chart --slide N --spec CHART
 
 Each FIELD is also a key of a JSON operation, for example
-{"op": "set-cell", "at": "Data/B2", "value": 42}. SPEC is a JSON file, or -
+{"op": "set-cell", "at": "Data/B2", "value": 42}. A set-cell VALUE in JSON
+number form, such as 42 or -1.5, is a number. Use --type text to keep it as
+text. SPEC is a JSON file, or -
 for standard input, with one operation or a list of operations. The edit
 writes no file when one operation fails. CHART is a chart block in YAML or
 JSON. The data of fill is a JSON file or, in SPEC, a JSON object.

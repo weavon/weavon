@@ -1,7 +1,7 @@
 use weavon_archive::xml::Splice;
 use weavon_core::locator::{ColNo, RowNo};
 
-use super::sheet::{Area, cell_at, item_text};
+use super::sheet::{Area, cell_at, item_text, parse_cell};
 use crate::edit::markup;
 use crate::edit::opc::{ContentTypes, Rels};
 use crate::edit::session::{Parts, Session};
@@ -256,7 +256,43 @@ fn parse_reference(text: &str) -> Option<(String, Area)> {
     Some((sheet, Area::parse(area)?))
 }
 
-/// A cell edit makes the cached values of formulas stale, and
+/// A new cell value can change the result of each formula of the workbook.
+/// So each formula cell, and each cell of an array formula, loses its
+/// stored result `v`, and a program that does not compute formulas shows no
+/// result in place of a wrong one.
+pub(super) fn values_changed(
+    session: &mut Session<'_>,
+    book: &Book,
+    formulas_changed: bool,
+) -> EditResult<()> {
+    for sheet in book.sheets.iter().filter(|sheet| sheet.worksheet) {
+        let part = session.parts.xml(&sheet.path)?;
+        let tree = part.tree();
+        let arrays: Vec<Area> = tree
+            .find(Vocab::Spreadsheet, "f")
+            .filter(|&formula| tree.attr(formula, "t") == Some("array"))
+            .filter_map(|formula| tree.attr(formula, "ref").and_then(Area::parse))
+            .collect();
+        let in_array = |cell: usize| {
+            tree.attr(cell, "r")
+                .and_then(parse_cell)
+                .is_some_and(|at| arrays.iter().any(|area| area.contains(at)))
+        };
+        let results: Vec<Splice> = tree
+            .find(Vocab::Spreadsheet, "c")
+            .filter(|&cell| tree.child(cell, Vocab::Spreadsheet, "f").is_some() || in_array(cell))
+            .filter_map(|cell| tree.child(cell, Vocab::Spreadsheet, "v"))
+            .map(|result| markup::remove(&tree, result))
+            .collect();
+        if !results.is_empty() {
+            let bytes = markup::apply(&part.bytes, results)?;
+            session.parts.replace(&part, bytes)?;
+        }
+    }
+    recalculate(session, book, formulas_changed)
+}
+
+/// An edit makes the cached values of formulas stale, and
 /// `fullCalcOnLoad` makes a spreadsheet program compute each formula when it
 /// opens the workbook. The calculation chain lists the formula cells, so a
 /// formula that the edit writes or removes, `formulas_changed`, also makes

@@ -44,7 +44,10 @@ fn a_value_edit_asks_for_a_full_calculation_when_formulas_can_read_it() {
     let output = outcome.bytes();
     assert!(part(output, BOOK).contains(r#"<calcPr calcId="191029" fullCalcOnLoad="1"/>"#));
     assert_eq!(part(output, CHAIN), part(&input, CHAIN));
-    assert_eq!(changed_entries(&input, output), [BOOK, SALES]);
+    assert_eq!(
+        changed_entries(&input, output),
+        [BOOK, SALES, "xl/worksheets/sheet2.xml"]
+    );
 
     let filled = fill_values(&[("name", text("Ada")), ("amount", CellValue::Number(4.0))]);
     let outcome = fill_xlsx(&input, &filled, FillMode::Strict, &options()).unwrap();
