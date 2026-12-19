@@ -248,8 +248,6 @@ fn border(image: &mut Rgba8, f: &Finding) {
 
 const MAX_SHEET: u64 = 64 << 20;
 
-/// Returns the smallest whole factor that keeps a sheet of `count` tiles of
-/// `tile` size within the pixel limit.
 pub(super) fn sheet_scale(count: usize, tile: &Rgba8) -> Result<u32> {
     let cols = (count as f64).sqrt().ceil() as u64;
     let cells = cols * (count as u64).div_ceil(cols.max(1));
@@ -261,7 +259,6 @@ pub(super) fn sheet_scale(count: usize, tile: &Rgba8) -> Result<u32> {
         .ok_or_else(limit)
 }
 
-/// Returns `tile` with each square of `k` by `k` pixels averaged to one pixel.
 pub(super) fn shrink(tile: Rgba8, k: u32) -> Rgba8 {
     if k == 1 {
         return tile;
