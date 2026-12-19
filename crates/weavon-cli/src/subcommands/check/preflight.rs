@@ -3,7 +3,7 @@ use std::path::Path;
 use crate::{CliResult, opt_err};
 use weavon::ast::json::JsonWriter;
 use weavon::ast::slicing::SliceExt as _;
-use weavon::{Diagnostic, DiagnosticFormat, FormatId, Result};
+use weavon::{Diagnostic, DiagnosticFormat, Error, FormatId, Result};
 use weavon_pages::{Page, PixelRect, Rect, rect_to_pixels};
 
 use super::{Conversion, FailOn, Settings, convert, native_context, read_bytes, write_output};
@@ -145,6 +145,15 @@ pub(super) fn check(
             "Preflight checks PDF output. Give --overlay DIR_OR_PNG for a contact sheet.",
         ));
     }
+    if let Some(path) = overlay.as_deref()
+        && !is_png(path)
+        && Path::new(path).extension().is_some()
+        && !Path::new(path).is_dir()
+    {
+        return Err(crate::opt_err_fmt(format_args!(
+            "--overlay takes a folder or a .png file, not {path}."
+        )));
+    }
     settings.native.overlay = overlay.is_some();
     let findings = run(settings, input, overlay, true)?;
     if format == DiagnosticFormat::Json {
@@ -207,6 +216,9 @@ fn run(
         .take()
         .ok_or_else(|| opt_err("No PDF output."))?;
     let mut pages = weavon_pdf::extract_pdf_pages(&bytes, &context)?;
+    if pages.page_count() == 0 {
+        return Err(Error::Pdf("The PDF has no pages.".into()).into());
+    }
     let mut findings = Vec::new();
     let mut tiles = Vec::new();
     let mut scale = None;
@@ -215,6 +227,16 @@ fn run(
     while let Some((page, substitutes)) = pages.next_for_preflight()? {
         let first = findings.len();
         let scene = raster::scene(&page, &mut pages, output.is_some(), &mut findings)?;
+        if output.is_some() && !(scene.width > 0.0 && scene.height > 0.0) {
+            return Err(Error::Pdf(
+                format!(
+                    "Page {} has no area, so preflight cannot draw it.",
+                    page.number.get()
+                )
+                .into(),
+            )
+            .into());
+        }
         if check || overlay {
             inspect::page(&page, &substitutes, &mut findings)?;
             inspect::source(
