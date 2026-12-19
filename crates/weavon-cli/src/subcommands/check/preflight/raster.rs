@@ -183,9 +183,9 @@ pub(super) fn scene(
     Ok(scene)
 }
 
-pub(super) fn page(mut scene: Scene, findings: &[Finding]) -> Result<Rgba8> {
+pub(super) fn page(mut scene: Scene, findings: &[Finding], k: u32) -> Result<Rgba8> {
     let limits = v::SvgLimits::default();
-    let scale = f64::from(DPI / 72.);
+    let scale = f64::from(DPI / 72.) / f64::from(k);
     for f in findings {
         let [r, g, b, a] = ink(f);
         let [x, y, _, h] = f.px();
@@ -248,50 +248,18 @@ fn border(image: &mut Rgba8, f: &Finding) {
 
 const MAX_SHEET: u64 = 64 << 20;
 
-pub(super) fn sheet_scale(count: usize, tile: &Rgba8) -> Result<u32> {
-    let cols = (count as f64).sqrt().ceil() as u64;
-    let cells = cols * (count as u64).div_ceil(cols.max(1));
-    (1..=tile.width.max(tile.height))
+pub(super) fn sheet_scale(count: usize, scene: &Scene) -> Result<u32> {
+    let cols = (count as f64).sqrt().ceil();
+    let cells = cols * (count as f64 / cols).ceil();
+    (1..=1 << 16)
         .find(|&k| {
-            cells * u64::from(tile.width.div_ceil(k)) * u64::from(tile.height.div_ceil(k))
-                <= MAX_SHEET
+            let scale = f64::from(DPI / 72.) / f64::from(k);
+            cells * (scene.width * scale).ceil() * (scene.height * scale).ceil() <= MAX_SHEET as f64
         })
         .ok_or_else(limit)
 }
 
-pub(super) fn shrink(tile: Rgba8, k: u32) -> Rgba8 {
-    if k == 1 {
-        return tile;
-    }
-    let (width, height) = (tile.width.div_ceil(k), tile.height.div_ceil(k));
-    let mut sums = vec![[0u32; 5]; width as usize * height as usize];
-    for (y, row) in tile.data.chunks_exact(4 * tile.width as usize).enumerate() {
-        let line = y / k as usize * width as usize;
-        for (x, px) in row.as_chunks::<4>().0.iter().enumerate() {
-            let sum = sums.at_mut(line + x / k as usize);
-            for (total, &channel) in sum.iter_mut().zip(px) {
-                *total += u32::from(channel);
-            }
-            sum[4] += 1;
-        }
-    }
-    let data = sums
-        .iter()
-        .flat_map(|sum| sum.at(..4).iter().map(|total| (total / sum[4]) as u8))
-        .collect();
-    Rgba8 {
-        width,
-        height,
-        data,
-    }
-}
-
-pub(super) fn sheet(
-    tiles: Vec<Rgba8>,
-    findings: &mut [Finding],
-    k: u32,
-    marks: bool,
-) -> Result<Rgba8> {
+pub(super) fn sheet(tiles: Vec<Rgba8>, findings: &mut [Finding]) -> Result<Rgba8> {
     let count = tiles.len() as u32;
     let cols = f64::from(count).sqrt().ceil() as u32;
     let w = tiles.iter().map(|t| t.width).max().ok_or_else(limit)?;
@@ -317,15 +285,8 @@ pub(super) fn sheet(
     }
     for f in findings {
         let (x, y) = offset(f.page - 1);
-        let px = &mut f.pixels;
-        let (left, top) = (px.x / k, px.y / k);
-        px.width = (px.x + px.width).div_ceil(k) - left;
-        px.height = (px.y + px.height).div_ceil(k) - top;
-        px.x = left + x;
-        px.y = top + y;
-        if marks {
-            border(&mut image, f);
-        }
+        f.pixels.x += x;
+        f.pixels.y += y;
     }
     Ok(image)
 }

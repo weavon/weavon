@@ -229,14 +229,20 @@ fn run(
             warnings = pages.diagnostics().len();
         }
         if let Some(path) = &output {
+            let k = match scale {
+                Some(k) => k,
+                None if sheet => *scale.insert(raster::sheet_scale(pages.page_count(), &scene)?),
+                None => 1,
+            };
+            for px in findings.at_mut(first..).iter_mut().map(|f| &mut f.pixels) {
+                let (left, top) = (px.x / k, px.y / k);
+                px.width = (px.x + px.width).div_ceil(k) - left;
+                px.height = (px.y + px.height).div_ceil(k) - top;
+                (px.x, px.y) = (left, top);
+            }
             let local = findings.at(first..);
-            let tile = raster::page(scene, if overlay { local } else { &[] })?;
+            let tile = raster::page(scene, if overlay { local } else { &[] }, k)?;
             if sheet {
-                let k = match scale {
-                    Some(k) => k,
-                    None => *scale.insert(raster::sheet_scale(pages.page_count(), &tile)?),
-                };
-                let tile = raster::shrink(tile, k);
                 remaining = remaining
                     .checked_sub(tile.data.len() as u64)
                     .ok_or_else(limit)?;
@@ -254,7 +260,7 @@ fn run(
         }
     }
     if sheet && let Some(path) = output {
-        let image = raster::sheet(tiles, &mut findings, scale.unwrap_or(1), overlay)?;
+        let image = raster::sheet(tiles, &mut findings)?;
         let path = if is_png(&path) {
             path
         } else {
