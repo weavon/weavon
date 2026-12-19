@@ -301,15 +301,16 @@ fn overlay_100_planted_pdfs() -> Result {
             )
         };
         work.pdf(&boxes, &[&stream])?;
+        let png = format!("out-{i}.png");
         let report: Value = serde_json::from_slice(&work.run(&[
             "check",
             "--preflight",
             "doc.pdf",
             "--json",
             "--overlay",
-            "out.png",
+            &png,
         ])?)?;
-        assert_eq!(report, work.sidecar("out.png")?);
+        assert_eq!(report, work.sidecar(&png)?);
         let item = finding(&report, code)?;
         let points: [f32; 4] = serde_json::from_value(item["bbox_pt"].clone())?;
         assert_eq!(points, [u, v, width, b].map(|n| n as f32));
@@ -324,7 +325,7 @@ fn overlay_100_planted_pdfs() -> Result {
             worst = worst.max(got.abs_diff(points * 2));
             assert!(worst <= 2, "case {i} got {actual:?} for {expected:?} pt");
         }
-        let image = work.png("out.png")?;
+        let image = work.png(&png)?;
         border(&image, actual, [255, 0, 0, 255]);
         let label = image
             .data
