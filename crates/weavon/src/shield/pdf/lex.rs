@@ -58,7 +58,8 @@ pub(super) enum Token<'a> {
     Keyword(&'a str),
 }
 
-/// The most collection items and comments that one lexer keeps.
+/// The collection items and the comments that a new lexer can keep. The
+/// caller can give the lexer a different limit in `items_left`.
 pub(super) const MAX_ITEMS: usize = 1 << 19;
 
 /// A comment and the offset of its first byte after `%`.
@@ -72,7 +73,8 @@ pub(super) struct Lexer<'a> {
     /// Tells if an array or a dictionary nests deeper than `max_depth`, so
     /// the lexer read it as `null`.
     pub(super) too_deep: bool,
-    /// The furthest offset that the lexer read to find the end of an object.
+    /// The offset after the words that the last [`Lexer::object`] call read
+    /// to tell a number from a reference, or a dictionary from a stream.
     pub(super) reached: usize,
     /// The collection items and the comments that the lexer can still keep.
     pub(super) items_left: usize,
@@ -135,6 +137,20 @@ impl<'a> Lexer<'a> {
                 }
             } else {
                 break;
+            }
+        }
+    }
+
+    /// Reads to the end and keeps only the comments.
+    pub(super) fn skip_to_end(&mut self) {
+        loop {
+            self.skip_white();
+            match self.peek() {
+                None => break,
+                Some(byte) => self.at += 1 + usize::from(byte == b'\\'),
+            }
+            if self.bytes.get(self.at - 1) == Some(&b'(') {
+                self.literal();
             }
         }
     }

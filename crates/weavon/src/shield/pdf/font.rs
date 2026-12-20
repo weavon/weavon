@@ -28,6 +28,9 @@ const MAX_EXCESS_TEXT: usize = 16 << 20;
 
 const FREE_ENTRY_TEXT: usize = 4;
 
+/// The fewest codes without text that can hide a word.
+const MIN_UNMAPPED: usize = 8;
+
 #[derive(Debug, Clone, Default)]
 pub(super) struct Font {
     pub(super) wide: bool,
@@ -61,6 +64,9 @@ impl Font {
         for code in self.codes(bytes) {
             match self.map.get(&code) {
                 Some(text) => {
+                    if entries.unmapped < MIN_UNMAPPED {
+                        entries.unmapped /= 2;
+                    }
                     let excess = entries.excess_text + text.len().saturating_sub(FREE_ENTRY_TEXT);
                     if excess > MAX_EXCESS_TEXT {
                         entries.full = true;
@@ -70,7 +76,11 @@ impl Font {
                     }
                 }
                 None if self.wide && self.unicode_codes => out.extend(char::from_u32(code)),
-                None if self.wide => {}
+                None if self.wide => {
+                    // One code many times is a leader line, not a text.
+                    entries.unmapped += usize::from(entries.last_unmapped != Some(code));
+                    entries.last_unmapped = Some(code);
+                }
                 None => out.push(crate::shield::windows_1252(u8::try_from(code).unwrap_or(0))),
             }
             let Some(total) = advance else { continue };
@@ -97,6 +107,11 @@ pub(super) struct Entries {
     excess_text: usize,
     full: bool,
     capped: bool,
+    /// The codes without text that came one after the other. Each code with
+    /// text halves the count, so a symbol here and there does not add up.
+    unmapped: usize,
+    last_unmapped: Option<u32>,
+    unread: bool,
 }
 
 impl Entries {
@@ -104,6 +119,10 @@ impl Entries {
         if self.full && !self.capped {
             self.capped = true;
             sink.note(site, super::Message::FontLimit);
+        }
+        if self.unmapped >= MIN_UNMAPPED && !self.unread {
+            self.unread = true;
+            sink.note(site, super::Message::UnmappedText);
         }
     }
 }
