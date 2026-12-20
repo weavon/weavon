@@ -354,11 +354,11 @@ impl Tool {
     }
 
     fn description(&self) -> &'static str {
-        #[cfg(feature = "office-edit")]
-        if self.name == "edit" {
-            return "Replace text of a UTF-8 or DOCX file in a copy. In a text file, a block needs expect_sha256 and analysis_id. In-place edits need expect_sha256. Use dry_run to preview.";
-        }
-        crate::cold_text::lookup(crate::cold_text::MCP_TOOLS, self.name).unwrap_or_default()
+        let key = match self.name {
+            "edit" if cfg!(feature = "office-edit") => "edit:office-edit",
+            name => name,
+        };
+        crate::cold_text::lookup(crate::cold_text::MCP_TOOLS, key).unwrap_or_default()
     }
 
     fn json(&self, version: ProtocolVersion) -> String {
@@ -792,7 +792,7 @@ mod tests {
     fn each_tool_has_a_description_and_annotations() {
         let server = McpServer::new(McpConfig::default()).unwrap();
         let cold = crate::cold_text::get(crate::cold_text::MCP_TOOLS);
-        assert_eq!(cold.lines().count(), TOOLS.len());
+        assert_eq!(cold.lines().count(), TOOLS.len() + 1);
         let reply = session(&server, "2025-03-26", &[list_request()]).remove(0);
         let tools = reply["result"]["tools"].as_array().unwrap();
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
