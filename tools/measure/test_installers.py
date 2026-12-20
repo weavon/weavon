@@ -34,6 +34,7 @@ TAG = "v0.1.0"
 FAKE_WEAVON = b"#!/bin/sh\necho 'weavon 0.1.0'\n"
 OTHER_PANDOC = b"#!/bin/sh\necho 'pandoc 3.13'\n"
 UNIX_TARGET = "x86_64-unknown-linux-gnu"
+SHELLS = [name for name in ("sh", "bash", "dash", "zsh") if shutil.which(name)]
 FAKE_WGET = r"""#!/bin/sh
 show=0 secure=0 out="" url=""
 while [ "$#" -gt 0 ]; do
@@ -178,8 +179,9 @@ class InstallShTest(unittest.TestCase):
         self.server.close()
         shutil.rmtree(self.temp, ignore_errors=True)
 
-    def run_installer(self, *args, target=UNIX_TARGET, extra=None, piped=None, set_version_and_dir=True, cwd=None):
-        """Runs install.sh, or pipes the text `piped` into sh as `curl | sh` does."""
+    def run_installer(self, *args, target=UNIX_TARGET, extra=None, piped=None, set_version_and_dir=True, cwd=None,
+                      shell="sh"):
+        """Runs install.sh, or pipes the text `piped` into the shell as `curl | sh` does."""
         env = {
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
             "HOME": str(self.home),
@@ -193,7 +195,7 @@ class InstallShTest(unittest.TestCase):
         env = {name: value for name, value in env.items() if value is not None}
         script = [str(INSTALL_SH)] if piped is None else ["-s", "--"]
         options = ["--version", TAG, "--dir", str(self.bin)] if set_version_and_dir else []
-        return subprocess.run(["sh", *script, *options, *args],
+        return subprocess.run([shell, *script, *options, *args],
                               env=env, capture_output=True, text=True, check=False, timeout=60,
                               input=piped, cwd=cwd)
 
@@ -236,6 +238,37 @@ class InstallShTest(unittest.TestCase):
         result = self.run_installer(piped="".join(lines))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assert_weavon_runs(self.bin / "weavon")
+
+    def test_each_shell_installs_and_uninstalls(self):
+        write_release(self.release, UNIX_TARGET)
+        zshrc = self.home / ".zshrc"
+        for shell in SHELLS:
+            for piped in (None, INSTALL_SH.read_text(encoding="utf-8")):
+                with self.subTest(shell=shell, piped=piped is not None):
+                    installed = self.run_installer("--as-pandoc", shell=shell, piped=piped)
+                    self.assertEqual(installed.returncode, 0, installed.stderr)
+                    self.assert_weavon_runs(self.bin / "pandoc")
+                    self.assertEqual(zshrc.read_text(), f'# Added by weavon installer\nexport PATH="{self.bin}:$PATH"\n')
+                    removed = self.run_installer("--uninstall", shell=shell, piped=piped)
+                    self.assertEqual(removed.returncode, 0, removed.stderr)
+                    self.assertEqual(list(self.bin.iterdir()), [])
+                    self.assertEqual(zshrc.read_text(), "")
+
+    def test_each_shell_installs_on_a_linux_system_with_an_unknown_ldd(self):
+        for libc in ("gnu", "musl"):
+            write_release(self.release, f"x86_64-unknown-linux-{libc}")
+        tools = self.temp / "tools"
+        tools.mkdir()
+        (tools / "uname").write_text('#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo x86_64 ;; *) exit 1 ;; esac\n')
+        (tools / "ldd").write_text("#!/bin/sh\necho unknown\n")
+        for tool in tools.iterdir():
+            tool.chmod(0o755)
+        for shell in SHELLS:
+            with self.subTest(shell=shell):
+                result = self.run_installer(target=None, shell=shell,
+                                            extra={"PATH": f"{tools}:{os.environ.get('PATH', '/usr/bin:/bin')}"})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assert_weavon_runs(self.bin / "weavon")
 
     def test_fresh_install_detects_the_target_and_verifies_the_binary(self):
         target = host_target()
@@ -618,7 +651,8 @@ class InstallShTest(unittest.TestCase):
         start = self.temp.resolve() / "start"
         start.mkdir()
         for folder, absolute in (("./mybin", start / "mybin"), ("mybin", start / "mybin"), ("a/b", start / "a" / "b"),
-                                 (".", start), ("-x", start / "-x"), ("../up", f"{start}/../up")):
+                                 (".", start), ("./", start), ("-x", start / "-x"), ("..", start.parent), ("../up", start.parent / "up"),
+                                 ("a/./b//../c/", start / "a" / "c")):
             with self.subTest(folder=folder):
                 zshrc = self.home / ".zshrc"
                 installed = self.run_installer("--version", TAG, "--dir", folder, set_version_and_dir=False, cwd=start)
@@ -628,25 +662,56 @@ class InstallShTest(unittest.TestCase):
                                        env={"HOME": str(self.home), "PATH": "/usr/bin:/bin"},
                                        capture_output=True, text=True, check=False, timeout=30)
                 self.assertTrue(found.stdout.startswith("weavon "), found.stderr)
+                again = self.run_installer("--version", TAG, "--dir", f"{absolute}/", set_version_and_dir=False)
+                self.assertIn("already adds", again.stdout, again.stderr)
                 removed = self.run_installer("--uninstall", "--dir", str(absolute), set_version_and_dir=False)
                 self.assertEqual(removed.returncode, 0, removed.stderr)
                 self.assertFalse(Path(absolute, "weavon").exists())
                 self.assertEqual(zshrc.read_text(), "")
                 zshrc.unlink()
 
+    def test_a_relative_folder_next_to_the_current_folder_stays_when_the_current_folder_goes(self):
+        write_release(self.release, UNIX_TARGET)
+        parent = self.temp.resolve()
+        start = parent / "start"
+        start.mkdir()
+        installed = self.run_installer("--version", TAG, "--dir", "../up", set_version_and_dir=False, cwd=start)
+        self.assertEqual(installed.returncode, 0, installed.stderr)
+        start.rmdir()
+        found = subprocess.run(["sh", "-c", '. "$HOME/.zshrc" && command -v weavon'],
+                               env={"HOME": str(self.home), "PATH": "/usr/bin:/bin"},
+                               capture_output=True, text=True, check=False, timeout=30)
+        self.assertEqual(found.stdout, f"{parent}/up/weavon\n")
+
+    def test_a_relative_folder_in_the_root_folder_has_one_slash(self):
+        relative = self.temp.resolve().relative_to("/")
+        for folder, absolute in ((f"./{relative}", f"/{relative}"), (f"../{relative}", f"/{relative}"), (f"//{relative}//", f"/{relative}")):
+            with self.subTest(folder=folder):
+                result = self.run_installer("--uninstall", "--dir", folder, set_version_and_dir=False, cwd="/")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, f"weavon: nothing to remove in {absolute}\n")
+
+    def test_uninstall_removes_the_path_line_of_an_older_installer(self):
+        zshrc = self.home / ".zshrc"
+        for folder in (f"{self.bin}/", "./mybin"):
+            with self.subTest(folder=folder):
+                zshrc.write_text(f'# Added by weavon installer\nexport PATH="{folder}:$PATH"\n')
+                result = self.run_installer("--uninstall", "--dir", folder, set_version_and_dir=False, cwd=self.temp)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(zshrc.read_text(), "")
+
     def test_a_relative_folder_needs_a_current_folder(self):
         write_release(self.release, UNIX_TARGET)
         gone = self.temp / "gone"
-        for name in ("sh", "bash", "dash"):
-            if shutil.which(name):
-                with self.subTest(shell=name):
-                    gone.mkdir()
-                    result = subprocess.run(
-                        [name, "-c", 'cd "$1" && rmdir "$1" && exec env -u PWD "$2" "$3" --uninstall --dir ./x', name, gone, name, INSTALL_SH],
-                        env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(self.home)},
-                        capture_output=True, text=True, check=False, timeout=30)
-                    self.assertEqual(result.returncode, 1, result.stdout)
-                    self.assertIn("the current folder does not exist", result.stderr)
+        for name in SHELLS:
+            with self.subTest(shell=name):
+                gone.mkdir()
+                result = subprocess.run(
+                    [name, "-c", 'cd "$1" && rmdir "$1" && exec env -u PWD "$2" "$3" --uninstall --dir ./x', name, gone, name, INSTALL_SH],
+                    env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(self.home)},
+                    capture_output=True, text=True, check=False, timeout=30)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("the current folder does not exist", result.stderr)
 
     def test_help_and_bad_options(self):
         result = subprocess.run(["sh", str(INSTALL_SH), "--help"], capture_output=True,
