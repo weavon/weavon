@@ -10,7 +10,12 @@ pub(crate) fn scan(sink: &mut Sink<'_>, text: &str, base: &Site) {
     let code = code_ranges(text, metadata_end(text).unwrap_or(0));
     for &(start, end) in &code {
         if let Some(code_text) = text.get(start..end) {
-            sink.code_text(&base.sub(start, end), code_text);
+            let site = base.sub(start, end);
+            if !code_text.ends_with('\n') && is_paragraph(text, start, end) {
+                sink.visible_text(&site, code_text);
+            } else {
+                sink.code_text(&site, code_text);
+            }
         }
     }
     let masked = mask(text, &code);
@@ -25,6 +30,16 @@ pub(crate) fn scan(sink: &mut Sink<'_>, text: &str, base: &Site) {
     links(sink, &masked, base, &mut hidden);
     let rest = mask(&masked, &hidden);
     html::scan(sink, &rest, html::Mode::Markdown, None, base);
+}
+
+/// Tells if blank lines, or the ends of the text, are around a range.
+fn is_paragraph(text: &str, start: usize, end: usize) -> bool {
+    let before = text.get(..start).unwrap_or("");
+    let after = text.get(end..).unwrap_or("");
+    let (above, below) = (before.trim_end().len(), after.trim_start().len());
+    let blank = |gap: Option<&str>| gap.unwrap_or("").matches('\n').count() > 1;
+    (above == 0 || blank(before.get(above..)))
+        && (below == 0 || blank(after.get(..after.len() - below)))
 }
 
 pub(super) fn text(

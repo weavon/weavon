@@ -2,6 +2,7 @@ use crate::shield::rules::{self, Rule};
 use crate::shield::{ShieldSeverity, Sink, Site};
 
 use super::css::{Paint, Sheet};
+use super::css_syntax::unescape_css;
 use super::{VisibleBlock, Words, check_url, decode_entities, hidden_entities, markdown};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -272,6 +273,15 @@ struct Hidden {
     decoded: bool,
 }
 
+/// Adjacent comments, with only white space between them.
+#[derive(Default)]
+struct Comments {
+    start: usize,
+    end: usize,
+    bodies: Vec<String>,
+    found: bool,
+}
+
 const MAX_DEPTH: usize = 512;
 
 const TOO_DEEP: &str = "The elements nest more than 512 levels deep, so the scan did not read the style of the deeper elements.";
@@ -285,6 +295,7 @@ struct Walker<'s, 'o, 'b> {
     stack: Vec<Frame>,
     hidden: Option<Hidden>,
     closed: Option<Hidden>,
+    comments: Comments,
     block: VisibleBlock,
     script: bool,
     too_deep: bool,
@@ -307,6 +318,7 @@ pub(crate) fn scan(
         stack: Vec::new(),
         hidden: None,
         closed: None,
+        comments: Comments::default(),
         block: VisibleBlock::default(),
         script: false,
         too_deep: false,
@@ -323,24 +335,57 @@ pub(crate) fn scan(
             Step::Done => break,
         }
     }
+    walker.send_comments();
     walker.close_hidden();
     walker.flush();
 }
 
 impl Walker<'_, '_, '_> {
     fn token(&mut self, token: Token<'_>) {
+        match &token {
+            Token::Comment { .. } => {}
+            Token::Text { raw, .. } if raw.trim().is_empty() => {}
+            _ => self.send_comments(),
+        }
         match token {
-            Token::Comment { start, end, body } => {
-                let rule = match self.mode {
-                    Mode::Html => rules::HTML_COMMENT,
-                    Mode::Markdown => rules::MD_HIDDEN,
-                };
-                self.check_hidden(rule, start, end, body);
-            }
+            Token::Comment { start, end, body } => self.comment(start, end, body),
             Token::Text { start, raw } => self.text(start, raw),
             Token::End { name } => self.end(&name),
             Token::Start(tag) => self.start(&tag),
         }
+    }
+
+    fn comment(&mut self, start: usize, end: usize, body: &str) {
+        let found = self.check_comment(start, end, body);
+        let comments = &mut self.comments;
+        if comments.bodies.is_empty() {
+            comments.start = start;
+        }
+        comments.end = end;
+        comments.found |= found;
+        comments.bodies.push(body.trim().to_owned());
+    }
+
+    /// Reads adjacent comments as one text, as words and as parts of words,
+    /// when no comment alone gave a finding.
+    fn send_comments(&mut self) {
+        let comments = std::mem::take(&mut self.comments);
+        if comments.bodies.len() > 1 && !comments.found {
+            let (start, end) = (comments.start, comments.end);
+            let _ = self.check_comment(start, end, &comments.bodies.join(" "))
+                || self.check_comment(start, end, &comments.bodies.concat());
+        }
+    }
+
+    /// Returns `true` when the comment gave a finding.
+    fn check_comment(&mut self, start: usize, end: usize, body: &str) -> bool {
+        let rule = match self.mode {
+            Mode::Html => rules::HTML_COMMENT,
+            Mode::Markdown => rules::MD_HIDDEN,
+        };
+        let before = self.sink.findings.len();
+        self.check_hidden(rule, start, end, body);
+        self.sink.findings.len() != before
     }
 
     fn check_hidden(&mut self, rule: Rule, start: usize, end: usize, raw: &str) {
@@ -356,7 +401,12 @@ impl Walker<'_, '_, '_> {
                 }
                 Some(rules::HTML_HIDDEN)
             }
-            Some("style" | "xmp") => Some(rules::HTML_HIDDEN),
+            Some("style") => {
+                let css = unescape_css(raw);
+                self.check_hidden(rules::HTML_HIDDEN, start, start + raw.len(), &css);
+                return;
+            }
+            Some("xmp") => Some(rules::HTML_HIDDEN),
             Some("title") => Some(rules::HTML_META),
             _ => None,
         };

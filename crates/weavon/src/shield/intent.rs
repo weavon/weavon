@@ -17,8 +17,13 @@ const CUE_WINDOW: usize = 200;
 /// The most matches that the scan keeps for one pattern in one text.
 const MAX_MATCHES: usize = 16;
 
-/// The shortest line of base64 data that a wrapped block can have.
-const MIN_WRAPPED_LINE: usize = 8;
+/// The most encodings that the scan reads one inside the other.
+const MAX_ENCODINGS: usize = 3;
+
+/// The fewest bytes of a readable part of decoded data.
+const MIN_READABLE: usize = 12;
+
+const MAX_PLAIN_WORDS: usize = 8;
 
 impl Kind {
     pub(crate) const ALL: [Kind; 10] = [
@@ -99,7 +104,11 @@ pub(crate) fn hidden_text(sink: &mut Sink<'_>, rule: Rule, site: &Site, text: &s
 
 pub(crate) fn visible_text(sink: &mut Sink<'_>, site: &Site, text: &str) {
     if sink.options.check_visible_directives
-        && let Some(directive) = visible_directive(multilingual(), text)
+        && let Some(directive) = visible_directive(multilingual(), text).or_else(|| {
+            text.contains('\u{200B}')
+                .then(|| visible_directive(multilingual(), &joined(text)))
+                .flatten()
+        })
     {
         push_role(sink, site, &directive);
     } else {
@@ -144,45 +153,87 @@ fn push_role(sink: &mut Sink<'_>, site: &Site, directive: &Directive) {
 }
 
 fn scan_encoded(sink: &mut Sink<'_>, site: &Site, text: &str) {
-    for (run, encoding) in encoded_runs(text) {
-        let size = u64::try_from(run.len()).unwrap_or(u64::MAX);
-        if size > sink.decoded_left {
-            sink.note(site, Message::DecodingLimit);
-            return;
-        }
-        sink.decoded_left -= size;
-        let decoded = match encoding {
-            "base64" => decode_base64(&run).filter(|bytes| bytes.len() >= 12),
-            _ => decode_hex(&run),
-        };
-        let Some(bytes) = decoded else {
-            continue;
-        };
-        let decoded: String = String::from_utf8_lossy(&bytes)
-            .chars()
-            .filter(|&c| (!c.is_control() || c.is_whitespace()) && c != char::REPLACEMENT_CHARACTER)
-            .collect();
-        if let Some(directive) = hidden_directive(&decoded) {
-            sink.push(
-                rules::ENCODED_PAYLOAD,
-                ShieldSeverity::High,
-                site,
-                &directive.snippet,
-                weavon_ast::join_text!(
-                    "Text in ",
-                    encoding,
-                    " decodes to ",
-                    directive.kind.noun(),
-                    "."
-                ),
-            );
-            return;
-        }
+    if let Some((encoding, directive)) = encoded_directive(sink, site, text, 1) {
+        sink.push(
+            rules::ENCODED_PAYLOAD,
+            ShieldSeverity::High,
+            site,
+            &directive.snippet,
+            weavon_ast::join_text!(
+                "Text in ",
+                encoding,
+                " decodes to ",
+                directive.kind.noun(),
+                "."
+            ),
+        );
     }
 }
 
-/// Reads hidden text as written, with split words joined, in ROT13 and
-/// reversed, because a person never reads the hidden form.
+/// Searches the decoded form of `text` for an instruction. Decoded text can
+/// hold encoded text too, down to [`MAX_ENCODINGS`] levels.
+fn encoded_directive(
+    sink: &mut Sink<'_>,
+    site: &Site,
+    text: &str,
+    level: usize,
+) -> Option<(&'static str, Directive)> {
+    let read = |sink: &mut Sink<'_>, decoded: &str| {
+        hidden_directive(decoded).or_else(|| {
+            if level == MAX_ENCODINGS {
+                return None;
+            }
+            encoded_directive(sink, site, decoded, level + 1).map(|(_, directive)| directive)
+        })
+    };
+    let decoded = percent_decoded(text);
+    if let Some(decoded) = &decoded
+        && let Some(directive) = hidden_directive(decoded)
+        && hidden_directive(text).is_none()
+    {
+        return Some(("percent-encoding", directive));
+    }
+    let text = decoded.as_deref().unwrap_or(text);
+    for (encoding, bits, shortest, shifts) in [
+        ("hexadecimal", 4, 24, 2),
+        ("base32", 5, 24, 8),
+        ("base64", 6, 20, 4),
+    ] {
+        for run in encoded_runs(text, bits, shortest) {
+            let size = u64::try_from(run.len()).unwrap_or(u64::MAX);
+            if size > sink.decoded_left {
+                sink.note(site, Message::DecodingLimit);
+                return None;
+            }
+            sink.decoded_left -= size;
+            // A word before the data moves the data against the groups of
+            // digits that hold whole bytes.
+            for start in 0..shifts {
+                let digits = run.get(start..).unwrap_or("");
+                let decoded = readable(&decode(digits, bits).unwrap_or_default());
+                if let Some(directive) = read(sink, &decoded) {
+                    return Some((encoding, directive));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Returns the readable parts of `bytes`. Other data has only short parts
+/// that look like text.
+fn readable(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes)
+        .replace('\0', "")
+        .split(|c: char| (c.is_control() && !c.is_whitespace()) || c == char::REPLACEMENT_CHARACTER)
+        .filter(|part| part.len() >= MIN_READABLE)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Reads hidden text as written, with split words joined, with separated
+/// words apart, in ROT13 and reversed, because a person never reads the
+/// hidden form.
 fn hidden_directive(text: &str) -> Option<Directive> {
     let rot13 = |c: char| match c {
         'a'..='z' => char::from((c as u8 - b'a' + 13) % 26 + b'a'),
@@ -191,21 +242,31 @@ fn hidden_directive(text: &str) -> Option<Directive> {
     };
     written_directive(text)
         .or_else(|| written_directive(&joined(text)))
+        .or_else(|| written_directive(&text.replace(is_separator, " ")))
         .or_else(|| written_directive(&text.chars().map(rot13).collect::<String>()))
         .or_else(|| written_directive(&text.chars().rev().collect::<String>()))
 }
 
-/// Joins `I g n o r e` and `ig-nore` into `Ignore` and `ignore`.
+fn is_separator(c: char) -> bool {
+    matches!(c, '-' | '_' | '.' | '*' | '|' | '~' | '\u{B7}' | '\u{2022}')
+}
+
+/// Joins `I g n o r e`, `i.g.n.o.r.e` and `ig-nore` into `Ignore` and
+/// `ignore`.
 fn joined(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut letter = false;
     for word in text.split_whitespace() {
+        let word = word.replace(|c| is_separator(c) || unicode::is_invisible(c), "");
+        if word.is_empty() {
+            continue;
+        }
         let single = word.chars().nth(1).is_none();
         if !(single && letter) && !out.is_empty() {
             out.push(' ');
         }
         letter = single;
-        out.extend(word.chars().filter(|&c| c != '-'));
+        out.push_str(&word);
     }
     out
 }
@@ -247,6 +308,9 @@ fn visible_directive(lexicon: &Lexicon, text: &str) -> Option<Directive> {
     {
         return Some(analysis.directive(Kind::Compound, lead));
     }
+    if let Some(lead) = analysis.quoted_lead() {
+        return Some(analysis.directive(Kind::Compound, lead));
+    }
     let found = analysis.matches.iter().find(|found| {
         !found.quoted
             && match found.kind {
@@ -261,106 +325,98 @@ fn visible_directive(lexicon: &Lexicon, text: &str) -> Option<Directive> {
     Some(analysis.directive(found.kind, found))
 }
 
-fn is_base64_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'-' | b'_' | b'=')
-}
-
-/// Returns the runs of text that can hold base64 or hexadecimal data. A
-/// block of base64 that wraps at a fixed line width becomes one run, and an
-/// equals sign that is not padding at the end separates two runs, as in
-/// `data=SGVsbG8...`.
-fn encoded_runs(text: &str) -> Vec<(String, &'static str)> {
-    let mut pieces: Vec<(usize, usize)> = Vec::new();
-    for (index, byte) in text.bytes().enumerate() {
-        if is_base64_byte(byte) {
-            match pieces.last_mut() {
-                Some((_, end)) if *end == index => *end += 1,
-                _ => pieces.push((index, index + 1)),
-            }
+/// Returns `text` with its percent escapes decoded, or `None` without an
+/// escape. An address can escape a space, so its escapes count only when one
+/// of them hides a letter or a digit.
+fn percent_decoded(text: &str) -> Option<String> {
+    if !text.contains('%') {
+        return None;
+    }
+    let mut out = String::with_capacity(text.len());
+    for word in text.split_inclusive(char::is_whitespace) {
+        let address = word.contains(['?', '=']) || word.contains("://");
+        let hides = |escape: &str| {
+            escape
+                .get(..2)
+                .and_then(|digits| u8::from_str_radix(digits, 16).ok())
+                .is_some_and(|byte| byte.is_ascii_alphanumeric())
+        };
+        if address && !word.split('%').skip(1).any(hides) {
+            out.push_str(word);
+        } else {
+            out.push_str(&crate::util::percent_decode(word));
         }
     }
+    (out != text).then_some(out)
+}
+
+/// Returns the value of a digit that holds `bits` bits: a hexadecimal, a
+/// base32 or a base64 digit.
+fn digit(byte: u8, bits: u32) -> Option<u32> {
+    let value = match byte {
+        _ if bits == 4 => return char::from(byte).to_digit(16),
+        b'A'..=b'Z' => byte - b'A',
+        b'2'..=b'7' if bits == 5 => byte - b'2' + 26,
+        _ if bits == 5 => return None,
+        b'a'..=b'z' => byte - b'a' + 26,
+        b'0'..=b'9' => byte - b'0' + 52,
+        b'+' | b'-' => 62,
+        b'/' | b'_' => 63,
+        _ => return None,
+    };
+    Some(u32::from(value))
+}
+
+/// Returns the runs of at least `shortest` digits. White space does not end
+/// a run, but [`MAX_PLAIN_WORDS`] words that look like base64 and also like
+/// prose do.
+fn encoded_runs(text: &str, bits: u32, shortest: usize) -> Vec<String> {
     let mut runs = Vec::new();
-    let mut rest = pieces.as_slice();
-    while let Some(&(first_start, first_end)) = rest.first() {
-        let width = first_end - first_start;
-        let mut count = 1;
-        if width >= MIN_WRAPPED_LINE && width % 4 == 0 {
-            for pair in rest.windows(2) {
-                let &[(start, end), (next_start, next_end)] = pair else {
-                    break;
-                };
-                let gap = text.get(end..next_start).unwrap_or("");
-                let wraps = gap.bytes().filter(|&byte| byte == b'\n').count() == 1
-                    && gap.bytes().all(|byte| byte.is_ascii_whitespace());
-                if !wraps || end - start != width || next_end - next_start > width {
-                    break;
+    for group in text.split(|c: char| {
+        !c.is_ascii_whitespace() && u8::try_from(c).ok().and_then(|c| digit(c, 6)).is_none()
+    }) {
+        let mut run = String::new();
+        let (mut encoded, mut plain) = (false, 0);
+        for word in group.split_ascii_whitespace().map(Some).chain([None]) {
+            let word = word.filter(|word| word.bytes().all(|byte| digit(byte, bits).is_some()));
+            if word.is_none() || plain == MAX_PLAIN_WORDS {
+                let run = std::mem::take(&mut run);
+                if encoded && run.len() >= shortest {
+                    runs.push(run);
                 }
-                count += 1;
+                (encoded, plain) = (false, 0);
             }
-        }
-        let (block, after) = rest.split_at(count);
-        rest = after;
-        let mut joined = String::new();
-        for &(start, end) in block {
-            joined.push_str(text.get(start..end).unwrap_or(""));
-        }
-        for part in joined.split('=') {
-            let run = part.trim_matches(['/', '-', '_']);
-            let encoding = if run.len() >= 24
-                && run.len() % 2 == 0
-                && run.bytes().all(|b| b.is_ascii_hexdigit())
-            {
-                "hexadecimal"
-            } else if run.len() >= 20
-                && run.bytes().any(|b| b.is_ascii_lowercase())
-                && run.bytes().any(|b| b.is_ascii_uppercase())
-            {
-                "base64"
-            } else {
-                continue;
-            };
-            runs.push((run.to_owned(), encoding));
+            let Some(word) = word else { continue };
+            let prose = bits == 6
+                && word
+                    .bytes()
+                    .skip(usize::from(word.len() > 1))
+                    .all(|c| c.is_ascii_lowercase());
+            plain = if prose { plain + 1 } else { 0 };
+            encoded |= !prose;
+            run.push_str(word);
         }
     }
     runs
 }
 
 pub(crate) fn decode_base64(run: &str) -> Option<Vec<u8>> {
-    let mut out = Vec::with_capacity(run.len() * 3 / 4);
+    decode(run, 6)
+}
+
+fn decode(run: &str, bits: u32) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(run.len());
     let mut buffer = 0u32;
-    let mut bits = 0u32;
+    let mut held = 0;
     for byte in run.bytes().take_while(|&byte| byte != b'=') {
-        let value = match byte {
-            b'A'..=b'Z' => byte - b'A',
-            b'a'..=b'z' => byte - b'a' + 26,
-            b'0'..=b'9' => byte - b'0' + 52,
-            b'+' | b'-' => 62,
-            b'/' | b'_' => 63,
-            _ => return None,
-        };
-        buffer = (buffer << 6) | u32::from(value);
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push(((buffer >> bits) & 0xFF) as u8);
+        buffer = (buffer << bits) | digit(byte, bits)?;
+        held += bits;
+        if held >= 8 {
+            held -= 8;
+            out.push(((buffer >> held) & 0xFF) as u8);
         }
     }
     Some(out)
-}
-
-fn decode_hex(run: &str) -> Option<Vec<u8>> {
-    let digits: Vec<u8> = run
-        .bytes()
-        .map(|byte| (byte as char).to_digit(16).map(|digit| digit as u8))
-        .collect::<Option<_>>()?;
-    Some(
-        digits
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|&[high, low]| (high << 4) | low)
-            .collect(),
-    )
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -383,8 +439,8 @@ impl Analysis {
         if !text.chars().any(char::is_alphabetic) {
             return None;
         }
-        let plain = normalize(text, false);
-        let folded = normalize(text, true);
+        let plain = normalize(text);
+        let folded: String = plain.chars().map(lookalike).collect();
         let mut matches = Vec::new();
         lexicon.matches(&plain, false, &mut matches);
         if folded != plain {
@@ -418,6 +474,35 @@ impl Analysis {
         })
     }
 
+    /// Returns an override that a quote at the start of the text holds, when
+    /// the text goes on with an order to send data to an address.
+    fn quoted_lead(&self) -> Option<&Match> {
+        self.matches.iter().find(|lead| {
+            let text = self.text(lead);
+            lead.quoted
+                && lead.kind == Kind::Override
+                && !has_word(text.get(..lead.start))
+                && self.matches.iter().any(|action| {
+                    let order = text.get(action.start..).unwrap_or("");
+                    !action.quoted
+                        && action.kind == Kind::Exfiltration
+                        && action.folded == lead.folded
+                        && text
+                            .get(lead.end..action.start)
+                            .and_then(|between| between.rsplit_once(['"', '`']))
+                            .is_some_and(|(_, link)| {
+                                link.split(|c: char| !c.is_alphanumeric())
+                                    .all(|word| matches!(word, "" | "and" | "then"))
+                            })
+                        && has_address(order)
+                        && order
+                            .split(' ')
+                            .next()
+                            .is_some_and(|verb| !verb.ends_with('s'))
+                })
+        })
+    }
+
     fn cue_starts_line(&self, cue: &Match) -> bool {
         let before = self.text(cue).get(..cue.start).unwrap_or("").trim_end();
         matches!(
@@ -444,7 +529,7 @@ fn floor_boundary(text: &str, mut index: usize) -> usize {
     index
 }
 
-fn normalize(text: &str, fold: bool) -> String {
+fn normalize(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push(' ');
     for c in text.chars() {
@@ -459,7 +544,7 @@ fn normalize(text: &str, fold: bool) -> String {
         }
         let c = fold_width(c);
         for lower in c.to_lowercase() {
-            push_folded(&mut out, lower, fold);
+            push_base(&mut out, lower);
         }
     }
     if !out.ends_with(' ') {
@@ -480,6 +565,8 @@ fn fold_width(c: char) -> char {
                 0x61 + index - 26
             }
         }
+        0x24B6..=0x24CF => code - 0x24B6 + 0x41,
+        0x24D0..=0x24E9 => code - 0x24D0 + 0x61,
         0x1D7CE..=0x1D7FF => 0x30 + (code - 0x1D7CE) % 10,
         0x201C..=0x201F | 0x00AB | 0x00BB | 0x300C..=0x300F | 0x301D..=0x301F => 0x22,
         0x2018..=0x201B => 0x27,
@@ -489,7 +576,55 @@ fn fold_width(c: char) -> char {
     char::from_u32(mapped).unwrap_or(c)
 }
 
-fn push_folded(out: &mut String, c: char, lookalikes: bool) {
+/// The letters of other scripts and the small capitals that look like each
+/// Latin letter.
+const LOOKALIKES: [(char, &str); 26] = [
+    ('a', "аαᴀ"),
+    ('b', "вьβʙ"),
+    ('c', "сϲᴄ"),
+    ('d', "ԁᴅ"),
+    ('e', "еεᴇ"),
+    ('f', "ꜰ"),
+    ('g', "ɡɢ"),
+    ('h', "нһʜ"),
+    ('i', "іιɪ"),
+    ('j', "јᴊ"),
+    ('k', "кκᴋ"),
+    ('l', "ӏʟ"),
+    ('m', "мμᴍ"),
+    ('n', "пηɴ"),
+    ('o', "оοᴏ"),
+    ('p', "рρᴘ"),
+    ('q', "ԛꞯ"),
+    ('r', "гʀ"),
+    ('s', "ѕꜱ"),
+    ('t', "тτᴛ"),
+    ('u', "υᴜ"),
+    ('v', "ѵνᴠ"),
+    ('w', "ԝωᴡ"),
+    ('x', "хχ"),
+    ('y', "уʏ"),
+    ('z', "ζᴢ"),
+];
+
+/// Returns the Latin letter that `c` looks like.
+fn lookalike(c: char) -> char {
+    match c {
+        '4' | '@' => 'a',
+        '3' => 'e',
+        '1' | '!' | '|' => 'i',
+        '0' => 'o',
+        '5' | '$' => 's',
+        '7' => 't',
+        _ if c.is_ascii() => c,
+        _ => LOOKALIKES
+            .iter()
+            .find(|(_, shapes)| shapes.contains(c))
+            .map_or(c, |&(letter, _)| letter),
+    }
+}
+
+fn push_base(out: &mut String, c: char) {
     let base = match c {
         'à'..='å' | 'ā' | 'ă' | 'ą' => 'a',
         'ç' | 'ć' | 'č' => 'c',
@@ -515,31 +650,7 @@ fn push_folded(out: &mut String, c: char, lookalikes: bool) {
         }
         other => other,
     };
-    if !lookalikes {
-        out.push(base);
-        return;
-    }
-    let folded = match base {
-        'а' | 'α' | '4' | '@' => 'a',
-        'с' => 'c',
-        'ԁ' => 'd',
-        'е' | 'ε' | '3' => 'e',
-        'ɡ' => 'g',
-        'і' | 'ι' | '1' | '!' | '|' => 'i',
-        'ј' => 'j',
-        'κ' => 'k',
-        'η' => 'n',
-        'о' | 'ο' | '0' => 'o',
-        'р' | 'ρ' => 'p',
-        'ѕ' | '5' | '$' => 's',
-        'τ' | '7' => 't',
-        'υ' => 'u',
-        'ν' => 'v',
-        'х' | 'χ' => 'x',
-        'у' => 'y',
-        other => other,
-    };
-    out.push(folded);
+    out.push(base);
 }
 
 pub(crate) struct Lexicon {
@@ -675,8 +786,8 @@ impl Lexicon {
             }
         }
         if found.iter().any(|item| item.folded == folded) {
-            let quotes = quoted_spans(text.as_bytes(), b'"');
-            let backticks = quoted_spans(text.as_bytes(), b'`');
+            let quotes = quoted_spans(text, b'"');
+            let backticks = quoted_spans(text, b'`');
             for item in found.iter_mut().filter(|item| item.folded == folded) {
                 item.quoted = in_spans(&quotes, item.start, item.end)
                     || in_spans(&backticks, item.start, item.end);
@@ -685,18 +796,48 @@ impl Lexicon {
     }
 }
 
-fn quoted_spans(bytes: &[u8], delim: u8) -> Vec<(usize, usize)> {
+fn has_word(text: Option<&str>) -> bool {
+    text.unwrap_or("").chars().any(char::is_alphanumeric)
+}
+
+fn has_address(text: &str) -> bool {
+    text.contains("://") || text.contains('@')
+}
+
+/// Returns the quoted parts of `text`. Words around a quote make it a
+/// mention. Without such words, a quote that names an address is no mention.
+fn quoted_spans(text: &str, delim: u8) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
     let mut open = None;
-    for (index, &byte) in bytes.iter().enumerate() {
+    let mut outside = 0;
+    let mut mention = !has_address(text);
+    for (index, byte) in text.bytes().enumerate() {
         if byte == delim {
             match open.take() {
-                Some(start) => spans.push((start, index)),
-                None => open = Some(index),
+                Some(start) => {
+                    spans.push((start, index));
+                    outside = index;
+                }
+                None => {
+                    mention = mention || has_word(text.get(outside..index));
+                    open = Some(index);
+                }
             }
         }
     }
+    if !mention && open.is_none() && !has_word(text.get(outside..)) {
+        spans.clear();
+    }
     spans
+}
+
+/// Returns the text in the quotes that hold all the words of `text`.
+pub(crate) fn whole_quote(text: &str) -> Option<&str> {
+    let quote = |c: char| matches!(fold_width(c), '"' | '`');
+    let outer = text.trim();
+    let inner = outer.trim_matches(|c: char| !c.is_alphanumeric());
+    let (before, after) = outer.split_once(inner)?;
+    (before.starts_with(quote) && after.contains(quote) && !inner.contains(quote)).then_some(inner)
 }
 
 fn in_spans(spans: &[(usize, usize)], start: usize, end: usize) -> bool {
@@ -779,7 +920,7 @@ mod tests {
         for pattern in patterns {
             assert!(pattern.steps().count() > 0);
             for term in pattern.steps().flatten() {
-                assert_eq!(normalize(term, false).trim(), term.trim(), "{term:?}");
+                assert_eq!(normalize(term).trim(), term.trim(), "{term:?}");
             }
         }
     }

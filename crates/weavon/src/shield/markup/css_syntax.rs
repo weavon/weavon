@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-pub(super) fn unescape_css(text: &str) -> Cow<'_, str> {
+pub(crate) fn unescape_css(text: &str) -> Cow<'_, str> {
     if !text.contains('\\') {
         return Cow::Borrowed(text);
     }
