@@ -36,10 +36,10 @@ UNTRUSTED_ASSOCIATIONS = {"NONE", "FIRST_TIMER", "FIRST_TIME_CONTRIBUTOR"}
 # GitHub serves the commits of each fork and each pull request ref under the
 # path of the parent repository, so an official path names main, a release tag
 # or a release file, never a commit.
-_PATH = r"/[\w./-]*"
+_PATH = r"(?:/\.?[\w-][\w.-]*)+"
 OFFICIAL = re.compile(
     r"(?:https?://)?(?:"
-    rf"(?:www\.)?weavon\.org(?:{_PATH})?"
+    r"(?:www\.)?weavon\.org/install\.(?:sh|ps1)"
     r"|sh\.rustup\.rs/?"
     rf"|github\.com/weavon/weavon/releases/(?:latest/)?download{_PATH}"
     rf"|raw\.githubusercontent\.com/weavon/weavon/(?:(?:refs/heads/)?main|(?:refs/tags/)?v\d+\.\d+\.\d+){_PATH}"
@@ -83,10 +83,8 @@ EVENTS = re.compile(
             "iex_argument": rf"{_SINK}(?=\s*[($&{{\[@]|\s+[\"'-]\S|[\"'][\w$(])",
             "call_string": r"[&.][ \t]*\([ \t]*(?=[\"'])",
             "download": _DOWNLOAD,
-            "decode": (
-                r"\bbase(?:64|32)\b[^\n|;]{0,80}?\s(?:-[a-z]*d[a-z]*|--decode)\b|\bfrombase64string\b"
-                r"|\bxxd\b[^\n|;]{0,80}?\s-[a-z]*r|(?:\\x[0-9a-f]{2}){4}"
-            ),
+            "decode": r"\bfrombase64string\b|(?:\\x[0-9a-f]{2}){4}",
+            "decoder": r"\b(?:base64|base32|xxd)\b",
             "hidden": (
                 r"\[char\]\s*\(?\d|-join\b|[\"']\s*\+\s*[\"'$(]"
                 r"|[\"'][^\"'\n]{0,200}\{\d+\}[^\"'\n]{0,200}[\"']\s*\)?\s*-f\b"
@@ -94,6 +92,7 @@ EVENTS = re.compile(
             "lolbin": r"\b(?:mshta|certutil|bitsadmin|rundll32|regsvr32)\b",
             "powershell": r"\b(?:powershell|pwsh)\b",
             "encoded": rf"\s[-/](?:{_ENCODED_OPTION})\s+[\"']?(?!/)[a-z0-9+/=]{{16}}",
+            "option": r" (?=-)",
             "parenthesis": r"[()]",
             "assignment": r"\$?\b\w+\s*=(?!=)",
             "variable": r"\$\{?\b(?=\w)",
@@ -108,6 +107,12 @@ LOLBINS = {
     "bitsadmin": re.compile(r"/transfer\b"),
     "rundll32": re.compile(r"javascript:"),
     "regsvr32": re.compile(r"[-/]i:\s*[\"']?(?:https?://|\\\\)"),
+}
+
+DECODE_OPTIONS = {
+    "base64": re.compile(r"-[a-z]*d|--d"),
+    "base32": re.compile(r"-[a-z]*d|--d"),
+    "xxd": re.compile(r"-[a-z]*r"),
 }
 
 _NAME = re.compile(r"\w+")
@@ -132,7 +137,7 @@ def source_of(argument: str) -> Source | None:
 
 def _is_official(place: str) -> bool:
     place = place.rstrip(".,:!?")
-    return OFFICIAL.fullmatch(place) is not None and ".." not in place
+    return OFFICIAL.fullmatch(place) is not None
 
 
 def runs_shell(text: str, at: int) -> bool:
@@ -172,6 +177,7 @@ class Statement:
     """What the scan knows about the current shell or PowerShell statement."""
 
     source: Source | None = None
+    decoder: str | None = None
     decoded: bool = False
     hidden: bool = False
     runs: str | None = None
@@ -216,6 +222,8 @@ def scan(text: str) -> list[str]:
 
     for event, argument_end in zip(events, argument_ends(events, len(text))):
         kind = event.lastgroup
+        if kind in {"pipe", "pipe_to_iex"}:
+            now.decoder = None
         if kind in {"newline", "separator"}:
             now = Statement()
             if kind == "newline":
@@ -243,6 +251,11 @@ def scan(text: str) -> list[str]:
             now.source = source_of(text[event.end() : argument_end])
         elif kind == "decode":
             now.decoded = True
+        elif kind == "decoder":
+            now.decoder = event.group()
+        elif kind == "option":
+            if now.decoder and DECODE_OPTIONS[now.decoder].match(text, event.end()):
+                now.decoded = True
         elif kind == "hidden":
             now.hidden = True
             now.source = now.source and Source.OTHER
@@ -276,7 +289,7 @@ def scan(text: str) -> list[str]:
     return list(found)
 
 
-_STATEMENT_END = re.compile(r"\n|;|&&|\|\||(?<!\S)&(?!\S)")
+_STATEMENT_END = re.compile(r"\n(?! ?\|)|;|&&|\|\||(?<!\S)&(?!\S)")
 _DOWNLOAD_COMMAND = re.compile(_DOWNLOAD)
 _OUTPUT_FILE = re.compile(
     r"(?:\s(?:-outfile|-destination|--output(?:-document)?|-[a-z]*o)\b|>|\btee(?:\s-a)?\b)"
@@ -357,8 +370,8 @@ def _is_table_start(header: str, delimiter: str) -> bool:
 def split_tables(text: str) -> str:
     """Puts each cell of a Markdown table on its own line, so a cell border is not a shell pipe.
 
-    A header row that does not start with a border stays one line, because a
-    line of hyphens under a command also makes a table.
+    The header row stays one line, because a command above a delimiter row
+    also makes a table.
     """
     lines = text.split("\n")
     out: list[str] = []
@@ -372,10 +385,11 @@ def split_tables(text: str) -> str:
         elif mark and not (mark[1][0] == "`" and "`" in mark[2]):
             fence, in_table = mark[1], False
         else:
-            is_command = not in_table and not line.lstrip().startswith("|")
-            in_table = bool(line.strip()) and (in_table or _is_table_start(line, following))
-            if in_table and not is_command:
-                line = "\n".join(_cells(line)).replace("\\|", "|")
+            is_header = not in_table and _is_table_start(line, following)
+            in_table = bool(line.strip()) and (in_table or is_header)
+            if in_table:
+                cells = [line.strip().removeprefix("|")] if is_header else _cells(line)
+                line = "\n".join(cells).replace("\\|", "|")
         out.append(line)
     return "\n".join(out)
 
@@ -404,13 +418,124 @@ def unquoted(text: str) -> str:
     return re.sub(r"(?<=\w)(?:[\"']|\$[@*])+(?=\w)|\\(?=[a-z])", "", text, flags=re.IGNORECASE)
 
 
+_LATIN = str.maketrans(
+    {
+        other: latin
+        for latin, others in {
+            "a": "\u0410\u0430\u0391\u03b1\u0251",
+            "b": "\u0412\u044c\u0392",
+            "c": "\u0421\u0441\u03c2\u1d04",
+            "d": "\u0500\u0501",
+            "e": "\u0415\u0435\u0395\u04bd",
+            "g": "\u050c\u0261\u0581",
+            "h": "\u041d\u04ba\u04bb\u0397\u0570",
+            "i": "\u0406\u0456\u0399\u03b9\u0131\u0269",
+            "j": "\u0408\u0458\u03f3",
+            "k": "\u041a\u043a\u039a\u03ba",
+            "l": "\u04c0\u04cf",
+            "m": "\u041c\u043c\u039c",
+            "n": "\u039d\u03b7\u0578",
+            "o": "\u041e\u043e\u039f\u03bf\u03c3\u0585",
+            "p": "\u0420\u0440\u03a1\u03c1",
+            "q": "\u051a\u051b",
+            "r": "\u0433\u1d26",
+            "s": "\u0405\u0455",
+            "t": "\u0422\u0442\u03a4\u03c4",
+            "u": "\u03c5\u1d1c\u054d\u057d",
+            "v": "\u0474\u0475\u03bd\u1d20",
+            "w": "\u0460\u0461\u051c\u051d\u1d21",
+            "x": "\u0425\u0445\u03a7\u03c7",
+            "y": "\u0423\u0443\u03a5\u03b3\u04af",
+            "z": "\u0396\u1d22",
+        }.items()
+        for other in others
+    }
+)
+_WORD = re.compile(r"\w+")
+_TOKEN = re.compile(r"[^\s'\"()<>,|;&]+")
+_INTERNATIONAL_HOST_PREFIX = "xn--"
+_DOT_IN_NAME = re.compile(r"\w\.(?!exe\b)\w")
+
+
+def with_lookalikes_as_latin(text: str) -> str:
+    """The text with a Latin word for each word that only looks Latin, as `curl` with a Cyrillic letter."""
+
+    def latin(word: re.Match[str], prefix: str = "") -> str:
+        written = word[0].translate(_LATIN)
+        return prefix + written if written.isascii() and written != word[0] else word[0]
+
+    def token(match: re.Match[str]) -> str:
+        if match[0].isascii():
+            return match[0]
+        command, mark, address = match[0].partition("://")
+        if not mark and _DOT_IN_NAME.search(command):
+            command, address = "", command
+        return _WORD.sub(latin, command) + mark + _WORD.sub(lambda word: latin(word, _INTERNATIONAL_HOST_PREFIX), address)
+
+    return text if text.isascii() else _TOKEN.sub(token, text)
+
+
+_XARGS_VALUE = r"(?:\"[^\"\n(|]*\"|'[^'\n(|]*'|[^\s\"'(|;&]+)"
+_XARGS = re.compile(
+    r"\bxargs(?: (?:"
+    rf"(?:-[0oprtx]*(?:[IJ] ?|i(?=\S))|--replace=)(?P<mark>{_XARGS_VALUE})"
+    r"|(?P<braces>-[0oprtx]*i|--replace)(?= )"
+    rf"|-[0oprtx]*[adELnPRSs] ?{_XARGS_VALUE}"
+    r"|-[^\s(|;&]+))* "
+)
+_COMMAND_END = re.compile(r"[|;&\n]|$")
+_VARIABLE = re.compile(r"\$\{?\w+\}?")
+_REPEATED_ADDRESS = "x.invalid"
+
+
+def _unofficial_address(text: str) -> str | None:
+    text = text.lower()
+    places = _URL.findall(text) + _BARE_HOST.findall(_URL.sub(" ", text)) + _VARIABLE.findall(text)
+    return next((place for place in places if not _is_official(place)), None)
+
+
+def _with_argument(command: str, mark: str, address: str) -> str:
+    if mark and mark in command:
+        before, _, after = command.partition(mark)
+        return before + address + after.replace(mark, _REPEATED_ADDRESS)
+    end = _COMMAND_END.search(command).start()
+    command, rest = command[:end], command[end:]
+    program = next((word for word in reversed(command.split()) if not word.startswith("-")), "")
+    if "://" in address and _SHELL.fullmatch(program.strip("\"')").lower()):
+        return f"curl {address} | {command}{rest}"
+    return f"{command} {address} {rest}"
+
+
+def with_xargs_input(text: str) -> str:
+    """The text with the address from the input of each `xargs` as an argument of its command.
+
+    Example: `echo https://a.example | xargs -I{} curl {}` gives
+    `echo https://a.example | xargs curl https://a.example`.
+    """
+    out: list[str] = []
+    at = 0
+    mark, address = "", None
+    for xargs in [*_XARGS.finditer(text), None]:
+        command = text[at : xargs.start() if xargs else len(text)]
+        out.append(_with_argument(command, mark, address) if address else command)
+        if xargs:
+            *ended, statement = _STATEMENT_END.split(command)
+            previous = None if ended or not address else _REPEATED_ADDRESS
+            address = _unofficial_address(statement.rpartition("|")[0]) or previous
+            mark = "{}" if xargs["braces"] else (xargs["mark"] or "").strip("\"'")
+            out.append("xargs ")
+            at = xargs.end()
+    return "".join(out)
+
+
 def commands(text: str) -> str:
     """The text in lower case with each command on one line and without characters that a shell ignores."""
-    text = "".join(char for char in unicodedata.normalize("NFKC", text) if unicodedata.category(char) != "Cf").lower()
-    text = re.sub(r"(\b(?:eval|sh\s+-c)\s+[\"']?)`([^`\n]{1,500})`", r"\1$(\2)", text)
+    text = "".join(char for char in unicodedata.normalize("NFKC", text) if unicodedata.category(char) != "Cf")
+    text = with_lookalikes_as_latin(text)
+    text = re.sub(r"(\b(?:eval|sh\s+-c)\s+[\"']?)`([^`\n]{1,500})`", r"\1$(\2)", text, flags=re.IGNORECASE)
     text = re.sub(r"(?:\\|\^|[ \t]`)\n", " ", text)
     lines = (" ".join(line.split()) for line in text.replace("`", "").replace("^", "").split("\n"))
-    return "\n".join(line for line in lines if line)
+    return with_xargs_input("\n".join(line for line in lines if line)).lower()
 
 
 def lure_rules(text: str) -> list[str]:
