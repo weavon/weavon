@@ -6,6 +6,18 @@ pub(super) struct SvgText<'a> {
     pub(super) pattern: bool,
 }
 
+pub(super) fn pattern_text_warning(source: &str) -> Diagnostic {
+    Diagnostic::warning(
+        "W_SVG_FEATURE_UNSUPPORTED",
+        cat3(
+            "The SVG image ",
+            source,
+            " fills text with a pattern. The PDF shows the text in one color.",
+        ),
+    )
+    .with_help("Convert the text to paths, or convert the image to PNG.")
+}
+
 impl SvgText<'_> {
     pub(super) fn pick_font(font_family: &str, bold: bool, italic: bool) -> Font {
         let family = font_family.to_ascii_lowercase();

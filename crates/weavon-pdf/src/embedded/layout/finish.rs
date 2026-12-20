@@ -527,17 +527,7 @@ impl<'d> Layout<'d, '_> {
                         .map(|resources| (scene.width, scene.height, resources))
                 });
                 if emitted.is_some() && text.pattern {
-                    self.ctx.emit_diagnostic(
-                        Diagnostic::warning(
-                            "W_SVG_FEATURE_UNSUPPORTED",
-                            cat3(
-                                "The SVG image ",
-                                source,
-                                " fills text with a pattern. The PDF shows the text in one color.",
-                            ),
-                        )
-                        .with_help("Convert the text to paths, or convert the image to PNG."),
-                    );
+                    self.ctx.emit_diagnostic(pattern_text_warning(source));
                 }
                 let (width, height, resources) = match emitted {
                     Some(emitted) => emitted,
