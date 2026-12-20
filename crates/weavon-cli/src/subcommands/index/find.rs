@@ -442,6 +442,11 @@ pub(super) fn read(arguments: &[String]) -> Result<i32> {
         }
     }
     let input = input.ok_or_else(|| crate::opt_err("weavon read: give a file to read."))?;
+    if max_tokens == Some(0) {
+        return Err(crate::opt_err(
+            "weavon read: --max-tokens must be 1 or more.",
+        ));
+    }
     let (path, part) = if input.contains('#') {
         let locator: Locator = input.parse().map_err(|error| {
             crate::opt_err_fmt(format_args!(
