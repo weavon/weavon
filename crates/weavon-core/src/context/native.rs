@@ -227,12 +227,6 @@ pub(super) fn processor_time() -> io::Result<std::time::Duration> {
     Err(super::files::not_available("the processor time"))
 }
 
-/// On Windows, opening a directory as a file returns `PermissionDenied`; map
-/// it to `IsADirectory` to match POSIX/GHC error kinds.
-fn map_windows_dir_error(path: &str, error: io::Error) -> io::Error {
-    map_windows_open_error(path, error)
-}
-
 /// A host that uses the real file system, clock and environment.
 ///
 /// The host has no network: each fetch fails. [`ConfiguredNativeHost`] is
@@ -272,7 +266,7 @@ impl Host for NativeHost {
     }
 
     fn read_file(&mut self, path: &str) -> io::Result<Vec<u8>> {
-        std::fs::read(path).map_err(|error| map_windows_dir_error(path, error))
+        read_real_file_limited(path, usize::MAX)
     }
 
     fn read_file_limited(&mut self, path: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
@@ -288,7 +282,7 @@ impl Host for NativeHost {
     }
 
     fn write_file(&mut self, path: &str, contents: &[u8]) -> io::Result<()> {
-        std::fs::write(path, contents).map_err(|error| map_windows_dir_error(path, error))
+        std::fs::write(path, contents).map_err(|error| map_windows_open_error(path, error))
     }
 
     fn write_media_file(

@@ -192,10 +192,9 @@ impl weavon::Host for SandboxHost {
         true
     }
 
-    /// Reads a named file of each kind, also `/dev/stdin` or a pipe, as Pandoc does.
+    /// Reads a named file, also `/dev/stdin` or a pipe with a writer, as Pandoc does.
     fn read_file(&mut self, path: &str) -> std::io::Result<Vec<u8>> {
-        self.check_read(path)?;
-        std::fs::read(path)
+        self.read_file_limited(path, usize::MAX)
     }
 
     fn read_file_limited(&mut self, path: &str, max_bytes: usize) -> std::io::Result<Vec<u8>> {

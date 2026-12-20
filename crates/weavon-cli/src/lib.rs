@@ -549,30 +549,7 @@ impl Environment for NativeEnvironment {
 
 impl defaults::Loader for NativeEnvironment {
     fn read(&mut self, path: &str) -> std::io::Result<Vec<u8>> {
-        let bytes = std::fs::read(path).map_err(|error| {
-            if cfg!(windows) {
-                if error.kind() == std::io::ErrorKind::PermissionDenied
-                    && std::path::Path::new(path).is_dir()
-                {
-                    return std::io::Error::new(std::io::ErrorKind::IsADirectory, "Is a directory");
-                }
-                if error.kind() == std::io::ErrorKind::NotFound
-                    && std::path::Path::new(path)
-                        .ancestors()
-                        .skip(1)
-                        .any(|ancestor| {
-                            !ancestor.as_os_str().is_empty()
-                                && std::fs::metadata(ancestor).is_ok_and(|meta| !meta.is_dir())
-                        })
-                {
-                    return std::io::Error::new(
-                        std::io::ErrorKind::NotADirectory,
-                        "Not a directory",
-                    );
-                }
-            }
-            error
-        })?;
+        let bytes = weavon::read_real_file_limited(path, usize::MAX)?;
         self.defaults_read.push(path.to_owned());
         Ok(bytes)
     }

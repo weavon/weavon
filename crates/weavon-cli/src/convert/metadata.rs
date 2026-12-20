@@ -1,7 +1,9 @@
 use std::collections::{BTreeMap, VecDeque};
+use std::io::ErrorKind;
 use std::path::{Component, Path};
 use weavon::ast::SortCold as _;
 use weavon::ast::slicing::EditExt as _;
+use weavon::error::io_error;
 use weavon::shared::{IntoText, text_from};
 
 use weavon::ast::{Inline, Meta, MetaValue, Pandoc};
@@ -139,7 +141,7 @@ pub(super) fn read_metadata_file(
         .host()
         .read_file(path)
         .or_else(|error| {
-            if stays_in_metadata_directory(path) {
+            if error.kind() != ErrorKind::InvalidInput && stays_in_metadata_directory(path) {
                 let extra: Vec<String> = context
                     .state
                     .data_dirs
@@ -158,7 +160,10 @@ pub(super) fn read_metadata_file(
                 Err(error)
             }
         })
-        .map_err(|_| Error::CouldNotFindMetadataFile(path.into_text()))?;
+        .map_err(|error| match error.kind() {
+            ErrorKind::InvalidInput => io_error(path, "withBinaryFile", &error),
+            _ => Error::CouldNotFindMetadataFile(path.into_text()),
+        })?;
     let entrance = Entrance::MetadataFile { name: path };
     let text = crate::node::decode_text(&bytes)
         .map_err(|error| Error::Parse(error.report(entrance).into_text()))?;

@@ -711,6 +711,13 @@ pub(crate) fn find_template(
         for candidate in group {
             let attempt = match files.read(&candidate.path, context) {
                 Ok(bytes) => compile_template_file(candidate, bytes, files, context),
+                Err(error) if error.kind() == std::io::ErrorKind::InvalidInput => {
+                    return Err(weavon::error::io_error(
+                        &candidate.path,
+                        "withBinaryFile",
+                        &error,
+                    ));
+                }
                 Err(_) if candidate.in_data_dir => continue,
                 Err(error) => match crate::template::unreadable_absolute_path(
                     &candidate.name,

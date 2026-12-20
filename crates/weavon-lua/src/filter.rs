@@ -763,9 +763,11 @@ pub fn apply_filter_files(
     context: &mut Context,
 ) -> Result<(), Error> {
     for path in paths {
-        let source = std::fs::read(path).map_err(|error| Error::Filter {
-            filter: weavon_core::shared::text_from(path),
-            message: weavon_core::shared::text_owned(open_error(path, &error)),
+        let source = weavon_core::read_real_file_limited(path, usize::MAX).map_err(|error| {
+            Error::Filter {
+                filter: weavon_core::shared::text_from(path),
+                message: weavon_core::shared::text_owned(open_error(path, &error)),
+            }
         })?;
         let filter = LuaFilter {
             path,
