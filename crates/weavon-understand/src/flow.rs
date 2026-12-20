@@ -2,6 +2,7 @@ use weavon_ast::{Attr, Block};
 use weavon_core::{Context, Result};
 use weavon_pages::{DocumentSummary, Rect};
 
+use crate::equations::{has_prose, is_equation, is_formula_line};
 use crate::figures::{CaptionKind, caption_kind, figure_block};
 use crate::inlines::{Bold, Lexicon, paragraph_inlines};
 use crate::layout::Element;
@@ -32,6 +33,7 @@ pub(crate) struct Draft {
     pub(crate) kind: BlockKind,
     pub(crate) bbox: Rect,
     pub(crate) caption: Option<CaptionKind>,
+    pub(crate) math_part: bool,
     pub(crate) table: Option<TableReport>,
 }
 
@@ -42,6 +44,7 @@ impl Draft {
             kind,
             bbox,
             caption: None,
+            math_part: false,
             table: None,
         }
     }
@@ -286,7 +289,13 @@ fn text_blocks(lines: Vec<TextLine<'_>>, facts: &PageFacts<'_>) -> Result<Vec<Dr
             ));
         } else {
             match last {
-                Some(group) if !style_break && continues_item(group, x0, size) => {
+                Some(group)
+                    if !style_break
+                        && continues_item(group, x0, size)
+                        && !(gap_break
+                            && is_formula_line(&line)
+                            && !has_later_item(group, &markers, &starts, index, size)) =>
+                {
                     if gap_break {
                         group.paragraphs.push(vec![line]);
                     } else {
@@ -317,6 +326,28 @@ fn continues_item(group: &Group<'_>, x0: f32, size: f32) -> bool {
         GroupKind::Item { text_x, .. } => x0 >= text_x - MARGIN_EM * size,
         _ => false,
     }
+}
+
+fn has_later_item(
+    group: &Group<'_>,
+    markers: &[Option<Marker>],
+    starts: &[f32],
+    index: usize,
+    size: f32,
+) -> bool {
+    let GroupKind::Item {
+        marker_x, text_x, ..
+    } = group.kind
+    else {
+        return false;
+    };
+    markers
+        .iter()
+        .zip(starts)
+        .skip(index + 1)
+        .take(MAX_LOOKAHEAD)
+        .find(|&(marker, &start)| marker.is_some() || start < text_x - MARGIN_EM * size)
+        .is_some_and(|(marker, &start)| marker.is_some() && start >= marker_x - MARGIN_EM * size)
 }
 
 fn continues_list(groups: &[Group<'_>], marker: &Marker, x0: f32, size: f32) -> bool {
@@ -443,6 +474,13 @@ fn group_draft(group: Group<'_>, facts: &PageFacts<'_>) -> Result<Option<Draft>>
             bbox,
         )));
     }
+    if is_equation(&lines) {
+        return Ok(Some(Draft::new(
+            Block::Para(paragraph_inlines(&lines, facts.lexicon, Bold::Keep)),
+            BlockKind::Equation,
+            bbox,
+        )));
+    }
     let text = line_text(&lines);
     let caption = caption_kind(&text);
     let words = text.split_whitespace().count();
@@ -468,6 +506,7 @@ fn group_draft(group: Group<'_>, facts: &PageFacts<'_>) -> Result<Option<Draft>>
         ),
         None => Draft {
             caption,
+            math_part: !lines.iter().any(has_prose),
             ..Draft::new(
                 Block::Para(paragraph_inlines(&lines, facts.lexicon, Bold::Keep)),
                 BlockKind::Paragraph,

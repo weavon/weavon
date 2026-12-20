@@ -186,6 +186,16 @@ class ScoreTests(unittest.TestCase):
         self.assertEqual(report["by_script"]["ZH"]["pages"], 0)
         self.assertIsNone(report["by_script"]["ZH"]["text"]["edit_distance"])
 
+    def test_an_equation_block_is_an_equation(self) -> None:
+        run = Run(self)
+        run.page("page-1.json", english_page())
+        records = english_records()
+        records[-1] = block_record("equation", para("a + b = c"))
+        run.records("page-1", records)
+        _, report, _ = run.score()
+        self.assertEqual(report["overall"]["equation"]["edit_distance"], 0.0)
+        self.assertEqual(report["overall"]["text"]["extra"], 0)
+
     def test_blocks_in_the_wrong_order_cost_reading_order_only(self) -> None:
         run = Run(self)
         run.page("page-1.json", english_page())

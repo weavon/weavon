@@ -1,4 +1,4 @@
-//! The tests of reading order, headings, tables, lists, code, figures,
+//! The tests of reading order, headings, tables, lists, code, equations, figures,
 //! running text, cancellation and streaming, on synthetic pages.
 
 #![allow(
@@ -10,6 +10,7 @@
 mod columns;
 mod common;
 mod content;
+mod equations;
 mod headings;
 mod lists;
 mod records;

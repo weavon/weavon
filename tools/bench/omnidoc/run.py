@@ -13,10 +13,10 @@ counts as a page with no blocks.
 The runner compares four element types. The ground-truth categories are
 `title`, the text categories in `TEXT_CATEGORIES`, `table` (from `html`) and
 `equation_isolated` (from `latex`). Other categories, and each element with
-`ignore` set, get no score. On the Weavon side, a heading is a title, and a
-paragraph that holds only display math is an equation. Each list item, each
-other paragraph, each code block and each caption is a text element.
-Furniture gets no score.
+`ignore` set, get no score. On the Weavon side, a heading is a title. An
+equation block and a paragraph that holds only display math are equations.
+Each list item, each other paragraph, each code block and each caption is a
+text element. Furniture gets no score.
 
 For each element type of a page, the runner pairs elements one to one,
 closest pair first. A pair needs a normalized edit distance of at most
@@ -66,6 +66,7 @@ ELEMENT_TYPES = frozenset(
     {
         "heading",
         "paragraph",
+        "equation",
         "bullet_list",
         "ordered_list",
         "table",
@@ -391,6 +392,8 @@ def predicted_places(element_type: str, block: dict) -> list[list[Element]]:
     tex = _display_math(block)
     if tex is not None:
         return [[Element("equation", normalize_latex(tex))]]
+    if element_type == "equation":
+        return [[Element("equation", normalize_latex(block_text([block])))]]
     return [[Element("text", normalize_text(block_text([block])))]]
 
 

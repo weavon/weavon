@@ -3,6 +3,8 @@ use std::collections::BTreeMap;
 use weavon_core::{Error, Result};
 use weavon_pages::{GlyphRun, Page, PageItem, Rect, WritingDirection};
 
+use crate::equations::is_math_font;
+
 const DESCENT_RATIO: f32 = 0.2;
 const MAX_UPRIGHT_SLOPE: f32 = 0.25;
 
@@ -12,6 +14,7 @@ const MONO_MARKS: &[&str] = &[
     "mono",
     "courier",
     "consolas",
+    "cousine",
     "menlo",
     "typewriter",
     "code",
@@ -59,6 +62,7 @@ pub(crate) struct TextRun<'p> {
     pub(crate) size: f32,
     pub(crate) baseline: f32,
     pub(crate) style: FontStyle,
+    pub(crate) math: bool,
     pub(crate) direction: WritingDirection,
     pub(crate) upright: bool,
 }
@@ -144,6 +148,7 @@ fn text_run(run: &GlyphRun) -> Option<TextRun<'_>> {
         size,
         baseline,
         style: FontStyle::of_font(&run.font),
+        math: is_math_font(&run.font),
         direction: run.direction,
         upright,
     })

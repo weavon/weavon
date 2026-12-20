@@ -15,8 +15,8 @@
 //! - It puts the page in reading order with a recursive XY cut, so a page
 //!   with one, two or three columns and full-width elements above or below
 //!   them reads column by column.
-//! - It groups lines into paragraphs, headings, nested lists and code
-//!   blocks, rejoins words that a line end hyphenates, and pairs each
+//! - It groups lines into paragraphs, equations, headings, nested lists
+//!   and code blocks, rejoins words that a line end hyphenates, and pairs each
 //!   figure and table with its caption.
 //!
 //! # Document facts
@@ -62,6 +62,7 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
+mod equations;
 mod figures;
 mod flow;
 mod inlines;
@@ -69,6 +70,7 @@ mod layout;
 mod lists;
 mod margins;
 mod ndjson;
+mod overlay;
 mod runs;
 mod segments;
 mod sums;
@@ -167,6 +169,9 @@ pub enum BlockKind {
     },
     /// A [`Block::Para`].
     Paragraph,
+    /// A [`Block::Para`] that holds only mathematics. It has the characters
+    /// of the equation with their superscripts and subscripts.
+    Equation,
     /// A [`Block::BulletList`].
     BulletList,
     /// A [`Block::OrderedList`].
@@ -360,7 +365,7 @@ fn analyse_page(
             .unwrap_or(drafts.len());
         drafts.splice(at..at, lines);
     }
-    let drafts = figures::attach_captions(drafts, em)?;
+    let drafts = figures::attach_captions(equations::join_parts(drafts, em)?, em)?;
     let (headers, footers): (Vec<_>, Vec<_>) = if options.keep_headers_footers {
         split
             .running
