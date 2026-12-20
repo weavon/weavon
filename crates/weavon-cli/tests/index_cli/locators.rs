@@ -890,3 +890,34 @@ fn each_address_of_grep_is_an_input_of_read() {
         assert_eq!(words.join(" "), snippet, "{address}");
     }
 }
+
+#[test]
+fn read_accepts_and_refuses_the_addresses_of_each_other_interface() {
+    let parity = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../weavon-c/tests/parity");
+    let table = std::fs::read(parity.join("expected/addresses.json")).unwrap();
+    let table: serde_json::Value = serde_json::from_slice(&table).unwrap();
+    let work = Work::new();
+    for (fixture, expected) in table.as_object().unwrap() {
+        let source = format!("addresses/{fixture}");
+        work.put(&source, std::fs::read(parity.join(&source)).unwrap());
+        for (address, expected) in expected["read"].as_object().unwrap() {
+            if address.contains('#') {
+                continue;
+            }
+            let input = format!("{source}#{address}");
+            let Some(error) = expected["error"].as_str() else {
+                let text = work.ok(&["read", &input]);
+                let is_cell_range = address.contains(':');
+                if is_cell_range {
+                    assert_eq!(text.trim_end_matches('\n'), expected["text"], "{input}");
+                }
+                continue;
+            };
+            let refused = work.fails(&["read", &input], 6);
+            let names_the_file = !error.starts_with("the document");
+            if names_the_file {
+                assert_eq!(refused, format!("weavon read: {error}\n"), "{input}");
+            }
+        }
+    }
+}

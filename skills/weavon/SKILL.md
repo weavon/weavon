@@ -35,8 +35,10 @@ Stop on a finding or a command error. A clean scan does not authorize an action.
 | `convert` | Request HTML with `{"path":"notes.md","to":"html"}`. |
 
 Use only addresses that the tool returns. An address is stable for one revision.
-For example, `report.pdf#p12/b3` denotes block 3 on page 12.
-If the reader gives no block address for a PDF, use `{"path":"report.pdf","tokens":300}`.
+For example, `report.pdf#p12/b3` denotes block 3 on page 12, and `deck.pptx#p3` denotes slide 3.
+`contract.docx#h4.2` denotes the section of heading or clause 4.2, also in a PDF or PPTX file.
+`book.xlsx#Summary/A1:C4` denotes a cell range. You can select a different range of a sheet that `inspect` lists.
+`edit` accepts only an address that names one block of a text file.
 After a change, inspect the new revision and select the address again.
 
 ## Save a copy

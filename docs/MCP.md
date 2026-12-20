@@ -18,12 +18,23 @@ Each item in `findings` has `code`, `severity`, `message`, `help`, `revision` an
 
 `W_SHIELD_INCOMPLETE` means that the scan could not check all content. Treat this finding as an error. Check the unread content before you give it to a model.
 
+## Read one part
+
+| Address | Part | Formats |
+| --- | --- | --- |
+| `notes.md#b2` | Block 2 | Each format with no pages and no cells |
+| `contract.docx#h4.2` | The section of heading or clause 4.2 | Each format except a spreadsheet |
+| `deck.pptx#p3`, `report.pdf#p14/b3` | Slide 3, and block 3 of page 14 | PDF and PPTX |
+| `book.xlsx#Summary/A1:C4` | A cell range, with a tab between two cells | XLSX and ODS |
+
+`inspect` gives these addresses in `parts` and `outline`. A heading with a number that no other heading has also gives `section`, for example `contract.docx#h4.2`. Give `inspect` the address of a page or a section to list only its blocks. When an address has the wrong form for the format, or two headings have the number, the error names the correct form or each candidate.
+
 ## Edit one block
 
 1. Call `find` with `path` and `query`. Use the `address` of the match, for example `contracts/supply.md#b3`.
 2. Call `inspect` with that address. Without an address, `inspect` lists all blocks. Each item in `parts` and `outline` includes a `location` when a source span exists. Lines and character columns start at 1. The end position is exclusive.
 3. Call `read` with the address. Keep the `revision` with the text.
-4. Call `edit` with `path`, `address`, `old` and `new`. Set `expect_sha256` to `revision.source_sha256` and `analysis_id` to `revision.analysis_id`. If the file or the block analysis changed, the server returns `E_ADDRESS_STALE` and writes nothing.
+4. Call `edit` with `path`, `address`, `old` and `new`. Set `expect_sha256` to `revision.source_sha256` and `analysis_id` to `revision.analysis_id`. The address must name one block. If the file or the block analysis changed, the server returns `E_ADDRESS_STALE` and writes nothing.
 5. Check `changes` for the line and address of each replacement. Call `read` on `output_path` to check the result.
 
 The edit tool changes UTF-8 text files. It writes a copy by default. Without an address, the tool searches the whole file. To replace the original, set `in_place` to `true` and supply `expect_sha256`.
