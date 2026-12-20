@@ -693,3 +693,53 @@ fn crop_refuses_a_box_with_its_corners_in_the_wrong_order() {
         "out.pdf",
     ]);
 }
+
+/// Returns `input.pdf` with an update that gives each page an empty content
+/// stream. The file still holds the first revision.
+#[cfg(feature = "pdf-edit")]
+fn emptied_pages(input: &[u8]) -> Vec<u8> {
+    use weavon_cos::{Dict, IncrementalWriter, Object};
+    let source = SliceSource(input);
+    let doc = CosDoc::open(&source, strict()).unwrap();
+    let mut writer = IncrementalWriter::new(&doc).unwrap();
+    for page in doc.pages().unwrap() {
+        let mut dict = page.dict.clone();
+        let empty = writer.add_stream(Dict::new(), Vec::new());
+        dict.insert("Contents", Object::Ref(empty));
+        writer.set_object(page.r, Object::Dict(dict));
+    }
+    let mut updated = Vec::new();
+    writer.write_to(&mut updated).unwrap();
+    updated
+}
+
+#[cfg(feature = "pdf-edit")]
+#[test]
+fn verify_redaction_reads_the_page_text_of_an_earlier_revision() {
+    let work = Work::new("earlier");
+    work.write("input.md", b"Project codename is HYPERION_VAULT_9941.\n");
+    work.ok(&["input.md", "--pdf-engine=embedded", "-o", "input.pdf"]);
+    work.write("updated.pdf", &emptied_pages(&work.read("input.pdf")));
+    let verify = |term| ["pdf", "verify-redaction", "updated.pdf", "--term", term];
+    let found = work.fails(&verify("HYPERION_VAULT_9941"));
+    assert!(
+        found.contains("Term 1 remains in the data of stream"),
+        "{found}"
+    );
+    assert!(!found.contains("could not be checked"), "{found}");
+    work.ok(&verify("HYPERION_VAULT_9942"));
+}
+
+#[cfg(feature = "pdf-edit")]
+#[test]
+fn redact_keeps_the_text_of_a_font_when_the_term_is_a_word_of_its_map() {
+    let work = Work::new("map");
+    for (term, output) in [("range", "range.pdf"), ("char", "char.pdf")] {
+        work.ok(&["pdf", "redact", "input.pdf", "--term", term, "-o", output]);
+        let found = work.fails(&["pdf", "verify-redaction", output, "--term", "the link"]);
+        assert!(
+            found.contains("Term 1 remains in the text of page 1."),
+            "{term}: {found}"
+        );
+    }
+}

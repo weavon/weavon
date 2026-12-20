@@ -22,6 +22,7 @@ mod pages;
 mod poppler;
 mod random_access;
 mod redact;
+mod redact_hidden;
 mod redact_region;
 mod repair;
 mod stamp;
