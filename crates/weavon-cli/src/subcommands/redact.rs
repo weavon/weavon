@@ -192,8 +192,10 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let spec = FormatSpec::parse(format);
     let scrubs_metadata =
         rule.scrub_metadata || matches!(rule.profile, RedactProfile::Metadata | RedactProfile::All);
-    let reads =
-        CapabilityPolicy::deny_all().allow_read_root(input_folder(&input).to_string_lossy());
+    let mut reads = CapabilityPolicy::deny_all();
+    if let Some(folder) = input_folder(&input) {
+        reads = reads.allow_read_root(folder.to_string_lossy());
+    }
     let host = CachedHost::new(ScopedNativeHost::new(), BatchCache::new()).with_read_policy(reads);
     context.replace_host(Box::new(host));
     let noted = context.diagnostics().len();
@@ -469,15 +471,18 @@ fn write_metadata(
     Ok(())
 }
 
-fn input_folder(input: &str) -> &Path {
-    Path::new(input)
-        .parent()
+fn input_folder(input: &str) -> Option<&Path> {
+    if input == "-" {
+        return None;
+    }
+    let folder = Path::new(input).parent();
+    folder
         .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."))
+        .or(Some(Path::new(".")))
 }
 
 fn load_images(doc: &mut Pandoc, input: &str, context: &mut Context) {
-    let base = input_folder(input).canonicalize().ok();
+    let base = input_folder(input).and_then(|folder| folder.canonicalize().ok());
     let mut total: u64 = context
         .media
         .iter()
