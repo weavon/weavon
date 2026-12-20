@@ -26,7 +26,8 @@ use weavon::{
     NetworkPolicy, ReaderOptions, Result, Writer, WriterOptions, formats,
 };
 use weavon_archive::media::{
-    base64_encode, decode_data_uri, decode_percent_bytes, mime_from_extension,
+    base64_encode, decode_data_uri, decode_data_uri_as_browser, decode_percent_bytes,
+    mime_from_extension,
 };
 use weavon_archive::xml::{self, XmlElement, XmlLimits, XmlNode, XmlOptions};
 use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};

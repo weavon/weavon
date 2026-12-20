@@ -177,9 +177,17 @@ fn verify_pdf(
 
 fn image_leaks(location: &str, bytes: &[u8], leaks: &mut Vec<RedactionLeak>) {
     if scrub_image_metadata(bytes).is_none() {
-        let detail = "redact cannot check this image. Convert the image to PNG or JPEG.";
-        push_leak(leaks, location, "AUDIT_INCOMPLETE", detail.to_owned());
+        push_unchecked_image(location, leaks);
     }
+    metadata_leaks(location, bytes, leaks);
+}
+
+fn push_unchecked_image(location: &str, leaks: &mut Vec<RedactionLeak>) {
+    let detail = "redact cannot check this image. Convert the image to PNG or JPEG.";
+    push_leak(leaks, location, "AUDIT_INCOMPLETE", detail.to_owned());
+}
+
+fn metadata_leaks(location: &str, bytes: &[u8], leaks: &mut Vec<RedactionLeak>) {
     for detail in image_metadata_leaks(bytes) {
         push_leak(leaks, location, "IMAGE_METADATA", detail);
     }
@@ -431,12 +439,24 @@ fn verify_text_output(
     leaks: &mut Vec<RedactionLeak>,
 ) {
     checks.push(weavon_data::concat2(format, ".text_scan"));
+    checks.push(weavon_data::concat2(format, ".embedded_data_uris"));
     let text =
         decode_xml_bytes(bytes).unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned());
-    let loc = weavon_data::concat2(format, ":output");
-    verifier.scan_text(&loc, &text, leaks);
+    text_leaks(&text, format, format, 0, verifier, leaks);
+}
 
-    let decoded = decode_html_and_xml_entities(&unwrap_cdata_markers(&text));
+fn text_leaks(
+    text: &str,
+    format: &str,
+    name: &str,
+    depth: usize,
+    verifier: &mut RedactionVerifier,
+    leaks: &mut Vec<RedactionLeak>,
+) {
+    let loc = weavon_data::concat2(name, ":output");
+    verifier.scan_text(&loc, text, leaks);
+
+    let decoded = decode_html_and_xml_entities(&unwrap_cdata_markers(text));
     if decoded != text {
         verifier.scan_text(&weavon_data::concat2(&loc, ":decoded"), &decoded, leaks);
     }
@@ -459,9 +479,9 @@ fn verify_text_output(
         )
     ) || format == "xhtml";
     if is_markup {
-        let markup_plain = extract_markup_text_and_attrs(&text);
+        let markup_plain = extract_markup_text_and_attrs(text);
         verifier.scan_text(&weavon_data::concat2(&loc, ":markup"), &markup_plain, leaks);
-        for comment in extract_xml_comments(&text) {
+        for comment in extract_xml_comments(text) {
             let decoded_comment = decode_html_and_xml_entities(&comment);
             verifier.scan_text(
                 &weavon_data::concat2(&loc, ":comment"),
@@ -479,29 +499,117 @@ fn verify_text_output(
                 | FormatId::LlmMarkdown
         )
     ) {
-        let unescaped = unescape_markdown_punctuation(&text);
+        let unescaped = unescape_markdown_punctuation(text);
         if unescaped != text {
             verifier.scan_text(&weavon_data::concat2(&loc, ":unescaped"), &unescaped, leaks);
         }
     }
 
-    checks.push(weavon_data::concat2(format, ".embedded_data_uris"));
     let mut cursor = 0usize;
-    let mut uri_idx = 0usize;
-    while let Some(rel) = text.at(cursor..).find("data:image/") {
-        let start = cursor + rel;
-        let tail = text.at(start..);
-        let end_rel = tail
-            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ')' | '>' | '<'))
-            .unwrap_or(tail.len());
-        let uri = tail.at(..end_rel);
-        uri_idx += 1;
-        if let Some((mime, img_bytes)) = decode_data_uri(uri, 32 << 20)
-            && mime != "image/svg+xml"
-        {
-            let location = weavon::ast::join_text!(format, ":data-uri-", uri_idx);
-            image_leaks(&location, &img_bytes, leaks);
+    let mut index = 0usize;
+    while let Some(image) = next_data_image(&decoded, cursor) {
+        cursor = image.end;
+        index += 1;
+        let location = weavon::ast::join_text!(name, ":data-uri-", index);
+        let Some(bytes) = image.bytes else {
+            push_unchecked_image(&location, leaks);
+            continue;
+        };
+        match svg_text_without_drawing(&bytes).filter(|_| depth < MAX_SVG_DEPTH) {
+            Some(svg) => {
+                metadata_leaks(&location, &bytes, leaks);
+                text_leaks(&svg, "xml", &location, depth + 1, verifier, leaks);
+            }
+            None => image_leaks(&location, &bytes, leaks),
         }
-        cursor = start + end_rel.max(1);
     }
+}
+
+const MAX_SVG_DEPTH: usize = 4;
+
+struct DataImage {
+    /// `None` when the URI does not decode.
+    bytes: Option<Vec<u8>>,
+    end: usize,
+}
+
+fn next_data_image(text: &str, from: usize) -> Option<DataImage> {
+    for (colon, _) in text.at(from..).match_indices(':') {
+        let colon = from + colon;
+        let start = colon.saturating_sub("data".len()).max(from);
+        let kind = text.at(colon + 1..).trim_start().as_bytes();
+        let starts = |bytes: &[u8], name: &[u8]| {
+            (bytes.get(..name.len())).is_some_and(|start| start.eq_ignore_ascii_case(name))
+        };
+        if !starts(text.as_bytes().at(start..), b"data:") || !starts(kind, b"image/") {
+            continue;
+        }
+        let (before, tail) = text.split_at(start);
+        let until = |stop: &dyn Fn(char) -> bool| {
+            let uri = tail.at(..tail.find(stop).unwrap_or(tail.len()));
+            uri.trim_end_matches('\\')
+        };
+        let word = until(&|c| c.is_whitespace() || "\"')><".contains(c));
+        let before = before.trim_end();
+        let is_list = before
+            .trim_end_matches(['"', '\'', '\\'])
+            .as_bytes()
+            .last_chunk()
+            .is_some_and(|name: &[u8; 7]| name.eq_ignore_ascii_case(b"srcset="));
+        let uri = match before.chars().next_back() {
+            Some(quote @ ('"' | '\'')) => until(&|c| c == quote || is_list && c.is_whitespace()),
+            _ => word,
+        };
+        if uri.contains(',') {
+            return Some(DataImage {
+                bytes: decode_data_uri_as_browser(uri, 32 << 20).map(|(_, bytes)| bytes),
+                end: start + word.len(),
+            });
+        }
+    }
+    None
+}
+
+fn svg_text_without_drawing(bytes: &[u8]) -> Option<String> {
+    let svg = decode_xml_bytes(bytes)?;
+    let doc = xml::parse(&svg, &XmlLimits::default(), XmlOptions::default()).ok()?;
+    (doc.root.name.local == "svg").then(|| without_drawing_data(&svg))
+}
+
+/// The SVG path `M 1.5.3.2` is not an IP address.
+fn without_drawing_data(svg: &str) -> String {
+    let mut out = String::with_capacity(svg.len());
+    let mut before = "";
+    for part in svg.split_inclusive(['"', '\'']) {
+        let name = (before.trim_end_matches(['"', '\'']).trim_end())
+            .strip_suffix('=')
+            .and_then(|tag| tag.trim_end().rsplit(char::is_whitespace).next());
+        let draws = name.is_some_and(|name| {
+            weavon::ast::is_name!(
+                name,
+                "d" | "points"
+                    | "viewBox"
+                    | "stroke-dasharray"
+                    | "transform"
+                    | "gradientTransform"
+                    | "patternTransform"
+            )
+        });
+        let has_words = || {
+            part.split(|c: char| !c.is_alphabetic()).any(|word| {
+                word.len() > 1
+                    && !weavon::ast::is_name!(
+                        word,
+                        "translate" | "scale" | "rotate" | "matrix" | "skewX" | "skewY"
+                    )
+            })
+        };
+        out.push_str(if draws && !has_words() {
+            part.trim_start_matches(|c| !matches!(c, '"' | '\''))
+        } else {
+            part
+        });
+        before = part;
+    }
+    out
 }

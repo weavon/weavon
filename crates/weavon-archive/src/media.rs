@@ -415,15 +415,39 @@ pub fn base64_encode(bytes: &[u8]) -> String {
 }
 
 /// Decodes a data URI and returns its MIME type and content within the byte limit.
+///
+/// `;BASE64` does not mark base64 data here, as in Pandoc.
+/// [`decode_data_uri_as_browser`] accepts it.
 pub fn decode_data_uri(url: &str, max_bytes: u64) -> Option<(String, Vec<u8>)> {
-    let rest = url.strip_prefix("data:")?;
-    let (meta, payload) = rest.split_once(',')?;
-    let is_base64 = meta.ends_with(";base64");
-    let mime_raw = if is_base64 {
-        meta.strip_suffix(";base64").unwrap_or("")
-    } else {
-        meta
-    };
+    let (meta, payload) = split_data_uri(url)?;
+    let meta_before_base64 = meta.strip_suffix(";base64");
+    decode_data_payload(meta_before_base64, meta, payload, max_bytes)
+}
+
+/// Decodes a data URI as [`decode_data_uri`] does, and ignores the letter
+/// case of `base64` and the spaces around it, as a web browser does.
+pub fn decode_data_uri_as_browser(url: &str, max_bytes: u64) -> Option<(String, Vec<u8>)> {
+    let (meta, payload) = split_data_uri(url)?;
+    let meta_before_base64 = meta
+        .rsplit_once(';')
+        .filter(|(_, last)| last.trim().eq_ignore_ascii_case("base64"))
+        .map(|(mime, _)| mime);
+    decode_data_payload(meta_before_base64, meta, payload, max_bytes)
+}
+
+fn split_data_uri(url: &str) -> Option<(&str, &str)> {
+    let (scheme, rest) = url.split_once(':')?;
+    let data = scheme.eq_ignore_ascii_case("data");
+    data.then(|| rest.split_once(','))?
+}
+
+fn decode_data_payload(
+    meta_before_base64: Option<&str>,
+    meta: &str,
+    payload: &str,
+    max_bytes: u64,
+) -> Option<(String, Vec<u8>)> {
+    let mime_raw = meta_before_base64.unwrap_or(meta);
     let mime = mime_raw.split(';').next().unwrap_or("").trim();
     let mime_type = if mime.is_empty() {
         "text/plain".to_owned()
@@ -431,14 +455,16 @@ pub fn decode_data_uri(url: &str, max_bytes: u64) -> Option<(String, Vec<u8>)> {
         mime.to_ascii_lowercase()
     };
     let max_usize = usize::try_from(max_bytes).unwrap_or(usize::MAX);
-    if is_base64 {
+    let bytes = if meta_before_base64.is_some() {
         let mut raw = payload.as_bytes();
-        let decoded = std::iter::from_fn(|| next_percent_byte(&mut raw));
-        Some((mime_type, decode_base64_bytes(decoded, max_usize)?))
+        decode_base64_bytes(
+            std::iter::from_fn(|| next_percent_byte(&mut raw)),
+            max_usize,
+        )?
     } else {
-        let bytes = decode_percent_bytes(payload, max_usize)?;
-        Some((mime_type, bytes))
-    }
+        decode_percent_bytes(payload, max_usize)?
+    };
+    Some((mime_type, bytes))
 }
 
 /// Decodes percent escapes within the byte limit. Leaves invalid escapes as text.
@@ -629,6 +655,25 @@ mod tests {
             );
         }
         assert_eq!(decode_data_uri("dat\u{e9}:,a", 3), None);
+    }
+
+    #[test]
+    fn a_browser_ignores_the_letter_case_and_the_spaces_of_the_base64_mark() {
+        for mark in [";base64", ";BASE64", "; base64 ", ";name=a;Base64"] {
+            let uri = weavon_ast::join_text!("data:image/gif", mark, ",YWJj");
+            assert_eq!(
+                decode_data_uri_as_browser(&uri, 4),
+                Some(("image/gif".into(), b"abc".to_vec())),
+                "{uri}"
+            );
+        }
+        for uri in ["data:image/gif;BASE64,YWJj", "data:image/gif,YWJj"] {
+            assert_eq!(
+                decode_data_uri(uri, 4),
+                Some(("image/gif".into(), b"YWJj".to_vec())),
+                "{uri}"
+            );
+        }
     }
 
     #[test]
