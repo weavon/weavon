@@ -32,8 +32,6 @@ fn stream_data(bytes: &[u8], path: &[&[u8]]) -> Vec<u8> {
     doc.decode_stream(at.as_stream().unwrap()).unwrap()
 }
 
-/// The glyph codes of the composite font are not the codes of the text, so
-/// only the `/ToUnicode` map shows what the page says.
 fn codes(text: &str) -> String {
     text.chars()
         .map(|c| match c as u32 {
@@ -72,24 +70,28 @@ fn composite(pdf: &mut Pdf, page: &str, cmap_dict: &str, cmap: &[u8]) {
     pdf.object(1, "<</Type /Catalog /Pages 2 0 R /Map 8 0 R>>")
         .object(2, PAGE_TREE)
         .object(3, PAGE)
-        .stream(4, "/Filter /FlateDecode", &shows(page))
-        .object(
-            5,
-            "<</Type /Font /Subtype /Type0 /BaseFont /ABCDEF+Sub /Encoding /Identity-H \
+        .stream(4, "/Filter /FlateDecode", &shows(page));
+    composite_font(pdf, cmap_dict, cmap);
+}
+
+fn composite_font(pdf: &mut Pdf, cmap_dict: &str, cmap: &[u8]) {
+    pdf.object(
+        5,
+        "<</Type /Font /Subtype /Type0 /BaseFont /ABCDEF+Sub /Encoding /Identity-H \
              /DescendantFonts [6 0 R] /ToUnicode 8 0 R>>",
-        )
-        .object(
-            6,
-            "<</Type /Font /Subtype /CIDFontType2 /BaseFont /ABCDEF+Sub /DW 600 \
+    )
+    .object(
+        6,
+        "<</Type /Font /Subtype /CIDFontType2 /BaseFont /ABCDEF+Sub /DW 600 \
              /CIDSystemInfo <</Registry (Adobe) /Ordering (Identity) /Supplement 0>> \
              /FontDescriptor 7 0 R>>",
-        )
-        .object(
-            7,
-            "<</Type /FontDescriptor /FontName /ABCDEF+Sub /Flags 4 /FontBBox [0 0 1000 1000] \
+    )
+    .object(
+        7,
+        "<</Type /FontDescriptor /FontName /ABCDEF+Sub /Flags 4 /FontBBox [0 0 1000 1000] \
              /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80>>",
-        )
-        .stream(8, cmap_dict, cmap);
+    )
+    .stream(8, cmap_dict, cmap);
 }
 
 fn composite_pdf(page: &str, cmap_dict: &str, cmap: &[u8]) -> Vec<u8> {
@@ -448,9 +450,14 @@ fn a_comment_of_a_compressed_jpeg_image_fails_the_check_and_leaves_with_the_reda
     let mut wide = b"Exif\0\0".to_vec();
     wide.extend("SECRET_JPEG_COM".encode_utf16().flat_map(u16::to_le_bytes));
     let exif = jpeg(&wide);
+    let full: Vec<u8> = "SECRET_JPEG_COM"
+        .chars()
+        .flat_map(|c| (c as u32).to_le_bytes())
+        .collect();
+    let xmp = jpeg(&[b"http://ns.adobe.com/xap/1.0/\0".as_slice(), &full].concat());
     let mut tail = jpeg(b"kept");
     tail.extend(b"SECRET_JPEG_COM");
-    for data in [data, exif, tail] {
+    for data in [data, exif, xmp, tail] {
         for (filter, stored) in [
             ("/Filter [/FlateDecode /DCTDecode]", zlib(&data)),
             (
@@ -517,4 +524,218 @@ fn an_image_that_the_redaction_cannot_change_is_not_clean() {
         let found = report(&base, &["absent"]);
         assert_eq!(found.unchecked, [ObjRef::new(9, 0)], "{codec}: {found:?}");
     }
+}
+
+#[test]
+fn a_stream_that_is_no_character_map_keeps_no_term() {
+    for data in [
+        "<p>begincmap</p><meta name=\"client\" content=\"HYPERION\">",
+        "begincmap: a < b, so HYPERION wins",
+        "begincmap card 4111111111111111 HYPERION",
+    ] {
+        for (dict, stored) in [
+            ("/Filter /FlateDecode", zlib(data.as_bytes())),
+            ("", data.as_bytes().to_vec()),
+        ] {
+            let mut pdf = Pdf::new();
+            pdf.object(1, "<</Type /Catalog /Pages 2 0 R /Notes 9 0 R>>")
+                .object(2, NO_PAGES)
+                .stream(9, dict, &stored);
+            pdf.xref_table("/Root 1 0 R");
+            assert!(finds(&report(&pdf.bytes, &["hyperion"]), 9), "{data}");
+            let (out, _) = clean_after_redaction(&pdf.bytes, "hyperion");
+            assert!(stream_data(&out, &[b"Notes"]).is_empty(), "{data}");
+        }
+    }
+}
+
+#[test]
+fn text_in_a_map_that_is_no_character_code_fails_the_check() {
+    let cmap = to_unicode("", "");
+    for part in ["<HYPERION>", "4111111111111111"] {
+        let term = part.trim_matches(['<', '>']);
+        let held = cmap.replace("endcmap", &format!("{part} endcmap"));
+        let base = composite_pdf("Public", "/Filter /FlateDecode", &zlib(held.as_bytes()));
+        assert!(finds(&report(&base, &[term]), 8), "{part}");
+        let (out, _) = clean_after_redaction(&base, term);
+        let kept = stream_data(&out, &[b"Map"]);
+        assert!(contains(&kept, b"endbfrange"), "{part}");
+    }
+    let array = "1 beginbfrange\n<0100> <0101> [<00660069> <006C0065>]\nendbfrange\nendcmap";
+    let held = cmap.replace("endcmap", array);
+    let base = composite_pdf("Public", "/Filter /FlateDecode", &zlib(held.as_bytes()));
+    let (out, stats) = clean_after_redaction(&base, "file");
+    assert_eq!(stats.streams, 0, "{stats:?}");
+    assert_eq!(stream_data(&out, &[b"Map"]), held.as_bytes());
+}
+
+#[test]
+fn a_second_redaction_gives_each_name_its_own_new_name() {
+    let mut pdf = Pdf::new();
+    pdf.object(
+        1,
+        "<</Type /Catalog /Pages 2 0 R /Dests <</Client#20Alpha [3 0 R /Fit] \
+         /Client#20Beta [3 0 R /FitB] /~2 [3 0 R /FitH 1]>>>>",
+    )
+    .object(2, PAGE_TREE)
+    .object(3, "<</Type /Page /Parent 2 0 R>>");
+    pdf.xref_table("/Root 1 0 R");
+    let (once, _) = clean_after_redaction(&pdf.bytes, "Client Alpha");
+    let (twice, _) = clean_after_redaction(&once, "Client Beta");
+    let source = SliceSource(twice.as_slice());
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let catalog = doc.get_object(doc.root().unwrap()).unwrap();
+    let dests = catalog.dict().unwrap().get(b"Dests").unwrap();
+    assert_eq!(dests.as_dict().unwrap().len(), 3, "{dests:?}");
+}
+
+#[test]
+fn only_a_destination_name_gets_a_new_name_under_the_key_of_a_destination() {
+    let mut pdf = Pdf::new();
+    pdf.object(
+        1,
+        "<</Type /Catalog /Pages 2 0 R /Dests <</SecretAlpha [3 0 R /Fit]>> \
+         /OpenAction <</S /GoTo /D 6 0 R>> /Spaces <</D /DeviceRGB>>>>",
+    )
+    .object(2, PAGE_TREE)
+    .object(3, "<</Type /Page /Parent 2 0 R>>")
+    .object(6, "/SecretAlpha");
+    pdf.xref_table("/Root 1 0 R");
+    for term in ["Device RGB", "Secret Alpha"] {
+        let (out, _) = clean_after_redaction(&pdf.bytes, term);
+        assert!(contains(&out, b"/D /DeviceRGB"), "{term}");
+        assert!(contains(&out, b"/SecretAlpha ["), "{term}");
+    }
+}
+
+#[test]
+fn text_in_a_soft_mask_or_a_tiling_pattern_fails_the_check_and_leaves_with_the_redaction() {
+    let term = "HYPERION_VAULT_9941";
+    let cmap = to_unicode("", "");
+    for (resources, use_it, dict) in [
+        (
+            "/ExtGState <</G1 <</SMask <</S /Luminosity /G 10 0 R>>>>>>",
+            "/G1 gs",
+            "/Type /XObject /Subtype /Form /BBox [0 0 612 792]",
+        ),
+        (
+            "/Pattern <</P1 10 0 R>>",
+            "/Pattern cs /P1 scn",
+            "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 99 99] /XStep 99 /YStep 99",
+        ),
+    ] {
+        let mut pdf = Pdf::new();
+        composite_font(&mut pdf, "", cmap.as_bytes());
+        let font = "/Font <</F1 5 0 R>>";
+        pdf.object(1, "<</Type /Catalog /Pages 2 0 R>>")
+            .object(2, PAGE_TREE)
+            .object(3, &PAGE.replace(font, &format!("{font} {resources}")))
+            .stream(4, "", format!("{use_it} 0 0 9 9 re f").as_bytes())
+            .stream(
+                10,
+                &format!("{dict} /Filter /FlateDecode /Resources <<{font}>>"),
+                &shows(&format!("Kept {term}")),
+            );
+        pdf.xref_table("/Root 1 0 R");
+        let found = report(&pdf.bytes, &[term]);
+        assert!(finds(&found, 10), "{use_it}: {found:?}");
+        let (out, stats) = clean_after_redaction(&pdf.bytes, term);
+        assert_eq!(stats.glyphs, term.len() as u64, "{use_it}");
+        assert!(!report(&out, &["Kept"]).clean, "{use_it}");
+    }
+}
+
+#[test]
+fn a_term_with_an_accent_hides_in_no_single_byte_text() {
+    let mut pdf = Pdf::new();
+    pdf.object(
+        1,
+        "<</Type /Catalog /Pages 2 0 R /Notes 9 0 R /Cell 10 0 R>>",
+    )
+    .object(2, NO_PAGES)
+    .stream(9, "/Filter /FlateDecode", &zlib(b"Notes on M\xFCller"))
+    .stream(
+        10,
+        "/PatternType 1 /Filter /FlateDecode /Resources <</Font <</M#FCller 5 0 R>>>>",
+        &zlib(b"BT /M#FCller 12 Tf (Shown) Tj ET"),
+    )
+    .object(5, "<</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>");
+    pdf.xref_table("/Root 1 0 R");
+    let found = report(&pdf.bytes, &["m\u{FC}ller"]);
+    assert!(finds(&found, 9) && finds(&found, 10), "{found:?}");
+    let (out, _) = clean_after_redaction(&pdf.bytes, "M\u{FC}ller");
+    assert!(stream_data(&out, &[b"Notes"]).is_empty());
+    let content = String::from_utf8(stream_data(&out, &[b"Cell"])).unwrap();
+    let name = content
+        .split_whitespace()
+        .nth(1)
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        name.starts_with('/') && content.contains("(Shown) Tj"),
+        "{content}"
+    );
+    assert!(contains(&out, format!("{name} ").as_bytes()), "{content}");
+}
+
+#[test]
+fn an_attached_pdf_file_with_no_compression_is_no_content_of_the_document() {
+    let inner = one_page(b"BT /F1 12 Tf 72 700 Td (Attached) Tj ET");
+    let mut pdf = Pdf::new();
+    pdf.object(1, "<</Type /Catalog /Pages 2 0 R /File 9 0 R>>")
+        .object(2, NO_PAGES)
+        .stream(9, "/Type /EmbeddedFile", &inner);
+    pdf.xref_table("/Root 1 0 R");
+    assert!(report(&pdf.bytes, &["absent"]).clean);
+    assert!(finds(&report(&pdf.bytes, &["attached"]), 9));
+}
+
+#[test]
+fn an_earlier_page_that_does_not_parse_is_unchecked() {
+    let cmap = to_unicode("", "");
+    let hidden = format!("BT /F1 12 Tf <{}> Tj ET ]", codes("HYPERION"));
+    let mut pdf = Pdf::new();
+    composite(&mut pdf, "Public", "", cmap.as_bytes());
+    pdf.stream(4, "/Filter /FlateDecode", &zlib(hidden.as_bytes()));
+    composite(&mut pdf, "Public", "", cmap.as_bytes());
+    pdf.xref_table("/Root 1 0 R");
+    let found = report(&pdf.bytes, &["HYPERION"]);
+    assert_eq!(found.unchecked, [ObjRef::new(4, 0)], "{found:?}");
+
+    let mut pdf = Pdf::new();
+    composite(&mut pdf, "HYPERION", "", cmap.as_bytes());
+    let tree = PAGE_TREE.replace("[3 0 R]", "[3 0 R 99 0 R]");
+    pdf.object(2, &tree);
+    pdf.xref_table("/Root 1 0 R");
+    pdf.stream(8, "", cmap.replace("<0020>", "<0420>").as_bytes())
+        .object(2, PAGE_TREE);
+    pdf.xref_table("/Root 1 0 R");
+    let found = report(&pdf.bytes, &["HYPERION"]);
+    assert_eq!(found.unchecked, [ObjRef::new(1, 0)], "{found:?}");
+}
+
+#[test]
+fn a_resource_name_that_is_also_an_annotation_key_hides_no_earlier_text() {
+    let cmap = to_unicode("", "");
+    let mut pdf = Pdf::new();
+    composite(&mut pdf, "HYPERION", "", cmap.as_bytes());
+    let fonts = "<</Type /Page /Parent 2 0 R /Contents 4 0 R /Resources <</Font 9 0 R>>>>";
+    pdf.object(3, fonts)
+        .object(9, "<</Rect 7 0 R /A 5 0 R>>")
+        .stream(
+            4,
+            "/Filter /FlateDecode",
+            &zlib(format!("BT /A 12 Tf 72 700 Td <{}> Tj ET", codes("HYPERION")).as_bytes()),
+        );
+    pdf.xref_table("/Root 1 0 R");
+    pdf.stream(8, "", cmap.replace("<0020>", "<0420>").as_bytes());
+    pdf.xref_table("/Root 1 0 R");
+    assert!(finds(&report(&pdf.bytes, &["HYPERION"]), 4));
+}
+
+#[test]
+fn a_string_of_the_trailer_fails_the_check() {
+    let mut pdf = Pdf::with_catalog();
+    pdf.xref_table("/Root 1 0 R /Note (S\\145cret Alpha)");
+    assert!(!report(&pdf.bytes, &["Secret Alpha"]).clean);
 }
