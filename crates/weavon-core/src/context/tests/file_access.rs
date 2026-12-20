@@ -260,21 +260,25 @@ fn temporary_directory_template_must_be_a_plain_file_name() {
 
 #[cfg(unix)]
 #[test]
-fn a_limited_read_refuses_a_device_and_a_named_pipe_without_a_writer() {
+fn a_read_refuses_a_device_and_a_named_pipe_without_a_writer() {
     let dir = scratch("limited-special");
     let pipe = format!("{dir}/pipe");
     nix::unistd::mkfifo(Path::new(&pipe), nix::sys::stat::Mode::S_IRWXU).unwrap();
     for path in ["/dev/zero", "/dev/urandom", pipe.as_str()] {
-        let error = NativeHost.read_file_limited(path, 10).unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{path}: {error}");
-        assert!(error.to_string().contains("not a regular file"), "{error}");
+        for error in [
+            NativeHost.read_file_limited(path, 10).unwrap_err(),
+            NativeHost.read_file(path).unwrap_err(),
+        ] {
+            assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{path}: {error}");
+            assert!(error.to_string().contains("not a regular file"), "{error}");
+        }
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[cfg(unix)]
 #[test]
-fn a_limited_read_accepts_the_null_device_and_an_empty_open_descriptor() {
+fn a_read_accepts_the_null_device_and_an_empty_open_descriptor() {
     use std::os::fd::AsRawFd as _;
     let (reader, writer) = io::pipe().unwrap();
     drop(writer);
@@ -285,6 +289,7 @@ fn a_limited_read_accepts_the_null_device_and_an_empty_open_descriptor() {
             b"",
             "{path}"
         );
+        assert_eq!(NativeHost.read_file(path).unwrap(), b"", "{path}");
     }
 }
 

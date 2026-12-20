@@ -893,6 +893,31 @@ mod tests {
     }
 
     #[test]
+    fn a_compat_word_that_is_the_value_of_an_option_stays() {
+        for (program, list) in [
+            ("weavon", &["-M", "--compat=x", "a.md"][..]),
+            ("weavon", &["a.md", "--title-prefix", "--compat", "b.md"]),
+            ("weavon", &["extract", "--format", "--compat=x", "a.md"]),
+            ("weavon", &["diff", "--to", "--compat=x", "a.md", "b.md"]),
+            ("pandoc", &["-sM", "--compat=native", "a.md"]),
+        ] {
+            let (mode, rest, explicit) =
+                resolve_mode_with_origin(&args(list), None, program).unwrap();
+            assert_eq!(mode, CompatMode::for_program_name(program), "{list:?}");
+            assert_eq!(rest, args(list));
+            assert!(!explicit, "{list:?}");
+        }
+        let (mode, rest) = resolve_mode(
+            &args(&["-M", "--compat=x", "-s", "--compat=pandoc", "a.md"]),
+            None,
+            "weavon",
+        )
+        .unwrap();
+        assert_eq!(mode, CompatMode::Pandoc3_14);
+        assert_eq!(rest, args(&["-M", "--compat=x", "-s", "a.md"]));
+    }
+
+    #[test]
     fn bad_values_are_option_errors() {
         for list in [&["--compat=pandoc-3.12"][..], &["--compat"]] {
             let error = resolve_mode(&args(list), None, "weavon").unwrap_err();
