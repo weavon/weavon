@@ -187,14 +187,19 @@ fn has_scanned_page(diagnostics: &[weavon::Diagnostic]) -> bool {
         .any(|d| d.code == weavon_pdf::SCANNED_PAGE_DIAGNOSTIC_CODE)
 }
 
-fn installed_ocr(quiet: bool) -> Option<Vec<Text>> {
+/// With `json`, a refusal without another OCR pack is the error, as a text
+/// warning would come before the JSON error.
+fn installed_ocr(json: bool) -> Result<Option<Vec<Text>>> {
     let (command, refused) = crate::pack_loader::ocr::installed_command();
-    if !quiet {
+    if !json {
         for error in refused {
             note(&weavon_data::concat2("Warning: ", &error.to_string()));
         }
+    } else if command.is_none() && !refused.is_empty() {
+        let messages: Vec<String> = refused.iter().map(ToString::to_string).collect();
+        return Err(Error::ocr_pack_refused(&messages.join("\n")));
     }
-    command
+    Ok(command)
 }
 
 fn require_tool(program: &str) -> Result<()> {
@@ -220,7 +225,7 @@ fn read_document(
     ocr: Option<(Vec<Text>, usize)>,
     deadline: Instant,
     envelope: bool,
-    quiet: bool,
+    json: bool,
     context: &mut Context,
 ) -> Result<ReadDocument> {
     let remote = is_http_url(input);
@@ -284,9 +289,11 @@ fn read_document(
             let (doc, format) =
                 load_scanned(&bytes, &name, load, envelope_facts.as_mut(), context)?;
             let installed =
-                has_scanned_page(context.diagnostics().get(start..).unwrap_or_default())
-                    .then(|| installed_ocr(quiet))
-                    .flatten();
+                if has_scanned_page(context.diagnostics().get(start..).unwrap_or_default()) {
+                    installed_ocr(json)?
+                } else {
+                    None
+                };
             let Some(argv) = installed else {
                 return Ok(ReadDocument {
                     doc,
@@ -320,6 +327,8 @@ fn read_document(
         host: Context::new(NativeHost.boxed()),
         batch: Vec::new().into_iter(),
         facts: envelope_facts.as_mut(),
+        json,
+        failure: None,
     };
     if max_pages > 1
         && let Some(program) = ocr.argv.first()
@@ -342,6 +351,9 @@ fn read_document(
         }
     }
     let mut doc = read_pdf_with_fallback(&bytes, &options, context, Some(&mut ocr))?;
+    if let Some(failure) = ocr.failure {
+        return Err(failure);
+    }
     if ocr.skipped > 0 {
         let plural = if ocr.skipped == 1 { "" } else { "s" };
         note(&format!(
@@ -435,9 +447,21 @@ struct Ocr<'a> {
     host: Context,
     batch: std::vec::IntoIter<String>,
     facts: Option<&'a mut Facts>,
+    json: bool,
+    failure: Option<Error>,
 }
 
 impl Ocr<'_> {
+    /// Without `json`, a failed page is a warning and the next page goes on.
+    fn fail(&mut self, message: &str) {
+        if self.json {
+            self.failure
+                .get_or_insert_with(|| Error::ocr_failed(message));
+        } else {
+            note(&weavon_data::concat2("Warning: ", message));
+        }
+    }
+
     fn context(&self) -> Context {
         let mut context = Context::pure();
         context.limits = self.limits;
@@ -490,8 +514,8 @@ impl Ocr<'_> {
         let input = match copy_pdf_page(self.bytes, number, context) {
             Ok(input) => input,
             Err(error) => {
-                note(&weavon::ast::join_text!(
-                    "Warning: OCR skipped page ",
+                self.fail(&weavon::ast::join_text!(
+                    "OCR skipped page ",
                     number,
                     ". ",
                     error
@@ -534,8 +558,8 @@ impl Ocr<'_> {
         ) {
             Ok(result) => result,
             Err(error) => {
-                note(&weavon::ast::join_text!(
-                    "Warning: OCR failed on page ",
+                self.fail(&weavon::ast::join_text!(
+                    "OCR failed on page ",
                     number,
                     ". ",
                     error
@@ -544,15 +568,15 @@ impl Ocr<'_> {
             }
         };
         if result.exit_code != 0 {
-            note(&format!(
-                "Warning: OCR failed on page {number} with exit code {}.",
+            self.fail(&format!(
+                "OCR failed on page {number} with exit code {}.",
                 result.exit_code
             ));
             return None;
         }
         let Ok(text) = String::from_utf8(result.stdout) else {
-            note(&weavon::ast::join_text!(
-                "Warning: OCR returned invalid UTF-8 on page ",
+            self.fail(&weavon::ast::join_text!(
+                "OCR returned invalid UTF-8 on page ",
                 number,
                 "."
             ));
@@ -564,6 +588,9 @@ impl Ocr<'_> {
 
 impl PdfPageFallback for Ocr<'_> {
     fn extract_page(&mut self, page: &PdfPageInfo) -> Option<Vec<Block>> {
+        if self.failure.is_some() {
+            return None;
+        }
         if self.pages_left == 0 {
             self.skipped += 1;
             return None;
@@ -582,8 +609,8 @@ impl PdfPageFallback for Ocr<'_> {
         match ocr_blocks(&text, &mut context) {
             Ok(blocks) => (!blocks.is_empty()).then_some(blocks),
             Err(error) => {
-                note(&weavon::ast::join_text!(
-                    "Warning: Weavon cannot read the OCR output of page ",
+                self.fail(&weavon::ast::join_text!(
+                    "Weavon cannot read the OCR output of page ",
                     number,
                     ". ",
                     error

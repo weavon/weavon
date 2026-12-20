@@ -14,7 +14,9 @@ E_IO	weavon inspect FILE
 E_LIMIT	--max-memory MIB
 E_NO_MATCH	weavon inspect FILE --json
 E_NO_TEMPLATE	--template FILE
+E_OCR_FAILED	weavon doctor
 E_OCR_PACK_MISSING	weavon setup --models ocr
+E_OCR_PACK_REFUSED	weavon setup --models ocr
 E_OPTION	weavon --help
 E_OUTPUT	--output FILE
 E_PARSE	--from FORMAT
