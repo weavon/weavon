@@ -1,16 +1,26 @@
 use std::ops::Range;
 
+use crate::lexer::hex_digit;
+use crate::object::Name;
+use crate::text;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Pattern {
     chars: Vec<char>,
     ignore_case: bool,
+    spaced: bool,
 }
 
 impl Pattern {
     pub(crate) fn new(text: &str, ignore_case: bool) -> Option<Pattern> {
         let mut chars = Vec::new();
         push_folded(text, ignore_case, &mut chars);
-        (!chars.is_empty()).then_some(Pattern { chars, ignore_case })
+        let spaced = text.trim().contains(char::is_whitespace);
+        (!chars.is_empty()).then_some(Pattern {
+            chars,
+            ignore_case,
+            spaced,
+        })
     }
 }
 
@@ -65,25 +75,116 @@ pub(crate) fn contains(pattern: &Pattern, text: &str) -> bool {
         .any(|window| window == pattern.chars.as_slice())
 }
 
+/// Tells whether a name holds the pattern. A pattern with whitespace, such
+/// as `Media Box`, does not match the syntax name `/MediaBox`.
+pub(crate) fn in_name(pattern: &Pattern, name: &Name) -> bool {
+    let bytes = name.as_bytes();
+    let no_space = pattern.spaced && bytes.iter().all(u8::is_ascii_graphic);
+    !no_space && contains(pattern, &name_text(name))
+}
+
+pub(crate) fn name_text(name: &Name) -> String {
+    std::str::from_utf8(name.as_bytes())
+        .map_or_else(|_| text::decode(name.as_bytes()), str::to_owned)
+}
+
+/// Looks for the pattern in each text encoding of PDF and of XML, with the
+/// XML references and the `#XX` escapes of names decoded.
 pub(crate) fn in_bytes(pattern: &Pattern, data: &[u8]) -> bool {
-    let wide = |data: &[u8]| -> String {
-        let units: Vec<u16> = data
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|&pair| u16::from_be_bytes(pair))
-            .collect();
-        String::from_utf16_lossy(&units)
+    let holds = |text: &str| {
+        contains(pattern, text)
+            || (text.contains('&')
+                && contains(
+                    pattern,
+                    &xml_units(text).map(|(c, _)| c).collect::<String>(),
+                ))
     };
-    let utf8 = String::from_utf8_lossy(data);
-    contains(pattern, &utf8)
-        || (utf8.contains('&')
-            && contains(
-                pattern,
-                &xml_units(&utf8).map(|(c, _)| c).collect::<String>(),
-            ))
-        || contains(pattern, &wide(data))
-        || contains(pattern, &wide(data.get(1..).unwrap_or_default()))
+    let odd = data.get(1..).unwrap_or_default();
+    holds(&String::from_utf8_lossy(data))
+        || (data.contains(&b'#') && holds(&String::from_utf8_lossy(&unescaped(data))))
+        || [Encoding::Utf16Be, Encoding::Utf16Le]
+            .iter()
+            .any(|encoding| holds(&encoding.decode(data)) || holds(&encoding.decode(odd)))
+        || match Encoding::of_xml(data) {
+            encoding @ (Encoding::Utf32Be | Encoding::Utf32Le) => holds(&encoding.decode(data)),
+            _ => false,
+        }
+}
+
+fn unescaped(data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len());
+    let mut rest = data;
+    while let [byte, tail @ ..] = rest {
+        rest = tail;
+        if let (b'#', [high, low, after @ ..]) = (byte, tail)
+            && let (Some(high), Some(low)) = (hex_digit(*high), hex_digit(*low))
+        {
+            out.push(high << 4 | low);
+            rest = after;
+        } else {
+            out.push(*byte);
+        }
+    }
+    out
+}
+
+/// The encodings of XMP metadata (ISO 16684-1, 7.1).
+#[derive(Clone, Copy)]
+enum Encoding {
+    Utf8,
+    Utf16Be,
+    Utf16Le,
+    Utf32Be,
+    Utf32Le,
+}
+
+impl Encoding {
+    /// Reads the encoding from a byte order mark or from the zero bytes of
+    /// the first character, which is ASCII (XML 1.0, Appendix F).
+    fn of_xml(data: &[u8]) -> Encoding {
+        match data {
+            [0, 0, 0xFE, 0xFF, ..] | [0, 0, 0, _, ..] => Encoding::Utf32Be,
+            [0xFF, 0xFE, 0, 0, ..] | [_, 0, 0, 0, ..] => Encoding::Utf32Le,
+            [0xFE, 0xFF, ..] | [0, _, ..] => Encoding::Utf16Be,
+            [0xFF, 0xFE, ..] | [_, 0, ..] => Encoding::Utf16Le,
+            _ => Encoding::Utf8,
+        }
+    }
+
+    fn decode(self, data: &[u8]) -> String {
+        let wide = |unit: fn([u8; 2]) -> u16| {
+            let units: Vec<u16> = data.as_chunks().0.iter().map(|&pair| unit(pair)).collect();
+            String::from_utf16_lossy(&units)
+        };
+        let full = |unit: fn([u8; 4]) -> u32| {
+            let units = data
+                .as_chunks()
+                .0
+                .iter()
+                .map(|&unit_bytes| unit(unit_bytes));
+            units
+                .map(|code| char::from_u32(code).unwrap_or(char::REPLACEMENT_CHARACTER))
+                .collect()
+        };
+        match self {
+            Encoding::Utf8 => String::from_utf8_lossy(data).into_owned(),
+            Encoding::Utf16Be => wide(u16::from_be_bytes),
+            Encoding::Utf16Le => wide(u16::from_le_bytes),
+            Encoding::Utf32Be => full(u32::from_be_bytes),
+            Encoding::Utf32Le => full(u32::from_le_bytes),
+        }
+    }
+
+    fn encode(self, text: &str) -> Vec<u8> {
+        let full = |bytes: fn(u32) -> [u8; 4]| text.chars().flat_map(|c| bytes(c.into())).collect();
+        match self {
+            Encoding::Utf8 => text.as_bytes().to_vec(),
+            Encoding::Utf16Be => text.encode_utf16().flat_map(u16::to_be_bytes).collect(),
+            Encoding::Utf16Le => text.encode_utf16().flat_map(u16::to_le_bytes).collect(),
+            Encoding::Utf32Be => full(u32::to_be_bytes),
+            Encoding::Utf32Le => full(u32::to_le_bytes),
+        }
+    }
 }
 
 pub(crate) fn scrub(patterns: &[Pattern], text: &str) -> Option<String> {
@@ -99,8 +200,10 @@ pub(crate) fn scrub(patterns: &[Pattern], text: &str) -> Option<String> {
     )
 }
 
-pub(crate) fn scrub_xml(patterns: &[Pattern], text: &str) -> Option<String> {
-    scrub_units(patterns, xml_units(text))
+pub(crate) fn scrub_xml(patterns: &[Pattern], data: &[u8]) -> Option<Vec<u8>> {
+    let encoding = Encoding::of_xml(data);
+    let clean = scrub_units(patterns, xml_units(&encoding.decode(data)))?;
+    Some(encoding.encode(&clean))
 }
 
 fn scrub_units<'t>(
@@ -219,8 +322,8 @@ mod tests {
     fn an_xml_scrub_removes_the_whole_reference_of_a_matched_character() {
         let all = patterns(&[("R&D", true), ("<b>", false)]);
         assert_eq!(
-            scrub_xml(&all, "x R&#38;D &#x52;&amp;d &lt;b&gt; &bogus; &").as_deref(),
-            Some("x    &bogus; &")
+            scrub_xml(&all, b"x R&#38;D &#x52;&amp;d &lt;b&gt; &bogus; &").as_deref(),
+            Some(&b"x    &bogus; &"[..])
         );
         assert!(in_bytes(&all[0], b"r&#x26;D"));
         assert!(!in_bytes(&all[0], b"r&#x27;D"));

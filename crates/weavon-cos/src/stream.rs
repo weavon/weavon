@@ -5,7 +5,7 @@ use crate::error::{CosError, Result};
 use crate::filters::{Checked, Filter, decode, read_capped};
 use crate::lexer::is_whitespace;
 use crate::limits::CosLimits;
-use crate::object::{Dict, Object};
+use crate::object::{Dict, Name, Object};
 
 const ENDSTREAM: &[u8] = b"endstream";
 const KEYWORD_SEARCH_LEN: usize = 64;
@@ -56,14 +56,43 @@ pub(crate) struct Step {
     parms: Option<Dict>,
 }
 
+/// The filters of a stream from its first image codec on, with their
+/// decode parameters. The crate does not decode these filters.
+pub(crate) type Codec = Vec<(Name, Option<Dict>)>;
+
+const IMAGE_CODECS: [&[u8]; 6] = [
+    b"DCTDecode",
+    b"DCT",
+    b"JPXDecode",
+    b"JBIG2Decode",
+    b"CCITTFaxDecode",
+    b"CCF",
+];
+
 pub(crate) fn filter_chain(
     dict: &Dict,
     data_offset: u64,
     resolve: &mut dyn FnMut(&Object) -> Result<Object>,
 ) -> Result<Vec<Step>> {
+    without_codec(split_chain(dict, data_offset, resolve)?)
+}
+
+pub(crate) fn without_codec((steps, codec): (Vec<Step>, Codec)) -> Result<Vec<Step>> {
+    match codec.into_iter().next() {
+        Some((name, _)) => Err(CosError::UnsupportedFilter(name)),
+        None => Ok(steps),
+    }
+}
+
+/// Returns the filters before the first image codec, and the other ones.
+pub(crate) fn split_chain(
+    dict: &Dict,
+    data_offset: u64,
+    resolve: &mut dyn FnMut(&Object) -> Result<Object>,
+) -> Result<(Vec<Step>, Codec)> {
     let malformed = |reason| CosError::malformed(data_offset, reason);
     let names = match dict.get(b"Filter").map(&mut *resolve).transpose()? {
-        None | Some(Object::Null) => return Ok(Vec::new()),
+        None | Some(Object::Null) => return Ok((Vec::new(), Vec::new())),
         Some(Object::Name(name)) => vec![name],
         Some(Object::Array(items)) => items
             .iter()
@@ -93,16 +122,22 @@ pub(crate) fn filter_chain(
             ));
         }
     };
-    let mut parms = parms.into_iter();
-    names
+    let parms = parms.into_iter().chain(std::iter::repeat(None));
+    let mut filters: Vec<(Name, Option<Dict>)> = names.into_iter().zip(parms).collect();
+    let codec = filters
         .iter()
-        .map(|name| {
+        .position(|(name, _)| IMAGE_CODECS.contains(&name.as_bytes()))
+        .map_or_else(Vec::new, |at| filters.split_off(at));
+    let steps = filters
+        .into_iter()
+        .map(|(name, parms)| {
             Ok(Step {
-                filter: Filter::from_name(name)?,
-                parms: parms.next().flatten(),
+                filter: Filter::from_name(&name)?,
+                parms,
             })
         })
-        .collect()
+        .collect::<Result<_>>()?;
+    Ok((steps, codec))
 }
 
 pub(crate) fn decode_data(

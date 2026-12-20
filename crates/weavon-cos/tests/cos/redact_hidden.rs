@@ -3,7 +3,7 @@ use weavon_cos::{CosDoc, LeakPlace, ObjRef, RedactOptions, RedactStats, Redactio
 
 use crate::common::{Pdf, contains, no_repair, zlib};
 use crate::poppler::pdftotext;
-use crate::redact::{places, redacted, report, text_target};
+use crate::redact::{one_page, places, redacted, report, text_target};
 
 const PAGE_TREE: &str = "<</Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792]>>";
 const PAGE: &str =
@@ -204,6 +204,19 @@ fn earlier_text_that_only_a_changed_font_resource_or_object_stream_shows_fails_t
     pdf.xref_stream(21, "/Root 1 0 R", false);
     let found = report(&pdf.bytes, &[term]);
     assert!(finds(&found, 4), "{found:?}");
+}
+
+#[test]
+fn text_of_a_page_that_an_update_removes_from_the_page_tree_fails_the_check() {
+    let cmap = to_unicode("", "");
+    let mut pdf = Pdf::new();
+    composite(&mut pdf, "HYPERION_VAULT_9941", "", cmap.as_bytes());
+    pdf.xref_table("/Root 1 0 R");
+    pdf.object(2, NO_PAGES);
+    pdf.xref_table("/Root 1 0 R");
+    let found = report(&pdf.bytes, &["HYPERION_VAULT_9941"]);
+    assert_eq!(places(&found), [LeakPlace::Stream(ObjRef::new(4, 0))]);
+    assert!(report(&pdf.bytes, &["Absent term"]).clean);
 }
 
 #[test]
@@ -467,6 +480,21 @@ fn a_comment_of_a_compressed_jpeg_image_fails_the_check_and_leaves_with_the_reda
             assert_eq!((stats.streams, stats.unchecked), (0, 0), "{term}");
         }
         assert!(report(&base, &["absent"]).clean);
+    }
+}
+
+#[test]
+fn a_comment_of_a_compressed_inline_jpeg_image_fails_the_check() {
+    let hex: String = jpeg(b"SECRET_JPEG_COM")
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    for (data, clean) in [(format!("{hex}>"), true), ("zz>".to_owned(), false)] {
+        let content = format!("q BI /W 1 /H 1 /CS /G /BPC 8 /F [/AHx /DCT] ID {data}\nEI Q");
+        let base = one_page(content.as_bytes());
+        assert_eq!(report(&base, &["absent"]).clean, clean, "{data}");
+        let found = report(&base, &["secret_jpeg_com"]);
+        assert!(!found.clean && finds(&found, 4) == clean, "{found:?}");
     }
 }
 

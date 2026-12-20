@@ -177,6 +177,21 @@ pub(crate) fn read_chain(src: &dyn ByteSource, limits: &CosLimits) -> Result<Cha
     }
 }
 
+/// Returns the entries of the section of `revision`. The first entry of an
+/// object number is the valid one.
+pub(crate) fn entries_of(
+    src: &dyn ByteSource,
+    revision: &Revision,
+    limits: &CosLimits,
+) -> Result<Vec<(u32, XrefEntry)>> {
+    match revision.xref {
+        XrefKind::Table { offset }
+        | XrefKind::Hybrid { offset, .. }
+        | XrefKind::Stream { offset } => Ok(read_section(src, offset, limits)?.1),
+        XrefKind::Repaired => Ok(Vec::new()),
+    }
+}
+
 /// Reads the section at `offset`. In a hybrid section, an entry of the
 /// table comes first, then the stream fills the numbers that the table
 /// leaves free (ISO 32000-1, 7.5.8.4).

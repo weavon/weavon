@@ -1,3 +1,6 @@
+mod cmap_text;
+mod jpeg;
+mod names;
 mod pattern;
 mod rewrite;
 mod structure;
@@ -6,6 +9,7 @@ mod walk;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
+use std::ops::Range;
 
 pub use verify::{LeakPlace, RedactionLeak, RedactionReport, verify_redaction};
 
@@ -13,15 +17,17 @@ use crate::content;
 use crate::doc::CosDoc;
 use crate::edit::Rect;
 use crate::error::{CosError, Result, skip_damage};
+use crate::filters::flate_encode;
 use crate::font::{Font, StandardFont};
 use crate::forms::FieldTree;
 use crate::forms::flatten::prune_field_tree;
 use crate::geometry::{Bounds, Matrix, number};
-use crate::object::{Dict, ObjRef, Object, PdfString};
+use crate::object::{Dict, Name, ObjRef, Object, PdfString};
 use crate::output::Layout;
 use crate::overlay::{Node, Overlay, Rewrite, Stream};
 use crate::page_edit::{PageEdit, content_refs, join_content};
 use crate::pages::{Page, PageTree};
+use crate::stream::Codec;
 use crate::text::{self, text_string};
 use pattern::Pattern;
 use rewrite::{Redactor, encoded};
@@ -93,18 +99,11 @@ pub struct RedactStats {
     /// The streams other than content that lost text, or that became
     /// empty because they held the text.
     pub streams: u64,
-    /// The streams that are not image data and that the redaction cannot
-    /// decode, so a match in them stays. [`verify_redaction`] lists them
-    /// in [`RedactionReport::unchecked`].
+    /// The streams that the redaction cannot decode, and the images whose
+    /// data holds the text in a place that the redaction cannot change. A
+    /// match in them stays, and [`verify_redaction`] reports them.
     pub unchecked: u64,
 }
-
-const UNDECODED_IMAGE_FILTERS: [&[u8]; 4] = [
-    b"DCTDecode",
-    b"JPXDecode",
-    b"JBIG2Decode",
-    b"CCITTFaxDecode",
-];
 
 /// The keys that name a stream of glyph programs or glyph numbers. These
 /// are the embedded font programs of a font descriptor (ISO 32000-1,
@@ -128,15 +127,14 @@ pub(crate) fn glyph_data(
     Ok(found)
 }
 
-pub(crate) fn is_image(dict: &Dict) -> bool {
-    let filters = match dict.get(b"Filter") {
-        Some(Object::Name(name)) => vec![name.clone()],
-        Some(Object::Array(items)) => items.iter().filter_map(Object::as_name).cloned().collect(),
-        _ => Vec::new(),
-    };
-    filters
-        .iter()
-        .any(|filter| UNDECODED_IMAGE_FILTERS.contains(&filter.as_bytes()))
+/// Returns the parts of the data of an image that can hold text. `None`
+/// means that the redaction cannot take a part out of the data.
+pub(crate) fn image_text(codec: &Codec, data: &[u8]) -> Option<Vec<Range<usize>>> {
+    let (name, _) = codec.first()?;
+    match name.as_bytes() {
+        b"DCTDecode" | b"DCT" => jpeg::text_parts(data),
+        _ => None,
+    }
 }
 
 /// Removes the content of each target from `doc`, and writes a new file
@@ -148,8 +146,11 @@ pub(crate) fn is_image(dict: &Dict) -> bool {
 /// bytes, such as in a comment, gets new bytes from its operations. A text
 /// target also removes the text from each string, such as the document
 /// information, an outline title or an annotation `/Contents`, from the
-/// XMP metadata, and it empties each other stream that holds the text. A
-/// region target removes each glyph, path, image, shading and annotation
+/// XMP metadata, from the application and comment segments of a JPEG image
+/// and from the comments of a character map, and it empties each other
+/// stream that holds the text. A name that holds the text gets a new name
+/// when it names a destination or when its bytes need an escape. A region
+/// target removes each glyph, path, image, shading and annotation
 /// that the rectangle overlaps. A page with a removed area gets a box of
 /// [`RedactOptions::fill`], and the page thumbnail goes.
 ///
@@ -322,10 +323,11 @@ impl Run<'_> {
         let items = skip_damage(content::parse(&data, overlay.limits()))?.ok_or_else(refuse)?;
         let stale = self.redactor.holds_pattern(&data);
         let resources = overlay.dict(dict.get(b"Resources"))?.unwrap_or_default();
-        let outcome = self
-            .redactor
-            .redact(overlay, items, resources, Matrix::IDENTITY, regions)?;
-        if outcome.changed || stale || !regions.is_empty() {
+        let mut outcome =
+            self.redactor
+                .redact(overlay, items, resources, Matrix::IDENTITY, regions)?;
+        let renamed = self.redactor.names.rename_items(&mut outcome.items);
+        if outcome.changed || stale || renamed || !regions.is_empty() {
             let r = overlay.add(Node::Stream(encoded(Dict::new(), &outcome.items)?))?;
             self.redactor.redacted.insert(r);
             dict.insert("Contents", Object::Ref(r));
@@ -469,6 +471,7 @@ impl Run<'_> {
         {
             overlay.set_info(Some(clean));
         }
+        self.rename_destinations(overlay)?;
         let reachable = overlay.reachable()?;
         let glyph_data = glyph_data(overlay, &reachable)?;
         for r in reachable {
@@ -503,8 +506,40 @@ impl Run<'_> {
         Ok(())
     }
 
+    /// Renames the keys of the `/Dests` dictionary of the catalog (ISO
+    /// 32000-1, 12.3.2.3).
+    fn rename_destinations(&mut self, overlay: &mut Overlay<'_, '_>) -> Result<()> {
+        let root = overlay.root()?;
+        let Some(mut catalog) = overlay.dict(Some(&Object::Ref(root)))? else {
+            return Ok(());
+        };
+        let Some(dests) = overlay.dict(catalog.get(b"Dests"))? else {
+            return Ok(());
+        };
+        let names = &mut self.redactor.names;
+        let renamed: Dict = dests
+            .iter()
+            .map(|(name, dest)| {
+                (
+                    names.any(name).unwrap_or_else(|| name.clone()),
+                    dest.clone(),
+                )
+            })
+            .collect();
+        if renamed != dests {
+            catalog.insert("Dests", Object::Dict(renamed));
+            overlay.set_object(root, Object::Dict(catalog));
+        }
+        Ok(())
+    }
+
     fn scrub(&mut self, object: &Object) -> Option<Object> {
         match object {
+            Object::Name(name) => {
+                let new = self.redactor.names.escaped(name)?;
+                self.stats.strings += 1;
+                Some(Object::Name(new))
+            }
             Object::String(string) => {
                 let clean = pattern::scrub(self.patterns, &text::decode(&string.bytes))?;
                 self.stats.strings += 1;
@@ -528,14 +563,19 @@ impl Run<'_> {
                 let mut changed = false;
                 let mut clean = Dict::new();
                 for (key, value) in dict.iter() {
-                    let value = match self.scrub(value) {
-                        Some(value) => {
-                            changed = true;
-                            value
+                    let names = &mut self.redactor.names;
+                    let new_key = names.escaped(key);
+                    let new_value = match value {
+                        Object::Name(dest) if matches!(key.as_bytes(), b"Dest" | b"D") => {
+                            names.any(dest).map(Object::Name)
                         }
-                        None => value.clone(),
+                        _ => self.scrub(value),
                     };
-                    clean.insert(key.clone(), value);
+                    changed |= new_key.is_some() || new_value.is_some();
+                    clean.insert(
+                        new_key.unwrap_or_else(|| key.clone()),
+                        new_value.unwrap_or_else(|| value.clone()),
+                    );
                 }
                 changed.then_some(Object::Dict(clean))
             }
@@ -548,10 +588,7 @@ impl Run<'_> {
         overlay: &Overlay<'_, '_>,
         stream: &Stream,
     ) -> Result<Option<Stream>> {
-        if is_image(&stream.dict) {
-            return Ok(None);
-        }
-        let Some(data) = skip_damage(overlay.decode(stream))? else {
+        let Some((data, codec)) = skip_damage(overlay.decode_to_codec(stream))? else {
             self.stats.unchecked += 1;
             return Ok(None);
         };
@@ -559,25 +596,66 @@ impl Run<'_> {
         for key in [&b"Filter"[..], b"DecodeParms", b"Length", b"DL"] {
             dict.remove(key);
         }
-        if stream.dict.has_name(b"Type", b"Metadata") {
-            if !self.options.metadata {
+        if !codec.is_empty() {
+            return Ok(self.scrub_image(dict, &data, &codec));
+        }
+        let metadata = stream.dict.has_name(b"Type", b"Metadata");
+        if metadata && !self.options.metadata {
+            return Ok(None);
+        }
+        let held = self.redactor.holds_pattern(&data);
+        if cmap_text::is_cmap(&data) {
+            let clean = cmap_text::scrub(self.patterns, &data);
+            if clean.is_none() && !held {
                 return Ok(None);
             }
-            let Some(clean) = pattern::scrub_xml(self.patterns, &String::from_utf8_lossy(&data))
-            else {
-                return Ok(None);
-            };
-            self.stats.streams += 1;
-            return Ok(Some(Stream::owned(dict, clean.into_bytes())));
+            self.stats.streams += u64::from(clean.is_some());
+            dict.insert("Filter", Object::Name(Name::from("FlateDecode")));
+            let data = flate_encode(&clean.unwrap_or(data))?;
+            return Ok(Some(Stream::owned(dict, data)));
         }
-        if !self
-            .patterns
-            .iter()
-            .any(|pattern| pattern::in_bytes(pattern, &data))
-        {
+        if !held {
             return Ok(None);
         }
         self.stats.streams += 1;
-        Ok(Some(Stream::owned(dict, Vec::new())))
+        let clean = match metadata {
+            true => pattern::scrub_xml(self.patterns, &data)
+                .filter(|clean| !self.redactor.holds_pattern(clean)),
+            false => None,
+        };
+        Ok(Some(Stream::owned(dict, clean.unwrap_or_default())))
+    }
+
+    fn scrub_image(&mut self, mut dict: Dict, data: &[u8], codec: &Codec) -> Option<Stream> {
+        let Some(mut parts) = image_text(codec, data) else {
+            self.stats.unchecked += u64::from(self.redactor.holds_pattern(data));
+            return None;
+        };
+        parts.retain(|part| self.redactor.holds_pattern(&data[part.clone()]));
+        if parts.is_empty() {
+            return None;
+        }
+        self.stats.streams += 1;
+        let mut clean = Vec::with_capacity(data.len());
+        let mut at = 0;
+        for part in parts {
+            clean.extend_from_slice(&data[at..part.start]);
+            at = part.end;
+        }
+        clean.extend_from_slice(&data[at..]);
+        let (filters, parms): (Vec<Object>, Vec<Object>) = codec
+            .iter()
+            .map(|(name, parms)| {
+                (
+                    Object::Name(name.clone()),
+                    parms.clone().map_or(Object::Null, Object::Dict),
+                )
+            })
+            .unzip();
+        dict.insert("Filter", Object::Array(filters));
+        if parms.iter().any(|parms| *parms != Object::Null) {
+            dict.insert("DecodeParms", Object::Array(parms));
+        }
+        Some(Stream::owned(dict, clean))
     }
 }

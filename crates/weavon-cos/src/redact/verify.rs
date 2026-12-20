@@ -1,6 +1,6 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use weavon_core::byte_source::ByteSource;
+use weavon_core::byte_source::{ByteSource, SliceSource};
 
 use crate::content::{self, Item};
 use crate::cursor::read_range;
@@ -11,12 +11,14 @@ use crate::geometry::{Bounds, Matrix};
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Indirect, ObjRef, Object, StreamRef};
 use crate::objstm::ObjStm;
-use crate::overlay::{Overlay, collect_refs};
+use crate::overlay::{Data, Overlay, Stream, collect_refs};
 use crate::page_edit::{content_refs, join_content};
+use crate::pages::Page;
 use crate::redact::pattern::{self, Pattern};
 use crate::redact::walk::{Fonts, Glyph, Mark, reading_order, walk};
-use crate::redact::{RedactTarget, glyph_data, is_image};
+use crate::redact::{RedactTarget, cmap_text, glyph_data, image_text};
 use crate::repair;
+use crate::stream::{self, Codec};
 use crate::text;
 use crate::xref::XrefEntry;
 
@@ -34,13 +36,14 @@ pub struct RedactionReport {
     pub leaks: Vec<RedactionLeak>,
     /// The objects that the check cannot read, so a target of the list
     /// can hide in them. These are objects that do not parse, streams that
-    /// are not image data and that the check cannot decode, content that
-    /// does not parse, and form XObjects past
-    /// [`CosLimits::max_depth`](crate::CosLimits::max_depth). A stream with
-    /// a reference in its `/Filter` or `/DecodeParms` is also here when it
-    /// is of an earlier revision. A stream with such a reference, or with a
-    /// reference as its `/Length`, is also here when the newest trailer does
-    /// not reach it.
+    /// the check cannot decode, content that does not parse, and form
+    /// XObjects past [`CosLimits::max_depth`](crate::CosLimits::max_depth).
+    /// A stream with a reference in its `/Filter` or `/DecodeParms` is also
+    /// here when it is of an earlier revision. A stream with such a
+    /// reference, or with a reference as its `/Length`, is also here when
+    /// the newest trailer does not reach it. Content that shows text is
+    /// also here when the newest trailer does not reach it and no revision
+    /// draws it, because the check cannot find its fonts.
     pub unchecked: Vec<ObjRef>,
 }
 
@@ -58,16 +61,18 @@ pub struct RedactionLeak {
 #[non_exhaustive]
 pub enum LeakPlace {
     /// The bytes of the file at this offset, as UTF-8, PDFDocEncoding,
-    /// UTF-16BE or hexadecimal digits.
+    /// UTF-16 or hexadecimal digits.
     Bytes {
         /// The offset of the first byte.
         offset: u64,
     },
-    /// A string of an object, in any revision or object stream.
+    /// A string or a name of an object, in any revision or object stream.
     Object(ObjRef),
-    /// The decoded data of a stream, in any revision.
+    /// The decoded data of a stream, in any revision, or the text that the
+    /// stream shows on a page of an earlier revision.
     Stream(ObjRef),
-    /// The text that a page shows, with its forms and its annotations.
+    /// The text that a page of the newest revision shows, with its forms
+    /// and its annotations.
     PageText {
         /// The 1-based number of the page.
         page: usize,
@@ -87,12 +92,19 @@ const MAX_OFFSETS: usize = 32;
 /// Looks for each target of `targets` in the file of `source`.
 ///
 /// For a text target, the check reads the bytes of the file, the strings
-/// of each object of each revision and of each object stream, the decoded
-/// data of each stream, and the text of each page with its form XObjects
-/// and its annotation appearances. It finds the text in any case, also
-/// when the target does not ignore the case. A match of a text in a string
-/// or in the text of a page skips whitespace. A pattern that is also PDF
-/// syntax, such as `Page`, matches the syntax.
+/// and the names of each object of each revision and of each object stream,
+/// the decoded data of each stream, and the text of each page of each
+/// revision with its form XObjects and its annotation appearances. It finds
+/// the text in any case, also when the target does not ignore the case. A
+/// match of a text in a string or in the text of a page skips whitespace. A
+/// pattern that is also PDF syntax, such as `Page`, matches the syntax. A
+/// pattern with whitespace, such as `Media Box`, does not match the name
+/// `/MediaBox`.
+///
+/// In an image, the check reads the data that the filters before the image
+/// codec give. In a JPEG image, it reads the application and comment
+/// segments and the data after the image. In a character map, it ignores
+/// the words of the syntax.
 ///
 /// For a region target, the check reads the content of the page with its
 /// form XObjects, and finds each glyph, image, shading and annotation that
@@ -146,9 +158,14 @@ pub fn verify_redaction(
         glyph_data: BTreeSet::new(),
         fonts: Fonts::default(),
         page: 0,
+        earlier: false,
+        newest: BTreeSet::new(),
+        walked: BTreeSet::new(),
     };
     let doc = CosDoc::open(source, limits)?;
+    check.pages(&doc)?;
     if !compiled.is_empty() {
+        check.earlier_pages(&doc)?;
         check.bytes(source, &forms, doc.limits())?;
         let mut headers = Vec::new();
         repair::headers_and_trailer(source, doc.limits(), |r, offset| {
@@ -168,7 +185,6 @@ pub fn verify_redaction(
             }
         }
     }
-    check.pages(&doc)?;
     let leaks: Vec<RedactionLeak> = check.leaks.into_iter().collect();
     let unchecked: Vec<ObjRef> = check.unchecked.into_iter().collect();
     Ok(RedactionReport {
@@ -186,8 +202,10 @@ fn needles(text: &str) -> Vec<Vec<u8>> {
             .chars()
             .map(|c| BaseEncoding::PdfDoc.encode(c))
             .collect();
-        let utf16: Vec<u8> = case.encode_utf16().flat_map(u16::to_be_bytes).collect();
-        for form in [Some(utf8), pdf_doc, Some(utf16)].into_iter().flatten() {
+        let big = case.encode_utf16().flat_map(u16::to_be_bytes).collect();
+        let little = case.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let all = [Some(utf8), pdf_doc, Some(big), Some(little)];
+        for form in all.into_iter().flatten() {
             let hex: Vec<u8> = form
                 .iter()
                 .flat_map(|byte| format!("{byte:02x}").into_bytes())
@@ -218,6 +236,10 @@ struct Check<'p> {
     glyph_data: BTreeSet<ObjRef>,
     fonts: Fonts,
     page: usize,
+    earlier: bool,
+    newest: BTreeSet<ObjRef>,
+    /// The data offsets of the content that a page of a revision draws.
+    walked: BTreeSet<u64>,
 }
 
 impl Check<'_> {
@@ -269,7 +291,7 @@ impl Check<'_> {
 
     fn object(&mut self, r: ObjRef, object: &Object) {
         for (index, pattern) in self.patterns.iter().enumerate() {
-            if holds_string(pattern, object) {
+            if holds_text(pattern, object) {
                 self.leak(index, LeakPlace::Object(r));
             }
         }
@@ -298,22 +320,17 @@ impl Check<'_> {
         if current && self.glyph_data(doc)?.contains(&r) {
             return Ok(());
         }
-        let data = match doc.decode_stream(stream) {
-            Ok(data) => data,
-            Err(error @ (CosError::Cancelled | CosError::Timeout | CosError::Io(_))) => {
-                return Err(error);
-            }
-            Err(_) => {
-                if !is_image(&stream.dict) {
-                    self.unchecked.insert(r);
-                }
-                return Ok(());
-            }
+        let Some((data, codec)) = readable(doc.decode_to_codec(stream))? else {
+            self.unchecked.insert(r);
+            return Ok(());
         };
-        for (index, pattern) in self.patterns.iter().enumerate() {
-            if pattern::in_bytes(pattern, &data) {
-                self.leak(index, LeakPlace::Stream(r));
-            }
+        self.data(r, &data, &codec);
+        if codec.is_empty()
+            && !self.walked.contains(&stream.data_offset)
+            && !(current && self.reachable(doc)?.contains(&r))
+            && shows_text(&data, doc.limits())?
+        {
+            self.unchecked.insert(r);
         }
         if stream.dict.has_name(b"Type", b"ObjStm") {
             let Some(objstm) = skip_damage(ObjStm::parse(
@@ -337,6 +354,23 @@ impl Check<'_> {
             }
         }
         Ok(())
+    }
+
+    fn data(&mut self, r: ObjRef, data: &[u8], codec: &Codec) {
+        let parts = image_text(codec, data);
+        let holds = match cmap_text::is_cmap(data) {
+            true => cmap_text::holds,
+            false => pattern::in_bytes,
+        };
+        for (index, pattern) in self.patterns.iter().enumerate() {
+            let found = match &parts {
+                Some(parts) => parts.iter().any(|part| holds(pattern, &data[part.clone()])),
+                None => holds(pattern, data),
+            };
+            if found {
+                self.leak(index, LeakPlace::Stream(r));
+            }
+        }
     }
 
     fn reachable(&mut self, doc: &CosDoc<'_>) -> Result<&BTreeSet<ObjRef>> {
@@ -377,73 +411,130 @@ impl Check<'_> {
         for (index, page) in pages.iter().enumerate() {
             self.page = index + 1;
             let areas = self.areas.remove(&self.page).unwrap_or_default();
-            let resources = overlay.dict(page.get(b"Resources"))?.unwrap_or_default();
-            let refs = content_refs(&overlay, page.dict.get(b"Contents"))?;
-            let mut data = Vec::new();
-            for &r in &refs {
-                let stream = overlay.stream(Some(&Object::Ref(r)))?;
-                let part = stream
-                    .map(|(_, stream)| skip_damage(overlay.decode(&stream)))
-                    .transpose()?
-                    .flatten()
-                    .unwrap_or_else(|| {
-                        self.unchecked.insert(r);
-                        Vec::new()
-                    });
-                join_content(&mut data, &part, doc.limits())?;
-            }
-            let shown = self.glyphs(
-                &overlay,
-                &data,
-                &refs,
-                &resources,
-                Matrix::IDENTITY,
-                &mut Vec::new(),
-            )?;
-            self.page_text(&shown.glyphs);
-            let glyphs = shown.glyphs.iter().map(|glyph| glyph.bounds);
-            self.area_leaks(&areas, shown.painted.iter().copied().chain(glyphs));
-            for annot in overlay.array(page.dict.get(b"Annots"))?.unwrap_or_default() {
-                let dict = overlay.dict(Some(&annot))?.unwrap_or_default();
-                if let Some(rect) = overlay
-                    .array(dict.get(b"Rect"))?
-                    .and_then(|rect| Bounds::from_objects(&rect))
-                {
-                    self.area_leaks(&areas, [rect]);
+            self.page_content(&overlay, page, &areas)?;
+            self.newest.insert(page.r);
+        }
+        Ok(())
+    }
+
+    /// Reads the text of each page that is not the same in the newest
+    /// revision or in the revision before it. A reader can go back to an earlier revision (ISO 32000-1,
+    /// 7.5.6), and a composite font hides the text from a search of the
+    /// decoded data.
+    fn earlier_pages(&mut self, doc: &CosDoc<'_>) -> Result<()> {
+        self.earlier = true;
+        let mut before = BTreeSet::new();
+        doc.earlier_revisions(|old, changed| {
+            let newest = |num: u32| doc.xref_entry(num) != old.xref_entry(num);
+            let mut since_newest = Closure::new(old, &newest);
+            let revised = |num: u32| changed.contains(&num);
+            let mut since_before = Closure::new(old, &revised);
+            self.fonts = Fonts::default();
+            let mut pages = BTreeSet::new();
+            for page in skip_damage(old.pages())?.unwrap_or_default() {
+                let same = (self.newest.contains(&page.r) && !since_newest.page_changed(&page)?)
+                    || (before.contains(&page.r) && !since_before.page_changed(&page)?);
+                if !same {
+                    skip_damage(self.page_content(&Overlay::new(old), &page, &[]))?;
                 }
-                for (_, value) in overlay.dict(dict.get(b"AP"))?.unwrap_or_default().iter() {
-                    let mut streams = Vec::new();
-                    match overlay.stream(Some(value))? {
-                        Some(found) => streams.push(found),
-                        None => {
-                            for (_, state) in overlay.dict(Some(value))?.unwrap_or_default().iter()
-                            {
-                                streams.extend(overlay.stream(Some(state))?);
-                            }
+                pages.insert(page.r);
+            }
+            before = pages;
+            Ok(())
+        })
+    }
+
+    fn page_content(
+        &mut self,
+        overlay: &Overlay<'_, '_>,
+        page: &Page,
+        areas: &[(usize, Bounds)],
+    ) -> Result<()> {
+        let resources = overlay.dict(page.get(b"Resources"))?.unwrap_or_default();
+        let refs = content_refs(overlay, page.dict.get(b"Contents"))?;
+        let mut data = Vec::new();
+        for &r in &refs {
+            let part = match overlay.stream(Some(&Object::Ref(r)))? {
+                Some((_, stream)) => self.content(overlay, r, &stream)?,
+                None => {
+                    self.unchecked.insert(r);
+                    None
+                }
+            };
+            join_content(&mut data, &part.unwrap_or_default(), overlay.limits())?;
+        }
+        let shown = self.glyphs(
+            overlay,
+            &data,
+            &refs,
+            &resources,
+            Matrix::IDENTITY,
+            &mut Vec::new(),
+        )?;
+        self.page_text(&shown.glyphs, &refs);
+        let glyphs = shown.glyphs.iter().map(|glyph| glyph.bounds);
+        self.area_leaks(areas, shown.painted.iter().copied().chain(glyphs));
+        for annot in overlay.array(page.dict.get(b"Annots"))?.unwrap_or_default() {
+            let dict = overlay.dict(Some(&annot))?.unwrap_or_default();
+            if let Some(rect) = overlay
+                .array(dict.get(b"Rect"))?
+                .and_then(|rect| Bounds::from_objects(&rect))
+            {
+                self.area_leaks(areas, [rect]);
+            }
+            for (_, value) in overlay.dict(dict.get(b"AP"))?.unwrap_or_default().iter() {
+                let mut streams = Vec::new();
+                match overlay.stream(Some(value))? {
+                    Some(found) => streams.push(found),
+                    None => {
+                        for (_, state) in overlay.dict(Some(value))?.unwrap_or_default().iter() {
+                            streams.extend(overlay.stream(Some(state))?);
                         }
                     }
-                    for (r, stream) in streams {
-                        let Some(data) = skip_damage(overlay.decode(&stream))? else {
-                            self.unchecked.insert(r);
-                            continue;
-                        };
-                        let resources = overlay
-                            .dict(stream.dict.get(b"Resources"))?
-                            .unwrap_or_default();
-                        let shown = self.glyphs(
-                            &overlay,
-                            &data,
-                            &[r],
-                            &resources,
-                            Matrix::IDENTITY,
-                            &mut vec![r],
-                        )?;
-                        self.page_text(&shown.glyphs);
-                    }
+                }
+                for (r, stream) in streams {
+                    let Some(data) = self.content(overlay, r, &stream)? else {
+                        continue;
+                    };
+                    let resources = overlay
+                        .dict(stream.dict.get(b"Resources"))?
+                        .unwrap_or_default();
+                    let shown = self.glyphs(
+                        overlay,
+                        &data,
+                        &[r],
+                        &resources,
+                        Matrix::IDENTITY,
+                        &mut vec![r],
+                    )?;
+                    self.page_text(&shown.glyphs, &[r]);
                 }
             }
         }
         Ok(())
+    }
+
+    fn content(
+        &mut self,
+        overlay: &Overlay<'_, '_>,
+        r: ObjRef,
+        stream: &Stream,
+    ) -> Result<Option<Vec<u8>>> {
+        if let Data::Source { offset, .. } = stream.data {
+            self.walked.insert(offset);
+        }
+        let data = skip_damage(overlay.decode(stream))?;
+        if data.is_none() {
+            self.unchecked.insert(r);
+        }
+        Ok(data)
+    }
+
+    fn shown_at(&self, owners: &[ObjRef]) -> LeakPlace {
+        match owners.first() {
+            Some(&r) if self.earlier => LeakPlace::Stream(r),
+            _ => LeakPlace::PageText { page: self.page },
+        }
     }
 
     fn area_leaks(&mut self, areas: &[(usize, Bounds)], marks: impl IntoIterator<Item = Bounds>) {
@@ -458,8 +549,8 @@ impl Check<'_> {
         }
     }
 
-    fn page_text(&mut self, glyphs: &[Glyph]) {
-        let page = self.page;
+    fn page_text(&mut self, glyphs: &[Glyph], owners: &[ObjRef]) {
+        let place = self.shown_at(owners);
         let order = reading_order(glyphs);
         for (index, pattern) in self.patterns.iter().enumerate() {
             let one = std::slice::from_ref(pattern);
@@ -468,7 +559,7 @@ impl Check<'_> {
             let read =
                 !pattern::find(one, order.iter().map(|&at| glyphs[at].text.as_str())).is_empty();
             if in_order || read {
-                self.leak(index, LeakPlace::PageText { page });
+                self.leak(index, place);
             }
         }
     }
@@ -486,7 +577,8 @@ impl Check<'_> {
             self.unchecked.extend(owners);
             return Ok(Shown::default());
         };
-        self.marked_content(&items);
+        self.marked_content(&items, owners);
+        self.inline_images(&items, owners, overlay.limits())?;
         let found = walk(overlay, &items, resources, ctm, &mut self.fonts)?;
         let mut painted: Vec<Bounds> = found
             .marks
@@ -515,8 +607,7 @@ impl Check<'_> {
             let Some((_, stream)) = overlay.stream(Some(&Object::Ref(*r)))? else {
                 continue;
             };
-            let Some(form) = skip_damage(overlay.decode(&stream))? else {
-                self.unchecked.insert(*r);
+            let Some(form) = self.content(overlay, *r, &stream)? else {
                 continue;
             };
             let own = overlay
@@ -535,7 +626,48 @@ impl Check<'_> {
         })
     }
 
-    fn marked_content(&mut self, items: &[Item]) {
+    /// Reads the comments of each inline image whose codec is behind another
+    /// filter. A search of the content does not find them.
+    fn inline_images(
+        &mut self,
+        items: &[Item],
+        owners: &[ObjRef],
+        limits: &CosLimits,
+    ) -> Result<()> {
+        let Some(&r) = owners.first().filter(|_| !self.patterns.is_empty()) else {
+            return Ok(());
+        };
+        for item in items {
+            let Item::Image { dict, data } = item else {
+                continue;
+            };
+            let mut filters = Dict::new();
+            for (short, key) in [(&b"F"[..], "Filter"), (b"DP", "DecodeParms")] {
+                if let Some(value) = dict.get(short).or_else(|| dict.get(key.as_bytes())) {
+                    filters.insert(key, value.clone());
+                }
+            }
+            let direct = &mut |value: &Object| Ok(value.clone());
+            let Some((steps, codec)) = skip_damage(stream::split_chain(&filters, 0, direct))?
+            else {
+                continue;
+            };
+            if codec.is_empty() || steps.is_empty() {
+                continue;
+            }
+            let source = SliceSource(data.as_slice());
+            let decoded = stream::decode_data(&source, 0, data.len() as u64, &steps, limits);
+            match readable(decoded)? {
+                Some(data) => self.data(r, &data, &codec),
+                None => {
+                    self.unchecked.insert(r);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn marked_content(&mut self, items: &[Item], owners: &[ObjRef]) {
         for item in items {
             let Item::Op { operator, operands } = item else {
                 continue;
@@ -547,23 +679,138 @@ impl Check<'_> {
                 continue;
             }
             for (index, pattern) in self.patterns.iter().enumerate() {
-                if holds_string(pattern, properties) {
-                    let page = self.page;
-                    self.leak(index, LeakPlace::PageText { page });
+                if holds_text(pattern, properties) {
+                    self.leak(index, self.shown_at(owners));
                 }
             }
         }
     }
 }
 
-fn holds_string(pattern: &Pattern, object: &Object) -> bool {
+/// Returns `None` for data that the crate cannot decode, also when the data
+/// passes a limit.
+fn readable<T>(result: Result<T>) -> Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error @ (CosError::Cancelled | CosError::Timeout | CosError::Io(_))) => Err(error),
+        Err(_) => Ok(None),
+    }
+}
+
+/// Tells whether `data` is content with an operator that shows text (ISO
+/// 32000-1, Table 109).
+fn shows_text(data: &[u8], limits: &CosLimits) -> Result<bool> {
+    if !data.windows(2).any(|pair| pair == b"BT") {
+        return Ok(false);
+    }
+    let items = readable(content::parse(data, limits))?.unwrap_or_default();
+    Ok(items.iter().any(|item| {
+        matches!(item, Item::Op { operator, .. }
+            if matches!(operator.as_slice(), b"Tj" | b"TJ" | b"'" | b"\""))
+    }))
+}
+
+/// Finds the objects that a page shows and that another revision changed.
+struct Closure<'c, 's> {
+    doc: &'c CosDoc<'s>,
+    changed: &'c dyn Fn(u32) -> bool,
+    found: HashMap<ObjRef, bool>,
+}
+
+impl<'c, 's> Closure<'c, 's> {
+    fn new(doc: &'c CosDoc<'s>, changed: &'c dyn Fn(u32) -> bool) -> Self {
+        Closure {
+            doc,
+            changed,
+            found: HashMap::new(),
+        }
+    }
+
+    /// A page with inherited resources counts as changed, because another
+    /// revision can change a node of the page tree above it.
+    fn page_changed(&mut self, page: &Page) -> Result<bool> {
+        if page.inherited(b"Resources").is_some() || self.number_changed(page.r.num) {
+            return Ok(true);
+        }
+        for key in [&b"Contents"[..], b"Resources", b"Annots"] {
+            if let Some(value) = page.dict.get(key)
+                && self.object_changed(value, 0)?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn number_changed(&self, num: u32) -> bool {
+        let holder = match self.doc.xref_entry(num) {
+            Some(XrefEntry::Compressed { stream, .. }) => (self.changed)(stream),
+            _ => false,
+        };
+        holder || (self.changed)(num)
+    }
+
+    fn object_changed(&mut self, object: &Object, depth: usize) -> Result<bool> {
+        let mut refs = Vec::new();
+        shown_refs(object, &mut refs);
+        for r in refs {
+            if self.ref_changed(r, depth)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// A loop of references and a path past the limit count as changed, so
+    /// the check reads the page again.
+    fn ref_changed(&mut self, r: ObjRef, depth: usize) -> Result<bool> {
+        if let Some(&found) = self.found.get(&r) {
+            return Ok(found);
+        }
+        self.found.insert(r, true);
+        if depth >= self.doc.limits().max_ref_depth || self.number_changed(r.num) {
+            return Ok(true);
+        }
+        let Some(found) = skip_damage(self.doc.get_object(r))? else {
+            return Ok(true);
+        };
+        let changed = match found {
+            Indirect::Object(object) => self.object_changed(&object, depth + 1)?,
+            Indirect::Stream(stream) => {
+                self.object_changed(&Object::Dict(stream.dict), depth + 1)?
+            }
+        };
+        self.found.insert(r, changed);
+        Ok(changed)
+    }
+}
+
+/// Collects the references of `object` that can change the text of a page.
+/// These are all references except the links of an annotation to other
+/// objects (ISO 32000-1, Tables 164, 170, 173 and 188).
+fn shown_refs(object: &Object, refs: &mut Vec<ObjRef>) {
+    const OTHER: [&[u8]; 6] = [b"Parent", b"P", b"Dest", b"A", b"AA", b"Popup"];
     match object {
+        Object::Dict(dict) => dict
+            .iter()
+            .filter(|(key, _)| dict.get(b"Rect").is_none() || !OTHER.contains(&key.as_bytes()))
+            .for_each(|(_, value)| shown_refs(value, refs)),
+        Object::Array(items) => items.iter().for_each(|item| shown_refs(item, refs)),
+        other => collect_refs(other, refs),
+    }
+}
+
+fn holds_text(pattern: &Pattern, object: &Object) -> bool {
+    match object {
+        Object::Name(name) => pattern::in_name(pattern, name),
         Object::String(string) => {
             pattern::contains(pattern, &text::decode(&string.bytes))
                 || pattern::in_bytes(pattern, &string.bytes)
         }
-        Object::Array(items) => items.iter().any(|item| holds_string(pattern, item)),
-        Object::Dict(dict) => dict.iter().any(|(_, value)| holds_string(pattern, value)),
+        Object::Array(items) => items.iter().any(|item| holds_text(pattern, item)),
+        Object::Dict(dict) => dict
+            .iter()
+            .any(|(key, value)| pattern::in_name(pattern, key) || holds_text(pattern, value)),
         _ => false,
     }
 }

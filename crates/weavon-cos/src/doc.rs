@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use weavon_core::byte_source::ByteSource;
@@ -10,7 +10,7 @@ use crate::object::{Dict, Indirect, ObjRef, Object, PdfString, StreamRef};
 use crate::objstm::{ObjStm, ObjStmCache};
 use crate::parser::{Parsed, parse_indirect};
 use crate::repair;
-use crate::stream;
+use crate::stream::{self, Codec, Step};
 use crate::xref::{self, Chain, Revision, Version, XrefEntry, XrefKind};
 
 /// A PDF file that reads its objects from a [`ByteSource`] when a caller
@@ -269,6 +269,18 @@ impl<'s> CosDoc<'s> {
     }
 
     fn decode_in(&self, stream: &StreamRef, stack: &mut Vec<ObjRef>) -> Result<Vec<u8>> {
+        let steps = stream::without_codec(self.filters(stream, stack)?)?;
+        self.decode_steps(stream, &steps)
+    }
+
+    /// Decodes `stream` up to its first image codec, and returns the codec
+    /// with the data.
+    pub(crate) fn decode_to_codec(&self, stream: &StreamRef) -> Result<(Vec<u8>, Codec)> {
+        let (steps, codec) = self.filters(stream, &mut Vec::new())?;
+        Ok((self.decode_steps(stream, &steps)?, codec))
+    }
+
+    fn filters(&self, stream: &StreamRef, stack: &mut Vec<ObjRef>) -> Result<(Vec<Step>, Codec)> {
         let mut resolve = |object: &Object| match self.resolve_in(object, stack)?.1 {
             Indirect::Object(object) => Ok(object),
             Indirect::Stream(_) => Err(CosError::malformed(
@@ -276,14 +288,40 @@ impl<'s> CosDoc<'s> {
                 "a filter value is a stream",
             )),
         };
-        let chain = stream::filter_chain(&stream.dict, stream.data_offset, &mut resolve)?;
+        stream::split_chain(&stream.dict, stream.data_offset, &mut resolve)
+    }
+
+    fn decode_steps(&self, stream: &StreamRef, steps: &[Step]) -> Result<Vec<u8>> {
         stream::decode_data(
             self.source,
             stream.data_offset,
             stream.data_len,
-            &chain,
+            steps,
             &self.limits,
         )
+    }
+
+    /// Calls `visit` with the document as each earlier revision of the file
+    /// left it, the oldest first. The set has the numbers of the objects
+    /// that the revision changed.
+    pub(crate) fn earlier_revisions(
+        &self,
+        mut visit: impl FnMut(&CosDoc<'_>, &HashSet<u32>) -> Result<()>,
+    ) -> Result<()> {
+        let mut index = HashMap::new();
+        for revision in self.revisions.iter().skip(1).rev() {
+            let entries = xref::entries_of(self.source, revision, &self.limits)?;
+            let changed = entries.iter().map(|(num, _)| *num).collect();
+            index.extend(entries.into_iter().rev());
+            let chain = Chain {
+                revisions: vec![revision.clone()],
+                index,
+            };
+            let doc = Self::with_chain(self.source, self.limits.clone(), self.version, chain);
+            visit(&doc, &changed)?;
+            index = doc.index;
+        }
+        Ok(())
     }
 
     /// Tells whether the index holds `r` at `offset`. A reference in an
