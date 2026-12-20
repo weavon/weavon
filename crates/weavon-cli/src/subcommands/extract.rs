@@ -177,7 +177,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         let source = (input != "-").then_some(input.as_str());
         result = crate::envelope::wrap(&result, &facts.into_meta(), source)?;
     }
-    write_regular_output(output.as_deref(), result.as_bytes())?;
+    write_regular_output(output.as_deref(), result.as_bytes(), "-o takes")?;
     Ok(0)
 }
 

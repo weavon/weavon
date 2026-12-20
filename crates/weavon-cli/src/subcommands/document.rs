@@ -202,13 +202,13 @@ pub(super) fn write_output(path: Option<&str>, bytes: &[u8]) -> Result<()> {
     }
 }
 
-pub(super) fn write_regular_output(path: Option<&str>, bytes: &[u8]) -> Result<()> {
+pub(super) fn write_regular_output(path: Option<&str>, bytes: &[u8], needs: &str) -> Result<()> {
     use std::io::Write as _;
 
     let Some(path) = path.filter(|path| *path != "-") else {
         return crate::write_stdout(bytes);
     };
-    let permissions = check_output_file(path)?;
+    let permissions = check_output_file(path, needs)?;
     let target = std::path::Path::new(path);
     if let Some(parent) = target.parent()
         && !parent.as_os_str().is_empty()
@@ -243,10 +243,10 @@ pub(super) fn temp_path(
     Ok(dest.with_file_name(format!(".weavon-{:032x}.tmp", u128::from_ne_bytes(nonce))))
 }
 
-pub(super) fn check_output_file(path: &str) -> Result<Option<std::fs::Permissions>> {
+pub(super) fn check_output_file(path: &str, needs: &str) -> Result<Option<std::fs::Permissions>> {
     let not_a_file = || {
         crate::opt_err_fmt(format_args!(
-            "-o takes a new file or a regular file, not '{path}'."
+            "{needs} a new file or a regular file, not '{path}'."
         ))
     };
     let target = std::path::Path::new(path);
@@ -261,7 +261,7 @@ pub(super) fn check_output_file(path: &str) -> Result<Option<std::fs::Permission
         && metadata.is_symlink()
     {
         return Err(crate::opt_err_fmt(format_args!(
-            "-o takes a new file or a regular file, but {} is a symbolic link.",
+            "{needs} a new file or a regular file, but {} is a symbolic link.",
             folder.display()
         )));
     }

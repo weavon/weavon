@@ -67,7 +67,7 @@ pub(super) struct RecordFile<'a> {
 
 impl<'a> RecordFile<'a> {
     pub(super) fn new(path: &'a str) -> Result<Self> {
-        let permissions = check_output_file(path)?;
+        let permissions = check_output_file(path, "-o takes")?;
         let temporary =
             temp_path(Path::new(path)).map_err(|error| Error::Io(error.to_string().into()))?;
         Ok(Self {

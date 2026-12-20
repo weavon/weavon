@@ -45,7 +45,11 @@ pub(super) fn vault(arguments: &[String]) -> Result<i32> {
     note_failed("build", &dir, &failed.failed);
     let vault = Vault::build(&index, &options, &Interrupt::none()).map_err(index_error)?;
     for file in &vault.files {
-        write_regular_output(Some(&in_folder(&output, &file.path)), &file.bytes)?;
+        write_regular_output(
+            Some(&in_folder(&output, &file.path)),
+            &file.bytes,
+            "The vault needs",
+        )?;
     }
     remove_old_files(target, &vault.files)?;
     note(&format!(
@@ -122,7 +126,7 @@ pub(super) fn citations(arguments: &[String]) -> Result<i32> {
     if !text.ends_with('\n') {
         text.push('\n');
     }
-    write_regular_output(output.as_deref(), text.as_bytes())?;
+    write_regular_output(output.as_deref(), text.as_bytes(), "-o takes")?;
     Ok(0)
 }
 
@@ -159,6 +163,6 @@ pub(super) fn schema(arguments: &[String]) -> Result<i32> {
         .map_err(index_error)?;
     let mut json = found.to_json();
     json.push('\n');
-    write_regular_output(output.as_deref(), json.as_bytes())?;
+    write_regular_output(output.as_deref(), json.as_bytes(), "-o takes")?;
     Ok(0)
 }
