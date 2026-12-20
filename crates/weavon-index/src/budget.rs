@@ -1,5 +1,7 @@
 use std::fmt::Write as _;
 
+use weavon_ast::slicing::SliceExt as _;
+
 use crate::document::{BlockKind, DocumentText, address};
 use crate::error::IndexError;
 use crate::limits::Interrupt;
@@ -299,7 +301,7 @@ fn shorten(text: &str, retry: &str) -> Option<(String, Omission)> {
         return Some(table);
     }
     let end = first_sentence_end(text)?;
-    let short = format!("{} [rest omitted -> read {retry}]", &text[..end]);
+    let short = format!("{} [rest omitted -> read {retry}]", text.at(..end));
     let omission = Omission {
         kind: OmissionKind::Rest,
         count: 1,
@@ -345,23 +347,26 @@ fn first_sentence_end(text: &str) -> Option<usize> {
         let ends = match c {
             '。' | '！' | '？' => true,
             '.' | '!' | '?' => {
-                let after = text[end..].trim_start_matches(['"', '\'', ')', '\u{201D}']);
+                let after = text
+                    .at(end..)
+                    .trim_start_matches(['"', '\'', ')', '\u{201D}']);
                 let gap = after.len() - after.trim_start().len();
                 let next = after.trim_start().chars().next();
                 gap > 0
                     && next
                         .is_some_and(|n| n.is_uppercase() || n.is_numeric() || "\"'([“".contains(n))
-                    && !(c == '.' && is_abbreviation(&text[..at]))
+                    && !(c == '.' && is_abbreviation(text.at(..at)))
             }
             _ => false,
         };
         if ends {
-            let close = text[end..].len()
-                - text[end..]
+            let close = text.at(end..).len()
+                - text
+                    .at(end..)
                     .trim_start_matches(['"', '\'', ')', '\u{201D}'])
                     .len();
             let end = end + close;
-            return (!text[end..].trim().is_empty()).then_some(end);
+            return (!text.at(end..).trim().is_empty()).then_some(end);
         }
     }
     None
@@ -371,7 +376,7 @@ fn is_abbreviation(head: &str) -> bool {
     let word_start = head
         .rfind(|c: char| !(c.is_alphanumeric() || c == '.'))
         .map_or(0, |at| at + 1);
-    let word = &head[word_start..];
+    let word = head.at(word_start..);
     let mut letters = word.chars();
     letters.next().is_some_and(char::is_alphabetic) && letters.next().is_none()
         || ABBREVIATIONS

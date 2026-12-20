@@ -7,6 +7,7 @@ use std::ops::Range;
 
 use weavon_ast::SortCold as _;
 use weavon_ast::json::JsonWriter;
+use weavon_ast::slicing::SliceExt as _;
 
 use self::parse::{Entry, Word};
 use crate::document::{BlockKind, DocumentText, address};
@@ -270,8 +271,8 @@ fn stands_alone(text: &str, start: usize, end: usize) -> bool {
                 | '*'
         )
     };
-    let before = text[..start].trim_end_matches(' ').chars().next_back();
-    let after = text[end..].trim_start_matches(' ').chars().next();
+    let before = text.at(..start).trim_end_matches(' ').chars().next_back();
+    let after = text.at(end..).trim_start_matches(' ').chars().next();
     before.is_none_or(mark) && after.is_none_or(mark)
 }
 
@@ -760,7 +761,7 @@ impl Reader<'_> {
                         break *found;
                     }
                     match key.strip_suffix(')').and_then(|rest| rest.rfind('(')) {
-                        Some(open) => key = &key[..open],
+                        Some(open) => key = key.at(..open),
                         None => break None,
                     }
                 };
@@ -795,7 +796,7 @@ fn heading_keys(heading: &str) -> Vec<String> {
     let number_end = heading
         .find(|c: char| !(c.is_ascii_digit() || c == '.'))
         .unwrap_or(heading.len());
-    let number = heading[..number_end].trim_end_matches('.');
+    let number = heading.at(..number_end).trim_end_matches('.');
     if number.starts_with(|c: char| c.is_ascii_digit()) {
         keys.push(format!("section {number}"));
         keys.push(format!("clause {number}"));

@@ -3,6 +3,7 @@ use std::collections::BinaryHeap;
 use std::ops::Range;
 
 use weavon_ast::SortCold as _;
+use weavon_ast::slicing::SliceExt as _;
 
 use crate::analyze::{CharClass, char_class};
 use crate::document::BlockKind;
@@ -394,10 +395,10 @@ fn contains_phrase(text: &str, phrase: &str) -> bool {
         return false;
     };
     let mut from = 0;
-    while let Some(found) = text[from..].find(phrase) {
+    while let Some(found) = text.at(from..).find(phrase) {
         let at = from + found;
-        let before = text[..at].chars().next_back();
-        let after = text[at + phrase.len()..].chars().next();
+        let before = text.at(..at).chars().next_back();
+        let after = text.at(at + phrase.len()..).chars().next();
         if !joins(before, Some(first)) && !joins(after, Some(last)) {
             return true;
         }
@@ -494,12 +495,13 @@ fn may_hold_a_term(text: &str, terms: &[&str]) -> bool {
 
 fn snippet(text: &str, ranges: &[Range<usize>]) -> (String, Vec<Range<usize>>) {
     let first = ranges.first().map_or(0, |range| range.start);
-    let lead: Vec<usize> = text[..first].char_indices().map(|(at, _)| at).collect();
+    let lead: Vec<usize> = text.at(..first).char_indices().map(|(at, _)| at).collect();
     let start = lead
         .len()
         .checked_sub(SNIPPET_LEAD_CHARS)
         .map_or(0, |at| lead[at]);
-    let end = text[start..]
+    let end = text
+        .at(start..)
         .char_indices()
         .nth(SNIPPET_CHARS)
         .map_or(text.len(), |(at, _)| start + at);
@@ -511,35 +513,35 @@ fn snippet(text: &str, ranges: &[Range<usize>]) -> (String, Vec<Range<usize>>) {
         .filter(|range| range.start >= start && range.end <= end)
         .map(|range| range.start - start..range.end - start)
         .collect();
-    (text[start..end].to_owned(), highlights)
+    (text.at(start..end).to_owned(), highlights)
 }
 
 fn word_start(text: &str, start: usize, first: usize) -> usize {
-    let lead = &text[start..first];
+    let lead = text.at(start..first);
     let skip = if cuts_a_word(text, start) {
         lead.find(|c| !in_word(c)).unwrap_or(lead.len())
     } else {
         0
     };
-    let rest = &lead[skip..];
+    let rest = lead.at(skip..);
     first - rest.trim_start().len()
 }
 
 fn word_end(text: &str, start: usize, end: usize, keep: usize) -> usize {
     let whole = if cuts_a_word(text, end) {
-        text[start..end]
+        text.at(start..end)
             .rfind(|c| !in_word(c))
             .map_or(end, |gap| start + gap)
     } else {
         end
     };
-    let end_at = start + text[start..whole].trim_end().len();
+    let end_at = start + text.at(start..whole).trim_end().len();
     if end_at < keep { end } else { end_at }
 }
 
 fn cuts_a_word(text: &str, at: usize) -> bool {
-    text[..at].chars().next_back().is_some_and(in_word)
-        && text[at..].chars().next().is_some_and(in_word)
+    text.at(..at).chars().next_back().is_some_and(in_word)
+        && text.at(at..).chars().next().is_some_and(in_word)
 }
 
 fn in_word(c: char) -> bool {

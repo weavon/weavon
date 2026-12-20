@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
+use weavon_ast::slicing::SliceExt as _;
+
 use super::{EntityKind, Found, Scan, digits_end, is_space, spaces_end};
 use crate::error::IndexError;
 
@@ -57,7 +59,7 @@ pub(super) fn amounts(scan: &Scan<'_>, found: &mut Found<'_>) -> Result<(), Inde
                 continue;
             }
             let at = start + sign.len();
-            let at = if scan.text[at..].starts_with(' ') {
+            let at = if scan.text.at(at..).starts_with(' ') {
                 at + 1
             } else {
                 at
@@ -104,36 +106,36 @@ pub(super) fn amounts(scan: &Scan<'_>, found: &mut Found<'_>) -> Result<(), Inde
 
 fn minus_before(scan: &Scan<'_>, at: usize) -> Option<usize> {
     let minus = at.checked_sub(1)?;
-    (scan.text[..at].ends_with('-') && scan.boundary_before(minus)).then_some(minus)
+    (scan.text.at(..at).ends_with('-') && scan.boundary_before(minus)).then_some(minus)
 }
 
 fn number_at(scan: &Scan<'_>, at: usize) -> Option<Number> {
     let text = scan.text;
-    let negative = text[at..].starts_with('-');
+    let negative = text.at(at..).starts_with('-');
     let digits = at + usize::from(negative);
     let first = digits_end(text, digits);
-    let mut whole = text[digits..first].to_owned();
+    let mut whole = text.at(digits..first).to_owned();
     let mut end = first;
-    while first > digits && text[end..].starts_with(',') && first - digits <= 3 {
+    while first > digits && text.at(end..).starts_with(',') && first - digits <= 3 {
         let group = digits_end(text, end + 1);
         if group - end - 1 != 3 {
             break;
         }
-        whole.push_str(&text[end + 1..group]);
+        whole.push_str(text.at(end + 1..group));
         end = group;
     }
     let mut fraction = String::new();
-    if text[end..].starts_with('.') {
+    if text.at(end..).starts_with('.') {
         let fraction_end = digits_end(text, end + 1);
         if fraction_end > end + 1 {
-            fraction.push_str(&text[end + 1..fraction_end]);
+            fraction.push_str(text.at(end + 1..fraction_end));
             end = fraction_end;
         }
     }
     if end == digits {
         return None;
     }
-    let more_groups = text[end..].starts_with(',') && digits_end(text, end + 1) > end + 1;
+    let more_groups = text.at(end..).starts_with(',') && digits_end(text, end + 1) > end + 1;
     if more_groups || !scan.boundary_after(end) {
         return None;
     }
@@ -153,20 +155,20 @@ fn scale_after(scan: &Scan<'_>, end: usize) -> (usize, usize) {
     SCALES
         .iter()
         .find(|(word, _)| {
-            scan.lower[at..].starts_with(word) && scan.boundary_after(at + word.len())
+            scan.lower.at(at..).starts_with(word) && scan.boundary_after(at + word.len())
         })
         .map_or((0, end), |&(word, power)| (power, at + word.len()))
 }
 
 fn number_before(scan: &Scan<'_>, code: usize) -> Option<(Number, usize)> {
-    let head = scan.text[..code].trim_end_matches(is_space);
+    let head = scan.text.at(..code).trim_end_matches(is_space);
     if head.len() == code {
         return None;
     }
     let (head, scale) = SCALES
         .iter()
         .find_map(|&(word, power)| {
-            let rest = scan.lower[..head.len()].strip_suffix(word)?;
+            let rest = scan.lower.at(..head.len()).strip_suffix(word)?;
             (rest.len() < head.len() && rest.ends_with(' ')).then(|| (rest.trim_end(), power))
         })
         .unwrap_or((head, 0));
@@ -177,11 +179,12 @@ fn number_before(scan: &Scan<'_>, code: usize) -> Option<(Number, usize)> {
             .take_while(|b| b.is_ascii_digit() || matches!(b, b',' | b'.'))
             .count();
     let mut start = numeric
-        + head[numeric..]
+        + head
+            .at(numeric..)
             .bytes()
             .take_while(|b| !b.is_ascii_digit())
             .count();
-    if head[numeric..start].ends_with('.') {
+    if head.at(numeric..start).ends_with('.') {
         start -= 1;
     }
     let start = minus_before(scan, start).unwrap_or(start);
@@ -196,7 +199,7 @@ fn value(number: &Number, scale: usize) -> String {
     let mut whole = number.whole.clone();
     let mut fraction = number.fraction.clone();
     let moved = scale.min(fraction.len());
-    whole.push_str(&fraction[..moved]);
+    whole.push_str(fraction.at(..moved));
     fraction.drain(..moved);
     whole.extend(std::iter::repeat_n('0', scale - moved));
     let whole = whole.trim_start_matches('0');
