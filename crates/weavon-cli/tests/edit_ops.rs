@@ -1212,3 +1212,53 @@ fn a_package_with_an_unsafe_entry_name_gives_no_output() {
         }
     }
 }
+
+#[cfg(all(unix, feature = "office-edit"))]
+#[test]
+fn an_in_place_edit_names_the_path_that_blocks_it() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let work = Work::new("blocked");
+    let doc = work.read("doc.docx");
+    let hash = sha256_hex(&doc);
+    let undo = format!("doc.{hash}.undo");
+    let edit = [
+        "edit",
+        "replace-text",
+        "doc.docx",
+        "--find",
+        "Net",
+        "--replace",
+        "Gross",
+    ];
+    let mut args = edit.to_vec();
+    args.extend(["--in-place", "--expect-sha256", &hash]);
+
+    work.write(".doc.docx.weavon.lock", b"held");
+    assert_eq!(
+        work.fails(&args),
+        "Another in-place edit of doc.docx is running. If no edit runs, delete .doc.docx.weavon.lock.\n"
+    );
+    fs::remove_file(work.0.join(".doc.docx.weavon.lock")).unwrap();
+    work.write(&undo, b"other data");
+    assert_eq!(
+        work.fails(&args),
+        format!("{undo} exists and holds other data. Move it, then repeat the edit.\n")
+    );
+    assert_eq!(work.read(&undo), b"other data");
+    fs::remove_file(work.0.join(&undo)).unwrap();
+    work.write("taken.docx", b"taken");
+    let mut copy = edit.to_vec();
+    copy.extend(["-o", "taken.docx"]);
+    let taken = work.fails(&copy);
+    let mode = |bits| fs::set_permissions(&work.0, fs::Permissions::from_mode(bits)).unwrap();
+    mode(0o300);
+    let unreadable = work.fails(&args);
+    mode(0o700);
+    assert_eq!(taken, "taken.docx exists. Use -o with a new file name.\n");
+    assert_eq!(
+        unreadable,
+        format!("error: cannot write {undo}: permission denied\n")
+    );
+    assert_eq!(work.read("doc.docx"), doc);
+}

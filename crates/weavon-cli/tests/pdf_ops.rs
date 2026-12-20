@@ -837,3 +837,45 @@ fn a_stamp_outside_the_page_limits_is_refused() {
         assert!(!work.0.join("out.pdf").exists());
     }
 }
+
+#[cfg(all(unix, feature = "pdf-edit"))]
+#[test]
+fn an_in_place_edit_names_the_path_that_blocks_it() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let work = Work::new("blocked");
+    let bytes = work.read("input.pdf");
+    let hash = sha256_hex(&bytes);
+    let undo = format!("input.{hash}.undo");
+    let edit = ["pdf", "set-info", "input.pdf", "Title", "New"];
+    let mut args = edit.to_vec();
+    args.extend(["--in-place", "--expect-sha256", &hash]);
+
+    work.write(".input.pdf.weavon.lock", b"held");
+    assert_eq!(
+        error(&work, &args, 4),
+        "Another in-place edit of input.pdf is running. If no edit runs, delete .input.pdf.weavon.lock.\n"
+    );
+    fs::remove_file(work.0.join(".input.pdf.weavon.lock")).unwrap();
+    work.write(&undo, b"other data");
+    assert_eq!(
+        error(&work, &args, 4),
+        format!(
+            "I{} exists and holds other data. Move it, then repeat the edit.\n",
+            &undo[1..]
+        )
+    );
+    assert_eq!(work.read(&undo), b"other data");
+    fs::remove_file(work.0.join(&undo)).unwrap();
+    work.write("taken.pdf", b"taken");
+    let mut copy = edit.to_vec();
+    copy.extend(["-o", "taken.pdf"]);
+    let taken = work.fails(&copy);
+    let mode = |bits| fs::set_permissions(&work.0, fs::Permissions::from_mode(bits)).unwrap();
+    mode(0o300);
+    let unreadable = work.fails(&args);
+    mode(0o700);
+    assert_eq!(taken, "taken.pdf exists. Use -o with a new file name.\n");
+    assert_eq!(unreadable, "error: cannot write .: permission denied\n");
+    assert_eq!(work.read("input.pdf"), bytes);
+}
