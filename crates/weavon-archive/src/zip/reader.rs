@@ -41,7 +41,7 @@ pub struct Archive<'a> {
 
 impl<'a> Archive<'a> {
     /// Opens a ZIP archive from `bytes`, validating input size, entry count,
-    /// duplicate entry names, and UTF-8 addressability.
+    /// duplicate entry names, encryption, and UTF-8 addressability.
     pub fn open(bytes: &'a [u8], limits: ArchiveLimits) -> Result<Self, ArchiveError> {
         Ok(Self::open_in_mode(bytes, limits, CompatMode::Native)?)
     }
@@ -121,6 +121,10 @@ impl<'a> Archive<'a> {
         let mut seen = HashSet::with_capacity(count);
         if !entries.iter().all(|entry| seen.insert(entry.raw)) {
             return Err(ArchiveError::DuplicateNames.into());
+        }
+        if let Some(entry) = entries.iter().find(|e| e.flags & FLAG_ENCRYPTED != 0) {
+            let name = String::from_utf8_lossy(entry.raw);
+            return Err(corrupt(&name, "encrypted entries are not supported").into());
         }
         set_entry_ends(&mut entries, start);
         let index = entries
@@ -217,9 +221,6 @@ impl<'a> Archive<'a> {
         // The size and the CRC-32 that the data must have, when known.
         let (data, expected) = match self.layout {
             Layout::Directory => {
-                if entry.flags & FLAG_ENCRYPTED != 0 {
-                    return Err(corrupt(name, "encrypted entries are not supported"));
-                }
                 let data = local_record(self.bytes, &entry)
                     .map_err(|detail| corrupt(name, detail))?
                     .data;

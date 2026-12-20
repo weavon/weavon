@@ -3,8 +3,9 @@
 //! Both parts are built directly on `flate2`. They support the `Stored`
 //! (method 0) and `Deflated` (method 8) compression methods, UTF-8 entry
 //! names (general purpose flag bit 11), data descriptors (flag bit 3), and
-//! ZIP64 sizes, offsets, and entry counts. The reader rejects encrypted
-//! entries and all other compression methods.
+//! ZIP64 sizes, offsets, and entry counts. In native mode, an archive with an
+//! encrypted entry does not open. The reader rejects all other compression
+//! methods.
 
 use std::fmt;
 use weavon_core::shared::IntoText;
