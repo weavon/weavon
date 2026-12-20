@@ -249,6 +249,22 @@ pub(super) fn check_output_file(path: &str) -> Result<Option<std::fs::Permission
             "-o takes a new file or a regular file, not '{path}'."
         ))
     };
+    let target = std::path::Path::new(path);
+    let last = path
+        .rsplit(std::path::is_separator)
+        .next()
+        .unwrap_or_default();
+    if matches!(last, "" | "." | "..") || target.file_name().is_none() {
+        return Err(not_a_file());
+    }
+    if let Some((folder, metadata)) = first_non_folder(target.parent())?
+        && metadata.is_symlink()
+    {
+        return Err(crate::opt_err_fmt(format_args!(
+            "-o takes a new file or a regular file, but {} is a symbolic link.",
+            folder.display()
+        )));
+    }
     match std::fs::symlink_metadata(path) {
         Ok(metadata) if !metadata.is_file() => Err(not_a_file()),
         Ok(metadata) if metadata.permissions().readonly() => {
@@ -256,9 +272,37 @@ pub(super) fn check_output_file(path: &str) -> Result<Option<std::fs::Permission
             Err(weavon::error::io_error(path, "withFile", &denied))
         }
         Ok(metadata) => Ok(Some(metadata.permissions())),
-        Err(_) if path.is_empty() || path.ends_with(std::path::is_separator) => Err(not_a_file()),
         Err(_) => Ok(None),
     }
+}
+
+/// Returns the first part of `folder` that exists and is not a folder. A
+/// link directly below the root, as `/tmp` on macOS, belongs to the system
+/// and counts as a folder.
+pub(super) fn first_non_folder(
+    folder: Option<&std::path::Path>,
+) -> Result<Option<(std::path::PathBuf, std::fs::Metadata)>> {
+    let mut walked = std::path::PathBuf::new();
+    for component in folder.into_iter().flat_map(std::path::Path::components) {
+        let below_root = cfg!(unix) && walked.has_root() && walked.parent().is_none();
+        walked.push(component);
+        if !matches!(component, std::path::Component::Normal(_)) {
+            continue;
+        }
+        match std::fs::symlink_metadata(&walked) {
+            Ok(metadata) if metadata.is_dir() || metadata.is_symlink() && below_root => {}
+            Ok(metadata) => return Ok(Some((walked, metadata))),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => {
+                return Err(weavon::error::io_error(
+                    &walked.to_string_lossy(),
+                    "createDirectory",
+                    &error,
+                ));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// Writes a line to standard error. A failed write does not stop the

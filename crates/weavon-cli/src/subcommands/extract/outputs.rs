@@ -1,13 +1,13 @@
 use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{ErrorKind, Write as _};
-use std::path::{Component, Path, PathBuf, is_separator};
+use std::path::{Path, PathBuf, is_separator};
 
 use weavon::error::io_error;
 use weavon::{Error, Result};
 use weavon_pages::{OverlayOptions, Page, PageNumber, render_overlay_svg};
 use weavon_understand::PageUnderstanding;
 
-use crate::subcommands::document::{check_output_file, temp_path};
+use crate::subcommands::document::{check_output_file, first_non_folder, temp_path};
 
 #[derive(Default)]
 pub(super) struct Rollback {
@@ -195,25 +195,16 @@ fn exists(file: &Path) -> Error {
 }
 
 fn refuse_links_and_files(path: Option<&Path>) -> Result<()> {
-    let mut folder = PathBuf::new();
-    for component in path.into_iter().flat_map(Path::components) {
-        // A link directly below the root, as `/tmp` on macOS, belongs to the system.
-        let below_root = cfg!(unix) && folder.has_root() && folder.parent().is_none();
-        folder.push(component);
-        if !matches!(component, Component::Normal(_)) {
-            continue;
-        }
-        let refused = match fs::symlink_metadata(&folder) {
-            Ok(metadata) if metadata.is_dir() || metadata.is_symlink() && below_root => continue,
-            Ok(metadata) if metadata.is_symlink() => "a symbolic link",
-            Ok(_) => "not a folder",
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(shown_error(&folder, "createDirectory", &error)),
-        };
-        return Err(crate::opt_err_fmt(format_args!(
-            "--overlay takes a folder or a .svg file, but {} is {refused}.",
-            folder.display()
-        )));
-    }
-    Ok(())
+    let Some((folder, metadata)) = first_non_folder(path)? else {
+        return Ok(());
+    };
+    let refused = if metadata.is_symlink() {
+        "a symbolic link"
+    } else {
+        "not a folder"
+    };
+    Err(crate::opt_err_fmt(format_args!(
+        "--overlay takes a folder or a .svg file, but {} is {refused}.",
+        folder.display()
+    )))
 }
