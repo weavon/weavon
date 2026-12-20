@@ -1561,10 +1561,10 @@ fn a_style_sheet_with_a_brace_in_its_name_is_a_file_inside_the_project() {
     let inside = "body { border: 7px solid green; }";
     work.write("outside{1}.css", "body { color: magenta; }\n");
     work.write("proj/ch1.md", "# Chapter One\n\nBody.\n");
-    work.write("proj/theme{1}.css", &format!("{inside}\n"));
+    work.write("proj/theme{1}.css", format!("{inside}\n"));
     let proj = work.path("proj");
     let build = |css: &str, pdf_css: &str| {
-        work.write("proj/weavon.yaml", &config(css, pdf_css));
+        work.write("proj/weavon.yaml", config(css, pdf_css));
         let trust = run_in(&proj, &["trust"]);
         assert_eq!(trust.code, 0, "{}", trust.stderr);
         run_in(&proj, &["build", "--force"])
@@ -1604,7 +1604,7 @@ fn the_pdf_style_sheet_of_a_book_can_have_a_brace_in_its_name() {
     for key in ["css: ", "metadata:\n  pdf-css: ", "variables:\n  pdf-css: "] {
         work.write(
             "weavon.yaml",
-            &format!("title: Book\nchapters: [ch1.md]\n{key}\"page{{a5}}.css\"\ntargets: [pdf]\n"),
+            format!("title: Book\nchapters: [ch1.md]\n{key}\"page{{a5}}.css\"\ntargets: [pdf]\n"),
         );
         let trust = run_in(&work.0, &["trust"]);
         assert_eq!(trust.code, 0, "{}", trust.stderr);
@@ -1616,5 +1616,43 @@ fn the_pdf_style_sheet_of_a_book_can_have_a_brace_in_its_name() {
             "{key}: {}",
             run.stderr
         );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_style_sheet_outside_the_project_is_not_read() {
+    let work = Work::new("css-outside");
+    let css = "@page { size: a5; } p { color: magenta; }\n";
+    work.write("outside.css", css);
+    work.write("proj/ch1.md", "# Chapter One\n\nBody.\n");
+    work.write("proj/name.css", "../outside.css\n");
+    work.write("proj/ab:/x", "");
+    let proj = work.path("proj");
+    for link in ["link.css", "a{1}.txt"] {
+        std::os::unix::fs::symlink("../outside.css", proj.join(link)).expect("make the link");
+    }
+    for (value, target, code) in [
+        ("link.css ", "pdf", 0),
+        ("name.css", "pdf", 0),
+        ("ab://../../outside.css", "html", 6),
+        ("ab://../../outside.css", "pdf", 6),
+        ("a{1}.txt", "epub", 1),
+    ] {
+        work.write(
+            "proj/weavon.yaml",
+            format!("title: Book\nchapters: [ch1.md]\ncss: {value:?}\ntargets: [{target}]\n"),
+        );
+        let trust = run_in(&proj, &["trust"]);
+        assert_eq!(trust.code, 0, "{}", trust.stderr);
+        let run = run_in(&proj, &["build", "--force"]);
+        assert_eq!(run.code, code, "{value} {target}: {}", run.stderr);
+        if target == "pdf" && code == 0 {
+            let pdf = std::fs::read(proj.join("dist/ch1.pdf")).expect("read the PDF");
+            assert!(
+                !String::from_utf8_lossy(&pdf).contains("/MediaBox [0 0 419."),
+                "{value}"
+            );
+        }
     }
 }

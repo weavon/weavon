@@ -1,6 +1,7 @@
 //! The dependency hash that tells if the output of a book or a batch is current.
 
 use super::*;
+use weavon::config::{is_inline_css, names_css_file};
 use weavon::shared::IntoText;
 
 fn hash_dep_path(builder: CacheKeyBuilder, label: &str, path: &str) -> CacheKeyBuilder {
@@ -38,13 +39,13 @@ pub(super) fn build_dep_hash_for_book(
     }
     for (k, v) in &config.metadata {
         builder = builder.field_str("meta_k", k).field_str("meta_v", v);
-        if k == "pdf-css" && !v.contains('{') && v.trim().to_ascii_lowercase().ends_with(".css") {
+        if k == "pdf-css" && names_css_file(v) {
             builder = hash_dep_path(builder, "meta_pdf_css", v.trim());
         }
     }
     for (k, v) in &config.variables {
         builder = builder.field_str("var_k", k).field_str("var_v", v);
-        if k == "pdf-css" && !v.contains('{') && v.trim().to_ascii_lowercase().ends_with(".css") {
+        if k == "pdf-css" && names_css_file(v) {
             builder = hash_dep_path(builder, "var_pdf_css", v.trim());
         }
     }
@@ -61,7 +62,7 @@ pub(super) fn build_dep_hash_for_book(
         builder = hash_dep_path(builder, "reference_doc", ref_doc);
     }
     for css in &config.css {
-        builder = if css.contains('{') {
+        builder = if is_inline_css(css) {
             builder.field_str("inline_css", css)
         } else {
             hash_dep_path(builder, "css", css)
@@ -79,7 +80,7 @@ pub(super) fn build_dep_hash_for_book(
             builder = hash_dep_path(builder, "target_reference_doc", ref_doc);
         }
         for css in &target.css {
-            builder = if css.contains('{') {
+            builder = if is_inline_css(css) {
                 builder.field_str("target_inline_css", css)
             } else {
                 hash_dep_path(builder, "target_css", css)

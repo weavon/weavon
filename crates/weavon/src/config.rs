@@ -436,6 +436,22 @@ impl From<ResolvedConfig> for ExtendedConfig {
     }
 }
 
+/// Returns `true` when a `css` or `pdf-css` value ends with `.css`, so that
+/// it is the name of a file and not CSS text. The name can have a brace, for
+/// example `theme{1}.css`.
+pub fn names_css_file(value: &str) -> bool {
+    value
+        .trim()
+        .rsplit_once('.')
+        .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("css"))
+}
+
+/// Returns `true` when an item of a `css` list has a `{` and does not end
+/// with `.css`, for example `p { color: teal }`.
+pub fn is_inline_css(value: &str) -> bool {
+    value.contains('{') && !names_css_file(value)
+}
+
 /// Returns `true` when a format specification turns on `x_include`, for
 /// example `markdown+x_include`. The last change of the extension wins.
 pub fn enables_include(spec: &str) -> bool {
@@ -744,7 +760,7 @@ fn resolve_paths(config: &mut ResolvedConfig, dir: &str, host: &mut dyn Host) {
     }
     config.filters.iter_mut().for_each(&mut script);
     let resolve_css = |value: &mut String| {
-        if !value.contains('{') {
+        if !is_inline_css(value) {
             resolve(value);
         }
     };

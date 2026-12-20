@@ -360,10 +360,7 @@ pub(super) fn resolve_book_pdf_css_paths(config: &mut ResolvedConfig) {
     for map in [&mut config.metadata, &mut config.variables] {
         if let Some(value) = map.get_mut("pdf-css") {
             let trimmed = value.trim();
-            if !trimmed.contains('{')
-                && trimmed.to_ascii_lowercase().ends_with(".css")
-                && !Path::new(trimmed).is_absolute()
-            {
+            if weavon::config::names_css_file(trimmed) && !Path::new(trimmed).is_absolute() {
                 *value = join(&project_dir, trimmed);
             }
         }

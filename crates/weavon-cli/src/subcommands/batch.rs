@@ -77,8 +77,8 @@ pub(super) use folder::output_extension;
 pub use folder::run_conversion_batch;
 use folder::{file_stem, prune_rule, run_conversion_batch_inner, slash_path};
 use html_book::{
-    apply_writer_css, is_rtl_language, load_book_syntax_definitions, load_cached_template,
-    load_inline_css, render_html_book, slugify, text_words,
+    apply_writer_css, css_items, is_rtl_language, load_book_syntax_definitions,
+    load_cached_template, load_pdf_css, render_html_book, slugify, text_words,
 };
 use links::{
     collect_chapter_anchor, copy_referenced_local_assets, normalize_chapter_image_urls,
@@ -877,20 +877,9 @@ fn emit_book_target(
                 opts.variables
                     .insert("pdf-standard", weavon_templates::Val::text(s));
             }
-            let css_sources: &[String] = if !target.css.is_empty() {
-                &target.css
-            } else {
-                &config.css
-            };
-            if !css_sources.is_empty() {
-                let combined = load_inline_css(target, config, &mut ctx);
-                if !combined.trim().is_empty() {
-                    opts.variables
-                        .insert("pdf-css", weavon_templates::Val::text(combined));
-                } else if let Some(first_css) = css_sources.first() {
-                    opts.variables
-                        .insert("pdf-css", weavon_templates::Val::text(first_css.as_str()));
-                }
+            if let Some(css) = load_pdf_css(target, config, &mut ctx) {
+                opts.variables
+                    .insert("pdf-css", weavon_templates::Val::text(css));
             }
             let bytes = weavon_pdf::write_embedded_pdf_from_writer_options(&doc, &opts, &mut ctx)?;
             note_diagnostics(&ctx);
@@ -914,6 +903,15 @@ fn emit_book_target(
             return render_html_book(&mut doc, config, plan, cache, syntax_definitions, &mut ctx);
         }
         Some(FormatId::Epub | FormatId::Epub3 | FormatId::Epub2) => {
+            if let Some(css) = css_items(target, config)
+                .iter()
+                .find(|css| weavon::config::is_inline_css(css))
+            {
+                return Err(crate::opt_err_fmt(format_args!(
+                    "The {format} target needs a .css file in css, and '{css}' is not one."
+                ))
+                .into());
+            }
             let epub2 = format == FormatId::Epub2;
             let epub_fmt = if epub2 { "epub2" } else { "epub3" };
             let writer = formats::writer_with_mode(epub_fmt, CompatMode::Native)

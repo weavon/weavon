@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::CliResult;
+use weavon::config::{is_inline_css, names_css_file};
 
 static ATOMIC_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -128,6 +129,12 @@ pub(in crate::subcommands) fn ensure_within_root(
     Ok(resolved)
 }
 
+/// Returns `true` for a URL that is not also the path of a local file. The
+/// host opens each value that it cannot fetch as a local path.
+fn is_remote(value: &str) -> bool {
+    is_url_like(value) && !Path::new(value).exists()
+}
+
 /// Validates canonical project-root containment on all book inputs and resource
 /// paths before any file read or write. Returns the canonical paths of all
 /// inputs so `--clean` never removes source files.
@@ -152,7 +159,7 @@ pub(super) fn validate_book_input_paths(
         )?);
     }
     for bib in &config.bibliography {
-        if !is_url_like(bib) {
+        if !is_remote(bib) {
             canonical_inputs.push(ensure_within_root(
                 canonical_project_root,
                 Path::new(bib),
@@ -162,7 +169,7 @@ pub(super) fn validate_book_input_paths(
         }
     }
     if let Some(csl) = &config.csl
-        && !is_url_like(csl)
+        && !is_remote(csl)
     {
         canonical_inputs.push(ensure_within_root(
             canonical_project_root,
@@ -188,7 +195,7 @@ pub(super) fn validate_book_input_paths(
         )?);
     }
     for css in &config.css {
-        if !css.contains('{') && !is_url_like(css) {
+        if !is_inline_css(css) && !is_remote(css) {
             canonical_inputs.push(ensure_within_root(
                 canonical_project_root,
                 Path::new(css),
@@ -211,7 +218,7 @@ pub(super) fn validate_book_input_paths(
     ] {
         if let Some(css) = value {
             let trimmed = css.trim();
-            if !trimmed.contains('{') && trimmed.to_ascii_lowercase().ends_with(".css") {
+            if names_css_file(trimmed) {
                 canonical_inputs.push(ensure_within_root(
                     canonical_project_root,
                     Path::new(trimmed),
@@ -242,7 +249,7 @@ pub(super) fn validate_book_input_paths(
             )?);
         }
         for css in &target.css {
-            if !css.contains('{') && !is_url_like(css) {
+            if !is_inline_css(css) && !is_remote(css) {
                 canonical_inputs.push(ensure_within_root(
                     canonical_project_root,
                     Path::new(css),
