@@ -1370,27 +1370,42 @@ mod tests {
     }
 
     #[test]
-    fn rejects_encrypted_entries_and_unsupported_methods() {
-        let bytes = build_raw(&[
-            Raw {
-                flags: FLAG_ENCRYPTED,
-                ..Raw::new(b"secret.txt", b"ciphertext")
-            },
-            Raw {
-                method: 12,
-                ..Raw::new(b"bzip2.bin", b"BZh")
-            },
-        ]);
-        let mut archive = Archive::open(&bytes, ArchiveLimits::default()).unwrap();
-        for (name, detail) in [
-            ("secret.txt", "encrypted"),
-            ("bzip2.bin", "compression method 12"),
-        ] {
-            let Err(ArchiveError::Corrupt { detail: got, .. }) = archive.read(name) else {
-                panic!("{name} must be rejected");
+    fn an_archive_with_an_encrypted_entry_does_not_open() {
+        for name in [&b"secret.txt"[..], b"caf\x82.txt"] {
+            let bytes = build_raw(&[
+                Raw::new(b"plain.txt", b"text"),
+                Raw {
+                    flags: FLAG_ENCRYPTED,
+                    ..Raw::new(name, b"ciphertext")
+                },
+            ]);
+            let opened = Archive::open(&bytes, ArchiveLimits::default()).map(|_| ());
+            let Err(ArchiveError::Corrupt { detail, .. }) = opened else {
+                panic!("the archive must not open: {opened:?}");
             };
-            assert!(got.contains(detail), "{got}");
+            assert_eq!(detail, "encrypted entries are not supported");
+            let overlay = ArchiveOverlay::open(&bytes, ArchiveLimits::default()).map(|_| ());
+            assert!(
+                matches!(overlay, Err(ArchiveError::Corrupt { .. })),
+                "{overlay:?}"
+            );
+            let compat =
+                Archive::open_in_mode(&bytes, ArchiveLimits::default(), CompatMode::Pandoc3_14);
+            assert!(compat.is_ok());
         }
+    }
+
+    #[test]
+    fn rejects_an_unsupported_method() {
+        let bytes = build_raw(&[Raw {
+            method: 12,
+            ..Raw::new(b"bzip2.bin", b"BZh")
+        }]);
+        let mut archive = Archive::open(&bytes, ArchiveLimits::default()).unwrap();
+        let Err(ArchiveError::Corrupt { detail, .. }) = archive.read("bzip2.bin") else {
+            panic!("the entry must be rejected");
+        };
+        assert!(detail.contains("compression method 12"), "{detail}");
         assert_eq!(archive.used_bytes(), 0);
     }
 

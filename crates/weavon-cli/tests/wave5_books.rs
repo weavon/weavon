@@ -1855,6 +1855,59 @@ fn a_book_takes_images_only_from_the_project() {
 }
 
 #[test]
+fn a_folder_build_embeds_only_files_of_the_project() {
+    let work = Work::new("folder-embed");
+    work.write("outside.gif", b"GIF89a outside");
+    work.write("outside.css", "p { color: magenta; }\n");
+    work.write("proj/inside.gif", b"GIF89a inside");
+    work.write("proj/inside.css", "p { color: teal; }\n");
+    work.write(
+        "proj/ch1.md",
+        concat!(
+            "---\nheader-includes: |\n  <style>@import \"inside.css\"; @import \"../outside.css\";",
+            " b { background: url(../outside.gif) }</style>\n---\n\n",
+            "# Chapter One\n\n![a](../outside.gif) ![b](inside.gif)\n",
+        ),
+    );
+    let proj = work.path("proj");
+    let build = |target: &str, more: &[&str]| {
+        let args = ["build", "ch1.md", "--force", "--no-cache", "-t", target];
+        let run = run_in(&proj, &[&args[..], more].concat());
+        assert_eq!(run.code, 0, "{target} {more:?}: {}", run.stderr);
+        (proj.join(format!("dist/ch1.{target}")), run.stderr)
+    };
+
+    for target in ["epub", "docx"] {
+        let (output, stderr) = build(target, &[]);
+        assert!(epub_holds(&output, b"GIF89a inside"), "{target}: {stderr}");
+        assert!(
+            !epub_holds(&output, b"GIF89a outside"),
+            "{target}: {stderr}"
+        );
+    }
+
+    let embed = ["-s", "--embed-resources"];
+    let gif = |bytes: &[u8]| weavon_archive::media::base64_encode(bytes);
+    let page = |more: &[&str]| {
+        let (output, stderr) = build("html", &[&embed[..], more].concat());
+        let html = std::fs::read_to_string(output).expect("read the page");
+        assert!(html.contains("color: teal"), "{stderr}");
+        assert!(html.contains(&gif(b"GIF89a inside")), "{stderr}");
+        (html, stderr)
+    };
+    let (html, stderr) = page(&[]);
+    assert!(!html.contains("magenta"), "{html}");
+    assert!(!html.contains(&gif(b"GIF89a outside")), "{html}");
+    assert!(stderr.contains("outside.gif"), "{stderr}");
+
+    let (html, _) = page(&["--css", "../outside.css"]);
+    assert!(html.contains("magenta"), "{html}");
+    assert!(!html.contains(&gif(b"GIF89a outside")), "{html}");
+    let (html, _) = page(&["--resource-path", ".:.."]);
+    assert!(html.contains(&gif(b"GIF89a outside")), "{html}");
+}
+
+#[test]
 fn a_chapter_style_sheet_is_relative_to_the_project_from_each_folder() {
     let work = Work::new("front-matter-css-folder");
     let parent = work.path("");

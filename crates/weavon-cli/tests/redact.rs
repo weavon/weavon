@@ -101,6 +101,51 @@ fn a_redacted_pdf_keeps_the_page_settings_of_the_document() {
     assert!(pdf.contains("/MediaBox [0 0 419.53 595.28]"), "{pdf}");
 }
 
+#[test]
+fn a_redacted_pdf_uses_only_style_sheets_from_the_folder_of_the_document() {
+    let work = Work::new("pdf-css");
+    fs::create_dir(work.0.join("doc")).unwrap();
+    let sheet = "@page { size: a5; }\n";
+    fs::write(work.0.join("outside.css"), sheet).unwrap();
+    fs::write(work.0.join("doc/inside.css"), sheet).unwrap();
+    let absolute = work.0.join("outside.css");
+    let mut sheets = vec![
+        ("doc/inside.css", true),
+        ("doc/../doc/inside.css", true),
+        ("outside.css", false),
+        ("doc/../outside.css", false),
+        ("doc\\..\\outside.css", false),
+        (absolute.to_str().unwrap(), false),
+    ];
+    if cfg!(unix) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("../outside.css", work.0.join("doc/link.css")).unwrap();
+        sheets.push(("doc/link.css", false));
+    }
+    for (value, inside) in sheets {
+        let source = format!("---\npdf-css: {value:?}\n---\n\nText.\n");
+        fs::write(work.0.join("doc/in.md"), source).unwrap();
+        for verify in [&[][..], &["--verify"]] {
+            let args = [
+                &["doc/in.md", "--profile", "pii", "-o", "out.pdf"][..],
+                verify,
+            ]
+            .concat();
+            let out = work.redact(&args);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success(), "{value}: {stderr}");
+            let pdf = fs::read(work.0.join("out.pdf")).unwrap();
+            let styled = String::from_utf8_lossy(&pdf).contains("/MediaBox [0 0 419.53 595.28]");
+            assert_eq!(styled, inside, "{value}: {stderr}");
+            assert_eq!(
+                stderr.contains("W_PDF_CSS_UNAVAILABLE"),
+                !inside,
+                "{value}: {stderr}"
+            );
+        }
+    }
+}
+
 const DOCX_PARTS: [(&str, &str); 4] = [
     (
         "_rels/.rels",
@@ -281,6 +326,8 @@ fn an_image_that_redaction_cannot_check_is_named_and_does_not_pass_verify() {
 
 const CLEAN_GIF: &[u8] = b"GIF89a\x01\x00\x01\x00\x00\x00\x00\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00\x3b";
 const TIFF: &[u8] = b"II*\x00\x08\x00\x00\x00 FALCON";
+const PNG_WITH_TEXT: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0atEXtA\x00FALCON!!\x00\x00\x00\x00\x00\x00\x00\x00IEND\xae\x42\x60\x82";
+const JPEG_WITH_EXIF: &[u8] = b"\xff\xd8\xff\xe1\x00\x0eExif\x00\x00FALCON\xff\xd9";
 
 fn svg_base64(content: &str) -> String {
     let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="9">{content}</svg>"#);
@@ -308,12 +355,9 @@ impl Work {
 #[test]
 fn verify_reads_the_bytes_of_a_data_uri_and_not_its_media_type() {
     let work = Work::new("uri-bytes");
-    let png =
-        b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0atEXtA\x00FALCON!!\x00\x00\x00\x00\x00\x00\x00\x00IEND\xae\x42\x60\x82";
-    let jpeg = b"\xff\xd8\xff\xe1\x00\x0eExif\x00\x00FALCON\xff\xd9";
     for (bytes, category) in [
-        (&png[..], "IMAGE_METADATA"),
-        (&jpeg[..], "IMAGE_METADATA"),
+        (PNG_WITH_TEXT, "IMAGE_METADATA"),
+        (JPEG_WITH_EXIF, "IMAGE_METADATA"),
         (TIFF, "AUDIT_INCOMPLETE"),
         (b"<html/>", "AUDIT_INCOMPLETE"),
     ] {
@@ -379,6 +423,105 @@ fn verify_reads_the_text_and_the_images_of_an_svg_data_uri() {
     let drawing = r#"<g transform="matrix(1.5.3.2.4.1)"><path d="M 1.5.3.2"/><polygon points="555 123 4567"/></g>"#;
     let uri = format!("data:image/svg+xml;base64,{}", svg_base64(drawing));
     work.verify_markup(&img(&uri), 0);
+}
+
+#[test]
+fn verify_finds_an_image_in_a_data_uri_of_each_media_type() {
+    let work = Work::new("uri-type");
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg"><text>FALCON</text></svg>"#;
+    let clean_svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="9"/>"#;
+    for media_type in ["application/octet-stream", "x/y", "", "text/plain"] {
+        let markup = |bytes: &[u8]| {
+            let data = base64_encode(bytes);
+            format!(r#"<img src="data:{media_type};base64,{data}" />"#)
+        };
+        for (bytes, category) in [
+            (PNG_WITH_TEXT, "IMAGE_METADATA"),
+            (JPEG_WITH_EXIF, "IMAGE_METADATA"),
+            (TIFF, "AUDIT_INCOMPLETE"),
+            (&b"MM\x00*\x00\x00\x00\x08"[..], "AUDIT_INCOMPLETE"),
+            (b"RIFF\x04\x00\x00\x00WEBPVP8 ", "AUDIT_INCOMPLETE"),
+            (svg.as_bytes(), "TERM"),
+        ] {
+            let report = work.verify_markup(&markup(bytes), 1);
+            assert!(report.contains(category), "{media_type}: {report}");
+        }
+        for bytes in [CLEAN_GIF, clean_svg.as_bytes(), b"\x00\x01plain data"] {
+            work.verify_markup(&markup(bytes), 0);
+        }
+    }
+    for uri in [
+        "data:font/woff2;base64,d09GMgABAAAAAA==",
+        "data:text/css,a%7B%7D",
+        "data:,plain",
+    ] {
+        work.verify_markup(&format!(r#"<img src="{uri}" />"#), 0);
+    }
+    work.verify_markup(
+        "The data: prefix starts an address, and data:text/plain, too.",
+        0,
+    );
+}
+
+#[test]
+fn the_deep_scrub_of_a_docx_refuses_an_image_that_it_cannot_read() {
+    let scrub = |name: &str, bytes: &[u8]| {
+        let mut zip = ArchiveWriter::new();
+        zip.write_deflated(name, bytes).unwrap();
+        let docx = zip.finish().unwrap();
+        weavon_cli::subcommands::redact::deep_scrub_docx(&docx, true)
+    };
+    let cut = |bytes: &'static [u8]| &bytes[..bytes.len() - 9];
+    for (name, bytes) in [
+        ("word/media/a.png", cut(PNG_WITH_TEXT)),
+        ("word/media/a.bin", cut(PNG_WITH_TEXT)),
+        ("word/media/a.jpg", cut(JPEG_WITH_EXIF)),
+        ("word/media/a.gif", cut(CLEAN_GIF)),
+        ("word/media/a.PNG", TIFF),
+    ] {
+        let error = scrub(name, bytes).unwrap_err().to_string();
+        assert!(error.contains(name), "{error}");
+    }
+    for (name, bytes) in [
+        ("word/media/a.png", PNG_WITH_TEXT),
+        ("word/media/a.gif", CLEAN_GIF),
+        ("word/media/a.tiff", TIFF),
+        ("word/media/a.emf", b"drawing"),
+        ("word/media/a.svg", b"<svg/>"),
+    ] {
+        let docx = scrub(name, bytes).unwrap();
+        assert!(!docx.is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn verify_reads_the_images_inside_an_svg_image_of_a_docx() {
+    let work = Work::new("docx-svg-image");
+    let verify = |content: &str, code: i32| {
+        let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="9">{content}</svg>"#);
+        let mut zip = ArchiveWriter::new();
+        for (part, text) in &DOCX_PARTS[..3] {
+            zip.write_deflated(part, text.as_bytes()).unwrap();
+        }
+        zip.write_deflated("word/media/used.svg", svg.as_bytes())
+            .unwrap();
+        fs::write(work.0.join("in.docx"), zip.finish().unwrap()).unwrap();
+        let args = ["in.docx", "--term", "FALCON", "--verify", "-o", "out.docx"];
+        let _ = fs::remove_file(work.0.join("out.docx"));
+        let stderr = work.stderr(&args, code);
+        assert_eq!(work.0.join("out.docx").exists(), code == 0, "{stderr}");
+        stderr
+    };
+    let image = |media_type: &str, bytes: &[u8]| {
+        let data = base64_encode(bytes);
+        format!(r#"<image href="data:{media_type};base64,{data}"/>"#)
+    };
+    let stderr = verify(&image("image/png", PNG_WITH_TEXT), 1);
+    assert!(stderr.contains("IMAGE_METADATA"), "{stderr}");
+    let stderr = verify(&image("image/tiff", TIFF), 1);
+    assert!(stderr.contains("AUDIT_INCOMPLETE"), "{stderr}");
+    verify(&image("image/gif", CLEAN_GIF), 0);
+    verify("<g/>", 0);
 }
 
 #[test]
