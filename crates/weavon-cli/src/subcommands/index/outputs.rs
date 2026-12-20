@@ -5,7 +5,7 @@ use weavon::{FormatId, Result};
 use weavon_index::{CitationGraph, IndexConfig, Interrupt, Schema, Vault, VaultFile, VaultOptions};
 
 use super::super::args::{Arg, Args};
-use super::super::document::{native_context, note, read_bytes, write_output};
+use super::super::document::{native_context, note, read_bytes, write_regular_output};
 use super::corpus::{Source, current_index, index_error};
 use super::find::{existing_folder, in_folder, note_failed};
 
@@ -45,7 +45,7 @@ pub(super) fn vault(arguments: &[String]) -> Result<i32> {
     note_failed("build", &dir, &failed.failed);
     let vault = Vault::build(&index, &options, &Interrupt::none()).map_err(index_error)?;
     for file in &vault.files {
-        write_output(Some(&in_folder(&output, &file.path)), &file.bytes)?;
+        write_regular_output(Some(&in_folder(&output, &file.path)), &file.bytes)?;
     }
     remove_old_files(target, &vault.files)?;
     note(&format!(
@@ -122,7 +122,7 @@ pub(super) fn citations(arguments: &[String]) -> Result<i32> {
     if !text.ends_with('\n') {
         text.push('\n');
     }
-    write_output(output.as_deref(), text.as_bytes())?;
+    write_regular_output(output.as_deref(), text.as_bytes())?;
     Ok(0)
 }
 
@@ -159,6 +159,6 @@ pub(super) fn schema(arguments: &[String]) -> Result<i32> {
         .map_err(index_error)?;
     let mut json = found.to_json();
     json.push('\n');
-    write_output(output.as_deref(), json.as_bytes())?;
+    write_regular_output(output.as_deref(), json.as_bytes())?;
     Ok(0)
 }
