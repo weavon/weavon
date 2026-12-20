@@ -49,6 +49,6 @@ The default output is a copy such as `notes.edited.md`.
 To replace the original with permission, also set `in_place` to `true`.
 If the hash differs, stop and review the new revision.
 
-For PDF edits, check `weavon pdf --help` for the `pdf-edit` commands.
+For PDF edits, check `weavon pdf --help` for the commands.
 They write a copy by default. Use `--in-place --expect-sha256 HASH` only for an approved replacement.
 Inspect the output before you return it.

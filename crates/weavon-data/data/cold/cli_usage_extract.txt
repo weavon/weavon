@@ -24,5 +24,3 @@ Options:
       --overlay PATH      Draw the PDF blocks in the folder or .svg file PATH.
       --pages LIST        Pages for --stream and --overlay, such as 2,5-7.
   -h, --help              Show this text.
-
---stream, --overlay, and --pages need the `pdf-edit` feature.

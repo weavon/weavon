@@ -30,6 +30,11 @@ import test_linux_packages  # noqa: E402
 # defect that the check must report as FAIL. test_each_check_has_a_planted_fault
 # fails when a registered check has no such test.
 PLANTED: dict[str, list[str]] = {}
+CLI_FEATURES = sorted(
+    feature
+    for feature in tomllib.loads((gate.ROOT / "crates/weavon-cli/Cargo.toml").read_text(encoding="utf-8"))["features"]
+    if feature != "default"
+)
 
 
 def planted_fault(*checks: str):
@@ -1397,7 +1402,7 @@ class SiteAssetsAndSizeLedgerTests(GateTestCase):
         with mock.patch.object(
             gate,
             "run_cmd",
-            side_effect=[(0, "")] * (len(gate.EXPECTED_WEAVON_FEATURES) + 6)
+            side_effect=[(0, "")] * (len(gate.EXPECTED_WEAVON_FEATURES) + len(CLI_FEATURES) + 4)
             + [(0, "weavon-cli v0.3.0\n└── weavon-lua v0.3.0\n")],
         ):
             reason = gate.check_cargo_features(gate.GateContext(root=gate.ROOT, profile="ci"))
@@ -1405,19 +1410,12 @@ class SiteAssetsAndSizeLedgerTests(GateTestCase):
             self.assertIn("weavon-lua", reason)
 
     @planted_fault("cargo-features")
-    def test_cargo_features_runs_the_opt_in_feature_tests(self) -> None:
-        for crate, features, tests in (
-            ("weavon-cli", "pdf-edit", ("pdf_ops", "extract_stream", "extract_stream_memory")),
-            ("weavon-cli", "pdf-edit,office-edit,index", ("edit_ops", "index_cli", "pdf_ops_extra")),
-            ("weavon-server", "office-edit", ()),
-        ):
-            with self.subTest(crate=crate, features=features):
-                folder = gate.ROOT / "crates" / crate
-                manifest = tomllib.loads((folder / "Cargo.toml").read_text(encoding="utf-8"))
-                self.assertLessEqual(set(features.split(",")), set(manifest["features"]))
-                for test in tests:
-                    self.assertTrue((folder / f"tests/{test}.rs").is_file())
-                command = " ".join(["cargo test --locked -p", crate, "--features", features, *(f"--test {t}" for t in tests)])
+    def test_cargo_features_builds_each_cli_feature_alone_and_the_mcp_docx_tests(self) -> None:
+        self.assertLessEqual({"lua", "server", "pdf-edit", "office-edit", "index", "next"}, set(CLI_FEATURES))
+        commands = [f"cargo check --locked -p weavon-cli --no-default-features --features {f}" for f in CLI_FEATURES]
+        commands.append("cargo test --locked -p weavon-server --features office-edit")
+        for command in commands:
+            with self.subTest(command=command):
                 with mock.patch.object(gate, "run_cmd", side_effect=lambda argv, *_, **__: (101 if " ".join(argv) == command else 0, "")):
                     reason = self.assertFails(gate.check_cargo_features(gate.GateContext(root=gate.ROOT, profile="ci")))
                 self.assertIn(f"feature check failed: {command} (exit 101)", reason)

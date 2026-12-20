@@ -74,7 +74,7 @@ assets = [
 ]
 
 [features]
-default = ["lua", "server"]
+default = ["lua", "server", "pdf-edit", "office-edit", "index"]
 lua = ["dep:weavon-lua", "weavon-server?/lua"]
 server = ["dep:weavon-server"]
 next = ["weavon/next"]

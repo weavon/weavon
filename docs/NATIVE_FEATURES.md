@@ -859,7 +859,7 @@ Output formats (`-t` or inferred from `-o`) are `criticmarkup` (default), `html`
 
 ### `weavon extract --stream` and `--overlay`
 
-Build Weavon with the `pdf-edit` feature to get the blocks of a PDF file with their places. A block is a heading, paragraph, equation, list, table, code block, figure, running header, or running footer.
+`--stream` and `--overlay` give the blocks of a PDF file with their places. They need the `pdf-edit` feature, which the default build has. A block is a heading, paragraph, equation, list, table, code block, figure, running header, or running footer.
 
 ```sh
 weavon extract book.pdf --stream --pages 10-12 -o book.ndjson
@@ -953,7 +953,7 @@ print(text)
 
 ### Search a folder with `weavon index`, `weavon grep`, and `weavon read`
 
-These commands and the three modes after them need the `index` feature. Install the program with `cargo install weavon-cli --features index`. Without the feature, each command prints the install command and exits with code 6.
+These commands and the three modes after them need the `index` feature, which the default build has. A build without the feature prints the install command for each command and exits with code 6.
 
 ```sh
 # Build or update the index of the folder docs in docs/.weavon/index

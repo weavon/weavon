@@ -23,7 +23,7 @@ The current help screen lists each command word on its own line. Some words name
    | `edit` | Name of the plan | Change a document. Signing, as `edit --sign`. Formatting, as `edit --fmt` |
    | `fill` | Name of the plan. Today `weavon merge` fills a template from a data file and needs `--output-dir DIR`, also for one row. | Data in a template: a document template or a PDF form. One row gives one output with `-o`. Many rows need `--output-dir` |
    | `redact` | Exists | No change of the command |
-   | `pdf` | Exists. `pdf info` prints the PDF version, the page count, the size and the SHA-256 of a file. A build with the `pdf-edit` feature also rotates, crops, extracts, reorders, merges and repairs pages, and sets the document information. | Page operations on a PDF file |
+   | `pdf` | Exists. `pdf info` prints the PDF version, the page count, the size and the SHA-256 of a file. The default build has the `pdf-edit` feature, so it also rotates, crops, extracts, reorders, merges and repairs pages, and sets the document information. | Page operations on a PDF file |
    | `check` | Exists. Lint, audit, font, PDF compliance and injection checks, which `--checks` selects. Use `--preflight` for page layout. Both use `--fail-on` (rule 17). The default is `error`. | Also citations and evidence bundles |
    | `diff` | Exists. A semantic diff of two documents | Also a matrix of many documents, as `diff --matrix` |
    | `build` | Exists. A parallel batch conversion. Many inputs give many outputs, and the output folder mirrors the tree of the inputs. | Also many inputs to one output, a vault as `build DIR --to vault`, and `--watch` |

@@ -334,6 +334,9 @@ format crate. CI (continuous integration) checks the feature sets. It also
 checks the size of the dist binary and the minimum Rust version with and
 without `next`, so `main` can hold the code of the next release before it is on
 by default. The `next` feature of `weavon-cli` turns on `next` in `weavon`.
+The default features of `weavon-cli` are `lua`, `server`, `pdf-edit`,
+`office-edit`, and `index`. CI builds `weavon-cli` with
+`--no-default-features` and with each feature alone.
 
 ## Batch cache
 
