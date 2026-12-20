@@ -20,4 +20,9 @@ Options:
                           WEAVON_OCR_HEIGHT_PT, and WEAVON_OCR_IMAGE_COUNT. It writes
                           Pandoc JSON, HTML, Markdown, or plain text to stdout.
       --ocr-max-pages N   Run CMD on N scanned pages at most.
+      --stream            Write each PDF block as a JSON line with its page and box.
+      --overlay PATH      Draw the PDF blocks in the folder or .svg file PATH.
+      --pages LIST        Pages for --stream and --overlay, such as 2,5-7.
   -h, --help              Show this text.
+
+--stream, --overlay, and --pages need the `pdf-edit` feature.

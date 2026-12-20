@@ -857,6 +857,24 @@ weavon diff old.md new.md -t html -s -o diff.html
 
 Output formats (`-t` or inferred from `-o`) are `criticmarkup` (default), `html`, `markdown`, `docx`, `json`, and `pdf`. Additional options are `-f`, `--from-old`, `--from-new`, `--author`, `--date`, `--no-word-level`, `--stats`, `-s` (`--standalone`), and `-o`.
 
+### `weavon extract --stream` and `--overlay`
+
+Build Weavon with the `pdf-edit` feature to get the blocks of a PDF file with their places. A block is a heading, paragraph, equation, list, table, code block, figure, running header, or running footer.
+
+```sh
+weavon extract book.pdf --stream --pages 10-12 -o book.ndjson
+weavon extract book.pdf --overlay boxes
+weavon extract book.pdf --stream --overlay boxes/out.svg
+```
+
+`--stream` writes JSON Lines. Each page gives one `page` record, and then one `block` record for each block in reading order. A block record has `page`, `bbox` in points from the top left corner of the page, `element_type`, `locator`, and `block` as Pandoc JSON. The locator `book.pdf#p12/b3` names the third block of page 12. Weavon reads one page at a time and does not keep the pages that it wrote.
+
+`--overlay` draws the same blocks as numbered boxes on one SVG file for each page. A folder gets `page-12.svg` for page 12. With `--overlay out.svg`, the first page goes to `out.svg`, and page 12 goes to `out-12.svg`. Weavon does not replace a file that exists.
+
+`--pages` selects pages of the file, such as `2,5-7,9-`. The pages come in the order of the list and keep their numbers. A page that the file does not have, or a page that is in the list two times, is an error.
+
+Text in an equation stays text. Weavon does not change an equation to LaTeX. A title that repeats at the top of the pages is a running header from the third page on, because Weavon does not read later pages first.
+
 ### `weavon extract --ocr`
 
 The PDF reader does no optical character recognition (OCR). A page with images and no text is a scanned page. `weavon extract --ocr CMD` uses the output of `CMD` as the content of each scanned page.

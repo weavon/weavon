@@ -20,13 +20,16 @@ use crate::convert::clipper::{ClippedPage, clip_html_article, fetch_page, valida
 use crate::convert::is_http_url;
 use crate::envelope::{Facts, scan_reads};
 
+#[cfg(feature = "pdf-edit")]
+mod pages;
+
 use super::args::{Arg, Args};
 use super::document::{
     LoadOptions, load_bytes, note, note_diagnostics, read_bytes, refuse_output_over_input,
     write_output,
 };
 
-const OPTIONS: &str = "from output to format max-tokens overlap clean main-content ocr ocr-max-pages allow-network timeout envelope password-env";
+const OPTIONS: &str = "from output to format max-tokens overlap clean main-content ocr ocr-max-pages allow-network timeout envelope password-env stream pages overlay";
 
 #[inline(never)]
 pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
@@ -37,10 +40,22 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     let (mut allow_network, mut envelope, mut overlap_given, mut timeout) =
         (false, false, false, 30);
     let mut format = "markdown".to_owned();
+    #[cfg(feature = "pdf-edit")]
+    let mut request = pages::Request::new(json);
     while let Some(arg) = args.next_arg() {
         match arg {
             Arg::Positional(path) if input.is_none() => input = Some(path),
             Arg::Positional(path) => return Err(args.extra(&path)),
+            #[cfg(feature = "pdf-edit")]
+            Arg::Option(name, value) if request.take(name, value, &mut args)? => {}
+            #[cfg(not(feature = "pdf-edit"))]
+            Arg::Option(name, _)
+                if weavon::ast::is_name!(name, "--stream" | "--pages" | "--overlay") =>
+            {
+                return Err(crate::opt_err(
+                    "--stream, --pages and --overlay need the `pdf-edit` feature.\nBuild weavon with `cargo install weavon-cli --features pdf-edit`.",
+                ));
+            }
             Arg::Option(name, value) => weavon::ast::match_name! { name,
                 "-f" | "--from" => load.from = Some(args.value(name, value)?),
                 "-o" | "--output" => output = Some(args.value(name, value)?),
@@ -85,6 +100,8 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     }
     let input = input.ok_or_else(|| crate::opt_err("Specify an input for extract."))?;
     refuse_output_over_input(&input, output.as_deref())?;
+    #[cfg(feature = "pdf-edit")]
+    let reads_pages = request.check(&input, output.as_deref(), load.from.as_deref())?;
     let ocr = match (ocr, ocr_max_pages) {
         (Some(argv), max_pages) => Some((argv, max_pages.unwrap_or(usize::MAX))),
         (None, Some(_)) => return Err(crate::opt_err("Use --ocr-max-pages with --ocr.")),
@@ -117,6 +134,11 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     context.set_compat_mode(CompatMode::Native);
     context.limits.max_nesting_depth = crate::CLI_MAX_NESTING_DEPTH;
     context.set_deadline(Some(deadline));
+    #[cfg(feature = "pdf-edit")]
+    if reads_pages {
+        request.run(&input, output.as_deref(), &load.password, &context)?;
+        return Ok(0);
+    }
     let needs_ocr = json.enabled() && ocr.is_none();
     let ReadDocument {
         doc,
