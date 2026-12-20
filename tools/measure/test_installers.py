@@ -34,6 +34,33 @@ TAG = "v0.1.0"
 FAKE_WEAVON = b"#!/bin/sh\necho 'weavon 0.1.0'\n"
 OTHER_PANDOC = b"#!/bin/sh\necho 'pandoc 3.13'\n"
 UNIX_TARGET = "x86_64-unknown-linux-gnu"
+FAKE_WGET = r"""#!/bin/sh
+show=0 secure=0 out="" url=""
+while [ "$#" -gt 0 ]; do
+  case "$1:$WGET_KIND" in
+    --help:gnu) printf '  -S,  --server-response           print server response\n       --https-only                only follow secure HTTPS links\n'; exit 0 ;;
+    --help:wget2) printf '  -S  --server-response     Print the server response headers.\n      --https-only          Do not follow non-secure URLs.\n'; exit 0 ;;
+    --help:busybox) printf 'Usage: wget [-cqS]\n\t-S    \t\tShow server response\n' >&2; exit 1 ;;
+    --help:old-busybox) printf 'Usage: wget [-cq]\n' >&2; exit 1 ;;
+    -q:* | --spider:*) ;;
+    -S:gnu | -S:busybox) show=1 ;;
+    -S:wget2 | --https-only:gnu) ;;
+    --https-only:wget2) secure=1 ;;
+    -O:*) out="$2"; shift ;;
+    -*) echo "wget: unrecognized option: $1" >&2; exit 1 ;;
+    *) url="$1" ;;
+  esac
+  shift
+done
+[ "$show" -eq 0 ] || printf '  HTTP/1.1 302 Found\r\n  %s\r\n  HTTP/1.1 200 OK\r\n' "$WGET_LOCATION" >&2
+case "$url" in */releases/latest) exit 0 ;; esac
+name="${url##*/}"
+[ -f "$WGET_ROOT/$name" ] || { echo "wget: server returned error: HTTP/1.1 404 Not Found" >&2; exit 1; }
+case "$secure$WGET_LOCATION" in 1*" http:"*) name=/dev/null ;; *) name="$WGET_ROOT/$name" ;; esac
+cat "$name" > "$out"
+"""
+INSTALLER_TOOLS_WITHOUT_DOWNLOADERS = ("sh", "awk", "basename", "cat", "chmod", "cp", "cut", "dirname", "find", "grep", "gzip", "head", "ln", "mkdir", "mktemp",
+                   "mv", "openssl", "readlink", "rm", "sed", "sha256sum", "shasum", "tail", "tar", "tr", "uname", "wc")
 
 
 def host_target():
@@ -134,7 +161,8 @@ class InstallShTest(unittest.TestCase):
         self.server.close()
         shutil.rmtree(self.temp, ignore_errors=True)
 
-    def run_installer(self, *args, target=UNIX_TARGET, extra=None):
+    def run_installer(self, *args, target=UNIX_TARGET, extra=None, piped=None):
+        """Runs install.sh, or pipes the text `piped` into sh as `curl | sh` does."""
         env = {
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
             "HOME": str(self.home),
@@ -145,9 +173,10 @@ class InstallShTest(unittest.TestCase):
         if target is not None:
             env["WEAVON_TARGET"] = target
         env.update(extra or {})
-        return subprocess.run(["sh", str(INSTALL_SH), "--version", TAG, "--dir", str(self.bin),
-                               *args], env=env, capture_output=True, text=True, check=False,
-                              timeout=60)
+        script = [str(INSTALL_SH)] if piped is None else ["-s", "--"]
+        return subprocess.run(["sh", *script, "--version", TAG, "--dir", str(self.bin), *args],
+                              env=env, capture_output=True, text=True, check=False, timeout=60,
+                              input=piped)
 
     def keeps_modes(self):
         probe = self.temp / "mode-probe"
@@ -175,6 +204,19 @@ class InstallShTest(unittest.TestCase):
             check = subprocess.run(["shellcheck", "-s", "sh", str(INSTALL_SH)],
                                    capture_output=True, text=True, check=False)
             self.assertEqual(check.returncode, 0, check.stdout)
+
+    def test_a_cut_off_download_runs_nothing(self):
+        write_release(self.release, UNIX_TARGET)
+        lines = INSTALL_SH.read_text(encoding="utf-8").splitlines(keepends=True)
+        for cut in [*range(20, len(lines), 9), len(lines) - 1]:
+            with self.subTest(lines=cut):
+                self.run_installer(piped="".join(lines[:cut]))
+                self.assertEqual(self.server.server.paths, [])
+                self.assertFalse(self.bin.exists())
+                self.assertEqual(list(self.home.iterdir()), [])
+        result = self.run_installer(piped="".join(lines))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_weavon_runs(self.bin / "weavon")
 
     def test_fresh_install_detects_the_target_and_verifies_the_binary(self):
         target = host_target()
@@ -345,6 +387,60 @@ class InstallShTest(unittest.TestCase):
         self.assertIn(f"restored {link} from {saved}", restored.stdout)
         self.assertEqual(os.readlink(link), str(target))
         self.assertFalse(os.path.lexists(saved))
+
+    def run_with_wget(self, location, *args, base="https://example.org/download", kind="gnu"):
+        tools = self.temp / "tools"
+        tools.mkdir(exist_ok=True)
+        for name in INSTALLER_TOOLS_WITHOUT_DOWNLOADERS:
+            found = shutil.which(name)
+            if found and not (tools / name).exists():
+                (tools / name).symlink_to(found)
+        (tools / "wget").write_text(FAKE_WGET)
+        (tools / "wget").chmod(0o755)
+        write_release(self.release, UNIX_TARGET)
+        return self.run_installer(*args, extra={
+            "PATH": str(tools), "WEAVON_RELEASE_BASE_URL": base, "WGET_ROOT": str(self.release / TAG),
+            "WGET_LOCATION": location, "WGET_KIND": kind})
+
+    def test_wget_refuses_a_redirect_from_https(self):
+        for kind, location in (("gnu", "Location: http://example.org/a"), ("gnu", "Location:ftp://example.org/a"),
+                               ("busybox", "location: HTTP://example.org/a"), ("wget2", "Location: http://example.org/a")):
+            with self.subTest(kind=kind, location=location):
+                result = self.run_with_wget(location, kind=kind)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("redirects to a URL that is not HTTPS", result.stderr)
+                self.assertFalse((self.bin / "weavon").exists())
+
+    def test_wget_follows_each_redirect_that_stays_on_https(self):
+        for kind, location in (("gnu", "Location: https://objects.example.org/a?b=http://c"), ("busybox", "location: /a"),
+                               ("wget2", "Location: https://objects.example.org/a")):
+            with self.subTest(kind=kind, location=location):
+                result = self.run_with_wget(location, kind=kind)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assert_weavon_runs(self.bin / "weavon")
+
+    def test_wget_takes_a_redirect_of_a_local_http_mirror(self):
+        result = self.run_with_wget("Location: http://127.0.0.1/a", base="http://127.0.0.1/download")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_weavon_runs(self.bin / "weavon")
+
+    def test_an_old_busybox_wget_without_headers_still_installs(self):
+        result = self.run_with_wget("", kind="old-busybox")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_weavon_runs(self.bin / "weavon")
+
+    def test_wget_reports_why_a_download_failed(self):
+        result = self.run_with_wget("Server: example", "--version", f"{TAG}-missing", kind="busybox")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("404 Not Found", result.stderr)
+
+    def test_the_latest_release_comes_only_from_an_https_redirect(self):
+        for scheme, code in (("https", 0), ("http", 1)):
+            with self.subTest(scheme=scheme):
+                result = self.run_with_wget(f"Location: {scheme}://example.org/releases/tag/{TAG}", "--version=")
+                self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                if code:
+                    self.assertIn("could not find the latest release", result.stderr)
 
     def test_help_and_bad_options(self):
         result = subprocess.run(["sh", str(INSTALL_SH), "--help"], capture_output=True,

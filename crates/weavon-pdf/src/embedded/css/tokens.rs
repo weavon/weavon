@@ -12,40 +12,55 @@ pub(super) fn truncate_utf8(text: &str, max_bytes: usize) -> &str {
     str_to(text, cut)
 }
 
-/// Splits `args` on top-level commas (outside nested parentheses and quotes).
-pub(super) fn split_top_level_commas(args: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let bytes = args.as_bytes();
-    let mut i = 0;
-    let mut start = 0;
+/// Returns the position after the quoted string that starts at `open`.
+pub(super) fn skip_string(bytes: &[u8], open: usize) -> usize {
+    let quote = bytes.get(open);
+    let mut i = open + 1;
+    while let Some(b) = bytes.get(i) {
+        i += 1;
+        if Some(b) == quote {
+            break;
+        }
+        if *b == b'\\' && i < bytes.len() {
+            i += 1;
+        }
+    }
+    i
+}
+
+/// Returns the position of the first `separator` at or after `from` that is
+/// outside parentheses and quotes, or the end of `bytes`.
+pub(super) fn find_top_level(bytes: &[u8], from: usize, separator: u8) -> usize {
+    let mut i = from;
     let mut depth = 0usize;
-    let mut quote: Option<u8> = None;
     while let Some(&b) = bytes.get(i) {
-        if let Some(q) = quote {
-            if b == b'\\' && i + 1 < bytes.len() {
-                i += 2;
+        match b {
+            b'"' | b'\'' => {
+                i = skip_string(bytes, i);
                 continue;
             }
-            if b == q {
-                quote = None;
-            }
-            i += 1;
-            continue;
-        }
-        match b {
-            b'"' | b'\'' => quote = Some(b),
             b'(' => depth += 1,
             b')' => depth = depth.saturating_sub(1),
-            b',' if depth == 0 => {
-                out.push(str_range(args, start, i));
-                start = i + 1;
-            }
+            _ if b == separator && depth == 0 => break,
             _ => {}
         }
         i += 1;
     }
-    out.push(str_from(args, start));
-    out
+    i
+}
+
+/// Splits `args` on top-level commas (outside nested parentheses and quotes).
+pub(super) fn split_top_level_commas(args: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    loop {
+        let end = find_top_level(args.as_bytes(), start, b',');
+        out.push(str_range(args, start, end));
+        if end >= args.len() {
+            return out;
+        }
+        start = end + 1;
+    }
 }
 
 pub(super) fn parse_css_string(s: &str, start: usize) -> Option<(String, usize)> {
@@ -110,21 +125,12 @@ pub(super) fn scan_parens(s: &str, open: usize) -> Option<(&str, usize)> {
     }
     let mut depth = 1usize;
     let mut i = open + 1;
-    let mut quote: Option<u8> = None;
     while let Some(&b) = bytes.get(i) {
-        if let Some(q) = quote {
-            if b == b'\\' && i + 1 < bytes.len() {
-                i += 2;
+        match b {
+            b'"' | b'\'' => {
+                i = skip_string(bytes, i);
                 continue;
             }
-            if b == q {
-                quote = None;
-            }
-            i += 1;
-            continue;
-        }
-        match b {
-            b'"' | b'\'' => quote = Some(b),
             b'(' => depth += 1,
             b')' => {
                 depth -= 1;

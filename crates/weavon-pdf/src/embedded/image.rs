@@ -22,7 +22,7 @@ use weavon_core::shared::sha256_hex;
 use weavon_core::{Context, Diagnostic, Error};
 
 use crate::{BoxError, PdfResult as Result};
-use weavon_vector::{PdfExtGState, SvgLimits, parse_svg};
+use weavon_vector::{PdfResources, SvgLimits, parse_svg};
 
 use super::image_decode::{self, DecodedImage, check_input_dimensions, target_dimensions};
 use super::page_import::ImportedPage;
@@ -127,7 +127,7 @@ pub(super) enum Form {
         ops: String,
         width: f64,
         height: f64,
-        gstates: Vec<PdfExtGState>,
+        resources: PdfResources,
     },
     /// The first page of a PDF file.
     Page(Box<ImportedPage>),

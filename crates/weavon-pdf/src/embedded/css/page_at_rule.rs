@@ -190,26 +190,12 @@ pub(super) fn parse_page_block(body: &str, rule: &mut PageRule) {
         }
         // Scan one declaration up to `;` or nested `@` or end, respecting quotes.
         let start = i;
-        let mut quote: Option<u8> = None;
-        while i < bytes.len() {
-            let b = bytes[i];
-            if let Some(q) = quote {
-                if b == b'\\' && i + 1 < bytes.len() {
-                    i += 2;
-                    continue;
-                }
-                if b == q {
-                    quote = None;
-                }
-                i += 1;
-                continue;
+        while let Some(&b) = bytes.get(i) {
+            match b {
+                b'"' | b'\'' => i = skip_string(bytes, i),
+                b';' => break,
+                _ => i += 1,
             }
-            if b == b'"' || b == b'\'' {
-                quote = Some(b);
-            } else if b == b';' {
-                break;
-            }
-            i += 1;
         }
         let decl = str_range(body, start, i);
         if let Some((name, value)) = decl.split_once(':') {
@@ -250,6 +236,11 @@ pub(super) fn parse_page_block(body: &str, rule: &mut PageRule) {
     }
 }
 
+fn margin_box_border(value: &str) -> Option<Option<(Rgb, f64)>> {
+    let border = parse_border_value(value)?;
+    Some(border.map(|(color, width)| (color.unwrap_or([0.78, 0.80, 0.84]), width)))
+}
+
 pub(super) fn apply_margin_box(mbox: &mut MarginBoxRule, decls: &[(String, String)]) {
     for (name, value) in decls {
         let lower = value.to_ascii_lowercase();
@@ -261,27 +252,12 @@ pub(super) fn apply_margin_box(mbox: &mut MarginBoxRule, decls: &[(String, Strin
             },
             "font-size" => mbox.font_size = size(value).or(mbox.font_size),
             "color" => mbox.color = parse_color(value).or(mbox.color),
-            "font-weight" => {
-                mbox.bold = Some(
-                    matches!(lower.as_str(), "bold" | "bolder")
-                        || lower.parse::<u32>().is_ok_and(|w| w >= 600),
-                );
-            },
-            "font-style" => mbox.italic = Some(lower == "italic" || lower == "oblique"),
+            "font-weight" => mbox.bold = Some(is_bold(&lower)),
+            "font-style" => mbox.italic = Some(is_slanted(&lower)),
             "font-family" => mbox.family = FontFamily::parse(value).or(mbox.family.take()),
             "text-align" => mbox.text_align = Align::parse(value).or(mbox.text_align),
-            "border-top" => {
-                if let Some(parsed) = parse_border_value(value) {
-                    mbox.border_top =
-                        Some(parsed.map(|(c, w)| (c.unwrap_or([0.78, 0.80, 0.84]), w)));
-                }
-            },
-            "border-bottom" => {
-                if let Some(parsed) = parse_border_value(value) {
-                    mbox.border_bottom =
-                        Some(parsed.map(|(c, w)| (c.unwrap_or([0.78, 0.80, 0.84]), w)));
-                }
-            },
+            "border-top" => mbox.border_top = margin_box_border(value).or(mbox.border_top),
+            "border-bottom" => mbox.border_bottom = margin_box_border(value).or(mbox.border_bottom),
             _ => {}
         }
     }

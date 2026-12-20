@@ -32,11 +32,7 @@ impl SvgText<'_> {
                     .filter(|s| s.width > 0.0 && s.opacity > 0.0)
                     .map(|s| &s.paint)
             })?;
-        let color = match paint {
-            Paint::Solid(c) => *c,
-            Paint::LinearGradient(g) => sample_gradient_stops(&g.stops, 0.5, g.spread),
-            Paint::RadialGradient(g) => sample_gradient_stops(&g.stops, 0.5, g.spread),
-        };
+        let color = paint.representative_color();
         if color.a == 0 {
             return None;
         }

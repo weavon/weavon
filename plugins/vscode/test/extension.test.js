@@ -434,6 +434,21 @@ test("parseAddress takes a SHA-256 after the address", () => {
   assert.throws(() => extension.parseAddress("notes.md#b3 abc123"), /Not a valid part/);
 });
 
+test("parseAddress removes only the spaces around the address", () => {
+  assert.equal(extension.parseAddress("  my notes.md#b3  ").path, "my notes.md");
+  assert.equal(extension.parseAddress(" \tnotes.md\t ").path, "\tnotes.md\t");
+  assert.equal(extension.parseAddress("   ").path, "");
+});
+
+test("parseAddress reads a long run of spaces inside a name in linear time", () => {
+  const name = `a${" ".repeat(80_000)}b`;
+  const start = performance.now();
+  const address = extension.parseAddress(name);
+  const elapsed = performance.now() - start;
+  assert.equal(address.path, name);
+  assert.ok(elapsed < 1000, `${elapsed} ms`);
+});
+
 test("openAddressedFile opens a text file in the editor and a PDF outside it", async () => {
   const dir = tempDir();
   try {

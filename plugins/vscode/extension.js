@@ -361,8 +361,16 @@ function parsePart(part) {
   throw new Error(UNKNOWN_FORM);
 }
 
+function trimSpaces(text) {
+  let start = 0;
+  let end = text.length;
+  while (start < end && text[start] === " ") start += 1;
+  while (end > start && text[end - 1] === " ") end -= 1;
+  return text.slice(start, end);
+}
+
 function parseAddress(text) {
-  const trimmed = text.replace(/^ +| +$/g, "");
+  const trimmed = trimSpaces(text);
   const bound = trimmed.match(/^(.*[^ ]) +([0-9a-fA-F]{64})$/s);
   const locator = bound ? bound[1] : trimmed;
   const sha256 = bound?.[2].toLowerCase();

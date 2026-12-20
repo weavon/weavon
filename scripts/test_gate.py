@@ -10,6 +10,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -302,7 +303,7 @@ class WorkflowAuditTests(GateTestCase):
                 self.assertIn(message, reason)
 
     def test_planted_fault_job_without_a_time_limit_fails(self) -> None:
-        reason = self._audit_with(".github/workflows/ci.yml", lambda t: t.replace("    timeout-minutes: 50\n", "", 1))
+        reason = self._audit_with(".github/workflows/ci.yml", lambda t: t.replace("    timeout-minutes: 75\n", "", 1))
         self.assertIn("job 'check': set `timeout-minutes`", reason)
         reason = self._audit_with(".github/workflows/pages.yml", lambda t: t.replace("    timeout-minutes: 10\n", "    timeout-minutes: 600\n", 1))
         self.assertIn("job 'build': set `timeout-minutes`", reason)
@@ -371,7 +372,62 @@ class WorkflowAuditTests(GateTestCase):
     def test_each_non_check_step_has_a_reason(self) -> None:
         for key, reason in gate.workflow_audit.NON_CHECK_STEPS.items():
             with self.subTest(step=key):
-                self.assertRegex(reason, r"^(setup|build|package|publish|retry): \S")
+                self.assertRegex(reason, r"^(setup|build|package|publish|retry|moderate): \S")
+
+    def test_planted_fault_unpinned_action_fails(self) -> None:
+        pin = "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683"
+        reason = self._audit_with(".github/workflows/pages.yml", lambda t: t.replace(pin, "actions/checkout@v4", 1))
+        self.assertIn("pin 'actions/checkout@v4' to a full commit SHA", reason)
+
+    def test_planted_fault_checkout_that_keeps_the_token_fails(self) -> None:
+        reason = self._audit_with(gate.workflow_audit.GUARD, lambda t: t.replace("persist-credentials: false", "persist-credentials: true"))
+        self.assertIn("set `persist-credentials: false`", reason)
+
+    def test_planted_fault_other_repository_by_tag_fails(self) -> None:
+        reason = self._audit_with(".github/workflows/ignored-tests.yml", lambda t: re.sub(r"ref: [0-9a-f]{40}.*", 'ref: "3.14"', t))
+        self.assertIn("pin the repository 'jgm/pandoc' to a full commit SHA", reason)
+
+    def test_planted_fault_cache_saved_from_a_chosen_ref_fails(self) -> None:
+        reason = self._audit_with(gate.workflow_audit.PUBLISH, lambda t: re.sub(r"\n +save-if: .*", "\n          save-if: true", t))
+        self.assertIn("set `save-if: ${{ github.event_name == 'push' }}`", reason)
+
+    def test_planted_fault_event_value_in_a_run_script_fails(self) -> None:
+        reason = self._audit_with(gate.workflow_audit.GUARD, lambda t: t.replace('"$GITHUB_EVENT_NAME"', '"${{ github.event.comment.body }}"'))
+        self.assertIn("pass ${{ github.event.comment.body }} through `env:`, not inside `run:`", reason)
+
+    def test_planted_fault_workflow_without_permissions_fails(self) -> None:
+        reason = self._audit_with(gate.workflow_audit.GUARD, lambda t: t.replace("permissions: {}\n", ""))
+        self.assertIn("set a top-level `permissions:` mapping with no write access", reason)
+
+    def test_planted_fault_top_level_write_permission_fails(self) -> None:
+        reason = self._audit_with(".github/workflows/pages.yml", lambda t: t.replace("permissions:\n  contents: read\n", "permissions:\n  contents: write\n", 1))
+        self.assertIn("set a top-level `permissions:` mapping with no write access", reason)
+
+    def test_planted_fault_pull_request_target_fails(self) -> None:
+        reason = self._audit_with(".github/workflows/font-metrics.yml", lambda t: t.replace("  pull_request:\n", "  pull_request_target:\n"))
+        self.assertIn("do not use `pull_request_target`", reason)
+
+    def test_planted_fault_container_without_a_digest_fails(self) -> None:
+        reason = self._audit_with(gate.workflow_audit.PUBLISH, lambda t: t.replace("@sha256:daedec8e", "@sha256:"))
+        self.assertIn("pin the container 'quay.io/pypa/manylinux_2_28_aarch64:", reason)
+
+    def test_the_job_that_publishes_to_pypi_runs_no_script(self) -> None:
+        data = gate.workflow_audit.workflow_yaml.loads((gate.ROOT / gate.workflow_audit.PUBLISH).read_text(encoding="utf-8"))
+        job = data["jobs"]["publish-pypi"]
+        self.assertEqual(job["permissions"], {"id-token": "write"})
+        self.assertEqual([step for step in job["steps"] if "run" in step], [])
+
+    def test_community_guard_runs_the_default_branch_script_with_least_privilege(self) -> None:
+        data = gate.workflow_audit.workflow_yaml.loads((gate.ROOT / gate.workflow_audit.GUARD).read_text(encoding="utf-8"))
+        events = ("issue_comment", "pull_request_review_comment", "discussion_comment")
+        for event in events:
+            self.assertEqual(data["on"][event], {"types": ["created", "edited"]})
+        self.assertEqual(data["permissions"], {})
+        job = data["jobs"]["guard"]
+        self.assertEqual(job["permissions"], {"contents": "read", "issues": "write", "pull-requests": "write", "discussions": "write"})
+        checkout = job["steps"][0]["with"]
+        self.assertEqual(checkout["ref"], "${{ github.event.repository.default_branch }}")
+        self.assertEqual(checkout["sparse-checkout"], "scripts/community_safety_guard.py")
 
     def test_planted_fault_release_gate_without_the_annotated_tag_fetch_fails(self) -> None:
         for rel in (".github/workflows/release.yml", ".github/workflows/publish.yml"):

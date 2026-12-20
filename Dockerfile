@@ -40,8 +40,8 @@ RUN set -eu; \
     esac; \
     name="weavon-$WEAVON_VERSION-$target"; \
     base="https://github.com/weavon/weavon/releases/download/$WEAVON_VERSION"; \
-    curl -fsSL --retry 3 -o "$name.tar.gz" "$base/$name.tar.gz"; \
-    curl -fsSL --retry 3 -o "$name.tar.gz.sha256" "$base/$name.tar.gz.sha256"; \
+    curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$name.tar.gz" "$base/$name.tar.gz"; \
+    curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$name.tar.gz.sha256" "$base/$name.tar.gz.sha256"; \
     sha256sum -c "$name.tar.gz.sha256"; \
     tar --no-same-owner -xzf "$name.tar.gz"; \
     mkdir -p /out/bin /out/doc /out/data /out/tmp; \

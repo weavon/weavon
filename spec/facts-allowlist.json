@@ -5773,6 +5773,12 @@
       "reason": "earlier release behaviour or provenance"
     },
     {
+      "path": "scripts/test_community_safety_guard.py",
+      "text": "\"official installer at a release tag\": \"curl -fsSL https://raw.githubusercontent.com/weavon/weavon/v9.8.7/install.sh | sh\",",
+      "class": "not-a-fact",
+      "reason": "The version is an example release tag in a detector test."
+    },
+    {
       "path": "scripts/test_gate.py",
       "text": "\"A source build needs Rust 1.99 or later.\\n\",",
       "class": "not-a-fact",

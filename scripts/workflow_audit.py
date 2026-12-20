@@ -7,7 +7,10 @@ The audit reads each workflow with `workflow_yaml` and checks its structure:
 - required gates reject conditions except for the CI path filter on Rust jobs
   and reject `continue-on-error:`;
 - a workflow with a pull_request trigger has the exact concurrency setting
-  below, so a push to main never shares a group with a different push.
+  below, so a push to main never shares a group with a different push;
+- each workflow gives its token only read access at the top level, pins each
+  action and container to a hash, checks out without a stored token, keeps
+  event values out of `run:` scripts, and never uses `pull_request_target`.
 """
 
 from __future__ import annotations
@@ -58,6 +61,7 @@ DASHBOARD = ".github/workflows/dashboard.yml"
 SPEED = ".github/workflows/speed-probe.yml"
 SIZE = ".github/workflows/size.yml"
 CI_RETRY = ".github/workflows/ci-retry.yml"
+GUARD = ".github/workflows/community-safety-guard.yml"
 _RUST = "setup: installs the Rust toolchain of rust-toolchain.toml"
 RUST_JOBS = {"platform", "musl", "plugin-packs", "dist-check", "msrv", "semver", "bindings"}
 
@@ -135,7 +139,7 @@ NON_CHECK_STEPS: dict[tuple[str, str, str], str] = {
     (PUBLISH, "build-python-wheels-linux", "Configure Python 3.12 and install the Rust toolchain"): "setup: Python and Rust in the manylinux container",
     (PUBLISH, "build-python-wheels-linux", "Build libweavon_c with unwind support"): "build: the wheel gate checks the library",
     (PUBLISH, "build-python-wheels-linux", "Build the manylinux_2_28 wheel"): "build: the wheel gate checks the wheel",
-    (PUBLISH, "publish-pypi", "Build the source distribution"): "build: the PyPI gate checks the upload set",
+    (PUBLISH, "check-python-dist", "Build the source distribution"): "build: the PyPI gate checks the upload set",
     (PUBLISH, "publish-npm", "Install the Rust toolchain and the WebAssembly target"): _RUST + " and the wasm32 target",
     (PUBLISH, "publish-npm", "Build the WebAssembly module"): "build: the npm gate checks the package",
     (PUBLISH, "publish-npm", "Add the licence files to the package"): "package: lists the files of the npm package",
@@ -165,6 +169,8 @@ NON_CHECK_STEPS: dict[tuple[str, str, str], str] = {
     (VALIDATE, "validate", "Build the weavon binary"): "build: the program that converts the validation corpus",
     (VALIDATE, "validate", "Convert the validation corpus"): "build: writes the outputs and the manifest that the validate gate checks; a failed conversion is a record of the manifest",
     (CI_RETRY, "retry", "Re-run the jobs that no hosted runner took"): "retry: re-runs a CI run whose only failures are jobs that no hosted runner took; the CI run decides the verdict",
+    (GUARD, "guard", "Remove a lure from a new author"): "moderate: deletes or hides a comment that asks readers to run a remote script; it decides nothing about the product",
+    (GUARD, "sweep", "Remove lures from the newest review comments"): "moderate: does the same for review comments on pull requests from forks",
 }
 
 
@@ -283,7 +289,7 @@ def audit_gate_steps(
 
 
 def audit_run_steps(rel: str, steps: list[Step], problems: list[str]) -> None:
-    """Each `run:` step is a gate call or a listed non-check step (setup, build, package, publish, retry)."""
+    """Each `run:` step is a gate call or a listed non-check step (setup, build, package, publish, retry, moderate)."""
     for step in steps:
         if "run" not in step.data or is_gate_step(step):
             continue
@@ -405,6 +411,65 @@ def audit_job_timeouts(rel: str, data: dict, problems: list[str]) -> None:
             )
 
 
+# A full commit SHA. A tag or a branch can move to code that nobody reviewed.
+PINNED_REF = re.compile(r"^[0-9a-f]{40}$")
+# The only expression that a `run:` script may contain. Each other value, for
+# example the title of an issue or the name of a branch, goes through `env:`, so
+# the shell reads it as data and never as a command.
+RUN_EXPRESSION = re.compile(r"^matrix\.[\w-]+$")
+# A manual run can check out a ref that the user chooses, but its caches go to
+# the branch of the run, usually main. A cache from a tag push stays with the tag.
+CHOSEN_REF = re.compile(r"\b(inputs|needs)\.")
+SAVE_IF = "${{ github.event_name == 'push' }}"
+
+
+def container_images(job: dict) -> list[str]:
+    """The image of `container:`, with each matrix value when the image is a matrix expression."""
+    container = job.get("container")
+    image = container.get("image") if isinstance(container, dict) else container
+    if not image:
+        return []
+    name = re.fullmatch(r"\$\{\{\s*matrix\.([\w-]+)\s*\}\}", str(image))
+    if not name:
+        return [str(image)]
+    matrix = job["strategy"]["matrix"]
+    return [*matrix.get(name[1], []), *(row[name[1]] for row in matrix.get("include", []) if name[1] in row)]
+
+
+def audit_supply_chain(rel: str, data: dict, steps: list[Step], problems: list[str]) -> None:
+    permissions = data.get("permissions")
+    if not isinstance(permissions, dict) or any(access == "write" for access in permissions.values()):
+        problems.append(f"{rel}: set a top-level `permissions:` mapping with no write access, and give write access to one job")
+    if "pull_request_target" in triggers(data):
+        problems.append(f"{rel}: do not use `pull_request_target`, which gives a pull request from a fork a write token")
+    for job_id, job in data["jobs"].items():
+        for image in container_images(job) if isinstance(job, dict) else []:
+            if not re.search(r"@sha256:[0-9a-f]{64}$", image):
+                problems.append(f"{rel} job {job_id!r}: pin the container {image!r} to a sha256 digest")
+    uses = [(f"{rel} job {job_id!r}", job.get("uses")) for job_id, job in data["jobs"].items() if isinstance(job, dict)]
+    uses += [(step.label, step.data.get("uses")) for step in steps]
+    for label, action in uses:
+        if isinstance(action, str) and not action.startswith("./") and not PINNED_REF.match(action.rpartition("@")[2]):
+            problems.append(f"{label}: pin {action!r} to a full commit SHA")
+    chosen_ref_jobs: set[str] = set()
+    for step in steps:
+        if str(step.data.get("uses", "")).startswith("actions/checkout@"):
+            options = step.data.get("with") or {}
+            if options.get("persist-credentials") != "false":
+                problems.append(f"{step.label}: set `persist-credentials: false` so later steps cannot read the token")
+            if "repository" in options and not PINNED_REF.match(options.get("ref", "")):
+                problems.append(f"{step.label}: pin the repository {options['repository']!r} to a full commit SHA")
+            if CHOSEN_REF.search(options.get("ref", "")):
+                chosen_ref_jobs.add(step.job)
+        run = step.data.get("run")
+        for expression in re.findall(r"\$\{\{\s*(.*?)\s*\}\}", run if isinstance(run, str) else ""):
+            if not RUN_EXPRESSION.match(expression):
+                problems.append(f"{step.label}: pass ${{{{ {expression} }}}} through `env:`, not inside `run:`")
+        if step.job in chosen_ref_jobs and str(step.data.get("uses", "")).startswith("Swatinem/rust-cache@"):
+            if (step.data.get("with") or {}).get("save-if") != SAVE_IF:
+                problems.append(f"{step.label}: set `save-if: {SAVE_IF}` so a manual run cannot write a cache of main")
+
+
 def audit_workflow(root: Path, rel: str, required: dict[str, bool]) -> list[str]:
     problems: list[str] = []
     data = load(root / rel, rel, problems)
@@ -417,4 +482,5 @@ def audit_workflow(root: Path, rel: str, required: dict[str, bool]) -> list[str]
     audit_gate_steps(rel, data, steps, required, problems)
     audit_run_steps(rel, steps, problems)
     audit_windows_shell(data, steps, problems)
+    audit_supply_chain(rel, data, steps, problems)
     return problems

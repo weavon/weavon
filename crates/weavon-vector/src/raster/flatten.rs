@@ -24,6 +24,11 @@ pub(super) fn flatten_path(
     let mut start = (0.0, 0.0);
 
     for &seg in segs {
+        if cur_pts.is_empty() && !matches!(seg, PathSeg::MoveTo(..) | PathSeg::Close) {
+            budget.try_take(1)?;
+            cur_pts.push(cur);
+            start = cur;
+        }
         match seg {
             PathSeg::MoveTo(x, y) => {
                 if cur_pts.len() >= 2 {
@@ -42,11 +47,6 @@ pub(super) fn flatten_path(
             }
             PathSeg::LineTo(x, y) => {
                 let p = xform.apply(x, y);
-                if cur_pts.is_empty() {
-                    budget.try_take(1)?;
-                    cur_pts.push(cur);
-                    start = cur;
-                }
                 budget.try_take(1)?;
                 cur_pts.push(p);
                 cur = p;
@@ -54,11 +54,6 @@ pub(super) fn flatten_path(
             PathSeg::QuadTo(x1, y1, x, y) => {
                 let p1 = xform.apply(x1, y1);
                 let p2 = xform.apply(x, y);
-                if cur_pts.is_empty() {
-                    budget.try_take(1)?;
-                    cur_pts.push(cur);
-                    start = cur;
-                }
                 flatten_quad(cur, p1, p2, tol, 0, y_clip, budget, &mut cur_pts)?;
                 cur = p2;
             }
@@ -66,11 +61,6 @@ pub(super) fn flatten_path(
                 let p1 = xform.apply(x1, y1);
                 let p2 = xform.apply(x2, y2);
                 let p3 = xform.apply(x, y);
-                if cur_pts.is_empty() {
-                    budget.try_take(1)?;
-                    cur_pts.push(cur);
-                    start = cur;
-                }
                 flatten_cubic(cur, p1, p2, p3, tol, 0, y_clip, budget, &mut cur_pts)?;
                 cur = p3;
             }

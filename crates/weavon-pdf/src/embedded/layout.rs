@@ -42,8 +42,8 @@ use weavon_highlight::{
 };
 use weavon_math::layout::DisplayList;
 use weavon_vector::{
-    Fill as VecFill, MAX_PDF_OPS_BYTES, Paint, PdfTextEmitter, Stroke as VecStroke, TextAnchor,
-    TextChunk, TextItem, emit_pdf_with_gstates_bounded, parse_svg, sample_gradient_stops,
+    Fill as VecFill, MAX_PDF_OPS_BYTES, PdfResources, PdfTextEmitter, Stroke as VecStroke,
+    TextAnchor, TextChunk, TextItem, emit_pdf_with_resources, parse_svg,
 };
 
 use super::cjk::{self, EmphasisPosition, EmphasisStyle, TextAutospace, TextSpacingTrim};

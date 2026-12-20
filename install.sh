@@ -9,6 +9,9 @@
 # curl or wget, tar, and sha256sum, shasum or openssl.
 set -eu
 
+# The shell reads the braces to the end before it runs a command, so a
+# download that stops early runs nothing.
+{
 REPO_URL="https://github.com/weavon/weavon"
 API_URL="https://api.github.com/repos/weavon/weavon/releases/latest"
 
@@ -142,6 +145,35 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+leaves_https() {
+  grep -i '^[[:space:]]*location:' "$1" | grep -Eiqv '^[[:space:]]*location:[[:space:]]*(https:|/)'
+}
+
+# GNU wget obeys `--https-only` only in a recursive download, but it prints the
+# headers of each redirect, as BusyBox does. wget2 prints no headers with -q, but
+# it obeys `--https-only` and leaves an empty file. An old BusyBox has neither
+# option, so there a redirect to HTTP passes without a check.
+wget_download() {
+  case "$1" in
+    https://*) ;;
+    *)
+      wget -q -O "$2" "$1"
+      return
+      ;;
+  esac
+  show=$(wget --help 2>&1 | sed -n 's/^[[:space:]]*-S[, ].*/-S/p')
+  secure=$(wget --help 2>&1 | sed -n 's/^[[:space:]]*--https-only .*/--https-only/p')
+  if ! wget -q ${show:+"$show"} ${secure:+"$secure"} -O "$2" "$1" >"$2.headers" 2>&1; then
+    grep '^wget:' "$2.headers" >&2
+    return 1
+  fi
+  if [ ! -s "$2" ] || leaves_https "$2.headers"; then
+    rm -f "$2"
+    printf '%s\n' "$1 is empty or redirects to a URL that is not HTTPS." >&2
+    return 1
+  fi
+}
+
 # Writes the body of URL $1 to the file $2.
 download() {
   if has curl; then
@@ -150,7 +182,7 @@ download() {
       *) curl -fsSL --retry 3 -o "$2" "$1" ;;
     esac
   elif has wget; then
-    wget -q -O "$2" "$1"
+    wget_download "$1" "$2"
   else
     fail "curl or wget is necessary. Install one of them and run the installer again."
   fi
@@ -162,7 +194,9 @@ latest_tag() {
   if has curl; then
     tag=$(curl -fsSLI --proto '=https' --tlsv1.2 -o /dev/null -w '%{url_effective}' "$REPO_URL/releases/latest" 2>/dev/null || true)
   elif has wget; then
-    tag=$(wget -q -S --spider "$REPO_URL/releases/latest" 2>&1 | sed -n 's/^ *[Ll]ocation: *//p' | tail -n 1 || true)
+    headers="$work/latest.headers"
+    wget -q -S --spider "$REPO_URL/releases/latest" >"$headers" 2>&1 || true
+    leaves_https "$headers" || tag=$(sed -n 's/^ *[Ll]ocation: *//p' "$headers" | tail -n 1)
   fi
   tag=$(printf '%s' "${tag##*/}" | tr -d '\r')
   case "$tag" in
@@ -635,3 +669,4 @@ fi
 configure_path
 say "try it:    ${bold}echo '# Hello' | weavon -t html${reset}"
 say "next step: ${bold}weavon doctor${reset}"
+}

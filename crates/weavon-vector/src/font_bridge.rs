@@ -4,12 +4,12 @@
 //! into [`PathSeg`] vectors scaled to `item.font_size / units_per_em`, flipped
 //! from TrueType's Y-up coordinate system to SVG's Y-down coordinate system,
 //! advanced by glyph width and kerning, and aligned according to
-//! [`TextAnchor`].
+//! [`crate::TextAnchor`].
 
 use weavon_font::{Face, FontStack, GlyphId, OutlineFormat, PathSink, reorder_bidi, shape};
 
 use crate::raster::GlyphOutliner;
-use crate::scene::{PathSeg, TextAnchor, TextItem, Transform};
+use crate::scene::{PathSeg, TextItem, Transform};
 
 /// Faux-italic horizontal shear factor applied when `item.italic` is set on a
 /// non-italic font face (`tan(12°)`).
@@ -78,11 +78,7 @@ impl<'a> FontOutliner<'a> {
             return false;
         };
         let total_advance: f64 = placed.iter().map(|g| g.advance).sum();
-        let start_x = match item.anchor {
-            TextAnchor::Start => item.x,
-            TextAnchor::Middle => item.x - total_advance * 0.5,
-            TextAnchor::End => item.x - total_advance,
-        };
+        let start_x = item.anchor.start_x(item.x, total_advance);
 
         let mut local_segs = Vec::new();
         let mut pen_x = start_x;
@@ -271,7 +267,7 @@ mod tests {
 
     use super::*;
     use crate::svg_path::path_bounds;
-    use crate::{Color, Fill, SvgLimits, parse_svg, render, svg_to_png_with_outliner};
+    use crate::{Color, Fill, SvgLimits, TextAnchor, parse_svg, render, svg_to_png_with_outliner};
 
     fn u16s(values: &[u16]) -> Vec<u8> {
         values.iter().flat_map(|v| v.to_be_bytes()).collect()

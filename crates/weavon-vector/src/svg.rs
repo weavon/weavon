@@ -13,10 +13,13 @@ pub const MAX_SCENE_ITEMS: usize = 50_000;
 /// Maximum number of `<stop>` entries retained for a single SVG gradient.
 pub const MAX_GRADIENT_STOPS: usize = 256;
 
+/// Maximum number of patterns that paint inside the tile of another pattern.
+const MAX_PATTERN_NESTING: usize = 8;
+
 /// Upper bound on total text bytes emitted across all [`TextItem`]s in a [`Scene`].
 const MAX_SCENE_TEXT_BYTES: usize = 4 * 1024 * 1024;
 
-use crate::scene::{ClipPath, FillRule, Item, Paint, PathSeg, Scene, Transform};
+use crate::scene::{ClipPath, FillRule, Item, Paint, PathSeg, Scene, Transform, fit_view_box};
 use crate::svg_path::parse_transform;
 use crate::{BoxVecErr, SvgLimits, UnsupportedFeature, VecResult, VectorError};
 
@@ -42,6 +45,7 @@ fn limit_err(limit: &'static str) -> BoxVecErr {
 
 /// One node in the flat SVG DOM arena.
 struct Node {
+    /// The local name in lower case.
     tag: String,
     attrs: Vec<(String, String)>,
     children: Vec<Child>,
@@ -63,6 +67,19 @@ impl Node {
 
     fn href(&self) -> Option<&str> {
         self.attr("href").or_else(|| self.attr("xlink:href"))
+    }
+
+    /// Returns the `id` that `href` names in this document.
+    fn href_id(&self) -> Option<&str> {
+        self.href()?.trim().strip_prefix('#')
+    }
+
+    fn transform(&self, name: &str) -> Transform {
+        self.attr(name).map(parse_transform).unwrap_or_default()
+    }
+
+    fn view_box(&self) -> Option<[f64; 4]> {
+        parse_view_box(self.attr("viewBox")?)
     }
 }
 
@@ -109,11 +126,10 @@ fn build_dom(text: &str, limits: &SvgLimits) -> VecResult<(Vec<Node>, usize)> {
 
     for tok in &tokens.tokens {
         match &tok.kind {
+            // Skip XML processing instructions (`?xml`) and declarations (`!DOCTYPE`).
+            BorrowedTokenKind::Open(name, _) | BorrowedTokenKind::Close(name)
+                if name.starts_with(['?', '!']) => {}
             BorrowedTokenKind::Open(raw_name, attr_range) => {
-                // Skip XML processing instructions (`?xml`) and declarations (`!DOCTYPE`).
-                if raw_name.starts_with('?') || raw_name.starts_with('!') {
-                    continue;
-                }
                 element_count = element_count.saturating_add(1);
                 if element_count > limits.max_elements {
                     return Err(limit_err("max_elements"));
@@ -122,29 +138,22 @@ fn build_dom(text: &str, limits: &SvgLimits) -> VecResult<(Vec<Node>, usize)> {
                 if depth > limits.max_depth {
                     return Err(limit_err("max_depth"));
                 }
-                let tag = local_tag_name(raw_name).to_owned();
+                let tag = local_tag_name(raw_name).to_ascii_lowercase();
                 let attrs = tokens
                     .attrs(*attr_range)
                     .iter()
                     .map(|(k, v)| (k.as_ref().to_owned(), v.as_ref().to_owned()))
                     .collect();
                 let id = nodes.len();
+                append_child(&mut nodes, &stack, Child::Element(id));
                 nodes.push(Node {
                     tag,
                     attrs,
                     children: Vec::new(),
                 });
-                if let Some(&parent) = stack.last()
-                    && let Some(parent_node) = nodes.get_mut(parent)
-                {
-                    parent_node.children.push(Child::Element(id));
-                }
                 stack.push(id);
             }
             BorrowedTokenKind::Close(raw_name) => {
-                if raw_name.starts_with('?') || raw_name.starts_with('!') {
-                    continue;
-                }
                 let name = local_tag_name(raw_name);
                 if let Some(pos) = stack
                     .iter()
@@ -162,18 +171,18 @@ fn build_dom(text: &str, limits: &SvgLimits) -> VecResult<(Vec<Node>, usize)> {
                 }
             }
             BorrowedTokenKind::Text(t) => {
-                if let Some(&parent) = stack.last()
-                    && let Some(parent_node) = nodes.get_mut(parent)
-                {
-                    parent_node
-                        .children
-                        .push(Child::Text(t.as_ref().to_owned()));
-                }
+                append_child(&mut nodes, &stack, Child::Text(t.as_ref().to_owned()));
             }
             BorrowedTokenKind::Comment(_) => {}
         }
     }
     Ok((nodes, 0))
+}
+
+fn append_child(nodes: &mut [Node], stack: &[usize], child: Child) {
+    if let Some(parent) = stack.last().and_then(|&id| nodes.get_mut(id)) {
+        parent.children.push(child);
+    }
 }
 
 fn find_svg_root(nodes: &[Node], node_id: usize) -> Option<usize> {
@@ -183,7 +192,7 @@ fn find_svg_root(nodes: &[Node], node_id: usize) -> Option<usize> {
         let cur = queue[head];
         head += 1;
         let node = nodes.get(cur)?;
-        if node.tag.eq_ignore_ascii_case("svg") {
+        if node.tag == "svg" {
             return Some(cur);
         }
         for child in &node.children {
@@ -212,7 +221,8 @@ struct SvgParser<'a> {
     use_stack: Vec<usize>,
     ancestors: Vec<usize>,
     clip_cache: Vec<(ViewportCacheKey, CachedClip)>,
-    gradient_cache: Vec<(ViewportCacheKey, Option<Paint>)>,
+    paint_cache: Vec<(ViewportCacheKey, Option<Paint>)>,
+    pattern_stack: Vec<usize>,
     viewport_w: f64,
     viewport_h: f64,
 }
@@ -233,7 +243,8 @@ impl<'a> SvgParser<'a> {
             use_stack: Vec::new(),
             ancestors: Vec::new(),
             clip_cache: Vec::new(),
-            gradient_cache: Vec::new(),
+            paint_cache: Vec::new(),
+            pattern_stack: Vec::new(),
             viewport_w: 300.0,
             viewport_h: 150.0,
         }
@@ -248,6 +259,14 @@ impl<'a> SvgParser<'a> {
             .max(MAX_SCENE_ITEMS);
         if self.visited_elements > limit {
             return Err(limit_err("max_scene_items"));
+        }
+        Ok(())
+    }
+
+    fn charge_use(&mut self) -> VecResult<()> {
+        self.use_expansions = self.use_expansions.saturating_add(1);
+        if self.use_expansions > self.limits.max_use_expansions {
+            return Err(limit_err("max_use_expansions"));
         }
         Ok(())
     }
@@ -276,10 +295,10 @@ impl<'a> SvgParser<'a> {
             .saturating_sub(self.total_text_bytes)
     }
 
-    fn note_unsupported(&mut self, feature: &str, detail: impl Into<String>) {
+    fn note_unsupported(&mut self, feature: &str, detail: &str) {
         self.unsupported.push(UnsupportedFeature {
             feature: feature.to_owned(),
-            detail: detail.into(),
+            detail: detail.to_owned(),
         });
     }
 
@@ -296,7 +315,7 @@ impl<'a> SvgParser<'a> {
             {
                 self.ids.entry(elem_id.to_owned()).or_insert(id);
             }
-            if node.tag.eq_ignore_ascii_case("style") {
+            if node.tag == "style" {
                 let mut css = String::new();
                 for child in &node.children {
                     if let Child::Text(t) = child {
@@ -370,7 +389,7 @@ impl<'a> SvgParser<'a> {
                     "invalid root node".to_owned(),
                 )))
             })?;
-            let view_box = root.attr("viewBox").and_then(parse_view_box);
+            let view_box = root.view_box();
             let default_w = view_box.map_or(300.0, |vb| vb[2]);
             let default_h = view_box.map_or(150.0, |vb| vb[3]);
             let width = root
@@ -385,8 +404,7 @@ impl<'a> SvgParser<'a> {
                 .unwrap_or(default_h);
             (view_box, width, height)
         };
-        self.viewport_w = view_box.map_or(width, |vb| vb[2]);
-        self.viewport_h = view_box.map_or(height, |vb| vb[3]);
+        (self.viewport_w, self.viewport_h) = view_box.map_or((width, height), |vb| (vb[2], vb[3]));
 
         let mut items = Vec::new();
         let base_style = StyleState::default();
@@ -445,39 +463,30 @@ impl<'a> SvgParser<'a> {
             return Ok(());
         };
         let tag = node.tag.clone();
+        let xform = parent_xform.multiply(node.transform("transform"));
         let props = self.collect_properties(node_id);
         if self.skip_element(node_id, &tag, &props) {
             return Ok(());
         }
 
-        let local_xform = self
-            .nodes
-            .get(node_id)
-            .and_then(|n| n.attr("transform"))
-            .map(parse_transform)
-            .unwrap_or_default();
-        let xform = parent_xform.multiply(local_xform);
-
         let mut style = apply_properties(parent_style, &props);
         let bbox_clip_id = self.apply_clip_path(&props, xform, depth, &mut style)?;
 
-        weavon_ast::match_name! { tag.to_ascii_lowercase().as_str(),
+        if bbox_clip_id.is_some() && matches!(tag.as_str(), "g" | "a" | "symbol" | "text") {
+            self.note_unsupported(
+                "clipPathUnits",
+                "objectBoundingBox clips on containers and text are not supported",
+            );
+        }
+
+        weavon_ast::match_name! { tag.as_str(),
             "svg" => self.visit_svg_element(node_id, &style, xform, depth, is_root_svg, items)?,
-            "g" | "a" | "symbol" => {
-                if bbox_clip_id.is_some() {
-                    self.note_unsupported(
-                        "clipPathUnits",
-                        "objectBoundingBox clips on containers and text are not supported",
-                    );
-                }
-                self.visit_children(node_id, &style, xform, depth, items)?;
-            },
             "use" => self.visit_use(node_id, &style, xform, depth, items)?,
             "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon" | "path" => {
                 if !style.visible {
                     return Ok(());
                 }
-                let segs = self.extract_shape_path(node_id, &tag, style.font_size)?;
+                let segs = self.extract_shape_path(node_id, style.font_size)?;
                 if segs.is_empty() {
                     return Ok(());
                 }
@@ -489,17 +498,13 @@ impl<'a> SvgParser<'a> {
                 } else {
                     style.clip.clone()
                 };
-                let fill = self.resolve_fill(&style);
-                let stroke = self.resolve_stroke(&style);
+                let fill = self.resolve_fill(&style, depth)?;
+                let stroke = self.resolve_stroke(&style, depth)?;
                 let stroke_w = stroke.as_ref().map_or(1.0, |s| s.width);
-                let marker_start = props
-                    .get("marker-start")
-                    .and_then(|v| extract_url_id(v))
-                    .and_then(|ms| path_endpoint_tangent(&segs, true).map(|ep| (ms, ep)));
-                let marker_end = props
-                    .get("marker-end")
-                    .and_then(|v| extract_url_id(v))
-                    .and_then(|me| path_endpoint_tangent(&segs, false).map(|ep| (me, ep)));
+                let markers = [("marker-start", true), ("marker-end", false)].map(|(name, at_start)| {
+                    let id = extract_url_id(props.get(name)?)?;
+                    Some((id, path_endpoint_tangent(&segs, at_start)?, at_start))
+                });
                 if fill.is_some() || stroke.is_some() {
                     self.charge_item()?;
                     items.push(Item::Path {
@@ -512,26 +517,19 @@ impl<'a> SvgParser<'a> {
                     });
                 }
                 // Expand `marker-start` / `marker-end` (used by Weavon diagrams).
-                if let Some((ms, ep)) = marker_start {
-                    self.emit_marker(&ms, ep, true, stroke_w, &style, xform, depth, items)?;
-                }
-                if let Some((me, ep)) = marker_end {
-                    self.emit_marker(&me, ep, false, stroke_w, &style, xform, depth, items)?;
+                for (id, endpoint, at_start) in markers.into_iter().flatten() {
+                    self.emit_marker(
+                        &id, endpoint, at_start, stroke_w, &style, xform, depth, items,
+                    )?;
                 }
             },
             "text" => {
-                if bbox_clip_id.is_some() {
-                    self.note_unsupported(
-                        "clipPathUnits",
-                        "objectBoundingBox clips on containers and text are not supported",
-                    );
-                }
                 if !style.visible {
                     return Ok(());
                 }
                 self.emit_text_element(node_id, &style, xform, depth, items)?;
             },
-            // Unknown container element: still traverse children gracefully.
+            // A container, or an unknown element with children to draw.
             _ => self.visit_children(node_id, &style, xform, depth, items)?,
         }
         Ok(())
@@ -539,41 +537,30 @@ impl<'a> SvgParser<'a> {
 
     fn skip_element(&mut self, node_id: usize, tag: &str, props: &HashMap<String, String>) -> bool {
         // Check `display: none` before descending into children.
-        if props
-            .get("display")
-            .is_some_and(|v| v.eq_ignore_ascii_case("none"))
-        {
+        if is_none(props, "display") {
             return true;
         }
 
         // Record unsupported attributes on visible elements.
-        if let Some(f) = props.get("filter")
-            && !f.eq_ignore_ascii_case("none")
-        {
-            self.note_unsupported("filter", weavon_ast::join_text!("filter=\"", f, "\""));
-        }
-        if let Some(m) = props.get("mask")
-            && !m.eq_ignore_ascii_case("none")
-        {
-            self.note_unsupported("mask", weavon_ast::join_text!("mask=\"", m, "\""));
+        for name in ["filter", "mask"] {
+            if let Some(v) = props.get(name)
+                && !is_none(props, name)
+            {
+                self.note_unsupported(name, &weavon_ast::join_text!(name, "=\"", v, "\""));
+            }
         }
 
         // Handle non-rendered container or unsupported element tags.
-        match tag.to_ascii_lowercase().as_str() {
+        match tag {
             "defs" | "style" | "title" | "desc" | "metadata" | "clippath" | "lineargradient"
-            | "radialgradient" | "marker" => true,
+            | "radialgradient" | "marker" | "pattern" => true,
             // A symbol is drawn only as the target of a `<use>` element.
             "symbol" if self.use_stack.last() != Some(&node_id) => true,
-            "filter" => {
-                self.note_unsupported("filter", "<filter> element is not supported");
-                true
-            }
-            "mask" => {
-                self.note_unsupported("mask", "<mask> element is not supported");
-                true
-            }
-            "pattern" => {
-                self.note_unsupported("pattern", "<pattern> element is not supported");
+            "filter" | "mask" => {
+                self.note_unsupported(
+                    tag,
+                    &weavon_ast::join_text!("<", tag, "> element is not supported"),
+                );
                 true
             }
             "foreignobject" => {
@@ -589,7 +576,7 @@ impl<'a> SvgParser<'a> {
                     .to_owned();
                 self.note_unsupported(
                     "image",
-                    weavon_ast::join_text!("<image> reference \"", href, "\" is not supported"),
+                    &weavon_ast::join_text!("<image> reference \"", href, "\" is not supported"),
                 );
                 true
             }
@@ -657,35 +644,37 @@ impl<'a> SvgParser<'a> {
             let Some(node) = self.nodes.get(node_id) else {
                 return Ok(());
             };
-            let length = |name, reference| {
-                node.attr(name)
-                    .and_then(|v| parse_length(v, reference, style.font_size))
-            };
-            let x = length("x", self.viewport_w).unwrap_or(0.0);
-            let y = length("y", self.viewport_h).unwrap_or(0.0);
-            let width = length("width", self.viewport_w).unwrap_or(self.viewport_w);
-            let height = length("height", self.viewport_h).unwrap_or(self.viewport_h);
+            let [x, y, width, height] = self.axis_lengths(
+                node,
+                ["x", "y", "width", "height"],
+                style.font_size,
+                parse_length,
+            );
+            let width = width.unwrap_or(self.viewport_w);
+            let height = height.unwrap_or(self.viewport_h);
             if width <= 0.0 || height <= 0.0 {
                 return Ok(());
             }
-            xform = xform.multiply(Transform::translate(x, y));
-            let view_box = node.attr("viewBox").and_then(parse_view_box);
-            if view_box.is_some() {
-                let sub = Scene {
-                    width,
-                    height,
-                    view_box,
-                    baseline: None,
-                    items: Vec::new(),
-                };
-                xform = xform.multiply(sub.view_box_transform());
-            }
-            self.viewport_w = view_box.map_or(width, |vb| vb[2]);
-            self.viewport_h = view_box.map_or(height, |vb| vb[3]);
+            let view_box = node.view_box();
+            xform = xform.multiply(Transform::translate(x.unwrap_or(0.0), y.unwrap_or(0.0)));
+            xform = self.enter_viewport(xform, width, height, view_box);
         }
         let res = self.visit_children(node_id, style, xform, depth, items);
         (self.viewport_w, self.viewport_h) = parent_viewport;
         res
+    }
+
+    /// Makes the content of a viewport the current coordinate system, and
+    /// returns `xform` with the fit of `view_box` into the viewport.
+    fn enter_viewport(
+        &mut self,
+        xform: Transform,
+        width: f64,
+        height: f64,
+        view_box: Option<[f64; 4]>,
+    ) -> Transform {
+        (self.viewport_w, self.viewport_h) = view_box.map_or((width, height), |vb| (vb[2], vb[3]));
+        xform.multiply(fit_view_box(view_box, width, height))
     }
 
     fn visit_use(
@@ -696,72 +685,39 @@ impl<'a> SvgParser<'a> {
         depth: usize,
         items: &mut Vec<Item>,
     ) -> VecResult<()> {
-        let (href, ux, uy) = self
-            .nodes
-            .get(node_id)
-            .map(|n| {
-                let href = n.href().map(str::to_owned);
-                let ux = n
-                    .attr("x")
-                    .and_then(|v| parse_length(v, self.viewport_w, style.font_size))
-                    .unwrap_or(0.0);
-                let uy = n
-                    .attr("y")
-                    .and_then(|v| parse_length(v, self.viewport_h, style.font_size))
-                    .unwrap_or(0.0);
-                (href, ux, uy)
-            })
-            .unwrap_or((None, 0.0, 0.0));
-        let Some(href) = href else {
+        let Some(node) = self.nodes.get(node_id) else {
             return Ok(());
         };
-        let Some(target_name) = href.trim().strip_prefix('#') else {
+        let Some((target_name, &target_id)) =
+            node.href_id().and_then(|id| self.ids.get_key_value(id))
+        else {
             return Ok(());
         };
-        let Some(&target_id) = self.ids.get(target_name) else {
-            return Ok(());
-        };
+        let [x, y, width, height] = self.axis_lengths(
+            node,
+            ["x", "y", "width", "height"],
+            style.font_size,
+            parse_length,
+        );
         if self.use_stack.contains(&target_id) {
             return Err(BoxVecErr(Box::new(VectorError::UseCycle(
-                target_name.to_owned(),
+                target_name.clone(),
             ))));
         }
-        self.use_expansions = self.use_expansions.saturating_add(1);
-        if self.use_expansions > self.limits.max_use_expansions {
-            return Err(limit_err("max_use_expansions"));
-        }
-        let mut use_xform = xform.multiply(Transform::translate(ux, uy));
+        self.charge_use()?;
+        let mut use_xform =
+            xform.multiply(Transform::translate(x.unwrap_or(0.0), y.unwrap_or(0.0)));
         let parent_viewport = (self.viewport_w, self.viewport_h);
-        if let Some(symbol) = self
-            .nodes
-            .get(target_id)
-            .filter(|n| n.tag.eq_ignore_ascii_case("symbol"))
-        {
+        if let Some(symbol) = self.nodes.get(target_id).filter(|n| n.tag == "symbol") {
             // The symbol is drawn like a nested `<svg>`. Its width and height come
             // from the `<use>` element, or else fill the current viewport.
-            let size = |name, reference| {
-                self.nodes
-                    .get(node_id)
-                    .and_then(|n| n.attr(name))
-                    .and_then(|v| parse_length(v, reference, style.font_size))
-                    .unwrap_or(reference)
-            };
-            let width = size("width", self.viewport_w);
-            let height = size("height", self.viewport_h);
+            let width = width.unwrap_or(self.viewport_w);
+            let height = height.unwrap_or(self.viewport_h);
             if width <= 0.0 || height <= 0.0 {
                 return Ok(());
             }
-            let view_box = symbol.attr("viewBox").and_then(parse_view_box);
-            let viewport = Scene {
-                width,
-                height,
-                view_box,
-                baseline: None,
-                items: Vec::new(),
-            };
-            use_xform = use_xform.multiply(viewport.view_box_transform());
-            self.viewport_w = view_box.map_or(width, |vb| vb[2]);
-            self.viewport_h = view_box.map_or(height, |vb| vb[3]);
+            let view_box = symbol.view_box();
+            use_xform = self.enter_viewport(use_xform, width, height, view_box);
         }
         self.use_stack.push(target_id);
         let res = self.visit_element(target_id, style, use_xform, depth + 1, false, items);
@@ -821,6 +777,12 @@ impl<'a> SvgParser<'a> {
         }
         map
     }
+}
+
+fn is_none(props: &HashMap<String, String>, name: &str) -> bool {
+    props
+        .get(name)
+        .is_some_and(|v| v.eq_ignore_ascii_case("none"))
 }
 
 fn push_clip(existing: &Option<Arc<[ClipPath]>>, clip: ClipPath) -> Arc<[ClipPath]> {

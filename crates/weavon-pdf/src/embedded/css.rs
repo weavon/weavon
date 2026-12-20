@@ -58,7 +58,10 @@ pub(super) use page_rules::{
 };
 use selectors::{parse_box_selector, parse_link_pseudo_body, parse_link_pseudo_selector};
 pub(super) use tokens::split_tokens;
-use tokens::{is_css_ident, parse_css_string, scan_parens, split_top_level_commas, truncate_utf8};
+use tokens::{
+    find_top_level, is_css_ident, parse_css_string, scan_parens, skip_string,
+    split_top_level_commas, truncate_utf8,
+};
 
 /// A font size: points, or a factor of the body size.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -193,43 +196,38 @@ impl Sheet {
     pub(super) fn font_family_names(&self) -> Vec<String> {
         let mut names = Vec::new();
         let mut seen = std::collections::HashSet::new();
-        for family in [&self.body.family, &self.para.family]
-            .into_iter()
-            .chain(self.headings.iter().map(|rule| &rule.family))
-            .chain(
-                self.class_rules
-                    .iter()
-                    .chain(&self.tag_rules)
-                    .chain(&self.id_rules)
-                    .flat_map(|(_, rules)| rules.iter().map(|rule| &rule.rule.family)),
-            )
-            .flatten()
-        {
-            remember_family(family, &mut names, &mut seen);
-        }
-        for rule in [
-            &self.page.default,
-            &self.page.first,
-            &self.page.left,
-            &self.page.right,
-        ]
-        .into_iter()
-        .chain(
-            self.page
-                .named
-                .iter()
-                .flat_map(|(_, named)| [&named.base, &named.first, &named.left, &named.right]),
-        )
-        .chain(self.page.nth.iter().map(|(_, _, rule)| rule))
-        {
-            for family in rule
-                .boxes
-                .iter()
-                .flatten()
-                .filter_map(|mbox| mbox.family.as_ref())
-            {
+        let mut add = |family: &Option<FontFamily>| {
+            if let Some(family) = family {
                 remember_family(family, &mut names, &mut seen);
             }
+        };
+        add(&self.body.family);
+        add(&self.para.family);
+        for rule in &self.headings {
+            add(&rule.family);
+        }
+        for (_, rules) in [&self.class_rules, &self.tag_rules, &self.id_rules]
+            .into_iter()
+            .flatten()
+        {
+            for rule in rules {
+                add(&rule.rule.family);
+            }
+        }
+        let mut add_boxes = |rules: &[&PageRule]| {
+            for rule in rules {
+                for mbox in rule.boxes.iter().flatten() {
+                    add(&mbox.family);
+                }
+            }
+        };
+        let page = &self.page;
+        add_boxes(&[&page.default, &page.first, &page.left, &page.right]);
+        for (_, named) in &page.named {
+            add_boxes(&[&named.base, &named.first, &named.left, &named.right]);
+        }
+        for (_, _, rule) in &page.nth {
+            add_boxes(&[rule]);
         }
         names
     }
@@ -249,13 +247,9 @@ fn remember_family(
     }
 }
 
-fn find_rules<'a>(
-    map: &'a [(String, Vec<IndexedBoxRule>)],
-    key: &str,
-) -> Option<&'a [IndexedBoxRule]> {
+fn find_rules<'a>(map: &'a [(String, Vec<IndexedBoxRule>)], key: &str) -> &'a [IndexedBoxRule] {
     map.binary_search_by(|(k, _)| k.as_str().cmp(key))
-        .ok()
-        .map(|i| map[i].1.as_slice())
+        .map_or(&[], |i| map[i].1.as_slice())
 }
 
 fn rules_bucket<'a>(
@@ -274,37 +268,26 @@ fn rules_bucket<'a>(
 impl Sheet {
     /// Resolves all matching stylesheet [`BoxRule`]s for an element of HTML
     /// tag `tag` with attributes `attr` inside `ancestor_classes`.
-    pub(super) fn resolve_box(
-        &self,
+    pub(super) fn resolve_box<'a>(
+        &'a self,
         tag: &str,
         attr: &Attr,
         ancestor_classes: &[String],
     ) -> BoxRule {
         let mut matched: Vec<&IndexedBoxRule> = Vec::new();
-        if let Some(rules) = find_rules(&self.tag_rules, tag) {
+        let mut add = |rules: &'a [IndexedBoxRule]| {
             for entry in rules {
                 if entry.selector.matches(tag, attr, ancestor_classes) {
                     matched.push(entry);
                 }
             }
-        }
+        };
+        add(find_rules(&self.tag_rules, tag));
         for class in &attr.classes {
-            if let Some(rules) = find_rules(&self.class_rules, class.as_str()) {
-                for entry in rules {
-                    if entry.selector.matches(tag, attr, ancestor_classes) {
-                        matched.push(entry);
-                    }
-                }
-            }
+            add(find_rules(&self.class_rules, class.as_str()));
         }
-        if !attr.id.is_empty()
-            && let Some(rules) = find_rules(&self.id_rules, attr.id.as_str())
-        {
-            for entry in rules {
-                if entry.selector.matches(tag, attr, ancestor_classes) {
-                    matched.push(entry);
-                }
-            }
+        if !attr.id.is_empty() {
+            add(find_rules(&self.id_rules, attr.id.as_str()));
         }
         matched.sort_cold_by_key(|entry| (entry.selector.specificity(), entry.order));
         let mut out = BoxRule::default();
@@ -386,7 +369,8 @@ enum PagePseudo {
 }
 
 /// Parsed target for a link pseudo-element selector.
-struct LinkPseudoTarget {
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct LinkPseudoTarget {
     pos: LinkPseudoPos,
     ancestor_class: Option<String>,
     ancestor_id: Option<String>,
@@ -503,32 +487,31 @@ pub(super) fn parse_sheet(css: &str) -> Sheet {
             let mut parsed = PageRule::default();
             parse_page_block(body, &mut parsed);
             for target in &targets.pages {
-                match target {
-                    PageTarget::Named(None) => sheet.page.default.merge(&parsed),
-                    PageTarget::Named(Some(name)) => {
-                        sheet.page.named_rule_mut(name).base.merge(&parsed);
+                let page = &mut sheet.page;
+                let slot = match target {
+                    PageTarget::Named(None) => &mut page.default,
+                    PageTarget::Named(Some(name)) => &mut page.named_rule_mut(name).base,
+                    PageTarget::Pseudo(None, PagePseudo::First) => &mut page.first,
+                    PageTarget::Pseudo(None, PagePseudo::Left) => &mut page.left,
+                    PageTarget::Pseudo(None, PagePseudo::Right) => &mut page.right,
+                    PageTarget::Pseudo(None, PagePseudo::Nth(nth, of_name)) => {
+                        page.nth.push((*nth, Some(of_name.clone()), parsed.clone()));
+                        continue;
                     }
-                    PageTarget::Pseudo(name, pseudo) => {
-                        let named = name.as_deref().map(|n| sheet.page.named_rule_mut(n));
-                        match (named, pseudo) {
-                            (None, PagePseudo::First) => sheet.page.first.merge(&parsed),
-                            (None, PagePseudo::Left) => sheet.page.left.merge(&parsed),
-                            (None, PagePseudo::Right) => sheet.page.right.merge(&parsed),
-                            (None, PagePseudo::Nth(nth, of_name)) => {
-                                sheet
-                                    .page
-                                    .nth
-                                    .push((*nth, Some(of_name.clone()), parsed.clone()));
-                            }
-                            (Some(rules), PagePseudo::First) => rules.first.merge(&parsed),
-                            (Some(rules), PagePseudo::Left) => rules.left.merge(&parsed),
-                            (Some(rules), PagePseudo::Right) => rules.right.merge(&parsed),
-                            (Some(rules), PagePseudo::Nth(nth, _)) => {
-                                rules.nth.push((*nth, parsed.clone()));
+                    PageTarget::Pseudo(Some(name), pseudo) => {
+                        let named = page.named_rule_mut(name);
+                        match pseudo {
+                            PagePseudo::First => &mut named.first,
+                            PagePseudo::Left => &mut named.left,
+                            PagePseudo::Right => &mut named.right,
+                            PagePseudo::Nth(nth, _) => {
+                                named.nth.push((*nth, parsed.clone()));
+                                continue;
                             }
                         }
                     }
-                }
+                };
+                slot.merge(&parsed);
             }
         }
 
@@ -573,11 +556,7 @@ pub(super) fn parse_sheet(css: &str) -> Sheet {
                         break;
                     }
                     sheet.link_pseudo.push(LinkPseudoRule {
-                        pos: target.pos,
-                        ancestor_class: target.ancestor_class,
-                        ancestor_id: target.ancestor_id,
-                        link_class: target.link_class,
-                        internal_only: target.internal_only,
+                        target,
                         leader: match lp_style.content.first() {
                             Some(ContentItem::Leader(kind)) => Some(*kind),
                             _ => None,
@@ -606,51 +585,22 @@ pub(super) fn parse_sheet(css: &str) -> Sheet {
 fn strip_comments(css: &str) -> String {
     let mut out = String::with_capacity(css.len());
     let bytes = css.as_bytes();
+    let mut kept = 0;
     let mut i = 0;
-    let mut quote: Option<u8> = None;
-    while i < bytes.len() {
-        let Some(&b) = bytes.get(i) else {
-            break;
-        };
-        if let Some(q) = quote {
-            if b == b'\\' && i + 1 < bytes.len() {
-                out.push('\\');
-                i += 1;
-                let ch = str_from(css, i).chars().next().unwrap_or('\0');
-                out.push(ch);
-                i += ch.len_utf8();
-                continue;
+    while let Some(&b) = bytes.get(i) {
+        match b {
+            b'"' | b'\'' => i = skip_string(bytes, i),
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                out.push_str(str_range(css, kept, i));
+                i = str_from(css, i + 2)
+                    .find("*/")
+                    .map_or(css.len(), |len| i + len + 4);
+                kept = i;
             }
-            let ch = str_from(css, i).chars().next().unwrap_or('\0');
-            out.push(ch);
-            if b == q {
-                quote = None;
-            }
-            i += ch.len_utf8();
-            continue;
+            _ => i += 1,
         }
-        if b == b'"' || b == b'\'' {
-            quote = Some(b);
-            out.push(b as char);
-            i += 1;
-            continue;
-        }
-        if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
-            i += 2;
-            while i + 1 < bytes.len() && bytes.get(i..i + 2) != Some(b"*/") {
-                i += 1;
-            }
-            if i + 1 < bytes.len() {
-                i += 2;
-            } else {
-                break;
-            }
-            continue;
-        }
-        let ch = str_from(css, i).chars().next().unwrap_or('\0');
-        out.push(ch);
-        i += ch.len_utf8();
     }
+    out.push_str(str_from(css, kept));
     out
 }
 
@@ -659,62 +609,29 @@ fn strip_comments(css: &str) -> String {
 fn next_block(css: &str) -> Option<(&str, &str, &str)> {
     let bytes = css.as_bytes();
     let mut i = 0;
-    let mut quote: Option<u8> = None;
     let mut open = None;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if let Some(q) = quote {
-            if b == b'\\' && i + 1 < bytes.len() {
-                i += 2;
+    let mut depth = 0usize;
+    let mut close = bytes.len();
+    while let Some(&b) = bytes.get(i) {
+        match b {
+            b'"' | b'\'' => {
+                i = skip_string(bytes, i);
                 continue;
             }
-            if b == q {
-                quote = None;
-            }
-            i += 1;
-            continue;
-        }
-        match b {
-            b'"' | b'\'' => quote = Some(b),
             b'{' => {
-                open = Some(i);
-                i += 1;
+                open = open.or(Some(i));
+                depth += 1;
+            }
+            b'}' if depth == 1 => {
+                close = i;
                 break;
             }
+            b'}' => depth = depth.saturating_sub(1),
             _ => {}
         }
         i += 1;
     }
     let open = open?;
-    let mut depth = 1usize;
-    let mut close = bytes.len();
-    while i < bytes.len() {
-        let b = bytes[i];
-        if let Some(q) = quote {
-            if b == b'\\' && i + 1 < bytes.len() {
-                i += 2;
-                continue;
-            }
-            if b == q {
-                quote = None;
-            }
-            i += 1;
-            continue;
-        }
-        match b {
-            b'"' | b'\'' => quote = Some(b),
-            b'{' => depth += 1,
-            b'}' => {
-                depth -= 1;
-                if depth == 0 {
-                    close = i;
-                    break;
-                }
-            }
-            _ => {}
-        }
-        i += 1;
-    }
     let prelude = str_to(css, open);
     let body = str_range(css, open + 1, close);
     let after = if close < bytes.len() {
@@ -733,30 +650,7 @@ pub(super) fn declarations(body: &str) -> Vec<(String, String)> {
     let mut i = 0;
     while i < bytes.len() && out.len() < MAX_DECLARATIONS {
         let start = i;
-        let mut quote: Option<u8> = None;
-        let mut parens = 0usize;
-        while i < bytes.len() {
-            let b = bytes[i];
-            if let Some(q) = quote {
-                if b == b'\\' && i + 1 < bytes.len() {
-                    i += 2;
-                    continue;
-                }
-                if b == q {
-                    quote = None;
-                }
-                i += 1;
-                continue;
-            }
-            match b {
-                b'"' | b'\'' => quote = Some(b),
-                b'(' => parens += 1,
-                b')' => parens = parens.saturating_sub(1),
-                b';' if parens == 0 => break,
-                _ => {}
-            }
-            i += 1;
-        }
+        i = find_top_level(bytes, start, b';');
         let decl = str_range(body, start, i);
         if let Some((name, value)) = decl.split_once(':') {
             let value = value.trim().trim_end_matches("!important").trim();
@@ -769,6 +663,27 @@ pub(super) fn declarations(body: &str) -> Vec<(String, String)> {
     out
 }
 
+/// Parses the top and bottom sizes of a `margin` shorthand.
+fn margin_ends(value: &str) -> (Option<Size>, Option<Size>) {
+    let parts: Vec<&str> = value.split_whitespace().collect();
+    let top = parts.first().copied().and_then(size);
+    let bottom = match parts.len() {
+        3 | 4 => parts.get(2).copied().and_then(size),
+        _ => top,
+    };
+    (top, bottom)
+}
+
+/// Returns `true` when a lowercase `font-weight` value asks for bold text.
+fn is_bold(weight: &str) -> bool {
+    matches!(weight, "bold" | "bolder") || weight.parse::<u32>().is_ok_and(|weight| weight >= 600)
+}
+
+/// Returns `true` when a lowercase `font-style` value asks for slanted text.
+fn is_slanted(style: &str) -> bool {
+    matches!(style, "italic" | "oblique")
+}
+
 fn apply(rule: &mut Rule, decls: &[(String, String)]) {
     for (name, value) in decls {
         weavon_ast::match_name! { name.as_str(),
@@ -777,12 +692,7 @@ fn apply(rule: &mut Rule, decls: &[(String, String)]) {
                 rule.line_height = line_height(value).or(rule.line_height);
             },
             "margin" => {
-                let parts: Vec<&str> = value.split_whitespace().collect();
-                let top = parts.first().copied().and_then(size);
-                let bottom = match parts.len() {
-                    3 | 4 => parts.get(2).copied().and_then(size),
-                    _ => top,
-                };
+                let (top, bottom) = margin_ends(value);
                 rule.margin_top = top.or(rule.margin_top);
                 rule.margin_bottom = bottom.or(rule.margin_bottom);
             },

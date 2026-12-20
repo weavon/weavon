@@ -330,48 +330,20 @@ impl PageRules {
     /// Resolves only page size and margins for 0-based `page_index` with zero
     /// heap allocations.
     pub(in super::super) fn page_dims(&self, page_index: usize, group: PageGroup<'_>) -> PageDims {
-        let parity = if page_index.is_multiple_of(2) {
-            &self.right
-        } else {
-            &self.left
-        };
-        let first = (page_index == 0).then_some(&self.first);
+        let right_hand = page_index.is_multiple_of(2);
         let named = group.name.and_then(|name| self.named_rule(name));
-        let named_first = named.filter(|_| group.position == 1);
-        let pick = |f: fn(&PageRule) -> Option<f64>| {
-            named_first
-                .and_then(|r| f(&r.first))
-                .or_else(|| {
-                    named.and_then(|r| {
-                        f(if page_index.is_multiple_of(2) {
-                            &r.right
-                        } else {
-                            &r.left
-                        })
-                    })
-                })
-                .or_else(|| named.and_then(|r| f(&r.base)))
-                .or_else(|| first.and_then(f))
-                .or_else(|| f(parity))
-                .or_else(|| f(&self.default))
-        };
-        let size = named_first
-            .and_then(|r| r.first.size)
-            .or_else(|| {
-                named.and_then(|r| {
-                    if page_index.is_multiple_of(2) {
-                        r.right.size
-                    } else {
-                        r.left.size
-                    }
-                })
-            })
-            .or_else(|| named.and_then(|r| r.base.size))
-            .or_else(|| first.and_then(|r| r.size))
-            .or(parity.size)
-            .or(self.default.size);
+        let rules = [
+            named.filter(|_| group.position == 1).map(|r| &r.first),
+            named.map(|r| if right_hand { &r.right } else { &r.left }),
+            named.map(|r| &r.base),
+            (page_index == 0).then_some(&self.first),
+            Some(if right_hand { &self.right } else { &self.left }),
+            Some(&self.default),
+        ];
+        let pick =
+            |f: fn(&PageRule) -> Option<f64>| rules.iter().flatten().find_map(|rule| f(rule));
         PageDims {
-            size,
+            size: rules.iter().flatten().find_map(|rule| rule.size),
             margin_top: pick(|r| r.margin_top),
             margin_right: pick(|r| r.margin_right),
             margin_bottom: pick(|r| r.margin_bottom),

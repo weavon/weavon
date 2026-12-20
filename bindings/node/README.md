@@ -87,7 +87,7 @@ const documents = await new WeavonReader().loadData("notes.md"); // [{ text, met
 const { text, chunks, metadata, addresses, untrustedEnvelope } = await weavonDocument(markdown, { source: "notes.md" });
 ```
 
-The loader and the reader read a path, a `file` URL, a Blob or bytes. They give one document for each chunk. With `mode: "document"`, they give one document for the whole file. `maxTokens` and `overlapTokens` set the chunks, 512 and 64 by default. `cancelToken` or `signal` stops them. The metadata has the same members as in the Python package: `source`, `address`, `addresses`, `revision`, `heading_path`, `chunk_index`, `block_start`, `block_end`, `token_estimate`, `document_metadata` and `untrusted_envelope`, the `open` and `close` lines of the untrusted-content envelope. Weavon keeps no page numbers, so the metadata has none.
+The loader and the reader read a path, a `file` URL, a Blob or bytes. A path or a `file` URL must name a regular file of at most `MAX_INPUT_BYTES` bytes. They give one document for each chunk. With `mode: "document"`, they give one document for the whole file. `maxTokens` and `overlapTokens` set the chunks, 512 and 64 by default. `cancelToken` or `signal` stops them. The metadata has the same members as in the Python package: `source`, `address`, `addresses`, `revision`, `heading_path`, `chunk_index`, `block_start`, `block_end`, `token_estimate`, `document_metadata` and `untrusted_envelope`, the `open` and `close` lines of the untrusted-content envelope. Weavon keeps no page numbers, so the metadata has none.
 
 `weavonDocument` reads text or bytes. `untrustedEnvelope` is the whole document in the envelope. `weavonTool` gives a tool that reads a document, or one block of it, in the envelope. Its description lists the block addresses and the addresses of the headings. It has no text of the documents, because that text is untrusted.
 
@@ -189,7 +189,7 @@ const html = await convertAsync(text, { from: "markdown", to: "html", timeoutMs:
 
 The sync functions, for example `convert` and `chunk`, refuse `timeoutMs`, because a timer cannot stop a call that holds the thread. Use the async function of the same name.
 
-The methods of a `WeavonClient` run on the calling thread, so a timer on that thread cannot run until the call returns. In a browser, run the client in a Web Worker and call `worker.terminate()` to stop it.
+The methods of a `WeavonClient` run on the calling thread, so a timer on that thread cannot run until the call returns. They refuse `timeoutMs` too. In a browser, run the client in a Web Worker and call `worker.terminate()` to stop it.
 
 ## Vite and Rollup
 

@@ -708,3 +708,66 @@ fn typesets_supported_raw_latex_and_geometry() {
     assert!(body.contains("(strong) Tj"));
     assert_eq!(page_count(&pdf), 2, "\\clearpage");
 }
+
+#[test]
+fn svg_patterns_become_tiling_patterns_that_share_the_form_resources() {
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50">
+<defs><pattern id="hatch" width="8" height="8" patternTransform="rotate(45)" patternUnits="userSpaceOnUse">
+<rect width="8" height="8" fill="#f1f5f9"/><rect width="3.5" height="8" fill="#64748b" fill-opacity="0.5"/>
+</pattern></defs>
+<rect x="5" y="5" width="90" height="40" fill="url(#hatch)" stroke="url(#hatch)" stroke-width="4"/>
+</svg>"##;
+    let mut context = Context::pure();
+    context.media.insert(
+        "hatch.svg",
+        MediaItem {
+            mime_type: "image/svg+xml".into(),
+            contents: svg.as_bytes().to_vec(),
+        },
+    );
+    let document = doc(
+        &[],
+        vec![Block::Para(vec![Inline::image(
+            Attr::default(),
+            words("A hatched bar"),
+            Target::new("hatch.svg", ""),
+        )])],
+    );
+    let pdf = write_embedded_pdf(&document, &EmbeddedPdfOptions::default(), &mut context).unwrap();
+    check_structure(&pdf);
+    assert!(context.diagnostics().is_empty(), "{:?}", codes(&context));
+    let body = text(&pdf);
+    assert!(body.contains("/Pattern cs /P1 scn\n"), "{body}");
+    assert!(body.contains("/Pattern CS /P1 SCN\n"), "{body}");
+
+    let form = body
+        .find("/Subtype /Form /BBox [0 0 100 50]")
+        .expect("the SVG form");
+    let resources = body[form..]
+        .split_once("/Resources ")
+        .and_then(|(_, rest)| rest.split_once(" 0 R"))
+        .map(|(id, _)| id.to_owned())
+        .expect("the form names one resources object");
+    let dict = object_body(&body, &resources).expect("the resources object");
+    assert!(dict.contains("/ExtGState <<"), "{dict}");
+    let pattern = dict
+        .split_once("/Pattern << /P1 ")
+        .and_then(|(_, rest)| rest.split_once(" 0 R"))
+        .map(|(id, _)| id.to_owned())
+        .expect("the resources name the pattern");
+    let pattern = object_body(&body, &pattern).expect("the pattern object");
+    assert!(
+        pattern.contains(
+            "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 8 8] /XStep 8 /YStep 8"
+        ),
+        "{pattern}"
+    );
+    assert!(
+        pattern.contains(&format!("/Resources {resources} 0 R")),
+        "{pattern}"
+    );
+    assert!(
+        pattern.contains("/GS1 gs\n0.3922 0.4549 0.5451 rg\n"),
+        "{pattern}"
+    );
+}

@@ -6,18 +6,10 @@ pub(super) fn parse_box_selector(selector: &str) -> Option<BoxSelector> {
     if s.is_empty() || s.contains(':') || s.contains('[') || s.contains('@') {
         return None;
     }
-    // Split on combinators (`>` or whitespace), keeping at most 2 compound parts.
-    let parts: Vec<&str> = s
-        .split(|c: char| c.is_ascii_whitespace() || c == '>')
-        .filter(|part| !part.is_empty())
-        .collect();
-    let (ancestor_class, target) = match parts.as_slice() {
-        [single] => (None, *single),
-        [anc, target] => {
-            let anc_cls = parse_simple_class_only(anc)?;
-            (Some(anc_cls), *target)
-        }
-        _ => return None,
+    let (ancestor, target) = split_descendant(s)?;
+    let ancestor_class = match ancestor {
+        Some(anc) => Some(parse_simple_class_only(anc)?),
+        None => None,
     };
     let (tag, class, id) = parse_compound_selector(target)?;
     if tag.is_none() && class.is_none() && id.is_none() {
@@ -28,6 +20,23 @@ pub(super) fn parse_box_selector(selector: &str) -> Option<BoxSelector> {
         tag,
         class,
         id,
+    })
+}
+
+/// Splits a selector on combinators (`>` or whitespace) into the ancestor, if
+/// there is one, and the target. More than two parts give `None`.
+fn split_descendant(selector: &str) -> Option<(Option<&str>, &str)> {
+    let mut parts = selector
+        .split(|c: char| c.is_ascii_whitespace() || c == '>')
+        .filter(|part| !part.is_empty());
+    let first = parts.next()?;
+    let second = parts.next();
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(match second {
+        Some(target) => (Some(first), target),
+        None => (None, first),
     })
 }
 
@@ -101,15 +110,7 @@ pub(super) fn parse_link_pseudo_selector(selector: &str) -> Option<LinkPseudoTar
     if head.is_empty() {
         return None;
     }
-    let parts: Vec<&str> = head
-        .split(|c: char| c.is_ascii_whitespace() || c == '>')
-        .filter(|part| !part.is_empty())
-        .collect();
-    let (ancestor, target) = match parts.as_slice() {
-        [single] => (None, *single),
-        [anc, target] => (Some(*anc), *target),
-        _ => return None,
-    };
+    let (ancestor, target) = split_descendant(head)?;
     let mut ancestor_class = None;
     let mut ancestor_id = None;
     if let Some(anc) = ancestor {
@@ -179,13 +180,8 @@ pub(super) fn parse_link_pseudo_body(decls: &[(String, String)]) -> Option<LinkP
                 }
             },
             "color" => color = parse_color(value).or(color),
-            "font-weight" => {
-                bold = Some(
-                    matches!(lower.as_str(), "bold" | "bolder")
-                        || lower.parse::<u32>().is_ok_and(|w| w >= 600),
-                );
-            },
-            "font-style" => italic = Some(lower == "italic" || lower == "oblique"),
+            "font-weight" => bold = Some(is_bold(&lower)),
+            "font-style" => italic = Some(is_slanted(&lower)),
             "font-size" => font_size = size(value).or(font_size),
             _ => {}
         }
