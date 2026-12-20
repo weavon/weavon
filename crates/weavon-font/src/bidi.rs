@@ -9,24 +9,9 @@ pub(crate) struct Data;
 
 impl BidiDataSource for Data {
     fn bidi_class(&self, c: char) -> BidiClass {
-        let code = u32::from(c);
-        let block = (code >> classes::BLOCK_BITS) as usize;
-        let Some(&[start, end]) = BLOCKS.get(block..).and_then(|values| values.first_chunk())
-        else {
-            return BidiClass::L;
-        };
-        let start = usize::from(start);
-        let offset = (code & classes::BLOCK_MASK) as u16;
-        let next = start
-            + RUNS[start..usize::from(end)]
-                .partition_point(|&run| run >> classes::NUMBER_BITS <= offset);
-        let number = next
-            .checked_sub(1)
-            .and_then(|run| RUNS.get(run))
-            .map_or(0, |&run| run & ((1 << classes::NUMBER_BITS) - 1));
-        classes::BY_NUMBER
-            .get(number as usize)
-            .copied()
+        CLASSES
+            .number(u32::from(c))
+            .and_then(|number| classes::BY_NUMBER.get(number).copied())
             .unwrap_or(BidiClass::L)
     }
 

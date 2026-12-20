@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "gate": "eval-pdf-edits",
+  "command": "python3 tools/evals/pdf_edit_corpus.py verify CORPUS OUTPUTS --report REPORT",
+  "commit": "a2a03f74d3d0940ba1a25ba37ebabd53633e89ee",
+  "measured_utc": "2026-12-19T23:53:23Z",
+  "tool": "tools/evals/pdf_edit_corpus.py with corpus fac318605394cfa095ea281a0c5d4f14782120667f0dbf115649349e2de38695",
+  "passed": 500,
+  "total": 500
+}
