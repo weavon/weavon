@@ -64,7 +64,7 @@ impl Font {
         for code in self.codes(bytes) {
             match self.map.get(&code) {
                 Some(text) => {
-                    if entries.unmapped_score < MIN_UNMAPPED {
+                    if entries.unmapped_score < MIN_UNMAPPED && !text.trim().is_empty() {
                         entries.unmapped_score /= 2;
                     }
                     let excess = entries.excess_text + text.len().saturating_sub(FREE_ENTRY_TEXT);
@@ -77,9 +77,7 @@ impl Font {
                 }
                 None if self.wide && self.unicode_codes => out.extend(char::from_u32(code)),
                 None if self.wide => {
-                    // One code many times is a leader line, not a text.
-                    entries.unmapped_score += usize::from(entries.last_unmapped != Some(code));
-                    entries.last_unmapped = Some(code);
+                    entries.unmapped(code);
                 }
                 None => out.push(crate::shield::windows_1252(u8::try_from(code).unwrap_or(0))),
             }
@@ -110,11 +108,24 @@ pub(super) struct Entries {
     /// Rises with each code without text. A code with text halves a value below
     /// [`MIN_UNMAPPED`], so a symbol here and there does not add up.
     unmapped_score: usize,
-    last_unmapped: Option<u32>,
+    /// The last three codes without text, the newest first and without repeats.
+    last_unmapped: [Option<u32>; 3],
     unread: bool,
 }
 
 impl Entries {
+    /// One code or two codes in turn, many times, are a leader line and not a
+    /// text.
+    fn unmapped(&mut self, code: u32) {
+        let code = Some(code);
+        let [first, second, third] = self.last_unmapped;
+        if code == first {
+            return;
+        }
+        self.unmapped_score += usize::from(code != second || first != third);
+        self.last_unmapped = [code, first, second];
+    }
+
     pub(super) fn report(&mut self, sink: &mut Sink<'_>, site: &Site) {
         if self.full && !self.capped {
             self.capped = true;

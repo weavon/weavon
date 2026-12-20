@@ -18,8 +18,8 @@ use std::rc::Rc;
 use weavon_ast::{SortCold as _, slicing::SliceExt as _};
 
 use lex::{
-    Comment, Dict, Lexer, Object, binary_comment_offset, get, is_version, object_header,
-    text_string,
+    Comment, Dict, Lexer, MAX_UNCLOSED, Object, binary_comment_offset, get, is_version,
+    object_header, text_string,
 };
 
 use super::cache::Cache;
@@ -459,6 +459,7 @@ impl<'a> Document<'a> {
             }
             self.room.too_deep |= header.too_deep;
             let mut lexer = self.room.lexer(&data, 0, self.max_depth);
+            lexer.unclosed_left = Some(MAX_UNCLOSED);
             lexer.skip_to_end();
             self.room.settle(&lexer);
             let comments: Vec<_> = lexer.comments.iter().map(|&(_, text)| text).collect();
@@ -628,9 +629,9 @@ impl<'a> Document<'a> {
             };
             sink.push(
                 rules::PDF_ACTIVE,
-                // A layer button of a normal document has this action.
+                // A normal document has this action to show or hide a layer.
                 if name == "SetOCGState" {
-                    ShieldSeverity::Medium
+                    ShieldSeverity::Low
                 } else {
                     ShieldSeverity::High
                 },
@@ -787,11 +788,9 @@ impl<'a> Document<'a> {
             .iter()
             .chain(&[(self.bytes.len(), self.bytes.len())])
         {
-            let mut lexer = Lexer::new(
-                self.bytes.get(..end).unwrap_or(self.bytes),
-                start,
-                self.max_depth,
-            );
+            let bytes = self.bytes.get(..end).unwrap_or(self.bytes);
+            let mut lexer = Lexer::new(bytes, start, self.max_depth);
+            lexer.unclosed_left = Some(MAX_UNCLOSED);
             while let Some(token) = lexer.token() {
                 if let lex::Token::Object(object) = token {
                     let mut found = Vec::new();

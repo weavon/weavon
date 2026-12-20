@@ -61,6 +61,10 @@ pub(super) enum Token<'a> {
 /// The most collection items and comments that a new lexer keeps.
 pub(super) const MAX_ITEMS: usize = 1 << 19;
 
+/// The most strings without an end that a lexer reads again. Each one costs a
+/// read to the end of the bytes.
+pub(super) const MAX_UNCLOSED: u8 = 8;
+
 /// A comment and the offset of its first byte after `%`.
 pub(super) type Comment<'a> = (usize, &'a [u8]);
 
@@ -75,6 +79,10 @@ pub(super) struct Lexer<'a> {
     /// The offset after the words that [`Lexer::object`] read past a number or
     /// a dictionary. A reference or a stream does not set it.
     pub(super) reached: usize,
+    /// How many more strings without an end the lexer can read again from the
+    /// byte after `(`. At 0, each `(` is a word. With `None`, such a string goes
+    /// to the end of the bytes.
+    pub(super) unclosed_left: Option<u8>,
     /// The collection items and the comments that the lexer can still keep.
     pub(super) items_left: usize,
     pub(super) full: bool,
@@ -101,6 +109,7 @@ impl<'a> Lexer<'a> {
             comments: Vec::new(),
             too_deep: false,
             reached: at,
+            unclosed_left: None,
             items_left: MAX_ITEMS,
             full: false,
         }
@@ -148,7 +157,7 @@ impl<'a> Lexer<'a> {
                 None => break,
                 Some(byte) => {
                     self.at += 1;
-                    if byte == b'(' {
+                    if byte == b'(' && self.unclosed_left != Some(0) {
                         self.literal();
                     }
                 }
@@ -179,7 +188,7 @@ impl<'a> Lexer<'a> {
                 self.at += 1;
                 Object::Name(self.name())
             }
-            b'(' => {
+            b'(' if self.unclosed_left != Some(0) => {
                 self.at += 1;
                 Object::String(self.literal())
             }
@@ -195,7 +204,7 @@ impl<'a> Lexer<'a> {
                 self.at += 1;
                 return Some(Token::Object(self.collection(depth, false)));
             }
-            b']' | b'>' | b')' | b'{' | b'}' => {
+            b'(' | b']' | b'>' | b')' | b'{' | b'}' => {
                 self.at += 1;
                 let token = self.bytes.get(self.at - 1..self.at)?;
                 return Some(Token::Keyword(std::str::from_utf8(token).ok()?));
@@ -254,6 +263,7 @@ impl<'a> Lexer<'a> {
     fn literal(&mut self) -> Vec<u8> {
         let mut out = Vec::new();
         let mut depth = 0usize;
+        let start = self.at;
         while let Some(byte) = self.peek() {
             self.at += 1;
             match byte {
@@ -261,7 +271,7 @@ impl<'a> Lexer<'a> {
                     depth += 1;
                     out.push(byte);
                 }
-                b')' if depth == 0 => break,
+                b')' if depth == 0 => return out,
                 b')' => {
                     depth -= 1;
                     out.push(byte);
@@ -269,6 +279,11 @@ impl<'a> Lexer<'a> {
                 b'\\' => self.escape(&mut out),
                 _ => out.push(byte),
             }
+        }
+        if let Some(left) = &mut self.unclosed_left {
+            *left = left.saturating_sub(1);
+            self.at = start;
+            out.clear();
         }
         out
     }
