@@ -9,7 +9,54 @@ use super::edit::write_error;
 use super::tools::ToolError;
 
 const LOCK_FILE: &str = ".wv.lock";
+const FIRST_PAUSE: Duration = Duration::from_millis(1);
 const LONGEST_PAUSE: Duration = Duration::from_millis(16);
+const RETRIES: u32 = 32;
+const ERROR_SHARING_VIOLATION: i32 = 32;
+pub(super) const FILES_CAN_BE_BUSY: bool = cfg!(any(windows, test));
+
+pub(super) struct Busy(bool);
+
+impl Busy {
+    pub(super) fn note(&mut self, error: &io::Error) {
+        const ERROR_LOCK_VIOLATION: i32 = 33;
+        self.0 = FILES_CAN_BE_BUSY
+            && (error.kind() == io::ErrorKind::PermissionDenied
+                || matches!(
+                    error.raw_os_error(),
+                    Some(ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION)
+                ));
+    }
+}
+
+/// Windows can refuse to open or replace a file while another handle has it
+/// open. A file with no permission can give the same error, so the number of
+/// retries has a limit.
+pub(super) fn retry<T>(
+    cx: &mut Context,
+    mut attempt: impl FnMut(&mut Context, &mut Busy) -> Result<T, ToolError>,
+) -> Result<T, ToolError> {
+    if !FILES_CAN_BE_BUSY {
+        return attempt(cx, &mut Busy(false));
+    }
+    let mut pause = FIRST_PAUSE;
+    let mut retries = 0;
+    loop {
+        let mut busy = Busy(false);
+        let done = attempt(cx, &mut busy);
+        if done.is_ok() || !busy.0 || retries == RETRIES {
+            return done;
+        }
+        cx.check_deadline()?;
+        back_off(&mut pause);
+        retries += 1;
+    }
+}
+
+fn back_off(pause: &mut Duration) {
+    std::thread::sleep(*pause);
+    *pause = (*pause * 2).min(LONGEST_PAUSE);
+}
 
 /// The operating system ends the lock when the process ends.
 ///
@@ -20,17 +67,20 @@ pub(super) struct FolderLock {
 }
 
 impl FolderLock {
-    pub(super) fn take(folder: &Path, shown: &str, cx: &Context) -> Result<Self, ToolError> {
-        let mut pause = Duration::from_millis(1);
+    pub(super) fn take(folder: &Path, shown: &str, cx: &mut Context) -> Result<Self, ToolError> {
+        let mut pause = FIRST_PAUSE;
         loop {
-            if let Some(lock) =
-                Self::try_take(folder).map_err(|error| write_error(shown, error.kind()))?
-            {
+            let taken = retry(cx, |_, busy| {
+                Self::try_take(folder).map_err(|error| {
+                    busy.note(&error);
+                    write_error(shown, error.kind())
+                })
+            })?;
+            if let Some(lock) = taken {
                 return Ok(lock);
             }
             cx.check_deadline()?;
-            std::thread::sleep(pause);
-            pause = (pause * 2).min(LONGEST_PAUSE);
+            back_off(&mut pause);
         }
     }
 
@@ -76,9 +126,6 @@ impl FolderLock {
 
         const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
         const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
-        // CreateFileW gives this error while the delete of the last lock is pending.
-        const ERROR_ACCESS_DENIED: i32 = 5;
-        const ERROR_SHARING_VIOLATION: i32 = 32;
         match OpenOptions::new()
             .read(true)
             .write(true)
@@ -89,14 +136,7 @@ impl FolderLock {
             .open(folder.join(LOCK_FILE))
         {
             Ok(file) => Ok(Some(Self { _lock: file })),
-            Err(error)
-                if matches!(
-                    error.raw_os_error(),
-                    Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION)
-                ) =>
-            {
-                Ok(None)
-            }
+            Err(error) if error.raw_os_error() == Some(ERROR_SHARING_VIOLATION) => Ok(None),
             Err(error) => Err(error),
         }
     }
@@ -127,13 +167,35 @@ mod tests {
     #[test]
     fn a_held_lock_ends_a_second_wait_at_the_deadline() {
         let folder = temp_root("lock-held");
-        let held = FolderLock::take(&folder, "a.md", &late()).ok();
+        let held = FolderLock::take(&folder, "a.md", &mut late()).ok();
         assert!(held.is_some());
-        assert!(FolderLock::take(&folder, "a.md", &late()).is_err());
+        assert!(FolderLock::take(&folder, "a.md", &mut late()).is_err());
         drop(held);
-        assert!(FolderLock::take(&folder, "a.md", &late()).is_ok());
+        assert!(FolderLock::take(&folder, "a.md", &mut late()).is_ok());
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn only_a_busy_file_gets_a_limited_number_of_retries() {
+        let attempts = |kind: io::ErrorKind, cx: &mut Context| {
+            let mut attempts = 0;
+            let refused = retry(cx, |_, busy| -> Result<(), ToolError> {
+                attempts += 1;
+                busy.note(&kind.into());
+                Err(write_error("a.md", kind))
+            });
+            (attempts, format!("{:?}", refused.unwrap_err()))
+        };
+        let (count, error) = attempts(io::ErrorKind::NotFound, &mut Context::pure());
+        assert_eq!(count, 1);
+        assert!(error.contains("E_IO"), "{error}");
+        let (count, error) = attempts(io::ErrorKind::PermissionDenied, &mut Context::pure());
+        assert!(count > 1);
+        assert!(error.contains("permission denied"), "{error}");
+        let (count, error) = attempts(io::ErrorKind::PermissionDenied, &mut late());
+        assert_eq!(count, 1);
+        assert!(error.contains("E_TIMEOUT"), "{error}");
     }
 
     #[cfg(windows)]
@@ -148,7 +210,7 @@ mod tests {
         std::fs::set_permissions(&file, read_only).unwrap();
         let mut cx = Context::pure();
         cx.set_deadline(Some(Instant::now() + Duration::from_secs(30)));
-        let refused = FolderLock::take(&folder, "a.md", &cx).err().unwrap();
+        let refused = FolderLock::take(&folder, "a.md", &mut cx).err().unwrap();
         assert!(
             format!("{refused:?}").contains("permission denied"),
             "{refused:?}"
@@ -166,11 +228,11 @@ mod tests {
             std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(bits)).unwrap();
         };
         mode(0o300);
-        let held = FolderLock::take(&folder, "a.md", &late()).ok();
+        let held = FolderLock::take(&folder, "a.md", &mut late()).ok();
         assert!(held.is_some());
-        assert!(FolderLock::take(&folder, "a.md", &late()).is_err());
+        assert!(FolderLock::take(&folder, "a.md", &mut late()).is_err());
         drop(held);
-        assert!(FolderLock::take(&folder, "a.md", &late()).is_ok());
+        assert!(FolderLock::take(&folder, "a.md", &mut late()).is_ok());
         mode(0o700);
         std::fs::remove_dir_all(&folder).unwrap();
     }

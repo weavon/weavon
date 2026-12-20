@@ -11,7 +11,7 @@ use weavon_core::revision::Sha256Digest;
 
 use super::document::{ITEMS_PER_DEADLINE_CHECK, comma_member, parse_bytes};
 use super::handlers::{io_error, leaves_root, outside_root};
-use super::lock::FolderLock;
+use super::lock::{Busy, FILES_CAN_BE_BUSY, FolderLock, retry};
 use super::tools::{Out, ToolError};
 use super::{Args, McpServer, too_large};
 use crate::rpc::quote as q;
@@ -65,7 +65,7 @@ impl McpServer {
                 Destination::NewFile(output.map_or_else(|| edited_name(path), str::to_owned))
             }
         };
-        let bytes = self.read_file(path, cx)?;
+        let bytes = retry(cx, |cx, busy| self.read_current(path, cx, busy))?;
         let current = Sha256Digest::of(&bytes);
         if let Some(expected) = expected
             && expected != current
@@ -207,24 +207,32 @@ impl McpServer {
         }
         .map_err(|kind| write_error(shown, kind))?;
         let target = Path::new(folder.as_str()).join(name);
-        match (
-            destination,
-            cx.host().path_kind(&target.to_string_lossy(), false),
-        ) {
-            (Destination::NewFile(_), Ok(PathKind::Missing))
-            | (Destination::Source { .. }, Ok(PathKind::File)) => {}
-            (Destination::NewFile(_), Ok(_)) => return Err(exists(shown)),
-            (Destination::Source { .. }, Ok(_)) => {
-                return Err(ToolError::option(weavon_data::concat2(
-                    path,
-                    " is not a regular file",
-                )));
+        let permissions = retry(cx, |cx, busy| {
+            match (
+                destination,
+                cx.host().path_kind(&target.to_string_lossy(), false),
+            ) {
+                (Destination::NewFile(_), Ok(PathKind::Missing))
+                | (Destination::Source { .. }, Ok(PathKind::File)) => {}
+                (Destination::NewFile(_), Ok(_)) => return Err(exists(shown)),
+                (Destination::Source { .. }, Ok(_)) => {
+                    return Err(ToolError::option(weavon_data::concat2(
+                        path,
+                        " is not a regular file",
+                    )));
+                }
+                (_, Err(error)) => {
+                    busy.note(&error);
+                    return Err(write_error(shown, error.kind()));
+                }
             }
-            (_, Err(error)) => return Err(write_error(shown, error.kind())),
-        }
-        let permissions = std::fs::metadata(self.full_path(path)?)
-            .map_err(|error| io_error(path, error.kind(), cx.limits.max_input_size))?
-            .permissions();
+            std::fs::metadata(self.full_path(path)?)
+                .map(|source| source.permissions())
+                .map_err(|error| {
+                    busy.note(&error);
+                    io_error(path, error.kind(), cx.limits.max_input_size)
+                })
+        })?;
         #[cfg(unix)]
         let read_only = std::os::unix::fs::PermissionsExt::mode(&permissions) & 0o200 == 0;
         #[cfg(not(unix))]
@@ -284,11 +292,36 @@ impl McpServer {
         let shown = target.shown.as_str();
         let folder = target.path.parent().unwrap_or(Path::new("."));
         let _lock = FolderLock::take(folder, shown, cx)?;
-        let current = Sha256Digest::of(&self.read_file(path, cx)?);
-        if current != *expected {
-            return Err(stale(path, expected, &current));
+        retry(cx, |cx, busy| {
+            let current = Sha256Digest::of(&self.read_current(path, cx, busy)?);
+            if current != *expected {
+                return Err(stale(path, expected, &current));
+            }
+            rename(temporary, &target.path).map_err(|error| {
+                busy.note(&error);
+                write_error(shown, error.kind())
+            })
+        })
+    }
+
+    fn read_current(
+        &self,
+        path: &str,
+        cx: &mut Context,
+        busy: &mut Busy,
+    ) -> Result<Vec<u8>, ToolError> {
+        if !FILES_CAN_BE_BUSY {
+            return self.read_file(path, cx);
         }
-        rename(temporary, &target.path).map_err(|error| write_error(shown, error.kind()))
+        let full = self.full_path(path)?;
+        let limit = cx.limits.max_input_size;
+        let max_input = usize::try_from(limit).unwrap_or(usize::MAX);
+        cx.host()
+            .read_file_limited(&full, max_input)
+            .map_err(|error| {
+                busy.note(&error);
+                io_error(path, error.kind(), limit)
+            })
     }
 }
 
@@ -736,7 +769,13 @@ mod tests {
                     start.wait();
                     for number in 0..EDITS {
                         loop {
-                            let hash = sha256(&std::fs::read(file).unwrap());
+                            let text = retry(&mut Context::pure(), |_, busy| {
+                                std::fs::read(file).map_err(|error| {
+                                    busy.note(&error);
+                                    write_error("log.md", error.kind())
+                                })
+                            });
+                            let hash = sha256(&text.unwrap());
                             let args = json!({"path": "log.md", "old": "END", "new": format!("w{worker}-{number}.\nEND"),
                                 "in_place": true, "expect_sha256": hash});
                             let (failed, reply) = structured(&server, "edit", args);
