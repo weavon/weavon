@@ -118,6 +118,8 @@ pub mod include;
 pub mod json_format;
 pub mod lint;
 pub mod log_json;
+#[doc(hidden)]
+pub mod parts;
 pub mod pipeline;
 pub mod rag;
 pub mod redact;

@@ -601,6 +601,7 @@ dependencies = [
  "weavon-roff",
  "weavon-rst",
  "weavon-rtf",
+ "weavon-scene",
  "weavon-tabular",
  "weavon-tagsoup",
  "weavon-tail-writers",

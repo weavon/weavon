@@ -81,7 +81,7 @@ next = ["weavon/next"]
 pdf-edit = ["weavon-cos/document", "dep:weavon-understand"]
 # `index`, `grep`, `read`, `build DIR --to vault`, `inspect DIR --citations`
 # and `extract --schema`.
-index = ["dep:weavon-index", "dep:weavon-odt", "dep:weavon-scene"]
+index = ["dep:weavon-index"]
 office-edit = ["weavon-server?/office-edit"]
 
 [dependencies]
@@ -101,11 +101,9 @@ weavon-highlight = { workspace = true }
 weavon-index = { workspace = true, optional = true }
 weavon-layout = { workspace = true }
 weavon-native = { workspace = true }
-weavon-odt = { workspace = true, optional = true }
 weavon-office = { workspace = true }
 weavon-pages = { workspace = true }
 weavon-pdf = { workspace = true }
-weavon-scene = { workspace = true, optional = true }
 weavon-server = { workspace = true, optional = true }
 weavon-tabular = { workspace = true }
 weavon-templates = { workspace = true }

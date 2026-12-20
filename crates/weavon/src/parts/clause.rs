@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::num::NonZeroU32;
 
-use weavon::locator::Clause;
+use weavon_core::locator::Clause;
 
 use super::Piece;
 
