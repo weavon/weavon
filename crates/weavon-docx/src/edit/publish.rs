@@ -59,6 +59,15 @@ pub(super) fn publish(
         .into_iter()
         .filter(|edit| edit.source_bytes != Some(edit.bytes.as_slice()))
         .collect();
+    if edits.is_empty() {
+        return Ok(DocxEditOutput {
+            bytes: source.to_vec(),
+            receipt: Receipt::new(base.clone(), base.clone()),
+            modified_parts: Vec::new(),
+            added_parts: Vec::new(),
+            untouched_entries: Archive::open(source, limits)?.len(),
+        });
+    }
     let paths: BTreeSet<String> = edits.iter().map(|edit| edit.path.clone()).collect();
     let added: BTreeSet<String> = edits
         .iter()
