@@ -466,3 +466,104 @@ fn a_plugin_with_the_name_of_the_ocr_pack_is_no_ocr_program() {
     );
     assert_eq!(work.stored(), ["index.signed"]);
 }
+
+#[cfg(unix)]
+fn scanned_pdf() -> Vec<u8> {
+    let bodies: [&[u8]; 5] = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Im1 5 0 R >> >> /Contents 4 0 R >>",
+        b"<< /Length 31 >>\nstream\nq 612 0 0 792 0 0 cm /Im1 Do Q\nendstream",
+        b"<< /Length 1 /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 >>\nstream\n\x80\nendstream",
+    ];
+    let mut pdf = b"%PDF-1.4\n".to_vec();
+    let mut offsets = Vec::new();
+    for (index, body) in bodies.iter().enumerate() {
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(format!("{} 0 obj\n", index + 1).as_bytes());
+        pdf.extend_from_slice(body);
+        pdf.extend_from_slice(b"\nendobj\n");
+    }
+    let start = pdf.len();
+    pdf.extend_from_slice(b"xref\n0 6\n0000000000 65535 f \n");
+    for offset in offsets {
+        pdf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(
+        format!("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n").as_bytes(),
+    );
+    pdf
+}
+
+#[cfg(unix)]
+#[test]
+fn extract_reads_a_scan_with_the_installed_ocr_pack() {
+    let work = serve(
+        "extract",
+        "ocr",
+        &ocr_pack("ocr", &target(std::env::consts::ARCH)),
+    );
+    fs::write(work.path("scan.pdf"), scanned_pdf()).unwrap();
+    let before = work.weavon(&["extract", "scan.pdf"]);
+    assert!(before.status.success(), "{}", stderr(&before));
+    assert!(!stdout(&before).contains("ocr of"), "{}", stdout(&before));
+
+    let install = work.weavon(INSTALLS[0]);
+    assert!(install.status.success(), "{}", stderr(&install));
+    let [folder] = unpacked(&work).try_into().unwrap();
+    let text = format!("ocr of {}", folder.display());
+    for args in [
+        &["extract", "scan.pdf"][..],
+        &["extract", "scan.pdf", "--json"],
+    ] {
+        let output = work.weavon(args);
+        assert!(output.status.success(), "{args:?} {}", stderr(&output));
+        assert!(
+            stdout(&output).contains(&text),
+            "{args:?} {}",
+            stdout(&output)
+        );
+        assert!(
+            !stdout(&output).contains("W_PDF_SCANNED_PAGE_NEEDS_OCR"),
+            "{args:?} {}",
+            stdout(&output)
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn extract_without_an_ocr_pack_needs_no_root_key() {
+    let work = Work::new("ocr-none");
+    fs::write(work.path("scan.pdf"), scanned_pdf()).unwrap();
+    fs::write(work.path("text.md"), "Plain text.\n").unwrap();
+    fs::write(work.path("not-a-folder"), "").unwrap();
+    for packs in [None, Some("missing"), Some("from")] {
+        let mut command = work.command();
+        command.args(["extract", "scan.pdf", "--json"]);
+        if let Some(packs) = packs {
+            command.env("WEAVON_PACK_PATH", work.path(packs));
+        }
+        let output = command.output().unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(4),
+            "{packs:?} {}",
+            stderr(&output)
+        );
+        assert!(
+            stderr(&output).contains("\"E_OCR_PACK_MISSING\""),
+            "{packs:?} {}",
+            stderr(&output)
+        );
+    }
+    let text = work
+        .command()
+        .args(["extract", "text.md"])
+        .env("WEAVON_PACK_PATH", work.path("not-a-folder"))
+        .output()
+        .unwrap();
+    assert!(text.status.success(), "{}", stderr(&text));
+    assert_eq!(stdout(&text), "Plain text.\n");
+    assert_eq!(stderr(&text), "");
+}

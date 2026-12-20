@@ -146,13 +146,16 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         doc,
         format: source_format,
         envelope_facts,
-    } = read_document(&input, &mut load, ocr, deadline, envelope, &mut context)?;
-    if needs_ocr
-        && context
-            .diagnostics()
-            .iter()
-            .any(|d| d.code == weavon_pdf::SCANNED_PAGE_DIAGNOSTIC_CODE)
-    {
+    } = read_document(
+        &input,
+        &mut load,
+        ocr,
+        deadline,
+        envelope,
+        json.enabled(),
+        &mut context,
+    )?;
+    if needs_ocr && has_scanned_page(context.diagnostics()) {
         return Err(Error::ocr_pack_missing());
     }
     let mut result = match (FormatId::from_name(format.as_str()), format.as_str()) {
@@ -178,6 +181,22 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     Ok(0)
 }
 
+fn has_scanned_page(diagnostics: &[weavon::Diagnostic]) -> bool {
+    diagnostics
+        .iter()
+        .any(|d| d.code == weavon_pdf::SCANNED_PAGE_DIAGNOSTIC_CODE)
+}
+
+fn installed_ocr(quiet: bool) -> Option<Vec<Text>> {
+    let (command, refused) = crate::pack_loader::ocr::installed_command();
+    if !quiet {
+        for error in refused {
+            note(&weavon_data::concat2("Warning: ", &error.to_string()));
+        }
+    }
+    command
+}
+
 fn require_tool(program: &str) -> Result<()> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     if !std::path::Path::new(program).is_file()
@@ -201,6 +220,7 @@ fn read_document(
     ocr: Option<(Vec<Text>, usize)>,
     deadline: Instant,
     envelope: bool,
+    quiet: bool,
     context: &mut Context,
 ) -> Result<ReadDocument> {
     let remote = is_http_url(input);
@@ -257,70 +277,83 @@ fn read_document(
         return Err(crate::opt_err("Extract the archive with 7z first."));
     }
     let mut envelope_facts = envelope.then(|| Facts::of_input(&bytes, &name));
-    if let Some((argv, max_pages)) = ocr {
-        let format = match load.from.as_deref() {
-            Some(format) => format,
-            None => formats::native_input_format(&name, &bytes)?,
-        };
-        let spec = formats::format_spec_with_mode(format, CompatMode::Native);
-        if spec.name != FormatId::Pdf {
-            return Err(crate::opt_err("Use --ocr with PDF input."));
+    let (argv, max_pages) = match ocr {
+        Some(ocr) => ocr,
+        None => {
+            let start = context.diagnostics().len();
+            let (doc, format) =
+                load_scanned(&bytes, &name, load, envelope_facts.as_mut(), context)?;
+            let installed =
+                has_scanned_page(context.diagnostics().get(start..).unwrap_or_default())
+                    .then(|| installed_ocr(quiet))
+                    .flatten();
+            let Some(argv) = installed else {
+                return Ok(ReadDocument {
+                    doc,
+                    format,
+                    envelope_facts,
+                });
+            };
+            context.truncate_diagnostics(start);
+            (argv, usize::MAX)
         }
-        let mut options = ReaderOptions::default();
-        options.extensions = spec.extensions_with_mode(CompatMode::Native)?;
-        options.password = load.password.clone();
-        let mut ocr = Ocr {
-            argv,
-            pages_left: max_pages,
-            skipped: 0,
-            bytes: &bytes,
-            deadline,
-            limits: context.limits,
-            cancel: context.cancel_token().cloned(),
-            host: Context::new(NativeHost.boxed()),
-            batch: Vec::new().into_iter(),
-        };
-        if max_pages > 1
-            && let Some(program) = ocr.argv.first()
-            && matches!(
-                std::path::Path::new(program.as_str())
-                    .file_name()
-                    .and_then(|n| n.to_str()),
-                Some("weavon-ocr" | "weavon-ocr.exe")
-            )
-        {
-            let mut pages = Scans(Vec::new());
-            let mut preview = ocr.context();
-            read_pdf_with_fallback(&bytes, &options, &mut preview, Some(&mut pages))?;
-            pages.0.truncate(max_pages);
-            if pages.0.len() > 1 {
-                ocr.batch = ocr
-                    .batch_pages(&pages.0, &preview)
-                    .unwrap_or_default()
-                    .into_iter();
-            }
-        }
-        let mut doc = read_pdf_with_fallback(&bytes, &options, context, Some(&mut ocr))?;
-        if ocr.skipped > 0 {
-            let plural = if ocr.skipped == 1 { "" } else { "s" };
-            note(&format!(
-                "Warning: --ocr-max-pages={max_pages} skipped OCR on {} scanned page{plural}.",
-                ocr.skipped
-            ));
-        }
-        if load.clean {
-            clean_ast_for_llm(&mut doc, None);
-        }
-        return Ok(ReadDocument {
-            doc,
-            format: "pdf".to_owned(),
-            envelope_facts,
-        });
+    };
+    let format = match load.from.as_deref() {
+        Some(format) => format,
+        None => formats::native_input_format(&name, &bytes)?,
+    };
+    let spec = formats::format_spec_with_mode(format, CompatMode::Native);
+    if spec.name != FormatId::Pdf {
+        return Err(crate::opt_err("Use --ocr with PDF input."));
     }
-    let (doc, format) = load_scanned(&bytes, &name, load, envelope_facts.as_mut(), context)?;
+    let mut options = ReaderOptions::default();
+    options.extensions = spec.extensions_with_mode(CompatMode::Native)?;
+    options.password = load.password.clone();
+    let mut ocr = Ocr {
+        argv,
+        pages_left: max_pages,
+        skipped: 0,
+        bytes: &bytes,
+        deadline,
+        limits: context.limits,
+        cancel: context.cancel_token().cloned(),
+        host: Context::new(NativeHost.boxed()),
+        batch: Vec::new().into_iter(),
+    };
+    if max_pages > 1
+        && let Some(program) = ocr.argv.first()
+        && matches!(
+            std::path::Path::new(program.as_str())
+                .file_name()
+                .and_then(|n| n.to_str()),
+            Some("weavon-ocr" | "weavon-ocr.exe")
+        )
+    {
+        let mut pages = Scans(Vec::new());
+        let mut preview = ocr.context();
+        read_pdf_with_fallback(&bytes, &options, &mut preview, Some(&mut pages))?;
+        pages.0.truncate(max_pages);
+        if pages.0.len() > 1 {
+            ocr.batch = ocr
+                .batch_pages(&pages.0, &preview)
+                .unwrap_or_default()
+                .into_iter();
+        }
+    }
+    let mut doc = read_pdf_with_fallback(&bytes, &options, context, Some(&mut ocr))?;
+    if ocr.skipped > 0 {
+        let plural = if ocr.skipped == 1 { "" } else { "s" };
+        note(&format!(
+            "Warning: --ocr-max-pages={max_pages} skipped OCR on {} scanned page{plural}.",
+            ocr.skipped
+        ));
+    }
+    if load.clean {
+        clean_ast_for_llm(&mut doc, None);
+    }
     Ok(ReadDocument {
         doc,
-        format,
+        format: "pdf".to_owned(),
         envelope_facts,
     })
 }
@@ -795,7 +828,8 @@ mod tests {
         };
         let deadline = Instant::now() + Duration::from_secs(5);
         let url = "https://news.example/articles/current";
-        let read = read_document(url, &mut load, None, deadline, false, &mut context).unwrap();
+        let read =
+            read_document(url, &mut load, None, deadline, false, false, &mut context).unwrap();
         let markdown = markdown(&read.doc, "markdown", false, &mut context).unwrap();
         let json = extraction_json(&read.doc, &read.format, &markdown, &context);
         assert_eq!(read.format, "html");
