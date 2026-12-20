@@ -1903,7 +1903,8 @@ fn a_folder_build_embeds_only_files_of_the_project() {
     let (html, _) = page(&["--css", "../outside.css"]);
     assert!(html.contains("magenta"), "{html}");
     assert!(!html.contains(&gif(b"GIF89a outside")), "{html}");
-    let (html, _) = page(&["--resource-path", ".:.."]);
+    let folders = if cfg!(windows) { ".;.." } else { ".:.." };
+    let (html, _) = page(&["--resource-path", folders]);
     assert!(html.contains(&gif(b"GIF89a outside")), "{html}");
 }
 
