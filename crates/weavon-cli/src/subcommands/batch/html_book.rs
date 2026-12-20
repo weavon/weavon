@@ -390,7 +390,7 @@ pub(super) fn load_inline_css(
 /// with no brace that ends with `.css` as a file. This function reads the
 /// file itself, so that only a file that the build checked is open.
 pub(super) fn load_pdf_css(
-    meta: &weavon::ast::Meta,
+    meta: &mut weavon::ast::Meta,
     target: &TargetConfig,
     config: &ResolvedConfig,
     ctx: &mut Context,
@@ -404,7 +404,7 @@ pub(super) fn load_pdf_css(
         {
             Some(css) => css.trim(),
             None => {
-                from_meta = stringify_meta(meta_items(meta, "pdf-css").first()?);
+                from_meta = stringify_meta(normalized_css(meta, "pdf-css").first()?);
                 from_meta.trim()
             }
         };

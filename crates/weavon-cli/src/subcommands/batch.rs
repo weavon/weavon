@@ -86,7 +86,7 @@ use links::{
 };
 use output_plan::{OutputPlanner, begin_book_record, plan_target_outputs};
 use paths::{
-    check_metadata_css, meta_items, metadata_css_key, resolve_metadata_css,
+    check_metadata_css, metadata_css_key, normalized_css, resolve_metadata_css,
     validate_book_input_paths,
 };
 pub(super) use paths::{ensure_within_root, resolve_real_path, write_bytes_atomic};
@@ -445,7 +445,7 @@ fn run_multi_target_book(
         {
             let mut meta = assembled.meta.clone();
             resolve_metadata_css(&mut meta, key, &project_dir, &canonical_project_root);
-            check_metadata_css(&meta, key, &[], &canonical_project_root, &[])?;
+            check_metadata_css(&mut meta, key, &[], &canonical_project_root, &[])?;
         }
     }
 
@@ -885,7 +885,7 @@ fn emit_book_target(
                 opts.variables
                     .insert("pdf-standard", weavon_templates::Val::text(s));
             }
-            if let Some(css) = load_pdf_css(&doc.meta, target, config, &mut ctx) {
+            if let Some(css) = load_pdf_css(&mut doc.meta, target, config, &mut ctx) {
                 opts.variables
                     .insert("pdf-css", weavon_templates::Val::text(css));
             }

@@ -222,12 +222,23 @@ pub(super) fn validate_book_input_paths(
     Ok(canonical_inputs)
 }
 
-pub(super) fn meta_items<'a>(meta: &'a weavon::ast::Meta, key: &str) -> &'a [MetaValue] {
-    match meta.get(key) {
-        Some(MetaValue::MetaList(items)) => items,
-        Some(item) => std::slice::from_ref(item),
-        None => &[],
+pub(super) fn normalized_css<'a>(
+    meta: &'a mut weavon::ast::Meta,
+    key: &str,
+) -> &'a mut [MetaValue] {
+    let items = match meta.0.get_mut(key) {
+        Some(MetaValue::MetaList(items)) => items.as_mut_slice(),
+        Some(item) => std::slice::from_mut(item),
+        None => &mut [],
+    };
+    for item in &mut *items {
+        // A Windows path in the front matter has raw TeX, for example `\Users`.
+        let css = weavon_pdf::embedded_font_meta_text(item);
+        if stringify_meta(item).trim() != css.trim() {
+            *item = MetaValue::MetaString(css.into_text());
+        }
     }
+    items
 }
 
 pub(super) fn metadata_css_key(format: &str) -> Option<&'static str> {
@@ -244,14 +255,10 @@ pub(super) fn resolve_metadata_css(
     project_dir: &str,
     canonical_project_root: &Path,
 ) {
+    let items = normalized_css(meta, key);
     if resolve_real_path(Path::new("")).is_ok_and(|folder| folder == canonical_project_root) {
         return;
     }
-    let items = match meta.0.get_mut(key) {
-        Some(MetaValue::MetaList(items)) => items.as_mut_slice(),
-        Some(item) => std::slice::from_mut(item),
-        None => return,
-    };
     for item in items {
         let css = stringify_meta(item);
         let css = css.trim();
@@ -267,13 +274,13 @@ pub(super) fn resolve_metadata_css(
 }
 
 pub(super) fn check_metadata_css(
-    meta: &weavon::ast::Meta,
+    meta: &mut weavon::ast::Meta,
     key: &str,
     resource_path: &[weavon::ast::Text],
     project_root: &Path,
     asset_roots: &[PathBuf],
 ) -> Result<()> {
-    for item in meta_items(meta, key) {
+    for item in normalized_css(meta, key) {
         let css = stringify_meta(item);
         let css = css.trim();
         if key != "css" && !names_css_file(css) {

@@ -383,7 +383,7 @@ fn convert_one(
     let mut post_hook = |doc: &mut Pandoc, ctx: &mut Context| -> Result<()> {
         if let (Some(key), Some(root)) = (css_key, css_project_root) {
             let folders = &ctx.state.resource_path;
-            check_metadata_css(&doc.meta, key, folders, root, allowed_asset_roots)?;
+            check_metadata_css(&mut doc.meta, key, folders, root, allowed_asset_roots)?;
         }
         if html_output {
             rewrite_folder_markdown_links(doc);
