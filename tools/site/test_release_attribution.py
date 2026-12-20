@@ -7,6 +7,7 @@ import re
 import sys
 import unittest
 from html import unescape
+from html.parser import HTMLParser
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -83,12 +84,43 @@ def strings(value: object) -> list[str]:
     return [value] if isinstance(value, str) else []
 
 
+class ScriptStyleSpans(HTMLParser):
+    def __init__(self, raw: str) -> None:
+        super().__init__(convert_charrefs=False)
+        self.raw = raw
+        self.line_starts = [0, *(i + 1 for i, c in enumerate(raw) if c == "\n")]
+        self.start: int | None = None
+        self.spans: list[tuple[int, int]] = []
+
+    def here(self) -> int:
+        line, column = self.getpos()
+        return self.line_starts[line - 1] + column
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in ("script", "style") and self.start is None:
+            self.start = self.here()
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in ("script", "style") and self.start is not None:
+            self.spans.append((self.start, self.raw.index(">", self.here()) + 1))
+            self.start = None
+
+
+def without_scripts_and_styles(raw: str) -> str:
+    parser = ScriptStyleSpans(raw)
+    parser.feed(raw)
+    parser.close()
+    starts = [start for start, _ in parser.spans]
+    ends = [end for _, end in parser.spans]
+    return " ".join(raw[a:b] for a, b in zip([0, *ends], [*starts, len(raw)]))
+
+
 def html_units(raw: str) -> list[str]:
     """Each attribute text, structured data string, labelled container, and prose sentence of a page."""
     units = [unescape(m) for m in ATTRIBUTE.findall(raw)]
     for data in re.findall(r'<script type="application/ld\+json">(.*?)</script>', raw, re.S):
         units += strings(json.loads(data))
-    body = re.sub(r"<script\b.*?</script>|<style\b.*?</style>", " ", raw, flags=re.S)
+    body = without_scripts_and_styles(raw)
     units += [text(m) for m in CONTAINER.findall(body)]
     for block in BLOCK.split(CONTAINER.sub(" ", body)):
         units += sentences(text(block))
