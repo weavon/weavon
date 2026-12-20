@@ -742,10 +742,10 @@ fn redact_keeps_the_text_of_a_font_when_the_term_is_a_word_of_its_map() {
     }
 }
 
-/// Returns a PDF file with one page. Its trailer has the `/Prev` offset of
-/// its own cross-reference table.
+/// Returns a PDF file with the `/Prev` offset of its own cross-reference
+/// table in the trailer.
 #[cfg(feature = "pdf-edit")]
-fn prev_cycle(pages: &str, contents: &str) -> Vec<u8> {
+fn pdf_with_prev_cycle(pages: &str, contents: &str) -> Vec<u8> {
     let objects = [
         "<< /Type /Catalog /Pages 2 0 R >>",
         pages,
@@ -773,7 +773,7 @@ fn prev_cycle(pages: &str, contents: &str) -> Vec<u8> {
 fn a_failed_repair_names_the_failed_check_and_the_damage() {
     let work = Work::new("repair-cause");
     let one = "<< /Type /Pages /Kids [3 0 R] /Count 1 >>";
-    work.write("sound.pdf", &prev_cycle(one, "4 0 R"));
+    work.write("sound.pdf", &pdf_with_prev_cycle(one, "4 0 R"));
     work.ok(&["pdf", "repair", "sound.pdf", "-o", "fixed.pdf"]);
     work.ok(&["pdf", "info", "fixed.pdf"]);
 
@@ -789,13 +789,14 @@ fn a_failed_repair_names_the_failed_check_and_the_damage() {
             "it has no pages",
         ),
     ] {
-        work.write("broken.pdf", &prev_cycle(pages, contents));
+        work.write("broken.pdf", &pdf_with_prev_cycle(pages, contents));
         let stderr = error(&work, &["pdf", "repair", "broken.pdf", "-o", "out.pdf"], 4);
         assert!(
             stderr.starts_with(&format!(
                 "The edited PDF did not pass verification because {check}.\n\
                  The input is damaged because the PDF is malformed at byte "
-            )) && stderr.ends_with("(the cross-reference /Prev chain has a cycle).\n"),
+            )) && stderr
+                .ends_with("(the /Prev chain comes back to a section that it read before).\n"),
             "{stderr}"
         );
         assert!(!work.0.join("out.pdf").exists());
@@ -815,7 +816,7 @@ fn a_stamp_outside_the_page_limits_is_refused() {
         (
             "--position",
             "1e300,0",
-            "the position is more than 14400 points from the page corner",
+            "the position is not from -14400 to 14400 points",
         ),
     ] {
         let args = [

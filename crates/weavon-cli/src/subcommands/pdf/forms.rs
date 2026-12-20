@@ -340,7 +340,7 @@ pub(super) fn confirm(
             Some(field) => !flatten && holds(field, value),
         };
         if !kept {
-            return Err(invalid());
+            return Err(invalid("a form field does not have the new value"));
         }
     }
     Ok(())

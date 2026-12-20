@@ -71,8 +71,23 @@ fn io(path: &Path) -> impl Fn(std::io::Error) -> Error {
     move |e| native_write_error(path, &e)
 }
 
-pub(super) fn invalid() -> Error {
-    failed("The edited PDF did not pass verification.")
+pub(super) fn invalid(reason: &str) -> Error {
+    failed(weavon::ast::join_text!(
+        "The edited PDF did not pass verification because ",
+        reason,
+        "."
+    ))
+}
+
+fn with_damage(op: &Edit<'_>, source: &SliceSource<Vec<u8>>, error: Error) -> Error {
+    if matches!(op, Edit::Repair)
+        && let Err(damage) = CosDoc::open(source, limits(false))
+    {
+        return failed(format_args!(
+            "{error}\nThe input is damaged because {damage}"
+        ));
+    }
+    error
 }
 
 fn allowed(command: &str) -> &'static [&'static str] {
@@ -266,7 +281,8 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
         })
         .collect::<Result<Vec<_>>>()?;
     let mut bytes = Vec::new();
-    write(&job.op, &docs, &mut bytes)?;
+    let explain = |error| with_damage(&job.op, &sources[0], error);
+    write(&job.op, &docs, &mut bytes).map_err(explain)?;
     let input = Path::new(job.files[0]);
     let dest = match &job.dest {
         Destination::Copy(path) => path.as_path(),
@@ -275,12 +291,12 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
     let staged = TempFile::write(dest, &bytes)?;
     let saved = read(&staged.0, bytes.len())?;
     if saved != bytes {
-        return Err(invalid());
+        return Err(invalid("the saved file is not the same as the edit"));
     }
     drop(bytes);
     let result = SliceSource(saved);
-    let output = CosDoc::open(&result, limits(false)).map_err(failed)?;
-    super::verify::verify(&job.op, &docs, &output, &sources, &result.0)?;
+    let output = CosDoc::open(&result, limits(false)).map_err(|e| explain(failed(e)))?;
+    super::verify::verify(&job.op, &docs, &output, &sources, &result.0).map_err(explain)?;
     for (file, source) in job.files.iter().zip(&sources) {
         if read(Path::new(file), source.0.len())? != source.0 {
             return Err(failed("An input file changed during the edit."));
@@ -298,7 +314,7 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
                 input.with_extension(weavon::ast::join_text!(hash.to_ascii_lowercase(), ".undo"));
             let backup = TempFile::write(&undo, &sources[0].0)?;
             if read(&backup.0, sources[0].0.len())? != sources[0].0 {
-                return Err(invalid());
+                return Err(invalid("the undo copy is not the same as the input"));
             }
             match fs::hard_link(&backup.0, &undo) {
                 Ok(()) => {}
