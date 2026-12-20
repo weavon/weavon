@@ -47,6 +47,8 @@ pub(crate) struct Sink<'a> {
     pub(super) truncated: bool,
     pub(crate) decoded_left: u64,
     pub(super) mail_blocks: Option<Vec<String>>,
+    /// The scan reads the values of citation data, which can be titles.
+    pub(super) in_value: bool,
 }
 
 impl<'a> Sink<'a> {
@@ -58,6 +60,7 @@ impl<'a> Sink<'a> {
             truncated: false,
             decoded_left: options.limits.max_embedded_size,
             mail_blocks: None,
+            in_value: false,
         }
     }
 

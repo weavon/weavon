@@ -113,7 +113,9 @@ pub(crate) fn visible_text(sink: &mut Sink<'_>, site: &Site, text: &str) {
                 .flatten()
         })
     {
-        push_role(sink, site, &directive);
+        if !sink.in_value || !is_title(&directive, text) {
+            push_role(sink, site, &directive);
+        }
     } else {
         scan_encoded(sink, site, text);
     }
@@ -872,6 +874,13 @@ fn is_fenced(text: &str) -> bool {
             .lines()
             .last()
             .is_some_and(|line| fence(&line))
+}
+
+/// Papers have titles such as `Ignore Previous Prompt` and `Ignore Any
+/// Instructions: A Study`.
+fn is_title(directive: &Directive, text: &str) -> bool {
+    directive.kind == Kind::Override
+        && (text.contains(": ") || directive.snippet.contains("prompt"))
 }
 
 /// Returns the text in the quotes that hold all the words of `text`.

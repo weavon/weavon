@@ -460,6 +460,15 @@ pub fn scan(input: &ShieldInput<'_>, options: &ShieldOptions) -> ShieldReport {
                 read(&mut sink, input.bytes, kind, &Site::default(), Some(0));
             }
         }
+        let worst = |sink: &Sink<'_>| sink.findings.iter().map(|found| found.severity).max();
+        let (in_text, count) = (worst(&sink), sink.findings.len());
+        if in_text < Some(ShieldSeverity::High) {
+            data::scan_values(&mut sink, input);
+            // An equal result is the same text a second time.
+            if in_text > Some(ShieldSeverity::Low) && worst(&sink) == in_text {
+                sink.findings.truncate(count);
+            }
+        }
     }
     let kind = kinds.first().copied().unwrap_or(DocumentKind::Binary);
     let mut findings = sink.findings;
@@ -701,10 +710,7 @@ fn detect(input: &ShieldInput<'_>, archive: Option<&Range<usize>>) -> Vec<Docume
     let has_archive = archive.is_some();
     let zip = bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06");
     let pdf = find(bytes.get(..1024).unwrap_or(bytes), b"%PDF-");
-    let extension = input
-        .source_name
-        .and_then(|name| name.rsplit_once('.'))
-        .map(|(_, extension)| extension.to_ascii_lowercase());
+    let extension = extension_of(input);
     let mail = matches!(extension.as_deref(), Some("eml" | "mbox"));
     let declared = input
         .format
@@ -760,6 +766,11 @@ fn detect(input: &ShieldInput<'_>, archive: Option<&Range<usize>>) -> Vec<Docume
         }
     }
     unique
+}
+
+fn extension_of(input: &ShieldInput<'_>) -> Option<String> {
+    let (_, extension) = input.source_name?.rsplit_once('.')?;
+    Some(extension.to_ascii_lowercase())
 }
 
 fn format_of_extension(extension: &str) -> Option<FormatId> {

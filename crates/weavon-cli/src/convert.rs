@@ -813,7 +813,7 @@ pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
 
 const MAX_LINKS: u8 = 40;
 
-fn real_path(path: &Path, resolve_links: bool) -> std::path::PathBuf {
+pub(crate) fn real_path(path: &Path, resolve_links: bool) -> std::path::PathBuf {
     follow_links(path, &mut if resolve_links { MAX_LINKS } else { 0 })
 }
 

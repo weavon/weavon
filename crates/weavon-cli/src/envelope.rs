@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use weavon::shared::{IntoText, Sha256Hasher};
 
 use weavon::revision::Sha256Digest;
@@ -7,12 +8,12 @@ use weavon::shield::{
 };
 use weavon::{Context, Error, Result};
 
-use crate::convert::Depfile;
+use crate::convert::{Depfile, real_path};
 
 pub(crate) struct Facts {
     meta: EnvelopeMeta,
     digest: Sha256Hasher,
-    files: HashSet<String>,
+    files: HashSet<PathBuf>,
 }
 
 impl Facts {
@@ -76,7 +77,7 @@ pub(crate) fn scan_reads(
     let reads = Depfile::with_contents();
     context.with_host_layer(|lent| reads.layer(lent), convert)?;
     for (name, bytes) in reads.take_contents() {
-        if facts.files.insert(name.clone()) {
+        if facts.files.insert(real_path(Path::new(&name), true)) {
             facts.add(&bytes, &name);
         }
     }
