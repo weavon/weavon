@@ -410,28 +410,21 @@ fn docx_part_leaks(
                 ),
             });
         }
-        if scrubs_metadata && name == "docProps/core.xml" {
-            let is_core_meta =
-                is_ns_element(
-                    elem,
-                    &[DC_NS],
-                    Some("dc"),
-                    &["creator", "subject", "description"],
-                ) || is_ns_element(elem, &[CP_NS], Some("cp"), &["lastModifiedBy", "keywords"]);
-            if is_core_meta
-                && !elem.all_text().trim().is_empty()
-                && seen_core.insert(elem.name.local.to_string())
-            {
-                leaks.push(RedactionLeak {
-                    location: weavon_data::concat3(loc, ":", &(elem.name.local)),
-                    category: "DOCX_METADATA".to_owned(),
-                    detail: weavon::ast::join_text!(
-                        "Non-empty <",
-                        elem.name.local,
-                        "> survived in docProps/core.xml."
-                    ),
-                });
-            }
+        if scrubs_metadata
+            && name == "docProps/core.xml"
+            && is_core_metadata(elem)
+            && !elem.all_text().trim().is_empty()
+            && seen_core.insert(elem.name.local.to_string())
+        {
+            leaks.push(RedactionLeak {
+                location: weavon_data::concat3(loc, ":", &(elem.name.local)),
+                category: "DOCX_METADATA".to_owned(),
+                detail: weavon::ast::join_text!(
+                    "Non-empty <",
+                    elem.name.local,
+                    "> survived in docProps/core.xml."
+                ),
+            });
         }
         if scrubs_metadata
             && name == "docProps/app.xml"

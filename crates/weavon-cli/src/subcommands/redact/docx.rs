@@ -57,6 +57,15 @@ pub(super) fn is_ns_element(
     }
 }
 
+pub(super) fn is_core_metadata(elem: &XmlElement) -> bool {
+    is_ns_element(
+        elem,
+        &[DC_NS],
+        Some("dc"),
+        &["creator", "title", "subject", "description"],
+    ) || is_ns_element(elem, &[CP_NS], Some("cp"), &["lastModifiedBy", "keywords"])
+}
+
 /// Decodes XML/HTML/text bytes supporting UTF-8 (with optional BOM) and
 /// UTF-16LE / UTF-16BE (with BOM or standard XML declaration byte patterns).
 pub(super) fn decode_xml_bytes(bytes: &[u8]) -> Option<String> {
@@ -106,6 +115,8 @@ pub(super) struct OmittedParts {
     pub(super) headers: usize,
     pub(super) footers: usize,
     pub(super) custom_xml: usize,
+    pub(super) embedded_files: usize,
+    pub(super) svg_images: usize,
     /// The comments and tracked changes that the DOCX reader drops.
     pub(super) comments: usize,
 }
@@ -121,6 +132,14 @@ impl OmittedParts {
                     parts.footers += 1;
                 } else if name.starts_with("customXml/") && !name.contains("/_rels/") {
                     parts.custom_xml += 1;
+                } else if name.starts_with("word/embeddings/") && !name.ends_with('/') {
+                    parts.embedded_files += 1;
+                } else if let Some(path) = name.strip_prefix("word/")
+                    && path.starts_with("media/")
+                    && path.to_ascii_lowercase().ends_with(".svg")
+                    && context.media.get(path).is_none()
+                {
+                    parts.svg_images += 1;
                 }
             }
         }
@@ -143,20 +162,25 @@ impl OmittedParts {
         Ok(parts)
     }
 
-    /// Warns that the output omits the headers, footers and custom XML parts.
     pub(super) fn warn(&self) {
-        if self.headers + self.footers + self.custom_xml > 0 {
+        let OmittedParts {
+            headers,
+            footers,
+            custom_xml,
+            embedded_files,
+            svg_images,
+            comments: _,
+        } = self;
+        if headers + footers + custom_xml + embedded_files + svg_images > 0 {
             note(&format!(
-                "Warning: The output keeps only the document body. It omits {} header(s), {} footer(s) and {} custom XML part(s).",
-                self.headers, self.footers, self.custom_xml
+                "Warning: The output keeps only the document body. It omits {headers} header(s), {footers} footer(s), {custom_xml} custom XML part(s), {embedded_files} embedded file(s) and {svg_images} SVG image(s)."
             ));
         }
     }
 }
 
-/// Harvests sensitive deleted text, comments, and author/creator metadata from
-/// the raw input archive or PDF so `--verify` can prove none of it survived
-/// into the written output.
+/// Returns the deleted text, the comments, and the metadata values of the
+/// input for `--verify`, without very short values.
 pub(super) fn harvest_input_sensitive_artifacts(bytes: &[u8]) -> (Vec<String>, Vec<String>) {
     let mut tokens: HashSet<String> = HashSet::new();
     let mut meta_vals: HashSet<String> = HashSet::new();
@@ -206,18 +230,7 @@ pub(super) fn harvest_input_sensitive_artifacts(bytes: &[u8]) -> (Vec<String>, V
                 });
             } else if name == "docProps/core.xml" {
                 walk_xml_elements(&doc.root, |elem| {
-                    let is_meta = is_ns_element(
-                        elem,
-                        &[DC_NS],
-                        Some("dc"),
-                        &["creator", "subject", "description"],
-                    ) || is_ns_element(
-                        elem,
-                        &[CP_NS],
-                        Some("cp"),
-                        &["lastModifiedBy", "keywords"],
-                    );
-                    if is_meta {
+                    if is_core_metadata(elem) {
                         let text = elem.all_text();
                         let trimmed = text.trim();
                         if trimmed.len() >= 3 {
@@ -235,13 +248,23 @@ pub(super) fn harvest_input_sensitive_artifacts(bytes: &[u8]) -> (Vec<String>, V
                         }
                     }
                 });
+            } else if name == "docProps/custom.xml" {
+                walk_xml_elements(&doc.root, |elem| {
+                    if elem.name.local == "property" {
+                        let text = elem.all_text();
+                        let trimmed = text.trim();
+                        if trimmed.len() >= 3 {
+                            meta_vals.insert(trimmed.to_owned());
+                        }
+                    }
+                });
             }
         }
     } else if bytes.starts_with(b"%PDF-")
         && let Ok(surface) = weavon_pdf::extract_pdf_audit_surface(bytes)
     {
         for (key, value) in surface.info_entries {
-            if weavon::ast::is_name!(key.as_str(), "Author" | "Subject" | "Keywords")
+            if weavon::ast::is_name!(key.as_str(), "Title" | "Author" | "Subject" | "Keywords")
                 && value.trim().len() >= 3
             {
                 meta_vals.insert(value.trim().to_owned());

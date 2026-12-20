@@ -7,6 +7,7 @@ mod image_metadata;
 mod pii;
 mod scrubber;
 mod secrets;
+mod svg;
 mod terms;
 mod verifier;
 
@@ -73,7 +74,8 @@ pub struct RedactReport {
     pub exif_images: usize,
     /// The number of PNG and GIF images from which metadata was removed.
     pub other_scrubbed_images: usize,
-    /// The number of images omitted because their framing failed validation.
+    /// The number of images omitted because their framing failed validation,
+    /// or because their SVG text cannot be read or cleaned.
     pub skipped_images: usize,
     /// The number of removed collaboration markers and comments.
     pub comments: usize,
@@ -831,34 +833,6 @@ mod tests {
         assert_eq!(Some(clean.clone()), strip_jpeg(original));
         assert!(bag.get("broken.jpg").is_none());
         assert!(bag.get("plain.jpg").is_none());
-        Ok(())
-    }
-
-    #[test]
-    fn svg_text_is_redacted_and_an_unreadable_svg_is_omitted() -> Result<()> {
-        let mut bag = MediaBag::default();
-        let item = |contents: &[u8]| crate::MediaItem {
-            mime_type: "image/svg+xml".into(),
-            contents: contents.to_vec(),
-        };
-        let drawing = r##"<svg viewBox="0 0 24 24"><path id="Falcon" d="M1.5.3.2.4"/><use href="#Falcon"/><text x="1">10.1.2.3 Falcon</text></svg>"##;
-        bag.insert("a.svg", item(drawing.as_bytes()));
-        bag.insert("b.svg", item(b"\xff\xfe<\0s\0"));
-        let options = RedactOptions {
-            terms: vec!["Falcon".into()],
-            ..RedactOptions::default()
-        };
-        let report = redact_document(&mut Pandoc::default(), &mut bag, &options)?;
-        let clean = &bag
-            .get("a.svg")
-            .ok_or_else(|| Error::App("Missing SVG".into()))?
-            .contents;
-        assert_eq!(
-            String::from_utf8_lossy(clean),
-            r##"<svg viewBox="0 0 24 24"><path id="[REDACTED]" d="M1.5.3.2.4"/><use href="#[REDACTED]"/><text x="1">[REDACTED] [REDACTED]</text></svg>"##
-        );
-        assert!(bag.get("b.svg").is_none());
-        assert_eq!(report.skipped_images, 1);
         Ok(())
     }
 

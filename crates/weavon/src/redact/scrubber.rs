@@ -190,7 +190,7 @@ impl Scrubber<'_> {
         self.replace_hits(text, hits);
     }
 
-    fn replace_hits(&mut self, text: &mut Text, hits: Vec<Hit>) {
+    pub(super) fn replace_hits(&mut self, text: &mut Text, hits: Vec<Hit>) {
         if hits.is_empty() {
             return;
         }
@@ -339,7 +339,7 @@ impl Scrubber<'_> {
         *map = keep;
     }
 
-    fn scrubs_metadata(&self) -> bool {
+    pub(super) fn scrubs_metadata(&self) -> bool {
         self.options.scrub_metadata
             || matches!(
                 self.options.profile,
@@ -426,6 +426,14 @@ impl Scrubber<'_> {
                     }
                     image.contents = clean;
                 }
+            }
+            if image.mime_type == "image/svg+xml" {
+                let Some(clean) = self.svg(&image.contents) else {
+                    self.removed_media.insert(path.clone());
+                    self.report.skipped_images += 1;
+                    continue;
+                };
+                image.contents = clean;
             }
             let mut name = path.clone();
             self.text(&mut name);
@@ -666,6 +674,7 @@ impl Scrubber<'_> {
         true
     }
 }
+
 impl VisitorMut for Scrubber<'_> {
     fn inline(&mut self, inline: &mut Inline) {
         match inline {

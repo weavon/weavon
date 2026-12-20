@@ -38,8 +38,8 @@ use super::document::{
 };
 pub use docx::deep_scrub_docx;
 use docx::{
-    CP_NS, DC_NS, EP_NS, EP_STRICT_NS, OmittedParts, WML_FORBIDDEN_COMMENTS,
-    WML_FORBIDDEN_REVISIONS, decode_xml_bytes, harvest_input_sensitive_artifacts, is_ns_element,
+    DC_NS, EP_NS, EP_STRICT_NS, OmittedParts, WML_FORBIDDEN_COMMENTS, WML_FORBIDDEN_REVISIONS,
+    decode_xml_bytes, harvest_input_sensitive_artifacts, is_core_metadata, is_ns_element,
     is_wml_element,
 };
 pub use verify::{VerificationReport, verify_redacted_output};
@@ -285,8 +285,16 @@ fn redacted_bytes(
         ) {
             embed_images(doc, context);
         }
-        let writer = formats::writer_with_mode(&spec.name, mode)
-            .ok_or_else(|| Error::UnknownWriter(spec.name.clone()))?;
+        let writer = formats::writer_with_mode(&spec.name, mode).ok_or_else(|| {
+            if FormatId::from_name(&spec.name).is_none() {
+                return Error::UnknownWriter(spec.name.clone());
+            }
+            crate::opt_err(&weavon::ast::join_text!(
+                "weavon redact cannot write ",
+                spec.name,
+                ". Use -o or -t with a format such as docx, pdf, html or markdown."
+            ))
+        })?;
         let mut options = WriterOptions::default();
         options.extensions = spec.extensions_with_mode(mode)?;
         options.wrap_text = weavon::WrapOption::WrapNone;
@@ -622,6 +630,8 @@ fn report_text(
                         w.field_usize("headers", parts.headers);
                         w.field_usize("footers", parts.footers);
                         w.field_usize("custom_xml", parts.custom_xml);
+                        w.field_usize("embedded_files", parts.embedded_files);
+                        w.field_usize("svg_images", parts.svg_images);
                     });
                 });
             }
@@ -668,8 +678,12 @@ fn report_text(
         if let Some(parts) = omitted {
             let _ = write!(
                 text,
-                "\nOmitted headers {}\nOmitted footers {}\nOmitted custom XML parts {}",
-                parts.headers, parts.footers, parts.custom_xml
+                "\nOmitted headers {}\nOmitted footers {}\nOmitted custom XML parts {}\nOmitted embedded files {}\nOmitted SVG images {}",
+                parts.headers,
+                parts.footers,
+                parts.custom_xml,
+                parts.embedded_files,
+                parts.svg_images
             );
         }
         if let Some(ver) = verification {
