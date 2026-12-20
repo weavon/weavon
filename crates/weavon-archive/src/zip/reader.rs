@@ -122,7 +122,16 @@ impl<'a> Archive<'a> {
         if !entries.iter().all(|entry| seen.insert(entry.raw)) {
             return Err(ArchiveError::DuplicateNames.into());
         }
-        if let Some(entry) = entries.iter().find(|e| e.flags & FLAG_ENCRYPTED != 0) {
+        let is_encrypted = |entry: &&Entry<'_>| {
+            let start = usize::try_from(entry.header_start).unwrap_or(usize::MAX);
+            let local = bytes.get(start..).unwrap_or_default();
+            let local = match local.strip_prefix(&LOCAL_SIG.to_le_bytes()) {
+                Some([_, _, flags, ..]) => u16::from(*flags),
+                _ => 0,
+            };
+            (entry.flags | local) & FLAG_ENCRYPTED != 0
+        };
+        if let Some(entry) = entries.iter().find(is_encrypted) {
             let name = String::from_utf8_lossy(entry.raw);
             return Err(corrupt(&name, "encrypted entries are not supported").into());
         }
