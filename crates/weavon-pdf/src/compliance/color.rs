@@ -125,7 +125,11 @@ pub(super) fn scan_object_device_color(
     }
 }
 
-pub(super) fn scan_content_device_color(stream: &[u8], usage: &mut DeviceColorUsage) {
+pub(super) fn scan_content_device_color(
+    doc: &mut Document<'_>,
+    stream: &[u8],
+    usage: &mut DeviceColorUsage,
+) {
     let mut lexer = Lexer::new(stream, 0);
     lexer.max_tokens = 2_000_000;
     let mut in_inline_dict = false;
@@ -163,6 +167,7 @@ pub(super) fn scan_content_device_color(stream: &[u8], usage: &mut DeviceColorUs
             Ok(Some(_)) => prev_name = None,
             Ok(None) => break,
             Err(_) => {
+                doc.limited |= lexer.at_token_limit();
                 usage.incomplete =
                     Some("content stream color-space scan exceeded lexer limit".to_owned());
                 break;
@@ -179,7 +184,7 @@ pub(super) fn scan_device_color_spaces(doc: &mut Document<'_>, pages: &[Page]) -
 
     for (idx, page) in pages.iter().enumerate() {
         match page_content_bytes(doc, page) {
-            Ok(stream) => scan_content_device_color(&stream, &mut usage),
+            Ok(stream) => scan_content_device_color(doc, &stream, &mut usage),
             Err(reason) => {
                 usage.incomplete = Some(format!("page {}: {reason}", idx + 1));
                 return usage;
@@ -202,6 +207,7 @@ pub(super) fn scan_device_color_spaces(doc: &mut Document<'_>, pages: &[Page]) -
             return usage;
         }
         if depth > MAX_XOBJECT_DEPTH {
+            doc.limited = true;
             usage.incomplete = Some(weavon_ast::join_text!(
                 "Form XObject nesting exceeded ",
                 MAX_XOBJECT_DEPTH,
@@ -245,7 +251,7 @@ pub(super) fn scan_device_color_spaces(doc: &mut Document<'_>, pages: &[Page]) -
                     }
                     Some("Form") => {
                         match doc.decode_stream(&stream) {
-                            Ok(Ok(bytes)) => scan_content_device_color(&bytes, &mut usage),
+                            Ok(Ok(bytes)) => scan_content_device_color(doc, &bytes, &mut usage),
                             Ok(Err(msg)) => {
                                 usage.incomplete = Some(weavon_ast::join_text!(
                                     "Form XObject decode failed: ",

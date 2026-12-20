@@ -122,6 +122,7 @@ pub(super) fn check_heading_hierarchy(doc: &mut Document<'_>, catalog: &Dict) ->
     }
 
     if truncated {
+        doc.limited = true;
         return (
             false,
             weavon_ast::join_text!(
@@ -227,6 +228,7 @@ pub(super) fn check_balanced_marked_content(
                 Ok(Some(_)) => {}
                 Ok(None) => break,
                 Err(_) => {
+                    doc.limited |= lexer.at_token_limit();
                     issues.push(weavon_ast::join_text!(
                         "page ",
                         page_idx + 1,

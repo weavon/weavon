@@ -73,7 +73,10 @@ pub(super) fn scan_stream_untagged_images(
     loop {
         let token = match parser.lexer.next() {
             Ok(Some(tok)) => tok,
-            Ok(None) | Err(_) => break,
+            Ok(None) | Err(_) => {
+                doc.limited |= parser.lexer.at_token_limit();
+                break;
+            }
         };
         if in_inline_dict {
             if matches!(token, Token::Keyword(b"ID")) {
@@ -361,6 +364,7 @@ pub(super) fn check_figure_alt(
     }
 
     if truncated {
+        doc.limited = true;
         return (
             false,
             weavon_ast::join_text!(
@@ -392,6 +396,7 @@ pub(super) fn check_figure_alt(
     }
 
     if let Some(reason) = scan_state.incomplete {
+        doc.limited = true;
         return (
             false,
             weavon_ast::join_text!(reason, "; /Figure /Alt audit is incomplete."),

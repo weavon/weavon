@@ -171,6 +171,7 @@ pub(super) fn check_fonts(doc: &mut Document<'_>, pages: &[Page]) -> (bool, Stri
     }
 
     if truncated {
+        doc.limited = true;
         let msg = weavon_ast::join_text!(
             "Resource traversal exceeded ",
             MAX_RESOURCE_NODES,
