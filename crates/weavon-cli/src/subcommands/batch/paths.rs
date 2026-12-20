@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::CliResult;
+use crate::settings::{VarJson, VarValue};
 use weavon::config::{is_inline_css, names_css_file};
 use weavon::shared::IntoText as _;
 
@@ -286,20 +287,94 @@ pub(super) fn check_metadata_css(
         if key != "css" && !names_css_file(css) {
             continue;
         }
-        let local = |url| weavon::local_resource(url, CompatMode::Native);
-        let (whole, part) = (local(css), local(split_url_suffix(css).0));
-        for name in [css, whole.path().unwrap_or(css), part.path().unwrap_or(css)] {
-            for folder in std::iter::once("").chain(resource_path.iter().map(|folder| &**folder)) {
-                let path = Path::new(folder).join(name);
-                if let Ok(real) = path.canonicalize()
-                    && !asset_roots.iter().any(|root| real.starts_with(root))
-                {
-                    ensure_within_root(project_root, &path, key, css)?;
-                }
+        for path in local_candidates(css, resource_path) {
+            if let Ok(real) = path.canonicalize()
+                && !asset_roots.iter().any(|root| real.starts_with(root))
+            {
+                ensure_within_root(project_root, &path, key, css)?;
             }
         }
     }
     Ok(())
+}
+
+fn local_candidates(name: &str, resource_path: &[weavon::ast::Text]) -> Vec<PathBuf> {
+    let local = |url| weavon::local_resource(url, CompatMode::Native);
+    let (whole, part) = (local(name), local(split_url_suffix(name).0));
+    let names = [
+        name,
+        whole.path().unwrap_or(name),
+        part.path().unwrap_or(name),
+    ];
+    let mut paths: Vec<PathBuf> = names.iter().map(PathBuf::from).collect();
+    for folder in resource_path {
+        for name in names {
+            paths.push(Path::new(&**folder).join(name));
+        }
+    }
+    paths
+}
+
+/// Permits the files in `roots` and in the data folders, and the files that
+/// `--css`, `--reference-doc`, the EPUB options, `-M` and `-V` name.
+pub(super) fn writer_read_policy(
+    settings: &Settings,
+    roots: &[&Path],
+    context: &Context,
+) -> weavon::CapabilityPolicy {
+    let state = &context.state;
+    let mut policy = weavon::CapabilityPolicy::deny_all();
+    for root in roots {
+        policy.read_roots.push(root.to_string_lossy().into_owned());
+    }
+    for folder in state.user_data_dir.iter().chain(&state.data_dirs) {
+        if !folder.is_empty() {
+            policy.read_roots.push(folder.to_string());
+        }
+    }
+    let mut allow = |name: &str| {
+        for path in local_candidates(name, &state.resource_path) {
+            if path.is_file() {
+                let path = path.to_string_lossy().into_owned();
+                policy.allowed_read_files.insert(path);
+            }
+        }
+    };
+    for name in settings.css.iter().chain(&settings.epub_fonts) {
+        allow(name);
+    }
+    for name in [
+        &settings.reference_doc,
+        &settings.epub_cover_image,
+        &settings.epub_metadata,
+    ] {
+        allow(name.as_deref().unwrap_or_default());
+    }
+    for (_, value) in &settings.metadata {
+        let values = match value {
+            MetaValue::MetaList(items) => items.as_slice(),
+            value => std::slice::from_ref(value),
+        };
+        for value in values {
+            allow(&stringify_meta(value));
+        }
+    }
+    for (_, value) in &settings.variables {
+        let values = match value {
+            VarValue::Text(text) => {
+                allow(text);
+                continue;
+            }
+            VarValue::Json(VarJson::Array(items)) => items.as_slice(),
+            VarValue::Json(value) => std::slice::from_ref(value),
+        };
+        for value in values {
+            if let VarJson::String(text) = value {
+                allow(text);
+            }
+        }
+    }
+    policy
 }
 
 /// Writes `bytes` atomically via a unique sibling temp file and rename so a

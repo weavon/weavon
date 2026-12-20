@@ -21,7 +21,7 @@ pub(super) fn run_conversion_batch_inner(
     inputs: Vec<String>,
     clean_output: bool,
     force: bool,
-    css_project_root: Option<PathBuf>,
+    project_root: Option<PathBuf>,
 ) -> CliResult<i32> {
     let json = settings.native.json;
     refuse_single_output_options(&settings)?;
@@ -131,7 +131,7 @@ pub(super) fn run_conversion_batch_inner(
                 outputs.at(index),
                 &approved_output_root,
                 &allowed_asset_roots,
-                css_project_root.as_deref(),
+                project_root.as_deref(),
                 &reservations,
                 &cache,
                 optimizer.as_deref(),
@@ -346,7 +346,7 @@ fn convert_one(
     output: &str,
     approved_output_root: &Path,
     allowed_asset_roots: &[PathBuf],
-    css_project_root: Option<&Path>,
+    project_root: Option<&Path>,
     reservations: &Mutex<OutputPlanner>,
     cache: &Arc<BatchCache>,
     optimizer: Option<&AssetOptimizer>,
@@ -381,9 +381,19 @@ fn convert_one(
                 && !settings.metadata.iter().any(|(key, _)| key == css_key)
         });
     let mut post_hook = |doc: &mut Pandoc, ctx: &mut Context| -> Result<()> {
-        if let (Some(key), Some(root)) = (css_key, css_project_root) {
+        if let (Some(key), Some(root)) = (css_key, project_root) {
             let folders = &ctx.state.resource_path;
             check_metadata_css(&mut doc.meta, key, folders, root, allowed_asset_roots)?;
+        }
+        if let Some(root) = project_root
+            && !settings.sandbox
+            && !formats::is_lua_script(to)
+        {
+            let mut roots = vec![root];
+            roots.extend(allowed_asset_roots.iter().map(PathBuf::as_path));
+            let policy = writer_read_policy(settings, &roots, ctx);
+            let host = CachedHost::new(ScopedNativeHost::new(), Arc::clone(cache));
+            ctx.replace_host(Box::new(host.with_read_policy(policy)));
         }
         if html_output {
             rewrite_folder_markdown_links(doc);
@@ -403,7 +413,7 @@ fn convert_one(
         Ok(())
     };
     let post_process: Option<crate::convert::PostProcessHook<'_>> =
-        if optimizer.is_some() || html_output || css_key.is_some() {
+        if optimizer.is_some() || html_output || project_root.is_some() {
             Some(&mut post_hook)
         } else {
             None
