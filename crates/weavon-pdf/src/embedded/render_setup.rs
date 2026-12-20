@@ -478,18 +478,17 @@ pub(super) fn apply_preamble_page(
     }
 }
 
-/// Reads a style sheet from the first folder that has it: the folders of the
-/// resource path, the folder of each input file, then the working folder.
 fn read_style_sheet(path: &str, context: &mut Context) -> Option<Vec<u8>> {
-    let mut files: Vec<PathBuf> = Vec::new();
-    for folder in &context.state.resource_path {
-        files.push(Path::new(folder.as_str()).join(path));
-    }
-    let mut input = FileId(0);
-    while let Some(name) = context.source_map().file_name(input) {
-        files.push(Path::new(name).with_file_name(path));
-        input.0 += 1;
-    }
+    let working_folder = ["", "."];
+    let mut files: Vec<PathBuf> = context
+        .state
+        .resource_path
+        .iter()
+        .filter(|folder| !working_folder.contains(&folder.as_str()))
+        .map(|folder| Path::new(folder.as_str()).join(path))
+        .collect();
+    let input = context.source_map().file_name(FileId(0));
+    files.extend(input.map(|name| Path::new(name).with_file_name(path)));
     files.push(PathBuf::from(path));
     for file in &files {
         let file = file.strip_prefix(".").unwrap_or(file);
