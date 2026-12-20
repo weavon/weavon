@@ -1615,7 +1615,7 @@ def release_binary(ctx: GateContext) -> Path:
     return repo_paths.cargo_binary("weavon", "dist", root=ctx.root)
 
 
-def build_base_binary(ctx: GateContext, head: Path, folder: Path) -> Path | Result:
+def build_base_binary(ctx: GateContext, head: Path, folder: Path) -> tuple[Path, list[str]] | Result:
     saved = folder / "head"
     shutil.copy2(head, saved)
     tree = folder / "base-tree"
@@ -1623,13 +1623,14 @@ def build_base_binary(ctx: GateContext, head: Path, folder: Path) -> Path | Resu
     if code != 0:
         return failed(f"cannot check out the base {ctx.base}: {out.strip()[-300:]}")
     try:
+        default_features = size_ledger.default_features(tree)
         features = ctx.features if size_ledger.declares_feature(tree, ctx.features) else "default"
         code = build_dist(ctx, tree, features)
         if code != 0:
             return failed(f"dist build of the base {ctx.base} failed (exit {code})")
         base = folder / "base"
         shutil.copy2(head, base)
-        return base
+        return base, default_features
     finally:
         run_cmd(["git", "worktree", "remove", "--force", str(tree)], ctx)
         shutil.copy2(saved, head)
@@ -1647,10 +1648,15 @@ def check_binary_size(ctx: GateContext) -> Result:
         argv += ["--target", target]
     with tempfile.TemporaryDirectory(prefix="weavon-size-base-") as tmp:
         if ctx.base:
-            base = build_base_binary(ctx, binary, Path(tmp))
-            if isinstance(base, Result):
-                return base
-            argv += ["--base-binary", str(base)]
+            built = build_base_binary(ctx, binary, Path(tmp))
+            if isinstance(built, Result):
+                return built
+            base, base_defaults = built
+            argv += [
+                "--base-binary", str(base),
+                "--base-default-features", ",".join(base_defaults),
+                "--head-default-features", ",".join(size_ledger.default_features(ctx.root)),
+            ]
         code, _ = run_cmd(argv, ctx)
     return PASSED if code == 0 else failed(f"binary size gate failed for {binary} ({target}, {ctx.features})")
 

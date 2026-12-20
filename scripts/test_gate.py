@@ -2012,18 +2012,28 @@ class MockedCommandPlantedFaultTests(GateTestCase):
             reason = self.assertFails(gate.check_binary_size(gate.GateContext(binary=Path(tmp) / "absent")))
             self.assertIn("binary not found", reason)
 
-    def _size_repo(self, root: Path, size: int, next_feature: bool) -> None:
+    def _size_repo(self, root: Path, size: int, next_feature: bool, default: tuple[str, ...] = ("lua", "server"),
+                   exception: dict | None = None) -> None:
         for rel in ("tools/measure/size_ledger.py", "tools/measure/size_breakdown.py", "tools/measure/dist_build.py",
                     "tools/paths.py", "spec/size-budgets.json"):
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(gate.ROOT / rel, root / rel)
+        raw = json.loads((root / "spec/size-budgets.json").read_text(encoding="utf-8"))
+        raw.pop("growth_exception", None)
+        if exception is not None:
+            raw["growth_exception"] = exception
+        (root / "spec/size-budgets.json").write_text(gate.size_ledger.dump_budgets(raw), encoding="utf-8")
         (root / "Cargo.toml").write_text('[workspace.package]\nversion = "0.3.0"\n', encoding="utf-8")
         (root / "crates/weavon-cli").mkdir(parents=True, exist_ok=True)
-        features = '[features]\nnext = ["weavon/next"]\n' if next_feature else "[features]\n"
+        features = f"[features]\ndefault = {json.dumps(list(default))}\n"
+        if next_feature:
+            features += 'next = ["weavon/next"]\n'
         (root / "crates/weavon-cli/Cargo.toml").write_text(features, encoding="utf-8")
         (root / "size.txt").write_text(str(size), encoding="utf-8")
 
-    def _size_check(self, base_size: int, head_size: int, *, features: str = "default", base_next: bool = True):
+    def _size_check(self, base_size: int, head_size: int, *, features: str = "default", base_next: bool = True,
+                    base_default: tuple[str, ...] = ("lua", "server"), head_default: tuple[str, ...] = ("lua", "server"),
+                    exception: dict | None = None):
         real_run = gate.run_cmd
         builds: list[tuple[Path, list[str]]] = []
 
@@ -2044,10 +2054,10 @@ class MockedCommandPlantedFaultTests(GateTestCase):
             root.mkdir()
             git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
             subprocess.run([*git, "init", "-q"], cwd=root, check=True)
-            self._size_repo(root, base_size, base_next)
+            self._size_repo(root, base_size, base_next, base_default, exception)
             subprocess.run([*git, "add", "-A"], cwd=root, check=True)
             subprocess.run([*git, "commit", "-q", "-m", "base"], cwd=root, check=True)
-            self._size_repo(root, head_size, True)
+            self._size_repo(root, head_size, True, head_default, exception)
             subprocess.run([*git, "commit", "-q", "-am", "head"], cwd=root, check=True)
             ctx = gate.GateContext(root=root, profile="dist", base="HEAD^1", features=features)
             with mock.patch.dict(gate.os.environ, {"CARGO_TARGET_DIR": str(target_dir)}), \
@@ -2072,6 +2082,18 @@ class MockedCommandPlantedFaultTests(GateTestCase):
         result, _, head_bytes, _ = self._size_check(1_000_000, 1_016_000)
         self.assertPasses(result)
         self.assertEqual(head_bytes, 1_016_000)
+
+    def test_the_growth_exception_passes_only_its_change_of_the_default_features(self) -> None:
+        full = ("index", "lua", "office-edit", "pdf-edit", "server")
+        exception = {"from": ["lua", "server"], "to": list(full), "reason": "Edit and index by default"}
+        result, _, _, _ = self._size_check(1_000_000, 1_400_000, head_default=full, exception=exception)
+        self.assertPasses(result)
+        for base_default, head_default in ((full, full), (("lua", "server"), ("lua", "server", "index"))):
+            with self.subTest(base=base_default, head=head_default):
+                result, _, _, _ = self._size_check(
+                    1_000_000, 1_017_000, base_default=base_default, head_default=head_default, exception=exception
+                )
+                self.assertIn("binary size gate failed", self.assertFails(result))
 
     def test_a_growth_check_of_a_cross_target_binary_fails(self) -> None:
         with tempfile.TemporaryDirectory(prefix="weavon-size-gate-") as tmp:
