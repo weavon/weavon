@@ -1367,9 +1367,11 @@ class SiteSeoTests(unittest.TestCase):
             "npm install weavon",
             f"code --install-extension weavon-{version}.vsix",
             "/plugins/weavon.nvim",
+            "/plugins/vim-weavon",
         )
         for command in commands:
             self.assertIn(escape_html(command), raw, command)
+        self.assertNotIn("Plug 'weavon/weavon'", raw)
         self.assertEqual(raw.count('class="install-group"'), 3)
         chapters = re.search(r'<nav class="chapter-nav" aria-label="On this page">.*?</nav>', raw, re.DOTALL).group(0)
         self.assertEqual(re.findall(r'href="#([a-z-]+)"', chapters), ["steps", "packages", "ci", "bindings"])

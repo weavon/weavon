@@ -112,10 +112,11 @@ Add the plugin from `plugins/weavon.nvim` with lazy.nvim. It adds `:WeavonConver
 
 ## Vim
 
-Add the plugin from `plugins/vim-weavon` with vim-plug. It adds the same five commands as the Neovim plugin and shows lint findings as signs and in the quickfix list. It also adds `:WeavonPreview`, which starts the live preview server for the current file. The Neovim plugin has no preview command yet. In Vim, `g:weavon_preview_args` passes extra arguments such as `-f markdown+x_diagrams`, and `g:weavon_preview_sync` keeps the Vim cursor and window in sync with the preview. The [plugin README](../plugins/vim-weavon/README.md) has the details. PDF styling uses `g:weavon_pdf_args`, the same options that `weavon` accepts.
+Add only the `plugins/vim-weavon` folder to the runtime path with a Vim package. Do not add `weavon/weavon` with vim-plug, because vim-plug clones the whole Weavon repository into its plugin folder. The plugin adds the same five commands as the Neovim plugin and shows lint findings as signs and in the quickfix list. It also adds `:WeavonPreview`, which starts the live preview server for the current file. The Neovim plugin has no preview command yet. In Vim, `g:weavon_preview_args` passes extra arguments such as `-f markdown+x_diagrams`, and `g:weavon_preview_sync` keeps the Vim cursor and window in sync with the preview. The [plugin README](../plugins/vim-weavon/README.md) has the details. PDF styling uses `g:weavon_pdf_args`, the same options that `weavon` accepts.
 
-```vim
-Plug 'weavon/weavon', {'rtp': 'plugins/vim-weavon'}
+```sh
+mkdir -p ~/.vim/pack/weavon/start
+ln -s /path/to/weavon/plugins/vim-weavon ~/.vim/pack/weavon/start/vim-weavon
 ```
 
 ## Quarto, R Markdown and Make
