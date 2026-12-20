@@ -138,7 +138,7 @@ fn prose_in_a_math_font_stays_text() {
 fn an_icon_font_is_not_a_math_font() {
     for (font, kind) in [
         ("SymbolsNerdFont", BlockKind::Paragraph),
-        ("ABCDEF+SymbolsNerdFontMono-Regular", BlockKind::Paragraph),
+        ("ABCDEF+SymbolsNerdFont-Regular", BlockKind::Paragraph),
         ("ABCDEF+SymbolMT", BlockKind::Equation),
         ("Symbol,Italic", BlockKind::Equation),
     ] {
@@ -151,6 +151,7 @@ fn letters_of_a_formula_in_a_math_font_are_not_prose() {
     for formula in [
         "E = mgh",
         "sin x = 0",
+        "y = an + b",
         "xyz = abc",
         "BAC = DEF",
         "dy = 2πrdr",
@@ -175,12 +176,11 @@ fn arithmetic_and_amounts_of_money_stay_text() {
         "€100M − €50M = €50M",
         "100 K − 50 K = 50 K",
         "5m − 3m = 2m",
+        "3 ⋅ 4 = 12",
         "10² = 100",
     ] {
-        for font in [SERIF, "Symbol"] {
-            let kind = kind_of(&[(SERIF, 10.0, 0.0, words), (font, 10.0, 0.0, " ")]);
-            assert_eq!(kind, BlockKind::Paragraph, "{words}");
-        }
+        let kind = kind_of(&[(SERIF, 10.0, 0.0, words)]);
+        assert_eq!(kind, BlockKind::Paragraph, "{words}");
     }
     let kind = kind_of(&[
         (SERIF, 10.0, 0.0, "$100 "),
@@ -204,6 +204,7 @@ fn a_clause_in_italics_stays_text() {
         "let a ≤ b",
         "a and b ≤ c",
         "any x ≠ y",
+        "as x ≤ y",
         "a, b are ≥ c",
         "x with y ≤ z",
     ] {

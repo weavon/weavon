@@ -12,8 +12,10 @@ impl PageUnderstanding {
     /// # Errors
     ///
     /// [`weavon_core::Error::Option`] when `source` is empty or holds a
-    /// control character, because no locator can start with it.
+    /// control character, because no locator can start with it. A page
+    /// without blocks gives the same error.
     pub fn overlay_boxes(&self, source: &str) -> Result<Vec<OverlayBox>> {
+        locator(source, self.page, None)?;
         (1u32..)
             .zip(&self.blocks)
             .enumerate()

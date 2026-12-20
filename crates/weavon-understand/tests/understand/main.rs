@@ -1,5 +1,4 @@
-//! The tests of reading order, headings, tables, lists, code, equations, figures,
-//! running text, cancellation and streaming, on synthetic pages.
+//! The tests of `weavon-understand` on synthetic pages.
 
 #![allow(
     clippy::unwrap_used,
