@@ -18,6 +18,7 @@ use weavon::{
 
 use crate::convert::clipper::{ClippedPage, clip_html_article, fetch_page, validate_url};
 use crate::convert::is_http_url;
+use crate::envelope::{Facts, scan_reads};
 
 use super::args::{Arg, Args};
 use super::document::{
@@ -140,7 +141,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     }
     if let Some(facts) = envelope_facts {
         let source = (input != "-").then_some(input.as_str());
-        result = crate::envelope::wrap(&result, facts.into_meta(), source)?;
+        result = crate::envelope::wrap(&result, &facts.into_meta(), source)?;
     }
     write_output(output.as_deref(), result.as_bytes())?;
     Ok(0)
@@ -159,9 +160,10 @@ fn require_tool(program: &str) -> Result<()> {
 struct ReadDocument {
     doc: Pandoc,
     format: String,
-    envelope_facts: Option<crate::envelope::Facts>,
+    envelope_facts: Option<Facts>,
 }
 
+#[inline(never)]
 fn read_document(
     input: &str,
     load: &mut LoadOptions,
@@ -181,12 +183,7 @@ fn read_document(
             CompatMode::Native,
         );
         if page.is_html && spec.name == FormatId::Html && load.main_content {
-            let envelope_facts = envelope.then(|| {
-                crate::envelope::Facts::of_inputs([(
-                    page.bytes.as_slice(),
-                    page.final_url.as_str(),
-                )])
-            });
+            let envelope_facts = envelope.then(|| Facts::of_input(&page.bytes, &page.final_url));
             let mut options = ReaderOptions::default();
             options.native_features = true;
             options.extensions = spec.extensions_with_mode(CompatMode::Native)?;
@@ -228,8 +225,7 @@ fn read_document(
         require_tool("7z")?;
         return Err(crate::opt_err("Extract the archive with 7z first."));
     }
-    let mut envelope_facts =
-        envelope.then(|| crate::envelope::Facts::of_inputs([(bytes.as_slice(), name.as_str())]));
+    let mut envelope_facts = envelope.then(|| Facts::of_input(&bytes, &name));
     if let Some((argv, max_pages)) = ocr {
         let format = match load.from.as_deref() {
             Some(format) => format,
@@ -251,7 +247,7 @@ fn read_document(
             limits: context.limits,
             cancel: context.cancel_token().cloned(),
             host: Context::new(NativeHost.boxed()),
-            batch: Vec::new(),
+            batch: Vec::new().into_iter(),
         };
         if max_pages > 1
             && let Some(program) = ocr.argv.first()
@@ -267,7 +263,10 @@ fn read_document(
             read_pdf_with_fallback(&bytes, &options, &mut preview, Some(&mut pages))?;
             pages.0.truncate(max_pages);
             if pages.0.len() > 1 {
-                ocr.batch = ocr.batch_pages(&pages.0, &preview).unwrap_or_default();
+                ocr.batch = ocr
+                    .batch_pages(&pages.0, &preview)
+                    .unwrap_or_default()
+                    .into_iter();
             }
         }
         let mut doc = read_pdf_with_fallback(&bytes, &options, context, Some(&mut ocr))?;
@@ -287,14 +286,28 @@ fn read_document(
             envelope_facts,
         });
     }
-    let loaded = crate::envelope::scan_reads(envelope_facts.as_mut(), context, |context| {
-        load_bytes(&bytes, &name, load, context)
-    })?;
+    let (doc, format) = load_scanned(&bytes, &name, load, envelope_facts.as_mut(), context)?;
     Ok(ReadDocument {
-        doc: loaded.doc,
-        format: loaded.format,
+        doc,
+        format,
         envelope_facts,
     })
+}
+
+pub(super) fn load_scanned(
+    bytes: &[u8],
+    name: &str,
+    load: &LoadOptions,
+    facts: Option<&mut Facts>,
+    context: &mut Context,
+) -> Result<(Pandoc, String)> {
+    let mut document = Default::default();
+    scan_reads(facts, context, &mut |context| {
+        let loaded = load_bytes(bytes, name, load, context)?;
+        document = (loaded.doc, loaded.format);
+        Ok(())
+    })?;
+    Ok(document)
 }
 
 struct RemoteHost {
@@ -355,7 +368,7 @@ struct Ocr<'a> {
     limits: Limits,
     cancel: Option<CancelToken>,
     host: Context,
-    batch: Vec<String>,
+    batch: std::vec::IntoIter<String>,
 }
 
 impl Ocr<'_> {
@@ -402,7 +415,6 @@ impl Ocr<'_> {
             }
             lines.push(line.to_owned());
         }
-        lines.reverse();
         (lines.len() == pages.len()).then_some(lines)
     }
 
@@ -491,7 +503,7 @@ impl PdfPageFallback for Ocr<'_> {
             return None;
         }
         let mut context = self.context();
-        let text = if let Some(line) = self.batch.pop() {
+        let text = if let Some(line) = self.batch.next() {
             self.pages_left -= 1;
             line
         } else {

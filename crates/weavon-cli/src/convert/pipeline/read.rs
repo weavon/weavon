@@ -93,8 +93,8 @@ pub(super) fn read_document(
     let mut office_events = Vec::new();
     let mut cached = CachedSteps::default();
     let doc = if let Some(page) = clipped_page {
-        let facts = envelope_facts
-            .map(|slot| slot.insert(Facts::of_inputs([(&*page.bytes, &*page.final_url)])));
+        let facts =
+            envelope_facts.map(|slot| slot.insert(Facts::of_input(&page.bytes, &page.final_url)));
         read_sandbox_named_files(settings, context)?;
         load_translations(
             reader_language(settings).as_deref(),
@@ -110,9 +110,7 @@ pub(super) fn read_document(
                 bytes: page.bytes,
                 content_type: page.content_type,
             }];
-            scan_reads(facts, context, |context| {
-                reader.read(&from_spec.name, settings, raw, reader_options, context)
-            })?
+            read_scanned(reader, job, format, raw, reader_options, facts, context)?
         };
         if apply_east_asian {
             remove_east_asian_line_breaks(&mut parsed);
@@ -147,10 +145,12 @@ pub(super) fn read_document(
             Some(input) => vec![input],
             None => read_inputs(inputs, context)?,
         };
-        let facts = envelope_facts.map(|slot| {
-            let inputs = raw.iter().map(|item| (&*item.bytes, &*item.name));
-            slot.insert(Facts::of_inputs(inputs))
-        });
+        let mut facts = envelope_facts.map(|slot| slot.insert(Facts::new()));
+        if let Some(facts) = &mut facts {
+            for item in &raw {
+                facts.add_input(&item.bytes, &item.name);
+            }
+        }
         if needs_source_layout
             && mode.is_native()
             && let [input] = raw.as_slice()
@@ -218,9 +218,7 @@ pub(super) fn read_document(
             }
         }
         // The reader takes the input bytes, so they are freed before the writer runs.
-        let mut parsed = scan_reads(facts, context, |context| {
-            reader.read(&from_spec.name, settings, raw, reader_options, context)
-        })?;
+        let mut parsed = read_scanned(reader, job, format, raw, reader_options, facts, context)?;
         if apply_east_asian {
             remove_east_asian_line_breaks(&mut parsed);
         }
@@ -246,6 +244,24 @@ pub(super) fn read_document(
     }))
 }
 
+fn read_scanned(
+    reader: &mut InputReader,
+    job: &Job<'_>,
+    format: &FormatPlan<'_>,
+    mut raw: Vec<RawInput>,
+    options: &ReaderOptions,
+    facts: Option<&mut Facts>,
+    context: &mut Context,
+) -> Result<Pandoc> {
+    let mut doc = Pandoc::default();
+    scan_reads(facts, context, &mut |context| {
+        let raw = std::mem::take(&mut raw);
+        doc = reader.read(&format.from_spec.name, job.settings, raw, options, context)?;
+        Ok(())
+    })?;
+    Ok(doc)
+}
+
 pub(super) fn resolve_document(
     job: &Job<'_>,
     doc: &mut Pandoc,
@@ -267,7 +283,7 @@ pub(super) fn resolve_document(
         }
     }
     if native && !cached.expanded_include {
-        scan_reads(facts, context, |context| {
+        scan_reads(facts, context, &mut |context| {
             native_steps::include(doc, inputs, reader_options, settings, context)
         })?;
     }

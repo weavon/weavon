@@ -595,12 +595,12 @@ pub(crate) fn run_with(
             {
                 // Missing glyphs in the embedded PDF engine must never be
                 // silent, even in Pandoc-compat mode.
-                let missing: Vec<_> = context
-                    .diagnostics()
-                    .iter()
-                    .filter(|d| d.code == "W_PDF_GLYPH_MISSING")
-                    .cloned()
-                    .collect();
+                let mut missing = Vec::new();
+                for diagnostic in context.diagnostics() {
+                    if diagnostic.code == "W_PDF_GLYPH_MISSING" {
+                        missing.push(diagnostic.clone());
+                    }
+                }
                 if !missing.is_empty() {
                     let text = weavon::render_terminal(
                         &missing,
@@ -648,6 +648,10 @@ pub(crate) fn run_with(
     }
 }
 
+fn texts(items: &[String]) -> Vec<weavon::Text> {
+    items.iter().map(|item| item.as_str().into_text()).collect()
+}
+
 fn new_context(
     settings: &Settings,
     inputs: &[String],
@@ -670,13 +674,10 @@ fn new_context(
     context.limits.max_nesting_depth = crate::CLI_MAX_NESTING_DEPTH;
     context.state.verbosity = settings.verbosity;
     context.state.trace = settings.trace;
-    context.state.input_files = inputs.iter().map(|s| s.as_str().into_text()).collect();
+    context.state.input_files = texts(inputs);
     context.state.output_file = settings.output_file.as_deref().map(Into::into);
     context.state.user_data_dir = Some(data_dir.into_text());
-    context.state.data_dirs = crate::pandoc_data_dirs()
-        .into_iter()
-        .map(Into::into)
-        .collect();
+    context.state.data_dirs = texts(&crate::pandoc_data_dirs());
     context.state.resource_path = settings
         .resource_path
         .iter()

@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::fmt::Write as _;
 use weavon::shared::{IntoText, Sha256Hasher};
 
 use weavon::revision::Sha256Digest;
@@ -12,24 +11,32 @@ use crate::convert::Depfile;
 
 pub(crate) struct Facts {
     meta: EnvelopeMeta,
+    digest: Sha256Hasher,
     files: HashSet<String>,
 }
 
 impl Facts {
-    pub(crate) fn of_inputs<'a>(inputs: impl IntoIterator<Item = (&'a [u8], &'a str)>) -> Self {
-        let mut facts = Facts {
-            meta: EnvelopeMeta::unscanned(&[]),
+    pub(crate) fn new() -> Self {
+        let mut meta = EnvelopeMeta::unscanned(&[]);
+        meta.verdict = ShieldVerdict::Clean;
+        meta.complete = true;
+        Facts {
+            meta,
+            digest: Sha256Hasher::new(),
             files: HashSet::new(),
-        };
-        facts.meta.verdict = ShieldVerdict::Clean;
-        facts.meta.complete = true;
-        let mut digest = Sha256Hasher::new();
-        for (bytes, name) in inputs {
-            digest.update(bytes);
-            facts.add(bytes, name);
         }
-        facts.meta.source_sha256 = Sha256Digest::from_bytes(digest.finish());
+    }
+
+    #[inline(never)]
+    pub(crate) fn of_input(bytes: &[u8], name: &str) -> Self {
+        let mut facts = Facts::new();
+        facts.add_input(bytes, name);
         facts
+    }
+
+    pub(crate) fn add_input(&mut self, bytes: &[u8], name: &str) {
+        self.digest.update(bytes);
+        self.add(bytes, name);
     }
 
     fn add(&mut self, bytes: &[u8], name: &str) {
@@ -50,33 +57,34 @@ impl Facts {
         };
     }
 
-    pub(crate) fn into_meta(self) -> EnvelopeMeta {
+    pub(crate) fn into_meta(mut self) -> EnvelopeMeta {
+        self.meta.source_sha256 = Sha256Digest::from_bytes(self.digest.finish());
         self.meta
     }
 }
 
 /// The text of a file that `convert` reads can go into the document, so the
 /// facts also cover each such file.
-pub(crate) fn scan_reads<T>(
+pub(crate) fn scan_reads(
     facts: Option<&mut Facts>,
     context: &mut Context,
-    convert: impl FnOnce(&mut Context) -> Result<T>,
-) -> Result<T> {
+    convert: &mut dyn FnMut(&mut Context) -> Result<()>,
+) -> Result<()> {
     let Some(facts) = facts else {
         return convert(context);
     };
     let reads = Depfile::with_contents();
-    let converted = context.with_host_layer(|lent| reads.layer(lent), convert)?;
+    context.with_host_layer(|lent| reads.layer(lent), convert)?;
     for (name, bytes) in reads.take_contents() {
         if facts.files.insert(name.clone()) {
             facts.add(&bytes, &name);
         }
     }
-    Ok(converted)
+    Ok(())
 }
 
-pub(crate) fn wrap(text: &str, meta: EnvelopeMeta, source: Option<&str>) -> Result<String> {
-    let mut meta = meta.with_boundary_token(random_boundary_token()?);
+pub(crate) fn wrap(text: &str, meta: &EnvelopeMeta, source: Option<&str>) -> Result<String> {
+    let mut meta = meta.clone().with_boundary_token(random_boundary_token()?);
     meta.source = source.map(str::to_owned);
     let mut wrapped = UntrustedEnvelope::wrap_text(text, meta);
     wrapped.push('\n');
@@ -95,9 +103,5 @@ fn random_boundary_token() -> Result<String> {
             .into_text(),
         )
     })?;
-    let mut token = String::with_capacity(16);
-    for byte in bytes {
-        let _ = write!(token, "{byte:02x}");
-    }
-    Ok(token)
+    Ok(format!("{:016x}", u64::from_be_bytes(bytes)))
 }

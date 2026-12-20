@@ -30,7 +30,11 @@ fn record(name: &str, source: &[u8], report: &Report, timestamp: i64) -> String 
             .field_str("source", name)
             .field_str("sha256", &weavon::shared::sha256_hex(source))
             .field_i64("timestamp", timestamp);
-        report.fields(out);
+        let findings = report.findings(DiagnosticFormat::Json);
+        out.field_raw("findings", findings.as_deref().unwrap_or("[]").trim_end());
+        if let Some(audit) = report.audit(DiagnosticFormat::Json) {
+            out.field_raw("audit", audit.trim_end());
+        }
     });
     json.into_string()
 }
@@ -88,6 +92,7 @@ pub(super) fn bundle(path: &str) -> Result<&str> {
     Ok(path)
 }
 
+#[inline(never)]
 pub(super) fn write(
     path: &str,
     key: Option<&str>,
@@ -188,6 +193,7 @@ fn verify_bytes(bytes: &[u8]) -> Option<PublicKey> {
     .then_some(key)
 }
 
+#[inline(never)]
 pub(super) fn verify(path: &str, pin: Option<&str>, format: DiagnosticFormat) -> Result<i32> {
     let bytes =
         weavon::read_regular_nofollow_file(Path::new(path), Some(MAX_BUNDLE)).map_err(|e| {

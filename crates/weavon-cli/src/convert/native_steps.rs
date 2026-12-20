@@ -96,8 +96,8 @@ pub(super) fn expand(
             allow_outside_root: settings.native.allow_include_outside,
             ..ChartOptions::default()
         };
-        scan_reads(facts, context, |context| {
-            expand_charts(doc, &charts, context)
+        scan_reads(facts, context, &mut |context| {
+            expand_charts(doc, &charts, context).map(drop)
         })?;
     }
     if extensions.contains(Extension::XCrossref) {

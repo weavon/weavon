@@ -133,6 +133,7 @@ pub(crate) fn png(mut settings: Settings, mut inputs: Vec<String>) -> Result<i32
     Ok(0)
 }
 
+#[inline(never)]
 pub(super) fn check(
     mut settings: Settings,
     input: String,
