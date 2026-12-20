@@ -1,4 +1,4 @@
-use super::pdf_cases::{Page, flate_stream, hidden};
+use super::pdf_cases::{Page, binary_pdf, flate_stream, hidden};
 use super::*;
 
 /// More values than one page or one document may hold.
@@ -169,9 +169,7 @@ fn objects_that_overlap_in_an_object_stream_are_incomplete() {
             content.to_vec(),
             object_stream(&header, &body, 20_000),
         ]);
-        let start = std::time::Instant::now();
-        let report = report(&bytes, None);
-        assert!(start.elapsed().as_secs() < 20, "{label}");
+        let report = timed(label, &bytes, None);
         if label != "a string after a number" {
             assert!(!report.complete(), "{label}: {}", report.render_human());
         }
@@ -184,6 +182,88 @@ fn page_content_in_many_streams_stops_at_the_limit_of_one_stream() {
     let mut objects = vec![b"[5 0 R 6 0 R]".to_vec()];
     objects.extend([white.clone(), white]);
     let report = timed("page content", &one_page(objects), None);
+    assert!(
+        has_note(&report, "decoded streams reached the limit"),
+        "{}",
+        report.render_human()
+    );
+}
+
+#[test]
+fn images_that_do_not_decode_count_toward_the_limit() {
+    let images = 600;
+    let content: String = (0..images)
+        .map(|image| {
+            format!("q 612 0 0 792 0 0 cm /X{image} Do Q BT 3 Tr /F1 12 Tf 72 700 Td (Page) Tj ET ")
+        })
+        .collect();
+    let names: String = (0..images)
+        .map(|image| format!("/X{image} {} 0 R ", image + 5))
+        .collect();
+    let mut objects = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /XObject << {names}>> /Font << /F1 << /Type /Font /Subtype /Type1 >> >> >> >>").into_bytes(),
+        flate_stream("/Filter /FlateDecode", content.as_bytes(), 1),
+    ];
+    let mut image = flate_stream(
+        "/Type /XObject /Subtype /Image /Width 850 /Height 1100 /Filter [/FlateDecode /ASCIIHexDecode]",
+        &[b'0'; 1 << 12],
+        4,
+    );
+    let end = image.len() - b"\nendstream".len();
+    if let Some(checksum) = image.get_mut(end - 4..end) {
+        checksum.fill(0);
+    }
+    objects.extend(std::iter::repeat_n(image, images));
+    let report = timed("images", &binary_pdf(&objects), None);
+    assert!(
+        has_note(&report, "decoded streams reached the limit"),
+        "{}",
+        report.render_human()
+    );
+}
+
+#[test]
+fn names_that_the_resources_do_not_have_are_fast() {
+    let names: String = (0..60_000).map(|name| format!("/N{name} 0 ")).collect();
+    for (group, operator) in [
+        ("ColorSpace", "/x cs "),
+        ("Font", "/x 1 Tf "),
+        ("ExtGState", "/x gs "),
+        ("XObject", "/x Do "),
+    ] {
+        let resources = format!("/{group} << {names}>> ");
+        let content = hidden(&operator.repeat(120_000));
+        let page = Page {
+            resources: &resources,
+            content: &content,
+            ..Page::default()
+        };
+        timed(group, &page.bytes(), None);
+    }
+}
+
+#[test]
+fn an_image_that_needs_a_large_buffer_is_incomplete() {
+    let twice = flate_stream("", &[b'0'; 1 << 16], 64);
+    let image = flate_stream(
+        "/Type /XObject /Subtype /Image /Width 850 /Height 1100 /Filter [/FlateDecode /FlateDecode /ASCIIHexDecode]",
+        &twice[twice.iter().position(|&byte| byte == b'\x78').unwrap_or(0)..],
+        1,
+    );
+    let bytes = binary_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /XObject << /X 5 0 R >> /Font << /F1 << /Type /Font /Subtype /Type1 >> >> >> >>".to_vec(),
+        flate_stream(
+            "/Filter /FlateDecode",
+            b"q 612 0 0 792 0 0 cm /X Do Q BT 3 Tr /F1 12 Tf 72 700 Td (Page) Tj ET",
+            1,
+        ),
+        image,
+    ]);
+    let report = report(&bytes, None);
     assert!(
         has_note(&report, "decoded streams reached the limit"),
         "{}",

@@ -37,7 +37,7 @@ pub(super) fn stream(dict: &str, data: &str) -> String {
     )
 }
 
-fn binary_pdf(objects: &[Vec<u8>]) -> Vec<u8> {
+pub(super) fn binary_pdf(objects: &[Vec<u8>]) -> Vec<u8> {
     let mut out = b"%PDF-1.7\n".to_vec();
     for (index, object) in objects.iter().enumerate() {
         out.extend_from_slice(format!("{} 0 obj\n", index + 1).as_bytes());

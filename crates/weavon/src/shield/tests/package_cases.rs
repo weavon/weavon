@@ -872,6 +872,8 @@ fn docx_theme_colors_hide_text() {
         (color("auto", "background1"), String::new()),
         (color("000000", "background1"), String::new()),
         (color("auto", "light1"), String::new()),
+        (color("FFFFFF", "none"), String::new()),
+        (color("FFFFFF", "accent1"), String::new()),
         (
             color("auto", "text1") + &fill("auto", "text1"),
             String::new(),
