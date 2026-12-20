@@ -470,3 +470,33 @@ fn m2_tagged_table_spans_take_from_the_cell_budget() {
     };
     assert_eq!(table.col_specs.len(), 2000);
 }
+
+#[test]
+fn a_compliance_check_that_meets_a_limit_is_not_complete() {
+    let limits = |catalog: &str, object: String| {
+        let objects = vec![
+            format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>").into_bytes(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R >>".to_vec(),
+            object.into_bytes(),
+        ];
+        let pdf = classic_pdf(&objects, "/Root 1 0 R");
+        [ComplianceStandard::PdfA2u, ComplianceStandard::PdfUa1].map(|standard| {
+            let report = check_pdf_compliance(&pdf, standard);
+            let check = report.checks.iter().find(|check| check.id == "pdf.limits");
+            if let Some(check) = check {
+                assert!(!report.passed && !check.passed);
+                assert!(check.message.contains("not complete"), "{}", check.message);
+            }
+            check.is_some()
+        })
+    };
+
+    let small = "<< /S /GoTo >>".to_owned();
+    assert_eq!(limits("/OpenAction 4 0 R", small), [false, false]);
+    let large = format!("[ {} ]", "() ".repeat(2 << 20));
+    let catalog = "/OpenAction 4 0 R /StructTreeRoot << /K 4 0 R >>";
+    assert_eq!(limits(catalog, large), [true, true]);
+    let many = format!("[ {} ]", "null ".repeat(200_000));
+    assert_eq!(limits(catalog, many), [true, false]);
+}

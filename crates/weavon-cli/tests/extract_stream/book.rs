@@ -4,7 +4,7 @@ pub(crate) fn pdf(pages: usize) -> Vec<u8> {
     file(&objects(pages))
 }
 
-fn objects(pages: usize) -> Vec<String> {
+pub(crate) fn objects(pages: usize) -> Vec<String> {
     let mut objects = vec![
         "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
         String::new(),

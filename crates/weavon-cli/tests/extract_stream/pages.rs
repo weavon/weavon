@@ -5,7 +5,7 @@ use std::process::Stdio;
 use serde_json::Value;
 
 use super::Work;
-use super::book::pdf;
+use super::book::{file, objects, pdf};
 
 #[path = "../../../weavon-pages/tests/pages/xml.rs"]
 mod xml;
@@ -89,6 +89,16 @@ fn text(value: &Value) -> String {
 
 fn edges(record: &Value) -> [f64; 4] {
     ["l", "t", "r", "b"].map(|edge| record["bbox"][edge].as_f64().expect("a coordinate"))
+}
+
+fn turned(pages: usize, degrees: u32) -> Vec<u8> {
+    let boxes = "/MediaBox [0 0 612 792]";
+    let turn = format!("{boxes} /Rotate {degrees}");
+    let objects: Vec<String> = objects(pages)
+        .iter()
+        .map(|object| object.replace(boxes, &turn))
+        .collect();
+    file(&objects)
 }
 
 #[test]
@@ -390,6 +400,38 @@ fn a_folder_gets_one_drawing_for_each_page_with_the_boxes_of_the_records() {
         assert_draws(&svg, page, &of_page(&records, page));
     }
     assert_eq!(fs::read_dir(work.0.join("some/other")).unwrap().count(), 2);
+}
+
+#[test]
+fn a_page_turn_moves_the_boxes_and_the_drawings_and_keeps_the_blocks() {
+    let level = Work::book(4).records(&[]);
+    let (width, height) = (612.0, 792.0);
+    for degrees in [90, 180, 270] {
+        let work = Work::new();
+        fs::write(work.0.join("book.pdf"), turned(4, degrees)).unwrap();
+
+        let records = work.records(&["--overlay", "boxes"]);
+
+        for page in 1..=4 {
+            let (blocks, expected) = (of_page(&records, page), of_page(&level, page));
+            assert_eq!(blocks.len(), expected.len(), "{degrees}");
+            for (block, level) in blocks.iter().zip(&expected) {
+                assert_eq!(block["element_type"], level["element_type"]);
+                assert_eq!(block["block"], level["block"]);
+                let [l, t, r, b] = edges(level);
+                let shown = match degrees {
+                    90 => [height - b, l, height - t, r],
+                    180 => [width - r, height - b, width - l, height - t],
+                    _ => [t, width - r, b, width - l],
+                };
+                for (edge, shown) in edges(block).into_iter().zip(shown) {
+                    assert!((edge - shown).abs() < 0.02, "{degrees} {block} {level}");
+                }
+            }
+            let svg = work.svg(&format!("boxes/page-{page}.svg"));
+            assert_draws(&svg, page, &blocks);
+        }
+    }
 }
 
 #[test]

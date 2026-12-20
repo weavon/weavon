@@ -1963,3 +1963,25 @@ fn a_chapter_style_sheet_is_relative_to_the_project_from_each_folder() {
         }
     }
 }
+
+#[test]
+fn each_file_of_a_build_uses_the_style_sheet_in_its_own_folder() {
+    let work = Work::new("pdf-css-folder");
+    work.write("a.md", "# A\n");
+    work.write("sub/b.md", "---\npdf-css: s.css\n---\n\n# B\n");
+    work.write("sub/s.css", "@page { size: A5 }");
+    let args = "build a.md sub/b.md --force --no-cache -t pdf";
+    let run = run_in(&work.0, &args.split(' ').collect::<Vec<_>>());
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(
+        !run.stderr.contains("W_PDF_CSS_UNAVAILABLE"),
+        "{}",
+        run.stderr
+    );
+    let is_a5 = |name: &str| {
+        let pdf = std::fs::read(work.path(name)).expect("read the PDF");
+        String::from_utf8_lossy(&pdf).contains("/MediaBox [0 0 419.")
+    };
+    assert!(is_a5("dist/sub/b.pdf"));
+    assert!(!is_a5("dist/a.pdf"));
+}

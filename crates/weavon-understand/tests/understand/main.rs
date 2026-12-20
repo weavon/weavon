@@ -13,6 +13,7 @@ mod equations;
 mod headings;
 mod lists;
 mod records;
+mod rotated;
 mod streaming;
 mod sums;
 mod tables;
