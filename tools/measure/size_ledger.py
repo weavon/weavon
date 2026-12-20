@@ -49,6 +49,7 @@ import size_breakdown  # noqa: E402
 
 BUDGETS = Path("spec/size-budgets.json")
 FEATURE_SETS = ("default", "next")
+FEATURE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_+.-]*")
 PROBE_KINDS = ("step", "core", "outside")
 
 
@@ -128,17 +129,21 @@ def _int(value: object, where: str) -> int:
     return value
 
 
+def feature_list(names: object, where: str) -> tuple[str, ...]:
+    if not isinstance(names, list) or not all(isinstance(name, str) and FEATURE_NAME.fullmatch(name) for name in names):
+        raise BudgetError(f"{where} must be a list of feature names")
+    repeated = sorted({name for name in names if names.count(name) > 1})
+    if repeated:
+        raise BudgetError(f"{where} names the feature {repeated[0]!r} twice")
+    return tuple(sorted(names))
+
+
 def parse_growth_exception(raw: object) -> GrowthException | None:
     if raw is None:
         return None
     if not isinstance(raw, dict) or sorted(raw) != ["from", "reason", "to"]:
         raise BudgetError("growth_exception must have the keys from, to and reason")
-    lists = []
-    for key in ("from", "to"):
-        names = raw[key]
-        if not isinstance(names, list) or not all(isinstance(name, str) and name for name in names):
-            raise BudgetError(f"growth_exception.{key} must be a list of feature names")
-        lists.append(tuple(sorted(names)))
+    lists = [feature_list(raw[key], f"growth_exception.{key}") for key in ("from", "to")]
     if lists[0] == lists[1]:
         raise BudgetError("growth_exception.from and growth_exception.to must be different")
     if not isinstance(raw["reason"], str) or not raw["reason"]:
@@ -468,7 +473,13 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("give --base-default-features and --head-default-features together, with --base-binary")
     default_change = None
     if args.base_default_features is not None:
-        default_change = tuple(tuple(sorted(name for name in names.split(",") if name)) for names in default_lists)
+        try:
+            default_change = tuple(
+                feature_list(names.split(",") if names else [], option)
+                for names, option in zip(default_lists, ("--base-default-features", "--head-default-features"))
+            )
+        except BudgetError as error:
+            parser.error(str(error))
 
     try:
         raw = json.loads((args.root / BUDGETS).read_text(encoding="utf-8"))
