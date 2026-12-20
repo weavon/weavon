@@ -1814,3 +1814,59 @@ fn a_book_takes_images_only_from_the_project() {
     assert!(epub_holds(&book, b"GIF89a inside"), "{}", run.stderr);
     assert!(!epub_holds(&book, b"GIF89a outside"), "{}", run.stderr);
 }
+
+#[test]
+fn a_chapter_style_sheet_is_relative_to_the_project_from_each_folder() {
+    let work = Work::new("front-matter-css-folder");
+    let parent = work.path("");
+    let outside = "p { color: teal; }\n";
+    work.write("outside.css", outside);
+    work.write(
+        "proj/theme.css",
+        "@page { size: a5; } p { color: magenta; }\n",
+    );
+    for (key, target) in [("pdf-css", "pdf"), ("css", "epub")] {
+        work.write(
+            "proj/weavon.yaml",
+            format!("title: Book\nchapters: [ch1.md]\ntargets: [{target}]\n"),
+        );
+        let trust = run_in(&work.path("proj"), &["trust"]);
+        assert_eq!(trust.code, 0, "{}", trust.stderr);
+        let output = work.path(&format!("proj/dist/ch1.{target}"));
+        let build = |value: &str| {
+            let _ = std::fs::remove_file(&output);
+            work.write(
+                "proj/ch1.md",
+                format!("---\n{key}: {value:?}\n---\n\n# Chapter One\n\nBody.\n"),
+            );
+            let args = "build --force --no-cache --config proj/weavon.yaml";
+            run_in(&parent, &args.split(' ').collect::<Vec<_>>())
+        };
+        for other_theme in [false, true] {
+            if other_theme {
+                work.write("theme.css", outside);
+            }
+            for value in ["theme.css", "proj/theme.css"] {
+                let run = build(value);
+                assert_eq!(run.code, 0, "{key} {value}: {}", run.stderr);
+                let styled = match target {
+                    "epub" => epub_holds(&output, b"magenta"),
+                    _ => String::from_utf8_lossy(&std::fs::read(&output).expect("read the PDF"))
+                        .contains("/MediaBox [0 0 419."),
+                };
+                assert!(styled, "{key} {value}: {}", run.stderr);
+            }
+        }
+        std::fs::remove_file(work.path("theme.css")).expect("remove the style sheet");
+        for value in ["../outside.css", "%2e%2e/outside.css", "outside.css"] {
+            let run = build(value);
+            assert_eq!(run.code, 6, "{key} {value}: {}", run.stderr);
+            assert!(
+                run.stderr.contains("resolves outside allowed root"),
+                "{key} {value}: {}",
+                run.stderr
+            );
+            assert!(!output.exists(), "{key} {value}");
+        }
+    }
+}

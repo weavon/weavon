@@ -620,6 +620,18 @@ mod tests {
     }
 
     #[test]
+    fn a_data_uri_scheme_has_no_letter_case() {
+        for input in ["data:image/gif;base64,YWJj", "DATA:IMAGE/GIF;base64,YWJj"] {
+            assert_eq!(
+                decode_data_uri(input, 3),
+                Some(("image/gif".into(), b"abc".to_vec())),
+                "{input}"
+            );
+        }
+        assert_eq!(decode_data_uri("dat\u{e9}:,a", 3), None);
+    }
+
+    #[test]
     fn media_keys_use_a_path_or_a_hash_with_the_preferred_extension() {
         let empty_hash = "da39a3ee5e6b4b0d3255bfef95601890afd80709";
         assert_eq!(

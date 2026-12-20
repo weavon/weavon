@@ -6,6 +6,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
+use weavon_archive::media::base64_encode;
 use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};
 
 struct Work(PathBuf);
@@ -262,4 +263,194 @@ fn an_image_that_redaction_cannot_check_is_named_and_does_not_pass_verify() {
         let stderr = verify(output, 0);
         assert!(!stderr.contains("cannot check"), "{stderr}");
     }
+}
+
+const CLEAN_GIF: &[u8] = b"GIF89a\x01\x00\x01\x00\x00\x00\x00\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00\x3b";
+const TIFF: &[u8] = b"II*\x00\x08\x00\x00\x00 FALCON";
+
+fn svg_base64(content: &str) -> String {
+    let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="9">{content}</svg>"#);
+    base64_encode(svg.as_bytes())
+}
+
+impl Work {
+    fn verify_markup(&self, markup: &str, code: i32) -> String {
+        fs::write(self.0.join("page.md"), format!("Text.\n\n{markup}\n")).unwrap();
+        let mut report = String::new();
+        for output in ["page.out.html", "page.out.md"] {
+            let _ = fs::remove_file(self.0.join(output));
+            let args = [
+                "page.md", "--term", "FALCON", "--verify", "--report", "json", "-o", output,
+            ];
+            let out = self.redact(&args);
+            report = String::from_utf8(out.stdout).unwrap();
+            assert_eq!(out.status.code(), Some(code), "{markup}: {report}");
+            assert_eq!(self.0.join(output).exists(), code == 0, "{markup}");
+        }
+        report
+    }
+}
+
+#[test]
+fn verify_reads_the_bytes_of_a_data_uri_and_not_its_media_type() {
+    let work = Work::new("uri-bytes");
+    let png =
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0atEXtA\x00FALCON!!\x00\x00\x00\x00\x00\x00\x00\x00IEND\xae\x42\x60\x82";
+    let jpeg = b"\xff\xd8\xff\xe1\x00\x0eExif\x00\x00FALCON\xff\xd9";
+    for (bytes, category) in [
+        (&png[..], "IMAGE_METADATA"),
+        (&jpeg[..], "IMAGE_METADATA"),
+        (TIFF, "AUDIT_INCOMPLETE"),
+        (b"<html/>", "AUDIT_INCOMPLETE"),
+    ] {
+        let uri = format!("data:image/svg+xml;base64,{}", base64_encode(bytes));
+        let report = work.verify_markup(&format!(r#"<img src="{uri}" />"#), 1);
+        assert!(report.contains(category), "{report}");
+    }
+    let gif = base64_encode(CLEAN_GIF);
+    for uri in [
+        format!("data:image/svg+xml;base64,{gif}"),
+        format!("data:image/svg+xml;base64,{}", svg_base64("<g/>")),
+        "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E".to_owned(),
+    ] {
+        work.verify_markup(&format!(r#"<img src="{uri}" />"#), 0);
+    }
+    let percent: String = CLEAN_GIF.iter().map(|b| format!("%{b:02X}")).collect();
+    let tiff = base64_encode(TIFF);
+    for first in [
+        format!("data:image/gif;base64,{gif}"),
+        format!("data:image/gif,{percent}"),
+        "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'/%3E".to_owned(),
+    ] {
+        for (second, code) in [(&gif, 0), (&tiff, 1)] {
+            let list = format!("{first} 1x, data:image/gif;base64,{second} 2x");
+            work.verify_markup(&format!(r#"<img srcset="{list}" />"#), code);
+        }
+    }
+}
+
+#[test]
+fn verify_reads_the_text_and_the_images_of_an_svg_data_uri() {
+    let work = Work::new("uri-svg");
+    let nest = |inner: &str, levels: usize| {
+        (0..levels).fold(inner.to_owned(), |uri, _| {
+            let content = format!(r#"<image href="{uri}"/>"#);
+            format!("data:image/svg+xml;base64,{}", svg_base64(&content))
+        })
+    };
+    let img = |uri: &str| format!(r#"<img src="{uri}" />"#);
+    for content in [
+        "<text>FALCON</text>",
+        "<text>FAL<tspan>CON</tspan></text>",
+        "<!-- FALCON -->",
+        r#"<path d="FALCON"/>"#,
+        "<?note FALCON?>",
+    ] {
+        let uri = format!("data:image/svg+xml;base64,{}", svg_base64(content));
+        work.verify_markup(&img(&uri), 1);
+        work.verify_markup(&img(&nest(&uri, 2)), 1);
+    }
+    let tiff = format!("data:image/tiff;base64,{}", base64_encode(TIFF));
+    let gif = format!("data:image/gif;base64,{}", base64_encode(CLEAN_GIF));
+    for levels in [1, 3] {
+        let report = work.verify_markup(&img(&nest(&tiff, levels)), 1);
+        assert!(report.contains("AUDIT_INCOMPLETE"), "{report}");
+        work.verify_markup(&img(&nest(&gif, levels)), 0);
+    }
+    let report = work.verify_markup(&img(&nest(&gif, 8)), 1);
+    assert!(report.contains("AUDIT_INCOMPLETE"), "{report}");
+
+    let drawing = r#"<g transform="matrix(1.5.3.2.4.1)"><path d="M 1.5.3.2"/><polygon points="555 123 4567"/></g>"#;
+    let uri = format!("data:image/svg+xml;base64,{}", svg_base64(drawing));
+    work.verify_markup(&img(&uri), 0);
+}
+
+#[test]
+fn verify_finds_each_spelling_of_an_image_data_uri() {
+    let work = Work::new("uri-spelling");
+    let gif = base64_encode(CLEAN_GIF);
+    let tiff = base64_encode(TIFF);
+    for start in [
+        "data:image/tiff;base64,",
+        "DATA:image/tiff;base64,",
+        "Data:IMAGE/TIFF;base64,",
+        "data:image/tiff;BASE64,",
+        "data:image/tiff;name=a;Base64,",
+        "data:image/tiff; base64 ,",
+        " data: image/tiff;base64,",
+        "&#100;ata:image/tiff;base64,",
+    ] {
+        let markup = |data: &str| format!(r#"<img src="{start}{data}" />"#);
+        let report = work.verify_markup(&markup(&tiff), 1);
+        assert!(report.contains("AUDIT_INCOMPLETE"), "{start}: {report}");
+        work.verify_markup(&markup(&gif), 0);
+    }
+    let report = work.verify_markup(r#"<img src="data:image/tiff;base64,SUkqAAgAAAA*" />"#, 1);
+    assert!(report.contains("AUDIT_INCOMPLETE"), "{report}");
+    work.verify_markup("The prefix `data:image/` starts an image.", 0);
+}
+
+#[test]
+fn a_docx_names_the_parts_that_it_omits_in_each_letter_case() {
+    let work = Work::new("omitted-case");
+    work.docx(
+        "in.docx",
+        &[
+            ("word/Header1.xml", "<h/>"),
+            ("word/Footer1.xml", "<f/>"),
+            ("customXML/item1.xml", "<c/>"),
+            ("word/Charts/chart1.xml", "<c/>"),
+            ("word/Charts/_Rels/chart1.xml.rels", "<r/>"),
+            ("word/Diagrams/data1.xml", "<d/>"),
+            ("word/VBAProject.bin", "FALCON"),
+            ("word/activeX/activeX1.xml", "<a/>"),
+            ("word/activeX/_rels/activeX1.xml.rels", "<r/>"),
+            ("word/Embeddings/secret.xlsx", "FALCON"),
+            ("word/Media/pic.SVG", "<svg/>"),
+            ("docProps/thumbnail.jpeg", "FALCON"),
+        ],
+    );
+    let out = work.redact(&["in.docx", "--dry-run", "--report", "json"]);
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        report["omitted_parts"],
+        serde_json::json!({
+            "headers": 1, "footers": 1, "custom_xml": 1, "charts": 1, "smartart": 1,
+            "macros": 2, "embedded_files": 1, "svg_images": 1, "thumbnails": 1,
+        }),
+        "{report}"
+    );
+
+    let mut zip = ArchiveWriter::new();
+    for (part, text) in DOCX_PARTS {
+        let part = part.replace("media/used.svg", "Media/used.SVG");
+        let text = text.replace("media/used.svg", "Media/used.SVG");
+        zip.write_deflated(&part, text.as_bytes()).unwrap();
+    }
+    fs::write(work.0.join("used.docx"), zip.finish().unwrap()).unwrap();
+    let out = work.redact(&["used.docx", "--dry-run", "--report", "json"]);
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["counts"], serde_json::json!({}), "{report}");
+    assert_eq!(report["omitted_parts"]["svg_images"], 0, "{report}");
+}
+
+#[test]
+fn the_json_report_warns_about_images_that_redaction_cannot_check() {
+    let work = Work::new("json-warning");
+    let report = |image: &[u8]| -> serde_json::Value {
+        let mut zip = ArchiveWriter::new();
+        for (part, text) in &DOCX_PARTS[..3] {
+            let text = text.replace("media/used.svg", "media/a.tiff");
+            zip.write_deflated(part, text.as_bytes()).unwrap();
+        }
+        zip.write_deflated("word/media/a.tiff", image).unwrap();
+        fs::write(work.0.join("in.docx"), zip.finish().unwrap()).unwrap();
+        let out = work.redact(&["in.docx", "--dry-run", "--report", "json"]);
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    let unchecked = report(TIFF);
+    assert_eq!(unchecked["unchecked_images"], 1, "{unchecked}");
+    let warning = unchecked["warning"].as_str().expect("a warning");
+    assert!(warning.contains("cannot check 1 image(s)"), "{warning}");
+    assert_eq!(report(CLEAN_GIF).get("warning"), None);
 }
