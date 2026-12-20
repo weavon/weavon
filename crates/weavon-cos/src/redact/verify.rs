@@ -16,7 +16,7 @@ use crate::page_edit::{content_refs, join_content};
 use crate::pages::Page;
 use crate::redact::pattern::{self, Pattern};
 use crate::redact::walk::{Fonts, Glyph, Mark, reading_order, walk};
-use crate::redact::{RedactTarget, cmap_text, glyph_data, image_text};
+use crate::redact::{GlyphData, RedactTarget, cmap_text, glyph_data, image_text};
 use crate::repair;
 use crate::stream::{self, Codec};
 use crate::text;
@@ -43,7 +43,8 @@ pub struct RedactionReport {
     /// reference, or with a reference as its `/Length`, is also here when
     /// the newest trailer does not reach it. Content that shows text is
     /// also here when the newest trailer does not reach it and no revision
-    /// draws it, because the check cannot find its fonts.
+    /// draws it, because the check cannot find its fonts. The catalog of an
+    /// earlier revision is here when its page tree does not parse.
     pub unchecked: Vec<ObjRef>,
 }
 
@@ -67,9 +68,11 @@ pub enum LeakPlace {
         offset: u64,
     },
     /// A string or a name of an object, in any revision or object stream.
+    /// The trailer counts as a part of the catalog.
     Object(ObjRef),
     /// The decoded data of a stream, in any revision, or the text that the
-    /// stream shows on a page of an earlier revision.
+    /// stream shows on a page of an earlier revision, in a tiling pattern
+    /// or in a soft mask.
     Stream(ObjRef),
     /// The text that a page of the newest revision shows, with its forms
     /// and its annotations.
@@ -155,11 +158,11 @@ pub fn verify_redaction(
         leaks: BTreeSet::new(),
         unchecked: BTreeSet::new(),
         reachable: None,
-        glyph_data: BTreeSet::new(),
+        glyph_data: GlyphData::default(),
         fonts: Fonts::default(),
         page: 0,
         earlier: false,
-        newest: BTreeSet::new(),
+        newest: BTreeMap::new(),
         walked: BTreeSet::new(),
     };
     let doc = CosDoc::open(source, limits)?;
@@ -175,10 +178,24 @@ pub fn verify_redaction(
             headers.push((r, offset));
             Ok(())
         })?;
+        for revision in doc.revisions() {
+            let r = revision
+                .trailer
+                .get_ref(b"Root")
+                .unwrap_or(ObjRef::new(0, 0));
+            check.object(r, &Object::Dict(revision.trailer.clone()));
+        }
+        let mut current_end = 0;
         for (r, offset) in headers {
+            let attached = offset < current_end;
             match skip_damage(doc.object_at(offset))? {
                 Some((r, Indirect::Object(object))) => check.object(r, &object),
-                Some((r, Indirect::Stream(stream))) => check.stream(&doc, r, offset, &stream)?,
+                Some((r, Indirect::Stream(stream))) => {
+                    if doc.is_current(r, offset) {
+                        current_end = current_end.max(stream.data_offset + stream.data_len);
+                    }
+                    check.stream(&doc, r, offset, &stream, attached)?;
+                }
                 None => {
                     check.unchecked.insert(r);
                 }
@@ -233,12 +250,11 @@ struct Check<'p> {
     leaks: BTreeSet<RedactionLeak>,
     unchecked: BTreeSet<ObjRef>,
     reachable: Option<BTreeSet<ObjRef>>,
-    glyph_data: BTreeSet<ObjRef>,
+    glyph_data: GlyphData,
     fonts: Fonts,
     page: usize,
     earlier: bool,
-    newest: BTreeSet<ObjRef>,
-    /// The data offsets of the content that a page of a revision draws.
+    newest: BTreeMap<ObjRef, Option<Object>>,
     walked: BTreeSet<u64>,
 }
 
@@ -303,6 +319,7 @@ impl Check<'_> {
         r: ObjRef,
         offset: u64,
         stream: &StreamRef,
+        attached: bool,
     ) -> Result<()> {
         self.object(r, &Object::Dict(stream.dict.clone()));
         let mut refs = Vec::new();
@@ -313,24 +330,33 @@ impl Check<'_> {
         }
         let current = doc.is_current(r, offset);
         let length = current && matches!(stream.dict.get(b"Length"), Some(Object::Ref(_)));
-        if (!refs.is_empty() || length) && !(current && self.reachable(doc)?.contains(&r)) {
+        let live = current && self.reachable(doc)?.contains(&r);
+        if (!refs.is_empty() || length) && !live {
             self.unchecked.insert(r);
             return Ok(());
         }
-        if current && self.glyph_data(doc)?.contains(&r) {
+        if live && self.glyph_data.programs.contains(&r) {
             return Ok(());
         }
+        let is_map = live && self.glyph_data.maps.contains(&r);
         let Some((data, codec)) = readable(doc.decode_to_codec(stream))? else {
             self.unchecked.insert(r);
             return Ok(());
         };
-        self.data(r, &data, &codec);
+        self.data(r, &data, &codec, is_map);
         if codec.is_empty()
+            && !attached
             && !self.walked.contains(&stream.data_offset)
-            && !(current && self.reachable(doc)?.contains(&r))
-            && shows_text(&data, doc.limits())?
+            && content::shows_text(&data, doc.limits())?
         {
-            self.unchecked.insert(r);
+            let overlay = Overlay::new(doc);
+            match overlay.dict(stream.dict.get(b"Resources"))? {
+                Some(resources) if live => self.alone(&overlay, r, &data, &resources)?,
+                _ if !live || stream.dict.has_name(b"Subtype", b"Form") => {
+                    self.unchecked.insert(r);
+                }
+                _ => {}
+            }
         }
         if stream.dict.has_name(b"Type", b"ObjStm") {
             let Some(objstm) = skip_damage(ObjStm::parse(
@@ -356,9 +382,9 @@ impl Check<'_> {
         Ok(())
     }
 
-    fn data(&mut self, r: ObjRef, data: &[u8], codec: &Codec) {
+    fn data(&mut self, r: ObjRef, data: &[u8], codec: &Codec, is_map: bool) {
         let parts = image_text(codec, data);
-        let holds = match cmap_text::is_cmap(data) {
+        let holds = match is_map {
             true => cmap_text::holds,
             false => pattern::in_bytes,
         };
@@ -391,11 +417,6 @@ impl Check<'_> {
         Ok(self.reachable.get_or_insert_default())
     }
 
-    fn glyph_data(&mut self, doc: &CosDoc<'_>) -> Result<&BTreeSet<ObjRef>> {
-        self.reachable(doc)?;
-        Ok(&self.glyph_data)
-    }
-
     fn pages(&mut self, doc: &CosDoc<'_>) -> Result<()> {
         let overlay = Overlay::new(doc);
         let pages = doc.pages()?;
@@ -412,36 +433,47 @@ impl Check<'_> {
             self.page = index + 1;
             let areas = self.areas.remove(&self.page).unwrap_or_default();
             self.page_content(&overlay, page, &areas)?;
-            self.newest.insert(page.r);
+            self.newest
+                .insert(page.r, page.inherited(b"Resources").cloned());
         }
         Ok(())
     }
 
-    /// Reads the text of each page that is not the same in the newest
-    /// revision or in the revision before it. A reader can go back to an earlier revision (ISO 32000-1,
-    /// 7.5.6), and a composite font hides the text from a search of the
-    /// decoded data.
+    /// A reader can go back to an earlier revision (ISO 32000-1, 7.5.6), and
+    /// a composite font hides the text from a search of the decoded data.
     fn earlier_pages(&mut self, doc: &CosDoc<'_>) -> Result<()> {
         self.earlier = true;
-        let mut before = BTreeSet::new();
+        let mut before = BTreeMap::new();
         doc.earlier_revisions(|old, changed| {
             let newest = |num: u32| doc.xref_entry(num) != old.xref_entry(num);
             let mut since_newest = Closure::new(old, &newest);
             let revised = |num: u32| changed.contains(&num);
             let mut since_before = Closure::new(old, &revised);
             self.fonts = Fonts::default();
-            let mut pages = BTreeSet::new();
-            for page in skip_damage(old.pages())?.unwrap_or_default() {
-                let same = (self.newest.contains(&page.r) && !since_newest.page_changed(&page)?)
-                    || (before.contains(&page.r) && !since_before.page_changed(&page)?);
+            let mut pages = BTreeMap::new();
+            let Some(tree) = skip_damage(old.pages())? else {
+                // The first part of a linearized file has no catalog.
+                if skip_damage(old.catalog())?.is_some() {
+                    self.unchecked.extend(old.root());
+                }
+                return Ok(());
+            };
+            for page in tree {
+                let inherited = page.inherited(b"Resources").cloned();
+                let same = (self.newest.get(&page.r) == Some(&inherited)
+                    && !since_newest.page_changed(&page)?)
+                    || (before.get(&page.r) == Some(&inherited)
+                        && !since_before.page_changed(&page)?);
                 if !same {
                     skip_damage(self.page_content(&Overlay::new(old), &page, &[]))?;
                 }
-                pages.insert(page.r);
+                pages.insert(page.r, inherited);
             }
             before = pages;
             Ok(())
-        })
+        })?;
+        self.fonts = Fonts::default();
+        Ok(())
     }
 
     fn page_content(
@@ -499,18 +531,23 @@ impl Check<'_> {
                     let resources = overlay
                         .dict(stream.dict.get(b"Resources"))?
                         .unwrap_or_default();
-                    let shown = self.glyphs(
-                        overlay,
-                        &data,
-                        &[r],
-                        &resources,
-                        Matrix::IDENTITY,
-                        &mut vec![r],
-                    )?;
-                    self.page_text(&shown.glyphs, &[r]);
+                    self.alone(overlay, r, &data, &resources)?;
                 }
             }
         }
+        Ok(())
+    }
+
+    fn alone(
+        &mut self,
+        overlay: &Overlay<'_, '_>,
+        r: ObjRef,
+        data: &[u8],
+        resources: &Dict,
+    ) -> Result<()> {
+        let stack = &mut vec![r];
+        let shown = self.glyphs(overlay, data, &[r], resources, Matrix::IDENTITY, stack)?;
+        self.page_text(&shown.glyphs, &[r]);
         Ok(())
     }
 
@@ -626,8 +663,6 @@ impl Check<'_> {
         })
     }
 
-    /// Reads the comments of each inline image whose codec is behind another
-    /// filter. A search of the content does not find them.
     fn inline_images(
         &mut self,
         items: &[Item],
@@ -648,7 +683,8 @@ impl Check<'_> {
                 }
             }
             let direct = &mut |value: &Object| Ok(value.clone());
-            let Some((steps, codec)) = skip_damage(stream::split_chain(&filters, 0, direct))?
+            let Some((steps, codec)) =
+                skip_damage(stream::split_at_image_codec(&filters, 0, direct))?
             else {
                 continue;
             };
@@ -658,7 +694,7 @@ impl Check<'_> {
             let source = SliceSource(data.as_slice());
             let decoded = stream::decode_data(&source, 0, data.len() as u64, &steps, limits);
             match readable(decoded)? {
-                Some(data) => self.data(r, &data, &codec),
+                Some(data) => self.data(r, &data, &codec, false),
                 None => {
                     self.unchecked.insert(r);
                 }
@@ -687,8 +723,6 @@ impl Check<'_> {
     }
 }
 
-/// Returns `None` for data that the crate cannot decode, also when the data
-/// passes a limit.
 fn readable<T>(result: Result<T>) -> Result<Option<T>> {
     match result {
         Ok(value) => Ok(Some(value)),
@@ -697,20 +731,6 @@ fn readable<T>(result: Result<T>) -> Result<Option<T>> {
     }
 }
 
-/// Tells whether `data` is content with an operator that shows text (ISO
-/// 32000-1, Table 109).
-fn shows_text(data: &[u8], limits: &CosLimits) -> Result<bool> {
-    if !data.windows(2).any(|pair| pair == b"BT") {
-        return Ok(false);
-    }
-    let items = readable(content::parse(data, limits))?.unwrap_or_default();
-    Ok(items.iter().any(|item| {
-        matches!(item, Item::Op { operator, .. }
-            if matches!(operator.as_slice(), b"Tj" | b"TJ" | b"'" | b"\""))
-    }))
-}
-
-/// Finds the objects that a page shows and that another revision changed.
 struct Closure<'c, 's> {
     doc: &'c CosDoc<'s>,
     changed: &'c dyn Fn(u32) -> bool,
@@ -726,14 +746,12 @@ impl<'c, 's> Closure<'c, 's> {
         }
     }
 
-    /// A page with inherited resources counts as changed, because another
-    /// revision can change a node of the page tree above it.
     fn page_changed(&mut self, page: &Page) -> Result<bool> {
-        if page.inherited(b"Resources").is_some() || self.number_changed(page.r.num) {
+        if self.number_changed(page.r.num) {
             return Ok(true);
         }
         for key in [&b"Contents"[..], b"Resources", b"Annots"] {
-            if let Some(value) = page.dict.get(key)
+            if let Some(value) = page.get(key)
                 && self.object_changed(value, 0)?
             {
                 return Ok(true);
@@ -761,8 +779,6 @@ impl<'c, 's> Closure<'c, 's> {
         Ok(false)
     }
 
-    /// A loop of references and a path past the limit count as changed, so
-    /// the check reads the page again.
     fn ref_changed(&mut self, r: ObjRef, depth: usize) -> Result<bool> {
         if let Some(&found) = self.found.get(&r) {
             return Ok(found);
@@ -790,10 +806,11 @@ impl<'c, 's> Closure<'c, 's> {
 /// objects (ISO 32000-1, Tables 164, 170, 173 and 188).
 fn shown_refs(object: &Object, refs: &mut Vec<ObjRef>) {
     const OTHER: [&[u8]; 6] = [b"Parent", b"P", b"Dest", b"A", b"AA", b"Popup"];
+    let annotation = |dict: &Dict| matches!(dict.get(b"Rect"), Some(Object::Array(_)));
     match object {
         Object::Dict(dict) => dict
             .iter()
-            .filter(|(key, _)| dict.get(b"Rect").is_none() || !OTHER.contains(&key.as_bytes()))
+            .filter(|(key, _)| !annotation(dict) || !OTHER.contains(&key.as_bytes()))
             .for_each(|(_, value)| shown_refs(value, refs)),
         Object::Array(items) => items.iter().for_each(|item| shown_refs(item, refs)),
         other => collect_refs(other, refs),

@@ -75,8 +75,6 @@ pub(crate) fn contains(pattern: &Pattern, text: &str) -> bool {
         .any(|window| window == pattern.chars.as_slice())
 }
 
-/// Tells whether a name holds the pattern. A pattern with whitespace, such
-/// as `Media Box`, does not match the syntax name `/MediaBox`.
 pub(crate) fn in_name(pattern: &Pattern, name: &Name) -> bool {
     let bytes = name.as_bytes();
     let no_space = pattern.spaced && bytes.iter().all(u8::is_ascii_graphic);
@@ -88,8 +86,6 @@ pub(crate) fn name_text(name: &Name) -> String {
         .map_or_else(|_| text::decode(name.as_bytes()), str::to_owned)
 }
 
-/// Looks for the pattern in each text encoding of PDF and of XML, with the
-/// XML references and the `#XX` escapes of names decoded.
 pub(crate) fn in_bytes(pattern: &Pattern, data: &[u8]) -> bool {
     let holds = |text: &str| {
         contains(pattern, text)
@@ -99,16 +95,23 @@ pub(crate) fn in_bytes(pattern: &Pattern, data: &[u8]) -> bool {
                     &xml_units(text).map(|(c, _)| c).collect::<String>(),
                 ))
     };
-    let odd = data.get(1..).unwrap_or_default();
-    holds(&String::from_utf8_lossy(data))
-        || (data.contains(&b'#') && holds(&String::from_utf8_lossy(&unescaped(data))))
-        || [Encoding::Utf16Be, Encoding::Utf16Le]
-            .iter()
-            .any(|encoding| holds(&encoding.decode(data)) || holds(&encoding.decode(odd)))
-        || match Encoding::of_xml(data) {
-            encoding @ (Encoding::Utf32Be | Encoding::Utf32Le) => holds(&encoding.decode(data)),
-            _ => false,
-        }
+    let bytes = |data: &[u8]| {
+        holds(&String::from_utf8_lossy(data))
+            || (!pattern.chars.iter().all(char::is_ascii) && holds(&text::decode(data)))
+    };
+    let wide = |encodings: [Encoding; 2], len: usize| {
+        (0..len).any(|start| {
+            let data = data.get(start..).unwrap_or_default();
+            encodings
+                .iter()
+                .any(|encoding| holds(&encoding.decode(data)))
+        })
+    };
+    let zeros = data.windows(2).any(|pair| pair == [0, 0]);
+    bytes(data)
+        || (data.contains(&b'#') && bytes(&unescaped(data)))
+        || wide([Encoding::Utf16Be, Encoding::Utf16Le], 2)
+        || (zeros && wide([Encoding::Utf32Be, Encoding::Utf32Le], 4))
 }
 
 fn unescaped(data: &[u8]) -> Vec<u8> {

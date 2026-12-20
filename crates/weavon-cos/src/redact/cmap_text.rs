@@ -54,34 +54,30 @@ const SYNTAX: [&[u8]; 47] = [
     b"usecmap",
 ];
 
+/// A longer number can be an account number and not a count or a version.
+const MAX_NUMBER_LEN: usize = 4;
+
 enum Part<'d> {
     Syntax,
     Space(&'d [u8]),
     Comment(&'d [u8]),
     Literal(&'d [u8]),
-    /// The text of a hexadecimal string of more than one character.
     Mapping(String),
     Name(&'d [u8]),
     Word(&'d [u8]),
 }
 
-pub(crate) fn is_cmap(data: &[u8]) -> bool {
-    let keyword = b"begincmap";
-    data.windows(keyword.len()).any(|window| window == keyword)
-}
-
-/// Tells whether the pattern is in a comment, in a string, in a mapping to
-/// more than one character, or in a word that is not CMap syntax.
 pub(crate) fn holds(pattern: &Pattern, data: &[u8]) -> bool {
     let mut text = Vec::with_capacity(data.len());
     for (part, _) in parts(data) {
         text.extend_from_slice(part.text());
+        if let Part::Mapping(_) = part {
+            text.push(1);
+        }
     }
     pattern::in_bytes(pattern, &text)
 }
 
-/// Empties each part that holds a pattern, and keeps the mappings of the
-/// other codes. Returns `None` when no part holds a pattern.
 pub(crate) fn scrub(patterns: &[Pattern], data: &[u8]) -> Option<Vec<u8>> {
     let found = |data: &[u8]| patterns.iter().any(|pattern| holds(pattern, data));
     if !found(data) {
@@ -151,14 +147,13 @@ fn parts(data: &[u8]) -> impl Iterator<Item = (Part<'_>, &[u8])> {
 
 fn word<'d>(raw: &'d [u8], other: fn(&'d [u8]) -> Part<'d>) -> Part<'d> {
     let name = raw.strip_prefix(b"/").unwrap_or(raw);
-    let number = raw.iter().all(|&byte| is_number_start(byte));
+    let number = raw.len() <= MAX_NUMBER_LEN && raw.iter().all(|&byte| is_number_start(byte));
     match number || SYNTAX.binary_search(&name).is_ok() {
         true => Part::Syntax,
         false => other(raw),
     }
 }
 
-/// Returns the literal string at the start of `data`, with its parentheses.
 fn literal(data: &[u8]) -> &[u8] {
     let mut depth = 0usize;
     let mut escaped = false;
@@ -179,7 +174,11 @@ fn hexadecimal<'d>(rest: &mut &'d [u8]) -> (Part<'d>, &'d [u8]) {
     let end = rest.iter().position(|&byte| byte == b'>');
     let (raw, tail) = rest.split_at(end.map_or(rest.len(), |end| end + 1));
     *rest = tail;
-    let digits: Vec<u8> = raw.iter().filter_map(|&byte| hex_digit(byte)).collect();
+    let inner = raw[1..].strip_suffix(b">").unwrap_or(&raw[1..]);
+    let digits: Vec<u8> = inner.iter().filter_map(|&byte| hex_digit(byte)).collect();
+    if digits.len() < inner.iter().filter(|&&byte| !is_whitespace(byte)).count() {
+        return (Part::Word(raw), raw);
+    }
     let units: Vec<u16> = digits
         .chunks(4)
         .map(|unit| {
@@ -205,11 +204,11 @@ mod tests {
 
     #[test]
     fn a_scrub_keeps_the_syntax_and_the_other_mappings() {
-        let data = b"% for Jo\n/CMapName /Jo-UCS def (a\\)Jo) <004A006F> <004A> begincmap Jo";
+        let data = b"% for Jo\n/CMapName /Jo-UCS def (a\\)Jo) <004A006F> <004A> endcmap Jo";
         let jo = [Pattern::new("jo", true).unwrap()];
         assert_eq!(
             scrub(&jo, data).unwrap(),
-            b"\n/CMapName /X def () <> <004A> begincmap "
+            b"\n/CMapName /X def () <> <004A> endcmap "
         );
         let nested = b"<</Ordering (Jo) /Supplement 0>>";
         assert_eq!(

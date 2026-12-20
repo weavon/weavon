@@ -177,8 +177,6 @@ pub(crate) fn read_chain(src: &dyn ByteSource, limits: &CosLimits) -> Result<Cha
     }
 }
 
-/// Returns the entries of the section of `revision`. The first entry of an
-/// object number is the valid one.
 pub(crate) fn entries_of(
     src: &dyn ByteSource,
     revision: &Revision,

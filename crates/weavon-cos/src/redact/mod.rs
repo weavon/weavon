@@ -99,7 +99,7 @@ pub struct RedactStats {
     /// The streams other than content that lost text, or that became
     /// empty because they held the text.
     pub streams: u64,
-    /// The streams that the redaction cannot decode, and the images whose
+    /// The streams that the redaction cannot decode or parse, and the images whose
     /// data holds the text in a place that the redaction cannot change. A
     /// match in them stays, and [`verify_redaction`] reports them.
     pub unchecked: u64,
@@ -110,25 +110,42 @@ pub struct RedactStats {
 /// Table 122) and the map of a CIDFont from CIDs to glyphs (Table 117).
 const GLYPH_DATA_KEYS: [&[u8]; 4] = [b"FontFile", b"FontFile2", b"FontFile3", b"CIDToGIDMap"];
 
-/// The streams of `reachable` that hold glyph data and not text. A term
-/// can occur in their bytes only by chance, for example in the ordered
-/// code points of a subset font, and a font with no program breaks all
-/// the text that uses it.
+#[derive(Default)]
+pub(crate) struct GlyphData {
+    /// The streams that hold glyph data and not text. A term can occur in
+    /// their bytes only by chance, for example in the ordered code points of
+    /// a subset font, and a font with no program breaks all the text that
+    /// uses it.
+    pub(crate) programs: BTreeSet<ObjRef>,
+    /// The CMap streams (ISO 32000-1, 9.7.5.3 and 9.10.3).
+    pub(crate) maps: BTreeSet<ObjRef>,
+}
+
 pub(crate) fn glyph_data(
     overlay: &Overlay<'_, '_>,
     reachable: &BTreeSet<ObjRef>,
-) -> Result<BTreeSet<ObjRef>> {
-    let mut found = BTreeSet::new();
+) -> Result<GlyphData> {
+    let mut found = GlyphData::default();
     for &r in reachable {
-        if let Node::Object(Object::Dict(dict)) = overlay.get(r)? {
-            found.extend(GLYPH_DATA_KEYS.iter().filter_map(|key| dict.get_ref(key)));
+        let node = overlay.get(r)?;
+        let Some(dict) = node.dict() else {
+            continue;
+        };
+        if let Node::Object(_) = node {
+            let programs = GLYPH_DATA_KEYS.iter().filter_map(|key| dict.get_ref(key));
+            found.programs.extend(programs);
+        }
+        if dict.has_name(b"Type", b"Font") {
+            found.maps.extend(dict.get_ref(b"ToUnicode"));
+            found.maps.extend(dict.get_ref(b"Encoding"));
+        }
+        if dict.has_name(b"Type", b"CMap") {
+            found.maps.extend(dict.get_ref(b"UseCMap"));
         }
     }
     Ok(found)
 }
 
-/// Returns the parts of the data of an image that can hold text. `None`
-/// means that the redaction cannot take a part out of the data.
 pub(crate) fn image_text(codec: &Codec, data: &[u8]) -> Option<Vec<Range<usize>>> {
     let (name, _) = codec.first()?;
     match name.as_bytes() {
@@ -140,19 +157,19 @@ pub(crate) fn image_text(codec: &Codec, data: &[u8]) -> Option<Vec<Range<usize>>
 /// Removes the content of each target from `doc`, and writes a new file
 /// with no earlier revision to `out`.
 ///
-/// A text target removes the glyphs of each match from the content of
-/// each page, of each form XObject and of each annotation appearance. The
-/// next glyphs keep their places. Content that holds the text in other
-/// bytes, such as in a comment, gets new bytes from its operations. A text
-/// target also removes the text from each string, such as the document
-/// information, an outline title or an annotation `/Contents`, from the
-/// XMP metadata, from the application and comment segments of a JPEG image
-/// and from the comments of a character map, and it empties each other
-/// stream that holds the text. A name that holds the text gets a new name
-/// when it names a destination or when its bytes need an escape. A region
-/// target removes each glyph, path, image, shading and annotation
-/// that the rectangle overlaps. A page with a removed area gets a box of
-/// [`RedactOptions::fill`], and the page thumbnail goes.
+/// A text target removes the glyphs of each match from the content of each
+/// page, of each form XObject, tiling pattern and soft mask, and of each
+/// annotation appearance. The next glyphs keep their places. Content that
+/// holds the text in other bytes, such as in a comment, gets new bytes from
+/// its operations. A text target also removes the text from each string, such
+/// as the document information, an outline title or an annotation `/Contents`,
+/// from the XMP metadata, from the application and comment segments of a JPEG
+/// image and from the comments of a character map, and it empties each other
+/// stream that holds the text. A name that holds the text gets a new name when
+/// it names a destination or when its bytes need an escape. A region target
+/// removes each glyph, path, image, shading and annotation that the rectangle
+/// overlaps. A page with a removed area gets a box of [`RedactOptions::fill`],
+/// and the page thumbnail goes.
 ///
 /// Each page gets the resources that it inherits, and the page tree nodes
 /// lose theirs. The resources of a changed page or form keep only the
@@ -162,7 +179,7 @@ pub(crate) fn image_text(codec: &Codec, data: &[u8]) -> Option<Vec<Range<usize>>
 /// marked content that lost glyphs go, in the content, in its property
 /// list and in the structure tree, with the structure elements above it.
 /// The structure tree loses each reference to a removed annotation. A
-/// stream that the redaction cannot decode stays, and
+/// stream that the redaction cannot decode or parse stays, and
 /// [`RedactStats::unchecked`] counts it.
 ///
 /// # Errors
@@ -235,6 +252,9 @@ pub fn redact_pdf(
         removed: BTreeSet::new(),
         stats: RedactStats::default(),
     };
+    if !patterns.is_empty() {
+        run.redactor.names.read(&overlay)?;
+    }
     for (index, page) in pages.iter().enumerate() {
         let empty = Vec::new();
         let regions = regions.get(&index).unwrap_or(&empty);
@@ -472,6 +492,7 @@ impl Run<'_> {
             overlay.set_info(Some(clean));
         }
         self.rename_destinations(overlay)?;
+        self.redact_indirect_content(overlay)?;
         let reachable = overlay.reachable()?;
         let glyph_data = glyph_data(overlay, &reachable)?;
         for r in reachable {
@@ -491,8 +512,9 @@ impl Run<'_> {
                         changed = true;
                     }
                     if !self.redactor.redacted.contains(&r)
-                        && !glyph_data.contains(&r)
-                        && let Some(clean) = self.scrub_stream(overlay, &stream)?
+                        && !glyph_data.programs.contains(&r)
+                        && let Some(clean) =
+                            self.scrub_stream(overlay, &stream, glyph_data.maps.contains(&r))?
                     {
                         stream = clean;
                         changed = true;
@@ -510,25 +532,39 @@ impl Run<'_> {
     /// 32000-1, 12.3.2.3).
     fn rename_destinations(&mut self, overlay: &mut Overlay<'_, '_>) -> Result<()> {
         let root = overlay.root()?;
-        let Some(mut catalog) = overlay.dict(Some(&Object::Ref(root)))? else {
-            return Ok(());
-        };
-        let Some(dests) = overlay.dict(catalog.get(b"Dests"))? else {
-            return Ok(());
-        };
-        let names = &mut self.redactor.names;
-        let renamed: Dict = dests
-            .iter()
-            .map(|(name, dest)| {
-                (
-                    names.any(name).unwrap_or_else(|| name.clone()),
-                    dest.clone(),
-                )
-            })
-            .collect();
-        if renamed != dests {
-            catalog.insert("Dests", Object::Dict(renamed));
-            overlay.set_object(root, Object::Dict(catalog));
+        if let Some(mut catalog) = overlay.dict(Some(&Object::Ref(root)))?
+            && let Some(dests) = overlay.dict(catalog.get(b"Dests"))?
+        {
+            let renamed = self.redactor.names.rename_destinations(&dests);
+            if renamed != dests {
+                catalog.insert("Dests", Object::Dict(renamed));
+                overlay.set_object(root, Object::Dict(catalog));
+            }
+        }
+        Ok(())
+    }
+
+    /// Redacts the text that a page shows through a tiling pattern, a soft
+    /// mask or another stream that no `Do` operator draws.
+    fn redact_indirect_content(&mut self, overlay: &mut Overlay<'_, '_>) -> Result<()> {
+        for r in overlay.reachable()? {
+            if self.redactor.walked.contains(&r) || self.redactor.redacted.contains(&r) {
+                continue;
+            }
+            if let Some((_, stream)) = overlay.stream(Some(&Object::Ref(r)))?
+                && stream.dict.get(b"Resources").is_some()
+                && let Some((data, codec)) = skip_damage(overlay.decode_to_codec(&stream))?
+                && codec.is_empty()
+                && content::shows_text(&data, overlay.limits())?
+            {
+                match skip_damage(content::parse(&data, overlay.limits()))? {
+                    Some(_) => {
+                        self.redactor.redacted.insert(r);
+                        self.redactor.appearance(overlay, r)?;
+                    }
+                    None => self.stats.unchecked += 1,
+                }
+            }
         }
         Ok(())
     }
@@ -567,7 +603,7 @@ impl Run<'_> {
                     let new_key = names.escaped(key);
                     let new_value = match value {
                         Object::Name(dest) if matches!(key.as_bytes(), b"Dest" | b"D") => {
-                            names.any(dest).map(Object::Name)
+                            names.destination(dest).map(Object::Name)
                         }
                         _ => self.scrub(value),
                     };
@@ -587,6 +623,7 @@ impl Run<'_> {
         &mut self,
         overlay: &Overlay<'_, '_>,
         stream: &Stream,
+        is_map: bool,
     ) -> Result<Option<Stream>> {
         let Some((data, codec)) = skip_damage(overlay.decode_to_codec(stream))? else {
             self.stats.unchecked += 1;
@@ -604,7 +641,7 @@ impl Run<'_> {
             return Ok(None);
         }
         let held = self.redactor.holds_pattern(&data);
-        if cmap_text::is_cmap(&data) {
+        if is_map {
             let clean = cmap_text::scrub(self.patterns, &data);
             if clean.is_none() && !held {
                 return Ok(None);

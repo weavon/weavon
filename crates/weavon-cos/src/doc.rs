@@ -273,8 +273,6 @@ impl<'s> CosDoc<'s> {
         self.decode_steps(stream, &steps)
     }
 
-    /// Decodes `stream` up to its first image codec, and returns the codec
-    /// with the data.
     pub(crate) fn decode_to_codec(&self, stream: &StreamRef) -> Result<(Vec<u8>, Codec)> {
         let (steps, codec) = self.filters(stream, &mut Vec::new())?;
         Ok((self.decode_steps(stream, &steps)?, codec))
@@ -288,7 +286,7 @@ impl<'s> CosDoc<'s> {
                 "a filter value is a stream",
             )),
         };
-        stream::split_chain(&stream.dict, stream.data_offset, &mut resolve)
+        stream::split_at_image_codec(&stream.dict, stream.data_offset, &mut resolve)
     }
 
     fn decode_steps(&self, stream: &StreamRef, steps: &[Step]) -> Result<Vec<u8>> {
@@ -301,9 +299,6 @@ impl<'s> CosDoc<'s> {
         )
     }
 
-    /// Calls `visit` with the document as each earlier revision of the file
-    /// left it, the oldest first. The set has the numbers of the objects
-    /// that the revision changed.
     pub(crate) fn earlier_revisions(
         &self,
         mut visit: impl FnMut(&CosDoc<'_>, &HashSet<u32>) -> Result<()>,

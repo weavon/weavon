@@ -202,8 +202,6 @@ impl<'d, 's> Overlay<'d, 's> {
         }
     }
 
-    /// Decodes `stream` up to its first image codec, and returns the codec
-    /// with the data.
     pub(crate) fn decode_to_codec(&self, stream: &Stream) -> Result<(Vec<u8>, Codec)> {
         match &stream.data {
             Data::Source { offset, len } => self.doc.decode_to_codec(&StreamRef {
@@ -213,7 +211,7 @@ impl<'d, 's> Overlay<'d, 's> {
             }),
             Data::Owned(data) => {
                 let (steps, codec) =
-                    stream::split_chain(&stream.dict, 0, &mut self.filter_value())?;
+                    stream::split_at_image_codec(&stream.dict, 0, &mut self.filter_value())?;
                 Ok((self.decode_owned(data, &steps)?, codec))
             }
         }

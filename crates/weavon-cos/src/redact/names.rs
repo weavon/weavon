@@ -1,15 +1,18 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::content::Item;
+use crate::error::Result;
 use crate::object::{Dict, Name, Object};
+use crate::overlay::{Node, Overlay};
 use crate::redact::pattern::{self, Pattern};
 use crate::serialize::is_plain_name_byte;
 
-/// The new names of one redaction. Each use of an old name gets the same
-/// new name, so a resource or a destination keeps its uses.
 pub(crate) struct Names<'p> {
     patterns: &'p [Pattern],
     renamed: BTreeMap<Name, Name>,
+    destinations: BTreeSet<Name>,
+    /// Names of the file that can be equal to a new name.
+    taken: BTreeSet<Name>,
 }
 
 impl<'p> Names<'p> {
@@ -17,33 +20,80 @@ impl<'p> Names<'p> {
         Names {
             patterns,
             renamed: BTreeMap::new(),
+            destinations: BTreeSet::new(),
+            taken: BTreeSet::new(),
         }
     }
 
-    /// Returns the new name of a name that holds a pattern and that needs an
-    /// escape. A name of the PDF syntax never needs an escape, and a rename
-    /// of a syntax name breaks the file.
+    pub(crate) fn read(&mut self, overlay: &Overlay<'_, '_>) -> Result<()> {
+        for r in overlay.reachable()? {
+            overlay.limits().check()?;
+            match overlay.get(r)? {
+                Node::Object(object) => self.take(&object),
+                Node::Stream(stream) => self.take(&Object::Dict(stream.dict)),
+            }
+        }
+        Ok(())
+    }
+
+    fn take(&mut self, object: &Object) {
+        match object {
+            Object::Name(name) if name.as_bytes().contains(&b'~') => {
+                self.taken.insert(name.clone());
+            }
+            Object::Array(items) => items.iter().for_each(|item| self.take(item)),
+            Object::Dict(dict) => {
+                for (key, value) in dict.iter() {
+                    self.take(&Object::Name(key.clone()));
+                    self.take(value);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn rename_destinations(&mut self, dests: &Dict) -> Dict {
+        let names = dests.iter().map(|(name, _)| name.clone());
+        self.destinations = names.collect();
+        dests
+            .iter()
+            .map(|(name, dest)| {
+                let new = self.destination(name).unwrap_or_else(|| name.clone());
+                (new, dest.clone())
+            })
+            .collect()
+    }
+
+    /// A name of the PDF syntax never needs an escape, and a rename of a
+    /// syntax name breaks the file.
     pub(crate) fn escaped(&mut self, name: &Name) -> Option<Name> {
         match name.as_bytes().iter().all(|&byte| is_plain_name_byte(byte)) {
             true => None,
-            false => self.any(name),
+            false => self.rename(name),
         }
     }
 
-    /// Returns the new name of a destination that holds a pattern.
-    pub(crate) fn any(&mut self, name: &Name) -> Option<Name> {
+    pub(crate) fn destination(&mut self, name: &Name) -> Option<Name> {
+        let found = |pattern| pattern::in_name(pattern, name);
+        match self.destinations.contains(name) && self.patterns.iter().any(found) {
+            true => self.rename(name),
+            false => self.escaped(name),
+        }
+    }
+
+    fn rename(&mut self, name: &Name) -> Option<Name> {
         if let Some(new) = self.renamed.get(name) {
             return Some(new.clone());
         }
         let clean = pattern::scrub(self.patterns, &pattern::name_text(name))?;
-        let number = self.renamed.len() + 1;
-        let new = Name::from(format!("{clean}~{number}").as_str());
+        let new = (1u64..)
+            .map(|number| Name::from(format!("{clean}~{number}").as_str()))
+            .find(|new| !self.taken.contains(new))?;
+        self.taken.insert(new.clone());
         self.renamed.insert(name.clone(), new.clone());
         Some(new)
     }
 
-    /// Renames the names in the operations of a content stream. Returns
-    /// `true` when an operation changed.
     pub(crate) fn rename_items(&mut self, items: &mut [Item]) -> bool {
         let mut changed = false;
         for item in items {

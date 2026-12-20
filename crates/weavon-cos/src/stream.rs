@@ -56,8 +56,6 @@ pub(crate) struct Step {
     parms: Option<Dict>,
 }
 
-/// The filters of a stream from its first image codec on, with their
-/// decode parameters. The crate does not decode these filters.
 pub(crate) type Codec = Vec<(Name, Option<Dict>)>;
 
 const IMAGE_CODECS: [&[u8]; 6] = [
@@ -74,7 +72,7 @@ pub(crate) fn filter_chain(
     data_offset: u64,
     resolve: &mut dyn FnMut(&Object) -> Result<Object>,
 ) -> Result<Vec<Step>> {
-    without_codec(split_chain(dict, data_offset, resolve)?)
+    without_codec(split_at_image_codec(dict, data_offset, resolve)?)
 }
 
 pub(crate) fn without_codec((steps, codec): (Vec<Step>, Codec)) -> Result<Vec<Step>> {
@@ -84,8 +82,7 @@ pub(crate) fn without_codec((steps, codec): (Vec<Step>, Codec)) -> Result<Vec<St
     }
 }
 
-/// Returns the filters before the first image codec, and the other ones.
-pub(crate) fn split_chain(
+pub(crate) fn split_at_image_codec(
     dict: &Dict,
     data_offset: u64,
     resolve: &mut dyn FnMut(&Object) -> Result<Object>,

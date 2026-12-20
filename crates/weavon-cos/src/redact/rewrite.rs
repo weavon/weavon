@@ -75,6 +75,7 @@ pub(crate) struct Redactor<'p> {
     pub(crate) names: Names<'p>,
     pub(crate) stats: RedactStats,
     pub(crate) redacted: BTreeSet<ObjRef>,
+    pub(crate) walked: BTreeSet<ObjRef>,
     pub(crate) lost: BTreeSet<Span>,
     pub(crate) copies: BTreeMap<ObjRef, ObjRef>,
 }
@@ -97,6 +98,7 @@ impl<'p> Redactor<'p> {
             names: Names::new(patterns),
             stats: RedactStats::default(),
             redacted: BTreeSet::new(),
+            walked: BTreeSet::new(),
             lost: BTreeSet::new(),
             copies: BTreeMap::new(),
         }
@@ -356,6 +358,7 @@ impl<'p> Redactor<'p> {
                 inherits: Invoked::none(),
             });
         };
+        self.walked.insert(r);
         let own = overlay.dict(stream.dict.get(b"Resources"))?;
         let Some(data) = skip_damage(overlay.decode(&stream))? else {
             let inherits = match own {
