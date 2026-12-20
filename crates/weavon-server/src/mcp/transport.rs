@@ -296,26 +296,13 @@ mod tests {
         }
     }
 
-    fn send(
-        state: &HttpState,
-        method: &str,
-        headers: &[(&str, &str)],
-        body: &str,
-    ) -> (u16, String, String) {
+    fn exchange(state: &HttpState, request: String) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
-        let mut request = format!(
-            "{method} /mcp HTTP/1.1\r\nHost: {addr}\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\n",
-            body.len()
-        );
-        for (name, value) in headers {
-            request.push_str(&format!("{name}: {value}\r\n"));
-        }
-        request.push_str("\r\n");
-        request.push_str(body);
         let client = std::thread::spawn(move || {
             let mut stream = TcpStream::connect(addr).unwrap();
             stream.write_all(request.as_bytes()).unwrap();
+            stream.shutdown(std::net::Shutdown::Write).unwrap();
             let mut response = String::new();
             stream.read_to_string(&mut response).unwrap();
             response
@@ -323,10 +310,51 @@ mod tests {
         let (stream, _) = listener.accept().unwrap();
         serve_http(state, &stream);
         drop(stream);
-        let response = client.join().unwrap();
+        client.join().unwrap()
+    }
+
+    fn send(
+        state: &HttpState,
+        method: &str,
+        headers: &[(&str, &str)],
+        body: &str,
+    ) -> (u16, String, String) {
+        let mut request = format!(
+            "{method} /mcp HTTP/1.1\r\nHost: localhost\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\n",
+            body.len()
+        );
+        for (name, value) in headers {
+            request.push_str(&format!("{name}: {value}\r\n"));
+        }
+        request.push_str("\r\n");
+        request.push_str(body);
+        let response = exchange(state, request);
         let (head, body) = response.split_once("\r\n\r\n").unwrap();
         let status = head.split(' ').nth(1).unwrap().parse().unwrap();
         (status, head.to_owned(), body.to_owned())
+    }
+
+    #[test]
+    fn a_request_head_that_is_not_valid_gets_a_status() {
+        let state = state();
+        let header = "a".repeat(70 << 10);
+        for (head, status) in [
+            ("POST /mcp HTTP/1.1\r\nHost: localhost:bad\r\n\r\n", "400"),
+            ("POST /mcp HTTP/1.1\r\nHost: a\r\nHost: b\r\n\r\n", "400"),
+            ("not an HTTP request\r\n\r\n", "400"),
+            (
+                &format!("POST /mcp HTTP/1.1\r\nHost: localhost\r\nX: {header}\r\n\r\n"),
+                "431",
+            ),
+        ] {
+            let response = exchange(&state, head.to_owned());
+            assert!(
+                response.starts_with(&format!("HTTP/1.1 {status} ")),
+                "{:?}: {response:?}",
+                head.get(..40)
+            );
+        }
+        assert_eq!(exchange(&state, String::new()), "");
     }
 
     fn initialize(state: &HttpState, version: &str) -> String {

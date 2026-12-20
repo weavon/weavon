@@ -6,6 +6,8 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
+use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};
+
 struct Work(PathBuf);
 
 impl Work {
@@ -82,4 +84,107 @@ fn another_output_and_standard_output_hold_the_redacted_text() {
     assert!(out.status.success(), "{out:?}");
     assert_eq!(String::from_utf8(out.stdout).unwrap(), written);
     assert_eq!(fs::read_to_string(work.0.join("in.md")).unwrap(), SOURCE);
+}
+
+const DOCX_PARTS: [(&str, &str); 4] = [
+    (
+        "_rels/.rels",
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#,
+    ),
+    (
+        "word/document.xml",
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body><w:p><w:r><w:t>Body text.</w:t></w:r></w:p><w:p><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="900000" cy="900000"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:blipFill><a:blip r:embed="s1"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p></w:body></w:document>"#,
+    ),
+    (
+        "word/_rels/document.xml.rels",
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="s1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/used.svg"/></Relationships>"#,
+    ),
+    (
+        "word/media/used.svg",
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><path d="M1.5.3.2.4"/><text>FALCON</text></svg>"#,
+    ),
+];
+
+impl Work {
+    fn docx(&self, name: &str, more: &[(&str, &str)]) {
+        let mut zip = ArchiveWriter::new();
+        for (part, text) in DOCX_PARTS.iter().chain(more) {
+            zip.write_deflated(part, text.as_bytes()).unwrap();
+        }
+        fs::write(self.0.join(name), zip.finish().unwrap()).unwrap();
+    }
+
+    fn stderr(&self, args: &[&str], code: i32) -> String {
+        let out = self.redact(args);
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(out.status.code(), Some(code), "{args:?}: {stderr}");
+        stderr
+    }
+}
+
+#[test]
+fn a_docx_names_the_embedded_files_and_svg_images_that_it_omits() {
+    let work = Work::new("omitted");
+    work.docx(
+        "in.docx",
+        &[
+            ("word/embeddings/sheet.xlsx", "FALCON"),
+            ("word/media/unused.svg", "<svg/>"),
+        ],
+    );
+    let stderr = work.stderr(&["in.docx", "--term", "FALCON", "-o", "out.docx"], 0);
+    assert!(
+        stderr.contains("1 embedded file(s) and 1 SVG image(s)"),
+        "{stderr}"
+    );
+    let out = work.redact(&["in.docx", "--dry-run", "--report", "json"]);
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["omitted_parts"]["embedded_files"], 1, "{report}");
+    assert_eq!(report["omitted_parts"]["svg_images"], 1, "{report}");
+
+    work.docx("plain.docx", &[]);
+    let stderr = work.stderr(&["plain.docx", "--term", "FALCON", "-o", "out.docx"], 0);
+    assert!(!stderr.contains("omits"), "{stderr}");
+}
+
+#[test]
+fn a_term_in_an_svg_image_of_a_docx_is_redacted_and_the_drawing_stays() {
+    let work = Work::new("svg");
+    work.docx("in.docx", &[]);
+    work.stderr(
+        &["in.docx", "--term", "FALCON", "--verify", "-o", "out.docx"],
+        0,
+    );
+    let bytes = fs::read(work.0.join("out.docx")).unwrap();
+    let mut zip = Archive::open(&bytes, ArchiveLimits::default()).unwrap();
+    let name = zip
+        .entry_names()
+        .into_iter()
+        .find(|name| name.ends_with(".svg"))
+        .unwrap()
+        .to_owned();
+    let svg = String::from_utf8(zip.read(&name).unwrap().unwrap().to_vec()).unwrap();
+    assert!(
+        svg.contains(r#"<path d="M1.5.3.2.4"/><text>[REDACTED]</text>"#),
+        "{svg}"
+    );
+}
+
+#[test]
+fn a_format_that_redaction_cannot_write_gets_a_plain_error() {
+    let work = Work::new("format");
+    for args in [
+        &["in.md", "-o", "out.xlsx"][..],
+        &["in.md", "-t", "xlsx"],
+        &["in.md", "-t", "xlsx", "--verify", "-o", "out.bin"],
+    ] {
+        assert_eq!(
+            work.stderr(args, 6),
+            "weavon redact cannot write xlsx. Use -o or -t with a format such as docx, pdf, html or markdown.\n",
+            "{args:?}"
+        );
+    }
+    assert!(!work.0.join("out.xlsx").exists());
+    let stderr = work.stderr(&["in.md", "-t", "docux"], 22);
+    assert!(stderr.contains("Did you mean 'docx'?"), "{stderr}");
 }

@@ -741,3 +741,98 @@ fn redact_keeps_the_text_of_a_font_when_the_term_is_a_word_of_its_map() {
         );
     }
 }
+
+/// Returns a PDF file with one page. Its trailer has the `/Prev` offset of
+/// its own cross-reference table.
+#[cfg(feature = "pdf-edit")]
+fn prev_cycle(pages: &str, contents: &str) -> Vec<u8> {
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        pages,
+        &format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 99 99] /Contents {contents} >>"),
+        "<< /Length 3 >>\nstream\nq Q\nendstream",
+    ];
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let mut rows = String::new();
+    for (number, object) in (1..).zip(objects) {
+        rows.push_str(&format!("{:010} 00000 n \n", out.len()));
+        out.extend(format!("{number} 0 obj\n{object}\nendobj\n").bytes());
+    }
+    let xref = out.len();
+    out.extend(
+        format!(
+            "xref\n0 5\n0000000000 65535 f \n{rows}trailer\n<< /Size 5 /Root 1 0 R /Prev {xref} >>\nstartxref\n{xref}\n%%EOF\n"
+        )
+        .bytes(),
+    );
+    out
+}
+
+#[cfg(feature = "pdf-edit")]
+#[test]
+fn a_failed_repair_names_the_failed_check_and_the_damage() {
+    let work = Work::new("repair-cause");
+    let one = "<< /Type /Pages /Kids [3 0 R] /Count 1 >>";
+    work.write("sound.pdf", &prev_cycle(one, "4 0 R"));
+    work.ok(&["pdf", "repair", "sound.pdf", "-o", "fixed.pdf"]);
+    work.ok(&["pdf", "info", "fixed.pdf"]);
+
+    for (pages, contents, check) in [
+        (
+            one,
+            "42",
+            "a page has a /Contents entry that is not a stream",
+        ),
+        (
+            "<< /Type /Pages /Kids [] /Count 0 >>",
+            "4 0 R",
+            "it has no pages",
+        ),
+    ] {
+        work.write("broken.pdf", &prev_cycle(pages, contents));
+        let stderr = error(&work, &["pdf", "repair", "broken.pdf", "-o", "out.pdf"], 4);
+        assert!(
+            stderr.starts_with(&format!(
+                "The edited PDF did not pass verification because {check}.\n\
+                 The input is damaged because the PDF is malformed at byte "
+            )) && stderr.ends_with("(the cross-reference /Prev chain has a cycle).\n"),
+            "{stderr}"
+        );
+        assert!(!work.0.join("out.pdf").exists());
+    }
+}
+
+#[cfg(feature = "pdf-edit")]
+#[test]
+fn a_stamp_outside_the_page_limits_is_refused() {
+    let work = Work::new("stamp-limits");
+    for (option, value, cause) in [
+        (
+            "--size",
+            "1e300",
+            "the font size is not from 0.0001 to 14400 points",
+        ),
+        (
+            "--position",
+            "1e300,0",
+            "the position is more than 14400 points from the page corner",
+        ),
+    ] {
+        let args = [
+            "pdf",
+            "stamp",
+            "input.pdf",
+            "--text",
+            "Draft",
+            option,
+            value,
+            "-o",
+            "out.pdf",
+        ];
+        assert_eq!(
+            error(&work, &args, 4),
+            format!("The argument is not valid ({cause}).\n")
+        );
+        assert!(!work.0.join("out.pdf").exists());
+    }
+}

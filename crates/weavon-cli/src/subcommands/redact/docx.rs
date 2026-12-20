@@ -434,3 +434,38 @@ fn scrub_wml_element_tree(root: &mut XmlElement) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CORE: &str = r#"<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Project Falcon</dc:title></cp:coreProperties>"#;
+    const CUSTOM: &str = r#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="2" name="Client"><vt:lpwstr>Acme Corp</vt:lpwstr></property></Properties>"#;
+
+    fn package() -> Vec<u8> {
+        let mut zip = ArchiveWriter::new();
+        zip.write_deflated("docProps/core.xml", CORE.as_bytes())
+            .unwrap();
+        zip.write_deflated("docProps/custom.xml", CUSTOM.as_bytes())
+            .unwrap();
+        zip.finish().unwrap()
+    }
+
+    #[test]
+    fn the_title_and_the_custom_properties_are_sensitive_metadata() {
+        let (tokens, metadata) = harvest_input_sensitive_artifacts(&package());
+        assert!(tokens.is_empty(), "{tokens:?}");
+        assert_eq!(metadata, ["Acme Corp", "Project Falcon"]);
+    }
+
+    #[test]
+    fn a_title_that_survives_a_metadata_scrub_fails_the_verification() {
+        let verify = |bytes: &[u8]| {
+            verify_redacted_output(bytes, "docx", &RedactOptions::default(), &[], &[]).unwrap()
+        };
+        let report = verify(&package());
+        assert!(!report.passed);
+        assert_eq!(report.leaks[0].location, "docx:docProps/core.xml:title");
+        assert!(verify(&deep_scrub_docx(&package(), true).unwrap()).passed);
+    }
+}

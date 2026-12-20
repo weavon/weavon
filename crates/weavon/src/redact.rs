@@ -835,6 +835,34 @@ mod tests {
     }
 
     #[test]
+    fn svg_text_is_redacted_and_an_unreadable_svg_is_omitted() -> Result<()> {
+        let mut bag = MediaBag::default();
+        let item = |contents: &[u8]| crate::MediaItem {
+            mime_type: "image/svg+xml".into(),
+            contents: contents.to_vec(),
+        };
+        let drawing = r##"<svg viewBox="0 0 24 24"><path id="Falcon" d="M1.5.3.2.4"/><use href="#Falcon"/><text x="1">10.1.2.3 Falcon</text></svg>"##;
+        bag.insert("a.svg", item(drawing.as_bytes()));
+        bag.insert("b.svg", item(b"\xff\xfe<\0s\0"));
+        let options = RedactOptions {
+            terms: vec!["Falcon".into()],
+            ..RedactOptions::default()
+        };
+        let report = redact_document(&mut Pandoc::default(), &mut bag, &options)?;
+        let clean = &bag
+            .get("a.svg")
+            .ok_or_else(|| Error::App("Missing SVG".into()))?
+            .contents;
+        assert_eq!(
+            String::from_utf8_lossy(clean),
+            r##"<svg viewBox="0 0 24 24"><path id="[REDACTED]" d="M1.5.3.2.4"/><use href="#[REDACTED]"/><text x="1">[REDACTED] [REDACTED]</text></svg>"##
+        );
+        assert!(bag.get("b.svg").is_none());
+        assert_eq!(report.skipped_images, 1);
+        Ok(())
+    }
+
+    #[test]
     fn png_checks_chunk_lengths_and_crc_and_gif_keeps_image_data() {
         fn png_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
             let body = [kind.as_slice(), data].concat();

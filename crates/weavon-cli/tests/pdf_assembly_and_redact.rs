@@ -712,7 +712,7 @@ fn cli_redact_reports_the_docx_parts_that_the_rebuild_omits() {
     assert_eq!(report["comments"], 2, "{report}");
     assert_eq!(
         report["omitted_parts"],
-        serde_json::json!({"headers": 1, "footers": 1, "custom_xml": 1}),
+        serde_json::json!({"headers": 1, "footers": 1, "custom_xml": 1, "embedded_files": 0, "svg_images": 0}),
         "{report}"
     );
 

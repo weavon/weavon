@@ -181,3 +181,18 @@ pub(crate) fn number(value: f64) -> Object {
         Object::Real(rounded)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_number_outside_the_pdf_real_range_is_not_written() {
+        assert_eq!(number(12.0), Object::Int(12));
+        assert_eq!(number(-0.25), Object::Real(-0.25));
+        assert_eq!(number(3_000_000_000.0), Object::Real(3_000_000_000.0));
+        for value in [1e300, -1e39, f64::INFINITY, f64::NAN] {
+            assert_eq!(number(value), Object::Int(0), "{value}");
+        }
+    }
+}

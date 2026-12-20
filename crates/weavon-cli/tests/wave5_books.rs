@@ -1549,3 +1549,72 @@ fn fmt_and_fmt_check_handle_grid_tables_with_code_blocks() {
         "reference link must be resolved cleanly: {formatted}"
     );
 }
+
+#[test]
+fn a_style_sheet_with_a_brace_in_its_name_is_a_file_inside_the_project() {
+    let work = Work::new("css-brace");
+    let config = |css: &str, pdf_css: &str| {
+        format!(
+            "title: Book\nchapters: [ch1.md]\ncss: {css:?}\nmetadata:\n  pdf-css: {pdf_css:?}\ntargets: [html]\n"
+        )
+    };
+    let inside = "body { border: 7px solid green; }";
+    work.write("outside{1}.css", "body { color: magenta; }\n");
+    work.write("proj/ch1.md", "# Chapter One\n\nBody.\n");
+    work.write("proj/theme{1}.css", &format!("{inside}\n"));
+    let proj = work.path("proj");
+    let build = |css: &str, pdf_css: &str| {
+        work.write("proj/weavon.yaml", &config(css, pdf_css));
+        let trust = run_in(&proj, &["trust"]);
+        assert_eq!(trust.code, 0, "{}", trust.stderr);
+        run_in(&proj, &["build", "--force"])
+    };
+    let html = || std::fs::read_to_string(proj.join("dist/index.html")).expect("read the book");
+
+    let file = build("theme{1}.css", "");
+    assert_eq!(file.code, 0, "{}", file.stderr);
+    assert!(html().contains(inside), "{}", html());
+    assert!(!html().contains("theme{1}.css"), "{}", html());
+
+    let text = build("p { color: teal; }", "");
+    assert_eq!(text.code, 0, "{}", text.stderr);
+    assert!(html().contains("p { color: teal; }"), "{}", html());
+
+    let absolute = work.path("outside{1}.css").display().to_string();
+    for (css, pdf_css) in [
+        ("../outside{1}.css", ""),
+        (absolute.as_str(), ""),
+        ("", "../outside{1}.css"),
+    ] {
+        let run = build(css, pdf_css);
+        assert_eq!(run.code, 6, "{css} {pdf_css}: {}", run.stderr);
+        assert!(
+            run.stderr.contains("resolves outside allowed root"),
+            "{css} {pdf_css}: {}",
+            run.stderr
+        );
+    }
+}
+
+#[test]
+fn the_pdf_style_sheet_of_a_book_can_have_a_brace_in_its_name() {
+    let work = Work::new("pdf-css-brace");
+    work.write("ch1.md", "# Chapter One\n\nBody.\n");
+    work.write("page{a5}.css", "@page { size: a5; }\n");
+    for key in ["css: ", "metadata:\n  pdf-css: ", "variables:\n  pdf-css: "] {
+        work.write(
+            "weavon.yaml",
+            &format!("title: Book\nchapters: [ch1.md]\n{key}\"page{{a5}}.css\"\ntargets: [pdf]\n"),
+        );
+        let trust = run_in(&work.0, &["trust"]);
+        assert_eq!(trust.code, 0, "{}", trust.stderr);
+        let run = run_in(&work.0, &["build", "--force"]);
+        assert_eq!(run.code, 0, "{}", run.stderr);
+        let pdf = std::fs::read(work.path("dist/ch1.pdf")).expect("read the PDF");
+        assert!(
+            String::from_utf8_lossy(&pdf).contains("/MediaBox [0 0 419."),
+            "{key}: {}",
+            run.stderr
+        );
+    }
+}
