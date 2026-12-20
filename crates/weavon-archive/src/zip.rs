@@ -1372,14 +1372,22 @@ mod tests {
 
     #[test]
     fn an_archive_with_an_encrypted_entry_does_not_open() {
-        for name in [&b"secret.txt"[..], b"caf\x82.txt"] {
-            let bytes = build_raw(&[
-                Raw::new(b"plain.txt", b"text"),
+        for (name, local, central) in [
+            (&b"secret.txt"[..], FLAG_ENCRYPTED, FLAG_ENCRYPTED),
+            (b"secret.txt", FLAG_ENCRYPTED, 0),
+            (b"secret.txt", 0, FLAG_ENCRYPTED),
+            (b"caf\x82.txt", FLAG_ENCRYPTED, FLAG_ENCRYPTED),
+            (b"caf\x82.txt", FLAG_ENCRYPTED, 0),
+        ] {
+            let mut bytes = build_raw(&[
                 Raw {
-                    flags: FLAG_ENCRYPTED,
+                    flags: local,
                     ..Raw::new(name, b"ciphertext")
                 },
+                Raw::new(b"plain.txt", b"text"),
             ]);
+            let header = central_start(&bytes);
+            bytes[header + 8..header + 10].copy_from_slice(&central.to_le_bytes());
             let opened = Archive::open(&bytes, ArchiveLimits::default()).map(|_| ());
             let Err(ArchiveError::Corrupt { detail, .. }) = opened else {
                 panic!("the archive must not open: {opened:?}");
@@ -1393,6 +1401,22 @@ mod tests {
             let compat =
                 Archive::open_in_mode(&bytes, ArchiveLimits::default(), CompatMode::Pandoc3_14);
             assert!(compat.is_ok());
+        }
+    }
+
+    #[test]
+    fn an_entry_without_a_local_header_is_corrupt_when_it_is_read() {
+        let bytes = make_zip(&[("a.txt", b"one", true), ("b.txt", b"two", true)]);
+        let central = central_start(&bytes);
+        for offset in [1, central as u32 - 3, bytes.len() as u32 - 1, u32::MAX - 1] {
+            let mut bytes = bytes.clone();
+            bytes[central + 42..central + 46].copy_from_slice(&offset.to_le_bytes());
+            let mut archive = Archive::open(&bytes, ArchiveLimits::default()).unwrap();
+            let Err(ArchiveError::Corrupt { name, detail }) = archive.read("a.txt") else {
+                panic!("the entry at {offset} must be rejected");
+            };
+            assert_eq!(name.as_str(), "a.txt");
+            assert_eq!(detail, "local file header is invalid or out of bounds");
         }
     }
 

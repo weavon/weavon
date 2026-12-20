@@ -146,6 +146,109 @@ fn a_redacted_pdf_uses_only_style_sheets_from_the_folder_of_the_document() {
     }
 }
 
+#[test]
+fn a_document_from_standard_input_reads_no_file_of_the_working_folder() {
+    let work = Work::new("stdin-files");
+    let sheet = "@page { size: a5; }\np { color: magenta; }\n";
+    fs::write(work.0.join("outside.css"), sheet).unwrap();
+    fs::write(work.0.join("outside.gif"), CLEAN_GIF).unwrap();
+    let source = concat!(
+        "---\ntitle: T\npdf-css: outside.css\ncss: outside.css\n",
+        "cover-image: outside.gif\n---\n\nText. ![a](outside.gif)\n",
+    );
+    fs::write(work.0.join("in.md"), source).unwrap();
+    for (input, reads) in [("in.md", true), ("-", false)] {
+        for output in ["out.md", "out.pdf", "out.epub"] {
+            let out = Command::new(env!("CARGO_BIN_EXE_weavon"))
+                .current_dir(&work.0)
+                .env_remove("WEAVON_COMPAT")
+                .args(["redact", input, "-f", "markdown", "--profile", "pii"])
+                .args(["-o", output])
+                .stdin(fs::File::open(work.0.join("in.md")).unwrap())
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let written = fs::read(work.0.join(output)).unwrap_or_default();
+            if output == "out.md" {
+                let markdown = String::from_utf8_lossy(&written);
+                assert!(out.status.success(), "{input}: {stderr}");
+                assert_eq!(markdown.contains("data:image/gif"), reads, "{markdown}");
+            } else if output == "out.pdf" {
+                assert!(out.status.success(), "{input}: {stderr}");
+                let pdf = String::from_utf8_lossy(&written);
+                assert_eq!(pdf.contains("/MediaBox [0 0 419.53 595.28]"), reads);
+                assert_eq!(stderr.contains("W_PDF_CSS_UNAVAILABLE"), !reads, "{stderr}");
+            } else if reads {
+                assert!(out.status.success(), "{stderr}");
+                assert!(epub_parts(&written).contains("magenta"));
+                assert!(epub_parts(&written).contains("GIF89a"));
+            } else {
+                assert!(!out.status.success());
+                assert!(stderr.contains("outside.css"), "{stderr}");
+                assert!(written.is_empty());
+            }
+            let _ = fs::remove_file(work.0.join(output));
+        }
+    }
+}
+
+fn epub_parts(bytes: &[u8]) -> String {
+    let mut zip = Archive::open(bytes, ArchiveLimits::default()).unwrap();
+    (0..zip.len())
+        .map(|index| String::from_utf8_lossy(&zip.read_index(index).unwrap()).into_owned())
+        .collect()
+}
+
+#[test]
+fn a_docx_with_an_encrypted_part_that_no_command_reads_is_refused() {
+    let work = Work::new("encrypted-part");
+    work.docx("plain.docx", &[("word/media/unused.bin", "data")]);
+    let plain = fs::read(work.0.join("plain.docx")).unwrap();
+    let at = |signature: &[u8]| {
+        let mut headers = plain.windows(4).enumerate().rev();
+        headers.find(|(_, bytes)| *bytes == signature).unwrap().0
+    };
+    let local = (at(b"PK\x03\x04") + 6, 1);
+    let central = (at(b"PK\x01\x02") + 8, 1);
+    let run = |compat: &[&str], args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_weavon"))
+            .current_dir(&work.0)
+            .env_remove("WEAVON_COMPAT")
+            .args(compat)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for (flags, code) in [
+        (&[][..], 0),
+        (&[local], 63),
+        (&[central], 63),
+        (&[local, central], 63),
+    ] {
+        let mut bytes = plain.clone();
+        for &(offset, flag) in flags {
+            bytes[offset] |= flag;
+        }
+        fs::write(work.0.join("in.docx"), bytes).unwrap();
+        for args in [
+            &["in.docx", "-t", "plain"][..],
+            &["check", "in.docx"],
+            &["redact", "in.docx", "-o", "out.md"],
+        ] {
+            let out = run(&[], args);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(
+                out.status.code(),
+                Some(code),
+                "{flags:?} {args:?}: {stderr}"
+            );
+            assert_eq!(stderr.contains("encrypted"), code != 0, "{stderr}");
+        }
+        let out = run(&["--compat=pandoc"], &["in.docx", "-t", "plain"]);
+        assert_eq!(out.status.code(), Some(0), "{flags:?}: {out:?}");
+    }
+}
+
 const DOCX_PARTS: [(&str, &str); 4] = [
     (
         "_rels/.rels",
@@ -329,6 +432,14 @@ const TIFF: &[u8] = b"II*\x00\x08\x00\x00\x00 FALCON";
 const PNG_WITH_TEXT: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0atEXtA\x00FALCON!!\x00\x00\x00\x00\x00\x00\x00\x00IEND\xae\x42\x60\x82";
 const JPEG_WITH_EXIF: &[u8] = b"\xff\xd8\xff\xe1\x00\x0eExif\x00\x00FALCON\xff\xd9";
 
+/// `kind` is 1 for an icon and 2 for a cursor.
+fn icon(kind: u8) -> Vec<u8> {
+    let mut icon = vec![0, 0, kind, 0, 1, 0, 16, 16, 0, 0, 1, 0, 32, 0];
+    icon.extend([40, 0, 0, 0, 22, 0, 0, 0]);
+    icon.extend([0; 40]);
+    icon
+}
+
 fn svg_base64(content: &str) -> String {
     let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="9">{content}</svg>"#);
     base64_encode(svg.as_bytes())
@@ -442,11 +553,35 @@ fn verify_finds_an_image_in_a_data_uri_of_each_media_type() {
             (&b"MM\x00*\x00\x00\x00\x08"[..], "AUDIT_INCOMPLETE"),
             (b"RIFF\x04\x00\x00\x00WEBPVP8 ", "AUDIT_INCOMPLETE"),
             (svg.as_bytes(), "TERM"),
+            (&icon(1), "AUDIT_INCOMPLETE"),
+            (&icon(2), "AUDIT_INCOMPLETE"),
+            (b"\0\0\0\x18ftypavif\0\0\0\0mif1miaf", "AUDIT_INCOMPLETE"),
+            (b"\0\0\0\x18ftypavis\0\0\0\0isomiso8", "AUDIT_INCOMPLETE"),
+            (b"\0\0\0\x18ftypheic\0\0\0\0isomiso8", "AUDIT_INCOMPLETE"),
+            (b"\0\0\0\x18ftyphevx\0\0\0\0isomiso8", "AUDIT_INCOMPLETE"),
+            (b"\0\0\0\x18ftypisom\0\0\0\0msf1avif", "AUDIT_INCOMPLETE"),
+            (b"\0\0\0\x01ftyp\0\0\0\0\0\0\0\x18avif", "AUDIT_INCOMPLETE"),
+            (b"\xff\x0a\xfa\x1f FALCON", "AUDIT_INCOMPLETE"),
+            (
+                b"\0\0\0\x0cJXL \r\n\x87\n\0\0\0\x14ftypjxl ",
+                "AUDIT_INCOMPLETE",
+            ),
         ] {
             let report = work.verify_markup(&markup(bytes), 1);
             assert!(report.contains(category), "{media_type}: {report}");
         }
-        for bytes in [CLEAN_GIF, clean_svg.as_bytes(), b"\x00\x01plain data"] {
+        let indices: Vec<u8> = (0..600u16).flat_map(u16::to_le_bytes).collect();
+        for bytes in [
+            CLEAN_GIF,
+            clean_svg.as_bytes(),
+            b"\x00\x01plain data",
+            &indices,
+            b"\0\0\x01\0\x02\0\0\0",
+            b"\0\0\x01\0\0\0\0\0\x05\0\0\0\0\0\0\0\0\0\x09\0\0\0",
+            b"\0\0\0\x18ftypisom\0\0\0\0isommp42 avif heic",
+            b"The file type ftypavif names an image.",
+            b"\xff\x0b",
+        ] {
             work.verify_markup(&markup(bytes), 0);
         }
     }
