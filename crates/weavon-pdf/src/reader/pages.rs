@@ -60,7 +60,8 @@ pub fn extract_pdf_pages<'a>(bytes: &'a [u8], context: &'a Context) -> Result<Pd
 }
 
 /// Opens a PDF file in `source` to read its positioned pages, one page at a
-/// time, as [`extract_pdf_pages`] reads a file in memory.
+/// time, as [`extract_pdf_pages`] reads a file in memory. An encrypted file
+/// opens with `password`, as the user password or as the owner password.
 ///
 /// The reader reads `source` one window at a time and keeps one page at a
 /// time, so it does not hold the file or all of its pages in memory. When
@@ -74,7 +75,7 @@ pub fn extract_pdf_pages<'a>(bytes: &'a [u8], context: &'a Context) -> Result<Pd
 /// # fn run(bytes: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
 /// let context = weavon_core::Context::pure();
 /// let source = SliceSource(bytes);
-/// let mut pages = weavon_pdf::stream_pdf_pages(&source, &context)?;
+/// let mut pages = weavon_pdf::stream_pdf_pages(&source, &Default::default(), &context)?;
 /// let last = PageNumber::new(pages.page_count() as u32).ok_or("no page")?;
 /// pages.select(&[last])?;
 /// for page in pages {
@@ -86,16 +87,15 @@ pub fn extract_pdf_pages<'a>(bytes: &'a [u8], context: &'a Context) -> Result<Pd
 ///
 /// # Errors
 ///
-/// The errors of [`extract_pdf_pages`], and [`weavon_core::Error::Parse`]
-/// when `source` does not read.
+/// The errors of [`extract_pdf_pages`], with `password` in place of the
+/// empty password, and [`weavon_core::Error::Parse`] when `source` does not
+/// read.
 pub fn stream_pdf_pages<'a>(
     source: &'a dyn ByteSource,
+    password: &Password,
     context: &'a Context,
 ) -> Result<PdfPages<'a>> {
-    PdfPages::new(
-        Document::open_source(source, context, &Password::default())?,
-        context,
-    )
+    PdfPages::new(Document::open_source(source, context, password)?, context)
 }
 
 /// The pages of a PDF file in order, from [`extract_pdf_pages`] or

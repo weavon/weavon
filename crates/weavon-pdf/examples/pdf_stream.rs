@@ -77,7 +77,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 fn read(path: &str, ranges: Option<&str>) -> Result<()> {
     let context = weavon_core::Context::pure();
     let source = weavon_core::byte_source::FileByteSource::open(std::path::Path::new(path))?;
-    let mut pages = weavon_pdf::stream_pdf_pages(&source, &context)?;
+    let mut pages = weavon_pdf::stream_pdf_pages(&source, &Default::default(), &context)?;
     if let Some(ranges) = ranges {
         pages.select(&page_numbers(ranges, pages.page_count())?)?;
     }
