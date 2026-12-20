@@ -2,7 +2,7 @@ use weavon_ast::SortCold as _;
 
 use crate::shield::cache::Cache;
 use crate::shield::rules;
-use crate::shield::{Sink, Site};
+use crate::shield::{Sink, Site, intent};
 
 use super::{VisibleBlock, check_url, decode_entities, html, lines_with_offsets, mask};
 
@@ -11,7 +11,7 @@ pub(crate) fn scan(sink: &mut Sink<'_>, text: &str, base: &Site) {
     for &(start, end) in &code {
         if let Some(code_text) = text.get(start..end) {
             let site = base.sub(start, end);
-            if !code_text.ends_with('\n') && is_paragraph(text, start, end) {
+            if !intent::opens_fence(code_text) && is_paragraph(text, start, end) {
                 sink.visible_text(&site, code_text);
             } else {
                 sink.code_text(&site, code_text);

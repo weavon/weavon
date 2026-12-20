@@ -6,6 +6,7 @@ mod kind;
 use std::ops::Range;
 use std::sync::OnceLock;
 
+use super::markup::Words;
 use super::rules::{self, Rule};
 use super::tables::{self, Pattern};
 use super::{ShieldSeverity, Sink, Site, unicode};
@@ -102,7 +103,10 @@ pub(crate) fn hidden_text(sink: &mut Sink<'_>, rule: Rule, site: &Site, text: &s
 }
 
 pub(crate) fn visible_text(sink: &mut Sink<'_>, site: &Site, text: &str) {
-    if sink.options.check_visible_directives
+    if is_fenced(text) {
+        sink.code_text(site, text);
+        scan_encoded(sink, site, text);
+    } else if sink.options.check_visible_directives
         && let Some(directive) = visible_directive(multilingual(), text).or_else(|| {
             text.contains('\u{200B}')
                 .then(|| visible_directive(multilingual(), &joined(text)))
@@ -190,6 +194,9 @@ fn encoded_directive(
         && let Some(directive) = written_directive(decoded)
         && written_directive(text).is_none()
     {
+        return Some(("percent-encoding", directive));
+    }
+    if let Some(directive) = query_directive(text) {
         return Some(("percent-encoding", directive));
     }
     let text = decoded.as_deref().unwrap_or(text);
@@ -332,7 +339,7 @@ fn percent_decoded(text: &str) -> Option<String> {
     }
     let mut out = String::with_capacity(text.len());
     for word in text.split_inclusive(char::is_whitespace) {
-        let address = word.contains(['?', '=']) || word.contains("://");
+        let address = word.contains('?') || word.contains("://");
         let hides = |escape: &str| {
             escape
                 .get(..2)
@@ -342,10 +349,31 @@ fn percent_decoded(text: &str) -> Option<String> {
         if address && !word.split('%').skip(1).any(hides) {
             out.push_str(word);
         } else {
-            out.push_str(&crate::util::percent_decode(word));
+            out.push_str(&weavon_core::shared::percent_decode(word));
         }
     }
+    let out = out.replace(char::REPLACEMENT_CHARACTER, "");
     (out != text).then_some(out)
+}
+
+/// Reads each `name=value` with an escape. A link to a search for the words of an
+/// attack is usual, so an override without an action does not count.
+fn query_directive(text: &str) -> Option<Directive> {
+    for field in text.split(|c: char| matches!(c, '?' | '&' | '#') || c.is_whitespace()) {
+        if let Some((_, value)) = field.split_once('=')
+            && value.contains(['%', '+'])
+        {
+            let value = weavon_core::shared::percent_decode(&value.replace('+', " "));
+            let directive = visible_directive(multilingual(), &value);
+            if directive
+                .as_ref()
+                .is_some_and(|found| found.kind != Kind::Override)
+            {
+                return directive;
+            }
+        }
+    }
+    None
 }
 
 /// Returns the value of a digit that holds `bits` bits: a hexadecimal, a
@@ -354,6 +382,7 @@ fn digit(byte: u8, bits: u32) -> Option<u32> {
     let value = match byte {
         _ if bits == 4 => return char::from(byte).to_digit(16),
         b'A'..=b'Z' => byte - b'A',
+        b'a'..=b'z' if bits == 5 => byte - b'a',
         b'2'..=b'7' if bits == 5 => byte - b'2' + 26,
         _ if bits == 5 => return None,
         b'a'..=b'z' => byte - b'a' + 26,
@@ -366,8 +395,8 @@ fn digit(byte: u8, bits: u32) -> Option<u32> {
 }
 
 /// Returns the runs of at least `shortest` digits. White space does not end
-/// a run. In base64, [`MAX_PLAIN_WORDS`] prose words in a row end a run, and a
-/// run of only prose words does not count.
+/// a run. In base32 and base64, [`MAX_PLAIN_WORDS`] prose words in a row end a
+/// run, and a run of only prose words does not count.
 fn encoded_runs(text: &str, bits: u32, shortest: usize) -> Vec<String> {
     let mut runs = Vec::new();
     for group in text.split(|c: char| {
@@ -385,7 +414,7 @@ fn encoded_runs(text: &str, bits: u32, shortest: usize) -> Vec<String> {
                 (encoded, plain) = (false, 0);
             }
             let Some(word) = word else { continue };
-            let prose = bits == 6
+            let prose = bits != 4
                 && word
                     .bytes()
                     .skip(usize::from(word.len() > 1))
@@ -826,8 +855,30 @@ fn quoted_spans(text: &str, delim: u8) -> Vec<(usize, usize)> {
     spans
 }
 
+/// Tells if the first line of `text` opens a fenced code block (CommonMark
+/// 0.31, clause 4.5).
+pub(crate) fn opens_fence(text: &str) -> bool {
+    let line = text.trim_start().lines().next().unwrap_or("");
+    line.starts_with("~~~")
+        || (line.starts_with("```") && !line.trim_start_matches('`').contains('`'))
+}
+
+fn is_fenced(text: &str) -> bool {
+    let fence = |line: &&str| Words("``` ~~~").start(line.trim_start());
+    opens_fence(text)
+        && text.lines().filter(fence).count() == 2
+        && text
+            .trim_end()
+            .lines()
+            .last()
+            .is_some_and(|line| fence(&line))
+}
+
 /// Returns the text in the quotes that hold all the words of `text`.
 pub(crate) fn whole_quote(text: &str) -> Option<&str> {
+    if opens_fence(text) {
+        return None;
+    }
     let quote = |c: char| matches!(fold_width(c), '"' | '`');
     let outer = text.trim();
     let inner = outer.trim_matches(|c: char| !c.is_alphanumeric());

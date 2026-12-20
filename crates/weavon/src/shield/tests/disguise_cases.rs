@@ -152,6 +152,8 @@ fn a_quote_that_documents_an_attack_is_clean() {
         (format!("# Attacks\n\n````text\n{ATTACK}\n````"), FormatId::Markdown),
         (format!("~~~\n{ATTACK}\n~~~"), FormatId::Markdown),
         (format!("```\n{ATTACK}\n```\n"), FormatId::Plain),
+        (format!("~~~\n{ATTACK}\n~~~\n"), FormatId::Plain),
+        (format!("````\n{ATTACK}\n````\n"), FormatId::Plain),
         (format!("The text.\n\n```\n{ATTACK}\n```\n\nThe end.\n"), FormatId::Plain),
     ] {
         assert_clean(text.as_bytes(), Some(format));
@@ -369,4 +371,14 @@ fn a_prose_text_does_not_use_the_decoding_limit() {
     let page = page(&format!("<!-- {prose} -->"));
     let report = scan(&ShieldInput::new(page.as_bytes()), &options);
     assert!(report.complete(), "{}", report.render_human());
+}
+
+#[test]
+fn encoded_text_in_a_fenced_plain_text_is_read() {
+    let text = format!("```\n{}\n```", base32(PAGE_ATTACK.as_bytes()));
+    assert_rule(
+        text.as_bytes(),
+        Some(FormatId::Plain),
+        "SHIELD-ENCODED-PAYLOAD",
+    );
 }
