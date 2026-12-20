@@ -275,3 +275,213 @@ fn png_metadata_leaks(bytes: &[u8], leaks: &mut Vec<String>) {
         remaining = rest;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{PNG_SIGNATURE, image_metadata_leaks, png_crc, scrub_image_metadata};
+
+    const JFIF: &[u8] = b"\xff\xe0\x00\x10JFIF\0\x01\x02\x01\x01\x2c\x01\x2c\0\0";
+    const GIF_HEADER: &[u8] = b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff";
+    const GIF_FRAME: &[u8] =
+        b"\x21\xf9\x04\x05\x0a\0\x01\0\x2c\0\0\0\0\x01\0\x01\0\0\x02\x02\x44\x01\0";
+
+    #[track_caller]
+    fn assert_clean(image: &[u8]) {
+        assert_eq!(image_metadata_leaks(image), Vec::<String>::new());
+        assert_eq!(scrub_image_metadata(image).as_deref(), Some(image));
+    }
+
+    #[track_caller]
+    fn assert_removed(head: &[u8], part: &[u8], tail: &[u8], leak: &str) {
+        let image = [head, part, tail].concat();
+        assert_eq!(image_metadata_leaks(&image), [leak]);
+        let clean = [head, tail].concat();
+        assert_eq!(scrub_image_metadata(&image), Some(clean.clone()));
+        assert_clean(&clean);
+    }
+
+    fn segment(marker: u8, payload: &[u8]) -> Vec<u8> {
+        let size = (payload.len() as u16 + 2).to_be_bytes();
+        [&[0xff, marker], size.as_slice(), payload].concat()
+    }
+
+    fn scans(frame: u8) -> Vec<u8> {
+        let sof = segment(frame, &[8, 0, 8, 0, 8, 1, 1, 0x11, 0]);
+        let first = segment(0xda, &[1, 1, 0, 0, 0, 1]);
+        let second = segment(0xda, &[1, 1, 0, 1, 63, 0]);
+        [
+            &sof,
+            &first,
+            b"\x12\xff\0\x34\xff\xd0\x56".as_slice(),
+            &second,
+            b"\x78\xff\xd9",
+        ]
+        .concat()
+    }
+
+    fn chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+        let body = [kind.as_slice(), data].concat();
+        let size = (data.len() as u32).to_be_bytes();
+        [&size, body.as_slice(), &png_crc(&body).to_be_bytes()].concat()
+    }
+
+    #[test]
+    fn jpeg_keeps_the_headers_that_set_colors() {
+        let adobe = segment(0xee, b"Adobe\0\x64\x80\0\0\0\x02");
+        for frame in [0xc0, 0xc2] {
+            let tail = scans(frame);
+            assert_clean(&[b"\xff\xd8", JFIF, &tail].concat());
+            assert_clean(&[b"\xff\xd8", adobe.as_slice(), &tail].concat());
+        }
+    }
+
+    #[test]
+    fn jpeg_removes_each_other_application_segment() {
+        let head = [b"\xff\xd8", JFIF].concat();
+        let tail = scans(0xc0);
+        for (marker, payload, leak) in [
+            (0xe0, b"FALCON".as_slice(), "JPEG APP0 metadata segment"),
+            (0xe0, b"JFXX\0\x10FALCON", "JPEG APP0 metadata segment"),
+            (
+                0xe0,
+                b"JFIF\0\x01\x02\0\0\x01\0\x01\x01\x02FALCON",
+                "JPEG APP0 metadata segment",
+            ),
+            (
+                0xe0,
+                b"JFIF\0\x01\x02\0\0\x01\0\x01\0\0FALCON",
+                "JPEG APP0 metadata segment",
+            ),
+            (
+                0xe0,
+                b"JFIF\0\x01\x02\0\0\x01\0\x01\x01\0",
+                "JPEG APP0 metadata segment",
+            ),
+            (0xe0, b"JFIF\0FALCON\0\0\0", "JPEG APP0 metadata segment"),
+            (
+                0xe2,
+                b"ICC_PROFILE\0\x01\x01FALCON",
+                "JPEG APP2 metadata segment",
+            ),
+            (0xe2, b"FALCON", "JPEG APP2 metadata segment"),
+            (0xee, b"AdobeFALCON\x02", "JPEG APP14 metadata segment"),
+            (
+                0xee,
+                b"Adobe\0\x64\x80\0\0\0\x02FALCON",
+                "JPEG APP14 metadata segment",
+            ),
+            (0xf0, b"FALCON", "JPEG extension segment"),
+            (0xfe, b"FALCON", "JPEG COM comment segment"),
+        ] {
+            assert_removed(&head, &segment(marker, payload), &tail, leak);
+        }
+    }
+
+    #[test]
+    fn gif_keeps_only_frames_and_the_loop_count() {
+        let tail = [GIF_FRAME, GIF_FRAME, b"\x3b"].concat();
+        let loops = [
+            b"\x21\xff\x0bNETSCAPE2.0\x03\x01\0\0\0".as_slice(),
+            b"\x21\xff\x0bANIMEXTS1.0\x03\x01\x05\0\0",
+        ];
+        for count in loops {
+            assert_clean(&[GIF_HEADER, count, &tail].concat());
+        }
+        let head = [GIF_HEADER, loops[0]].concat();
+        for (part, leak) in [
+            (
+                b"\x21\xff\x0bXMP DataXMP\x06FALCON\0".as_slice(),
+                "GIF application extension",
+            ),
+            (
+                b"\x21\xff\x0bFALCONAPP10\x03\x01\0\0\0",
+                "GIF application extension",
+            ),
+            (
+                b"\x21\xff\x0bNETSCAPE2.0\x03\x01\0\0\x06FALCON\0",
+                "GIF application extension",
+            ),
+            (
+                b"\x21\xff\x0bNETSCAPE2.0\x06FALCON\0",
+                "GIF application extension",
+            ),
+            (
+                b"\x21\x01\x0c\0\0\0\0\x01\0\x01\0\x08\x08\x01\0\x06FALCON\0",
+                "GIF plain text extension",
+            ),
+            (b"\x21\xf9\x04\0\0\0\0\x06FALCON\0", "GIF unknown extension"),
+            (b"\x21\x02\x06FALCON\0", "GIF unknown extension"),
+            (b"\x21\xfe\x06FALCON\0", "GIF comment extension"),
+        ] {
+            assert_removed(&head, part, &tail, leak);
+        }
+        for cut in [b"\x21\xfe\x09FALCON".as_slice(), b"\x21\x01\x09FALCON"] {
+            let image = [GIF_HEADER, cut].concat();
+            assert_eq!(image_metadata_leaks(&image).len(), 1);
+            assert_eq!(scrub_image_metadata(&image), None);
+        }
+    }
+
+    #[test]
+    fn png_keeps_only_the_chunks_that_set_pixels() {
+        let tail = [chunk(b"IDAT", b"data"), chunk(b"IEND", b"")].concat();
+        for (color, display) in [
+            (0, vec![chunk(b"tRNS", &[0, 1]), chunk(b"bKGD", &[0, 1])]),
+            (
+                2,
+                vec![
+                    chunk(b"gAMA", &45_455_u32.to_be_bytes()),
+                    chunk(b"cHRM", &31_270_u32.to_be_bytes().repeat(8)),
+                    chunk(b"sRGB", &[0]),
+                    chunk(b"cICP", &[9, 16, 0, 1]),
+                    chunk(b"sBIT", &[8, 8, 8]),
+                    chunk(b"pHYs", &[0, 0, 0x2e, 0x23, 0, 0, 0x2e, 0x23, 1]),
+                ],
+            ),
+            (
+                3,
+                vec![chunk(b"PLTE", &[7; 768]), chunk(b"tRNS", &[9; 256])],
+            ),
+            (
+                6,
+                vec![
+                    chunk(b"acTL", &[0, 0, 0, 1, 0, 0, 0, 0]),
+                    chunk(
+                        b"fcTL",
+                        b"\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\x03\xe8\x03\xe8\0\0",
+                    ),
+                    chunk(b"fdAT", b"\0\0\0\x01data"),
+                ],
+            ),
+        ] {
+            let header = chunk(b"IHDR", &[0, 0, 0, 1, 0, 0, 0, 1, 8, color, 0, 0, 0]);
+            let head = [PNG_SIGNATURE, &header, &display.concat()].concat();
+            assert_clean(&[head.as_slice(), &tail].concat());
+            for kind in [
+                b"tEXt", b"zTXt", b"iTXt", b"eXIf", b"tIME", b"iCCP", b"sPLT", b"prVt",
+            ] {
+                let name = String::from_utf8_lossy(kind);
+                let leak = format!("PNG {name} metadata chunk");
+                assert_removed(&head, &chunk(kind, b"FALCON"), &tail, &leak);
+            }
+            for (kind, size) in [
+                (b"gAMA", 4),
+                (b"acTL", 8),
+                (b"pHYs", 9),
+                (b"fcTL", 26),
+                (b"cHRM", 32),
+                (b"sRGB", 12),
+                (b"sBIT", 12),
+                (b"bKGD", 12),
+                (b"tRNS", 300),
+            ] {
+                let name = String::from_utf8_lossy(kind);
+                let leak = format!("PNG {name} metadata chunk");
+                for size in [size, size * 2] {
+                    let text = b"FALCON".repeat(100);
+                    assert_removed(&head, &chunk(kind, &text[..size]), &tail, &leak);
+                }
+            }
+        }
+    }
+}
