@@ -657,7 +657,6 @@ fn v1_chunk_takes_an_overlap_below_the_token_limit() {
     let server = native_server();
     for target in [
         "/v1/chunk?from=markdown&max_tokens=10&overlap=9",
-        // The default overlap (64) does not make a small limit an error.
         "/v1/chunk?from=markdown&max_tokens=10",
     ] {
         let reply = raw_post(&server, target, b"Some text.\n");

@@ -169,12 +169,18 @@ impl HttpState {
 
 fn serve_http(state: &HttpState, stream: &TcpStream) {
     let mut reader = RequestReader::new(stream, Deadline::new(Duration::from_secs(30)));
-    let Ok(request) = reader.head(false) else {
-        return;
-    };
     let mut out = stream;
     let mut reply = |status: u16, headers: &[(&str, &str)], body: &[u8]| {
         let _ = sse::write_response(&mut out, status, headers, body);
+    };
+    let request = match reader.head(false) {
+        Ok(request) => request,
+        Err(error) => {
+            if let Some(status) = error.status(true) {
+                reply(status, &[], b"");
+            }
+            return;
+        }
     };
     if request.target.split('?').next() != Some("/mcp") {
         return reply(404, &[], b"");

@@ -861,6 +861,11 @@ fn chunk(request: &Request, query: &str, scope: &Scope) -> Outcome {
         overlap_tokens: query.number("overlap", 64, 0)?,
         ..ChunkOptions::default()
     };
+    if query.get("overlap").is_some() && options.overlap_tokens >= options.max_tokens {
+        return Err(Failure::bad(
+            "The query parameter 'overlap' must be less than 'max_tokens'.",
+        ));
+    }
     let clean = query.flag("clean")?;
     let base_url = query.get("base_url").filter(|base| !base.is_empty());
     let from = query.get("from").filter(|from| !from.is_empty());
