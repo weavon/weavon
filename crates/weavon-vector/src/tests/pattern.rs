@@ -1,5 +1,6 @@
 use crate::{
-    MAX_PDF_OPS_BYTES, PdfResources, Rgba8, SvgLimits, emit_pdf_with_resources, parse_svg, render,
+    MAX_PDF_OPS_BYTES, PdfResources, Rgba8, SvgLimits, VectorError, emit_pdf_with_resources,
+    parse_svg, render,
 };
 
 fn svg(body: &str) -> String {
@@ -276,4 +277,81 @@ fn a_supported_pattern_records_no_unsupported_feature() {
     );
     let (_, unsupported) = parse_svg(source.as_bytes(), &SvgLimits::default()).unwrap();
     assert_eq!(unsupported, []);
+}
+
+/// Returns `count` copies of a 10 by 10 rectangle with the paint `fill`, each
+/// at its own place, so each one needs its own PDF pattern.
+fn placed_rects(count: usize, fill: &str) -> String {
+    (1..=count)
+        .map(|n| {
+            format!(r#"<rect width="10" height="10" transform="translate({n} 0)" fill="{fill}"/>"#)
+        })
+        .collect()
+}
+
+#[test]
+fn the_content_of_nested_patterns_counts_to_the_byte_limit() {
+    let body = format!(
+        r#"<pattern id="leaf" width="10" height="10" patternUnits="userSpaceOnUse">{}</pattern>
+<pattern id="mid" width="1" height="1">{}</pattern>
+<rect width="10" height="10" fill="url(#mid)"/>
+<rect x="20" width="10" height="10" fill="url(#mid)"/>
+<rect x="40" width="10" height="10" fill="url(#mid)"/>"#,
+        placed_rects(40, "#000000"),
+        placed_rects(4, "url(#leaf)"),
+    );
+    let (scene, _) = parse_svg(svg(&body).as_bytes(), &SvgLimits::default()).unwrap();
+    let mut ops = String::new();
+    let resources = emit_pdf_with_resources(&scene, &mut ops, None, MAX_PDF_OPS_BYTES).unwrap();
+    assert_eq!(resources.patterns.len(), 3 + 3 * 4);
+    let written = ops.len()
+        + resources
+            .patterns
+            .iter()
+            .map(|pattern| pattern.content.len())
+            .sum::<usize>();
+
+    let mut exact = String::new();
+    emit_pdf_with_resources(&scene, &mut exact, None, written).unwrap();
+    assert_eq!(exact, ops);
+    assert_eq!(
+        emit_pdf_with_resources(&scene, &mut String::new(), None, written - 1).map(|_| ()),
+        Err(VectorError::LimitExceeded("max_pdf_ops_bytes"))
+    );
+}
+
+#[test]
+fn patterns_that_repeat_too_many_shapes_in_total_are_not_drawn() {
+    let nested = |levels: usize| {
+        let mut body = String::new();
+        for level in 0..levels {
+            let fill = match level {
+                0 => "#000000".to_owned(),
+                _ => format!("url(#p{})", level - 1),
+            };
+            body.push_str(&format!(
+                r#"<pattern id="p{level}" width="10" height="10" patternUnits="userSpaceOnUse">{}</pattern>"#,
+                placed_rects(10, &fill)
+            ));
+        }
+        body.push_str(&format!(
+            r#"<rect width="80" height="40" fill="url(#p{})"/>"#,
+            levels - 1
+        ));
+        let (_, unsupported) = parse_svg(svg(&body).as_bytes(), &SvgLimits::default()).unwrap();
+        unsupported
+    };
+    assert_eq!(nested(3), []);
+    let unsupported = nested(8);
+    assert!(
+        !unsupported.is_empty() && unsupported.iter().all(|found| found.feature == "pattern"),
+        "{unsupported:?}"
+    );
+
+    let many = format!(
+        r#"<pattern id="p" width="10" height="10" patternUnits="userSpaceOnUse"><rect width="5" height="5"/></pattern>{}"#,
+        placed_rects(5_000, "url(#p)")
+    );
+    let (_, unsupported) = parse_svg(svg(&many).as_bytes(), &SvgLimits::default()).unwrap();
+    assert_eq!(unsupported, [], "many shapes with a small pattern");
 }
