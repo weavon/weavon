@@ -323,16 +323,21 @@ pub(crate) fn locator(source: &str, page: PageNumber, block: Option<usize>) -> R
 }
 
 fn same_columns(before: &[Rect], after: &[Rect]) -> bool {
-    let overlap = |a: &Rect, b: &Rect| a.x1().min(b.x1()) - a.x0().max(b.x0());
     before.len() == after.len()
-        && after.iter().enumerate().all(|(index, column)| {
-            let own = overlap(column, &before[index]);
-            own > 0.0
-                && before
-                    .iter()
-                    .enumerate()
-                    .all(|(other, earlier)| other == index || overlap(column, earlier) < own)
-        })
+        && (same_order(before, after, |column| (column.x0(), column.x1()))
+            || same_order(before, after, |column| (column.y0(), column.y1())))
+}
+
+fn same_order(before: &[Rect], after: &[Rect], side: impl Fn(&Rect) -> (f32, f32)) -> bool {
+    let overlap = |a: &Rect, b: &Rect| side(a).1.min(side(b).1) - side(a).0.max(side(b).0);
+    after.iter().enumerate().all(|(index, column)| {
+        let own = overlap(column, &before[index]);
+        own > 0.0
+            && before
+                .iter()
+                .enumerate()
+                .all(|(other, earlier)| other == index || overlap(column, earlier) < own)
+    })
 }
 
 fn is_furniture(kind: BlockKind) -> bool {

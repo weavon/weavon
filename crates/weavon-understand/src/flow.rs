@@ -48,6 +48,14 @@ impl Draft {
             table: None,
         }
     }
+
+    pub(crate) fn map_boxes(&mut self, map: impl Fn(Rect) -> Result<Rect>) -> Result<()> {
+        self.bbox = map(self.bbox)?;
+        for column in self.table.iter_mut().flat_map(|table| &mut table.columns) {
+            *column = map(*column)?;
+        }
+        Ok(())
+    }
 }
 
 pub(crate) struct PageFacts<'a> {
@@ -107,13 +115,9 @@ pub(crate) fn blocks(flow: Vec<Element<'_>>, facts: &PageFacts<'_>) -> Result<Ve
     for item in items {
         match item {
             Element::Text(line) => run.push(line),
-            Element::Image(image) => {
+            Element::Image { image, bbox } => {
                 drafts.extend(text_blocks(std::mem::take(&mut run), facts)?);
-                drafts.push(Draft::new(
-                    figure_block(image),
-                    BlockKind::Figure,
-                    image.bbox,
-                ));
+                drafts.push(Draft::new(figure_block(image), BlockKind::Figure, bbox));
             }
             Element::Table(table) => {
                 drafts.extend(text_blocks(std::mem::take(&mut run), facts)?);
