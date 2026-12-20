@@ -373,10 +373,10 @@ fn first_sentence_end(text: &str) -> Option<usize> {
 }
 
 fn is_abbreviation(head: &str) -> bool {
-    let word_start = head
-        .rfind(|c: char| !(c.is_alphanumeric() || c == '.'))
-        .map_or(0, |at| at + 1);
-    let word = head.at(word_start..);
+    let word = head
+        .rsplit(|c: char| !(c.is_alphanumeric() || c == '.'))
+        .next()
+        .unwrap_or_default();
     let mut letters = word.chars();
     letters.next().is_some_and(char::is_alphabetic) && letters.next().is_none()
         || ABBREVIATIONS
@@ -404,5 +404,13 @@ mod tests {
         );
         assert_eq!(end("他来了。我走了。"), Some("他来了。"));
         assert_eq!(end("\"Quoted.\" Next."), Some("\"Quoted.\""));
+        assert_eq!(
+            end("It is the “Buyer. Then pay — cash."),
+            Some("It is the “Buyer.")
+        );
+        assert_eq!(
+            end("Pay “Mr. Smith” now. Then go."),
+            Some("Pay “Mr. Smith” now.")
+        );
     }
 }
