@@ -7,8 +7,8 @@ use serde_json::json;
 use super::test_support::{data_pack, index_json, name, verified_index};
 use super::wvpk::FRAME_LEN;
 use super::{
-    InstallOutcome, PackError, PackLimits, PackName, PackStore, StagedPack, install_pack,
-    install_pack_with,
+    InstallOutcome, PackError, PackLimits, PackName, PackStore, StageOutcome, StagedPack,
+    install_pack, stage_pack,
 };
 use crate::byte_source::{ByteSource, SliceSource};
 use crate::revision::Sha256Digest;
@@ -130,8 +130,8 @@ fn a_pack_that_the_caller_refuses_never_gets_its_name() {
     let pack = data_pack("fonts", &[("a.txt", b"alpha")]);
     let index = verified_index(&index_json(1, &[("fonts", &pack)]));
     let limits = PackLimits::default();
-    let install = |accepted: bool| {
-        install_pack_with(
+    let stage = |accepted: bool| {
+        stage_pack(
             &store,
             &index,
             &name("fonts"),
@@ -147,13 +147,15 @@ fn a_pack_that_the_caller_refuses_never_gets_its_name() {
             },
         )
     };
-    assert!(matches!(install(false), Err(PackError::NoSuchFile(_))));
+    assert!(matches!(stage(false), Err(PackError::NoSuchFile(_))));
     assert!(store.files.borrow().is_empty());
-    assert!(matches!(install(true), Ok(InstallOutcome::Installed(_))));
-    assert!(matches!(
-        install(true),
-        Ok(InstallOutcome::AlreadyInstalled(_))
-    ));
+    let Ok(StageOutcome::Staged(_, staged)) = stage(true) else {
+        panic!("the pack is not staged");
+    };
+    assert_eq!(store.file("fonts.wvpk"), None);
+    store.commit_tmp(&name("fonts"), staged).unwrap();
+    assert_eq!(store.file("fonts.wvpk").as_ref(), Some(&pack));
+    assert!(matches!(stage(true), Ok(StageOutcome::AlreadyInstalled(_))));
 }
 
 #[test]

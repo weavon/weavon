@@ -233,16 +233,56 @@ fn row(out: &mut String, label: &str, command: &str) {
 /// Returns `path` in a form that a shell reads as one word.
 pub(super) fn quote(path: &Path) -> String {
     let text = path.display().to_string();
+    let safe: &[u8] = if cfg!(windows) {
+        b"/._-~+:\\"
+    } else {
+        b"/._-+:"
+    };
     let plain = !text.is_empty()
         && text
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"/._-~+:\\".contains(&b));
+            .all(|b| b.is_ascii_alphanumeric() || safe.contains(&b));
     if plain {
         text
     } else if cfg!(windows) {
-        weavon_data::concat3("\"", &text, "\"")
+        quote_for_windows(&text)
     } else {
         weavon_data::concat3("'", &(text.replace('\'', "'\\''")), "'")
+    }
+}
+
+/// A backslash before a double quote is doubled, as the argument parser of
+/// Windows programs needs.
+fn quote_for_windows(text: &str) -> String {
+    let mut out = String::from("\"");
+    let mut backslashes = 0;
+    for c in text.chars() {
+        if c == '"' {
+            out.extend(std::iter::repeat_n('\\', backslashes));
+            out.push('"');
+        }
+        out.push(c);
+        backslashes = if c == '\\' { backslashes + 1 } else { 0 };
+    }
+    out.extend(std::iter::repeat_n('\\', backslashes));
+    out.push('"');
+    out
+}
+
+fn at_path(path: &Path, error: &std::io::Error) -> String {
+    let shown = path.display().to_string();
+    #[cfg(unix)]
+    if error.raw_os_error() == Some(nix::errno::Errno::ELOOP as i32) {
+        return weavon_data::concat2(&shown, ": not a regular file (a symbolic link)");
+    }
+    let text = error.to_string();
+    let has_path = text
+        .strip_prefix(&shown)
+        .is_some_and(|rest| rest.starts_with(": "));
+    if has_path {
+        text
+    } else {
+        weavon_data::concat3(&shown, ": ", &text)
     }
 }
 
@@ -250,7 +290,7 @@ pub(super) fn quote(path: &Path) -> String {
 mod tests {
     use super::fonts::{
         MAX_FONT_PACK_BYTES, create_private_file, install_packs, list_font_packs,
-        read_bounded_regular_file, select_font_packs, sha256_hex, write_private_temp,
+        select_font_packs, sha256_hex, write_private_temp,
     };
     use super::*;
     use weavon::ast::sort::SortCold;
@@ -320,12 +360,10 @@ mod tests {
             assert_eq!(quote(Path::new("~a/b")), "'~a/b'");
         }
         #[cfg(windows)]
-        {
-            assert_eq!(quote(Path::new(r"C:\a~1\b")), r"C:\a~1\b");
-            assert_eq!(quote(Path::new(r"C:\a b\")), r#""C:\a b\\""#);
-            assert_eq!(quote(Path::new(r#"a"b"#)), r#""a""b""#);
-            assert_eq!(quote(Path::new(r#"a\"b"#)), r#""a\\""b""#);
-        }
+        assert_eq!(quote(Path::new(r"C:\a~1\b")), r"C:\a~1\b");
+        assert_eq!(quote_for_windows(r"C:\a b\"), r#""C:\a b\\""#);
+        assert_eq!(quote_for_windows(r#"a"b"#), r#""a""b""#);
+        assert_eq!(quote_for_windows(r#"a\"b"#), r#""a\\""b""#);
     }
 
     #[test]
@@ -835,14 +873,6 @@ mod tests {
 
     #[test]
     fn a_file_above_the_limit_is_refused_before_it_is_read() {
-        let dir = Dir::new("fonts-bounded");
-        let path = dir.0.join("f");
-        std::fs::write(&path, b"0123456789").unwrap();
-        assert_eq!(read_bounded_regular_file(&path, 10).unwrap(), b"0123456789");
-        let err = read_bounded_regular_file(&path, 9).unwrap_err();
-        assert!(err.to_string().contains("larger than 9 bytes"), "{err}");
-        assert!(read_bounded_regular_file(&dir.0, 10).is_err());
-
         // A sparse file one byte above the pack limit: the length check on
         // the open file refuses it, so no memory holds 64 MiB.
         let from = Dir::new("fonts-bounded-src");

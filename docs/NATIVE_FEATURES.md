@@ -1069,7 +1069,8 @@ weavon setup
 
 - A built-in reader always comes first. Weavon asks the plugins only when no built-in reader has the format of `-f` or the file extension.
 - `weavon --list-input-formats` shows the formats of the plugins. `--compat=pandoc` never uses a plugin.
-- Weavon checks the index, the signature, and the hash of each file before each run of a plugin. It does not convert the input when a pack fails a check and no other plugin matches.
+- Weavon checks the index, the signature, and the hash of each file before each run of a plugin. It refuses a pack that fails a check. The conversion stops when the input has a file extension of that pack, or when `-f` names a format that no other reader has. Another input converts, with a warning.
+- When two plugins read the same format or file extension, Weavon uses the first one in name order and shows a warning.
 - A plugin runs in a sandbox with limits for its instructions, memory, and output. It reads only the input file. `--sandbox` lowers the limits.
 
 ## Terminal output

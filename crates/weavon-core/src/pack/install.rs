@@ -137,27 +137,46 @@ pub fn install_pack(
     download: &mut dyn Read,
     limits: &PackLimits,
 ) -> Result<InstallOutcome, PackError> {
-    install_pack_with(store, index, name, download, limits, &mut |_, _| Ok(()))
+    match stage_pack(store, index, name, download, limits, &mut |_, _| Ok(()))? {
+        StageOutcome::Staged(pack, staged) => {
+            store.commit_tmp(name, staged)?;
+            Ok(InstallOutcome::Installed(pack))
+        }
+        StageOutcome::AlreadyInstalled(pack) => Ok(InstallOutcome::AlreadyInstalled(pack)),
+    }
 }
 
-/// Installs the pack `name` as [`install_pack`] does, and calls `accept`
-/// with the pack and its source after [`verify_pack`] and before the rename.
+/// The result of [`stage_pack`].
+#[derive(Debug)]
+pub enum StageOutcome {
+    /// The download passed each check and is in a temporary file. Give the
+    /// file to [`PackStore::commit_tmp`] or to [`PackStore::remove_tmp`].
+    Staged(VerifiedPack, StagedPack),
+    /// The store already holds a valid `NAME.wvpk` with the SHA-256 of the
+    /// index, and needs no commit.
+    AlreadyInstalled(VerifiedPack),
+}
+
+/// Does steps 1 to 3 of [`install_pack`], and gives the checked download
+/// without the rename. So a caller can check more than one pack before the
+/// first one gets its name.
+///
+/// After [`verify_pack`], the call gives the pack and its source to `accept`.
 /// An installed pack gets the same check before its reuse. An error of
-/// `accept` is a failed check. So a pack that breaks a rule of its kind, for
-/// example a plugin with no valid `plugin.json`, never gets the name
-/// `NAME.wvpk`.
+/// `accept` is a failed check, for example for a plugin with no valid
+/// `plugin.json`.
 ///
 /// # Errors
 ///
 /// The errors of [`install_pack`], and the error of `accept`.
-pub fn install_pack_with(
+pub fn stage_pack(
     store: &dyn PackStore,
     index: &PackIndex,
     name: &PackName,
     download: &mut dyn Read,
     limits: &PackLimits,
     accept: &mut dyn FnMut(&VerifiedPack, &dyn ByteSource) -> Result<(), PackError>,
-) -> Result<InstallOutcome, PackError> {
+) -> Result<StageOutcome, PackError> {
     let mut check = |source: &dyn ByteSource, entry: &super::IndexPackEntry| {
         let pack = verify_pack(source, index, Some(entry), limits)?;
         accept(&pack, source).map(|()| pack)
@@ -184,15 +203,12 @@ pub fn install_pack_with(
         && let Ok(pack) = check(&*installed, entry)
     {
         store.remove_stale_tmp(name)?;
-        return Ok(InstallOutcome::AlreadyInstalled(pack));
+        return Ok(StageOutcome::AlreadyInstalled(pack));
     }
     store.remove_stale_tmp(name)?;
     let staged = store.write_tmp(name, &mut download.take(read_limit))?;
     match check(&*staged.source, entry) {
-        Ok(pack) => {
-            store.commit_tmp(name, staged)?;
-            Ok(InstallOutcome::Installed(pack))
-        }
+        Ok(pack) => Ok(StageOutcome::Staged(pack, staged)),
         Err(error) => {
             let _ = store.remove_tmp(staged);
             Err(error)

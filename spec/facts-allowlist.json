@@ -1165,12 +1165,6 @@
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-cli/src/subcommands/setup/fonts.rs",
-      "text": "/// read stops after `max_bytes + 1` bytes, so a file that grows does not",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
       "path": "crates/weavon-cli/tests/audit_compat.rs",
       "text": "// ADR 28: the expected results are the results of Pandoc 3.14.",
       "class": "record",

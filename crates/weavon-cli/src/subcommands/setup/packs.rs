@@ -1,15 +1,15 @@
 use std::io::{self, Read};
 
-use super::fonts::{download, is_list, read_bounded_regular_file};
+use super::fonts::{download, is_list, open_download};
 use super::*;
-use crate::pack_loader::{self, PACK_PATH_VARIABLE, ROOT_KEY_VARIABLE};
+use crate::pack_loader::{self, PACK_PATH_VARIABLE, ROOT_KEY_VARIABLE, ocr};
 use weavon::byte_source::ByteSource;
 use weavon::pack::{
-    FsPackStore, IndexPackEntry, InstallOutcome, PackError, PackIndex, PackKind, PackLimits,
-    PackName, RootKeyRing, SIGNATURE_LEN, VerifiedPack, install_pack_with,
+    FsPackStore, IndexPackEntry, PackIndex, PackKind, PackLimits, PackName, PackStore, RootKeyRing,
+    SIGNATURE_LEN, StageOutcome, StagedPack, VerifiedPack, stage_pack,
 };
 
-const MAX_ROOT_KEY_BYTES: u64 = 4096;
+const MAX_ROOT_KEY_BYTES: usize = 4096;
 
 const OFFICIAL_PACK_URL: Option<&str> = None;
 const PACK_URL_VARIABLE: &str = "WEAVON_PACK_URL";
@@ -51,42 +51,36 @@ impl Packs {
         &self,
         index: &'i PackIndex,
     ) -> std::result::Result<Vec<&'i IndexPackEntry>, String> {
-        let names = self.names();
         if matches!(self, Packs::Ocr) {
-            let entry = index.packs.iter().find(|pack| {
-                pack.kind == PackKind::Executable && pack_loader::is_ocr_name(&pack.name)
-            });
-            return entry
+            return ocr::names_by_preference()
+                .iter()
+                .find_map(|name| {
+                    index.packs.iter().find(|pack| {
+                        pack.kind == PackKind::Executable && pack.name.as_str() == name
+                    })
+                })
                 .map(|entry| vec![entry])
                 .ok_or_else(|| "the index has no OCR pack for this computer".to_owned());
         }
         let plugins = index
             .packs
             .iter()
-            .filter(|pack| pack.kind == PackKind::Wasm);
+            .filter(|pack| pack.kind == PackKind::Wasm && !ocr::is_reserved_name(&pack.name));
+        let names = self.names();
         if self.is_list() || names == ["all"] {
             return Ok(plugins.collect());
         }
-        names
-            .into_iter()
-            .map(|name| {
-                plugins
-                    .clone()
-                    .find(|pack| pack.name.as_str() == name)
-                    .ok_or_else(|| format!("the index has no plugin {name}"))
-            })
-            .collect()
-    }
-
-    fn accept(
-        &self,
-        pack: &VerifiedPack,
-        source: &dyn ByteSource,
-    ) -> std::result::Result<(), PackError> {
-        match self {
-            Packs::Plugins(_) => pack_loader::plugin_descriptor(pack, source).map(drop),
-            Packs::Ocr => pack_loader::check_ocr_pack(pack),
+        let mut selected: Vec<&IndexPackEntry> = Vec::new();
+        for name in names {
+            let entry = plugins
+                .clone()
+                .find(|pack| pack.name.as_str() == name)
+                .ok_or_else(|| format!("the index has no plugin {name}"))?;
+            if !selected.contains(&entry) {
+                selected.push(entry);
+            }
         }
+        Ok(selected)
     }
 }
 
@@ -106,7 +100,7 @@ impl PackSource<'_> {
     fn read(&mut self, file: &str, max_bytes: u64) -> Result<Vec<u8>> {
         let place = self.place(file);
         match self {
-            PackSource::Folder(folder) => read(&folder.join(file), max_bytes),
+            PackSource::Folder(folder) => read(&folder.join(file), max_bytes as usize),
             PackSource::Network(_, host) => download(&place, file, max_bytes, &mut **host),
         }
     }
@@ -121,7 +115,12 @@ fn network_url() -> Result<String> {
             "this build has no download address for packs. Use --from DIR, or set WEAVON_PACK_URL to an https URL",
         ));
     };
-    if !url.starts_with("https://") {
+    let has_host = url.strip_prefix("https://").is_some_and(|rest| {
+        let authority = rest.split(['/', '?', '#', '\\']).next().unwrap_or_default();
+        let host = authority.rsplit('@').next().unwrap_or_default();
+        !host.is_empty() && !host.starts_with(':')
+    });
+    if !has_host {
         return Err(failed(&url, &"a pack download needs an https URL"));
     }
     Ok(url.trim_end_matches('/').to_owned())
@@ -142,9 +141,8 @@ impl PackReader<'_, '_> {
             )?),
             PackSource::Network(_, host) => {
                 let name = entry.name.as_str();
-                let body = download(&entry.url, name, entry.size, &mut **host)
-                    .map_err(io::Error::other)?;
-                Box::new(io::Cursor::new(body))
+                open_download(&entry.url, name, entry.size, &mut **host)
+                    .map_err(io::Error::other)?
             }
         })
     }
@@ -197,87 +195,116 @@ pub(super) fn run(
     Ok(text)
 }
 
+struct StagedInstall<'s> {
+    store: &'s FsPackStore,
+    packs: Vec<(PackName, StagedPack)>,
+    folders: Vec<ocr::NewFolder>,
+}
+
+impl StagedInstall<'_> {
+    fn commit(mut self) -> io::Result<()> {
+        while let Some((name, staged)) = self.packs.pop() {
+            self.store.commit_tmp(&name, staged)?;
+        }
+        self.folders.clear();
+        Ok(())
+    }
+}
+
+impl Drop for StagedInstall<'_> {
+    fn drop(&mut self) {
+        for (_, staged) in self.packs.drain(..) {
+            let _ = self.store.remove_tmp(staged);
+        }
+        for ocr::NewFolder(folder) in &self.folders {
+            let _ = ocr::remove_tree(folder);
+        }
+    }
+}
+
 fn install(
     packs: &Packs,
     mut source: PackSource<'_>,
     roots: &RootKeyRing,
     packs_dir: &Path,
 ) -> Result<String> {
-    let list = packs.is_list();
     let limits = PackLimits::default();
     let index_place = source.place("index.json");
-    let index = source.read("index.json", limits.max_index_bytes)?;
+    let index_failed = |error: &dyn std::fmt::Display| failed(&index_place, error);
+    let index_bytes = source.read("index.json", limits.max_index_bytes)?;
     let signature = source.read("index.json.sig", SIGNATURE_LEN as u64)?;
-    let store = FsPackStore::new(packs_dir);
-    let index = if list {
-        store.check_index(roots, &index, &signature, &limits)
-    } else {
-        store.accept_index(roots, &index, &signature, &limits)
-    }
-    .map_err(|error| failed(&index_place, &error))?;
-    let selected = packs
-        .select(&index)
-        .map_err(|error| failed(&index_place, &error))?;
+    let store = &FsPackStore::new(packs_dir);
+    let index = store
+        .check_index(roots, &index_bytes, &signature, &limits)
+        .map_err(|error| index_failed(&error))?;
+    let selected = packs.select(&index).map_err(|error| index_failed(&error))?;
     let mut out = heading(packs, packs_dir);
+    let mut staged = StagedInstall {
+        store,
+        packs: Vec::new(),
+        folders: Vec::new(),
+    };
+    let mut verified = Vec::new();
     for entry in &selected {
-        let state = if list {
+        let state = if packs.is_list() {
             let present = std::fs::symlink_metadata(store.pack_path(&entry.name))
                 .is_ok_and(|metadata| metadata.is_file());
             if present { "present" } else { "not present" }
         } else {
-            install_one(
-                packs,
-                &mut source,
-                &store,
-                &index,
+            let place = match &source {
+                PackSource::Folder(_) => source.place(&pack_file(entry)),
+                PackSource::Network(..) => entry.url.clone(),
+            };
+            let mut download = PackReader {
+                source: &mut source,
                 entry,
-                &limits,
-                packs_dir,
-            )?
+                open: None,
+            };
+            let folders = &mut staged.folders;
+            let mut accept = |pack: &VerifiedPack, source: &dyn ByteSource| {
+                if *packs == Packs::Ocr {
+                    ocr::check_pack(pack)?;
+                    folders.extend(ocr::unpack(packs_dir, pack, source)?);
+                    Ok(())
+                } else {
+                    pack_loader::plugin_descriptor(pack, source).map(drop)
+                }
+            };
+            let name = &entry.name;
+            match stage_pack(store, &index, name, &mut download, &limits, &mut accept)
+                .map_err(|error| failed(&place, &error))?
+            {
+                StageOutcome::Staged(pack, file) => {
+                    staged.packs.push((name.clone(), file));
+                    verified.push(pack);
+                    "installed"
+                }
+                StageOutcome::AlreadyInstalled(pack) => {
+                    verified.push(pack);
+                    "already installed"
+                }
+            }
         };
         row(&mut out, entry.name.as_str(), &entry.version, state);
     }
     if selected.is_empty() {
         out.push_str("  The index has no plugins.\n");
     }
-    Ok(out)
-}
-
-fn install_one(
-    packs: &Packs,
-    source: &mut PackSource<'_>,
-    store: &FsPackStore,
-    index: &PackIndex,
-    entry: &IndexPackEntry,
-    limits: &PackLimits,
-    packs_dir: &Path,
-) -> Result<&'static str> {
-    let place = match source {
-        PackSource::Folder(_) => source.place(&pack_file(entry)),
-        PackSource::Network(..) => entry.url.clone(),
-    };
-    let mut reader = PackReader {
-        source,
-        entry,
-        open: None,
-    };
-    let outcome = install_pack_with(
-        store,
-        index,
-        &entry.name,
-        &mut reader,
-        limits,
-        &mut |pack, source| packs.accept(pack, source),
-    )
-    .map_err(|error| failed(&place, &error))?;
-    if *packs == Packs::Ocr {
-        pack_loader::unpack_ocr(packs_dir, outcome.pack())
-            .map_err(|error| failed(&packs_dir.display(), &error))?;
+    if packs.is_list() {
+        return Ok(out);
     }
-    Ok(match outcome {
-        InstallOutcome::Installed(_) => "installed",
-        InstallOutcome::AlreadyInstalled(_) => "already installed",
-    })
+    store
+        .accept_index(roots, &index_bytes, &signature, &limits)
+        .map_err(|error| index_failed(&error))?;
+    let folder_failed = |error: io::Error| failed(&packs_dir.display(), &error);
+    staged.commit().map_err(folder_failed)?;
+    if *packs == Packs::Ocr {
+        for pack in &verified {
+            ocr::remove_unpacked(packs_dir, &pack.manifest().name, Some(pack))
+                .map_err(folder_failed)?;
+        }
+    }
+    Ok(out)
 }
 
 fn load_settings_note(packs_dir: &Path) {
@@ -306,10 +333,20 @@ pub(super) fn status(out: &mut String) {
     for error in refused {
         super::row(out, "Refused", &error.to_string());
     }
-    match pack_loader::installed_ocr_command() {
-        Ok(None) => super::row(out, "Install OCR", "weavon setup ocr"),
-        Ok(Some(command)) => super::row(out, "OCR", &command.join(" ")),
-        Err(error) => super::row(out, "OCR refused", &error.to_string()),
+    let (command, refused) = ocr::installed_command();
+    match command {
+        Some(command) => {
+            let words: Vec<String> = command
+                .iter()
+                .map(|word| quote(Path::new(word.as_str())))
+                .collect();
+            super::row(out, "OCR", &words.join(" "));
+        }
+        None if refused.is_empty() => super::row(out, "Install OCR", "weavon setup ocr"),
+        None => {}
+    }
+    for error in refused {
+        super::row(out, "OCR refused", &error.to_string());
     }
 }
 
@@ -319,7 +356,7 @@ pub(super) fn undo(packs: &Packs, packs_dir: &Path) -> Result<String> {
     let names = match packs {
         Packs::Ocr => {
             let mut names = store.installed_names().map_err(io_failed)?;
-            names.retain(pack_loader::is_ocr_name);
+            names.retain(ocr::is_name_for_this_computer);
             names
         }
         Packs::Plugins(_) => {
@@ -334,7 +371,7 @@ pub(super) fn undo(packs: &Packs, packs_dir: &Path) -> Result<String> {
                 .map(|name| {
                     PackName::new(name)
                         .ok()
-                        .filter(|name| !pack_loader::is_ocr_name(name))
+                        .filter(|name| !ocr::is_reserved_name(name))
                         .ok_or_else(|| usage_error(&format!("{name} is not a plugin name")))
                 })
                 .collect::<Result<_>>()?
@@ -344,7 +381,7 @@ pub(super) fn undo(packs: &Packs, packs_dir: &Path) -> Result<String> {
     for name in &names {
         let removed = store.remove_pack(name).map_err(io_failed)?;
         if *packs == Packs::Ocr {
-            pack_loader::remove_unpacked(packs_dir, name, None).map_err(io_failed)?;
+            ocr::remove_unpacked(packs_dir, name, None).map_err(io_failed)?;
         }
         let state = if removed { "removed" } else { "not installed" };
         row(&mut out, name.as_str(), "", state);
@@ -373,8 +410,10 @@ fn read_root_keys(path: &Path) -> Result<RootKeyRing> {
         .map_err(|error| failed(&path.display(), &error))
 }
 
-fn read(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
-    read_bounded_regular_file(path, max_bytes).map_err(|error| failed(&path.display(), &error))
+fn read(path: &Path, max_bytes: usize) -> Result<Vec<u8>> {
+    weavon::read_regular_nofollow_file(path, Some(max_bytes)).map_err(|error| {
+        crate::app_err_fmt(format_args!("weavon setup: {}", at_path(path, &error)))
+    })
 }
 
 fn failed(place: &dyn std::fmt::Display, error: &dyn std::fmt::Display) -> Error {
@@ -414,6 +453,79 @@ mod tests {
                 location: None,
             })
         }
+    }
+
+    struct EndlessPack {
+        index: FileHost,
+        read: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    struct Endless(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+    impl Read for Endless {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.0
+                .fetch_add(buf.len(), std::sync::atomic::Ordering::Relaxed);
+            buf.fill(b'x');
+            Ok(buf.len())
+        }
+    }
+
+    impl Host for EndlessPack {
+        fn supports_single_hop_fetch(&self) -> bool {
+            true
+        }
+
+        fn fetch_stream(
+            &mut self,
+            request: &FetchRequest<'_>,
+        ) -> Result<(weavon::FetchResponse, Box<dyn Read>)> {
+            if request.url != PACK_URL {
+                return self.index.fetch_stream(request);
+            }
+            let response = weavon::FetchResponse {
+                status: 200,
+                final_url: request.url.into_text(),
+                content_type: None,
+                body: Vec::new(),
+                location: None,
+            };
+            Ok((response, Box::new(Endless(self.read.clone()))))
+        }
+    }
+
+    #[test]
+    fn a_pack_download_stops_at_the_size_of_the_index() {
+        const SIZE: usize = 300_000;
+        let root = SigningKey::from_seed([1; 32]);
+        let index = format!(
+            r#"{{"sequence":1,"keys":[],"revoked_keys":[],"revoked_packs":[],"packs":[{{"name":"alpha","version":"1","kind":"wasm","url":"{PACK_URL}","size":{SIZE},"sha256":"{}"}}]}}"#,
+            "0".repeat(64)
+        )
+        .into_bytes();
+        let signature = PackIndex::sign(&index, &root).to_bytes().to_vec();
+        let mut host = EndlessPack {
+            index: FileHost {
+                files: HashMap::from([
+                    (format!("{FOLDER}/index.json"), index),
+                    (format!("{FOLDER}/index.json.sig"), signature),
+                ]),
+                seen: Vec::new(),
+            },
+            read: Default::default(),
+        };
+        let read = host.read.clone();
+        let dir = super::super::tests::Dir::new("packs-endless");
+        let error = install(
+            &Packs::Plugins("alpha".into()),
+            PackSource::Network(FOLDER.to_owned(), &mut host),
+            &RootKeyRing::new(vec![root.public_key()]),
+            &dir.0,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("not a Weavon pack"), "{error}");
+        assert_eq!(read.load(std::sync::atomic::Ordering::Relaxed), SIZE + 1);
+        assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 0);
     }
 
     #[test]

@@ -81,7 +81,7 @@ An empty value or a value that is not a valid Ed25519 public key is an error. No
 ### Install
 
 12. Weavon writes each download to a new file `NAME.wvpk.PID.COUNT.RANDOM.tmp` in the pack folder. The process ID `PID`, the counter `COUNT`, and the random number `RANDOM` make the name unique, so two installs never write to the same file. Weavon checks the download by rule 5 and against the size and the SHA-256 of the index. Then it renames the file to `NAME.wvpk` in one atomic step.
-13. An install that finds an installed pack with the same SHA-256 does nothing and succeeds. An install that finds a `.tmp` file from an earlier run deletes it and starts again. So a second run after a stop gives the same result as one run.
+13. An install that finds an installed pack with the same SHA-256 does nothing and succeeds. An install that finds a `.tmp` file from an earlier run deletes it and starts again. So a second run after a stop gives the same result as one run. One run of `weavon setup` checks each pack that it installs before it keeps the index of rule 9 and before any pack gets its name. So a failed run changes no pack and keeps no index.
 
 ### Plugin interface
 
@@ -103,6 +103,8 @@ An empty value or a value that is not a valid Ed25519 public key is an error. No
 19. Offline OCR is a pack of kind `"executable"`. It holds the OCR program and its model files for one `target`.
 20. Weavon starts the program of the pack in its own process, as the program of the OCR hook of `weavon extract --ocr`. The OCR hook is a typed hook of 0004, and the size rule and the time rule of typed hooks apply.
 21. Weavon never loads an OCR engine as a shared library into its own process.
+22. The OCR pack has the name `ocr`, or `ocr-TARGET` with its target. A pack of a different kind cannot use these names. Weavon uses the pack with the target of the computer first, then `ocr`.
+23. Weavon unpacks the OCR pack into a new folder before the pack gets its name. The folder holds the files of the pack and `manifest.json`, so a pack cannot hold a file of that name. Before `weavon setup` shows the command of the pack, Weavon refuses a folder with a symbolic link, with a missing, changed, or unexpected entry, or with a file in `bin/` that is not executable.
 
 ## Reasons
 

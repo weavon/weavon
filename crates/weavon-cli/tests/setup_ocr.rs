@@ -17,7 +17,7 @@ const PROGRAM: &str = if cfg!(windows) {
 } else {
     "bin/weavon-ocr"
 };
-const SCRIPT: &[u8] = b"#!/bin/sh\necho \"ocr of $2\"\n";
+const SCRIPT: &[u8] = b"#!/bin/sh\nprintf 'ocr of %s\\n' \"$2\"\n";
 const INSTALLS: [&[&str]; 2] = [
     &["setup", "ocr", "--from", "from"],
     &["setup", "--models", "ocr", "--from", "from"],

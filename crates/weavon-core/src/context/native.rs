@@ -549,8 +549,6 @@ pub(super) fn check_environment_change(name: &str, value: Option<&str>) -> io::R
     Ok(())
 }
 
-/// Starts the program of `request` with a pipe for each standard stream,
-/// and writes `request.input` to its standard input on a detached thread.
 pub(super) fn start_process(request: &ProcessRequest<'_>) -> io::Result<std::process::Child> {
     use std::io::Write;
     use std::process::{Command, Stdio};

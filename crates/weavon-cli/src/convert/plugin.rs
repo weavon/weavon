@@ -1,5 +1,6 @@
 use weavon::ast::Pandoc;
-use weavon::{CompatMode, Context, FormatSpec, Result, formats};
+use weavon::shared::IntoText;
+use weavon::{CompatMode, Context, FormatSpec, LogMessage, Result, formats};
 
 use super::input::{append, extension_of};
 use crate::pack_loader::{Plugin, Wanted};
@@ -34,25 +35,38 @@ pub(super) fn are_local_files(inputs: &[String]) -> bool {
             .any(|path| path == "-" || super::is_http_url(path))
 }
 
-pub(super) fn plugin_for_inputs(inputs: &[String]) -> Result<Option<Plugin>> {
-    for path in inputs {
-        let extension = extension_of(path);
-        let Some(extension) = extension.strip_prefix('.').filter(|text| !text.is_empty()) else {
-            continue;
-        };
-        let plugin = Plugin::find(&Wanted::Extension(extension))?;
-        if plugin.is_some() {
-            return Ok(plugin);
-        }
+pub(super) fn plugin_for_inputs(
+    inputs: &[String],
+    context: &mut Context,
+) -> Result<Option<Plugin>> {
+    let extensions: Vec<String> = inputs
+        .iter()
+        .filter_map(|path| extension_of(path).strip_prefix('.').map(str::to_owned))
+        .filter(|extension| !extension.is_empty())
+        .collect();
+    if extensions.is_empty() {
+        return Ok(None);
     }
-    Ok(None)
+    find(&Wanted::ExtensionsWithoutDot(&extensions), context)
 }
 
-pub(super) fn plugin_for_format(from: &str, from_spec: &FormatSpec) -> Result<Option<Plugin>> {
+pub(super) fn plugin_for_format(
+    from: &str,
+    from_spec: &FormatSpec,
+    context: &mut Context,
+) -> Result<Option<Plugin>> {
     let name = from_spec.name.as_str();
     if formats::is_lua_script(name) || formats::reader_with_mode(name, CompatMode::Native).is_some()
     {
         return Ok(None);
     }
-    Plugin::find(&Wanted::Format(from))
+    find(&Wanted::FormatSpec(from), context)
+}
+
+fn find(wanted: &Wanted<'_>, context: &mut Context) -> Result<Option<Plugin>> {
+    let (plugin, warnings) = Plugin::find(wanted)?;
+    for warning in warnings {
+        context.report(LogMessage::ScriptingWarning(warning.into_text(), None));
+    }
+    Ok(plugin)
 }

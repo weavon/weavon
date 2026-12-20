@@ -261,8 +261,6 @@ fn start_error(url: &str, error: &io::Error) -> Error {
     }
 }
 
-/// Checks the exit code, the standard error and the peer address of `curl`
-/// after a transfer, and returns the metadata.
 fn check_transfer(
     url: &str,
     max_bytes: u64,
@@ -355,8 +353,6 @@ pub(crate) fn native_fetch(
     )
 }
 
-/// Sends `request` through `curl` with the checks of [`native_fetch`], and
-/// gives the body as a stream. It follows no redirect.
 pub(crate) fn native_fetch_stream(
     network: NetworkPolicy,
     guard: &NetworkGuard,
@@ -385,12 +381,10 @@ fn check_hop(guard: &NetworkGuard, url: &str) -> Result<()> {
     }
 }
 
-/// The largest size of the response headers of [`curl_stream_once`].
 const MAX_HEAD_BYTES: u64 = 256 << 10;
 
-/// Sends one request as [`curl_fetch_once`] does, and gives the body as a
-/// stream. `curl` writes the response headers before the body, so the
-/// status is known before the first byte of the body.
+/// `curl` writes the response headers before the body, so the status is
+/// known before the first byte of the body.
 pub(crate) fn curl_stream_once(
     request: &FetchRequest<'_>,
     idle_timeout: Duration,
@@ -543,8 +537,6 @@ mod tests {
             .is_ok_and(|output| output.status.success())
     }
 
-    /// Answers one request with the parts of `send`, which gets the connection
-    /// after the request head.
     fn serve_one(send: impl FnOnce(&TcpStream) -> std::io::Result<()> + Send + 'static) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/file", listener.local_addr().unwrap());

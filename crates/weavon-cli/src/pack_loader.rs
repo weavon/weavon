@@ -1,30 +1,27 @@
 //! The installed signed packs of `docs/adr/0013-pack-signatures.md`.
 
+pub(crate) mod ocr;
+
+use std::io;
 use std::path::{Path, PathBuf};
 
-use weavon::ast::Pandoc;
+use weavon::ast::{Pandoc, SortCold as _};
 use weavon::byte_source::ByteSource;
 use weavon::pack::{
-    FsPackStore, PackError, PackIndex, PackKind, PackLimits, PackManifest, PackName,
-    PackStore as _, PluginDescriptor, PublicKey, RootKeyRing, VerifiedPack, verify_pack,
+    FsPackStore, PackError, PackIndex, PackKind, PackLimits, PackName, PackStore as _,
+    PluginDescriptor, PluginFormat, PublicKey, RootKeyRing, VerifiedPack,
+    unverified_plugin_descriptor, verify_pack,
 };
-use weavon::shared::{IntoText, Sha256Hasher};
-use weavon::{CompatMode, Context, Error, ReaderOptions, Result, Source, Sources, Text};
+use weavon::shared::IntoText;
+use weavon::{CompatMode, Context, Error, ReaderOptions, Source, Sources, Text};
 use weavon_wasm_filter::{PluginError, PluginLimits, run_plugin_with_context};
+
+type Result<T, E = Error> = std::result::Result<T, E>;
 
 const OFFICIAL_ROOT_KEYS: &[&str] = &[];
 
 pub(crate) const ROOT_KEY_VARIABLE: &str = "WEAVON_PACK_ROOT_KEY";
 pub(crate) const PACK_PATH_VARIABLE: &str = "WEAVON_PACK_PATH";
-
-const OCR: &str = "ocr";
-const OCR_CONFIG: &str = "ocr.json";
-const OCR_PROGRAM: &str = if cfg!(windows) {
-    "bin/weavon-ocr.exe"
-} else {
-    "bin/weavon-ocr"
-};
-const MANIFEST: &str = "manifest.json";
 
 pub(crate) fn packs_dir() -> PathBuf {
     match std::env::var_os(PACK_PATH_VARIABLE) {
@@ -33,7 +30,7 @@ pub(crate) fn packs_dir() -> PathBuf {
     }
 }
 
-pub(crate) fn parse_root_keys(text: &str) -> std::result::Result<RootKeyRing, String> {
+pub(crate) fn parse_root_keys(text: &str) -> Result<RootKeyRing, String> {
     const NOT_KEYS: &str = "expected root public keys of 64 lowercase hexadecimal digits";
     let mut keys = Vec::new();
     for word in text.split_ascii_whitespace() {
@@ -76,39 +73,50 @@ struct Installed {
     names: Vec<PackName>,
 }
 
+struct Refusal {
+    error: Error,
+    claims: Vec<UnverifiedClaim>,
+}
+
+enum UnverifiedClaim {
+    Formats(PluginDescriptor),
+    PackName(String),
+}
+
 impl Installed {
-    fn open(dir: &Path, keep: fn(&PackName) -> bool) -> Result<Option<Installed>> {
+    fn open(dir: &Path, keep: fn(&PackName) -> bool) -> Result<Option<Installed>, Refusal> {
         let store = FsPackStore::new(dir);
-        let mut names = store
-            .installed_names()
-            .map_err(|error| failed(&dir.display(), &error))?;
+        let mut names = store.installed_names().map_err(|error| Refusal {
+            error: failed(&dir.display(), &error),
+            claims: Vec::new(),
+        })?;
         names.retain(keep);
         if names.is_empty() {
             return Ok(None);
         }
         let limits = PackLimits::default();
-        let index = store
-            .kept_index(&trusted_roots()?, &limits)
-            .map_err(|error| failed(&dir.display(), &error))?
-            .ok_or_else(|| {
-                failed(
-                    &dir.display(),
-                    &"the folder has packs and no signed index. Install them with weavon setup",
-                )
-            })?;
-        Ok(Some(Installed {
-            store,
-            index,
-            limits,
-            names,
-        }))
+        match kept_index(dir, &store, &limits) {
+            Ok(index) => Ok(Some(Installed {
+                store,
+                index,
+                limits,
+                names,
+            })),
+            Err(error) => Err(Refusal {
+                error,
+                claims: names
+                    .iter()
+                    .map(|name| UnverifiedClaim::of(&store, name, &limits))
+                    .collect(),
+            }),
+        }
     }
 
-    fn load(&self, name: &PackName) -> std::result::Result<LoadedPack, PackError> {
+    fn load(&self, name: &PackName) -> Result<LoadedPack, PackError> {
         let source = self
             .store
             .open_installed(name)?
-            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
+            .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
         let pack = verify_pack(&*source, &self.index, None, &self.limits)?;
         if pack.manifest().name != *name {
             return Err(PackError::InvalidManifest(format!(
@@ -119,16 +127,63 @@ impl Installed {
         Ok(LoadedPack { source, pack })
     }
 
+    fn load_plugin(&self, name: &PackName) -> Result<Option<InstalledPlugin>, PackError> {
+        let not_wasm = |kind| kind != PackKind::Wasm;
+        if self
+            .index
+            .pack(name)
+            .is_some_and(|entry| not_wasm(entry.kind))
+        {
+            return Ok(None);
+        }
+        let loaded = self.load(name)?;
+        if not_wasm(loaded.pack.manifest().kind) {
+            return Ok(None);
+        }
+        let descriptor = plugin_descriptor(&loaded.pack, &*loaded.source)?;
+        Ok(Some(InstalledPlugin {
+            name: name.clone(),
+            loaded,
+            descriptor,
+        }))
+    }
+
     fn refused(&self, name: &PackName, error: &PackError) -> Error {
         crate::app_err_fmt(format_args!(
             "Weavon refuses the installed pack {}. {error}\nRemove it with weavon setup {} --undo, or install it again.",
             self.store.pack_path(name).display(),
-            if is_ocr_name(name) {
-                OCR.to_owned()
+            if ocr::is_reserved_name(name) {
+                "ocr".to_owned()
             } else {
                 format!("plugin {name}")
             }
         ))
+    }
+}
+
+fn kept_index(dir: &Path, store: &FsPackStore, limits: &PackLimits) -> Result<PackIndex> {
+    store
+        .kept_index(&trusted_roots()?, limits)
+        .map_err(|error| failed(&dir.display(), &error))?
+        .ok_or_else(|| {
+            failed(
+                &dir.display(),
+                &"the folder has packs and no signed index. Install them with weavon setup",
+            )
+        })
+}
+
+impl UnverifiedClaim {
+    fn of(store: &FsPackStore, name: &PackName, limits: &PackLimits) -> UnverifiedClaim {
+        store
+            .open_installed(name)
+            .ok()
+            .flatten()
+            .and_then(|source| unverified_plugin_descriptor(&*source, limits).ok())
+            .map_or_else(
+                || UnverifiedClaim::PackName(name.to_string()),
+                UnverifiedClaim::Formats,
+            )
     }
 }
 
@@ -137,65 +192,99 @@ struct LoadedPack {
     pack: VerifiedPack,
 }
 
+struct InstalledPlugin {
+    name: PackName,
+    loaded: LoadedPack,
+    descriptor: PluginDescriptor,
+}
+
 pub(crate) fn plugin_descriptor(
     pack: &VerifiedPack,
     source: &dyn ByteSource,
-) -> std::result::Result<PluginDescriptor, PackError> {
+) -> Result<PluginDescriptor, PackError> {
     let bytes = pack.read_file(source, PluginDescriptor::PATH, PluginDescriptor::MAX_BYTES)?;
     let descriptor = PluginDescriptor::parse(&bytes)?;
     descriptor.validate_against(pack.manifest())?;
     Ok(descriptor)
 }
 
-fn visit_plugins(
-    visit: &mut dyn FnMut(
-        &PackName,
-        &LoadedPack,
-        &PluginDescriptor,
-    ) -> std::result::Result<bool, PackError>,
-) -> Result<Vec<Error>> {
-    let Some(installed) = Installed::open(&packs_dir(), |name| !is_ocr_name(name))? else {
-        return Ok(Vec::new());
-    };
-    let mut refused = Vec::new();
-    for name in &installed.names {
-        let listed = installed.index.pack(name);
-        if listed.is_some_and(|entry| entry.kind != PackKind::Wasm) {
-            continue;
-        }
-        let visited = installed.load(name).and_then(|loaded| {
-            if loaded.pack.manifest().kind != PackKind::Wasm {
-                return Ok(false);
+fn installed_plugins() -> (Vec<InstalledPlugin>, Vec<Refusal>) {
+    let (mut plugins, mut refusals) = (Vec::new(), Vec::new());
+    match Installed::open(&packs_dir(), |name| !ocr::is_reserved_name(name)) {
+        Err(refusal) => refusals.push(refusal),
+        Ok(None) => {}
+        Ok(Some(installed)) => {
+            for name in &installed.names {
+                match installed.load_plugin(name) {
+                    Ok(plugin) => plugins.extend(plugin),
+                    Err(error) => refusals.push(Refusal {
+                        error: installed.refused(name, &error),
+                        claims: vec![UnverifiedClaim::of(
+                            &installed.store,
+                            name,
+                            &installed.limits,
+                        )],
+                    }),
+                }
             }
-            let descriptor = plugin_descriptor(&loaded.pack, &*loaded.source)?;
-            visit(name, &loaded, &descriptor)
-        });
-        match visited {
-            Ok(true) => break,
-            Ok(false) => {}
-            Err(error) => refused.push(installed.refused(name, &error)),
         }
     }
-    Ok(refused)
+    (plugins, refusals)
 }
 
 pub(crate) fn plugin_formats() -> (Vec<String>, Vec<Error>) {
-    let mut formats = Vec::new();
-    let refused = visit_plugins(&mut |_, _, descriptor| {
-        formats.extend(
-            descriptor
-                .formats()
-                .iter()
-                .map(|format| format.name().to_owned()),
-        );
-        Ok(false)
-    });
-    (formats, refused.unwrap_or_else(|error| vec![error]))
+    let (plugins, refusals) = installed_plugins();
+    let mut formats: Vec<String> = plugins
+        .iter()
+        .flat_map(|plugin| plugin.descriptor.formats())
+        .map(|format| format.name().to_owned())
+        .collect();
+    formats.sort_cold();
+    formats.dedup();
+    let refused = refusals.into_iter().map(|refusal| refusal.error).collect();
+    (formats, refused)
 }
 
 pub(crate) enum Wanted<'a> {
-    Format(&'a str),
-    Extension(&'a str),
+    FormatSpec(&'a str),
+    ExtensionsWithoutDot(&'a [String]),
+}
+
+impl Wanted<'_> {
+    fn distance(&self, name: &str, extensions: &[String]) -> Option<usize> {
+        match self {
+            Wanted::FormatSpec(spec) => {
+                let (head, changes) = spec.split_at_checked(name.len())?;
+                let ends = changes.is_empty() || changes.starts_with(['+', '-']);
+                (ends && head.eq_ignore_ascii_case(name)).then_some(changes.len())
+            }
+            Wanted::ExtensionsWithoutDot(wanted) => wanted.iter().position(|wanted| {
+                extensions
+                    .iter()
+                    .any(|known| known.eq_ignore_ascii_case(wanted))
+            }),
+        }
+    }
+
+    fn nearest<'d>(&self, plugin: &'d PluginDescriptor) -> Option<(usize, &'d PluginFormat)> {
+        plugin
+            .formats()
+            .iter()
+            .filter_map(|format| {
+                let distance = self.distance(format.name(), format.extensions())?;
+                Some((distance, format))
+            })
+            .min_by_key(|(distance, _)| *distance)
+    }
+
+    fn is_claimed_by(&self, refusal: &Refusal) -> bool {
+        refusal.claims.iter().any(|claim| match claim {
+            UnverifiedClaim::Formats(descriptor) => self.nearest(descriptor).is_some(),
+            UnverifiedClaim::PackName(name) => {
+                self.distance(name, std::slice::from_ref(name)).is_some()
+            }
+        })
+    }
 }
 
 pub(crate) struct Plugin {
@@ -205,34 +294,56 @@ pub(crate) struct Plugin {
 }
 
 impl Plugin {
-    pub(crate) fn find(wanted: &Wanted<'_>) -> Result<Option<Plugin>> {
-        let mut found = None;
-        let refused = visit_plugins(&mut |name, loaded, descriptor| {
-            let matched = descriptor.formats().iter().find(|format| match wanted {
-                Wanted::Format(name) => format.name() == *name,
-                Wanted::Extension(extension) => format
-                    .extensions()
-                    .iter()
-                    .any(|known| known.eq_ignore_ascii_case(extension)),
-            });
-            let Some(format) = matched else {
-                return Ok(false);
+    pub(crate) fn find(wanted: &Wanted<'_>) -> Result<(Option<Plugin>, Vec<String>)> {
+        let (plugins, mut refusals) = installed_plugins();
+        let matches: Vec<_> = plugins
+            .iter()
+            .filter_map(|plugin| {
+                let (distance, format) = wanted.nearest(&plugin.descriptor)?;
+                Some((distance, plugin, format))
+            })
+            .collect();
+        let nearest = matches.iter().map(|(distance, ..)| *distance).min();
+        let mut chosen = matches
+            .iter()
+            .filter(|(distance, ..)| Some(*distance) == nearest);
+        let found = chosen.next();
+        if found.is_none() {
+            let claimed = refusals
+                .iter()
+                .position(|refusal| wanted.is_claimed_by(refusal));
+            let stops = match wanted {
+                Wanted::FormatSpec(_) if !refusals.is_empty() => Some(claimed.unwrap_or(0)),
+                Wanted::FormatSpec(_) | Wanted::ExtensionsWithoutDot(_) => claimed,
             };
-            found = Some(Plugin {
-                name: name.clone(),
-                format: format.name().to_owned(),
-                module: loaded.pack.read_file(
-                    &*loaded.source,
-                    format.module(),
-                    PluginLimits::default().max_module_bytes,
-                )?,
-            });
-            Ok(true)
-        })?;
-        match (found, refused.into_iter().next()) {
-            (None, Some(error)) => Err(error),
-            (found, _) => Ok(found),
+            if let Some(at) = stops {
+                return Err(refusals.swap_remove(at).error);
+            }
         }
+        let mut warnings: Vec<String> = refusals
+            .iter()
+            .map(|refusal| refusal.error.to_string())
+            .collect();
+        let Some((_, plugin, format)) = found else {
+            return Ok((None, warnings));
+        };
+        warnings.extend(chosen.map(|(_, other, _)| {
+            format!(
+                "The plugins {0} and {1} read the same input. Weavon uses {0}. To use {1}, remove {0} with weavon setup plugin {0} --undo.",
+                plugin.name, other.name
+            )
+        }));
+        let limit = PluginLimits::default().max_module_bytes;
+        let LoadedPack { source, pack } = &plugin.loaded;
+        let module = pack
+            .read_file(&**source, format.module(), limit)
+            .map_err(|error| failed(&format_args!("The plugin {}", plugin.name), &error))?;
+        let plugin = Plugin {
+            name: plugin.name.clone(),
+            format: format.name().to_owned(),
+            module,
+        };
+        Ok((Some(plugin), warnings))
     }
 
     pub(crate) fn format(&self) -> &str {
@@ -264,197 +375,6 @@ impl Plugin {
     }
 }
 
-pub(crate) fn is_ocr_name(name: &PackName) -> bool {
-    name.as_str() == OCR
-        || name
-            .as_str()
-            .strip_prefix("ocr-")
-            .is_some_and(target_matches)
-}
-
-fn target_matches(target: &str) -> bool {
-    let systems: &[&str] = match std::env::consts::OS {
-        "macos" => &["apple-darwin"],
-        "windows" => &["pc-windows-msvc"],
-        "linux" => &["unknown-linux-gnu", "unknown-linux-musl"],
-        _ => &[],
-    };
-    target.split_once('-').is_some_and(|(processor, system)| {
-        processor == std::env::consts::ARCH && systems.contains(&system)
-    })
-}
-
-pub(crate) fn check_ocr_pack(pack: &VerifiedPack) -> std::result::Result<(), PackError> {
-    let manifest = pack.manifest();
-    let target = manifest.target.as_deref().unwrap_or_default();
-    if manifest.kind != PackKind::Executable || !target_matches(target) {
-        return Err(PackError::InvalidManifest(format!(
-            "The {} pack for the target {target:?} does not run on {} {}.",
-            manifest.kind.as_str(),
-            std::env::consts::OS,
-            std::env::consts::ARCH
-        )));
-    }
-    match [OCR_CONFIG, OCR_PROGRAM]
-        .into_iter()
-        .find(|path| manifest.file(path).is_none())
-    {
-        Some(path) => Err(PackError::NoSuchFile(path.to_owned())),
-        None => Ok(()),
-    }
-}
-
-pub(crate) fn installed_ocr_command() -> Result<Option<Vec<Text>>> {
-    let dir = packs_dir();
-    let Some(installed) = Installed::open(&dir, is_ocr_name)? else {
-        return Ok(None);
-    };
-    let Some(name) = installed.names.first() else {
-        return Ok(None);
-    };
-    let checked = installed.load(name).and_then(|loaded| {
-        check_ocr_pack(&loaded.pack)?;
-        let folder = unpacked_dir(&dir, &loaded.pack);
-        check_unpacked(&folder, loaded.pack.manifest())?;
-        Ok(folder)
-    });
-    let folder = checked.map_err(|error| installed.refused(name, &error))?;
-    Ok(Some(
-        [
-            folder.join(OCR_PROGRAM).to_string_lossy().as_ref(),
-            "--pack",
-            folder.to_string_lossy().as_ref(),
-        ]
-        .map(IntoText::into_text)
-        .into(),
-    ))
-}
-
-fn unpacked_prefix(name: &PackName) -> String {
-    format!("{name}.files-")
-}
-
-fn unpacked_dir(packs_dir: &Path, pack: &VerifiedPack) -> PathBuf {
-    let digest = pack.pack_sha256().to_string();
-    let prefix = unpacked_prefix(&pack.manifest().name);
-    packs_dir.join(prefix + digest.get(..16).unwrap_or(&digest))
-}
-
-fn check_unpacked(folder: &Path, manifest: &PackManifest) -> std::result::Result<(), PackError> {
-    let expected = manifest.to_json();
-    let check = |path: &str, size: u64, sha256: [u8; 32]| {
-        let file = weavon::open_regular_nofollow(&folder.join(path))?;
-        let mut hasher = HashWriter(Sha256Hasher::new());
-        let copied = std::io::copy(&mut std::io::Read::take(file, size + 1), &mut hasher)?;
-        if copied == size && hasher.0.finish() == sha256 {
-            Ok(())
-        } else {
-            Err(PackError::FileHashMismatch(path.to_owned()))
-        }
-    };
-    check(
-        MANIFEST,
-        expected.len() as u64,
-        weavon::shared::sha256(expected.as_bytes()),
-    )?;
-    manifest
-        .files
-        .iter()
-        .try_for_each(|file| check(&file.path, file.size, *file.sha256.as_bytes()))
-}
-
-struct HashWriter(Sha256Hasher);
-
-impl std::io::Write for HashWriter {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.update(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-pub(crate) fn unpack_ocr(
-    packs_dir: &Path,
-    pack: &VerifiedPack,
-) -> std::result::Result<(), PackError> {
-    let name = &pack.manifest().name;
-    let folder = unpacked_dir(packs_dir, pack);
-    if check_unpacked(&folder, pack.manifest()).is_err() {
-        let source = FsPackStore::new(packs_dir)
-            .open_installed(name)?
-            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
-        let mut staged = folder.clone().into_os_string();
-        staged.push(format!(".{}.tmp", std::process::id()));
-        let staged = PathBuf::from(staged);
-        remove_tree(&staged)?;
-        let written = write_files(&staged, pack, &*source)
-            .and_then(|()| Ok(remove_tree(&folder)?))
-            .and_then(|()| Ok(std::fs::rename(&staged, &folder)?));
-        if let Err(error) = written {
-            let _ = remove_tree(&staged);
-            return Err(error);
-        }
-    }
-    remove_unpacked(packs_dir, name, Some(&folder))?;
-    Ok(())
-}
-
-fn write_files(
-    folder: &Path,
-    pack: &VerifiedPack,
-    source: &dyn ByteSource,
-) -> std::result::Result<(), PackError> {
-    std::fs::create_dir_all(folder)?;
-    std::fs::write(folder.join(MANIFEST), pack.manifest().to_json())?;
-    for file in &pack.manifest().files {
-        let bytes = pack.read_file(source, &file.path, usize::MAX)?;
-        let path = folder.join(&file.path);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        if file.path.starts_with("bin/") {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            options.mode(0o755);
-        }
-        std::io::Write::write_all(&mut options.open(&path)?, &bytes)?;
-    }
-    Ok(())
-}
-
-pub(crate) fn remove_unpacked(
-    packs_dir: &Path,
-    name: &PackName,
-    keep: Option<&Path>,
-) -> std::io::Result<()> {
-    let entries = match std::fs::read_dir(packs_dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error),
-    };
-    let prefix = unpacked_prefix(name);
-    for entry in entries {
-        let entry = entry?;
-        let path = entry.path();
-        if entry.file_name().to_string_lossy().starts_with(&prefix) && keep != Some(&*path) {
-            remove_tree(&path)?;
-        }
-    }
-    Ok(())
-}
-
-fn remove_tree(path: &Path) -> std::io::Result<()> {
-    match std::fs::remove_dir_all(path) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
-        _ => Ok(()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -464,39 +384,5 @@ mod tests {
         if !OFFICIAL_ROOT_KEYS.is_empty() {
             parse_root_keys(&OFFICIAL_ROOT_KEYS.join(" ")).unwrap();
         }
-    }
-
-    #[test]
-    fn an_ocr_target_needs_the_processor_and_the_system_of_this_computer() {
-        let os = if cfg!(target_os = "macos") {
-            "apple-darwin"
-        } else if cfg!(windows) {
-            "pc-windows-msvc"
-        } else if cfg!(target_env = "musl") {
-            "unknown-linux-musl"
-        } else {
-            "unknown-linux-gnu"
-        };
-        let host = format!("{}-{os}", std::env::consts::ARCH);
-        assert!(target_matches(&host));
-        assert!(!target_matches(&format!("sparc64-{os}")));
-        let other_libc = if cfg!(target_env = "musl") {
-            "unknown-linux-gnu"
-        } else {
-            "unknown-linux-musl"
-        };
-        for other in [
-            "linux-android",
-            "unknown-linux-ohos",
-            "apple-ios",
-            other_libc,
-        ] {
-            assert!(!target_matches(&format!(
-                "{}-{other}",
-                std::env::consts::ARCH
-            )));
-        }
-        assert!(is_ocr_name(&PackName::new(&format!("ocr-{host}")).unwrap()));
-        assert!(!is_ocr_name(&PackName::new("ocr-languages").unwrap()));
     }
 }

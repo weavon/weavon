@@ -213,8 +213,6 @@ impl weavon::Host for SandboxHost {
         read_regular_file_nofollow(path, max_bytes)
     }
 
-    /// Opens a permitted file under the rules of `read_regular_file`, and
-    /// reads its bytes only when the caller asks for them.
     fn open_regular_file(
         &mut self,
         path: &str,
