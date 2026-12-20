@@ -1411,22 +1411,23 @@ fn extract_and_chunk_refuse_an_output_that_is_the_input() {
     work.write("in.md", source);
     work.write("sub/other.md", source);
     let full = work.path("in.md");
-    let mut pairs = vec![
-        ("in.md", "in.md"),
-        ("in.md", "./in.md"),
-        ("in.md", "sub/../in.md"),
-        ("in.md", full.to_str().unwrap()),
-    ];
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink("in.md", work.path("link.md")).unwrap();
         fs::hard_link(&full, work.path("hard.md")).unwrap();
-        pairs.extend([
-            ("in.md", "link.md"),
-            ("link.md", "in.md"),
-            ("in.md", "hard.md"),
-        ]);
     }
+    let pairs = [
+        ("in.md", "in.md"),
+        ("in.md", "./in.md"),
+        ("in.md", "sub/../in.md"),
+        ("in.md", full.to_str().unwrap()),
+        #[cfg(unix)]
+        ("in.md", "link.md"),
+        #[cfg(unix)]
+        ("link.md", "in.md"),
+        #[cfg(unix)]
+        ("in.md", "hard.md"),
+    ];
     for command in ["extract", "chunk"] {
         for (input, output) in &pairs {
             let run = run_in(&work.0, &[command, input, "-o", output]);
