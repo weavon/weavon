@@ -358,6 +358,16 @@ mod tests {
         assert_clean(&clean);
     }
 
+    #[track_caller]
+    fn assert_trailing_bytes_removed(image: &[u8], leak: &str) {
+        assert_clean(image);
+        for tail in [b"\0".as_slice(), b"FALCON", image] {
+            let long = [image, tail].concat();
+            assert_eq!(image_metadata_leaks(&long), [leak]);
+            assert_eq!(scrub_image_metadata(&long).as_deref(), Some(image));
+        }
+    }
+
     fn segment(marker: u8, payload: &[u8]) -> Vec<u8> {
         let size = (payload.len() as u16 + 2).to_be_bytes();
         [&[0xff, marker], size.as_slice(), payload].concat()
@@ -383,19 +393,109 @@ mod tests {
         [&size, body.as_slice(), &png_crc(&body).to_be_bytes()].concat()
     }
 
+    fn png_header(depth: u8, color: u8) -> Vec<u8> {
+        let header = chunk(b"IHDR", &[0, 0, 0, 4, 0, 0, 0, 4, depth, color, 0, 0, 0]);
+        [PNG_SIGNATURE, &header].concat()
+    }
+
+    fn png_tail() -> Vec<u8> {
+        [chunk(b"IDAT", b"data"), chunk(b"IEND", b"")].concat()
+    }
+
+    fn frame_control(sequence: u8, [width, height, x, y]: [u8; 4], modes: [u8; 2]) -> Vec<u8> {
+        let mut data = Vec::new();
+        for number in [sequence, width, height, x, y] {
+            data.extend([0, 0, 0, number]);
+        }
+        data.extend(b"\x03\xe8\x03\xe8");
+        data.extend(modes);
+        chunk(b"fcTL", &data)
+    }
+
+    #[test]
+    fn images_of_the_repository_stay_clean() {
+        for png in [
+            include_bytes!("../../../../assets/weavon-wordmark-light.png").as_slice(),
+            include_bytes!("../../../../assets/weavon-avatar.png"),
+            include_bytes!("../../../../site/assets/favicon-48.png"),
+        ] {
+            assert_trailing_bytes_removed(png, "PNG trailing data");
+        }
+        for jpeg in [
+            include_bytes!("../../../../plugins/ocr/tests/fixtures/line.jpg").as_slice(),
+            include_bytes!("../../../../plugins/ocr/tests/fixtures/layout.jpg"),
+        ] {
+            assert_trailing_bytes_removed(jpeg, "JPEG trailing data");
+        }
+        let photo = include_bytes!("../../../weavon-pdf/tests/fixtures/rgb.jpg");
+        assert_eq!(
+            image_metadata_leaks(photo),
+            ["JPEG APP1 EXIF segment", "JPEG APP13 metadata segment"]
+        );
+        assert_clean(&scrub_image_metadata(photo).unwrap());
+    }
+
     #[test]
     fn jpeg_keeps_the_headers_that_set_colors() {
+        for flags in [0, 0x40, 0x80, 0xc0] {
+            let adobe = segment(
+                0xee,
+                &[b"Adobe\0\x64", [flags].as_slice(), b"\0\0\0\x02"].concat(),
+            );
+            for frame in [0xc0, 0xc2] {
+                let tail = scans(frame);
+                assert_clean(&[b"\xff\xd8", JFIF, &tail].concat());
+                assert_clean(&[b"\xff\xd8", adobe.as_slice(), &tail].concat());
+                assert_clean(&[b"\xff\xd8", JFIF, &adobe, &tail].concat());
+            }
+        }
+    }
+
+    #[test]
+    fn jpeg_removes_a_second_color_header() {
         let adobe = segment(0xee, b"Adobe\0\x64\x80\0\0\0\x02");
-        for frame in [0xc0, 0xc2] {
-            let tail = scans(frame);
-            assert_clean(&[b"\xff\xd8", JFIF, &tail].concat());
-            assert_clean(&[b"\xff\xd8", adobe.as_slice(), &tail].concat());
+        let head = [b"\xff\xd8", JFIF, &adobe].concat();
+        let tail = scans(0xc0);
+        assert_removed(&head, JFIF, &tail, "JPEG APP0 metadata segment");
+        assert_removed(&head, &adobe, &tail, "JPEG APP14 metadata segment");
+    }
+
+    #[test]
+    fn jpeg_removes_invalid_and_reserved_segments() {
+        let head = [b"\xff\xd8", JFIF].concat();
+        let tail = scans(0xc0);
+        let restarts = segment(0xdd, &[0, 4]);
+        let lines = segment(0xdc, &[0, 8]);
+        let conditioning = segment(0xcc, &[0x01, 0x10, 0x13, 0x3f]);
+        assert_clean(
+            &[&head, &restarts, &conditioning, &lines, &tail]
+                .map(Vec::as_slice)
+                .concat(),
+        );
+        for (marker, payload) in [
+            (0xc8, b"FALCON".as_slice()),
+            (0xc8, b""),
+            (0xcc, b"FALCON"),
+            (0xcc, b"\x01\x10\x13"),
+            (0xdc, b"\0\x08FALCON"),
+            (0xdc, b"\0"),
+            (0xdd, b"\0\x04FALCON"),
+            (0xdd, b""),
+            (0xde, b"FALCON"),
+            (0xdf, b"FALCON"),
+        ] {
+            assert_removed(
+                &head,
+                &segment(marker, payload),
+                &tail,
+                "JPEG invalid segment",
+            );
         }
     }
 
     #[test]
     fn jpeg_removes_each_other_application_segment() {
-        let head = [b"\xff\xd8", JFIF].concat();
+        let head = b"\xff\xd8";
         let tail = scans(0xc0);
         for (marker, payload, leak) in [
             (0xe0, b"FALCON".as_slice(), "JPEG APP0 metadata segment"),
@@ -417,6 +517,21 @@ mod tests {
             ),
             (0xe0, b"JFIF\0FALCON\0\0\0", "JPEG APP0 metadata segment"),
             (
+                0xe0,
+                b"JFIF\0\x01F\x01\0\x48\0\x48\0\0",
+                "JPEG APP0 metadata segment",
+            ),
+            (
+                0xe0,
+                b"JFIF\0\x01\x02\x01\0\0\0\x48\0\0",
+                "JPEG APP0 metadata segment",
+            ),
+            (
+                0xe0,
+                b"JFIF\0\x01\x02\x01\0\x48\0\0\0\0",
+                "JPEG APP0 metadata segment",
+            ),
+            (
                 0xe2,
                 b"ICC_PROFILE\0\x01\x01FALCON",
                 "JPEG APP2 metadata segment",
@@ -431,7 +546,7 @@ mod tests {
             (0xf0, b"FALCON", "JPEG extension segment"),
             (0xfe, b"FALCON", "JPEG COM comment segment"),
         ] {
-            assert_removed(&head, &segment(marker, payload), &tail, leak);
+            assert_removed(head, &segment(marker, payload), &tail, leak);
         }
     }
 
@@ -443,7 +558,10 @@ mod tests {
             b"\x21\xff\x0bANIMEXTS1.0\x03\x01\x05\0\0",
         ];
         for count in loops {
-            assert_clean(&[GIF_HEADER, count, &tail].concat());
+            assert_trailing_bytes_removed(
+                &[GIF_HEADER, count, &tail].concat(),
+                "GIF trailing data",
+            );
         }
         let head = [GIF_HEADER, loops[0]].concat();
         for (part, leak) in [
@@ -467,7 +585,12 @@ mod tests {
                 b"\x21\x01\x0c\0\0\0\0\x01\0\x01\0\x08\x08\x01\0\x06FALCON\0",
                 "GIF plain text extension",
             ),
-            (b"\x21\xf9\x04\0\0\0\0\x06FALCON\0", "GIF unknown extension"),
+            (
+                b"\x21\xf9\x04\0\0\0\0\x06FALCON\0",
+                "GIF graphic control extension",
+            ),
+            (b"\x21\xf9\x06FALCON\0", "GIF graphic control extension"),
+            (b"\x21\xf9\x04FALC\0", "GIF graphic control extension"),
             (b"\x21\x02\x06FALCON\0", "GIF unknown extension"),
             (b"\x21\xfe\x06FALCON\0", "GIF comment extension"),
         ] {
@@ -481,65 +604,213 @@ mod tests {
     }
 
     #[test]
-    fn png_keeps_only_the_chunks_that_set_pixels() {
-        let tail = [chunk(b"IDAT", b"data"), chunk(b"IEND", b"")].concat();
-        for (color, display) in [
-            (0, vec![chunk(b"tRNS", &[0, 1]), chunk(b"bKGD", &[0, 1])]),
+    fn png_keeps_the_chunks_that_set_pixels() {
+        let tail = png_tail();
+        for (depth, color, display) in [
+            (1, 0, vec![chunk(b"tRNS", &[0, 1]), chunk(b"bKGD", &[0, 0])]),
             (
+                16,
+                0,
+                vec![chunk(b"sBIT", &[12]), chunk(b"tRNS", b"\xff\xff")],
+            ),
+            (
+                8,
                 2,
                 vec![
                     chunk(b"gAMA", &45_455_u32.to_be_bytes()),
                     chunk(b"cHRM", &31_270_u32.to_be_bytes().repeat(8)),
-                    chunk(b"sRGB", &[0]),
-                    chunk(b"cICP", &[9, 16, 0, 1]),
-                    chunk(b"sBIT", &[8, 8, 8]),
+                    chunk(b"sRGB", &[3]),
+                    chunk(b"cICP", &[12, 13, 0, 1]),
+                    chunk(b"sBIT", &[5, 6, 5]),
+                    chunk(b"tRNS", &[0, 255, 0, 0, 0, 7]),
+                    chunk(b"bKGD", &[0, 1, 0, 2, 0, 3]),
                     chunk(b"pHYs", &[0, 0, 0x2e, 0x23, 0, 0, 0x2e, 0x23, 1]),
                 ],
             ),
             (
+                8,
                 3,
-                vec![chunk(b"PLTE", &[7; 768]), chunk(b"tRNS", &[9; 256])],
+                vec![
+                    chunk(b"sBIT", &[8, 8, 8]),
+                    chunk(b"PLTE", &[7; 768]),
+                    chunk(b"tRNS", &[9; 256]),
+                    chunk(b"bKGD", &[255]),
+                ],
             ),
+            (2, 3, vec![chunk(b"PLTE", &[7; 6]), chunk(b"tRNS", &[0])]),
+            (8, 4, vec![chunk(b"sBIT", &[8, 8]), chunk(b"bKGD", &[0, 9])]),
             (
+                16,
                 6,
                 vec![
-                    chunk(b"acTL", &[0, 0, 0, 1, 0, 0, 0, 0]),
-                    chunk(
-                        b"fcTL",
-                        b"\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\x03\xe8\x03\xe8\0\0",
-                    ),
-                    chunk(b"fdAT", b"\0\0\0\x01data"),
+                    chunk(b"cICP", &[9, 16, 0, 0]),
+                    chunk(b"sBIT", &[16, 16, 16, 1]),
+                    chunk(b"bKGD", &[0xff; 6]),
                 ],
             ),
         ] {
-            let header = chunk(b"IHDR", &[0, 0, 0, 1, 0, 0, 0, 1, 8, color, 0, 0, 0]);
-            let head = [PNG_SIGNATURE, &header, &display.concat()].concat();
-            assert_clean(&[head.as_slice(), &tail].concat());
-            for kind in [
-                b"tEXt", b"zTXt", b"iTXt", b"eXIf", b"tIME", b"iCCP", b"sPLT", b"prVt",
-            ] {
-                let name = String::from_utf8_lossy(kind);
-                let leak = format!("PNG {name} metadata chunk");
-                assert_removed(&head, &chunk(kind, b"FALCON"), &tail, &leak);
-            }
-            for (kind, size) in [
-                (b"gAMA", 4),
-                (b"acTL", 8),
-                (b"pHYs", 9),
-                (b"fcTL", 26),
-                (b"cHRM", 32),
-                (b"sRGB", 12),
-                (b"sBIT", 12),
-                (b"bKGD", 12),
-                (b"tRNS", 300),
-            ] {
-                let name = String::from_utf8_lossy(kind);
-                let leak = format!("PNG {name} metadata chunk");
-                for size in [size, size * 2] {
-                    let text = b"FALCON".repeat(100);
-                    assert_removed(&head, &chunk(kind, &text[..size]), &tail, &leak);
-                }
-            }
+            let image = [&png_header(depth, color), &display.concat(), &tail]
+                .map(Vec::as_slice)
+                .concat();
+            assert_trailing_bytes_removed(&image, "PNG trailing data");
+        }
+    }
+
+    #[test]
+    fn png_removes_each_chunk_with_a_wrong_shape() {
+        let tail = png_tail();
+        let number = |value: u32| value.to_be_bytes().to_vec();
+        let text = b"FALCON".repeat(128);
+        for (depth, color, kind, data) in [
+            (8, 6, b"tEXt", text.clone()),
+            (8, 6, b"zTXt", text.clone()),
+            (8, 6, b"iTXt", text.clone()),
+            (8, 6, b"eXIf", text.clone()),
+            (8, 6, b"tIME", text.clone()),
+            (8, 6, b"iCCP", text.clone()),
+            (8, 6, b"sPLT", text.clone()),
+            (8, 6, b"prVt", text.clone()),
+            (8, 0, b"PLTE", text[..6].to_vec()),
+            (8, 2, b"PLTE", text.clone()),
+            (8, 6, b"PLTE", text.clone()),
+            (8, 3, b"PLTE", vec![]),
+            (8, 3, b"PLTE", text[..7].to_vec()),
+            (1, 3, b"PLTE", text[..9].to_vec()),
+            (8, 0, b"tRNS", text[..6].to_vec()),
+            (8, 0, b"tRNS", text[..2].to_vec()),
+            (8, 2, b"tRNS", text[..6].to_vec()),
+            (8, 2, b"tRNS", text[..256].to_vec()),
+            (8, 3, b"tRNS", text[..6].to_vec()),
+            (8, 4, b"tRNS", vec![0, 1]),
+            (8, 6, b"tRNS", text[..256].to_vec()),
+            (8, 0, b"bKGD", vec![1]),
+            (8, 2, b"bKGD", text[..6].to_vec()),
+            (8, 3, b"bKGD", vec![0]),
+            (8, 4, b"bKGD", text[..6].to_vec()),
+            (8, 6, b"bKGD", text[..12].to_vec()),
+            (8, 6, b"sRGB", text[..4].to_vec()),
+            (8, 6, b"sRGB", vec![4]),
+            (8, 6, b"sRGB", vec![]),
+            (8, 0, b"sBIT", vec![8, 8, 8]),
+            (8, 2, b"sBIT", vec![8, 8, 9]),
+            (8, 4, b"sBIT", vec![0, 8]),
+            (8, 6, b"sBIT", text[..4].to_vec()),
+            (8, 6, b"cICP", text[..4].to_vec()),
+            (8, 6, b"cICP", vec![12, 13, 0]),
+            (8, 6, b"cICP", vec![23, 13, 0, 1]),
+            (8, 6, b"cICP", vec![12, 19, 0, 1]),
+            (8, 6, b"cICP", vec![12, 13, 1, 1]),
+            (8, 6, b"cICP", vec![12, 13, 0, 2]),
+            (8, 6, b"gAMA", text[..4].to_vec()),
+            (8, 6, b"gAMA", number(0)),
+            (8, 6, b"gAMA", number(1_000_001)),
+            (8, 6, b"cHRM", text[..32].to_vec()),
+            (8, 6, b"cHRM", number(100_001).repeat(8)),
+            (8, 6, b"pHYs", text[..9].to_vec()),
+            (8, 6, b"pHYs", b"\0\0\x2e\x23\0\0\x2e\x23F".to_vec()),
+            (8, 6, b"pHYs", b"\0FAL\0CON\x01".to_vec()),
+            (8, 6, b"acTL", b"\0FAL\0CON".to_vec()),
+            (8, 6, b"acTL", b"\0\0\0\x01\0\0\0\0".to_vec()),
+            (8, 6, b"fcTL", text[..26].to_vec()),
+        ] {
+            let head = png_header(depth, color);
+            let leak = format!("PNG {} metadata chunk", String::from_utf8_lossy(kind));
+            assert_removed(&head, &chunk(kind, &data), &tail, &leak);
+        }
+        let head = [png_header(8, 3), chunk(b"PLTE", &[7; 6])].concat();
+        for (kind, data) in [(b"tRNS", text[..6].to_vec()), (b"bKGD", vec![2])] {
+            let leak = format!("PNG {} metadata chunk", String::from_utf8_lossy(kind));
+            assert_removed(&head, &chunk(kind, &data), &tail, &leak);
+        }
+    }
+
+    #[test]
+    fn png_removes_a_second_chunk_and_a_chunk_after_the_pixels() {
+        let palette = chunk(b"PLTE", &[7; 6]);
+        for (color, before, part, leak) in [
+            (3, [].as_slice(), &palette, "PNG PLTE metadata chunk"),
+            (
+                3,
+                &palette,
+                &chunk(b"tRNS", &[9; 2]),
+                "PNG tRNS metadata chunk",
+            ),
+            (
+                2,
+                &[],
+                &chunk(b"gAMA", &[0, 0, 1, 0]),
+                "PNG gAMA metadata chunk",
+            ),
+        ] {
+            let head = [&png_header(8, color), before].concat();
+            assert_removed(&[&head, part.as_slice()].concat(), part, &png_tail(), leak);
+            let pixels = [head, chunk(b"IDAT", b"data")].concat();
+            assert_removed(&pixels, part, &chunk(b"IEND", b""), leak);
+        }
+    }
+
+    #[test]
+    fn png_keeps_animation_frames_only_after_a_valid_animation_header() {
+        let head = png_header(8, 6);
+        let animation = chunk(b"acTL", &[0, 0, 0, 2, 0, 0, 0, 0]);
+        let first = frame_control(0, [4, 4, 0, 0], [0, 0]);
+        let pixels = chunk(b"IDAT", b"data");
+        let second = frame_control(1, [2, 3, 2, 1], [2, 1]);
+        let frame = chunk(b"fdAT", b"\0\0\0\x02data");
+        let end = chunk(b"IEND", b"");
+        let animated = [&head, &animation, &first, &pixels, &second, &frame, &end];
+        assert_trailing_bytes_removed(&animated.map(Vec::as_slice).concat(), "PNG trailing data");
+
+        let text = chunk(
+            b"fdAT",
+            &[b"\0\0\0\x01", b"FALCON".repeat(16).as_slice()].concat(),
+        );
+        let still = [head.as_slice(), &pixels].concat();
+        assert_removed(&still, &text, &end, "PNG fdAT metadata chunk");
+        assert_removed(&head, &first, &png_tail(), "PNG fcTL metadata chunk");
+        assert_removed(&still, &animation, &end, "PNG acTL metadata chunk");
+
+        let head = [head, animation].concat();
+        let early = chunk(b"fdAT", b"\0\0\0\0FALCON");
+        assert_removed(&head, &early, &png_tail(), "PNG fdAT metadata chunk");
+        let pixels = [&head, &first, &pixels].map(Vec::as_slice).concat();
+        for data in [b"\0\0\x01".as_slice(), b"FALCON"] {
+            let part = chunk(b"fdAT", data);
+            assert_removed(&pixels, &part, &end, "PNG fdAT metadata chunk");
+        }
+        let smuggled = chunk(b"fcTL", &[[0; 20].as_slice(), b"FALCON"].concat());
+        for part in [
+            smuggled,
+            frame_control(1, [0, 1, 0, 0], [0, 0]),
+            frame_control(1, [1, 0, 0, 0], [0, 0]),
+            frame_control(1, [4, 4, 1, 0], [0, 0]),
+            frame_control(1, [4, 4, 0, 1], [0, 0]),
+            frame_control(1, [4, 4, 0, 0], [3, 0]),
+            frame_control(1, [4, 4, 0, 0], [0, 2]),
+            frame_control(9, [4, 4, 0, 0], [0, 0]),
+        ] {
+            assert_removed(&pixels, &part, &end, "PNG fcTL metadata chunk");
+        }
+    }
+
+    #[test]
+    fn png_reports_a_wrong_header_and_a_wrong_end() {
+        let pixels = chunk(b"IDAT", b"data");
+        for (header, end, leak) in [
+            (
+                chunk(b"IHDR", b"\0\0\0\x04\0\0\0\x04\x08\x06\0\0\0FALCON"),
+                chunk(b"IEND", b""),
+                "PNG IHDR metadata chunk",
+            ),
+            (
+                chunk(b"IHDR", b"\0\0\0\x04\0\0\0\x04\x08\x06\0\0\0"),
+                chunk(b"IEND", b"FALCON"),
+                "PNG IEND metadata chunk",
+            ),
+        ] {
+            let image = [PNG_SIGNATURE, &header, &pixels, &end].concat();
+            assert!(image_metadata_leaks(&image).contains(&leak.to_owned()));
+            assert_eq!(scrub_image_metadata(&image), None);
         }
     }
 }
