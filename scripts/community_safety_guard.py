@@ -9,8 +9,10 @@ fails, and posts a notice in the same thread. The script prints one JSON line
 for each comment and never prints the comment text.
 
 A lure is a command that downloads code and runs it, or that decodes hidden
-code and runs it. A download from an official address (OFFICIAL) with no
-hidden part, for example the README install commands, is not a lure.
+code and runs it. The code can go through a pipe, a variable, a saved file or
+the inline code of an interpreter. A download from an official address
+(OFFICIAL) with no hidden part, for example the README install commands, is not
+a lure.
 
 Run `python3 scripts/community_safety_guard.py --scan < text.md` to print the
 rules that a text matches.
@@ -26,7 +28,7 @@ import re
 import subprocess
 import sys
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -50,33 +52,47 @@ OFFICIAL = re.compile(
 _SINK = r"(?:\b(?:iex|invoke-expression)\b|scriptblock\]::create\b)"
 _ENCODED_OPTION = "|".join("encodedcommand"[:n] for n in range(len("encodedcommand"), 0, -1)) + "|ec"
 _FOLDER = r"(?:/[\w./-]*/)?"
-_WRAPPERS = rf"(?:{_FOLDER}(?:sudo|doas|env|nohup|exec|command|busybox|xargs)\s+|-u\s+\w+\s+|-[^\s|]+\s+|\w+=[^\s|]*\s+)*"
-_SHELL = r"(?:(?:ba|z|da|k|fi)?sh|powershell|pwsh)(?:\.exe)?\b(?!\s*:)"
-_INTERPRETER = r"(?:python[0-9.]*|perl|ruby|node)(?:\.exe)?(?=\s*(?:-\s|-$|$|[;&|)]))"
+_SHELL_NAME = r"(?:ba|z|da|k|fi)?sh"
+_DOWNLOAD = (
+    r"\b(?:curl|wget|fetch|irm|iwr|invoke-restmethod|invoke-webrequest|start-bitstransfer)\b(?:\.exe\b)?"
+    r"|\.download(?:string|file|data)(?:async)?\b"
+)
+_INTERPRETER = r"(?:python[0-9.]*|perl|ruby|node|php)(?:\.exe)?"
+
+_SHELL = re.compile(
+    rf"[\"']?(?:\$\{{?shell\b|{_FOLDER}(?:(?:{_SHELL_NAME}|powershell|pwsh)(?:\.exe)?\b(?!\s*:)"
+    rf"|{_INTERPRETER}(?=\s*(?:-\s|-$|$|[;&|)]))))",
+    re.MULTILINE,
+)
+_WRAPPER = re.compile(rf"(?:{_FOLDER}(?:sudo|doas|env|nohup|exec|command|busybox|xargs)|-[^\s|]+|\w+=[^\s|]*)\s+")
+_USER = re.compile(r"\w+\s+")
 
 # A scan reads these events from left to right. Each repeat is bounded or stops
-# at a character that starts the next event, so a comment of the largest size
-# that GitHub accepts cannot slow the scan down and outlive the job.
+# at a character that starts the next event, and commands() leaves no run of
+# spaces, so a comment of the largest size that GitHub accepts cannot slow the
+# scan down and outlive the job.
 EVENTS = re.compile(
     "|".join(
         f"(?P<{name}>{pattern})"
         for name, pattern in {
             "newline": r"\n(?![ \t]*\|)",
             "separator": r";|&&",
-            "pipe_to_shell": rf"\|&?\s*{_WRAPPERS}(?={_FOLDER}(?:{_SHELL}|{_INTERPRETER}))",
             "pipe_to_iex": rf"\|\s*(?:(?:%|foreach(?:-object)?)\s*\{{\s*)?(?:&\s*)?(?={_SINK})",
+            "pipe": r"\|&?\s*",
+            "inline_code": rf"\b{_INTERPRETER}\s+(?:-[^\s\"']+\s+){{0,4}}?--?(?:[a-z]*[cepr]|eval|print)[\s=]*(?=[\"'])",
+            "shell_variable": rf"\b(?:{_SHELL_NAME}|eval)\s+(?:-[^\s|]+\s+){{0,4}}[\"']?\$\{{?(?=\w)",
             "shell_argument": (
-                r"\b(?:(?:ba|z|da|k|fi)?sh|eval|source)\s+(?:-[^\s|]+\s+){0,4}[\"']?(?:\$\(|<\()"
+                rf"\b(?:{_SHELL_NAME}|eval|source)\s+(?:-[^\s|]+\s+){{0,4}}[\"']?(?:\$\(|<\()"
                 r"|<<<\s*[\"']?\$\(|(?<![^\s;&|])\.\s+<\("
             ),
-            "iex_saved": rf"{_SINK}\s*\(?\s*(?:[\"']?\$(?!\()|(?:gc|get-content|cat|type)\s)",
+            "iex_saved": rf"{_SINK}\s*\(?\s*(?:[\"']?\$\{{?(?!\()|(?:gc|get-content|cat|type)\s)",
             "iex_argument": rf"{_SINK}(?=\s*[($&{{\[@]|\s+[\"'-]\S|[\"'][\w$(])",
             "call_string": r"[&.][ \t]*\([ \t]*(?=[\"'])",
-            "download": (
-                r"\b(?:curl|wget|fetch|irm|iwr|invoke-restmethod|invoke-webrequest|start-bitstransfer)\b(?:\.exe\b)?"
-                r"|\.download(?:string|file|data)(?:async)?\b"
+            "download": _DOWNLOAD,
+            "decode": (
+                r"\bbase(?:64|32)\b[^\n|;]{0,80}?\s(?:-[a-z]*d[a-z]*|--decode)\b|\bfrombase64string\b"
+                r"|\bxxd\b[^\n|;]{0,80}?\s-[a-z]*r|(?:\\x[0-9a-f]{2}){4}"
             ),
-            "decode": r"\bbase64\b[^\n|;]{0,80}?\s(?:-[a-z]*d[a-z]*|--decode)\b|\bfrombase64string\b",
             "hidden": (
                 r"\[char\]\s*\(?\d|-join\b|[\"']\s*\+\s*[\"'$(]"
                 r"|[\"'][^\"'\n]{0,200}\{\d+\}[^\"'\n]{0,200}[\"']\s*\)?\s*-f\b"
@@ -85,6 +101,8 @@ EVENTS = re.compile(
             "powershell": r"\b(?:powershell|pwsh)\b",
             "encoded": rf"\s[-/](?:{_ENCODED_OPTION})\s+[\"']?(?!/)[a-z0-9+/=]{{16}}",
             "parenthesis": r"[()]",
+            "assignment": r"\$?\b\w+\s*=(?!=)",
+            "variable": r"\$\{?\b(?=\w)",
         }.items()
     ),
     re.MULTILINE,
@@ -98,6 +116,7 @@ LOLBINS = {
     "regsvr32": re.compile(r"[-/]i:\s*[\"']?(?:https?://|\\\\)"),
 }
 
+_NAME = re.compile(r"\w+")
 _URL = re.compile(r"\b[a-z][a-z0-9+.-]{1,10}://[^\s'\"()<>,]+")
 _BARE_HOST = re.compile(
     r"(?<![\w./@:-])(?:(?:[a-z0-9-]+\.)+[a-z]{2,24}|\d+(?:\.\d+){3}|\d{8,10}|0x[0-9a-f]{8})(?![\w.-])[^\s'\"()<>,]*"
@@ -111,12 +130,50 @@ class Source(Enum):
 
 def source_of(argument: str) -> Source | None:
     """Where a download command reads from, or None when the text names no address, as in "curl failed"."""
-    argument = argument.partition("|")[0]
     places = _URL.findall(argument) + _BARE_HOST.findall(_URL.sub(" ", argument))
     if re.search(r"\$(?!env:)", argument) or not places:
         return Source.OTHER if re.search(r"[$(]", argument) else None
-    places = [place.rstrip(".,:!?") for place in places]
-    return Source.OFFICIAL if all(OFFICIAL.fullmatch(place) and ".." not in place for place in places) else Source.OTHER
+    return Source.OFFICIAL if all(map(_is_official, places)) else Source.OTHER
+
+
+def _is_official(place: str) -> bool:
+    place = place.rstrip(".,:!?")
+    return OFFICIAL.fullmatch(place) is not None and ".." not in place
+
+
+def runs_shell(text: str, at: int) -> bool:
+    """Whether the command at `at` is a shell, also behind words such as `sudo -u root`."""
+    while not _SHELL.match(text, at):
+        word = _WRAPPER.match(text, at)
+        if not word:
+            return False
+        at = word.end()
+        if word[0].rstrip() == "-u" and not _SHELL.match(text, at) and not _WRAPPER.match(text, at):
+            user = _USER.match(text, at)
+            at = user.end() if user else at
+    return True
+
+
+_EVALUATION = re.compile(
+    r"(?<![\w.])(?:exec|eval|system)\b|\bos\.(?:system|popen|exec\w*)|\b(?:subprocess|child_process|instance_eval)\b"
+)
+_CODE_DECODER = re.compile(r"\b(?:b64decode|fromhex|unhexlify|atob|decode64|base64_decode)\b")
+_CODE_DOWNLOAD = re.compile(r"\b(?:urlopen|urlretrieve|requests\.\w+|fetch|https?\.get|uri\.open|file_get_contents|lwp::simple)\b")
+
+
+def inline_code(text: str, at: int) -> str:
+    """The quoted text at `at`, or the rest of the line when the quote does not close."""
+    end = text.find(text[at], at + 1)
+    return text[at + 1 : end] if end >= 0 else text[at + 1 :].partition("\n")[0]
+
+
+def runs_remote_code(code: str, source: Source | None) -> bool:
+    """Whether the inline code of an interpreter runs code from `source`, from an address or from encoded text."""
+    if not _EVALUATION.search(code):
+        return False
+    places = _URL.findall(code)
+    downloads = not all(map(_is_official, places)) if places else _CODE_DOWNLOAD.search(code) is not None
+    return source is Source.OTHER or downloads or _CODE_DECODER.search(code) is not None
 
 
 @dataclass
@@ -128,10 +185,24 @@ class Statement:
     hidden: bool = False
     runs: str | None = None
     depth: int = 0
+    target: str | None = None
 
 
-# A saved download and the `iex $variable` that runs it are at most this many lines apart.
+# A saved download and an `iex` of a different name are at most this many lines apart.
 SAVED_LINES = 5
+
+_ARGUMENT_ENDS = {"newline", "separator", "pipe", "pipe_to_iex", "download"}
+
+
+def argument_ends(events: list[re.Match[str]], length: int) -> list[int]:
+    """For each event, the place where the argument of a download command at that event ends."""
+    ends = []
+    end = length
+    for event in reversed(events):
+        ends.append(end)
+        if event.lastgroup in _ARGUMENT_ENDS or event.group() == ")":
+            end = event.start()
+    return ends[::-1]
 
 
 def scan(text: str) -> list[str]:
@@ -143,6 +214,7 @@ def scan(text: str) -> list[str]:
     line_source: Source | None = None
     in_powershell = False
     saved_line: int | None = None
+    saved_names: set[str] = set()
 
     def check(runner: str) -> None:
         shell = runner == "shell"
@@ -153,26 +225,33 @@ def scan(text: str) -> list[str]:
         if (now.decoded or now.hidden) and runner == "iex" or now.hidden and now.source is Source.OTHER and runner == "call":
             found["powershell-obfuscated-exec"] = None
 
-    for index, event in enumerate(events):
+    for event, argument_end in zip(events, argument_ends(events, len(text))):
         kind = event.lastgroup
         if kind in {"newline", "separator"}:
             now = Statement()
             if kind == "newline":
                 line, line_source, in_powershell = line + 1, None, False
-        elif kind in {"pipe_to_shell", "pipe_to_iex"}:
+        elif kind == "pipe_to_iex" or kind == "pipe" and runs_shell(text, event.end()):
             now.source = now.source or line_source
-            check("shell" if kind == "pipe_to_shell" else "iex")
+            check("shell" if kind == "pipe" else "iex")
         elif kind == "shell_argument":
             now = Statement(runs="shell", depth=1)
+        elif kind == "shell_variable":
+            if _NAME.match(text, event.end())[0] in saved_names:
+                found["shell-variable-exec"] = None
         elif kind in {"iex_argument", "iex_saved"}:
             now = Statement(runs="iex")
-            if kind == "iex_saved" and saved_line is not None and line - saved_line <= SAVED_LINES:
+            name = _NAME.match(text, event.end())
+            near = saved_line is not None and line - saved_line <= SAVED_LINES
+            if kind == "iex_saved" and (near or name and name[0] in saved_names):
                 found["powershell-variable-exec"] = None
         elif kind == "call_string":
             now.runs = now.runs or "call"
+        elif kind == "inline_code":
+            if runs_remote_code(inline_code(text, event.end()), now.source):
+                found["inline-code-exec"] = None
         elif kind == "download":
-            end = next((e.start() for e in events[index + 1 : index + 4] if e.group() != "("), len(text))
-            now.source = source_of(text[event.end() : min(end, event.end() + 2000)])
+            now.source = source_of(text[event.end() : argument_end])
         elif kind == "decode":
             now.decoded = True
         elif kind == "hidden":
@@ -186,6 +265,11 @@ def scan(text: str) -> list[str]:
             in_powershell = True
         elif kind == "encoded" and in_powershell:
             found["powershell-encoded-command"] = None
+        elif kind == "assignment":
+            now.target = event.group().strip("$= ")
+        elif kind == "variable":
+            if _NAME.match(text, event.end())[0] in saved_names:
+                now.source = Source.OTHER
         elif event.group() == "(":
             now.depth += 1
         elif event.group() == ")":
@@ -198,7 +282,73 @@ def scan(text: str) -> list[str]:
             line_source = Source.OTHER
         if now.source is Source.OTHER or now.decoded:
             saved_line = line
+            if now.target:
+                saved_names.add(now.target)
     return list(found)
+
+
+_STATEMENT_END = re.compile(r"\n|;|&&|\|\||(?<!\S)&(?!\S)")
+_DOWNLOAD_COMMAND = re.compile(_DOWNLOAD)
+_OUTPUT_FILE = re.compile(
+    r"(?:\s(?:-outfile|-destination|--output(?:-document)?|-[a-z]*o)\b|>|\btee(?:\s-a)?\b)"
+    r"[ =:]*(?![\"']?[a-z]+://)[\"']?([^\s\"'|<>]+)"
+    r"|,\s*[\"']([^\"'\n]+)[\"']\s*\)"
+)
+_FILE_RUNNER = re.compile(
+    rf"(?:.*/)?(?:{_SHELL_NAME}|{_INTERPRETER}|(?:powershell|pwsh|cmd)(?:\.exe)?|source|\.|iex|invoke-expression|chmod|start|start-process)"
+)
+# Words between a runner and the file that it runs.
+_RUNNER_ARGUMENT = re.compile(r"[-+/][a-z]+|[ugoa]*\+[rwx]+|[0-7]{3,4}|<|bypass|unrestricted|remotesigned|hidden|gc|get-content|cat|type")
+# Words before a program at the start of a statement.
+_BEFORE_PROGRAM = re.compile(r"sudo|doas|env|nohup|exec|command|then|and|run|execute|launch|[$>#*-]|\d+\.|-\S+|\w+=\S*")
+_PROGRAM_FILE = re.compile(
+    r".*[/\\](?:[^./\\]+|\.+[^./\\]+)"
+    r"|.*\.(?:(?:ba|z)?sh|command|run|bin|py|pl|rb|js|ps1|bat|cmd|exe|msi|com|scr|vbs|hta|appimage)"
+)
+
+
+def _file_name(word: str) -> str:
+    return re.split(r"[/\\]", word)[-1]
+
+
+def run_files(statement: str) -> Iterator[str]:
+    """The names of the files that a statement can run, and of the files that it pipes to a shell."""
+    piped: list[str] = []
+    for command in statement.split("|"):
+        words = [word for word in (word.strip("\"'(){},<") for word in command.split()) if word]
+        runner, first = False, True
+        for word in words:
+            if _FILE_RUNNER.fullmatch(word):
+                runner = True
+            elif runner:
+                if not _RUNNER_ARGUMENT.fullmatch(word):
+                    yield _file_name(word)
+                    runner = first = False
+            elif first and not _BEFORE_PROGRAM.fullmatch(word):
+                first = False
+                if _PROGRAM_FILE.fullmatch(word):
+                    yield _file_name(word)
+        if runner:
+            yield from piped
+            piped = []
+        piped += map(_file_name, words)
+
+
+def scan_saved_files(text: str) -> list[str]:
+    """The rule name when a statement of a normalized text runs a file that an earlier statement downloads."""
+    saved: set[str] = set()
+    for statement in _STATEMENT_END.split(text):
+        if saved and not saved.isdisjoint(run_files(statement)):
+            return ["saved-download-exec"]
+        download = _DOWNLOAD_COMMAND.search(statement)
+        if not download:
+            continue
+        argument = statement[download.end() :]
+        if source_of(_OUTPUT_FILE.sub(" ", argument).partition("|")[0]) is Source.OTHER:
+            files = [option or second for option, second in _OUTPUT_FILE.findall(argument)]
+            files += [re.split(r"[?#]", url)[0] for url in _URL.findall(argument) if not _is_official(url)]
+            saved.update(filter(None, (_file_name(file) for file in files if file != "/dev/null")))
+    return []
 
 
 _FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
@@ -220,7 +370,11 @@ def _is_table_start(header: str, delimiter: str) -> bool:
 
 
 def split_tables(text: str) -> str:
-    """Puts each cell of a Markdown table on its own line, so a cell border is not a shell pipe."""
+    """Puts each cell of a Markdown table on its own line, so a cell border is not a shell pipe.
+
+    A header row that does not start with a border stays one line, because a
+    line of hyphens under a command also makes a table.
+    """
     lines = text.split("\n")
     out: list[str] = []
     fence = ""
@@ -233,8 +387,9 @@ def split_tables(text: str) -> str:
         elif mark and not (mark[1][0] == "`" and "`" in mark[2]):
             fence, in_table = mark[1], False
         else:
+            is_command = not in_table and not line.lstrip().startswith("|")
             in_table = bool(line.strip()) and (in_table or _is_table_start(line, following))
-            if in_table:
+            if in_table and not is_command:
                 line = "\n".join(_cells(line)).replace("\\|", "|")
         out.append(line)
     return "\n".join(out)
@@ -244,7 +399,24 @@ def rendered(text: str) -> str:
     """The text without the Markdown and HTML marks that GitHub does not show."""
     text = re.sub(r"<!--(?:.*?-->|.*)", "", text, flags=re.DOTALL)
     text = re.sub(r"</?[a-z][a-z0-9-]*(?:\s[^<>]*)?/?>", "", text, flags=re.IGNORECASE)
-    return re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", html.unescape(text).replace("**", ""))
+    # GitHub shows a longer number as text, and int() refuses a number of more than 4300 digits.
+    text = re.sub(r"&(?=#(?:\d{8}|x[0-9a-f]{7}))", "&amp;", text, flags=re.IGNORECASE)
+    text = re.sub(r"\*\*|(?<=\S)[*_]+|[*_]+(?=\S)", "", html.unescape(text))
+    return re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", text)
+
+
+_QUOTED = re.compile(r"""\s-[\w-]+[ =]?(?:"[^"]*"|'[^']*')|"[^"\n]*"|(?<!\w)'[^'\n]*'""")
+_QUOTED_MARKS = str.maketrans(";|&()\n", "      ")
+
+
+def unquoted(text: str) -> str:
+    """The text with the command names that a shell makes from quotes and backslashes, as in `c"u"r\\l`.
+
+    A mark inside quotes ends no command, so a space replaces it.
+    """
+    text = re.sub(r"(?<=\w)(?:''|\"\")", "", text)
+    text = _QUOTED.sub(lambda quoted: quoted[0].translate(_QUOTED_MARKS), text)
+    return re.sub(r"(?<=\w)(?:[\"']|\$[@*])+(?=\w)|\\(?=[a-z])", "", text, flags=re.IGNORECASE)
 
 
 def commands(text: str) -> str:
@@ -252,13 +424,16 @@ def commands(text: str) -> str:
     text = "".join(char for char in unicodedata.normalize("NFKC", text) if unicodedata.category(char) != "Cf").lower()
     text = re.sub(r"(\b(?:eval|sh\s+-c)\s+[\"']?)`([^`\n]{1,500})`", r"\1$(\2)", text)
     text = re.sub(r"(?:\\|\^|[ \t]`)\n", " ", text)
-    return text.replace("`", "").replace("^", "")
+    lines = (" ".join(line.split()) for line in text.replace("`", "").replace("^", "").split("\n"))
+    return "\n".join(line for line in lines if line)
 
 
 def lure_rules(text: str) -> list[str]:
-    """The names of the rules that a comment matches, as source text or as rendered text."""
+    """The names of the rules that a comment matches, as source text or as rendered text, with and without quotes."""
     text = split_tables(text.replace("\r\n", "\n"))
-    return list(dict.fromkeys(scan(commands(text)) + scan(commands(rendered(text)))))
+    shown = (text, rendered(text))
+    readings = dict.fromkeys(map(commands, (*shown, *map(unquoted, shown))))
+    return list(dict.fromkeys(rule for reading in readings for rule in scan(reading) + scan_saved_files(reading)))
 
 
 class Kind(Enum):
