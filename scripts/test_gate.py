@@ -1407,7 +1407,7 @@ class SiteAssetsAndSizeLedgerTests(GateTestCase):
     @planted_fault("cargo-features")
     def test_cargo_features_runs_the_opt_in_feature_tests(self) -> None:
         for crate, features, tests in (
-            ("weavon-cli", "pdf-edit", ("pdf_ops",)),
+            ("weavon-cli", "pdf-edit", ("pdf_ops", "extract_stream", "extract_stream_memory")),
             ("weavon-cli", "pdf-edit,office-edit,index", ("edit_ops", "index_cli", "pdf_ops_extra")),
             ("weavon-server", "office-edit", ()),
         ):

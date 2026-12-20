@@ -1063,7 +1063,10 @@ def check_site_wasm(ctx: GateContext) -> Result:
     return PASSED
 
 
-PDF_EDIT_TESTS = ["cargo", "test", "--locked", "-p", "weavon-cli", "--features", "pdf-edit", "--test", "pdf_ops"]
+PDF_EDIT_TESTS = [
+    "cargo", "test", "--locked", "-p", "weavon-cli", "--features", "pdf-edit",
+    "--test", "pdf_ops", "--test", "extract_stream", "--test", "extract_stream_memory",
+]
 OPT_IN_FEATURE_TESTS = [
     "cargo", "test", "--locked", "-p", "weavon-cli", "--features", "pdf-edit,office-edit,index",
     "--test", "edit_ops", "--test", "index_cli", "--test", "pdf_ops_extra",
