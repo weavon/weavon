@@ -525,12 +525,39 @@ fn data_image_leaks(
             }
             None if data.names_image
                 || has_jpeg_png_or_gif_signature(&bytes)
-                || image_size_and_mime(&bytes, None).1.is_some() =>
+                || image_size_and_mime(&bytes, None).1.is_some()
+                || is_ico_heif_or_jxl(&bytes) =>
             {
                 image_leaks(&location, &bytes, leaks);
             }
             None => {}
         }
+    }
+}
+
+const HEIF_BRANDS: [[u8; 4]; 12] = [
+    *b"avif", *b"avis", *b"mif1", *b"msf1", *b"heic", *b"heix", *b"heim", *b"heis", *b"hevc",
+    *b"hevx", *b"hevm", *b"hevs",
+];
+
+fn is_ico_heif_or_jxl(bytes: &[u8]) -> bool {
+    match bytes {
+        // The 16-bit numbers 0, 1 and 2 also start this way, so one entry of
+        // the directory must name data after the directory.
+        [0, 0, 1 | 2, 0, low, high, entries @ ..] => {
+            let count = usize::from(u16::from_le_bytes([*low, *high]));
+            let data = 6 + 16 * count..=bytes.len();
+            let mut entries = entries.as_chunks().0.iter().take(count);
+            entries.any(|&[.., a, b, c, d]: &[u8; 16]| {
+                data.contains(&(u32::from_le_bytes([a, b, c, d]) as usize))
+            })
+        }
+        [a, b, c, d, b'f', b't', b'y', b'p', brands @ ..] => {
+            let size = u32::from_be_bytes([*a, *b, *c, *d]) as usize;
+            let brands = bytes.get(8..size).unwrap_or(brands).as_chunks().0;
+            brands.iter().any(|brand| HEIF_BRANDS.contains(brand))
+        }
+        _ => bytes.starts_with(b"\xff\x0a") || bytes.starts_with(b"\0\0\0\x0cJXL \r\n\x87\n"),
     }
 }
 
