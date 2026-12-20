@@ -85,7 +85,10 @@ use links::{
     rewrite_book_markdown_links, split_url_suffix,
 };
 use output_plan::{OutputPlanner, begin_book_record, plan_target_outputs};
-use paths::{check_metadata_css, meta_items, metadata_css_key, validate_book_input_paths};
+use paths::{
+    check_metadata_css, meta_items, metadata_css_key, resolve_metadata_css,
+    validate_book_input_paths,
+};
 pub(super) use paths::{ensure_within_root, resolve_real_path, write_bytes_atomic};
 use target_steps::{BookFilters, expand_target_figures};
 use weavon::shared::is_scheme_url as is_url_like;
@@ -440,7 +443,9 @@ fn run_multi_target_book(
         if css_items(target, &config).is_empty()
             && let Some(key) = metadata_css_key(&target.format)
         {
-            check_metadata_css(&assembled.meta, key, &[], &canonical_project_root, &[])?;
+            let mut meta = assembled.meta.clone();
+            resolve_metadata_css(&mut meta, key, &project_dir, &canonical_project_root);
+            check_metadata_css(&meta, key, &[], &canonical_project_root, &[])?;
         }
     }
 
@@ -831,6 +836,9 @@ fn emit_book_target(
         &mut ctx,
     )?;
     let mut doc = filters.run(doc, target, out_path, extensions, &mut ctx)?;
+    if let Some(key) = metadata_css_key(format) {
+        resolve_metadata_css(&mut doc.meta, key, project_dir, canonical_project_root);
+    }
 
     if let Some(parent) = out_path.parent()
         && !parent.as_os_str().is_empty()

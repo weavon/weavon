@@ -3,6 +3,7 @@
 use super::*;
 use crate::CliResult;
 use weavon::config::{is_inline_css, names_css_file};
+use weavon::shared::IntoText as _;
 
 static ATOMIC_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -234,6 +235,34 @@ pub(super) fn metadata_css_key(format: &str) -> Option<&'static str> {
         FormatId::Pdf => Some("pdf-css"),
         FormatId::Epub | FormatId::Epub2 | FormatId::Epub3 => Some("css"),
         _ => None,
+    }
+}
+
+pub(super) fn resolve_metadata_css(
+    meta: &mut weavon::ast::Meta,
+    key: &str,
+    project_dir: &str,
+    canonical_project_root: &Path,
+) {
+    if resolve_real_path(Path::new("")).is_ok_and(|folder| folder == canonical_project_root) {
+        return;
+    }
+    let items = match meta.0.get_mut(key) {
+        Some(MetaValue::MetaList(items)) => items.as_mut_slice(),
+        Some(item) => std::slice::from_mut(item),
+        None => return,
+    };
+    for item in items {
+        let css = stringify_meta(item);
+        let css = css.trim();
+        if css.is_empty() || is_url_like(css) || key != "css" && !names_css_file(css) {
+            continue;
+        }
+        let path = Path::new(project_dir).join(css);
+        let only_in_current_folder = !path.exists() && Path::new(css).exists();
+        if !only_in_current_folder {
+            *item = MetaValue::MetaString(path.to_string_lossy().into_owned().into_text());
+        }
     }
 }
 
