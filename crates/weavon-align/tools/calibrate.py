@@ -76,9 +76,17 @@ def tokens(text):
     return out
 
 
+def drop_comments(line):
+    kept, i = [], 0
+    while (start := line.find("<!--", i)) >= 0 and (end := line.find("-->", start + 4)) >= 0:
+        kept.append(line[i:start])
+        i = end + 3
+    return "".join(kept) + line[i:]
+
+
 def strip_markdown(line):
     line = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", line)
-    line = re.sub(r"<!--.*?-->", "", line)
+    line = drop_comments(line)
     line = re.sub(r"<[^>]+>", "", line)
     return line.replace("`", "").replace("**", "").replace("*", "")
 
