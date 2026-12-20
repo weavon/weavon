@@ -1,8 +1,13 @@
 use std::borrow::Cow;
+use std::sync::LazyLock;
 
 use weavon_core::shared::{nfc, nfc_with_spans};
 
-use crate::fold_table::{COMPOSING, RANGES, TARGETS};
+use crate::fold_table;
+
+static MAPPING: LazyLock<RangeTable> = LazyLock::new(|| RangeTable::unpack(&fold_table::MAPPING));
+static COMPOSING: LazyLock<RangeTable> =
+    LazyLock::new(|| RangeTable::unpack(&fold_table::COMPOSING));
 
 /// Returns `toNFKC_Casefold(text)` of Unicode 18.0.0. The result is in NFKC,
 /// has full case folding, and has no default ignorable code points.
@@ -61,7 +66,7 @@ fn mapping(c: char) -> Option<&'static str> {
     if is_unmapped(code) {
         return None;
     }
-    table_mapping(code)
+    MAPPING.target(code)
 }
 
 /// Returns `true` for a character that NFC can reorder or join with the
@@ -69,49 +74,108 @@ fn mapping(c: char) -> Option<&'static str> {
 /// as `tools/nfkc_casefold.py` checks.
 fn composes(c: char) -> bool {
     let code = u32::from(c);
-    code >= 0x300
-        && !is_unmapped(code)
-        && COMPOSING
-            .binary_search_by(|&(first, last)| {
-                if last < code {
-                    std::cmp::Ordering::Less
-                } else if first > code {
-                    std::cmp::Ordering::Greater
-                } else {
-                    std::cmp::Ordering::Equal
-                }
-            })
-            .is_ok()
+    code >= 0x300 && !is_unmapped(code) && COMPOSING.range(code).is_some()
 }
 
-pub(crate) struct FoldRange {
+struct FoldRange {
     first: u32,
-    offset: u32,
-    span: u16,
-    len: u8,
+    last: u32,
+    target_start: u16,
+    target_end: u16,
 }
 
-impl FoldRange {
-    pub(crate) const fn new(first: u32, span: u16, offset: u32, len: u8) -> Self {
-        FoldRange {
-            first,
-            offset,
-            span,
-            len,
+struct RangeTable {
+    ranges: Vec<FoldRange>,
+    /// For each block of 256 code points, the index of the first range that
+    /// starts in the block or after it.
+    blocks: Vec<u16>,
+    targets: String,
+}
+
+impl RangeTable {
+    /// Unpacks the bytes that `pack` in `tools/nfkc_casefold.py` writes.
+    fn unpack(packed: &[u8]) -> Self {
+        let mut table = RangeTable {
+            ranges: Vec::new(),
+            blocks: Vec::new(),
+            targets: String::new(),
+        };
+        let bytes = &mut packed.iter().copied();
+        let mut deltas = Vec::new();
+        let (mut last, mut lead) = (0u32, 0u32);
+        while let Some(head) = bytes.next() {
+            let target_chars = number(head & 3, 3, bytes);
+            let extra_ranges = number(head >> 2 & 1, 1, bytes);
+            let span = number(head >> 3 & 1, 1, bytes);
+            let gap = number(head >> 4, 15, bytes);
+            deltas.clear();
+            deltas.extend((0..target_chars).map(|_| varint(bytes)));
+            for _ in 0..=extra_ranges {
+                let first = last + gap + 1;
+                last = first + span;
+                let target_start = table.targets.len();
+                let mut code = lead;
+                for (at, delta) in deltas.iter().enumerate() {
+                    code = code.wrapping_add_signed(unzigzag(*delta));
+                    if at == 0 {
+                        lead = code;
+                    }
+                    table.targets.extend(char::from_u32(code));
+                }
+                table.start_blocks(first >> 8);
+                table.ranges.push(FoldRange {
+                    first,
+                    last,
+                    target_start: target_start as u16,
+                    target_end: table.targets.len() as u16,
+                });
+            }
+        }
+        table.start_blocks((last >> 8) + 1);
+        table
+    }
+
+    fn start_blocks(&mut self, through: u32) {
+        self.blocks
+            .resize(through as usize + 1, self.ranges.len() as u16);
+    }
+
+    fn range(&self, code: u32) -> Option<&FoldRange> {
+        let block = (code >> 8) as usize;
+        let start = usize::from(*self.blocks.get(block)?);
+        let end = usize::from(*self.blocks.get(block + 1)?);
+        let in_block = self.ranges.get(start..end)?;
+        let after = start + in_block.partition_point(|range| range.first <= code);
+        self.ranges
+            .get(after.checked_sub(1)?)
+            .filter(|range| code <= range.last)
+    }
+
+    fn target(&self, code: u32) -> Option<&str> {
+        let range = self.range(code)?;
+        self.targets
+            .get(usize::from(range.target_start)..usize::from(range.target_end))
+    }
+}
+
+fn number(value: u8, most: u8, bytes: &mut impl Iterator<Item = u8>) -> u32 {
+    let rest = if value == most { varint(bytes) } else { 0 };
+    u32::from(value) + rest
+}
+
+fn varint(bytes: &mut impl Iterator<Item = u8>) -> u32 {
+    let mut value = 0;
+    for (byte, shift) in bytes.zip((0..u32::BITS).step_by(7)) {
+        value |= u32::from(byte & 0x7F) << shift;
+        if byte < 0x80 {
+            break;
         }
     }
+    value
 }
 
-fn table_mapping(code: u32) -> Option<&'static str> {
-    let index = RANGES
-        .partition_point(|range| range.first <= code)
-        .checked_sub(1)?;
-    let range = RANGES.get(index)?;
-    if code - range.first > u32::from(range.span) {
-        return None;
-    }
-    let start = range.offset as usize;
-    TARGETS.get(start..start + usize::from(range.len))
+fn unzigzag(value: u32) -> i32 {
+    (value >> 1) as i32 ^ -((value & 1) as i32)
 }
 
 pub(crate) struct FoldedText {
@@ -158,17 +222,14 @@ impl FoldedText {
 mod tests {
     use weavon_core::shared::sha256_hex;
 
-    use super::{COMPOSING, FoldedText, UNMAPPED, composes, fold, table_mapping};
+    use super::{COMPOSING, FoldedText, MAPPING, UNMAPPED, composes, fold};
 
     #[test]
     fn the_unmapped_blocks_have_no_mapping_and_no_composing_character() {
         for (first, last) in UNMAPPED {
             for code in first..=last {
-                assert_eq!(table_mapping(code), None, "U+{code:04X}");
-                assert!(
-                    !COMPOSING.iter().any(|&(a, b)| (a..=b).contains(&code)),
-                    "U+{code:04X}"
-                );
+                assert_eq!(MAPPING.target(code), None, "U+{code:04X}");
+                assert!(COMPOSING.range(code).is_none(), "U+{code:04X}");
             }
         }
     }
