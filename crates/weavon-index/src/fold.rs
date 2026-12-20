@@ -156,6 +156,8 @@ impl FoldedText {
 
 #[cfg(test)]
 mod tests {
+    use weavon_core::shared::sha256_hex;
+
     use super::{COMPOSING, FoldedText, UNMAPPED, composes, fold, table_mapping};
 
     #[test]
@@ -169,6 +171,25 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn every_scalar_value_keeps_its_unicode_18_fold() {
+        let (mut folds, mut scalars, mut changed, mut composing) = (String::new(), 0, 0, 0);
+        for c in '\0'..=char::MAX {
+            let text = c.to_string();
+            let folded = fold(&text);
+            scalars += 1;
+            changed += usize::from(folded != text);
+            composing += usize::from(composes(c));
+            folds.push_str(&folded);
+            folds.push(if composes(c) { '\x01' } else { '\0' });
+        }
+        assert_eq!((scalars, changed, composing), (1_112_064, 10_671, 1_095));
+        assert_eq!(
+            sha256_hex(folds.as_bytes()),
+            "9dee299ce60045b5f617b18990ae0c35875552b122f2a4c4d026c54c1ca9dc9e"
+        );
     }
 
     #[test]
