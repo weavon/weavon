@@ -91,6 +91,7 @@ pub(super) fn is_delimiter(byte: u8) -> bool {
 }
 
 impl<'a> Lexer<'a> {
+    #[inline(never)]
     pub(super) fn new(bytes: &'a [u8], at: usize, max_depth: usize) -> Self {
         Lexer {
             bytes,
@@ -360,6 +361,14 @@ impl<'a> Lexer<'a> {
         self.reached = self.at;
         self.at = before;
         Some(object)
+    }
+
+    #[inline(never)]
+    pub(super) fn next_float(&mut self) -> Option<f64> {
+        match self.token()? {
+            Token::Object(Object::Number(value)) => Some(value),
+            _ => None,
+        }
     }
 
     pub(super) fn next_word(&mut self) -> &'a [u8] {

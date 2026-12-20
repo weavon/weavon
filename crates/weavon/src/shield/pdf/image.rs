@@ -22,48 +22,51 @@ pub(super) fn byte_limit(file: &[u8]) -> u64 {
     MIN_IMAGE_BYTES + 16 * file.len() as u64
 }
 
+/// A mask can hold the shape of the text when the image has one color.
+const PARTS: [&str; 3] = ["", "SMask", "Mask"];
+
 impl Document<'_> {
-    /// Returns an image and its masks. A mask can hold the shape of the text
-    /// when the image has one color.
-    fn image_parts(&self, number: u32) -> impl Iterator<Item = &Object> {
-        let image = self
-            .current
-            .get(&(number as usize))
-            .map(|&index| self.resolve(&self.revisions.at(index).object));
-        let masks = ["SMask", "Mask"]
-            .into_iter()
-            .filter_map(move |key| self.value(image?.dict()?, key))
-            .filter(|mask| matches!(mask, Object::Stream(..)));
-        image.into_iter().chain(masks)
+    fn image_part(&self, number: u32, key: &str) -> Option<&Object> {
+        let &index = self.current.get(&(number as usize))?;
+        let image = self.resolve(&self.revisions.at(index).object);
+        if key.is_empty() {
+            return Some(image);
+        }
+        self.value(image.dict()?, key)
+            .filter(|mask| matches!(mask, Object::Stream(..)))
     }
 
     /// Returns the width and the height of the largest part of an image.
     pub(super) fn image_pixels(&self, number: u32) -> Option<(f64, f64)> {
-        self.image_parts(number)
-            .filter_map(|part| {
-                let size = |key| self.value(part.dict()?, key)?.number();
-                Some((size("Width")?, size("Height")?))
-            })
-            .reduce(|first, second| {
-                if second.0 * second.1 > first.0 * first.1 {
-                    second
-                } else {
-                    first
-                }
-            })
+        let mut largest: Option<(f64, f64)> = None;
+        for key in PARTS {
+            if let Some(dict) = self.image_part(number, key).and_then(Object::dict)
+                && let Some(width) = self.number(dict, "Width")
+                && let Some(height) = self.number(dict, "Height")
+                && largest.is_none_or(|(most, high)| width * height > most * high)
+            {
+                largest = Some((width, height));
+            }
+        }
+        largest
     }
 
     /// Tells if the image object `number` has no data or one color, so it
     /// cannot be the picture of a page with text. The scan does not decode the
     /// filters of photographs and fax pages, so it takes such an image as a
     /// picture.
+    #[inline(never)]
     pub(super) fn is_blank_image(&self, sink: &mut Sink<'_>, number: u32, site: &Site) -> bool {
-        if let Some(&blank) = self.blank_images.borrow().get(&number) {
+        let name = number.to_string();
+        if let Some(&blank) = self.blank_images.borrow().get(&name) {
             return blank;
         }
-        let blank = self
-            .image_parts(number)
-            .all(|part| match self.has_one_color(part) {
+        let mut blank = true;
+        for key in PARTS {
+            let Some(part) = self.image_part(number, key) else {
+                continue;
+            };
+            blank = match self.has_one_color(part) {
                 Ok(blank) => blank,
                 Err(FilterError::Corrupt(_)) => true,
                 Err(FilterError::Unsupported(_)) => false,
@@ -71,8 +74,12 @@ impl Document<'_> {
                     sink.note(site, Message::StreamLimit);
                     false
                 }
-            });
-        self.blank_images.borrow_mut().insert(number, blank);
+            };
+            if !blank {
+                break;
+            }
+        }
+        self.blank_images.borrow_mut().insert(&name, blank);
         blank
     }
 
@@ -80,18 +87,11 @@ impl Document<'_> {
         let Object::Stream(dict, start, end) = image else {
             return Ok(true);
         };
-        let filters: Vec<&str> = self
-            .items(dict, "Filter")
-            .iter()
-            .filter_map(|item| self.resolve(item).name())
-            .collect();
-        let (last, first) = match filters.split_last() {
-            Some((&("FlateDecode" | "Fl"), first)) => (true, first),
-            _ => (false, &filters[..]),
-        };
         let mut data = Cow::Borrowed(self.bytes.get(*start..*end).unwrap_or(&[]));
         let buffer = MIN_BUFFER + BUFFER_RATIO * data.len() as u64;
-        for name in first {
+        let mut filters = self.filters(dict);
+        let inflate = filters.pop_if(|name| matches!(*name, "FlateDecode" | "Fl"));
+        for name in filters {
             let left = self.image_budget.get();
             let limit = buffer.min(self.max_stream).min(left);
             let decoded = decode(name, &data, limit);
@@ -103,31 +103,34 @@ impl Document<'_> {
             self.image_budget.set(left - read);
             data = decoded?.into();
         }
-        if last {
-            self.compare(&mut ZlibDecoder::new(&*data), &self.rows(dict))
+        let mut plain = &*data;
+        let mut decoder;
+        let reader: &mut dyn Read = if inflate.is_some() {
+            decoder = ZlibDecoder::new(plain);
+            &mut decoder
         } else {
-            self.compare(&mut &*data, &self.rows(dict))
-        }
+            &mut plain
+        };
+        self.compare(reader, &self.rows(dict))
     }
 
     fn rows(&self, dict: &Dict) -> Rows {
         let whole = |dict, key, default| self.whole(dict, key).unwrap_or(default);
-        let parameters = match self.value(dict, "DecodeParms") {
-            Some(Object::Array(items)) => items.last().map(|item| self.resolve(item)),
-            other => other,
-        }
-        .and_then(Object::dict);
+        let parameters = self
+            .items(dict, "DecodeParms")
+            .last()
+            .and_then(|item| self.resolve(item).dict());
         let predictor = parameters.map_or(1, |parameters| whole(parameters, "Predictor", 1));
-        let (dict, columns) = match parameters {
-            Some(parameters) if predictor > 1 => (parameters, whole(parameters, "Columns", 1)),
-            _ => (dict, whole(dict, "Width", 1)),
+        let (dict, width) = match parameters {
+            Some(parameters) if predictor > 1 => (parameters, "Columns"),
+            _ => (dict, "Width"),
         };
         let bits = whole(dict, "BitsPerComponent", 8);
         let pixel = whole(dict, "Colors", 1).saturating_mul(bits);
         let tag = usize::from(predictor >= 10);
         Rows {
             length: pixel
-                .saturating_mul(columns)
+                .saturating_mul(whole(dict, width, 1))
                 .div_ceil(8)
                 .saturating_add(tag),
             start: if predictor > 1 {
@@ -152,10 +155,12 @@ impl Document<'_> {
             let end = kept + read;
             let bytes = buffer.get(..end).unwrap_or(&[]);
             let later = bytes.get(PIXEL_STEP..).unwrap_or(&[]);
-            different += (at..)
-                .zip(bytes.iter().zip(later))
-                .filter(|&(at, (a, b))| a != b && !rows.skip(at) && !rows.skip(at + PIXEL_STEP))
-                .count();
+            for (index, (a, b)) in bytes.iter().zip(later).enumerate() {
+                let at = at + index;
+                if a != b && !rows.skip(at) && !rows.skip(at + PIXEL_STEP) {
+                    different += 1;
+                }
+            }
             if different > PIXEL_STEP {
                 return Ok(false);
             }

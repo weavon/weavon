@@ -129,9 +129,7 @@ fn parse_simple(document: &Document<'_>, object: &Object) -> Option<Space> {
                 "ICCBased" => {
                     let components = item(1)
                         .and_then(Object::dict)
-                        .and_then(|dict| document.value(dict, "N"))
-                        .and_then(Object::number)
-                        .and_then(super::lex::whole);
+                        .and_then(|dict| document.whole(dict, "N"));
                     Some(match components {
                         Some(1) => Space::Device(Base::Gray),
                         Some(3) => Space::Device(Base::Rgb),

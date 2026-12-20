@@ -53,57 +53,50 @@ impl BlendMode {
     /// Computes the PDF blend color `B(backdrop, source)` (ISO 32000-1, clause
     /// 11.3.5, Tables 136 and 137).
     pub(super) fn blend(self, backdrop: Rgb, source: Rgb) -> Rgb {
-        let sep = |f: fn(f32, f32) -> f32| {
-            Rgb::new(
-                f(backdrop.red, source.red),
-                f(backdrop.green, source.green),
-                f(backdrop.blue, source.blue),
-            )
+        let (color, light) = match self {
+            Self::Normal => return source,
+            Self::Hue => (set_sat(source, sat(backdrop)), backdrop),
+            Self::Saturation => (set_sat(backdrop, sat(source)), backdrop),
+            Self::Color => (source, backdrop),
+            Self::Luminosity => (backdrop, source),
+            _ => {
+                return Rgb::new(
+                    self.channel(backdrop.red, source.red),
+                    self.channel(backdrop.green, source.green),
+                    self.channel(backdrop.blue, source.blue),
+                );
+            }
         };
+        set_lum(color, lum(light))
+    }
+
+    #[inline(never)]
+    fn channel(self, b: f32, s: f32) -> f32 {
         match self {
-            Self::Normal => source,
-            Self::Multiply => sep(|b, s| b * s),
-            Self::Screen => sep(|b, s| b + s - b * s),
-            Self::Overlay => sep(|b, s| hard_light(s, b)),
-            Self::Darken => sep(f32::min),
-            Self::Lighten => sep(f32::max),
-            Self::ColorDodge => sep(|b, s| {
-                if b <= 0.0 {
-                    0.0
-                } else if s >= 1.0 {
-                    1.0
+            Self::Multiply => b * s,
+            Self::Screen => b + s - b * s,
+            Self::Overlay => hard_light(s, b),
+            Self::Darken => b.min(s),
+            Self::Lighten => b.max(s),
+            Self::ColorDodge if b <= 0.0 => 0.0,
+            Self::ColorDodge if s >= 1.0 => 1.0,
+            Self::ColorDodge => (b / (1.0 - s)).min(1.0),
+            Self::ColorBurn if b >= 1.0 => 1.0,
+            Self::ColorBurn if s <= 0.0 => 0.0,
+            Self::ColorBurn => 1.0 - ((1.0 - b) / s).min(1.0),
+            Self::HardLight => hard_light(b, s),
+            Self::SoftLight if s <= 0.5 => b - (1.0 - 2.0 * s) * b * (1.0 - b),
+            Self::SoftLight => {
+                let d = if b <= 0.25 {
+                    ((16.0 * b - 12.0) * b + 4.0) * b
                 } else {
-                    (b / (1.0 - s)).min(1.0)
-                }
-            }),
-            Self::ColorBurn => sep(|b, s| {
-                if b >= 1.0 {
-                    1.0
-                } else if s <= 0.0 {
-                    0.0
-                } else {
-                    1.0 - ((1.0 - b) / s).min(1.0)
-                }
-            }),
-            Self::HardLight => sep(hard_light),
-            Self::SoftLight => sep(|b, s| {
-                if s <= 0.5 {
-                    b - (1.0 - 2.0 * s) * b * (1.0 - b)
-                } else {
-                    let d = if b <= 0.25 {
-                        ((16.0 * b - 12.0) * b + 4.0) * b
-                    } else {
-                        b.sqrt()
-                    };
-                    b + (2.0 * s - 1.0) * (d - b)
-                }
-            }),
-            Self::Difference => sep(|b, s| (b - s).abs()),
-            Self::Exclusion => sep(|b, s| b + s - 2.0 * b * s),
-            Self::Hue => set_lum(set_sat(source, sat(backdrop)), lum(backdrop)),
-            Self::Saturation => set_lum(set_sat(backdrop, sat(source)), lum(backdrop)),
-            Self::Color => set_lum(source, lum(backdrop)),
-            Self::Luminosity => set_lum(backdrop, lum(source)),
+                    b.sqrt()
+                };
+                b + (2.0 * s - 1.0) * (d - b)
+            }
+            Self::Difference => (b - s).abs(),
+            Self::Exclusion => b + s - 2.0 * b * s,
+            Self::Normal | Self::Hue | Self::Saturation | Self::Color | Self::Luminosity => s,
         }
     }
 }

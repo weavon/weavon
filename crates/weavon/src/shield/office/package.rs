@@ -381,9 +381,8 @@ fn part_text(sink: &mut Sink<'_>, name: &str, root: &XmlElement) {
         stack.extend(element.elements());
     }
     let site = Site::part(name);
-    for text in [paragraph_text(root), attributes] {
-        report(sink, Some(rules::OFFICE_META), &site, &text);
-    }
+    report(sink, Some(rules::OFFICE_META), &site, &paragraph_text(root));
+    report(sink, Some(rules::OFFICE_META), &site, &attributes);
 }
 
 pub(super) fn check_part(

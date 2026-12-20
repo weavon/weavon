@@ -36,13 +36,20 @@ pub(super) fn transform_area(matrix: Matrix, area: Area) -> Area {
         apply(matrix, area[0], area[3]),
         apply(matrix, area[2], area[3]),
     ];
-    corners
-        .iter()
-        .fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |out, &(x, y)| {
-            [out[0].min(x), out[1].min(y), out[2].max(x), out[3].max(y)]
-        })
+    let mut out = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+    for corner in corners {
+        include(&mut out, corner);
+    }
+    out
 }
 
+#[inline(never)]
+fn include(area: &mut Area, (x, y): (f64, f64)) {
+    let [x1, y1, x2, y2] = *area;
+    *area = [x1.min(x), y1.min(y), x2.max(x), y2.max(y)];
+}
+
+#[inline(never)]
 pub(super) fn intersect(first: Area, second: Area) -> Area {
     [
         first[0].max(second[0]),
@@ -99,23 +106,21 @@ impl Path {
         path.integrals[0] += triangle;
         path.integrals[1] += triangle * (start.0 + end.0) / 3.0;
         path.integrals[2] += triangle * (start.1 + end.1) / 3.0;
-        let [x1, y1, x2, y2] = path.area;
-        path.area = [x1.min(x), y1.min(y), x2.max(x), y2.max(y)];
+        include(&mut path.area, (x, y));
         path.last = (x, y);
     }
 
     /// Returns the box around the subpaths that have an area.
     pub(super) fn area(&self) -> Option<Area> {
-        let area = self.subpath.is_filled().then_some(self.subpath.area);
-        match (self.filled, area) {
-            (Some([x1, y1, x2, y2]), Some(area)) => Some([
-                x1.min(area[0]),
-                y1.min(area[1]),
-                x2.max(area[2]),
-                y2.max(area[3]),
-            ]),
-            (filled, area) => filled.or(area),
+        if !self.subpath.is_filled() {
+            return self.filled;
         }
+        let mut area = self.subpath.area;
+        if let Some([x1, y1, x2, y2]) = self.filled {
+            include(&mut area, (x1, y1));
+            include(&mut area, (x2, y2));
+        }
+        Some(area)
     }
 }
 

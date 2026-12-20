@@ -6,7 +6,6 @@ use std::rc::Rc;
 
 use crate::shield::cache::Cache;
 use crate::shield::color::Rgb;
-use crate::shield::markup::visible_paragraphs;
 use crate::shield::rules;
 use crate::shield::{Sink, Site};
 
@@ -18,7 +17,7 @@ use super::geometry::{
 use super::lex::{Dict, Lexer, MAX_ITEMS, Object, Token, get};
 use super::space::{self, Base, Space};
 use super::state::{BlendMode, Graphics, Paint};
-use super::{Document, Page, check, text_string};
+use super::{Document, Page, check, text_string, visible};
 
 const RENDER_STROKE: u8 = 1;
 const RENDER_INVISIBLE: u8 = 3;
@@ -51,16 +50,20 @@ struct Run {
 }
 
 #[derive(Default)]
-struct Text {
-    visible: String,
-    invisible: String,
-    outside: String,
+pub(super) struct Text {
+    pub(super) visible: String,
+    pub(super) invisible: String,
+    pub(super) outside: String,
     replacement: Vec<String>,
     comments: Vec<String>,
     runs: Vec<Run>,
 }
 
 impl Text {
+    pub(super) fn all(self) -> String {
+        [self.visible, self.invisible, self.outside].join("\n")
+    }
+
     fn separate(&mut self, separator: &str) {
         for buffer in [&mut self.visible, &mut self.invisible, &mut self.outside] {
             if !buffer.is_empty() && !buffer.ends_with(separator) {
@@ -70,20 +73,13 @@ impl Text {
     }
 }
 
-/// The text of a form XObject, such as the appearance of an annotation.
-pub(super) struct FormText {
-    pub(super) visible: String,
-    pub(super) hidden: String,
-}
-
 /// The fonts and the color spaces that one resource dictionary names. A
 /// form with its own resources has its own scope, so its font `/F1` is not
 /// the font `/F1` of the page.
 #[derive(Default)]
 struct Scope<'r> {
     resources: Option<&'r Dict>,
-    /// The objects of each group of the resources, such as `Font`, by name.
-    groups: Cache<Cache<&'r Object>>,
+    objects: Cache<&'r Object>,
     fonts: Cache<Rc<Font>>,
     spaces: Cache<Space>,
 }
@@ -95,15 +91,16 @@ impl<'r> Scope<'r> {
         group: &str,
         name: &str,
     ) -> Option<&'r Object> {
-        if self.groups.get(group).is_none() {
-            let mut objects = Cache::default();
-            let dict = document.resolve_dict(get(self.resources?, group));
+        let key = |name: &str| [group, "/", name].concat();
+        let loaded = self.objects.get(group).is_some();
+        if !loaded {
+            self.objects.insert(group, &Object::Null);
+            let dict = document.dict(self.resources?, group);
             for (name, object) in dict.into_iter().flatten() {
-                objects.insert(name, object);
+                self.objects.insert(&key(name), object);
             }
-            self.groups.insert(group, objects);
         }
-        self.groups.get(group)?.get(name).copied()
+        self.objects.get(&key(name)).copied()
     }
 }
 
@@ -140,6 +137,7 @@ struct Notes {
     items: bool,
 }
 
+#[inline(never)]
 pub(super) fn page(document: &Document<'_>, sink: &mut Sink<'_>, page: &Page<'_>, site: &Site) {
     let mut missing = false;
     let streams: &[Object] = match page.contents() {
@@ -176,9 +174,8 @@ pub(super) fn page(document: &Document<'_>, sink: &mut Sink<'_>, page: &Page<'_>
     let mut interpreter = Interpreter::new(document, sink, site, page.visible_box);
     interpreter.run(&data, page.resources, 0);
     interpreter.occlude();
-    let text = interpreter.text;
-    sink.unicode(site, &text.visible);
-    visible_paragraphs(sink, site, &text.visible);
+    let text = interpreter.into_text();
+    visible(sink, site, &text.visible);
     check(sink, rules::PDF_INVISIBLE, site, &text.invisible);
     check(sink, rules::PDF_OFFPAGE, site, &text.outside);
     for replacement in &text.replacement {
@@ -189,54 +186,27 @@ pub(super) fn page(document: &Document<'_>, sink: &mut Sink<'_>, page: &Page<'_>
     }
 }
 
-/// Interprets a stream with its own resources, or else with `resources`, and
-/// with no page area.
-fn form<'d, 'a, 's, 'o>(
-    document: &'d Document<'a>,
-    sink: &'s mut Sink<'o>,
-    form: &'d Object,
-    resources: Option<&'d Dict>,
-    site: &'s Site,
-) -> Option<Interpreter<'d, 'a, 's, 'o>> {
+#[inline(never)]
+pub(super) fn form_text(
+    document: &Document<'_>,
+    sink: &mut Sink<'_>,
+    form: &Object,
+    page: Option<&Page<'_>>,
+    site: &Site,
+) -> Option<Text> {
     let data = document.stream_data(sink, form, site)?;
     let dict = document.resolve(form).dict();
     let resources = dict
-        .and_then(|dict| document.resolve_dict(get(dict, "Resources")))
-        .or(resources);
+        .and_then(|dict| document.dict(dict, "Resources"))
+        .or(page.and_then(|page| page.resources));
     let area = [f64::MIN, f64::MIN, f64::MAX, f64::MAX];
     let mut interpreter = Interpreter::new(document, sink, site, area);
     interpreter.state.clip = dict.and_then(|dict| document.rect(dict, "BBox"));
     interpreter.run(&data, resources, 0);
-    Some(interpreter)
-}
-
-/// Returns the text of a form with the resources of `page` as the default.
-pub(super) fn form_text(
-    document: &Document<'_>,
-    sink: &mut Sink<'_>,
-    stream: &Object,
-    page: &Page<'_>,
-    site: &Site,
-) -> Option<FormText> {
-    let mut interpreter = form(document, sink, stream, page.resources, site)?;
-    interpreter.occlude();
-    let text = interpreter.text;
-    Some(FormText {
-        visible: text.visible,
-        hidden: [text.invisible, text.outside].join("\n"),
-    })
-}
-
-/// Returns all the text of a content stream, read with the resources of the
-/// stream itself and no page.
-pub(super) fn loose_text(
-    document: &Document<'_>,
-    sink: &mut Sink<'_>,
-    stream: &Object,
-    site: &Site,
-) -> Option<String> {
-    let text = form(document, sink, stream, None, site)?.text;
-    Some([text.visible, text.invisible, text.outside].join("\n"))
+    if page.is_some() {
+        interpreter.occlude();
+    }
+    Some(interpreter.into_text())
 }
 
 impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
@@ -262,6 +232,11 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             items_left: MAX_PAGE_ITEMS,
             noted: Notes::default(),
         }
+    }
+
+    #[inline(never)]
+    fn into_text(self) -> Text {
+        self.text
     }
 
     fn run(&mut self, data: &[u8], resources: Option<&'d Dict>, depth: usize) {
@@ -645,10 +620,10 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         let Some(state) = self.document.resolve_dict(state) else {
             return;
         };
-        if let Some(alpha) = self.document.value(state, "ca").and_then(Object::number) {
+        if let Some(alpha) = self.document.number(state, "ca") {
             self.state.fill_alpha = alpha;
         }
-        if let Some(alpha) = self.document.value(state, "CA").and_then(Object::number) {
+        if let Some(alpha) = self.document.number(state, "CA") {
             self.state.stroke_alpha = alpha;
         }
         if let Some(bm) = self.document.value(state, "BM") {
@@ -874,6 +849,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         font
     }
 
+    #[inline(never)]
     fn draw(&mut self, operands: &[Object], scope: &mut Scope<'d>, depth: usize) {
         let Some(name) = operands.first().and_then(Object::name) else {
             return;
@@ -920,10 +896,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             .numbers(dict, "Matrix")
             .try_into()
             .unwrap_or(IDENTITY);
-        let inner = self
-            .document
-            .resolve_dict(get(dict, "Resources"))
-            .or(scope.resources);
+        let inner = self.document.dict(dict, "Resources").or(scope.resources);
         let saved = (
             self.state.clone(),
             self.text_matrix,

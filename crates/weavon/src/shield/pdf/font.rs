@@ -201,23 +201,14 @@ fn widths(
     let number = |object: &Object| document.resolve(object).number();
     if composite {
         let Some(descendant) = document
-            .value(dict, "DescendantFonts")
-            .and_then(Object::array)
-            .and_then(|fonts| fonts.first())
+            .array(dict, "DescendantFonts")
+            .first()
             .and_then(|font| document.resolve(font).dict())
         else {
             return true;
         };
-        font.default_width = Some(
-            document
-                .value(descendant, "DW")
-                .and_then(Object::number)
-                .unwrap_or(1000.0),
-        );
-        let items = document
-            .value(descendant, "W")
-            .and_then(Object::array)
-            .unwrap_or(&[]);
+        font.default_width = Some(document.number(descendant, "DW").unwrap_or(1000.0));
+        let items = document.array(descendant, "W");
         let mut index = 0;
         while let Some(first) = items.get(index).and_then(number).and_then(code) {
             match items.get(index + 1).map(|item| document.resolve(item)) {
@@ -243,23 +234,17 @@ fn widths(
         }
     } else {
         let first = document
-            .value(dict, "FirstChar")
-            .and_then(Object::number)
+            .number(dict, "FirstChar")
             .and_then(code)
             .unwrap_or(0);
-        let list = document
-            .value(dict, "Widths")
-            .and_then(Object::array)
-            .unwrap_or(&[]);
+        let list = document.array(dict, "Widths");
         let codes = first..=u32::from(u8::MAX);
         for (code, width) in codes.zip(list.iter().filter_map(number)) {
             push(font, code, code, width);
         }
         font.default_width = document
-            .value(dict, "FontDescriptor")
-            .and_then(Object::dict)
-            .and_then(|descriptor| document.value(descriptor, "MissingWidth"))
-            .and_then(Object::number)
+            .dict(dict, "FontDescriptor")
+            .and_then(|descriptor| document.number(descriptor, "MissingWidth"))
             .filter(|_| !font.widths.is_empty());
     }
     font.widths.sort_cold_by_key(|&(low, _, _)| low);
@@ -278,12 +263,7 @@ fn differences(
     map: &mut HashMap<u32, String>,
     room: &mut Room,
 ) -> bool {
-    let Some(items) = document
-        .value(encoding, "Differences")
-        .and_then(Object::array)
-    else {
-        return true;
-    };
+    let items = document.array(encoding, "Differences");
     let mut next = 0u32;
     for item in items.iter().take(MAX_FONT_ENTRIES) {
         match item {
