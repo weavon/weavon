@@ -390,3 +390,164 @@ fn of_concurrent_docx_edits_of_one_revision_one_edit_succeeds() {
     assert_eq!(names(&root), ["a.docx"]);
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+fn changes(server: &McpServer, args: Value) -> Value {
+    let (failed, mut receipt) = structured(server, "edit", args.clone());
+    assert!(!failed, "{args}: {receipt}");
+    receipt["changes"].take()
+}
+
+#[test]
+fn an_edit_that_only_removes_text_or_changes_spaces_gives_the_block_addresses() {
+    let root = temp_root("docx-removal");
+    let cell = |text: &str| format!("<w:tc>{}</w:tc>", plain(text));
+    let table = format!(
+        "<w:tbl><w:tr>{}{}</w:tr></w:tbl>",
+        cell("Fee"),
+        cell("10 EUR")
+    );
+    let source = docx(&[
+        plain("Terms of sale"),
+        plain("Draft"),
+        clause_in_three_runs(),
+        plain("Draft"),
+        plain("  "),
+        table,
+        plain("Only here"),
+    ]);
+    std::fs::write(root.join("a.docx"), source).unwrap();
+    let server = writer(&root);
+    for (old, text) in [
+        ("Terms of sale", "Terms of sale"),
+        ("Only here", "Only here"),
+        ("10 EUR", "Fee 10 EUR"),
+    ] {
+        let found = json!({"query": old, "path": "a.docx"});
+        let (_, found) = structured(&server, "find", found);
+        let address = &found["matches"][0]["address"];
+        assert_eq!(found["matches"][0]["text"], text);
+        for new in ["", " ", "changed"] {
+            let args = json!({"path": "a.docx", "old": old, "new": new, "dry_run": true});
+            assert_eq!(changes(&server, args), json!([{"address": address}]));
+        }
+    }
+    let cases = [
+        ("30", "  30  ", json!([{"address": "a.docx#b3"}])),
+        (
+            "Draft",
+            "",
+            json!([{"address": "a.docx#b2"}, {"address": "a.docx#b4"}]),
+        ),
+        (
+            " ",
+            "  ",
+            json!([{"address": "a.docx#b1"}, {"address": "a.docx#b3"}, {"address": "a.docx#b5"}, {"address": "a.docx#b6"}]),
+        ),
+    ];
+    for (old, new, expected) in cases {
+        let args =
+            json!({"path": "a.docx", "old": old, "new": new, "replace_all": true, "dry_run": true});
+        assert_eq!(changes(&server, args), expected, "{old:?} to {new:?}");
+    }
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_docx_edit_of_text_to_itself_keeps_each_byte() {
+    let root = temp_root("docx-same");
+    let source = docx(&[clause_in_three_runs(), plain("30 and 30")]);
+    std::fs::write(root.join("a.docx"), &source).unwrap();
+    let server = writer(&root);
+    for (text, code) in [("Clause 9", "E_NO_MATCH"), ("30", "E_AMBIGUOUS")] {
+        let args = json!({"path": "a.docx", "old": text, "new": text});
+        let (failed, refused) = structured(&server, "edit", args);
+        assert!(failed, "{refused}");
+        assert_eq!(refusal(&refused).0, code, "{refused}");
+    }
+    for (text, replace_all) in [("Clause 4.2", false), ("30", true)] {
+        let args = json!({"path": "a.docx", "old": text, "new": text, "replace_all": replace_all,
+            "in_place": true, "expect_sha256": sha256(&source)});
+        let (failed, receipt) = structured(&server, "edit", args);
+        assert!(!failed, "{receipt}");
+        assert_eq!(receipt["changes"], json!([]));
+        assert_eq!(receipt["new_sha256"], receipt["old_sha256"]);
+        assert_eq!(std::fs::read(root.join("a.docx")).unwrap(), source);
+    }
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+fn with_media(source: &[u8], write: impl FnOnce(&mut ArchiveWriter)) -> Vec<u8> {
+    let archive = Archive::open(source, ArchiveLimits::default()).unwrap();
+    let mut zip = ArchiveWriter::new();
+    for entry in archive.raw_entries() {
+        zip.copy_raw(&entry.unwrap()).unwrap();
+    }
+    write(&mut zip);
+    zip.finish().unwrap()
+}
+
+fn small_server(root: &std::path::Path) -> McpServer {
+    McpServer::new(McpConfig {
+        root: Some(root.to_path_buf()),
+        allow_write: true,
+        max_input: MIB,
+        ..McpConfig::default()
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_docx_edit_gives_a_limit_error_for_media_that_unpacks_past_the_limit() {
+    let root = temp_root("docx-bomb");
+    let unpacked = vec![0; 10 * usize::try_from(MIB).unwrap()];
+    let source = with_media(&docx(&[clause_in_three_runs()]), |zip| {
+        zip.write_deflated("word/media/bomb.bin", &unpacked)
+            .unwrap();
+    });
+    assert!(source.len() < 16 << 10, "{}", source.len());
+    std::fs::write(root.join("a.docx"), source).unwrap();
+    let args = json!({"path": "a.docx", "old": "30", "new": "45"});
+    let (failed, refused) = structured(&small_server(&root), "edit", args);
+    assert!(failed, "{refused}");
+    assert_eq!(refusal(&refused).0, "E_LIMIT", "{refused}");
+    assert_eq!(names(&root), ["a.docx"]);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_docx_edit_can_grow_past_the_input_limit_up_to_the_output_limit() {
+    let root = temp_root("docx-growth");
+    let mib = usize::try_from(MIB).unwrap();
+    let small = docx(&[clause_in_three_runs()]);
+    let fill = |size| {
+        with_media(&small, |zip| {
+            zip.write_stored("word/media/fill.bin", &vec![0x5a; size])
+                .unwrap();
+        })
+    };
+    let source = fill(mib - 64 - (fill(0).len()));
+    assert_eq!(source.len(), mib - 64);
+    std::fs::write(root.join("a.docx"), &source).unwrap();
+    let server = small_server(&root);
+    let long: String = (0..64u8).map(|seed| sha256(&[seed])).collect();
+    let tool = crate::mcp::tools::find("edit").unwrap();
+    let mut cx = server.context(None, tool);
+    cx.limits.max_output_size = MIB;
+    let args = json!({"path": "a.docx", "old": "30", "new": long}).to_string();
+    let tape = crate::rpc::parse(args.as_bytes()).unwrap();
+    let error = server
+        .edit(crate::mcp::Args(Some(tape.root())), &mut cx)
+        .err()
+        .unwrap();
+    let reply = crate::mcp::tools::failure(error, crate::mcp::ProtocolVersion::LATEST);
+    assert!(reply.contains(r#""code":"E_LIMIT""#), "{reply}");
+    assert!(reply.contains("the edited file is larger"), "{reply}");
+    assert_eq!(names(&root), ["a.docx"]);
+
+    let args = json!({"path": "a.docx", "old": "30", "new": long});
+    assert_eq!(changes(&server, args), json!([{"address": "a.docx#b1"}]));
+    let edited = std::fs::read(root.join("a.edited.docx")).unwrap();
+    assert!(edited.len() > mib, "{}", edited.len());
+    assert_eq!(changed_entries(&source, &edited), ["word/document.xml"]);
+    std::fs::remove_dir_all(&root).unwrap();
+}

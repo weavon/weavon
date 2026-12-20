@@ -160,6 +160,12 @@ impl Drop for FolderLock {
     }
 }
 
+/// The error of the operating system for a file that another handle has open.
+#[cfg(test)]
+pub(super) fn access_denied() -> io::Error {
+    io::Error::from_raw_os_error(if cfg!(windows) { 5 } else { 13 })
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Instant;
@@ -187,22 +193,24 @@ mod tests {
 
     #[test]
     fn only_a_busy_file_gets_a_limited_number_of_retries() {
-        let attempts = |kind: io::ErrorKind, cx: &mut Context| {
+        let attempts = |error: io::Error, cx: &mut Context| {
             let mut attempts = 0;
             let refused = retry(cx, |_, busy| -> Result<(), ToolError> {
                 attempts += 1;
-                busy.note(&kind.into());
-                Err(write_error("a.md", kind))
+                busy.note(&error);
+                Err(write_error("a.md", error.kind()))
             });
             (attempts, format!("{:?}", refused.unwrap_err()))
         };
-        let (count, error) = attempts(io::ErrorKind::NotFound, &mut Context::pure());
+        let (count, error) = attempts(io::ErrorKind::NotFound.into(), &mut Context::pure());
         assert_eq!(count, 1);
         assert!(error.contains("E_IO"), "{error}");
-        let (count, error) = attempts(io::ErrorKind::PermissionDenied, &mut Context::pure());
+        let (count, _) = attempts(io::ErrorKind::PermissionDenied.into(), &mut Context::pure());
+        assert_eq!(count, 1);
+        let (count, error) = attempts(access_denied(), &mut Context::pure());
         assert!(count > 1);
         assert!(error.contains("permission denied"), "{error}");
-        let (count, error) = attempts(io::ErrorKind::PermissionDenied, &mut late());
+        let (count, error) = attempts(access_denied(), &mut late());
         assert_eq!(count, 1);
         assert!(error.contains("E_TIMEOUT"), "{error}");
     }

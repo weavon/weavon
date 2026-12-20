@@ -252,7 +252,10 @@ fn the_limits_bound_each_part_the_entry_count_and_the_total_size() {
         },
     );
     package.add("eleven.xml", vec![b'x'; 11]).unwrap();
-    assert!(matches!(package.write(), Err(ArchiveError::Write { .. })));
+    assert_eq!(
+        package.write(),
+        Err(ArchiveError::TotalTooLarge { limit: total + 10 })
+    );
 }
 
 #[test]

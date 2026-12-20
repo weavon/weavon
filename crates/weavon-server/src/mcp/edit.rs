@@ -586,6 +586,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+    use crate::mcp::lock::access_denied;
     use crate::mcp::{MIB, McpConfig, structured, temp_root};
 
     pub(super) fn writer(root: &std::path::Path) -> McpServer {
@@ -627,6 +628,7 @@ mod tests {
         for name in ["a.docx", "a.png"] {
             std::fs::write(root.join(name), b"\x89 30").unwrap();
         }
+        std::fs::write(root.join("text.DOCX"), "Pay in 30 days.").unwrap();
         let refused = |path: &str| {
             let args = json!({"path": path, "old": "30", "new": "60"});
             let (failed, refused) = structured(&server, "edit", args);
@@ -637,14 +639,17 @@ mod tests {
         let (code, message) = refused("a.png");
         assert_eq!(code, "E_OPTION");
         assert!(message.contains("UTF-8 text files"), "{message}");
-        let (code, message) = refused("a.docx");
-        if cfg!(feature = "office-edit") {
-            assert_eq!(code, "E_PARSE", "{message}");
-        } else {
-            assert_eq!(code, "E_OPTION");
-            assert!(message.contains("office-edit"), "{message}");
+        assert!(!message.contains("office-edit"), "{message}");
+        for docx in ["a.docx", "text.DOCX"] {
+            let (code, message) = refused(docx);
+            if cfg!(feature = "office-edit") {
+                assert_eq!(code, "E_PARSE", "{message}");
+            } else {
+                assert_eq!(code, "E_OPTION");
+                assert!(message.contains("office-edit"), "{message}");
+            }
         }
-        assert_eq!(names(&root), ["a.docx", "a.png"]);
+        assert_eq!(names(&root), ["a.docx", "a.png", "text.DOCX"]);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -906,15 +911,15 @@ mod tests {
         let mut cx = server.context(None, crate::mcp::tools::find("edit").unwrap());
         let busy_once: Rename = |from, to| {
             if std::fs::remove_file(to.with_file_name("busy")).is_ok() {
-                return Err(io::ErrorKind::PermissionDenied.into());
+                return Err(access_denied());
             }
             std::fs::rename(from, to)
         };
         let changed_while_busy: Rename = |_, to| {
             std::fs::write(to, "changed")?;
-            Err(io::ErrorKind::PermissionDenied.into())
+            Err(access_denied())
         };
-        let always_busy: Rename = |_, _| Err(io::ErrorKind::PermissionDenied.into());
+        let always_busy: Rename = |_, _| Err(access_denied());
         for (rename, refusal, text) in [
             (busy_once, None, "new"),
             (changed_while_busy, Some("E_ADDRESS_STALE"), "changed"),

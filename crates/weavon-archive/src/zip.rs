@@ -603,7 +603,7 @@ mod tests {
         writer.write_stored("mimetype", b"abc").expect("stored");
         assert!(matches!(
             writer.write_deflated("rejected", b"def"),
-            Err(ArchiveError::Write { .. })
+            Err(ArchiveError::TotalTooLarge { limit: 5 })
         ));
         writer
             .write_deflated("content", b"de")
@@ -611,7 +611,7 @@ mod tests {
         writer.write_stored("empty", b"").expect("empty entry");
         assert!(matches!(
             writer.write_stored("too-much", b"f"),
-            Err(ArchiveError::Write { .. })
+            Err(ArchiveError::TotalTooLarge { limit: 5 })
         ));
         let bytes = writer.finish().expect("archive bytes");
         let archive = Archive::open(&bytes, ArchiveLimits::default()).expect("open archive");
