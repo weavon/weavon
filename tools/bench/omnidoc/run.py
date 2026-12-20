@@ -304,7 +304,7 @@ def html_table(markup: str) -> Element:
     return table_element(parser.rows)
 
 
-def inline_text(inlines: Iterable) -> str:
+def inline_text(inlines: Iterable, latex: bool = False) -> str:
     parts = []
     for inline in inlines:
         kind, content = inline.get("t"), inline.get("c")
@@ -317,10 +317,13 @@ def inline_text(inlines: Iterable) -> str:
         elif kind == "Math":
             fence = "$$" if content[0].get("t") == "DisplayMath" else "$"
             parts.append(fence + content[1] + fence)
+        elif latex and kind in ("Superscript", "Subscript"):
+            text = inline_text(content, latex)
+            parts.append(("^" if kind == "Superscript" else "_") + (text if len(text) == 1 else f"{{{text}}}"))
         elif kind in ("Emph", "Strong", "Underline", "Strikeout", "Superscript", "Subscript", "SmallCaps"):
-            parts.append(inline_text(content))
+            parts.append(inline_text(content, latex))
         elif kind in ("Quoted", "Cite", "Span", "Link", "Image"):
-            parts.append(inline_text(content[1]))
+            parts.append(inline_text(content[1], latex))
     return "".join(parts)
 
 
@@ -393,7 +396,7 @@ def predicted_places(element_type: str, block: dict) -> list[list[Element]]:
     if tex is not None:
         return [[Element("equation", normalize_latex(tex))]]
     if element_type == "equation":
-        return [[Element("equation", normalize_latex(block_text([block])))]]
+        return [[Element("equation", normalize_latex(inline_text(block["c"], latex=True)))]]
     return [[Element("text", normalize_text(block_text([block])))]]
 
 
