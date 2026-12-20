@@ -251,14 +251,19 @@ impl<'a> PdfPages<'a> {
     /// Returns a page read error or a resource limit error.
     pub fn largest_size(&mut self) -> Result<(f32, f32)> {
         let mut largest = (0.0_f32, 0.0_f32);
-        for node in &self.nodes {
-            self.document.check_deadline()?;
-            let page = self.document.page(node)?;
-            let unit = user_unit(&mut self.document, &page)?;
-            let (width, height) = page_boxes(&mut self.document, &page, unit)?.display_size();
+        for index in 0..self.nodes.len() {
+            let (width, height) = self.open_page(index)?.2.display_size();
             largest = (largest.0.max(width), largest.1.max(height));
         }
         Ok(largest)
+    }
+
+    fn open_page(&mut self, index: usize) -> PdfResult<(document::Page, f64, PageBoxes)> {
+        self.document.check_deadline()?;
+        let page = self.document.page(&self.nodes[index])?;
+        let unit = user_unit(&mut self.document, &page)?;
+        let boxes = page_boxes(&mut self.document, &page, unit)?;
+        Ok((page, unit, boxes))
     }
 
     fn next_number(&mut self) -> Option<PageNumber> {
@@ -287,11 +292,8 @@ impl<'a> PdfPages<'a> {
     }
 
     fn read(&mut self, number: PageNumber, preflight: bool) -> PdfResult<(Page, Vec<usize>)> {
-        self.document.check_deadline()?;
         let index = number.get() as usize - 1;
-        let page = self.document.page(&self.nodes[index])?;
-        let unit = user_unit(&mut self.document, &page)?;
-        let boxes = page_boxes(&mut self.document, &page, unit)?;
+        let (page, unit, boxes) = self.open_page(index)?;
         let (width, height) = boxes.display_size();
         let no_size = || {
             pdf_err(weavon_ast::join_text!(
