@@ -114,12 +114,12 @@ impl AddressedDocument {
             None if parts::is_ods_file(name) => "ods".to_owned(),
             None => formats::native_input_format(name, bytes)?.to_owned(),
         };
-        let family = formats::format_spec_with_mode(&format, CompatMode::Native)
-            .name
-            .to_string();
+        let spec = formats::format_spec_with_mode(&format, CompatMode::Native);
+        let family = spec.name.to_string();
         cx.span_table_mut().clear();
         cx.set_track_source_spans(true);
         let (read, places) = if parts::is_ods_format(&family) {
+            spec.extensions_with_mode(CompatMode::Native)?;
             let (read, workbook) = read_ods(bytes, cx)?;
             (read, Places::Sheets(OnceLock::from(workbook)))
         } else {
@@ -151,7 +151,7 @@ impl AddressedDocument {
         sorted_starts.sort_cold();
         Ok(AddressedDocument {
             revision: revision(source.unwrap_or(UNNAMED_SOURCE), bytes),
-            format,
+            format: format.to_lowercase(),
             family,
             doc: read.document,
             text: read.text,
@@ -170,7 +170,8 @@ impl AddressedDocument {
         })
     }
 
-    /// The input format, for example `markdown`.
+    /// The input format in lower case with its extension changes, for example
+    /// `markdown` or `markdown+smart`.
     pub fn format(&self) -> &str {
         &self.format
     }

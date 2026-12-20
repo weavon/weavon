@@ -303,11 +303,10 @@ fn refusal(parsed: &AddressedDocument, error: ExtractError) -> ToolError {
 }
 
 fn reader_format(from: &str) -> weavon::Result<Option<FormatId>> {
-    if is_ods_format(from) {
-        return Ok(None);
-    }
     let spec = formats::format_spec_with_mode(from, CompatMode::Native);
-    if formats::reader_with_mode(&spec.name, CompatMode::Native).is_none() {
+    let has_reader = is_ods_format(&spec.name)
+        || formats::reader_with_mode(&spec.name, CompatMode::Native).is_some();
+    if !has_reader {
         return Err(weavon::Error::UnknownReader(spec.name));
     }
     spec.extensions_with_mode(CompatMode::Native)?;

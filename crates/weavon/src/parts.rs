@@ -9,13 +9,14 @@ pub mod sheets;
 use std::collections::HashMap;
 
 use weavon_ast::{Block, Caption, Inline, Pandoc, Row, Table};
-use weavon_core::FormatId;
 use weavon_core::locator::{BlockNo, Clause, FormatFamily, Locator, PageNo, Part};
 use weavon_core::shared::stringify;
+use weavon_core::{CompatMode, FormatId};
 use weavon_scene::tree::{NodeRef, nodes};
 use weavon_scene::{Attach, SceneDoc};
 
 use self::clause::Number;
+use crate::formats::format_spec_with_mode;
 
 /// The text of one part of a document.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,14 +70,18 @@ pub fn check_family(path: &str, format: &str, part: &Part) -> Result<(), PartErr
     })
 }
 
-/// Returns `true` for the name of the OpenDocument spreadsheet format.
+/// Returns `true` for the OpenDocument spreadsheet format. `format` is a format
+/// specification in any letter case.
 pub fn is_ods_format(format: &str) -> bool {
-    format.eq_ignore_ascii_case("ods")
+    format_spec_with_mode(format, CompatMode::Native).name == "ods"
 }
 
 /// Returns `true` for a format whose addresses hold the names of its sheets.
+/// `format` is a format specification in any letter case, for example
+/// `XLSX+east_asian_line_breaks`.
 pub fn is_spreadsheet(format: &str) -> bool {
-    is_ods_format(format) || FormatId::from_name(format) == Some(FormatId::Xlsx)
+    let name = format_spec_with_mode(format, CompatMode::Native).name;
+    is_ods_format(&name) || FormatId::from_name(&name) == Some(FormatId::Xlsx)
 }
 
 /// Returns `true` for the name of an OpenDocument spreadsheet file.

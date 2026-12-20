@@ -142,13 +142,16 @@ fn too_large(what: &str, limit: u64, max_input: u64) -> String {
 /// Returns `true` when `input` is Base64 because `from` names a binary
 /// format.
 fn binary_input(a: Args<'_>) -> bool {
-    a.str("from").is_some_and(|from| {
-        is_ods_format(from)
-            || matches!(
-                formats::reader_with_mode(from, CompatMode::Native),
-                Some(Reader::Binary(_))
-            )
-    })
+    a.str("from").is_some_and(is_binary_format)
+}
+
+fn is_binary_format(format: &str) -> bool {
+    let name = formats::format_spec_with_mode(format, CompatMode::Native).name;
+    is_ods_format(&name)
+        || matches!(
+            formats::reader_with_mode(&name, CompatMode::Native),
+            Some(Reader::Binary(_))
+        )
 }
 
 impl Default for McpConfig {
