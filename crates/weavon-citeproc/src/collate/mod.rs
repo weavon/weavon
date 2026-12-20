@@ -2,11 +2,12 @@
 //! port of the code of the Haskell library `unicode-collation` 0.1.3.7
 //! (BSD-2-Clause) that `citeproc` uses to sort. `ducet.bin` holds the data
 //! of `allkeys.txt` and `UnicodeData.txt` 13.0.0 (Unicode License), written
-//! by `tools/collation_tables.py`. The build compresses it; the first sort
-//! decompresses and parses it.
+//! by `tools/collation_tables.py`. The build compresses the weights; the first
+//! sort decompresses and parses them.
 //!
 //! Spanish, Swedish, Danish, and Norwegian use language-specific rules.
 
+mod implicit;
 #[cfg(test)]
 mod legacy;
 mod nordic;
@@ -15,6 +16,7 @@ mod packed;
 pub use nordic::Nordic;
 use weavon_ast::SortCold as _;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::{canonical_decomposition, combining_class};
 
 use std::cmp::Ordering;
 use std::collections::VecDeque;
@@ -54,18 +56,13 @@ struct Node {
     value: Option<(u32, u32)>,
 }
 
-/// The parsed `ducet.bin`.
+/// The parsed weights of `ducet.bin`.
 #[derive(Debug, Default)]
 struct Table {
     nodes: Vec<Node>,
     /// Sorted by `child_key(node, cp) = ((node as u64) << 32) | cp as u64`.
     children: Vec<(u64, u32)>,
     elements: Vec<Element>,
-    /// Sorted by `cp`: `(cp, start, len)` indexing into `decomp_values`.
-    decompositions: Vec<(u32, u32, u8)>,
-    decomp_values: Vec<u32>,
-    /// Sorted by `cp`.
-    classes: Vec<(u32, u8)>,
 }
 
 #[inline]
@@ -76,13 +73,45 @@ fn child_key(node: u32, cp: u32) -> u64 {
 /// The packed collation columns compressed by the build script.
 static DATA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ducet.zlib"));
 
-/// The packed collation columns, or an empty vector if decompression fails.
-fn inflate() -> Vec<u8> {
-    use std::io::Read;
-    let mut data = Vec::new();
-    match flate2::read::ZlibDecoder::new(DATA).read_to_end(&mut data) {
-        Ok(_) => data,
-        Err(_) => Vec::new(),
+const LATER_NFC_RANGES: &[(u32, u32)] = &[
+    (0x05C8, 0x05C9),
+    (0x0897, 0x08D2),
+    (0x0C3C, 0x0C3C),
+    (0x1715, 0x1715),
+    (0x1AC1, 0x1AF0),
+    (0x1DFA, 0x1DFA),
+    (0x105C9, 0x105E4),
+    (0x10D69, 0x10D6D),
+    (0x10ECB, 0x10EFF),
+    (0x10F82, 0x10F85),
+    (0x11070, 0x11070),
+    (0x11383, 0x113D0),
+    (0x11F41, 0x1612F),
+    (0x16D68, 0x16D6A),
+    (0x1D127, 0x1D128),
+    (0x1D250, 0x1D281),
+    (0x1E08F, 0x1E08F),
+    (0x1E2AE, 0x1E2AE),
+    (0x1E4EC, 0x1E6F5),
+];
+
+fn is_in_later_nfc_range(cp: u32) -> bool {
+    LATER_NFC_RANGES
+        .iter()
+        .any(|&(low, high)| (low..=high).contains(&cp))
+}
+
+fn decomposition(cp: u32) -> Option<&'static [char]> {
+    canonical_decomposition(char::from_u32(cp)?).filter(|_| !is_in_later_nfc_range(cp))
+}
+
+fn mark_class(cp: u32) -> u8 {
+    if cp < 0x300 {
+        return 0;
+    }
+    match char::from_u32(cp).map_or(0, combining_class) {
+        class if class != 0 && !is_in_later_nfc_range(cp) => class,
+        _ => 0,
     }
 }
 
@@ -100,16 +129,6 @@ impl Table {
         let (start, count) = self.nodes.get(node as usize)?.value?;
         self.elements
             .get(start as usize..start as usize + count as usize)
-    }
-
-    fn combining_class(&self, cp: u32) -> u8 {
-        if cp < 0x300 {
-            return 0;
-        }
-        self.classes
-            .binary_search_by_key(&cp, |&(k, _)| k)
-            .ok()
-            .map_or(0, |i| self.classes[i].1)
     }
 
     /// `matchLongestPrefix`: the elements of the longest prefix with a
@@ -132,6 +151,13 @@ impl Table {
         best
     }
 
+    fn push_decomposed_part(&self, cp: u32, out: &mut Vec<Element>) {
+        match self.longest_prefix([&cp].into_iter()) {
+            Some((elements, _, _)) => out.extend_from_slice(elements),
+            None => out.extend(implicit_weight(cp)),
+        }
+    }
+
     /// `getCollationElements`, with the discontiguous matches of
     /// unblocked non-starters.
     fn collation_elements(&self, cps: Vec<u32>, collator: &Collator) -> Vec<Element> {
@@ -139,7 +165,7 @@ impl Table {
         let mut queue: VecDeque<u32> = cps.into();
         while let Some(&c) = queue.front() {
             if let Some(nordic) = collator.nordic
-                && nordic.take(self, &mut queue, &mut out).is_some()
+                && nordic.take(&mut queue, &mut out).is_some()
             {
                 continue;
             }
@@ -158,7 +184,14 @@ impl Table {
             }
             let Some((elements, consumed, mut node)) = self.longest_prefix(queue.iter()) else {
                 queue.pop_front();
-                out.extend(implicit_weight(c));
+                match decomposition(c) {
+                    Some(parts) => {
+                        for &part in parts {
+                            self.push_decomposed_part(u32::from(part), &mut out);
+                        }
+                    }
+                    None => out.extend(implicit_weight(c)),
+                }
                 continue;
             };
             let mut elements = elements;
@@ -166,7 +199,7 @@ impl Table {
             let mut unblocked = Vec::new();
             let mut last = 0;
             while let Some(&x) = queue.front() {
-                let class = self.combining_class(x);
+                let class = mark_class(x);
                 if class <= last {
                     break;
                 }
@@ -196,99 +229,67 @@ impl Table {
         }
         out
     }
+}
 
-    /// `toNFD`: the canonical decomposition, with the marks of each run of
-    /// non-starters in a stable order of their classes.
-    fn nfd(&self, text: &str) -> Vec<u32> {
-        let mut out = Vec::with_capacity(text.len());
-        for c in text.chars() {
-            self.decompose(u32::from(c), &mut out);
-        }
-        let mut start = 0;
-        while let Some(&cp) = out.get(start) {
-            if self.combining_class(cp) == 0 {
-                start += 1;
-                continue;
-            }
-            let end = out
-                .get(start..)
-                .and_then(|s| s.iter().position(|&c| self.combining_class(c) == 0))
-                .map_or(out.len(), |n| start + n);
-            if let Some(run) = out.get_mut(start..end) {
-                run.sort_cold_by_key(|&c| self.combining_class(c));
-            }
-            start = end;
-        }
-        out
+/// `toNFD`: the canonical decomposition, with the marks of each run of
+/// non-starters in a stable order of their classes.
+fn nfd(text: &str) -> Vec<u32> {
+    let mut out = Vec::with_capacity(text.len());
+    for c in text.chars() {
+        decompose(u32::from(c), &mut out);
     }
-
-    fn decompose(&self, cp: u32, out: &mut Vec<u32>) {
-        const S_BASE: u32 = 0xAC00;
-        if cp < 0xC0 {
-            out.push(cp);
-        } else if (S_BASE..=0xD7A3).contains(&cp) {
-            let index = cp - S_BASE;
-            out.push(0x1100 + index / 588);
-            out.push(0x1161 + (index % 588) / 28);
-            if !index.is_multiple_of(28) {
-                out.push(0x11A7 + index % 28);
-            }
-        } else if let Ok(i) = self
-            .decompositions
-            .binary_search_by_key(&cp, |&(k, _, _)| k)
-            && let Some(&(_, start, len)) = self.decompositions.get(i)
-        {
-            // The decompositions of the data are at most 4 levels deep.
-            let start = start as usize;
-            let end = start + usize::from(len);
-            if let Some(vals) = self.decomp_values.get(start..end) {
-                for &val in vals {
-                    self.decompose(val, out);
-                }
-            }
-        } else {
-            out.push(cp);
+    let mut start = 0;
+    while let Some(&cp) = out.get(start) {
+        if mark_class(cp) == 0 {
+            start += 1;
+            continue;
         }
+        let end = out
+            .get(start..)
+            .and_then(|s| s.iter().position(|&c| mark_class(c) == 0))
+            .map_or(out.len(), |n| start + n);
+        if let Some(run) = out.get_mut(start..end) {
+            run.sort_cold_by_key(|&c| mark_class(c));
+        }
+        start = end;
+    }
+    out
+}
+
+fn decompose(cp: u32, out: &mut Vec<u32>) {
+    const S_BASE: u32 = 0xAC00;
+    if cp < 0xC0 {
+        out.push(cp);
+    } else if (S_BASE..=0xD7A3).contains(&cp) {
+        let index = cp - S_BASE;
+        out.push(0x1100 + index / 588);
+        out.push(0x1161 + (index % 588) / 28);
+        if !index.is_multiple_of(28) {
+            out.push(0x11A7 + index % 28);
+        }
+    } else if let Some(parts) = decomposition(cp) {
+        out.extend(parts.iter().map(|&part| u32::from(part)));
+    } else {
+        out.push(cp);
     }
 }
 
 fn table() -> &'static Table {
     static TABLE: OnceLock<Table> = OnceLock::new();
-    TABLE.get_or_init(|| packed::parse(&inflate()).unwrap_or_default())
+    TABLE.get_or_init(|| {
+        weavon_data::inflate_zlib(DATA)
+            .ok()
+            .and_then(|data| packed::parse(&data))
+            .unwrap_or_default()
+    })
 }
 
 /// `calculateImplicitWeight`.
 fn implicit_weight(cp: u32) -> [Element; 2] {
-    let unified = matches!(cp,
-        0x3400..=0x4DBF | 0x4E00..=0x9FFC | 0xFA0E..=0xFA0F | 0xFA11 | 0xFA13..=0xFA14
-        | 0xFA1F | 0xFA21 | 0xFA23..=0xFA24 | 0xFA27..=0xFA29 | 0x20000..=0x2A6DD
-        | 0x2A700..=0x2B734 | 0x2B740..=0x2B81D | 0x2B820..=0x2CEA1 | 0x2CEB0..=0x2EBE0
-        | 0x30000..=0x3134A);
-    let core = matches!(cp, 0x4E00..=0x9FFF | 0xF900..=0xFAFF);
-    let (aaaa, bbbb) = match cp {
-        0x17000..=0x18AFF | 0x18D00..=0x18D8F => (0xFB00, (cp - 0x17000) | 0x8000),
-        0x1B170..=0x1B2FF => (0xFB01, (cp - 0x1B170) | 0x8000),
-        0x18B00..=0x18CFF => (0xFB02, (cp - 0x18B00) | 0x8000),
-        _ if unified && core => (0xFB40 + (cp >> 15), (cp & 0x7FFF) | 0x8000),
-        _ if unified => (0xFB80 + (cp >> 15), (cp & 0x7FFF) | 0x8000),
-        _ => (0xFBC0 + (cp >> 15), (cp & 0x7FFF) | 0x8000),
-    };
-    let weight = |w: u32| u16::try_from(w).unwrap_or(u16::MAX);
+    let [first, second] = implicit::implicit_primaries(cp);
     [
-        Element {
-            variable: false,
-            l1: weight(aaaa),
-            l2: 0x0020,
-            l3: 0x0002,
-            l4: 0xFFFF,
-        },
-        Element {
-            variable: false,
-            l1: weight(bbbb),
-            l2: 0,
-            l3: 0,
-            l4: 0xFFFF,
-        },
+        Element::from_weights(first, 0x20, 2),
+        Element::from_weights(second, 0, 0),
     ]
 }
 
@@ -363,7 +364,7 @@ impl Collator {
     pub fn sort_key(&self, text: &str) -> Vec<u16> {
         let table = table();
         let cps = if self.normalize {
-            table.nfd(text)
+            nfd(text)
         } else {
             text.chars().map(u32::from).collect()
         };
@@ -450,6 +451,7 @@ fn shift_variables(elements: &mut [Element]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
 
     fn order(collator: &Collator, words: &[&str]) -> Vec<String> {
         let mut words: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
@@ -458,41 +460,39 @@ mod tests {
     }
 
     #[test]
-    fn packed_table_preserves_all_source_entries() {
+    fn the_table_gives_the_weights_of_each_source_entry() {
         let source = legacy::read(include_bytes!("ducet.bin")).unwrap();
-        let table = table();
-        assert_eq!(
-            table
-                .nodes
-                .iter()
-                .filter(|node| node.value.is_some())
-                .count(),
-            source.entries.len()
-        );
+        assert_eq!(source.entries.len(), 33_068);
+        let root = Collator::for_lang(None);
         for entry in &source.entries {
-            let (elements, consumed, _) = table.longest_prefix(entry.code_points.iter()).unwrap();
-            assert_eq!(consumed, entry.code_points.len());
             let weights: Vec<_> = entry
                 .weights
                 .iter()
                 .map(|&(l1, l2, l3)| Element::from_weights(l1, l2, l3))
                 .collect();
+            let elements = table().collation_elements(entry.code_points.clone(), &root);
             assert_eq!(elements, weights, "{:?}", entry.code_points);
         }
-        let mut expected_decomps = source.decompositions;
-        expected_decomps.sort_unstable_by_key(|&(cp, _)| cp);
-        let actual_decomps: Vec<(u32, Vec<u32>)> = table
+    }
+
+    #[test]
+    fn marks_and_decompositions_are_those_of_unicode_13() {
+        let source = legacy::read(include_bytes!("ducet.bin")).unwrap();
+        assert_eq!(source.decompositions.len(), 2061);
+        assert_eq!(source.classes.len(), 872);
+        let classes: HashMap<u32, u8> = source.classes.iter().copied().collect();
+        let decomposed: HashMap<u32, Vec<u32>> = source
             .decompositions
             .iter()
-            .map(|&(cp, start, len)| {
-                let s = start as usize;
-                (cp, table.decomp_values[s..s + usize::from(len)].to_vec())
-            })
+            .map(|&(cp, _)| (cp, source.full_decomposition(cp)))
             .collect();
-        assert_eq!(actual_decomps, expected_decomps);
-        let mut expected_classes = source.classes;
-        expected_classes.sort_unstable_by_key(|&(cp, _)| cp);
-        assert_eq!(table.classes, expected_classes);
+        for cp in 0..=0x10_FFFF {
+            let class = classes.get(&cp).copied().unwrap_or(0);
+            assert_eq!(mark_class(cp), class, "{cp:X}");
+            let parts: Option<Vec<u32>> =
+                decomposition(cp).map(|parts| parts.iter().map(|&c| u32::from(c)).collect());
+            assert_eq!(parts.as_ref(), decomposed.get(&cp), "{cp:X}");
+        }
     }
 
     fn key_hash(collator: &Collator, texts: impl Iterator<Item = String>) -> u64 {
@@ -560,14 +560,6 @@ mod tests {
             ..Collator::for_lang(None)
         };
         assert_eq!(key_hash(&raw, texts), 0x6C79_5333_451A_3CD5);
-    }
-
-    #[test]
-    fn the_table_is_complete() {
-        let table = table();
-        assert!(table.nodes.len() > 33_000);
-        assert_eq!(table.decompositions.len(), 2061);
-        assert_eq!(table.classes.len(), 872);
     }
 
     #[test]

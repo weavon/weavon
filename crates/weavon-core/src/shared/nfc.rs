@@ -148,7 +148,7 @@ fn in_ranges<T>(ranges: &[(u32, u32, T)], code: u32) -> Option<&T> {
     ranges.get(index).map(|(_, _, value)| value)
 }
 
-fn combining_class(tables: &Tables, c: char) -> u8 {
+fn class_in(tables: &Tables, c: char) -> u8 {
     in_ranges(&tables.combining, u32::from(c))
         .copied()
         .unwrap_or(0)
@@ -213,6 +213,32 @@ pub fn nfc(text: &str) -> Cow<'_, str> {
     }
     order(&mut decomposed);
     Cow::Owned(compose(tables, &decomposed).into_iter().collect())
+}
+
+/// Returns the full canonical decomposition of a character, or `None` for a
+/// Hangul syllable and for a character that does not decompose.
+///
+/// ```
+/// use weavon_core::shared::canonical_decomposition;
+///
+/// let parts: &[char] = &['a', '\u{323}', '\u{302}'];
+/// assert_eq!(canonical_decomposition('\u{1EAD}'), Some(parts));
+/// assert_eq!(canonical_decomposition('a'), None);
+/// ```
+pub fn canonical_decomposition(c: char) -> Option<&'static [char]> {
+    tables().decomposition(c)
+}
+
+/// Returns the canonical combining class of a character.
+///
+/// ```
+/// use weavon_core::shared::combining_class;
+///
+/// assert_eq!(combining_class('\u{301}'), 230);
+/// assert_eq!(combining_class('a'), 0);
+/// ```
+pub fn combining_class(c: char) -> u8 {
+    class_in(tables(), c)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -411,12 +437,8 @@ fn decompose(tables: &Tables, c: char, out: &mut Vec<(char, u8)>) {
         return;
     }
     match tables.decomposition(c) {
-        Some(parts) => out.extend(
-            parts
-                .iter()
-                .map(|&part| (part, combining_class(tables, part))),
-        ),
-        None => out.push((c, combining_class(tables, c))),
+        Some(parts) => out.extend(parts.iter().map(|&part| (part, class_in(tables, part)))),
+        None => out.push((c, class_in(tables, c))),
     }
 }
 
@@ -504,9 +526,9 @@ fn decompose_with_span(
         Some(parts) => out.extend(
             parts
                 .iter()
-                .map(|&part| (part, combining_class(tables, part), start, end)),
+                .map(|&part| (part, class_in(tables, part), start, end)),
         ),
-        None => out.push((c, combining_class(tables, c), start, end)),
+        None => out.push((c, class_in(tables, c), start, end)),
     }
 }
 

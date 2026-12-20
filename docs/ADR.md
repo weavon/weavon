@@ -718,6 +718,9 @@ replaced `quick-xml` (matching ADR 10).
   in `crates/weavon-citeproc/src/collate/mod.rs`). Weavon uses root order for
   the remaining language-specific tailorings and excludes CJK tailoring data.
   See I-CITE-17 in `docs/ISSUES.md`.
+  The program takes the decompositions and the combining classes from the NFC
+  tables of `weavon-core`, without the characters that Unicode added after
+  13.0.0. A test compares each code point with `ducet.bin`.
 - **Why.** The oracle normalizes and collates with the Unicode 13.0.0 data.
   A crate such as `icu_collator` uses the CLDR root order and newer Unicode
   data, which differ from the oracle in some orders, and it is a large
