@@ -3,6 +3,8 @@
 #![allow(clippy::expect_used, reason = "a broken fixture stops the test")]
 
 mod child_stdin;
+#[path = "check/documents.rs"]
+mod documents;
 mod eol;
 #[path = "check/evidence.rs"]
 mod evidence;
@@ -253,49 +255,6 @@ fn alias_audit() {
         assert_same(&audit, &check, format);
         assert_eq!(audit.status.code(), Some(1), "{format}");
     }
-}
-
-#[test]
-fn lint_and_audit_give_the_diagnostics_then_the_loss_report() {
-    let work = Work::new("both");
-    let lint = text(
-        &work
-            .run(&["lint", "--diagnostics", "json", "both.md"])
-            .stdout,
-    );
-    let audit = text(
-        &work
-            .run(&["audit", "--to", "plain", "--format", "json", "both.md"])
-            .stdout,
-    );
-    let both = work.run(&[
-        "check",
-        "--checks",
-        "audit,lint",
-        "--to",
-        "plain",
-        "--format",
-        "json",
-        "both.md",
-    ]);
-    assert_eq!(text(&both.stdout), format!("{lint}{audit}"));
-    let lines: Vec<&str> = lint.lines().chain(audit.lines()).collect();
-    assert_eq!(lines.len(), 2, "{lines:?}");
-    assert_eq!(codes(lines[0].as_bytes()), ["W001"]);
-    let report: Value = serde_json::from_str(lines[1]).expect("the loss report");
-    assert_eq!(report["summary"]["dropped"], 2);
-
-    let lint = text(&work.run(&["lint", "both.md"]).stdout);
-    let audit = text(&work.run(&["audit", "--to", "plain", "both.md"]).stdout);
-    let both = work.run(&[
-        "check",
-        "--checks",
-        "lint,audit",
-        "--to",
-        "plain",
-        "both.md",
-    ]);
-    assert_eq!(text(&both.stdout), format!("{lint}\n{audit}"));
 }
 
 #[test]

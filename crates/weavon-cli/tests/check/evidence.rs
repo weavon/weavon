@@ -262,7 +262,11 @@ fn check_evidence_keeps_the_bytes_read_from_standard_input() {
     assert_eq!(work.code(&["check", "--evidence", "proof.zip"]), 0);
     let bytes = std::fs::read(work.0.join("proof.zip")).expect("bundle");
     let mut zip = weavon_archive::zip::Archive::open(&bytes, Default::default()).expect("ZIP");
-    assert_eq!(zip.read_index(0).expect("source"), input.as_bytes());
+    let source = zip.read("source/input").expect("ZIP");
+    assert_eq!(source.as_deref(), Some(input.as_bytes()));
+    let record = zip.read("record.json").expect("ZIP").expect("record");
+    let record: Value = serde_json::from_slice(&record).expect("a JSON record");
+    assert_eq!(record["source"], "input");
 }
 
 #[test]
