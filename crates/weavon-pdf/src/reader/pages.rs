@@ -243,6 +243,24 @@ impl<'a> PdfPages<'a> {
         Ok(self.summary.finish())
     }
 
+    /// Returns the largest width and the largest height of the pages of the
+    /// file, in points. This operation does not read the content of a page.
+    ///
+    /// # Errors
+    ///
+    /// Returns a page read error or a resource limit error.
+    pub fn largest_size(&mut self) -> Result<(f32, f32)> {
+        let mut largest = (0.0_f32, 0.0_f32);
+        for node in &self.nodes {
+            self.document.check_deadline()?;
+            let page = self.document.page(node)?;
+            let unit = user_unit(&mut self.document, &page)?;
+            let (width, height) = page_boxes(&mut self.document, &page, unit)?.display_size();
+            largest = (largest.0.max(width), largest.1.max(height));
+        }
+        Ok(largest)
+    }
+
     fn next_number(&mut self) -> Option<PageNumber> {
         let Some(&number) = self.order.get(self.next).filter(|_| !self.done) else {
             self.done = true;

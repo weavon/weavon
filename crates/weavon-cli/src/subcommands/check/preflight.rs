@@ -224,7 +224,12 @@ fn run(
     }
     let mut findings = Vec::new();
     let mut tiles = Vec::new();
-    let mut scale = None;
+    let scale = if sheet && output.is_some() {
+        let size = pages.largest_size()?;
+        raster::sheet_scale(pages.page_count(), size)?
+    } else {
+        1
+    };
     let mut remaining = context.limits.max_output_size.min(256 << 20);
     let mut warnings = 0;
     while let Some((page, substitutes)) = pages.next_for_preflight()? {
@@ -255,12 +260,7 @@ fn run(
         }
         if let Some(path) = &output {
             let local = findings.at(first..);
-            let k = match scale {
-                Some(k) => k,
-                None if sheet => *scale.insert(raster::sheet_scale(pages.page_count(), &scene)?),
-                None => 1,
-            };
-            let tile = raster::page(scene, if overlay { local } else { &[] }, k)?;
+            let tile = raster::page(scene, if overlay { local } else { &[] }, scale)?;
             if sheet {
                 remaining = remaining
                     .checked_sub(tile.data.len() as u64)
@@ -279,7 +279,7 @@ fn run(
         }
     }
     if sheet && let Some(path) = output {
-        let image = raster::sheet(tiles, &mut findings, scale.unwrap_or(1), overlay)?;
+        let image = raster::sheet(tiles, &mut findings, scale, overlay)?;
         let path = if is_png(&path) {
             path
         } else {

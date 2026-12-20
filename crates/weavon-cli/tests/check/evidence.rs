@@ -104,14 +104,9 @@ fn check_evidence_pins_the_signer_and_repeats_with_a_fixed_epoch() {
     let mut zip = weavon_archive::zip::Archive::open(&a, Default::default()).expect("ZIP");
     let record: Value = serde_json::from_slice(&zip.read_index(1).expect("record")).expect("JSON");
     assert_eq!(record["timestamp"], 123);
-    let reports: Vec<Value> = serde_json::Deserializer::from_slice(&expected.stdout)
-        .into_iter()
-        .collect::<Result<_, _>>()
-        .expect("reports");
-    assert_eq!(
-        reports,
-        [record["findings"].clone(), record["audit"].clone()]
-    );
+    let report: Value = serde_json::from_slice(&expected.stdout).expect("a JSON document");
+    assert_eq!(report["findings"], record["findings"]);
+    assert_eq!(report["audit"], record["audit"]);
 }
 
 #[test]

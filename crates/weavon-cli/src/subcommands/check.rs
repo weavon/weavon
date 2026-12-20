@@ -7,6 +7,7 @@ mod evidence;
 use std::borrow::Cow;
 
 use crate::CliResult;
+use weavon::ast::json::JsonWriter;
 use weavon::audit::{LossReport, LossSeverity};
 use weavon::lint::render_lint_sarif;
 use weavon::shared::IntoText;
@@ -109,8 +110,10 @@ pub(crate) struct Report {
 
 impl Report {
     pub(super) fn write(&self, format: DiagnosticFormat, fail_on: FailOn) -> Result<i32> {
-        let mut text = match &self.diagnostics {
-            Some((diagnostics, sources)) => match format {
+        let findings = self
+            .diagnostics
+            .as_ref()
+            .map(|(diagnostics, sources)| match format {
                 DiagnosticFormat::Human => render_human(
                     diagnostics,
                     sources,
@@ -118,18 +121,53 @@ impl Report {
                 ),
                 DiagnosticFormat::Json => render_json(diagnostics, sources),
                 DiagnosticFormat::Sarif => render_lint_sarif(diagnostics, sources, WEAVON_VERSION),
+            });
+        let audit = self
+            .loss
+            .as_ref()
+            .map(|loss| loss.render(format, false, WEAVON_VERSION));
+        let text = match (findings, audit) {
+            (Some(findings), Some(audit)) => match format {
+                DiagnosticFormat::Human if findings.is_empty() => audit,
+                DiagnosticFormat::Human => weavon::ast::join_text!(findings, "\n", audit),
+                DiagnosticFormat::Json => {
+                    let mut json = JsonWriter::new();
+                    json.object(|out| self.fields(out));
+                    weavon::ast::join_text!(json.into_string(), "\n")
+                }
+                DiagnosticFormat::Sarif => both_runs(&findings, &audit),
             },
-            None => String::new(),
+            (findings, audit) => findings.or(audit).unwrap_or_default(),
         };
-        if let Some(loss) = &self.loss {
-            if format == DiagnosticFormat::Human && !text.is_empty() {
-                text.push('\n');
-            }
-            text.push_str(&loss.render(format, false, WEAVON_VERSION));
-        }
         write_output(None, text.as_bytes())?;
         Ok(i32::from(fail_on.fails(self)))
     }
+
+    /// Writes the findings and the loss report as the fields of one object.
+    fn fields(&self, out: &mut JsonWriter) {
+        let findings = self
+            .diagnostics
+            .as_ref()
+            .map(|(diagnostics, sources)| render_json(diagnostics, sources));
+        out.field_raw("findings", findings.as_deref().unwrap_or("[]").trim_end());
+        if let Some(loss) = &self.loss {
+            let audit = loss.render(DiagnosticFormat::Json, false, WEAVON_VERSION);
+            out.field_raw("audit", audit.trim_end());
+        }
+    }
+}
+
+/// Adds the run of the SARIF document `audit` to the document `findings`. The
+/// run of the audit gets its own category, because code scanning refuses two
+/// runs of one tool with the same category.
+fn both_runs(findings: &str, audit: &str) -> String {
+    let first = findings.trim_end().strip_suffix("]}").unwrap_or(findings);
+    let (_, second) = audit.split_once("\"runs\":[{").unwrap_or_default();
+    weavon::ast::join_text!(
+        first,
+        ",{\"automationDetails\":{\"id\":\"audit/\"},",
+        second
+    )
 }
 
 fn option_error(text: String) -> Error {

@@ -668,7 +668,7 @@ Some *text*.
 - The boundary token is 16 lowercase hexadecimal digits from the random number generator of the operating system on each platform. When the operating system gives no random bytes, the command stops with exit code 1 and writes no output. Each run gets a new token, so a document cannot contain the close line of its own envelope. When the content contains the token, Weavon uses a different token.
 - `source` is the input as you give it on the command line. With standard input or more than one input, the open line has no `source`. Weavon escapes each quote, `<`, `>`, control character, and invisible character in the name.
 - `sha256` is the SHA-256 digest of the input bytes that Weavon read. With more than one input, it is the digest of the inputs one after the other. With a URL, it is the digest of the response body.
-- `verdict`, `complete`, and `findings` give the result of the injection scan of `weavon check --checks injection` on the input. `verdict` is `clean` when the scan read each part of the input and found nothing, `suspicious` when it found a hidden instruction, a hidden channel, or active content, and `incomplete` when it could not read each part. `complete` is `false` when a part was not read. `findings` is the number of findings. With more than one input, the values are for all of the inputs together. The envelope marks the text as untrusted. It does not remove hidden instructions.
+- `verdict`, `complete`, and `findings` give the result of the injection scan of `weavon check --checks injection` on the input. `verdict` is `clean` when the scan read each part of the input and found nothing, `suspicious` when it found a hidden instruction, a hidden channel, or active content, and `incomplete` when it could not read each part. `complete` is `false` when a part was not read. `findings` is the number of findings. With more than one input, the values are for all of the inputs together. The scan also reads each file that the document includes, for example with `!include`, and the values are for these files too. `sha256` does not cover an included file. The envelope marks the text as untrusted. It does not remove hidden instructions.
 - The content between the lines is the normal output of the command, byte for byte. A line end follows the content when the content does not end with one, and a line end follows the close line. The open line and the close line always end with LF (`\n`), also when the content has CRLF line ends.
 
 The envelope is the same for each output format. With `weavon extract --format json`, `weavon extract --format chunks`, and `weavon chunk`, the JSON or JSON Lines output is between the lines. Remove the first line and the last line to get the normal output.
@@ -774,6 +774,8 @@ The second command checks the signature, source digest, and ZIP structure.
 Exit code 0 means that the bundle is intact. A changed bundle gives exit code 1.
 Verification does not run the checks again.
 
+With `--checks audit,injection`, the JSON report is one object. `findings` has the list of the findings, and `audit` has the loss report. The SARIF report has one run for the findings and one run for the audit. With only one of the two checks, the report keeps its form.
+
 By default, Weavon generates a new Ed25519 key for each bundle and discards the private key.
 Anyone can replace the entire bundle and sign it with a different key.
 To check the identity of the signer, get the public key from a trusted source.
@@ -790,7 +792,7 @@ Keep the seed private. The bundle contains the complete input, including hidden 
 
 The ZIP file contains three uncompressed entries in this order.
 
-- `source/NAME` contains the original bytes. Weavon uses the file name without its directory, or `input` for an unsafe name.
+- `source/NAME` contains the original bytes. Weavon uses the file name without its directory, or `input` for standard input and for an unsafe name.
 - `record.json` contains the schema `weavon.check.evidence`, version 1, the source name, its SHA-256 digest, a Unix timestamp, and the JSON findings. An audit adds the loss report. If you set `SOURCE_DATE_EPOCH`, the timestamp is zero.
 - `signature.txt` contains the Base64 encoding of the 32-byte public key followed by the 64-byte signature. Ed25519 signs the UTF-8 text `weavon.check.evidence.v1`, one zero byte, and the exact record bytes. The signed name and digest bind the source to the record.
 
