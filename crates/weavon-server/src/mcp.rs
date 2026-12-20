@@ -27,6 +27,7 @@ mod child;
 mod document;
 mod edit;
 mod handlers;
+mod lock;
 mod tools;
 mod transport;
 

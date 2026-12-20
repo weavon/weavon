@@ -11,6 +11,7 @@ use weavon_core::revision::Sha256Digest;
 
 use super::document::{ITEMS_PER_DEADLINE_CHECK, comma_member, parse_bytes};
 use super::handlers::{io_error, leaves_root, outside_root};
+use super::lock::FolderLock;
 use super::tools::{Out, ToolError};
 use super::{Args, McpServer, too_large};
 use crate::rpc::quote as q;
@@ -255,32 +256,39 @@ impl McpServer {
         let temporary = target.path.with_file_name(name);
         create(&temporary, bytes, &target.permissions)
             .map_err(|error| write_error(shown, error.kind()))?;
-        let checked = read_back(cx, &temporary, bytes, shown).and_then(|()| match destination {
-            Destination::Source { expected } => {
-                let current = Sha256Digest::of(&self.read_file(path, cx)?);
-                if current == *expected {
-                    Ok(())
-                } else {
-                    Err(stale(path, expected, &current))
-                }
-            }
-            Destination::NewFile(_) => Ok(()),
-        });
-        if let Err(error) = checked {
-            let _ = std::fs::remove_file(&temporary);
-            return Err(error);
-        }
-        match destination {
+        let published = read_back(cx, &temporary, bytes, shown).and_then(|()| match destination {
             Destination::NewFile(_) => link_or_create(cx, &temporary, target, bytes, |from, to| {
                 std::fs::hard_link(from, to)
             }),
-            Destination::Source { .. } => {
-                std::fs::rename(&temporary, &target.path).map_err(|error| {
-                    let _ = std::fs::remove_file(&temporary);
-                    write_error(shown, error.kind())
-                })
+            Destination::Source { expected } => {
+                self.replace(path, expected, &temporary, target, cx)
             }
+        });
+        if published.is_err() {
+            let _ = std::fs::remove_file(&temporary);
         }
+        published
+    }
+
+    /// Renames `temporary` to the source file when the source still has the
+    /// SHA-256 `expected`. The lock makes the check and the rename one step
+    /// for each server that edits files in this folder.
+    fn replace(
+        &self,
+        path: &str,
+        expected: &Sha256Digest,
+        temporary: &Path,
+        target: &Target,
+        cx: &mut Context,
+    ) -> Result<(), ToolError> {
+        let shown = target.shown.as_str();
+        let folder = target.path.parent().unwrap_or(Path::new("."));
+        let _lock = FolderLock::take(folder, shown, cx)?;
+        let current = Sha256Digest::of(&self.read_file(path, cx)?);
+        if current != *expected {
+            return Err(stale(path, expected, &current));
+        }
+        std::fs::rename(temporary, &target.path).map_err(|error| write_error(shown, error.kind()))
     }
 }
 
@@ -495,7 +503,7 @@ fn stale(path: &str, expected: &Sha256Digest, current: &Sha256Digest) -> ToolErr
 
 #[cold]
 #[inline(never)]
-fn write_error(path: &str, kind: io::ErrorKind) -> ToolError {
+pub(super) fn write_error(path: &str, kind: io::ErrorKind) -> ToolError {
     let reason = match kind {
         io::ErrorKind::PermissionDenied if leaves_root(path) => return outside_root(path),
         io::ErrorKind::PermissionDenied => "permission denied",
