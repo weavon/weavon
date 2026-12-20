@@ -101,6 +101,10 @@ fn without_the_feature_each_job_names_the_feature() {
 }
 
 #[cfg(feature = "index")]
+#[path = "index_cli/locators.rs"]
+mod locators;
+
+#[cfg(feature = "index")]
 mod with_index {
     use std::collections::{BTreeMap, BTreeSet};
     use std::fs;
@@ -116,7 +120,7 @@ mod with_index {
     );
 
     impl Work {
-        fn ok(&self, args: &[&str]) -> String {
+        pub(super) fn ok(&self, args: &[&str]) -> String {
             let output = self.run(args);
             assert!(
                 output.status.success(),
