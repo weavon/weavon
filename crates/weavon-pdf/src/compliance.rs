@@ -6,6 +6,7 @@
 
 use std::collections::HashSet;
 use std::fmt::Write as _;
+use std::rc::Rc;
 
 use weavon_ast::json::JsonWriter;
 use weavon_core::{Context, Password, Result};
@@ -34,7 +35,7 @@ use color::check_output_intents;
 use figures::{check_figure_alt, has_non_empty_pdf_string};
 use fonts::check_fonts;
 use structure::{
-    check_balanced_marked_content, check_heading_hierarchy, check_struct_tree_root, load_role_map,
+    check_balanced_marked_content, check_heading_hierarchy, check_struct_tree_root,
     page_content_bytes, resolve_role, skip_inline_image_data,
 };
 use xmp::{check_pdfa_xmp, check_pdfua_xmp, check_xmp_title, extract_stream_xmp, extract_xmp};
@@ -43,10 +44,16 @@ use xmp::{check_pdfa_xmp, check_pdfua_xmp, check_xmp_title, extract_stream_xmp, 
 const MAX_STRUCT_NODES: usize = 100_000;
 
 /// Maximum number of action/outline nodes visited when checking forbidden actions.
-const MAX_ACTION_NODES: usize = 50_000;
+const MAX_ACTION_NODES: usize = 200_000;
 
 /// Maximum number of resource/XObject dictionaries traversed for font or audit inspection.
 const MAX_RESOURCE_NODES: usize = 10_000;
+
+/// Maximum number of object tokens for the page tree and one check together.
+const MAX_CHECK_TOKENS: usize = 5 << 20;
+
+/// Maximum number of objects that one check names in its message.
+const MAX_LISTED: usize = 8;
 
 /// Maximum nesting depth of Form XObject recursion during compliance and audit walks.
 const MAX_XOBJECT_DEPTH: usize = 16;
@@ -168,6 +175,18 @@ impl ComplianceReport {
 }
 
 #[inline(never)]
+fn list(names: &mut Vec<String>, name: String) {
+    if names.len() < MAX_LISTED {
+        names.push(name);
+    }
+}
+
+#[inline(never)]
+fn shown(names: &[String], separator: &str) -> String {
+    names.get(..6).unwrap_or(names).join(separator)
+}
+
+#[inline(never)]
 fn push_check(
     checks: &mut Vec<ComplianceCheck>,
     id: &str,
@@ -230,6 +249,7 @@ fn run_checks(bytes: &[u8], standard: ComplianceStandard, context: &Context) -> 
         standard,
         ComplianceStandard::PdfUa1 | ComplianceStandard::All
     );
+    let std_label = if run_pdfa { pdfa_label } else { "pdfua-1" };
     let mut checks = Vec::new();
 
     if run_pdfa {
@@ -240,7 +260,6 @@ fn run_checks(bytes: &[u8], standard: ComplianceStandard, context: &Context) -> 
     let mut doc = match Document::open_raw(bytes, context) {
         Ok(doc) => doc,
         Err(err) => {
-            let std_label = if run_pdfa { pdfa_label } else { "pdfua-1" };
             push_check(
                 &mut checks,
                 "pdf.parse",
@@ -255,6 +274,9 @@ fn run_checks(bytes: &[u8], standard: ComplianceStandard, context: &Context) -> 
             };
         }
     };
+
+    doc.part_tokens = MAX_CHECK_TOKENS;
+    doc.start_part();
 
     let encrypted = doc.is_encrypted();
     if run_pdfa {
@@ -280,7 +302,6 @@ fn run_checks(bytes: &[u8], standard: ComplianceStandard, context: &Context) -> 
     let catalog = match doc.catalog() {
         Ok(cat) => cat,
         Err(err) => {
-            let std_label = if run_pdfa { pdfa_label } else { "pdfua-1" };
             push_check(
                 &mut checks,
                 "pdf.catalog",
@@ -299,7 +320,6 @@ fn run_checks(bytes: &[u8], standard: ComplianceStandard, context: &Context) -> 
     let pages = match doc.pages() {
         Ok(pages) => pages,
         Err(err) => {
-            let std_label = if run_pdfa { pdfa_label } else { "pdfua-1" };
             push_check(
                 &mut checks,
                 "pdf.pages",
@@ -315,6 +335,8 @@ fn run_checks(bytes: &[u8], standard: ComplianceStandard, context: &Context) -> 
         }
     };
 
+    doc.part_tokens = doc.tokens_left;
+    doc.start_part();
     let xmp_xml = extract_xmp(&mut doc, &catalog);
     let font_check = (run_pdfa || run_ua1).then(|| check_fonts(&mut doc, &pages));
 
@@ -328,6 +350,7 @@ fn run_checks(bytes: &[u8], standard: ComplianceStandard, context: &Context) -> 
             xmp_msg,
         );
 
+        doc.start_part();
         let (oi_ok, oi_msg) = check_output_intents(&mut doc, &catalog, &pages);
         push_check(
             &mut checks,
@@ -356,6 +379,7 @@ fn run_checks(bytes: &[u8], standard: ComplianceStandard, context: &Context) -> 
             }
         }
 
+        doc.start_part();
         let (act_ok, act_msg) = check_no_forbidden_actions(&mut doc, &catalog, &pages);
         push_check(
             &mut checks,
@@ -382,6 +406,16 @@ fn run_checks(bytes: &[u8], standard: ComplianceStandard, context: &Context) -> 
             "pdfua-1",
             false,
             weavon_ast::join_text!("The PDF/UA-1 checks stopped: ", err),
+        );
+    }
+
+    if doc.limited {
+        push_check_str(
+            &mut checks,
+            "pdf.limits",
+            std_label,
+            false,
+            "A limit stopped a part of the work, so the checks are not complete.",
         );
     }
 
@@ -505,6 +539,7 @@ fn run_pdfua_checks(
     ];
     for (id, check) in document_checks {
         doc.check_deadline()?;
+        doc.start_part();
         let (passed, message) = check(doc, catalog, pages);
         push_check(checks, id, "pdfua-1", passed, message);
     }

@@ -25,29 +25,11 @@ pub(super) fn check_struct_tree_root(doc: &mut Document<'_>, catalog: &Dict) -> 
     }
 }
 
-pub(super) fn load_role_map(doc: &mut Document<'_>, root: &Dict) -> Vec<(String, String)> {
-    let mut role_map: Vec<(String, String)> = Vec::new();
-    if let Ok(rm_obj) = doc.lookup(root, "RoleMap")
-        && let Some(rm) = rm_obj.as_dict()
-    {
-        for (k, v) in rm {
-            if let Some(target) = v.as_name() {
-                if let Some(entry) = role_map.iter_mut().find(|(ek, _)| ek == k) {
-                    entry.1 = target.to_owned();
-                } else {
-                    role_map.push((k.clone(), target.to_owned()));
-                }
-            }
-        }
-    }
-    role_map
-}
-
-pub(super) fn resolve_role<'a>(role_map: &'a [(String, String)], tag: &'a str) -> &'a str {
+pub(super) fn resolve_role<'a>(role_map: &'a Dict, tag: &'a str) -> &'a str {
     let mut current = tag;
     for _ in 0..8 {
-        match role_map.iter().find(|(k, _)| k == current) {
-            Some((_, next)) if next != current => current = next.as_str(),
+        match role_map.get(current).and_then(Object::as_name) {
+            Some(next) if next != current => current = next,
             _ => break,
         }
     }
@@ -79,7 +61,7 @@ pub(super) fn check_heading_hierarchy(doc: &mut Document<'_>, catalog: &Dict) ->
             "Missing /StructTreeRoot; cannot verify heading hierarchy.".to_owned(),
         );
     };
-    let role_map = load_role_map(doc, root);
+    let role_map = doc.lookup_dict(root, "RoleMap").unwrap_or_default();
     let mut prev_level: Option<u8> = None;
     let mut heading_count = 0usize;
     let mut skips: Vec<String> = Vec::new();
@@ -104,6 +86,10 @@ pub(super) fn check_heading_hierarchy(doc: &mut Document<'_>, catalog: &Dict) ->
         };
         match resolved {
             Object::Array(kids) => {
+                if nodes + stack.len() + kids.len() > MAX_STRUCT_NODES {
+                    truncated = true;
+                    break;
+                }
                 for kid in kids.iter().rev() {
                     stack.push(kid.clone());
                 }
@@ -160,7 +146,7 @@ pub(super) fn check_heading_hierarchy(doc: &mut Document<'_>, catalog: &Dict) ->
             false,
             weavon_ast::join_text!(
                 "Invalid heading hierarchy (PDF/UA-1 checkpoints 14-002/14-003): ",
-                skips.into_iter().take(6).collect::<Vec<_>>().join(", "),
+                shown(&skips, ", "),
                 "."
             ),
         )
@@ -284,7 +270,7 @@ pub(super) fn check_balanced_marked_content(
             false,
             weavon_ast::join_text!(
                 "Marked-content/tagging issue(s): ",
-                issues.into_iter().take(6).collect::<Vec<_>>().join("; "),
+                shown(&issues, "; "),
                 "."
             ),
         )

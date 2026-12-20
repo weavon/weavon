@@ -7,6 +7,7 @@
 use std::ops::Range;
 use std::rc::Rc;
 
+use weavon_ast::SortCold as _;
 use weavon_core::Error;
 
 use crate::{BoxError, PdfResult as Result};
@@ -61,6 +62,10 @@ impl Dict {
 
     pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
     }
 }
 
@@ -574,7 +579,7 @@ impl<'a> Parser<'a> {
     }
 
     fn dict_body(&mut self, depth: usize) -> Result<Dict> {
-        let mut dict = Dict::new();
+        let mut entries = Vec::new();
         loop {
             let key = match self.lexer.next()? {
                 None => return Err(parse_error("unterminated dictionary")),
@@ -588,11 +593,21 @@ impl<'a> Parser<'a> {
                 Some(Token::DictClose) => break,
                 Some(token) => {
                     let value = self.object_from(token, depth + 1)?;
-                    dict.insert(key, value);
+                    entries.push((key, value));
                 }
             }
         }
-        Ok(dict)
+        entries.sort_cold_by(|(a, _), (b, _)| a.cmp(b));
+        // The last value of a key applies.
+        entries.dedup_by(|next, kept| {
+            let same = next.0 == kept.0;
+            if same {
+                std::mem::swap(next, kept);
+            }
+            same
+        });
+        entries.shrink_to_fit();
+        Ok(Dict(entries))
     }
 
     /// Reads `n g R` as a reference. Any other input after the first
