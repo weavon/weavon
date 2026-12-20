@@ -20,7 +20,10 @@ use crate::convert::clipper::{ClippedPage, clip_html_article, fetch_page, valida
 use crate::convert::is_http_url;
 
 use super::args::{Arg, Args};
-use super::document::{LoadOptions, load_bytes, note, note_diagnostics, read_bytes, write_output};
+use super::document::{
+    LoadOptions, load_bytes, note, note_diagnostics, read_bytes, refuse_output_over_input,
+    write_output,
+};
 
 const OPTIONS: &str = "from output to format max-tokens overlap clean main-content ocr ocr-max-pages allow-network timeout envelope password-env";
 
@@ -73,6 +76,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         ));
     }
     let input = input.ok_or_else(|| crate::opt_err("Specify an input for extract."))?;
+    refuse_output_over_input(&input, output.as_deref())?;
     let ocr = match (ocr, ocr_max_pages) {
         (Some(argv), max_pages) => Some((argv, max_pages.unwrap_or(usize::MAX))),
         (None, Some(_)) => return Err(crate::opt_err("Use --ocr-max-pages with --ocr.")),

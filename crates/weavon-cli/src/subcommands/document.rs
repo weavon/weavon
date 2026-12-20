@@ -61,6 +61,15 @@ pub(super) fn is_stdin(path: Option<&str>) -> bool {
     path.is_none_or(|path| path == "-")
 }
 
+pub(super) fn refuse_output_over_input(input: &str, output: Option<&str>) -> Result<()> {
+    if output.is_some_and(|path| {
+        input != "-" && path != "-" && crate::convert::same_file(input.as_ref(), path.as_ref())
+    }) {
+        return Err(crate::opt_err("The output would replace the input."));
+    }
+    Ok(())
+}
+
 /// Reads the bytes of a file, or of standard input, up to the input size
 /// limit of the context.
 pub(super) fn read_bytes(path: Option<&str>, context: &mut Context) -> Result<Vec<u8>> {

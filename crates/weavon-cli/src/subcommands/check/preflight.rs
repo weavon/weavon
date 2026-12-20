@@ -6,7 +6,10 @@ use weavon::ast::slicing::SliceExt as _;
 use weavon::{Diagnostic, DiagnosticFormat, Error, FormatId, Result};
 use weavon_pages::{Page, PixelRect, Rect, rect_to_pixels};
 
-use super::{Conversion, FailOn, Settings, convert, native_context, read_bytes, write_output};
+use super::{
+    Conversion, FailOn, Settings, convert, native_context, read_bytes, refuse_output_over_input,
+    write_output,
+};
 
 mod inspect;
 mod raster;
@@ -310,10 +313,8 @@ fn save(
         weavon::ast::join_text!(path.at(..path.len() - 4), "-", number, ".png")
     };
     let sidecar = weavon::ast::join_text!(out, ".json");
-    let replaces_input = |path: &str| crate::convert::same_file(Path::new(input), Path::new(path));
-    if replaces_input(&out) || findings.is_some() && replaces_input(&sidecar) {
-        return Err(opt_err("The output would replace the input.").into());
-    }
+    refuse_output_over_input(input, Some(&out))?;
+    refuse_output_over_input(input, findings.map(|_| sidecar.as_str()))?;
     if fresh
         && let Some(path) = [&out, &sidecar]
             .into_iter()

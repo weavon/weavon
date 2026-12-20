@@ -5,7 +5,8 @@ use weavon::rag::{ChunkOptions, chunk_document, chunks_to_jsonl};
 
 use super::args::{Arg, Args};
 use super::document::{
-    LoadOptions, is_stdin, load_bytes, native_context, note_diagnostics, read_bytes, write_output,
+    LoadOptions, is_stdin, load_bytes, native_context, note_diagnostics, read_bytes,
+    refuse_output_over_input, write_output,
 };
 
 const KNOWN: &str = "from max-tokens overlap main-content clean base-url output envelope help";
@@ -63,6 +64,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     }
     let mut context = native_context();
     let input = input.filter(|path| !is_stdin(Some(path)));
+    refuse_output_over_input(input.as_deref().unwrap_or("-"), output.as_deref())?;
     let bytes = read_bytes(input.as_deref(), &mut context)?;
     let envelope = envelope
         .then(|| crate::envelope::meta([(bytes.as_slice(), input.as_deref().unwrap_or_default())]));

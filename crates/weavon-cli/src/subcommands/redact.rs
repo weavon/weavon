@@ -32,7 +32,10 @@ use weavon_archive::xml::{self, XmlElement, XmlLimits, XmlNode, XmlOptions};
 use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};
 
 use super::args::{Arg, Args};
-use super::document::{LoadOptions, load_bytes, note, note_diagnostics, read_bytes, write_output};
+use super::document::{
+    LoadOptions, load_bytes, note, note_diagnostics, read_bytes, refuse_output_over_input,
+    write_output,
+};
 pub use docx::deep_scrub_docx;
 use docx::{
     CP_NS, DC_NS, EP_NS, EP_STRICT_NS, OmittedParts, WML_FORBIDDEN_COMMENTS,
@@ -127,11 +130,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         ));
     }
     let input = input.ok_or_else(|| crate::opt_err("Specify an input for redact."))?;
-    if output.as_deref().is_some_and(|path| {
-        input != "-" && path != "-" && crate::convert::same_file(input.as_ref(), path.as_ref())
-    }) {
-        return Err(crate::opt_err("The output would replace the input."));
-    }
+    refuse_output_over_input(&input, output.as_deref())?;
     let input_bytes = read_bytes(Some(&input), &mut context)?;
     let input_name = if input == "-" { "" } else { input.as_str() };
     let (extra_tokens, extra_metadata) = if verify {

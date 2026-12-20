@@ -17,7 +17,9 @@ use weavon::{
 };
 
 use super::args::{Arg, Args};
-use super::document::{is_stdin, native_context, read_bytes, write_output};
+use super::document::{
+    is_stdin, native_context, read_bytes, refuse_output_over_input, write_output,
+};
 use super::lint::{self, Lint};
 use crate::convert::RunHooks;
 use crate::settings::{Settings, VarValue};
