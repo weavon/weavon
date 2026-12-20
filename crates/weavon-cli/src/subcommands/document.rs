@@ -202,6 +202,65 @@ pub(super) fn write_output(path: Option<&str>, bytes: &[u8]) -> Result<()> {
     }
 }
 
+pub(super) fn write_regular_output(path: Option<&str>, bytes: &[u8]) -> Result<()> {
+    use std::io::Write as _;
+
+    let Some(path) = path.filter(|path| *path != "-") else {
+        return crate::write_stdout(bytes);
+    };
+    let permissions = check_output_file(path)?;
+    let target = std::path::Path::new(path);
+    if let Some(parent) = target.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent).map_err(|error| {
+            weavon::error::io_error(&parent.to_string_lossy(), "createDirectory", &error)
+        })?;
+    }
+    let temporary = temp_path(target).map_err(|error| Error::Io(error.to_string().into_text()))?;
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)
+        .and_then(|mut file| {
+            if let Some(permissions) = permissions {
+                file.set_permissions(permissions)?;
+            }
+            file.write_all(bytes)
+        })
+        .and_then(|()| std::fs::rename(&temporary, target));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    written.map_err(|error| weavon::error::io_error(path, "withFile", &error))
+}
+
+pub(super) fn temp_path(
+    dest: &std::path::Path,
+) -> std::result::Result<std::path::PathBuf, getrandom::Error> {
+    let mut nonce = [0u8; 16];
+    getrandom::fill(&mut nonce)?;
+    Ok(dest.with_file_name(format!(".weavon-{:032x}.tmp", u128::from_ne_bytes(nonce))))
+}
+
+pub(super) fn check_output_file(path: &str) -> Result<Option<std::fs::Permissions>> {
+    let not_a_file = || {
+        crate::opt_err_fmt(format_args!(
+            "-o takes a new file or a regular file, not '{path}'."
+        ))
+    };
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if !metadata.is_file() => Err(not_a_file()),
+        Ok(metadata) if metadata.permissions().readonly() => {
+            let denied = std::io::ErrorKind::PermissionDenied.into();
+            Err(weavon::error::io_error(path, "withFile", &denied))
+        }
+        Ok(metadata) => Ok(Some(metadata.permissions())),
+        Err(_) if path.is_empty() || path.ends_with(std::path::is_separator) => Err(not_a_file()),
+        Err(_) => Ok(None),
+    }
+}
+
 /// Writes a line to standard error. A failed write does not stop the
 /// subcommand.
 pub(super) fn note(text: &str) {

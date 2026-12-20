@@ -7,7 +7,7 @@ use weavon::{Error, Result};
 use weavon_pages::{OverlayOptions, Page, PageNumber, render_overlay_svg};
 use weavon_understand::PageUnderstanding;
 
-use crate::subcommands::publish::temp_path;
+use crate::subcommands::document::{check_output_file, temp_path};
 
 #[derive(Default)]
 pub(super) struct Rollback {
@@ -67,18 +67,7 @@ pub(super) struct RecordFile<'a> {
 
 impl<'a> RecordFile<'a> {
     pub(super) fn new(path: &'a str) -> Result<Self> {
-        let permissions = match fs::symlink_metadata(path) {
-            Ok(metadata) if !metadata.is_file() => return Err(not_a_file(path)),
-            Ok(metadata) if metadata.permissions().readonly() => {
-                let denied = ErrorKind::PermissionDenied.into();
-                return Err(io_error(path, "withFile", &denied));
-            }
-            Ok(metadata) => Some(metadata.permissions()),
-            Err(_) if path.is_empty() || path.ends_with(is_separator) => {
-                return Err(not_a_file(path));
-            }
-            Err(_) => None,
-        };
+        let permissions = check_output_file(path)?;
         let temporary =
             temp_path(Path::new(path)).map_err(|error| Error::Io(error.to_string().into()))?;
         Ok(Self {
@@ -105,12 +94,6 @@ impl<'a> RecordFile<'a> {
         fs::rename(&self.temporary, self.path)
             .map_err(|error| io_error(self.path, "withFile", &error))
     }
-}
-
-fn not_a_file(path: &str) -> Error {
-    crate::opt_err_fmt(format_args!(
-        "-o takes a new file or a regular file, not '{path}'."
-    ))
 }
 
 pub(super) struct Overlay<'a> {

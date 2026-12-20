@@ -28,7 +28,7 @@ mod pages;
 use super::args::{Arg, Args};
 use super::document::{
     LoadOptions, load_bytes, note, note_diagnostics, read_bytes, refuse_output_over_input,
-    write_output,
+    write_regular_output,
 };
 
 const OPTIONS: &str = "from output to format max-tokens overlap clean main-content ocr ocr-max-pages allow-network timeout envelope password-env stream pages overlay";
@@ -177,7 +177,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         let source = (input != "-").then_some(input.as_str());
         result = crate::envelope::wrap(&result, &facts.into_meta(), source)?;
     }
-    write_output(output.as_deref(), result.as_bytes())?;
+    write_regular_output(output.as_deref(), result.as_bytes())?;
     Ok(0)
 }
 
