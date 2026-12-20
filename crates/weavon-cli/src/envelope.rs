@@ -40,7 +40,7 @@ impl Facts {
         self.add(bytes, name);
     }
 
-    fn add(&mut self, bytes: &[u8], name: &str) {
+    pub(crate) fn add(&mut self, bytes: &[u8], name: &str) {
         let report = scan(
             &ShieldInput::new(bytes).with_source_name(name),
             &ShieldOptions::default(),

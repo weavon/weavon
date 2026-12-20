@@ -319,6 +319,7 @@ fn read_document(
         cancel: context.cancel_token().cloned(),
         host: Context::new(NativeHost.boxed()),
         batch: Vec::new().into_iter(),
+        facts: envelope_facts.as_mut(),
     };
     if max_pages > 1
         && let Some(program) = ocr.argv.first()
@@ -433,6 +434,7 @@ struct Ocr<'a> {
     cancel: Option<CancelToken>,
     host: Context,
     batch: std::vec::IntoIter<String>,
+    facts: Option<&'a mut Facts>,
 }
 
 impl Ocr<'_> {
@@ -573,6 +575,9 @@ impl PdfPageFallback for Ocr<'_> {
         } else {
             self.single_page(page, &context)?
         };
+        if let Some(facts) = self.facts.as_deref_mut() {
+            facts.add(text.as_bytes(), "");
+        }
         let number = page.page_number;
         match ocr_blocks(&text, &mut context) {
             Ok(blocks) => (!blocks.is_empty()).then_some(blocks),
