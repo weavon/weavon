@@ -83,12 +83,15 @@ jobs:
       # needs no QEMU emulator.
       - name: Build and push the image
         env:
+          GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.tag.outputs.tag }}
           IMAGE: ${{ steps.tag.outputs.image }}
         run: |
           set -euo pipefail
           tags=(--tag "$IMAGE:$TAG")
-          if [[ "$TAG" != *-* ]]; then
+          releases=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --exclude-drafts --exclude-pre-releases --json tagName --jq '.[].tagName')
+          newest=$(printf '%s\n' "$TAG" "$releases" | grep -v '[-]' | sort -V | tail -n 1)
+          if [[ "$TAG" == "$newest" ]]; then
             tags+=(--tag "$IMAGE:latest")
           fi
           docker buildx create --name weavon --driver docker-container --use

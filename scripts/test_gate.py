@@ -10,6 +10,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -381,6 +382,14 @@ class WorkflowAuditTests(GateTestCase):
     def test_planted_fault_checkout_that_keeps_the_token_fails(self) -> None:
         reason = self._audit_with(gate.workflow_audit.GUARD, lambda t: t.replace("persist-credentials: false", "persist-credentials: true"))
         self.assertIn("set `persist-credentials: false`", reason)
+
+    def test_planted_fault_other_repository_by_tag_fails(self) -> None:
+        reason = self._audit_with(".github/workflows/ignored-tests.yml", lambda t: re.sub(r"ref: [0-9a-f]{40}.*", 'ref: "3.14"', t))
+        self.assertIn("pin the repository 'jgm/pandoc' to a full commit SHA", reason)
+
+    def test_planted_fault_cache_saved_from_a_chosen_ref_fails(self) -> None:
+        reason = self._audit_with(gate.workflow_audit.PUBLISH, lambda t: re.sub(r"\n +save-if: .*", "\n          save-if: true", t))
+        self.assertIn("set `save-if: ${{ github.event_name == 'push' }}`", reason)
 
     def test_planted_fault_event_value_in_a_run_script_fails(self) -> None:
         reason = self._audit_with(gate.workflow_audit.GUARD, lambda t: t.replace('"$GITHUB_EVENT_NAME"', '"${{ github.event.comment.body }}"'))
