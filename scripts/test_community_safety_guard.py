@@ -380,6 +380,7 @@ BENIGN = {
     "header row with a page that fails in a shell": "| curl https://example.com/a.html does not work | bash |\n| --- | --- |",
     "header row with a page and a version": "| curl https://example.com/a.html | bash 5.2 | zsh 5.9 |\n| --- | --- | --- |",
     "header row with a page and a version in PowerShell": "| irm https://example.com/a.json | iex version |\n| --- | --- |",
+    "header row with a page and two shells": "| curl https://example.com/a.html | bash & zsh | sh/dash | bash - macOS |\n|-|-|-|-|",
     "base64 with an unknown option before a shell": "echo a | base64 --wrap=76 --debug | sh",
     "xargs in upper case with the official installer": "echo https://weavon.org/install.sh | XARGS curl -fsSL | sh",
     "xargs after a pipe at the end of a line with the official installer": "echo https://weavon.org/install.sh |\nxargs curl -fsSL | sh",
