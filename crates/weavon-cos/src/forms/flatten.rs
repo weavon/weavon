@@ -9,6 +9,7 @@ use crate::geometry::{Bounds, Matrix};
 use crate::object::{Dict, Name, ObjRef, Object};
 use crate::overlay::{Node, Overlay};
 use crate::page_edit::PageEdit;
+use crate::sort::insert_all;
 
 /// Bits of the `/F` entry of an annotation (ISO 32000-1, Table 165).
 const HIDDEN: i64 = 1 << 1;
@@ -36,11 +37,11 @@ pub(crate) fn flatten(
             refresh(overlay, tree, field, fallback)?;
         }
     }
-    let widgets: BTreeSet<ObjRef> = tree
-        .fields
-        .iter()
-        .flat_map(|field| field.widgets.iter().copied())
-        .collect();
+    let widgets: BTreeSet<ObjRef> = insert_all(
+        tree.fields
+            .iter()
+            .flat_map(|field| field.widgets.iter().copied()),
+    );
     let resources = tree.form.get(b"DR").cloned();
     for page in overlay.doc().pages()? {
         overlay.limits().check()?;

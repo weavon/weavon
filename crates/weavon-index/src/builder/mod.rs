@@ -3,6 +3,7 @@ mod encode;
 use std::collections::BTreeMap;
 use std::ops::{Index, IndexMut, Range};
 
+use weavon_ast::SortCold as _;
 use weavon_core::shared::{FastHashMap, sha256};
 
 use crate::analyze::Analyzer;
@@ -169,7 +170,7 @@ impl IndexBuilder {
         interrupt.check()?;
         let limits = self.config.limits.clone();
         let mut entries = corpus.list()?;
-        entries.sort_by(|a, b| a.path.cmp(&b.path));
+        entries.sort_cold_by(|a, b| a.path.cmp(&b.path));
         if let Some(pair) = entries.windows(2).find(|pair| pair[0].path == pair[1].path) {
             return Err(IndexError::DuplicatePath(pair[0].path.to_string()));
         }
@@ -333,7 +334,7 @@ impl IndexBuilder {
             .into_iter()
             .map(|(term, tf)| (term.into_boxed_str(), tf))
             .collect();
-        terms.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        terms.sort_cold_by(|a, b| a.0.cmp(&b.0));
         let max_entities = u64::from(limits.max_entities);
         let mut entities = Vec::new();
         for (index, block) in text.blocks.iter().enumerate() {

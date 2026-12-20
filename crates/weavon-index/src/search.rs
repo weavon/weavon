@@ -2,6 +2,8 @@ use std::cmp::{Ordering, Reverse};
 use std::collections::BinaryHeap;
 use std::ops::Range;
 
+use weavon_ast::SortCold as _;
+
 use crate::analyze::{CharClass, char_class};
 use crate::document::BlockKind;
 use crate::error::IndexError;
@@ -207,7 +209,7 @@ pub(crate) fn search<'a>(
         .analyzer
         .tokens(&folded, SegmentMode::Query, &mut |_, span| spans.push(span));
     let mut terms: Vec<&str> = spans.iter().map(|span| &folded[span.clone()]).collect();
-    terms.sort_unstable();
+    terms.sort_cold();
     terms.dedup();
     let limits = &index.config.limits;
     check_limit(
@@ -468,7 +470,7 @@ fn matches(index: &CorpusIndex, raw: &str, terms: &[&str]) -> (usize, Vec<Range<
                 ranges.push(folded.raw_offset(span.start)..folded.raw_offset(span.end));
             }
         });
-    ranges.sort_by_key(|range| range.start);
+    ranges.sort_cold_by_key(|range| range.start);
     let mut merged: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
     for range in ranges {
         match merged.last_mut() {

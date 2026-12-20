@@ -1,5 +1,7 @@
 use std::ops::{Range, RangeInclusive};
 
+use weavon_ast::SortCold as _;
+
 use crate::fold::fold;
 
 const MAX_DOI_BYTES: usize = 256;
@@ -92,7 +94,7 @@ pub(super) fn arxiv_ids(text: &str) -> Vec<(Range<usize>, String)> {
             out.push((start..start + end, id));
         }
     }
-    out.sort_by_key(|(span, _)| span.start);
+    out.sort_cold_by_key(|(span, _)| span.start);
     out
 }
 

@@ -14,6 +14,7 @@ use crate::output::Layout;
 use crate::overlay::{Data, Node, Overlay, Rewrite, Stream, collect_refs};
 use crate::page_edit::{content_refs, join_content};
 use crate::serialize::write_object;
+use crate::sort::insert_all;
 use crate::xref::XrefEntry;
 
 /// What [`optimize_pdf`] removes beyond the objects that the catalog does
@@ -274,13 +275,10 @@ fn shared_by_pages_only(
     overlay: &Overlay<'_, '_>,
     owners: &BTreeMap<Owner, (Dict, Used)>,
 ) -> Result<BTreeSet<ObjRef>> {
-    let mut shared: BTreeSet<ObjRef> = owners
-        .keys()
-        .filter_map(|owner| match owner {
-            Owner::Shared(r) => Some(*r),
-            Owner::Direct(_) => None,
-        })
-        .collect();
+    let mut shared: BTreeSet<ObjRef> = insert_all(owners.keys().filter_map(|owner| match owner {
+        Owner::Shared(r) => Some(*r),
+        Owner::Direct(_) => None,
+    }));
     let mut refs = Vec::new();
     for r in overlay.reachable()? {
         overlay.limits().check()?;

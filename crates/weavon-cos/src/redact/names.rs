@@ -6,6 +6,7 @@ use crate::object::{Dict, Name, Object};
 use crate::overlay::{Node, Overlay};
 use crate::redact::pattern::{self, Pattern};
 use crate::serialize::is_plain_name_byte;
+use crate::sort::insert_all;
 
 pub(crate) struct Names<'p> {
     patterns: &'p [Pattern],
@@ -54,7 +55,7 @@ impl<'p> Names<'p> {
 
     pub(crate) fn rename_destinations(&mut self, dests: &Dict) -> Dict {
         let names = dests.iter().map(|(name, _)| name.clone());
-        self.destinations = names.collect();
+        self.destinations = insert_all(names);
         dests
             .iter()
             .map(|(name, dest)| {

@@ -5,6 +5,7 @@ mod parse;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
+use weavon_ast::SortCold as _;
 use weavon_ast::json::JsonWriter;
 
 use self::parse::{Entry, Word};
@@ -337,7 +338,7 @@ impl CitationGraph {
         }
         for ((from, to), mut edge) in edges {
             edge.mentions
-                .sort_by(|a, b| (&a.locator, a.span.start).cmp(&(&b.locator, b.span.start)));
+                .sort_cold_by(|a, b| (&a.locator, a.span.start).cmp(&(&b.locator, b.span.start)));
             edge.mentions.dedup();
             graph.citations.push(Citation {
                 from: graph.documents[from].path.clone(),
@@ -349,7 +350,7 @@ impl CitationGraph {
         }
         graph
             .citations
-            .sort_by(|a, b| (&a.from, &a.to).cmp(&(&b.from, &b.to)));
+            .sort_cold_by(|a, b| (&a.from, &a.to).cmp(&(&b.from, &b.to)));
         Ok(graph)
     }
 

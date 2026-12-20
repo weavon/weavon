@@ -12,6 +12,7 @@ use crate::lexer::{Keyword, Token, is_whitespace, next_token};
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Object};
 use crate::parser::{Parsed, Parser, parse_indirect};
+use crate::sort::sorted_by;
 use crate::stream;
 
 const STARTXREF_SEARCH_LEN: usize = 1024;
@@ -319,9 +320,8 @@ impl Subsection {
     }
 }
 
-fn check_disjoint(mut subsections: Vec<Subsection>, offset: u64) -> Result<()> {
-    subsections.sort_unstable_by_key(|subsection| subsection.first);
-    if subsections
+fn check_disjoint(subsections: Vec<Subsection>, offset: u64) -> Result<()> {
+    if sorted_by(subsections, |a, b| a.first.cmp(&b.first))
         .windows(2)
         .any(|pair| u64::from(pair[1].first) < pair[0].end())
     {

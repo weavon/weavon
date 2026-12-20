@@ -9,6 +9,7 @@ use crate::lexer::{is_regular, is_whitespace};
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Indirect, ObjRef, Object};
 use crate::parser::Parser;
+use crate::sort::sorted_by;
 use crate::xref::XrefEntry;
 
 const CHUNK: usize = 1 << 20;
@@ -148,7 +149,7 @@ pub(crate) struct Findings {
 }
 
 pub(crate) fn inspect(doc: &CosDoc<'_>) -> Result<Findings> {
-    let mut objects: Vec<(u64, ObjRef)> = doc
+    let objects: Vec<(u64, ObjRef)> = doc
         .index()
         .iter()
         .filter_map(|(&num, entry)| match *entry {
@@ -156,13 +157,12 @@ pub(crate) fn inspect(doc: &CosDoc<'_>) -> Result<Findings> {
             _ => None,
         })
         .collect();
-    objects.sort_unstable();
     let mut findings = Findings {
         compressed: HashMap::new(),
         catalog: None,
         xref_dict: None,
     };
-    for (_, r) in objects {
+    for (_, r) in sorted_by(objects, Ord::cmp) {
         doc.limits().check()?;
         match skip_damage(doc.get_object(r))? {
             Some(Indirect::Stream(stream)) if stream.dict.has_name(b"Type", b"ObjStm") => {

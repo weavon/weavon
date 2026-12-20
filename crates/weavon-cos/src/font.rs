@@ -6,6 +6,7 @@ use crate::encoding::{BaseEncoding, glyph_text};
 use crate::error::{Result, skip_damage};
 use crate::object::{Dict, Name, Object};
 use crate::overlay::Overlay;
+use crate::sort::insert_all;
 
 /// A font of the standard 14 fonts that a viewer has without a font file
 /// (ISO 32000-1, 9.6.2.2).
@@ -127,7 +128,9 @@ impl Font {
         descent: f64,
     ) -> Font {
         Font {
-            codes: Codes::Glyphs(glyphs.iter().map(|(&c, &(glyph, _))| (c, glyph)).collect()),
+            codes: Codes::Glyphs(insert_all(
+                glyphs.iter().map(|(&c, &(glyph, _))| (c, glyph)),
+            )),
             to_unicode: None,
             widths: Widths::Cid {
                 ranges: glyphs
