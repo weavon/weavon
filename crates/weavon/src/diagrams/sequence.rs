@@ -502,9 +502,15 @@ fn layout(
     }
     // Participant boxes at the top and, unless the source turns them off,
     // at the bottom.
-    for ((participant, &x), &w) in diagram.participants.iter().zip(&xs).zip(&widths) {
+    for (index, ((participant, &x), &w)) in diagram
+        .participants
+        .iter()
+        .zip(&xs)
+        .zip(&widths)
+        .enumerate()
+    {
         for &top in [TOP, bottom].iter().take(if mirror_actors { 2 } else { 1 }) {
-            draw_participant(&mut svg, participant, x, top, w);
+            draw_participant(&mut svg, participant, index, x, top, w);
         }
     }
     svg.append(later);
@@ -875,7 +881,14 @@ fn parse_color(text: &str) -> Option<String> {
         .then(|| text.to_owned())
 }
 
-fn draw_participant(svg: &mut Svg, participant: &Participant, x: f64, top: f64, width: f64) {
+fn draw_participant(
+    svg: &mut Svg,
+    participant: &Participant,
+    index: usize,
+    x: f64,
+    top: f64,
+    width: f64,
+) {
     let theme = svg.theme();
     let lines = label_lines(&participant.label);
     if participant.actor {
@@ -895,13 +908,18 @@ fn draw_participant(svg: &mut Svg, participant: &Participant, x: f64, top: f64, 
             true,
         );
     } else {
-        svg.rect(
+        let (fill, stroke) = match theme.neo_color(index) {
+            Some((fill, stroke)) => (fill, stroke),
+            None => (theme.node_fill, theme.ink),
+        };
+        svg.rect_styled(
             x - width / 2.0,
             top,
             width,
             BOX_HEIGHT,
             4.0,
-            theme.node_fill,
+            fill,
+            stroke,
             false,
         );
         svg.text(x, top + BOX_HEIGHT / 2.0, &lines, Anchor::Middle, true);

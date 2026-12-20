@@ -276,11 +276,26 @@ pub(super) fn draw_scope(
                 label,
                 scope: child,
             } => {
-                svg.rect(left, top, w, h, 10.0, theme.surface_alt, false);
-                svg.rect(left, top, w, COMP_HEADER_H, 10.0, theme.node_fill, false);
-                svg.line(
+                let palette_index = child.saturating_sub(1);
+                let (outer_fill, header_fill, stroke) = match theme.neo_color(palette_index) {
+                    Some((fill, stroke)) => (fill, fill, stroke),
+                    None => (theme.surface_alt, theme.node_fill, theme.ink),
+                };
+                svg.rect_styled(left, top, w, h, 10.0, outer_fill, stroke, false);
+                svg.rect_styled(
+                    left,
+                    top,
+                    w,
+                    COMP_HEADER_H,
+                    10.0,
+                    header_fill,
+                    stroke,
+                    false,
+                );
+                svg.line_styled(
                     (left, top + COMP_HEADER_H),
                     (left + w, top + COMP_HEADER_H),
+                    stroke,
                     false,
                 );
                 svg.text(
@@ -303,7 +318,12 @@ pub(super) fn draw_scope(
                                 ((left, y + inner_y), (left + w, y + inner_y))
                             }
                         };
-                        svg.line_styled(from, to, theme.grid_axis, true);
+                        let divider_stroke = if theme.neo_color(palette_index).is_some() {
+                            stroke
+                        } else {
+                            theme.grid_axis
+                        };
+                        svg.line_styled(from, to, divider_stroke, true);
                     }
                     draw_scope(
                         diagram,

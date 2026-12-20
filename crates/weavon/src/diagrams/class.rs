@@ -834,17 +834,31 @@ fn draw_classes(
     theme: &Theme,
     budget: &Budget,
 ) -> crate::StrResult<()> {
-    for ((cls, &(cx, cy)), m) in classes.iter().zip(centers).zip(metrics) {
+    for (index, ((cls, &(cx, cy)), m)) in classes.iter().zip(centers).zip(metrics).enumerate() {
         budget.step()?;
         let left = cx - m.width / 2.0;
         let top = cy - m.height / 2.0;
+        let (outer_fill, header_fill, stroke) = match theme.neo_color(index) {
+            Some((fill, stroke)) => (fill, fill, stroke),
+            None => (theme.background, theme.node_fill, theme.ink),
+        };
 
-        svg.rect(left, top, m.width, m.height, 4.0, theme.background, false);
-        svg.rect(left, top, m.width, m.header_h, 4.0, theme.node_fill, false);
+        svg.rect_styled(left, top, m.width, m.height, 4.0, outer_fill, stroke, false);
+        svg.rect_styled(
+            left,
+            top,
+            m.width,
+            m.header_h,
+            4.0,
+            header_fill,
+            stroke,
+            false,
+        );
         if !cls.fields.is_empty() || !cls.methods.is_empty() {
-            svg.line(
+            svg.line_styled(
                 (left, top + m.header_h),
                 (left + m.width, top + m.header_h),
+                stroke,
                 false,
             );
         }
@@ -901,7 +915,7 @@ fn draw_classes(
             }
             cursor_y += m.fields_h;
             if !cls.methods.is_empty() {
-                svg.line((left, cursor_y), (left + m.width, cursor_y), false);
+                svg.line_styled((left, cursor_y), (left + m.width, cursor_y), stroke, false);
             }
         }
         if !cls.methods.is_empty() {

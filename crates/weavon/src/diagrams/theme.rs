@@ -61,9 +61,39 @@ pub(crate) struct Theme {
     /// The fill and border of a milestone.
     pub(crate) milestone_fill: &'static str,
     pub(crate) milestone_stroke: &'static str,
+    /// Whether this theme uses the default Mermaid "neo" look, which cycles
+    /// through [`NEO_PALETTE`] for nodes, actors and clusters.
+    pub(crate) neo: bool,
 }
 
+/// The twelve fill and border colors of the default Mermaid 12.4.1 "neo"
+/// look. The index is the node, actor or cluster order modulo the palette.
+pub(crate) const NEO_PALETTE: [(&str, &str); 12] = [
+    ("#FDF4FF", "#E879F9"),
+    ("#F0FDFA", "#2DD4BF"),
+    ("#FFF7ED", "#FB923C"),
+    ("#ECFEFF", "#22D3EE"),
+    ("#F0FDF4", "#4ADE80"),
+    ("#F5F3FF", "#A78BFA"),
+    ("#FEF2F2", "#F87171"),
+    ("#FEFCE8", "#FACC15"),
+    ("#EEF2FF", "#818CF8"),
+    ("#F7FEE7", "#A3E635"),
+    ("#F0F9FF", "#38BDF8"),
+    ("#FFF1F2", "#FB7185"),
+];
+
 impl Theme {
+    /// The colors of item `index` in the default "neo" look. Returns `None`
+    /// for the classic themes and for non-Mermaid languages.
+    pub(crate) fn neo_color(&self, index: usize) -> Option<(&'static str, &'static str)> {
+        if !self.neo {
+            return None;
+        }
+        let slot = index % NEO_PALETTE.len();
+        Some(NEO_PALETTE[slot])
+    }
+
     /// The default theme of Mermaid 12.4.1.
     pub(crate) const fn mermaid_default() -> Theme {
         Theme {
@@ -95,6 +125,7 @@ impl Theme {
             task_active_stroke: "#1d4ed8",
             milestone_fill: "#f59e0b",
             milestone_stroke: "#92400e",
+            neo: true,
         }
     }
 
@@ -135,6 +166,7 @@ impl Theme {
             task_active_stroke: "#ffffff",
             milestone_fill: "#f59e0b",
             milestone_stroke: "#92400e",
+            neo: false,
         }
     }
 
@@ -170,6 +202,7 @@ impl Theme {
             task_active_stroke: "#13540c",
             milestone_fill: "#f59e0b",
             milestone_stroke: "#92400e",
+            neo: false,
         }
     }
 
@@ -205,13 +238,14 @@ impl Theme {
             task_active_stroke: "#575757",
             milestone_fill: "#f59e0b",
             milestone_stroke: "#92400e",
+            neo: false,
         }
     }
 
     /// The theme of a Mermaid theme name, if it is one that Weavon draws.
     pub(crate) fn mermaid(name: &str) -> Option<Theme> {
         Some(weavon_ast::match_name! { name,
-            "default" => Theme::mermaid_default(),
+            "default" => Theme { neo: false, ..Theme::mermaid_default() },
             "dark" => Theme::mermaid_dark(),
             "forest" => Theme::mermaid_forest(),
             "neutral" => Theme::mermaid_neutral(),
@@ -231,6 +265,7 @@ impl Theme {
             group_stroke: "#333333",
             note_fill: "#fff8c4",
             note_stroke: "#333333",
+            neo: false,
             ..Theme::mermaid_default()
         }
     }
@@ -304,7 +339,10 @@ mod tests {
 
     #[test]
     fn a_mermaid_theme_name_selects_its_values() {
-        assert_eq!(Theme::mermaid("default"), Some(Theme::mermaid_default()));
+        let default = Theme::mermaid("default").expect("default theme");
+        assert!(!default.neo);
+        assert_eq!(default.ink, Theme::mermaid_default().ink);
+        assert!(Theme::mermaid_default().neo);
         assert_eq!(Theme::mermaid("dark"), Some(Theme::mermaid_dark()));
         assert_eq!(Theme::mermaid("forest"), Some(Theme::mermaid_forest()));
         assert_eq!(Theme::mermaid("neutral"), Some(Theme::mermaid_neutral()));
@@ -313,5 +351,25 @@ mod tests {
             Theme::mermaid_dark().node_fill,
             Theme::mermaid_default().node_fill
         );
+    }
+
+    #[test]
+    fn the_neo_palette_cycles_through_twelve_colors() {
+        let theme = Theme::mermaid_default();
+        assert_eq!(theme.neo_color(0), Some(("#FDF4FF", "#E879F9")));
+        assert_eq!(theme.neo_color(11), Some(("#FFF1F2", "#FB7185")));
+        assert_eq!(theme.neo_color(12), theme.neo_color(0));
+        assert_eq!(Theme::mermaid_dark().neo_color(0), None);
+        assert_eq!(Theme::weavon_default().neo_color(0), None);
+        for (fill, stroke) in NEO_PALETTE {
+            for color in [fill, stroke] {
+                assert!(
+                    color.len() == 7
+                        && color.starts_with('#')
+                        && color[1..].chars().all(|c| c.is_ascii_hexdigit()),
+                    "{color:?}"
+                );
+            }
+        }
     }
 }

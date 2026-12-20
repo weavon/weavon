@@ -376,14 +376,18 @@ pub(crate) fn render(
     let mut svg = Svg::new(ids, *theme);
     for &index in &layout.group_order {
         if let Some((x0, y0, x1, y1)) = layout.group_boxes.get(index).copied().flatten() {
+            let (group_fill, group_stroke) = match theme.neo_color(index) {
+                Some((fill, stroke)) => (fill, stroke),
+                None => (theme.group_fill, theme.group_stroke),
+            };
             svg.rect_styled(
                 x0,
                 y0,
                 x1 - x0,
                 y1 - y0,
                 6.0,
-                theme.group_fill,
-                theme.group_stroke,
+                group_fill,
+                group_stroke,
                 true,
             );
             if let Some(group) = graph.groups.get(index) {
