@@ -4,8 +4,11 @@ import ast
 import importlib
 import io
 import json
+import os
 import re
 import sys
+import tempfile
+import tracemalloc
 import types
 import unittest
 from pathlib import Path
@@ -198,6 +201,46 @@ class AdapterTest(unittest.TestCase):
     def test_markitdown_does_not_fetch_a_url(self) -> None:
         with self.assertRaisesRegex(weavon.WeavonInvalidArgError, "does not fetch"):
             WeavonMarkItDown().convert("https://example.com/a.html")
+
+
+class LocalFileTest(unittest.TestCase):
+    ADAPTERS = {
+        "WeavonLoader": lambda path: WeavonLoader(path).load(),
+        "WeavonReader": lambda path: WeavonReader().load_data(path),
+        "WeavonMarkItDown": lambda path: WeavonMarkItDown().convert(path),
+    }
+
+    def assert_refused(self, path: str, reason: str) -> None:
+        for name, load in self.ADAPTERS.items():
+            with self.subTest(adapter=name, path=path):
+                tracemalloc.start()
+                try:
+                    with self.assertRaisesRegex(weavon.WeavonInvalidArgError, reason):
+                        load(path)
+                    _, peak = tracemalloc.get_traced_memory()
+                finally:
+                    tracemalloc.stop()
+                self.assertLess(peak, 1 << 20)
+
+    def test_the_adapters_refuse_a_path_that_is_not_a_regular_file(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            paths = [os.devnull]
+            if os.name == "posix":
+                paths += ["/dev/zero", os.path.join(folder, "pipe.md")]
+                os.mkfifo(paths[-1])
+            for path in paths:
+                self.assert_refused(path, "not a regular file")
+
+    def test_the_adapters_refuse_a_file_above_the_input_limit(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "large.md")
+            with open(path, "wb") as file:
+                file.truncate(_records.MAX_INPUT_BYTES + 1)
+            self.assert_refused(path, "larger than the limit")
+
+    def test_the_adapter_limit_is_the_limit_of_the_library(self) -> None:
+        with self.assertRaisesRegex(weavon.WeavonInvalidArgError, f"limit of {_records.MAX_INPUT_BYTES} bytes"):
+            weavon.inspect(bytes(_records.MAX_INPUT_BYTES + 1))
 
 
 class PackagingTest(unittest.TestCase):

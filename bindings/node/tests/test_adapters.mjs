@@ -1,12 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import { devNull, tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { WeavonLoader } from "weavon/langchain";
 import { WeavonReader } from "weavon/llamaindex";
 import { weavonDocument, weavonTool } from "weavon/vercel";
-import { CancelToken, ResultCode, WeavonError, chunk, convert, extract, version } from "../index.mjs";
+import { CancelToken, MAX_INPUT_BYTES, ResultCode, WeavonError, chunk, convert, extract, version } from "../index.mjs";
 import { records } from "../src/adapters/records.mjs";
 
 const PARITY = fileURLToPath(new URL("../../../crates/weavon-c/tests/parity/", import.meta.url));
@@ -175,4 +178,35 @@ test("weavonTool reads a document or one block in the envelope", { skip }, async
   const wrapped = weavonTool({ documents: { "notes.md": NOTES_TEXT }, schema: (json) => ({ json }) });
   assert.deepEqual(wrapped.parameters.json, tool.parameters);
   assert.throws(() => weavonTool({ documents: {} }), isCode(ResultCode.INVALID_ARG));
+});
+
+async function assertRefused(path, reason) {
+  for (const load of [() => new WeavonLoader(path).load(), () => new WeavonReader().loadData(path)]) {
+    const before = process.memoryUsage().arrayBuffers;
+    await assert.rejects(load(), (error) => isCode(ResultCode.INVALID_ARG)(error) && reason.test(error.message), path);
+    assert.ok(process.memoryUsage().arrayBuffers - before < 2 ** 20, path);
+  }
+}
+
+test("the adapters refuse a path that is not a regular file", async (t) => {
+  const folder = mkdtempSync(join(tmpdir(), "weavon-adapters-"));
+  t.after(() => rmSync(folder, { recursive: true }));
+  const paths = [devNull];
+  if (process.platform !== "win32") {
+    const pipe = join(folder, "pipe.md");
+    execFileSync("mkfifo", [pipe]);
+    paths.push("/dev/zero", pipe);
+  }
+  for (const path of paths) {
+    await assertRefused(path, /not a regular file/);
+  }
+});
+
+test("the adapters refuse a file above the input limit", async (t) => {
+  const folder = mkdtempSync(join(tmpdir(), "weavon-adapters-"));
+  t.after(() => rmSync(folder, { recursive: true }));
+  const path = join(folder, "large.md");
+  writeFileSync(path, "");
+  truncateSync(path, MAX_INPUT_BYTES + 1);
+  await assertRefused(path, /larger than the limit/);
 });

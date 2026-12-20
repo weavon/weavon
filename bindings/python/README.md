@@ -139,6 +139,8 @@ result = WeavonMarkItDown().convert("report.docx")     # text_content, title, di
 
 The loader and the reader give one document for each chunk. With `mode="document"`, they give one document for the whole file. `max_tokens` and `overlap_tokens` set the chunks, 512 and 64 by default. `WeavonReader` also works as a `file_extractor` of `SimpleDirectoryReader`.
 
+A path must name a regular file within the input limit of the library. For a different path, each adapter raises `WeavonInvalidArgError`.
+
 The metadata of a chunk has these members.
 
 | Member | Value |

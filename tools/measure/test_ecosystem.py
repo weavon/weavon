@@ -404,6 +404,36 @@ class ContainerTest(unittest.TestCase):
                                         env=dict(os.environ, TAG=TAG, ASSETS=names, GITHUB_REPOSITORY="weavon/weavon"))
                 self.assertEqual(result.returncode, 42 if missing else 0, result.stdout + result.stderr)
 
+    def push_image(self, tag, releases, status=0):
+        """Runs the push step against stubs. Returns the result and the image tags of the build."""
+        steps = self.workflow["jobs"]["image"]["steps"]
+        push = next(step["run"] for step in steps if step.get("name") == "Build and push the image")
+        stub = ('gh() { echo "$RELEASES"; return "$STATUS"; }\n'
+                'docker() { [ "$2" = create ] || printf "arg %s\\n" "$@"; }\n')
+        env = dict(os.environ, TAG=tag, IMAGE="ghcr.io/weavon/weavon", RELEASES="\n".join(releases), STATUS=str(status),
+                   GITHUB_REPOSITORY="weavon/weavon", GITHUB_SHA="0" * 40)
+        result = subprocess.run(["bash", "-c", stub + push], capture_output=True, text=True, env=env)
+        return result, re.findall(r"^arg --tag\narg ghcr\.io/weavon/weavon:(\S+)$", result.stdout, re.M)
+
+    def test_latest_moves_only_for_the_newest_release(self):
+        oldest, old, current, new = (f"v0.{minor}.{patch}" for minor, patch in ((9, 0), (9, 1), (10, 0), (10, 1)))
+        for tag, expected in (
+            (old, [old]),
+            (current, [current, "latest"]),
+            (new, [new, "latest"]),
+            (f"{new}-rc.1", [f"{new}-rc.1"]),
+        ):
+            for releases in ([current, old, oldest], [f"{new}-rc.2", current, old, oldest]):
+                with self.subTest(tag=tag, releases=releases):
+                    result, tags = self.push_image(tag, releases)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(tags, expected)
+
+    def test_a_failed_release_list_pushes_no_image(self):
+        result, tags = self.push_image(TAG, [], status=1)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(tags, [])
+
     def test_workflow(self):
         triggers = workflow_triggers(self.workflow)
         self.assertEqual(triggers["push"], {"tags": ["v*"]})

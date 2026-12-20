@@ -1,15 +1,32 @@
-import { readFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
-import { ResultCode, WeavonError, chunkAsync, extractAsync, inspectAsync } from "../../index.mjs";
+import { MAX_INPUT_BYTES, ResultCode, WeavonError, chunkAsync, extractAsync, inspectAsync } from "../../index.mjs";
 
 const WHOLE_DOCUMENT_TOKENS = 2 ** 32 - 1;
 const MODES = ["chunks", "document"];
 
+async function readRegularFile(path) {
+  const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    const info = await file.stat();
+    if (!info.isFile()) {
+      throw new WeavonError(`${path} is not a regular file.`, ResultCode.INVALID_ARG);
+    }
+    if (info.size > MAX_INPUT_BYTES) {
+      throw new WeavonError(`${path} is larger than the limit of ${MAX_INPUT_BYTES} bytes.`, ResultCode.INVALID_ARG);
+    }
+    return await file.readFile();
+  } finally {
+    await file.close();
+  }
+}
+
 async function read(input, source) {
   if (typeof input === "string" || input instanceof URL) {
     const path = input instanceof URL ? fileURLToPath(input) : input;
-    return { data: await readFile(path), source: source ?? path };
+    return { data: await readRegularFile(path), source: source ?? path };
   }
   if (input instanceof Blob) {
     return { data: new Uint8Array(await input.arrayBuffer()), source: source ?? input.name ?? "-" };
