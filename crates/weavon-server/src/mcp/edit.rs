@@ -713,6 +713,85 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_edits_in_place_keep_each_reported_change() {
+        const WORKERS: usize = 4;
+        const EDITS: usize = 12;
+        let root = temp_root("edit-concurrent");
+        let file = root.join("log.md");
+        std::fs::write(&file, "# Log\n\nEND\n").unwrap();
+        let start = std::sync::Barrier::new(WORKERS);
+        std::thread::scope(|scope| {
+            for worker in 0..WORKERS {
+                let (root, file, start) = (&root, &file, &start);
+                scope.spawn(move || {
+                    let server = writer(root);
+                    start.wait();
+                    for number in 0..EDITS {
+                        loop {
+                            let hash = sha256(&std::fs::read(file).unwrap());
+                            let args = json!({"path": "log.md", "old": "END", "new": format!("w{worker}-{number}.\nEND"),
+                                "in_place": true, "expect_sha256": hash});
+                            let (failed, reply) = structured(&server, "edit", args);
+                            if !failed {
+                                break;
+                            }
+                            assert_eq!(refusal(&reply).0, "E_ADDRESS_STALE", "{reply}");
+                        }
+                    }
+                });
+            }
+        });
+        let text = std::fs::read_to_string(&file).unwrap();
+        let lost: Vec<String> = (0..WORKERS * EDITS)
+            .map(|index| format!("w{}-{}.", index / EDITS, index % EDITS))
+            .filter(|change| text.lines().filter(|line| line == change).count() != 1)
+            .collect();
+        assert_eq!(lost, Vec::<String>::new(), "{text}");
+        assert_eq!(names(&root), ["log.md"]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn of_concurrent_edits_of_one_revision_one_edit_succeeds() {
+        const WORKERS: usize = 4;
+        let root = temp_root("edit-one-revision");
+        let file = root.join("a.md");
+        let hash = sha256(TEXT.as_bytes());
+        for round in 0..10 {
+            std::fs::write(&file, TEXT).unwrap();
+            let start = std::sync::Barrier::new(WORKERS);
+            let written: Vec<String> = std::thread::scope(|scope| {
+                let workers: Vec<_> = (0..WORKERS)
+                    .map(|worker| {
+                        let (root, start, hash) = (&root, &start, &hash);
+                        scope.spawn(move || {
+                            let server = writer(root);
+                            let new = format!("{worker}{worker}");
+                            let args = json!({"path": "a.md", "old": "30", "new": new,
+                                "in_place": true, "expect_sha256": hash});
+                            start.wait();
+                            let (failed, reply) = structured(&server, "edit", args);
+                            assert!(!failed || refusal(&reply).0 == "E_ADDRESS_STALE", "{reply}");
+                            (!failed).then(|| TEXT.replace("30", &new))
+                        })
+                    })
+                    .collect();
+                workers
+                    .into_iter()
+                    .filter_map(|worker| worker.join().unwrap())
+                    .collect()
+            });
+            assert_eq!(
+                written,
+                [std::fs::read_to_string(&file).unwrap()],
+                "{round}"
+            );
+        }
+        assert_eq!(names(&root), ["a.md"]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn an_edit_refuses_an_ambiguous_or_missing_match_unless_it_replaces_all() {
         let root = temp_root("edit-match");
         std::fs::write(root.join("a.md"), "x and x\n\nx\n").unwrap();

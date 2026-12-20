@@ -353,6 +353,43 @@ mod tests {
     }
 
     #[test]
+    fn a_loopback_host_has_no_port_or_a_numeric_port() {
+        for good in [
+            "localhost",
+            "LocalHost:8080",
+            "127.0.0.1",
+            "127.1.2.3:0",
+            "[::1]",
+            "[::1]:65535",
+        ] {
+            assert!(is_loopback_authority(good), "{good}");
+            assert!(is_loopback_origin(&format!("http://{good}")), "{good}");
+        }
+        for bad in [
+            "",
+            "localhost:",
+            "localhost:evil.example",
+            "localhost:80:80",
+            "localhost:65536",
+            "localhost:+80",
+            "localhost:80@evil.example",
+            "127.0.0.1:80 ",
+            "127.0.0.1:x",
+            "[::1]evil.example",
+            "[::1]:",
+            "[::1]:x",
+            "[::1",
+            "[localhost]",
+            "[127.0.0.1]",
+            "::1",
+            "localhost.evil.example",
+        ] {
+            assert!(!is_loopback_authority(bad), "{bad}");
+            assert!(!is_loopback_origin(&format!("http://{bad}")), "{bad}");
+        }
+    }
+
+    #[test]
     fn compares_tokens() {
         assert!(bearer_matches(Some("Bearer secret"), "secret"));
         assert!(bearer_matches(Some("bearer secret "), "secret"));
