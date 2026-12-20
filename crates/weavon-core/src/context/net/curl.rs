@@ -1,15 +1,20 @@
-use std::io;
+use std::io::{self, BufRead as _, BufReader, Read};
 use std::net::IpAddr;
+use std::process::{Child, ChildStdout};
 use std::time::Duration;
 
 use weavon_ast::Text;
 
-use crate::context::{FetchRequest, FetchResponse, Host, ProcessRequest};
-use crate::error::Result;
+use crate::context::native::{exit_code, read_process_pipe, start_process};
+use crate::context::{
+    FetchRequest, FetchResponse, Host, NativeHost, NetworkPolicy, ProcessRequest,
+};
+use crate::error::{Error, Result};
 
 use super::{
-    AddressPolicy, MARK, MAX_STDERR_BYTES, Pin, USER_AGENT, header_lines, http_error, http_scheme,
-    now, pin_address, system_resolve,
+    AddressPolicy, MARK, MAX_STDERR_BYTES, NetworkGuard, Pin, USER_AGENT, check_native_url_guard,
+    effective_address_policy, follow_redirects, header_lines, http_error, http_scheme, now,
+    pin_address, resolve_redirect, system_resolve,
 };
 
 /// The arguments of `curl` for one request without redirects. With `pin`,
@@ -175,13 +180,33 @@ pub(crate) fn curl_fetch_once<H: Host + ?Sized>(
     })
 }
 
-/// [`curl_fetch_once`] with the resolver `resolve`.
-pub(crate) fn curl_fetch_once_with<H: Host + ?Sized>(
+struct CurlCall {
+    program: String,
+    arguments: Vec<Text>,
+    headers: Vec<u8>,
+    pin: Option<Pin>,
+}
+
+impl CurlCall {
+    fn process<'a>(&'a self, request: &FetchRequest<'_>) -> ProcessRequest<'a> {
+        ProcessRequest {
+            program: &self.program,
+            arguments: &self.arguments,
+            input: &self.headers,
+            working_directory: None,
+            environment: &[],
+            max_stdout_bytes: Some(request.max_bytes),
+            max_stderr_bytes: Some(MAX_STDERR_BYTES),
+        }
+    }
+}
+
+fn curl_call<H: Host + ?Sized>(
     host: &mut H,
     request: &FetchRequest<'_>,
     idle_timeout: Option<Duration>,
     resolve: impl FnOnce(&str, u16) -> io::Result<Vec<IpAddr>>,
-) -> Result<FetchResponse> {
+) -> Result<CurlCall> {
     let url = request.url;
     if http_scheme(url).is_none() {
         return Err(http_error(url, "only http and https URLs can be fetched"));
@@ -212,44 +237,53 @@ pub(crate) fn curl_fetch_once_with<H: Host + ?Sized>(
         pin.as_ref(),
     );
     let path_variable = host.environment_variable("PATH").unwrap_or_default();
-    let curl = crate::context::start::find_on_absolute_path("curl", &path_variable, host)
+    let program = crate::context::start::find_on_absolute_path("curl", &path_variable, host)
         .ok_or_else(|| http_error(url, "the curl program is not available"))?;
-    let output = host
-        .run_process_with_idle(
-            &ProcessRequest {
-                program: &curl,
-                arguments: &arguments,
-                input: &headers,
-                working_directory: None,
-                environment: &[],
-                max_stdout_bytes: Some(request.max_bytes),
-                max_stderr_bytes: Some(MAX_STDERR_BYTES),
-            },
-            idle_timeout,
-        )
-        .map_err(|error| match error.kind() {
-            io::ErrorKind::FileTooLarge => http_error(
+    Ok(CurlCall {
+        program,
+        arguments,
+        headers,
+        pin,
+    })
+}
+
+fn too_large(url: &str, max_bytes: u64) -> Error {
+    http_error(
+        url,
+        weavon_ast::join_text!("the response exceeds ", max_bytes, " bytes"),
+    )
+}
+
+fn start_error(url: &str, error: &io::Error) -> Error {
+    match error.kind() {
+        io::ErrorKind::NotFound => http_error(url, "the curl program is not available"),
+        _ => http_error(url, weavon_ast::join_text!("curl: ", error)),
+    }
+}
+
+/// Checks the exit code, the standard error and the peer address of `curl`
+/// after a transfer, and returns the metadata.
+fn check_transfer(
+    url: &str,
+    max_bytes: u64,
+    pin: Option<&Pin>,
+    exit_code: i32,
+    stderr: &[u8],
+) -> Result<Metadata> {
+    let (messages, metadata) = split_stderr(stderr);
+    if exit_code != 0 {
+        return Err(match exit_code {
+            63 => too_large(url, max_bytes),
+            _ if messages.is_empty() => http_error(
                 url,
-                weavon_ast::join_text!("the response exceeds ", request.max_bytes, " bytes"),
+                weavon_ast::join_text!("curl failed with exit code ", exit_code),
             ),
-            io::ErrorKind::TimedOut => http_error(url, error.to_string()),
-            io::ErrorKind::NotFound => http_error(url, "the curl program is not available"),
-            _ => http_error(url, weavon_ast::join_text!("curl: ", error)),
-        })?;
-    let (messages, metadata) = split_stderr(&output.stderr);
-    if output.exit_code != 0 {
-        let message = match output.exit_code {
-            63 => weavon_ast::join_text!("the response exceeds ", request.max_bytes, " bytes"),
-            _ if messages.is_empty() => {
-                weavon_ast::join_text!("curl failed with exit code ", output.exit_code)
-            }
-            _ => messages,
-        };
-        return Err(http_error(url, message));
+            _ => http_error(url, messages),
+        });
     }
     let metadata =
         metadata.ok_or_else(|| http_error(url, "curl did not report the response status"))?;
-    if let Some(pin) = &pin {
+    if let Some(pin) = pin {
         let peer = metadata
             .remote_ip
             .as_deref()
@@ -261,6 +295,32 @@ pub(crate) fn curl_fetch_once_with<H: Host + ?Sized>(
             ));
         }
     }
+    Ok(metadata)
+}
+
+/// [`curl_fetch_once`] with the resolver `resolve`.
+pub(crate) fn curl_fetch_once_with<H: Host + ?Sized>(
+    host: &mut H,
+    request: &FetchRequest<'_>,
+    idle_timeout: Option<Duration>,
+    resolve: impl FnOnce(&str, u16) -> io::Result<Vec<IpAddr>>,
+) -> Result<FetchResponse> {
+    let url = request.url;
+    let call = curl_call(host, request, idle_timeout, resolve)?;
+    let output = host
+        .run_process_with_idle(&call.process(request), idle_timeout)
+        .map_err(|error| match error.kind() {
+            io::ErrorKind::FileTooLarge => too_large(url, request.max_bytes),
+            io::ErrorKind::TimedOut => http_error(url, error.to_string()),
+            _ => start_error(url, &error),
+        })?;
+    let metadata = check_transfer(
+        url,
+        request.max_bytes,
+        call.pin.as_ref(),
+        output.exit_code,
+        &output.stderr,
+    )?;
     let location = if (300..400).contains(&metadata.status) {
         metadata.redirect
     } else {
@@ -273,4 +333,311 @@ pub(crate) fn curl_fetch_once_with<H: Host + ?Sized>(
         final_url: crate::shared::text_from(url),
         location,
     })
+}
+
+/// Fetches `request` through `curl` when `network` permits it, enforcing
+/// `guard` on every hop and following each redirect in Rust.
+pub(crate) fn native_fetch(
+    network: NetworkPolicy,
+    guard: &NetworkGuard,
+    request: &FetchRequest<'_>,
+    idle_timeout: Option<Duration>,
+) -> Result<FetchResponse> {
+    check_network(network, request.url)?;
+    follow_redirects(
+        request,
+        |hop| {
+            let addresses = effective_address_policy(guard, hop.addresses, hop.url);
+            let guarded = hop.with_addresses(addresses);
+            curl_fetch_once(&mut NativeHost, &guarded, idle_timeout)
+        },
+        |url| check_hop(guard, url),
+    )
+}
+
+/// Sends `request` through `curl` with the checks of [`native_fetch`], and
+/// gives the body as a stream. It follows no redirect.
+pub(crate) fn native_fetch_stream(
+    network: NetworkPolicy,
+    guard: &NetworkGuard,
+    request: &FetchRequest<'_>,
+) -> Result<(FetchResponse, Box<dyn Read>)> {
+    check_network(network, request.url)?;
+    check_hop(guard, request.url)?;
+    let addresses = effective_address_policy(guard, request.addresses, request.url);
+    curl_stream_once(
+        &request.with_addresses(addresses),
+        FetchRequest::DEFAULT_IDLE_TIMEOUT,
+    )
+}
+
+fn check_network(network: NetworkPolicy, url: &str) -> Result<()> {
+    match network {
+        NetworkPolicy::Disabled => Err(http_error(url, "network access is not available")),
+        NetworkPolicy::Enabled => Ok(()),
+    }
+}
+
+fn check_hop(guard: &NetworkGuard, url: &str) -> Result<()> {
+    match http_scheme(url) {
+        Some(_) => check_native_url_guard(guard, url),
+        None => Err(http_error(url, "only http and https URLs can be fetched")),
+    }
+}
+
+/// The largest size of the response headers of [`curl_stream_once`].
+const MAX_HEAD_BYTES: u64 = 256 << 10;
+
+/// Sends one request as [`curl_fetch_once`] does, and gives the body as a
+/// stream. `curl` writes the response headers before the body, so the
+/// status is known before the first byte of the body.
+pub(crate) fn curl_stream_once(
+    request: &FetchRequest<'_>,
+    idle_timeout: Duration,
+) -> Result<(FetchResponse, Box<dyn Read>)> {
+    let url = request.url;
+    let timeout = request.timeout.unwrap_or(idle_timeout);
+    let mut call = curl_call(
+        &mut NativeHost,
+        request,
+        Some(idle_timeout),
+        |host, port| system_resolve_with_timeout(host, port, Some(timeout)),
+    )?;
+    call.arguments.extend(crate::shared::text_words(
+        "--include --suppress-connect-headers --speed-limit 1 --speed-time",
+    ));
+    call.arguments.push(crate::shared::text_owned(
+        idle_timeout.as_secs().max(1).to_string(),
+    ));
+    let mut child =
+        start_process(&call.process(request)).map_err(|error| start_error(url, &error))?;
+    let stderr = child.stderr.take();
+    let mut body = CurlBody {
+        stdout: child.stdout.take().map(BufReader::new),
+        stderr: Some(std::thread::spawn(move || {
+            read_process_pipe(stderr, Some(MAX_STDERR_BYTES), "Standard error", None)
+        })),
+        child,
+        url: url.to_owned(),
+        max_bytes: request.max_bytes,
+        left: request.max_bytes,
+        pin: call.pin,
+    };
+    let head = match body.read_head() {
+        Ok(Some(head)) => head,
+        Ok(None) => {
+            body.finish()?;
+            return Err(http_error(url, "curl did not report the response status"));
+        }
+        Err(error) => return Err(start_error(url, &error)),
+    };
+    let location = head
+        .redirect
+        .filter(|_| (300..400).contains(&head.status))
+        .and_then(|target| resolve_redirect(url, &target))
+        .map(crate::shared::text_owned);
+    let response = FetchResponse {
+        status: head.status,
+        body: Vec::new(),
+        content_type: head.content_type,
+        final_url: crate::shared::text_from(url),
+        location,
+    };
+    Ok((response, Box::new(body)))
+}
+
+struct CurlBody {
+    child: Child,
+    stdout: Option<BufReader<ChildStdout>>,
+    stderr: Option<std::thread::JoinHandle<io::Result<Vec<u8>>>>,
+    url: String,
+    max_bytes: u64,
+    left: u64,
+    pin: Option<Pin>,
+}
+
+impl CurlBody {
+    /// Reads the headers of the final response, after each `1xx` response.
+    fn read_head(&mut self) -> io::Result<Option<Metadata>> {
+        let Some(stdout) = &mut self.stdout else {
+            return Ok(None);
+        };
+        let mut lines = stdout.take(MAX_HEAD_BYTES);
+        let mut head = Metadata::default();
+        loop {
+            let mut line = Vec::new();
+            if lines.read_until(b'\n', &mut line)? == 0 {
+                return Ok(None);
+            }
+            let line = String::from_utf8_lossy(&line);
+            let line = line.trim_end();
+            if line.is_empty() {
+                if !(100..200).contains(&head.status) {
+                    return Ok(Some(head));
+                }
+                head = Metadata::default();
+            } else if head.status == 0 {
+                let status = line.split(' ').nth(1).and_then(|code| code.parse().ok());
+                head.status = status.ok_or(io::ErrorKind::InvalidData)?;
+            } else if let Some((name, value)) = line.split_once(':') {
+                let value = Some(crate::shared::text_from(value.trim()));
+                if name.eq_ignore_ascii_case("content-type") {
+                    head.content_type = value;
+                } else if name.eq_ignore_ascii_case("location") {
+                    head.redirect = value;
+                }
+            }
+        }
+    }
+
+    fn finish(&mut self) -> Result<()> {
+        self.stdout = None;
+        let Some(stderr) = self.stderr.take() else {
+            return Ok(());
+        };
+        let ended = self.child.wait().and_then(|status| {
+            let stderr = stderr.join().map_err(|_| io::ErrorKind::Other)??;
+            Ok((exit_code(status), stderr))
+        });
+        let (code, stderr) = ended.map_err(|error| start_error(&self.url, &error))?;
+        check_transfer(&self.url, self.max_bytes, self.pin.as_ref(), code, &stderr).map(drop)
+    }
+}
+
+impl Read for CurlBody {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let Some(stdout) = self.stdout.as_mut().filter(|_| !buf.is_empty()) else {
+            return Ok(0);
+        };
+        let count = stdout.read(buf)?;
+        if count == 0 {
+            self.finish().map_err(io::Error::other)?;
+        }
+        self.left = self
+            .left
+            .checked_sub(count as u64)
+            .ok_or_else(|| io::Error::other(too_large(&self.url, self.max_bytes)))?;
+        Ok(count)
+    }
+}
+
+impl Drop for CurlBody {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::{TcpListener, TcpStream};
+
+    use super::*;
+    use crate::context::ConfiguredNativeHost;
+
+    fn curl_is_available() -> bool {
+        std::process::Command::new("curl")
+            .arg("--version")
+            .output()
+            .is_ok_and(|output| output.status.success())
+    }
+
+    /// Answers one request with the parts of `send`, which gets the connection
+    /// after the request head.
+    fn serve_one(send: impl FnOnce(&TcpStream) -> std::io::Result<()> + Send + 'static) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/file", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let head = BufReader::new(&stream)
+                .lines()
+                .map_while(std::io::Result::ok);
+            head.take_while(|line| !line.is_empty()).for_each(drop);
+            let _ = send(&stream);
+        });
+        url
+    }
+
+    #[test]
+    fn a_streamed_fetch_gives_the_body_before_the_transfer_ends() {
+        if !curl_is_available() {
+            return;
+        }
+        let (go_on, wait) = std::sync::mpsc::channel::<()>();
+        let url = serve_one(move |mut stream| {
+            stream.write_all(b"HTTP/1.1 103 Early Hints\r\nLink: x\r\n\r\n")?;
+            stream.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: a/b\r\nContent-Length: 10\r\n\r\nfirst",
+            )?;
+            let _ = wait.recv_timeout(std::time::Duration::from_secs(20));
+            stream.write_all(b" last")
+        });
+        let mut host = ConfiguredNativeHost::new(NetworkPolicy::Enabled);
+        let (response, mut body) = host.fetch_stream(&FetchRequest::new(&url, &[])).unwrap();
+        assert_eq!((response.status, response.body.len()), (200, 0));
+        assert_eq!(response.content_type.as_deref(), Some("a/b"));
+        let mut first = [0; 5];
+        body.read_exact(&mut first).unwrap();
+        assert_eq!(&first, b"first");
+        go_on.send(()).unwrap();
+        let mut rest = String::new();
+        body.read_to_string(&mut rest).unwrap();
+        assert_eq!(rest, " last");
+    }
+
+    #[test]
+    fn a_streamed_fetch_gives_the_status_and_fails_on_a_short_or_a_large_body() {
+        if !curl_is_available() {
+            return;
+        }
+        let mut host = ConfiguredNativeHost::new(NetworkPolicy::Enabled);
+        for (head, status, location) in [
+            (
+                "301 Moved\r\nLocation: ../ok",
+                301,
+                Some("http://127.0.0.1/ok"),
+            ),
+            ("404 Not Found\r\nLocation: /ok", 404, None),
+        ] {
+            let url = serve_one(move |mut stream| {
+                write!(stream, "HTTP/1.1 {head}\r\nContent-Length: 0\r\n\r\n")
+            });
+            let (response, _) = host.fetch_stream(&FetchRequest::new(&url, &[])).unwrap();
+            assert_eq!(response.status, status);
+            let port = url.split(['/', ':']).nth(4).unwrap();
+            let location = location.map(|to| to.replace("127.0.0.1", &format!("127.0.0.1:{port}")));
+            assert_eq!(response.location.as_deref(), location.as_deref());
+        }
+
+        let answers: [(&[u8], &str); 2] = [
+        (b"Content-Length: 900\r\n\r\nshort", "895"),
+        (
+            b"Transfer-Encoding: chunked\r\n\r\n20\r\n0123456789abcdef0123456789abcdef\r\n0\r\n\r\n",
+            "the response exceeds 20 bytes",
+        ),
+    ];
+        for ((answer, message), max_bytes) in answers.into_iter().zip([1000, 20]) {
+            let url = serve_one(move |mut stream| {
+                stream.write_all(b"HTTP/1.1 200 OK\r\n")?;
+                stream.write_all(answer)
+            });
+            let request = FetchRequest {
+                max_bytes,
+                ..FetchRequest::new(&url, &[])
+            };
+            let (_, mut body) = host.fetch_stream(&request).unwrap();
+            let error = body.read_to_end(&mut Vec::new()).unwrap_err();
+            assert!(error.to_string().contains(message), "{error}");
+        }
+
+        let refused = "http://127.0.0.1:1/";
+        assert!(host.fetch_stream(&FetchRequest::new(refused, &[])).is_err());
+        let mut offline = ConfiguredNativeHost::new(NetworkPolicy::Disabled);
+        assert!(
+            offline
+                .fetch_stream(&FetchRequest::new(refused, &[]))
+                .is_err()
+        );
+    }
 }

@@ -149,15 +149,14 @@ impl FsPackStore {
     ///
     /// # Errors
     ///
-    /// An error of the file system.
+    /// The folder is a symbolic link or not a folder, or an error of the
+    /// file system.
     pub fn installed_names(&self) -> io::Result<Vec<PackName>> {
-        let entries = match fs::read_dir(&self.dir) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(error) => return Err(error),
-        };
         let mut names = Vec::new();
-        for entry in entries {
+        if self.folder()?.is_none() {
+            return Ok(names);
+        }
+        for entry in fs::read_dir(&self.dir)? {
             if let Some(stem) = entry?
                 .file_name()
                 .to_str()
@@ -343,16 +342,28 @@ impl PackStore for FsPackStore {
     }
 }
 
+fn not_a_folder() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "the pack folder is a symbolic link or not a folder",
+    )
+}
+
 #[cfg(unix)]
 struct Folder(File);
 
 #[cfg(unix)]
 impl Folder {
     fn open(dir: &Path) -> io::Result<Folder> {
+        use nix::errno::Errno;
         use nix::fcntl::{OFlag, open};
         use nix::sys::stat::Mode;
         let flags = OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
-        Ok(Folder(File::from(open(dir, flags, Mode::empty())?)))
+        match open(dir, flags, Mode::empty()) {
+            Ok(folder) => Ok(Folder(File::from(folder))),
+            Err(Errno::ELOOP | Errno::ENOTDIR) => Err(not_a_folder()),
+            Err(error) => Err(error.into()),
+        }
     }
 
     fn create(&self, file_name: &str) -> io::Result<File> {
@@ -445,13 +456,7 @@ impl Folder {
     fn open(dir: &Path) -> io::Result<Folder> {
         let meta = fs::symlink_metadata(dir)?;
         if meta.file_type().is_symlink() || !meta.is_dir() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                weavon_ast::join_text!(
-                    dir.display(),
-                    ": the pack folder is a symbolic link or not a folder"
-                ),
-            ));
+            return Err(not_a_folder());
         }
         Ok(Folder(dir.to_path_buf()))
     }

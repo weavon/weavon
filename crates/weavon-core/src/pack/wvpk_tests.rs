@@ -7,8 +7,8 @@ use super::test_support::{
 };
 use super::wvpk::FRAME_LEN;
 use super::{
-    PACK_DOMAIN, PackBuilder, PackError, PackIndex, PackKind, PackLimits, READ_CHUNK, SigningKey,
-    verify_pack,
+    PACK_DOMAIN, PackBuilder, PackError, PackIndex, PackKind, PackLimits, PluginDescriptor,
+    READ_CHUNK, SigningKey, unverified_plugin_descriptor, verify_pack,
 };
 use crate::byte_source::{BoundedByteSource, ByteSource, SliceSource};
 use crate::revision::Sha256Digest;
@@ -119,6 +119,67 @@ fn a_read_after_the_check_finds_a_changed_file() {
     let shorter = &pack[..pack.len() - 1];
     let result = verified.read_file(&SliceSource(shorter), "a.txt", 64);
     assert!(matches!(result, Err(PackError::SizeMismatch { .. })));
+}
+
+#[test]
+fn a_copy_of_a_file_has_bounded_writes_and_the_checks_of_a_read() {
+    struct Pieces(Vec<u8>, usize);
+    impl std::io::Write for Pieces {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.extend_from_slice(bytes);
+            self.1 = self.1.max(bytes.len());
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let big: Vec<u8> = (0..3 * READ_CHUNK + 7).map(|at| at as u8).collect();
+    let mut pack = data_pack("fonts", &[("a.txt", b"alpha"), ("big.bin", &big)]);
+    let verified = check(&pack).unwrap();
+    let copy = |pack: &[u8], path: &str| {
+        let mut out = Pieces(Vec::new(), 0);
+        verified
+            .copy_file(&SliceSource(pack), path, &mut out)
+            .map(|()| out)
+    };
+    let copied = copy(&pack, "big.bin").unwrap();
+    assert_eq!((copied.0 == big, copied.1), (true, READ_CHUNK));
+    assert!(matches!(
+        copy(&pack, "none").err(),
+        Some(PackError::NoSuchFile(_))
+    ));
+    assert!(matches!(
+        copy(&pack[1..], "a.txt").err(),
+        Some(PackError::SizeMismatch { .. })
+    ));
+    *pack.last_mut().unwrap() ^= 1;
+    assert!(matches!(
+        copy(&pack, "big.bin").err(),
+        Some(PackError::FileHashMismatch(_))
+    ));
+}
+
+#[test]
+fn the_unverified_descriptor_names_the_formats_of_a_changed_pack() {
+    let json = br#"{"abi":"weavon-plugin-1","output":"pandoc-json","formats":[{"name":"a","extensions":["b"],"module":"a.wasm"}]}"#;
+    let limits = PackLimits::default();
+    let read = |pack: &[u8]| unverified_plugin_descriptor(&SliceSource(pack), &limits);
+    let mut pack = data_pack("fonts", &[("plugin.json", json), ("a.wasm", b"module")]);
+    *pack.last_mut().unwrap() ^= 1;
+    assert!(check(&pack).is_err());
+    assert_eq!(read(&pack).unwrap().formats()[0].extensions(), ["b"]);
+
+    let large = vec![b' '; PluginDescriptor::MAX_BYTES + 1];
+    for bad in [
+        data_pack("fonts", &[("a.txt", b"alpha")]),
+        data_pack("fonts", &[("plugin.json", &large)]),
+        pack[..pack.len() - json.len()].to_vec(),
+        pack[..20].to_vec(),
+        Vec::new(),
+    ] {
+        assert!(read(&bad).is_err());
+    }
 }
 
 #[test]

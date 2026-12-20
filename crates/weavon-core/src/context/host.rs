@@ -362,6 +362,24 @@ pub trait Host: Send {
         self.fetch(request)
     }
 
+    /// Sends one request, and gives the response with an empty
+    /// [`FetchResponse::body`] and the body as a stream. So a large download
+    /// needs no memory for its body. The host follows no redirect.
+    ///
+    /// The stream ends with an error when the transfer fails or when the body
+    /// has more than [`FetchRequest::max_bytes`] bytes, so an end of the
+    /// stream with no error is the end of the full body.
+    ///
+    /// The default calls [`Host::fetch`], which holds the full body.
+    fn fetch_stream(
+        &mut self,
+        request: &FetchRequest<'_>,
+    ) -> Result<(FetchResponse, Box<dyn io::Read>)> {
+        let mut response = self.fetch(&request.no_redirects())?;
+        let body = std::mem::take(&mut response.body);
+        Ok((response, Box::new(io::Cursor::new(body))))
+    }
+
     /// Returns the current time.
     fn current_time(&mut self) -> Timestamp {
         Timestamp::default()

@@ -19,10 +19,7 @@ use super::files::{
     copy_real_file, is_plain_file_name, list_real_directory, map_windows_open_error,
     read_real_file_limited, real_path_kind, write_real_media_file,
 };
-use super::net::{
-    NetworkGuard, check_native_url_guard, curl_fetch_once, effective_address_policy,
-    follow_redirects, http_error, http_scheme,
-};
+use super::net::{NetworkGuard, http_error, native_fetch, native_fetch_stream};
 use super::{
     Accounts, EntryAccess, FetchRequest, FetchResponse, Host, PathKind, PathTimes, ProcessOutput,
     ProcessRequest, StandardStream, Timestamp,
@@ -161,31 +158,6 @@ impl NetworkPolicy {
             NetworkPolicy::Enabled
         }
     }
-}
-
-/// Fetches `request` through `curl` when `network` permits it, enforcing
-/// `guard` on every hop and following each redirect in Rust.
-fn native_fetch(
-    network: NetworkPolicy,
-    guard: &NetworkGuard,
-    request: &FetchRequest<'_>,
-    idle_timeout: Option<std::time::Duration>,
-) -> Result<FetchResponse> {
-    if network == NetworkPolicy::Disabled {
-        return Err(http_error(request.url, "network access is not available"));
-    }
-    follow_redirects(
-        request,
-        |hop| {
-            let addresses = effective_address_policy(guard, hop.addresses, hop.url);
-            let guarded = hop.with_addresses(addresses);
-            curl_fetch_once(&mut NativeHost, &guarded, idle_timeout)
-        },
-        |url| match http_scheme(url) {
-            Some(_) => check_native_url_guard(guard, url),
-            None => Err(http_error(url, "only http and https URLs can be fetched")),
-        },
-    )
 }
 
 /// Returns the processor time of the process, from the clock
@@ -577,16 +549,11 @@ pub(super) fn check_environment_change(name: &str, value: Option<&str>) -> io::R
     Ok(())
 }
 
-fn run_process_inner(
-    request: &ProcessRequest<'_>,
-    deadline: Option<std::time::Instant>,
-    cancel: Option<&crate::CancelToken>,
-    idle_timeout: Option<std::time::Duration>,
-) -> io::Result<ProcessOutput> {
+/// Starts the program of `request` with a pipe for each standard stream,
+/// and writes `request.input` to its standard input on a detached thread.
+pub(super) fn start_process(request: &ProcessRequest<'_>) -> io::Result<std::process::Child> {
     use std::io::Write;
     use std::process::{Command, Stdio};
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
     let mut command = Command::new(request.program);
     command
@@ -606,6 +573,25 @@ fn run_process_inner(
             None => command.env_remove(name),
         };
     }
+    let mut child = command.spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let input = request.input.to_vec();
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(&input);
+        });
+    }
+    Ok(child)
+}
+
+fn run_process_inner(
+    request: &ProcessRequest<'_>,
+    deadline: Option<std::time::Instant>,
+    cancel: Option<&crate::CancelToken>,
+    idle_timeout: Option<std::time::Duration>,
+) -> io::Result<ProcessOutput> {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
     let started = std::time::Instant::now();
     let last_activity_ms = Arc::new(AtomicU64::new(0));
     let check_abort = |stdout_done: bool| -> io::Result<()> {
@@ -638,13 +624,7 @@ fn run_process_inner(
         Ok(())
     };
     check_abort(false)?;
-    let mut child = command.spawn()?;
-    if let Some(mut stdin) = child.stdin.take() {
-        let input = request.input.to_vec();
-        std::thread::spawn(move || {
-            let _ = stdin.write_all(&input);
-        });
-    }
+    let mut child = start_process(request)?;
     let (ready, done) = std::sync::mpsc::channel();
     spawn_pipe_reader(
         0,
@@ -744,7 +724,7 @@ fn spawn_pipe_reader(
 
 /// Reads a pipe of a child process in chunks, enforcing an optional byte limit
 /// and updating `activity` on each received chunk.
-fn read_process_pipe(
+pub(super) fn read_process_pipe(
     pipe: Option<impl io::Read>,
     limit: Option<u64>,
     name: &str,
@@ -838,6 +818,13 @@ impl ConfiguredNativeHost {
     ) -> Result<FetchResponse> {
         native_fetch(self.network, &NetworkGuard::AllowAny, request, idle_timeout)
     }
+
+    fn fetch_one_stream(
+        &self,
+        request: &FetchRequest<'_>,
+    ) -> Result<(FetchResponse, Box<dyn io::Read>)> {
+        native_fetch_stream(self.network, &NetworkGuard::AllowAny, request)
+    }
 }
 
 /// A [`ConfiguredNativeHost`] that checks each fetch hop against a
@@ -877,6 +864,13 @@ impl GuardedNativeHost {
     ) -> Result<FetchResponse> {
         native_fetch(self.network, &self.guard, request, idle_timeout)
     }
+
+    fn fetch_one_stream(
+        &self,
+        request: &FetchRequest<'_>,
+    ) -> Result<(FetchResponse, Box<dyn io::Read>)> {
+        native_fetch_stream(self.network, &self.guard, request)
+    }
 }
 
 /// Implements each listed method of [`Host`] with the method of
@@ -913,6 +907,13 @@ macro_rules! configured_native_host {
                 idle_timeout: Option<std::time::Duration>,
             ) -> Result<FetchResponse> {
                 self.fetch_hops(request, idle_timeout)
+            }
+
+            fn fetch_stream(
+                &mut self,
+                request: &FetchRequest<'_>,
+            ) -> Result<(FetchResponse, Box<dyn io::Read>)> {
+                self.fetch_one_stream(request)
             }
 
             fn fetch_url(
