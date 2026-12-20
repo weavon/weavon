@@ -352,7 +352,7 @@ fn read_document(
     if let Some(failure) = ocr.failure {
         return Err(failure);
     }
-    if ocr.skipped > 0 {
+    if ocr.skipped > 0 && !json {
         let plural = if ocr.skipped == 1 { "" } else { "s" };
         note(&format!(
             "Warning: --ocr-max-pages={max_pages} skipped OCR on {} scanned page{plural}.",

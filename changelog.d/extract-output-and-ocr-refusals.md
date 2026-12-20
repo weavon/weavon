@@ -7,3 +7,4 @@
 ### Changed
 
 - With `--json`, `weavon extract` gives the error `E_OCR_PACK_REFUSED` with the reason when the installed OCR pack or its folder does not pass the checks, and `E_OCR_FAILED` when the OCR program fails on a page. Standard error holds only that JSON object. Before, both cases gave `E_OCR_PACK_MISSING`, and a failed OCR program also wrote a text warning first. `E_OCR_PACK_MISSING` now means only that no OCR pack is installed.
+- With `--json`, `weavon extract --ocr-max-pages` writes no text warning to standard error for the scanned pages that it skips. `--format=json` still lists each skipped page in `diagnostics`.
