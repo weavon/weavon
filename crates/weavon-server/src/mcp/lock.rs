@@ -136,6 +136,27 @@ mod tests {
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn a_read_only_lock_file_gives_a_write_error() {
+        let folder = temp_root("lock-read-only");
+        let file = folder.join(LOCK_FILE);
+        std::fs::write(&file, "").unwrap();
+        let writable = std::fs::metadata(&file).unwrap().permissions();
+        let mut read_only = writable.clone();
+        read_only.set_readonly(true);
+        std::fs::set_permissions(&file, read_only).unwrap();
+        let mut cx = Context::pure();
+        cx.set_deadline(Some(Instant::now() + Duration::from_secs(30)));
+        let refused = FolderLock::take(&folder, "a.md", &cx).err().unwrap();
+        assert!(
+            format!("{refused:?}").contains("permission denied"),
+            "{refused:?}"
+        );
+        std::fs::set_permissions(&file, writable).unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_folder_that_does_not_open_gets_a_lock_file() {

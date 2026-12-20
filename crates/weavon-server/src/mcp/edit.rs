@@ -261,7 +261,9 @@ impl McpServer {
                 std::fs::hard_link(from, to)
             }),
             Destination::Source { expected } => {
-                self.replace_if_unchanged(path, expected, &temporary, target, cx)
+                self.replace_if_unchanged(path, expected, &temporary, target, cx, |from, to| {
+                    std::fs::rename(from, to)
+                })
             }
         });
         if published.is_err() {
@@ -277,6 +279,7 @@ impl McpServer {
         temporary: &Path,
         target: &Target,
         cx: &mut Context,
+        rename: fn(&Path, &Path) -> io::Result<()>,
     ) -> Result<(), ToolError> {
         let shown = target.shown.as_str();
         let folder = target.path.parent().unwrap_or(Path::new("."));
@@ -285,7 +288,7 @@ impl McpServer {
         if current != *expected {
             return Err(stale(path, expected, &current));
         }
-        std::fs::rename(temporary, &target.path).map_err(|error| write_error(shown, error.kind()))
+        rename(temporary, &target.path).map_err(|error| write_error(shown, error.kind()))
     }
 }
 
@@ -793,6 +796,49 @@ mod tests {
             );
         }
         assert_eq!(names(&root), ["a.md"]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_replacement_of_a_busy_file_waits_and_keeps_a_later_change() {
+        type Rename = fn(&Path, &Path) -> io::Result<()>;
+        let root = temp_root("edit-busy");
+        let (file, staged) = (root.join("a.md"), root.join("staged"));
+        let server = writer(&root);
+        let mut cx = server.context(None, crate::mcp::tools::find("edit").unwrap());
+        let busy_once: Rename = |from, to| {
+            if std::fs::remove_file(to.with_file_name("busy")).is_ok() {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            std::fs::rename(from, to)
+        };
+        let changed_while_busy: Rename = |_, to| {
+            std::fs::write(to, "changed")?;
+            Err(io::ErrorKind::PermissionDenied.into())
+        };
+        let always_busy: Rename = |_, _| Err(io::ErrorKind::PermissionDenied.into());
+        for (rename, refusal, text) in [
+            (busy_once, None, "new"),
+            (changed_while_busy, Some("E_ADDRESS_STALE"), "changed"),
+            (always_busy, Some("permission denied"), TEXT),
+        ] {
+            std::fs::write(&file, TEXT).unwrap();
+            std::fs::write(&staged, "new").unwrap();
+            std::fs::write(root.join("busy"), "").unwrap();
+            let target = Target {
+                path: file.clone(),
+                shown: "a.md".to_owned(),
+                permissions: std::fs::metadata(&file).unwrap().permissions(),
+            };
+            let expected = Sha256Digest::of(TEXT.as_bytes());
+            let replaced =
+                server.replace_if_unchanged("a.md", &expected, &staged, &target, &mut cx, rename);
+            match refusal {
+                None => assert!(replaced.is_ok(), "{replaced:?}"),
+                Some(reason) => assert!(format!("{replaced:?}").contains(reason), "{replaced:?}"),
+            }
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        }
         std::fs::remove_dir_all(&root).unwrap();
     }
 
