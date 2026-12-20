@@ -634,6 +634,20 @@ class InstallShTest(unittest.TestCase):
                 self.assertEqual(zshrc.read_text(), "")
                 zshrc.unlink()
 
+    def test_a_relative_folder_needs_a_current_folder(self):
+        write_release(self.release, UNIX_TARGET)
+        gone = self.temp / "gone"
+        for name in ("sh", "bash", "dash"):
+            if shutil.which(name):
+                with self.subTest(shell=name):
+                    gone.mkdir()
+                    result = subprocess.run(
+                        [name, "-c", 'cd "$1" && rmdir "$1" && exec env -u PWD "$2" "$3" --uninstall --dir ./x', name, gone, name, INSTALL_SH],
+                        env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(self.home)},
+                        capture_output=True, text=True, check=False, timeout=30)
+                    self.assertEqual(result.returncode, 1, result.stdout)
+                    self.assertIn("the current folder does not exist", result.stderr)
+
     def test_help_and_bad_options(self):
         result = subprocess.run(["sh", str(INSTALL_SH), "--help"], capture_output=True,
                                 text=True, check=False)

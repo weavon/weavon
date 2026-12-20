@@ -126,13 +126,22 @@ done
 
 nl=$(printf '\n_')
 nl=${nl%_}
+cr=$(printf '\r')
 # shellcheck disable=SC2088
 case "$install_dir" in
-  *"$nl"*) fail "the install folder must not hold a line break." ;;
+  /*) ;;
   "~" | "~/"*)
     [ -n "${HOME:-}" ] || fail "no install folder. Set HOME or use --dir DIR."
     install_dir="$HOME${install_dir#"~"}"
     ;;
+  *)
+    [ -n "${PWD:-}" ] || fail "the current folder does not exist. Use an absolute folder with --dir DIR."
+    install_dir="$PWD/${install_dir#./}"
+    install_dir="${install_dir%/.}"
+    ;;
+esac
+case "$install_dir" in
+  *"$nl"* | *"$cr"*) fail "the install folder must not hold a line break." ;;
 esac
 
 has() {
@@ -185,13 +194,32 @@ wget_download() {
   fi
 }
 
+# With `--retry`, curl 8.14.1 of macOS exits 0 after a failure that it does not
+# retry, such as HTTP 404, so this loop does the retries.
+curl_download() {
+  for delay in 1 2 4 ""; do
+    status=0
+    http_code=$(curl -fsSL -w '%{http_code}' "$@") || status=$?
+    case "$status:$http_code" in
+      28:* | 22:408 | 22:429 | 22:50[0234]) ;;
+      *) return "$status" ;;
+    esac
+    [ -z "$delay" ] || sleep "$delay"
+  done
+  return "$status"
+}
+
 # Writes the body of URL $1 to the file $2.
 download() {
   if has curl; then
     case "$1" in
-      https://*) curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$2" "$1" ;;
-      *) curl -fsSL --retry 3 -o "$2" "$1" ;;
-    esac
+      https://*) curl_download --proto '=https' --tlsv1.2 -o "$2" "$1" ;;
+      *) curl_download -o "$2" "$1" ;;
+    esac || return
+    if [ ! -s "$2" ]; then
+      printf '%s\n' "$1 is empty." >&2
+      return 1
+    fi
   elif has wget; then
     wget_download "$1" "$2"
   else
