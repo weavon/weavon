@@ -337,7 +337,7 @@ pub(super) fn convert_with_cache(
         &mut doc,
         &include_deps,
         &reader_options,
-        envelope_facts.and_then(Option::as_mut),
+        envelope_facts.as_deref_mut().and_then(Option::as_mut),
         context,
     )?;
     tracks::select(&mut doc, &settings.native.map)?;
@@ -353,6 +353,7 @@ pub(super) fn convert_with_cache(
         &mut reader_options,
         &setup.writer_options,
         has_lua_filter,
+        envelope_facts.and_then(Option::as_mut),
         context,
     )?;
     let stream_json = can_stream_json

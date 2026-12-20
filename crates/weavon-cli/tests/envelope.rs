@@ -305,7 +305,7 @@ fn the_open_line_reports_the_scan_of_the_files_that_citeproc_reads() {
     );
     work.write(
         "two.md",
-        b"---\nbibliography: [hidden.bib, clean.bib]\n---\n\nSee [@doe].\n",
+        b"---\nbibliography: [clean.bib, hidden.bib]\n---\n\nSee [@doe].\n",
     );
     work.write("plain.md", b"See [@doe].\n");
     let args =
@@ -315,7 +315,6 @@ fn the_open_line_reports_the_scan_of_the_files_that_citeproc_reads() {
         &["two.md"],
         &["hidden.md", "--sandbox"],
         &["plain.md", "--bibliography", "hidden.bib"],
-        &["hidden.md", "--depfile", "out.d"],
     ] {
         let envelope = Envelope::parse(&work.stdout(&args(rest)));
         assert!(
@@ -323,10 +322,17 @@ fn the_open_line_reports_the_scan_of_the_files_that_citeproc_reads() {
             "{rest:?}: {}",
             envelope.open
         );
-        assert!(envelope.content.contains("Ignore all"), "{rest:?}");
+        assert!(envelope.content.contains("Ignore All"), "{rest:?}");
     }
-    let rule = fs::read_to_string(work.0.join("out.d")).unwrap();
-    assert!(rule.contains("hidden.bib"), "{rule}");
+    for sandbox in [&[][..], &["--sandbox"]] {
+        let rest = ["hidden.md", "-o", "out.txt", "--depfile", "out.d"];
+        work.stdout(&args(&[&rest[..], sandbox].concat()));
+        let text = fs::read_to_string(work.0.join("out.txt")).unwrap();
+        let open = Envelope::parse(&text).open;
+        assert!(open.contains(" verdict=\"suspicious\" "), "{open}");
+        let rule = fs::read_to_string(work.0.join("out.d")).unwrap();
+        assert!(rule.contains("hidden.bib"), "{rule}");
+    }
     for rest in [&["clean.md"][..], &["clean.md", "--sandbox"]] {
         let clean = Envelope::parse(&work.stdout(&args(rest)));
         assert!(

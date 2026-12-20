@@ -14,6 +14,7 @@ use weavon::{
 use weavon_yaml::{Entrance, Kind, Limits, Node, ResolveOptions, Value};
 
 use super::resources::{data_file, data_path, find_resource, resource_candidates};
+use crate::envelope::{Facts, scan_reads};
 use crate::node::NodeExt;
 use crate::settings::Settings;
 
@@ -485,6 +486,7 @@ pub(super) fn run_citeproc(
     settings: &Settings,
     reader_options: &ReaderOptions,
     from: &str,
+    facts: Option<&mut Facts>,
     context: &mut Context,
 ) -> Result<()> {
     let options = metadata_options(reader_options, from);
@@ -497,31 +499,40 @@ pub(super) fn run_citeproc(
         abbrev_name.as_deref(),
         context,
         |context, hooks| {
-            if context.state.verbosity != Verbosity::Info {
-                return weavon_citeproc::filter::process_citations(
-                    context,
-                    abbrev_guard.doc,
-                    hooks,
-                );
-            }
-
-            context.report(LogMessage::RunningFilter("citeproc".into_text()));
-            let started = context.host().current_time();
-            report_citeproc_style(abbrev_guard.doc, settings, context);
-            weavon_citeproc::filter::process_citations(context, abbrev_guard.doc, hooks)?;
-            let elapsed = context.host().current_time();
-            let nanoseconds = (i128::from(elapsed.unix_seconds) - i128::from(started.unix_seconds))
-                * 1_000_000_000
-                + i128::from(elapsed.nanoseconds)
-                - i128::from(started.nanoseconds);
-            let milliseconds = u64::try_from(nanoseconds.max(0) / 1_000_000).unwrap_or(u64::MAX);
-            context.report(LogMessage::FilterCompleted(
-                "citeproc".into_text(),
-                milliseconds,
-            ));
-            Ok(())
+            let mut hooks = Some(hooks);
+            scan_reads(facts, context, &mut |context| match hooks.take() {
+                Some(hooks) => process_citations(abbrev_guard.doc, settings, hooks, context),
+                None => Ok(()),
+            })
         },
     )
+}
+
+fn process_citations(
+    doc: &mut Pandoc,
+    settings: &Settings,
+    hooks: weavon_citeproc::filter::Hooks<'_>,
+    context: &mut Context,
+) -> Result<()> {
+    if context.state.verbosity != Verbosity::Info {
+        return weavon_citeproc::filter::process_citations(context, doc, hooks);
+    }
+
+    context.report(LogMessage::RunningFilter("citeproc".into_text()));
+    let started = context.host().current_time();
+    report_citeproc_style(doc, settings, context);
+    weavon_citeproc::filter::process_citations(context, doc, hooks)?;
+    let elapsed = context.host().current_time();
+    let nanoseconds = (i128::from(elapsed.unix_seconds) - i128::from(started.unix_seconds))
+        * 1_000_000_000
+        + i128::from(elapsed.nanoseconds)
+        - i128::from(started.nanoseconds);
+    let milliseconds = u64::try_from(nanoseconds.max(0) / 1_000_000).unwrap_or(u64::MAX);
+    context.report(LogMessage::FilterCompleted(
+        "citeproc".into_text(),
+        milliseconds,
+    ));
+    Ok(())
 }
 
 /// Temporarily appends `.json` to `citation-abbreviations` when its
