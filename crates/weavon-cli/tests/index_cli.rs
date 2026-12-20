@@ -572,6 +572,7 @@ mod with_index {
                 1,
                 "{args:?}"
             );
+            message.into_owned()
         };
         for output in [
             "fifo.json",
@@ -580,17 +581,27 @@ mod with_index {
             "linkdir/new/out.json",
             "newdot/.",
         ] {
-            refused(&["extract", "a.txt", "--schema", "s.json", "-o", output]);
-            refused(&["inspect", "docs", "--citations", "-o", output]);
+            for args in [
+                &["extract", "a.txt", "--schema", "s.json", "-o", output][..],
+                &["inspect", "docs", "--citations", "-o", output],
+            ] {
+                let message = refused(args);
+                assert!(message.contains("-o takes a new file"), "{message}");
+            }
         }
+        let vault_refused = |args: &[&str]| {
+            let message = refused(args);
+            assert!(message.contains("The vault needs a new file"), "{message}");
+            assert!(!message.contains("-o takes"), "{message}");
+        };
         refused(&["build", "docs", "--to", "vault", "--output-dir", "linkdir"]);
         let page = work.0.join("v1/index.html");
         fs::remove_file(&page).unwrap();
         symlink("../target.txt", &page).unwrap();
-        refused(&["build", "docs", "--to", "vault", "--output-dir", "v1"]);
+        vault_refused(&["build", "docs", "--to", "vault", "--output-dir", "v1"]);
         fs::remove_file(&page).unwrap();
         nix::unistd::mkfifo(&page, nix::sys::stat::Mode::S_IRWXU).unwrap();
-        refused(&["build", "docs", "--to", "vault", "--output-dir", "v1"]);
+        vault_refused(&["build", "docs", "--to", "vault", "--output-dir", "v1"]);
         assert!(!work.0.join("newdot").exists());
     }
 
