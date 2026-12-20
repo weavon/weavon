@@ -25,7 +25,6 @@ pub struct Depfile {
 struct Record {
     reads: BTreeSet<String>,
     named_fonts: HashSet<String>,
-    /// The bytes of each read file, when the caller asks for them.
     contents: Option<BTreeMap<String, Vec<u8>>>,
 }
 
@@ -45,7 +44,6 @@ impl Depfile {
         }
     }
 
-    /// A record of the files that also keeps the bytes of each file.
     pub(crate) fn with_contents() -> Self {
         let depfile = Self::new(String::new());
         depfile.lock().contents = Some(BTreeMap::new());

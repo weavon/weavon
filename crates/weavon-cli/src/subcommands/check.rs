@@ -143,7 +143,6 @@ impl Report {
         Ok(i32::from(fail_on.fails(self)))
     }
 
-    /// Writes the findings and the loss report as the fields of one object.
     fn fields(&self, out: &mut JsonWriter) {
         let findings = self
             .diagnostics
@@ -157,9 +156,8 @@ impl Report {
     }
 }
 
-/// Adds the run of the SARIF document `audit` to the document `findings`. The
-/// run of the audit gets its own category, because code scanning refuses two
-/// runs of one tool with the same category.
+/// Code scanning refuses two runs of one tool with the same category, so the
+/// run of the audit gets its own category.
 fn both_runs(findings: &str, audit: &str) -> String {
     let first = findings.trim_end().strip_suffix("]}").unwrap_or(findings);
     let (_, second) = audit.split_once("\"runs\":[{").unwrap_or_default();

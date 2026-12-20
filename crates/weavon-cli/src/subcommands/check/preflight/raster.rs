@@ -248,8 +248,8 @@ fn border(image: &mut Rgba8, f: &Finding) {
 
 const MAX_SHEET: u64 = 64 << 20;
 
-/// Returns the scale of a sheet whose cells fit a page of `width` by `height`
-/// points.
+/// Returns the number that divides the size of each page of a sheet. Each
+/// cell has space for a page of `width` by `height` points.
 pub(super) fn sheet_scale(count: usize, (width, height): (f32, f32)) -> Result<u32> {
     let cols = (count as f64).sqrt().ceil();
     let cells = cols * (count as f64 / cols).ceil();

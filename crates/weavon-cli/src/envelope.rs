@@ -10,14 +10,12 @@ use weavon::{Context, Error, Result};
 
 use crate::convert::Depfile;
 
-/// The facts of the inputs of one run and of the files that they include.
 pub(crate) struct Facts {
     meta: EnvelopeMeta,
     files: HashSet<String>,
 }
 
 impl Facts {
-    /// Scans each input, in order.
     pub(crate) fn of_inputs<'a>(inputs: impl IntoIterator<Item = (&'a [u8], &'a str)>) -> Self {
         let mut facts = Facts {
             meta: EnvelopeMeta::unscanned(&[]),
@@ -57,8 +55,8 @@ impl Facts {
     }
 }
 
-/// Runs `convert`. With `facts`, it also scans each file that `convert` reads,
-/// because the text of such a file goes into the document.
+/// The text of a file that `convert` reads can go into the document, so the
+/// facts also cover each such file.
 pub(crate) fn scan_reads<T>(
     facts: Option<&mut Facts>,
     context: &mut Context,
