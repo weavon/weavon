@@ -108,15 +108,17 @@ fn decode_utf16_bytes(bytes: &[u8], little_endian: bool) -> Option<String> {
     Some(out)
 }
 
+/// The Open Packaging Conventions ignore the letter case of a part name.
 const OMITTED_KINDS: &str = "\
 headers|header|word/header
 footers|footer|word/footer
-custom_xml|custom XML part|customXml/
+custom_xml|custom XML part|customxml/
 charts|chart part|word/charts/
 smartart|SmartArt part|word/diagrams/
-macros|macro part|word/vba
+macros|macro part|word/vba|word/activex/
 embedded_files|embedded file|word/embeddings/
-svg_images|SVG image|word/media/";
+svg_images|SVG image|word/media/
+thumbnails|thumbnail|docprops/thumbnail.";
 
 pub(super) struct OmittedKind {
     pub(super) key: &'static str,
@@ -135,26 +137,27 @@ pub(super) struct OmittedParts {
 impl OmittedParts {
     pub(super) fn of(bytes: &[u8], context: &Context) -> Result<Self> {
         let archive = Archive::open(bytes, ArchiveLimits::from_limits(&context.limits)).ok();
-        let names = archive
+        let names: Vec<String> = archive
             .as_ref()
             .map(Archive::entry_names)
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .into_iter()
+            .map(str::to_ascii_lowercase)
+            .filter(|part| !part.ends_with('/') && !part.contains("/_rels/"))
+            .collect();
+        let media: HashSet<String> = (context.media.iter())
+            .map(|(name, _)| weavon_data::concat2("word/", &name.to_ascii_lowercase()))
+            .collect();
         let mut kinds = Vec::new();
         for line in OMITTED_KINDS.lines() {
             let mut fields = line.split('|');
-            let (Some(key), Some(name), Some(start)) =
-                (fields.next(), fields.next(), fields.next())
-            else {
+            let (Some(key), Some(name)) = (fields.next(), fields.next()) else {
                 continue;
             };
-            let omits = |part: &&&str| {
-                part.starts_with(start)
-                    && !part.ends_with('/')
-                    && !part.contains("/_rels/")
-                    && (key != "svg_images"
-                        || part.to_ascii_lowercase().ends_with(".svg")
-                            && (part.strip_prefix("word/"))
-                                .is_some_and(|path| context.media.get(path).is_none()))
+            let starts: Vec<&str> = fields.collect();
+            let omits = |part: &&String| {
+                starts.iter().any(|start| part.starts_with(start))
+                    && (key != "svg_images" || part.ends_with(".svg") && !media.contains(*part))
             };
             let count = names.iter().filter(omits).count();
             kinds.push(OmittedKind { key, name, count });

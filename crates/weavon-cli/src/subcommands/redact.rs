@@ -609,22 +609,27 @@ fn unchecked_images(media: &weavon::MediaBag) -> usize {
 }
 
 fn warn_about_images(unchecked: usize, skipped: usize) {
-    for (before, count, after) in [
-        (
-            "Warning: redact cannot check ",
-            unchecked,
-            " image(s). An image that is not JPEG, PNG, GIF or SVG can keep text and metadata.",
-        ),
-        (
-            "Warning: Omitted ",
-            skipped,
-            " malformed images during redaction.",
-        ),
-    ] {
-        if count != 0 {
-            note(&weavon_data::concat3(before, &count.to_string(), after));
-        }
+    if unchecked != 0 {
+        note(&weavon_data::concat2(
+            "Warning: ",
+            &unchecked_warning(unchecked),
+        ));
     }
+    if skipped != 0 {
+        note(&weavon_data::concat3(
+            "Warning: Omitted ",
+            &skipped.to_string(),
+            " malformed images during redaction.",
+        ));
+    }
+}
+
+fn unchecked_warning(count: usize) -> String {
+    weavon_data::concat3(
+        "redact cannot check ",
+        &count.to_string(),
+        " image(s). An image that is not JPEG, PNG, GIF or SVG can keep text and metadata.",
+    )
 }
 
 fn report_text(
@@ -654,8 +659,14 @@ fn report_text(
             w.field_usize("exif_images", report.exif_images);
             w.field_usize("other_scrubbed_images", report.other_scrubbed_images);
             w.field_usize("skipped_images", report.skipped_images);
-            if report.skipped_images != 0 {
-                w.field_str("warning", "Omitted malformed images during redaction.");
+            let skipped = "Omitted malformed images during redaction.";
+            let warnings = [
+                (report.skipped_images != 0).then(|| skipped.to_owned()),
+                (unchecked_images != 0).then(|| unchecked_warning(unchecked_images)),
+            ];
+            let warnings: Vec<String> = warnings.into_iter().flatten().collect();
+            if !warnings.is_empty() {
+                w.field_str("warning", &warnings.join(" "));
             }
             w.field_usize("unchecked_images", unchecked_images);
             w.field_usize("comments", report.comments);
@@ -664,7 +675,10 @@ fn report_text(
                     w.object(|w| {
                         for &OmittedKind { key, count, .. } in &parts.kinds {
                             if count > 0
-                                || !weavon::ast::is_name!(key, "charts" | "smartart" | "macros")
+                                || !weavon::ast::is_name!(
+                                    key,
+                                    "charts" | "smartart" | "macros" | "thumbnails"
+                                )
                             {
                                 w.field_usize(key, count);
                             }
