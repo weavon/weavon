@@ -885,8 +885,17 @@ fn docx_theme_colors_hide_text() {
         (color("auto", "accent1"), String::new()),
         (color("auto", "background1"), fill("auto", "text1")),
         (
-            color("auto", "background1") + &fill("auto", "accent1"),
+            color("auto", "background1") + &fill("4472C4", "accent1"),
             String::new(),
+        ),
+        (
+            "<w:color w:val=\"808080\" w:themeColor=\"background1\" w:themeShade=\"80\"/>"
+                .to_owned(),
+            String::new(),
+        ),
+        (
+            "<w:color w:val=\"7F7F7F\" w:themeColor=\"text1\" w:themeTint=\"80\"/>".to_owned(),
+            fill("auto", "text1"),
         ),
     ] {
         let report = report(&page(&run, &paragraph), None);
