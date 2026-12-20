@@ -279,8 +279,6 @@ fn a_supported_pattern_records_no_unsupported_feature() {
     assert_eq!(unsupported, []);
 }
 
-/// Returns `count` copies of a 10 by 10 rectangle with the paint `fill`, each
-/// at its own place, so each one needs its own PDF pattern.
 fn placed_rects(count: usize, fill: &str) -> String {
     (1..=count)
         .map(|n| {

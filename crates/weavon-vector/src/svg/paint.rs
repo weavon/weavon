@@ -124,8 +124,6 @@ impl SvgParser<'_> {
         Ok(self.count_pattern_items(paint, items))
     }
 
-    /// Adds the `items` of one use of `paint` to the total. Returns `None`
-    /// when the total is more than [`MAX_PATTERN_ITEMS`].
     fn count_pattern_items(&mut self, paint: Option<Paint>, items: usize) -> Option<Paint> {
         let total = self.pattern_items + items;
         if total > MAX_PATTERN_ITEMS {

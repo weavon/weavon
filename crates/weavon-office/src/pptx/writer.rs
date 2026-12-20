@@ -551,7 +551,6 @@ struct DocumentState<'a, 'b> {
     slide_paths: Vec<String>,
     heading_slides: Vec<(&'b str, usize)>,
     media_sources: Vec<(String, Media)>,
-    /// The paths of the SVG images that have no PNG copy.
     svg_without_png: Vec<String>,
     media_hashes: Vec<(String, Media)>,
     endnotes: Vec<&'b [Block]>,

@@ -694,8 +694,6 @@ fn crop_refuses_a_box_with_its_corners_in_the_wrong_order() {
     ]);
 }
 
-/// Returns `input.pdf` with an update that gives each page an empty content
-/// stream. The file still holds the first revision.
 #[cfg(feature = "pdf-edit")]
 fn emptied_pages(input: &[u8]) -> Vec<u8> {
     use weavon_cos::{Dict, IncrementalWriter, Object};

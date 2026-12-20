@@ -3,7 +3,6 @@ use super::*;
 /// Writes the text of an SVG image with the embedded fonts.
 pub(super) struct SvgText<'a> {
     pub(super) fonts: &'a mut Fonts,
-    /// Whether a pattern paints a text. The PDF shows this text in one color.
     pub(super) pattern: bool,
 }
 
