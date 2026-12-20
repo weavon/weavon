@@ -2,6 +2,21 @@
 
 pub(super) type ImageScrubber = fn(&[u8]) -> Option<Vec<u8>>;
 
+/// The JFIF header and the Adobe header set how a decoder shows the colors.
+fn sets_jpeg_colors(marker: u8, payload: &[u8]) -> bool {
+    match marker {
+        0xe0 => matches!(
+            payload.strip_prefix(b"JFIF\0"),
+            Some([1, _, 0..=2, _, _, _, _, 0, 0])
+        ),
+        0xee => matches!(
+            payload.strip_prefix(b"Adobe"),
+            Some([0, 100 | 101, 0 | 0x40 | 0x80 | 0xc0, 0, 0, 0, 0..=2])
+        ),
+        _ => false,
+    }
+}
+
 // Check marker framing up to the end of the primary JPEG image.
 // When `leaks` is `Some`, collects surviving metadata segment descriptions;
 // when `None`, validates framing and returns the stripped JPEG bytes.
@@ -81,9 +96,7 @@ fn scan_jpeg(bytes: &[u8], mut leaks: Option<&mut Vec<String>>) -> Option<Vec<u8
         }
         pos += size;
         let payload = segment.get(2..).unwrap_or(&[]);
-        let is_meta = matches!(marker, 0xe1 | 0xe3..=0xef | 0xfe)
-            || (marker == 0xe2 && !payload.starts_with(b"ICC_PROFILE\0"));
-        if is_meta {
+        if matches!(marker, 0xe0..=0xfe) && !sets_jpeg_colors(marker, payload) {
             if let Some(out) = leaks.as_deref_mut() {
                 if marker == 0xe1 {
                     let kind = if payload.starts_with(b"Exif\0") {
@@ -96,6 +109,8 @@ fn scan_jpeg(bytes: &[u8], mut leaks: Option<&mut Vec<String>>) -> Option<Vec<u8
                     out.push(kind.to_owned());
                 } else if marker == 0xfe {
                     out.push("JPEG COM comment segment".to_owned());
+                } else if marker >= 0xf0 {
+                    out.push("JPEG extension segment".to_owned());
                 } else {
                     out.push(weavon_ast::join_text!(
                         "JPEG APP",
@@ -112,6 +127,30 @@ fn scan_jpeg(bytes: &[u8], mut leaks: Option<&mut Vec<String>>) -> Option<Vec<u8
 }
 
 pub(super) const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+
+fn is_allowed_png_chunk(kind: &[u8], data: &[u8]) -> bool {
+    let size = data.len();
+    let numbers_hold_no_text = |numbers: &[u8]| {
+        numbers
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|number| number[0] == 0)
+    };
+    match kind {
+        b"IHDR" | b"IDAT" | b"IEND" | b"fdAT" => true,
+        b"PLTE" => size <= 768,
+        b"tRNS" => size <= 256,
+        b"bKGD" => size <= 6,
+        b"sBIT" | b"cICP" | b"sRGB" => size <= 4,
+        b"gAMA" => size == 4 && numbers_hold_no_text(data),
+        b"acTL" => size == 8 && numbers_hold_no_text(data),
+        b"pHYs" => size == 9 && numbers_hold_no_text(data),
+        b"cHRM" => size == 32 && numbers_hold_no_text(data),
+        b"fcTL" => size == 26 && data.get(..20).is_some_and(numbers_hold_no_text),
+        _ => false,
+    }
+}
 
 pub(super) fn strip_png(bytes: &[u8]) -> Option<Vec<u8>> {
     let mut remaining = bytes.strip_prefix(PNG_SIGNATURE)?;
@@ -135,7 +174,7 @@ pub(super) fn strip_png(bytes: &[u8]) -> Option<Vec<u8>> {
         first = false;
         has_image |= kind == b"IDAT";
         let (chunk, rest) = remaining.split_at_checked(end + 4)?;
-        if !matches!(kind, b"tEXt" | b"iTXt" | b"zTXt" | b"eXIf" | b"tIME") {
+        if is_allowed_png_chunk(kind, remaining.get(8..end)?) {
             clean.extend_from_slice(chunk);
         }
         if kind == b"IEND" {
@@ -154,6 +193,25 @@ pub(super) fn png_crc(bytes: &[u8]) -> u32 {
         }
     }
     !crc
+}
+
+fn gif_extension_leak(label: u8, body: &[u8]) -> Option<&'static str> {
+    match (label, body) {
+        (0xf9, [4, _, _, _, _, 0, ..]) => None,
+        (0xff, [11, app @ ..])
+            if matches!(
+                app.strip_prefix(b"NETSCAPE2.0")
+                    .or_else(|| app.strip_prefix(b"ANIMEXTS1.0")),
+                Some([3, 1, _, _, 0, ..])
+            ) =>
+        {
+            None
+        }
+        (0xfe, _) => Some("GIF comment extension"),
+        (0xff, _) => Some("GIF application extension"),
+        (0x01, _) => Some("GIF plain text extension"),
+        _ => Some("GIF unknown extension"),
+    }
 }
 
 #[inline(never)]
@@ -176,7 +234,7 @@ fn scan_gif(bytes: &[u8], mut leaks: Option<&mut Vec<String>>) -> Option<Vec<u8>
     };
     while let Some(&kind) = bytes.get(pos) {
         let start = pos;
-        let comment = match kind {
+        let leak = match kind {
             0x3b => {
                 if leaks.is_none() {
                     clean.push(kind);
@@ -186,17 +244,17 @@ fn scan_gif(bytes: &[u8], mut leaks: Option<&mut Vec<String>>) -> Option<Vec<u8>
             }
             0x2c => {
                 pos += 11 + table_size(*bytes.get(pos + 9)?);
-                false
+                None
             }
             0x21 => {
                 let label = *bytes.get(pos + 1)?;
                 pos += 2;
-                label == 0xfe
+                gif_extension_leak(label, bytes.get(pos..)?)
             }
             _ => return None,
         };
-        if comment && let Some(out) = leaks.as_deref_mut() {
-            out.push("GIF comment extension".to_owned());
+        if let (Some(name), Some(out)) = (leak, leaks.as_deref_mut()) {
+            out.push(name.to_owned());
         }
         loop {
             let size = usize::from(*bytes.get(pos)?);
@@ -205,7 +263,7 @@ fn scan_gif(bytes: &[u8], mut leaks: Option<&mut Vec<String>>) -> Option<Vec<u8>
                 break;
             }
         }
-        if !comment && leaks.is_none() {
+        if leak.is_none() && leaks.is_none() {
             clean.extend_from_slice(bytes.get(start..pos)?);
         }
     }
@@ -220,7 +278,8 @@ pub(super) fn strip_gif(bytes: &[u8]) -> Option<Vec<u8>> {
     scan_gif(bytes, None)
 }
 
-/// Strips EXIF/XMP/comment metadata chunks from JPEG, PNG, or GIF bytes.
+/// Strips metadata from JPEG, PNG, or GIF bytes. This includes an ICC profile
+/// and the EXIF orientation, so the image can look different.
 ///
 /// Returns `Some(clean_bytes)` when the input is a valid JPEG, PNG, or GIF
 /// (even if no metadata chunks were present), or `None` for unrecognized or
@@ -237,9 +296,8 @@ pub fn scrub_image_metadata(bytes: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
-/// Inspects raw JPEG, PNG, or GIF bytes and returns descriptions of any
-/// surviving metadata segments/chunks (EXIF, XMP, APP3-APP15, COM, PNG
-/// `tEXt`/`iTXt`/`zTXt`/`eXIf`/`tIME`, GIF comments).
+/// Inspects raw JPEG, PNG, or GIF bytes and returns a description of each
+/// segment, chunk, or extension that [`scrub_image_metadata`] removes.
 pub fn image_metadata_leaks(bytes: &[u8]) -> Vec<String> {
     let mut leaks = Vec::new();
     if bytes.starts_with(b"\xff\xd8") {
@@ -265,7 +323,7 @@ fn png_metadata_leaks(bytes: &[u8], leaks: &mut Vec<String>) {
             break;
         };
         let kind = &[*k0, *k1, *k2, *k3];
-        if matches!(kind, b"tEXt" | b"iTXt" | b"zTXt" | b"eXIf" | b"tIME") {
+        if !is_allowed_png_chunk(kind, remaining.get(8..end).unwrap_or(&[])) {
             let name = std::str::from_utf8(kind).unwrap_or("meta");
             leaks.push(weavon_ast::join_text!("PNG ", name, " metadata chunk"));
         }
