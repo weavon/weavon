@@ -523,32 +523,18 @@ mod with_index {
     }
 
     #[cfg(unix)]
-    fn in_time(work: &Work, args: &[&str]) -> std::process::Output {
-        let mut child = std::process::Command::new(super::WEAVON)
-            .current_dir(&work.0)
-            .args(args)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .unwrap();
-        let start = std::time::Instant::now();
-        while child.try_wait().unwrap().is_none() {
-            if start.elapsed().as_secs() > 20 {
-                child.kill().unwrap();
-                child.wait().unwrap();
-                panic!("{args:?} does not end");
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        child.wait_with_output().unwrap()
-    }
-
-    #[cfg(unix)]
     #[test]
     fn each_index_job_writes_only_a_new_or_a_regular_file() {
-        use std::os::unix::fs::symlink;
+        use std::os::unix::fs::{OpenOptionsExt as _, symlink};
 
+        let fifo = |path: &Path| {
+            nix::unistd::mkfifo(path, nix::sys::stat::Mode::S_IRWXU).unwrap();
+            fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(nix::fcntl::OFlag::O_NONBLOCK.bits())
+                .open(path)
+                .unwrap()
+        };
         let work = Work::new();
         docs(&work);
         work.put("a.txt", "Total: 5\n");
@@ -559,11 +545,11 @@ mod with_index {
         work.put("target.txt", "kept");
         work.put("real/.keep", "");
         work.ok(&["build", "docs", "--to", "vault", "--output-dir", "v1"]);
-        nix::unistd::mkfifo(&work.0.join("fifo.json"), nix::sys::stat::Mode::S_IRWXU).unwrap();
+        let _reader = fifo(&work.0.join("fifo.json"));
         symlink("target.txt", work.0.join("live.json")).unwrap();
         symlink("real", work.0.join("linkdir")).unwrap();
         let refused = |args: &[&str]| {
-            let output = in_time(&work, args);
+            let output = work.run(args);
             let message = String::from_utf8_lossy(&output.stderr);
             assert_eq!(output.status.code(), Some(6), "{args:?}: {message}");
             assert_eq!(fs::read(work.0.join("target.txt")).unwrap(), b"kept");
@@ -600,7 +586,7 @@ mod with_index {
         symlink("../target.txt", &page).unwrap();
         vault_refused(&["build", "docs", "--to", "vault", "--output-dir", "v1"]);
         fs::remove_file(&page).unwrap();
-        nix::unistd::mkfifo(&page, nix::sys::stat::Mode::S_IRWXU).unwrap();
+        let _page_reader = fifo(&page);
         vault_refused(&["build", "docs", "--to", "vault", "--output-dir", "v1"]);
         assert!(!work.0.join("newdot").exists());
     }
