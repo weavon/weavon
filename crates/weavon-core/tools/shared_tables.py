@@ -180,7 +180,7 @@ def commonmark_ascii(research):
     )
     text = open(path, encoding="utf-8").read()
     text = text[text.index("asciiMap =") :]
-    pairs = re.findall(r"\('((?:[^'\\]|\\[0-9]+)+)','(.)'\)", text)
+    pairs = re.findall(r"\('((?:[^'\\]|\\[0-9])+)','(.)'\)", text)
     return sorted((haskell_string(a), b) for a, b in pairs)
 
 
