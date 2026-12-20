@@ -1,4 +1,5 @@
 use std::fmt::Write as _;
+use std::time::{Duration, Instant};
 
 use weavon_archive::zip::ArchiveWriter;
 
@@ -433,6 +434,82 @@ fn repeated_cells_of_an_ods_file_have_their_own_places() {
     assert!(error.contains("cell limit"), "{error}");
 }
 
+fn ods_sheet(name: &str, rows: &str) -> String {
+    format!("<table:table table:name=\"{name}\">{rows}</table:table>")
+}
+
+const EMPTY_ROWS: &str = "<table:table-row table:number-rows-repeated=\"1048576\"><table:table-cell table:number-columns-repeated=\"16384\"/></table:table-row>";
+
+#[test]
+fn repeated_empty_rows_of_an_ods_file_take_no_time() {
+    let work = Work::new();
+    let last = "<table:table-row table:number-rows-repeated=\"9\"><table:table-cell/></table:table-row><table:table-row><table:table-cell><text:p>end</text:p></table:table-cell></table:table-row>";
+    work.put(
+        "book.ods",
+        ods_package(&(ods_sheet("Empty", EMPTY_ROWS).repeat(500) + &ods_sheet("Last", last))),
+    );
+    let start = Instant::now();
+    assert_eq!(work.ok(&["read", "book.ods#Last/A10:A10"]), "end\n");
+    let time = start.elapsed();
+    assert!(time < Duration::from_secs(2), "{time:?}");
+}
+
+#[test]
+fn an_ods_cell_with_an_empty_paragraph_shows_its_value() {
+    let work = Work::new();
+    work.put(
+        "book.ods",
+        ods_package(&ods_sheet(
+            "S",
+            "<table:table-row><table:table-cell office:value=\"7\"><text:p/></table:table-cell><table:table-cell office:string-value=\"two\nwords\"><text:p> </text:p></table:table-cell><table:table-cell office:value=\"8\"><text:p>eight</text:p></table:table-cell><table:table-cell office:string-value=\" \"><text:p/></table:table-cell></table:table-row>",
+        )),
+    );
+    assert_eq!(
+        work.ok(&["read", "book.ods#S/A1:D1"]),
+        "7\ttwo words\teight\n"
+    );
+}
+
+#[test]
+fn a_changed_sheet_name_does_not_hide_a_sheet_with_that_name() {
+    let work = Work::new();
+    let row = |text: &str| {
+        format!(
+            "<table:table-row><table:table-cell><text:p>{text}</text:p></table:table-cell></table:table-row>"
+        )
+    };
+    work.put(
+        "docs/book.ods",
+        ods_package(&(ods_sheet("Q1/Q2", &row("changed")) + &ods_sheet("Q1_Q2", &row("real")))),
+    );
+    assert_eq!(work.ok(&["read", "docs/book.ods#Q1_Q2/A1:A1"]), "real\n");
+    assert_eq!(
+        grep(&work, "changed"),
+        "docs/book.ods#Q1_Q2 (1)/A1:A1\tchanged\n"
+    );
+    assert_eq!(
+        work.ok(&["read", "docs/book.ods#Q1_Q2 (1)/A1:A1"]),
+        "changed\n"
+    );
+}
+
+#[test]
+fn a_long_sheet_name_is_in_the_address_of_grep_and_read() {
+    for (name, book) in BOOKS {
+        for (sheet, address) in [
+            ("a".repeat(3500), "a".repeat(3500)),
+            ("#".repeat(1300), "%23".repeat(1300)),
+        ] {
+            let work = Work::new();
+            let path = format!("docs/{name}");
+            work.put(&path, book(&[(&sheet, &[("A1", "zebra")])]));
+            let address = format!("{path}#{address}/A1:A1");
+            assert_eq!(grep(&work, "zebra"), format!("{address}\tzebra\n"));
+            assert_eq!(work.ok(&["read", &address]), "zebra\n");
+        }
+    }
+}
+
 const CONTRACT: &str = "\
 # 1 Parties
 
@@ -588,6 +665,153 @@ fn a_line_of_the_table_of_contents_is_not_a_second_clause() {
     assert_eq!(
         work.ok(&["read", "contract.md#h1.2"]),
         "## 1.2 Price\n\nThe price.\n"
+    );
+}
+
+#[test]
+fn a_body_sentence_with_a_number_is_not_a_second_match_of_a_heading() {
+    let work = Work::new();
+    for body in [
+        "4.2 Payment terms are described below.",
+        "Clause 4.2: Payment is final.",
+        "4.2. Payment is final.",
+        "4.2 Payment",
+    ] {
+        let text = format!(
+            "# 4 Money\n\n## 4.2 Payment\n\nPay in 30 days.\n\n{body}\n\n# 5 Law\n\nDone.\n"
+        );
+        work.put("contract.md", text);
+        assert_eq!(
+            work.ok(&["read", "contract.md#h4.2"]),
+            format!("## 4.2 Payment\n\nPay in 30 days.\n\n{body}\n")
+        );
+        work.ok(&["contract.md", "-o", "contract.pdf"]);
+        let text = work.ok(&["read", "contract.pdf#h4.2"]);
+        assert!(text.contains("Pay in 30 days."), "{body}: {text}");
+        assert!(!text.contains("Done."), "{body}: {text}");
+    }
+}
+
+#[test]
+fn a_body_sentence_with_a_number_is_not_a_clause_of_a_document_with_headings() {
+    let work = Work::new();
+    for text in [
+        "# Terms\n\n4.2 Payment is due in 30 days.\n",
+        "# 4 Money\n\n## 4.1 Price\n\nThe price is fixed.\n\n4.2 Payment terms are in the annex.\n",
+    ] {
+        work.put("contract.md", text);
+        let error = work.fails(&["read", "contract.md#h4.2"], 6);
+        assert!(
+            error.contains("no heading or clause with the number 4.2"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn the_clauses_of_a_document_with_headings_have_their_numbers() {
+    let work = Work::new();
+    for (text, part, clause) in [
+        (
+            "# Agreement\n\n4.1 The price is fixed.\n\n4.2 The buyer pays.\n\n4.3 Tax is extra.\n",
+            "h4.2",
+            "4.2 The buyer pays.\n",
+        ),
+        (
+            "# 4 Money\n\n4.2 The buyer pays.\n\n# 5 Law\n",
+            "h4.2",
+            "4.2 The buyer pays.\n",
+        ),
+        (
+            "# 4 Money\n\n## 4.1 Price\n\n4.1.1 The price is fixed.\n\n## 4.2 Tax\n",
+            "h4.1.1",
+            "4.1.1 The price is fixed.\n",
+        ),
+        (
+            "# Agreement\n\n4.2. The buyer pays.\n\n# Annex\n",
+            "h4.2",
+            "4.2. The buyer pays.\n",
+        ),
+    ] {
+        work.put("contract.md", text);
+        assert_eq!(work.ok(&["read", &format!("contract.md#{part}")]), clause);
+    }
+}
+
+#[test]
+fn a_clause_with_a_mark_can_start_with_a_small_letter() {
+    let work = Work::new();
+    work.put(
+        "nda.txt",
+        "4.1. price is fixed.\n\n4.2. payment shall be made.\n\n4.2 kg of paper.\n\n4.3. tax applies.\n",
+    );
+    assert_eq!(
+        work.ok(&["read", "nda.txt#h4.2"]),
+        "4.2. payment shall be made.\n\n4.2 kg of paper.\n"
+    );
+}
+
+#[test]
+fn a_clause_holds_each_item_of_its_numbered_list() {
+    let work = Work::new();
+    for next in ["1.2 Tax.", "2. Term.<p>2.1 Start.", "<h1>2 Term</h1>"] {
+        work.put(
+            "nda.html",
+            format!("<p>1.1 Payment.<p>1. By card.<p>2. By check.<p>3. In cash.<p>{next}"),
+        );
+        assert_eq!(
+            work.ok(&["read", "nda.html#h1.1"]),
+            "1.1 Payment.\n\n1. By card.\n\n2. By check.\n\n3. In cash.\n",
+            "{next}"
+        );
+    }
+    for text in [
+        "<p>1.1 Payment.<p>2. Term.",
+        "<p>1.1 Payment.<p>2. Term.<p>2.1 Start.",
+    ] {
+        work.put("nda.html", text);
+        assert_eq!(work.ok(&["read", "nda.html#h1.1"]), "1.1 Payment.\n");
+    }
+    work.put(
+        "nda.html",
+        "<p>1.1 Payment.<p>1. By card.<p>2. Term.<p>2.1 Start.",
+    );
+    assert_eq!(
+        work.ok(&["read", "nda.html#h1.1"]),
+        "1.1 Payment.\n\n1. By card.\n"
+    );
+}
+
+#[test]
+fn a_contents_line_with_a_page_number_is_not_a_clause() {
+    let work = Work::new();
+    for (line, title) in [
+        ("1.1 Scope ........ iv", "1.1 Scope"),
+        ("1.1 Scope ........ 3", "1.1. Scope"),
+        ("1.1. Scope iv", "1.1 Scope"),
+        ("1.1 Scope … XII", "1.1 Scope:"),
+    ] {
+        work.put(
+            "contract.md",
+            format!("{line}\n\n# 1 Body\n\n## {title}\n\nReal scope.\n"),
+        );
+        assert_eq!(
+            work.ok(&["read", "contract.md#h1.1"]),
+            format!("## {title}\n\nReal scope.\n"),
+            "{line}"
+        );
+    }
+    work.put(
+        "contract.txt",
+        "1.1 Scope ........ iv\n\n1.2 Price . . . . 12\n\n1.1 Scope. The scope.\n\n1.2 Price. The price.\n",
+    );
+    assert_eq!(
+        work.ok(&["read", "contract.txt#h1.1"]),
+        "1.1 Scope. The scope.\n"
+    );
+    assert_eq!(
+        work.ok(&["read", "contract.txt#h1.2"]),
+        "1.2 Price. The price.\n"
     );
 }
 

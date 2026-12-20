@@ -224,7 +224,7 @@ mod tests {
 
     #[test]
     fn each_sheet_gets_its_own_name_that_parses() {
-        let names = ["Q1/Q2", "a\u{9}b\u{85}", "", "Q1_Q2", "Plain"];
+        let names = ["Q1/Q2", "a\u{9}b\u{85}", "", "Q1_Q2", "Plain", "Plain"];
         let found = names
             .map(|name| (name.to_owned(), column(1..=1)))
             .into_iter()
@@ -237,11 +237,12 @@ mod tests {
         assert_eq!(
             locators,
             [
-                "Q1_Q2/A1:A1",
+                "Q1_Q2 (1)/A1:A1",
                 "a_b_/A1:A1",
                 "Sheet3/A1:A1",
-                "Q1_Q2 (4)/A1:A1",
-                "Plain/A1:A1"
+                "Q1_Q2/A1:A1",
+                "Plain/A1:A1",
+                "Plain (6)/A1:A1"
             ]
         );
     }
