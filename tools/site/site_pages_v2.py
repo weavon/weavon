@@ -377,7 +377,7 @@ weavon chunk safe.md --max-tokens 512 -o chunks.jsonl</code></pre>
     ("find", "Search text and DOCX files for a phrase and get the block address of each match."),
     ("inspect", "List the blocks and headings with their source locations when available."),
     ("read", "Read a document or a block within a token limit."),
-    ("edit", "Replace text in a UTF-8 file or in one block of a specified revision. The default writes a copy."),
+    ("edit", "Replace text in a UTF-8 or DOCX file. In a text file, an edit can also replace one block of a specified revision. The default writes a copy."),
     ("check", "Lint a document and scan for prompt injection. Treat findings as untrusted data. An incomplete scan is an error."),
     ("convert", f"Convert between {D.NATIVE_INPUT_FORMATS} input formats and {D.NATIVE_OUTPUT_FORMATS} output formats in native mode ({D._REPO['inputFormats']['total']} and {D._REPO['outputFormats']['total']} in compat mode), including embedded PDF."),
 ])}
