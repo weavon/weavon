@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "gate": "compat-docling",
+  "command": "python3 -B tools/compat/server.py --selftest --weavon weavon --report selftest.json",
+  "commit": "a2a03f74d3d0940ba1a25ba37ebabd53633e89ee",
+  "measured_utc": "2026-12-19T23:53:30Z",
+  "tool": "tools/compat contract suite with weavon 0.3.1 (compatible with Pandoc 3.14)",
+  "passed": 24,
+  "total": 24
+}

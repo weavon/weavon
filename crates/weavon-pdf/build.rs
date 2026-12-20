@@ -167,30 +167,31 @@ fn pack_patterns(input: &[u8]) -> io::Result<Vec<u8>> {
     let header_len = 8 + usize::from(*count) * 20;
     let header = input.get(..header_len).ok_or_else(invalid)?;
 
-    let mut header_out = header.to_vec();
-    header_out[4] = 4;
-    let mut joined_raw = Vec::new();
+    let mut out = header.to_vec();
+    out[4] = 5;
     let (entries, _) = header[8..].as_chunks::<20>();
-    let (entries_out, _) = header_out[8..].as_chunks_mut::<20>();
-    for (entry, entry_out) in entries.iter().zip(entries_out) {
+    for (index, entry) in entries.iter().enumerate() {
         let offset =
             u32::from_le_bytes(entry[12..16].try_into().map_err(io::Error::other)?) as usize;
         let len = u32::from_le_bytes(entry[16..20].try_into().map_err(io::Error::other)?) as usize;
         let end = offset.checked_add(len).ok_or_else(invalid)?;
         let stream = input.get(offset..end).ok_or_else(invalid)?;
-        let raw_start = joined_raw.len();
         let mut raw = Vec::new();
         ZlibDecoder::new(stream).read_to_end(&mut raw)?;
-        pack_language(&raw, &mut joined_raw)?;
-        let raw_len = joined_raw.len() - raw_start;
-        let new_offset = u32::try_from(raw_start).map_err(io::Error::other)?;
-        let new_len = u32::try_from(raw_len).map_err(io::Error::other)?;
-        entry_out[12..16].copy_from_slice(&new_offset.to_le_bytes());
-        entry_out[16..20].copy_from_slice(&new_len.to_le_bytes());
+        let mut packed = Vec::new();
+        pack_language(&raw, &mut packed)?;
+        let packed = bwt_compress(&packed)?;
+        let span = [out.len(), packed.len()];
+        out.extend_from_slice(&packed);
+        let span_at = 8 + index * 20 + 12;
+        let (slots, _) = out[span_at..span_at + 8].as_chunks_mut::<4>();
+        for (slot, value) in slots.iter_mut().zip(span) {
+            *slot = u32::try_from(value)
+                .map_err(io::Error::other)?
+                .to_le_bytes();
+        }
     }
-    let packed = bwt_compress(&joined_raw)?;
-    header_out.extend_from_slice(&packed);
-    Ok(header_out)
+    Ok(out)
 }
 
 fn write_varint(bytes: &mut Vec<u8>, mut value: u32) {

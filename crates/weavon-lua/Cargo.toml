@@ -24,7 +24,6 @@ weavon-templates = { workspace = true }
 
 # Lua is left out of a WebAssembly build (ADR 11).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-flate2 = { workspace = true }
 mlua = { workspace = true }
 mlua-sys = { workspace = true }
 

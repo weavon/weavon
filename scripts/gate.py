@@ -1064,6 +1064,10 @@ def check_site_wasm(ctx: GateContext) -> Result:
 
 
 PDF_EDIT_TESTS = ["cargo", "test", "--locked", "-p", "weavon-cli", "--features", "pdf-edit", "--test", "pdf_ops"]
+OPT_IN_FEATURE_TESTS = [
+    "cargo", "test", "--locked", "-p", "weavon-cli", "--features", "pdf-edit,office-edit,index",
+    "--test", "edit_ops", "--test", "index_cli", "--test", "pdf_ops_extra",
+]
 
 
 def check_cargo_features(ctx: GateContext) -> Result:
@@ -1095,7 +1099,7 @@ def check_cargo_features(ctx: GateContext) -> Result:
             "convert_bytes_handles_1000_random_and_truncated_inputs_per_binary_format",
         ]
     )
-    combos.append(PDF_EDIT_TESTS)
+    combos += [PDF_EDIT_TESTS, OPT_IN_FEATURE_TESTS]
     for argv in combos:
         code, _ = run_cmd(argv, ctx)
         if code != 0:
@@ -2408,7 +2412,7 @@ CHECKS: list[Check] = [
     Check("rust-tests", check_rust_tests, ("local", "ci", "platform"), "Workspace tests and conformance baseline", not_for=docs_only_pull_request),
     Check("trust-check-cost", check_trust_check_cost, ("platform",), "The cost of the owner check of weavon trust on Windows", hosts=("windows",), not_for=docs_only_pull_request),
     Check("trust-second-user", check_trust_second_user, ("ci",), "A second user cannot change a trusted program, in a container with two users", hosts=("linux",)),
-    Check("cargo-features", check_cargo_features, ("ci",), "Each Cargo feature set of weavon, the pdf-edit tests of weavon-cli, and server isolation"),
+    Check("cargo-features", check_cargo_features, ("ci",), "Each Cargo feature set of weavon, the tests of the opt-in features of weavon-cli, and server isolation"),
     Check("wasm-check", check_wasm, ("ci",), "WebAssembly wasm32 build and all-formats tests"),
     Check("plugin-packs", check_plugin_packs, ("local", "plugin-packs"), "Format, wasm32 build, clippy, rustdoc, and tests of the plugins/packs workspace"),
     Check("docs-fmt", check_docs_fmt, ("local", "ci", "release"), "weavon fmt --check and AST round-trip on repo docs"),

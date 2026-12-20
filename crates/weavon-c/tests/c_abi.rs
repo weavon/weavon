@@ -16,8 +16,9 @@ use weavon_c::{
     WEAVON_ERR_UTF8, WEAVON_MODE_COMPAT_PANDOC_3_13, WEAVON_MODE_NATIVE, WEAVON_OK, WeavonResult,
     weavon_cancel_token_cancel, weavon_cancel_token_free, weavon_cancel_token_is_cancelled,
     weavon_cancel_token_new, weavon_chunk, weavon_convert, weavon_convert_ex,
-    weavon_convert_options_default, weavon_convert_with_options, weavon_diff, weavon_lint,
-    weavon_list_input_formats, weavon_list_output_formats, weavon_result_free, weavon_version,
+    weavon_convert_options_default, weavon_convert_with_options, weavon_convert_with_reference_doc,
+    weavon_diff, weavon_lint, weavon_list_input_formats, weavon_list_output_formats,
+    weavon_result_free, weavon_version,
 };
 
 /// The parts of a result, copied before the result is released.
@@ -898,6 +899,52 @@ fn convert_ex_validates_struct_size_bounds() {
     }
 }
 
+#[test]
+#[allow(unsafe_code, reason = "calls the C ABI of `weavon-c`")]
+fn convert_options_with_a_non_zero_reserved_byte_are_an_invalid_argument() {
+    let input = b"# Title\n";
+    let (from, to) = (c("markdown"), c("html"));
+    for index in 0..6 {
+        let mut opts = weavon_convert_options_default();
+        opts._reserved[index] = 1;
+        // SAFETY: the input and the strings stay alive for each call, and
+        // `opts` is a full `WeavonConvertOptions`.
+        let calls = unsafe {
+            [
+                weavon_convert_ex(
+                    input.as_ptr(),
+                    input.len(),
+                    from.as_ptr(),
+                    to.as_ptr(),
+                    &opts,
+                ),
+                weavon_convert_with_reference_doc(
+                    input.as_ptr(),
+                    input.len(),
+                    from.as_ptr(),
+                    to.as_ptr(),
+                    &opts,
+                    ptr::null(),
+                    0,
+                ),
+            ]
+        };
+        for taken in calls.map(take) {
+            assert_eq!(
+                taken.status, WEAVON_ERR_INVALID_ARG,
+                "_reserved[{index}] = 1: {taken:?}"
+            );
+            assert!(
+                taken
+                    .error
+                    .as_deref()
+                    .is_some_and(|error| error.contains("_reserved")),
+                "{taken:?}"
+            );
+        }
+    }
+}
+
 /// Returns the folder of the build output, for example `target/debug`.
 fn build_dir() -> PathBuf {
     let exe = std::env::current_exe().unwrap();
@@ -971,6 +1018,14 @@ int main(void) {
         strstr((const char *)result.data, "content=\"weavon ") == NULL) {
         weavon_result_free(&result);
         return 10;
+    }
+    weavon_result_free(&result);
+    opts = weavon_convert_options_default();
+    opts._reserved[0] = 1;
+    result = weavon_convert_ex((const uint8_t *)input, sizeof input - 1,
+                               "markdown", "html", &opts);
+    if (result.status != WEAVON_ERR_INVALID_ARG || result.data != NULL || result.error == NULL) {
+        return 13;
     }
     weavon_result_free(&result);
     result = weavon_convert((const uint8_t *)input, sizeof input - 1, "markdown", "html",

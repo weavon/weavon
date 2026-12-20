@@ -1,5 +1,9 @@
 use super::*;
 
+/// The bytes of text that are sufficient for one destination, so the parse
+/// stops early in a CMap that has mappings.
+const FIRST_DESTINATION: usize = 2 * cmap::MAX_CMAP_DESTINATION;
+
 pub(super) fn has_permitted_standard_encoding(doc: &mut Document<'_>, fdict: &Dict) -> bool {
     let Ok(enc) = doc.lookup(fdict, "Encoding") else {
         return false;
@@ -37,9 +41,10 @@ pub(super) fn is_valid_tounicode_stream(
                 Ok(Err(msg)) => return Err(weavon_ast::join_text!("decode failed: ", msg)),
                 Err(err) => return Err(weavon_ast::join_text!("stream error: ", err)),
             };
-            let mut steps = Steps::new(200_000, None);
-            let parsed = cmap::parse_cmap(&decoded, &mut steps, 2 << 20)
+            let mut steps = doc.font_steps(cmap::MAX_CMAP_ENTRIES);
+            let parsed = cmap::parse_cmap(&decoded, &mut steps, FIRST_DESTINATION)
                 .map_err(|err| weavon_ast::join_text!("CMap parse failed: ", err))?;
+            doc.spend_font_steps(&steps);
             if parsed.is_empty() {
                 return Err("empty CMap with no beginbfchar/beginbfrange mappings".to_owned());
             }

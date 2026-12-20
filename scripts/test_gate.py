@@ -1397,7 +1397,7 @@ class SiteAssetsAndSizeLedgerTests(GateTestCase):
         with mock.patch.object(
             gate,
             "run_cmd",
-            side_effect=[(0, "")] * (len(gate.EXPECTED_WEAVON_FEATURES) + 4)
+            side_effect=[(0, "")] * (len(gate.EXPECTED_WEAVON_FEATURES) + 5)
             + [(0, "weavon-cli v0.3.0\n└── weavon-lua v0.3.0\n")],
         ):
             reason = gate.check_cargo_features(gate.GateContext(root=gate.ROOT, profile="ci"))
@@ -1405,14 +1405,20 @@ class SiteAssetsAndSizeLedgerTests(GateTestCase):
             self.assertIn("weavon-lua", reason)
 
     @planted_fault("cargo-features")
-    def test_cargo_features_runs_the_pdf_edit_tests_of_the_cli(self) -> None:
+    def test_cargo_features_runs_the_opt_in_feature_tests_of_the_cli(self) -> None:
         cli = tomllib.loads((gate.ROOT / "crates/weavon-cli/Cargo.toml").read_text(encoding="utf-8"))
-        self.assertIn("pdf-edit", cli["features"])
-        self.assertTrue((gate.ROOT / "crates/weavon-cli/tests/pdf_ops.rs").is_file())
-        pdf_edit = "cargo test --locked -p weavon-cli --features pdf-edit --test pdf_ops"
-        with mock.patch.object(gate, "run_cmd", side_effect=lambda argv, *_, **__: (101 if " ".join(argv) == pdf_edit else 0, "")):
-            reason = self.assertFails(gate.check_cargo_features(gate.GateContext(root=gate.ROOT, profile="ci")))
-        self.assertIn(f"feature check failed: {pdf_edit} (exit 101)", reason)
+        for features, tests in (
+            ("pdf-edit", ("pdf_ops",)),
+            ("pdf-edit,office-edit,index", ("edit_ops", "index_cli", "pdf_ops_extra")),
+        ):
+            with self.subTest(features=features):
+                self.assertLessEqual(set(features.split(",")), set(cli["features"]))
+                for test in tests:
+                    self.assertTrue((gate.ROOT / f"crates/weavon-cli/tests/{test}.rs").is_file())
+                command = f"cargo test --locked -p weavon-cli --features {features} " + " ".join(f"--test {t}" for t in tests)
+                with mock.patch.object(gate, "run_cmd", side_effect=lambda argv, *_, **__: (101 if " ".join(argv) == command else 0, "")):
+                    reason = self.assertFails(gate.check_cargo_features(gate.GateContext(root=gate.ROOT, profile="ci")))
+                self.assertIn(f"feature check failed: {command} (exit 101)", reason)
 
     @planted_fault("packaging-scratch")
     def test_packaging_scratch_fails_on_a_runtime_image_that_is_not_scratch(self) -> None:

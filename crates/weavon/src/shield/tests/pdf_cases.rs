@@ -161,6 +161,83 @@ fn a_cmap_with_huge_ranges_is_capped() {
     );
 }
 
+fn font_page(font: &str, body: &str, content: &str) -> Vec<u8> {
+    Page {
+        fonts: "/F2 6 0 R ",
+        content,
+        extra: vec![font.to_owned(), body.to_owned()],
+        ..Page::default()
+    }
+    .bytes()
+}
+
+#[test]
+fn a_font_map_past_a_limit_gives_a_note() {
+    const SIMPLE: &str = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 7 0 R >>";
+    const NAMES: &str = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding 7 0 R >>";
+    const WIDE: &str = "<< /Type /Font /Subtype /Type0 /BaseFont /Wide /Encoding /UniGB-UCS2-H /DescendantFonts [<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Wide /W 7 0 R >>] >>";
+    let range = |target: &str| {
+        stream(
+            "",
+            &format!("begincmap\n1 beginbfrange\n<0000> <FFFF> {target}\nendbfrange\nendcmap"),
+        )
+    };
+    let names = |count| format!("<< /Differences [0 {}] >>", "/a ".repeat(count));
+    let widths = |count| format!("[0 [{}]]", "500 ".repeat(count));
+    let show = "BT /F2 12 Tf 72 700 Td (Hello) Tj ET";
+    for (label, font, body, capped) in [
+        ("short text", SIMPLE, range("<0041>"), false),
+        (
+            "long text",
+            SIMPLE,
+            range(&format!("<{}>", "0041".repeat(64))),
+            true,
+        ),
+        (
+            "array",
+            SIMPLE,
+            range(&format!("[{}]", "<>".repeat(200_000))),
+            true,
+        ),
+        ("few names", NAMES, names(200), false),
+        ("names", NAMES, names(70_000), true),
+        ("few widths", WIDE, widths(200), false),
+        ("widths", WIDE, widths(70_000), true),
+    ] {
+        let report = timed(label, &font_page(font, &body, show), None);
+        assert_eq!(
+            has_note(&report, "character codes"),
+            capped,
+            "{label}: {}",
+            report.render_human()
+        );
+    }
+}
+
+#[test]
+fn long_mapped_text_that_repeats_in_a_string_is_capped() {
+    let page = |codes: usize| {
+        let cmap = format!(
+            "1 beginbfchar\n<01> <{}>\nendbfchar",
+            "0020".repeat(200_000)
+        );
+        font_page(
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 7 0 R >>",
+            &stream("", &cmap),
+            &format!("BT /F2 12 Tf 72 700 Td <{}> Tj ET", "01".repeat(codes)),
+        )
+    };
+    for (codes, capped) in [(2, false), (100, true)] {
+        let report = timed("repeated text", &page(codes), None);
+        assert_eq!(
+            has_note(&report, "character codes"),
+            capped,
+            "{}",
+            report.render_human()
+        );
+    }
+}
+
 #[test]
 fn a_form_graph_that_doubles_at_each_level_is_capped() {
     let mut extra = Vec::new();
