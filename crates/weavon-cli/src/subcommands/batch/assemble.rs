@@ -10,7 +10,6 @@ pub(super) fn book_context_with_user_data(
     user_data_dir: String,
     sandboxed: bool,
     offline: bool,
-    cache: &Arc<BatchCache>,
 ) -> Context {
     let network = weavon::NetworkPolicy::for_mode(CompatMode::Native, offline);
     let mut policy = weavon::CapabilityPolicy::deny_all()
@@ -21,7 +20,7 @@ pub(super) fn book_context_with_user_data(
         policy = policy.allow_read_root(user_data_dir.as_str());
     }
     let jailed = weavon::PolicyHost::new(weavon::ConfiguredNativeHost::new(network), policy);
-    let mut ctx = Context::new(Box::new(CachedHost::new(jailed, Arc::clone(cache))));
+    let mut ctx = Context::new(Box::new(jailed));
     ctx.set_compat_mode(CompatMode::Native);
     if !sandboxed {
         let epoch = std::env::var("SOURCE_DATE_EPOCH")
@@ -42,7 +41,6 @@ pub(super) fn book_context(
     canonical_project_root: &Path,
     sandboxed: bool,
     offline: bool,
-    cache: &Arc<BatchCache>,
 ) -> Context {
     book_context_with_user_data(
         project_dir,
@@ -50,7 +48,6 @@ pub(super) fn book_context(
         crate::default_user_data_dir(),
         sandboxed,
         offline,
-        cache,
     )
 }
 
@@ -82,13 +79,7 @@ pub(super) fn assemble_book(
     persistent_cache: Option<&PersistentCache>,
     book_dep_hash: &str,
 ) -> CliResult<AssembledBook> {
-    let mut context = book_context(
-        project_dir,
-        canonical_project_root,
-        sandboxed,
-        offline,
-        cache,
-    );
+    let mut context = book_context(project_dir, canonical_project_root, sandboxed, offline);
     let (from_spec, extensions) = book_extensions(config, trusted)?;
 
     let mut assembled = Pandoc::default();

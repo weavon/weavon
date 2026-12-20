@@ -27,7 +27,7 @@ fn is_markdown_extension(path: &str) -> Option<usize> {
     None
 }
 
-fn split_url_suffix(url: &str) -> (&str, &str) {
+pub(super) fn split_url_suffix(url: &str) -> (&str, &str) {
     match url.find(['?', '#']) {
         Some(idx) => (url.at(..idx), url.at(idx..)),
         None => (url, ""),
