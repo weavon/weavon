@@ -14,14 +14,12 @@ pub(super) enum Destination<'a> {
     Replace(&'a str),
 }
 
-/// The text that differs between `weavon edit` and `weavon pdf`.
 pub(super) struct Wording {
     pub(super) error: fn(String) -> Error,
     pub(super) not_saved: &'static str,
     pub(super) undo_not_saved: &'static str,
     pub(super) input_changed: &'static str,
-    /// An error of a folder sync names the folder, not the file.
-    pub(super) names_folder: bool,
+    pub(super) sync_error_names_folder: bool,
 }
 
 pub(super) fn read(path: &Path, limit: usize) -> Result<Vec<u8>> {
@@ -34,8 +32,6 @@ fn at<T>(path: &Path, result: io::Result<T>) -> Result<T> {
 }
 
 impl Wording {
-    /// Writes `bytes` to `dest`, after `verify` accepts the bytes that a
-    /// temporary file holds. Returns the undo copy of a replaced input.
     pub(super) fn publish(
         &self,
         input: &Path,
@@ -111,7 +107,11 @@ impl Wording {
             .parent()
             .filter(|dir| !dir.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
-        let named = if self.names_folder { dir } else { path };
+        let named = if self.sync_error_names_folder {
+            dir
+        } else {
+            path
+        };
         at(named, fs::File::open(dir).and_then(|dir| dir.sync_all()))
     }
 

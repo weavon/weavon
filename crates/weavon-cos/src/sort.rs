@@ -1,11 +1,8 @@
-//! Sorts that keep one copy of the standard sort in the program.
-//!
 //! `sort_by`, and `collect` into a `BTreeMap` or a `BTreeSet`, add one copy
-//! of the sort code for each element type.
+//! of the sort code for each element type and each closure.
 
 use std::cmp::Ordering;
 
-/// Sorts `items` stably, as `sort_by` does.
 pub(crate) fn sorted_by<T>(items: Vec<T>, compare: impl Fn(&T, &T) -> Ordering) -> Vec<T> {
     let mut order: Vec<usize> = (0..items.len()).collect();
     sort_positions(&mut order, &|a, b| compare(&items[a], &items[b]));
@@ -20,7 +17,6 @@ fn sort_positions(order: &mut [usize], compare: &dyn Fn(usize, usize) -> Orderin
     order.sort_by(|&a, &b| compare(a, b));
 }
 
-/// Collects `items` into a map or a set with one insert for each item.
 pub(crate) fn insert_all<T, C: Default + Extend<T>>(items: impl IntoIterator<Item = T>) -> C {
     let mut out = C::default();
     out.extend(items);

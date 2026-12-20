@@ -33,7 +33,7 @@ const WORDING: Wording = Wording {
     not_saved: "The edited PDF did not pass verification because the saved file is not the same as the edit.",
     undo_not_saved: "The edited PDF did not pass verification because the undo copy is not the same as the input.",
     input_changed: "The source changed before replacement.",
-    names_folder: true,
+    sync_error_names_folder: true,
 };
 
 struct Job<'a> {
