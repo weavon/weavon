@@ -757,6 +757,7 @@ fn a_pdf_uses_the_style_sheet_in_the_folder_of_the_input() {
     let source = format!("---\npdf-css: inside.css\n---\n\n{SOURCE}");
     fs::write(work.0.join("sub/in.md"), source).unwrap();
     fs::write(work.0.join("sub/inside.css"), "@page { size: A5 }").unwrap();
+    fs::write(work.0.join("inside.css"), "@page { size: 310pt 400pt }").unwrap();
     let out = work.redact(&["sub/in.md", "--profile", "pii", "-o", "out.pdf"]);
     assert!(out.status.success(), "{out:?}");
     let pdf = fs::read(work.0.join("out.pdf")).unwrap();
