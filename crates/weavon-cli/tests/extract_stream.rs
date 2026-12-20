@@ -16,6 +16,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 #[path = "extract_stream/book.rs"]
 mod book;
 #[cfg(feature = "pdf-edit")]
+#[path = "extract_stream/outputs.rs"]
+mod outputs;
+#[cfg(feature = "pdf-edit")]
 #[path = "extract_stream/pages.rs"]
 mod pages;
 
@@ -49,8 +52,37 @@ impl Work {
         self.command(args).output().expect("run weavon")
     }
 
+    #[cfg(all(unix, feature = "pdf-edit"))]
+    fn extract_in_time(&self, args: &[&str]) -> Output {
+        let mut child = self
+            .command(args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("start weavon");
+        let start = std::time::Instant::now();
+        while child.try_wait().expect("wait for weavon").is_none() {
+            if start.elapsed().as_secs() > 20 {
+                child.kill().expect("stop weavon");
+                child.wait().expect("wait for weavon");
+                panic!("{args:?} does not end");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        child.wait_with_output().expect("read the output")
+    }
+
+    #[cfg(all(unix, feature = "pdf-edit"))]
+    fn refused_in_time(&self, args: &[&str]) -> String {
+        Self::refusal(args, self.extract_in_time(args))
+    }
+
     fn refused(&self, args: &[&str]) -> String {
-        let output = self.extract(args);
+        Self::refusal(args, self.extract(args))
+    }
+
+    fn refusal(args: &[&str], output: Output) -> String {
         let message = String::from_utf8(output.stderr).expect("UTF-8 message");
         assert_eq!(output.status.code(), Some(6), "{args:?}: {message}");
         assert!(output.stdout.is_empty(), "{args:?} writes no record");

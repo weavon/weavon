@@ -311,26 +311,8 @@ fn a_pipe_a_device_and_a_folder_are_refused_at_once() {
     let pipe = work.0.join("pipe.pdf");
     nix::unistd::mkfifo(&pipe, nix::sys::stat::Mode::S_IRWXU).unwrap();
     for input in ["pipe.pdf", "/dev/zero", "."] {
-        let mut child = work
-            .command(&[input, "--stream"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        let start = std::time::Instant::now();
-        let status = loop {
-            if let Some(status) = child.try_wait().unwrap() {
-                break status;
-            }
-            if start.elapsed().as_secs() > 20 {
-                child.kill().unwrap();
-                child.wait().unwrap();
-                panic!("{input} does not end");
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        };
-        assert_eq!(status.code(), Some(1), "{input}");
+        let output = work.extract_in_time(&[input, "--stream"]);
+        assert_eq!(output.status.code(), Some(1), "{input}");
     }
 }
 

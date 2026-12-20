@@ -110,6 +110,189 @@ fn text_with_a_formula_inside_stays_text() {
     }
 }
 
+fn kind_of(runs: &[(&str, f32, f32, &str)]) -> BlockKind {
+    let mut page = page(1);
+    row(&mut page, 230.0, runs);
+    let kinds = kinds_of(&page);
+    assert_eq!(kinds.len(), 1, "{kinds:?}");
+    kinds[0].0
+}
+
+#[test]
+fn prose_in_a_math_font_stays_text() {
+    for font in [MATH, "Symbol", "SymbolMT", "CambriaMath", "SymbolsNerdFont"] {
+        for words in [
+            "This entire sentence uses the symbol font and equals = nothing.",
+            "foo = bar",
+            "Let x = y",
+            "if x = y",
+            "Энергия = работа",
+        ] {
+            let kind = kind_of(&[(font, 10.0, 0.0, words)]);
+            assert_eq!(kind, BlockKind::Paragraph, "{font}: {words}");
+        }
+    }
+}
+
+#[test]
+fn an_icon_font_is_not_a_math_font() {
+    for (font, kind) in [
+        ("SymbolsNerdFont", BlockKind::Paragraph),
+        ("ABCDEF+SymbolsNerdFontMono-Regular", BlockKind::Paragraph),
+        ("ABCDEF+SymbolMT", BlockKind::Equation),
+        ("Symbol,Italic", BlockKind::Equation),
+    ] {
+        assert_eq!(kind_of(&[(font, 10.0, 0.0, "x = y")]), kind, "{font}");
+    }
+}
+
+#[test]
+fn letters_of_a_formula_in_a_math_font_are_not_prose() {
+    for formula in [
+        "E = mgh",
+        "sin x = 0",
+        "xyz = abc",
+        "BAC = DEF",
+        "dy = 2πrdr",
+    ] {
+        let kind = kind_of(&[(MATH, 10.0, 0.0, formula)]);
+        assert_eq!(kind, BlockKind::Equation, "{formula}");
+    }
+    let kind = kind_of(&[
+        (MATH, 10.0, 0.0, "a"),
+        (SERIF, 10.0, 0.0, "sin"),
+        (MATH, 10.0, 0.0, "x = y"),
+    ]);
+    assert_eq!(kind, BlockKind::Equation);
+}
+
+#[test]
+fn arithmetic_and_amounts_of_money_stay_text() {
+    for words in [
+        "$100 − $50 = $50",
+        "10 − 5 = 5",
+        "A$100 − A$50 = A$50",
+        "€100M − €50M = €50M",
+        "100 K − 50 K = 50 K",
+        "5m − 3m = 2m",
+        "10² = 100",
+    ] {
+        for font in [SERIF, "Symbol"] {
+            let kind = kind_of(&[(SERIF, 10.0, 0.0, words), (font, 10.0, 0.0, " ")]);
+            assert_eq!(kind, BlockKind::Paragraph, "{words}");
+        }
+    }
+    let kind = kind_of(&[
+        (SERIF, 10.0, 0.0, "$100 "),
+        ("SymbolMT", 10.0, 0.0, "−"),
+        (SERIF, 10.0, 0.0, " $50 "),
+        ("SymbolMT", 10.0, 0.0, "="),
+        (SERIF, 10.0, 0.0, " $50"),
+    ]);
+    assert_eq!(kind, BlockKind::Paragraph);
+    let kind = kind_of(&[(SERIF, 10.0, 0.0, "a − b = c")]);
+    assert_eq!(kind, BlockKind::Equation);
+}
+
+#[test]
+fn a_clause_in_italics_stays_text() {
+    for words in [
+        "the sum is ≤ 10",
+        "if a = b ≤ 5",
+        "for all x ∈ S",
+        "For x ≥ y",
+        "let a ≤ b",
+        "a and b ≤ c",
+        "any x ≠ y",
+        "a, b are ≥ c",
+        "x with y ≤ z",
+    ] {
+        let kind = kind_of(&[(ITALIC, 10.0, 0.0, words)]);
+        assert_eq!(kind, BlockKind::Paragraph, "{words}");
+    }
+    let split_word = [(ITALIC, 10.0, 0.0, "abc"), (SERIF, 10.0, 0.0, "d ≤ e")];
+    assert_eq!(kind_of(&split_word), BlockKind::Paragraph);
+    let differential = [(SERIF, 10.0, 0.0, "∫ f d"), (ITALIC, 10.0, 0.0, "x")];
+    assert_eq!(kind_of(&differential), BlockKind::Equation);
+}
+
+#[test]
+fn a_comparison_of_one_symbol_with_a_number_stays_text() {
+    for words in [
+        "p ≤ 0.05",
+        "≤ 5%",
+        "≥ 100",
+        "≠ 0",
+        "n ≥ 30, p ≤ 0.05",
+        "T ≤ 300 K",
+        "R² = 0.95",
+    ] {
+        for font in [SERIF, ITALIC] {
+            if font == ITALIC && words.ends_with('K') {
+                continue;
+            }
+            let kind = kind_of(&[(font, 10.0, 0.0, words)]);
+            assert_eq!(kind, BlockKind::Paragraph, "{font}: {words}");
+        }
+    }
+    let typeset = [
+        (MATH, 10.0, 0.0, "p"),
+        (SYMBOLS, 10.0, 0.0, " ≤ "),
+        (SERIF, 10.0, 0.0, "0.05"),
+    ];
+    assert_eq!(kind_of(&typeset), BlockKind::Paragraph);
+}
+
+#[test]
+fn an_integral_is_an_equation_in_each_font() {
+    for formula in [
+        "∫ f(x) dx",
+        "∫ f(x)dx",
+        "∫ x² dx",
+        "∫ sin t dt",
+        "∫ g dy = 1",
+        "∬ f dxdy",
+        "∫ h dz",
+        "∫ u dμ",
+    ] {
+        for font in [SERIF, "Helvetica", ITALIC, MATH] {
+            let kind = kind_of(&[(font, 10.0, 0.0, formula)]);
+            assert_eq!(kind, BlockKind::Equation, "{font}: {formula}");
+        }
+    }
+    let prose = [(SERIF, 10.0, 0.0, "The ∫ sign of dx")];
+    assert_eq!(kind_of(&prose), BlockKind::Paragraph);
+}
+
+#[test]
+fn a_power_makes_an_equation_in_a_plain_font() {
+    for formula in [
+        "E = mc^2",
+        "E = mc²",
+        "a² + b² = c²",
+        "y = x^2 + 1",
+        "A = πr²",
+        "y = 2^x",
+    ] {
+        let kind = kind_of(&[("Helvetica", 10.0, 0.0, formula)]);
+        assert_eq!(kind, BlockKind::Equation, "{formula}");
+    }
+    let raised = [
+        ("Helvetica", 10.0, 0.0, "E = mc"),
+        ("Helvetica", 7.0, 4.0, "2"),
+    ];
+    assert_eq!(kind_of(&raised), BlockKind::Equation);
+    let lowered = [
+        ("Helvetica", 10.0, 0.0, "E = mc"),
+        ("Helvetica", 7.0, -2.0, "2"),
+    ];
+    assert_eq!(kind_of(&lowered), BlockKind::Paragraph);
+    for words in ["Area = 5 m²", "A = 12 cm²", "EU² = 27", "x = 10^5"] {
+        let kind = kind_of(&[("Helvetica", 10.0, 0.0, words)]);
+        assert_eq!(kind, BlockKind::Paragraph, "{words}");
+    }
+}
+
 #[test]
 fn the_limits_of_a_sum_belong_to_its_equation() {
     let mut page = page(1);
@@ -221,5 +404,11 @@ fn an_overlay_box_shows_each_block_with_its_kind_and_its_locator() {
     for (shown, block) in boxes.iter().zip(&understood.blocks) {
         assert_eq!(shown.bbox, block.source.bbox);
     }
-    assert!(understood.overlay_boxes("").is_err());
+    let blank = understand(&page(1), None);
+    assert!(blank.overlay_boxes("q.pdf").unwrap().is_empty());
+    for sheet in [&understood, &blank] {
+        for source in ["", "b\n.pdf"] {
+            assert!(sheet.overlay_boxes(source).is_err(), "{source:?}");
+        }
+    }
 }

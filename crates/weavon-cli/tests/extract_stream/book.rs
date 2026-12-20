@@ -1,6 +1,10 @@
 use std::fmt::Write as _;
 
 pub(crate) fn pdf(pages: usize) -> Vec<u8> {
+    file(&objects(pages))
+}
+
+fn objects(pages: usize) -> Vec<String> {
     let mut objects = vec![
         "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
         String::new(),
@@ -51,6 +55,10 @@ pub(crate) fn pdf(pages: usize) -> Vec<u8> {
         ));
     }
     objects[1] = format!("<< /Type /Pages /Kids [{kids}] /Count {pages} >>");
+    objects
+}
+
+pub(crate) fn file(objects: &[String]) -> Vec<u8> {
     let mut out = "%PDF-1.7\n".to_owned();
     let mut xref = format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
     for (index, object) in objects.iter().enumerate() {
