@@ -521,6 +521,78 @@ mod with_index {
         );
     }
 
+    #[cfg(unix)]
+    fn in_time(work: &Work, args: &[&str]) -> std::process::Output {
+        let mut child = std::process::Command::new(super::WEAVON)
+            .current_dir(&work.0)
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let start = std::time::Instant::now();
+        while child.try_wait().unwrap().is_none() {
+            if start.elapsed().as_secs() > 20 {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("{args:?} does not end");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        child.wait_with_output().unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn each_index_job_writes_only_a_new_or_a_regular_file() {
+        use std::os::unix::fs::symlink;
+
+        let work = Work::new();
+        docs(&work);
+        work.put("a.txt", "Total: 5\n");
+        work.put(
+            "s.json",
+            r#"{"type":"object","properties":{"total":{"type":"number"}}}"#,
+        );
+        work.put("target.txt", "kept");
+        work.put("real/.keep", "");
+        work.ok(&["build", "docs", "--to", "vault", "--output-dir", "v1"]);
+        nix::unistd::mkfifo(&work.0.join("fifo.json"), nix::sys::stat::Mode::S_IRWXU).unwrap();
+        symlink("target.txt", work.0.join("live.json")).unwrap();
+        symlink("real", work.0.join("linkdir")).unwrap();
+        let refused = |args: &[&str]| {
+            let output = in_time(&work, args);
+            let message = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(6), "{args:?}: {message}");
+            assert_eq!(fs::read(work.0.join("target.txt")).unwrap(), b"kept");
+            assert_eq!(
+                fs::read_dir(work.0.join("real")).unwrap().count(),
+                1,
+                "{args:?}"
+            );
+        };
+        for output in [
+            "fifo.json",
+            "live.json",
+            "linkdir/out.json",
+            "linkdir/new/out.json",
+            "newdot/.",
+        ] {
+            refused(&["extract", "a.txt", "--schema", "s.json", "-o", output]);
+            refused(&["inspect", "docs", "--citations", "-o", output]);
+        }
+        refused(&["build", "docs", "--to", "vault", "--output-dir", "linkdir"]);
+        let page = work.0.join("v1/index.html");
+        fs::remove_file(&page).unwrap();
+        symlink("../target.txt", &page).unwrap();
+        refused(&["build", "docs", "--to", "vault", "--output-dir", "v1"]);
+        fs::remove_file(&page).unwrap();
+        nix::unistd::mkfifo(&page, nix::sys::stat::Mode::S_IRWXU).unwrap();
+        refused(&["build", "docs", "--to", "vault", "--output-dir", "v1"]);
+        assert!(!work.0.join("newdot").exists());
+    }
+
     fn copy_folder(from: &Path, to: &Path) {
         fs::create_dir_all(to).unwrap();
         for entry in fs::read_dir(from).unwrap() {

@@ -170,3 +170,50 @@ fn a_text_output_that_is_not_a_regular_file_is_refused_at_once() {
     after.sort();
     assert_eq!(names(), after);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_text_output_below_a_linked_folder_or_named_dot_is_refused() {
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
+    let work = Work::new();
+    let names = |folder: &str| {
+        let mut names: Vec<String> = fs::read_dir(work.0.join(folder))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    };
+    fs::write(work.0.join("doc.md"), "Text.\n").unwrap();
+    fs::create_dir(work.0.join("real")).unwrap();
+    symlink("real", work.0.join("linkdir")).unwrap();
+    symlink("../real", work.0.join("real/up")).unwrap();
+    let before = names("");
+    let full = work.0.join("linkdir/out.md");
+    for output in [
+        "linkdir/out.md",
+        "linkdir/newsub/out.md",
+        "real/up/out.md",
+        full.to_str().unwrap(),
+        "newdot/.",
+        "newdot2/..",
+        "real/.",
+        "real/..",
+        ".",
+        "..",
+    ] {
+        let message = work.refused_in_time(&["doc.md", "-o", output]);
+        assert!(message.contains("-o takes"), "{output}: {message}");
+        assert_eq!(names(""), before, "{output}");
+        assert_eq!(names("real"), ["up"], "{output}");
+    }
+
+    let in_a_file = work.extract(&["doc.md", "-o", "doc.md/out.md"]);
+    assert_eq!(in_a_file.status.code(), Some(1), "{in_a_file:?}");
+    let written = work.extract(&["doc.md", "-o", "real/new/out.md"]);
+    assert!(written.status.success(), "{written:?}");
+    assert_eq!(names(""), before);
+    assert_eq!(names("real"), ["new", "up"]);
+}

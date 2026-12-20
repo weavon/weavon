@@ -329,3 +329,24 @@ fn the_input_format_can_carry_extensions() {
     }
     work.refused(&["-f", "markdown+smart", "book.pdf", "--stream"]);
 }
+
+#[cfg(unix)]
+#[test]
+fn the_records_do_not_go_through_a_linked_folder_or_a_dot_name() {
+    use std::os::unix::fs::symlink;
+
+    let work = Work::with("book.pdf", &pdf(1));
+    fs::create_dir(work.0.join("real")).unwrap();
+    symlink("real", work.0.join("link")).unwrap();
+    let before = work.tree();
+    for output in [
+        "link/out.ndjson",
+        "link/new/out.ndjson",
+        "newdot/.",
+        "newdot2/..",
+    ] {
+        let message = work.refused_in_time(&["book.pdf", "--stream", "-o", output]);
+        assert!(message.contains("-o takes"), "{output}: {message}");
+        assert_eq!(work.tree(), before, "{output}");
+    }
+}
