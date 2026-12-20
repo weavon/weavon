@@ -34,34 +34,32 @@ TAG = "v0.1.0"
 FAKE_WEAVON = b"#!/bin/sh\necho 'weavon 0.1.0'\n"
 OTHER_PANDOC = b"#!/bin/sh\necho 'pandoc 3.13'\n"
 UNIX_TARGET = "x86_64-unknown-linux-gnu"
-# Serves the files of $WGET_ROOT and prints the headers that GNU wget and BusyBox wget
-# print for -S. An old BusyBox wget has no -S, and $WGET_OLD selects it.
 FAKE_WGET = r"""#!/bin/sh
-show=0 out="" url=""
+show=0 secure=0 out="" url=""
 while [ "$#" -gt 0 ]; do
-  case "$1" in
-    --help)
-      echo "Usage: wget [-cqS] [-O FILE] URL..." >&2
-      [ -n "${WGET_OLD:-}" ] || printf '\t-S    \t\tShow server response\n' >&2
-      exit 0 ;;
-    -q | --spider) ;;
-    -S) [ -z "${WGET_OLD:-}" ] || exit 1; show=1 ;;
-    -O) out="$2"; shift ;;
-    -*) exit 2 ;;
+  case "$1:$WGET_KIND" in
+    --help:gnu) printf '  -S,  --server-response           print server response\n       --https-only                only follow secure HTTPS links\n'; exit 0 ;;
+    --help:wget2) printf '  -S  --server-response     Print the server response headers.\n      --https-only          Do not follow non-secure URLs.\n'; exit 0 ;;
+    --help:busybox) printf 'Usage: wget [-cqS]\n\t-S    \t\tShow server response\n' >&2; exit 1 ;;
+    --help:old-busybox) printf 'Usage: wget [-cq]\n' >&2; exit 1 ;;
+    -q:* | --spider:*) ;;
+    -S:gnu | -S:busybox) show=1 ;;
+    -S:wget2 | --https-only:gnu) ;;
+    --https-only:wget2) secure=1 ;;
+    -O:*) out="$2"; shift ;;
+    -*) echo "wget: unrecognized option: $1" >&2; exit 1 ;;
     *) url="$1" ;;
   esac
   shift
 done
-if [ "$show" -eq 1 ]; then
-  printf '  HTTP/1.1 302 Found\r\n  %s\r\n  HTTP/1.1 200 OK\r\n' "$WGET_LOCATION" >&2
-fi
+[ "$show" -eq 0 ] || printf '  HTTP/1.1 302 Found\r\n  %s\r\n  HTTP/1.1 200 OK\r\n' "$WGET_LOCATION" >&2
 case "$url" in */releases/latest) exit 0 ;; esac
 name="${url##*/}"
 [ -f "$WGET_ROOT/$name" ] || { echo "wget: server returned error: HTTP/1.1 404 Not Found" >&2; exit 1; }
-[ -z "$out" ] || cat "$WGET_ROOT/$name" > "$out"
+case "$secure$WGET_LOCATION" in 1*" http:"*) name=/dev/null ;; *) name="$WGET_ROOT/$name" ;; esac
+cat "$name" > "$out"
 """
-# The programs that install.sh runs, other than curl and wget.
-INSTALLER_TOOLS = ("sh", "awk", "basename", "cat", "chmod", "cp", "cut", "dirname", "find", "grep", "gzip", "head", "ln", "mkdir", "mktemp",
+INSTALLER_TOOLS_WITHOUT_DOWNLOADERS = ("sh", "awk", "basename", "cat", "chmod", "cp", "cut", "dirname", "find", "grep", "gzip", "head", "ln", "mkdir", "mktemp",
                    "mv", "openssl", "readlink", "rm", "sed", "sha256sum", "shasum", "tail", "tar", "tr", "uname", "wc")
 
 
@@ -390,11 +388,10 @@ class InstallShTest(unittest.TestCase):
         self.assertEqual(os.readlink(link), str(target))
         self.assertFalse(os.path.lexists(saved))
 
-    def run_with_wget(self, location, *args, base="https://example.org/download", old=False):
-        """Runs install.sh on a computer with no curl and a wget that reports the header line `location`."""
+    def run_with_wget(self, location, *args, base="https://example.org/download", kind="gnu"):
         tools = self.temp / "tools"
         tools.mkdir(exist_ok=True)
-        for name in INSTALLER_TOOLS:
+        for name in INSTALLER_TOOLS_WITHOUT_DOWNLOADERS:
             found = shutil.which(name)
             if found and not (tools / name).exists():
                 (tools / name).symlink_to(found)
@@ -403,20 +400,22 @@ class InstallShTest(unittest.TestCase):
         write_release(self.release, UNIX_TARGET)
         return self.run_installer(*args, extra={
             "PATH": str(tools), "WEAVON_RELEASE_BASE_URL": base, "WGET_ROOT": str(self.release / TAG),
-            "WGET_LOCATION": location, "WGET_OLD": "1" if old else ""})
+            "WGET_LOCATION": location, "WGET_KIND": kind})
 
     def test_wget_refuses_a_redirect_from_https(self):
-        for location in ("Location: http://example.org/a", "location: HTTP://example.org/a", "Location:ftp://example.org/a"):
-            with self.subTest(location=location):
-                result = self.run_with_wget(location)
+        for kind, location in (("gnu", "Location: http://example.org/a"), ("gnu", "Location:ftp://example.org/a"),
+                               ("busybox", "location: HTTP://example.org/a"), ("wget2", "Location: http://example.org/a")):
+            with self.subTest(kind=kind, location=location):
+                result = self.run_with_wget(location, kind=kind)
                 self.assertNotEqual(result.returncode, 0, result.stdout)
                 self.assertIn("redirects to a URL that is not HTTPS", result.stderr)
                 self.assertFalse((self.bin / "weavon").exists())
 
     def test_wget_follows_each_redirect_that_stays_on_https(self):
-        for location in ("Location: https://objects.example.org/a?b=http://c", "location: /a", "Server: example"):
-            with self.subTest(location=location):
-                result = self.run_with_wget(location)
+        for kind, location in (("gnu", "Location: https://objects.example.org/a?b=http://c"), ("busybox", "location: /a"),
+                               ("wget2", "Location: https://objects.example.org/a")):
+            with self.subTest(kind=kind, location=location):
+                result = self.run_with_wget(location, kind=kind)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assert_weavon_runs(self.bin / "weavon")
 
@@ -426,12 +425,12 @@ class InstallShTest(unittest.TestCase):
         self.assert_weavon_runs(self.bin / "weavon")
 
     def test_an_old_busybox_wget_without_headers_still_installs(self):
-        result = self.run_with_wget("", old=True)
+        result = self.run_with_wget("", kind="old-busybox")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assert_weavon_runs(self.bin / "weavon")
 
     def test_wget_reports_why_a_download_failed(self):
-        result = self.run_with_wget("Server: example", "--version", "v9.9.9")
+        result = self.run_with_wget("Server: example", "--version", f"{TAG}-missing", kind="busybox")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("404 Not Found", result.stderr)
 
