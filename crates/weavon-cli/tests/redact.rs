@@ -483,7 +483,6 @@ fn the_deep_scrub_of_a_docx_refuses_an_image_that_it_cannot_read() {
         assert!(error.contains(name), "{error}");
     }
     for (name, bytes) in [
-        ("word/media/a.png", PNG_WITH_TEXT),
         ("word/media/a.gif", CLEAN_GIF),
         ("word/media/a.tiff", TIFF),
         ("word/media/a.emf", b"drawing"),
@@ -506,8 +505,11 @@ fn verify_reads_the_images_inside_an_svg_image_of_a_docx() {
         zip.write_deflated("word/media/used.svg", svg.as_bytes())
             .unwrap();
         fs::write(work.0.join("in.docx"), zip.finish().unwrap()).unwrap();
+        let stderr = work.stderr(&["in.docx", "--profile", "metadata", "-o", "out.docx"], 0);
+        let warns = stderr.contains("cannot check 1 image(s)");
+        assert_eq!(warns, code != 0, "{stderr}");
         let args = ["in.docx", "--term", "FALCON", "--verify", "-o", "out.docx"];
-        let _ = fs::remove_file(work.0.join("out.docx"));
+        fs::remove_file(work.0.join("out.docx")).unwrap();
         let stderr = work.stderr(&args, code);
         assert_eq!(work.0.join("out.docx").exists(), code == 0, "{stderr}");
         stderr

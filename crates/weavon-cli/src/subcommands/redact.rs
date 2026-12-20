@@ -29,7 +29,7 @@ use weavon::{
 };
 use weavon_archive::media::{
     base64_encode, decode_data_uri, decode_data_uri_as_browser, decode_percent_bytes,
-    mime_from_extension,
+    image_size_and_mime, mime_from_extension,
 };
 use weavon_archive::xml::{self, XmlElement, XmlLimits, XmlNode, XmlOptions};
 use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};
@@ -42,8 +42,9 @@ use super::document::{
 pub use docx::deep_scrub_docx;
 use docx::{
     DC_NS, OmittedKind, OmittedParts, WML_FORBIDDEN_COMMENTS, WML_FORBIDDEN_REVISIONS,
-    decode_xml_bytes, harvest_input_sensitive_artifacts, is_app_metadata, is_core_metadata,
-    is_ns_element, is_wml_element, open_package, part_names, read_part,
+    decode_xml_bytes, harvest_input_sensitive_artifacts, has_jpeg_png_or_gif_signature,
+    is_app_metadata, is_core_metadata, is_ns_element, is_wml_element, open_package, part_names,
+    read_part,
 };
 pub use verify::{VerificationReport, verify_redacted_output};
 
@@ -597,7 +598,11 @@ fn embed_images(doc: &mut Pandoc, context: &Context) {
 
 fn unchecked_images(media: &weavon::MediaBag) -> usize {
     let unchecked = |item: &weavon::MediaItem| {
-        item.mime_type != "image/svg+xml" && scrub_image_metadata(&item.contents).is_none()
+        if item.mime_type == "image/svg+xml" {
+            verify::has_unchecked_data_image(&item.contents)
+        } else {
+            scrub_image_metadata(&item.contents).is_none()
+        }
     };
     media.iter().filter(|(_, item)| unchecked(item)).count()
 }

@@ -281,9 +281,7 @@ fn verify_zip_container(
         let lower = name.to_ascii_lowercase();
         let extension = lower.rfind('.').map_or("", |dot| &lower[dot..]);
         let is_image = weavon::ast::is_name!(extension, ".jpg" | ".jpeg" | ".png" | ".gif")
-            || data.starts_with(b"\xff\xd8")
-            || data.starts_with(b"\x89PNG\r\n\x1a\n")
-            || data.starts_with(b"GIF")
+            || has_jpeg_png_or_gif_signature(&data)
             || ((lower.contains("media/") || lower.starts_with("pictures/"))
                 && extension != ".svg");
         if is_image {
@@ -312,6 +310,8 @@ fn verify_zip_container(
             );
             continue;
         };
+        let decoded = decode_html_and_xml_entities(&unwrap_cdata_markers(&text));
+        data_image_leaks(&decoded, &loc, 0, Some(verifier), leaks);
         let is_meta_part = name.starts_with("docProps/") || name == "meta.xml";
         let scan_surface = |verifier: &mut RedactionVerifier,
                             loc: &str,
@@ -362,7 +362,6 @@ fn verify_zip_container(
             scan_surface(verifier, &loc, &plain, leaks);
         } else {
             scan_surface(verifier, &loc, &text, leaks);
-            let decoded = decode_html_and_xml_entities(&unwrap_cdata_markers(&text));
             if decoded != text {
                 scan_surface(verifier, &loc, &decoded, leaks);
             }
@@ -487,35 +486,77 @@ fn text_leaks(
         }
     }
 
+    data_image_leaks(&decoded, name, depth, Some(verifier), leaks);
+}
+
+/// Without a `verifier`, checks only the images and not the text of an SVG
+/// image.
+fn data_image_leaks(
+    decoded_text: &str,
+    name: &str,
+    depth: usize,
+    mut verifier: Option<&mut RedactionVerifier>,
+    leaks: &mut Vec<RedactionLeak>,
+) {
     let mut cursor = 0usize;
     let mut index = 0usize;
-    while let Some(image) = next_data_image(&decoded, cursor) {
-        cursor = image.end;
+    while let Some(data) = next_data_uri(decoded_text, cursor) {
+        cursor = data.end;
         index += 1;
         let location = weavon::ast::join_text!(name, ":data-uri-", index);
-        let Some(bytes) = image.bytes else {
-            push_unchecked_image(&location, leaks);
+        let Some(bytes) = data.bytes else {
+            if data.names_image || data.too_large {
+                push_unchecked_image(&location, leaks);
+            }
             continue;
         };
         match svg_text_without_drawing(&bytes).filter(|_| depth < MAX_SVG_DEPTH) {
             Some(svg) => {
                 metadata_leaks(&location, &bytes, leaks);
-                text_leaks(&svg, "xml", &location, depth + 1, verifier, leaks);
+                match verifier.as_deref_mut() {
+                    Some(verifier) => {
+                        text_leaks(&svg, "xml", &location, depth + 1, verifier, leaks);
+                    }
+                    None => {
+                        let decoded = decode_html_and_xml_entities(&unwrap_cdata_markers(&svg));
+                        data_image_leaks(&decoded, &location, depth + 1, None, leaks);
+                    }
+                }
             }
-            None => image_leaks(&location, &bytes, leaks),
+            None if data.names_image
+                || has_jpeg_png_or_gif_signature(&bytes)
+                || image_size_and_mime(&bytes, None).1.is_some() =>
+            {
+                image_leaks(&location, &bytes, leaks);
+            }
+            None => {}
         }
     }
 }
 
+pub(super) fn has_unchecked_data_image(svg: &[u8]) -> bool {
+    let Some(text) = decode_xml_bytes(svg) else {
+        return true;
+    };
+    let mut leaks = Vec::new();
+    let decoded = decode_html_and_xml_entities(&unwrap_cdata_markers(&text));
+    data_image_leaks(&decoded, "", 0, None, &mut leaks);
+    !leaks.is_empty()
+}
+
 const MAX_SVG_DEPTH: usize = 4;
 
-struct DataImage {
+const MAX_DATA_URI_BYTES: u64 = 32 << 20;
+
+struct DataUri {
+    names_image: bool,
+    too_large: bool,
     /// `None` when the URI does not decode.
     bytes: Option<Vec<u8>>,
     end: usize,
 }
 
-fn next_data_image(text: &str, from: usize) -> Option<DataImage> {
+fn next_data_uri(text: &str, from: usize) -> Option<DataUri> {
     for (colon, _) in text.at(from..).match_indices(':') {
         let colon = from + colon;
         let start = colon.saturating_sub("data".len()).max(from);
@@ -523,7 +564,7 @@ fn next_data_image(text: &str, from: usize) -> Option<DataImage> {
         let starts = |bytes: &[u8], name: &[u8]| {
             (bytes.get(..name.len())).is_some_and(|start| start.eq_ignore_ascii_case(name))
         };
-        if !starts(text.as_bytes().at(start..), b"data:") || !starts(kind, b"image/") {
+        if !starts(text.as_bytes().at(start..), b"data:") {
             continue;
         }
         let (before, tail) = text.split_at(start);
@@ -542,8 +583,11 @@ fn next_data_image(text: &str, from: usize) -> Option<DataImage> {
             _ => word,
         };
         if uri.contains(',') {
-            return Some(DataImage {
-                bytes: decode_data_uri_as_browser(uri, 32 << 20).map(|(_, bytes)| bytes),
+            let bytes = decode_data_uri_as_browser(uri, MAX_DATA_URI_BYTES).map(|(_, bytes)| bytes);
+            return Some(DataUri {
+                names_image: starts(kind, b"image/"),
+                too_large: uri.len() as u64 > MAX_DATA_URI_BYTES,
+                bytes,
                 end: start + word.len(),
             });
         }
