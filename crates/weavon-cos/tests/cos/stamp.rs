@@ -576,7 +576,13 @@ fn a_stamp_writes_no_number_outside_the_pdf_real_range() {
             .iter()
             .any(|stream| { String::from_utf8_lossy(stream).contains("14400 Tf") })
     );
-    let far = one_page("/MediaBox [0 0 1e300 10]", &[(4, b"q Q")]);
+    let far = one_page(
+        &format!(
+            "<</Type /Page /Parent 2 0 R /MediaBox [0 0 1{:0>300} 10]>>",
+            0
+        ),
+        &[],
+    );
     assert!(matches!(
         stamp_error(&far, &text_stamp("x", 10.0)),
         CosError::Invalid(_)

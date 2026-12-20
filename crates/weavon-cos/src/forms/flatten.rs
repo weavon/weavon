@@ -137,7 +137,7 @@ fn burn(
             rect.height() / shown.height(),
         ))
         .then(Matrix::translate(rect.x0, rect.y0));
-    if !fit.is_finite() {
+    if !fit.has_pdf_form() {
         return Ok(());
     }
     if !stream.dict.has_name(b"Subtype", b"Form") || stream.dict.get(b"Resources").is_none() {

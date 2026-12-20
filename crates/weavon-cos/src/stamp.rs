@@ -1,4 +1,5 @@
 use std::io::Write;
+use std::ops::RangeInclusive;
 
 use crate::content;
 use crate::doc::CosDoc;
@@ -166,6 +167,11 @@ pub enum Layer {
 
 const MARGIN: f64 = 36.0;
 
+/// The largest side of a page in user space units (ISO 32000-1, Annex C).
+const MAX_SIDE: f64 = 14_400.0;
+
+const SIZES: RangeInclusive<f64> = 0.0001..=MAX_SIDE;
+
 /// Stamps each page of `pages` and writes the source and an incremental
 /// update to `out`.
 ///
@@ -177,11 +183,13 @@ const MARGIN: f64 = 36.0;
 ///
 /// # Errors
 ///
-/// [`CosError::Invalid`] for a number that is not finite, an opacity or a
-/// color component outside 0 to 1, a size of 0 or less, empty text, a
-/// character that the font cannot show, an embedded font with no program,
-/// image data that does not fit its size, or JPEG data with no frame
-/// header, scan or end of image marker.
+/// [`CosError::Invalid`] for a rotation that is not finite, an opacity or a
+/// color component outside 0 to 1, a size outside 0.0001 to 14,400 points,
+/// an `x` or a `y` outside -14,400 to 14,400 points, page coordinates
+/// outside the range of a PDF number, empty text, a character that the font
+/// cannot show, an embedded font with no program, image data that does not
+/// fit its size, or JPEG data with no frame header, scan or end of image
+/// marker.
 /// [`CosError::Page`] for a page with no valid `/MediaBox` and no valid
 /// `/CropBox`, or whose `/CropBox` does not overlap its `/MediaBox`.
 /// [`CosError::Pages`] when `pages` does not fit the document, and the
@@ -252,14 +260,18 @@ impl Drawing {
             return Err(CosError::Invalid("the rotation is not a finite number"));
         }
         if let Placement::At { x, y } = stamp.placement
-            && !(x.is_finite() && y.is_finite())
+            && !(x.abs() <= MAX_SIDE && y.abs() <= MAX_SIDE)
         {
-            return Err(CosError::Invalid("the position is not a finite number"));
+            return Err(CosError::Invalid(
+                "the position is not from -14400 to 14400 points",
+            ));
         }
         match &stamp.content {
             StampContent::Text(text) => {
-                if !(text.size.is_finite() && text.size > 0.0) {
-                    return Err(CosError::Invalid("the font size is not a number above 0"));
+                if !SIZES.contains(&text.size) {
+                    return Err(CosError::Invalid(
+                        "the font size is not from 0.0001 to 14400 points",
+                    ));
                 }
                 if !text.color.iter().all(|part| (0.0..=1.0).contains(part)) {
                     return Err(CosError::Invalid(
@@ -283,12 +295,10 @@ impl Drawing {
                 })
             }
             StampContent::Image(image) => {
-                if !(image.width.is_finite()
-                    && image.width > 0.0
-                    && image.height.is_finite()
-                    && image.height > 0.0)
-                {
-                    return Err(CosError::Invalid("the image size is not a number above 0"));
+                if !(SIZES.contains(&image.width) && SIZES.contains(&image.height)) {
+                    return Err(CosError::Invalid(
+                        "the image size is not from 0.0001 to 14400 points",
+                    ));
                 }
                 let stream = image_stream(&image.image)?;
                 let image_ref = overlay.add(Node::Stream(stream))?;
@@ -340,9 +350,9 @@ impl Drawing {
             .then(Matrix::rotate(angle + stamp.rotation))
             .then(Matrix::translate(center_x, center_y))
             .then(shown_to_user);
-        if !matrix.is_finite() {
+        if !matrix.has_pdf_form() {
             return Err(CosError::Invalid(
-                "the stamp does not fit in finite page coordinates",
+                "the page coordinates are outside the range of a PDF number",
             ));
         }
         let mut out = b"/Artifact BMC\nq\n".to_vec();
