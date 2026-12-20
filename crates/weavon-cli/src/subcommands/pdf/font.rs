@@ -5,7 +5,8 @@ use weavon_cos::EmbeddedFont;
 use weavon_font::{Face, FontLimits, GlyphSet, subset};
 
 use super::MAX_BYTES;
-use super::edit::{failed, read};
+use super::edit::failed;
+use crate::subcommands::publish::read;
 
 pub(super) fn arimo(text: &str) -> Result<EmbeddedFont> {
     let face =

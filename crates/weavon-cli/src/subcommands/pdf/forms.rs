@@ -5,8 +5,9 @@ use weavon::{DiagnosticFormat, Error, Result, byte_source::SliceSource};
 use weavon_cos::{CosDoc, FieldKind, FieldValue, FillValue, FormField, list_form_fields};
 
 use super::MAX_BYTES;
-use super::edit::{failed, invalid, limits, read, unopened};
+use super::edit::{failed, invalid, limits, unopened};
 use super::flags::{Flags, usage};
+use crate::subcommands::publish::read;
 
 const MAX_DATA: usize = 16 << 20;
 

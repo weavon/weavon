@@ -52,7 +52,16 @@ Options:
 mod args;
 mod ops;
 mod package;
-mod publish;
+
+use super::publish::{Destination, Wording, read};
+
+const WORDING: Wording = Wording {
+    error: app,
+    not_saved: "The edited file did not save correctly.",
+    undo_not_saved: "The undo copy did not save correctly.",
+    input_changed: "The input file changed before the replacement.",
+    names_folder: false,
+};
 
 const MAX_BYTES: usize = 256 << 20;
 
@@ -62,7 +71,7 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
     let format = ops::Format::of(job.file)?;
     let ops = ops::parse(&job.spec, format).map_err(|error| Error::Option(error.into()))?;
     let source = read(path, MAX_BYTES)?;
-    if matches!(job.dest, args::Destination::Replace(_))
+    if matches!(job.dest, Destination::Replace(_))
         && std::fs::metadata(path)
             .map_err(app)?
             .permissions()
@@ -88,17 +97,16 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
         })?;
         bytes = Cow::Owned(edited);
     }
-    publish::publish(path, &source, &bytes, &job.dest, |saved| {
-        package::check(&source, saved).map_err(app)
+    WORDING.publish(path, &source, bytes, &job.dest, &|saved| {
+        package::check(&source, &saved).map_err(app)?;
+        if read(path, source.len())? != source {
+            return Err(app("The input file changed during the edit."));
+        }
+        Ok(())
     })?;
     Ok(0)
 }
 
 fn app(message: impl fmt::Display) -> Error {
     Error::App(message.to_string().into())
-}
-
-fn read(path: &Path, limit: usize) -> Result<Vec<u8>> {
-    weavon::read_regular_nofollow_file(path, Some(limit))
-        .map_err(|error| crate::native::hints::native_io_error(&path.to_string_lossy(), &error))
 }
