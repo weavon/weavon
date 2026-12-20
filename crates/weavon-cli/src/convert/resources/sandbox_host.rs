@@ -213,6 +213,24 @@ impl weavon::Host for SandboxHost {
         read_regular_file_nofollow(path, max_bytes)
     }
 
+    /// Opens a permitted file under the rules of `read_regular_file`, and
+    /// reads its bytes only when the caller asks for them.
+    fn open_regular_file(
+        &mut self,
+        path: &str,
+        max_bytes: u64,
+    ) -> std::io::Result<Box<dyn weavon::byte_source::ByteSource>> {
+        self.check_read(path)?;
+        let source = weavon::byte_source::FileByteSource::open(Path::new(path))?;
+        if weavon::byte_source::ByteSource::len(&source) > max_bytes {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::FileTooLarge,
+                format!("{path}: file is larger than {max_bytes} bytes"),
+            ));
+        }
+        Ok(Box::new(source))
+    }
+
     /// Reads a font file that the caller names, or a font pack of the user
     /// data folder. Only regular files read, so a device or a pipe never
     /// opens.

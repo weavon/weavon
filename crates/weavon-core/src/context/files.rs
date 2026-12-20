@@ -326,8 +326,11 @@ pub fn read_regular_nofollow_file(path: &Path, max_bytes: Option<usize>) -> io::
     let mut bytes = Vec::new();
     match max_bytes {
         Some(max) => {
-            let limit = u64::try_from(max).unwrap_or(u64::MAX).saturating_add(1);
-            file.take(limit).read_to_end(&mut bytes)?;
+            let limit = u64::try_from(max).unwrap_or(u64::MAX);
+            if file.metadata()?.len() > limit {
+                return Err(too_large(max));
+            }
+            file.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
             if bytes.len() > max {
                 return Err(too_large(max));
             }
