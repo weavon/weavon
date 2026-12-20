@@ -252,7 +252,7 @@ class InstallShTest(unittest.TestCase):
         zshrc = self.home / ".zshrc"
         self.assertFalse(zshrc.exists(), "--no-modify-path must not touch ~/.zshrc")
         self.assertIn(f"{self.bin} is not on your PATH", no_mod.stdout)
-        self.assertIn(f"echo 'export PATH=\"{self.bin}:$PATH\"' >> ~/.zshrc", no_mod.stdout)
+        self.assertIn(f"printf '%s\\n' 'export PATH=\"{self.bin}:$PATH\"' >> ~/.zshrc", no_mod.stdout)
 
         env_no_mod = self.run_installer(extra={"WEAVON_NO_MODIFY_PATH": "1"})
         self.assertEqual(env_no_mod.returncode, 0, env_no_mod.stderr)
@@ -502,7 +502,7 @@ class InstallShTest(unittest.TestCase):
 
                 shown = self.run_installer("--no-modify-path", extra=extra)
                 self.assertEqual(shown.returncode, 0, shown.stderr)
-                command = next(line for line in shown.stdout.splitlines() if line.startswith("  echo "))
+                command = next(line for line in shown.stdout.splitlines() if line.startswith("  printf "))
                 subprocess.run([shell, "-c", command], env={"HOME": str(self.home), "PATH": "/usr/bin:/bin"},
                                cwd=self.temp, check=True, timeout=30)
                 self.assertEqual(entry(), str(self.bin))

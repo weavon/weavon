@@ -16,7 +16,7 @@ REPO_URL="https://github.com/weavon/weavon"
 API_URL="https://api.github.com/repos/weavon/weavon/releases/latest"
 
 version="${WEAVON_VERSION:-}"
-install_dir="${WEAVON_INSTALL_DIR:-${HOME:-}/.local/bin}"
+install_dir="${WEAVON_INSTALL_DIR:-~/.local/bin}"
 base_url="${WEAVON_RELEASE_BASE_URL:-$REPO_URL/releases/download}"
 target="${WEAVON_TARGET:-}"
 as_pandoc=0
@@ -98,13 +98,19 @@ while [ "$#" -gt 0 ]; do
       version="$2"
       shift
       ;;
-    --version=*) version="${1#*=}" ;;
+    --version=*)
+      need_value --version "${1#*=}"
+      version="${1#*=}"
+      ;;
     --dir)
       need_value "$@"
       install_dir="$2"
       shift
       ;;
-    --dir=*) install_dir="${1#*=}" ;;
+    --dir=*)
+      need_value --dir "${1#*=}"
+      install_dir="${1#*=}"
+      ;;
     --as-pandoc) as_pandoc=1 ;;
     --force) force=1 ;;
     --no-modify-path) no_modify_path=1 ;;
@@ -118,12 +124,16 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 
-[ -n "$install_dir" ] || fail "no install folder. Set HOME or use --dir DIR."
-# Match a literal leading tilde from --dir or WEAVON_INSTALL_DIR.
+nl=$(printf '\n_')
+nl=${nl%_}
+# Match a literal leading tilde from --dir, WEAVON_INSTALL_DIR or the default.
 # shellcheck disable=SC2088
 case "$install_dir" in
-  "~") install_dir="${HOME:-}" ;;
-  "~/"*) install_dir="${HOME:-}/${install_dir#"~/"}" ;;
+  *"$nl"*) fail "the install folder must not hold a line break." ;;
+  "~" | "~/"*)
+    [ -n "${HOME:-}" ] || fail "no install folder. Set HOME or use --dir DIR."
+    install_dir="$HOME${install_dir#"~"}"
+    ;;
 esac
 
 has() {
@@ -145,8 +155,10 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+# A location without a scheme is relative and stays on HTTPS (RFC 3986, section 4.2).
 leaves_https() {
-  grep -i '^[[:space:]]*location:' "$1" | grep -Eiqv '^[[:space:]]*location:[[:space:]]*(https:|/)'
+  grep -Ei '^[[:space:]]*location:[[:space:]]*[a-z][a-z0-9+.-]*:' "$1" |
+    grep -Eiqv '^[[:space:]]*location:[[:space:]]*https:'
 }
 
 # GNU wget obeys `--https-only` only in a recursive download, but it prints the
@@ -214,8 +226,6 @@ latest_tag() {
 }
 
 validate_version() {
-  nl=$(printf '\n_')
-  nl=${nl%_}
   case "$1" in
     *"$nl"*) fail "invalid version '$1'. Use a release tag such as v0.3.1." ;;
   esac
@@ -306,12 +316,22 @@ is_weavon_link() {
   esac
 }
 
+# Prints the folder $1 as the line that adds it to PATH in sh, bash and zsh.
+posix_path_line() {
+  printf "export PATH=\"%s:\$PATH\"\\n" "$(printf '%s\n' "$1" | LC_ALL=C sed 's/[\\"$`]/\\&/g')"
+}
+
+# Prints the folder $1 as the line that adds it to PATH in fish.
+fish_path_line() {
+  printf "fish_add_path '%s'\\n" "$(printf '%s\n' "$1" | LC_ALL=C sed "s/[\\\\']/\\\\&/g")"
+}
+
 remove_path_from_profile() {
   candidate="$1"
   [ -f "$candidate" ] || return 1
   grep -Fq '# Added by weavon installer' "$candidate" 2>/dev/null || return 1
-  export_line="export PATH=\"$install_dir:\$PATH\""
-  fish_line="fish_add_path '$install_dir'"
+  export_line=$(posix_path_line "$install_dir")
+  fish_line=$(fish_path_line "$install_dir")
   if [ ! -w "$candidate" ]; then
     note "$candidate is read-only, so the installer did not remove the PATH entry."
     return 1
@@ -480,7 +500,7 @@ detect_shell_profile() {
     zsh)
       zdotdir="${ZDOTDIR:-$home_dir}"
       profile="$zdotdir/.zshrc"
-      path_line="export PATH=\"$install_dir:\$PATH\""
+      path_line=$(posix_path_line "$install_dir")
       reload_cmd=". \"$profile\""
       ;;
     bash)
@@ -507,17 +527,17 @@ detect_shell_profile() {
           profile="$home_dir/.bashrc"
         fi
       fi
-      path_line="export PATH=\"$install_dir:\$PATH\""
+      path_line=$(posix_path_line "$install_dir")
       reload_cmd=". \"$profile\""
       ;;
     fish)
       profile="${XDG_CONFIG_HOME:-$home_dir/.config}/fish/config.fish"
-      path_line="fish_add_path '$install_dir'"
+      path_line=$(fish_path_line "$install_dir")
       reload_cmd="source \"$profile\""
       ;;
     *)
       profile="$home_dir/.profile"
-      path_line="export PATH=\"$install_dir:\$PATH\""
+      path_line=$(posix_path_line "$install_dir")
       reload_cmd=". \"$profile\""
       ;;
   esac
@@ -538,7 +558,10 @@ print_manual_path_help() {
   note "$install_dir is not on your PATH. Add it with this command, then open a new shell."
   case "$shell_name" in
     fish) printf '\n  %s\n\n' "$path_line" ;;
-    *) printf '\n  %s\n\n' "echo '$path_line' >> $profile_display" ;;
+    *)
+      quoted=$(printf '%s\n' "$path_line" | LC_ALL=C sed "s/'/'\\\\''/g")
+      printf '\n  %s\n\n' "printf '%s\\n' '$quoted' >> $profile_display"
+      ;;
   esac
 }
 
@@ -557,7 +580,7 @@ configure_path() {
     return 0
   fi
   detect_shell_profile
-  if [ -f "$profile" ] && grep -Fq "$install_dir" "$profile" 2>/dev/null; then
+  if [ -f "$profile" ] && grep -Fxq -e "$path_line" "$profile" 2>/dev/null; then
     say "$profile already adds $install_dir to PATH. Run '$reload_cmd' or open a new shell."
     return 0
   fi

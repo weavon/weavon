@@ -34,6 +34,7 @@ function Install-Weavon {
     if (-not $InstallDir) { $InstallDir = Join-Path $env:LOCALAPPDATA 'Programs\Weavon\bin' }
     if (-not $ReleaseBaseUrl) { $ReleaseBaseUrl = "$RepoUrl/releases/download" }
     if ($env:WEAVON_AS_PANDOC -in @('1', 'true', 'yes')) { $AsPandoc = $true }
+    if ($env:WEAVON_NO_MODIFY_PATH -in @('1', 'true', 'yes')) { $NoModifyPath = $true }
     $Exe = Join-Path $InstallDir 'weavon.exe'
     $PandocExe = Join-Path $InstallDir 'pandoc.exe'
     $SavedPandoc = Join-Path $InstallDir 'pandoc.exe.weavon-saved'
@@ -44,6 +45,40 @@ function Install-Weavon {
 
     function Get-Sha256([string] $Path) {
         (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLowerInvariant()
+    }
+
+    function Resolve-Redirect([Uri] $From, [string] $Location) {
+        $to = New-Object Uri -ArgumentList $From, $Location
+        if ($From.Scheme -eq 'https' -and $to.Scheme -ne 'https') {
+            throw "$From redirects to a URL that is not HTTPS."
+        }
+        $to
+    }
+
+    # Windows PowerShell 5.1 follows a redirect from HTTPS to HTTP, so the
+    # script follows each redirect itself.
+    function Open-Url([Uri] $Uri) {
+        foreach ($hop in 0..10) {
+            $request = [Net.WebRequest]::CreateHttp($Uri)
+            $request.AllowAutoRedirect = $false
+            $request.UserAgent = 'weavon-install'
+            $response = $request.GetResponse()
+            if ([int] $response.StatusCode -lt 300) { return $response }
+            $location = $response.Headers['Location']
+            $response.Close()
+            $Uri = Resolve-Redirect $Uri $location
+        }
+        throw "$Uri redirects too many times."
+    }
+
+    function Save-Url([Uri] $Uri, [string] $Path) {
+        $response = Open-Url $Uri
+        try {
+            $file = [IO.File]::Create($Path)
+            try { $response.GetResponseStream().CopyTo($file) } finally { $file.Close() }
+        } finally {
+            $response.Close()
+        }
     }
 
     # pandoc.exe belongs to Weavon when it has the same bytes as weavon.exe.
@@ -147,7 +182,13 @@ function Install-Weavon {
 
     if (-not $Version) {
         try {
-            $Version = (Invoke-RestMethod -UseBasicParsing -Uri $ApiUrl).tag_name
+            $response = Open-Url $ApiUrl
+            try {
+                $reader = New-Object IO.StreamReader -ArgumentList $response.GetResponseStream()
+                $Version = ($reader.ReadToEnd() | ConvertFrom-Json).tag_name
+            } finally {
+                $response.Close()
+            }
         } catch {
             throw "weavon: could not find the latest release. Use -Version TAG, for example -Version v0.3.1."
         }
@@ -166,10 +207,10 @@ function Install-Weavon {
         $zip = Join-Path $work $archive
         $sumFile = "$zip.sha256"
         try {
-            Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $zip
-            Invoke-WebRequest -UseBasicParsing -Uri "$url.sha256" -OutFile $sumFile
+            Save-Url -Uri $url -Path $zip
+            Save-Url -Uri "$url.sha256" -Path $sumFile
         } catch {
-            throw "weavon: could not download $url. Check the version with -Version, or see $RepoUrl/releases."
+            throw "weavon: could not download $url. $($_.Exception.Message) Check the version with -Version, or see $RepoUrl/releases."
         }
 
         $expected = ((Get-Content -LiteralPath $sumFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
