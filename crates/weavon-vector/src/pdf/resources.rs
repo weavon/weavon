@@ -134,6 +134,7 @@ impl Content<'_, '_> {
             exceeded,
             text,
             table,
+            end,
             ..
         } = inner;
         (self.text, self.table) = (text, table);
@@ -141,7 +142,8 @@ impl Content<'_, '_> {
             self.exceeded = true;
             return None;
         }
-        self.end -= cell.len();
+        let nested = budget - end;
+        self.end -= nested + cell.len();
         let table = self.table.as_mut()?;
         let number = table.pattern_keys.len() + 1;
         table.resources.patterns.push(PdfPattern {

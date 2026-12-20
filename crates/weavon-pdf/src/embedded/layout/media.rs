@@ -1,7 +1,11 @@
 use super::*;
 
 /// Writes the text of an SVG image with the embedded fonts.
-pub(super) struct SvgText<'a>(pub(super) &'a mut Fonts);
+pub(super) struct SvgText<'a> {
+    pub(super) fonts: &'a mut Fonts,
+    /// Whether a pattern paints a text. The PDF shows this text in one color.
+    pub(super) pattern: bool,
+}
 
 impl SvgText<'_> {
     pub(super) fn pick_font(font_family: &str, bold: bool, italic: bool) -> Font {
@@ -23,7 +27,7 @@ impl SvgText<'_> {
         Font::pick(bold, italic, mono)
     }
 
-    pub(super) fn resolve_rgb(fill: Option<&VecFill>, stroke: Option<&VecStroke>) -> Option<Rgb> {
+    fn resolve_rgb(&mut self, fill: Option<&VecFill>, stroke: Option<&VecStroke>) -> Option<Rgb> {
         let paint = fill
             .filter(|f| f.opacity > 0.0)
             .map(|f| &f.paint)
@@ -32,6 +36,7 @@ impl SvgText<'_> {
                     .filter(|s| s.width > 0.0 && s.opacity > 0.0)
                     .map(|s| &s.paint)
             })?;
+        self.pattern |= matches!(paint, Paint::Pattern(_));
         let color = paint.representative_color();
         if color.a == 0 {
             return None;
@@ -46,19 +51,19 @@ impl PdfTextEmitter for SvgText<'_> {
         if !(size.is_finite() && size > 0.0) {
             return false;
         }
-        let Some(rgb) = Self::resolve_rgb(item.fill.as_ref(), item.stroke.as_ref()) else {
+        let Some(rgb) = self.resolve_rgb(item.fill.as_ref(), item.stroke.as_ref()) else {
             return true;
         };
         let font = Self::pick_font(&item.font_family, item.bold, item.italic);
         let base_dir = paragraph_direction(&item.text);
-        let width = measure_text_with_checkboxes_dir(self.0, &item.text, font, size, base_dir);
+        let width = measure_text_with_checkboxes_dir(self.fonts, &item.text, font, size, base_dir);
         let x = match item.anchor {
             TextAnchor::Start => 0.0,
             TextAnchor::Middle => -width / 2.0,
             TextAnchor::End => -width,
         };
         draw_text_with_checkboxes(
-            self.0,
+            self.fonts,
             out,
             &item.text,
             font,
@@ -81,8 +86,9 @@ impl PdfTextEmitter for SvgText<'_> {
             }
             let font = Self::pick_font(&span.font_family, span.bold, span.italic);
             let base_dir = paragraph_direction(&span.text);
-            let width = measure_text_with_checkboxes_dir(self.0, &span.text, font, size, base_dir);
-            let rgb = Self::resolve_rgb(span.fill.as_ref(), span.stroke.as_ref());
+            let width =
+                measure_text_with_checkboxes_dir(self.fonts, &span.text, font, size, base_dir);
+            let rgb = self.resolve_rgb(span.fill.as_ref(), span.stroke.as_ref());
             total_width += span.dx + width;
             prepared.push((span, font, size, base_dir, width, rgb));
         }
@@ -96,7 +102,7 @@ impl PdfTextEmitter for SvgText<'_> {
             if let Some(rgb) = rgb {
                 // Local PDF text space has Y growing upward, so SVG Y-down `y_offset` negates.
                 draw_text_with_checkboxes(
-                    self.0,
+                    self.fonts,
                     out,
                     &span.text,
                     font,

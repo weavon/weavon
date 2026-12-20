@@ -4,8 +4,8 @@ use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
 use weavon_ast::{Block, Caption, Table};
-use weavon_core::Diagnostic;
-use weavon_core::shared::{stringify, stringify_blocks};
+use weavon_core::shared::{IntoText as _, stringify, stringify_blocks};
+use weavon_core::{Diagnostic, LogMessage};
 use weavon_vector::SvgLimits;
 
 use super::super::reference::{
@@ -338,7 +338,9 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
 
     fn resolve_media(&mut self, source: &str) -> Result<super::Media> {
         let media = self.state.media(self.reference, source)?;
-        if !self.state.context.compat_mode().is_native() {
+        if !self.state.context.compat_mode().is_native()
+            || self.state.svg_without_png.contains(&media.path)
+        {
             return Ok(media);
         }
         if self
@@ -370,11 +372,18 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         let Some(svg_bytes) = self.reference.parts.get(&media.path).cloned() else {
             return Ok(media);
         };
-        let Ok((png_bytes, width, height, unsupported)) =
-            weavon_vector::svg_to_png(&svg_bytes, SVG_RASTER_SCALE, &SvgLimits::default())
-        else {
-            return Ok(media);
-        };
+        let (png_bytes, width, height, unsupported) =
+            match weavon_vector::svg_to_png(&svg_bytes, SVG_RASTER_SCALE, &SvgLimits::default()) {
+                Ok(png) => png,
+                Err(error) => {
+                    self.state.context.report(LogMessage::CouldNotConvertImage(
+                        source.into_text(),
+                        error.to_string().into_text(),
+                    ));
+                    self.state.svg_without_png.push(media.path.clone());
+                    return Ok(media);
+                }
+            };
         if !unsupported.is_empty() {
             let mut features = Vec::new();
             for feat in &unsupported {

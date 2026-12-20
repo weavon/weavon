@@ -142,6 +142,7 @@ fn write_inner(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> 
             .filter(|(id, _)| !id.is_empty())
             .collect(),
         media_sources: Vec::new(),
+        svg_without_png: Vec::new(),
         media_hashes: Vec::new(),
         endnotes: Vec::new(),
         highlight: None,
@@ -550,6 +551,8 @@ struct DocumentState<'a, 'b> {
     slide_paths: Vec<String>,
     heading_slides: Vec<(&'b str, usize)>,
     media_sources: Vec<(String, Media)>,
+    /// The paths of the SVG images that have no PNG copy.
+    svg_without_png: Vec<String>,
     media_hashes: Vec<(String, Media)>,
     endnotes: Vec<&'b [Block]>,
     table_cells: usize,
