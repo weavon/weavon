@@ -87,6 +87,20 @@ fn another_output_and_standard_output_hold_the_redacted_text() {
     assert_eq!(fs::read_to_string(work.0.join("in.md")).unwrap(), SOURCE);
 }
 
+#[test]
+fn a_redacted_pdf_keeps_the_page_settings_of_the_document() {
+    let work = Work::new("pdf-page");
+    let source = "---\npapersize: a5\npdf-watermark: FALCON draft\n---\n\nText of FALCON.\n";
+    fs::write(work.0.join("in.md"), source).unwrap();
+    let mut args = vec!["in.md", "--profile", "pii", "--term", "FALCON"];
+    args.extend(["-o", "out.pdf", "--verify"]);
+    let out = work.redact(&args);
+    assert!(out.status.success(), "{out:?}");
+    let pdf = fs::read(work.0.join("out.pdf")).unwrap();
+    let pdf = String::from_utf8_lossy(&pdf);
+    assert!(pdf.contains("/MediaBox [0 0 419.53 595.28]"), "{pdf}");
+}
+
 const DOCX_PARTS: [(&str, &str); 4] = [
     (
         "_rels/.rels",
