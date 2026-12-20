@@ -551,11 +551,10 @@ fn next_data_image(text: &str, from: usize) -> Option<DataImage> {
         };
         let word = until(&|c| c.is_whitespace() || "\"')><".contains(c));
         let before = before.trim_end();
-        let is_list = before
-            .trim_end_matches(['"', '\'', '\\'])
+        let is_list = attribute_name(before.trim_end_matches(['"', '\'', '\\']))
             .as_bytes()
             .last_chunk()
-            .is_some_and(|name: &[u8; 7]| name.eq_ignore_ascii_case(b"srcset="));
+            .is_some_and(|name: &[u8; 6]| name.eq_ignore_ascii_case(b"srcset"));
         let uri = match before.chars().next_back() {
             Some(quote @ ('"' | '\'')) => until(&|c| c == quote || is_list && c.is_whitespace()),
             _ => word,
@@ -570,6 +569,14 @@ fn next_data_image(text: &str, from: usize) -> Option<DataImage> {
     None
 }
 
+/// Returns `srcset` for `<img srcset = `, or empty text when `tag` does not
+/// end with an equals sign.
+fn attribute_name(tag: &str) -> &str {
+    let tag = tag.trim_end().strip_suffix('=').unwrap_or_default();
+    let name = tag.trim_end().rsplit(char::is_whitespace).next();
+    name.unwrap_or_default()
+}
+
 fn svg_text_without_drawing(bytes: &[u8]) -> Option<String> {
     let svg = decode_xml_bytes(bytes)?;
     let doc = xml::parse(&svg, &XmlLimits::default(), XmlOptions::default()).ok()?;
@@ -581,20 +588,15 @@ fn without_drawing_data(svg: &str) -> String {
     let mut out = String::with_capacity(svg.len());
     let mut before = "";
     for part in svg.split_inclusive(['"', '\'']) {
-        let name = (before.trim_end_matches(['"', '\'']).trim_end())
-            .strip_suffix('=')
-            .and_then(|tag| tag.trim_end().rsplit(char::is_whitespace).next());
-        let draws = name.is_some_and(|name| {
-            weavon::ast::is_name!(
-                name,
-                "d" | "points"
-                    | "viewBox"
-                    | "stroke-dasharray"
-                    | "transform"
-                    | "gradientTransform"
-                    | "patternTransform"
-            )
-        });
+        let draws = weavon::ast::is_name!(
+            attribute_name(before.trim_end_matches(['"', '\''])),
+            "d" | "points"
+                | "viewBox"
+                | "stroke-dasharray"
+                | "transform"
+                | "gradientTransform"
+                | "patternTransform"
+        );
         let has_words = || {
             part.split(|c: char| !c.is_alphabetic()).any(|word| {
                 word.len() > 1
