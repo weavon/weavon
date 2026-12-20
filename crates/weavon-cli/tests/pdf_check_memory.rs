@@ -174,10 +174,13 @@ fn peak(who: UsageWho) -> u64 {
     }
 }
 
+/// On Linux, `execve` keeps the peak memory of the process that it replaces.
+/// Thus the peak memory of the test process is at least the peak memory of
+/// the `cargo` process that started it.
 fn run(folder: &Path, args: &[&str]) -> Output {
     let own = peak(UsageWho::RUSAGE_SELF);
     assert!(
-        own < LIMIT / 4,
+        own < LIMIT / 2,
         "the test process has a peak memory of {own} bytes, and on Linux each child reports at least that"
     );
     let output = Command::new(env!("CARGO_BIN_EXE_weavon"))
@@ -186,7 +189,11 @@ fn run(folder: &Path, args: &[&str]) -> Output {
         .output()
         .expect("run weavon");
     let peak = peak(UsageWho::RUSAGE_CHILDREN);
-    println!("{args:?}: peak memory so far {} MiB", peak >> 20);
+    println!(
+        "{args:?}: peak memory so far {} MiB, test process {} MiB",
+        peak >> 20,
+        own >> 20
+    );
     assert!(peak < LIMIT, "{args:?}: peak memory {peak} bytes");
     output
 }
@@ -195,14 +202,18 @@ fn run(folder: &Path, args: &[&str]) -> Output {
 fn a_small_pdf_with_much_data_stays_in_the_memory_limit_and_is_reported() {
     let folder = std::env::temp_dir().join(format!("weavon-pdf-memory-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
-    for (name, bytes, checked) in [
-        ("annotations.pdf", large_annotations(), true),
-        ("pages.pdf", large_pages(), true),
-        ("intents.pdf", large_output_intents(), true),
-        ("nested.pdf", nested_forms(), false),
-        ("repeated.pdf", repeated_forms(), false),
+    for (name, build, checked) in [
+        (
+            "annotations.pdf",
+            large_annotations as fn() -> Vec<u8>,
+            true,
+        ),
+        ("pages.pdf", large_pages, true),
+        ("intents.pdf", large_output_intents, true),
+        ("nested.pdf", nested_forms, false),
+        ("repeated.pdf", repeated_forms, false),
     ] {
-        std::fs::write(folder.join(name), bytes).unwrap();
+        std::fs::write(folder.join(name), build()).unwrap();
         let check = run(&folder, &["check", name]);
         if checked {
             let report = String::from_utf8_lossy(&check.stdout);
