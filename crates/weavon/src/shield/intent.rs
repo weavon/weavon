@@ -200,7 +200,7 @@ fn encoded_directive(
     {
         return Some(("percent-encoding", directive));
     }
-    if let Some(directive) = query_directive(text) {
+    if let Some(directive) = query_directive(text).or_else(|| address_directive(text)) {
         return Some(("percent-encoding", directive));
     }
     let text = decoded.as_deref().unwrap_or(text);
@@ -385,6 +385,35 @@ fn query_directive(text: &str) -> Option<Directive> {
         }
     }
     None
+}
+
+/// Reads each address with an escape. The name of a page can hold the words of
+/// an attack, so an override without an action counts only in a fragment, after
+/// white space in the host, or after white space that starts another part.
+fn address_directive(text: &str) -> Option<Directive> {
+    let read = |part: &str| visible_directive(multilingual(), part);
+    let decode = weavon_core::shared::percent_decode;
+    let is_space = |c: char| c.is_whitespace() || unicode::is_invisible(c);
+    let mut words = text.split_whitespace();
+    words.find_map(|word| {
+        if !word.contains('%') || !starts_as_address(word) {
+            return None;
+        }
+        let (address, fragment) = word.split_once('#').unwrap_or((word, ""));
+        let path = address.split('?').next()?;
+        let host = (path.split_once("://")).and_then(|(_, rest)| rest.split('/').next());
+        let read_part = |part: &str| {
+            let decoded = decode(part);
+            let (before, after) = decoded.split_at(decoded.find(is_space)?);
+            let is_apart = host == Some(part) || !before.contains(char::is_alphanumeric);
+            is_apart.then(|| read(after))?
+        };
+        let mut parts = address.split(['/', '?', '&']).filter(|p| !p.contains('='));
+        read(&decode(path))
+            .filter(|found| found.kind != Kind::Override)
+            .or_else(|| read(&decode(fragment)).filter(|_| !fragment.contains('=')))
+            .or_else(|| parts.find_map(read_part))
+    })
 }
 
 /// Returns the value of a digit that holds `bits` bits: a hexadecimal, a
