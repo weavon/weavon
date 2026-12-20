@@ -209,9 +209,15 @@ pub(super) fn note(text: &str) {
 }
 
 pub(super) fn note_diagnostics(context: &Context) {
-    if !context.diagnostics().is_empty() {
+    note_diagnostics_from(context, 0);
+}
+
+/// Writes the diagnostics after the first `start` ones.
+pub(super) fn note_diagnostics_from(context: &Context, start: usize) {
+    let diagnostics = context.diagnostics().get(start..).unwrap_or_default();
+    if !diagnostics.is_empty() {
         note(
-            weavon::render_human(context.diagnostics(), context.source_map(), false)
+            weavon::render_human(diagnostics, context.source_map(), false)
                 .as_str()
                 .trim_end(),
         );

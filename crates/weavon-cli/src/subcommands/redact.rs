@@ -17,13 +17,15 @@ use weavon::ast::SortCold as _;
 
 use weavon::ast::json::JsonWriter;
 use weavon::ast::{Block, Inline, MetaValue, Pandoc, walk};
+use weavon::cache::{BatchCache, CachedHost};
 use weavon::redact::{
     RedactOptions, RedactProfile, RedactReport, RedactionLeak, RedactionVerifier,
     image_metadata_leaks, redact_document_with_tokens, scrub_image_metadata,
 };
 use weavon::{
-    CompatMode, ConfiguredNativeHost, Context, Error, Extension, FormatId, FormatSpec, MediaItem,
-    NetworkPolicy, ReaderOptions, Result, Writer, WriterOptions, formats,
+    CapabilityPolicy, CompatMode, ConfiguredNativeHost, Context, Error, Extension, FormatId,
+    FormatSpec, MediaItem, NetworkPolicy, ReaderOptions, Result, ScopedNativeHost, Writer,
+    WriterOptions, formats,
 };
 use weavon_archive::media::{
     base64_encode, decode_data_uri, decode_data_uri_as_browser, decode_percent_bytes,
@@ -34,8 +36,8 @@ use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};
 
 use super::args::{Arg, Args};
 use super::document::{
-    LoadOptions, load_bytes, note, note_diagnostics, read_bytes, refuse_output_over_input,
-    write_output,
+    LoadOptions, load_bytes, note, note_diagnostics, note_diagnostics_from, read_bytes,
+    refuse_output_over_input, write_output,
 };
 pub use docx::deep_scrub_docx;
 use docx::{
@@ -189,7 +191,15 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let spec = FormatSpec::parse(format);
     let scrubs_metadata =
         rule.scrub_metadata || matches!(rule.profile, RedactProfile::Metadata | RedactProfile::All);
+    let reads =
+        CapabilityPolicy::deny_all().allow_read_root(input_folder(&input).to_string_lossy());
+    let host = CachedHost::new(ScopedNativeHost::new(), BatchCache::new()).with_read_policy(reads);
+    context.replace_host(Box::new(host));
+    let noted = context.diagnostics().len();
     let bytes = redacted_bytes(&mut doc, &spec, scrubs_metadata, &mut context)?;
+    if !json_on_stderr {
+        note_diagnostics_from(&context, noted);
+    }
     let output_file = output.as_deref().filter(|path| *path != "-");
     let verification = if verify {
         let mut staged = match output_file {
@@ -458,13 +468,15 @@ fn write_metadata(
     Ok(())
 }
 
-fn load_images(doc: &mut Pandoc, input: &str, context: &mut Context) {
-    let base = Path::new(input)
+fn input_folder(input: &str) -> &Path {
+    Path::new(input)
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."))
-        .canonicalize()
-        .ok();
+}
+
+fn load_images(doc: &mut Pandoc, input: &str, context: &mut Context) {
+    let base = input_folder(input).canonicalize().ok();
     let mut total: u64 = context
         .media
         .iter()
