@@ -495,6 +495,73 @@ mod tests {
         assert_eq!(table.classes, expected_classes);
     }
 
+    fn key_hash(collator: &Collator, texts: impl Iterator<Item = String>) -> u64 {
+        texts.fold(0xCBF2_9CE4_8422_2325, |hash, text| {
+            let key = collator.sort_key(&text);
+            [key.len() as u16]
+                .iter()
+                .chain(&key)
+                .fold(hash, |hash, &unit| {
+                    (hash ^ u64::from(unit)).wrapping_mul(0x100_0000_01B3)
+                })
+        })
+    }
+
+    fn character_texts() -> impl Iterator<Item = String> {
+        (0..0x32000u32)
+            .chain(0xE0000..0xE0200)
+            .filter_map(char::from_u32)
+            .flat_map(|c| {
+                [
+                    c.to_string(),
+                    format!("{c}\u{301}"),
+                    format!("a\u{323}{c}\u{301}\u{316}"),
+                ]
+            })
+    }
+
+    #[test]
+    fn sort_keys_of_characters_and_marks_stay() {
+        let expected = [
+            ("en", 0x7531_8F33_9973_8561),
+            ("en-u-kk-false", 0x27F5_C7D2_E9B3_86E8),
+            ("es-u-kk-false-ka-noignore", 0x5C22_966C_CB08_94C4),
+            ("sv-u-kk-false", 0x277C_8AAB_A6F2_F8AD),
+            ("da", 0x6DAB_C0C1_5CC7_7029),
+        ];
+        let actual = std::thread::scope(|scope| {
+            expected
+                .map(|(tag, _)| {
+                    let hash = scope.spawn(move || {
+                        let lang = crate::lang::parse_lang(tag).ok();
+                        key_hash(&Collator::for_lang(lang.as_ref()), character_texts())
+                    });
+                    (tag, hash)
+                })
+                .map(|(tag, hash)| (tag, hash.join().unwrap()))
+        });
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn sort_keys_of_each_table_sequence_stay() {
+        let source = legacy::read(include_bytes!("ducet.bin")).unwrap();
+        let texts = source.entries.iter().flat_map(|entry| {
+            let text: String = entry
+                .code_points
+                .iter()
+                .filter_map(|&cp| char::from_u32(cp))
+                .collect();
+            let marked = format!("{text}\u{334}\u{301}");
+            [text, marked]
+        });
+        let raw = Collator {
+            normalize: false,
+            ..Collator::for_lang(None)
+        };
+        assert_eq!(key_hash(&raw, texts), 0x6C79_5333_451A_3CD5);
+    }
+
     #[test]
     fn the_table_is_complete() {
         let table = table();
