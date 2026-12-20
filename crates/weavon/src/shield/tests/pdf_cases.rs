@@ -3,18 +3,18 @@ use super::*;
 const HELVETICA: &str = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>";
 
 #[derive(Default)]
-struct Page<'a> {
-    catalog: &'a str,
-    fonts: &'a str,
-    resources: &'a str,
-    page: &'a str,
-    content: &'a str,
-    trailer: &'a str,
-    extra: Vec<String>,
+pub(super) struct Page<'a> {
+    pub(super) catalog: &'a str,
+    pub(super) fonts: &'a str,
+    pub(super) resources: &'a str,
+    pub(super) page: &'a str,
+    pub(super) content: &'a str,
+    pub(super) trailer: &'a str,
+    pub(super) extra: Vec<String>,
 }
 
 impl Page<'_> {
-    fn bytes(&self) -> Vec<u8> {
+    pub(super) fn bytes(&self) -> Vec<u8> {
         let mut objects = vec![
             format!("<< /Type /Catalog /Pages 2 0 R {}>>", self.catalog),
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
@@ -30,7 +30,7 @@ impl Page<'_> {
     }
 }
 
-fn stream(dict: &str, data: &str) -> String {
+pub(super) fn stream(dict: &str, data: &str) -> String {
     format!(
         "<< {dict} /Length {} >>\nstream\n{data}\nendstream",
         data.len()
@@ -48,7 +48,7 @@ fn binary_pdf(objects: &[Vec<u8>]) -> Vec<u8> {
     out
 }
 
-fn flate_stream(dict: &str, chunk: &[u8], repeat: usize) -> Vec<u8> {
+pub(super) fn flate_stream(dict: &str, chunk: &[u8], repeat: usize) -> Vec<u8> {
     let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
     for _ in 0..repeat {
         let _ = encoder.write_all(chunk);
@@ -60,7 +60,7 @@ fn flate_stream(dict: &str, chunk: &[u8], repeat: usize) -> Vec<u8> {
     out
 }
 
-fn hidden(content: &str) -> String {
+pub(super) fn hidden(content: &str) -> String {
     format!("BT /F1 12 Tf 72 700 Td (Annual report) Tj ET {content}")
 }
 

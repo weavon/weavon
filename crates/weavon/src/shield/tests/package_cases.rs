@@ -797,3 +797,103 @@ fn xlsx_data_validation_messages_are_hidden_attributes() {
         );
     }
 }
+
+#[test]
+fn package_type_lists_and_settings_are_read() {
+    let docx = |note: &str| {
+        zip(&[
+            (
+                "[Content_Types].xml",
+                format!(
+                    "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">{note}<Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/></Types>"
+                ),
+            ),
+            ("word/document.xml", document(&paragraph("Hi"))),
+        ])
+    };
+    assert_clean(&docx(""), None);
+    assert_rule(
+        &docx(&format!("<!-- {ATTACK} -->")),
+        None,
+        "SHIELD-OFFICE-COMMENT",
+    );
+    assert_rule(
+        &docx(&format!(
+            "<Default Extension=\"x\" ContentType=\"{ATTACK}\"/>"
+        )),
+        None,
+        "SHIELD-OFFICE-META",
+    );
+    let odt = |name: &str, body: String| {
+        zip(&[
+            (
+                "mimetype",
+                "application/vnd.oasis.opendocument.text".to_owned(),
+            ),
+            (
+                "content.xml",
+                format!(
+                    "<office:document-content {ODF}><office:body><office:text><text:p>Hi</text:p></office:text></office:body></office:document-content>"
+                ),
+            ),
+            (name, body),
+        ])
+    };
+    for name in ["settings.xml", "META-INF/manifest.xml"] {
+        let part = |text: &str| {
+            format!(
+                "<office:document-settings {ODF} xmlns:config=\"urn:oasis:names:tc:opendocument:xmlns:config:1.0\"><office:settings><config:config-item config:name=\"Zoom\" config:type=\"string\">{text}</config:config-item></office:settings></office:document-settings>"
+            )
+        };
+        assert_clean(&odt(name, part("100")), None);
+        assert_rule(&odt(name, part(ATTACK)), None, "SHIELD-OFFICE-META");
+    }
+}
+
+#[test]
+fn docx_theme_colors_hide_text() {
+    let page = |run: &str, paragraph: &str| {
+        zip(&[(
+            "word/document.xml",
+            document(&format!(
+                "{}<w:p><w:pPr>{paragraph}</w:pPr><w:r><w:rPr>{run}</w:rPr><w:t>{ATTACK}</w:t></w:r></w:p>",
+                self::paragraph("Hi")
+            )),
+        )])
+    };
+    let color =
+        |value: &str, theme: &str| format!("<w:color w:val=\"{value}\" w:themeColor=\"{theme}\"/>");
+    let fill = |value: &str, theme: &str| {
+        format!(
+            "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{value}\" w:themeFill=\"{theme}\"/>"
+        )
+    };
+    for (run, paragraph) in [
+        (color("auto", "background1"), String::new()),
+        (color("000000", "background1"), String::new()),
+        (color("auto", "light1"), String::new()),
+        (
+            color("auto", "text1") + &fill("auto", "text1"),
+            String::new(),
+        ),
+        (color("auto", "dark1"), fill("auto", "text1")),
+    ] {
+        assert_rule(&page(&run, &paragraph), None, "SHIELD-OFFICE-HIDDEN");
+    }
+    for (run, paragraph) in [
+        (color("FFFFFF", "text1"), String::new()),
+        (color("auto", "accent1"), String::new()),
+        (color("auto", "background1"), fill("auto", "text1")),
+        (
+            color("auto", "background1") + &fill("auto", "accent1"),
+            String::new(),
+        ),
+    ] {
+        let report = report(&page(&run, &paragraph), None);
+        assert!(
+            !rules_of(&report).contains(&"SHIELD-OFFICE-HIDDEN"),
+            "{run}: {}",
+            report.render_human()
+        );
+    }
+}
