@@ -1656,3 +1656,161 @@ fn a_style_sheet_outside_the_project_is_not_read() {
         }
     }
 }
+
+fn epub_holds(path: &Path, text: &[u8]) -> bool {
+    let bytes = std::fs::read(path).expect("read the EPUB");
+    let mut zip = Archive::open(&bytes, ArchiveLimits::default()).expect("open the EPUB");
+    let names: Vec<String> = zip.entry_names().into_iter().map(str::to_owned).collect();
+    names.iter().any(|name| {
+        let part = zip.read(name).expect("read a part").expect("a part");
+        part.windows(text.len()).any(|window| window == text)
+    })
+}
+
+#[test]
+fn the_front_matter_of_a_chapter_names_only_style_sheets_in_the_project() {
+    const OUTSIDE: &str = "resolves outside allowed root";
+    let work = Work::new("front-matter-css");
+    let css = "@page { size: a5; } p { color: magenta; }\n";
+    for name in [
+        "outside.txt",
+        "outside.css",
+        "outside{1}.css",
+        "proj/theme.css",
+        "proj/theme{1}.css",
+    ] {
+        work.write(name, css);
+    }
+    let proj = work.path("proj");
+    let chapter = |key: &str, value: &str| {
+        work.write(
+            "proj/ch1.md",
+            format!("---\n{key}: {value:?}\n---\n\n# Chapter One\n\nBody.\n"),
+        );
+    };
+    let book = |target: &str| {
+        work.write(
+            "proj/weavon.yaml",
+            format!("title: Book\nchapters: [ch1.md]\ntargets: [{target}]\n"),
+        );
+        let trust = run_in(&proj, &["trust"]);
+        assert_eq!(trust.code, 0, "{}", trust.stderr);
+        run_in(&proj, &["build", "--force", "--no-cache"])
+    };
+    let folder = |target: &str, more: &[&str]| {
+        let _ = std::fs::remove_file(proj.join("weavon.yaml"));
+        let args = ["build", "ch1.md", "--force", "--no-cache", "-t", target];
+        run_in(&proj, &[&args[..], more].concat())
+    };
+    let clean = || {
+        let _ = std::fs::remove_dir_all(proj.join("dist"));
+    };
+    let has_style = |target: &str| {
+        let path = proj.join(format!("dist/ch1.{target}"));
+        match target {
+            "epub" => epub_holds(&path, b"magenta"),
+            _ => String::from_utf8_lossy(&std::fs::read(path).expect("read the PDF"))
+                .contains("/MediaBox [0 0 419."),
+        }
+    };
+
+    let absolute = work.path("outside.css").display().to_string();
+    for (key, target) in [("pdf-css", "pdf"), ("css", "epub")] {
+        for value in ["../outside.css", "../outside{1}.css", absolute.as_str()] {
+            chapter(key, value);
+            for (run, code) in [(book(target), 6), (folder(target, &[]), 1)] {
+                assert_eq!(run.code, code, "{key} {value}: {}", run.stderr);
+                assert!(
+                    run.stderr.contains(OUTSIDE),
+                    "{key} {value}: {}",
+                    run.stderr
+                );
+                assert!(!proj.join(format!("dist/ch1.{target}")).exists());
+                clean();
+            }
+        }
+        for value in ["theme.css", "theme{1}.css"] {
+            chapter(key, value);
+            let run = book(target);
+            assert_eq!(run.code, 0, "{key} {value}: {}", run.stderr);
+            assert!(has_style(target), "{key} {value}: {}", run.stderr);
+            clean();
+        }
+        chapter(key, "theme.css");
+        let run = folder(target, &[]);
+        assert_eq!(run.code, 0, "{key}: {}", run.stderr);
+        assert!(has_style(target), "{key}: {}", run.stderr);
+        clean();
+    }
+
+    chapter("css", "../outside.txt");
+    for (run, code) in [
+        (book("epub"), 6),
+        (folder("epub", &[]), 1),
+        (folder("html", &["-s", "--embed-resources"]), 1),
+    ] {
+        assert_eq!(run.code, code, "{}", run.stderr);
+        assert!(run.stderr.contains(OUTSIDE), "{}", run.stderr);
+    }
+
+    work.write("proj/part/ch2.md", "---\ncss: ../theme.css\n---\n\n# Two\n");
+    let part = || {
+        let args = "build part/ch2.md --force --no-cache -t html -s --embed-resources";
+        run_in(&proj, &args.split(' ').collect::<Vec<_>>())
+    };
+    let run = part();
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&absolute, proj.join("part/link.css")).expect("make a link");
+    for value in [
+        #[cfg(unix)]
+        "link.css",
+        "%2e%2e/../outside.css",
+        "../../outside.css?v=1",
+        "../../outside.css#v",
+        "file:../../outside.css",
+    ] {
+        work.write(
+            "proj/part/ch2.md",
+            format!("---\ncss: {value:?}\n---\n\n# Two\n"),
+        );
+        let run = part();
+        assert_eq!(run.code, 1, "{value}: {}", run.stderr);
+        assert!(run.stderr.contains(OUTSIDE), "{value}: {}", run.stderr);
+    }
+
+    chapter("css", "");
+    let run = folder("epub", &[]);
+    assert!(!run.stderr.contains("empty path"), "{}", run.stderr);
+
+    chapter("css", "../outside.css");
+    let run = book("html");
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    chapter("title", "A");
+    let run = folder("epub", &["-M", "css=../outside.css"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(has_style("epub"), "{}", run.stderr);
+}
+
+#[test]
+fn a_book_takes_images_only_from_the_project() {
+    let work = Work::new("image-roots");
+    work.write("outside.gif", b"GIF89a outside");
+    work.write("proj/inside.gif", b"GIF89a inside");
+    work.write(
+        "proj/ch1.md",
+        "# Chapter One\n\n![a](../outside.gif) ![b](inside.gif)\n",
+    );
+    work.write(
+        "proj/weavon.yaml",
+        "title: Book\nchapters: [ch1.md]\ntargets: [epub]\n",
+    );
+    let proj = work.path("proj");
+    let trust = run_in(&proj, &["trust"]);
+    assert_eq!(trust.code, 0, "{}", trust.stderr);
+    let run = run_in(&proj, &["build", "--force"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let book = proj.join("dist/ch1.epub");
+    assert!(epub_holds(&book, b"GIF89a inside"), "{}", run.stderr);
+    assert!(!epub_holds(&book, b"GIF89a outside"), "{}", run.stderr);
+}

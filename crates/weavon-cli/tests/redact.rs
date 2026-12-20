@@ -188,3 +188,78 @@ fn a_format_that_redaction_cannot_write_gets_a_plain_error() {
     let stderr = work.stderr(&["in.md", "-t", "docux"], 22);
     assert!(stderr.contains("Did you mean 'docx'?"), "{stderr}");
 }
+
+#[test]
+fn a_docx_names_the_charts_smartart_and_macros_that_it_omits() {
+    let work = Work::new("omitted-parts");
+    work.docx(
+        "in.docx",
+        &[
+            ("word/charts/chart1.xml", "<c/>"),
+            ("word/charts/_rels/chart1.xml.rels", "<r/>"),
+            ("word/diagrams/data1.xml", "<d/>"),
+            ("word/diagrams/layout1.xml", "<d/>"),
+            ("word/vbaProject.bin", "FALCON"),
+            ("word/vbaData.xml", "<v/>"),
+            ("word/_rels/vbaProject.bin.rels", "<r/>"),
+        ],
+    );
+    let stderr = work.stderr(&["in.docx", "-o", "out.docx"], 0);
+    assert!(
+        stderr.contains("1 chart part(s), 2 SmartArt part(s) and 2 macro part(s)"),
+        "{stderr}"
+    );
+    let out = work.redact(&["in.docx", "--dry-run", "--report", "json"]);
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    for (key, count) in [("charts", 1), ("smartart", 2), ("macros", 2)] {
+        assert_eq!(report["omitted_parts"][key], count, "{report}");
+    }
+    let out = work.redact(&["in.docx", "--dry-run", "--report", "text"]);
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("Omitted SmartArt parts 2\n"), "{text}");
+}
+
+#[test]
+fn an_image_that_redaction_cannot_check_is_named_and_does_not_pass_verify() {
+    let work = Work::new("unchecked");
+    let image = |file: &str, bytes: &[u8]| {
+        let mut zip = ArchiveWriter::new();
+        for (part, text) in &DOCX_PARTS[..3] {
+            let text = text.replace("media/used.svg", &format!("media/{file}"));
+            zip.write_deflated(part, text.as_bytes()).unwrap();
+        }
+        zip.write_deflated(&format!("word/media/{file}"), bytes)
+            .unwrap();
+        fs::write(work.0.join("in.docx"), zip.finish().unwrap()).unwrap();
+    };
+    let unchecked = || {
+        let out = work.redact(&["in.docx", "--dry-run", "--report", "json"]);
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        report["unchecked_images"].clone()
+    };
+    let verify = |output: &str, code: i32| {
+        let _ = fs::remove_file(work.0.join(output));
+        let args = ["in.docx", "--term", "FALCON", "--verify", "-o", output];
+        let stderr = work.stderr(&args, code);
+        assert_eq!(work.0.join(output).exists(), code == 0, "{stderr}");
+        stderr
+    };
+
+    for file in ["a.emf", "a.wmf", "a.tiff", "a.webp", "a.bmp"] {
+        image(file, b"FALCON");
+        let stderr = work.stderr(&["in.docx", "--profile", "metadata", "-o", "out.docx"], 0);
+        assert!(stderr.contains("cannot check 1 image(s)"), "{stderr}");
+        assert_eq!(unchecked(), 1, "{file}");
+        for output in ["verified.docx", "verified.md"] {
+            let stderr = verify(output, 1);
+            assert!(stderr.contains("AUDIT_INCOMPLETE"), "{file}: {stderr}");
+        }
+    }
+
+    image("a.gif", b"GIF89a\x01\x00\x01\x00\x00\x00\x00\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00\x3b");
+    assert_eq!(unchecked(), 0);
+    for output in ["verified.docx", "verified.md"] {
+        let stderr = verify(output, 0);
+        assert!(!stderr.contains("cannot check"), "{stderr}");
+    }
+}
