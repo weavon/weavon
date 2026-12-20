@@ -6,7 +6,7 @@ use weavon_index::{CitationGraph, IndexConfig, Interrupt, Schema, Vault, VaultFi
 
 use super::super::args::{Arg, Args};
 use super::super::document::{native_context, note, read_bytes, write_output};
-use super::corpus::{current_index, document_text, index_error};
+use super::corpus::{Source, current_index, index_error};
 use super::find::{existing_folder, in_folder, note_failed};
 
 const OWNED_FOLDERS: [&str; 2] = ["docs", "data/s"];
@@ -153,7 +153,7 @@ pub(super) fn schema(arguments: &[String]) -> Result<i32> {
         ))
     })?;
     let bytes = read_bytes(Some(&input), &mut context)?;
-    let text = document_text(&input, &bytes)?;
+    let text = Source::read(&input, &bytes)?.for_reader()?;
     let found = fields
         .extract(&input, &text, &Interrupt::none())
         .map_err(index_error)?;

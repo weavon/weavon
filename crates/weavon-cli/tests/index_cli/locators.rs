@@ -1,6 +1,3 @@
-//! The addresses of `docs/adr/0002-locators.md` in `weavon grep` and
-//! `weavon read`: slides, cell ranges and numbered headings.
-
 use std::fmt::Write as _;
 
 use weavon_archive::zip::ArchiveWriter;
@@ -105,8 +102,6 @@ fn xlsx(sheets: &[Sheet<'_>]) -> Vec<u8> {
     zip(&entries)
 }
 
-/// Writes the gaps between cells as repeated empty rows and cells, as
-/// LibreOffice does.
 fn ods(sheets: &[Sheet<'_>]) -> Vec<u8> {
     let mut body = String::new();
     for (name, cells) in sheets {
@@ -215,9 +210,6 @@ fn pptx(slides: &[(&str, &[&str])]) -> Vec<u8> {
     zip(&entries)
 }
 
-/// A Word file whose styles `Heading1` and `Heading2` and the list `2` show
-/// the numbers `1.` and `1.1` of one multilevel list. The text holds no
-/// number.
 fn numbered_docx(paragraphs: &[(&str, &str)]) -> Vec<u8> {
     let mut body = String::new();
     for (style, text) in paragraphs {
@@ -564,6 +556,22 @@ fn a_paragraph_that_starts_with_its_number_is_a_clause() {
         work.ok(&["read", "nda.txt#h4.3"]),
         "4.3 Tax. Tax is extra.\n\n4.3 million people read this.\n"
     );
+}
+
+#[test]
+fn a_clause_ends_at_the_next_clause_that_is_not_a_part_of_it() {
+    let work = Work::new();
+    for next in ["4.3 Tax.", "4.3.1 Tax.", "5. Term.", "1.1 Schedule."] {
+        work.put(
+            "nda.html",
+            format!("<p>4.2 Payment.<p>4.2.1 Fees.<p>1. By card.<p>{next}<p>The end."),
+        );
+        assert_eq!(
+            work.ok(&["read", "nda.html#h4.2"]),
+            "4.2 Payment.\n\n4.2.1 Fees.\n\n1. By card.\n",
+            "{next}"
+        );
+    }
 }
 
 #[test]

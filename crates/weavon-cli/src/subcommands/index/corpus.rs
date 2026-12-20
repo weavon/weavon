@@ -1,17 +1,24 @@
-//! Block locators follow ADR 0002 rules 9 and 10.
+//! Block locators follow ADR 0002 rules 9, 10 and 19 to 22.
 
+mod clause;
+mod sheets;
+
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use weavon::ast::{Block, Caption, Inline, Pandoc, Row, Table};
-use weavon::locator::{BlockNo, PageNo, Part};
+use weavon::locator::{BlockNo, Clause, FormatFamily, PageNo, Part};
 use weavon::shared::{stringify, stringify_meta};
 use weavon::{FormatId, Result, formats};
 use weavon_index::{
     BlockKind, BlockLocator, Corpus, CorpusEntry, CorpusIndex, DocPath, DocumentText, FileStamp,
-    IndexBuilder, IndexConfig, IndexError, IndexStore, Interrupt, TextBlock,
+    IndexBuilder, IndexConfig, IndexError, IndexStore, Interrupt, TextBlock, address,
 };
+use weavon_scene::tree::{NodeRef, nodes};
+use weavon_scene::{Attach, SceneDoc};
 
+use self::sheets::{Sheet, is_ods};
 use super::super::document::{LoadOptions, load_bytes, native_context};
 
 const STORE: &str = ".weavon/index";
@@ -108,8 +115,8 @@ impl Corpus for Folder {
             return Ok(DocumentText::default());
         }
         let name = self.root.join(path.as_str());
-        match document_text(&name.to_string_lossy(), bytes) {
-            Ok(text) => Ok(text),
+        match Source::read(&name.to_string_lossy(), bytes) {
+            Ok(source) => Ok(source.for_index()),
             Err(error) => {
                 self.fail(path.as_str(), error);
                 Ok(DocumentText::default())
@@ -120,6 +127,7 @@ impl Corpus for Folder {
 
 fn indexed(name: &str) -> bool {
     formats::native_extension_format(name).is_some()
+        || is_ods(name)
         || Path::new(name)
             .extension()
             .is_some_and(|extension| extension.eq_ignore_ascii_case("txt"))
@@ -153,40 +161,243 @@ pub(super) fn current_index(root: &Path, config: &IndexConfig) -> Result<(Corpus
     Ok((index, folder))
 }
 
-pub(super) fn document_text(name: &str, bytes: &[u8]) -> Result<DocumentText> {
-    let mut context = native_context();
-    context.set_deadline(Instant::now().checked_add(DOCUMENT_TIME));
-    let format = formats::native_input_format(name, bytes)?;
-    if FormatId::from_name(format) == Some(FormatId::Pdf) {
-        return pdf_text(bytes, &context);
-    }
-    let options = LoadOptions {
-        preserve_yaml_types: true,
-        ..LoadOptions::default()
-    };
-    let loaded = load_bytes(bytes, name, &options, &mut context)?;
-    Ok(with_fallback_title(DocumentText {
-        format: loaded.format,
-        title: title(&loaded.doc),
-        ids: ids(&loaded.doc),
-        blocks: located(&loaded.doc.blocks, |block| Part::DocBlock { block }),
-    }))
+pub(super) struct Source {
+    about: DocumentText,
+    body: Body,
 }
 
-fn pdf_text(bytes: &[u8], context: &weavon::Context) -> Result<DocumentText> {
-    let mut text = DocumentText {
-        format: FormatId::Pdf.as_str().to_owned(),
+enum Body {
+    Pieces(Vec<Piece>),
+    Sheets {
+        sheets: Vec<Sheet>,
+        max_empty: usize,
+    },
+}
+
+struct Piece {
+    part: Part,
+    level: Option<i64>,
+    number: Option<Clause>,
+    text: String,
+}
+
+impl Source {
+    pub(super) fn read(name: &str, bytes: &[u8]) -> Result<Self> {
+        let mut context = native_context();
+        context.set_deadline(Instant::now().checked_add(DOCUMENT_TIME));
+        let max_empty = context.limits.max_table_cells;
+        let of_sheets = |format: &str, found| {
+            Ok(Source {
+                about: about(format),
+                body: Body::Sheets {
+                    sheets: sheets::sheets(found)?,
+                    max_empty,
+                },
+            })
+        };
+        if is_ods(name) {
+            return of_sheets("ods", weavon_odt::sheet_cells(bytes, &context)?);
+        }
+        let format = formats::native_input_format(name, bytes)?;
+        let id = FormatId::from_name(format);
+        if id == Some(FormatId::Pdf) {
+            return pdf_source(bytes, &context);
+        }
+        if id == Some(FormatId::Xlsx) {
+            return of_sheets(format, weavon_office::sheet_cells(bytes, &context)?);
+        }
+        context.set_capture_scene(id == Some(FormatId::Docx));
+        let options = LoadOptions {
+            preserve_yaml_types: true,
+            ..LoadOptions::default()
+        };
+        let loaded = load_bytes(bytes, name, &options, &mut context)?;
+        let blocks = &loaded.doc.blocks;
+        let labels = context
+            .scene
+            .as_deref()
+            .map(|scene| word_labels(scene, &loaded.doc))
+            .unwrap_or_default();
+        let pieces = if id == Some(FormatId::Pptx) {
+            (1..)
+                .map_while(PageNo::new)
+                .zip(split_slides(blocks))
+                .flat_map(|(page, blocks)| {
+                    pieces(blocks, &labels, |block| Part::Block { page, block })
+                })
+                .collect()
+        } else {
+            pieces(blocks, &labels, |block| Part::DocBlock { block })
+        };
+        Ok(Source {
+            about: DocumentText {
+                title: title(&loaded.doc),
+                ids: ids(&loaded.doc),
+                ..about(&loaded.format)
+            },
+            body: Body::Pieces(pieces),
+        })
+    }
+
+    pub(super) fn for_index(self) -> DocumentText {
+        let blocks = match self.body {
+            Body::Pieces(pieces) => whole_blocks(pieces),
+            Body::Sheets { sheets, .. } => sheets::row_blocks(&sheets),
+        };
+        with_fallback_title(DocumentText {
+            blocks,
+            ..self.about
+        })
+    }
+
+    pub(super) fn for_reader(self) -> Result<DocumentText> {
+        let blocks = match self.body {
+            Body::Pieces(pieces) => whole_blocks(pieces),
+            Body::Sheets { sheets, max_empty } => sheets::table_blocks(&sheets, max_empty)?,
+        };
+        Ok(with_fallback_title(DocumentText {
+            blocks,
+            ..self.about
+        }))
+    }
+
+    pub(super) fn select(self, path: &str, part: &Part) -> Result<DocumentText> {
+        let format = self.about.format;
+        let family = match (&self.body, FormatId::from_name(&format)) {
+            (Body::Sheets { .. }, _) => FormatFamily::Spreadsheet,
+            (_, Some(FormatId::Pdf | FormatId::Pptx)) => FormatFamily::FixedPages,
+            _ => FormatFamily::Flow,
+        };
+        part.check_family(family).map_err(|error| {
+            crate::opt_err_fmt(format_args!(
+                "weavon read: {path} is a {format} file, and {part} is not an address in it. {error}."
+            ))
+        })?;
+        let blocks = match (self.body, part) {
+            (Body::Sheets { sheets, max_empty }, Part::Range { range }) => {
+                sheets::select(path, &sheets, range, max_empty)?
+            }
+            (Body::Pieces(pieces), Part::Heading { clause }) => section(path, pieces, clause)?,
+            (Body::Pieces(pieces), part) => part_blocks(path, pieces, part)?,
+            (Body::Sheets { .. }, _) => Vec::new(),
+        };
+        Ok(DocumentText {
+            format,
+            blocks,
+            ..DocumentText::default()
+        })
+    }
+}
+
+fn about(format: &str) -> DocumentText {
+    DocumentText {
+        format: format.to_owned(),
         ..DocumentText::default()
-    };
+    }
+}
+
+fn pdf_source(bytes: &[u8], context: &weavon::Context) -> Result<Source> {
+    let mut found = Vec::new();
     for result in weavon_pdf::extract_pdf_pages(bytes, context)?.into_page_blocks() {
         let (number, blocks) = result?;
         let Some(page) = PageNo::new(number.get()) else {
             break;
         };
-        text.blocks
-            .extend(located(&blocks, |block| Part::Block { page, block }));
+        found.extend(pieces(&blocks, &Labels::new(), |block| Part::Block {
+            page,
+            block,
+        }));
     }
-    Ok(with_fallback_title(text))
+    Ok(Source {
+        about: about(FormatId::Pdf.as_str()),
+        body: Body::Pieces(found),
+    })
+}
+
+fn split_slides(blocks: &[Block]) -> Vec<&[Block]> {
+    let mut slides = Vec::new();
+    let mut rest = blocks;
+    for number in 2u64.. {
+        let id = weavon_data::prefix_u64("slide-", number);
+        let next = rest
+            .iter()
+            .position(|block| matches!(block, Block::Header(header) if header.1.id == id));
+        let Some((slide, others)) = next.and_then(|at| rest.split_at_checked(at)) else {
+            break;
+        };
+        slides.push(slide);
+        rest = others;
+    }
+    slides.push(rest);
+    slides
+}
+
+fn part_blocks(path: &str, mut pieces: Vec<Piece>, part: &Part) -> Result<Vec<TextBlock>> {
+    let range = match (pieces.first(), pieces.last()) {
+        (Some(first), Some(last)) => {
+            format!("Its parts are {} to {}.", first.part, last.part)
+        }
+        _ => "It has no text.".to_owned(),
+    };
+    pieces.retain(|piece| match (&piece.part, part) {
+        (Part::Block { page, .. }, Part::Page { page: wanted }) => page == wanted,
+        (found, wanted) => found == wanted,
+    });
+    if pieces.is_empty() {
+        return Err(crate::opt_err_fmt(format_args!(
+            "weavon read: {path} has no part {part} with text. {range}"
+        )));
+    }
+    Ok(whole_blocks(pieces))
+}
+
+fn section(path: &str, pieces: Vec<Piece>, number: &Clause) -> Result<Vec<TextBlock>> {
+    let found = clause::matches(&pieces, number);
+    let [start] = found.as_slice() else {
+        if found.is_empty() {
+            return Err(crate::opt_err_fmt(format_args!(
+                "weavon read: {path} has no heading or clause with the number {number}."
+            )));
+        }
+        let candidates: Vec<String> = found
+            .iter()
+            .filter_map(|&at| pieces.get(at))
+            .map(|piece| address(path, &piece.part.to_string()))
+            .collect();
+        return Err(crate::opt_err_fmt(format_args!(
+            "weavon read: {path} has {} headings or clauses with the number {number}. Read {}.",
+            candidates.len(),
+            candidates.join(" or ")
+        )));
+    };
+    let mut section: Vec<Piece> = pieces.into_iter().skip(*start).collect();
+    section.truncate(clause::section_len(&section));
+    Ok(section
+        .chunk_by(|a, b| a.part == b.part && a.level.is_none() && b.level.is_none())
+        .map(text_block)
+        .collect())
+}
+
+fn whole_blocks(pieces: Vec<Piece>) -> Vec<TextBlock> {
+    pieces
+        .chunk_by(|a, b| a.part == b.part)
+        .map(text_block)
+        .collect()
+}
+
+fn text_block(pieces: &[Piece]) -> TextBlock {
+    let texts: Vec<&str> = pieces.iter().map(|piece| piece.text.as_str()).collect();
+    let heading = matches!(pieces, [piece] if piece.level.is_some());
+    TextBlock {
+        kind: if heading {
+            BlockKind::Heading
+        } else {
+            BlockKind::Body
+        },
+        locator: BlockLocator::from_part(&pieces[0].part),
+        text: texts.join("\n"),
+        source_span: None,
+    }
 }
 
 fn title(doc: &Pandoc) -> String {
@@ -220,29 +431,120 @@ fn with_fallback_title(mut text: DocumentText) -> DocumentText {
     text
 }
 
-fn located(blocks: &[Block], part: impl Fn(BlockNo) -> Part) -> Vec<TextBlock> {
-    blocks
+/// The number that Word counts for a paragraph, for example `4.2.`. The text
+/// of the paragraph does not hold it.
+type Labels<'a> = HashMap<*const Block, &'a str>;
+
+fn word_labels<'a>(scene: &'a SceneDoc, doc: &Pandoc) -> Labels<'a> {
+    let nodes = nodes(doc);
+    if nodes.len() != scene.mirror().len() {
+        return Labels::new();
+    }
+    nodes
         .iter()
-        .zip(1u32..)
-        .filter_map(|(block, number)| {
-            let mut text = String::new();
-            push_block(block, &mut text);
-            let text = text.trim_end_matches('\n');
-            if text.trim().is_empty() {
+        .zip(scene.mirror())
+        .filter_map(|(node, source)| {
+            let NodeRef::Block(block) = node.node else {
                 return None;
-            }
-            Some(TextBlock {
-                kind: if matches!(block, Block::Header(..)) {
-                    BlockKind::Heading
-                } else {
-                    BlockKind::Body
-                },
-                locator: BlockLocator::from_part(&part(BlockNo::new(number)?)),
-                text: text.to_owned(),
-                source_span: None,
-            })
+            };
+            let Some(Attach::Paras { pieces }) = &source.attach else {
+                return None;
+            };
+            let piece = pieces.first();
+            let mark = scene.para(piece.para).list.as_ref()?;
+            (piece.runs.start == 0).then_some((std::ptr::from_ref(block), mark.text.as_str()))
         })
         .collect()
+}
+
+fn pieces(blocks: &[Block], labels: &Labels<'_>, part: impl Fn(BlockNo) -> Part) -> Vec<Piece> {
+    let mut out = Vec::new();
+    for (block, number) in blocks.iter().zip(1u32..) {
+        if let Some(number) = BlockNo::new(number) {
+            push_pieces(block, labels, &part(number), &mut out);
+        }
+    }
+    out
+}
+
+fn push_pieces(block: &Block, labels: &Labels<'_>, part: &Part, out: &mut Vec<Piece>) {
+    let mut text = String::new();
+    let mut level = None;
+    match block {
+        Block::Div(div) => {
+            return div
+                .1
+                .iter()
+                .for_each(|block| push_pieces(block, labels, part, out));
+        }
+        Block::Header(header) => {
+            level = Some(header.0);
+            if let Some(label) = labels.get(&std::ptr::from_ref(block))
+                && label.contains(|c: char| c.is_ascii_digit())
+            {
+                text.push_str(label);
+                text.push(' ');
+            }
+            push_block(block, &mut text);
+        }
+        Block::OrderedList(_) | Block::BulletList(_) if !labels.is_empty() => {
+            let start = out.len();
+            push_clauses(block, labels, part, out);
+            let clauses = out.iter().skip(start);
+            if clauses
+                .filter_map(|piece| piece.number.as_ref())
+                .any(|number| number.parts().len() > 1)
+            {
+                return;
+            }
+            out.truncate(start);
+            push_block(block, &mut text);
+        }
+        _ => push_block(block, &mut text),
+    }
+    text.truncate(text.trim_end_matches('\n').len());
+    if !text.trim().is_empty() {
+        out.push(Piece {
+            part: part.clone(),
+            level,
+            number: if level.is_some() {
+                clause::heading_number(&text)
+            } else {
+                clause::paragraph_number(&text)
+            },
+            text,
+        });
+    }
+}
+
+fn push_clauses(block: &Block, labels: &Labels<'_>, part: &Part, out: &mut Vec<Piece>) {
+    let items = match block {
+        Block::BulletList(items) => items,
+        Block::OrderedList(list) => &list.1,
+        _ => {
+            let label = labels.get(&std::ptr::from_ref(block)).copied();
+            let mut text = String::new();
+            if let Some(label) = label {
+                text.push_str(label);
+                text.push(' ');
+            }
+            push_block(block, &mut text);
+            text.truncate(text.trim_end().len());
+            if !text.is_empty() {
+                out.push(Piece {
+                    part: part.clone(),
+                    level: None,
+                    number: label.and_then(clause::heading_number),
+                    text,
+                });
+            }
+            return;
+        }
+    };
+    items
+        .iter()
+        .flatten()
+        .for_each(|block| push_clauses(block, labels, part, out));
 }
 
 fn push_block(block: &Block, out: &mut String) {
@@ -348,8 +650,9 @@ mod tests {
     use super::*;
 
     fn blocks(markdown: &str) -> Vec<(BlockKind, String, String)> {
-        document_text("a.md", markdown.as_bytes())
+        Source::read("a.md", markdown.as_bytes())
             .unwrap()
+            .for_index()
             .blocks
             .into_iter()
             .map(|block| (block.kind, block.locator.as_str().to_owned(), block.text))
@@ -376,7 +679,10 @@ mod tests {
 
     #[test]
     fn a_document_with_no_title_takes_its_first_short_line() {
-        let title = |text: &str| document_text("a.txt", text.as_bytes()).unwrap().title;
+        let title = |text: &str| {
+            let source = Source::read("a.txt", text.as_bytes()).unwrap();
+            source.for_index().title
+        };
         assert_eq!(title("---\ntitle: Set\n---\n\nFirst Line\n"), "Set");
         assert_eq!(
             title("# Payment terms\n\nPay in 30 days.\n"),
@@ -436,14 +742,15 @@ mod tests {
             let loaded =
                 load_bytes(&copy, "one.pdf", &LoadOptions::default(), &mut context).unwrap();
             let page = PageNo::new(number as u32).unwrap();
-            expected
-                .blocks
-                .extend(located(&loaded.doc.blocks, |block| Part::Block {
-                    page,
-                    block,
-                }));
+            let found = pieces(&loaded.doc.blocks, &Labels::new(), |block| Part::Block {
+                page,
+                block,
+            });
+            expected.blocks.extend(whole_blocks(found));
         }
-        let actual = document_text("book.pdf", pdf.as_bytes()).unwrap();
+        let actual = Source::read("book.pdf", pdf.as_bytes())
+            .unwrap()
+            .for_index();
         assert_eq!(actual, with_fallback_title(expected));
         assert_eq!(actual.title, "Header");
         assert_eq!(actual.blocks.last().unwrap().locator.as_str(), "p8/b2");

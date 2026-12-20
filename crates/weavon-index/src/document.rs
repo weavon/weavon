@@ -4,7 +4,7 @@ use std::ops::Range;
 use crate::error::IndexError;
 
 const MAX_PATH_BYTES: usize = 4096;
-const MAX_LOCATOR_BYTES: usize = 256;
+const MAX_LOCATOR_BYTES: usize = 4096;
 
 /// The path of a document, relative to the root of its corpus.
 ///
@@ -85,7 +85,7 @@ impl BlockKind {
 }
 
 /// The part of an ADR 0002 locator that names a block, for example `b3`,
-/// `p1/b2` or `h4.2`. A locator is shown after the path and a `#`.
+/// `p1/b2` or `Sales/A2:D2`. A locator is shown after the path and a `#`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct BlockLocator(pub(crate) String);
 
@@ -94,7 +94,7 @@ impl BlockLocator {
     ///
     /// # Errors
     ///
-    /// [`IndexError::InvalidLocator`] when the text is empty, longer than 256
+    /// [`IndexError::InvalidLocator`] when the text is empty, longer than 4096
     /// bytes, or holds `#` or a control character.
     pub fn new(part: impl Into<String>) -> Result<Self, IndexError> {
         let part = part.into();
