@@ -104,11 +104,12 @@ fn verify_pdf(
         if diag.code == weavon_pdf::STREAM_SKIPPED_DIAGNOSTIC_CODE
             || diag.code == weavon_pdf::PAGE_TRUNCATED_DIAGNOSTIC_CODE
         {
-            leaks.push(RedactionLeak {
-                location: "pdf:reader_ast".to_owned(),
-                category: "AUDIT_INCOMPLETE".to_owned(),
-                detail: diag.message.clone(),
-            });
+            push_leak(
+                leaks,
+                "pdf:reader_ast",
+                "AUDIT_INCOMPLETE",
+                diag.message.clone(),
+            );
         }
     }
     let ast_text = weavon::shared::stringify_blocks(&doc.blocks);
@@ -117,11 +118,7 @@ fn verify_pdf(
     checks.push("pdf.audit_surface".to_owned());
     let surface = weavon_pdf::extract_pdf_audit_surface(bytes)?;
     for reason in &surface.incomplete_reasons {
-        leaks.push(RedactionLeak {
-            location: "pdf:audit".to_owned(),
-            category: "AUDIT_INCOMPLETE".to_owned(),
-            detail: reason.clone(),
-        });
+        push_leak(leaks, "pdf:audit", "AUDIT_INCOMPLETE", reason.clone());
     }
     for (page, text) in &surface.page_texts {
         verifier.scan_text(
@@ -153,15 +150,16 @@ fn verify_pdf(
             && weavon::ast::is_name!(key.as_str(), "Title" | "Author" | "Subject" | "Keywords")
             && !val.trim().is_empty()
         {
-            leaks.push(RedactionLeak {
-                location: loc,
-                category: "PDF_METADATA".to_owned(),
-                detail: weavon::ast::join_text!(
+            push_leak(
+                leaks,
+                &loc,
+                "PDF_METADATA",
+                weavon::ast::join_text!(
                     "PDF /Info /",
                     key,
                     " must be empty when metadata scrubbing is enabled."
                 ),
-            });
+            );
         }
     }
     if let Some(xmp) = &surface.xmp_metadata {
@@ -172,15 +170,28 @@ fn verify_pdf(
     }
     checks.push("pdf.embedded_images".to_owned());
     for (loc, img_bytes) in &surface.embedded_jpegs {
-        for finding in image_metadata_leaks(img_bytes) {
-            leaks.push(RedactionLeak {
-                location: loc.clone(),
-                category: "IMAGE_METADATA".to_owned(),
-                detail: finding,
-            });
-        }
+        image_leaks(loc, img_bytes, leaks);
     }
     Ok(())
+}
+
+fn image_leaks(location: &str, bytes: &[u8], leaks: &mut Vec<RedactionLeak>) {
+    if scrub_image_metadata(bytes).is_none() {
+        let detail = "redact cannot check this image. Convert the image to PNG or JPEG.";
+        push_leak(leaks, location, "AUDIT_INCOMPLETE", detail.to_owned());
+    }
+    for detail in image_metadata_leaks(bytes) {
+        push_leak(leaks, location, "IMAGE_METADATA", detail);
+    }
+}
+
+#[inline(never)]
+fn push_leak(leaks: &mut Vec<RedactionLeak>, location: &str, category: &str, detail: String) {
+    leaks.push(RedactionLeak {
+        location: location.to_owned(),
+        category: category.to_owned(),
+        detail,
+    });
 }
 
 fn scan_xmp_metadata(
@@ -209,24 +220,26 @@ fn scan_xmp_metadata(
                     }
                 });
                 if present {
-                    leaks.push(RedactionLeak {
-                        location: weavon_data::concat3(loc, ":dc:", name),
-                        category: "PDF_METADATA".to_owned(),
-                        detail: weavon_data::concat3(
+                    push_leak(
+                        leaks,
+                        &weavon_data::concat3(loc, ":dc:", name),
+                        "PDF_METADATA",
+                        weavon_data::concat3(
                             "XMP <dc:",
                             name,
                             "> survived despite metadata scrubbing.",
                         ),
-                    });
+                    );
                 }
             }
         }
     } else {
-        leaks.push(RedactionLeak {
-            location: loc.to_owned(),
-            category: "AUDIT_INCOMPLETE".to_owned(),
-            detail: "XMP metadata XML could not be parsed cleanly during verification.".to_owned(),
-        });
+        push_leak(
+            leaks,
+            loc,
+            "AUDIT_INCOMPLETE",
+            "XMP metadata XML could not be parsed cleanly during verification.".to_owned(),
+        );
     }
 }
 
@@ -275,15 +288,11 @@ fn verify_zip_container(
             || lower.ends_with(".gif")
             || data.starts_with(b"\xff\xd8")
             || data.starts_with(b"\x89PNG\r\n\x1a\n")
-            || data.starts_with(b"GIF");
+            || data.starts_with(b"GIF")
+            || ((lower.contains("media/") || lower.starts_with("pictures/"))
+                && !lower.ends_with(".svg"));
         if is_image {
-            for finding in image_metadata_leaks(&data) {
-                leaks.push(RedactionLeak {
-                    location: weavon_data::concat3(format, ":", &name),
-                    category: "IMAGE_METADATA".to_owned(),
-                    detail: finding,
-                });
-            }
+            image_leaks(&weavon_data::concat3(format, ":", &name), &data, leaks);
             continue;
         }
         let is_xml_part = lower.ends_with(".xml")
@@ -304,12 +313,12 @@ fn verify_zip_container(
         }
         let loc = weavon_data::concat3(format, ":", &name);
         let Some(text) = decode_xml_bytes(&data) else {
-            leaks.push(RedactionLeak {
-                location: loc,
-                category: "AUDIT_INCOMPLETE".to_owned(),
-                detail: "Archive text/XML entry could not be decoded as UTF-8 or UTF-16."
-                    .to_owned(),
-            });
+            push_leak(
+                leaks,
+                &loc,
+                "AUDIT_INCOMPLETE",
+                "Archive text/XML entry could not be decoded as UTF-8 or UTF-16.".to_owned(),
+            );
             continue;
         };
         let is_meta_part = name.starts_with("docProps/") || name == "meta.xml";
@@ -344,14 +353,15 @@ fn verify_zip_container(
                     scan_surface(verifier, &loc, &plain, leaks);
                 }
                 Err(err) => {
-                    leaks.push(RedactionLeak {
-                        location: loc.clone(),
-                        category: "AUDIT_INCOMPLETE".to_owned(),
-                        detail: weavon::ast::join_text!(
+                    push_leak(
+                        leaks,
+                        &loc,
+                        "AUDIT_INCOMPLETE",
+                        weavon::ast::join_text!(
                             "XML part failed bounded parse during verification: ",
                             err
                         ),
-                    });
+                    );
                     let fallback = extract_markup_text_and_attrs(&text);
                     scan_surface(verifier, &loc, &fallback, leaks);
                 }
@@ -379,69 +389,37 @@ fn docx_part_leaks(
     scrubs_metadata: bool,
     leaks: &mut Vec<RedactionLeak>,
 ) {
-    let mut seen_rev: HashSet<String> = HashSet::new();
-    let mut seen_comment: HashSet<String> = HashSet::new();
-    let mut seen_core: HashSet<String> = HashSet::new();
-    let mut seen_app: HashSet<String> = HashSet::new();
+    let mut seen: HashSet<String> = HashSet::new();
     walk_xml_elements(root, |elem| {
-        if is_wml_element(elem, WML_FORBIDDEN_REVISIONS)
-            && seen_rev.insert(elem.name.local.to_string())
-        {
-            leaks.push(RedactionLeak {
-                location: loc.to_owned(),
-                category: "DOCX_REVISION".to_owned(),
-                detail: weavon::ast::join_text!(
-                    "Revision element <",
-                    elem.name.local,
-                    "> survived in DOCX XML."
-                ),
-            });
-        }
-        if is_wml_element(elem, WML_FORBIDDEN_COMMENTS)
-            && seen_comment.insert(elem.name.local.to_string())
-        {
-            leaks.push(RedactionLeak {
-                location: loc.to_owned(),
-                category: "DOCX_COMMENT".to_owned(),
-                detail: weavon::ast::join_text!(
-                    "Word comment element <",
-                    elem.name.local,
-                    "> survived in DOCX XML."
-                ),
-            });
-        }
-        if scrubs_metadata
-            && name == "docProps/core.xml"
-            && is_core_metadata(elem)
+        let (category, before, part) = if is_wml_element(elem, WML_FORBIDDEN_REVISIONS) {
+            ("DOCX_REVISION", "Revision element <", "DOCX XML")
+        } else if is_wml_element(elem, WML_FORBIDDEN_COMMENTS) {
+            ("DOCX_COMMENT", "Word comment element <", "DOCX XML")
+        } else if scrubs_metadata
+            && (name == "docProps/core.xml" && is_core_metadata(elem)
+                || name == "docProps/app.xml"
+                    && is_ns_element(elem, &[EP_NS, EP_STRICT_NS], None, &["Company", "Manager"]))
             && !elem.all_text().trim().is_empty()
-            && seen_core.insert(elem.name.local.to_string())
         {
-            leaks.push(RedactionLeak {
-                location: weavon_data::concat3(loc, ":", &(elem.name.local)),
-                category: "DOCX_METADATA".to_owned(),
-                detail: weavon::ast::join_text!(
-                    "Non-empty <",
-                    elem.name.local,
-                    "> survived in docProps/core.xml."
-                ),
-            });
+            ("DOCX_METADATA", "Non-empty <", name)
+        } else {
+            return;
+        };
+        let local = elem.name.local.as_str();
+        if !seen.insert(local.to_owned()) {
+            return;
         }
-        if scrubs_metadata
-            && name == "docProps/app.xml"
-            && is_ns_element(elem, &[EP_NS, EP_STRICT_NS], None, &["Company", "Manager"])
-            && !elem.all_text().trim().is_empty()
-            && seen_app.insert(elem.name.local.to_string())
-        {
-            leaks.push(RedactionLeak {
-                location: weavon_data::concat3(loc, ":", &(elem.name.local)),
-                category: "DOCX_METADATA".to_owned(),
-                detail: weavon::ast::join_text!(
-                    "Non-empty <",
-                    elem.name.local,
-                    "> survived in docProps/app.xml."
-                ),
-            });
-        }
+        let location = match category {
+            "DOCX_METADATA" => &weavon_data::concat3(loc, ":", local),
+            _ => loc,
+        };
+        let start = weavon_data::concat3(before, local, "> survived in ");
+        push_leak(
+            leaks,
+            location,
+            category,
+            weavon_data::concat3(&start, part, "."),
+        );
     });
 }
 
@@ -518,14 +496,11 @@ fn verify_text_output(
             .unwrap_or(tail.len());
         let uri = tail.at(..end_rel);
         uri_idx += 1;
-        if let Some((_, img_bytes)) = decode_data_uri(uri, 32 << 20) {
-            for finding in image_metadata_leaks(&img_bytes) {
-                leaks.push(RedactionLeak {
-                    location: weavon::ast::join_text!(format, ":data-uri-", uri_idx),
-                    category: "IMAGE_METADATA".to_owned(),
-                    detail: finding,
-                });
-            }
+        if let Some((mime, img_bytes)) = decode_data_uri(uri, 32 << 20)
+            && mime != "image/svg+xml"
+        {
+            let location = weavon::ast::join_text!(format, ":data-uri-", uri_idx);
+            image_leaks(&location, &img_bytes, leaks);
         }
         cursor = start + end_rel.max(1);
     }

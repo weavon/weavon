@@ -38,9 +38,9 @@ use super::document::{
 };
 pub use docx::deep_scrub_docx;
 use docx::{
-    DC_NS, EP_NS, EP_STRICT_NS, OmittedParts, WML_FORBIDDEN_COMMENTS, WML_FORBIDDEN_REVISIONS,
-    decode_xml_bytes, harvest_input_sensitive_artifacts, is_core_metadata, is_ns_element,
-    is_wml_element,
+    DC_NS, EP_NS, EP_STRICT_NS, OmittedKind, OmittedParts, WML_FORBIDDEN_COMMENTS,
+    WML_FORBIDDEN_REVISIONS, decode_xml_bytes, harvest_input_sensitive_artifacts, is_core_metadata,
+    is_ns_element, is_wml_element,
 };
 pub use verify::{VerificationReport, verify_redacted_output};
 
@@ -159,15 +159,21 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         }
     }
     let report = &outcome.report;
-    if report.skipped_images != 0 && report_format != Some(true) {
-        note(&weavon::ast::join_text!(
-            "Warning: Omitted ",
-            report.skipped_images,
-            " malformed images during redaction."
-        ));
+    let unchecked_images = unchecked_images(&context.media);
+    if report_format != Some(true) {
+        warn_about_images(unchecked_images, report.skipped_images);
     }
+    let text_of = |verification, json| {
+        report_text(
+            report,
+            unchecked_images,
+            omitted.as_ref(),
+            verification,
+            json,
+        )
+    };
     if dry_run {
-        let text = report_text(report, omitted.as_ref(), None, report_format == Some(true));
+        let text = text_of(None, report_format == Some(true));
         write_output(None, text.as_bytes())?;
         return Ok(0);
     }
@@ -219,7 +225,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     };
 
     if let Some(json) = report_format {
-        let text = report_text(report, omitted.as_ref(), verification.as_ref(), json);
+        let text = text_of(verification.as_ref(), json);
         if output.as_deref().is_some_and(|path| path != "-") {
             write_output(None, text.as_bytes())?;
         } else {
@@ -594,8 +600,35 @@ fn embed_images(doc: &mut Pandoc, context: &Context) {
     });
 }
 
+fn unchecked_images(media: &weavon::MediaBag) -> usize {
+    let unchecked = |item: &weavon::MediaItem| {
+        item.mime_type != "image/svg+xml" && scrub_image_metadata(&item.contents).is_none()
+    };
+    media.iter().filter(|(_, item)| unchecked(item)).count()
+}
+
+fn warn_about_images(unchecked: usize, skipped: usize) {
+    for (before, count, after) in [
+        (
+            "Warning: redact cannot check ",
+            unchecked,
+            " image(s). An image that is not JPEG, PNG, GIF or SVG can keep text and metadata.",
+        ),
+        (
+            "Warning: Omitted ",
+            skipped,
+            " malformed images during redaction.",
+        ),
+    ] {
+        if count != 0 {
+            note(&weavon_data::concat3(before, &count.to_string(), after));
+        }
+    }
+}
+
 fn report_text(
     report: &RedactReport,
+    unchecked_images: usize,
     omitted: Option<&OmittedParts>,
     verification: Option<&VerificationReport>,
     json: bool,
@@ -623,15 +656,18 @@ fn report_text(
             if report.skipped_images != 0 {
                 w.field_str("warning", "Omitted malformed images during redaction.");
             }
+            w.field_usize("unchecked_images", unchecked_images);
             w.field_usize("comments", report.comments);
             if let Some(parts) = omitted {
                 w.field("omitted_parts", |w| {
                     w.object(|w| {
-                        w.field_usize("headers", parts.headers);
-                        w.field_usize("footers", parts.footers);
-                        w.field_usize("custom_xml", parts.custom_xml);
-                        w.field_usize("embedded_files", parts.embedded_files);
-                        w.field_usize("svg_images", parts.svg_images);
+                        for &OmittedKind { key, count, .. } in &parts.kinds {
+                            if count > 0
+                                || !weavon::ast::is_name!(key, "charts" | "smartart" | "macros")
+                            {
+                                w.field_usize(key, count);
+                            }
+                        }
                     });
                 });
             }
@@ -674,17 +710,12 @@ fn report_text(
         let _ = writeln!(text, "JPEG images {}", report.exif_images);
         let _ = writeln!(text, "PNG and GIF images {}", report.other_scrubbed_images);
         let _ = writeln!(text, "Omitted malformed images {}", report.skipped_images);
+        let _ = writeln!(text, "Unchecked images {unchecked_images}");
         let _ = write!(text, "Comments and change markers {}", report.comments);
         if let Some(parts) = omitted {
-            let _ = write!(
-                text,
-                "\nOmitted headers {}\nOmitted footers {}\nOmitted custom XML parts {}\nOmitted embedded files {}\nOmitted SVG images {}",
-                parts.headers,
-                parts.footers,
-                parts.custom_xml,
-                parts.embedded_files,
-                parts.svg_images
-            );
+            for OmittedKind { name, count, .. } in &parts.kinds {
+                let _ = write!(text, "\nOmitted {name}s {count}");
+            }
         }
         if let Some(ver) = verification {
             text.push('\n');

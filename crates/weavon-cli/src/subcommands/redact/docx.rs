@@ -108,40 +108,56 @@ fn decode_utf16_bytes(bytes: &[u8], little_endian: bool) -> Option<String> {
     Some(out)
 }
 
+const OMITTED_KINDS: &str = "\
+headers|header|word/header
+footers|footer|word/footer
+custom_xml|custom XML part|customXml/
+charts|chart part|word/charts/
+smartart|SmartArt part|word/diagrams/
+macros|macro part|word/vba
+embedded_files|embedded file|word/embeddings/
+svg_images|SVG image|word/media/";
+
+pub(super) struct OmittedKind {
+    pub(super) key: &'static str,
+    pub(super) name: &'static str,
+    pub(super) count: usize,
+}
+
 /// The parts of an input DOCX package that the redacted output omits,
 /// because the output is rebuilt from the document body.
-#[derive(Default)]
 pub(super) struct OmittedParts {
-    pub(super) headers: usize,
-    pub(super) footers: usize,
-    pub(super) custom_xml: usize,
-    pub(super) embedded_files: usize,
-    pub(super) svg_images: usize,
+    pub(super) kinds: Vec<OmittedKind>,
     /// The comments and tracked changes that the DOCX reader drops.
     pub(super) comments: usize,
 }
 
 impl OmittedParts {
     pub(super) fn of(bytes: &[u8], context: &Context) -> Result<Self> {
-        let mut parts = OmittedParts::default();
-        if let Ok(archive) = Archive::open(bytes, ArchiveLimits::from_limits(&context.limits)) {
-            for name in archive.entry_names() {
-                if name.starts_with("word/header") {
-                    parts.headers += 1;
-                } else if name.starts_with("word/footer") {
-                    parts.footers += 1;
-                } else if name.starts_with("customXml/") && !name.contains("/_rels/") {
-                    parts.custom_xml += 1;
-                } else if name.starts_with("word/embeddings/") && !name.ends_with('/') {
-                    parts.embedded_files += 1;
-                } else if let Some(path) = name.strip_prefix("word/")
-                    && path.starts_with("media/")
-                    && path.to_ascii_lowercase().ends_with(".svg")
-                    && context.media.get(path).is_none()
-                {
-                    parts.svg_images += 1;
-                }
-            }
+        let archive = Archive::open(bytes, ArchiveLimits::from_limits(&context.limits)).ok();
+        let names = archive
+            .as_ref()
+            .map(Archive::entry_names)
+            .unwrap_or_default();
+        let mut kinds = Vec::new();
+        for line in OMITTED_KINDS.lines() {
+            let mut fields = line.split('|');
+            let (Some(key), Some(name), Some(start)) =
+                (fields.next(), fields.next(), fields.next())
+            else {
+                continue;
+            };
+            let omits = |part: &&&str| {
+                part.starts_with(start)
+                    && !part.ends_with('/')
+                    && !part.contains("/_rels/")
+                    && (key != "svg_images"
+                        || part.to_ascii_lowercase().ends_with(".svg")
+                            && (part.strip_prefix("word/"))
+                                .is_some_and(|path| context.media.get(path).is_none()))
+            };
+            let count = names.iter().filter(omits).count();
+            kinds.push(OmittedKind { key, name, count });
         }
         let events = weavon::audit::scan_office_package(
             bytes,
@@ -149,7 +165,7 @@ impl OmittedParts {
             &ReaderOptions::default(),
             context,
         )?;
-        parts.comments = events
+        let comments = events
             .iter()
             .filter(|event| {
                 weavon::ast::is_name!(
@@ -159,21 +175,25 @@ impl OmittedParts {
             })
             .map(|event| event.count as usize)
             .sum();
-        Ok(parts)
+        Ok(OmittedParts { kinds, comments })
     }
 
     pub(super) fn warn(&self) {
-        let OmittedParts {
-            headers,
-            footers,
-            custom_xml,
-            embedded_files,
-            svg_images,
-            comments: _,
-        } = self;
-        if headers + footers + custom_xml + embedded_files + svg_images > 0 {
-            note(&format!(
-                "Warning: The output keeps only the document body. It omits {headers} header(s), {footers} footer(s), {custom_xml} custom XML part(s), {embedded_files} embedded file(s) and {svg_images} SVG image(s)."
+        let mut list = String::new();
+        let mut found = (self.kinds.iter()).filter(|kind| kind.count > 0).peekable();
+        while let Some(OmittedKind { name, count, .. }) = found.next() {
+            let separator = match found.peek() {
+                _ if list.is_empty() => "",
+                Some(_) => ", ",
+                None => " and ",
+            };
+            let _ = write!(list, "{separator}{count} {name}(s)");
+        }
+        if !list.is_empty() {
+            note(&weavon_data::concat3(
+                "Warning: The output keeps only the document body. It omits ",
+                &list,
+                ".",
             ));
         }
     }
