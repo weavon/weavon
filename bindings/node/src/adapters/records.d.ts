@@ -11,7 +11,7 @@ export interface ChunkMetadata {
   /** The path, the name of a File, or `-`. The `source` option changes it. */
   source: string;
   format: string;
-  /** The address of the first block. Formats with no addresses, such as PDF, leave it out. */
+  /** The address of the first block that has one. Without such a block, the member is absent. */
   address?: string;
   /** The address of each block of the chunk. */
   addresses: string[];

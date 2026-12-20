@@ -109,19 +109,30 @@ sarif = weavon.lint(text, "markdown", format="sarif")       # a SARIF 2.1.0 log
 report = weavon.lint(text, "markdown", format="human")      # text
 ```
 
-## Block addresses
+## Addresses
 
-`inspect`, `extract` and `check` give each top-level block an address, `SOURCE#bN`. `N` counts the blocks from 1. The Rust library, the C ABI, the Node.js package and the WebAssembly module give the same addresses. `source_name` sets SOURCE, and its default is `-`.
+`inspect`, `extract` and `check` name a part of a document with an address, `SOURCE#PART`. The Rust library, the C ABI, the Node.js package and the WebAssembly module give the same addresses. `source_name` sets SOURCE, and its default is `-`.
+
+| Format | Address | Example |
+| --- | --- | --- |
+| Markdown, DOCX, HTML, ODT and other text documents | `bN`, the top-level block N | `notes.md#b2` |
+| The same formats, PDF and PPTX | `hNUMBER`, the section of a numbered heading or clause | `contract.docx#h4.2` |
+| PDF and PPTX | `pN`, the page or slide N, and `pN/bM`, its block M | `report.pdf#p14/b3` |
+| XLSX and ODS | `SHEET/CELL:CELL`, a cell range | `book.xlsx#Summary/A1:C4` |
+
+Numbers count from 1. `inspect` gives an address to each block that has one, and `section` to each heading with a number that no other heading has. A block of a PDF document has no address when the pages do not hold its text as often as the document, for example a table that crosses two pages. `extract` also takes `pN` and any other cell range. The text of a cell range has one line for each row with text and a tab between two cells. An address that names no part, or more than one, is an error that names the correct form or the candidates.
 
 ```python
 outline = weavon.inspect(text, "markdown", source_name="notes.md")
 outline["parts"][1]       # {"kind": "Para", "address": "notes.md#b2"}
 block = weavon.extract(text, "markdown", address="b2", source_name="notes.md")
 block["text"]             # the source text of block 2
+section = weavon.extract(contract, address="h4.2", source_name="contract.docx")
+cells = weavon.extract(book, address="Summary/A1:C4", source_name="book.xlsx")
 findings = weavon.check(text, "markdown", source_name="notes.md")["findings"]
 ```
 
-Each result has `revision`, with the source, the SHA-256 of the input and the analysis id. `extract` gives at most `tokens` tokens of text, 4000 by default. With `envelope=True`, the text is in an untrusted-content envelope. PDF, PPTX and XLSX documents have no addresses. The `block_start` of a chunk counts from 0, so the address of its first block is `b{block_start + 1}`.
+Each result has `revision`, with the source, the SHA-256 of the input and the analysis id. `extract` gives at most `tokens` tokens of text, 4000 by default. With `envelope=True`, the text is in an untrusted-content envelope. The `block_start` of a chunk counts from 0, so `outline["parts"][block_start]` has the address of its first block.
 
 ## AI framework adapters
 

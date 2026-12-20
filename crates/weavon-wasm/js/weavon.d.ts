@@ -415,7 +415,7 @@ export interface DocumentOptions {
 
 /** The options of `WeavonWasm.extract`. */
 export interface ExtractOptions extends DocumentOptions {
-  /** A block address, for example `b2` or `notes.md#b2`. The default is the whole document. */
+  /** An address, for example `b2`, `notes.md#h4.2`, `p14/b3` or `Summary/A1:C4`. The default is the whole document. */
   address?: string;
   /** The largest token estimate of the text. The default is 4000. */
   tokens?: number;
@@ -432,7 +432,9 @@ export interface Revision {
 
 /**
  * The block address `SOURCE#bN`, where `N` counts the top-level blocks from 1.
- * PDF, PPTX and XLSX documents have no addresses.
+ * A block of a PDF or PPTX document has `SOURCE#pN/bM`, its page or slide and
+ * its number there. A sheet of an XLSX or ODS document has
+ * `SOURCE#SHEET/CELL:CELL`, the range of its cells with text.
  */
 export type BlockAddress = string;
 
@@ -442,6 +444,8 @@ export interface OutlineEntry {
   id: string;
   text: string;
   address?: BlockAddress;
+  /** `SOURCE#hNUMBER`, the section of a heading with a number that no other heading has. */
+  section?: string;
 }
 
 /** The result of `WeavonWasm.inspect`. */
@@ -464,7 +468,7 @@ export interface ExtractResult {
   tokens: number;
   /** `true` when the token limit cut the text. */
   truncated: boolean;
-  /** The block address, or the source name for the whole document. */
+  /** The address of the text, or the source name for the whole document. */
   address?: string;
 }
 
@@ -529,7 +533,7 @@ export declare class WeavonWasm {
   lint(options: LintOptions): LintFinding[];
   /** Returns the format, the outline and the address of each top-level block. */
   inspect(options: DocumentOptions): InspectResult;
-  /** Returns the text of the document, or of the block at `address`. */
+  /** Returns the text of the document, or of the part at `address`. */
   extract(options: ExtractOptions): ExtractResult;
   /** Checks a document and returns each finding with its block address. */
   check(options: DocumentOptions): CheckResult;

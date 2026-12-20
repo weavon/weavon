@@ -102,12 +102,12 @@ class AdapterTest(unittest.TestCase):
         self.assertEqual(document.metadata["source"], "-")
         self.assertEqual(document.metadata["addresses"], ["-#b1", "-#b2"])
 
-    def test_a_pdf_record_has_no_address(self) -> None:
+    def test_a_pdf_record_has_page_addresses(self) -> None:
         pdf = weavon.convert_bytes("# Title\n\nText.\n", "pdf", "markdown")
         [document] = WeavonLoader(pdf, source_name="a.pdf", max_tokens=40, overlap_tokens=8).load()
         self.assertEqual(document.metadata["format"], "pdf")
-        self.assertEqual(document.metadata["addresses"], [])
-        self.assertNotIn("address", document.metadata)
+        self.assertEqual(document.metadata["addresses"], ["a.pdf#p1/b1", "a.pdf#p1/b2"])
+        self.assertEqual(document.metadata["address"], "a.pdf#p1/b1")
 
     def test_an_unknown_mode_is_an_error(self) -> None:
         with self.assertRaisesRegex(weavon.WeavonInvalidArgError, 'mode must be "chunks" or "document"'):
