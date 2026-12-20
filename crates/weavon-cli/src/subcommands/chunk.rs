@@ -52,19 +52,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             Arg::Positional(path) => return Err(args.extra(&path)),
         }
     }
-    if chunk_options.max_tokens == 0 {
-        return Err(crate::opt_err(
-            "weavon chunk: --max-tokens must be 1 or more.",
-        ));
-    }
-    // The default overlap (64) is at most half of a smaller chunk, so only
-    // an explicit --overlap must be less than --max-tokens.
-    if overlap_given && chunk_options.overlap_tokens >= chunk_options.max_tokens {
-        return Err(crate::opt_err_fmt(format_args!(
-            "weavon chunk: --overlap ({}) must be less than --max-tokens ({}).",
-            chunk_options.overlap_tokens, chunk_options.max_tokens
-        )));
-    }
+    check_chunk_options("chunk", &chunk_options, overlap_given)?;
     let mut context = native_context();
     let input = input.filter(|path| !is_stdin(Some(path)));
     refuse_output_over_input(input.as_deref().unwrap_or("-"), output.as_deref())?;
@@ -81,4 +69,31 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     }
     write_output(output.as_deref(), jsonl.as_bytes())?;
     Ok(0)
+}
+
+#[cold]
+#[inline(never)]
+pub(super) fn check_chunk_options(
+    command: &str,
+    options: &ChunkOptions,
+    overlap_given: bool,
+) -> Result<()> {
+    let ChunkOptions {
+        max_tokens,
+        overlap_tokens,
+        ..
+    } = *options;
+    if max_tokens == 0 {
+        return Err(crate::opt_err_fmt(format_args!(
+            "weavon {command}: --max-tokens must be 1 or more."
+        )));
+    }
+    // The default overlap (64) is at most half of a smaller chunk, so only
+    // an explicit --overlap must be less than --max-tokens.
+    if overlap_given && overlap_tokens >= max_tokens {
+        return Err(crate::opt_err_fmt(format_args!(
+            "weavon {command}: --overlap ({overlap_tokens}) must be less than --max-tokens ({max_tokens})."
+        )));
+    }
+    Ok(())
 }

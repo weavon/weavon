@@ -1212,12 +1212,13 @@ fn extract_of_chunks_rejects_a_zero_limit_and_a_large_overlap() {
     let work = Work::new("extract-chunk-options");
     for (args, message) in [
         (
-            &["extract", "--format", "chunks", "--max-tokens=0"][..],
+            &["extract", "-", "--format", "chunks", "--max-tokens=0"][..],
             "weavon extract: --max-tokens must be 1 or more.",
         ),
         (
             &[
                 "extract",
+                "-",
                 "--format=chunks",
                 "--max-tokens=10",
                 "--overlap=10",
@@ -1225,7 +1226,14 @@ fn extract_of_chunks_rejects_a_zero_limit_and_a_large_overlap() {
             "weavon extract: --overlap (10) must be less than --max-tokens (10).",
         ),
         (
-            &["extract", "--overlap=20", "--max-tokens=10", "-t", "chunks"],
+            &[
+                "extract",
+                "-",
+                "--overlap=20",
+                "--max-tokens=10",
+                "-t",
+                "chunks",
+            ],
             "weavon extract: --overlap (20) must be less than --max-tokens (10).",
         ),
     ] {
@@ -1237,12 +1245,13 @@ fn extract_of_chunks_rejects_a_zero_limit_and_a_large_overlap() {
     for args in [
         &[
             "extract",
+            "-",
             "--format=chunks",
             "--max-tokens=10",
             "--overlap=4",
         ][..],
-        &["extract", "--format=chunks", "--max-tokens=10"],
-        &["extract", "--format=markdown", "--max-tokens=0"],
+        &["extract", "-", "--format=chunks", "--max-tokens=10"],
+        &["extract", "-", "--format=markdown", "--max-tokens=0"],
     ] {
         let run = work.run(args, "Some text.\n");
         assert_eq!(run.code, 0, "{args:?}: {}", run.stderr);

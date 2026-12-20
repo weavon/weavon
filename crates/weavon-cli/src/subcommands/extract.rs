@@ -34,7 +34,8 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     let mut load = LoadOptions::default();
     let mut chunks = ChunkOptions::default();
     let (mut input, mut output, mut ocr, mut ocr_max_pages) = (None, None, None, None);
-    let (mut allow_network, mut envelope, mut timeout) = (false, false, 30);
+    let (mut allow_network, mut envelope, mut overlap_given, mut timeout) =
+        (false, false, false, 30);
     let mut format = "markdown".to_owned();
     while let Some(arg) = args.next_arg() {
         match arg {
@@ -50,7 +51,10 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
                     )?)
                 },
                 "--max-tokens" => chunks.max_tokens = args.number(name, value)?,
-                "--overlap" => chunks.overlap_tokens = args.number(name, value)?,
+                "--overlap" => {
+                    chunks.overlap_tokens = args.number(name, value)?;
+                    overlap_given = true;
+                },
                 "--timeout" => timeout = args.number(name, value)?,
                 "--ocr" => ocr = Some(command_words(args.text(name, value)?)?),
                 "--ocr-max-pages" => ocr_max_pages = Some(args.number(name, value)?),
@@ -75,6 +79,9 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         return Err(crate::opt_err(
             "Use markdown, llm-markdown, json or chunks with --format.",
         ));
+    }
+    if format == "chunks" {
+        super::chunk::check_chunk_options("extract", &chunks, overlap_given)?;
     }
     let input = input.ok_or_else(|| crate::opt_err("Specify an input for extract."))?;
     refuse_output_over_input(&input, output.as_deref())?;
