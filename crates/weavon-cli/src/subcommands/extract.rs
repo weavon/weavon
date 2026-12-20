@@ -187,8 +187,6 @@ fn has_scanned_page(diagnostics: &[weavon::Diagnostic]) -> bool {
         .any(|d| d.code == weavon_pdf::SCANNED_PAGE_DIAGNOSTIC_CODE)
 }
 
-/// With `json`, a refusal without another OCR pack is the error, as a text
-/// warning would come before the JSON error.
 fn installed_ocr(json: bool) -> Result<Option<Vec<Text>>> {
     let (command, refused) = crate::pack_loader::ocr::installed_command();
     if !json {
@@ -452,7 +450,6 @@ struct Ocr<'a> {
 }
 
 impl Ocr<'_> {
-    /// Without `json`, a failed page is a warning and the next page goes on.
     fn fail(&mut self, message: &str) {
         if self.json {
             self.failure

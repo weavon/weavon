@@ -276,9 +276,8 @@ pub(super) fn check_output_file(path: &str) -> Result<Option<std::fs::Permission
     }
 }
 
-/// Returns the first part of `folder` that exists and is not a folder. A
-/// link directly below the root, as `/tmp` on macOS, belongs to the system
-/// and counts as a folder.
+/// A link directly below the root, as `/tmp` on macOS, belongs to the
+/// system and counts as a folder.
 pub(super) fn first_non_folder(
     folder: Option<&std::path::Path>,
 ) -> Result<Option<(std::path::PathBuf, std::fs::Metadata)>> {
