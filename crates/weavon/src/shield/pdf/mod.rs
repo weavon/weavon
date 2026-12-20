@@ -84,7 +84,6 @@ impl CommentLines {
     }
 }
 
-/// Adds each dictionary in `object`, with the object `number`, to `found`.
 #[inline(never)]
 fn push_dictionaries<'o>(
     found: &mut Vec<(u32, &'o Object, &'o Dict)>,

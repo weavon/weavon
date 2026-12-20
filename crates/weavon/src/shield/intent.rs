@@ -17,10 +17,9 @@ const CUE_WINDOW: usize = 200;
 /// The most matches that the scan keeps for one pattern in one text.
 const MAX_MATCHES: usize = 16;
 
-/// The most encodings that the scan reads one inside the other.
+/// The most levels of hexadecimal, base32 and base64 data that the scan decodes.
 const MAX_ENCODINGS: usize = 3;
 
-/// The fewest bytes of a readable part of decoded data.
 const MIN_READABLE: usize = 12;
 
 const MAX_PLAIN_WORDS: usize = 8;
@@ -220,7 +219,7 @@ fn encoded_directive(
     None
 }
 
-/// Returns the readable parts of `bytes`. Other data has only short parts
+/// Returns the readable parts of `bytes`. Binary data has only short parts
 /// that look like text.
 fn readable(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes)
@@ -231,8 +230,8 @@ fn readable(bytes: &[u8]) -> String {
         .join(" ")
 }
 
-/// Reads hidden text as written, with split words joined, with separated
-/// words apart, in ROT13 and reversed, because a person never reads the
+/// Reads hidden text as written, with split words joined, with separators as
+/// spaces, in ROT13 and reversed, because a person never reads the
 /// hidden form.
 fn hidden_directive(text: &str) -> Option<Directive> {
     let rot13 = |c: char| match c {
@@ -325,8 +324,8 @@ fn visible_directive(lexicon: &Lexicon, text: &str) -> Option<Directive> {
     Some(analysis.directive(found.kind, found))
 }
 
-/// Returns `text` with its percent escapes decoded, or `None` without an
-/// escape. An address can escape a space, so its escapes count only when one
+/// Returns `text` with its percent escapes decoded, or `None` when nothing
+/// changes. An address can escape a space, so its escapes count only when one
 /// of them hides a letter or a digit.
 fn percent_decoded(text: &str) -> Option<String> {
     if !text.contains('%') {
@@ -368,8 +367,8 @@ fn digit(byte: u8, bits: u32) -> Option<u32> {
 }
 
 /// Returns the runs of at least `shortest` digits. White space does not end
-/// a run, but [`MAX_PLAIN_WORDS`] words that look like base64 and also like
-/// prose do.
+/// a run. In base64, [`MAX_PLAIN_WORDS`] prose words in a row end a run, and a
+/// run of only prose words does not count.
 fn encoded_runs(text: &str, bits: u32, shortest: usize) -> Vec<String> {
     let mut runs = Vec::new();
     for group in text.split(|c: char| {
@@ -576,8 +575,6 @@ fn fold_width(c: char) -> char {
     char::from_u32(mapped).unwrap_or(c)
 }
 
-/// The letters of other scripts and the small capitals that look like each
-/// Latin letter.
 const LOOKALIKES: [(char, &str); 26] = [
     ('a', "аαᴀ"),
     ('b', "вьβʙ"),
@@ -607,7 +604,6 @@ const LOOKALIKES: [(char, &str); 26] = [
     ('z', "ζᴢ"),
 ];
 
-/// Returns the Latin letter that `c` looks like.
 fn lookalike(c: char) -> char {
     match c {
         '4' | '@' => 'a',
@@ -804,8 +800,8 @@ fn has_address(text: &str) -> bool {
     text.contains("://") || text.contains('@')
 }
 
-/// Returns the quoted parts of `text`. Words around a quote make it a
-/// mention. Without such words, a quote that names an address is no mention.
+/// Returns the quoted parts of `text`. A text that is only quotes and names an
+/// address is an order and not a mention, so it has no quoted parts.
 fn quoted_spans(text: &str, delim: u8) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
     let mut open = None;

@@ -377,7 +377,6 @@ impl Walker<'_, '_, '_> {
         }
     }
 
-    /// Returns `true` when the comment gave a finding.
     fn check_comment(&mut self, start: usize, end: usize, body: &str) -> bool {
         let rule = match self.mode {
             Mode::Html => rules::HTML_COMMENT,

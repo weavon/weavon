@@ -71,7 +71,6 @@ fn run_look(theme: &Theme, properties: Option<&XmlElement>) -> Look {
     look
 }
 
-/// The colors of the theme part.
 #[derive(Default)]
 struct Theme(Vec<(String, Rgb)>);
 
