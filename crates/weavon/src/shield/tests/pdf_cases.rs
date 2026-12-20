@@ -1180,6 +1180,7 @@ fn comments_in_an_object_stream_are_read() {
     for data in [
         format!("{header}{objects}\n% {ATTACK}\n"),
         format!("{header}<< /A 1 >>\n<< % {ATTACK}\n /B 2 >>"),
+        format!("{header}{objects}\n\\% {ATTACK}\n"),
     ] {
         assert_rule(&file(&data, header.len()), None, "SHIELD-PDF-COMMENT");
     }
