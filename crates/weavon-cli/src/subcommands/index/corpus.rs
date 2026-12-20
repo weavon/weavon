@@ -11,6 +11,7 @@ use weavon::ast::{Block, Caption, Inline, Pandoc, Row, Table};
 use weavon::locator::{BlockNo, Clause, FormatFamily, PageNo, Part};
 use weavon::shared::{stringify, stringify_meta};
 use weavon::{FormatId, Result, formats};
+use weavon_archive::zip::{Archive, ArchiveLimits};
 use weavon_index::{
     BlockKind, BlockLocator, Corpus, CorpusEntry, CorpusIndex, DocPath, DocumentText, FileStamp,
     IndexBuilder, IndexConfig, IndexError, IndexStore, Interrupt, TextBlock, address,
@@ -206,7 +207,7 @@ impl Source {
         if id == Some(FormatId::Xlsx) {
             return of_sheets(format, weavon_office::sheet_cells(bytes, &context)?);
         }
-        context.set_capture_scene(id == Some(FormatId::Docx));
+        context.set_capture_scene(id == Some(FormatId::Docx) && has_word_numbers(bytes, &context));
         let options = LoadOptions {
             preserve_yaml_types: true,
             ..LoadOptions::default()
@@ -434,6 +435,24 @@ fn with_fallback_title(mut text: DocumentText) -> DocumentText {
 /// The number that Word counts for a paragraph, for example `4.2.`. The text
 /// of the paragraph does not hold it.
 type Labels<'a> = HashMap<*const Block, &'a str>;
+
+/// The scene takes more time than the document, and only a file with a `numPr`
+/// element has a label.
+fn has_word_numbers(bytes: &[u8], context: &weavon::Context) -> bool {
+    let Ok(mut archive) = Archive::open(bytes, ArchiveLimits::from_limits(&context.limits)) else {
+        return false;
+    };
+    let parts: Vec<String> = archive
+        .entry_names()
+        .into_iter()
+        .filter(|name| name.ends_with(".xml"))
+        .map(str::to_owned)
+        .collect();
+    parts.iter().any(|name| {
+        let part = archive.read(name).ok().flatten().unwrap_or_default();
+        part.windows(5).any(|word| word == b"numPr")
+    })
+}
 
 fn word_labels<'a>(scene: &'a SceneDoc, doc: &Pandoc) -> Labels<'a> {
     let nodes = nodes(doc);
