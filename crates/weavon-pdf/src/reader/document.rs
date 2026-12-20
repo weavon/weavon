@@ -45,7 +45,7 @@ const MAX_XREF_SECTIONS: usize = 64;
 const MAX_ENTRIES: usize = 1 << 20;
 /// The largest number of indirect objects that the reader loads.
 const MAX_OBJECTS: usize = 1 << 20;
-const MAX_PAGE_TREE_TOKENS: usize = 3 << 20;
+const MAX_PAGE_TREE_TOKENS: usize = 1 << 20;
 /// The largest number of pages.
 pub(crate) const MAX_PAGES: usize = 10_000;
 /// The largest number of page tree nodes.
@@ -54,7 +54,7 @@ const MAX_PAGE_NODES: usize = 100_000;
 const MAX_PAGE_DEPTH: usize = 64;
 const WINDOW_MARGIN: usize = 64;
 const MAX_CACHED_OBJECTS: usize = 1024;
-const MAX_CACHED_TOKENS: usize = 2 << 20;
+const MAX_CACHED_TOKENS: usize = 1 << 20;
 const MAX_CACHED_STREAM_BYTES: usize = 4 << 20;
 /// More than [`MAX_DECODED`], so only streams with very many objects go over
 /// it.
@@ -128,9 +128,7 @@ pub(crate) struct Document<'a> {
     cached_tokens: usize,
     /// The tokens that all objects can still have.
     pub(crate) tokens_left: usize,
-    /// The value of `tokens_left` at the start of a part of the work. Without
-    /// a limit (`usize::MAX`), the document removes the objects of a full
-    /// cache at any time.
+    /// The value of `tokens_left` at the start of a part of the work.
     pub(crate) part_tokens: usize,
     visits: usize,
     /// Whether a limit stopped a part of the work.
@@ -369,7 +367,7 @@ impl<'a> Document<'a> {
             Entry::Packed { stream, index } => self.packed(stream, index, id),
         };
         self.resolving.pop();
-        if self.cached_tokens > MAX_CACHED_TOKENS && self.part_tokens == usize::MAX {
+        if self.cached_tokens > MAX_CACHED_TOKENS {
             self.cache.clear();
             self.cached_tokens = 0;
         }
