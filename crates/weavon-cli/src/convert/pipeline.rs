@@ -209,7 +209,7 @@ pub(super) fn convert_with_cache(
         doc: capture,
         loss,
         mut shared,
-        envelope_meta,
+        mut envelope_facts,
     } = captures;
     let mut loss = loss;
     let mode = settings.native.mode;
@@ -223,7 +223,7 @@ pub(super) fn convert_with_cache(
         && inputs[0] != "-"
         && inputs[0].to_ascii_lowercase().ends_with(".pdf")
     {
-        if envelope_meta.is_some() {
+        if envelope_facts.is_some() {
             return Err(crate::opt_err(
                 "weavon: --envelope needs a conversion, not the --pdf-check of a PDF file.",
             ));
@@ -295,7 +295,7 @@ pub(super) fn convert_with_cache(
                 preloaded,
                 apply_east_asian,
                 json_passthrough: shared.as_ref().is_none_or(|shared| shared.last),
-                envelope_meta,
+                envelope_facts: envelope_facts.as_deref_mut(),
             };
             context.report_progress(&ProgressEvent::new(Stage::Read));
             let read_start = context.log().len();
@@ -322,6 +322,7 @@ pub(super) fn convert_with_cache(
                 &cached,
                 &mut setup.file_metadata,
                 &reader_options,
+                envelope_facts.as_deref_mut().and_then(Option::as_mut),
                 context,
             )?;
             if let Some(shared) = shared.as_deref_mut() {
@@ -336,6 +337,7 @@ pub(super) fn convert_with_cache(
         &mut doc,
         &include_deps,
         &reader_options,
+        envelope_facts.and_then(Option::as_mut),
         context,
     )?;
     tracks::select(&mut doc, &settings.native.map)?;

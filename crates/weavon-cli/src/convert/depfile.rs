@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use weavon::shared::IntoText;
@@ -25,6 +25,8 @@ pub struct Depfile {
 struct Record {
     reads: BTreeSet<String>,
     named_fonts: HashSet<String>,
+    /// The bytes of each read file, when the caller asks for them.
+    contents: Option<BTreeMap<String, Vec<u8>>>,
 }
 
 impl PartialEq for Depfile {
@@ -41,6 +43,17 @@ impl Depfile {
             path,
             record: Arc::default(),
         }
+    }
+
+    /// A record of the files that also keeps the bytes of each file.
+    pub(crate) fn with_contents() -> Self {
+        let depfile = Self::new(String::new());
+        depfile.lock().contents = Some(BTreeMap::new());
+        depfile
+    }
+
+    pub(crate) fn take_contents(&self) -> BTreeMap<String, Vec<u8>> {
+        self.lock().contents.take().unwrap_or_default()
     }
 
     fn lock(&self) -> MutexGuard<'_, Record> {
@@ -338,7 +351,10 @@ macro_rules! recorded {
     ($(fn $name:ident(&mut self, path: &str $(, $arg:ident: $ty:ty)*) -> $ret:ty;)*) => {
         $(fn $name(&mut self, path: &str $(, $arg: $ty)*) -> $ret {
             let result = self.inner.$name(path $(, $arg)*);
-            if result.is_ok() {
+            if let Ok(bytes) = &result {
+                if let Some(contents) = &mut self.depfile.lock().contents {
+                    contents.insert(path.to_owned(), bytes.clone());
+                }
                 self.depfile.record_unless_temporary(&self.temporary, path);
             }
             result

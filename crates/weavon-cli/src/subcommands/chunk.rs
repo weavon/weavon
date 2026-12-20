@@ -66,20 +66,22 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let input = input.filter(|path| !is_stdin(Some(path)));
     refuse_output_over_input(input.as_deref().unwrap_or("-"), output.as_deref())?;
     let bytes = read_bytes(input.as_deref(), &mut context)?;
-    let envelope = envelope
-        .then(|| crate::envelope::meta([(bytes.as_slice(), input.as_deref().unwrap_or_default())]));
-    let loaded = load_bytes(
-        &bytes,
-        input.as_deref().unwrap_or_default(),
-        &load_options,
-        &mut context,
-    )?;
+    let mut envelope = envelope.then(|| {
+        crate::envelope::Facts::of_inputs([(
+            bytes.as_slice(),
+            input.as_deref().unwrap_or_default(),
+        )])
+    });
+    let name = input.as_deref().unwrap_or_default();
+    let loaded = crate::envelope::scan_reads(envelope.as_mut(), &mut context, |context| {
+        load_bytes(&bytes, name, &load_options, context)
+    })?;
     drop(bytes);
     note_diagnostics(&context);
     let chunks = chunk_document(&loaded.doc, &chunk_options, &mut context)?;
     let mut jsonl = chunks_to_jsonl(&chunks);
-    if let Some(meta) = envelope {
-        jsonl = crate::envelope::wrap(&jsonl, meta, input.as_deref())?;
+    if let Some(facts) = envelope {
+        jsonl = crate::envelope::wrap(&jsonl, facts.into_meta(), input.as_deref())?;
     }
     write_output(output.as_deref(), jsonl.as_bytes())?;
     Ok(0)

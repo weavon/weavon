@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use weavon::shared::{IntoText, Sha256Hasher};
 
@@ -5,33 +6,75 @@ use weavon::revision::Sha256Digest;
 use weavon::shield::{
     EnvelopeMeta, ShieldInput, ShieldOptions, ShieldVerdict, UntrustedEnvelope, scan,
 };
-use weavon::{Error, Result};
+use weavon::{Context, Error, Result};
 
-/// Scans each input, in order, and returns the facts of all of them.
-pub(crate) fn meta<'a>(inputs: impl IntoIterator<Item = (&'a [u8], &'a str)>) -> EnvelopeMeta {
-    let mut meta = EnvelopeMeta::unscanned(&[]);
-    let mut digest = Sha256Hasher::new();
-    let (mut suspicious, mut complete) = (false, true);
-    for (bytes, name) in inputs {
-        digest.update(bytes);
+use crate::convert::Depfile;
+
+/// The facts of the inputs of one run and of the files that they include.
+pub(crate) struct Facts {
+    meta: EnvelopeMeta,
+    files: HashSet<String>,
+}
+
+impl Facts {
+    /// Scans each input, in order.
+    pub(crate) fn of_inputs<'a>(inputs: impl IntoIterator<Item = (&'a [u8], &'a str)>) -> Self {
+        let mut facts = Facts {
+            meta: EnvelopeMeta::unscanned(&[]),
+            files: HashSet::new(),
+        };
+        facts.meta.verdict = ShieldVerdict::Clean;
+        facts.meta.complete = true;
+        let mut digest = Sha256Hasher::new();
+        for (bytes, name) in inputs {
+            digest.update(bytes);
+            facts.add(bytes, name);
+        }
+        facts.meta.source_sha256 = Sha256Digest::from_bytes(digest.finish());
+        facts
+    }
+
+    fn add(&mut self, bytes: &[u8], name: &str) {
         let report = scan(
             &ShieldInput::new(bytes).with_source_name(name),
             &ShieldOptions::default(),
         );
-        suspicious |= report.verdict() == ShieldVerdict::Suspicious;
-        complete &= report.complete();
-        meta.finding_count += report.findings().len();
+        self.meta.complete &= report.complete();
+        self.meta.finding_count += report.findings().len();
+        self.meta.verdict = if report.verdict() == ShieldVerdict::Suspicious
+            || self.meta.verdict == ShieldVerdict::Suspicious
+        {
+            ShieldVerdict::Suspicious
+        } else if self.meta.complete {
+            ShieldVerdict::Clean
+        } else {
+            ShieldVerdict::Incomplete
+        };
     }
-    meta.source_sha256 = Sha256Digest::from_bytes(digest.finish());
-    meta.complete = complete;
-    meta.verdict = if suspicious {
-        ShieldVerdict::Suspicious
-    } else if complete {
-        ShieldVerdict::Clean
-    } else {
-        ShieldVerdict::Incomplete
+
+    pub(crate) fn into_meta(self) -> EnvelopeMeta {
+        self.meta
+    }
+}
+
+/// Runs `convert`. With `facts`, it also scans each file that `convert` reads,
+/// because the text of such a file goes into the document.
+pub(crate) fn scan_reads<T>(
+    facts: Option<&mut Facts>,
+    context: &mut Context,
+    convert: impl FnOnce(&mut Context) -> Result<T>,
+) -> Result<T> {
+    let Some(facts) = facts else {
+        return convert(context);
     };
-    meta
+    let reads = Depfile::with_contents();
+    let converted = context.with_host_layer(|lent| reads.layer(lent), convert)?;
+    for (name, bytes) in reads.take_contents() {
+        if facts.files.insert(name.clone()) {
+            facts.add(&bytes, &name);
+        }
+    }
+    Ok(converted)
 }
 
 pub(crate) fn wrap(text: &str, meta: EnvelopeMeta, source: Option<&str>) -> Result<String> {

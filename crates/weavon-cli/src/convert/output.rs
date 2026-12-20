@@ -319,11 +319,12 @@ pub(super) fn write_media(
 
 pub(super) fn envelope(
     converted: Converted,
-    meta: Option<EnvelopeMeta>,
+    facts: Option<Facts>,
     inputs: &[String],
 ) -> Result<Converted> {
-    let meta =
-        meta.ok_or_else(|| crate::opt_err("weavon: --envelope needs the conversion of an input."))?;
+    let meta = facts
+        .ok_or_else(|| crate::opt_err("weavon: --envelope needs the conversion of an input."))?
+        .into_meta();
     let source = match inputs {
         [input] if input != "-" => Some(input.as_str()),
         _ => None,

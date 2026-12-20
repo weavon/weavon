@@ -23,6 +23,7 @@ use weavon::{
     render_terminal,
 };
 
+use crate::envelope::{Facts, scan_reads};
 use crate::native::NativeSettings;
 use crate::settings::Settings;
 
@@ -63,6 +64,7 @@ pub(super) fn expand(
     persistent_cache: Option<&PersistentCache>,
     build_dep_hash: Option<&str>,
     include_deps: &[DepDigest],
+    facts: Option<&mut Facts>,
     context: &mut Context,
 ) -> Result<()> {
     let extensions = reader_options.extensions;
@@ -94,7 +96,9 @@ pub(super) fn expand(
             allow_outside_root: settings.native.allow_include_outside,
             ..ChartOptions::default()
         };
-        expand_charts(doc, &charts, context)?;
+        scan_reads(facts, context, |context| {
+            expand_charts(doc, &charts, context)
+        })?;
     }
     if extensions.contains(Extension::XCrossref) {
         let crossref = CrossrefOptions {

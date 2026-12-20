@@ -47,9 +47,9 @@ pub(crate) use weavon::formats::is_http_url;
 use std::io::{BufWriter, IsTerminal, Write as _};
 use std::path::Path;
 
+use crate::envelope::{Facts, scan_reads};
 use weavon::ast::{Block, Inline, MetaValue, Pandoc};
 use weavon::error::io_error;
-use weavon::shield::EnvelopeMeta;
 use weavon::{
     Context, Error, Extension, FormatId, HighlightMethod, LogMessage, Output, ProgressEvent,
     ReaderOptions, Result, Stage, Verbosity, WrapOption, WriterOptions, formats,
@@ -440,7 +440,7 @@ struct Captures<'a> {
     /// names of the formats. `None` turns the loss analysis off.
     loss: Option<&'a mut LossCapture>,
     shared: Option<&'a mut pipeline::SharedRead>,
-    envelope_meta: Option<&'a mut Option<EnvelopeMeta>>,
+    envelope_facts: Option<&'a mut Option<Facts>>,
 }
 
 /// The loss events that [`convert`] finds before the writer runs.
@@ -517,13 +517,13 @@ pub(crate) fn run_with(
     }
     let mut loss = LossCapture::default();
     let mut single = pipeline::SharedRead::single(&context);
-    let mut envelope_meta = None;
+    let mut envelope_facts = None;
     let captures = Captures {
         preloaded,
         doc: capture,
         loss: loss_format.map(|_| &mut loss),
         shared: rule.is_some().then_some(&mut single),
-        envelope_meta: settings.native.envelope.then_some(&mut envelope_meta),
+        envelope_facts: settings.native.envelope.then_some(&mut envelope_facts),
     };
     let convert = |context: &mut Context| {
         if settings.native.outputs.is_empty() {
@@ -546,7 +546,7 @@ pub(crate) fn run_with(
                 &data_dir,
                 context,
                 process_exits,
-                captures.envelope_meta,
+                captures.envelope_facts,
             )
         }
     };
@@ -576,7 +576,7 @@ pub(crate) fn run_with(
         Ok(Converted::Streamed) => Ok(()),
         Ok(converted) => {
             let enveloped = if settings.native.envelope {
-                output::envelope(converted, envelope_meta, &inputs)
+                output::envelope(converted, envelope_facts, &inputs)
             } else {
                 Ok(converted)
             };

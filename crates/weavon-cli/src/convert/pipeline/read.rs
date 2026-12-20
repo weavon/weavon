@@ -12,7 +12,7 @@ pub(super) struct ReadRequest<'r> {
     pub(super) preloaded: Option<RawInput>,
     pub(super) apply_east_asian: bool,
     pub(super) json_passthrough: bool,
-    pub(super) envelope_meta: Option<&'r mut Option<EnvelopeMeta>>,
+    pub(super) envelope_facts: Option<&'r mut Option<Facts>>,
 }
 
 /// The result of the reader phase.
@@ -82,7 +82,7 @@ pub(super) fn read_document(
         preloaded,
         apply_east_asian,
         json_passthrough,
-        envelope_meta,
+        envelope_facts,
     } = request;
     let WriterSetup {
         writer,
@@ -93,12 +93,8 @@ pub(super) fn read_document(
     let mut office_events = Vec::new();
     let mut cached = CachedSteps::default();
     let doc = if let Some(page) = clipped_page {
-        if let Some(slot) = envelope_meta {
-            *slot = Some(crate::envelope::meta([(
-                page.bytes.as_slice(),
-                page.final_url.as_str(),
-            )]));
-        }
+        let facts = envelope_facts
+            .map(|slot| slot.insert(Facts::of_inputs([(&*page.bytes, &*page.final_url)])));
         read_sandbox_named_files(settings, context)?;
         load_translations(
             reader_language(settings).as_deref(),
@@ -114,7 +110,9 @@ pub(super) fn read_document(
                 bytes: page.bytes,
                 content_type: page.content_type,
             }];
-            reader.read(&from_spec.name, settings, raw, reader_options, context)?
+            scan_reads(facts, context, |context| {
+                reader.read(&from_spec.name, settings, raw, reader_options, context)
+            })?
         };
         if apply_east_asian {
             remove_east_asian_line_breaks(&mut parsed);
@@ -125,7 +123,7 @@ pub(super) fn read_document(
             && reader.is_builtin()
             && !needs_source_layout
             && !inputs.iter().any(|p| is_http_url(p))
-            && envelope_meta.is_none()
+            && envelope_facts.is_none()
             && reader_options.password.as_bytes().is_empty()
     }) {
         read_cached_document(
@@ -149,12 +147,10 @@ pub(super) fn read_document(
             Some(input) => vec![input],
             None => read_inputs(inputs, context)?,
         };
-        if let Some(slot) = envelope_meta {
-            *slot = Some(crate::envelope::meta(
-                raw.iter()
-                    .map(|item| (item.bytes.as_slice(), item.name.as_str())),
-            ));
-        }
+        let facts = envelope_facts.map(|slot| {
+            let inputs = raw.iter().map(|item| (&*item.bytes, &*item.name));
+            slot.insert(Facts::of_inputs(inputs))
+        });
         if needs_source_layout
             && mode.is_native()
             && let [input] = raw.as_slice()
@@ -222,7 +218,9 @@ pub(super) fn read_document(
             }
         }
         // The reader takes the input bytes, so they are freed before the writer runs.
-        let mut parsed = reader.read(&from_spec.name, settings, raw, reader_options, context)?;
+        let mut parsed = scan_reads(facts, context, |context| {
+            reader.read(&from_spec.name, settings, raw, reader_options, context)
+        })?;
         if apply_east_asian {
             remove_east_asian_line_breaks(&mut parsed);
         }
@@ -254,6 +252,7 @@ pub(super) fn resolve_document(
     cached: &CachedSteps,
     file_metadata: &mut Option<weavon::ast::Meta>,
     reader_options: &ReaderOptions,
+    facts: Option<&mut Facts>,
     context: &mut Context,
 ) -> Result<()> {
     let Job {
@@ -268,7 +267,9 @@ pub(super) fn resolve_document(
         }
     }
     if native && !cached.expanded_include {
-        native_steps::include(doc, inputs, reader_options, settings, context)?;
+        scan_reads(facts, context, |context| {
+            native_steps::include(doc, inputs, reader_options, settings, context)
+        })?;
     }
     Ok(())
 }
@@ -279,6 +280,7 @@ pub(super) fn expand_document(
     doc: &mut Pandoc,
     include_deps: &[weavon::cache::DepDigest],
     reader_options: &ReaderOptions,
+    facts: Option<&mut Facts>,
     context: &mut Context,
 ) -> Result<()> {
     let Job {
@@ -304,6 +306,7 @@ pub(super) fn expand_document(
             active_cache,
             build_dep_hash,
             include_deps,
+            facts,
             context,
         )?;
     }

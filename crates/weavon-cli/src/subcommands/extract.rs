@@ -113,7 +113,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     let ReadDocument {
         doc,
         format: source_format,
-        envelope_meta,
+        envelope_facts,
     } = read_document(&input, &mut load, ocr, deadline, envelope, &mut context)?;
     if needs_ocr
         && context
@@ -138,9 +138,9 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     if format != FormatId::Json && !json.enabled() {
         note_diagnostics(&context);
     }
-    if let Some(meta) = envelope_meta {
+    if let Some(facts) = envelope_facts {
         let source = (input != "-").then_some(input.as_str());
-        result = crate::envelope::wrap(&result, meta, source)?;
+        result = crate::envelope::wrap(&result, facts.into_meta(), source)?;
     }
     write_output(output.as_deref(), result.as_bytes())?;
     Ok(0)
@@ -159,7 +159,7 @@ fn require_tool(program: &str) -> Result<()> {
 struct ReadDocument {
     doc: Pandoc,
     format: String,
-    envelope_meta: Option<weavon::shield::EnvelopeMeta>,
+    envelope_facts: Option<crate::envelope::Facts>,
 }
 
 fn read_document(
@@ -181,8 +181,12 @@ fn read_document(
             CompatMode::Native,
         );
         if page.is_html && spec.name == FormatId::Html && load.main_content {
-            let envelope_meta = envelope
-                .then(|| crate::envelope::meta([(page.bytes.as_slice(), page.final_url.as_str())]));
+            let envelope_facts = envelope.then(|| {
+                crate::envelope::Facts::of_inputs([(
+                    page.bytes.as_slice(),
+                    page.final_url.as_str(),
+                )])
+            });
             let mut options = ReaderOptions::default();
             options.native_features = true;
             options.extensions = spec.extensions_with_mode(CompatMode::Native)?;
@@ -198,7 +202,7 @@ fn read_document(
             return Ok(ReadDocument {
                 doc,
                 format: "html".to_owned(),
-                envelope_meta,
+                envelope_facts,
             });
         }
         let ClippedPage {
@@ -224,8 +228,8 @@ fn read_document(
         require_tool("7z")?;
         return Err(crate::opt_err("Extract the archive with 7z first."));
     }
-    let envelope_meta =
-        envelope.then(|| crate::envelope::meta([(bytes.as_slice(), name.as_str())]));
+    let mut envelope_facts =
+        envelope.then(|| crate::envelope::Facts::of_inputs([(bytes.as_slice(), name.as_str())]));
     if let Some((argv, max_pages)) = ocr {
         let format = match load.from.as_deref() {
             Some(format) => format,
@@ -280,14 +284,16 @@ fn read_document(
         return Ok(ReadDocument {
             doc,
             format: "pdf".to_owned(),
-            envelope_meta,
+            envelope_facts,
         });
     }
-    let loaded = load_bytes(&bytes, &name, load, context)?;
+    let loaded = crate::envelope::scan_reads(envelope_facts.as_mut(), context, |context| {
+        load_bytes(&bytes, &name, load, context)
+    })?;
     Ok(ReadDocument {
         doc: loaded.doc,
         format: loaded.format,
-        envelope_meta,
+        envelope_facts,
     })
 }
 
