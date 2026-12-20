@@ -1501,7 +1501,8 @@ classDiagram
         "\u{00AB}abstract\u{00BB}",
         "\u{00AB}interface\u{00BB}",
         "+String name",
-        "+speak() String",
+        ">#eat(food) : void<",
+        ">+speak() : String<",
         "+List&lt;Dog&gt; pets",
         ">extends<",
         ">owns<",
@@ -1512,6 +1513,35 @@ classDiagram
     ] {
         assert!(svg.contains(expected), "{expected}: {svg}");
     }
+}
+
+#[test]
+fn class_members_format_return_types_and_separate_cardinality_labels() {
+    let source = "\
+classDiagram
+    class Animal {
+        +isMammal() bool
+        +sleep()$ void
+        +name()* String
+    }
+    class Duck
+    Animal \"1\" *-- \"many\" Duck : has
+";
+    let svg = render("mermaid", source);
+    assert_svg(&svg);
+    assert!(svg.contains(">+isMammal() : bool<"), "{svg}");
+    assert!(svg.contains(">+sleep() : void<"), "{svg}");
+    assert!(svg.contains(">+name() : String<"), "{svg}");
+    assert!(!svg.contains("1 has many"), "{svg}");
+    for expected in [">1<", ">has<", ">many<"] {
+        assert!(svg.contains(expected), "{expected}: {svg}");
+    }
+    assert!(svg.contains("font-style=\"italic\""), "{svg}");
+    let key = cache_key("mermaid", source, &DiagramOptions::default());
+    assert!(
+        is_safe_svg(&svg, &key[..8]),
+        "Class SVG must pass cache validator"
+    );
 }
 
 #[test]

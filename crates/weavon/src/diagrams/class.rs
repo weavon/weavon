@@ -21,6 +21,9 @@ use super::svg::{
 };
 use super::theme::Theme;
 
+mod member;
+use member::{ClassMember, format_generics, format_member};
+
 /// Maximum fields or methods allowed on a single class box.
 const MAX_MEMBERS_PER_CLASS: usize = 64;
 
@@ -35,8 +38,8 @@ const NOTE_PAD: f64 = 10.0;
 struct ClassBox {
     label: String,
     annotation: Option<String>,
-    fields: Vec<String>,
-    methods: Vec<String>,
+    fields: Vec<ClassMember>,
+    methods: Vec<ClassMember>,
 }
 
 #[derive(Debug, Clone)]
@@ -53,6 +56,8 @@ struct ClassEdge {
     start_marker: Option<Marker>,
     end_marker: Option<Marker>,
     label: Option<String>,
+    start_label: Option<String>,
+    end_label: Option<String>,
 }
 
 struct ClassDiagram {
@@ -130,11 +135,11 @@ impl ClassDiagram {
             )
             .into());
         }
-        let formatted = format_generics(text);
-        if formatted.contains('(') {
-            cls.methods.push(formatted);
+        let member = format_member(text);
+        if text.contains('(') {
+            cls.methods.push(member);
         } else {
-            cls.fields.push(formatted);
+            cls.fields.push(member);
         }
         Ok(())
     }
@@ -357,11 +362,14 @@ pub(crate) fn render_class(
             check_label(ann)?;
         }
         for m in cls.fields.iter().chain(&cls.methods) {
-            check_label(m)?;
+            check_label(&m.text)?;
         }
     }
     for edge in &diagram.edges {
-        if let Some(label) = &edge.label {
+        for label in [&edge.label, &edge.start_label, &edge.end_label]
+            .into_iter()
+            .flatten()
+        {
             check_label(label)?;
         }
     }
@@ -404,31 +412,6 @@ fn parse_annotation(text: &str) -> Option<&str> {
     let inner = text.strip_prefix("<<")?.strip_suffix(">>")?;
     let trimmed = inner.trim();
     (!trimmed.is_empty()).then_some(trimmed)
-}
-
-/// Converts Mermaid generic syntax `List~T~` to `List<T>`.
-fn format_generics(text: &str) -> String {
-    if !text.contains('~') {
-        return text.to_owned();
-    }
-    // Preserve leading visibility `~` (package-private).
-    let (prefix, rest) = if let Some(after) = text.strip_prefix('~') {
-        ("~", after)
-    } else {
-        ("", text)
-    };
-    let mut out = String::with_capacity(text.len());
-    out.push_str(prefix);
-    let mut open = false;
-    for ch in rest.chars() {
-        if ch == '~' {
-            out.push(if open { '>' } else { '<' });
-            open = !open;
-        } else {
-            out.push(ch);
-        }
-    }
-    out
 }
 
 type RelOp = ([u8; 4], u8, Stroke, Option<Marker>, Option<Marker>);
@@ -584,17 +567,10 @@ fn parse_relationship(
     let to = diagram.class_idx(rhs_name, None)?;
     diagram.add_to_ns(open_namespace, from);
     diagram.add_to_ns(open_namespace, to);
-    let mut parts = Vec::new();
-    if let Some(c) = lhs_card {
-        parts.push(c);
-    }
-    if let Some(lbl) = label_opt.map(str::trim).filter(|s| !s.is_empty()) {
-        parts.push(lbl.to_owned());
-    }
-    if let Some(c) = rhs_card {
-        parts.push(c);
-    }
-    let label = (!parts.is_empty()).then(|| parts.join(" "));
+    let label = label_opt
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
     Ok(Some(ClassEdge {
         from,
         to,
@@ -602,6 +578,8 @@ fn parse_relationship(
         start_marker: m.start_marker,
         end_marker: m.end_marker,
         label,
+        start_label: lhs_card,
+        end_label: rhs_card,
     }))
 }
 
@@ -647,7 +625,7 @@ fn measure_class(cls: &ClassBox) -> ClassMetrics {
         max_w = max_w.max(text_width(&ann_text) * ann_scale);
     }
     for m in cls.fields.iter().chain(&cls.methods) {
-        max_w = max_w.max(text_width(m) * mem_scale);
+        max_w = max_w.max(text_width(&m.text) * mem_scale);
     }
     let width = (max_w + PAD_X * 2.0).max(110.0);
     let header_h = if cls.annotation.is_some() {
@@ -683,6 +661,36 @@ fn measure_note(text: &str) -> ClassMetrics {
         header_h: 0.0,
         fields_h: 0.0,
     }
+}
+
+/// Draws a relationship cardinality near the start or end of an edge.
+fn draw_endpoint_label(svg: &mut Svg, points: &[(f64, f64)], label: &str, at_start: bool) {
+    let theme = svg.theme();
+    let (origin, target) = if at_start {
+        match (points.first(), points.get(1)) {
+            (Some(origin), Some(target)) => (*origin, *target),
+            _ => return,
+        }
+    } else {
+        match (
+            points.last(),
+            points.len().checked_sub(2).and_then(|i| points.get(i)),
+        ) {
+            (Some(origin), Some(target)) => (*origin, *target),
+            _ => return,
+        }
+    };
+    let dx = target.0 - origin.0;
+    let dy = target.1 - origin.1;
+    let length = (dx * dx + dy * dy).sqrt();
+    if length < 1e-9 {
+        return;
+    }
+    let (ux, uy) = (dx / length, dy / length);
+    let step = 14.0_f64.min(length / 2.0);
+    let x = origin.0 + ux * step - uy * 8.0;
+    let y = origin.1 + uy * step + ux * 8.0;
+    svg.text_styled(x, y, label, Anchor::Middle, 11.0, theme.ink, false, false);
 }
 
 fn draw_underline(svg: &mut Svg, x: f64, y: f64, text: &str) {
@@ -724,7 +732,10 @@ fn layout_and_draw(
         .map(|e| (Endpoint::Node(e.from), Endpoint::Node(e.to)))
         .chain(note_places.map(|(from, to)| (Endpoint::Node(from), Endpoint::Node(to))))
         .collect();
-    let has_labels = diagram.edges.iter().any(|e| e.label.is_some());
+    let has_labels = diagram
+        .edges
+        .iter()
+        .any(|e| e.label.is_some() || e.start_label.is_some() || e.end_label.is_some());
 
     let layout = compute_layout(
         diagram.direction,
@@ -792,6 +803,12 @@ fn layout_and_draw(
         };
         points.dedup_by(|a, b| (a.0 - b.0).abs() < 0.05 && (a.1 - b.1).abs() < 0.05);
         svg.polyline(&points, edge.stroke, edge.start_marker, edge.end_marker);
+        if let Some(label) = &edge.start_label {
+            draw_endpoint_label(&mut svg, &points, label, true);
+        }
+        if let Some(label) = &edge.end_label {
+            draw_endpoint_label(&mut svg, &points, label, false);
+        }
         if let Some(label) = &edge.label {
             labels.push((points, label.clone()));
         }
@@ -882,21 +899,18 @@ fn draw_classes(
         if !cls.fields.is_empty() {
             for (i, field) in cls.fields.iter().enumerate() {
                 let y = cursor_y + PAD_Y / 2.0 + (i as f64 + 0.5) * ROW_H;
-                let italic = field.ends_with('*');
-                let underline = field.ends_with('$');
-                let display = field.trim_end_matches(['*', '$']);
                 svg.text_styled(
                     left + PAD_X,
                     y,
-                    display,
+                    &field.text,
                     Anchor::Start,
                     MEMBER_FONT,
                     theme.ink,
                     false,
-                    italic,
+                    field.italic,
                 );
-                if underline {
-                    draw_underline(svg, left + PAD_X, y, display);
+                if field.underline {
+                    draw_underline(svg, left + PAD_X, y, &field.text);
                 }
             }
             cursor_y += m.fields_h;
@@ -907,21 +921,18 @@ fn draw_classes(
         if !cls.methods.is_empty() {
             for (i, method) in cls.methods.iter().enumerate() {
                 let y = cursor_y + PAD_Y / 2.0 + (i as f64 + 0.5) * ROW_H;
-                let italic = method.ends_with('*');
-                let underline = method.ends_with('$');
-                let display = method.trim_end_matches(['*', '$']);
                 svg.text_styled(
                     left + PAD_X,
                     y,
-                    display,
+                    &method.text,
                     Anchor::Start,
                     MEMBER_FONT,
                     theme.ink,
                     false,
-                    italic,
+                    method.italic,
                 );
-                if underline {
-                    draw_underline(svg, left + PAD_X, y, display);
+                if method.underline {
+                    draw_underline(svg, left + PAD_X, y, &method.text);
                 }
             }
         }
