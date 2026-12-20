@@ -16,9 +16,11 @@ use nix::sys::resource::{UsageWho, getrusage};
 
 const LIMIT: u64 = 256 << 20;
 
-fn flate(dict: &str, data: &[u8]) -> Vec<u8> {
+/// The test writes large data in parts, because on Linux the peak memory of
+/// a child is at least the peak memory of the test process.
+fn flate(dict: &str, write: impl FnOnce(&mut dyn std::io::Write)) -> Vec<u8> {
     let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
-    encoder.write_all(data).unwrap();
+    write(&mut encoder);
     stream(
         &format!("{dict} /Filter /FlateDecode"),
         &encoder.finish().unwrap(),
@@ -34,7 +36,7 @@ fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
 
 /// Numbers `objects` from 1, then one object stream for each item of `packed`,
 /// then the items.
-fn pdf(objects: &[Vec<u8>], packed: &[Vec<u8>]) -> Vec<u8> {
+fn pdf(objects: &[Vec<u8>], packed: &[&[u8]]) -> Vec<u8> {
     let mut out = b"%PDF-1.7\n".to_vec();
     let mut rows = vec![0_u8; 7];
     let mut add = |object: &[u8]| {
@@ -54,7 +56,10 @@ fn pdf(objects: &[Vec<u8>], packed: &[Vec<u8>]) -> Vec<u8> {
     for (index, object) in packed.iter().enumerate() {
         let head = format!("{} 0 ", first + packed.len() + index);
         let dict = format!("/Type /ObjStm /N 1 /First {}", head.len());
-        add(&flate(&dict, &[head.as_bytes(), object].concat()));
+        add(&flate(&dict, |out| {
+            out.write_all(head.as_bytes()).unwrap();
+            out.write_all(object).unwrap();
+        }));
     }
     for index in 0..packed.len() {
         rows.push(2);
@@ -77,7 +82,7 @@ fn references(first: usize, count: usize) -> String {
     })
 }
 
-fn one_page(entries: &str, content: &[u8], more: &[Vec<u8>], packed: &[Vec<u8>]) -> Vec<u8> {
+fn one_page(entries: &str, content: &[u8], more: &[Vec<u8>], packed: &[&[u8]]) -> Vec<u8> {
     let page = format!(
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R {entries} >>"
     );
@@ -91,49 +96,54 @@ fn one_page(entries: &str, content: &[u8], more: &[Vec<u8>], packed: &[Vec<u8>])
     pdf(&objects, packed)
 }
 
-fn forms(content: &[u8], forms: &[Vec<u8>]) -> Vec<u8> {
-    let names = (0..forms.len()).fold(String::new(), |mut out, index| {
+fn spaces(out: &mut dyn std::io::Write, count: usize) {
+    let part = [b' '; 1 << 16];
+    for _ in 0..count / part.len() {
+        out.write_all(&part).unwrap();
+    }
+}
+
+fn forms(content: &[u8], count: usize, form: impl Fn(usize, &mut dyn std::io::Write)) -> Vec<u8> {
+    let names = (0..count).fold(String::new(), |mut out, index| {
         write!(out, "/X{index} {} 0 R ", index + 5).unwrap();
         out
     });
     let resources = format!("/Resources << /XObject << {names} >> >>");
     let dict = format!("/Type /XObject /Subtype /Form /BBox [0 0 612 792] {resources}");
-    let forms: Vec<Vec<u8>> = forms.iter().map(|form| flate(&dict, form)).collect();
+    let forms: Vec<Vec<u8>> = (0..count)
+        .map(|index| flate(&dict, |out| form(index, out)))
+        .collect();
     one_page(&resources, content, &forms, &[])
 }
 
 fn nested_forms() -> Vec<u8> {
-    let each: Vec<Vec<u8>> = (1..=40)
-        .map(|next| {
-            let mut data = vec![b' '; 8 << 20];
-            write!(data, "/X{next} Do /X{next} Do").unwrap();
-            data
-        })
-        .collect();
-    forms(b"/X0 Do", &each)
+    forms(b"/X0 Do", 40, |index, out| {
+        spaces(out, 8 << 20);
+        let next = index + 1;
+        write!(out, "/X{next} Do /X{next} Do").unwrap();
+    })
 }
 
 fn repeated_forms() -> Vec<u8> {
-    let each = vec![vec![b' '; 20 << 20]; 3];
-    forms(&b"/X0 Do /X1 Do /X2 Do ".repeat(300), &each)
+    forms(&b"/X0 Do /X1 Do /X2 Do ".repeat(300), 3, |_, out| {
+        spaces(out, 20 << 20);
+    })
 }
 
-fn arrays(count: usize) -> Vec<Vec<u8>> {
-    let array = format!("[{}]", "() ".repeat(1 << 18));
-    vec![array.into_bytes(); count]
+fn array() -> String {
+    format!("[{}]", "() ".repeat(1 << 18))
 }
 
 fn large_annotations() -> Vec<u8> {
-    let packed = arrays(80);
+    let array = array();
+    let packed = vec![array.as_bytes(); 80];
     let entries = format!("/Annots [{}]", references(5 + packed.len(), packed.len()));
     one_page(&entries, b"", &[], &packed)
 }
 
 fn large_pages() -> Vec<u8> {
-    let pages: Vec<Vec<u8>> = arrays(80)
-        .into_iter()
-        .map(|junk| [b"<< /Type /Page /Parent 2 0 R /Junk ", &junk[..], b" >>"].concat())
-        .collect();
+    let page = format!("<< /Type /Page /Parent 2 0 R /Junk {} >>", array());
+    let pages = vec![page.as_bytes(); 80];
     let kids = references(3 + pages.len(), pages.len());
     let objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
@@ -142,19 +152,28 @@ fn large_pages() -> Vec<u8> {
     pdf(&objects, &pages)
 }
 
+fn peak(who: UsageWho) -> u64 {
+    let max_rss = getrusage(who).expect("resource usage").max_rss();
+    let max_rss = u64::try_from(max_rss).unwrap_or(u64::MAX);
+    if cfg!(target_vendor = "apple") {
+        max_rss
+    } else {
+        max_rss * 1024
+    }
+}
+
 fn run(folder: &Path, args: &[&str]) -> Output {
+    let own = peak(UsageWho::RUSAGE_SELF);
+    assert!(
+        own < LIMIT / 4,
+        "the test process has a peak memory of {own} bytes, and on Linux each child reports at least that"
+    );
     let output = Command::new(env!("CARGO_BIN_EXE_weavon"))
         .current_dir(folder)
         .args(args)
         .output()
         .expect("run weavon");
-    let usage = getrusage(UsageWho::RUSAGE_CHILDREN).expect("usage of the children");
-    let max_rss = u64::try_from(usage.max_rss()).unwrap_or(u64::MAX);
-    let peak = if cfg!(target_vendor = "apple") {
-        max_rss
-    } else {
-        max_rss * 1024
-    };
+    let peak = peak(UsageWho::RUSAGE_CHILDREN);
     println!("{args:?}: peak memory so far {} MiB", peak >> 20);
     assert!(peak < LIMIT, "{args:?}: peak memory {peak} bytes");
     output
