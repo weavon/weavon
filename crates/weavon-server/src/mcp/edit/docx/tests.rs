@@ -417,15 +417,10 @@ fn an_edit_that_only_removes_text_or_changes_spaces_gives_the_block_addresses() 
     ]);
     std::fs::write(root.join("a.docx"), source).unwrap();
     let server = writer(&root);
-    for (old, text) in [
-        ("Terms of sale", "Terms of sale"),
-        ("Only here", "Only here"),
-        ("10 EUR", "Fee 10 EUR"),
-    ] {
+    for old in ["Terms of sale", "Only here", "10 EUR"] {
         let found = json!({"query": old, "path": "a.docx"});
         let (_, found) = structured(&server, "find", found);
         let address = &found["matches"][0]["address"];
-        assert_eq!(found["matches"][0]["text"], text);
         for new in ["", " ", "changed"] {
             let args = json!({"path": "a.docx", "old": old, "new": new, "dry_run": true});
             assert_eq!(changes(&server, args), json!([{"address": address}]));

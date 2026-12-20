@@ -1,6 +1,7 @@
 use weavon::Context;
 use weavon::document_tools::AddressedDocument;
 use weavon_archive::zip::{ArchiveError, ArchiveLimits};
+use weavon_ast::Text;
 use weavon_core::shared::stringify_blocks;
 use weavon_docx::edit::{DocxEditError, EditScope, EditTarget, TextEdit, edit_docx_text};
 
@@ -9,6 +10,8 @@ use crate::mcp::Args;
 use crate::mcp::document::parse_bytes;
 use crate::mcp::tools::ToolError;
 use crate::rpc::quote as q;
+
+const PROBE: char = '\u{E000}';
 
 pub(super) fn replace(
     path: &str,
@@ -23,20 +26,29 @@ pub(super) fn replace(
             "`address` and `analysis_id` select a block of a text file only; for a DOCX file, give `old` with enough text for one match",
         ));
     }
-    let edit = TextEdit::new(EditTarget::WholeDocument(EditScope::Body), old, new)
+    let mut edit = TextEdit::new(EditTarget::WholeDocument(EditScope::Body), old, new)
         .with_replace_all(a.flag("replace_all"));
     cx.check_deadline()?;
-    let output = edit_docx_text(bytes, path, &edit, ArchiveLimits::from_limits(&cx.limits))
-        .map_err(|error| refusal(path, &error))?;
+    let limits = ArchiveLimits {
+        max_input: u64::MAX,
+        ..ArchiveLimits::from_limits(&cx.limits)
+    };
+    let output =
+        edit_docx_text(bytes, path, &edit, limits).map_err(|error| refusal(path, &error))?;
     cx.check_deadline()?;
     if !fits(output.bytes.len(), cx) {
         return Err(over_limit("edited file", cx));
     }
-    let before = parse_bytes(Some(path), bytes, a, cx).ok();
-    let after = parse_bytes(Some(path), &output.bytes, a, cx).ok();
-    cx.check_deadline()?;
-    let changes_json = addressed_changes(before.as_ref(), after.as_ref())
-        .unwrap_or_else(|| vec!["{}"; output.receipt.changes.len()].join(","));
+    let count = output.receipt.changes.len();
+    let mut changes_json = String::new();
+    if count > 0 {
+        edit.new = PROBE.to_string();
+        changes_json = edit_docx_text(bytes, path, &edit, limits)
+            .ok()
+            .and_then(|probe| changed_blocks(path, bytes, &probe.bytes, old, a, cx))
+            .unwrap_or_else(|| vec!["{}"; count].join(","));
+        cx.check_deadline()?;
+    }
     if !fits(changes_json.len(), cx) {
         return Err(over_limit("list of changes", cx));
     }
@@ -46,20 +58,36 @@ pub(super) fn replace(
     })
 }
 
-fn addressed_changes(
-    before: Option<&AddressedDocument>,
-    after: Option<&AddressedDocument>,
+fn changed_blocks(
+    path: &str,
+    source: &[u8],
+    probe: &[u8],
+    old: &str,
+    a: Args<'_>,
+    cx: &mut Context,
 ) -> Option<String> {
-    let before = before?;
-    let (old, new) = (&before.document().blocks, &after?.document().blocks);
-    if old.len() != new.len() {
+    let source = parse_bytes(Some(path), source, a, cx).ok()?;
+    let max_input = std::mem::replace(&mut cx.limits.max_input_size, u64::MAX);
+    let probe = parse_bytes(Some(path), probe, a, cx);
+    cx.limits.max_input_size = max_input;
+    let probe = probe.ok()?;
+    let texts = |document: &AddressedDocument| -> Vec<Text> {
+        let blocks = document.document().blocks.iter();
+        blocks
+            .map(|block| stringify_blocks(std::slice::from_ref(block)))
+            .collect()
+    };
+    let (before, mut after) = (texts(&source), texts(&probe));
+    if before.len() != after.len() && old.trim().is_empty() {
+        after.retain(|text| !text.chars().all(|c| c == PROBE || c.is_whitespace()));
+    }
+    if before.len() != after.len() {
         return None;
     }
-    let text = |block| stringify_blocks(std::slice::from_ref(block));
-    let addresses: Vec<String> = (old.iter().zip(new))
+    let addresses: Vec<String> = (before.iter().zip(&after))
         .enumerate()
-        .filter(|(_, (old, new))| text(old) != text(new))
-        .filter_map(|(index, _)| before.address(index))
+        .filter(|(_, (before, after))| before != after)
+        .filter_map(|(index, _)| source.address(index))
         .map(|address| format!(r#"{{"address":{}}}"#, q(&address)))
         .collect();
     (!addresses.is_empty()).then(|| addresses.join(","))

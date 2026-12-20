@@ -9,9 +9,7 @@ use weavon::Context;
 use weavon_core::PathKind;
 use weavon_core::revision::Sha256Digest;
 
-#[cfg(feature = "office-edit")]
-use super::document::is_docx;
-use super::document::{ITEMS_PER_DEADLINE_CHECK, comma_member, parse_bytes};
+use super::document::{ITEMS_PER_DEADLINE_CHECK, comma_member, is_docx, parse_bytes};
 use super::handlers::{io_error, leaves_root, outside_root};
 use super::lock::{FolderLock, retry};
 use super::tools::{Out, ToolError};
@@ -24,8 +22,7 @@ mod docx;
 #[cfg(feature = "office-edit")]
 const NOT_EDITABLE: &str = "edit changes UTF-8 text files and DOCX files only";
 #[cfg(not(feature = "office-edit"))]
-const NOT_EDITABLE: &str =
-    "edit changes UTF-8 text files only; a DOCX edit needs a build with the office-edit feature";
+const NOT_EDITABLE: &str = "edit changes UTF-8 text files only";
 
 struct Edited {
     bytes: Vec<u8>,
@@ -159,7 +156,7 @@ impl McpServer {
                     )));
                 }
                 (_, Err(error)) => {
-                    busy.note(&error);
+                    busy.note_host(&error, &target.to_string_lossy(), cx);
                     return Err(write_error(shown, error.kind()));
                 }
             }
@@ -250,9 +247,13 @@ fn replace(
     a: Args<'_>,
     cx: &mut Context,
 ) -> Result<Edited, ToolError> {
-    #[cfg(feature = "office-edit")]
     if is_docx(a, bytes, path) {
+        #[cfg(feature = "office-edit")]
         return docx::replace(path, bytes, old, new, a, cx);
+        #[cfg(not(feature = "office-edit"))]
+        return Err(ToolError::option(
+            "a DOCX edit needs a build with the office-edit feature",
+        ));
     }
     let text = std::str::from_utf8(bytes).map_err(|_| ToolError::option(NOT_EDITABLE))?;
     let parsed = parse_bytes(Some(path), bytes, a, cx);

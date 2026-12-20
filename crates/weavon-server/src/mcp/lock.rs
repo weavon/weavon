@@ -23,11 +23,20 @@ impl Busy {
     pub(super) fn note(&mut self, error: &io::Error) {
         const ERROR_LOCK_VIOLATION: i32 = 33;
         self.0 = FILES_CAN_BE_BUSY
-            && (error.kind() == io::ErrorKind::PermissionDenied
-                || matches!(
-                    error.raw_os_error(),
-                    Some(ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION)
-                ));
+            && error.raw_os_error().is_some_and(|code| {
+                error.kind() == io::ErrorKind::PermissionDenied
+                    || matches!(code, ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION)
+            });
+    }
+
+    pub(super) fn note_host(&mut self, error: &io::Error, path: &str, cx: &mut Context) {
+        self.note(error);
+        if FILES_CAN_BE_BUSY
+            && error.kind() == io::ErrorKind::PermissionDenied
+            && error.raw_os_error().is_none()
+        {
+            self.0 = cx.host().path_kind(path, true).is_ok();
+        }
     }
 }
 
@@ -160,10 +169,15 @@ impl Drop for FolderLock {
     }
 }
 
-/// The error of the operating system for a file that another handle has open.
 #[cfg(test)]
 pub(super) fn access_denied() -> io::Error {
-    io::Error::from_raw_os_error(if cfg!(windows) { 5 } else { 13 })
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    const EACCES: i32 = 13;
+    io::Error::from_raw_os_error(if cfg!(windows) {
+        ERROR_ACCESS_DENIED
+    } else {
+        EACCES
+    })
 }
 
 #[cfg(test)]

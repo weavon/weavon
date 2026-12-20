@@ -136,14 +136,11 @@ impl McpServer {
         let full = self.full_path(path)?;
         let limit = cx.limits.max_input_size;
         let max_input = usize::try_from(limit).unwrap_or(usize::MAX);
-        cx.host()
-            .read_file_limited(&full, max_input)
-            .map_err(|error| {
-                if Path::new(path).is_absolute() || !leaves_root(path) {
-                    busy.note(&error);
-                }
-                io_error(path, error.kind(), limit)
-            })
+        let read = cx.host().read_file_limited(&full, max_input);
+        read.map_err(|error| {
+            busy.note_host(&error, &full, cx);
+            io_error(path, error.kind(), limit)
+        })
     }
 
     fn options(&self, a: Args<'_>, to: &str) -> PipelineOptions {
