@@ -152,6 +152,18 @@ fn large_pages() -> Vec<u8> {
     pdf(&objects, &pages)
 }
 
+fn large_output_intents() -> Vec<u8> {
+    let array = array();
+    let packed = vec![array.as_bytes(); 80];
+    let intents = references(4 + packed.len(), packed.len());
+    let objects = [
+        format!("<< /Type /Catalog /Pages 2 0 R /OutputIntents [{intents}] >>").into_bytes(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>".to_vec(),
+    ];
+    pdf(&objects, &packed)
+}
+
 fn peak(who: UsageWho) -> u64 {
     let max_rss = getrusage(who).expect("resource usage").max_rss();
     let max_rss = u64::try_from(max_rss).unwrap_or(u64::MAX);
@@ -186,6 +198,7 @@ fn a_small_pdf_with_much_data_stays_in_the_memory_limit_and_is_reported() {
     for (name, bytes, checked) in [
         ("annotations.pdf", large_annotations(), true),
         ("pages.pdf", large_pages(), true),
+        ("intents.pdf", large_output_intents(), true),
         ("nested.pdf", nested_forms(), false),
         ("repeated.pdf", repeated_forms(), false),
     ] {
