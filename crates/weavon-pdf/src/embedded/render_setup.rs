@@ -1,4 +1,6 @@
 use super::*;
+use std::path::{Path, PathBuf};
+use weavon_core::FileId;
 
 /// Returns `true` for a path of a TrueType or OpenType font file.
 /// The template variables and metadata fields that name font files for the
@@ -476,6 +478,30 @@ pub(super) fn apply_preamble_page(
     }
 }
 
+/// Reads a style sheet from the first folder that has it: the folders of the
+/// resource path, the folder of each input file, then the working folder.
+fn read_style_sheet(path: &str, context: &mut Context) -> Option<Vec<u8>> {
+    let mut files: Vec<PathBuf> = Vec::new();
+    for folder in &context.state.resource_path {
+        files.push(Path::new(folder.as_str()).join(path));
+    }
+    let mut input = FileId(0);
+    while let Some(name) = context.source_map().file_name(input) {
+        files.push(Path::new(name).with_file_name(path));
+        input.0 += 1;
+    }
+    files.push(PathBuf::from(path));
+    for file in &files {
+        let file = file.strip_prefix(".").unwrap_or(file);
+        if let Some(file) = file.to_str()
+            && let Ok(bytes) = context.read_file_limited(file, 1 << 20)
+        {
+            return Some(bytes);
+        }
+    }
+    None
+}
+
 pub(super) fn document_css(
     options: &EmbeddedPdfOptions,
     lookup: &dyn Fn(&str) -> Vec<String>,
@@ -490,9 +516,9 @@ pub(super) fn document_css(
         .unwrap_or_default();
     if native && !css.contains('{') && css.trim().to_ascii_lowercase().ends_with(".css") {
         let path = css.trim().to_owned();
-        css = match context.read_file_limited(&path, 1 << 20) {
-            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-            Err(_) => {
+        css = match read_style_sheet(&path, context) {
+            Some(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+            None => {
                 context.emit_diagnostic(Diagnostic::warning(
                     "W_PDF_CSS_UNAVAILABLE",
                     weavon_ast::join_text!(
