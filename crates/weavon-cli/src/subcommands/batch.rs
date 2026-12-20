@@ -1554,6 +1554,59 @@ mod tests {
         );
     }
 
+    fn windows_css_meta(key: &str, start: &str) -> weavon::ast::Meta {
+        let tex = |text: &str| {
+            let format = weavon::ast::Format("tex".into());
+            Inline::RawInline(Box::new((format, text.into())))
+        };
+        let mut meta = weavon::ast::Meta::default();
+        meta.insert(
+            key,
+            MetaValue::MetaInlines(vec![
+                Inline::Str(start.into()),
+                tex("\\Users"),
+                tex("\\theme"),
+                Inline::Str(".css".into()),
+            ]),
+        );
+        meta
+    }
+
+    #[test]
+    fn a_windows_style_sheet_path_in_the_front_matter_stays_in_the_project() {
+        let dir =
+            std::env::temp_dir().join(format!("weavon-windows-css-check-{}", std::process::id()));
+        let project = dir.join("proj");
+        std::fs::create_dir_all(&project).unwrap();
+        let outside = dir.join(r"outside\Users\theme.css");
+        std::fs::create_dir_all(outside.parent().unwrap()).unwrap();
+        std::fs::write(&outside, "p { color: magenta; }").unwrap();
+        let root = resolve_real_path(&project).unwrap();
+        let folders = [weavon::ast::Text::from(project.to_string_lossy().as_ref())];
+        let mut results = Vec::new();
+        for key in ["pdf-css", "css"] {
+            let mut meta = windows_css_meta(key, "../outside");
+            let result = check_metadata_css(&mut meta, key, &folders, &root, &[]);
+            results.push((key, result.map_err(|error| error.to_string())));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        for (key, result) in results {
+            let error = result.expect_err(key);
+            assert!(error.contains("resolves outside allowed root"), "{error}");
+            assert!(error.contains(r"../outside\Users\theme.css"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_windows_drive_path_in_the_front_matter_is_one_path() {
+        for key in ["pdf-css", "css"] {
+            let mut meta = windows_css_meta(key, "C:");
+            resolve_metadata_css(&mut meta, key, "proj", Path::new("another-folder"));
+            let css = stringify_meta(meta.get(key).unwrap());
+            assert!(css.ends_with(r"C:\Users\theme.css"), "{key}: {css}");
+        }
+    }
+
     #[test]
     fn book_context_omits_missing_user_data_dir_without_pdf_font_warnings() {
         let dir = std::env::temp_dir().join(format!(

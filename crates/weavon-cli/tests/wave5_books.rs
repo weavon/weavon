@@ -1792,6 +1792,45 @@ fn the_front_matter_of_a_chapter_names_only_style_sheets_in_the_project() {
     assert!(has_style("epub"), "{}", run.stderr);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_backslash_in_the_front_matter_does_not_hide_a_style_sheet() {
+    let work = Work::new("front-matter-backslash");
+    work.write("outside.css", "@page { size: a5; } p { color: magenta; }\n");
+    let proj = work.path("proj");
+    work.write("proj/inside\\theme.css", "@page { size: a5; }\n");
+    std::os::unix::fs::symlink("../outside.css", proj.join("link\\theme.css"))
+        .expect("make the link");
+    for (key, target) in [("pdf-css", "pdf"), ("css", "epub")] {
+        for (value, outside) in [("link\\theme.css", true), ("inside\\theme.css", false)] {
+            work.write(
+                "proj/ch1.md",
+                format!("---\n{key}: {value:?}\n---\n\n# Chapter One\n\nBody.\n"),
+            );
+            work.write(
+                "proj/weavon.yaml",
+                format!("title: Book\nchapters: [ch1.md]\ntargets: [{target}]\n"),
+            );
+            let trust = run_in(&proj, &["trust"]);
+            assert_eq!(trust.code, 0, "{}", trust.stderr);
+            let book = run_in(&proj, &["build", "--force", "--no-cache"]);
+            std::fs::remove_file(proj.join("weavon.yaml")).expect("remove the configuration");
+            let args = ["build", "ch1.md", "--force", "--no-cache", "-t", target];
+            let folder = run_in(&proj, &args);
+            for (run, code) in [(book, 6), (folder, 1)] {
+                let label = format!("{key} {value}: {}", run.stderr);
+                assert_eq!(run.code, if outside { code } else { 0 }, "{label}");
+                assert_eq!(
+                    run.stderr.contains("resolves outside allowed root"),
+                    outside,
+                    "{label}"
+                );
+                assert!(!run.stderr.contains("cannot read"), "{label}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_book_takes_images_only_from_the_project() {
     let work = Work::new("image-roots");
