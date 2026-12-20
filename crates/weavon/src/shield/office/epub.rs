@@ -1,5 +1,5 @@
 use crate::shield::markup::css::Sheet;
-use crate::shield::markup::css_syntax::unescape_css;
+use crate::shield::markup::css_syntax;
 use crate::shield::markup::html::{self, Mode};
 use crate::shield::rules;
 use crate::shield::{Sink, Site};
@@ -82,7 +82,9 @@ pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>) {
         {
             sheet.add(&css);
             let site = Site::part(item.name.as_str());
-            sink.hidden_text(rules::HTML_HIDDEN, &site, &unescape_css(&css));
+            for text in css_syntax::texts(&css) {
+                sink.hidden_text(rules::HTML_HIDDEN, &site, &text);
+            }
         }
     }
     for item in &items {
