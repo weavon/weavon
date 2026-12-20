@@ -11,18 +11,11 @@ use super::tools::ToolError;
 const LOCK_FILE: &str = ".wv.lock";
 const LONGEST_PAUSE: Duration = Duration::from_millis(16);
 
-/// An exclusive lock of one folder, for the threads and the processes of
-/// each `weavon mcp` server. The operating system ends the lock when the
-/// process ends.
+/// The operating system ends the lock when the process ends.
 ///
-/// On Unix this is a lock of the folder. A file system that cannot lock a
-/// folder, such as NFS, gets a lock of the file `.wv.lock`, which stays in
-/// the folder. Windows opens `.wv.lock` for one process and deletes the file
-/// when the lock ends.
+/// A file system that cannot lock a folder, such as NFS, gets a lock of the
+/// file `.wv.lock`, which stays in the folder.
 pub(super) struct FolderLock {
-    #[cfg(unix)]
-    _lock: nix::fcntl::Flock<File>,
-    #[cfg(windows)]
     _lock: File,
 }
 
@@ -45,25 +38,25 @@ impl FolderLock {
     fn try_take(folder: &Path) -> io::Result<Option<Self>> {
         use std::os::unix::fs::OpenOptionsExt as _;
 
-        use nix::errno::Errno;
-        use nix::fcntl::{Flock, FlockArg, OFlag};
+        use rustix::fs::{FlockOperation, OFlags, flock};
+        use rustix::io::Errno;
 
-        let lock = |file| match Flock::lock(file, FlockArg::LockExclusiveNonblock) {
-            Ok(lock) => Ok(Some(Self { _lock: lock })),
-            Err((_, Errno::EWOULDBLOCK | Errno::EINTR)) => Ok(None),
-            Err((_, errno)) => Err(io::Error::from(errno)),
+        let lock = |file: File| match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => Ok(Some(Self { _lock: file })),
+            Err(Errno::WOULDBLOCK | Errno::INTR) => Ok(None),
+            Err(errno) => Err(io::Error::from(errno)),
         };
         match File::open(folder).and_then(lock) {
             Err(error)
-                if error.raw_os_error().is_some_and(|code| {
+                if Errno::from_io_error(&error).is_some_and(|errno| {
                     [
-                        Errno::EACCES,
-                        Errno::EBADF,
-                        Errno::ENOTSUP,
-                        Errno::EOPNOTSUPP,
-                        Errno::ENOLCK,
+                        Errno::ACCESS,
+                        Errno::BADF,
+                        Errno::NOTSUP,
+                        Errno::OPNOTSUPP,
+                        Errno::NOLCK,
                     ]
-                    .contains(&Errno::from_raw(code))
+                    .contains(&errno)
                 }) => {}
             taken => return taken,
         }
@@ -72,7 +65,7 @@ impl FolderLock {
             .create(true)
             .truncate(false)
             .mode(0o666)
-            .custom_flags((OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK).bits())
+            .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits().cast_signed())
             .open(folder.join(LOCK_FILE))
             .and_then(lock)
     }
@@ -106,6 +99,15 @@ impl FolderLock {
             }
             Err(error) => Err(error),
         }
+    }
+}
+
+// A child process holds a copy of the file until its program starts, so the
+// close of the file can end the lock too late.
+#[cfg(unix)]
+impl Drop for FolderLock {
+    fn drop(&mut self) {
+        let _ = rustix::fs::flock(&self._lock, rustix::fs::FlockOperation::Unlock);
     }
 }
 
