@@ -316,6 +316,15 @@ mod tests {
         #[cfg(unix)]
         {
             assert_eq!(quote(Path::new("/a b/it's")), "'/a b/it'\\''s'");
+            assert_eq!(quote(Path::new(r"/a\b")), r"'/a\b'");
+            assert_eq!(quote(Path::new("~a/b")), "'~a/b'");
+        }
+        #[cfg(windows)]
+        {
+            assert_eq!(quote(Path::new(r"C:\a~1\b")), r"C:\a~1\b");
+            assert_eq!(quote(Path::new(r"C:\a b\")), r#""C:\a b\\""#);
+            assert_eq!(quote(Path::new(r#"a"b"#)), r#""a""b""#);
+            assert_eq!(quote(Path::new(r#"a\"b"#)), r#""a\\""b""#);
         }
     }
 

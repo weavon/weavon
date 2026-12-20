@@ -458,3 +458,206 @@ fn the_mail_plugin_of_this_repository_reads_a_message() {
         assert!(markdown.contains(part), "{part}: {markdown}");
     }
 }
+
+fn renamed(format: &str, extension: &str) -> String {
+    DESCRIPTOR
+        .replace("\"name\":\"sample\"", &format!("\"name\":\"{format}\""))
+        .replace("[\"sample\"]", &format!("[\"{extension}\"]"))
+}
+
+fn fallback_input(work: &Work) {
+    fs::write(work.path("note.log"), "*plain*\n").unwrap();
+}
+
+#[test]
+fn without_an_installed_pack_an_unknown_format_needs_no_root_key() {
+    let work = Work::new("conversion-no-packs");
+    fallback_input(&work);
+    fs::create_dir(work.path("empty")).unwrap();
+    fs::create_dir(work.path("other-files")).unwrap();
+    fs::write(work.path("other-files/readme.txt"), b"x").unwrap();
+    for folder in ["missing", "empty", "other-files"] {
+        let run = |args: &[&str]| {
+            let mut command = work.command();
+            command
+                .args(args)
+                .env("WEAVON_PACK_PATH", work.path(folder));
+            command.output().unwrap()
+        };
+        let converted = run(&["note.log", "-t", "html"]);
+        assert_eq!(converted.status.code(), Some(0), "{}", stderr(&converted));
+        assert_eq!(stdout(&converted), "<p><em>plain</em></p>\n", "{folder}");
+        assert!(
+            !stderr(&converted).contains("pack"),
+            "{}",
+            stderr(&converted)
+        );
+        let unknown = run(&["-f", "bogus", "note.log"]);
+        assert_eq!(unknown.status.code(), Some(21), "{}", stderr(&unknown));
+    }
+}
+
+#[test]
+fn a_pack_folder_that_does_not_open_stops_only_an_explicit_format() {
+    let work = Work::new("conversion-bad-folder");
+    fallback_input(&work);
+    fs::write(work.path("file"), b"x").unwrap();
+    let mut folders = vec!["file"];
+    #[cfg(unix)]
+    {
+        fs::create_dir(work.path("real")).unwrap();
+        std::os::unix::fs::symlink(work.path("real"), work.path("link")).unwrap();
+        folders.push("link");
+    }
+    for folder in folders {
+        let shown = work.path(folder).display().to_string();
+        let run = |args: &[&str]| {
+            let mut command = work.command();
+            command.args(args).env("WEAVON_PACK_PATH", &shown);
+            command.output().unwrap()
+        };
+        let converted = run(&["note.log", "-t", "html"]);
+        assert_eq!(converted.status.code(), Some(0), "{}", stderr(&converted));
+        assert_eq!(stdout(&converted), "<p><em>plain</em></p>\n", "{folder}");
+        assert!(
+            stderr(&converted).contains(&shown),
+            "{}",
+            stderr(&converted)
+        );
+        assert_refused(&run(&["-f", "bogus", "note.log"]), &shown);
+    }
+}
+
+#[test]
+fn a_refused_pack_gives_a_warning_to_a_file_that_it_does_not_read() {
+    let sample = plugin_pack("sample", DESCRIPTOR, &sample_module());
+    let other = plugin_pack("other", &renamed("other", "otherext"), &sample_module());
+    let work = install("unrelated", &[("other", &other), ("sample", &sample)]);
+    fallback_input(&work);
+    fs::write(work.path("note.otherext"), "other").unwrap();
+    success(&work.weavon(&["note.otherext", "-t", "plain"]));
+    let unknown = work.weavon(&["-f", "bogus", "note.log"]);
+    assert_eq!(unknown.status.code(), Some(21), "{}", stderr(&unknown));
+
+    change_last_byte(&work.packs().join("sample.wvpk"));
+    let refusal = format!(
+        "Weavon refuses the installed pack {}.",
+        work.packs().join("sample.wvpk").display()
+    );
+    for (args, expected) in [
+        (&["note.log"][..], "*plain*\n"),
+        (&["note.otherext"], "# Sample\n\nother\n"),
+        (&["-f", "other", "doc.bin"], "# Sample\n\nbinary\n"),
+    ] {
+        let output = work.weavon(&[args, &["-t", "markdown"]].concat());
+        assert!(output.status.success(), "{args:?}: {}", stderr(&output));
+        assert_eq!(stdout(&output), expected, "{args:?}");
+        assert_eq!(
+            stderr(&output).matches(&refusal).count(),
+            1,
+            "{args:?}: {}",
+            stderr(&output)
+        );
+    }
+    for args in [
+        &["-f", "bogus", "note.log"][..],
+        &["-f", "sample", "note.log"],
+        &["doc.sample"],
+        &["note.log", "doc.SAMPLE"],
+    ] {
+        assert_refused(&work.weavon(args), &refusal);
+    }
+
+    let mut command = work.command();
+    command
+        .args(["note.log", "-t", "html"])
+        .env("WEAVON_PACK_PATH", work.packs());
+    let no_key = command.output().unwrap();
+    assert_eq!(stdout(&no_key), "<p><em>plain</em></p>\n");
+    assert!(
+        stderr(&no_key).contains("This build trusts no root key for signed packs."),
+        "{}",
+        stderr(&no_key)
+    );
+}
+
+#[test]
+fn a_damaged_pack_stops_the_file_extension_of_its_name() {
+    let work = sample("damaged");
+    fallback_input(&work);
+    fs::write(work.packs().join("sample.wvpk"), b"not a pack").unwrap();
+    assert_refused(
+        &work.weavon(&["doc.sample", "-t", "plain"]),
+        "Weavon refuses the installed pack",
+    );
+    let output = work.weavon(&["note.log", "-t", "html"]);
+    assert_eq!(stdout(&output), "<p><em>plain</em></p>\n");
+    assert!(stderr(&output).contains("Weavon refuses the installed pack"));
+}
+
+#[test]
+fn a_plugin_format_matches_as_a_built_in_format_does() {
+    let work = install(
+        "spec",
+        &[
+            (
+                "sample",
+                &plugin_pack("sample", DESCRIPTOR, &sample_module()),
+            ),
+            (
+                "hyphen",
+                &plugin_pack("hyphen", &renamed("sam-ple", "sam"), &sample_module()),
+            ),
+            (
+                "markdown",
+                &plugin_pack("markdown", &renamed("markdown", "mdx2"), &sample_module()),
+            ),
+        ],
+    );
+    for format in [
+        "SAMPLE",
+        "Sample",
+        "sample+smart",
+        "SAMPLE-smart+footnotes",
+        "sam-ple",
+        "Sam-Ple+smart",
+    ] {
+        let output = work.weavon(&["-f", format, "doc.bin", "-t", "markdown"]);
+        assert_eq!(success(&output), "# Sample\n\nbinary\n", "{format}");
+    }
+    fs::write(work.path("doc.md"), "*core*\n").unwrap();
+    for format in ["MARKDOWN", "markdown-smart"] {
+        let output = work.weavon(&["-f", format, "doc.md", "-t", "html"]);
+        assert_eq!(success(&output), "<p><em>core</em></p>\n", "{format}");
+    }
+    let unknown = work.weavon(&["-f", "samples", "doc.bin"]);
+    assert_eq!(unknown.status.code(), Some(21), "{}", stderr(&unknown));
+}
+
+#[test]
+fn the_first_of_two_plugins_with_one_format_reads_and_a_warning_names_both() {
+    let first = sample_module();
+    let at = first.windows(6).position(|part| part == b"Sample").unwrap();
+    let second = [&first[..at], b"Second", &first[at + 6..]].concat();
+    let work = install(
+        "two",
+        &[
+            ("zeta", &plugin_pack("zeta", DESCRIPTOR, &second)),
+            ("alpha", &plugin_pack("alpha", DESCRIPTOR, &first)),
+        ],
+    );
+    for args in [&["doc.sample"][..], &["-f", "sample", "doc.sample"]] {
+        let output = work.weavon(&[args, &["-t", "markdown"]].concat());
+        assert_eq!(stdout(&output), "# Sample\n\nhello\n", "{args:?}");
+        let text = stderr(&output);
+        assert!(
+            text.contains("[WARNING]") && text.contains("alpha") && text.contains("zeta"),
+            "{args:?}: {text}"
+        );
+    }
+    let names = formats(&work, &[]);
+    assert_eq!(names.iter().filter(|name| *name == "sample").count(), 1);
+    work.weavon(&["setup", "plugin", "alpha", "--undo"]);
+    let left = success(&work.weavon(&["doc.sample", "-t", "markdown"]));
+    assert_eq!(left, "# Second\n\nhello\n");
+}

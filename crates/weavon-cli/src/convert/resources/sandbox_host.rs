@@ -463,7 +463,38 @@ fn read_regular_file_nofollow(path: &str, max_bytes: Option<usize>) -> std::io::
 
 #[cfg(test)]
 mod tests {
-    use super::read_regular_file_nofollow;
+    use super::{SandboxHost, read_regular_file_nofollow};
+    use crate::settings::Settings;
+
+    #[test]
+    fn an_open_input_streams_from_the_file_and_only_a_named_regular_file_opens() {
+        let base = std::env::temp_dir().join(format!("weavon-sandbox-open-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let text = |name: &str| base.join(name).to_str().unwrap().to_owned();
+        let (named, other, link, folder) = (text("a"), text("b"), text("link"), text("folder"));
+        std::fs::write(&named, b"old bytes").unwrap();
+        std::fs::write(&other, b"other").unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&named, &link).unwrap();
+        let inputs = [named.clone(), link.clone(), folder.clone()];
+        let mut host = SandboxHost::new(&Settings::default(), &inputs, "");
+        let mut open = |path: &str, limit| weavon::Host::open_regular_file(&mut host, path, limit);
+
+        let source = open(&named, 9).unwrap();
+        std::fs::write(&named, b"new bytes").unwrap();
+        let mut bytes = [0; 9];
+        source.read_exact_at(0, &mut bytes).unwrap();
+        assert_eq!(&bytes, b"new bytes");
+
+        let kind = |opened: std::io::Result<_>| opened.map(drop).unwrap_err().kind();
+        assert_eq!(kind(open(&named, 8)), std::io::ErrorKind::FileTooLarge);
+        assert_eq!(kind(open(&other, 9)), std::io::ErrorKind::NotFound);
+        assert!(open(&link, 9).is_err());
+        assert!(open(&folder, 9).is_err());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
 
     #[test]
     fn read_regular_file_nofollow_blocks_dir_symlink_and_fifo() {

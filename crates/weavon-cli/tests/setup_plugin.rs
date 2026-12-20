@@ -509,7 +509,7 @@ fn a_changed_pack_a_refused_licence_or_a_wrong_size_installs_nothing() {
 
         let output = work.plugins("alpha");
         assert_refused(&output, &format!("{}: {message}", source.display()));
-        assert_eq!(work.stored(), ["index.signed"], "{case}");
+        assert_eq!(work.stored(), [""; 0], "{case}");
     }
 }
 
@@ -535,7 +535,7 @@ fn a_name_that_is_not_a_plugin_of_the_index_installs_nothing() {
             &work.plugins(spec),
             &format!("{index_path}: the index has no plugin {name}"),
         );
-        assert_eq!(work.stored(), ["index.signed"], "{spec}");
+        assert_eq!(work.stored(), [""; 0], "{spec}");
     }
 }
 
@@ -554,7 +554,7 @@ fn a_symbolic_link_to_a_pack_is_never_read() {
     assert_eq!(output.status.code(), Some(REFUSED), "{}", stderr(&output));
     let prefix = format!("weavon setup: {}: ", source.display());
     assert!(stderr(&output).starts_with(&prefix), "{}", stderr(&output));
-    assert_eq!(work.stored(), ["index.signed"]);
+    assert_eq!(work.stored(), [""; 0]);
 }
 
 #[test]
@@ -633,7 +633,7 @@ fn a_plugin_with_a_bad_descriptor_never_gets_its_name() {
         let bad = plugin_pack("alpha", &descriptor, MODULE);
         work.serve(1, &[("alpha", PackKind::Wasm, &bad)]);
         assert_refused(&work.plugins("alpha"), message);
-        assert_eq!(work.stored(), ["index.signed"], "{case}");
+        assert_eq!(work.stored(), [""; 0], "{case}");
     }
     let work = Work::new("no-descriptor");
     let bare = pack_of("alpha", PackKind::Wasm, None, &[("plugin.wasm", MODULE)]);
@@ -680,15 +680,123 @@ fn the_root_key_variable_is_checked_as_the_file_is() {
 }
 
 #[test]
-fn a_pack_url_must_use_https() {
+fn a_pack_url_must_use_https_and_name_a_host() {
     let work = Work::new("url");
-    let output = work
-        .command()
-        .args(["setup", "plugin", "list"])
-        .env("WEAVON_PACK_URL", "http://example.org/packs")
-        .output()
-        .unwrap();
-    assert_refused(&output, "a pack download needs an https URL");
+    for url in [
+        "http://example.org/packs",
+        "https://",
+        "https:///packs",
+        "https://:443/packs",
+        "https://user@/packs",
+        "https://?packs",
+    ] {
+        let output = work
+            .command()
+            .args(["setup", "plugin", "list"])
+            .env("WEAVON_PACK_URL", url)
+            .env("WEAVON_OFFLINE", "1")
+            .output()
+            .unwrap();
+        assert_refused(
+            &output,
+            &format!("{url}: a pack download needs an https URL"),
+        );
+    }
+}
+
+#[test]
+fn a_failed_install_keeps_the_last_accepted_index_and_installs_no_pack() {
+    let work = Work::new("failed-index");
+    let alpha = pack("alpha", PackKind::Wasm);
+    work.serve(1, &[("alpha", PackKind::Wasm, &alpha)]);
+    assert!(work.plugins("alpha").status.success());
+    let installed = work.pack_folder();
+
+    let beta = pack("beta", PackKind::Wasm);
+    let gamma = pack("gamma", PackKind::Wasm);
+    work.serve(
+        9,
+        &[
+            ("alpha", PackKind::Wasm, &alpha),
+            ("beta", PackKind::Wasm, &beta),
+            ("gamma", PackKind::Wasm, &gamma),
+        ],
+    );
+    change_last_byte(&work.path("from/gamma.wvpk"));
+    for (spec, message) in [
+        ("nonexistent", "the index has no plugin nonexistent"),
+        ("beta,nonexistent", "the index has no plugin nonexistent"),
+        ("gamma", "The pack has the SHA-256"),
+        ("beta,gamma", "The pack has the SHA-256"),
+        ("all", "The pack has the SHA-256"),
+    ] {
+        assert_refused(&work.plugins(spec), message);
+        assert_eq!(work.pack_folder(), installed, "{spec}");
+    }
+
+    work.serve(2, &[("alpha", PackKind::Wasm, &alpha)]);
+    assert!(work.plugins("alpha").status.success());
+}
+
+#[test]
+fn a_name_given_two_times_installs_one_pack() {
+    let work = Work::new("twice");
+    work.serve(
+        1,
+        &[("alpha", PackKind::Wasm, &pack("alpha", PackKind::Wasm))],
+    );
+    assert_listed(
+        &work.plugins("alpha,alpha"),
+        &work.packs(),
+        &["alpha                    1.0.0        [installed]"],
+    );
+    assert_eq!(work.stored(), ["alpha.wvpk", "index.signed"]);
+}
+
+#[test]
+fn a_plugin_never_has_a_name_of_the_ocr_pack() {
+    let work = Work::new("ocr-name");
+    let names = ["ocr", "ocr-x86_64-unknown-linux-musl", "ocr-languages"];
+    let packs = names.map(|name| pack(name, PackKind::Wasm));
+    work.serve(
+        1,
+        &[0, 1, 2].map(|at| (names[at], PackKind::Wasm, packs[at].as_slice())),
+    );
+    for name in &names[..2] {
+        assert_refused(
+            &work.plugins(name),
+            &format!("the index has no plugin {name}"),
+        );
+        assert_eq!(work.stored(), [""; 0]);
+    }
+    assert_listed(
+        &work.list(),
+        &work.packs(),
+        &["ocr-languages            1.0.0        [not present]"],
+    );
+    assert!(work.plugins("all").status.success());
+    assert_eq!(work.stored(), ["index.signed", "ocr-languages.wvpk"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symbolic_link_at_the_pack_folder_is_refused_also_when_it_is_empty() {
+    let work = Work::new("folder-link");
+    let real = work.path("real");
+    fs::create_dir(&real).unwrap();
+    std::os::unix::fs::symlink(&real, work.packs()).unwrap();
+    for file in [None, Some("alpha.wvpk")] {
+        if let Some(file) = file {
+            fs::write(real.join(file), b"WVPK").unwrap();
+        }
+        let output = work.weavon(&["setup"]);
+        let text = stdout(&output);
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert!(
+            text.contains("\n  Refused") && text.contains("\n  OCR refused"),
+            "{file:?}: {text}"
+        );
+    }
 }
 
 #[test]

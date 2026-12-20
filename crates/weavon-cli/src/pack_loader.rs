@@ -472,13 +472,25 @@ mod tests {
             "apple-darwin"
         } else if cfg!(windows) {
             "pc-windows-msvc"
+        } else if cfg!(target_env = "musl") {
+            "unknown-linux-musl"
         } else {
             "unknown-linux-gnu"
         };
         let host = format!("{}-{os}", std::env::consts::ARCH);
         assert!(target_matches(&host));
         assert!(!target_matches(&format!("sparc64-{os}")));
-        for other in ["linux-android", "unknown-linux-ohos", "apple-ios"] {
+        let other_libc = if cfg!(target_env = "musl") {
+            "unknown-linux-gnu"
+        } else {
+            "unknown-linux-musl"
+        };
+        for other in [
+            "linux-android",
+            "unknown-linux-ohos",
+            "apple-ios",
+            other_libc,
+        ] {
             assert!(!target_matches(&format!(
                 "{}-{other}",
                 std::env::consts::ARCH

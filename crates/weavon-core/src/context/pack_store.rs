@@ -1029,6 +1029,9 @@ mod tests {
         std::fs::create_dir_all(&real).unwrap();
         let link = dir.join("link");
         std::os::unix::fs::symlink(&real, &link).unwrap();
+        for target in [&link, &dir.join("link/")] {
+            assert!(FsPackStore::new(target).installed_names().is_err());
+        }
         let pack = data_pack("fonts", &[("a.txt", b"alpha")]);
         let index = verified_index(&index_json(1, &[("fonts", &pack)]));
         let error = install_pack(
@@ -1063,12 +1066,13 @@ mod tests {
                 let store = FsPackStore::new(format!("{}{suffix}", target.display()));
                 let refused = (
                     store.open_installed(&name("fonts")).is_err(),
+                    store.installed_names().is_err(),
                     store.remove_stale_tmp(&name("fonts")).is_err(),
                     store.write_tmp(&name("fonts"), &mut &b"WVPK"[..]).is_err(),
                 );
                 assert_eq!(
                     (refused, file_names(&real)),
-                    ((true, true, true), files.map(String::from).to_vec()),
+                    ((true, true, true, true), files.map(String::from).to_vec()),
                     "{}{suffix}",
                     target.display()
                 );
