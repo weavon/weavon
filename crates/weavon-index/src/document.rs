@@ -4,7 +4,6 @@ use std::ops::Range;
 use crate::error::IndexError;
 
 const MAX_PATH_BYTES: usize = 4096;
-const MAX_LOCATOR_BYTES: usize = 4096;
 
 /// The path of a document, relative to the root of its corpus.
 ///
@@ -90,12 +89,15 @@ impl BlockKind {
 pub struct BlockLocator(pub(crate) String);
 
 impl BlockLocator {
+    /// The length limit of a locator.
+    pub const MAX_BYTES: usize = 4096;
+
     /// Returns the locator `part` after a check of its form.
     ///
     /// # Errors
     ///
-    /// [`IndexError::InvalidLocator`] when the text is empty, longer than 4096
-    /// bytes, or holds `#` or a control character.
+    /// [`IndexError::InvalidLocator`] when the text is empty, longer than
+    /// [`Self::MAX_BYTES`], or holds `#` or a control character.
     pub fn new(part: impl Into<String>) -> Result<Self, IndexError> {
         let part = part.into();
         if is_locator(&part) {
@@ -139,7 +141,7 @@ pub fn address(path: &str, part: &str) -> String {
 
 pub(crate) fn is_locator(text: &str) -> bool {
     !text.is_empty()
-        && text.len() <= MAX_LOCATOR_BYTES
+        && text.len() <= BlockLocator::MAX_BYTES
         && !text.chars().any(|c| c == '#' || c.is_control())
 }
 

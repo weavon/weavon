@@ -5,7 +5,8 @@ use weavon::Result;
 use weavon::locator::{Cell, CellRange, ColNo, LocatorError, Part, RowNo, SheetName};
 use weavon_index::{BlockKind, BlockLocator, IndexLimits, TextBlock};
 
-const MAX_NAME_CHARS: usize = 1000;
+const MAX_NAME_BYTES: usize = BlockLocator::MAX_BYTES - "/XFD1048576:XFD1048576".len();
+const MAX_SUFFIX_BYTES: usize = 32;
 
 type Placed = (Cell, String);
 
@@ -22,14 +23,19 @@ pub(super) fn is_ods(name: &str) -> bool {
 
 pub(super) fn sheets(found: Vec<(String, Vec<Placed>)>) -> Result<Vec<Sheet>> {
     let mut used = HashSet::new();
+    let keeps_name: Vec<bool> = found
+        .iter()
+        .map(|(name, _)| is_address_name(name) && used.insert(name.clone()))
+        .collect();
     (1..)
-        .zip(found)
-        .map(|(number, (name, cells))| {
-            let mut name = sheet_name(&name, number)?;
-            while !used.insert(name.as_str().to_owned()) {
-                let other = weavon::ast::join_text!(name.as_str(), " (", number, ")");
-                name = SheetName::new(other).map_err(locator_error)?;
-            }
+        .zip(found.into_iter().zip(keeps_name))
+        .map(|(number, ((name, cells), keeps_name))| {
+            let name = if keeps_name {
+                name
+            } else {
+                free_name(&name, number, &mut used)
+            };
+            let name = SheetName::new(name).map_err(locator_error)?;
             Ok(Sheet { name, cells })
         })
         .collect()
@@ -37,21 +43,41 @@ pub(super) fn sheets(found: Vec<(String, Vec<Placed>)>) -> Result<Vec<Sheet>> {
 
 /// A program other than Excel can store a name with a character that an
 /// address cannot hold.
-fn sheet_name(name: &str, number: usize) -> Result<SheetName> {
-    let name: String = name
+fn is_address_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().all(is_address_char)
+        && name.chars().map(address_len).sum::<usize>() <= MAX_NAME_BYTES
+}
+
+fn is_address_char(c: char) -> bool {
+    !c.is_control() && !r"\/?*[]:".contains(c)
+}
+
+fn address_len(c: char) -> usize {
+    if matches!(c, '#' | '%') {
+        "%23".len()
+    } else {
+        c.len_utf8()
+    }
+}
+
+fn free_name(name: &str, number: usize, used: &mut HashSet<String>) -> String {
+    let mut bytes = 0;
+    let mut name: String = name
         .chars()
-        .take(MAX_NAME_CHARS)
-        .map(|c| {
-            if c.is_control() || r"\/?*[]:".contains(c) {
-                '_'
-            } else {
-                c
-            }
+        .map(|c| if is_address_char(c) { c } else { '_' })
+        .take_while(|&c| {
+            bytes += address_len(c);
+            bytes <= MAX_NAME_BYTES - MAX_SUFFIX_BYTES
         })
         .collect();
-    SheetName::new(name)
-        .or_else(|_| SheetName::new(weavon::ast::join_text!("Sheet", number)))
-        .map_err(locator_error)
+    if name.is_empty() {
+        name = weavon::ast::join_text!("Sheet", number);
+    }
+    while !used.insert(name.clone()) {
+        name = weavon::ast::join_text!(name.as_str(), " (", number, ")");
+    }
+    name
 }
 
 fn locator_error(error: LocatorError) -> weavon::Error {
@@ -183,7 +209,10 @@ fn table(sheet: &Sheet, cells: &[Placed], max_empty: usize) -> Result<Option<Tex
     };
     let (first, last) = (range.from().col.get(), range.to().col.get());
     let width = usize::from(last - first) + 1;
-    let empty = (by_row(cells).count() * width).saturating_sub(cells.len());
+    let empty = by_row(cells)
+        .count()
+        .saturating_mul(width)
+        .saturating_sub(cells.len());
     if empty > max_empty {
         return Err(crate::app_err_fmt(format_args!(
             "weavon read: {range} has {empty} empty cells between its texts, and the limit is {max_empty}. Read a smaller range."
