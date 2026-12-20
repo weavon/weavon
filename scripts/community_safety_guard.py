@@ -9,10 +9,8 @@ fails, and posts a notice in the same thread. The script prints one JSON line
 for each comment and never prints the comment text.
 
 A lure is a command that downloads code and runs it, or that decodes hidden
-code and runs it. The code can go through a pipe, a variable, a saved file or
-the inline code of an interpreter. A download from an official address
-(OFFICIAL) with no hidden part, for example the README install commands, is not
-a lure.
+code and runs it. A download from an official address (OFFICIAL) with no
+hidden part, for example the README install commands, is not a lure.
 
 Run `python3 scripts/community_safety_guard.py --scan < text.md` to print the
 rules that a text matches.
@@ -67,10 +65,6 @@ _SHELL = re.compile(
 _WRAPPER = re.compile(rf"(?:{_FOLDER}(?:sudo|doas|env|nohup|exec|command|busybox|xargs)|-[^\s|]+|\w+=[^\s|]*)\s+")
 _USER = re.compile(r"\w+\s+")
 
-# A scan reads these events from left to right. Each repeat is bounded or stops
-# at a character that starts the next event, and commands() leaves no run of
-# spaces, so a comment of the largest size that GitHub accepts cannot slow the
-# scan down and outlive the job.
 EVENTS = re.compile(
     "|".join(
         f"(?P<{name}>{pattern})"
@@ -142,7 +136,6 @@ def _is_official(place: str) -> bool:
 
 
 def runs_shell(text: str, at: int) -> bool:
-    """Whether the command at `at` is a shell, also behind words such as `sudo -u root`."""
     while not _SHELL.match(text, at):
         word = _WRAPPER.match(text, at)
         if not word:
@@ -161,14 +154,12 @@ _CODE_DECODER = re.compile(r"\b(?:b64decode|fromhex|unhexlify|atob|decode64|base
 _CODE_DOWNLOAD = re.compile(r"\b(?:urlopen|urlretrieve|requests\.\w+|fetch|https?\.get|uri\.open|file_get_contents|lwp::simple)\b")
 
 
-def inline_code(text: str, at: int) -> str:
-    """The quoted text at `at`, or the rest of the line when the quote does not close."""
+def text_to_quote_or_line_end(text: str, at: int) -> str:
     end = text.find(text[at], at + 1)
     return text[at + 1 : end] if end >= 0 else text[at + 1 :].partition("\n")[0]
 
 
 def runs_remote_code(code: str, source: Source | None) -> bool:
-    """Whether the inline code of an interpreter runs code from `source`, from an address or from encoded text."""
     if not _EVALUATION.search(code):
         return False
     places = _URL.findall(code)
@@ -188,14 +179,12 @@ class Statement:
     target: str | None = None
 
 
-# A saved download and an `iex` of a different name are at most this many lines apart.
-SAVED_LINES = 5
+MAX_LINES_FROM_SAVE_TO_IEX = 5
 
 _ARGUMENT_ENDS = {"newline", "separator", "pipe", "pipe_to_iex", "download"}
 
 
 def argument_ends(events: list[re.Match[str]], length: int) -> list[int]:
-    """For each event, the place where the argument of a download command at that event ends."""
     ends = []
     end = length
     for event in reversed(events):
@@ -242,13 +231,13 @@ def scan(text: str) -> list[str]:
         elif kind in {"iex_argument", "iex_saved"}:
             now = Statement(runs="iex")
             name = _NAME.match(text, event.end())
-            near = saved_line is not None and line - saved_line <= SAVED_LINES
+            near = saved_line is not None and line - saved_line <= MAX_LINES_FROM_SAVE_TO_IEX
             if kind == "iex_saved" and (near or name and name[0] in saved_names):
                 found["powershell-variable-exec"] = None
         elif kind == "call_string":
             now.runs = now.runs or "call"
         elif kind == "inline_code":
-            if runs_remote_code(inline_code(text, event.end()), now.source):
+            if runs_remote_code(text_to_quote_or_line_end(text, event.end()), now.source):
                 found["inline-code-exec"] = None
         elif kind == "download":
             now.source = source_of(text[event.end() : argument_end])
@@ -297,9 +286,7 @@ _OUTPUT_FILE = re.compile(
 _FILE_RUNNER = re.compile(
     rf"(?:.*/)?(?:{_SHELL_NAME}|{_INTERPRETER}|(?:powershell|pwsh|cmd)(?:\.exe)?|source|\.|iex|invoke-expression|chmod|start|start-process)"
 )
-# Words between a runner and the file that it runs.
 _RUNNER_ARGUMENT = re.compile(r"[-+/][a-z]+|[ugoa]*\+[rwx]+|[0-7]{3,4}|<|bypass|unrestricted|remotesigned|hidden|gc|get-content|cat|type")
-# Words before a program at the start of a statement.
 _BEFORE_PROGRAM = re.compile(r"sudo|doas|env|nohup|exec|command|then|and|run|execute|launch|[$>#*-]|\d+\.|-\S+|\w+=\S*")
 _PROGRAM_FILE = re.compile(
     r".*[/\\](?:[^./\\]+|\.+[^./\\]+)"
@@ -312,7 +299,6 @@ def _file_name(word: str) -> str:
 
 
 def run_files(statement: str) -> Iterator[str]:
-    """The names of the files that a statement can run, and of the files that it pipes to a shell."""
     piped: list[str] = []
     for command in statement.split("|"):
         words = [word for word in (word.strip("\"'(){},<") for word in command.split()) if word]
@@ -335,7 +321,6 @@ def run_files(statement: str) -> Iterator[str]:
 
 
 def scan_saved_files(text: str) -> list[str]:
-    """The rule name when a statement of a normalized text runs a file that an earlier statement downloads."""
     saved: set[str] = set()
     for statement in _STATEMENT_END.split(text):
         if saved and not saved.isdisjoint(run_files(statement)):
@@ -399,8 +384,8 @@ def rendered(text: str) -> str:
     """The text without the Markdown and HTML marks that GitHub does not show."""
     text = re.sub(r"<!--(?:.*?-->|.*)", "", text, flags=re.DOTALL)
     text = re.sub(r"</?[a-z][a-z0-9-]*(?:\s[^<>]*)?/?>", "", text, flags=re.IGNORECASE)
-    # GitHub shows a longer number as text, and int() refuses a number of more than 4300 digits.
-    text = re.sub(r"&(?=#(?:\d{8}|x[0-9a-f]{7}))", "&amp;", text, flags=re.IGNORECASE)
+    # GitHub shows a number of 9 or more digits as text, and int() refuses more than 4300 digits.
+    text = re.sub(r"&(?=#(?:\d{9}|x[0-9a-f]{9}))", "&amp;", text, flags=re.IGNORECASE)
     text = re.sub(r"\*\*|(?<=\S)[*_]+|[*_]+(?=\S)", "", html.unescape(text))
     return re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", text)
 
@@ -429,7 +414,6 @@ def commands(text: str) -> str:
 
 
 def lure_rules(text: str) -> list[str]:
-    """The names of the rules that a comment matches, as source text or as rendered text, with and without quotes."""
     text = split_tables(text.replace("\r\n", "\n"))
     shown = (text, rendered(text))
     readings = dict.fromkeys(map(commands, (*shown, *map(unquoted, shown))))

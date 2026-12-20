@@ -126,7 +126,6 @@ done
 
 nl=$(printf '\n_')
 nl=${nl%_}
-# Match a literal leading tilde from --dir, WEAVON_INSTALL_DIR or the default.
 # shellcheck disable=SC2088
 case "$install_dir" in
   *"$nl"*) fail "the install folder must not hold a line break." ;;
@@ -316,12 +315,10 @@ is_weavon_link() {
   esac
 }
 
-# Prints the folder $1 as the line that adds it to PATH in sh, bash and zsh.
 posix_path_line() {
   printf "export PATH=\"%s:\$PATH\"\\n" "$(printf '%s\n' "$1" | LC_ALL=C sed 's/[\\"$`]/\\&/g')"
 }
 
-# Prints the folder $1 as the line that adds it to PATH in fish.
 fish_path_line() {
   printf "fish_add_path '%s'\\n" "$(printf '%s\n' "$1" | LC_ALL=C sed "s/[\\\\']/\\\\&/g")"
 }

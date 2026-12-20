@@ -261,7 +261,7 @@ impl McpServer {
                 std::fs::hard_link(from, to)
             }),
             Destination::Source { expected } => {
-                self.replace(path, expected, &temporary, target, cx)
+                self.replace_if_unchanged(path, expected, &temporary, target, cx)
             }
         });
         if published.is_err() {
@@ -270,10 +270,7 @@ impl McpServer {
         published
     }
 
-    /// Renames `temporary` to the source file when the source still has the
-    /// SHA-256 `expected`. The lock makes the check and the rename one step
-    /// for each server that edits files in this folder.
-    fn replace(
+    fn replace_if_unchanged(
         &self,
         path: &str,
         expected: &Sha256Digest,

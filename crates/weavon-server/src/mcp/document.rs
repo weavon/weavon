@@ -293,8 +293,6 @@ impl McpServer {
     }
 }
 
-/// Returns the format of `from` after a check of its name and its extension
-/// changes.
 fn reader_format(from: &str) -> weavon::Result<Option<FormatId>> {
     let spec = formats::format_spec_with_mode(from, CompatMode::Native);
     if formats::reader_with_mode(&spec.name, CompatMode::Native).is_none() {

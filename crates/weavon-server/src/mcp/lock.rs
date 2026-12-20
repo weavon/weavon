@@ -1,6 +1,3 @@
-//! The lock of a folder, held from the last check of a file to its
-//! replacement.
-
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::Path;
@@ -30,8 +27,6 @@ pub(super) struct FolderLock {
 }
 
 impl FolderLock {
-    /// Waits for the lock until the deadline of `cx`. An error names the
-    /// file `shown`.
     pub(super) fn take(folder: &Path, shown: &str, cx: &Context) -> Result<Self, ToolError> {
         let mut pause = Duration::from_millis(1);
         loop {

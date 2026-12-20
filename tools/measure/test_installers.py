@@ -161,12 +161,8 @@ class InstallShTest(unittest.TestCase):
         self.server.close()
         shutil.rmtree(self.temp, ignore_errors=True)
 
-    def run_installer(self, *args, target=UNIX_TARGET, extra=None, piped=None, defaults=True):
-        """Runs install.sh, or pipes the text `piped` into sh as `curl | sh` does.
-
-        With `defaults`, the options name the fake release and the folder self.bin.
-        A value of None in `extra` removes the variable.
-        """
+    def run_installer(self, *args, target=UNIX_TARGET, extra=None, piped=None, set_version_and_dir=True):
+        """Runs install.sh, or pipes the text `piped` into sh as `curl | sh` does."""
         env = {
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
             "HOME": str(self.home),
@@ -179,7 +175,7 @@ class InstallShTest(unittest.TestCase):
         env.update(extra or {})
         env = {name: value for name, value in env.items() if value is not None}
         script = [str(INSTALL_SH)] if piped is None else ["-s", "--"]
-        options = ["--version", TAG, "--dir", str(self.bin)] if defaults else []
+        options = ["--version", TAG, "--dir", str(self.bin)] if set_version_and_dir else []
         return subprocess.run(["sh", *script, *options, *args],
                               env=env, capture_output=True, text=True, check=False, timeout=60,
                               input=piped)
@@ -394,7 +390,7 @@ class InstallShTest(unittest.TestCase):
         self.assertEqual(os.readlink(link), str(target))
         self.assertFalse(os.path.lexists(saved))
 
-    def run_with_wget(self, location, *args, base="https://example.org/download", kind="gnu", defaults=True):
+    def run_with_wget(self, location, *args, base="https://example.org/download", kind="gnu", set_version_and_dir=True):
         tools = self.temp / "tools"
         tools.mkdir(exist_ok=True)
         for name in INSTALLER_TOOLS_WITHOUT_DOWNLOADERS:
@@ -404,7 +400,7 @@ class InstallShTest(unittest.TestCase):
         (tools / "wget").write_text(FAKE_WGET)
         (tools / "wget").chmod(0o755)
         write_release(self.release, UNIX_TARGET)
-        return self.run_installer(*args, defaults=defaults, extra={
+        return self.run_installer(*args, set_version_and_dir=set_version_and_dir, extra={
             "PATH": str(tools), "WEAVON_RELEASE_BASE_URL": base, "WGET_ROOT": str(self.release / TAG),
             "WGET_LOCATION": location, "WGET_KIND": kind})
 
@@ -446,13 +442,13 @@ class InstallShTest(unittest.TestCase):
         for scheme, code in (("https", 0), ("http", 1)):
             with self.subTest(scheme=scheme):
                 result = self.run_with_wget(f"Location: {scheme}://example.org/releases/tag/{TAG}",
-                                            "--dir", str(self.bin), defaults=False)
+                                            "--dir", str(self.bin), set_version_and_dir=False)
                 self.assertEqual(result.returncode, code, result.stdout + result.stderr)
                 if code:
                     self.assertIn("could not find the latest release", result.stderr)
 
     def test_the_latest_release_of_a_relative_redirect(self):
-        result = self.run_with_wget(f"Location: tag/{TAG}", "--dir", str(self.bin), defaults=False)
+        result = self.run_with_wget(f"Location: tag/{TAG}", "--dir", str(self.bin), set_version_and_dir=False)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"installing weavon {TAG}", result.stdout)
 
@@ -468,14 +464,14 @@ class InstallShTest(unittest.TestCase):
         write_release(self.release, UNIX_TARGET)
         for folder in ("~", "~/", "~/bin", None):
             with self.subTest(folder=folder):
-                result = self.run_installer("--version", TAG, defaults=False,
+                result = self.run_installer("--version", TAG, set_version_and_dir=False,
                                             extra={"HOME": None, "WEAVON_INSTALL_DIR": folder})
                 self.assertEqual(result.returncode, 1, result.stdout)
                 self.assertIn("no install folder. Set HOME or use --dir DIR.", result.stderr)
                 self.assertEqual(self.server.server.paths, [])
         for folder in ("~", "~/bin", None):
             with self.subTest(folder=folder, home=True):
-                result = self.run_installer("--version", TAG, defaults=False, extra={"WEAVON_INSTALL_DIR": folder})
+                result = self.run_installer("--version", TAG, set_version_and_dir=False, extra={"WEAVON_INSTALL_DIR": folder})
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assert_weavon_runs(self.home / (folder or "~/.local/bin").lstrip("~/") / "weavon")
 
