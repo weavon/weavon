@@ -334,7 +334,7 @@ impl IndexBuilder {
             .into_iter()
             .map(|(term, tf)| (term.into_boxed_str(), tf))
             .collect();
-        terms.sort_cold_by(|a, b| a.0.cmp(&b.0));
+        terms.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         let max_entities = u64::from(limits.max_entities);
         let mut entities = Vec::new();
         for (index, block) in text.blocks.iter().enumerate() {
