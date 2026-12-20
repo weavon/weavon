@@ -30,6 +30,7 @@ mod node;
 mod report;
 pub use report::JsonMode;
 pub mod opts;
+mod pack_loader;
 pub mod settings;
 mod stderr;
 mod steps;
@@ -750,7 +751,20 @@ fn run_info(command: &cli::InfoCommand, program: &str, settings: &Settings) -> R
         .data_dir
         .clone()
         .unwrap_or_else(default_user_data_dir);
-    let bytes = info::run(command, program, &data_dir, settings.native.mode)?;
+    let mut bytes = info::run(command, program, &data_dir, settings.native.mode)?;
+    if matches!(command, cli::InfoCommand::ListInputFormats) && settings.native.mode.is_native() {
+        let (formats, refused) = pack_loader::plugin_formats();
+        if !formats.is_empty() {
+            bytes = info::with_names(&bytes, &formats);
+        }
+        for error in refused {
+            let _ = stderr::text(&weavon_data::concat3(
+                "[WARNING] ",
+                &error.to_string(),
+                "\n",
+            ));
+        }
+    }
     let bytes = if info::command_uses_native_eol(command, &bytes) {
         info::apply_native_eol(bytes, cfg!(windows))
     } else {

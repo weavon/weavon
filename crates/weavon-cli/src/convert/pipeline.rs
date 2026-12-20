@@ -438,8 +438,22 @@ fn resolve_formats<'a>(
         }),
         (Some(_), _) => return Err(Error::ShouldNeverHappen("Expected one input file.".into())),
     };
-    let from = match (&settings.from, &preloaded) {
-        (Some(from), _) => from.clone(),
+    let mut plugin = None;
+    if settings.from.is_none()
+        && mode.is_native()
+        && plugin::are_local_files(inputs)
+        && inputs
+            .iter()
+            .all(|path| weavon::formats::native_extension_format(path).is_none())
+    {
+        plugin = plugin::plugin_for_inputs(inputs)?;
+    }
+    let named = match &plugin {
+        Some(plugin) => Some(plugin.format().to_owned()),
+        None => settings.from.clone(),
+    };
+    let from = match (named, &preloaded) {
+        (Some(from), _) => from,
         (None, Some(input)) => {
             weavon::formats::native_input_format(&input.name, &input.bytes)?.to_owned()
         }
@@ -497,10 +511,22 @@ fn resolve_formats<'a>(
         .to
         .clone()
         .unwrap_or_else(|| guess_output_format(output, &mut *context));
-    let from_spec = input::format_spec_with_mode(&from, mode)?;
+    let mut from_spec = input::format_spec_with_mode(&from, mode)?;
+    if plugin.is_none() && mode.is_native() && settings.from.is_some() {
+        plugin = plugin::plugin_for_format(&from, &from_spec)?;
+    }
     // Pandoc loads a custom reader script before it checks the extensions.
     // The script gets the options of each read when it reads.
-    let (reader, reader_extensions) = InputReader::select(&from_spec, settings, data_dir, context)?;
+    let (reader, reader_extensions) = match plugin {
+        Some(plugin) => {
+            from_spec = weavon::FormatSpec {
+                name: plugin.format().into_text(),
+                changes: Vec::new(),
+            };
+            (InputReader::Plugin(plugin), weavon::Extensions::empty())
+        }
+        None => InputReader::select(&from_spec, settings, data_dir, context)?,
+    };
     let mut reader_options = reader_options(settings, reader_extensions, standalone);
     // The program applies `east_asian_line_breaks` after the reader; the
     // readers of Pandoc do not look at it.

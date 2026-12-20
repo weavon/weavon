@@ -13,6 +13,7 @@ mod office_fonts;
 mod output;
 mod pdf_output;
 mod pipeline;
+mod plugin;
 #[cfg(test)]
 mod resource_tests;
 mod resources;

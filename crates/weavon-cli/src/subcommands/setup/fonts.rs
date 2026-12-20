@@ -236,39 +236,41 @@ fn is_github_asset_url(url: &str) -> bool {
     })
 }
 
-/// Downloads a pack file with one request to its pinned URL. The request
-/// follows no redirect, so a server or a proxy cannot send it to another
-/// host. The one exception is a `github.com` URL, whose redirect to the
-/// release file host of GitHub gets one more request. The SHA-256 check of
-/// the caller makes the content safe. The fetch uses
-/// [`AddressPolicy::Any`], so `curl` uses the proxy of `HTTPS_PROXY` or
-/// `ALL_PROXY` and accepts the addresses of a fake-IP DNS proxy, for
-/// example `198.18.0.0/15`.
-fn download_pack(pack: &FontPackSpec, host: &mut dyn Host) -> CliResult<Vec<u8>> {
+/// Downloads a file with one request to `url`. The request follows no
+/// redirect, so a server or a proxy cannot send it to another host. The one
+/// exception is a `github.com` URL, whose redirect to the release file host
+/// of GitHub gets one more request. The fetch uses [`AddressPolicy::Any`],
+/// so `curl` uses the proxy of `HTTPS_PROXY` or `ALL_PROXY` and accepts the
+/// addresses of a fake-IP DNS proxy, for example `198.18.0.0/15`.
+pub(super) fn download(
+    url: &str,
+    what: &str,
+    max_bytes: u64,
+    host: &mut dyn Host,
+) -> Result<Vec<u8>> {
     let http_error = |message: String| Error::Http {
-        url: pack.url.into_text(),
+        url: url.into_text(),
         message: message.into_text(),
     };
     if !host.supports_single_hop_fetch() {
         return Err(http_error(weavon::ast::join_text!(
-            "cannot download font pack '",
-            pack.id,
-            "' without following redirects"
-        ))
-        .into());
+            "cannot download ",
+            what,
+            " without following redirects"
+        )));
     }
     let fetch = |host: &mut dyn Host, url: &str| {
         let request = FetchRequest {
-            max_bytes: MAX_FONT_PACK_BYTES,
+            max_bytes,
             addresses: AddressPolicy::Any,
             ..FetchRequest::new(url, &[])
         }
         .no_redirects();
         host.fetch(&request)
     };
-    let mut response = fetch(host, pack.url)?;
+    let mut response = fetch(host, url)?;
     if (300..400).contains(&response.status)
-        && pack.url.starts_with("https://github.com/")
+        && url.starts_with("https://github.com/")
         && let Some(target) = response
             .location
             .as_deref()
@@ -279,32 +281,32 @@ fn download_pack(pack: &FontPackSpec, host: &mut dyn Host) -> CliResult<Vec<u8>>
     }
     if (300..400).contains(&response.status) {
         return Err(http_error(format!(
-            "Refused HTTP {} redirect for font pack '{}' to {}",
+            "Refused HTTP {} redirect for {what} to {}",
             response.status,
-            pack.id,
             response.location.as_deref().unwrap_or("an unknown URL")
-        ))
-        .into());
+        )));
     }
     if !response.is_success() {
         return Err(http_error(weavon::ast::join_text!(
             "HTTP ",
             response.status,
-            " while downloading font pack '",
-            pack.id,
-            "'"
-        ))
-        .into());
+            " while downloading ",
+            what
+        )));
     }
-    if response.body.len() as u64 > MAX_FONT_PACK_BYTES {
+    if response.body.len() as u64 > max_bytes {
         return Err(http_error(weavon::ast::join_text!(
             "the response exceeds ",
-            MAX_FONT_PACK_BYTES,
+            max_bytes,
             " bytes"
-        ))
-        .into());
+        )));
     }
     Ok(response.body)
+}
+
+fn download_pack(pack: &FontPackSpec, host: &mut dyn Host) -> Result<Vec<u8>> {
+    let what = weavon_data::concat3("font pack '", pack.id, "'");
+    download(pack.url, &what, MAX_FONT_PACK_BYTES, host)
 }
 
 /// Reads the file of `pack` from `folder` (`--from DIR`), at most

@@ -116,6 +116,10 @@ pub(super) fn read_document(
             remove_east_asian_line_breaks(&mut parsed);
         }
         parsed
+    } else if let (Some(plugin), None, None) =
+        (reader.plugin_for_files(inputs), &preloaded, &envelope_facts)
+    {
+        plugin::read_files_with_plugin(plugin, inputs, settings, context)?
     } else if let Some(pc) = active_cache.filter(|_| {
         preloaded.is_none()
             && reader.is_builtin()

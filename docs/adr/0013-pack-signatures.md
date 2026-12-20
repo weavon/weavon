@@ -65,6 +65,19 @@ Today, on `origin/main`, the font packs of `weavon setup --fonts` have a pinned 
 10. A key change adds the new signing key to `keys`. Packs signed with the old key stay valid until the index revokes the old key. A revocation adds a `key_id` to `revoked_keys`, or a pack SHA-256 to `revoked_packs`. Weavon refuses a revoked key and a revoked pack when it installs a pack and when it loads an installed pack.
 11. A change of the root keys needs a new release of Weavon.
 
+#### Where the keys and the packs come from
+
+The constant `OFFICIAL_ROOT_KEYS` in `crates/weavon-cli/src/pack_loader.rs` is the list of rule 6. It is empty until the project makes its offline root key. A maintainer then adds the public key as 64 lowercase hexadecimal digits, and `OFFICIAL_PACK_URL` in `crates/weavon-cli/src/subcommands/setup/packs.rs` gets the `https` folder of the index. The release workflow signs packs with a signing key of the index, and never holds the root key.
+
+| Setting | Effect |
+| --- | --- |
+| `--root-key FILE` of `weavon setup` | Trusts only the root keys in `FILE` |
+| `WEAVON_PACK_ROOT_KEY` | Trusts only the root keys in the variable, for an install and for each load |
+| `WEAVON_PACK_PATH` | Names the pack folder |
+| `WEAVON_PACK_URL` | Names the `https` folder that holds `index.json` |
+
+An empty value or a value that is not a valid Ed25519 public key is an error. No setting stops a signature check. When no root key is trusted, Weavon refuses each pack.
+
 ### Install
 
 12. Weavon writes each download to a new file `NAME.wvpk.PID.COUNT.RANDOM.tmp` in the pack folder. The process ID `PID`, the counter `COUNT`, and the random number `RANDOM` make the name unique, so two installs never write to the same file. Weavon checks the download by rule 5 and against the size and the SHA-256 of the index. Then it renames the file to `NAME.wvpk` in one atomic step.

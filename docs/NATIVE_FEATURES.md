@@ -895,6 +895,8 @@ For other programs and single pages, Weavon starts `CMD` once per scan.
 
 Weavon reads the output as Pandoc JSON when it starts with `{`, as HTML when it starts with `<`, and as Markdown in all other cases. Output that is not Pandoc JSON also reads as Markdown. The headings, tables, and lists of the output stay headings, tables, and lists. Plain text reads as Markdown, so the plain text of Tesseract gives one paragraph for each block of lines. A form feed is a line end.
 
+`weavon setup ocr --from DIR` installs the signed OCR pack for this computer, and `weavon setup` then shows the command for `--ocr`. See [Signed plugins and the OCR pack](#signed-plugins-and-the-ocr-pack).
+
 When the program fails, exits with a code that is not 0, or writes no text, Weavon prints a warning and the page gives the warning `W_PDF_SCANNED_PAGE_NEEDS_OCR`. The other pages do not change. `--ocr-max-pages N` runs `CMD` on the first N scanned pages only, and each scanned page after them gives `W_PDF_SCANNED_PAGE_NEEDS_OCR`. `--timeout` is the time limit of the full command with each OCR run, and its default is 30 seconds.
 
 This adapter makes an image of the page with `pdftoppm` of Poppler and reads the image with Tesseract:
@@ -1045,6 +1047,30 @@ weavon lint paper.md --fail-on=error
 ### Sandboxed Lua filters
 
 In native mode with `--sandbox` (`weavon --sandbox`), Lua filters and custom scripts run in `Mode::Sandboxed` with bounded work steps (500 million), combined Lua and host memory (256 MiB), and a 30-second deadline. Scripts receive no host paths, no host environment variables (`os.getenv` returns `nil`), no `pandoc.system` host functions, no `debug` library, no `os.execute` or `io.popen`, and a fixed epoch clock (`os.time() == 0`). `PANDOC_WRITER_OPTIONS.variables.curdir` and `PANDOC_STATE.user_data_dir` are omitted, `PANDOC_STATE.resource_path` is `{ "." }`, and `PANDOC_SCRIPT_FILE`, error source names, `PANDOC_STATE.input_files`, `PANDOC_STATE.output_file`, `sourcefile`, `outputfile`, and `reference_doc` expose only file basenames. `io.open` can read only regular files explicitly passed as document inputs by their basename. Compatibility mode (`pandoc --sandbox`) matches Pandoc 3.14, which runs Lua filters outside the sandbox.
+
+## Signed plugins and the OCR pack
+
+A WebAssembly plugin adds input formats to Weavon, for example `eml` or `pages`. [`plugins/packs/`](../plugins/packs/README.md) has the plugins of this repository. The OCR pack holds [`weavon-ocr`](../plugins/ocr/README.md) and its models. Each pack is a signed `.wvpk` file ([ADR 0013](adr/0013-pack-signatures.md)).
+
+This version has no official pack address and no official root key. `DIR` must have `index.json`, `index.json.sig`, and the `.wvpk` files. `KEY` is the root public key that signed the index, as 64 lowercase hexadecimal digits.
+
+```sh
+export WEAVON_PACK_ROOT_KEY=KEY
+weavon setup plugin list --from DIR
+weavon setup plugin mail --from DIR
+weavon message.eml -o message.docx
+weavon -f eml message.bin -t markdown
+
+weavon setup ocr --from DIR
+weavon setup
+```
+
+`weavon setup --plugins mail` and `weavon setup --models ocr` do the same. Add `--undo` to remove a pack.
+
+- A built-in reader always comes first. Weavon asks the plugins only when no built-in reader has the format of `-f` or the file extension.
+- `weavon --list-input-formats` shows the formats of the plugins. `--compat=pandoc` never uses a plugin.
+- Weavon checks the index, the signature, and the hash of each file before each run of a plugin. It does not convert the input when a pack fails a check and no other plugin matches.
+- A plugin runs in a sandbox with limits for its instructions, memory, and output. It reads only the input file. `--sandbox` lowers the limits.
 
 ## Terminal output
 
