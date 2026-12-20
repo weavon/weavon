@@ -106,18 +106,23 @@ fn table_cells(table: &XmlElement, copies: &mut CopiesLeft, context: &Context) -
                 let count = repeat(element, "number-rows-repeated")
                     .min((RowNo::MAX + 1).saturating_sub(next_row));
                 let texts = row_texts(element, copies)?;
-                if !texts.is_empty() && count > 1 {
+                let rows = next_row..next_row + count;
+                next_row = rows.end;
+                if texts.is_empty() {
+                    continue;
+                }
+                if count > 1 {
                     let bytes = texts.iter().map(|(_, text)| text.len()).sum();
                     copies.take(count - 1, texts.len(), bytes)?;
                 }
-                for row in (next_row..next_row + count).filter_map(RowNo::new) {
+                for row in rows.filter_map(RowNo::new) {
+                    context.check_deadline()?;
                     let place = |(col, text): &(ColNo, String)| {
                         let cell = Cell { col: *col, row };
                         (cell, text.clone())
                     };
                     cells.extend(texts.iter().map(place));
                 }
-                next_row += count;
             }
             _ => {}
         }
@@ -181,17 +186,21 @@ fn cell_text(cell: &XmlElement) -> String {
             Some(XmlNode::Element(_)) => {}
         }
     }
-    let words: Vec<&str> = text.split_whitespace().collect();
-    if words.is_empty() && cell.child(TEXT, "p").is_none() {
-        return ["string-value", "date-value", "time-value", "value"]
-            .iter()
-            .find_map(|name| cell.attr(OFFICE, name))
-            .map(str::to_owned)
-            .or_else(|| {
-                cell.attr(OFFICE, "boolean-value")
-                    .map(str::to_ascii_uppercase)
-            })
-            .unwrap_or_default();
+    let shown = one_line(&text);
+    if !shown.is_empty() {
+        return shown;
     }
-    words.join(" ")
+    ["string-value", "date-value", "time-value", "value"]
+        .iter()
+        .find_map(|name| cell.attr(OFFICE, name))
+        .map(one_line)
+        .or_else(|| {
+            cell.attr(OFFICE, "boolean-value")
+                .map(str::to_ascii_uppercase)
+        })
+        .unwrap_or_default()
+}
+
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
