@@ -166,7 +166,8 @@ pub(crate) fn stale_records(root: &Path, declared: &str) -> Result<Vec<String>, 
         if RECORDS.iter().any(|(path, _)| *path == relative) {
             continue;
         }
-        if !UNSTAMPED_SPEC_FILES.contains(&relative.as_str()) {
+        let is_receipt = Path::new(&relative).parent() == Some(Path::new("spec/proof"));
+        if !is_receipt && !UNSTAMPED_SPEC_FILES.contains(&relative.as_str()) {
             stale.push(format!("{relative} (not a listed record or input)"));
             continue;
         }
