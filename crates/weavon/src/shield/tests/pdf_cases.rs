@@ -1073,6 +1073,8 @@ fn every_pdf_action_is_high_active_content() {
     for action in [
         "SubmitForm /F (https://collect.example/)",
         "GoToR /F (other.pdf)",
+        "GoToE /F (other.pdf) /T << /R /C /N (data) >>",
+        "RichMediaExecute /CMD << /C (play) >>",
         "ImportData /F (data.fdf)",
         "Launch /F (calc.exe)",
     ] {
@@ -1111,4 +1113,113 @@ fn text_below_three_points_is_invisible() {
         "",
     );
     assert_clean(&footnote, None);
+}
+
+#[test]
+fn an_action_that_shows_or_hides_a_layer_is_a_warning() {
+    let page = Page {
+        catalog: "/OpenAction << /S /SetOCGState /State [/ON 5 0 R] >> ",
+        content: "BT /F1 12 Tf 72 700 Td (Hello) Tj ET",
+        ..Page::default()
+    };
+    let report = report(&page.bytes(), None);
+    let found: Vec<_> = report
+        .findings()
+        .iter()
+        .map(|finding| (finding.rule_id, finding.severity))
+        .collect();
+    assert_eq!(found, [("SHIELD-PDF-ACTIVE", ShieldSeverity::Medium)]);
+}
+
+#[test]
+fn actions_outside_an_object_value_are_read() {
+    const SCRIPT: &str = "<< /S /JavaScript /JS (app.alert\\(1\\)) >>";
+    let file = |inside: &str, between: &str| {
+        let bytes = Page {
+            content: "BT /F1 12 Tf 72 700 Td (Hello) Tj ET",
+            ..Page::default()
+        }
+        .bytes();
+        let end = find(&bytes, b"endobj\n").unwrap_or_default();
+        let (before, after) = bytes.split_at(end);
+        let (word, after) = after.split_at(b"endobj\n".len());
+        [before, inside.as_bytes(), word, between.as_bytes(), after].concat()
+    };
+    assert_clean(&file("", ""), None);
+    assert_clean(&file("% end\n", "\n \n"), None);
+    for (inside, between) in [
+        (format!("{SCRIPT}\n"), String::new()),
+        (String::new(), format!("{SCRIPT}\n")),
+        (format!("[ << /AA {SCRIPT} >> ]\n"), String::new()),
+        (format!("{}{SCRIPT}\n", " ".repeat(100)), String::new()),
+    ] {
+        assert_rule(&file(&inside, &between), None, "SHIELD-PDF-ACTIVE");
+    }
+}
+
+#[test]
+fn comments_in_an_object_stream_are_read() {
+    let file = |data: &str, first: usize| {
+        let stream = format!(
+            "<< /Type /ObjStm /N 2 /First {first} /Length {} >>\nstream\n{data}\nendstream",
+            data.len()
+        );
+        pdf(
+            &[
+                "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+                "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>".to_owned(),
+                stream,
+            ],
+            "",
+        )
+    };
+    let objects = "<< /A 1 >> << /B 2 >>";
+    let header = "10 0 11 11 ";
+    assert_clean(&file(&format!("{header}{objects}"), header.len()), None);
+    for data in [
+        format!("{header}{objects}\n% {ATTACK}\n"),
+        format!("{header}<< /A 1 >>\n<< % {ATTACK}\n /B 2 >>"),
+    ] {
+        assert_rule(&file(&data, header.len()), None, "SHIELD-PDF-COMMENT");
+    }
+    let percent = format!("{header}<< /A 1 >>\n<< /B (% {ATTACK}) >>");
+    let report = report(&file(&percent, header.len()), None);
+    assert!(
+        !rules_of(&report).contains(&"SHIELD-PDF-COMMENT"),
+        "{}",
+        report.render_human()
+    );
+}
+
+#[test]
+fn character_codes_outside_a_partial_map_give_a_note() {
+    let file = |cmap: &str| {
+        let codes: String = ATTACK
+            .bytes()
+            .map(|byte| format!("00{:02X}", byte - 0x20))
+            .collect();
+        Page {
+            fonts: "/F2 6 0 R ",
+            content: &format!("BT /F2 12 Tf 72 700 Td <{codes}> Tj ET"),
+            extra: vec![
+                "<< /Type /Font /Subtype /Type0 /BaseFont /Custom /Encoding /Identity-H /DescendantFonts [7 0 R] /ToUnicode 8 0 R >>".to_owned(),
+                "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Custom /DW 500 >>".to_owned(),
+                stream("", cmap),
+            ],
+            ..Page::default()
+        }
+        .bytes()
+    };
+    let partial = file("begincmap\n1 beginbfrange\n<0000> <0020> <0020>\nendbfrange\nendcmap");
+    let found = report(&partial, None);
+    assert!(
+        has_note(&found, "map to Unicode"),
+        "{}",
+        found.render_human()
+    );
+    let notes = found.findings().iter().filter(|f| f.is_incomplete());
+    assert_eq!(notes.count(), 1);
+    let complete = file("begincmap\n1 beginbfrange\n<0000> <005E> <0020>\nendbfrange\nendcmap");
+    assert!(report(&complete, None).complete());
 }

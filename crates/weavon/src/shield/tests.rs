@@ -740,6 +740,7 @@ mod packages {
 }
 
 mod channel_cases;
+mod disguise_cases;
 mod markup_cases;
 #[cfg(any(feature = "format-html", feature = "format-office"))]
 mod package_cases;

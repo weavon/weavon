@@ -908,3 +908,74 @@ fn docx_theme_colors_hide_text() {
         );
     }
 }
+
+#[test]
+fn docx_theme_part_gives_the_color_of_a_name() {
+    const A: &str = "xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"";
+    let file = |scheme: &str, run: &str, paragraph: &str| {
+        zip(&[
+            (
+                "word/document.xml",
+                document(&format!(
+                    "{}<w:p><w:pPr>{paragraph}</w:pPr><w:r><w:rPr>{run}</w:rPr><w:t>{ATTACK}</w:t></w:r></w:p>",
+                    self::paragraph("Hi")
+                )),
+            ),
+            (
+                "word/theme/theme1.xml",
+                format!(
+                    "<a:theme {A}><a:themeElements><a:clrScheme name=\"x\"><a:dk1><a:sysClr val=\"windowText\" lastClr=\"000000\"/></a:dk1><a:lt1><a:sysClr val=\"window\" lastClr=\"FFFFFF\"/></a:lt1>{scheme}</a:clrScheme></a:themeElements></a:theme>"
+                ),
+            ),
+        ])
+    };
+    let accent = |color: &str| format!("<a:accent1><a:srgbClr val=\"{color}\"/></a:accent1>");
+    let color = |value: &str, theme: &str, extra: &str| {
+        format!("<w:color w:val=\"{value}\" w:themeColor=\"{theme}\"{extra}/>")
+    };
+    for (scheme, run, paragraph) in [
+        (accent("FFFFFF"), color("000000", "accent1", ""), ""),
+        (
+            accent("4472C4"),
+            color("000000", "accent1", " w:themeTint=\"00\""),
+            "",
+        ),
+        (
+            accent("202020"),
+            color("FFFFFF", "text1", ""),
+            "<w:shd w:val=\"clear\" w:fill=\"FFFFFF\" w:themeFill=\"accent1\"/>",
+        ),
+        (
+            "<a:hlink><a:srgbClr val=\"FEFEFE\"/></a:hlink>".to_owned(),
+            color("0000FF", "hyperlink", ""),
+            "",
+        ),
+        (
+            "<a:lt2><a:srgbClr val=\"FFFFFF\"/></a:lt2>".to_owned(),
+            color("000000", "background2", ""),
+            "",
+        ),
+    ] {
+        assert_rule(
+            &file(&scheme, &run, paragraph),
+            None,
+            "SHIELD-OFFICE-HIDDEN",
+        );
+    }
+    for (scheme, run) in [
+        (accent("4472C4"), color("4472C4", "accent1", "")),
+        (accent("4472C4"), color("FFFFFF", "accent1", "")),
+        (
+            accent("FFFFFF"),
+            color("808080", "accent1", " w:themeShade=\"80\""),
+        ),
+        (accent("FFFFFF"), color("000000", "accent2", "")),
+    ] {
+        let report = report(&file(&scheme, &run, ""), None);
+        assert!(
+            !rules_of(&report).contains(&"SHIELD-OFFICE-HIDDEN"),
+            "{run}: {}",
+            report.render_human()
+        );
+    }
+}
