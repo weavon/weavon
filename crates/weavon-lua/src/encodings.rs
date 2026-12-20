@@ -747,7 +747,40 @@ pub(crate) fn encode_legacy(
 
 #[cfg(test)]
 mod tests {
-    use super::{ErrorMode, LegacyKind, decode_legacy, encode_legacy};
+    use super::{ErrorMode, LegacyKind, SINGLE_BYTE_COUNT, decode_legacy, encode_legacy};
+
+    const SHA256_OF_ALL_CONVERSIONS: &str =
+        "8b8933458bc097f80dc1c8e47882e347ea2e7b7fa03220f2eeb2e59264d3dd4e";
+
+    #[test]
+    fn each_byte_pair_and_each_character_converts_as_in_the_standard_tables() {
+        use LegacyKind::{Big5, Cp949, EucJp, EucKr, Gb2312, Gb18030, Gbk, ShiftJis};
+        let mut results = String::new();
+        let single = (0..SINGLE_BYTE_COUNT).map(LegacyKind::SingleByte);
+        for kind in single.chain([
+            ShiftJis, EucJp, Gb2312, Gbk, Gb18030, Big5, EucKr, Cp949,
+        ]) {
+            for lead in 0x80..=0xFF {
+                let trails = if matches!(kind, LegacyKind::SingleByte(_)) {
+                    0x41..=0x41
+                } else {
+                    0x00..=0xFF
+                };
+                for trail in trails {
+                    let decoded = decode_legacy(kind, ErrorMode::Strict, &[lead, trail]);
+                    results.push_str(&format!("{decoded:?}\n"));
+                }
+            }
+            for c in (0x80..=0xFFFF).filter_map(char::from_u32) {
+                let encoded = encode_legacy(kind, ErrorMode::Strict, c.encode_utf8(&mut [0; 4]));
+                results.push_str(&format!("{encoded:?}\n"));
+            }
+        }
+        assert_eq!(
+            weavon_core::shared::sha256_hex(results.as_bytes()),
+            SHA256_OF_ALL_CONVERSIONS
+        );
+    }
 
     #[test]
     fn first_and_last_jis_cells_keep_their_byte_positions() {
