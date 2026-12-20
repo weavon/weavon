@@ -43,6 +43,81 @@ pub(super) fn transform_area(matrix: Matrix, area: Area) -> Area {
         })
 }
 
+pub(super) fn intersect(first: Area, second: Area) -> Area {
+    [
+        first[0].max(second[0]),
+        first[1].max(second[1]),
+        first[2].min(second[2]),
+        first[3].min(second[3]),
+    ]
+}
+
+/// Tells if `area` is too narrow to show text or to hide text.
+pub(super) fn is_thin(area: Area) -> bool {
+    area[2] - area[0] < 0.5 || area[3] - area[1] < 0.5
+}
+
+/// A path as the box around its points. The box of a path such as a diagonal
+/// line is large, but the path itself has no area.
+#[derive(Clone, Copy)]
+pub(super) struct Path {
+    area: Area,
+    first: (f64, f64),
+    last: (f64, f64),
+    /// Two times the area of the finished subpaths, and the signed sum of
+    /// the subpath that is open.
+    finished: f64,
+    open: f64,
+}
+
+impl Path {
+    pub(super) fn start((x, y): (f64, f64)) -> Self {
+        Path {
+            area: [x, y, x, y],
+            first: (x, y),
+            last: (x, y),
+            finished: 0.0,
+            open: 0.0,
+        }
+    }
+
+    pub(super) fn move_to(&mut self, point: (f64, f64)) {
+        self.finished = self.twice_the_area();
+        self.open = 0.0;
+        self.grow(point);
+        self.first = point;
+        self.last = point;
+    }
+
+    pub(super) fn line_to(&mut self, point: (f64, f64)) {
+        self.open += self.cross(self.last, point);
+        self.grow(point);
+        self.last = point;
+    }
+
+    fn grow(&mut self, (x, y): (f64, f64)) {
+        let [x1, y1, x2, y2] = self.area;
+        self.area = [x1.min(x), y1.min(y), x2.max(x), y2.max(y)];
+    }
+
+    fn cross(&self, from: (f64, f64), to: (f64, f64)) -> f64 {
+        let (x, y) = self.first;
+        (from.0 - x) * (to.1 - y) - (to.0 - x) * (from.1 - y)
+    }
+
+    fn twice_the_area(&self) -> f64 {
+        self.finished + self.open.abs()
+    }
+
+    /// Returns the box of the path, or `None` when the path is thin.
+    pub(super) fn area(&self) -> Option<Area> {
+        let [x1, y1, x2, y2] = self.area;
+        let length = (x2 - x1).hypot(y2 - y1);
+        let thin = is_thin(self.area) || self.twice_the_area() / 2.0 < 0.5 * length;
+        (!thin).then_some(self.area)
+    }
+}
+
 /// Returns five points at equal steps from `start` to `end`.
 pub(super) fn samples(start: (f64, f64), end: (f64, f64)) -> [(f64, f64); 5] {
     [0.0, 0.25, 0.5, 0.75, 1.0].map(|t| {

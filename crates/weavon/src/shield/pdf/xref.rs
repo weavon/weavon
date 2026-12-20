@@ -78,8 +78,7 @@ fn last_startxref(document: &Document<'_>) -> Option<(usize, usize)> {
             continue;
         }
         let mut lexer = Lexer::new(document.bytes, at, 4);
-        if let Some(Token::Object(Object::Number(value))) = lexer.token()
-            && let Some(offset) = whole(value)
+        if let Some(offset) = lexer.next_number()
             && offset < document.bytes.len()
         {
             last = Some((found, offset));
@@ -174,15 +173,11 @@ fn read_table(
     true
 }
 
-fn object_number(lexer: &mut Lexer<'_>) -> Option<f64> {
-    match (lexer.token(), lexer.token(), lexer.token()) {
-        (
-            Some(Token::Object(Object::Number(number))),
-            Some(Token::Object(Object::Number(_))),
-            Some(Token::Keyword("obj")),
-        ) => Some(number),
-        _ => None,
-    }
+/// Reads the header `N G obj` of an object.
+fn object_number(lexer: &mut Lexer<'_>) -> Option<usize> {
+    let first = lexer.next_number()?;
+    lexer.next_number()?;
+    (lexer.next_word() == b"obj").then_some(first)
 }
 
 fn read_stream(
@@ -334,24 +329,31 @@ pub(super) fn apply(document: &mut Document<'_>, sink: &mut Sink<'_>, direct_rep
         let already = by_offset
             .get(&off)
             .is_some_and(|&idx| document.revisions.at(idx).number as usize == number);
-        if already || document.revisions.len() >= max_objects {
+        if already {
             continue;
         }
-        let mut lexer = Lexer::new(document.bytes, off, document.max_depth);
-        if object_number(&mut lexer).and_then(whole) == Some(number)
-            && let Ok(num_u32) = u32::try_from(number)
-            && let Some(object) = lexer.object()
-        {
-            document.too_deep |= lexer.too_deep;
-            let idx = document.revisions.len();
-            document.revisions.push(Revision {
-                number: num_u32,
-                offset: off,
-                source_stm: None,
-                object,
-            });
-            by_offset.insert(off, idx);
+        if document.room.full {
+            break;
         }
+        let mut lexer = document.room.lexer(document.bytes, off, document.max_depth);
+        let object = (object_number(&mut lexer) == Some(number))
+            .then(|| lexer.object())
+            .flatten();
+        document.room.settle_read(&lexer, off);
+        let (Ok(num_u32), Some(object)) = (u32::try_from(number), object) else {
+            continue;
+        };
+        if document.revisions.len() >= max_objects {
+            document.room.full = true;
+            break;
+        }
+        by_offset.insert(off, document.revisions.len());
+        document.revisions.push(Revision {
+            number: num_u32,
+            offset: off,
+            source_stm: None,
+            object,
+        });
     }
     document.current.clear();
     document.older.clear();

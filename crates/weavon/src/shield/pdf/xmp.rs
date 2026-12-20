@@ -169,11 +169,9 @@ pub(super) fn text(sink: &Sink<'_>, xml: &str) -> String {
         {
             let mut out = String::new();
             let attributes = |element: &XmlElement, out: &mut String| {
-                for (name, value) in &element.attrs {
-                    if name.local.as_str() != "about" {
-                        out.push_str(value);
-                        out.push('\n');
-                    }
+                for (_, value) in &element.attrs {
+                    out.push_str(value);
+                    out.push('\n');
                 }
             };
             attributes(&document.root, &mut out);

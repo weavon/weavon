@@ -112,24 +112,19 @@ fn family(name: &str) -> Option<Space> {
     })
 }
 
-/// Reads the color space that an operator `cs` or `CS` names.
+/// Reads the color space that an operator `cs` or `CS` names. Returns `None`
+/// when the resources do not have the name.
 pub(super) fn read(
     document: &Document<'_>,
     sink: &mut Sink<'_>,
     site: &Site,
     resources: Option<&Dict>,
     name: &str,
-) -> Space {
-    if let Some(space) = family(name) {
-        return space;
-    }
-    let Some(object) = resources
-        .and_then(|resources| document.resolve_dict(get(resources, "ColorSpace")))
-        .and_then(|group| get(group, name))
-    else {
-        return Space::Other;
-    };
-    parse(document, sink, site, object)
+) -> Option<Space> {
+    family(name).or_else(|| {
+        let spaces = document.resolve_dict(get(resources?, "ColorSpace"))?;
+        Some(parse(document, sink, site, get(spaces, name)?))
+    })
 }
 
 fn base(document: &Document<'_>, object: &Object) -> Option<Base> {

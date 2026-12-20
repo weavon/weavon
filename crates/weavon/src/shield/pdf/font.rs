@@ -175,9 +175,9 @@ pub(super) fn load(
                 entries.full |= !cmap(&data, &mut font.map, &mut room);
             }
         }
-        _ if composite && !unicode_codes => font.readable = false,
         _ => {}
     }
+    font.readable = !composite || unicode_codes || !font.map.is_empty();
     entries.used += font.map.len();
     entries.text += text - room.text;
     entries.report(sink, site);
@@ -410,7 +410,7 @@ fn cmap(data: &[u8], map: &mut HashMap<u32, String>, room: &mut Room) -> bool {
             _ => {}
         }
     }
-    complete && lexer.items_left > 0
+    complete && !lexer.full
 }
 
 pub(super) fn utf16(bytes: &[u8]) -> String {

@@ -19,6 +19,8 @@ messages! {
     ObjectDepth = "The arrays or dictionaries of the PDF nest deeper than the limit, so the scan did not read the deepest ones.";
     Predictor = "The stream uses a predictor that the scan does not decode.";
     StreamLimit = "The decoded streams reached the limit of the scan, so the scan did not read the rest.";
+    PdfLimit = "The PDF has more values, comments or drawing operations than the limit, so the scan did not read the rest.";
+    ObjectStreamOffset = "The PDF object stream has more than one object at one offset, so the scan read only one of them.";
     ActiveLink = "A link of the PDF runs code when a reader opens it.";
     UnreadAttachment = "The PDF has an attached file that the scan cannot read.";
     PageDepth = "The page tree nests deeper than the limit, so the scan did not read the deepest pages.";

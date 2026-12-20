@@ -2,8 +2,10 @@ mod content;
 mod filter;
 mod font;
 mod geometry;
+mod image;
 mod layers;
 mod lex;
+mod room;
 mod space;
 mod state;
 mod xmp;
@@ -11,12 +13,12 @@ mod xref;
 
 use crate::shield::tables::Message;
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, hash_map::Entry};
 use std::rc::Rc;
 use weavon_ast::{SortCold as _, slicing::SliceExt as _};
 
 use lex::{
-    Comment, Dict, Lexer, Object, binary_comment_offset, get, is_version, object_header,
+    Comment, Dict, Lexer, Object, Token, binary_comment_offset, get, is_version, object_header,
     text_string,
 };
 
@@ -30,6 +32,12 @@ const ANNOTATION_NO_VIEW: usize = 32;
 
 /// The most form XObjects that all the pages of one document may draw.
 const MAX_DOCUMENT_FORMS: usize = 1 << 16;
+
+/// The most values and comments that the objects of one document may hold.
+const MAX_DOCUMENT_ITEMS: usize = 1 << 20;
+
+/// The limit counts an object of an object stream as this many values.
+const OBJECT_ITEMS: usize = 4;
 
 fn object_site(number: u32) -> Site {
     Site::part(weavon_ast::join_text!("obj ", number))
@@ -110,9 +118,12 @@ struct Document<'a> {
     trailers: Vec<(usize, Dict)>,
     comments: Vec<Comment<'a>>,
     max_depth: usize,
-    too_deep: bool,
+    room: room::Room,
     max_stream: u64,
     budget: Cell<u64>,
+    /// The bytes of images that the scan can still compare.
+    image_budget: Cell<u64>,
+    blank_images: RefCell<HashMap<u32, bool>>,
     fonts: RefCell<Cache<Rc<font::Font>>>,
     entries: RefCell<font::Entries>,
     forms_left: Cell<usize>,
@@ -177,9 +188,15 @@ impl<'a> Document<'a> {
             trailers: Vec::new(),
             comments: Vec::new(),
             max_depth: limits.max_nesting_depth,
-            too_deep: false,
+            room: room::Room {
+                items_left: MAX_DOCUMENT_ITEMS,
+                too_deep: false,
+                full: false,
+            },
             max_stream: limits.max_resource_size,
             budget: Cell::new(limits.max_archive_size),
+            image_budget: Cell::new(image::MAX_IMAGE_BYTES),
+            blank_images: RefCell::default(),
             older: Vec::new(),
             fonts: RefCell::default(),
             entries: RefCell::default(),
@@ -213,13 +230,13 @@ impl<'a> Document<'a> {
                 );
                 break;
             }
-            let mut lexer = Lexer::new(bytes, at, document.max_depth);
+            let mut lexer = document.room.lexer(bytes, at, document.max_depth);
             let object = lexer.object().unwrap_or(Object::Null);
             let end = find_from(bytes, lexer.at, b"endobj")
                 .filter(|&end| end <= lexer.at + 64)
                 .map_or(lexer.at, |end| end + 6);
+            document.room.settle(&lexer);
             document.comments.append(&mut lexer.comments);
-            document.too_deep |= lexer.too_deep;
             document.ranges.push((start, end));
             document.revisions.push(Revision {
                 number,
@@ -263,8 +280,11 @@ impl<'a> Document<'a> {
         document.object_streams(sink);
         xref::apply(&mut document, sink, direct_replacements);
         document.layers = layers::Layers::read(&document);
-        if document.too_deep {
+        if document.room.too_deep {
             sink.note(&Site::default(), Message::ObjectDepth);
+        }
+        if document.room.full {
+            sink.note(&Site::default(), Message::PdfLimit);
         }
         Some(document)
     }
@@ -314,11 +334,14 @@ impl<'a> Document<'a> {
             if !outside.contains(self.bytes, found) {
                 continue;
             }
-            let mut lexer = Lexer::new(self.bytes, at, self.max_depth);
+            if self.room.full {
+                break;
+            }
+            let mut lexer = self.room.lexer(self.bytes, at, self.max_depth);
             if let Some(Object::Dict(dict)) = lexer.object() {
                 self.trailers.push((found, dict));
             }
-            self.too_deep |= lexer.too_deep;
+            self.room.settle_read(&lexer, at);
         }
     }
 
@@ -346,7 +369,8 @@ impl<'a> Document<'a> {
 
     /// Reads the objects of each object stream. A later copy of an object
     /// in the file replaces an earlier one, as an incremental update does
-    /// (ISO 32000-1, clause 7.5.6).
+    /// (ISO 32000-1, clause 7.5.6). An object at the offset of an earlier one
+    /// is a reference to that one.
     fn object_streams(&mut self, sink: &mut Sink<'_>) {
         let direct = self.revisions.len();
         for i in 0..self.order.len() {
@@ -372,9 +396,13 @@ impl<'a> Document<'a> {
                 continue;
             };
             let mut header = Lexer::new(&data, 0, self.max_depth);
+            let mut offsets = HashMap::new();
+            let mut repeated = false;
             for _ in 0..count.min(data.len()) {
-                let (Some(Object::Number(number)), Some(Object::Number(offset))) =
-                    (header.object(), header.object())
+                let (
+                    Some(Token::Object(Object::Number(number))),
+                    Some(Token::Object(Object::Number(offset))),
+                ) = (header.token(), header.token())
                 else {
                     break;
                 };
@@ -384,9 +412,25 @@ impl<'a> Document<'a> {
                 ) else {
                     continue;
                 };
-                let mut lexer = Lexer::new(&data, first.saturating_add(offset), self.max_depth);
-                let object = lexer.object();
-                self.too_deep |= lexer.too_deep;
+                self.room.take(OBJECT_ITEMS);
+                if self.room.full {
+                    break;
+                }
+                let object = match offsets.entry(offset) {
+                    Entry::Vacant(entry) => {
+                        entry.insert(inner);
+                        let start = first.saturating_add(offset);
+                        let mut lexer = self.room.lexer(&data, start, self.max_depth);
+                        let object = lexer.object();
+                        self.room.settle_read(&lexer, start);
+                        object
+                    }
+                    Entry::Occupied(entry) => {
+                        repeated = true;
+                        let same = *entry.get();
+                        (same != inner).then_some(Object::Ref(same))
+                    }
+                };
                 if let Some(object) = object
                     && self
                         .current
@@ -402,7 +446,10 @@ impl<'a> Document<'a> {
                     self.index_object(self.revisions.len() - 1);
                 }
             }
-            self.too_deep |= header.too_deep;
+            self.room.too_deep |= header.too_deep;
+            if repeated {
+                sink.note(&site, Message::ObjectStreamOffset);
+            }
         }
         if self.revisions.len() != direct {
             self.order_objects();
@@ -705,6 +752,7 @@ impl<'a> Document<'a> {
             }
         };
         read(&self.comments);
+        let mut full = false;
         let mut start = 0;
         for &(end, next) in self
             .ranges
@@ -723,7 +771,11 @@ impl<'a> Document<'a> {
                 }
             }
             read(&lexer.comments);
+            full |= lexer.full;
             start = next;
+        }
+        if full && !self.room.full {
+            sink.note(&site, Message::PdfLimit);
         }
     }
 

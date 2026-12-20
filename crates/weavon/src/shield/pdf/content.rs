@@ -12,10 +12,10 @@ use crate::shield::{Sink, Site};
 
 use super::font::{self, Font};
 use super::geometry::{
-    Area, IDENTITY, Matrix, apply, contains, mostly_inside, mostly_outside, multiply, samples,
-    transform_area,
+    Area, IDENTITY, Matrix, Path, apply, contains, intersect, is_thin, mostly_inside,
+    mostly_outside, multiply, samples, transform_area,
 };
-use super::lex::{Dict, Lexer, Object, Token, get};
+use super::lex::{Dict, Lexer, MAX_ITEMS, Object, Token, get};
 use super::space::{self, Base, Space};
 use super::state::{BlendMode, Graphics, Paint};
 use super::{Document, Page, check, text_string};
@@ -28,12 +28,19 @@ const RENDER_CLIP: u8 = 7;
 /// each text run and the paint over it.
 const AREA_CHECKS: usize = 1 << 24;
 
+/// The most paints, text runs, comments and replacement texts that one page
+/// keeps. A long text counts as more than one.
+const MAX_PAGE_ITEMS: usize = 1 << 19;
+
 /// The most form XObjects that one page may draw.
 const MAX_PAGE_FORMS: usize = 1 << 10;
 
 /// The smallest image, in pixels on each side, that can be the picture of a
 /// scanned page.
 pub(super) const MIN_SCAN_PIXELS: f64 = 32.0;
+
+/// The smallest height, in pixels, of readable text in an image.
+const MIN_TEXT_PIXELS: f64 = 4.0;
 
 /// A run of visible text.
 struct Run {
@@ -93,12 +100,13 @@ struct Interpreter<'d, 'a, 's, 'o> {
     /// and whether the advance of that run is an estimate.
     last_end: Option<(Matrix, bool)>,
     paints: Vec<(Area, Paint)>,
-    path: Option<Area>,
+    path: Option<Path>,
     plain: Rc<Font>,
     hidden: bool,
     forms: Vec<u32>,
     forms_drawn: usize,
     checks: usize,
+    items_left: usize,
     noted: Notes,
 }
 
@@ -108,6 +116,7 @@ struct Notes {
     checks: bool,
     forms: bool,
     nesting: bool,
+    items: bool,
 }
 
 pub(super) fn page(document: &Document<'_>, sink: &mut Sink<'_>, page: &Page<'_>, site: &Site) {
@@ -127,7 +136,14 @@ pub(super) fn page(document: &Document<'_>, sink: &mut Sink<'_>, page: &Page<'_>
     let mut data = Vec::new();
     for stream in streams {
         if let Some(decoded) = document.stream_data(sink, stream, site) {
-            data.extend_from_slice(&decoded);
+            if data.is_empty() {
+                data = decoded;
+            } else if (data.len() + decoded.len()) as u64 > document.max_stream {
+                sink.note(site, super::Message::StreamLimit);
+                break;
+            } else {
+                data.extend_from_slice(&decoded);
+            }
             data.push(b'\n');
         } else if !matches!(document.resolve(stream), Object::Stream(..)) {
             missing = true;
@@ -162,12 +178,13 @@ fn form<'d, 'a, 's, 'o>(
     site: &'s Site,
 ) -> Option<Interpreter<'d, 'a, 's, 'o>> {
     let data = document.stream_data(sink, form, site)?;
-    let resources = form
-        .dict()
+    let dict = document.resolve(form).dict();
+    let resources = dict
         .and_then(|dict| document.resolve_dict(get(dict, "Resources")))
         .or(resources);
     let area = [f64::MIN, f64::MIN, f64::MAX, f64::MAX];
     let mut interpreter = Interpreter::new(document, sink, site, area);
+    interpreter.state.clip = dict.and_then(|dict| document.rect(dict, "BBox"));
     interpreter.run(&data, resources, 0);
     Some(interpreter)
 }
@@ -221,6 +238,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             forms: Vec::new(),
             forms_drawn: 0,
             checks: AREA_CHECKS,
+            items_left: MAX_PAGE_ITEMS,
             noted: Notes::default(),
         }
     }
@@ -250,6 +268,8 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
                         self.operator(operator, &operands, &mut scope, depth);
                     }
                     operands.clear();
+                    self.read_comments(&mut lexer);
+                    lexer.items_left = MAX_ITEMS;
                 }
             }
         }
@@ -258,12 +278,44 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             self.noted.nesting = true;
             self.sink.note(self.site, super::Message::ContentDepth);
         }
-        self.text.comments.extend(
-            lexer
-                .comments
-                .iter()
-                .map(|(_, comment)| String::from_utf8_lossy(comment).into_owned()),
-        );
+        self.read_comments(&mut lexer);
+        if lexer.full {
+            self.note_items();
+        }
+    }
+
+    fn read_comments(&mut self, lexer: &mut Lexer<'_>) {
+        for (_, comment) in lexer.comments.drain(..) {
+            if self.keep(comment.len()) {
+                let comment = String::from_utf8_lossy(comment).into_owned();
+                self.text.comments.push(comment);
+            }
+        }
+    }
+
+    fn note_items(&mut self) {
+        if !self.noted.items {
+            self.noted.items = true;
+            self.sink.note(self.site, super::Message::PdfLimit);
+        }
+    }
+
+    /// Tells if the page can keep one more item with `bytes` bytes of text.
+    fn keep(&mut self, bytes: usize) -> bool {
+        let left = self.items_left.checked_sub(1 + bytes / 32);
+        if left.is_none() {
+            self.note_items();
+        }
+        self.items_left = left.unwrap_or(0);
+        left.is_some()
+    }
+
+    /// Adds a paint over the part of `area` that the clip path shows.
+    fn paint(&mut self, area: Area, paint: Paint) {
+        let area = self.state.clip.map_or(area, |clip| intersect(clip, area));
+        if !self.hidden && !is_thin(area) && self.keep(0) {
+            self.paints.push((area, paint));
+        }
     }
 
     /// Spends `checked` area tests. When `stopped` is true, the budget ran
@@ -282,6 +334,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
     fn under(&mut self, point: (f64, f64)) -> (Option<Paint>, Option<Rgb>) {
         let mut top = None;
         let mut background = Some(Rgb::WHITE);
+        let mut layers = Vec::new();
         let mut checked = 0;
         let mut done = false;
         for &(area, paint) in self.paints.iter().rev().take(self.checks) {
@@ -292,11 +345,12 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             top.get_or_insert(paint);
             match paint {
                 Paint::Image { .. } => {}
-                Paint::Color(color) => {
-                    background = Some(color);
+                Paint::Color(color, BlendMode::Normal) if paint.covers() => {
+                    background = Some(color.with_alpha(1.0));
                     done = true;
                     break;
                 }
+                Paint::Color(color, mode) => layers.push((color, mode)),
                 Paint::Unknown => {
                     background = None;
                     done = true;
@@ -305,6 +359,12 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             }
         }
         self.spend(checked, !done && checked < self.paints.len());
+        for (color, mode) in layers.into_iter().rev() {
+            background = background.map(|under| {
+                let blended = mode.blend(under, color);
+                blended.with_alpha(color.alpha).over(under)
+            });
+        }
         (top, background)
     }
 
@@ -345,14 +405,20 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         self.text.visible.push_str(visible.get(at..).unwrap_or(""));
     }
 
-    fn draw_image(&mut self, width: Option<f64>, height: Option<f64>) {
+    /// Draws the image object `number` with its size in pixels. An image that
+    /// cannot be the picture of a page has no density.
+    fn draw_image(&mut self, number: u32, pixels: Option<(f64, f64)>) {
         let area = transform_area(self.state.ctm, [0.0, 0.0, 1.0, 1.0]);
-        let pixels = |value: Option<f64>| value.is_some_and(|value| value >= MIN_SCAN_PIXELS);
-        let scan = pixels(width)
-            && pixels(height)
-            && area[2] - area[0] >= MIN_SCAN_PIXELS / 2.0
-            && area[3] - area[1] >= MIN_SCAN_PIXELS / 2.0;
-        self.paints.push((area, Paint::Image { scan }));
+        let (across, up) = (area[2] - area[0], area[3] - area[1]);
+        let density = pixels
+            .filter(|&(width, height)| {
+                width.min(height) >= MIN_SCAN_PIXELS && across.min(up) >= MIN_SCAN_PIXELS / 2.0
+            })
+            .map_or(0.0, |(width, height)| {
+                (width * height / (across * up)).sqrt()
+            });
+        let density = density as f32;
+        self.paint(area, Paint::Image { number, density });
     }
 
     fn inline_image(&mut self, lexer: &mut Lexer<'_>) {
@@ -382,9 +448,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             }
             at = found + 2;
         }
-        if !self.hidden {
-            self.draw_image(None, None);
-        }
+        self.draw_image(0, None);
     }
 
     fn operator(
@@ -442,46 +506,25 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
                 }
             },
             "re" => {
-                self.extend_path([
-                    matrix[0],
-                    matrix[1],
-                    matrix[0] + matrix[2],
-                    matrix[1] + matrix[3],
-                ]);
+                let [x, y, width, height, ..] = matrix;
+                self.move_to(x, y);
+                self.lines_to(&[x + width, y, x + width, y + height, x, y + height]);
             },
-            "m" | "l" | "c" => {
-                let [x1, y1, x2, y2, x3, y3] = matrix;
-                self.extend_path([x1, y1, x1, y1]);
-                if operator == "c" {
-                    self.extend_path([x2, y2, x2, y2]);
-                    self.extend_path([x3, y3, x3, y3]);
-                }
-            },
+            "m" => self.move_to(matrix[0], matrix[1]),
+            "l" | "c" | "v" | "y" => self.lines_to(numbers),
             "f" | "F" | "f*" | "B" | "B*" | "b" | "b*" => {
-                if let Some(area) = self.path.take()
-                    && !self.hidden
-                {
-                    let paint = match self.state.fill {
-                        Some(color) if self.state.fill_alpha >= 0.9 && color.alpha >= 0.9 => {
-                            Paint::Color(color)
-                        }
-                        _ => Paint::Unknown,
-                    };
-                    self.paints.push((area, paint));
+                if let Some(area) = self.path.take().and_then(|path| path.area()) {
+                    let paint = self.state.fill.map_or(Paint::Unknown, |color| {
+                        let alpha = color.alpha * self.state.fill_alpha as f32;
+                        Paint::Color(color.with_alpha(alpha), self.state.blend)
+                    });
+                    self.paint(area, paint);
                 }
             },
             "S" | "s" | "n" => self.path = None,
             "W" | "W*" => {
-                if let Some(area) = self.path {
-                    self.state.clip = Some(match self.state.clip {
-                        Some(clip) => [
-                            clip[0].max(area[0]),
-                            clip[1].max(area[1]),
-                            clip[2].min(area[2]),
-                            clip[3].min(area[3]),
-                        ],
-                        None => area,
-                    });
+                if let Some(path) = self.path {
+                    self.clip(path.area().unwrap_or_default());
                 }
             },
             "gs" => self.ext_state(operands, scope.resources),
@@ -553,17 +596,27 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         }
     }
 
-    fn extend_path(&mut self, area: Area) {
-        let area = transform_area(self.state.ctm, area);
-        self.path = Some(match self.path {
-            Some(path) => [
-                path[0].min(area[0]),
-                path[1].min(area[1]),
-                path[2].max(area[2]),
-                path[3].max(area[3]),
-            ],
-            None => area,
-        });
+    fn clip(&mut self, area: Area) {
+        self.state.clip = Some(self.state.clip.map_or(area, |clip| intersect(clip, area)));
+    }
+
+    fn move_to(&mut self, x: f64, y: f64) {
+        let point = apply(self.state.ctm, x, y);
+        match &mut self.path {
+            Some(path) => path.move_to(point),
+            None => self.path = Some(Path::start(point)),
+        }
+    }
+
+    /// Adds a line to each point. The control points of a curve stand for the
+    /// curve.
+    fn lines_to(&mut self, numbers: &[f64]) {
+        for &[x, y] in numbers.as_chunks::<2>().0 {
+            let point = apply(self.state.ctm, x, y);
+            self.path
+                .get_or_insert_with(|| Path::start(point))
+                .line_to(point);
+        }
     }
 
     fn ext_state(&mut self, operands: &[Object], resources: Option<&Dict>) {
@@ -667,8 +720,10 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             return space.clone();
         }
         let space = space::read(self.document, self.sink, self.site, scope.resources, name);
-        scope.spaces.insert(name, space.clone());
-        space
+        if let Some(space) = &space {
+            scope.spaces.insert(name, space.clone());
+        }
+        space.unwrap_or(Space::Other)
     }
 
     fn show(&mut self, bytes: &[u8]) {
@@ -718,16 +773,24 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             _ => false,
         };
         let scanned = self.state.render == RENDER_INVISIBLE
-            && matches!(top, Some(Paint::Image { scan: true }));
-        let clipped = self.state.clip.is_some_and(|clip| {
-            clip[2] - clip[0] < 0.5 || clip[3] - clip[1] < 0.5 || mostly_outside(clip, &points)
-        });
+            && matches!(top, Some(Paint::Image { number, density })
+                if height * f64::from(density) >= MIN_TEXT_PIXELS
+                    && !self.document.is_blank_image(self.sink, number, self.site));
+        let clipped = self
+            .state
+            .clip
+            .is_some_and(|clip| is_thin(clip) || mostly_outside(clip, &points));
         let invisible = self.hidden
             || (matches!(self.state.render, RENDER_INVISIBLE | RENDER_CLIP) && !scanned)
             || alpha < 0.1
             || height.min(width) < 3.0
             || blends
             || clipped;
+        self.text_matrix = after;
+        self.last_end = Some((after, estimated));
+        if decoded.is_empty() || !self.keep(decoded.len()) {
+            return;
+        }
         if invisible {
             self.text.invisible.push_str(&decoded);
         } else if mostly_outside(self.page, &points) {
@@ -741,8 +804,6 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
                 range: (start, self.text.visible.len()),
             });
         }
-        self.text_matrix = after;
-        self.last_end = Some((after, estimated));
     }
 
     /// Returns the font that `name` names in the resources. A font object
@@ -793,7 +854,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
                 }
                 font
             }
-            (None, _) => Rc::clone(&self.plain),
+            (None, _) => return Rc::clone(&self.plain),
         };
         scope.fonts.insert(name, Rc::clone(&font));
         font
@@ -826,14 +887,8 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             if hidden || subtype != Some("Image") {
                 return;
             }
-            let has_data = matches!(object, Object::Stream(_, start, end) if end > start);
-            let [width, height] = ["Width", "Height"].map(|key| {
-                self.document
-                    .value(dict, key)
-                    .and_then(Object::number)
-                    .filter(|_| has_data)
-            });
-            self.draw_image(width, height);
+            let pixels = |key| self.document.value(dict, key).and_then(Object::number);
+            self.draw_image(number, pixels("Width").zip(pixels("Height")));
             return;
         }
         if depth >= self.document.max_depth || self.forms.contains(&number) {
@@ -869,6 +924,9 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             self.last_end,
         );
         self.state.ctm = multiply(matrix, self.state.ctm);
+        if let Some(area) = self.document.rect(dict, "BBox") {
+            self.clip(transform_area(self.state.ctm, area));
+        }
         let previous = std::mem::replace(&mut self.hidden, hidden);
         self.forms.push(number);
         self.run(&data, inner, depth + 1);
@@ -890,7 +948,9 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             if let Some(Object::String(value)) =
                 properties.and_then(|dict| self.document.value(dict, key))
             {
-                self.text.replacement.push(text_string(value));
+                if self.keep(value.len()) {
+                    self.text.replacement.push(text_string(value));
+                }
             }
         }
     }

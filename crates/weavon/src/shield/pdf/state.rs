@@ -209,15 +209,27 @@ impl Default for Graphics {
     }
 }
 
+/// The least opacity of a paint that hides what is under it.
+const OPAQUE: f32 = 0.9;
+
 #[derive(Clone, Copy)]
 pub(super) enum Paint {
-    Color(Rgb),
+    Color(Rgb, BlendMode),
     Unknown,
-    Image { scan: bool },
+    /// An image, with its object number and its pixels for each point of the
+    /// page.
+    Image {
+        number: u32,
+        density: f32,
+    },
 }
 
 impl Paint {
     pub(super) fn covers(self) -> bool {
-        matches!(self, Paint::Color(_) | Paint::Image { .. })
+        match self {
+            Paint::Color(color, _) => color.alpha >= OPAQUE,
+            Paint::Image { .. } => true,
+            Paint::Unknown => false,
+        }
     }
 }
