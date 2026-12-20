@@ -1016,7 +1016,7 @@ name = "weavon-index"
 version = "0.3.1"
 dependencies = [
  "flate2",
- "nix",
+ "rustix",
  "weavon-ast",
  "weavon-core",
 ]

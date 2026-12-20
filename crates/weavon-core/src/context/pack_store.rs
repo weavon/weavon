@@ -314,15 +314,15 @@ impl Folder {
         self.0.sync_all()
     }
 
-    fn lock(&self) -> io::Result<nix::fcntl::Flock<File>> {
-        use nix::errno::Errno;
-        match lock_exclusive(self.0.try_clone()?) {
-            Err(Errno::EBADF | Errno::ENOTSUP | Errno::ENOLCK) => self.lock_file(),
+    fn lock(&self) -> io::Result<Lock> {
+        use rustix::io::Errno;
+        match Lock::take(self.0.try_clone()?) {
+            Err(Errno::BADF | Errno::NOTSUP | Errno::NOLCK) => self.lock_file(),
             locked => Ok(locked?),
         }
     }
 
-    fn lock_file(&self) -> io::Result<nix::fcntl::Flock<File>> {
+    fn lock_file(&self) -> io::Result<Lock> {
         use nix::fcntl::{OFlag, openat};
         use nix::sys::stat::Mode;
         let flags = OFlag::O_RDWR | OFlag::O_CREAT | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
@@ -334,18 +334,28 @@ impl Folder {
                 weavon_ast::join_text!(LOCK_FILE, ": not a regular file"),
             ));
         }
-        Ok(lock_exclusive(file)?)
+        Ok(Lock::take(file)?)
     }
 }
 
 #[cfg(unix)]
-fn lock_exclusive(mut file: File) -> nix::Result<nix::fcntl::Flock<File>> {
-    use nix::fcntl::{Flock, FlockArg};
-    loop {
-        match Flock::lock(file, FlockArg::LockExclusive) {
-            Err((returned, nix::errno::Errno::EINTR)) => file = returned,
-            locked => return locked.map_err(|(_, errno)| errno),
-        }
+#[derive(Debug)]
+struct Lock(File);
+
+#[cfg(unix)]
+impl Lock {
+    fn take(file: File) -> rustix::io::Result<Lock> {
+        use rustix::fs::{FlockOperation, flock};
+        rustix::io::retry_on_intr(|| flock(&file, FlockOperation::LockExclusive))?;
+        Ok(Lock(file))
+    }
+}
+
+// The handle of the folder can share the lock, so the close of the file alone does not end it.
+#[cfg(unix)]
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = rustix::fs::flock(&self.0, rustix::fs::FlockOperation::Unlock);
     }
 }
 

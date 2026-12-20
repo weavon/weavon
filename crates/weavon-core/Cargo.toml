@@ -23,13 +23,11 @@ getrandom = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.31", default-features = false, features = ["fs", "mount", "signal", "time", "user"] }
+rustix = { version = "1", default-features = false, features = ["fs", "std"] }
 
 # The access control list of a file, for the rule of a trusted program.
 [target.'cfg(target_os = "macos")'.dependencies]
 exacl = { version = "0.13", default-features = false }
-
-[target.'cfg(target_os = "linux")'.dependencies]
-rustix = { version = "1", default-features = false, features = ["fs", "std"] }
 
 # The processor time of the process on Windows, through `GetProcessTimes`.
 [target.'cfg(windows)'.dependencies]
