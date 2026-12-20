@@ -228,13 +228,17 @@ fn streamed_pages_are_the_pages_of_the_file_in_memory() {
 fn an_encrypted_source_opens_only_with_its_password() {
     let source = SliceSource(include_bytes!("../fixtures/encrypted/rc4-128.pdf").as_slice());
     let context = Context::pure();
-    for (password, opens) in [("user128", true), ("wrong", false), ("", false)] {
+    for (case, password, opens) in [
+        ("correct", "user128", true),
+        ("wrong", "wrong", false),
+        ("empty", "", false),
+    ] {
         let (pages, _) = read_all(stream_pdf_pages(
             &source,
             &Password::new(password),
             &context,
         ));
-        assert_eq!(pages.is_ok(), opens, "{password}");
+        assert_eq!(pages.is_ok(), opens, "{case}");
     }
 }
 
