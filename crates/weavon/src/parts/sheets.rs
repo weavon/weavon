@@ -219,11 +219,11 @@ impl Sheet {
         bounds(self, self.cells.iter())
     }
 
-    /// Returns the sheet as a header and a table, as the XLSX reader does.
+    /// Returns the sheet as a header and a table of the rows with text.
     ///
     /// # Errors
     ///
-    /// The table has more empty cells than `empty_left`, which the function
+    /// The rows have more empty cells than `empty_left`, which the function
     /// lowers.
     pub fn blocks(&self, empty_left: &mut usize) -> Result<Vec<Block>> {
         let name = words_to_inlines(self.name.as_str());
@@ -232,25 +232,24 @@ impl Sheet {
             return Ok(blocks);
         };
         let columns = used.from().col.get()..=used.to().col.get();
-        let height = (used.to().row.get() - used.from().row.get()) as usize + 1;
-        let empty = height.saturating_mul(columns.len()) - self.cells.len();
+        let empty = empty_cells_of_rows_with_text(&self.cells, columns.len());
         *empty_left = empty_left.checked_sub(empty).ok_or_else(|| {
             app_err_fmt(format_args!("{used} has more empty cells than the limit"))
         })?;
-        let mut cells = self.cells.iter().peekable();
-        let mut rows = (used.from().row.get()..=used.to().row.get()).map(|row| Row {
-            cells: columns
-                .clone()
-                .map(|col| {
-                    let here = |(cell, _): &&Placed| (cell.row.get(), cell.col.get()) == (row, col);
-                    let text = cells.next_if(here).map(|(_, text)| words_to_inlines(text));
-                    TableCell {
-                        content: vec![Block::Plain(text.unwrap_or_default())],
-                        ..TableCell::default()
-                    }
-                })
-                .collect(),
-            ..Row::default()
+        let mut rows = by_row(&self.cells).map(|row| {
+            let mut row = row.iter().peekable();
+            let cells = columns.clone().map(|col| {
+                let cell = row.next_if(|(cell, _)| cell.col.get() == col);
+                let text = cell.map(|(_, text)| words_to_inlines(text));
+                TableCell {
+                    content: vec![Block::Plain(text.unwrap_or_default())],
+                    ..TableCell::default()
+                }
+            });
+            Row {
+                cells: cells.collect(),
+                ..Row::default()
+            }
         });
         blocks.push(Block::Table(Box::new(Table {
             col_specs: vec![ColSpec::default(); columns.len()],
@@ -284,6 +283,13 @@ fn holds(range: &CellRange, cell: Cell) -> bool {
 
 fn by_row(cells: &[Placed]) -> impl Iterator<Item = &[Placed]> {
     cells.chunk_by(|(a, _), (b, _)| a.row == b.row)
+}
+
+fn empty_cells_of_rows_with_text(cells: &[Placed], width: usize) -> usize {
+    by_row(cells)
+        .count()
+        .saturating_mul(width)
+        .saturating_sub(cells.len())
 }
 
 fn bounds<'a>(sheet: &Sheet, cells: impl Iterator<Item = &'a Placed>) -> Option<CellRange> {
@@ -333,10 +339,7 @@ fn table(
     };
     let (first, last) = (range.from().col.get(), range.to().col.get());
     let width = usize::from(last - first) + 1;
-    let empty = by_row(cells)
-        .count()
-        .saturating_mul(width)
-        .saturating_sub(cells.len());
+    let empty = empty_cells_of_rows_with_text(cells, width);
     if empty > max_empty {
         return Err(PartError::TooLarge(format!(
             "{range} has {empty} empty cells between its texts, and the limit is {max_empty}. Read a smaller range."
