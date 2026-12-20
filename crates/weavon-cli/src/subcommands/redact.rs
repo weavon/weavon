@@ -248,25 +248,18 @@ fn redacted_bytes(
 ) -> CliResult<Vec<u8>> {
     let mode = CompatMode::Native;
     Ok(if spec.name == FormatId::Pdf {
+        let mut options = WriterOptions::default();
         if scrubs_metadata {
             // PDF/UA-1 and PDF/A-2u fallback title synthesis can copy the first
             // heading into Info /Title and XMP dc:title. Claim only PDF/A-2u
             // and suppress fallback title synthesis so scrubbed metadata stays empty.
-            let mut options = WriterOptions::default();
-            options
-                .variables
-                .insert("pdf-standard", weavon_templates::Val::text("a-2u"));
-            options
-                .variables
-                .insert("weavon-suppress-title", weavon_templates::Val::text("true"));
-            weavon_pdf::write_embedded_pdf_from_writer_options(doc, &options, context)?
-        } else {
-            weavon_pdf::write_embedded_pdf(
-                doc,
-                &weavon_pdf::EmbeddedPdfOptions::default(),
-                context,
-            )?
+            for (name, value) in [("pdf-standard", "a-2u"), ("weavon-suppress-title", "true")] {
+                options
+                    .variables
+                    .insert(name, weavon_templates::Val::text(value));
+            }
         }
+        weavon_pdf::write_embedded_pdf_from_writer_options(doc, &options, context)?
     } else {
         if matches!(
             FormatId::from_name(spec.name.as_str()),

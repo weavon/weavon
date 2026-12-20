@@ -6,3 +6,4 @@
 - `weavon redact` names the charts, the SmartArt, the macros, the ActiveX controls, and the thumbnail that it omits from a DOCX file, in the warning and in `omitted_parts`. It finds each omitted part in each letter case of the part name.
 - `weavon redact` counts the images that it cannot check, such as EMF, WMF, TIFF, and WebP, in a warning and in `unchecked_images`. The JSON report has the same text in `warning`. With `--verify`, such an image does not pass.
 - `weavon redact --verify` checks the bytes of each image in a data URI, and the text and the images in an SVG image of a data URI.
+- `weavon redact` keeps the page settings of the front matter in a PDF, for example `papersize` and `margin`, when the profile is `pii` or `secrets`.
