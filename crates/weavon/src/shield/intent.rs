@@ -187,8 +187,8 @@ fn encoded_directive(
     };
     let decoded = percent_decoded(text);
     if let Some(decoded) = &decoded
-        && let Some(directive) = hidden_directive(decoded)
-        && hidden_directive(text).is_none()
+        && let Some(directive) = written_directive(decoded)
+        && written_directive(text).is_none()
     {
         return Some(("percent-encoding", directive));
     }
@@ -231,8 +231,7 @@ fn readable(bytes: &[u8]) -> String {
 }
 
 /// Reads hidden text as written, with split words joined, with separators as
-/// spaces, in ROT13 and reversed, because a person never reads the
-/// hidden form.
+/// spaces, in ROT13 and reversed, because a person never reads the hidden form.
 fn hidden_directive(text: &str) -> Option<Directive> {
     let rot13 = |c: char| match c {
         'a'..='z' => char::from((c as u8 - b'a' + 13) % 26 + b'a'),
