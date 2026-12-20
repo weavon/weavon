@@ -5,7 +5,7 @@ use weavon::ast::sort::SortCold as _;
 use weavon::document_tools::{self, AddressedDocument, DEFAULT_TOKENS, locate, revision_json};
 use weavon::lint::lint_document;
 use weavon::shield::{ShieldInput, ShieldOptions, ShieldSeverity, scan};
-use weavon::{Context, Diagnostic, FileId, Severity};
+use weavon::{CompatMode, Context, Diagnostic, FileId, Severity, formats};
 use weavon_core::locator::Locator;
 use weavon_core::shared::stringify_blocks;
 use weavon_core::{FormatId, PathKind};
@@ -241,6 +241,7 @@ impl McpServer {
                 ));
             }
         };
+        let format = a.str("from").map(reader_format).transpose()?.flatten();
         let (bytes, _) = self.source_at(path, a, cx)?;
         let mut diagnostics = Vec::new();
         let parsed = parse_bytes(path, &bytes, a, cx);
@@ -258,7 +259,6 @@ impl McpServer {
         if injection {
             cx.check_deadline()?;
             let start = diagnostics.len();
-            let format = a.str("from").and_then(FormatId::from_name);
             let mut sources = weavon::SourceMap::new();
             (self.scan)(bytes, path, format, &mut sources, &mut diagnostics);
             cx.check_deadline()?;
@@ -291,6 +291,17 @@ impl McpServer {
             true,
         )))
     }
+}
+
+/// Returns the format of `from` after a check of its name and its extension
+/// changes.
+fn reader_format(from: &str) -> weavon::Result<Option<FormatId>> {
+    let spec = formats::format_spec_with_mode(from, CompatMode::Native);
+    if formats::reader_with_mode(&spec.name, CompatMode::Native).is_none() {
+        return Err(weavon::Error::UnknownReader(spec.name));
+    }
+    spec.extensions_with_mode(CompatMode::Native)?;
+    Ok(FormatId::from_name(&spec.name))
 }
 
 pub(crate) fn scan_injection(
