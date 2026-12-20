@@ -10,10 +10,12 @@ use super::tools::ToolError;
 
 const LOCK_FILE: &str = ".wv.lock";
 const FIRST_PAUSE: Duration = Duration::from_millis(1);
-const LONGEST_PAUSE: Duration = Duration::from_millis(16);
-const RETRIES: u32 = 32;
+const LONGEST_PAUSE: Duration =
+    Duration::from_millis(if BUSY_FILES_ARE_SIMULATED { 1 } else { 16 });
+pub(super) const RETRIES: u32 = 32;
 const ERROR_SHARING_VIOLATION: i32 = 32;
-pub(super) const FILES_CAN_BE_BUSY: bool = cfg!(any(windows, test));
+const BUSY_FILES_ARE_SIMULATED: bool = cfg!(all(test, not(windows)));
+const FILES_CAN_BE_BUSY: bool = cfg!(windows) || BUSY_FILES_ARE_SIMULATED;
 
 pub(super) struct Busy(bool);
 
@@ -34,22 +36,29 @@ impl Busy {
 /// retries has a limit.
 pub(super) fn retry<T>(
     cx: &mut Context,
+    attempt: impl FnMut(&mut Context, &mut Busy) -> Result<T, ToolError>,
+) -> Result<T, ToolError> {
+    retry_within(&mut { RETRIES }, cx, attempt)
+}
+
+pub(super) fn retry_within<T>(
+    retries_left: &mut u32,
+    cx: &mut Context,
     mut attempt: impl FnMut(&mut Context, &mut Busy) -> Result<T, ToolError>,
 ) -> Result<T, ToolError> {
     if !FILES_CAN_BE_BUSY {
         return attempt(cx, &mut Busy(false));
     }
     let mut pause = FIRST_PAUSE;
-    let mut retries = 0;
     loop {
         let mut busy = Busy(false);
         let done = attempt(cx, &mut busy);
-        if done.is_ok() || !busy.0 || retries == RETRIES {
+        if done.is_ok() || !busy.0 || *retries_left == 0 {
             return done;
         }
         cx.check_deadline()?;
         back_off(&mut pause);
-        retries += 1;
+        *retries_left -= 1;
     }
 }
 

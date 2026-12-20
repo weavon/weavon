@@ -11,7 +11,7 @@ use weavon_core::revision::Sha256Digest;
 
 use super::document::{ITEMS_PER_DEADLINE_CHECK, comma_member, parse_bytes};
 use super::handlers::{io_error, leaves_root, outside_root};
-use super::lock::{Busy, FILES_CAN_BE_BUSY, FolderLock, retry};
+use super::lock::{FolderLock, retry};
 use super::tools::{Out, ToolError};
 use super::{Args, McpServer, too_large};
 use crate::rpc::quote as q;
@@ -65,7 +65,7 @@ impl McpServer {
                 Destination::NewFile(output.map_or_else(|| edited_name(path), str::to_owned))
             }
         };
-        let bytes = retry(cx, |cx, busy| self.read_current(path, cx, busy))?;
+        let bytes = self.read_file(path, cx)?;
         let current = Sha256Digest::of(&bytes);
         if let Some(expected) = expected
             && expected != current
@@ -293,7 +293,7 @@ impl McpServer {
         let folder = target.path.parent().unwrap_or(Path::new("."));
         let _lock = FolderLock::take(folder, shown, cx)?;
         retry(cx, |cx, busy| {
-            let current = Sha256Digest::of(&self.read_current(path, cx, busy)?);
+            let current = Sha256Digest::of(&self.try_read_file(path, cx, busy)?);
             if current != *expected {
                 return Err(stale(path, expected, &current));
             }
@@ -302,26 +302,6 @@ impl McpServer {
                 write_error(shown, error.kind())
             })
         })
-    }
-
-    fn read_current(
-        &self,
-        path: &str,
-        cx: &mut Context,
-        busy: &mut Busy,
-    ) -> Result<Vec<u8>, ToolError> {
-        if !FILES_CAN_BE_BUSY {
-            return self.read_file(path, cx);
-        }
-        let full = self.full_path(path)?;
-        let limit = cx.limits.max_input_size;
-        let max_input = usize::try_from(limit).unwrap_or(usize::MAX);
-        cx.host()
-            .read_file_limited(&full, max_input)
-            .map_err(|error| {
-                busy.note(&error);
-                io_error(path, error.kind(), limit)
-            })
     }
 }
 

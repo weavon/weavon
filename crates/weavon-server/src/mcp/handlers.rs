@@ -19,6 +19,7 @@ use weavon::{
 use weavon_archive::media::base64_decode;
 use weavon_core::FormatId;
 
+use super::lock::{Busy, retry};
 use super::tools::{Out, ToolError};
 use super::{Args, McpServer, binary_input, too_large};
 use crate::rpc::quote as q;
@@ -123,12 +124,26 @@ impl McpServer {
     }
 
     pub(super) fn read_file(&self, path: &str, cx: &mut Context) -> Result<Vec<u8>, ToolError> {
+        retry(cx, |cx, busy| self.try_read_file(path, cx, busy))
+    }
+
+    pub(super) fn try_read_file(
+        &self,
+        path: &str,
+        cx: &mut Context,
+        busy: &mut Busy,
+    ) -> Result<Vec<u8>, ToolError> {
         let full = self.full_path(path)?;
         let limit = cx.limits.max_input_size;
         let max_input = usize::try_from(limit).unwrap_or(usize::MAX);
         cx.host()
             .read_file_limited(&full, max_input)
-            .map_err(|error| io_error(path, error.kind(), limit))
+            .map_err(|error| {
+                if Path::new(path).is_absolute() || !leaves_root(path) {
+                    busy.note(&error);
+                }
+                io_error(path, error.kind(), limit)
+            })
     }
 
     fn options(&self, a: Args<'_>, to: &str) -> PipelineOptions {
