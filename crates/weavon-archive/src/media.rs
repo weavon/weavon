@@ -419,43 +419,36 @@ pub fn base64_encode(bytes: &[u8]) -> String {
 /// `;BASE64` does not mark base64 data here, as in Pandoc.
 /// [`decode_data_uri_as_browser`] accepts it.
 pub fn decode_data_uri(url: &str, max_bytes: u64) -> Option<(String, Vec<u8>)> {
-    let (meta, payload) = split_data_uri(url)?;
-    let meta_before_base64 = meta.strip_suffix(";base64");
-    decode_data_payload(meta_before_base64, meta, payload, max_bytes)
+    decode_marked_data_uri(url, max_bytes, |mark| mark == "base64")
 }
 
 /// Decodes a data URI as [`decode_data_uri`] does, and ignores the letter
 /// case of `base64` and the spaces around it, as a web browser does.
 pub fn decode_data_uri_as_browser(url: &str, max_bytes: u64) -> Option<(String, Vec<u8>)> {
-    let (meta, payload) = split_data_uri(url)?;
-    let meta_before_base64 = meta
-        .rsplit_once(';')
-        .filter(|(_, last)| last.trim().eq_ignore_ascii_case("base64"))
-        .map(|(mime, _)| mime);
-    decode_data_payload(meta_before_base64, meta, payload, max_bytes)
+    decode_marked_data_uri(url, max_bytes, |mark| {
+        mark.trim().eq_ignore_ascii_case("base64")
+    })
 }
 
-fn split_data_uri(url: &str) -> Option<(&str, &str)> {
-    let (scheme, rest) = url.split_once(':')?;
-    let data = scheme.eq_ignore_ascii_case("data");
-    data.then(|| rest.split_once(','))?
-}
-
-fn decode_data_payload(
-    meta_before_base64: Option<&str>,
-    meta: &str,
-    payload: &str,
+fn decode_marked_data_uri(
+    url: &str,
     max_bytes: u64,
+    marks_base64: fn(&str) -> bool,
 ) -> Option<(String, Vec<u8>)> {
-    let mime_raw = meta_before_base64.unwrap_or(meta);
-    let mime = mime_raw.split(';').next().unwrap_or("").trim();
+    let (scheme, rest) = url.split_once(':')?;
+    if !scheme.eq_ignore_ascii_case("data") {
+        return None;
+    }
+    let (meta, payload) = rest.split_once(',')?;
+    let mime = meta.split(';').next().unwrap_or("").trim();
     let mime_type = if mime.is_empty() {
         "text/plain".to_owned()
     } else {
         mime.to_ascii_lowercase()
     };
     let max_usize = usize::try_from(max_bytes).unwrap_or(usize::MAX);
-    let bytes = if meta_before_base64.is_some() {
+    let is_base64 = (meta.rsplit_once(';')).is_some_and(|(_, mark)| marks_base64(mark));
+    let bytes = if is_base64 {
         let mut raw = payload.as_bytes();
         decode_base64_bytes(
             std::iter::from_fn(|| next_percent_byte(&mut raw)),

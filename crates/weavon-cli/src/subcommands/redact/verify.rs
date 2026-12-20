@@ -97,7 +97,7 @@ fn verify_pdf(
     checks: &mut Vec<String>,
     leaks: &mut Vec<RedactionLeak>,
 ) -> Result<()> {
-    checks.push("pdf.reader_ast".to_owned());
+    push_check(checks, "pdf", ".reader_ast");
     let mut ctx = Context::pure();
     let doc = weavon_pdf::read_pdf(bytes, &ReaderOptions::default(), &mut ctx)?;
     for diag in ctx.diagnostics() {
@@ -115,32 +115,26 @@ fn verify_pdf(
     let ast_text = weavon::shared::stringify_blocks(&doc.blocks);
     verifier.scan_text("pdf:reader_ast", &ast_text, leaks);
 
-    checks.push("pdf.audit_surface".to_owned());
+    push_check(checks, "pdf", ".audit_surface");
     let surface = weavon_pdf::extract_pdf_audit_surface(bytes)?;
     for reason in &surface.incomplete_reasons {
         push_leak(leaks, "pdf:audit", "AUDIT_INCOMPLETE", reason.clone());
     }
-    for (page, text) in &surface.page_texts {
-        verifier.scan_text(
-            &weavon::ast::join_text!("pdf:page-", page, ":text"),
-            text,
-            leaks,
-        );
+    for (kind, texts) in [
+        (":text", &surface.page_texts),
+        (":stream", &surface.raw_stream_texts),
+    ] {
+        for (page, text) in texts {
+            let loc = weavon_data::concat3("pdf:page-", &page.to_string(), kind);
+            verifier.scan_text(&loc, text, leaks);
+        }
     }
-    for (page, stream) in &surface.raw_stream_texts {
-        verifier.scan_text(
-            &weavon::ast::join_text!("pdf:page-", page, ":stream"),
-            stream,
-            leaks,
-        );
-    }
-    for (loc, val) in &surface.actual_texts {
-        verifier.scan_text(loc, val, leaks);
-    }
-    for (loc, val) in &surface.alt_texts {
-        verifier.scan_text(loc, val, leaks);
-    }
-    for (loc, val) in &surface.link_uris {
+    let values = [
+        &surface.actual_texts,
+        &surface.alt_texts,
+        &surface.link_uris,
+    ];
+    for (loc, val) in values.into_iter().flatten() {
         verifier.scan_text(loc, val, leaks);
     }
     for (key, val) in &surface.info_entries {
@@ -168,7 +162,7 @@ fn verify_pdf(
     for (loc, xmp) in &surface.extra_xmp {
         scan_xmp_metadata(loc, xmp, false, verifier, leaks);
     }
-    checks.push("pdf.embedded_images".to_owned());
+    push_check(checks, "pdf", ".embedded_images");
     for (loc, img_bytes) in &surface.embedded_jpegs {
         image_leaks(loc, img_bytes, leaks);
     }
@@ -191,6 +185,11 @@ fn metadata_leaks(location: &str, bytes: &[u8], leaks: &mut Vec<RedactionLeak>) 
     for detail in image_metadata_leaks(bytes) {
         push_leak(leaks, location, "IMAGE_METADATA", detail);
     }
+}
+
+#[inline(never)]
+fn push_check(checks: &mut Vec<String>, format: &str, name: &str) {
+    checks.push(weavon_data::concat2(format, name));
 }
 
 #[inline(never)]
@@ -258,23 +257,16 @@ fn verify_zip_container(
     checks: &mut Vec<String>,
     leaks: &mut Vec<RedactionLeak>,
 ) -> Result<()> {
-    checks.push(weavon_data::concat2(format, ".zip_parts"));
-    let mut archive = Archive::open(bytes, ArchiveLimits::default()).map_err(|err| {
-        crate::app_err_fmt(format_args!(
-            "Cannot re-open written {format} archive: {err}"
-        ))
-    })?;
-    let names: Vec<String> = archive
-        .entry_names()
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
+    push_check(checks, format, ".zip_parts");
+    let failure = weavon_data::concat3("Cannot re-open written ", format, " archive");
+    let mut archive = open_package(bytes, &failure)?;
+    let names = part_names(&archive);
     let is_docx = format == FormatId::Docx || names.iter().any(|n| n == "word/document.xml");
     if is_docx {
-        checks.push("docx.revisions_and_comments".to_owned());
-        checks.push("docx.docprops_metadata".to_owned());
+        push_check(checks, "docx", ".revisions_and_comments");
+        push_check(checks, "docx", ".docprops_metadata");
     }
-    checks.push(weavon_data::concat2(format, ".embedded_images"));
+    push_check(checks, format, ".embedded_images");
 
     let xml_limits = XmlLimits::default();
     let xml_options = XmlOptions {
@@ -283,38 +275,29 @@ fn verify_zip_container(
     };
 
     for name in names {
-        let Some(data) = archive.read(&name).map_err(|err| {
-            crate::app_err_fmt(format_args!("Cannot read {format} entry {name}: {err}"))
-        })?
-        else {
+        let Some(data) = read_part(&mut archive, format, &name)? else {
             continue;
         };
         let lower = name.to_ascii_lowercase();
-        let is_image = lower.ends_with(".jpg")
-            || lower.ends_with(".jpeg")
-            || lower.ends_with(".png")
-            || lower.ends_with(".gif")
+        let extension = lower.rfind('.').map_or("", |dot| &lower[dot..]);
+        let is_image = weavon::ast::is_name!(extension, ".jpg" | ".jpeg" | ".png" | ".gif")
             || data.starts_with(b"\xff\xd8")
             || data.starts_with(b"\x89PNG\r\n\x1a\n")
             || data.starts_with(b"GIF")
             || ((lower.contains("media/") || lower.starts_with("pictures/"))
-                && !lower.ends_with(".svg"));
+                && extension != ".svg");
         if is_image {
             image_leaks(&weavon_data::concat3(format, ":", &name), &data, leaks);
             continue;
         }
-        let is_xml_part = lower.ends_with(".xml")
-            || lower.ends_with(".rels")
-            || lower.ends_with(".xhtml")
-            || lower.ends_with(".opf")
-            || lower.ends_with(".ncx")
-            || lower.ends_with(".svg");
+        let is_xml_part = weavon::ast::is_name!(
+            extension,
+            ".xml" | ".rels" | ".xhtml" | ".opf" | ".ncx" | ".svg"
+        );
+        let is_html_part = weavon::ast::is_name!(extension, ".html" | ".htm");
         let is_text_part = is_xml_part
-            || lower.ends_with(".html")
-            || lower.ends_with(".htm")
-            || lower.ends_with(".txt")
-            || lower.ends_with(".css")
-            || lower.ends_with(".json")
+            || is_html_part
+            || weavon::ast::is_name!(extension, ".txt" | ".css" | ".json")
             || name == "mimetype";
         if !is_text_part {
             continue;
@@ -374,7 +357,7 @@ fn verify_zip_container(
                     scan_surface(verifier, &loc, &fallback, leaks);
                 }
             }
-        } else if lower.ends_with(".html") || lower.ends_with(".htm") {
+        } else if is_html_part {
             let plain = extract_markup_text_and_attrs(&text);
             scan_surface(verifier, &loc, &plain, leaks);
         } else {
@@ -405,8 +388,7 @@ fn docx_part_leaks(
             ("DOCX_COMMENT", "Word comment element <", "DOCX XML")
         } else if scrubs_metadata
             && (name == "docProps/core.xml" && is_core_metadata(elem)
-                || name == "docProps/app.xml"
-                    && is_ns_element(elem, &[EP_NS, EP_STRICT_NS], None, &["Company", "Manager"]))
+                || name == "docProps/app.xml" && is_app_metadata(elem))
             && !elem.all_text().trim().is_empty()
         {
             ("DOCX_METADATA", "Non-empty <", name)
@@ -438,8 +420,8 @@ fn verify_text_output(
     checks: &mut Vec<String>,
     leaks: &mut Vec<RedactionLeak>,
 ) {
-    checks.push(weavon_data::concat2(format, ".text_scan"));
-    checks.push(weavon_data::concat2(format, ".embedded_data_uris"));
+    push_check(checks, format, ".text_scan");
+    push_check(checks, format, ".embedded_data_uris");
     let text =
         decode_xml_bytes(bytes).unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned());
     text_leaks(&text, format, format, 0, verifier, leaks);
@@ -569,10 +551,8 @@ fn next_data_image(text: &str, from: usize) -> Option<DataImage> {
     None
 }
 
-/// Returns `srcset` for `<img srcset = `, or empty text when `tag` does not
-/// end with an equals sign.
-fn attribute_name(tag: &str) -> &str {
-    let tag = tag.trim_end().strip_suffix('=').unwrap_or_default();
+fn attribute_name(before_value: &str) -> &str {
+    let tag = (before_value.trim_end().strip_suffix('=')).unwrap_or_default();
     let name = tag.trim_end().rsplit(char::is_whitespace).next();
     name.unwrap_or_default()
 }

@@ -39,9 +39,9 @@ use super::document::{
 };
 pub use docx::deep_scrub_docx;
 use docx::{
-    DC_NS, EP_NS, EP_STRICT_NS, OmittedKind, OmittedParts, WML_FORBIDDEN_COMMENTS,
-    WML_FORBIDDEN_REVISIONS, decode_xml_bytes, harvest_input_sensitive_artifacts, is_core_metadata,
-    is_ns_element, is_wml_element,
+    DC_NS, OmittedKind, OmittedParts, WML_FORBIDDEN_COMMENTS, WML_FORBIDDEN_REVISIONS,
+    decode_xml_bytes, harvest_input_sensitive_artifacts, is_app_metadata, is_core_metadata,
+    is_ns_element, is_wml_element, open_package, part_names, read_part,
 };
 pub use verify::{VerificationReport, verify_redacted_output};
 
@@ -190,52 +190,44 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let scrubs_metadata =
         rule.scrub_metadata || matches!(rule.profile, RedactProfile::Metadata | RedactProfile::All);
     let bytes = redacted_bytes(&mut doc, &spec, scrubs_metadata, &mut context)?;
+    let output_file = output.as_deref().filter(|path| *path != "-");
     let verification = if verify {
-        let output_file = output.as_deref().filter(|path| *path != "-");
-        if let Some(path) = output_file {
-            let mut staged = write_staged_temp_file(path, &bytes)?;
-            let staged_bytes = std::fs::read(staged.path())
-                .map_err(|e| weavon::error::io_error(path, "withBinaryFile", &e))?;
-            let ver = verify_redacted_output(
-                &staged_bytes,
-                &spec.name,
-                &rule,
-                &outcome.redacted_tokens,
-                &outcome.removed_metadata_values,
-            )?;
-            if ver.passed {
-                staged.publish(path)?;
+        let mut staged = match output_file {
+            Some(path) => Some((path, write_staged_temp_file(path, &bytes)?)),
+            None => None,
+        };
+        let written = match &staged {
+            Some((path, file)) => std::fs::read(file.path())
+                .map_err(|e| weavon::error::io_error(path, "withBinaryFile", &e))?,
+            None => bytes,
+        };
+        let ver = verify_redacted_output(
+            &written,
+            &spec.name,
+            &rule,
+            &outcome.redacted_tokens,
+            &outcome.removed_metadata_values,
+        )?;
+        if ver.passed {
+            match &mut staged {
+                Some((path, file)) => file.publish(path)?,
+                None => write_output(None, &written)?,
             }
-            Some(ver)
-        } else {
-            let ver = verify_redacted_output(
-                &bytes,
-                &spec.name,
-                &rule,
-                &outcome.redacted_tokens,
-                &outcome.removed_metadata_values,
-            )?;
-            if ver.passed {
-                write_output(None, &bytes)?;
-            }
-            Some(ver)
         }
+        Some(ver)
     } else {
         write_output(output.as_deref(), &bytes)?;
         None
     };
 
-    if let Some(json) = report_format {
-        let text = text_of(verification.as_ref(), json);
-        if output.as_deref().is_some_and(|path| path != "-") {
-            write_output(None, text.as_bytes())?;
-        } else {
-            crate::stderr::text(&text)
-                .map_err(|e| weavon::error::io_error("<stderr>", "hPutStr", &e))?;
-        }
-    } else if let Some(ver) = &verification {
-        let text = ver.format_human();
-        if output.as_deref().is_some_and(|path| path != "-") && ver.passed {
+    let passed = verification.as_ref().is_none_or(|ver| ver.passed);
+    let text = match (report_format, &verification) {
+        (Some(json), ver) => Some(text_of(ver.as_ref(), json)),
+        (None, Some(ver)) => Some(ver.format_human()),
+        (None, None) => None,
+    };
+    if let Some(text) = text {
+        if output_file.is_some() && (passed || report_format.is_some()) {
             write_output(None, text.as_bytes())?;
         } else {
             crate::stderr::text(&text)
@@ -243,10 +235,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         }
     }
 
-    if verification.as_ref().is_some_and(|ver| !ver.passed) {
-        return Ok(1);
-    }
-    Ok(0)
+    Ok(i32::from(!passed))
 }
 
 /// Writes the redacted document in the output format. A DOCX output gets a
@@ -659,14 +648,15 @@ fn report_text(
             w.field_usize("exif_images", report.exif_images);
             w.field_usize("other_scrubbed_images", report.other_scrubbed_images);
             w.field_usize("skipped_images", report.skipped_images);
-            let skipped = "Omitted malformed images during redaction.";
-            let warnings = [
-                (report.skipped_images != 0).then(|| skipped.to_owned()),
-                (unchecked_images != 0).then(|| unchecked_warning(unchecked_images)),
-            ];
-            let warnings: Vec<String> = warnings.into_iter().flatten().collect();
-            if !warnings.is_empty() {
-                w.field_str("warning", &warnings.join(" "));
+            let mut warning = String::new();
+            if report.skipped_images != 0 {
+                warning.push_str("Omitted malformed images during redaction. ");
+            }
+            if unchecked_images != 0 {
+                warning.push_str(&unchecked_warning(unchecked_images));
+            }
+            if !warning.is_empty() {
+                w.field_str("warning", warning.trim_end());
             }
             w.field_usize("unchecked_images", unchecked_images);
             w.field_usize("comments", report.comments);
@@ -721,11 +711,15 @@ fn report_text(
         for (key, count) in &report.counts {
             let _ = writeln!(text, "{key} {count}");
         }
-        let _ = writeln!(text, "Metadata keys {}", report.metadata_keys.len());
-        let _ = writeln!(text, "JPEG images {}", report.exif_images);
-        let _ = writeln!(text, "PNG and GIF images {}", report.other_scrubbed_images);
-        let _ = writeln!(text, "Omitted malformed images {}", report.skipped_images);
-        let _ = writeln!(text, "Unchecked images {unchecked_images}");
+        for (name, count) in [
+            ("Metadata keys", report.metadata_keys.len()),
+            ("JPEG images", report.exif_images),
+            ("PNG and GIF images", report.other_scrubbed_images),
+            ("Omitted malformed images", report.skipped_images),
+            ("Unchecked images", unchecked_images),
+        ] {
+            let _ = writeln!(text, "{name} {count}");
+        }
         let _ = write!(text, "Comments and change markers {}", report.comments);
         if let Some(parts) = omitted {
             for OmittedKind { name, count, .. } in &parts.kinds {
