@@ -1144,6 +1144,30 @@ mod tests {
     }
 
     #[test]
+    fn a_refusal_that_can_quote_a_sheet_name_is_untrusted() {
+        let parity = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../weavon-c/tests/parity/addresses");
+        let server = McpServer::new(McpConfig {
+            root: Some(parity),
+            ..McpConfig::default()
+        })
+        .unwrap();
+        for tool in ["inspect", "read"] {
+            for (path, untrusted) in [
+                ("book.xlsx", true),
+                ("book.ods", true),
+                ("deck.pptx", false),
+            ] {
+                let args = json!({"path": path, "address": "Nope/A1:A1"});
+                let result = &session(&server, "2025-06-18", &[tool_call(tool, args)])[0]["result"];
+                let root = &result["structuredContent"];
+                assert_eq!(root["diagnostics"][0]["code"], "E_ADDRESS", "{result}");
+                assert_eq!(root["untrusted"] == true, untrusted, "{result}");
+            }
+        }
+    }
+
+    #[test]
     fn each_document_argument_of_each_tool_gets_the_input_limit() {
         let documents = |tool: &Tool| -> Vec<&str> {
             tool.params

@@ -743,6 +743,42 @@ mod tests {
     }
 
     #[test]
+    fn a_clause_number_edits_a_section_of_one_block_and_no_other() {
+        let root = temp_root("edit-clause");
+        let original = "4.1 Pay in 30 days.\n\n4.2 A late payment has a fee.\n\nPay in 30 days.\n";
+        std::fs::write(root.join("a.md"), original).unwrap();
+        let server = writer(&root);
+        let (_, read) = structured(&server, "read", json!({"address":"a.md#h4.1"}));
+        assert_eq!(read["text"], "4.1 Pay in 30 days.");
+        let rev = &read["revision"];
+        let edit = |address: &str| {
+            let args = json!({"path":"a.md","address":address,"expect_sha256":rev["source_sha256"],
+                "analysis_id":rev["analysis_id"],"old":"30 days","new":"45 days"});
+            structured(&server, "edit", args)
+        };
+        for (address, reason) in [
+            (
+                "h4.2",
+                "the address `h4.2` names more than one block; \
+                 give the address of one block that `inspect` lists",
+            ),
+            ("h9", "a.md has no heading or clause with the number 9."),
+        ] {
+            let (failed, result) = edit(address);
+            assert!(failed, "{result}");
+            assert_eq!(refusal(&result), ("E_ADDRESS", reason), "{result}");
+            assert_eq!(names(&root), ["a.md"]);
+        }
+        let (failed, result) = edit("h4.1");
+        assert!(!failed, "{result}");
+        assert_eq!(
+            std::fs::read_to_string(root.join("a.edited.md")).unwrap(),
+            original.replacen("30 days", "45 days", 1)
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn a_block_edit_names_the_block_where_old_is_missing_or_repeated() {
         let root = temp_root("edit-block-miss");
         std::fs::write(root.join("e.md"), "# A\n\nbeta\n\ngamma gamma\n\ndelta\n").unwrap();

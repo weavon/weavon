@@ -141,6 +141,12 @@ pub(crate) fn pdf_blocks(
     Err(weavon_core::Error::UnknownReader("pdf".into()))
 }
 
+pub(crate) fn block_text(block: &Block) -> String {
+    let mut text = String::new();
+    push_block(block, &mut text);
+    text
+}
+
 struct Piece {
     part: Part,
     level: Option<i64>,

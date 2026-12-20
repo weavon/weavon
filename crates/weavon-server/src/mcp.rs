@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use weavon::ast::json::{JsonTape, JsonValue};
 use weavon::memory::MemoryLimit;
+use weavon::parts::is_ods_format;
 use weavon::{
     CapabilityPolicy, CompatMode, ConfiguredNativeHost, Context, ConversionLimits,
     LOCAL_SERVER_INPUT, NetworkPolicy, PolicyHost, Reader, formats,
@@ -141,9 +142,13 @@ fn too_large(what: &str, limit: u64, max_input: u64) -> String {
 /// Returns `true` when `input` is Base64 because `from` names a binary
 /// format.
 fn binary_input(a: Args<'_>) -> bool {
-    a.str("from")
-        .and_then(|from| formats::reader_with_mode(from, CompatMode::Native))
-        .is_some_and(|reader| matches!(reader, Reader::Binary(_)))
+    a.str("from").is_some_and(|from| {
+        is_ods_format(from)
+            || matches!(
+                formats::reader_with_mode(from, CompatMode::Native),
+                Some(Reader::Binary(_))
+            )
+    })
 }
 
 impl Default for McpConfig {

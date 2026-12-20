@@ -15,8 +15,8 @@ use weavon_ast::diff::{DiffOptions, diff_documents_with_check, render_criticmark
 use weavon_ast::drop_deep;
 use weavon_core::{
     CancelToken, CompatMode, Context, DiagnosticFormat, Error, Extension, FORMAT_EXTENSIONS,
-    FormatId, HtmlMathMethod, Output, PANDOC_VERSION, WriterOptions, compile_default_template,
-    render_human, render_json, render_sarif, templates::Val,
+    FormatId, HtmlMathMethod, Output, PANDOC_VERSION, SourceMap, WriterOptions,
+    compile_default_template, render_human, render_json, render_sarif, templates::Val,
 };
 
 use crate::call::{Failure, sandboxed_context};
@@ -436,6 +436,13 @@ pub(super) enum Tool<'a> {
     Check,
 }
 
+fn tool_failure(error: ExtractError, context: &Context) -> Failure {
+    match error {
+        ExtractError::Address(message) => Failure::InvalidArg(message),
+        ExtractError::Write(error) => map_convert_error(error, context),
+    }
+}
+
 pub(super) fn run_tool(request: &DocumentRequest<'_>, tool: Tool<'_>) -> Result<Vec<u8>, Failure> {
     let mut context = request.control.context(CompatMode::Native);
     check_control(&context)?;
@@ -450,17 +457,16 @@ pub(super) fn run_tool(request: &DocumentRequest<'_>, tool: Tool<'_>) -> Result<
     .map_err(|error| map_convert_error(error, &context))?;
     check_control(&context)?;
     let json = match tool {
-        Tool::Inspect => document.inspect(),
+        Tool::Inspect => document
+            .inspect_part(&SourceMap::new(), None, &context)
+            .map_err(|error| tool_failure(error, &context))?,
         Tool::Extract {
             address,
             tokens,
             envelope,
         } => document
             .extract(address, tokens, envelope, &mut context)
-            .map_err(|error| match error {
-                ExtractError::Address(message) => Failure::InvalidArg(message),
-                ExtractError::Write(error) => map_convert_error(error, &context),
-            })?,
+            .map_err(|error| tool_failure(error, &context))?,
         Tool::Check => {
             let diagnostics = try_lint_document(
                 document.document(),
