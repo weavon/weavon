@@ -322,6 +322,16 @@ fn ocr_bridge_max_pages_limits_the_runs() {
         .count();
     assert_eq!(scanned, 8);
 
+    let quiet = work.extract(&[
+        "scan.pdf",
+        "--json",
+        "--ocr",
+        &fake_ocr(),
+        "--ocr-max-pages=2",
+    ]);
+    assert!(quiet.status.success());
+    assert_eq!(String::from_utf8_lossy(&quiet.stderr), "");
+
     let alone = work.extract(&["scan.pdf", "--ocr-max-pages", "2"]);
     assert!(!alone.status.success());
     assert!(String::from_utf8_lossy(&alone.stderr).contains("Use --ocr-max-pages with --ocr."));
