@@ -37,7 +37,7 @@ Each item in `findings` has `code`, `severity`, `message`, `help`, `revision` an
 4. Call `edit` with `path`, `address`, `old` and `new`. Set `expect_sha256` to `revision.source_sha256` and `analysis_id` to `revision.analysis_id`. The address must name one block. If the file or the block analysis changed, the server returns `E_ADDRESS_STALE` and writes nothing.
 5. Check `changes` for the line and address of each replacement. Call `read` on `output_path` to check the result.
 
-The edit tool changes UTF-8 text files. It writes a copy by default. Without an address, the tool searches the whole file. To replace the original, set `in_place` to `true` and supply `expect_sha256`.
+The edit tool changes UTF-8 text files. It refuses a PDF file, a spreadsheet and a presentation. It writes a copy by default. Without an address, the tool searches the whole file. To replace the original, set `in_place` to `true` and supply `expect_sha256`.
 
 ## Edit a DOCX file
 

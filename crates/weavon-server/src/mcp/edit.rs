@@ -10,10 +10,10 @@ use weavon_core::PathKind;
 use weavon_core::revision::Sha256Digest;
 
 use super::document::{ITEMS_PER_DEADLINE_CHECK, comma_member, is_docx, parse_bytes};
-use super::handlers::{io_error, leaves_root, outside_root};
+use super::handlers::{input_format, io_error, leaves_root, outside_root};
 use super::lock::{FolderLock, retry};
 use super::tools::{Out, ToolError};
-use super::{Args, McpServer, too_large};
+use super::{Args, McpServer, is_binary_format, too_large};
 use crate::rpc::quote as q;
 
 #[cfg(feature = "office-edit")]
@@ -255,6 +255,9 @@ fn replace(
             "a DOCX edit needs a build with the office-edit feature",
         ));
     }
+    if has_binary_format(a, bytes, path) {
+        return Err(ToolError::option(NOT_EDITABLE));
+    }
     let text = std::str::from_utf8(bytes).map_err(|_| ToolError::option(NOT_EDITABLE))?;
     let parsed = parse_bytes(Some(path), bytes, a, cx);
     let (parsed, range) = if let Some(address) = a.str("address") {
@@ -332,6 +335,11 @@ fn replace(
         bytes: edited.into_bytes(),
         changes_json: changes,
     })
+}
+
+fn has_binary_format(a: Args<'_>, bytes: &[u8], path: &str) -> bool {
+    weavon::is_binary_input(bytes)
+        || input_format(a, bytes, Some(path)).is_ok_and(|format| is_binary_format(&format))
 }
 
 fn fits(size: usize, cx: &Context) -> bool {
