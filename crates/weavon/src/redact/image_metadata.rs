@@ -3,17 +3,23 @@
 pub(super) type ImageScrubber = fn(&[u8]) -> Option<Vec<u8>>;
 
 /// The JFIF header and the Adobe header set how a decoder shows the colors.
-fn sets_jpeg_colors(marker: u8, payload: &[u8]) -> bool {
+fn is_allowed_jpeg_segment(marker: u8, payload: &[u8]) -> bool {
     match marker {
+        0xc8 | 0xde | 0xdf => false,
+        0xcc => {
+            let (pairs, rest) = payload.as_chunks::<2>();
+            rest.is_empty() && pairs.iter().all(|[table, _]| table & !0x13 == 0)
+        }
+        0xdc | 0xdd => payload.len() == 2,
         0xe0 => matches!(
             payload.strip_prefix(b"JFIF\0"),
-            Some([1, _, 0..=2, _, _, _, _, 0, 0])
+            Some([1, 0..=2, 0..=2, x1, x2, y1, y2, 0, 0]) if x1 | x2 != 0 && y1 | y2 != 0
         ),
         0xee => matches!(
             payload.strip_prefix(b"Adobe"),
             Some([0, 100 | 101, 0 | 0x40 | 0x80 | 0xc0, 0, 0, 0, 0..=2])
         ),
-        _ => false,
+        _ => marker < 0xe0,
     }
 }
 
@@ -30,6 +36,7 @@ fn scan_jpeg(bytes: &[u8], mut leaks: Option<&mut Vec<String>>) -> Option<Vec<u8
     let mut scanned = false;
     let mut frame_components = 0;
     let mut entropy = false;
+    let mut headers = 0_u16;
     let mut removed = Vec::new();
     while pos < bytes.len() {
         if entropy {
@@ -48,6 +55,11 @@ fn scan_jpeg(bytes: &[u8], mut leaks: Option<&mut Vec<String>>) -> Option<Vec<u8
             continue;
         }
         if marker == 0xd9 {
+            if let Some(out) = leaks
+                && pos < bytes.len()
+            {
+                out.push("JPEG trailing data".to_owned());
+            }
             if !strict || !scanned {
                 return None;
             }
@@ -96,31 +108,38 @@ fn scan_jpeg(bytes: &[u8], mut leaks: Option<&mut Vec<String>>) -> Option<Vec<u8
         }
         pos += size;
         let payload = segment.get(2..).unwrap_or(&[]);
-        if matches!(marker, 0xe0..=0xfe) && !sets_jpeg_colors(marker, payload) {
-            if let Some(out) = leaks.as_deref_mut() {
-                if marker == 0xe1 {
-                    let kind = if payload.starts_with(b"Exif\0") {
-                        "JPEG APP1 EXIF segment"
-                    } else if payload.starts_with(b"http://ns.adobe.com/xap/") {
-                        "JPEG APP1 XMP segment"
-                    } else {
-                        "JPEG APP1 metadata segment"
-                    };
-                    out.push(kind.to_owned());
-                } else if marker == 0xfe {
-                    out.push("JPEG COM comment segment".to_owned());
-                } else if marker >= 0xf0 {
-                    out.push("JPEG extension segment".to_owned());
+        let header = if marker < 0xe0 {
+            0
+        } else {
+            1 << (marker & 0x0f)
+        };
+        if is_allowed_jpeg_segment(marker, payload) && headers & header == 0 {
+            headers |= header;
+        } else if let Some(out) = leaks.as_deref_mut() {
+            if marker < 0xe0 {
+                out.push("JPEG invalid segment".to_owned());
+            } else if marker == 0xe1 {
+                let kind = if payload.starts_with(b"Exif\0") {
+                    "JPEG APP1 EXIF segment"
+                } else if payload.starts_with(b"http://ns.adobe.com/xap/") {
+                    "JPEG APP1 XMP segment"
                 } else {
-                    out.push(weavon_ast::join_text!(
-                        "JPEG APP",
-                        marker - 0xe0,
-                        " metadata segment"
-                    ));
-                }
+                    "JPEG APP1 metadata segment"
+                };
+                out.push(kind.to_owned());
+            } else if marker == 0xfe {
+                out.push("JPEG COM comment segment".to_owned());
+            } else if marker >= 0xf0 {
+                out.push("JPEG extension segment".to_owned());
             } else {
-                removed.push((start, pos));
+                out.push(weavon_ast::join_text!(
+                    "JPEG APP",
+                    marker - 0xe0,
+                    " metadata segment"
+                ));
             }
+        } else {
+            removed.push((start, pos));
         }
     }
     None
@@ -128,57 +147,155 @@ fn scan_jpeg(bytes: &[u8], mut leaks: Option<&mut Vec<String>>) -> Option<Vec<u8
 
 pub(super) const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
-fn is_allowed_png_chunk(kind: &[u8], data: &[u8]) -> bool {
-    let size = data.len();
-    let numbers_hold_no_text = |numbers: &[u8]| {
-        numbers
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .all(|number| number[0] == 0)
-    };
-    match kind {
-        b"IHDR" | b"IDAT" | b"IEND" | b"fdAT" => true,
-        b"PLTE" => size <= 768,
-        b"tRNS" => size <= 256,
-        b"bKGD" => size <= 6,
-        b"sBIT" | b"cICP" | b"sRGB" => size <= 4,
-        b"gAMA" => size == 4 && numbers_hold_no_text(data),
-        b"acTL" => size == 8 && numbers_hold_no_text(data),
-        b"pHYs" => size == 9 && numbers_hold_no_text(data),
-        b"cHRM" => size == 32 && numbers_hold_no_text(data),
-        b"fcTL" => size == 26 && data.get(..20).is_some_and(numbers_hold_no_text),
-        _ => false,
+const TEXT_FREE_MAX: u32 = 1_000_000;
+
+#[derive(Default)]
+struct PngChunks {
+    kinds: Vec<[u8; 4]>,
+    width: u32,
+    height: u32,
+    depth: u8,
+    color: u8,
+    palette: usize,
+    sequence: u32,
+}
+
+impl PngChunks {
+    fn keep(&mut self, kind: [u8; 4], data: &[u8]) -> bool {
+        let number = |index: usize| {
+            let numbers = data.as_chunks().0;
+            numbers.get(index).map_or(0, |n| u32::from_be_bytes(*n))
+        };
+        let size = data.len();
+        if self.kinds.is_empty() {
+            let &[.., depth, color, 0, 0, 0 | 1] = data else {
+                return false;
+            };
+            let valid = matches!(
+                (color, depth),
+                (0 | 3, 1 | 2 | 4 | 8) | (2 | 4 | 6, 8) | (0 | 2 | 4 | 6, 16)
+            );
+            if &kind != b"IHDR" || size != 13 || !valid {
+                return false;
+            }
+            self.kinds.push(kind);
+            self.width = number(0);
+            self.height = number(1);
+            self.depth = depth;
+            self.color = color;
+            return true;
+        }
+        let has = |kind: &[u8; 4]| self.kinds.contains(kind);
+        let placed = match &kind {
+            b"IDAT" | b"IEND" => true,
+            b"fcTL" => has(b"acTL"),
+            b"fdAT" => has(b"acTL") && has(b"IDAT"),
+            _ => !has(&kind) && !has(b"IDAT"),
+        };
+        let colors = if matches!(self.color, 0 | 4) { 1 } else { 3 };
+        let is_color = || {
+            size == 2 * colors
+                && data
+                    .as_chunks()
+                    .0
+                    .iter()
+                    .all(|sample| u32::from(u16::from_be_bytes(*sample)) >> self.depth == 0)
+        };
+        let fits = |offset: u32, length: u32, limit: u32| {
+            length > 0 && offset.checked_add(length).is_some_and(|end| end <= limit)
+        };
+        let is_positive = |index| (1..=TEXT_FREE_MAX).contains(&number(index));
+        let valid = match &kind {
+            b"IDAT" => true,
+            b"IEND" => size == 0,
+            b"PLTE" => {
+                self.color == 3 && size > 0 && size.is_multiple_of(3) && size <= 3 << self.depth
+            }
+            b"tRNS" => match self.color {
+                0 | 2 => is_color(),
+                3 => size > 0 && size <= self.palette,
+                _ => false,
+            },
+            b"bKGD" => match (self.color, data) {
+                (3, &[index]) => usize::from(index) < self.palette,
+                (3, _) => false,
+                _ => is_color(),
+            },
+            b"sBIT" => {
+                let depth = if self.color == 3 { 8 } else { self.depth };
+                size == colors + usize::from(self.color >= 4)
+                    && data.iter().all(|bits| (1..=depth).contains(bits))
+            }
+            b"sRGB" => matches!(data, [0..=3]),
+            b"cICP" => matches!(data, [0..=22, 0..=18, 0, 0 | 1]),
+            b"gAMA" => size == 4 && is_positive(0),
+            b"cHRM" => size == 32 && (0..8).all(|index| number(index) <= 100_000),
+            b"pHYs" => matches!(data, [.., 0 | 1]) && size == 9 && is_positive(0) && is_positive(1),
+            b"acTL" => size == 8 && is_positive(0) && number(0) > 1 && number(1) <= TEXT_FREE_MAX,
+            b"fcTL" => {
+                size == 26
+                    && number(0) == self.sequence
+                    && fits(number(3), number(1), self.width)
+                    && fits(number(4), number(2), self.height)
+                    && matches!(data, [.., 0..=2, 0 | 1])
+            }
+            b"fdAT" => size >= 4 && number(0) == self.sequence,
+            _ => false,
+        };
+        if !placed || !valid {
+            return false;
+        }
+        match &kind {
+            b"PLTE" => self.palette = size / 3,
+            b"fcTL" | b"fdAT" => self.sequence += 1,
+            _ => {}
+        }
+        if !self.kinds.contains(&kind) {
+            self.kinds.push(kind);
+        }
+        true
     }
 }
 
-pub(super) fn strip_png(bytes: &[u8]) -> Option<Vec<u8>> {
+#[inline(never)]
+fn scan_png(bytes: &[u8], mut leaks: Option<&mut Vec<String>>) -> Option<Vec<u8>> {
     let mut remaining = bytes.strip_prefix(PNG_SIGNATURE)?;
     let mut clean = PNG_SIGNATURE.to_vec();
-    let mut first = true;
-    let mut has_image = false;
+    let mut chunks = PngChunks::default();
     loop {
-        let size = u32::from_be_bytes(remaining.get(..4)?.try_into().ok()?);
+        let size = u32::from_be_bytes(*remaining.first_chunk()?);
         if size > i32::MAX as u32 {
             return None;
         }
-        let end = (size as usize).checked_add(8)?;
-        let kind = remaining.get(4..8)?;
-        let crc = u32::from_be_bytes(remaining.get(end..end + 4)?.try_into().ok()?);
-        if crc != png_crc(remaining.get(4..end)?) || !kind.iter().all(u8::is_ascii_alphabetic) {
-            return None;
-        }
-        if first != (kind == b"IHDR") || (first && size != 13) {
-            return None;
-        }
-        first = false;
-        has_image |= kind == b"IDAT";
+        let end = size as usize + 8;
         let (chunk, rest) = remaining.split_at_checked(end + 4)?;
-        if is_allowed_png_chunk(kind, remaining.get(8..end)?) {
-            clean.extend_from_slice(chunk);
-        }
-        if kind == b"IEND" {
-            return (has_image && size == 0).then_some(clean);
+        let kind = *chunk.get(4..)?.first_chunk::<4>()?;
+        let keep = chunks.keep(kind, chunk.get(8..end)?);
+        if let Some(out) = leaks.as_deref_mut() {
+            if !keep {
+                let name = std::str::from_utf8(&kind).unwrap_or("meta");
+                out.push(weavon_ast::join_text!("PNG ", name, " metadata chunk"));
+            }
+            if &kind == b"IEND" {
+                if !rest.is_empty() {
+                    out.push("PNG trailing data".to_owned());
+                }
+                return None;
+            }
+        } else {
+            let crc = u32::from_be_bytes(*chunk.last_chunk()?);
+            if crc != png_crc(chunk.get(4..end)?)
+                || !kind.iter().all(u8::is_ascii_alphabetic)
+                || (!keep && (chunks.kinds.is_empty() || matches!(&kind, b"IHDR" | b"IEND")))
+            {
+                return None;
+            }
+            if keep {
+                clean.extend_from_slice(chunk);
+            }
+            if &kind == b"IEND" {
+                return chunks.kinds.contains(b"IDAT").then_some(clean);
+            }
         }
         remaining = rest;
     }
@@ -197,7 +314,7 @@ pub(super) fn png_crc(bytes: &[u8]) -> u32 {
 
 fn gif_extension_leak(label: u8, body: &[u8]) -> Option<&'static str> {
     match (label, body) {
-        (0xf9, [4, _, _, _, _, 0, ..]) => None,
+        (0xf9, [4, 0..=0x1f, _, _, _, 0, ..]) => None,
         (0xff, [11, app @ ..])
             if matches!(
                 app.strip_prefix(b"NETSCAPE2.0")
@@ -209,6 +326,7 @@ fn gif_extension_leak(label: u8, body: &[u8]) -> Option<&'static str> {
         }
         (0xfe, _) => Some("GIF comment extension"),
         (0xff, _) => Some("GIF application extension"),
+        (0xf9, _) => Some("GIF graphic control extension"),
         (0x01, _) => Some("GIF plain text extension"),
         _ => Some("GIF unknown extension"),
     }
@@ -236,9 +354,12 @@ fn scan_gif(bytes: &[u8], mut leaks: Option<&mut Vec<String>>) -> Option<Vec<u8>
         let start = pos;
         let leak = match kind {
             0x3b => {
-                if leaks.is_none() {
+                let Some(out) = leaks else {
                     clean.push(kind);
                     return Some(clean);
+                };
+                if pos + 1 < bytes.len() {
+                    out.push("GIF trailing data".to_owned());
                 }
                 return None;
             }
@@ -274,6 +395,10 @@ pub(super) fn strip_jpeg(bytes: &[u8]) -> Option<Vec<u8>> {
     scan_jpeg(bytes, None)
 }
 
+pub(super) fn strip_png(bytes: &[u8]) -> Option<Vec<u8>> {
+    scan_png(bytes, None)
+}
+
 pub(super) fn strip_gif(bytes: &[u8]) -> Option<Vec<u8>> {
     scan_gif(bytes, None)
 }
@@ -297,41 +422,18 @@ pub fn scrub_image_metadata(bytes: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// Inspects raw JPEG, PNG, or GIF bytes and returns a description of each
-/// segment, chunk, or extension that [`scrub_image_metadata`] removes.
+/// segment, chunk, extension, or trailing data that [`scrub_image_metadata`]
+/// removes.
 pub fn image_metadata_leaks(bytes: &[u8]) -> Vec<String> {
     let mut leaks = Vec::new();
     if bytes.starts_with(b"\xff\xd8") {
         let _ = scan_jpeg(bytes, Some(&mut leaks));
     } else if bytes.starts_with(PNG_SIGNATURE) {
-        png_metadata_leaks(bytes, &mut leaks);
+        let _ = scan_png(bytes, Some(&mut leaks));
     } else if bytes.starts_with(b"GIF") {
         let _ = scan_gif(bytes, Some(&mut leaks));
     }
     leaks
-}
-
-fn png_metadata_leaks(bytes: &[u8], leaks: &mut Vec<String>) {
-    let Some(mut remaining) = bytes.strip_prefix(PNG_SIGNATURE) else {
-        return;
-    };
-    while let Some([a, b, c, d, k0, k1, k2, k3, ..]) = remaining.get(..12) {
-        let size = u32::from_be_bytes([*a, *b, *c, *d]);
-        let Some(end) = (size as usize).checked_add(8) else {
-            break;
-        };
-        let Some(rest) = remaining.get(end + 4..) else {
-            break;
-        };
-        let kind = &[*k0, *k1, *k2, *k3];
-        if !is_allowed_png_chunk(kind, remaining.get(8..end).unwrap_or(&[])) {
-            let name = std::str::from_utf8(kind).unwrap_or("meta");
-            leaks.push(weavon_ast::join_text!("PNG ", name, " metadata chunk"));
-        }
-        if kind == b"IEND" {
-            break;
-        }
-        remaining = rest;
-    }
 }
 
 #[cfg(test)]
