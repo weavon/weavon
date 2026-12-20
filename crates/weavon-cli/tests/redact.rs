@@ -324,7 +324,9 @@ fn verify_reads_the_bytes_of_a_data_uri_and_not_its_media_type() {
     ] {
         for (second, code) in [(&gif, 0), (&tiff, 1)] {
             let list = format!("{first} 1x, data:image/gif;base64,{second} 2x");
-            work.verify_markup(&format!(r#"<img srcset="{list}" />"#), code);
+            for equals in ["=", " = "] {
+                work.verify_markup(&format!(r#"<img srcset{equals}"{list}" />"#), code);
+            }
         }
     }
 }
