@@ -1,10 +1,6 @@
 //! The peak memory of `weavon extract --stream --overlay` for a long PDF.
-//!
-//! Each test file is a separate program, so the peak of the children of
-//! this program is the peak of the one child that the test starts.
 #![cfg(all(unix, feature = "pdf-edit"))]
 #![allow(
-    clippy::expect_used,
     clippy::unwrap_used,
     reason = "a failed step stops the test with a panic"
 )]

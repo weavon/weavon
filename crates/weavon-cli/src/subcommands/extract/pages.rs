@@ -1,13 +1,14 @@
 use std::cell::Cell;
-use std::fs::OpenOptions;
 use std::io::{BufWriter, ErrorKind, Write};
-use std::path::{MAIN_SEPARATOR, Path, PathBuf};
+use std::path::Path;
 
+use weavon::ast::json::JsonWriter;
 use weavon::{Context, Error, FormatId, Password, Result};
 use weavon_cos::PageRange;
-use weavon_pages::{OverlayOptions, Page, PageNumber, render_overlay_svg};
-use weavon_understand::{NdjsonWriter, PageUnderstanding, UnderstandOptions, understand_page};
+use weavon_pages::PageNumber;
+use weavon_understand::{NdjsonWriter, UnderstandOptions, understand_page};
 
+use super::outputs::{Overlay, RecordFile, Rollback};
 use super::{Args, note};
 use crate::JsonMode;
 
@@ -78,7 +79,11 @@ impl<'a> Request<'a> {
         }
         if input == "-"
             || crate::convert::is_http_url(input)
-            || from.is_some() && !names(from, FormatId::Pdf)
+            || from.is_some()
+                && !names(
+                    from.and_then(|from| from.split(['+', '-']).next()),
+                    FormatId::Pdf,
+                )
         {
             return Err(crate::opt_err_fmt(format_args!(
                 "Use {name} with the path of a PDF file."
@@ -103,12 +108,17 @@ impl<'a> Request<'a> {
             Some(list) => list.parse().map_err(|error| page_list(list, &error))?,
             None => PageRange::all(),
         };
+        NdjsonWriter::new(std::io::sink(), input)?;
         let mut overlay = self.overlay.map(Overlay::new).transpose()?;
+        let mut file_out = output
+            .filter(|path| *path != "-")
+            .map(RecordFile::new)
+            .transpose()?;
         let file = weavon::byte_source::FileByteSource::open(Path::new(input))
             .map_err(|error| crate::native::hints::native_io_error(input, &error))?;
         let mut reader = weavon_pdf::stream_pdf_pages(&file, password, context)?;
         if reader.page_count() == 0 {
-            return Err(Error::Pdf("The PDF has no pages.".into()));
+            return Err(Error::Parse("The PDF has no pages.".into()));
         }
         let numbers: Vec<PageNumber> = range
             .resolve(reader.page_count())
@@ -117,11 +127,12 @@ impl<'a> Request<'a> {
             .filter_map(|index| u32::try_from(index + 1).ok().and_then(PageNumber::new))
             .collect();
         if let Some(overlay) = &mut overlay {
-            overlay.plan(&numbers)?;
+            overlay.plan(&numbers, output)?;
         }
         reader.select(&numbers)?;
 
         let closed = Cell::new(false);
+        let mut rollback = Rollback::default();
         let mut records = None;
         let mut options = UnderstandOptions::default();
         options.keep_headers_footers = true;
@@ -131,15 +142,25 @@ impl<'a> Request<'a> {
             if self.stream {
                 let records = match &mut records {
                     Some(records) => records,
-                    None => records.insert(NdjsonWriter::new(
-                        BufWriter::new(Pipe::open(output, &closed)?),
-                        input,
-                    )?),
+                    None => {
+                        let out: Box<dyn Write> = match &mut file_out {
+                            Some(file) => Box::new(file.create(&mut rollback)?),
+                            None => {
+                                crate::memory::end_watch_before_output();
+                                Box::new(std::io::stdout().lock())
+                            }
+                        };
+                        let pipe = Pipe {
+                            out,
+                            closed: &closed,
+                        };
+                        records.insert(NdjsonWriter::new(BufWriter::new(pipe), input)?)
+                    }
                 };
                 records.write_page(&found, None)?;
             }
             if let Some(overlay) = &overlay {
-                overlay.write(input, &page, &found)?;
+                overlay.write(input, &page, &found, &mut rollback)?;
             } else if closed.get() {
                 break;
             }
@@ -151,19 +172,43 @@ impl<'a> Request<'a> {
                 .flush()
                 .map_err(|error| weavon::error::io_error(name, "withFile", &error))?;
         }
-        if !self.json.enabled() {
-            if !reader.diagnostics().is_empty() {
-                let text = weavon::render_human(reader.diagnostics(), context.source_map(), false);
-                note(text.trim_end());
-            }
-            if let Some(overlay) = overlay.filter(|_| !self.stream) {
-                let count = numbers.len();
+        if !self.json.enabled() && !reader.diagnostics().is_empty() {
+            let text = weavon::render_human(reader.diagnostics(), context.source_map(), false);
+            note(text.trim_end());
+        }
+        if let Some(overlay) = overlay.filter(|_| !self.stream) {
+            let count = numbers.len();
+            if self.json == JsonMode::Output {
+                crate::write_stdout(summary(&overlay, &numbers).as_str().as_bytes())?;
+            } else if !self.json.enabled() {
                 let files = if count == 1 { "file" } else { "files" };
                 note(&format!("Wrote {count} SVG {files} to {}.", overlay.path));
             }
         }
+        if let Some(file) = file_out {
+            file.publish()?;
+        }
+        rollback.cancel();
         Ok(())
     }
+}
+
+fn summary(overlay: &Overlay<'_>, numbers: &[PageNumber]) -> JsonWriter {
+    let mut json = JsonWriter::new();
+    json.object(|w| {
+        w.field_str("schema", "weavon.extract.overlay")
+            .field_str("schema_version", "1.0")
+            .field_usize("pages", numbers.len())
+            .field("files", |w| {
+                w.array(|w| {
+                    for &number in numbers {
+                        w.item_str(&overlay.file(number).to_string_lossy());
+                    }
+                });
+            });
+    });
+    json.raw("\n");
+    json
 }
 
 fn names(format: Option<&str>, id: FormatId) -> bool {
@@ -181,24 +226,7 @@ struct Pipe<'a> {
     closed: &'a Cell<bool>,
 }
 
-impl<'a> Pipe<'a> {
-    fn open(output: Option<&str>, closed: &'a Cell<bool>) -> Result<Self> {
-        let out: Box<dyn Write> = match output.filter(|path| *path != "-") {
-            Some(path) => {
-                make_folder(Path::new(path).parent())?;
-                Box::new(
-                    std::fs::File::create(path)
-                        .map_err(|error| weavon::error::io_error(path, "withFile", &error))?,
-                )
-            }
-            None => {
-                crate::memory::end_watch_before_output();
-                Box::new(std::io::stdout().lock())
-            }
-        };
-        Ok(Self { out, closed })
-    }
-
+impl Pipe<'_> {
     fn keep<T>(&self, result: std::io::Result<T>, closed: T) -> std::io::Result<T> {
         match result {
             Err(error) if error.kind() == ErrorKind::BrokenPipe => {
@@ -222,89 +250,5 @@ impl Write for Pipe<'_> {
     fn flush(&mut self) -> std::io::Result<()> {
         let flushed = self.out.flush();
         self.keep(flushed, ())
-    }
-}
-
-struct Overlay<'a> {
-    path: &'a str,
-    folder: bool,
-    first: Option<PageNumber>,
-}
-
-impl<'a> Overlay<'a> {
-    fn new(path: &'a str) -> Result<Self> {
-        let extension = Path::new(path).extension();
-        let is_svg = extension.is_some_and(|ext| ext.eq_ignore_ascii_case("svg"));
-        let folder = path.ends_with(['/', MAIN_SEPARATOR]) || Path::new(path).is_dir();
-        if path.is_empty() || path == "-" || (extension.is_some() && !is_svg && !folder) {
-            return Err(crate::opt_err_fmt(format_args!(
-                "--overlay takes a folder or a .svg file, not '{path}'."
-            )));
-        }
-        Ok(Self {
-            path,
-            folder: folder || !is_svg,
-            first: None,
-        })
-    }
-
-    fn file(&self, number: PageNumber) -> PathBuf {
-        let path = Path::new(self.path);
-        if self.folder {
-            path.join(format!("page-{}.svg", number.get()))
-        } else if self.first == Some(number) {
-            path.to_path_buf()
-        } else {
-            let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-            path.with_file_name(format!("{stem}-{}.svg", number.get()))
-        }
-    }
-
-    fn plan(&mut self, numbers: &[PageNumber]) -> Result<()> {
-        self.first = numbers.first().copied();
-        let mut files = numbers.iter().map(|&number| self.file(number));
-        match files.find(|file| file.symlink_metadata().is_ok()) {
-            Some(file) => Err(exists(&file)),
-            None => Ok(()),
-        }
-    }
-
-    fn write(&self, input: &str, page: &Page, found: &PageUnderstanding) -> Result<()> {
-        let boxes = found.overlay_boxes(input)?;
-        let svg = render_overlay_svg(page, &boxes, &OverlayOptions::default())
-            .map_err(|error| Error::Pdf(format!("page {}: {error}", page.number.get()).into()))?;
-        let file = self.file(page.number);
-        make_folder(file.parent())?;
-        let failed = |error: std::io::Error| match error.kind() {
-            ErrorKind::AlreadyExists => exists(&file),
-            _ => weavon::error::io_error(&file.to_string_lossy(), "withFile", &error),
-        };
-        let mut out = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&file)
-            .map_err(failed)?;
-        out.write_all(svg.as_bytes()).map_err(|error| {
-            let _ = std::fs::remove_file(&file);
-            failed(error)
-        })
-    }
-}
-
-fn exists(file: &Path) -> Error {
-    crate::opt_err_fmt(format_args!(
-        "{} exists. Give --overlay a new name.",
-        file.display()
-    ))
-}
-
-fn make_folder(folder: Option<&Path>) -> Result<()> {
-    match folder {
-        Some(folder) if !folder.as_os_str().is_empty() => {
-            std::fs::create_dir_all(folder).map_err(|error| {
-                weavon::error::io_error(&folder.to_string_lossy(), "createDirectory", &error)
-            })
-        }
-        _ => Ok(()),
     }
 }

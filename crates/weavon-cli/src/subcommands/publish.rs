@@ -31,6 +31,12 @@ fn at<T>(path: &Path, result: io::Result<T>) -> Result<T> {
     result.map_err(|error| native_write_error(path, &error))
 }
 
+pub(super) fn temp_path(dest: &Path) -> std::result::Result<PathBuf, getrandom::Error> {
+    let mut nonce = [0u8; 16];
+    getrandom::fill(&mut nonce)?;
+    Ok(dest.with_file_name(format!(".weavon-{:032x}.tmp", u128::from_ne_bytes(nonce))))
+}
+
 impl Wording {
     pub(super) fn publish(
         &self,
@@ -121,9 +127,7 @@ impl Wording {
     }
 
     fn stage(&self, dest: &Path, bytes: &[u8]) -> Result<TempFile> {
-        let mut nonce = [0u8; 16];
-        getrandom::fill(&mut nonce).map_err(|error| (self.error)(error.to_string()))?;
-        let path = dest.with_file_name(format!(".weavon-{:032x}.tmp", u128::from_ne_bytes(nonce)));
+        let path = temp_path(dest).map_err(|error| (self.error)(error.to_string()))?;
         let (temp, mut file) = at(dest, TempFile::create(path))?;
         at(dest, file.write_all(bytes).and_then(|()| file.sync_all()))?;
         Ok(temp)

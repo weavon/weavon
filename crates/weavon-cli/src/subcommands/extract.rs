@@ -21,6 +21,8 @@ use crate::convert::is_http_url;
 use crate::envelope::{Facts, scan_reads};
 
 #[cfg(feature = "pdf-edit")]
+mod outputs;
+#[cfg(feature = "pdf-edit")]
 mod pages;
 
 use super::args::{Arg, Args};

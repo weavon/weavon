@@ -237,7 +237,7 @@ fn the_json_option_lists_the_drawings() {
             ["out.svg", "out-1.svg"],
         ),
         (
-            &["--overlay", "boxes", "--pages", "1-2", "--format", "json"],
+            &["--overlay", "boxes", "--pages", "1-2"],
             ["boxes/page-1.svg", "boxes/page-2.svg"],
         ),
     ] {
