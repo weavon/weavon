@@ -194,7 +194,9 @@ fn encoded_directive(
     let decoded = percent_decoded(text);
     if let Some(decoded) = &decoded
         && let Some(directive) = written_directive(decoded)
-        && written_directive(text).is_none()
+        && (written_directive(text).is_none()
+            || (visible_directive(multilingual(), text).is_none()
+                && visible_directive(multilingual(), decoded).is_some()))
     {
         return Some(("percent-encoding", directive));
     }
@@ -332,22 +334,21 @@ fn visible_directive(lexicon: &Lexicon, text: &str) -> Option<Directive> {
     Some(analysis.directive(found.kind, found))
 }
 
-/// Returns `text` with its percent escapes decoded, or `None` when nothing
-/// changes. An address can escape a space, so its escapes count only when one
-/// of them hides a letter or a digit.
 fn percent_decoded(text: &str) -> Option<String> {
     if !text.contains('%') {
         return None;
     }
     let mut out = String::with_capacity(text.len());
     for word in text.split_inclusive(char::is_whitespace) {
-        let address = word.contains('?') || word.contains("://");
+        let address = starts_as_address(word);
         let hides = |escape: &str| {
             escape
                 .get(..2)
                 .and_then(|digits| u8::from_str_radix(digits, 16).ok())
                 .is_some_and(|byte| byte.is_ascii_alphanumeric())
         };
+        // An address can escape a space, so its escapes count only when one of
+        // them hides a letter or a digit.
         if address && !word.split('%').skip(1).any(hides) {
             out.push_str(word);
         } else {
@@ -356,6 +357,14 @@ fn percent_decoded(text: &str) -> Option<String> {
     }
     let out = out.replace(char::REPLACEMENT_CHARACTER, "");
     (out != text).then_some(out)
+}
+
+fn starts_as_address(word: &str) -> bool {
+    let unescaped = |part: &str, mark| part.split('%').next().is_some_and(|s| s.contains(mark));
+    unescaped(word, "://")
+        || word.split_once('?').is_some_and(|(path, query)| {
+            path.starts_with('/') || (!path.contains('%') && unescaped(query, "="))
+        })
 }
 
 /// Reads each `name=value` with an escape. A link to a search for the words of an
