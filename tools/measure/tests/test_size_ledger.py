@@ -325,6 +325,10 @@ class Growth(unittest.TestCase):
             ({"from": ["lua"], "to": ["index"]}, "the keys from, to and reason"),
             ({"from": "lua", "to": ["index"], "reason": "x"}, "a list of feature names"),
             ({"from": ["lua"], "to": ["index"], "reason": ""}, "reason must be a text"),
+            ({"from": ["lua"], "to": ["lua", "lua"], "reason": "x"}, "growth_exception.to names the feature 'lua' twice"),
+            ({"from": ["lua", "index", "lua"], "to": ["index"], "reason": "x"}, "growth_exception.from names the feature 'lua' twice"),
+            ({"from": ["lua", " "], "to": ["index"], "reason": "x"}, "a list of feature names"),
+            ({"from": ["lua"], "to": ["index", 1], "reason": "x"}, "a list of feature names"),
         ):
             with self.subTest(exception=exception), Checkout(raw=budgets(growth_exception=exception)) as c:
                 result = c.check(1)
@@ -342,6 +346,23 @@ class Growth(unittest.TestCase):
                     result = c.check(20000, *args)
                     self.assertEqual(result.returncode, 2)
                     self.assertIn("--base-default-features and --head-default-features together", result.stderr)
+
+    def test_a_default_feature_list_with_an_empty_or_a_repeated_name_is_an_error(self):
+        raw = budgets(growth_exception={"from": ["lua"], "to": ["index", "lua"], "reason": "Index by default"})
+        with Checkout(raw=raw) as c:
+            base = str(c.binary("base/weavon", 20000))
+            for base_list, head_list, message in (
+                ("lua", "index,,lua", "--head-default-features must be a list of feature names"),
+                ("lua", "index,lua,", "--head-default-features must be a list of feature names"),
+                (",lua", "index,lua", "--base-default-features must be a list of feature names"),
+                ("lua", "index,lua,lua", "--head-default-features names the feature 'lua' twice"),
+            ):
+                with self.subTest(base=base_list, head=head_list):
+                    result = c.check(37000, "--base-binary", base, "--base-default-features", base_list, "--head-default-features", head_list)
+                    self.assertEqual(result.returncode, 2, result.stdout)
+                    self.assertIn(message, result.stderr)
+            no_defaults = c.check(20000, "--base-binary", base, "--base-default-features", "", "--head-default-features", "")
+            self.assertEqual(no_defaults.returncode, 0, no_defaults.stderr)
 
     def test_a_missing_base_binary_is_an_error(self):
         with Checkout() as c:
