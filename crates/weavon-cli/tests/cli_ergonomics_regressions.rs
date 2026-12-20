@@ -1294,6 +1294,70 @@ fn embedded_pdf_css_rejects_symlinks_and_fifos_and_extensionless_fifo_is_not_dou
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn each_document_command_refuses_a_device_and_a_named_pipe_without_a_writer() {
+    let work = Work::new("special-input");
+    work.write("ok.md", "# Title\n");
+    let pipe = work.path("pipe");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .expect("mkfifo")
+            .success()
+    );
+    let mut commands: Vec<&[&str]> = vec![
+        &["-t", "html"],
+        &["--compat=pandoc", "-f", "markdown", "-t", "html"],
+        &["--sandbox", "-f", "markdown", "-t", "html"],
+        &["extract"],
+        &["diff", "ok.md"],
+        &["fmt", "--check"],
+        &["inspect"],
+        &["check"],
+        &["lint"],
+        &["chunk"],
+        &["redact", "--term", "Title", "-o", "out.md"],
+    ];
+    if cfg!(feature = "index") {
+        commands.push(&["read"]);
+    }
+    for input in [pipe.to_str().unwrap(), "/dev/zero", "/dev/urandom"] {
+        for command in &commands {
+            let run = run_in(&work.0, &[command, &[input][..]].concat());
+            assert_ne!(run.code, 0, "{command:?} {input}");
+            assert!(
+                run.stderr.contains("not a regular file"),
+                "{command:?} {input}: {}",
+                run.stderr
+            );
+        }
+    }
+    assert!(!work.path("out.md").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_path_that_names_standard_input_reads_a_terminal() {
+    let work = Work::new("terminal-input");
+    let pty = nix::pty::openpty(None, None).expect("open a terminal");
+    let mut keyboard = fs::File::from(pty.master);
+    let end_of_input = b"\x04";
+    keyboard.write_all(b"*typed*\n").expect("type a line");
+    keyboard.write_all(end_of_input).expect("end the input");
+    let run = run_in_with(
+        &work.0,
+        &["-f", "markdown", "-t", "html", "/dev/stdin"],
+        None,
+        |command| {
+            command.stdin(pty.slave);
+        },
+    );
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(run.stdout, "<p><em>typed</em></p>\n");
+}
+
 #[test]
 fn mcp_rejects_empty_token() {
     let work = Work::new("mcp-empty-token");

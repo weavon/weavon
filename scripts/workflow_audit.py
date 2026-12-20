@@ -417,6 +417,10 @@ PINNED_REF = re.compile(r"^[0-9a-f]{40}$")
 # example the title of an issue or the name of a branch, goes through `env:`, so
 # the shell reads it as data and never as a command.
 RUN_EXPRESSION = re.compile(r"^matrix\.[\w-]+$")
+# A manual run can check out a ref that the user chooses, but its caches go to
+# the branch of the run, usually main. A cache from a tag push stays with the tag.
+CHOSEN_REF = re.compile(r"\b(inputs|needs)\.")
+SAVE_IF = "${{ github.event_name == 'push' }}"
 
 
 def container_images(job: dict) -> list[str]:
@@ -447,14 +451,23 @@ def audit_supply_chain(rel: str, data: dict, steps: list[Step], problems: list[s
     for label, action in uses:
         if isinstance(action, str) and not action.startswith("./") and not PINNED_REF.match(action.rpartition("@")[2]):
             problems.append(f"{label}: pin {action!r} to a full commit SHA")
+    chosen_ref_jobs: set[str] = set()
     for step in steps:
         if str(step.data.get("uses", "")).startswith("actions/checkout@"):
-            if (step.data.get("with") or {}).get("persist-credentials") != "false":
+            options = step.data.get("with") or {}
+            if options.get("persist-credentials") != "false":
                 problems.append(f"{step.label}: set `persist-credentials: false` so later steps cannot read the token")
+            if "repository" in options and not PINNED_REF.match(options.get("ref", "")):
+                problems.append(f"{step.label}: pin the repository {options['repository']!r} to a full commit SHA")
+            if CHOSEN_REF.search(options.get("ref", "")):
+                chosen_ref_jobs.add(step.job)
         run = step.data.get("run")
         for expression in re.findall(r"\$\{\{\s*(.*?)\s*\}\}", run if isinstance(run, str) else ""):
             if not RUN_EXPRESSION.match(expression):
                 problems.append(f"{step.label}: pass ${{{{ {expression} }}}} through `env:`, not inside `run:`")
+        if step.job in chosen_ref_jobs and str(step.data.get("uses", "")).startswith("Swatinem/rust-cache@"):
+            if (step.data.get("with") or {}).get("save-if") != SAVE_IF:
+                problems.append(f"{step.label}: set `save-if: {SAVE_IF}` so a manual run cannot write a cache of main")
 
 
 def audit_workflow(root: Path, rel: str, required: dict[str, bool]) -> list[str]:

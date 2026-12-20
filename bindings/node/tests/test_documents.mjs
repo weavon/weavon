@@ -228,6 +228,22 @@ test("a sync call refuses timeoutMs and names its async call", () => {
   assert.throws(() => inspect(DOC, { from: "markdown", timeoutMs: 100 }), refused("inspectAsync"));
 });
 
+test("a WeavonClient method refuses timeoutMs with the message of its top-level function", async () => {
+  const client = await loadWeavon();
+  const refused = (name) => (error) =>
+    error instanceof WeavonError &&
+    error.code === ResultCode.INVALID_ARG &&
+    error.message === `timeoutMs needs ${name}.`;
+  const options = { input: DOC, from: "markdown", timeoutMs: 100 };
+  for (const method of ["convert", "convertBytes", "convertWithLog", "convertBytesWithLog"]) {
+    assert.throws(() => client[method]({ ...options, to: "html" }), refused("convertAsync"), method);
+  }
+  assert.throws(() => client.diff({ old: "a", new: "b", timeoutMs: 100 }), refused("diffAsync"));
+  for (const method of ["chunk", "inspect", "extract", "check"]) {
+    assert.throws(() => client[method](options), refused(`${method}Async`), method);
+  }
+});
+
 test("a cancelled token or an aborted signal stops each async call", async () => {
   const token = new CancelToken();
   token.cancel();

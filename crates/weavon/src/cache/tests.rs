@@ -233,11 +233,11 @@ fn a_folder_is_not_a_cache_key() {
 
 #[cfg(unix)]
 #[test]
-fn a_device_keeps_the_byte_limit_of_the_inner_host() {
+fn a_device_gets_the_refusal_of_the_inner_host() {
     let cache = BatchCache::new();
     let mut host = CachedHost::new(weavon_core::NativeHost, Arc::clone(&cache));
     let error = host.read_file_limited("/dev/zero", 16).unwrap_err();
-    assert_eq!(error.kind(), io::ErrorKind::FileTooLarge);
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
     assert_eq!(cache.stats().entries, 0);
 }
 
