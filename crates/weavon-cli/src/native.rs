@@ -314,32 +314,21 @@ pub fn resolve_mode_with_origin(
     env_value: Option<&str>,
     program: &str,
 ) -> Result<(CompatMode, Vec<String>, bool)> {
-    let mut rest = Vec::with_capacity(args.len());
+    let mut rest = args.to_vec();
     let mut explicit = None;
-    let mut iter = args.iter();
-    while let Some(arg) = iter.next() {
-        if arg == "--" {
-            rest.push(arg.clone());
-            rest.extend(iter.by_ref().cloned());
-            break;
-        }
-        if arg.strip_prefix("--") == Some(SECRET) {
-            rest.push(arg.clone());
-            rest.extend(iter.next().cloned());
-            continue;
-        }
+    crate::opts::take_options(&mut rest, &["--compat"], |arg, words| {
         let value = if let Some(value) = arg.strip_prefix("--compat=") {
             value.to_owned()
         } else if arg == "--compat" {
-            iter.next()
-                .cloned()
+            words
+                .next()
                 .ok_or_else(|| crate::opt_err("option `--compat' requires an argument MODE"))?
         } else {
-            rest.push(arg.clone());
-            continue;
+            return Ok(false);
         };
         explicit = Some(parse_mode(&value, "--compat")?);
-    }
+        Ok(true)
+    })?;
     if explicit.is_some()
         && rest.first().is_some_and(|command| command == "check")
         && rest
