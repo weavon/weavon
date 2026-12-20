@@ -71,7 +71,7 @@ impl McpServer {
         let parsed = self.parse_addressed(a, cx)?;
         let inspected = parsed
             .inspect_part(cx.source_map(), a.str("address"), cx)
-            .map_err(|error| refusal(&parsed, error))?;
+            .map_err(|error| refusal(&parsed, error, cx))?;
         Ok(Out::object(&inspected))
     }
 
@@ -81,7 +81,7 @@ impl McpServer {
         let tokens = a.num("tokens").unwrap_or(DEFAULT_TOKENS);
         let result = parsed
             .extract(address, tokens, false, cx)
-            .map_err(|error| refusal(&parsed, error))?;
+            .map_err(|error| refusal(&parsed, error, cx))?;
         Ok(Out::object(&result))
     }
 
@@ -286,14 +286,13 @@ impl McpServer {
     }
 }
 
-fn refusal(parsed: &AddressedDocument, error: ExtractError) -> ToolError {
+fn refusal(parsed: &AddressedDocument, error: ExtractError, cx: &Context) -> ToolError {
     let is_address = matches!(error, ExtractError::Address(_));
     let mut failure = ToolError::from(error);
     if !is_address {
         return failure;
     }
-    let mut blocks = (0..parsed.document().blocks.len()).rev();
-    failure.nearest = blocks.find_map(|block| parsed.address(block));
+    failure.nearest = parsed.last_address(cx);
     let can_quote_a_sheet_name = is_spreadsheet(parsed.format());
     if can_quote_a_sheet_name {
         failure.untrusted()

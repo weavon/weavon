@@ -202,6 +202,15 @@ impl AddressedDocument {
         self.locator(part?)
     }
 
+    /// Returns the address of the last top-level block that has one. The result
+    /// is `None` when no block has an address, or when the read of the parts
+    /// fails, for example at the deadline of `cx`.
+    pub fn last_address(&self, cx: &Context) -> Option<String> {
+        let layout = self.layout(cx).ok()?;
+        let mut blocks = (0..self.doc.blocks.len()).rev();
+        blocks.find_map(|index| self.locator(layout.part(index)?))
+    }
+
     fn locator(&self, part: &Part) -> Option<String> {
         let locator = Locator::new(self.revision.source_id.as_str(), part.clone()).ok()?;
         Some(locator.to_string())
@@ -974,6 +983,20 @@ mod tests {
             };
             assert_eq!(read.err(), Some(expected));
         }
+    }
+
+    #[cfg(feature = "format-office")]
+    #[test]
+    fn the_last_address_of_a_document_respects_the_deadline() {
+        let document = read_fixture("book.xlsx", "xlsx").unwrap();
+        let mut cx = Context::pure();
+        cx.set_deadline(Some(std::time::Instant::now()));
+        assert_eq!(document.last_address(&cx), None);
+        cx.set_deadline(None);
+        assert_eq!(
+            document.last_address(&cx).as_deref(),
+            Some("-#Q1%23A%25C/A1:B2")
+        );
     }
 
     #[cfg(feature = "format-office")]
