@@ -52,7 +52,7 @@ pub use crate::context::FsPackStore;
 pub use ed25519::{PublicKey, SEED_LEN, SIGNATURE_LEN, Signature, SigningKey};
 pub use error::PackError;
 pub use index::{IndexPackEntry, PackIndex, RootKeyRing, SigningKeyInfo};
-pub use install::{InstallOutcome, PackStore, StagedPack, install_pack};
+pub use install::{InstallOutcome, PackStore, StagedPack, install_pack, install_pack_with};
 pub use manifest::{PERMITTED_LICENCES, PackFileEntry, PackManifest};
 pub use plugin_descriptor::{PluginDescriptor, PluginFormat};
 pub use sha512::{Sha512Hasher, sha384, sha512};

@@ -4,6 +4,7 @@ use std::time::Instant;
 use weavon_ast::Text;
 
 use super::{Accounts, AddressPolicy, EntryAccess, files};
+use crate::byte_source::{ByteSource, SliceSource};
 use crate::control::CancelToken;
 use crate::error::{Error, Result};
 use crate::logging::LogMessage;
@@ -246,6 +247,16 @@ pub trait Host: Send {
             Some(limit) => self.read_file_limited(path, limit),
             None => self.read_file(path),
         }
+    }
+
+    /// Opens a regular file of at most `max_bytes` bytes for reads at any
+    /// offset, with the checks of [`Host::read_regular_file`]. A host with
+    /// access to real files keeps the file open and reads no byte here. The
+    /// default reads the whole file.
+    fn open_regular_file(&mut self, path: &str, max_bytes: u64) -> io::Result<Box<dyn ByteSource>> {
+        let limit = usize::try_from(max_bytes).unwrap_or(usize::MAX);
+        let bytes = self.read_regular_file(path, Some(limit))?;
+        Ok(Box::new(SliceSource(bytes)))
     }
 
     /// Returns `true` when the file exists.

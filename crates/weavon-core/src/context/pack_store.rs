@@ -10,6 +10,8 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use weavon_ast::SortCold as _;
+
 use super::file_source::FileByteSource;
 use crate::byte_source::ByteSource;
 use crate::pack::{
@@ -118,6 +120,90 @@ impl FsPackStore {
         self.check_against_kept(kept.as_deref(), roots, index, signature, limits)
     }
 
+    /// Returns the last index that [`FsPackStore::accept_index`] accepted,
+    /// after the check with `roots`. Returns `None` when the folder keeps no
+    /// index.
+    ///
+    /// # Errors
+    ///
+    /// [`PackError::InvalidIndex`] when the kept index does not pass the
+    /// check, or [`PackError::Io`] for an error of the file system.
+    pub fn kept_index(
+        &self,
+        roots: &RootKeyRing,
+        limits: &PackLimits,
+    ) -> Result<Option<PackIndex>, PackError> {
+        let Some(folder) = self.folder()? else {
+            return Ok(None);
+        };
+        read_kept_index(&folder, limits)?
+            .map(|kept| {
+                self.check_kept(&kept, roots, limits)
+                    .map(|(index, _)| index)
+            })
+            .transpose()
+    }
+
+    /// Returns the name of each `NAME.wvpk` in the folder, sorted. The call
+    /// checks no pack. A missing folder has no pack.
+    ///
+    /// # Errors
+    ///
+    /// An error of the file system.
+    pub fn installed_names(&self) -> io::Result<Vec<PackName>> {
+        let entries = match fs::read_dir(&self.dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+        let mut names = Vec::new();
+        for entry in entries {
+            if let Some(stem) = entry?
+                .file_name()
+                .to_str()
+                .and_then(|f| f.strip_suffix(".wvpk"))
+                && let Ok(name) = PackName::new(stem)
+            {
+                names.push(name);
+            }
+        }
+        names.sort_cold();
+        Ok(names)
+    }
+
+    /// Deletes the pack `name` and its temporary files. Returns `false` when
+    /// the pack was not in the folder.
+    ///
+    /// # Errors
+    ///
+    /// An error of the file system.
+    pub fn remove_pack(&self, name: &PackName) -> io::Result<bool> {
+        let Some(folder) = self.folder()? else {
+            return Ok(false);
+        };
+        self.remove_stale_tmp(name)?;
+        let present = fs::symlink_metadata(self.pack_path(name)).is_ok();
+        folder.remove(&installed_name(name))?;
+        Ok(present)
+    }
+
+    fn check_kept<'k>(
+        &self,
+        kept: &'k [u8],
+        roots: &RootKeyRing,
+        limits: &PackLimits,
+    ) -> Result<(PackIndex, &'k [u8]), PackError> {
+        let (signature, index) = kept.split_at(SIGNATURE_LEN.min(kept.len()));
+        PackIndex::verify_update(roots, None, index, signature, limits)
+            .map(|checked| (checked, index))
+            .map_err(|error| {
+                PackError::InvalidIndex(format!(
+                    "The kept index {} does not pass the check. {error} Delete it to trust a different root key.",
+                    self.dir.join(KEPT_INDEX).display()
+                ))
+            })
+    }
+
     fn check_against_kept(
         &self,
         kept: Option<&[u8]>,
@@ -128,15 +214,7 @@ impl FsPackStore {
     ) -> Result<PackIndex, PackError> {
         let previous = match kept {
             Some(kept) => {
-                let (kept_signature, kept_index) = kept.split_at(SIGNATURE_LEN.min(kept.len()));
-                let checked =
-                    PackIndex::verify_update(roots, None, kept_index, kept_signature, limits)
-                        .map_err(|error| {
-                            PackError::InvalidIndex(format!(
-                                "The kept index {} does not pass the check. {error} Delete it to trust a different root key.",
-                                self.dir.join(KEPT_INDEX).display()
-                            ))
-                        })?;
+                let (checked, kept_index) = self.check_kept(kept, roots, limits)?;
                 Some((checked.sequence, kept_index))
             }
             None => None,
@@ -474,9 +552,11 @@ mod tests {
     use crate::context::FileByteSource;
     #[cfg(unix)]
     use crate::pack::PackStore;
-    use crate::pack::test_support::{data_pack, index_json, name, root_key, roots, verified_index};
+    use crate::pack::test_support::{
+        data_pack, index_json, name, root_key, roots, signer, verified_index,
+    };
     use crate::pack::{
-        InstallOutcome, PackError, PackIndex, PackLimits, install_pack, verify_pack,
+        InstallOutcome, PackError, PackIndex, PackLimits, RootKeyRing, install_pack, verify_pack,
     };
 
     const WAIT: Duration = Duration::from_secs(20);
@@ -817,6 +897,42 @@ mod tests {
         assert!(matches!(second, InstallOutcome::AlreadyInstalled(_)));
         assert_eq!(second.pack(), first.pack());
         assert!(!dir.join("packs/fonts.wvpk.tmp").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_store_names_its_packs_gives_its_kept_index_and_removes_a_pack() {
+        let dir = temp_dir("names");
+        let store = FsPackStore::new(&dir);
+        let limits = PackLimits::default();
+        assert_eq!(store.installed_names().unwrap(), []);
+        assert_eq!(store.kept_index(&roots(), &limits).unwrap(), None);
+        assert!(!store.remove_pack(&name("zeta")).unwrap());
+
+        SignedIndex::new(3, &[]).accept(&store).unwrap();
+        let kept = store.kept_index(&roots(), &limits).unwrap().unwrap();
+        assert_eq!(kept.sequence, 3);
+        let other = RootKeyRing::new([signer().public_key()]);
+        let error = store.kept_index(&other, &limits).unwrap_err();
+        assert!(matches!(error, PackError::InvalidIndex(_)), "{error:?}");
+
+        for file in [
+            "zeta.wvpk",
+            "alpha.wvpk",
+            "zeta.wvpk.1.2.3.tmp",
+            "No.wvpk",
+            "a.txt",
+        ] {
+            std::fs::write(dir.join(file), b"x").unwrap();
+        }
+        assert_eq!(
+            store.installed_names().unwrap(),
+            [name("alpha"), name("zeta")]
+        );
+        assert!(store.remove_pack(&name("zeta")).unwrap());
+        assert!(!store.remove_pack(&name("zeta")).unwrap());
+        assert_eq!(store.installed_names().unwrap(), [name("alpha")]);
+        assert!(!dir.join("zeta.wvpk.1.2.3.tmp").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -102,7 +102,9 @@ impl PackManifest {
         })
     }
 
-    pub(super) fn to_json(&self) -> String {
+    /// Returns the canonical JSON of the manifest, the bytes that
+    /// [`PackBuilder`](super::PackBuilder) signs.
+    pub fn to_json(&self) -> String {
         let mut fields = vec![
             ("name", Json::string(self.name.as_str())),
             ("version", Json::string(&self.version)),

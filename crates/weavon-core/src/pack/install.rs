@@ -137,6 +137,31 @@ pub fn install_pack(
     download: &mut dyn Read,
     limits: &PackLimits,
 ) -> Result<InstallOutcome, PackError> {
+    install_pack_with(store, index, name, download, limits, &mut |_, _| Ok(()))
+}
+
+/// Installs the pack `name` as [`install_pack`] does, and calls `accept`
+/// with the pack and its source after [`verify_pack`] and before the rename.
+/// An installed pack gets the same check before its reuse. An error of
+/// `accept` is a failed check. So a pack that breaks a rule of its kind, for
+/// example a plugin with no valid `plugin.json`, never gets the name
+/// `NAME.wvpk`.
+///
+/// # Errors
+///
+/// The errors of [`install_pack`], and the error of `accept`.
+pub fn install_pack_with(
+    store: &dyn PackStore,
+    index: &PackIndex,
+    name: &PackName,
+    download: &mut dyn Read,
+    limits: &PackLimits,
+    accept: &mut dyn FnMut(&VerifiedPack, &dyn ByteSource) -> Result<(), PackError>,
+) -> Result<InstallOutcome, PackError> {
+    let mut check = |source: &dyn ByteSource, entry: &super::IndexPackEntry| {
+        let pack = verify_pack(source, index, Some(entry), limits)?;
+        accept(&pack, source).map(|()| pack)
+    };
     let entry = index
         .pack(name)
         .ok_or_else(|| PackError::UnknownPack(name.to_string()))?;
@@ -156,14 +181,14 @@ pub fn install_pack(
             limit: largest,
         })?;
     if let Some(installed) = store.open_installed(name)?
-        && let Ok(pack) = verify_pack(&*installed, index, Some(entry), limits)
+        && let Ok(pack) = check(&*installed, entry)
     {
         store.remove_stale_tmp(name)?;
         return Ok(InstallOutcome::AlreadyInstalled(pack));
     }
     store.remove_stale_tmp(name)?;
     let staged = store.write_tmp(name, &mut download.take(read_limit))?;
-    match verify_pack(&*staged.source, index, Some(entry), limits) {
+    match check(&*staged.source, entry) {
         Ok(pack) => {
             store.commit_tmp(name, staged)?;
             Ok(InstallOutcome::Installed(pack))

@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use weavon_ast::Text;
 
+use crate::byte_source::ByteSource;
 use crate::error::Result;
 use crate::logging::LogMessage;
 
@@ -171,6 +172,10 @@ impl Host for GuardedHost {
 
     fn read_regular_file(&mut self, path: &str, max_bytes: Option<usize>) -> io::Result<Vec<u8>> {
         self.host.read_regular_file(path, max_bytes)
+    }
+
+    fn open_regular_file(&mut self, path: &str, max_bytes: u64) -> io::Result<Box<dyn ByteSource>> {
+        self.host.open_regular_file(path, max_bytes)
     }
 
     fn file_exists(&mut self, path: &str) -> bool {

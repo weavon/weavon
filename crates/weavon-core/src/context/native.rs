@@ -10,6 +10,7 @@ use std::sync::OnceLock;
 
 use weavon_ast::Text;
 
+use crate::byte_source::ByteSource;
 use crate::compat::CompatMode;
 use crate::error::Result;
 use crate::logging::LogMessage;
@@ -275,6 +276,15 @@ impl Host for NativeHost {
 
     fn read_regular_file(&mut self, path: &str, max_bytes: Option<usize>) -> io::Result<Vec<u8>> {
         super::files::read_real_regular_file(path, max_bytes)
+    }
+
+    #[cfg(any(unix, windows))]
+    fn open_regular_file(&mut self, path: &str, max_bytes: u64) -> io::Result<Box<dyn ByteSource>> {
+        let source = super::FileByteSource::from_file(super::files::open_real_regular_file(path)?)?;
+        if source.len() > max_bytes {
+            return Err(super::files::too_large(max_bytes));
+        }
+        Ok(Box::new(source))
     }
 
     fn file_exists(&mut self, path: &str) -> bool {
@@ -931,6 +941,7 @@ macro_rules! configured_native_host {
                 fn read_file(&mut self, path: &str) -> io::Result<Vec<u8>>;
                 fn read_file_limited(&mut self, path: &str, max_bytes: usize) -> io::Result<Vec<u8>>;
                 fn read_regular_file(&mut self, path: &str, max_bytes: Option<usize>) -> io::Result<Vec<u8>>;
+                fn open_regular_file(&mut self, path: &str, max_bytes: u64) -> io::Result<Box<dyn ByteSource>>;
                 fn file_exists(&mut self, path: &str) -> bool;
                 fn write_file(&mut self, path: &str, contents: &[u8]) -> io::Result<()>;
                 fn write_media_file(&mut self, root_dir: &str, rel_path: &str, contents: &[u8]) -> io::Result<()>;

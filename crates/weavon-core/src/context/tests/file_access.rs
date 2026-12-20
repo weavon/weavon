@@ -220,6 +220,29 @@ fn pure_host_limited_read_checks_the_size_and_the_path() {
 }
 
 #[test]
+fn an_open_regular_file_reads_at_offsets_and_keeps_the_size_limit() {
+    let dir = scratch("open-regular");
+    let path = &format!("{dir}/a.bin");
+    std::fs::write(path, b"0123456789").unwrap();
+    let mut pure = PureHost::default();
+    pure.files
+        .insert(path.as_str().into(), b"0123456789".to_vec());
+    for host in [&mut NativeHost as &mut dyn Host, &mut pure] {
+        let source = host.open_regular_file(path, 10).unwrap();
+        let mut tail = [0; 4];
+        source.read_exact_at(6, &mut tail).unwrap();
+        assert_eq!((source.len(), &tail), (10, b"6789"));
+        let error = host.open_regular_file(path, 9).err().unwrap();
+        assert_eq!(error.kind(), io::ErrorKind::FileTooLarge);
+        assert!(error.to_string().contains("9 bytes"), "{error}");
+        let error = host.open_regular_file("missing", 9).err().unwrap();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+    }
+    assert!(NativeHost.open_regular_file(&dir, 10).is_err());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn temporary_directory_template_must_be_a_plain_file_name() {
     let dir = scratch("temp-template");
     let mut host = NativeHost;
