@@ -111,8 +111,8 @@ impl Corpus for Folder {
             return Ok(DocumentText::default());
         }
         let name = self.root.join(path.as_str());
-        match Source::read(&name.to_string_lossy(), bytes) {
-            Ok(source) => Ok(source.for_index()),
+        match Source::read(&name.to_string_lossy(), bytes).and_then(Source::for_index) {
+            Ok(text) => Ok(text),
             Err(error) => {
                 self.fail(path.as_str(), error);
                 Ok(DocumentText::default())
@@ -218,13 +218,13 @@ impl Source {
         })
     }
 
-    pub(super) fn for_index(self) -> DocumentText {
+    pub(super) fn for_index(self) -> Result<DocumentText> {
         let max_texts = IndexLimits::default().max_blocks as usize;
         let texts = match &self.body {
             Body::Pieces(pieces) => pieces.texts(),
             Body::Sheets { sheets, .. } => sheets::row_texts(sheets, max_texts),
         };
-        with_fallback_title(text_of(self.about, texts))
+        text_of(self.about, texts).map(with_fallback_title)
     }
 
     pub(super) fn for_reader(self) -> Result<DocumentText> {
@@ -234,7 +234,7 @@ impl Source {
                 sheets::table_texts(sheets, *max_empty).map_err(read_error)?
             }
         };
-        Ok(with_fallback_title(text_of(self.about, texts)))
+        text_of(self.about, texts).map(with_fallback_title)
     }
 
     pub(super) fn select(self, path: &str, part: &Part) -> Result<DocumentText> {
@@ -247,7 +247,7 @@ impl Source {
             (Body::Pieces(pieces), part) => pieces.select(path, part).map_err(read_error)?.texts,
             (Body::Sheets { .. }, _) => Vec::new(),
         };
-        Ok(text_of(about(&format), texts))
+        text_of(about(&format), texts)
     }
 }
 
@@ -265,21 +265,23 @@ fn about(format: &str) -> DocumentText {
     }
 }
 
-fn text_of(about: DocumentText, texts: Vec<PartText>) -> DocumentText {
-    let block = |text: PartText| TextBlock {
-        kind: if text.heading {
-            BlockKind::Heading
-        } else {
-            BlockKind::Body
-        },
-        locator: BlockLocator::from_part(&text.part),
-        text: text.text,
-        source_span: None,
+fn text_of(about: DocumentText, texts: Vec<PartText>) -> Result<DocumentText> {
+    let block = |text: PartText| {
+        Ok(TextBlock {
+            kind: if text.heading {
+                BlockKind::Heading
+            } else {
+                BlockKind::Body
+            },
+            locator: BlockLocator::from_part(&text.part).map_err(index_error)?,
+            text: text.text,
+            source_span: None,
+        })
     };
-    DocumentText {
-        blocks: texts.into_iter().map(block).collect(),
+    Ok(DocumentText {
+        blocks: texts.into_iter().map(block).collect::<Result<_>>()?,
         ..about
-    }
+    })
 }
 
 fn title(doc: &Pandoc) -> String {
@@ -323,6 +325,7 @@ mod tests {
         Source::read("a.md", markdown.as_bytes())
             .unwrap()
             .for_index()
+            .unwrap()
             .blocks
             .into_iter()
             .map(|block| (block.kind, block.locator.as_str().to_owned(), block.text))
@@ -351,7 +354,7 @@ mod tests {
     fn a_document_with_no_title_takes_its_first_short_line() {
         let title = |text: &str| {
             let source = Source::read("a.txt", text.as_bytes()).unwrap();
-            source.for_index().title
+            source.for_index().unwrap().title
         };
         assert_eq!(title("---\ntitle: Set\n---\n\nFirst Line\n"), "Set");
         assert_eq!(
@@ -420,11 +423,12 @@ mod tests {
             let found = Pieces::of_blocks(&loaded.doc.blocks, &parts).texts();
             expected
                 .blocks
-                .extend(text_of(DocumentText::default(), found).blocks);
+                .extend(text_of(DocumentText::default(), found).unwrap().blocks);
         }
         let actual = Source::read("book.pdf", pdf.as_bytes())
             .unwrap()
-            .for_index();
+            .for_index()
+            .unwrap();
         assert_eq!(actual, with_fallback_title(expected));
         assert_eq!(actual.title, "Header");
         assert_eq!(actual.blocks.last().unwrap().locator.as_str(), "p8/b2");

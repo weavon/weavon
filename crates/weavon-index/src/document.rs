@@ -108,8 +108,12 @@ impl BlockLocator {
     }
 
     /// Returns the locator of the part `part` of `weavon_core`.
-    pub fn from_part(part: &weavon_core::locator::Part) -> Self {
-        BlockLocator(part.to_string())
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`BlockLocator::new`].
+    pub fn from_part(part: &weavon_core::locator::Part) -> Result<Self, IndexError> {
+        Self::new(part.to_string())
     }
 
     /// Returns the locator text.

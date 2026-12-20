@@ -1,6 +1,6 @@
 //! The cells of a spreadsheet, by rules 19 to 22 of ADR 0002.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use weavon_ast::{Block, Cell as TableCell, ColSpec, Row, Table, TableBody, TableHead};
 use weavon_core::error::app_err_fmt;
@@ -51,6 +51,7 @@ fn cells(format: &str, _: &[u8], _: &Context) -> Result<Vec<(String, Vec<Placed>
 
 fn sheets(found: Vec<(String, Vec<Placed>)>) -> Result<Vec<Sheet>> {
     let mut used = HashSet::new();
+    let mut next_numbers = HashMap::new();
     let keeps_name: Vec<bool> = found
         .iter()
         .map(|(name, _)| is_address_name(name) && used.insert(name.clone()))
@@ -61,7 +62,7 @@ fn sheets(found: Vec<(String, Vec<Placed>)>) -> Result<Vec<Sheet>> {
             let name = if keeps_name {
                 name
             } else {
-                free_name(&name, number, &mut used)
+                free_name(&name, number, &mut used, &mut next_numbers)
             };
             let name =
                 SheetName::new(name).map_err(|error| app_err_fmt(format_args!("{error}")))?;
@@ -90,9 +91,14 @@ fn address_len(c: char) -> usize {
     }
 }
 
-fn free_name(name: &str, number: usize, used: &mut HashSet<String>) -> String {
+fn free_name(
+    name: &str,
+    number: usize,
+    used: &mut HashSet<String>,
+    next_numbers: &mut HashMap<String, usize>,
+) -> String {
     let mut bytes = 0;
-    let mut name: String = name
+    let mut base: String = name
         .chars()
         .map(|c| if is_address_char(c) { c } else { '_' })
         .take_while(|&c| {
@@ -100,13 +106,21 @@ fn free_name(name: &str, number: usize, used: &mut HashSet<String>) -> String {
             bytes <= MAX_NAME_BYTES - MAX_SUFFIX_BYTES
         })
         .collect();
-    if name.is_empty() {
-        name = weavon_ast::join_text!("Sheet", number);
+    if base.is_empty() {
+        base = weavon_ast::join_text!("Sheet", number);
     }
-    while !used.insert(name.clone()) {
-        name = weavon_ast::join_text!(name.as_str(), " (", number, ")");
+    if used.insert(base.clone()) {
+        return base;
     }
-    name
+    let next = next_numbers.entry(base.clone()).or_default();
+    *next = number.max(*next);
+    loop {
+        let name = weavon_ast::join_text!(base.as_str(), " (", *next, ")");
+        *next += 1;
+        if used.insert(name.clone()) {
+            return name;
+        }
+    }
 }
 
 /// Returns the name of each sheet with text and its rows, with at most
