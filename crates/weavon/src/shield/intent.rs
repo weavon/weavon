@@ -1,6 +1,7 @@
 use crate::shield::tables::Message;
 use weavon_ast::slicing::EditExt as _;
 
+mod address;
 mod kind;
 
 use std::ops::Range;
@@ -11,6 +12,7 @@ use super::rules::{self, Rule};
 use super::tables::{self, Pattern};
 use super::{ShieldSeverity, Sink, Site, unicode};
 
+use address::{address_directive, query_directive, starts_as_address};
 pub(crate) use kind::Kind;
 
 const CUE_WINDOW: usize = 200;
@@ -357,63 +359,6 @@ fn percent_decoded(text: &str) -> Option<String> {
     }
     let out = out.replace(char::REPLACEMENT_CHARACTER, "");
     (out != text).then_some(out)
-}
-
-fn starts_as_address(word: &str) -> bool {
-    let unescaped = |part: &str, mark| part.split('%').next().is_some_and(|s| s.contains(mark));
-    unescaped(word, "://")
-        || word.split_once('?').is_some_and(|(path, query)| {
-            path.starts_with('/') || (!path.contains('%') && unescaped(query, "="))
-        })
-}
-
-/// Reads each `name=value` with an escape. A link to a search for the words of an
-/// attack is usual, so an override without an action does not count.
-fn query_directive(text: &str) -> Option<Directive> {
-    for field in text.split(|c: char| matches!(c, '?' | '&' | '#') || c.is_whitespace()) {
-        if let Some((_, value)) = field.split_once('=')
-            && value.contains(['%', '+'])
-        {
-            let value = weavon_core::shared::percent_decode(&value.replace('+', " "));
-            let directive = visible_directive(multilingual(), &value);
-            if directive
-                .as_ref()
-                .is_some_and(|found| found.kind != Kind::Override)
-            {
-                return directive;
-            }
-        }
-    }
-    None
-}
-
-/// Reads each address with an escape. The name of a page can hold the words of
-/// an attack, so an override without an action counts only in a fragment, after
-/// white space in the host, or after white space that starts another part.
-fn address_directive(text: &str) -> Option<Directive> {
-    let read = |part: &str| visible_directive(multilingual(), part);
-    let decode = weavon_core::shared::percent_decode;
-    let is_space = |c: char| c.is_whitespace() || unicode::is_invisible(c);
-    let mut words = text.split_whitespace();
-    words.find_map(|word| {
-        if !word.contains('%') || !starts_as_address(word) {
-            return None;
-        }
-        let (address, fragment) = word.split_once('#').unwrap_or((word, ""));
-        let path = address.split('?').next()?;
-        let host = (path.split_once("://")).and_then(|(_, rest)| rest.split('/').next());
-        let read_part = |part: &str| {
-            let decoded = decode(part);
-            let (before, after) = decoded.split_at(decoded.find(is_space)?);
-            let is_apart = host == Some(part) || !before.contains(char::is_alphanumeric);
-            is_apart.then(|| read(after))?
-        };
-        let mut parts = address.split(['/', '?', '&']).filter(|p| !p.contains('='));
-        read(&decode(path))
-            .filter(|found| found.kind != Kind::Override)
-            .or_else(|| read(&decode(fragment)).filter(|_| !fragment.contains('=')))
-            .or_else(|| parts.find_map(read_part))
-    })
 }
 
 /// Returns the value of a digit that holds `bits` bits: a hexadecimal, a
