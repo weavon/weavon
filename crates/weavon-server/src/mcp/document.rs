@@ -766,6 +766,27 @@ mod tests {
     }
 
     #[test]
+    fn a_spreadsheet_in_base64_is_read_for_each_spelling_of_its_format() {
+        let parity =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../weavon-c/tests/parity/addresses");
+        let server = McpServer::new(McpConfig::default()).unwrap();
+        for (file, from) in [
+            ("book.xlsx", "xlsx"),
+            ("book.xlsx", "XLSX"),
+            ("book.xlsx", "xlsx+east_asian_line_breaks"),
+            ("book.ods", "ods"),
+            ("book.ods", "ODS"),
+        ] {
+            let input =
+                weavon_archive::media::base64_encode(&std::fs::read(parity.join(file)).unwrap());
+            let args = json!({"input": input, "from": from, "address": "Summary/A1:B2"});
+            let (failed, read) = structured(&server, "read", args);
+            assert!(!failed, "{from}: {read}");
+            assert_eq!(read["text"], "Region\tTotal\nNorth\t10", "{from}");
+        }
+    }
+
+    #[test]
     fn inspect_and_check_give_block_addresses() {
         let root = temp_root("inspect");
         std::fs::write(root.join("a.md"), "# A\n\nText [x](#nowhere).\n\n- item\n").unwrap();
@@ -998,6 +1019,7 @@ mod tests {
                 ("nosuch+smart", "E_UNKNOWN_READER"),
                 ("beamer", "E_UNKNOWN_READER"),
                 ("markdown+nosuch", "E_UNSUPPORTED_EXTENSION"),
+                ("ods+nosuch", "E_UNSUPPORTED_EXTENSION"),
             ] {
                 let args = json!({"input": hidden, "from": from, "checks": checks});
                 let (failed, refused) = structured(&server, "check", args);

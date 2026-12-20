@@ -655,6 +655,32 @@ mod tests {
     }
 
     #[test]
+    fn an_edit_refuses_a_pdf_that_is_also_valid_utf8() {
+        let root = temp_root("edit-ascii-pdf");
+        let pdf = std::fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../weavon-c/tests/parity/addresses/report.pdf"),
+        )
+        .unwrap();
+        assert!(pdf.is_ascii());
+        let late_header = [b"\n".as_slice(), &pdf].concat();
+        let server = writer(&root);
+        for (name, bytes) in [
+            ("report.pdf", &pdf),
+            ("report.txt", &pdf),
+            ("late.pdf", &late_header),
+        ] {
+            std::fs::write(root.join(name), bytes).unwrap();
+            let args = json!({"path": name, "old": "30 days", "new": "60 days"});
+            let (failed, refused) = structured(&server, "edit", args);
+            assert!(failed, "{name}: {refused}");
+            assert_eq!(refusal(&refused), ("E_OPTION", NOT_EDITABLE), "{name}");
+        }
+        assert_eq!(names(&root), ["late.pdf", "report.pdf", "report.txt"]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn an_edit_writes_a_checked_copy_and_does_not_replace_a_file() {
         let root = temp_root("edit-copy");
         std::fs::write(root.join("a.md"), TEXT).unwrap();

@@ -1153,16 +1153,32 @@ mod tests {
         })
         .unwrap();
         for tool in ["inspect", "read"] {
-            for (path, untrusted) in [
-                ("book.xlsx", true),
-                ("book.ods", true),
-                ("deck.pptx", false),
+            for (path, from, untrusted) in [
+                ("book.xlsx", None, true),
+                ("book.xlsx", Some("xlsx"), true),
+                ("book.xlsx", Some("XLSX"), true),
+                ("book.xlsx", Some("Xlsx"), true),
+                ("book.xlsx", Some("xlsx+east_asian_line_breaks"), true),
+                ("book.xlsx", Some("xlsx-east_asian_line_breaks"), true),
+                ("book.ods", None, true),
+                ("book.ods", Some("ods"), true),
+                ("book.ods", Some("ODS"), true),
+                ("deck.pptx", None, false),
+                ("deck.pptx", Some("PPTX"), false),
             ] {
-                let args = json!({"path": path, "address": "Nope/A1:A1"});
-                let result = &session(&server, "2025-06-18", &[tool_call(tool, args)])[0]["result"];
-                let root = &result["structuredContent"];
-                assert_eq!(root["diagnostics"][0]["code"], "E_ADDRESS", "{result}");
-                assert_eq!(root["untrusted"] == true, untrusted, "{result}");
+                let mut args = json!({"path": path, "address": "Nope/A1:A1"});
+                if let Some(from) = from {
+                    args["from"] = json!(from);
+                }
+                let request = [tool_call(tool, args)];
+                let latest = &session(&server, "2025-06-18", &request)[0]["result"];
+                let root = &latest["structuredContent"];
+                assert_eq!(root["diagnostics"][0]["code"], "E_ADDRESS", "{latest}");
+                assert_eq!(root["untrusted"] == true, untrusted, "{from:?} {latest}");
+                assert_eq!(latest["_meta"]["untrusted"] == true, untrusted, "{latest}");
+                let older = &session(&server, "2025-03-26", &request)[0]["result"];
+                assert_eq!(older["isError"], true, "{older}");
+                assert_eq!(older["_meta"]["untrusted"] == true, untrusted, "{older}");
             }
         }
     }

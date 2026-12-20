@@ -389,6 +389,37 @@ mod tests {
     }
 
     #[test]
+    fn a_changed_name_that_many_sheets_have_stays_in_the_part_limit() {
+        for mark in ["A", "é", "#"] {
+            let long = mark.repeat((MAX_NAME_BYTES - MAX_SUFFIX_BYTES) / address_len_of(mark));
+            let mut names: Vec<String> = (0..7)
+                .map(|count| long.clone() + &" (10)".repeat(count))
+                .filter(|name| is_address_name(name))
+                .collect();
+            names.resize_with(9, || "Plain".to_owned());
+            names.extend([long.clone() + "/", long.clone() + "?", long + "*"]);
+            let count = names.len();
+            let cell = Cell {
+                col: ColNo::new(ColNo::MAX).unwrap(),
+                row: RowNo::new(RowNo::MAX).unwrap(),
+            };
+            let found = names
+                .into_iter()
+                .map(|name| (name, vec![(cell, "end".to_owned())]))
+                .collect();
+            let texts = row_texts(&sheets(found).unwrap(), MAX_TEXTS);
+            let parts: HashSet<String> = texts.iter().map(|text| text.part.to_string()).collect();
+            assert_eq!(parts.len(), count, "{mark}");
+            let longest = parts.iter().map(String::len).max().unwrap();
+            assert!(longest <= MAX_PART_BYTES, "{mark}: {longest}");
+        }
+    }
+
+    fn address_len_of(text: &str) -> usize {
+        text.chars().map(address_len).sum()
+    }
+
+    #[test]
     fn a_workbook_with_many_rows_gets_blocks_of_more_rows() {
         let rows = RowNo::MAX;
         let sheets = sheets(vec![("S".to_owned(), column(1..=rows))]).unwrap();

@@ -934,6 +934,106 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "format-office")]
+    fn read_fixture(fixture: &str, from: &str) -> Result<AddressedDocument, Error> {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../weavon-c/tests/parity/addresses");
+        let bytes = std::fs::read(dir.join(fixture)).unwrap();
+        AddressedDocument::read(&bytes, None, Some(from), false, false, &mut Context::pure())
+    }
+
+    #[cfg(feature = "format-office")]
+    #[test]
+    fn the_format_has_lower_case_and_keeps_its_extension_changes() {
+        for (fixture, from, format) in [
+            ("contract.md", "Markdown", "markdown"),
+            ("contract.md", "MARKDOWN+Smart", "markdown+smart"),
+            (
+                "book.xlsx",
+                "XLSX-east_asian_line_breaks",
+                "xlsx-east_asian_line_breaks",
+            ),
+            ("book.ods", "ODS", "ods"),
+        ] {
+            assert_eq!(read_fixture(fixture, from).unwrap().format(), format);
+        }
+    }
+
+    #[cfg(feature = "format-office")]
+    #[test]
+    fn each_format_refuses_an_unknown_extension() {
+        for (fixture, format) in [
+            ("contract.md", "markdown"),
+            ("book.xlsx", "xlsx"),
+            ("book.ods", "ods"),
+        ] {
+            let read = read_fixture(fixture, &format!("{format}+nonexistent_ext"));
+            let expected = Error::UnsupportedExtension {
+                extension: "nonexistent_ext".into(),
+                format: format.into(),
+            };
+            assert_eq!(read.err(), Some(expected));
+        }
+    }
+
+    #[cfg(feature = "format-office")]
+    fn ods_of_rows(rows: &str) -> Vec<u8> {
+        const NS: &str = "urn:oasis:names:tc:opendocument:xmlns";
+        let content = format!(
+            "<office:document-content xmlns:office=\"{NS}:office:1.0\" xmlns:table=\"{NS}:table:1.0\" xmlns:text=\"{NS}:text:1.0\"><office:body><office:spreadsheet><table:table table:name=\"S1\">{rows}</table:table></office:spreadsheet></office:body></office:document-content>"
+        );
+        let mut zip = weavon_archive::zip::ArchiveWriter::new();
+        for (name, text) in [
+            ("mimetype", "application/vnd.oasis.opendocument.spreadsheet"),
+            ("content.xml", &content),
+        ] {
+            zip.write_stored(name, text.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap()
+    }
+
+    #[cfg(feature = "format-office")]
+    #[test]
+    fn only_empty_cells_in_a_row_with_text_count_for_the_cell_limit() {
+        let cell =
+            |text: &str| format!("<table:table-cell><text:p>{text}</text:p></table:table-cell>");
+        let gap =
+            |count: u32| format!("<table:table-cell table:number-columns-repeated=\"{count}\"/>");
+        let row = |cells: String| format!("<table:table-row>{cells}</table:table-row>");
+        let cx = &mut Context::pure();
+        cx.limits.max_table_cells = 100;
+        let sparse = ods_of_rows(&format!(
+            "{}<table:table-row table:number-rows-repeated=\"1048574\">{}</table:table-row>{}",
+            row(cell("top")),
+            gap(16384),
+            row(cell("bot")),
+        ));
+        let document =
+            AddressedDocument::read(&sparse, None, Some("ods"), false, false, cx).unwrap();
+        let mut text = |address| {
+            let json = document
+                .extract(address, DEFAULT_TOKENS, false, cx)
+                .unwrap();
+            let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+            json["text"].as_str().unwrap().to_owned()
+        };
+        assert_eq!(text(Some("S1/A1:A1048576")), "top\nbot");
+        let whole = text(None);
+        assert!(whole.contains("top") && whole.contains("bot"), "{whole}");
+        assert_eq!(document.address(1).unwrap(), "-#S1/A1:A1048576");
+
+        let wide = row(cell("a") + &gap(60) + &cell("z"));
+        let read = AddressedDocument::read(
+            &ods_of_rows(&wide.repeat(2)),
+            None,
+            Some("ods"),
+            false,
+            false,
+            cx,
+        );
+        let error = read.err().unwrap().to_string();
+        assert!(error.contains("more empty cells than the limit"), "{error}");
+    }
+
     #[test]
     fn a_number_resolves_to_a_block_only_when_it_holds_one_whole_block() {
         let text = b"# 4.1 Price\n\n# 4.2 Late\n\nA fee.\n";

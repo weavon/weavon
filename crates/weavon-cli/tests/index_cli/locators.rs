@@ -512,6 +512,38 @@ fn a_long_sheet_name_is_in_the_address_of_grep_and_read() {
     }
 }
 
+#[test]
+fn long_sheet_names_that_collide_do_not_damage_the_index() {
+    let base = "A".repeat(4042);
+    let kept: Vec<String> = (0..7)
+        .map(|count| base.clone() + &" (10)".repeat(count))
+        .collect();
+    let changed = base.clone() + "/";
+    let mut sheets: Vec<Sheet<'_>> = kept
+        .iter()
+        .map(|name| (name.as_str(), [("A1", "kept")].as_slice()))
+        .collect();
+    sheets.extend([
+        ("Eight", [("A1", "kept")].as_slice()),
+        ("Nine", &[("A1", "kept")]),
+        (&changed, &[("XFD1048576", "zebra")]),
+    ]);
+    let work = Work::new();
+    work.put("docs/ov3.xlsx", xlsx(&sheets));
+    work.ok(&["index", "docs"]);
+    let found = grep(&work, "zebra");
+    let address = found.strip_suffix("\tzebra\n").unwrap();
+    assert!(
+        address.ends_with(" (11)/XFD1048576:XFD1048576"),
+        "{address}"
+    );
+    assert_eq!(work.ok(&["read", address]), "zebra\n");
+    let again: serde_json::Value =
+        serde_json::from_str(&work.ok(&["index", "docs", "--json"])).unwrap();
+    assert_eq!(again["unchanged"], 1, "{again}");
+    assert_eq!(again["failed"], serde_json::json!([]), "{again}");
+}
+
 const CONTRACT: &str = "\
 # 1 Parties
 
