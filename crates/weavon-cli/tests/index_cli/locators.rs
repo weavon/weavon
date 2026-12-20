@@ -765,6 +765,14 @@ fn a_clause_holds_each_item_of_its_numbered_list() {
             "{next}"
         );
     }
+    work.put(
+        "nda.html",
+        "<p>4294967295.1 Payment.<p>4294967295. By card.<p>1. By check.",
+    );
+    assert_eq!(
+        work.ok(&["read", "nda.html#h4294967295.1"]),
+        "4294967295.1 Payment.\n\n4294967295. By card.\n\n1. By check.\n"
+    );
     for text in [
         "<p>1.1 Payment.<p>2. Term.",
         "<p>1.1 Payment.<p>2. Term.<p>2.1 Start.",

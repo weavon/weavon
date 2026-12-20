@@ -19,6 +19,7 @@ use weavon_index::{
 use weavon_scene::tree::{NodeRef, nodes};
 use weavon_scene::{Attach, SceneDoc};
 
+use self::clause::Number;
 use self::sheets::{Sheet, is_ods};
 use super::super::document::{LoadOptions, load_bytes, native_context};
 
@@ -178,7 +179,7 @@ enum Body {
 struct Piece {
     part: Part,
     level: Option<i64>,
-    number: Option<Clause>,
+    number: Option<Number>,
     text: String,
 }
 
@@ -207,7 +208,7 @@ impl Source {
         if id == Some(FormatId::Xlsx) {
             return of_sheets(format, weavon_office::sheet_cells(bytes, &context)?);
         }
-        context.set_capture_scene(id == Some(FormatId::Docx) && has_word_numbers(bytes, &context));
+        context.set_capture_scene(id == Some(FormatId::Docx) && has_word_numbers(bytes, &context)?);
         let options = LoadOptions {
             preserve_yaml_types: true,
             ..LoadOptions::default()
@@ -352,8 +353,9 @@ fn part_blocks(path: &str, mut pieces: Vec<Piece>, part: &Part) -> Result<Vec<Te
     Ok(whole_blocks(pieces))
 }
 
-fn section(path: &str, pieces: Vec<Piece>, number: &Clause) -> Result<Vec<TextBlock>> {
-    let found = clause::matches(&pieces, number);
+fn section(path: &str, mut pieces: Vec<Piece>, number: &Clause) -> Result<Vec<TextBlock>> {
+    clause::drop_numbers_of_body_text(&mut pieces);
+    let found = clause::headings_or_else_paragraphs(&pieces, number);
     let [start] = found.as_slice() else {
         if found.is_empty() {
             return Err(crate::opt_err_fmt(format_args!(
@@ -438,9 +440,9 @@ type Labels<'a> = HashMap<*const Block, &'a str>;
 
 /// The scene takes more time than the document, and only a file with a `numPr`
 /// element has a label.
-fn has_word_numbers(bytes: &[u8], context: &weavon::Context) -> bool {
+fn has_word_numbers(bytes: &[u8], context: &weavon::Context) -> Result<bool> {
     let Ok(mut archive) = Archive::open(bytes, ArchiveLimits::from_limits(&context.limits)) else {
-        return false;
+        return Ok(false);
     };
     let parts: Vec<String> = archive
         .entry_names()
@@ -448,10 +450,14 @@ fn has_word_numbers(bytes: &[u8], context: &weavon::Context) -> bool {
         .filter(|name| name.ends_with(".xml"))
         .map(str::to_owned)
         .collect();
-    parts.iter().any(|name| {
+    for name in &parts {
+        context.check_deadline()?;
         let part = archive.read(name).ok().flatten().unwrap_or_default();
-        part.windows(5).any(|word| word == b"numPr")
-    })
+        if part.windows(5).any(|word| word == b"numPr") {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn word_labels<'a>(scene: &'a SceneDoc, doc: &Pandoc) -> Labels<'a> {
@@ -512,7 +518,7 @@ fn push_pieces(block: &Block, labels: &Labels<'_>, part: &Part, out: &mut Vec<Pi
             let clauses = out.iter().skip(start);
             if clauses
                 .filter_map(|piece| piece.number.as_ref())
-                .any(|number| number.parts().len() > 1)
+                .any(|number| number.clause.parts().len() > 1)
             {
                 return;
             }
@@ -527,9 +533,9 @@ fn push_pieces(block: &Block, labels: &Labels<'_>, part: &Part, out: &mut Vec<Pi
             part: part.clone(),
             level,
             number: if level.is_some() {
-                clause::heading_number(&text)
+                Number::of_heading(&text)
             } else {
-                clause::paragraph_number(&text)
+                Number::of_paragraph(&text)
             },
             text,
         });
@@ -553,7 +559,7 @@ fn push_clauses(block: &Block, labels: &Labels<'_>, part: &Part, out: &mut Vec<P
                 out.push(Piece {
                     part: part.clone(),
                     level: None,
-                    number: label.and_then(clause::heading_number),
+                    number: label.and_then(Number::of_heading),
                     text,
                 });
             }
