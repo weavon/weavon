@@ -27,3 +27,7 @@ Each item in `findings` has `code`, `severity`, `message`, `help`, `revision` an
 5. Check `changes` for the line and address of each replacement. Call `read` on `output_path` to check the result.
 
 The edit tool changes UTF-8 text files. It writes a copy by default. Without an address, the tool searches the whole file. To replace the original, set `in_place` to `true` and supply `expect_sha256`.
+
+## Edit a DOCX file
+
+A build with the `office-edit` feature (`cargo build --release -p weavon-cli --features office-edit`) also changes the body of a DOCX file. Call `edit` with `path`, `old` and `new`. Do not give `address` or `analysis_id`, and give `old` enough text to match one place. The text can cross runs with different formatting, and the new text takes the formatting of the first run of the match. The tool changes only `word/document.xml` and keeps the bytes of each other part. Each item in `changes` gives the address of a changed block. The rules for copies, `in_place`, `expect_sha256`, `replace_all` and `dry_run` are the same as for a text file. A build without the feature refuses a DOCX file.

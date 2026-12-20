@@ -9,12 +9,28 @@ use weavon::Context;
 use weavon_core::PathKind;
 use weavon_core::revision::Sha256Digest;
 
+#[cfg(feature = "office-edit")]
+use super::document::is_docx;
 use super::document::{ITEMS_PER_DEADLINE_CHECK, comma_member, parse_bytes};
 use super::handlers::{io_error, leaves_root, outside_root};
 use super::lock::{FolderLock, retry};
 use super::tools::{Out, ToolError};
 use super::{Args, McpServer, too_large};
 use crate::rpc::quote as q;
+
+#[cfg(feature = "office-edit")]
+mod docx;
+
+#[cfg(feature = "office-edit")]
+const NOT_EDITABLE: &str = "edit changes UTF-8 text files and DOCX files only";
+#[cfg(not(feature = "office-edit"))]
+const NOT_EDITABLE: &str =
+    "edit changes UTF-8 text files only; a DOCX edit needs a build with the office-edit feature";
+
+struct Edited {
+    bytes: Vec<u8>,
+    changes_json: String,
+}
 
 enum Destination {
     NewFile(String),
@@ -72,100 +88,21 @@ impl McpServer {
         {
             return Err(stale(path, &expected, &current));
         }
-        let text = std::str::from_utf8(&bytes)
-            .map_err(|_| ToolError::option("edit changes UTF-8 text files only"))?;
         let target = self.target(path, &destination, cx)?;
-        let replace_all = a.flag("replace_all");
-        let parsed = parse_bytes(Some(path), &bytes, a, cx);
-        let (parsed, range) = if let Some(address) = a.str("address") {
-            if expected.is_none() {
-                return Err(ToolError::option("`address` needs `expect_sha256`"));
-            }
-            let analysis = a.need("analysis_id")?;
-            let doc = parsed?;
-            if doc.revision().analysis.segmentation_version != analysis {
-                return Err(ToolError::new(
-                    "E_ADDRESS_STALE",
-                    "The block analysis changed. Read the file again.",
-                )
-                .untrusted());
-            }
-            let index = doc.resolve_block(address)?;
-            let range = doc
-                .block_range(index)
-                .ok_or_else(|| ToolError::option("This block has no source range."))?;
-            (Some(doc), raw_range(text, range))
-        } else {
-            if a.str("analysis_id").is_some() {
-                return Err(ToolError::option("`analysis_id` needs `address`"));
-            }
-            (parsed.ok(), 0..text.len())
-        };
-        let scope = a.str("address").unwrap_or(path);
-        let selection = text
-            .get(range.clone())
-            .ok_or_else(|| ToolError::option("The source range is invalid."))?;
-        let replaced = match selection.matches(old).count() {
-            0 => {
-                return Err(ToolError::new(
-                    "E_NO_MATCH",
-                    weavon_data::concat2(scope, " does not hold `old`"),
-                ));
-            }
-            count if count > 1 && !replace_all => return Err(ambiguous(scope, count)),
-            count => count,
-        };
-        let (max_input, max_output) = (cx.limits.max_input_size, cx.limits.max_output_size);
-        let limit = |what| ToolError::limit(too_large(what, max_output, max_input));
-        let fits = |size: usize| u64::try_from(size).is_ok_and(|size| size <= max_output);
-        let size = new
-            .len()
-            .checked_mul(replaced)
-            .and_then(|added| (text.len() - old.len() * replaced).checked_add(added))
-            .filter(|&size| fits(size))
-            .ok_or_else(|| limit("edited file"))?;
-        let mut edited = String::with_capacity(size);
-        let mut changes = String::new();
-        let mut cursor = DecodeCursor::new(text);
-        let mut copied = 0;
-        for (number, (offset, _)) in selection.match_indices(old).enumerate() {
-            let offset = offset + range.start;
-            if number % ITEMS_PER_DEADLINE_CHECK == 0 {
-                cx.check_deadline()?;
-            }
-            edited.push_str(text.at(copied..offset));
-            edited.push_str(new);
-            copied = offset + old.len();
-            let Place {
-                line,
-                decoded_offset,
-            } = cursor.advance(offset);
-            let address = parsed.as_ref().and_then(|p| {
-                p.block_at(decoded_offset)
-                    .and_then(|index| p.address(index))
-            });
-            if number > 0 {
-                changes.push(',');
-            }
-            changes.push_str(&format!(
-                r#"{{"line":{line}{}}}"#,
-                comma_member("address", address.as_deref())
-            ));
-            if !fits(changes.len()) {
-                return Err(limit("list of changes"));
-            }
-        }
-        edited.push_str(text.at(copied..));
-        let result = Sha256Digest::of(edited.as_bytes());
+        let Edited {
+            bytes: edited,
+            changes_json,
+        } = replace(path, &bytes, old, new, a, cx)?;
+        let result = Sha256Digest::of(&edited);
         if !dry_run {
-            self.publish(path, &destination, &target, edited.as_bytes(), cx)?;
+            self.publish(path, &destination, &target, &edited, cx)?;
         }
         let output = match &destination {
             Destination::NewFile(output) => output.as_str(),
             Destination::Source { .. } => path,
         };
         Ok(Out::Members(format!(
-            r#""old_sha256":"{current}","new_sha256":"{result}","output_path":{},"in_place":{},"dry_run":{dry_run},"changes":[{changes}]"#,
+            r#""old_sha256":"{current}","new_sha256":"{result}","output_path":{},"in_place":{},"dry_run":{dry_run},"changes":[{changes_json}]"#,
             q(output),
             matches!(destination, Destination::Source { .. }),
         )))
@@ -303,6 +240,101 @@ impl McpServer {
             })
         })
     }
+}
+
+fn replace(
+    path: &str,
+    bytes: &[u8],
+    old: &str,
+    new: &str,
+    a: Args<'_>,
+    cx: &mut Context,
+) -> Result<Edited, ToolError> {
+    #[cfg(feature = "office-edit")]
+    if is_docx(a, bytes, path) {
+        return docx::replace(path, bytes, old, new, a, cx);
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| ToolError::option(NOT_EDITABLE))?;
+    let parsed = parse_bytes(Some(path), bytes, a, cx);
+    let (parsed, range) = if let Some(address) = a.str("address") {
+        if a.str("expect_sha256").is_none() {
+            return Err(ToolError::option("`address` needs `expect_sha256`"));
+        }
+        let analysis = a.need("analysis_id")?;
+        let doc = parsed?;
+        if doc.revision().analysis.segmentation_version != analysis {
+            return Err(ToolError::new(
+                "E_ADDRESS_STALE",
+                "The block analysis changed. Read the file again.",
+            )
+            .untrusted());
+        }
+        let index = doc.resolve_block(address)?;
+        let range = doc
+            .block_range(index)
+            .ok_or_else(|| ToolError::option("This block has no source range."))?;
+        (Some(doc), raw_range(text, range))
+    } else {
+        if a.str("analysis_id").is_some() {
+            return Err(ToolError::option("`analysis_id` needs `address`"));
+        }
+        (parsed.ok(), 0..text.len())
+    };
+    let scope = a.str("address").unwrap_or(path);
+    let selection = text
+        .get(range.clone())
+        .ok_or_else(|| ToolError::option("The source range is invalid."))?;
+    let replaced = match selection.matches(old).count() {
+        0 => return Err(no_match(scope)),
+        count if count > 1 && !a.flag("replace_all") => return Err(ambiguous(scope, count)),
+        count => count,
+    };
+    let size = new
+        .len()
+        .checked_mul(replaced)
+        .and_then(|added| (text.len() - old.len() * replaced).checked_add(added))
+        .filter(|&size| fits(size, cx))
+        .ok_or_else(|| over_limit("edited file", cx))?;
+    let mut edited = String::with_capacity(size);
+    let mut changes = String::new();
+    let mut cursor = DecodeCursor::new(text);
+    let mut copied = 0;
+    for (number, (offset, _)) in selection.match_indices(old).enumerate() {
+        let offset = offset + range.start;
+        if number % ITEMS_PER_DEADLINE_CHECK == 0 {
+            cx.check_deadline()?;
+        }
+        edited.push_str(text.at(copied..offset));
+        edited.push_str(new);
+        copied = offset + old.len();
+        let Place {
+            line,
+            decoded_offset,
+        } = cursor.advance(offset);
+        let address = parsed.as_ref().and_then(|p| {
+            p.block_at(decoded_offset)
+                .and_then(|index| p.address(index))
+        });
+        if number > 0 {
+            changes.push(',');
+        }
+        changes.push_str(&format!(
+            r#"{{"line":{line}{}}}"#,
+            comma_member("address", address.as_deref())
+        ));
+        if !fits(changes.len(), cx) {
+            return Err(over_limit("list of changes", cx));
+        }
+    }
+    edited.push_str(text.at(copied..));
+    Ok(Edited {
+        bytes: edited.into_bytes(),
+        changes_json: changes,
+    })
+}
+
+fn fits(size: usize, cx: &Context) -> bool {
+    u64::try_from(size).is_ok_and(|size| size <= cx.limits.max_output_size)
 }
 
 /// Makes the new file `target` a hard link to `temporary`, then removes
@@ -483,6 +515,25 @@ fn edited_name(path: &str) -> String {
 
 #[cold]
 #[inline(never)]
+fn over_limit(what: &str, cx: &Context) -> ToolError {
+    ToolError::limit(too_large(
+        what,
+        cx.limits.max_output_size,
+        cx.limits.max_input_size,
+    ))
+}
+
+#[cold]
+#[inline(never)]
+fn no_match(scope: &str) -> ToolError {
+    ToolError::new(
+        "E_NO_MATCH",
+        weavon_data::concat2(scope, " does not hold `old`"),
+    )
+}
+
+#[cold]
+#[inline(never)]
 fn ambiguous(scope: &str, count: usize) -> ToolError {
     ToolError::new(
         "E_AMBIGUOUS",
@@ -537,7 +588,7 @@ mod tests {
     use super::*;
     use crate::mcp::{MIB, McpConfig, structured, temp_root};
 
-    fn writer(root: &std::path::Path) -> McpServer {
+    pub(super) fn writer(root: &std::path::Path) -> McpServer {
         McpServer::new(McpConfig {
             root: Some(root.to_path_buf()),
             allow_write: true,
@@ -546,11 +597,11 @@ mod tests {
         .unwrap()
     }
 
-    fn sha256(bytes: &[u8]) -> String {
+    pub(super) fn sha256(bytes: &[u8]) -> String {
         Sha256Digest::of(bytes).to_string()
     }
 
-    fn names(root: &std::path::Path) -> Vec<String> {
+    pub(super) fn names(root: &std::path::Path) -> Vec<String> {
         let mut names: Vec<String> = std::fs::read_dir(root)
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
@@ -559,7 +610,7 @@ mod tests {
         names
     }
 
-    fn refusal(root: &Value) -> (&str, &str) {
+    pub(super) fn refusal(root: &Value) -> (&str, &str) {
         let diagnostic = &root["diagnostics"][0];
         (
             diagnostic["code"].as_str().unwrap(),
@@ -568,6 +619,34 @@ mod tests {
     }
 
     const TEXT: &str = "# Terms\n\nPay in 30 days.\n";
+
+    #[test]
+    fn an_edit_of_a_file_that_is_not_editable_names_what_edit_changes() {
+        let root = temp_root("edit-binary");
+        let server = writer(&root);
+        for name in ["a.docx", "a.png"] {
+            std::fs::write(root.join(name), b"\x89 30").unwrap();
+        }
+        let refused = |path: &str| {
+            let args = json!({"path": path, "old": "30", "new": "60"});
+            let (failed, refused) = structured(&server, "edit", args);
+            assert!(failed, "{refused}");
+            let (code, message) = refusal(&refused);
+            (code.to_owned(), message.to_owned())
+        };
+        let (code, message) = refused("a.png");
+        assert_eq!(code, "E_OPTION");
+        assert!(message.contains("UTF-8 text files"), "{message}");
+        let (code, message) = refused("a.docx");
+        if cfg!(feature = "office-edit") {
+            assert_eq!(code, "E_PARSE", "{message}");
+        } else {
+            assert_eq!(code, "E_OPTION");
+            assert!(message.contains("office-edit"), "{message}");
+        }
+        assert_eq!(names(&root), ["a.docx", "a.png"]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn an_edit_writes_a_checked_copy_and_does_not_replace_a_file() {

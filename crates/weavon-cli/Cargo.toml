@@ -82,7 +82,7 @@ pdf-edit = ["weavon-cos/document"]
 # `index`, `grep`, `read`, `build DIR --to vault`, `inspect DIR --citations`
 # and `extract --schema`.
 index = ["dep:weavon-index"]
-office-edit = []
+office-edit = ["weavon-server?/office-edit"]
 
 [dependencies]
 weavon-alloc = { workspace = true }

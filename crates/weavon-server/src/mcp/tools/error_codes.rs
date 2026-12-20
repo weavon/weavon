@@ -98,6 +98,7 @@ fn error_codes_cover_each_registered_name() {
         include_str!("../tools.rs"),
         include_str!("../child.rs"),
         include_str!("../edit.rs"),
+        include_str!("../edit/docx.rs"),
         include_str!("../document.rs"),
         include_str!("../handlers.rs"),
         include_str!("../../mcp.rs"),

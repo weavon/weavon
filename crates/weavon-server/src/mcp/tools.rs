@@ -354,6 +354,10 @@ impl Tool {
     }
 
     fn description(&self) -> &'static str {
+        #[cfg(feature = "office-edit")]
+        if self.name == "edit" {
+            return "Replace text of a UTF-8 or DOCX file in a copy. In a text file, a block needs expect_sha256 and analysis_id. In-place edits need expect_sha256. Use dry_run to preview.";
+        }
         crate::cold_text::lookup(crate::cold_text::MCP_TOOLS, self.name).unwrap_or_default()
     }
 

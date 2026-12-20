@@ -25,7 +25,7 @@ pub(super) fn comma_member(key: &str, value: Option<&str>) -> String {
     value.map_or_else(String::new, |value| format!(r#","{key}":{}"#, q(value)))
 }
 
-fn is_docx(a: Args<'_>, bytes: &[u8], path: &str) -> bool {
+pub(super) fn is_docx(a: Args<'_>, bytes: &[u8], path: &str) -> bool {
     input_format(a, bytes, Some(path))
         .is_ok_and(|format| FormatId::from_name(&format) == Some(FormatId::Docx))
 }
