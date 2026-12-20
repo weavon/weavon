@@ -118,7 +118,8 @@ impl Theme {
         };
         let (tint, shade) = (level(tint), level(shade));
         let mix = |part: f32| (part * tint + 1.0 - tint) * shade;
-        Some(Rgb::new(mix(color.red), mix(color.green), mix(color.blue)))
+        let mixed = Rgb::new(mix(color.red), mix(color.green), mix(color.blue));
+        Some(mixed.with_alpha(color.alpha))
     }
 }
 
