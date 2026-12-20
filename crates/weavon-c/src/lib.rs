@@ -133,6 +133,7 @@ pub struct WeavonConvertOptions {
     /// Non-zero: include a table of contents where the output format supports it.
     pub table_of_contents: u8,
     /// Reserved for future flags; zero-initialized by [`weavon_convert_options_default`].
+    /// A non-zero byte returns [`WEAVON_ERR_INVALID_ARG`].
     pub _reserved: [u8; 6],
     /// Optional HTML math method (`"mathml"`, `"plain"`, `"svg"`, `"mathjax"`, `"katex"`), or null.
     pub math_method: *const c_char,
@@ -276,6 +277,11 @@ pub unsafe extern "C" fn weavon_convert_with_reference_doc(
                     weavon_convert_options_default(),
                 )?
             };
+            if opts._reserved != [0; 6] {
+                return Err(Failure::InvalidArg(
+                    "WeavonConvertOptions._reserved must be zero".to_owned(),
+                ));
+            }
             let mode = compat_mode(opts.mode)?;
             // SAFETY: caller guarantees pointer contracts for all arguments and option fields.
             let (input, from, to, base_url, math_method, cancel_token) = unsafe {

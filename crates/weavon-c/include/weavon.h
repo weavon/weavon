@@ -210,7 +210,8 @@ typedef struct WeavonConvertOptions {
     uint8_t standalone;
     /* Not 0: include a table of contents where the output format supports it. */
     uint8_t table_of_contents;
-    /* Reserved for future flags; zero-initialized by weavon_convert_options_default(). */
+    /* Reserved for future flags; zero-initialized by weavon_convert_options_default().
+     * A non-zero byte returns WEAVON_ERR_INVALID_ARG. */
     uint8_t _reserved[6];
     /* HTML math method ("mathml", "plain", "svg", "mathjax", "katex"), or NULL. */
     const char *math_method;
