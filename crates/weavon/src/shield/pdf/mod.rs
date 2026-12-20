@@ -8,6 +8,7 @@ mod lex;
 mod room;
 mod space;
 mod state;
+mod streams;
 mod xmp;
 mod xref;
 
@@ -21,6 +22,8 @@ use lex::{
     Comment, Dict, Lexer, MAX_UNCLOSED, Object, binary_comment_offset, get, is_version,
     object_header, text_string,
 };
+
+use streams::{Decoded, Nesting, Streams};
 
 use super::cache::Cache;
 use super::markup::{self, Words};
@@ -125,6 +128,9 @@ struct Revision {
     object: Object,
 }
 
+/// The most bytes of dictionary strings that the scan checks in one file.
+const MAX_STRING_TEXT: usize = 8 << 20;
+
 struct Document<'a> {
     bytes: &'a [u8],
     revisions: Vec<Revision>,
@@ -138,17 +144,19 @@ struct Document<'a> {
     max_depth: usize,
     room: room::Room,
     max_stream: u64,
-    budget: Cell<u64>,
+    nesting: Nesting<'a>,
+    streams: &'a Streams,
     image_budget: Cell<u64>,
     blank_images: RefCell<Cache<bool>>,
     fonts: RefCell<Cache<Rc<font::Font>>>,
     entries: RefCell<font::Entries>,
     forms_left: Cell<usize>,
+    string_text: Cell<usize>,
     layers: layers::Layers,
 }
 
 pub(crate) fn scan(sink: &mut Sink<'_>, bytes: &[u8]) {
-    scan_depth(sink, bytes, 0, None);
+    scan_top(sink, bytes, None);
 }
 
 pub(crate) fn scan_top(
@@ -156,16 +164,24 @@ pub(crate) fn scan_top(
     bytes: &[u8],
     trailing_archive: Option<Option<std::ops::Range<usize>>>,
 ) {
-    scan_depth(sink, bytes, 0, trailing_archive);
+    let nesting = Nesting {
+        depth: 0,
+        outer_bytes: 0,
+        streams: &Streams {
+            budget: Cell::new(sink.options.limits.max_archive_size),
+            spare: Cell::default(),
+        },
+    };
+    scan_nested(sink, bytes, nesting, trailing_archive);
 }
 
-pub(super) fn scan_depth(
+fn scan_nested(
     sink: &mut Sink<'_>,
     bytes: &[u8],
-    depth: usize,
+    nesting: Nesting<'_>,
     trailing_archive: Option<Option<std::ops::Range<usize>>>,
 ) {
-    let Some(document) = Document::load(sink, bytes) else {
+    let Some(document) = Document::load(sink, bytes, nesting) else {
         if let Some(archive) = trailing_archive {
             super::text_after_pdf(sink, bytes, archive);
         }
@@ -176,7 +192,7 @@ pub(super) fn scan_depth(
         note(sink, Message::Encrypted);
     } else {
         document.information(sink);
-        xmp::scan_metadata(&document, sink, depth);
+        xmp::scan_metadata(&document, sink);
         document.fields(sink);
         document.file_comments(sink);
         document.pages(sink);
@@ -191,7 +207,7 @@ pub(super) fn scan_depth(
 
 impl<'a> Document<'a> {
     #[inline(never)]
-    fn direct(sink: &mut Sink<'_>, bytes: &'a [u8]) -> Option<Self> {
+    fn direct(sink: &mut Sink<'_>, bytes: &'a [u8], nesting: Nesting<'a>) -> Option<Self> {
         if find(bytes.get(..1024).unwrap_or(bytes), b"%PDF-").is_none() {
             note(sink, Message::NoPdfHeader);
             return None;
@@ -212,13 +228,15 @@ impl<'a> Document<'a> {
                 full: false,
             },
             max_stream: limits.max_resource_size,
-            budget: Cell::new(limits.max_archive_size),
+            streams: nesting.streams,
+            nesting,
             image_budget: Cell::new(image::byte_limit(bytes)),
             blank_images: RefCell::default(),
             older: Vec::new(),
             fonts: RefCell::default(),
             entries: RefCell::default(),
             forms_left: Cell::new(MAX_DOCUMENT_FORMS),
+            string_text: Cell::new(MAX_STRING_TEXT),
             layers: layers::Layers::default(),
         };
         let mut at = 0;
@@ -288,8 +306,8 @@ impl<'a> Document<'a> {
         self.order = sorted(&self.current);
     }
 
-    fn load(sink: &mut Sink<'_>, bytes: &'a [u8]) -> Option<Self> {
-        let mut document = Self::direct(sink, bytes)?;
+    fn load(sink: &mut Sink<'_>, bytes: &'a [u8], nesting: Nesting<'a>) -> Option<Self> {
+        let mut document = Self::direct(sink, bytes, nesting)?;
         for index in 0..document.revisions.len() {
             document.index_object(index);
         }
@@ -541,62 +559,6 @@ impl<'a> Document<'a> {
         }
     }
 
-    /// Returns the names of the filters of a stream, in the order to apply them.
-    #[inline(never)]
-    fn filters<'o>(&'o self, dict: &'o Dict) -> Vec<&'o str> {
-        let mut names = Vec::new();
-        for item in self.items(dict, "Filter") {
-            if let Some(name) = self.resolve(item).name() {
-                names.push(name);
-            }
-        }
-        names
-    }
-
-    fn stream_data(&self, sink: &mut Sink<'_>, object: &Object, site: &Site) -> Option<Vec<u8>> {
-        let Object::Stream(dict, start, end) = self.resolve(object) else {
-            return None;
-        };
-        let mut data = self.bytes.get(*start..*end).unwrap_or(&[]).to_vec();
-        let parms = self
-            .items(dict, "DecodeParms")
-            .iter()
-            .find_map(|item| self.resolve(item).dict());
-        let parameter = |key, default| {
-            parms
-                .and_then(|parms| self.whole(parms, key))
-                .unwrap_or(default)
-        };
-        let predictor = parameter("Predictor", 1);
-        let png_stride = ((10..=15).contains(&predictor) && parameter("BitsPerComponent", 8) == 8)
-            .then(|| parameter("Columns", 1).saturating_mul(parameter("Colors", 1)))
-            .filter(|&stride| stride > 0);
-        if predictor > 1 && png_stride.is_none() {
-            sink.note(site, Message::Predictor);
-            return None;
-        }
-        let mut decode = || {
-            for name in self.filters(dict) {
-                data = filter::decode(name, &data, self.max_stream)?;
-            }
-            if let Some(stride) = png_stride {
-                data = filter::unpredict_png(&data, stride, self.max_stream)?;
-            }
-            Ok::<_, filter::FilterError>(())
-        };
-        if let Err(error) = decode() {
-            sink.failed(site, "decode the stream", &error);
-            return None;
-        }
-        let size = u64::try_from(data.len()).unwrap_or(u64::MAX);
-        if size > self.budget.get() {
-            sink.note(site, Message::StreamLimit);
-            return None;
-        }
-        self.budget.set(self.budget.get() - size);
-        Some(data)
-    }
-
     #[inline(never)]
     fn dictionaries(&self) -> Vec<(u32, &Object, &Dict)> {
         let mut found = Vec::new();
@@ -671,6 +633,11 @@ impl<'a> Document<'a> {
     #[inline(never)]
     fn check_string(&self, sink: &mut Sink<'_>, rule: Rule, site: &Site, value: &Object) {
         if let Object::String(bytes) = self.resolve(value) {
+            let Some(left) = self.string_text.get().checked_sub(bytes.len()) else {
+                note(sink, Message::PdfLimit);
+                return;
+            };
+            self.string_text.set(left);
             check(sink, rule, site, &text_string(bytes));
         }
     }

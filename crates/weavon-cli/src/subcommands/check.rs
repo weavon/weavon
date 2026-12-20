@@ -413,8 +413,11 @@ impl Report {
         shield.source_name = source;
         shield.format = format;
         let name = source.unwrap_or("<stdin>");
-        let file = sources.add_file(name, String::from_utf8_lossy(&bytes));
         let report = scan(&shield, &ShieldOptions::default());
+        // Without a span, a large PDF needs no second copy in memory.
+        let spans = report.findings().iter().any(|f| f.byte_span.is_some());
+        let text = if spans { &bytes[..] } else { &[] };
+        let file = sources.add_file(name, String::from_utf8_lossy(text));
         for finding in report.findings() {
             diagnostics.push(shield_diagnostic(finding, file));
         }

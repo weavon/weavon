@@ -8,6 +8,10 @@ use crate::shield::{Sink, Site};
 use super::Document;
 use super::lex::Object;
 
+/// The most bytes in the color table of an `/Indexed` space. A table has 256
+/// colors at most.
+const MAX_TABLE: u64 = 1 << 16;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Base {
     Gray,
@@ -163,13 +167,14 @@ pub(super) fn parse(
                 return Space::Other;
             };
             let table = match item(3) {
-                Some(Object::String(bytes)) => bytes.clone(),
+                Some(Object::String(bytes)) => Rc::from(bytes.as_slice()),
                 Some(stream @ Object::Stream(..)) => {
-                    document.stream_data(sink, stream, site).unwrap_or_default()
+                    let data = document.stream_within(sink, stream, site, MAX_TABLE);
+                    Rc::from(data.as_deref().unwrap_or(&[]))
                 }
                 _ => return Space::Other,
             };
-            Space::Indexed(base, Rc::from(table))
+            Space::Indexed(base, table)
         }
         Some("Separation") => match item(1).and_then(Object::name) {
             Some("None") => Space::Nothing,

@@ -4,10 +4,10 @@ use crate::shield::markup::{self, decode_entities};
 use crate::shield::{Sink, Site, TextKind, find, office, rules};
 
 use super::lex::{Object, get};
-use super::{Document, MAX_EMBEDDED_DEPTH, check, scan_depth};
+use super::{Document, MAX_EMBEDDED_DEPTH, Nesting, check, scan_nested};
 
 #[inline(never)]
-pub(super) fn scan_metadata(document: &Document<'_>, sink: &mut Sink<'_>, depth: usize) {
+pub(super) fn scan_metadata(document: &Document<'_>, sink: &mut Sink<'_>) {
     let mut files: Vec<(u32, &Object)> = Vec::new();
     let mut xfas: Vec<(u32, &Object)> = Vec::new();
     for (number, object, dict) in document.dictionaries() {
@@ -51,7 +51,7 @@ pub(super) fn scan_metadata(document: &Document<'_>, sink: &mut Sink<'_>, depth:
         if let Object::Stream(_, start, _) = object
             && seen.insert(*start)
         {
-            embedded_file(document, sink, number, object, depth);
+            embedded_file(document, sink, number, object);
         }
     }
 }
@@ -118,20 +118,23 @@ fn plain_text(data: &[u8]) -> Option<&str> {
         .filter(|text| !text.contains('\0'))
 }
 
-fn embedded_file(
-    document: &Document<'_>,
-    sink: &mut Sink<'_>,
-    number: u32,
-    object: &Object,
-    depth: usize,
-) {
+fn embedded_file(document: &Document<'_>, sink: &mut Sink<'_>, number: u32, object: &Object) {
     let site = super::object_site(number);
-    let Some(data) = document.stream_data(sink, object, &site) else {
+    let Nesting {
+        depth, outer_bytes, ..
+    } = document.nesting;
+    let limit = document.max_stream.saturating_sub(outer_bytes);
+    let Some(data) = document.stream_within(sink, object, &site, limit) else {
         return;
     };
     if find(data.get(..1024).unwrap_or(&data), b"%PDF-").is_some() {
         if depth < MAX_EMBEDDED_DEPTH {
-            scan_depth(sink, &data, depth + 1, None);
+            let nesting = Nesting {
+                depth: depth + 1,
+                outer_bytes: outer_bytes + data.len() as u64,
+                ..document.nesting
+            };
+            scan_nested(sink, &data, nesting, None);
         } else {
             sink.note(&site, crate::shield::Message::PdfDepth);
         }

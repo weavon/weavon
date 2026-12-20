@@ -94,14 +94,13 @@ impl Document<'_> {
         for name in filters {
             let left = self.image_budget.get();
             let limit = buffer.min(self.max_stream).min(left);
-            let decoded = decode(name, &data, limit);
-            let read = match &decoded {
-                Ok(decoded) => decoded.len() as u64,
-                Err(FilterError::Unsupported(_)) => 0,
-                Err(_) => limit,
-            };
-            self.image_budget.set(left - read);
-            data = decoded?.into();
+            let mut decoded = Vec::new();
+            let result = decode(name, &data, limit, &self.image_budget, &mut decoded);
+            if let Err(FilterError::Corrupt(_) | FilterError::TooLarge) = result {
+                self.image_budget.set(left - limit);
+            }
+            result?;
+            data = decoded.into();
         }
         let mut plain = &*data;
         let mut decoder;

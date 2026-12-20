@@ -31,6 +31,8 @@ const AREA_CHECKS: usize = 1 << 24;
 /// keeps. A long text counts as more than one.
 const MAX_PAGE_ITEMS: usize = 1 << 19;
 
+const SHOWN_TEXT_WEIGHT: usize = 4;
+
 /// The most form XObjects that one page may draw.
 const MAX_PAGE_FORMS: usize = 1 << 10;
 
@@ -122,6 +124,7 @@ struct Interpreter<'d, 'a, 's, 'o> {
     plain: Rc<Font>,
     hidden: bool,
     forms: Vec<u32>,
+    open_bytes: u64,
     forms_drawn: usize,
     checks: usize,
     items_left: usize,
@@ -152,18 +155,19 @@ pub(super) fn page(document: &Document<'_>, sink: &mut Sink<'_>, page: &Page<'_>
             }
         },
     };
-    let mut data = Vec::new();
+    let mut data: Option<super::Decoded<'_>> = None;
     for stream in streams {
-        if let Some(decoded) = document.stream_data(sink, stream, site) {
-            if data.is_empty() {
-                data = decoded;
-            } else if (data.len() + decoded.len()) as u64 > document.max_stream {
-                sink.note(site, super::Message::StreamLimit);
-                break;
-            } else {
-                data.extend_from_slice(&decoded);
-            }
-            data.push(b'\n');
+        let length = data.as_ref().map_or(0, |data| data.len() as u64);
+        let limit = document.max_stream.saturating_sub(length);
+        if let Some(decoded) = document.stream_within(sink, stream, site, limit) {
+            let data = match &mut data {
+                Some(data) => {
+                    data.bytes.extend_from_slice(&decoded);
+                    data
+                }
+                None => data.insert(decoded),
+            };
+            data.bytes.push(b'\n');
         } else if !matches!(document.resolve(stream), Object::Stream(..)) {
             missing = true;
         }
@@ -172,7 +176,8 @@ pub(super) fn page(document: &Document<'_>, sink: &mut Sink<'_>, page: &Page<'_>
         sink.note(site, crate::shield::Message::MissingPageStream);
     }
     let mut interpreter = Interpreter::new(document, sink, site, page.visible_box);
-    interpreter.run(&data, page.resources, 0);
+    interpreter.run(data.as_deref().unwrap_or(&[]), page.resources, 0);
+    drop(data);
     interpreter.occlude();
     let text = interpreter.into_text();
     visible(sink, site, &text.visible);
@@ -227,6 +232,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             plain: Rc::new(Font::plain()),
             hidden: false,
             forms: Vec::new(),
+            open_bytes: 0,
             forms_drawn: 0,
             checks: AREA_CHECKS,
             items_left: MAX_PAGE_ITEMS,
@@ -240,6 +246,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
     }
 
     fn run(&mut self, data: &[u8], resources: Option<&'d Dict>, depth: usize) {
+        self.open_bytes += data.len() as u64;
         let mut lexer = Lexer::new(data, 0, self.document.max_depth);
         let mut operands: Vec<Object> = Vec::new();
         let inherited = self.hidden;
@@ -270,6 +277,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             }
         }
         self.hidden = inherited;
+        self.open_bytes -= data.len() as u64;
         if lexer.too_deep && !self.noted.nesting {
             self.noted.nesting = true;
             self.sink.note(self.site, super::Message::ContentDepth);
@@ -780,7 +788,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             || clipped;
         self.text_matrix = after;
         self.last_end = Some((after, estimated));
-        if decoded.is_empty() || !self.take_item(decoded.len()) {
+        if decoded.is_empty() || !self.take_item(SHOWN_TEXT_WEIGHT * decoded.len()) {
             return;
         }
         if invisible {
@@ -888,7 +896,11 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         }
         self.forms_drawn += 1;
         self.document.forms_left.set(left - 1);
-        let Some(data) = self.document.stream_data(self.sink, object, self.site) else {
+        let limit = self.document.max_stream.saturating_sub(self.open_bytes);
+        let data = self
+            .document
+            .stream_within(self.sink, object, self.site, limit);
+        let Some(data) = data else {
             return;
         };
         let matrix = self
