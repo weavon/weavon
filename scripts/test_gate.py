@@ -1948,6 +1948,10 @@ class MockedCommandPlantedFaultTests(GateTestCase):
         with mock.patch.object(shutil, "which", return_value="/bin/rustup"), \
                 mock.patch.object(gate, "run_cmd", return_value=(0, "aarch64-apple-darwin\n")):
             self.assertIn("wasm32-unknown-unknown", self.assertSkips(gate.check_plugin_packs(gate.GateContext(profile="local"))))
+        with mock.patch.object(gate, "missing_wasm_target", return_value=None), \
+                mock.patch.object(gate, "run_cmd", side_effect=[(0, "")] * 6 + [(101, "")]):
+            reason = self.assertFails(gate.check_plugin_packs(gate.GateContext(profile="local")))
+        self.assertIn("--ignored --exact the_mail_plugin_of_this_repository_reads_a_message", reason)
 
     @planted_fault("msrv-check")
     def test_planted_fault_msrv_compile_error_fails(self) -> None:

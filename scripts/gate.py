@@ -1161,6 +1161,8 @@ def check_plugin_packs(ctx: GateContext) -> Result:
         (["cargo", "clippy", *workspace, "--all-targets", "--", "-D", "warnings"], None),
         (["cargo", "doc", *workspace, "--no-deps"], {"RUSTDOCFLAGS": "-D warnings"}),
         (["cargo", "test", *workspace], None),
+        (["cargo", "test", "--locked", "-p", "weavon-cli", "--test", "plugin_conversion", "--",
+          "--ignored", "--exact", "the_mail_plugin_of_this_repository_reads_a_message"], None),
     ):
         code, _ = run_cmd(argv, ctx, env=env)
         if code != 0:

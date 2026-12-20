@@ -414,7 +414,7 @@ fn a_plugin_input_must_be_a_regular_file() {
 const MESSAGE: &str = "From: Ada <ada@example.org>\r\nTo: Grace <grace@example.org>\r\nSubject: Report\r\nDate: Tue, 01 Dec 2026 10:00:00 +0000\r\nMessage-ID: <1@example.org>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nThe report is ready.\r\n\r\n> When is the review?\r\n";
 
 #[test]
-#[ignore = "builds the mail plugin for wasm32-unknown-unknown"]
+#[ignore = "needs the wasm32 target, which the plugin-packs check of scripts/gate.py runs"]
 fn the_mail_plugin_of_this_repository_reads_a_message() {
     let work = Work::new("conversion-mail");
     let plugins = concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugins/packs");
