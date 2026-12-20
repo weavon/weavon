@@ -938,6 +938,12 @@ class ReleaseNamesTest(unittest.TestCase):
         cls.manifest = CLI_MANIFEST.read_text()
         cls.targets = set(re.findall(r"^\s*- target: (\S+)$", cls.release, re.MULTILINE))
 
+    def powershell(self):
+        pwsh = shutil.which("pwsh") or shutil.which("powershell")
+        if pwsh is None:
+            self.skipTest("PowerShell is not installed")
+        return pwsh
+
     def test_the_workflow_builds_each_target_and_publishes_checksums(self):
         self.assertEqual(self.targets, {
             "aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu",
@@ -1001,9 +1007,7 @@ class ReleaseNamesTest(unittest.TestCase):
         self.assertEqual(self.ps1.count("GetResponse()"), 1, "each download must use one function")
 
     def test_install_ps1_refuses_a_redirect_that_leaves_https(self):
-        pwsh = shutil.which("pwsh") or shutil.which("powershell")
-        if pwsh is None:
-            self.skipTest("PowerShell is not installed")
+        pwsh = self.powershell()
         function = re.search(r"(?ms)^    function Resolve-Redirect\b.*?^    }\n", self.ps1)
         self.assertIsNotNone(function, "install.ps1 needs Resolve-Redirect")
         cases = (
@@ -1024,9 +1028,7 @@ class ReleaseNamesTest(unittest.TestCase):
         self.assertEqual(result.stdout.split(), [expected for _, _, expected in cases], result.stderr)
 
     def test_install_ps1_parses(self):
-        pwsh = shutil.which("pwsh") or shutil.which("powershell")
-        if pwsh is None:
-            self.skipTest("PowerShell is not installed")
+        pwsh = self.powershell()
         script = ("$errors = $null; [void][System.Management.Automation.Language.Parser]::"
                   f"ParseFile('{INSTALL_PS1}', [ref]$null, [ref]$errors); "
                   "if ($errors) { $errors | ForEach-Object { $_.ToString() }; exit 1 }")
