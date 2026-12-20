@@ -582,8 +582,8 @@ mod tests {
             };
             let key = check.key(b"password").map_err(|error| *error.0);
             match revision {
-                5 => assert!(matches!(key, Ok(None)), "{key:?}"),
-                _ => assert!(matches!(key, Err(Error::Cancelled)), "{key:?}"),
+                5 => assert!(matches!(key, Ok(None)), "revision {revision}"),
+                _ => assert!(matches!(key, Err(Error::Cancelled)), "revision {revision}"),
             }
         }
     }
