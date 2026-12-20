@@ -1068,6 +1068,7 @@ OPT_IN_FEATURE_TESTS = [
     "cargo", "test", "--locked", "-p", "weavon-cli", "--features", "pdf-edit,office-edit,index",
     "--test", "edit_ops", "--test", "index_cli", "--test", "pdf_ops_extra",
 ]
+MCP_DOCX_TESTS = ["cargo", "test", "--locked", "-p", "weavon-server", "--features", "office-edit"]
 
 
 def check_cargo_features(ctx: GateContext) -> Result:
@@ -1099,7 +1100,7 @@ def check_cargo_features(ctx: GateContext) -> Result:
             "convert_bytes_handles_1000_random_and_truncated_inputs_per_binary_format",
         ]
     )
-    combos += [PDF_EDIT_TESTS, OPT_IN_FEATURE_TESTS]
+    combos += [PDF_EDIT_TESTS, OPT_IN_FEATURE_TESTS, MCP_DOCX_TESTS]
     for argv in combos:
         code, _ = run_cmd(argv, ctx)
         if code != 0:
