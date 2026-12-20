@@ -1,7 +1,5 @@
 use super::lex::Lexer;
 
-/// The values and the comments that the objects of one document can still
-/// hold.
 pub(super) struct Room {
     pub(super) items_left: usize,
     pub(super) too_deep: bool,
@@ -22,8 +20,8 @@ impl Room {
         self.full |= lexer.full;
     }
 
-    /// Settles a lexer that started at `start`. Two such lexers can read the
-    /// same bytes, so the limit also counts the bytes that they read.
+    /// Two lexers can read the same bytes, so the limit also counts the bytes
+    /// that each one reads.
     pub(super) fn settle_read(&mut self, lexer: &Lexer<'_>, start: usize) {
         self.settle(lexer);
         let read = lexer.at.max(lexer.reached).saturating_sub(start);

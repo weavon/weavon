@@ -76,8 +76,6 @@ pub(super) struct Lexer<'a> {
     pub(super) reached: usize,
     /// The collection items and the comments that the lexer can still keep.
     pub(super) items_left: usize,
-    /// Tells if the lexer dropped an item or a comment, because no items
-    /// were left.
     pub(super) full: bool,
 }
 
@@ -364,8 +362,6 @@ impl<'a> Lexer<'a> {
         Some(object)
     }
 
-    /// Skips white space and comments, and reads the bytes up to the next
-    /// white space or delimiter.
     pub(super) fn next_word(&mut self) -> &'a [u8] {
         self.skip_white();
         self.word()

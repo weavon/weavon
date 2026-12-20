@@ -52,69 +52,83 @@ pub(super) fn intersect(first: Area, second: Area) -> Area {
     ]
 }
 
-/// Tells if `area` is too narrow to show text or to hide text.
-pub(super) fn is_thin(area: Area) -> bool {
-    area[2] - area[0] < 0.5 || area[3] - area[1] < 0.5
-}
-
-/// A path as the box around its points. The box of a path such as a diagonal
-/// line is large, but the path itself has no area.
+/// The subpaths of a path as the box around them. A subpath with almost no
+/// area, such as a diagonal line, does not count, because its box is large.
 #[derive(Clone, Copy)]
 pub(super) struct Path {
+    filled: Option<Area>,
+    subpath: Subpath,
+}
+
+#[derive(Clone, Copy)]
+struct Subpath {
     area: Area,
     first: (f64, f64),
     last: (f64, f64),
-    /// Two times the area of the finished subpaths, and the signed sum of
-    /// the subpath that is open.
-    finished: f64,
-    open: f64,
+    /// The integrals of the winding number, and of the winding number times
+    /// the distance from `first` along each axis. The first one alone is zero
+    /// for two loops that turn in opposite directions.
+    integrals: [f64; 3],
 }
 
 impl Path {
     pub(super) fn start((x, y): (f64, f64)) -> Self {
         Path {
-            area: [x, y, x, y],
-            first: (x, y),
-            last: (x, y),
-            finished: 0.0,
-            open: 0.0,
+            filled: None,
+            subpath: Subpath {
+                area: [x, y, x, y],
+                first: (x, y),
+                last: (x, y),
+                integrals: [0.0; 3],
+            },
         }
     }
 
     pub(super) fn move_to(&mut self, point: (f64, f64)) {
-        self.finished = self.twice_the_area();
-        self.open = 0.0;
-        self.grow(point);
-        self.first = point;
-        self.last = point;
+        *self = Path {
+            filled: self.area(),
+            ..Path::start(point)
+        };
     }
 
-    pub(super) fn line_to(&mut self, point: (f64, f64)) {
-        self.open += self.cross(self.last, point);
-        self.grow(point);
-        self.last = point;
+    pub(super) fn line_to(&mut self, (x, y): (f64, f64)) {
+        let path = &mut self.subpath;
+        let start = (path.last.0 - path.first.0, path.last.1 - path.first.1);
+        let end = (x - path.first.0, y - path.first.1);
+        let triangle = (start.0 * end.1 - end.0 * start.1) / 2.0;
+        path.integrals[0] += triangle;
+        path.integrals[1] += triangle * (start.0 + end.0) / 3.0;
+        path.integrals[2] += triangle * (start.1 + end.1) / 3.0;
+        let [x1, y1, x2, y2] = path.area;
+        path.area = [x1.min(x), y1.min(y), x2.max(x), y2.max(y)];
+        path.last = (x, y);
     }
 
-    fn grow(&mut self, (x, y): (f64, f64)) {
-        let [x1, y1, x2, y2] = self.area;
-        self.area = [x1.min(x), y1.min(y), x2.max(x), y2.max(y)];
-    }
-
-    fn cross(&self, from: (f64, f64), to: (f64, f64)) -> f64 {
-        let (x, y) = self.first;
-        (from.0 - x) * (to.1 - y) - (to.0 - x) * (from.1 - y)
-    }
-
-    fn twice_the_area(&self) -> f64 {
-        self.finished + self.open.abs()
-    }
-
-    /// Returns the box of the path, or `None` when the path is thin.
+    /// Returns the box around the subpaths that have an area.
     pub(super) fn area(&self) -> Option<Area> {
+        let area = self.subpath.is_filled().then_some(self.subpath.area);
+        match (self.filled, area) {
+            (Some([x1, y1, x2, y2]), Some(area)) => Some([
+                x1.min(area[0]),
+                y1.min(area[1]),
+                x2.max(area[2]),
+                y2.max(area[3]),
+            ]),
+            (filled, area) => filled.or(area),
+        }
+    }
+}
+
+impl Subpath {
+    /// Tells if the subpath fills a part of its box that is not tiny.
+    fn is_filled(&self) -> bool {
         let [x1, y1, x2, y2] = self.area;
-        let length = (x2 - x1).hypot(y2 - y1);
-        let thin = is_thin(self.area) || self.twice_the_area() / 2.0 < 0.5 * length;
-        (!thin).then_some(self.area)
+        let (width, height) = (x2 - x1, y2 - y1);
+        let [total, across, up] = self.integrals;
+        let across = across - total * ((x1 + x2) / 2.0 - self.first.0);
+        let up = up - total * ((y1 + y2) / 2.0 - self.first.1);
+        let part = 0.02 * width * height;
+        total.abs() > part || across.abs() > part * width || up.abs() > part * height
     }
 }
 

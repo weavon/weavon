@@ -6,7 +6,7 @@ use crate::shield::color::Rgb;
 use crate::shield::{Sink, Site};
 
 use super::Document;
-use super::lex::{Dict, Object, get};
+use super::lex::Object;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Base {
@@ -101,7 +101,7 @@ impl Space {
     }
 }
 
-fn family(name: &str) -> Option<Space> {
+pub(super) fn family(name: &str) -> Option<Space> {
     Some(weavon_ast::match_name! { name,
         "DeviceGray" | "G" | "CalGray" => Space::Device(Base::Gray),
         "DeviceRGB" | "RGB" | "CalRGB" => Space::Device(Base::Rgb),
@@ -109,21 +109,6 @@ fn family(name: &str) -> Option<Space> {
         "Lab" => Space::Lab,
         "Pattern" => Space::Other,
         _ => return None,
-    })
-}
-
-/// Reads the color space that an operator `cs` or `CS` names. Returns `None`
-/// when the resources do not have the name.
-pub(super) fn read(
-    document: &Document<'_>,
-    sink: &mut Sink<'_>,
-    site: &Site,
-    resources: Option<&Dict>,
-    name: &str,
-) -> Option<Space> {
-    family(name).or_else(|| {
-        let spaces = document.resolve_dict(get(resources?, "ColorSpace"))?;
-        Some(parse(document, sink, site, get(spaces, name)?))
     })
 }
 
@@ -161,7 +146,12 @@ fn parse_simple(document: &Document<'_>, object: &Object) -> Option<Space> {
     }
 }
 
-fn parse(document: &Document<'_>, sink: &mut Sink<'_>, site: &Site, object: &Object) -> Space {
+pub(super) fn parse(
+    document: &Document<'_>,
+    sink: &mut Sink<'_>,
+    site: &Site,
+    object: &Object,
+) -> Space {
     if let Some(space) = parse_simple(document, object) {
         return space;
     }

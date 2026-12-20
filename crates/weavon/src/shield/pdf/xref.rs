@@ -173,7 +173,6 @@ fn read_table(
     true
 }
 
-/// Reads the header `N G obj` of an object.
 fn object_number(lexer: &mut Lexer<'_>) -> Option<usize> {
     let first = lexer.next_number()?;
     lexer.next_number()?;

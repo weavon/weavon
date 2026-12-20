@@ -121,7 +121,6 @@ struct Document<'a> {
     room: room::Room,
     max_stream: u64,
     budget: Cell<u64>,
-    /// The bytes of images that the scan can still compare.
     image_budget: Cell<u64>,
     blank_images: RefCell<HashMap<u32, bool>>,
     fonts: RefCell<Cache<Rc<font::Font>>>,
@@ -195,7 +194,7 @@ impl<'a> Document<'a> {
             },
             max_stream: limits.max_resource_size,
             budget: Cell::new(limits.max_archive_size),
-            image_budget: Cell::new(image::MAX_IMAGE_BYTES),
+            image_budget: Cell::new(image::byte_limit(bytes)),
             blank_images: RefCell::default(),
             older: Vec::new(),
             fonts: RefCell::default(),
@@ -369,8 +368,7 @@ impl<'a> Document<'a> {
 
     /// Reads the objects of each object stream. A later copy of an object
     /// in the file replaces an earlier one, as an incremental update does
-    /// (ISO 32000-1, clause 7.5.6). An object at the offset of an earlier one
-    /// is a reference to that one.
+    /// (ISO 32000-1, clause 7.5.6).
     fn object_streams(&mut self, sink: &mut Sink<'_>) {
         let direct = self.revisions.len();
         for i in 0..self.order.len() {

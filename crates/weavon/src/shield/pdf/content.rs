@@ -12,8 +12,8 @@ use crate::shield::{Sink, Site};
 
 use super::font::{self, Font};
 use super::geometry::{
-    Area, IDENTITY, Matrix, Path, apply, contains, intersect, is_thin, mostly_inside,
-    mostly_outside, multiply, samples, transform_area,
+    Area, IDENTITY, Matrix, Path, apply, contains, intersect, mostly_inside, mostly_outside,
+    multiply, samples, transform_area,
 };
 use super::lex::{Dict, Lexer, MAX_ITEMS, Object, Token, get};
 use super::space::{self, Base, Space};
@@ -82,8 +82,29 @@ pub(super) struct FormText {
 #[derive(Default)]
 struct Scope<'r> {
     resources: Option<&'r Dict>,
+    /// The objects of each group of the resources, such as `Font`, by name.
+    groups: Cache<Cache<&'r Object>>,
     fonts: Cache<Rc<Font>>,
     spaces: Cache<Space>,
+}
+
+impl<'r> Scope<'r> {
+    fn object(
+        &mut self,
+        document: &'r Document<'_>,
+        group: &str,
+        name: &str,
+    ) -> Option<&'r Object> {
+        if self.groups.get(group).is_none() {
+            let mut objects = Cache::default();
+            let dict = document.resolve_dict(get(self.resources?, group));
+            for (name, object) in dict.into_iter().flatten() {
+                objects.insert(name, object);
+            }
+            self.groups.insert(group, objects);
+        }
+        self.groups.get(group)?.get(name).copied()
+    }
 }
 
 struct Interpreter<'d, 'a, 's, 'o> {
@@ -173,8 +194,8 @@ pub(super) fn page(document: &Document<'_>, sink: &mut Sink<'_>, page: &Page<'_>
 fn form<'d, 'a, 's, 'o>(
     document: &'d Document<'a>,
     sink: &'s mut Sink<'o>,
-    form: &Object,
-    resources: Option<&Dict>,
+    form: &'d Object,
+    resources: Option<&'d Dict>,
     site: &'s Site,
 ) -> Option<Interpreter<'d, 'a, 's, 'o>> {
     let data = document.stream_data(sink, form, site)?;
@@ -243,7 +264,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         }
     }
 
-    fn run(&mut self, data: &[u8], resources: Option<&Dict>, depth: usize) {
+    fn run(&mut self, data: &[u8], resources: Option<&'d Dict>, depth: usize) {
         let mut lexer = Lexer::new(data, 0, self.document.max_depth);
         let mut operands: Vec<Object> = Vec::new();
         let inherited = self.hidden;
@@ -286,7 +307,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
 
     fn read_comments(&mut self, lexer: &mut Lexer<'_>) {
         for (_, comment) in lexer.comments.drain(..) {
-            if self.keep(comment.len()) {
+            if self.take_item(comment.len()) {
                 let comment = String::from_utf8_lossy(comment).into_owned();
                 self.text.comments.push(comment);
             }
@@ -300,8 +321,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         }
     }
 
-    /// Tells if the page can keep one more item with `bytes` bytes of text.
-    fn keep(&mut self, bytes: usize) -> bool {
+    fn take_item(&mut self, bytes: usize) -> bool {
         let left = self.items_left.checked_sub(1 + bytes / 32);
         if left.is_none() {
             self.note_items();
@@ -310,10 +330,10 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         left.is_some()
     }
 
-    /// Adds a paint over the part of `area` that the clip path shows.
     fn paint(&mut self, area: Area, paint: Paint) {
         let area = self.state.clip.map_or(area, |clip| intersect(clip, area));
-        if !self.hidden && !is_thin(area) && self.keep(0) {
+        let empty = area[0] >= area[2] || area[1] >= area[3];
+        if !self.hidden && !empty && self.take_item(0) {
             self.paints.push((area, paint));
         }
     }
@@ -405,8 +425,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         self.text.visible.push_str(visible.get(at..).unwrap_or(""));
     }
 
-    /// Draws the image object `number` with its size in pixels. An image that
-    /// cannot be the picture of a page has no density.
+    /// A density of 0 marks an image that cannot be the picture of a page.
     fn draw_image(&mut self, number: u32, pixels: Option<(f64, f64)>) {
         let area = transform_area(self.state.ctm, [0.0, 0.0, 1.0, 1.0]);
         let (across, up) = (area[2] - area[0], area[3] - area[1]);
@@ -455,7 +474,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         &mut self,
         operator: &str,
         operands: &[Object],
-        scope: &mut Scope<'_>,
+        scope: &mut Scope<'d>,
         depth: usize,
     ) {
         let mut matrix = [0.0; 6];
@@ -527,7 +546,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
                     self.clip(path.area().unwrap_or_default());
                 }
             },
-            "gs" => self.ext_state(operands, scope.resources),
+            "gs" => self.ext_state(operands, scope),
             "BT" => {
                 self.text_matrix = IDENTITY;
                 self.line_matrix = IDENTITY;
@@ -590,7 +609,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
                     }
                 }
             },
-            "Do" => self.draw(operands, scope.resources, depth),
+            "Do" => self.draw(operands, scope, depth),
             "BDC" | "DP" => self.marked(operands, scope.resources),
             _ => {}
         }
@@ -608,8 +627,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         }
     }
 
-    /// Adds a line to each point. The control points of a curve stand for the
-    /// curve.
+    /// The control points of a curve stand for the curve.
     fn lines_to(&mut self, numbers: &[f64]) {
         for &[x, y] in numbers.as_chunks::<2>().0 {
             let point = apply(self.state.ctm, x, y);
@@ -619,15 +637,12 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         }
     }
 
-    fn ext_state(&mut self, operands: &[Object], resources: Option<&Dict>) {
+    fn ext_state(&mut self, operands: &[Object], scope: &mut Scope<'d>) {
         let Some(name) = operands.first().and_then(Object::name) else {
             return;
         };
-        let Some(states) = resources.and_then(|r| self.document.resolve_dict(get(r, "ExtGState")))
-        else {
-            return;
-        };
-        let Some(state) = self.document.resolve_dict(get(states, name)) else {
+        let state = scope.object(self.document, "ExtGState", name);
+        let Some(state) = self.document.resolve_dict(state) else {
             return;
         };
         if let Some(alpha) = self.document.value(state, "ca").and_then(Object::number) {
@@ -715,11 +730,14 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         *space = new_space;
     }
 
-    fn space(&mut self, name: &str, scope: &mut Scope<'_>) -> Space {
+    fn space(&mut self, name: &str, scope: &mut Scope<'d>) -> Space {
         if let Some(space) = scope.spaces.get(name) {
             return space.clone();
         }
-        let space = space::read(self.document, self.sink, self.site, scope.resources, name);
+        let space = space::family(name).or_else(|| {
+            let object = scope.object(self.document, "ColorSpace", name)?;
+            Some(space::parse(self.document, self.sink, self.site, object))
+        });
         if let Some(space) = &space {
             scope.spaces.insert(name, space.clone());
         }
@@ -776,10 +794,9 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             && matches!(top, Some(Paint::Image { number, density })
                 if height * f64::from(density) >= MIN_TEXT_PIXELS
                     && !self.document.is_blank_image(self.sink, number, self.site));
-        let clipped = self
-            .state
-            .clip
-            .is_some_and(|clip| is_thin(clip) || mostly_outside(clip, &points));
+        let clipped = self.state.clip.is_some_and(|clip| {
+            clip[2] - clip[0] < 0.5 || clip[3] - clip[1] < 0.5 || mostly_outside(clip, &points)
+        });
         let invisible = self.hidden
             || (matches!(self.state.render, RENDER_INVISIBLE | RENDER_CLIP) && !scanned)
             || alpha < 0.1
@@ -788,7 +805,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             || clipped;
         self.text_matrix = after;
         self.last_end = Some((after, estimated));
-        if decoded.is_empty() || !self.keep(decoded.len()) {
+        if decoded.is_empty() || !self.take_item(decoded.len()) {
             return;
         }
         if invisible {
@@ -809,14 +826,11 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
     /// Returns the font that `name` names in the resources. A font object
     /// gets one load for the whole document, and a font that the resources
     /// hold directly gets one load for each content stream.
-    fn font(&mut self, name: &str, scope: &mut Scope<'_>) -> Rc<Font> {
+    fn font(&mut self, name: &str, scope: &mut Scope<'d>) -> Rc<Font> {
         if let Some(font) = scope.fonts.get(name) {
             return Rc::clone(font);
         }
-        let entry = scope
-            .resources
-            .and_then(|resources| self.document.resolve_dict(get(resources, "Font")))
-            .and_then(|group| get(group, name));
+        let entry = scope.object(self.document, "Font", name);
         let number = match entry {
             Some(Object::Ref(number)) => Some(number.to_string()),
             _ => None,
@@ -860,17 +874,11 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         font
     }
 
-    fn draw(&mut self, operands: &[Object], resources: Option<&Dict>, depth: usize) {
+    fn draw(&mut self, operands: &[Object], scope: &mut Scope<'d>, depth: usize) {
         let Some(name) = operands.first().and_then(Object::name) else {
             return;
         };
-        let Some(resources_dict) = resources else {
-            return;
-        };
-        let Some(group) = self.document.resolve_dict(get(resources_dict, "XObject")) else {
-            return;
-        };
-        let Some(reference) = get(group, name) else {
+        let Some(reference) = scope.object(self.document, "XObject", name) else {
             return;
         };
         let number = match reference {
@@ -887,8 +895,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             if hidden || subtype != Some("Image") {
                 return;
             }
-            let pixels = |key| self.document.value(dict, key).and_then(Object::number);
-            self.draw_image(number, pixels("Width").zip(pixels("Height")));
+            self.draw_image(number, self.document.image_pixels(number));
             return;
         }
         if depth >= self.document.max_depth || self.forms.contains(&number) {
@@ -916,7 +923,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         let inner = self
             .document
             .resolve_dict(get(dict, "Resources"))
-            .or(resources);
+            .or(scope.resources);
         let saved = (
             self.state.clone(),
             self.text_matrix,
@@ -947,10 +954,9 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
         for key in ["ActualText", "Alt", "E"] {
             if let Some(Object::String(value)) =
                 properties.and_then(|dict| self.document.value(dict, key))
+                && self.take_item(value.len())
             {
-                if self.keep(value.len()) {
-                    self.text.replacement.push(text_string(value));
-                }
+                self.text.replacement.push(text_string(value));
             }
         }
     }

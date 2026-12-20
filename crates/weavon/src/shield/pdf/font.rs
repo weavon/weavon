@@ -169,13 +169,10 @@ pub(super) fn load(
     let most = MAX_FONT_ENTRIES.min(MAX_DOCUMENT_WIDTHS - entries.widths);
     entries.full |= !widths(document, dict, composite, &mut font, most);
     entries.widths += font.widths.len();
-    match document.value(dict, "ToUnicode") {
-        Some(stream @ Object::Stream(..)) => {
-            if let Some(data) = document.stream_data(sink, stream, site) {
-                entries.full |= !cmap(&data, &mut font.map, &mut room);
-            }
-        }
-        _ => {}
+    if let Some(stream @ Object::Stream(..)) = document.value(dict, "ToUnicode")
+        && let Some(data) = document.stream_data(sink, stream, site)
+    {
+        entries.full |= !cmap(&data, &mut font.map, &mut room);
     }
     font.readable = !composite || unicode_codes || !font.map.is_empty();
     entries.used += font.map.len();

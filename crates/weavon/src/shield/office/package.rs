@@ -370,7 +370,6 @@ fn office_open_xml(sink: &mut Sink<'_>, package: &mut Package<'_>) -> bool {
     true
 }
 
-/// Checks the text and the attribute values of a part.
 fn part_text(sink: &mut Sink<'_>, name: &str, root: &XmlElement) {
     let mut attributes = String::new();
     let mut stack = vec![root];
