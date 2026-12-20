@@ -594,8 +594,9 @@ fn one_json_error(output: &std::process::Output, code: &str) -> serde_json::Valu
     assert_eq!(output.status.code(), Some(4), "{text}");
     assert!(output.stdout.is_empty(), "{}", stdout(output));
     assert!(!text.contains("Warning:"), "{text}");
-    let error: serde_json::Value =
-        serde_json::from_slice(&output.stderr).unwrap_or_else(|error| panic!("{error}: {text}"));
+    let error: serde_json::Value = serde_json::from_slice(&output.stderr)
+        .map_err(|error| format!("{error}: {text}"))
+        .unwrap();
     assert_eq!(error["schema_version"], 1, "{text}");
     assert_eq!(error["code"], code, "{text}");
     error
