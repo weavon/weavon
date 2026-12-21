@@ -263,12 +263,14 @@ pub(super) fn check_output_file(path: &str, needs: &str) -> Result<Option<std::f
 }
 
 /// A link directly below the root, as `/tmp` on macOS, belongs to the
-/// system and counts as a folder.
+/// system and counts as a folder. A `..` after a missing folder is an
+/// error, because the folders made for the output decide where it leads.
 pub(super) fn first_non_folder(
     folder: Option<&std::path::Path>,
 ) -> Result<Option<(std::path::PathBuf, std::fs::Metadata)>> {
     let mut walked = std::path::PathBuf::new();
-    for component in folder.into_iter().flat_map(std::path::Path::components) {
+    let mut components = folder.into_iter().flat_map(std::path::Path::components);
+    while let Some(component) = components.next() {
         let below_root = cfg!(unix) && walked.has_root() && walked.parent().is_none();
         walked.push(component);
         if !matches!(component, std::path::Component::Normal(_)) {
@@ -277,7 +279,15 @@ pub(super) fn first_non_folder(
         match std::fs::symlink_metadata(&walked) {
             Ok(metadata) if metadata.is_dir() || metadata.is_symlink() && below_root => {}
             Ok(metadata) => return Ok(Some((walked, metadata))),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if components.any(|later| later == std::path::Component::ParentDir) {
+                    return Err(crate::opt_err_fmt(format_args!(
+                        "{} does not exist. Give a path without '..' after a missing folder.",
+                        walked.display()
+                    )));
+                }
+                return Ok(None);
+            }
             Err(error) => {
                 return Err(weavon::error::io_error(
                     &walked.to_string_lossy(),
