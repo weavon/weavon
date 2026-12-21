@@ -289,6 +289,12 @@
       "reason": "C ABI sandbox input and output limit specification"
     },
     {
+      "path": "README.md",
+      "text": "are already working to bring it under ten megabytes soon.",
+      "class": "not-a-fact",
+      "reason": "binary size goal, not a measured size"
+    },
+    {
       "path": "SECURITY.md",
       "text": "filters as of v0.2.0).",
       "class": "not-a-fact",

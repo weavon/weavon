@@ -66,7 +66,9 @@ On <!-- fact:bench_where -->a GitHub Actions macOS ARM64 runner<!-- /fact -->, `
 <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> as the geometric mean of <!-- fact:wall_count -->11<!-- /fact --> workloads, with a range of
 <!-- fact:speed_range -->28x to 125x<!-- /fact -->. Markdown to HTML takes
 <!-- fact:wall.md-html.weavon_ms -->29.44 ms<!-- /fact -->, and DOCX to JSON takes <!-- fact:wall.docx-json.weavon_ms -->30.85 ms<!-- /fact -->. The shipped macOS ARM64 binary is
-<!-- fact:binary_size_mb -->10.19 MB<!-- /fact -->.
+<!-- fact:binary_size_mb -->10.19 MB<!-- /fact -->. We are sorry that the binary grew a bit with the new
+Office editing, PDF tools, prompt-injection checks, and folder search, and we
+are already working to bring it under ten megabytes soon.
 See the [native features guide](docs/NATIVE_FEATURES.md) for syntax and
 copy-paste examples.
 
