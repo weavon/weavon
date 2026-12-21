@@ -34,9 +34,13 @@ impl Work {
     }
 
     fn run(&self, args: &[&str]) -> Output {
+        self.run_in(&self.0, args)
+    }
+
+    fn run_in(&self, folder: &Path, args: &[&str]) -> Output {
         Command::new(WEAVON)
             .args(args)
-            .current_dir(&self.0)
+            .current_dir(folder)
             .env_remove("WEAVON_COMPAT")
             .env_remove("WEAVON_CONFIG")
             .output()
@@ -230,4 +234,294 @@ fn each_subcommand_replaces_a_regular_o_file_in_one_step() {
         .collect();
     names.sort();
     assert_eq!(names, ["doc.md", "new.md", "out.md"]);
+}
+
+#[cfg(unix)]
+fn names(folder: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(folder)
+        .expect("the folder reads")
+        .map(|entry| {
+            entry
+                .expect("an entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+#[cfg(unix)]
+fn mode(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    std::fs::symlink_metadata(path)
+        .expect("the file is there")
+        .permissions()
+        .mode()
+        & 0o7777
+}
+
+#[cfg(unix)]
+fn set_mode(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("the mode is set");
+}
+
+const DOC: &[u8] = b"# Title\n\nWrite to jane@example.org now.\n";
+
+#[cfg(unix)]
+#[test]
+fn no_output_goes_up_from_a_folder_that_does_not_exist() {
+    use std::os::unix::fs::{FileTypeExt as _, symlink};
+
+    let work = Work::new("updots");
+    work.write("doc.md", DOC);
+    work.write("new.md", b"# Title\n\nChanged.\n");
+    work.write("page.md", b"# Title\n\nText.\n");
+    std::fs::create_dir_all(work.path("real")).expect("the folder is made");
+    work.write("real/target.md", b"kept");
+    std::fs::create_dir(work.path("folder")).expect("the folder is made");
+    symlink("real", work.path("linkdir")).expect("the link is made");
+    symlink("real/target.md", work.path("live.md")).expect("the link is made");
+    symlink("loop", work.path("loop")).expect("the link is made");
+    nix::unistd::mkfifo(&work.path("fifo.md"), nix::sys::stat::Mode::S_IRWXU)
+        .expect("the FIFO is made");
+    let kept_modes = [
+        ("ro_file.md", 0o444),
+        ("priv_file.md", 0o600),
+        ("zero.md", 0o000),
+    ];
+    for (name, kept) in kept_modes {
+        work.write(name, b"kept");
+        set_mode(&work.path(name), kept);
+    }
+    std::fs::hard_link(work.path("doc.md"), work.path("hl_doc.md")).expect("the link is made");
+    let before = names(&work.0);
+
+    let mut commands: Vec<Vec<&str>> = SUBCOMMANDS.iter().map(|command| command.to_vec()).collect();
+    commands.push(vec!["extract", "doc.md"]);
+    let mut runs: Vec<Vec<&str>> = Vec::new();
+    for command in &commands {
+        for output in [
+            "newdir/../linkdir/target.md",
+            "real/missing/../../linkdir/target.md",
+            "newdir/../linkdir/newsub/out.md",
+            "newdir/../live.md",
+            "newdir/../fifo.md",
+            "newdir/../ro_file.md",
+            "newdir/../priv_file.md",
+            "newdir/../zero.md",
+            "newdir/../folder",
+            "newdir/../loop/out.md",
+            "newdir/../hl_doc.md",
+        ] {
+            runs.push([&command[..], &["-o", output]].concat());
+        }
+    }
+    for overlay in [
+        "newdir/../linkdir/out.svg",
+        "newdir/../linkdir",
+        "real/missing/../../linkdir/",
+    ] {
+        runs.push(vec![
+            "check",
+            "--preflight",
+            "--overlay",
+            overlay,
+            "page.md",
+        ]);
+    }
+    #[cfg(feature = "index")]
+    {
+        work.write("a.txt", b"Total: 5\n");
+        work.write(
+            "s.json",
+            br#"{"type":"object","properties":{"total":{"type":"number"}}}"#,
+        );
+        std::fs::create_dir(work.path("docs")).expect("the folder is made");
+        work.write("docs/terms.md", b"# Terms\n\nPay in 30 days.\n");
+        for output in [
+            "newdir/../linkdir/target.md",
+            "real/missing/../../linkdir/target.md",
+        ] {
+            runs.push(vec!["extract", "a.txt", "--schema", "s.json", "-o", output]);
+            runs.push(vec!["inspect", "docs", "--citations", "-o", output]);
+        }
+        runs.push(vec![
+            "build",
+            "docs",
+            "--to",
+            "vault",
+            "--output-dir",
+            "newdir2/../linkdir/vault_sub",
+        ]);
+    }
+    let mut accepted = Vec::new();
+    for args in &runs {
+        let out = work.run(args);
+        let made: Vec<&str> = ["newdir", "newdir2", "real/missing"]
+            .into_iter()
+            .filter(|folder| work.path(folder).exists())
+            .collect();
+        if out.status.code() != Some(6) || !out.stdout.is_empty() || !made.is_empty() {
+            accepted.push(format!("{args:?} {:?} {made:?}", out.status.code()));
+        }
+        for folder in made {
+            std::fs::remove_dir_all(work.path(folder)).expect("the folder is removed");
+        }
+    }
+    assert!(accepted.is_empty(), "{accepted:#?}");
+
+    let mut after = names(&work.0);
+    after.retain(|name| !matches!(name.as_str(), "a.txt" | "s.json" | "docs" | ".weavon"));
+    assert_eq!(after, before);
+    assert_eq!(names(&work.path("real")), ["target.md"]);
+    assert_eq!(work.read("real/target.md"), b"kept");
+    assert!(names(&work.path("folder")).is_empty());
+    for name in ["linkdir", "live.md", "loop"] {
+        let metadata = std::fs::symlink_metadata(work.path(name)).expect("the link stays");
+        assert!(metadata.is_symlink(), "{name}");
+    }
+    let fifo = std::fs::symlink_metadata(work.path("fifo.md")).expect("the FIFO stays");
+    assert!(fifo.file_type().is_fifo());
+    for (name, kept) in kept_modes {
+        assert_eq!(mode(&work.path(name)), kept, "{name}");
+        set_mode(&work.path(name), 0o600);
+        assert_eq!(work.read(name), b"kept", "{name}");
+    }
+    assert_eq!(work.read("hl_doc.md"), DOC);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_output_goes_up_from_a_folder_that_exists() {
+    use std::os::unix::fs::symlink;
+
+    let work = Work::new("updots-ok");
+    work.write("doc.md", DOC);
+    work.write("new.md", b"# Title\n\nChanged.\n");
+    for folder in ["sub", "inner", "real"] {
+        std::fs::create_dir(work.path(folder)).expect("the folder is made");
+    }
+    symlink("real", work.path("linkdir")).expect("the link is made");
+    for command in SUBCOMMANDS {
+        let expected = work.run(command).stdout;
+        for output in ["sub/../out.md", "./sub/../out.md"] {
+            let args = [command, &["-o", output]].concat();
+            let out = work.run(&args);
+            assert_eq!(out.status.code(), Some(0), "{args:?}: {}", stderr(&out));
+            assert_eq!(work.read("out.md"), expected, "{args:?}");
+            std::fs::remove_file(work.path("out.md")).expect("the output is removed");
+        }
+        let mut args: Vec<String> = command
+            .iter()
+            .map(|arg| match arg.ends_with(".md") {
+                true => format!("../{arg}"),
+                false => (*arg).to_owned(),
+            })
+            .collect();
+        args.extend(["-o".to_owned(), "../out.md".to_owned()]);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let out = work.run_in(&work.path("inner"), &args);
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {}", stderr(&out));
+        assert_eq!(work.read("out.md"), expected, "{args:?}");
+        std::fs::remove_file(work.path("out.md")).expect("the output is removed");
+
+        let args = [command, &["-o", "sub/../linkdir/out.md"]].concat();
+        let out = work.run(&args);
+        assert_eq!(out.status.code(), Some(6), "{args:?}: {}", stderr(&out));
+        assert!(names(&work.path("real")).is_empty(), "{args:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn fmt_write_checks_each_file_before_it_writes_one() {
+    use std::os::unix::fs::symlink;
+
+    let work = Work::new("fmt-first");
+    let messy = b"Title\n=====\n\nText.\n";
+    work.write("messy.md", messy);
+    let clean = work.run(&["fmt", "messy.md"]).stdout;
+    assert_ne!(clean, messy);
+    std::fs::create_dir(work.path("real")).expect("the folder is made");
+    work.write("real/clean.md", &clean);
+    work.write("clean.md", &clean);
+    work.write("ro_clean.md", &clean);
+    set_mode(&work.path("ro_clean.md"), 0o444);
+    symlink("real", work.path("linkdir")).expect("the link is made");
+    symlink("clean.md", work.path("live.md")).expect("the link is made");
+    nix::unistd::mkfifo(&work.path("fifo.md"), nix::sys::stat::Mode::S_IRWXU)
+        .expect("the FIFO is made");
+    for bad in ["live.md", "fifo.md", "ro_clean.md", "linkdir/clean.md"] {
+        work.write("good.md", messy);
+        let out = work.run(&["fmt", "-w", "good.md", bad]);
+        assert_ne!(out.status.code(), Some(0), "{bad}: {}", stderr(&out));
+        assert_eq!(work.read("good.md"), messy, "{bad}");
+    }
+    let out = work.run(&["fmt", "-w", "good.md", "clean.md"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(work.read("good.md"), clean);
+    set_mode(&work.path("ro_clean.md"), 0o600);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_redact_verify_writes_no_file_and_no_folder() {
+    let work = Work::new("verify-fails");
+    work.write(
+        "page.md",
+        b"Text.\n\n<img src=\"data:image/svg+xml;base64,PGh0bWwvPg==\" />\n",
+    );
+    std::fs::create_dir(work.path("kept")).expect("the folder is made");
+    for output in ["vnewdir/sub/out.md", "kept/vnew/out.md", "out.md"] {
+        let args = [
+            "redact", "page.md", "--term", "FALCON", "--verify", "-o", output,
+        ];
+        let out = work.run(&args);
+        assert_eq!(out.status.code(), Some(1), "{output}: {}", stderr(&out));
+    }
+    assert_eq!(names(&work.0), ["kept", "page.md"]);
+    assert!(names(&work.path("kept")).is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn each_subcommand_keeps_the_mode_of_the_file_it_replaces() {
+    let work = Work::new("modes");
+    work.write("doc.md", DOC);
+    work.write("new.md", b"# Title\n\nChanged.\n");
+    let out = work.run(&["chunk", "doc.md", "-o", "fresh.md"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let fresh = mode(&work.path("fresh.md"));
+    let mut commands: Vec<Vec<&str>> = SUBCOMMANDS.iter().map(|command| command.to_vec()).collect();
+    commands.push(vec!["extract", "doc.md"]);
+    let mut changed = Vec::new();
+    for command in &commands {
+        for kept in [0o600, 0o640, 0o644] {
+            work.write("out.md", b"old");
+            set_mode(&work.path("out.md"), kept);
+            let args = [&command[..], &["-o", "out.md"]].concat();
+            let out = work.run(&args);
+            assert_eq!(out.status.code(), Some(0), "{args:?}: {}", stderr(&out));
+            if mode(&work.path("out.md")) != kept {
+                changed.push(format!(
+                    "{args:?} {kept:o} -> {:o}",
+                    mode(&work.path("out.md"))
+                ));
+            }
+        }
+        std::fs::remove_file(work.path("out.md")).expect("the output is removed");
+        let args = [&command[..], &["-o", "made.md"]].concat();
+        let out = work.run(&args);
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {}", stderr(&out));
+        if mode(&work.path("made.md")) != fresh {
+            changed.push(format!("{args:?} new {:o}", mode(&work.path("made.md"))));
+        }
+        std::fs::remove_file(work.path("made.md")).expect("the output is removed");
+    }
+    assert!(changed.is_empty(), "{changed:#?}");
 }
