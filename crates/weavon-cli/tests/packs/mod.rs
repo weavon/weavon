@@ -160,7 +160,8 @@ impl Work {
     }
 
     pub(crate) fn path(&self, name: &str) -> PathBuf {
-        self.0.join(name)
+        name.split('/')
+            .fold(self.0.clone(), |path, part| path.join(part))
     }
 
     pub(crate) fn packs(&self) -> PathBuf {
@@ -287,13 +288,15 @@ pub(crate) fn stderr(output: &Output) -> String {
 
 pub(crate) fn assert_listed(output: &Output, folder: &Path, lines: &[&str]) {
     assert!(output.status.success(), "{}", stderr(output));
-    let mut expected = format!("Plugin pack folder: {}\n", folder.display());
-    for line in lines {
-        expected.push_str("  ");
-        expected.push_str(line);
-        expected.push('\n');
-    }
-    assert_eq!(stdout(output), expected);
+    let text = stdout(output);
+    let (first, rest) = text.split_once('\n').unwrap_or_default();
+    assert_eq!(
+        first.strip_prefix("Plugin pack folder: ").map(Path::new),
+        Some(folder),
+        "{text}"
+    );
+    let expected: String = lines.iter().map(|line| format!("  {line}\n")).collect();
+    assert_eq!(rest, expected);
 }
 
 pub(crate) fn change_last_byte(path: &Path) {
