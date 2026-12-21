@@ -216,6 +216,28 @@ fn a_drawing_does_not_go_through_a_linked_folder() {
     assert!(work.0.join("real/new/out.svg").is_file());
 }
 
+#[cfg(unix)]
+#[test]
+fn an_output_does_not_go_up_from_a_missing_folder() {
+    use std::os::unix::fs::symlink;
+
+    let work = Work::with("book.pdf", &pdf(1));
+    fs::create_dir(work.0.join("real")).unwrap();
+    symlink("real", work.0.join("link")).unwrap();
+    let before = work.tree();
+    for outputs in [
+        &["--overlay", "newdir/../link"][..],
+        &["--overlay", "newdir/../link/sub.svg"],
+        &["--overlay", "real/missing/../../link/"],
+        &["--stream", "-o", "newdir/../link/out.ndjson"],
+        &["--stream", "-o", "real/missing/../../link/out.ndjson"],
+    ] {
+        let message = work.refused(&[&["book.pdf"], outputs].concat());
+        assert!(message.contains("'..'"), "{outputs:?}: {message}");
+        assert_eq!(work.tree(), before, "{outputs:?}");
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn a_drawing_can_go_below_a_link_of_the_system() {

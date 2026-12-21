@@ -280,7 +280,6 @@ fn no_output_goes_up_from_a_folder_that_does_not_exist() {
     let work = Work::new("updots");
     work.write("doc.md", DOC);
     work.write("new.md", b"# Title\n\nChanged.\n");
-    work.write("page.md", b"# Title\n\nText.\n");
     std::fs::create_dir_all(work.path("real")).expect("the folder is made");
     work.write("real/target.md", b"kept");
     std::fs::create_dir(work.path("folder")).expect("the folder is made");
@@ -320,19 +319,6 @@ fn no_output_goes_up_from_a_folder_that_does_not_exist() {
         ] {
             runs.push([&command[..], &["-o", output]].concat());
         }
-    }
-    for overlay in [
-        "newdir/../linkdir/out.svg",
-        "newdir/../linkdir",
-        "real/missing/../../linkdir/",
-    ] {
-        runs.push(vec![
-            "check",
-            "--preflight",
-            "--overlay",
-            overlay,
-            "page.md",
-        ]);
     }
     #[cfg(feature = "index")]
     {
