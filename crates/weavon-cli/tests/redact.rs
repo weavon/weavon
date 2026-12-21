@@ -753,7 +753,7 @@ fn the_json_report_warns_about_images_that_redaction_cannot_check() {
 
 #[test]
 fn a_pdf_uses_the_style_sheet_in_the_folder_of_the_input() {
-    let work = Work::new("pdf-css");
+    let work = Work::new("pdf-css-input-folder");
     let source = format!("---\npdf-css: inside.css\n---\n\n{SOURCE}");
     fs::write(work.0.join("sub/in.md"), source).unwrap();
     fs::write(work.0.join("sub/inside.css"), "@page { size: A5 }").unwrap();
