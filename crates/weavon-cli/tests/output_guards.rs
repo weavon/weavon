@@ -105,6 +105,7 @@ fn overlay_refuses_a_file_that_exists() {
     assert_ne!(out.status.code(), Some(0), "{}", stderr(&out));
 }
 
+#[cfg(unix)]
 const SUBCOMMANDS: [&[&str]; 4] = [
     &["chunk", "doc.md"],
     &["diff", "doc.md", "new.md"],
@@ -270,6 +271,7 @@ fn set_mode(path: &Path, mode: u32) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("the mode is set");
 }
 
+#[cfg(unix)]
 const DOC: &[u8] = b"# Title\n\nWrite to jane@example.org now.\n";
 
 #[cfg(unix)]
