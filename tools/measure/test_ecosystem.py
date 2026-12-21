@@ -341,7 +341,9 @@ class PreCommitTest(unittest.TestCase):
 
 
 # The digest of rust:VERSION-bookworm for each toolchain that the Dockerfile used. Keep the old rows.
+# facts:history-start
 RUST_IMAGE_DIGESTS = {"1.99.1": "e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c"}
+# facts:history-end
 
 
 class ContainerTest(unittest.TestCase):
