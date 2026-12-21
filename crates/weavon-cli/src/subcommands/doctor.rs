@@ -8,7 +8,6 @@ use weavon::ast::json::JsonWriter;
 use weavon::{Host as _, NativeHost, Result, WEAVON_VERSION};
 
 use super::args::{Arg, Args};
-use super::document::write_output;
 use crate::info::COMMAND_FEATURES;
 
 const KNOWN: &str = "json help";
@@ -159,7 +158,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     } else {
         report_text(&report)
     };
-    write_output(None, text.as_bytes())?;
+    crate::write_stdout(text.as_bytes())?;
     Ok(0)
 }
 

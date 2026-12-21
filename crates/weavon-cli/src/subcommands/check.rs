@@ -17,9 +17,7 @@ use weavon::{
 };
 
 use super::args::{Arg, Args};
-use super::document::{
-    is_stdin, native_context, read_bytes, refuse_output_over_input, write_output,
-};
+use super::document::{is_stdin, native_context, read_bytes, refuse_output_over_input};
 use super::lint::{self, Lint};
 use crate::convert::RunHooks;
 use crate::settings::{Settings, VarValue};
@@ -114,7 +112,7 @@ impl Report {
             (Some(findings), Some(audit)) => both(format, &findings, &audit),
             (findings, audit) => findings.or(audit).unwrap_or_default(),
         };
-        write_output(None, text.as_bytes())?;
+        crate::write_stdout(text.as_bytes())?;
         Ok(i32::from(fail_on.fails(self)))
     }
 

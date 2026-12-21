@@ -12,7 +12,7 @@ use weavon::{
 };
 
 use super::args::{Arg, Args};
-use super::document::{LoadOptions, Loaded, load, native_context, write_output};
+use super::document::{LoadOptions, Loaded, load, native_context};
 use weavon::shared::block_kind_name as block_kind;
 
 const KNOWN: &str = "from extensions meta ast json help password-env";
@@ -151,7 +151,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     } else {
         report_text(&loaded, config.as_deref(), &sections)
     };
-    write_output(None, text.as_bytes())?;
+    crate::write_stdout(text.as_bytes())?;
     Ok(0)
 }
 

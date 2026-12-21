@@ -8,7 +8,7 @@ use crate::envelope::Facts;
 use super::args::{Arg, Args};
 use super::document::{
     LoadOptions, is_stdin, native_context, note_diagnostics, read_bytes, refuse_output_over_input,
-    write_output,
+    write_regular_output,
 };
 use super::extract::load_scanned;
 
@@ -67,7 +67,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     if let Some(facts) = facts {
         jsonl = crate::envelope::wrap(&jsonl, &facts.into_meta(), input.as_deref())?;
     }
-    write_output(output.as_deref(), jsonl.as_bytes())?;
+    write_regular_output(output.as_deref(), jsonl.as_bytes(), "-o takes")?;
     Ok(0)
 }
 

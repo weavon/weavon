@@ -12,7 +12,6 @@ use weavon::shared::IntoText;
 use weavon::{Error, Result};
 
 use super::args::{Arg, Args};
-use super::document::write_output;
 
 const START: &str = "# weavon git-setup";
 const END: &str = "# end weavon git-setup";
@@ -116,7 +115,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
 }
 
 fn report(text: &str) -> CliResult<()> {
-    write_output(None, text.as_bytes()).map_err(Into::into)
+    crate::write_stdout(text.as_bytes()).map_err(Into::into)
 }
 
 fn git_text(dir: &Path, args: &[&str], optional: bool) -> CliResult<Option<String>> {

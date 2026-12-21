@@ -9,7 +9,7 @@ use weavon_index::{
 };
 
 use super::super::args::{Arg, Args};
-use super::super::document::{native_context, note, read_bytes, write_output};
+use super::super::document::{native_context, note, read_bytes};
 use super::Job;
 use super::corpus::{Folder, Source, current_index, index_error, store};
 
@@ -197,7 +197,7 @@ pub(super) fn index(arguments: &[String]) -> Result<i32> {
     } else {
         index_text(&dir, &stats, folder.failed.len())
     };
-    write_output(None, report.as_bytes())?;
+    crate::write_stdout(report.as_bytes())?;
     Ok(0)
 }
 
@@ -366,7 +366,7 @@ pub(super) fn grep(arguments: &[String]) -> Result<i32> {
     } else {
         grep_text(&dir, &hits)
     };
-    write_output(None, report.as_bytes())?;
+    crate::write_stdout(report.as_bytes())?;
     Ok(i32::from(hits.is_empty()))
 }
 
@@ -500,7 +500,7 @@ pub(super) fn read(arguments: &[String]) -> Result<i32> {
     } else {
         read.text + "\n"
     };
-    write_output(None, report.as_bytes())?;
+    crate::write_stdout(report.as_bytes())?;
     Ok(0)
 }
 

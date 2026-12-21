@@ -36,8 +36,8 @@ use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};
 
 use super::args::{Arg, Args};
 use super::document::{
-    LoadOptions, load_bytes, note, note_diagnostics, note_diagnostics_from, read_bytes,
-    refuse_output_over_input, write_output,
+    LoadOptions, check_output_file, load_bytes, note, note_diagnostics, note_diagnostics_from,
+    read_bytes, refuse_output_over_input, write_regular_output,
 };
 pub use docx::deep_scrub_docx;
 use docx::{
@@ -178,7 +178,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     };
     if dry_run {
         let text = text_of(None, report_format == Some(true));
-        write_output(None, text.as_bytes())?;
+        crate::write_stdout(text.as_bytes())?;
         return Ok(0);
     }
     let format = to
@@ -224,12 +224,12 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         if ver.passed {
             match &mut staged {
                 Some((path, file)) => file.publish(path)?,
-                None => write_output(None, &written)?,
+                None => crate::write_stdout(&written)?,
             }
         }
         Some(ver)
     } else {
-        write_output(output.as_deref(), &bytes)?;
+        write_regular_output(output.as_deref(), &bytes, "-o takes")?;
         None
     };
 
@@ -241,7 +241,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     };
     if let Some(text) = text {
         if output_file.is_some() && (passed || report_format.is_some()) {
-            write_output(None, text.as_bytes())?;
+            crate::write_stdout(text.as_bytes())?;
         } else {
             crate::stderr::text(&text)
                 .map_err(|e| weavon::error::io_error("<stderr>", "hPutStr", &e))?;
@@ -370,6 +370,7 @@ impl Drop for StagedOutput {
 }
 
 fn write_staged_temp_file(dest: &str, bytes: &[u8]) -> CliResult<StagedOutput> {
+    check_output_file(dest, "-o takes")?;
     let dest_path = Path::new(dest);
     let parent = dest_path
         .parent()

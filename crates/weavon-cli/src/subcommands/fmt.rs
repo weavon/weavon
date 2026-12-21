@@ -3,14 +3,13 @@
 //! The formatter always compares the tree of its output with the tree of
 //! the input, and it refuses to give output that changes the document.
 
-use std::io::Write;
-use std::path::Path;
-
 use weavon::fmt::{FmtOptions, format_markdown};
 use weavon::{Result, WrapOption};
 
 use super::args::{Arg, Args};
-use super::document::{is_stdin, native_context, read_bytes, write_output};
+use super::document::{
+    check_output_file, is_stdin, native_context, read_bytes, write_regular_output,
+};
 
 const KNOWN: &str = "check write columns wrap help";
 
@@ -62,6 +61,10 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let mut needs_change = false;
     for input in &inputs {
         let path = Some(input.as_str());
+        let in_place = write && !check && !is_stdin(path);
+        if in_place {
+            check_output_file(input, "--write takes")?;
+        }
         let source = String::from_utf8(read_bytes(path, &mut native_context())?).map_err(|e| {
             crate::convert::utf8_decoding_error(input, e.as_bytes(), e.utf8_error())
         })?;
@@ -70,57 +73,17 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         if check {
             if result.changed {
                 needs_change = true;
-                write_output(
-                    None,
+                crate::write_stdout(
                     weavon_data::concat3("would reformat ", name, "\n").as_bytes(),
                 )?;
             }
-        } else if write && !is_stdin(path) {
+        } else if in_place {
             if result.changed {
-                replace_file(input, result.formatted.as_bytes())
-                    .map_err(|error| weavon::error::io_error(input, "withFile", &error))?;
+                write_regular_output(path, result.formatted.as_bytes(), "--write takes")?;
             }
         } else {
-            write_output(None, result.formatted.as_bytes())?;
+            crate::write_stdout(result.formatted.as_bytes())?;
         }
     }
     Ok(i32::from(check && needs_change))
-}
-
-/// Replaces a file in one step: the text goes to a new file in the same
-/// folder, which then takes the name of the file. A crash leaves the old
-/// file or the new file, never a part of one. A symbolic link is refused,
-/// so the write cannot change a file in another place.
-fn replace_file(path: &str, bytes: &[u8]) -> std::io::Result<()> {
-    let target = Path::new(path);
-    let metadata = std::fs::symlink_metadata(target)?;
-    if metadata.file_type().is_symlink() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "the file is a symbolic link, so weavon fmt -w does not replace it",
-        ));
-    }
-    let folder = target
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let name = target
-        .file_name()
-        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-    let temporary = folder.join(format!(".{name}.weavon-fmt-{}.tmp", std::process::id()));
-    let result = (|| {
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)?;
-        file.write_all(bytes)?;
-        file.set_permissions(metadata.permissions())?;
-        file.sync_all()?;
-        drop(file);
-        std::fs::rename(&temporary, target)
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&temporary);
-    }
-    result
 }

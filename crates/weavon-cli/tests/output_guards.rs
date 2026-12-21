@@ -154,7 +154,14 @@ fn each_subcommand_writes_o_only_to_a_new_or_a_regular_file() {
             }
         }
     }
-    for input in ["live.md", "linkdir/x.md", "folder", "/dev/null", "newdot/."] {
+    for input in [
+        "fifo.md",
+        "live.md",
+        "linkdir/x.md",
+        "folder",
+        "/dev/null",
+        "newdot/.",
+    ] {
         let out = work.run(&["fmt", "--write", input]);
         if out.status.code() != Some(6)
             || !stderr(&out).contains("--write takes a new file or a regular file")

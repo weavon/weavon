@@ -16,7 +16,7 @@ use weavon_archive::media::{hashed_media_path, sha1_hex};
 
 use super::args::{Arg, Args};
 use super::document::{
-    LoadOptions, load, native_context, note, refuse_output_over_input, write_output,
+    LoadOptions, load, native_context, note, refuse_output_over_input, write_regular_output,
 };
 
 const KNOWN: &str =
@@ -159,7 +159,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         note(&stats_line(&result.stats));
     }
     let bytes = render(&result.document, format, standalone, media.bag)?;
-    write_output(output.as_deref(), &bytes)?;
+    write_regular_output(output.as_deref(), &bytes, "-o takes")?;
     let differs = old.meta != new.meta
         || result.stats.blocks_added > 0
         || result.stats.blocks_removed > 0

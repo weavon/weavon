@@ -8,7 +8,6 @@ use weavon_pages::{Page, PixelRect, Rect, rect_to_pixels};
 
 use super::{
     Conversion, FailOn, Settings, convert, native_context, read_bytes, refuse_output_over_input,
-    write_output,
 };
 
 mod inspect;
@@ -164,7 +163,7 @@ pub(super) fn check(
         let failed = findings
             .iter()
             .any(|f| fail.0 & FailOn::severity(&f.diagnostic) != 0);
-        write_output(None, json(&findings).as_bytes())?;
+        crate::write_stdout(json(&findings).as_bytes())?;
         return Ok(i32::from(failed));
     }
     let mut diagnostics = Vec::new();

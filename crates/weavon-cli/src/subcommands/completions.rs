@@ -12,7 +12,6 @@ use weavon::Result;
 
 use super::Subcommand;
 use super::args::{Arg, Args};
-use super::document::write_output;
 use crate::info::{input_formats, output_formats};
 
 const KNOWN: &str = "help";
@@ -91,7 +90,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
              Try weavon completions --help for more information.",
         )
     })?;
-    write_output(None, script(shell, &model()).as_bytes())?;
+    crate::write_stdout(script(shell, &model()).as_bytes())?;
     Ok(0)
 }
 
