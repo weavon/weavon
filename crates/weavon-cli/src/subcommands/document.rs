@@ -211,8 +211,6 @@ pub(super) fn write_regular_output(path: Option<&str>, bytes: &[u8], needs: &str
     written.map_err(|error| weavon::error::io_error(path, "withFile", &error))
 }
 
-/// Makes a new file. A file that replaces one with `replaced` permissions
-/// starts private, so no other user opens it before it takes them.
 pub(super) fn create_output(
     path: &std::path::Path,
     replaced: Option<std::fs::Permissions>,
@@ -277,8 +275,7 @@ pub(super) fn check_output_file(path: &str, needs: &str) -> Result<Option<std::f
 }
 
 /// A link directly below the root, as `/tmp` on macOS, belongs to the
-/// system and counts as a folder. A `..` after a missing folder is an
-/// error, because the folders made for the output decide where it leads.
+/// system and counts as a folder.
 pub(super) fn first_non_folder(
     folder: Option<&std::path::Path>,
 ) -> Result<Option<(std::path::PathBuf, std::fs::Metadata)>> {
