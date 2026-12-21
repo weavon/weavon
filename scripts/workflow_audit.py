@@ -137,9 +137,10 @@ NON_CHECK_STEPS: dict[tuple[str, str, str], str] = {
     (PUBLISH, "build-python-wheels-linux", "Build libweavon_c with unwind support"): "build: the wheel gate checks the library",
     (PUBLISH, "build-python-wheels-linux", "Build the manylinux_2_28 wheel"): "build: the wheel gate checks the wheel",
     (PUBLISH, "check-python-dist", "Build the source distribution"): "build: the PyPI gate checks the upload set",
-    (PUBLISH, "publish-npm", "Install the Rust toolchain and the WebAssembly target"): _RUST + " and the wasm32 target",
-    (PUBLISH, "publish-npm", "Build the WebAssembly module"): "build: the npm gate checks the package",
-    (PUBLISH, "publish-npm", "Add the licence files to the package"): "package: lists the files of the npm package",
+    (PUBLISH, "build-npm", "Install the Rust toolchain and the WebAssembly target"): _RUST + " and the wasm32 target",
+    (PUBLISH, "build-npm", "Build the WebAssembly module"): "build: the npm gate checks the package",
+    (PUBLISH, "build-npm", "Add the licence files to the package"): "package: lists the files of the npm package",
+    (PUBLISH, "build-npm", "Pack the checked package"): "package: packs the checked package for the publish job",
     (PUBLISH, "publish-npm", "Install npm 11"): "setup: Trusted Publishing needs npm 11.5.1 or later",
     (PUBLISH, "publish-npm", "Publish to npm with provenance"): "publish: uploads the checked package",
     (PUBLISH, "publish-crates", "Install the Rust toolchain from rust-toolchain.toml"): _RUST,
@@ -452,6 +453,23 @@ def audit_supply_chain(rel: str, data: dict, steps: list[Step], problems: list[s
                 problems.append(f"{step.label}: set `save-if: {SAVE_IF}` so a manual run cannot write a cache of main")
 
 
+def audit_id_token_jobs(rel: str, data: dict, steps: list[Step], problems: list[str]) -> None:
+    if rel != PUBLISH:
+        return
+    for job_id, job in data["jobs"].items():
+        permissions = job.get("permissions") or {}
+        if permissions.get("id-token") != "write":
+            continue
+        if any(access == "write" for scope, access in permissions.items() if scope != "id-token"):
+            problems.append(f"{rel} job {job_id!r}: a job with `id-token: write` must have no other write access")
+        for step in steps:
+            if step.job == job_id and (str(step.data.get("uses", "")).startswith("actions/checkout@") or is_gate_step(step)):
+                problems.append(
+                    f"{step.label}: a job with `id-token: write` must not check out or build the repository; "
+                    "download the package that an earlier job checked"
+                )
+
+
 def audit_workflow(root: Path, rel: str, required: dict[str, bool]) -> list[str]:
     problems: list[str] = []
     data = load(root / rel, rel, problems)
@@ -464,4 +482,5 @@ def audit_workflow(root: Path, rel: str, required: dict[str, bool]) -> list[str]
     audit_run_steps(rel, steps, problems)
     audit_windows_shell(data, steps, problems)
     audit_supply_chain(rel, data, steps, problems)
+    audit_id_token_jobs(rel, data, steps, problems)
     return problems

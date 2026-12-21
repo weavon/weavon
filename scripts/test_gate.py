@@ -439,6 +439,39 @@ class WorkflowAuditTests(GateTestCase):
         self.assertEqual(actions["schedule"], {"interval": "monthly"})
         self.assertEqual(actions["groups"], {"github-actions": {"patterns": ["*"]}})
 
+    def test_the_job_that_publishes_to_npm_uploads_only_the_checked_package(self) -> None:
+        data = gate.workflow_audit.workflow_yaml.loads((gate.ROOT / gate.workflow_audit.PUBLISH).read_text(encoding="utf-8"))
+        build, publish = data["jobs"]["build-npm"], data["jobs"]["publish-npm"]
+        self.assertEqual(build["permissions"], {"contents": "read"})
+        self.assertNotIn("environment", build)
+        upload = next(step for step in build["steps"] if str(step.get("uses", "")).startswith("actions/upload-artifact@"))
+        self.assertEqual(upload["with"], {"name": "npm-package", "path": "npm-package/*.tgz", "if-no-files-found": "error"})
+        self.assertEqual(publish["permissions"], {"contents": "read", "id-token": "write"})
+        self.assertEqual(publish["needs"], ["verify-version", "build-npm"])
+        self.assertEqual(publish["environment"], "npm")
+        self.assertEqual(
+            [step.get("uses", "").partition("@")[0] or step["name"] for step in publish["steps"]],
+            ["actions/download-artifact", "actions/setup-node", "Install npm 11", "Publish to npm with provenance"],
+        )
+        self.assertEqual(publish["steps"][0]["with"]["name"], "npm-package")
+
+    def test_planted_fault_token_job_that_builds_or_gets_write_access_fails(self) -> None:
+        checkout = (
+            "      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2\n"
+            "        with:\n          persist-credentials: false\n"
+        )
+        for job, first in (
+            ("publish-npm", "      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0\n        with:\n          name: npm-package\n"),
+            ("publish-pypi", "      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0\n        with:\n          name: python-dist\n"),
+        ):
+            with self.subTest(job=job):
+                reason = self._audit_with(gate.workflow_audit.PUBLISH, lambda t: t.replace(first, checkout + first, 1))
+                self.assertIn(f"job {job!r} step", reason)
+                self.assertIn("a job with `id-token: write` must not check out or build the repository", reason)
+        token = "    environment: npm\n    permissions:\n      contents: read\n      id-token: write\n"
+        reason = self._audit_with(gate.workflow_audit.PUBLISH, lambda t: t.replace(token, token + "      packages: write\n", 1))
+        self.assertIn("job 'publish-npm': a job with `id-token: write` must have no other write access", reason)
+
     def test_community_guard_runs_the_default_branch_script_with_least_privilege(self) -> None:
         data = gate.workflow_audit.workflow_yaml.loads((gate.ROOT / gate.workflow_audit.GUARD).read_text(encoding="utf-8"))
         events = ("issue_comment", "pull_request_review_comment", "discussion_comment")
