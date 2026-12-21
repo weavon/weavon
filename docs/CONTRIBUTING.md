@@ -171,13 +171,16 @@ Each crate keeps its fuzz targets in `crates/CRATE/fuzz/`. Follow the layout of 
 
 Only maintainers make a release. A tag `vX.Y.Z` on `main` starts three workflows. `release.yml` builds the archives and the GitHub Release, `publish.yml` publishes the crates and the Python, Node.js, and VS Code packages, and `docker.yml` builds the container image.
 
-1. Set the new version in the manifests. The `verify-version` job of `release.yml` and `publish.yml` stops when one of them is different from the tag.
+1. Set the new version in these files. The `verify-version` job of `release.yml` and `publish.yml` runs the gate check `release-manifests`, which stops when one of them is different from the tag.
    - `Cargo.toml` (`[workspace.package]` and each `weavon-*` line in `[workspace.dependencies]`)
    - `bindings/python/pyproject.toml`, `bindings/python/native/Cargo.toml`, and `__version__` in `bindings/python/weavon/__init__.py`
    - `bindings/node/package.json` and `bindings/node/native/Cargo.toml`
    - `plugins/vscode/package.json`
-2. Set the same version in the files that no job checks. These are `CITATION.cff`, the `WEAVON_VERSION` default in `Dockerfile`, and the `version` default in `action.yml`.
-   Do not change `packaging/` or the release badge in `README.md`. They name the previous release until the new release exists.
+   - `CITATION.cff`, the `WEAVON_VERSION` default in `Dockerfile`, and the `version` default in `action.yml`
+   - The `release_tag` defaults in `.github/workflows/benchmarks.yml`
+   - `devcontainer-feature/weavon/devcontainer-feature.json` and `devcontainer-feature/weavon/install.sh`
+   - `packaging/mcp/server.json` and `packaging/mcp/docker-catalog.yaml`
+2. Do not change the other manifests of `packaging/` or the release badge in `README.md`. They name the previous release until the new release exists.
 3. Run `python3 tools/changelog/join.py --release X.Y.Z`. The tool writes the fragments of `changelog.d/` and the `[Unreleased]` lines of `CHANGELOG.md` as the section of the new version, and deletes the fragments. Then add the link reference for the version.
 4. Run `python3 -B tools/site/build_site.py --update-facts` to update the fact spans of the documents, then run `python3 -B tools/site/build_site.py` to refresh the generated site files. Then run `python3 -B tools/site/build_site.py --check` to confirm every manifest, document, and site page agrees with the new version and facts.
    The benchmark numbers, their labels, and the benchmark data file in `site/data/` keep the version that the result files measured. That is the `weavon.version` of the result files, so it stays the previous release until step 6.

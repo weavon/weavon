@@ -770,6 +770,44 @@ class ReleaseManifestsTests(GateTestCase):
             json.dumps({"version": version}),
             encoding="utf-8",
         )
+        current = gate.workspace_version(gate.ROOT)
+        for rel in dict.fromkeys(rel for rel, _ in gate.RELEASE_VERSION_PINS):
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            text = (gate.ROOT / rel).read_text(encoding="utf-8")
+            (root / rel).write_text(text.replace(current, version), encoding="utf-8")
+
+    @planted_fault("release-manifests")
+    def test_each_file_that_names_the_release_must_name_the_workspace_version(self) -> None:
+        seeded, stale = "0.3.0", "0.2.9"
+        for rel, form in [
+            ("Dockerfile", "ARG WEAVON_VERSION=v{}"),
+            ("packaging/mcp/server.json", '"identifier": "weavon", "version": "{}"}}'),
+            (".github/workflows/benchmarks.yml", "|| 'v{}' }}}}"),
+        ]:
+            with self.subTest(rel=rel), tempfile.TemporaryDirectory(prefix="weavon-pin-") as tmp:
+                root = Path(tmp)
+                self._seed_manifests(root, seeded)
+                self.assertPasses(gate.check_release_manifests(gate.GateContext(root=root, profile="ci")))
+                text = (root / rel).read_text(encoding="utf-8")
+                self.assertIn(form.format(seeded), text)
+                (root / rel).write_text(text.replace(form.format(seeded), form.format(stale)), encoding="utf-8")
+                reason = self.assertFails(gate.check_release_manifests(gate.GateContext(root=root, profile="ci")))
+                self.assertEqual(reason, f"version mismatch in {rel}: expected '{seeded}', found {stale}")
+
+    def test_a_missing_file_that_names_the_release_fails(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="weavon-pin-") as tmp:
+            root = Path(tmp)
+            self._seed_manifests(root, "0.3.0")
+            (root / "CITATION.cff").unlink()
+            self.assertEqual(self.assertFails(gate.check_release_manifests(gate.GateContext(root=root, profile="ci"))), "CITATION.cff is missing")
+
+    def test_a_pin_pattern_that_matches_nothing_fails(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="weavon-pin-") as tmp:
+            root = Path(tmp)
+            self._seed_manifests(root, "0.3.0")
+            (root / "action.yml").write_text("inputs:\n  version:\n    default: latest\n", encoding="utf-8")
+            reason = self.assertFails(gate.check_release_manifests(gate.GateContext(root=root, profile="ci")))
+            self.assertTrue(reason.startswith("action.yml has no release version"), reason)
 
     def test_release_tag_reaches_the_checks_only_through_the_command_line(self) -> None:
         seen: list[str | None] = []
@@ -855,6 +893,35 @@ class ReleaseManifestsTests(GateTestCase):
                     gate.check_release_manifests(gate.GateContext(root=root, profile="publish", tag="v0.3.1"))
                 )
             self.assertNotIn("--allow-prerelease", calls[0])
+
+
+class ReleaseDocsTests(GateTestCase):
+    def _contributing(self) -> str:
+        return (gate.ROOT / gate.CONTRIBUTING).read_text(encoding="utf-8")
+
+    def _check(self, text: str) -> gate.Result:
+        with tempfile.TemporaryDirectory(prefix="weavon-release-docs-") as tmp:
+            root = Path(tmp)
+            (root / "docs").mkdir()
+            (root / gate.CONTRIBUTING).write_text(text, encoding="utf-8")
+            return gate.check_release_docs(gate.GateContext(root=root, profile="ci"))
+
+    def test_the_repository_guide_agrees_with_the_gate(self) -> None:
+        self.assertPasses(self._check(self._contributing()))
+
+    @planted_fault("release-docs")
+    def test_an_old_semver_baseline_fails(self) -> None:
+        text = self._contributing().replace(f"with their {gate.SEMVER_BASELINE} release", "with their 0.0.1 release")
+        reason = self.assertFails(self._check(text))
+        self.assertIn(f"names the semver baseline 0.0.1, but SEMVER_BASELINE is {gate.SEMVER_BASELINE}", reason)
+
+    def test_a_release_file_that_the_guide_leaves_out_fails(self) -> None:
+        text = self._contributing().replace(" and `packaging/mcp/docker-catalog.yaml`", "")
+        self.assertIn("does not list packaging/mcp/docker-catalog.yaml", self.assertFails(self._check(text)))
+
+    def test_a_file_that_the_check_does_not_read_fails(self) -> None:
+        text = self._contributing().replace("   - `plugins/vscode/package.json`\n", "   - `plugins/vscode/package.json`\n   - `packaging/scoop/weavon.json`\n")
+        self.assertIn("lists packaging/scoop/weavon.json, which the release-manifests check", self.assertFails(self._check(text)))
 
 
 class ReleaseNotesTests(GateTestCase):

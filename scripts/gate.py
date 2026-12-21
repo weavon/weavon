@@ -154,6 +154,30 @@ SEMVER_CHECKS = [
 ]
 SEMVER_BREAKING_EXIT = 100
 
+PY_VERSION_RE = re.compile(r'^__version__\s*=\s*"([^"]+)"', re.MULTILINE)
+RELEASE_MANIFESTS = {
+    "Cargo.toml": lambda text: tomllib.loads(text)["workspace"]["package"]["version"],
+    "bindings/python/pyproject.toml": lambda text: tomllib.loads(text)["project"]["version"],
+    "bindings/python/native/Cargo.toml": lambda text: tomllib.loads(text)["package"]["version"],
+    "bindings/python/weavon/__init__.py": lambda text: (m := PY_VERSION_RE.search(text)) and m.group(1),
+    "bindings/node/package.json": lambda text: json.loads(text)["version"],
+    "bindings/node/native/Cargo.toml": lambda text: tomllib.loads(text)["package"]["version"],
+    "plugins/vscode/package.json": lambda text: json.loads(text)["version"],
+}
+RELEASE_VERSION_PINS = (
+    ("CITATION.cff", r"^version: (\S+)$"),
+    ("Dockerfile", r"^ARG WEAVON_VERSION=v(\S+)$"),
+    ("action.yml", r"^    default: v(\S+)$"),
+    (".github/workflows/benchmarks.yml", r'^        default: "v([^"]+)"$'),
+    (".github/workflows/benchmarks.yml", r"\|\| 'v([^']+)' \}\}$"),
+    ("devcontainer-feature/weavon/devcontainer-feature.json", r'"(?:version|default)": "([^"]+)"'),
+    ("devcontainer-feature/weavon/install.sh", r"^version=\$\{VERSION:-([^}]+)\}$"),
+    ("packaging/mcp/server.json", r'"version": "([^"]+)"'),
+    ("packaging/mcp/server.json", r'weavon:v([^"]+)"'),
+    ("packaging/mcp/server.json", r'/releases/tag/v([^"]+)"'),
+    ("packaging/mcp/docker-catalog.yaml", r'weavon:v([^"]+)"'),
+)
+
 # In these profiles, in CI (the CI environment variable) and with --require-tools,
 # a check that did not run fails the gate.
 STRICT_PROFILES = {"ci", "release", "release-assets", "linux-packages", "publish", "security", "semver"}
@@ -739,28 +763,15 @@ def check_release_manifests(ctx: GateContext) -> Result:
     elif ctx.profile in {"release", "publish"}:
         return failed("release tag is required (pass --tag or set RELEASE_TAG)")
 
+    manifests: dict[str, str] = {}
+    for rel, read_version in RELEASE_MANIFESTS.items():
+        path = root / rel
+        if not path.is_file():
+            return failed(f"{rel} is missing")
+        if not (version := read_version(path.read_text(encoding="utf-8"))):
+            return failed(f"{rel} has no version")
+        manifests[rel] = version
     cargo = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))
-    pyproject = tomllib.loads((root / "bindings/python/pyproject.toml").read_text(encoding="utf-8"))
-    node_pkg = json.loads((root / "bindings/node/package.json").read_text(encoding="utf-8"))
-    vscode_pkg = json.loads((root / "plugins/vscode/package.json").read_text(encoding="utf-8"))
-    py_native = tomllib.loads((root / "bindings/python/native/Cargo.toml").read_text(encoding="utf-8"))
-    node_native = tomllib.loads((root / "bindings/node/native/Cargo.toml").read_text(encoding="utf-8"))
-
-    manifests: dict[str, str] = {
-        "Cargo.toml [workspace.package]": cargo["workspace"]["package"]["version"],
-        "bindings/python/pyproject.toml [project]": pyproject["project"]["version"],
-        "bindings/node/package.json": node_pkg["version"],
-        "bindings/python/native/Cargo.toml [package]": py_native["package"]["version"],
-        "bindings/node/native/Cargo.toml [package]": node_native["package"]["version"],
-        "plugins/vscode/package.json": vscode_pkg["version"],
-    }
-
-    py_init = root / "bindings/python/weavon/__init__.py"
-    if py_init.is_file():
-        m = re.search(r'^__version__\s*=\s*"([^"]+)"', py_init.read_text(encoding="utf-8"), re.MULTILINE)
-        if not m:
-            return failed("bindings/python/weavon/__init__.py is missing __version__")
-        manifests["bindings/python/weavon/__init__.py"] = m.group(1)
 
     for name, version in manifests.items():
         if "-" in version and ctx.publishes():
@@ -772,6 +783,16 @@ def check_release_manifests(ctx: GateContext) -> Result:
     if len(unique) != 1:
         return failed(f"manifest versions disagree across packages: {manifests}")
     workspace_version = next(iter(unique))
+
+    for rel, pattern in RELEASE_VERSION_PINS:
+        path = root / rel
+        if not path.is_file():
+            return failed(f"{rel} is missing")
+        found = [m.group(1) for m in re.finditer(pattern, path.read_text(encoding="utf-8"), re.MULTILINE)]
+        if not found:
+            return failed(f"{rel} has no release version that matches {pattern!r}")
+        if wrong := sorted(set(found) - {workspace_version}):
+            return failed(f"version mismatch in {rel}: expected '{workspace_version}', found {', '.join(wrong)}")
 
     # Verify internal workspace dependency versions match workspace package version.
     for dep_name, spec in cargo.get("workspace", {}).get("dependencies", {}).items():
@@ -794,6 +815,38 @@ def check_release_manifests(ctx: GateContext) -> Result:
         if code != 0:
             return failed(f"tools/verify_versions.py failed (exit {code})")
     return PASSED
+
+
+CONTRIBUTING = "docs/CONTRIBUTING.md"
+SEMVER_DOC_RE = re.compile(r"with their (\S+) release on crates\.io")
+RELEASE_STEP_RE = re.compile(r"^1\. Set the new version in these files\..*?(?=^2\. )", re.MULTILINE | re.DOTALL)
+DOC_PATH_RE = re.compile(r"`((?:[\w.-]+/)*[\w.-]+\.(?:toml|json|py|cff|yml|yaml|sh)|Dockerfile)`")
+
+
+def release_doc_errors(text: str) -> list[str]:
+    errors: list[str] = []
+    cited = SEMVER_DOC_RE.findall(text)
+    if cited != [SEMVER_BASELINE]:
+        errors.append(f"{CONTRIBUTING} names the semver baseline {', '.join(cited) or 'nowhere'}, but SEMVER_BASELINE is {SEMVER_BASELINE}")
+    step = RELEASE_STEP_RE.search(text)
+    if step is None:
+        return [*errors, f"{CONTRIBUTING} has no release step '1. Set the new version in these files.'"]
+    items = [line for line in step.group(0).splitlines() if line.lstrip().startswith("- ")]
+    listed = set(DOC_PATH_RE.findall("\n".join(items)))
+    required = {*RELEASE_MANIFESTS, *(rel for rel, _ in RELEASE_VERSION_PINS)}
+    if missing := sorted(required - listed):
+        errors.append(f"release step 1 of {CONTRIBUTING} does not list {', '.join(missing)}")
+    if extra := sorted(listed - required):
+        errors.append(f"release step 1 of {CONTRIBUTING} lists {', '.join(extra)}, which the release-manifests check does not read")
+    return errors
+
+
+def check_release_docs(ctx: GateContext) -> Result:
+    path = ctx.root / CONTRIBUTING
+    if not path.is_file():
+        return failed(f"{CONTRIBUTING} is missing")
+    errors = release_doc_errors(path.read_text(encoding="utf-8"))
+    return failed("; ".join(errors)) if errors else PASSED
 
 
 def validate_release_notes_text(text: str) -> list[str]:
@@ -2386,6 +2439,7 @@ CHECKS: list[Check] = [
     Check("no-oracle-call", check_no_oracle_call, ("local", "quick", "ci", "platform", "release", "publish", "measure"), "No Pandoc oracle calls in library crates"),
     Check("msrv-metadata", check_msrv_metadata, ("local", "quick", "ci", "platform", "msrv", "release", "publish", "measure"), "Single-source MSRV metadata consistency"),
     Check("release-manifests", check_release_manifests, ("local", "quick", "ci", "release", "publish", "measure"), "Package manifest versions and internal workspace pins"),
+    Check("release-docs", check_release_docs, ("local", "quick", "ci", "release", "publish", "measure"), "docs/CONTRIBUTING.md names SEMVER_BASELINE and each file of the release-manifests check"),
     Check("packaging-scratch", cmd_check([PYTHON, "-B", "packaging/verify_scratch.py"]), ("local", "quick", "ci", "release", "publish", "precheck"), "The Dockerfile makes a scratch image, and update_manifests.py writes a release into each package manifest"),
     Check("notices-check", cmd_check([PYTHON, "-B", "tools/check_notices.py"]), ("local", "ci", "release", "publish", "publish-crates", "measure"), "Crate third-party NOTICE.md coverage"),
     Check("licence-packs", cmd_check([PYTHON, "-I", "tools/measure/licence_scan.py", "packs"]), ("local", "quick", "ci", "release", "publish", "measure", "precheck"), "Each pack and model weight has a licence on the pack list of docs/DATA_FILES_LICENCES.md"),

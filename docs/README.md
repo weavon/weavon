@@ -144,7 +144,8 @@ first.
 | `tools/icc_gen.py` | Writes the small sRGB ICC profile that the PDF writer embeds |
 | `tools/changelog/join.py` | Joins the fragments of `changelog.d/` into the `[Unreleased]` text of `CHANGELOG.md` (`--check` prints the text, `--release VERSION` writes the version section) |
 | `tools/issues_tidy.py` | Moves closed rows of `ISSUES.md` to the closed table and sorts each table (`--check` only reports) |
-| `tools/check_adrs.py` | Checks the index and the required sections of the decision records in `docs/adr/` |
+| `tools/check_adrs.py` | Checks the index, the required sections, and the dated snapshots of the decision records in `docs/adr/` |
+| `tools/hygiene_claims.py` | The `repo-hygiene` rules `default-features` and `inventory-claims`. They find text that calls a default Cargo feature opt-in, and documents that the C header, the WebAssembly types, or the VS Code extension contradict |
 | `tools/adr/check_crates.py` | Compares the crate rows and layers of `docs/adr/0006-crates.md` with `cargo metadata` |
 
 ### Commands

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the index, the links, the status, the sections and the locator vectors of the decision records in docs/adr/."""
+"""Check the index, the links, the status, the sections, the locator vectors and the dated snapshots of the decision records in docs/adr/."""
 
 from __future__ import annotations
 
@@ -23,6 +23,8 @@ STORAGE_MODES = ("WholeDocument", "WindowedStream", "EditOverlay")
 LOCATOR_RECORD = "0002-locators.md"
 VECTOR_HEADER = "| Input | Path | Part | Error |"
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+SNAPSHOT = "origin/main"
+DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 
 
 def link_targets(text: str) -> set[str]:
@@ -82,6 +84,14 @@ def vector_errors(lines: list[str]) -> list[str]:
     return errors
 
 
+def snapshot_errors(name: str, lines: list[str]) -> list[str]:
+    return [
+        f"{name}:{number}: names {SNAPSHOT} with no date. Give the date of the snapshot, as in 'on `{SNAPSHOT}` on 2026-12-10'"
+        for number, line in enumerate(lines, 1)
+        if SNAPSHOT in line and not DATE.search(line)
+    ]
+
+
 def check(folder: Path) -> list[str]:
     index = folder / "README.md"
     if not index.is_file():
@@ -111,6 +121,7 @@ def check(folder: Path) -> list[str]:
         status = status_error(path.name, lines)
         if status:
             errors.append(status)
+        errors += snapshot_errors(path.name, lines)
     storage = folder / STORAGE_RECORD
     if not storage.is_file():
         errors.append(f"{STORAGE_RECORD}: missing")
@@ -136,7 +147,7 @@ def main(argv: list[str] | None = None) -> int:
     if errors:
         return 1
     count = sum(1 for path in folder.iterdir() if RECORD_NAME.match(path.name))
-    print(f"check_adrs: {count} records are in the index and have a known status and each required section")
+    print(f"check_adrs: {count} records are in the index and have a known status, each required section and dated snapshots")
     return 0
 
 
