@@ -62,7 +62,7 @@ env:
 jobs:
   verify-version:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     outputs:
       sha: ${{ steps.verify.outputs.sha }}
     permissions:
@@ -128,6 +128,10 @@ jobs:
         env:
           TAG: ${{ steps.verify.outputs.tag }}
         run: git fetch --no-tags --force origin "refs/tags/${TAG}:refs/tags/${TAG}"
+      - name: Install Poppler for Shield tool tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils
       - name: Run the unified publish gate
         env:
           PYTHONDONTWRITEBYTECODE: "1"

@@ -14,7 +14,7 @@ concurrency:
 jobs:
   verify-version:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
@@ -39,6 +39,10 @@ jobs:
         with:
           # The pins are PINNED_TOOLS in scripts/gate.py.
           tool: cargo-deny@0.22.1,cargo-audit@0.23.0,cargo-semver-checks@0.52.0
+      - name: Install Poppler for Shield tool tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils
       - name: Run the unified release gate
         env:
           PYTHONDONTWRITEBYTECODE: "1"
