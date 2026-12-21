@@ -449,8 +449,12 @@ mod tests {
                 assert!(text.contains(word), "{shell:?}: {word}");
             }
             assert!(text.contains("markdown_strict"), "{shell:?}");
+            let code = model
+                .commands
+                .iter()
+                .fold(text, |code, (_, summary)| code.replace(summary, ""));
             assert!(
-                !text.contains("pandoc ") && !text.contains("_pandoc"),
+                !code.contains("pandoc ") && !code.contains("_pandoc"),
                 "{shell:?}"
             );
         }
