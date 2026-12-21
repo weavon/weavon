@@ -404,6 +404,15 @@ fn reorder_appends_an_update_that_lists_the_same_pages() {
 #[test]
 fn a_stamp_keeps_a_pdfua_file_valid_and_poppler_reads_its_text() {
     let work = Work::new("stamp-ua");
+    work.ok(&[
+        "input.md",
+        "--pdf-engine=embedded",
+        "--pdf-standard=pdfua-1",
+        "-V",
+        "pagestyle=empty",
+        "-o",
+        "input.pdf",
+    ]);
     check_ua(&work.read("input.pdf"));
     for position in ["center", "diagonal", "footer"] {
         let args = [
