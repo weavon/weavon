@@ -656,6 +656,11 @@ jobs:
             reason = self.assertFails(reason)
             self.assertIn("--generate-notes", reason)
 
+    def test_planted_fault_release_file_replaced_with_clobber_fails(self) -> None:
+        upload = 'gh release upload "$GITHUB_REF_NAME" "${missing[@]}"'
+        reason = self._audit_with(".github/workflows/release.yml", lambda t: t.replace(upload, upload + " --clobber", 1))
+        self.assertIn("must not replace a file of a published release with --clobber", reason)
+
     def test_planted_fault_missing_or_unsafe_pr_concurrency_fails(self) -> None:
         with tempfile.TemporaryDirectory(prefix="weavon-wf-conc-") as tmp:
             root = Path(tmp)

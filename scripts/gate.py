@@ -568,8 +568,11 @@ def check_workflow_gate_audit(ctx: GateContext) -> Result:
             continue
         missing.extend(workflow_audit.audit_workflow(ctx.root, rel_path, calls))
     release_path = ctx.root / ".github/workflows/release.yml"
-    if release_path.is_file() and "--generate-notes" in release_path.read_text(encoding="utf-8"):
+    release_text = release_path.read_text(encoding="utf-8") if release_path.is_file() else ""
+    if "--generate-notes" in release_text:
         missing.append(".github/workflows/release.yml: must not fall back to unchecked --generate-notes")
+    if "--clobber" in release_text:
+        missing.append(".github/workflows/release.yml: must not replace a file of a published release with --clobber")
     missing.extend(workflow_audit.stale_non_check_steps(ctx.root))
     missing.extend(workflow_audit.tool_pins(ctx.root, "taiki-e/install-action@", pinned_tool_input))
     wf_dir = ctx.root / ".github/workflows"

@@ -323,13 +323,40 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           test -s notes/release-notes.md || { echo "verified release notes missing"; exit 1; }
+          # gh release create uploads the files to a draft and then publishes it.
+          draft=""
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" artifacts/* --clobber
-          else
+            draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)
+          fi
+          if [[ "$draft" == true ]]; then
+            echo "The release $GITHUB_REF_NAME is a draft. The step makes it again with the checked files."
+            gh release delete "$GITHUB_REF_NAME" --yes
+            draft=""
+          fi
+          if [[ -z "$draft" ]]; then
             flags=()
             if [[ "$GITHUB_REF_NAME" == *-* ]]; then
               flags+=(--prerelease)
             fi
             gh release create "$GITHUB_REF_NAME" artifacts/* --verify-tag \
               --title "$GITHUB_REF_NAME" --notes-file notes/release-notes.md "${flags[@]}"
+            exit 0
+          fi
+          published=$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name')
+          mkdir -p "$RUNNER_TEMP/published"
+          missing=()
+          for file in artifacts/*; do
+            name="${file##*/}"
+            if ! grep -qxF "$name" <<<"$published"; then
+              missing+=("$file")
+              continue
+            fi
+            gh release download "$GITHUB_REF_NAME" --pattern "$name" --dir "$RUNNER_TEMP/published"
+            if ! cmp -s "$file" "$RUNNER_TEMP/published/$name"; then
+              echo "::error::$name of the published release $GITHUB_REF_NAME differs from the checked file."
+              exit 1
+            fi
+          done
+          if [[ ${#missing[@]} -gt 0 ]]; then
+            gh release upload "$GITHUB_REF_NAME" "${missing[@]}"
           fi

@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import textwrap
 import tomllib
 import unittest
 from pathlib import Path
@@ -883,7 +884,42 @@ class LinuxPackageTest(unittest.TestCase):
         self.assertIn("cat ./*.sha256", combine)
         publish = next(step["run"] for step in self.release_steps if step.get("name") == "Publish the GitHub Release")
         self.assertIn('gh release create "$GITHUB_REF_NAME" artifacts/*', publish)
-        self.assertIn('gh release upload "$GITHUB_REF_NAME" artifacts/*', publish)
+
+    def run_release_step(self, draft: str, published: dict[str, bytes]) -> tuple[int, list[str]]:
+        publish = next(step["run"] for step in self.release_steps if step.get("name") == "Publish the GitHub Release")
+        stub = """
+            gh() {
+              case "$1 $2 $3" in
+                "release view $GITHUB_REF_NAME")
+                  if [ -z "$4" ]; then [ -n "$DRAFT" ]; elif [ "$5" = isDraft ]; then echo "$DRAFT"; else ls published; fi ;;
+                "release download $GITHUB_REF_NAME") cp "published/$5" "$7/" ;;
+                *) echo "gh $*" >> changes ;;
+              esac
+            }
+        """
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            for folder, files in (("artifacts", {"a.tar.gz": b"a", "SHA256SUMS.txt": b"sums"}), ("published", published)):
+                (root / folder).mkdir()
+                for name, data in files.items():
+                    (root / folder / name).write_bytes(data)
+            (root / "notes").mkdir()
+            (root / "notes/release-notes.md").write_text("notes\n", encoding="utf-8")
+            (root / "tmp").mkdir()
+            env = dict(os.environ, DRAFT=draft, GITHUB_REF_NAME=TAG, RUNNER_TEMP=str(root / "tmp"))
+            result = subprocess.run(["bash", "-e", "-c", textwrap.dedent(stub) + publish], cwd=root, env=env, capture_output=True, text=True)
+            changes = (root / "changes").read_text(encoding="utf-8").splitlines() if (root / "changes").exists() else []
+        return result.returncode, changes
+
+    def test_the_release_step_never_replaces_a_published_file(self):
+        create = f"gh release create {TAG} artifacts/SHA256SUMS.txt artifacts/a.tar.gz --verify-tag --title {TAG} --notes-file notes/release-notes.md"
+        self.assertEqual(self.run_release_step("", {}), (0, [create]))
+        self.assertEqual(self.run_release_step("true", {"a.tar.gz": b"old"}), (0, [f"gh release delete {TAG} --yes", create]))
+        self.assertEqual(self.run_release_step("false", {"a.tar.gz": b"a", "SHA256SUMS.txt": b"sums"}), (0, []))
+        self.assertEqual(self.run_release_step("false", {"a.tar.gz": b"a"}), (0, [f"gh release upload {TAG} artifacts/SHA256SUMS.txt"]))
+        code, changes = self.run_release_step("false", {"a.tar.gz": b"other"})
+        self.assertNotEqual(code, 0)
+        self.assertEqual(changes, [])
 
     def test_recipes_name_one_version_that_is_not_newer_than_the_workspace(self):
         found = {}
