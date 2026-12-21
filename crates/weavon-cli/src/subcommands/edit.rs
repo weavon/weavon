@@ -60,6 +60,7 @@ const WORDING: Wording = Wording {
     not_saved: "The edited file did not save correctly.",
     undo_not_saved: "The undo copy did not save correctly.",
     input_changed: "The input file changed before the replacement.",
+    #[cfg(unix)]
     sync_error_names_folder: false,
 };
 

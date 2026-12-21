@@ -20,6 +20,7 @@ pub(super) struct Wording {
     pub(super) not_saved: &'static str,
     pub(super) undo_not_saved: &'static str,
     pub(super) input_changed: &'static str,
+    #[cfg(unix)]
     pub(super) sync_error_names_folder: bool,
 }
 
@@ -102,10 +103,8 @@ impl Wording {
         (self.error)(text.to_owned())
     }
 
+    #[cfg(unix)]
     fn sync_parent(&self, path: &Path) -> Result<()> {
-        if !cfg!(unix) {
-            return Ok(());
-        }
         let dir = path
             .parent()
             .filter(|dir| !dir.as_os_str().is_empty())
@@ -116,6 +115,11 @@ impl Wording {
             path
         };
         at(named, fs::File::open(dir).and_then(|dir| dir.sync_all()))
+    }
+
+    #[cfg(not(unix))]
+    fn sync_parent(&self, _: &Path) -> Result<()> {
+        Ok(())
     }
 
     fn stage(&self, dest: &Path, bytes: &[u8]) -> Result<TempFile> {
