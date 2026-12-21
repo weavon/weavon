@@ -1,11 +1,11 @@
-use std::io::Write;
+use std::io::{self, Write};
 
 use super::ed25519::{SIGNATURE_LEN, Signature, SigningKey};
 use super::fields;
 use super::index::{IndexPackEntry, PackIndex};
 use super::manifest::{PackFileEntry, PackManifest};
 use super::scan::top_level_str;
-use super::{PACK_DOMAIN, PackError, PackKind, PackLimits, PackName, READ_CHUNK};
+use super::{PACK_DOMAIN, PackError, PackKind, PackLimits, PackName, PluginDescriptor, READ_CHUNK};
 use crate::byte_source::ByteSource;
 use crate::revision::Sha256Digest;
 use crate::shared::Sha256Hasher;
@@ -74,18 +74,51 @@ impl VerifiedPack {
                 size: entry.size,
                 limit: max_bytes as u64,
             })?;
-        if source.len() != self.pack_size {
-            return Err(PackError::SizeMismatch {
-                expected: self.pack_size,
-                actual: source.len(),
-            });
-        }
+        self.check_size(source)?;
         let mut bytes = vec![0u8; size];
         source.read_exact_at(entry.offset, &mut bytes)?;
         if Sha256Digest::of(&bytes) == entry.sha256 {
             Ok(bytes)
         } else {
             Err(PackError::FileHashMismatch(path.to_owned()))
+        }
+    }
+
+    /// Copies the file `path` from `source` to `out` in pieces of a fixed
+    /// size, with the checks of [`VerifiedPack::read_file`]. The SHA-256
+    /// check comes after the last write, so a caller must discard `out`
+    /// after an error.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`VerifiedPack::read_file`] except
+    /// [`PackError::FileTooLarge`], or a write error.
+    pub fn copy_file(
+        &self,
+        source: &dyn ByteSource,
+        path: &str,
+        out: &mut dyn Write,
+    ) -> Result<(), PackError> {
+        let entry = self
+            .file_entry(path)
+            .ok_or_else(|| PackError::NoSuchFile(path.to_owned()))?;
+        self.check_size(source)?;
+        let mut buffer = vec![0u8; READ_CHUNK];
+        if hash_range(source, entry.offset, entry.size, &mut buffer, Some(out))? == entry.sha256 {
+            Ok(())
+        } else {
+            Err(PackError::FileHashMismatch(path.to_owned()))
+        }
+    }
+
+    fn check_size(&self, source: &dyn ByteSource) -> Result<(), PackError> {
+        if source.len() == self.pack_size {
+            Ok(())
+        } else {
+            Err(PackError::SizeMismatch {
+                expected: self.pack_size,
+                actual: source.len(),
+            })
         }
     }
 }
@@ -171,12 +204,7 @@ pub fn verify_pack(
         }
     }
 
-    let max_values = limits
-        .max_files
-        .saturating_mul(MANIFEST_VALUES_PER_FILE)
-        .saturating_add(MANIFEST_VALUES_OUTSIDE_FILES);
-    let tape = fields::parse(manifest_bytes, max_values).map_err(PackError::InvalidManifest)?;
-    let manifest = PackManifest::parse(tape.root())?;
+    let manifest = parse_manifest(manifest_bytes, limits)?;
     if manifest.key_id != key_id {
         return Err(PackError::InvalidManifest(
             "The parse of the manifest gives a different key_id than its scan.".to_owned(),
@@ -211,6 +239,45 @@ pub fn verify_pack(
         pack_sha256,
         pack_size,
     })
+}
+
+/// Reads the `plugin.json` of a pack that [`verify_pack`] refused, with no
+/// check of a signature or a SHA-256.
+///
+/// The author of the file can be an attacker. Use the result only to tell
+/// which formats the pack claims to read, and never to run a module.
+///
+/// # Errors
+///
+/// The pack has no manifest or no `plugin.json` that Weavon can read in
+/// `limits`.
+pub fn unverified_plugin_descriptor(
+    source: &dyn ByteSource,
+    limits: &PackLimits,
+) -> Result<PluginDescriptor, PackError> {
+    let manifest_len = read_manifest_len(source, limits)?;
+    if source.len() < FRAME_LEN + manifest_len {
+        return Err(PackError::Truncated);
+    }
+    let mut manifest = vec![0u8; usize::try_from(manifest_len).map_err(io::Error::other)?];
+    source.read_exact_at(HEADER_LEN, &mut manifest)?;
+    let manifest = parse_manifest(&manifest, limits)?;
+    let entry = manifest
+        .file(PluginDescriptor::PATH)
+        .ok_or_else(|| PackError::NoSuchFile(PluginDescriptor::PATH.to_owned()))?;
+    let limit = PluginDescriptor::MAX_BYTES as u64;
+    let mut bytes = vec![0u8; entry.size.min(limit + 1) as usize];
+    source.read_exact_at(entry.offset, &mut bytes)?;
+    PluginDescriptor::parse(&bytes)
+}
+
+fn parse_manifest(bytes: &[u8], limits: &PackLimits) -> Result<PackManifest, PackError> {
+    let max_values = limits
+        .max_files
+        .saturating_mul(MANIFEST_VALUES_PER_FILE)
+        .saturating_add(MANIFEST_VALUES_OUTSIDE_FILES);
+    let tape = fields::parse(bytes, max_values).map_err(PackError::InvalidManifest)?;
+    PackManifest::parse(tape.root())
 }
 
 fn read_manifest_len(source: &dyn ByteSource, limits: &PackLimits) -> Result<u64, PackError> {

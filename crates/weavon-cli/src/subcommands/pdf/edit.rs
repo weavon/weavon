@@ -1,7 +1,4 @@
-use std::ffi::OsString;
-use std::fs::{self, OpenOptions};
-use std::io::{ErrorKind, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use weavon::{Error, Result, byte_source::SliceSource, shared::sha256_hex};
 use weavon_cos::{
@@ -15,7 +12,7 @@ use super::MAX_BYTES;
 use super::flags::{Flags, bad, usage};
 use super::forms::{self, Setting};
 use super::redact;
-use crate::native::hints::{native_io_error, native_write_error};
+use crate::subcommands::publish::{Destination, Wording, read};
 
 pub(super) enum Edit<'a> {
     Rotate(PageRange, Rotation),
@@ -31,10 +28,14 @@ pub(super) enum Edit<'a> {
     Redact(Vec<RedactTarget>),
 }
 
-enum Destination<'a> {
-    Copy(PathBuf),
-    Replace(&'a str),
-}
+const WORDING: Wording = Wording {
+    error: failed,
+    not_saved: "The edited PDF did not pass verification because the saved file is not the same as the edit.",
+    undo_not_saved: "The edited PDF did not pass verification because the undo copy is not the same as the input.",
+    input_changed: "The source changed before replacement.",
+    #[cfg(unix)]
+    sync_error_names_folder: true,
+};
 
 struct Job<'a> {
     op: Edit<'a>,
@@ -67,12 +68,23 @@ fn page_list(list: &str) -> Result<PageRange> {
     list.parse().map_err(|e| Error::Option(sentence(e).into()))
 }
 
-fn io(path: &Path) -> impl Fn(std::io::Error) -> Error {
-    move |e| native_write_error(path, &e)
+pub(super) fn invalid(reason: &str) -> Error {
+    failed(weavon::ast::join_text!(
+        "The edited PDF did not pass verification because ",
+        reason,
+        "."
+    ))
 }
 
-pub(super) fn invalid() -> Error {
-    failed("The edited PDF did not pass verification.")
+fn with_damage(op: &Edit<'_>, source: &SliceSource<Vec<u8>>, error: Error) -> Error {
+    if matches!(op, Edit::Repair)
+        && let Err(damage) = CosDoc::open(source, limits(false))
+    {
+        return failed(format_args!(
+            "{error}\nThe input is damaged because {damage}"
+        ));
+    }
+    error
 }
 
 fn allowed(command: &str) -> &'static [&'static str] {
@@ -228,11 +240,6 @@ fn stamp(flags: &Flags<'_>) -> Result<Stamp> {
     Ok(stamp)
 }
 
-pub(super) fn read(path: &Path, limit: usize) -> Result<Vec<u8>> {
-    weavon::read_regular_nofollow_file(path, Some(limit))
-        .map_err(|err| native_io_error(&path.to_string_lossy(), &err))
-}
-
 pub(super) fn limits(repair: bool) -> CosLimits {
     CosLimits {
         max_repair_len: if repair { MAX_BYTES as u64 } else { 0 },
@@ -266,70 +273,27 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
         })
         .collect::<Result<Vec<_>>>()?;
     let mut bytes = Vec::new();
-    write(&job.op, &docs, &mut bytes)?;
+    let explain = |error| with_damage(&job.op, &sources[0], error);
+    write(&job.op, &docs, &mut bytes).map_err(explain)?;
     let input = Path::new(job.files[0]);
-    let dest = match &job.dest {
-        Destination::Copy(path) => path.as_path(),
-        Destination::Replace(_) => input,
-    };
-    let staged = TempFile::write(dest, &bytes)?;
-    let saved = read(&staged.0, bytes.len())?;
-    if saved != bytes {
-        return Err(invalid());
-    }
-    drop(bytes);
-    let result = SliceSource(saved);
-    let output = CosDoc::open(&result, limits(false)).map_err(failed)?;
-    super::verify::verify(&job.op, &docs, &output, &sources, &result.0)?;
-    for (file, source) in job.files.iter().zip(&sources) {
-        if read(Path::new(file), source.0.len())? != source.0 {
-            return Err(failed("An input file changed during the edit."));
-        }
-    }
-    match job.dest {
-        Destination::Copy(_) => {
-            #[cfg(unix)]
-            super::super::copy_access_mode(input, &staged.0).map_err(io(input))?;
-            fs::hard_link(&staged.0, dest).map_err(io(dest))?
-        }
-        Destination::Replace(hash) => {
-            let _lock = TempFile::lock(input)?;
-            let undo =
-                input.with_extension(weavon::ast::join_text!(hash.to_ascii_lowercase(), ".undo"));
-            let backup = TempFile::write(&undo, &sources[0].0)?;
-            if read(&backup.0, sources[0].0.len())? != sources[0].0 {
-                return Err(invalid());
-            }
-            match fs::hard_link(&backup.0, &undo) {
-                Ok(()) => {}
-                Err(e)
-                    if e.kind() == ErrorKind::AlreadyExists
-                        && read(&undo, sources[0].0.len())? == sources[0].0 => {}
-                Err(e) if e.kind() == ErrorKind::AlreadyExists => {
-                    return Err(failed(format_args!(
-                        "{} exists and holds other data. Move it, then repeat the edit.",
-                        undo.display()
-                    )));
-                }
-                Err(e) => return Err(io(&undo)(e)),
-            }
-            sync_parent(&undo)?;
-            if read(input, sources[0].0.len())? != sources[0].0 {
-                return Err(failed("The source changed before replacement."));
-            }
-            #[cfg(unix)]
-            super::super::copy_access_mode(input, &staged.0).map_err(io(input))?;
-            fs::rename(&staged.0, input).map_err(io(input))?;
-            sync_parent(input)?;
-            if matches!(job.op, Edit::Redact(_)) {
-                let note = weavon::ast::join_text!(
-                    "The undo copy ",
-                    undo.display(),
-                    " keeps the removed text.\n"
-                );
-                let _ = crate::stderr::text(&note);
+    let undo = WORDING.publish(input, &sources[0].0, bytes.into(), &job.dest, &|saved| {
+        let result = SliceSource(saved);
+        let output = CosDoc::open(&result, limits(false)).map_err(|e| explain(failed(e)))?;
+        super::verify::verify(&job.op, &docs, &output, &sources, &result.0).map_err(explain)?;
+        for (file, source) in job.files.iter().zip(&sources) {
+            if read(Path::new(file), source.0.len())? != source.0 {
+                return Err(failed("An input file changed during the edit."));
             }
         }
+        Ok(())
+    })?;
+    if let (Some(undo), Edit::Redact(_)) = (undo, &job.op) {
+        let note = weavon::ast::join_text!(
+            "The undo copy ",
+            undo.display(),
+            " keeps the removed text.\n"
+        );
+        let _ = crate::stderr::text(&note);
     }
     Ok(0)
 }
@@ -387,70 +351,4 @@ fn write(op: &Edit<'_>, docs: &[CosDoc<'_>], out: &mut Vec<u8>) -> Result<()> {
         }
     }
     .map_err(failed)
-}
-
-#[cfg(unix)]
-fn sync_parent(path: &Path) -> Result<()> {
-    let dir = path
-        .parent()
-        .filter(|dir| !dir.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    fs::File::open(dir)
-        .and_then(|dir| dir.sync_all())
-        .map_err(io(dir))
-}
-
-#[cfg(not(unix))]
-fn sync_parent(_: &Path) -> Result<()> {
-    Ok(())
-}
-
-struct TempFile(PathBuf);
-
-impl TempFile {
-    fn create(path: PathBuf) -> std::io::Result<(Self, fs::File)> {
-        let mut opts = OpenOptions::new();
-        opts.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
-        }
-        let file = opts.open(&path)?;
-        Ok((Self(path), file))
-    }
-
-    fn write(dest: &Path, bytes: &[u8]) -> Result<Self> {
-        let mut nonce = [0u8; 16];
-        getrandom::fill(&mut nonce).map_err(failed)?;
-        let path = dest.with_file_name(format!(".weavon-{:032x}.tmp", u128::from_ne_bytes(nonce)));
-        let (temp, mut file) = Self::create(path).map_err(io(dest))?;
-        file.write_all(bytes).map_err(io(dest))?;
-        file.sync_all().map_err(io(dest))?;
-        Ok(temp)
-    }
-
-    fn lock(input: &Path) -> Result<Self> {
-        let mut name = OsString::from(".");
-        name.push(input.file_name().ok_or_else(usage)?);
-        name.push(".weavon.lock");
-        let path = input.with_file_name(name);
-        match Self::create(path.clone()) {
-            Ok((lock, _)) => Ok(lock),
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => Err(failed(weavon::ast::join_text!(
-                "Another in-place edit of ",
-                input.display(),
-                " is running. If no edit runs, delete ",
-                path.display(),
-                "."
-            ))),
-            Err(e) => Err(io(&path)(e)),
-        }
-    }
-}
-
-impl Drop for TempFile {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
-    }
 }

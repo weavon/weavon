@@ -13,6 +13,7 @@ mod office_fonts;
 mod output;
 mod pdf_output;
 mod pipeline;
+mod plugin;
 #[cfg(test)]
 mod resource_tests;
 mod resources;
@@ -47,9 +48,9 @@ pub(crate) use weavon::formats::is_http_url;
 use std::io::{BufWriter, IsTerminal, Write as _};
 use std::path::Path;
 
+use crate::envelope::{Facts, scan_reads};
 use weavon::ast::{Block, Inline, MetaValue, Pandoc};
 use weavon::error::io_error;
-use weavon::shield::EnvelopeMeta;
 use weavon::{
     Context, Error, Extension, FormatId, HighlightMethod, LogMessage, Output, ProgressEvent,
     ReaderOptions, Result, Stage, Verbosity, WrapOption, WriterOptions, formats,
@@ -440,7 +441,7 @@ struct Captures<'a> {
     /// names of the formats. `None` turns the loss analysis off.
     loss: Option<&'a mut LossCapture>,
     shared: Option<&'a mut pipeline::SharedRead>,
-    envelope_meta: Option<&'a mut Option<EnvelopeMeta>>,
+    envelope_facts: Option<&'a mut Option<Facts>>,
 }
 
 /// The loss events that [`convert`] finds before the writer runs.
@@ -517,13 +518,13 @@ pub(crate) fn run_with(
     }
     let mut loss = LossCapture::default();
     let mut single = pipeline::SharedRead::single(&context);
-    let mut envelope_meta = None;
+    let mut envelope_facts = None;
     let captures = Captures {
         preloaded,
         doc: capture,
         loss: loss_format.map(|_| &mut loss),
         shared: rule.is_some().then_some(&mut single),
-        envelope_meta: settings.native.envelope.then_some(&mut envelope_meta),
+        envelope_facts: settings.native.envelope.then_some(&mut envelope_facts),
     };
     let convert = |context: &mut Context| {
         if settings.native.outputs.is_empty() {
@@ -546,7 +547,7 @@ pub(crate) fn run_with(
                 &data_dir,
                 context,
                 process_exits,
-                captures.envelope_meta,
+                captures.envelope_facts,
             )
         }
     };
@@ -576,7 +577,7 @@ pub(crate) fn run_with(
         Ok(Converted::Streamed) => Ok(()),
         Ok(converted) => {
             let enveloped = if settings.native.envelope {
-                output::envelope(converted, envelope_meta, &inputs)
+                output::envelope(converted, envelope_facts, &inputs)
             } else {
                 Ok(converted)
             };
@@ -595,12 +596,12 @@ pub(crate) fn run_with(
             {
                 // Missing glyphs in the embedded PDF engine must never be
                 // silent, even in Pandoc-compat mode.
-                let missing: Vec<_> = context
-                    .diagnostics()
-                    .iter()
-                    .filter(|d| d.code == "W_PDF_GLYPH_MISSING")
-                    .cloned()
-                    .collect();
+                let mut missing = Vec::new();
+                for diagnostic in context.diagnostics() {
+                    if diagnostic.code == "W_PDF_GLYPH_MISSING" {
+                        missing.push(diagnostic.clone());
+                    }
+                }
                 if !missing.is_empty() {
                     let text = weavon::render_terminal(
                         &missing,
@@ -648,6 +649,10 @@ pub(crate) fn run_with(
     }
 }
 
+fn texts(items: &[String]) -> Vec<weavon::Text> {
+    items.iter().map(|item| item.as_str().into_text()).collect()
+}
+
 fn new_context(
     settings: &Settings,
     inputs: &[String],
@@ -670,13 +675,10 @@ fn new_context(
     context.limits.max_nesting_depth = crate::CLI_MAX_NESTING_DEPTH;
     context.state.verbosity = settings.verbosity;
     context.state.trace = settings.trace;
-    context.state.input_files = inputs.iter().map(|s| s.as_str().into_text()).collect();
+    context.state.input_files = texts(inputs);
     context.state.output_file = settings.output_file.as_deref().map(Into::into);
     context.state.user_data_dir = Some(data_dir.into_text());
-    context.state.data_dirs = crate::pandoc_data_dirs()
-        .into_iter()
-        .map(Into::into)
-        .collect();
+    context.state.data_dirs = texts(&crate::pandoc_data_dirs());
     context.state.resource_path = settings
         .resource_path
         .iter()
@@ -812,7 +814,7 @@ pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
 
 const MAX_LINKS: u8 = 40;
 
-fn real_path(path: &Path, resolve_links: bool) -> std::path::PathBuf {
+pub(crate) fn real_path(path: &Path, resolve_links: bool) -> std::path::PathBuf {
     follow_links(path, &mut if resolve_links { MAX_LINKS } else { 0 })
 }
 

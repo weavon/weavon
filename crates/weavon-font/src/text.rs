@@ -6,6 +6,7 @@ use weavon_ast::slicing::SliceExt as _;
 use unicode_bidi::{BidiInfo, Level};
 
 use crate::bidi::Data;
+use crate::line_break::line_breaks;
 
 /// The direction of a run of text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -243,9 +244,8 @@ pub fn line_break_opportunities_with(
     strictness: LineBreakStrictness,
     word_break: WordBreak,
 ) -> Vec<BreakOpportunity> {
-    let mut out: Vec<BreakOpportunity> = unicode_linebreak::linebreaks(text)
-        .filter_map(|(offset, kind)| {
-            let mandatory = kind == unicode_linebreak::BreakOpportunity::Mandatory;
+    let mut out: Vec<BreakOpportunity> = line_breaks(text)
+        .filter_map(|BreakOpportunity { offset, mandatory }| {
             if !mandatory {
                 let next = text.get(offset..).and_then(|s| s.chars().next());
                 let prev = text.get(..offset).and_then(|s| s.chars().next_back());

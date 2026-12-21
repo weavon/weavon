@@ -19,6 +19,7 @@ use weavon::{
 use weavon_archive::media::base64_decode;
 use weavon_core::FormatId;
 
+use super::lock::{Busy, retry};
 use super::tools::{Out, ToolError};
 use super::{Args, McpServer, binary_input, too_large};
 use crate::rpc::quote as q;
@@ -123,12 +124,23 @@ impl McpServer {
     }
 
     pub(super) fn read_file(&self, path: &str, cx: &mut Context) -> Result<Vec<u8>, ToolError> {
+        retry(cx, |cx, busy| self.try_read_file(path, cx, busy))
+    }
+
+    pub(super) fn try_read_file(
+        &self,
+        path: &str,
+        cx: &mut Context,
+        busy: &mut Busy,
+    ) -> Result<Vec<u8>, ToolError> {
         let full = self.full_path(path)?;
         let limit = cx.limits.max_input_size;
         let max_input = usize::try_from(limit).unwrap_or(usize::MAX);
-        cx.host()
-            .read_file_limited(&full, max_input)
-            .map_err(|error| io_error(path, error.kind(), limit))
+        let read = cx.host().read_file_limited(&full, max_input);
+        read.map_err(|error| {
+            busy.note_host(&error, &full, cx);
+            io_error(path, error.kind(), limit)
+        })
     }
 
     fn options(&self, a: Args<'_>, to: &str) -> PipelineOptions {
@@ -554,7 +566,36 @@ fn cite_keys(doc: &Pandoc) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mcp::{McpConfig, call};
+    use crate::mcp::{McpConfig, call, temp_root};
+
+    #[test]
+    fn a_path_outside_the_root_gets_one_attempt() {
+        let dir = temp_root("read-outside");
+        let root = dir.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(dir.join("outside.md"), "Terms").unwrap();
+        let outside = dir.join("outside.md").to_string_lossy().into_owned();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("../outside.md", root.join("link.md")).unwrap();
+        let link = cfg!(unix).then_some("link.md");
+        let server = McpServer::new(McpConfig {
+            root: Some(root),
+            ..McpConfig::default()
+        })
+        .unwrap();
+        let mut cx = server.context(None, crate::mcp::tools::find("read").unwrap());
+        for path in ["../outside.md", &outside].into_iter().chain(link) {
+            let mut attempts = 0;
+            let refused = retry(&mut cx, |cx, busy| {
+                attempts += 1;
+                server.try_read_file(path, cx, busy)
+            });
+            let refused = format!("{refused:?}");
+            assert!(refused.contains("permission denied"), "{path}: {refused}");
+            assert_eq!(attempts, 1, "{path}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn runs_tools_in_sandbox_mode() {

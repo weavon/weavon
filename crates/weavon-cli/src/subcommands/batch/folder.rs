@@ -13,7 +13,7 @@ use crate::CliResult;
 /// An input that does not exist, or no input, gives [`Error::Option`]. A
 /// failed file does not give an error: it gives exit code 1.
 pub fn run_conversion_batch(settings: Settings, inputs: Vec<String>) -> Result<i32> {
-    run_conversion_batch_inner(settings, inputs, false, false).map_err(Into::into)
+    run_conversion_batch_inner(settings, inputs, false, false, None).map_err(Into::into)
 }
 
 pub(super) fn run_conversion_batch_inner(
@@ -21,6 +21,7 @@ pub(super) fn run_conversion_batch_inner(
     inputs: Vec<String>,
     clean_output: bool,
     force: bool,
+    project_root: Option<PathBuf>,
 ) -> CliResult<i32> {
     let json = settings.native.json;
     refuse_single_output_options(&settings)?;
@@ -130,6 +131,7 @@ pub(super) fn run_conversion_batch_inner(
                 outputs.at(index),
                 &approved_output_root,
                 &allowed_asset_roots,
+                project_root.as_deref(),
                 &reservations,
                 &cache,
                 optimizer.as_deref(),
@@ -344,6 +346,7 @@ fn convert_one(
     output: &str,
     approved_output_root: &Path,
     allowed_asset_roots: &[PathBuf],
+    project_root: Option<&Path>,
     reservations: &Mutex<OutputPlanner>,
     cache: &Arc<BatchCache>,
     optimizer: Option<&AssetOptimizer>,
@@ -370,7 +373,28 @@ fn convert_one(
     let html_output = is_html_target(target_format);
     let copy_local_assets =
         html_output && optimizer.is_none() && !settings.sandbox && !settings.embed_resources;
+    let css_key = metadata_css_key(target_format)
+        .or(settings.embed_resources.then_some("css"))
+        .filter(|css_key| {
+            !settings.sandbox
+                && settings.css.is_empty()
+                && !settings.metadata.iter().any(|(key, _)| key == css_key)
+        });
     let mut post_hook = |doc: &mut Pandoc, ctx: &mut Context| -> Result<()> {
+        if let (Some(key), Some(root)) = (css_key, project_root) {
+            let folders = &ctx.state.resource_path;
+            check_metadata_css(&mut doc.meta, key, folders, root, allowed_asset_roots)?;
+        }
+        if let Some(root) = project_root
+            && !settings.sandbox
+            && !formats::is_lua_script(to)
+        {
+            let mut roots = vec![root];
+            roots.extend(allowed_asset_roots.iter().map(PathBuf::as_path));
+            let policy = writer_read_policy(settings, &roots, ctx);
+            let host = CachedHost::new(ScopedNativeHost::new(), Arc::clone(cache));
+            ctx.replace_host(Box::new(host.with_read_policy(policy)));
+        }
         if html_output {
             rewrite_folder_markdown_links(doc);
         }
@@ -389,7 +413,7 @@ fn convert_one(
         Ok(())
     };
     let post_process: Option<crate::convert::PostProcessHook<'_>> =
-        if optimizer.is_some() || html_output {
+        if optimizer.is_some() || html_output || project_root.is_some() {
             Some(&mut post_hook)
         } else {
             None

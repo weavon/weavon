@@ -31,9 +31,9 @@ use super::{FetchRequest, FetchResponse};
 
 mod curl;
 
-pub(crate) use curl::curl_fetch_once;
 #[cfg(test)]
-pub(crate) use curl::{curl_arguments_for_test, curl_fetch_once_with};
+pub(crate) use curl::{curl_arguments_for_test, curl_fetch_once, curl_fetch_once_with};
+pub(crate) use curl::{native_fetch, native_fetch_stream};
 
 /// The network addresses that a fetch can reach.
 ///

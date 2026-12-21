@@ -320,11 +320,12 @@ pub fn inspect(request: &[u8]) -> WasmOutput {
     }))
 }
 
-/// Returns the text of the document, or of one block, as JSON.
+/// Returns the text of the document, or of the part at `address`, as JSON.
 ///
 /// The request fields are the fields of [`inspect`], `address` (for example
-/// `b2` or `notes.md#b2`, default the whole document), `tokens` (default
-/// 4000) and `envelope` (put the text in an untrusted-content envelope).
+/// `b2`, `notes.md#h4.2`, `p14/b3` or `Summary/A1:C4`, default the whole
+/// document), `tokens` (default 4000) and `envelope` (put the text in an
+/// untrusted-content envelope).
 pub fn extract(request: &[u8]) -> WasmOutput {
     finish(parse(request).and_then(|request: ExtractRequest| {
         let mut context = sandboxed_context(CompatMode::Native, None);

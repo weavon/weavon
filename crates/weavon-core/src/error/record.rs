@@ -66,6 +66,8 @@ impl Error {
             (Self::Io(_), "permission") => "E_PERMISSION",
             (Self::Option(_), "address") => "E_ADDRESS",
             (Self::App(_), "ocr") => "E_OCR_PACK_MISSING",
+            (Self::App(_), "ocr-refused") => "E_OCR_PACK_REFUSED",
+            (Self::App(_), "ocr-failed") => "E_OCR_FAILED",
             (Self::App(_), "tool") => "E_TOOL_MISSING",
             _ => return None,
         };
@@ -105,6 +107,16 @@ impl Error {
     /// The scan needs an OCR model.
     pub fn ocr_pack_missing() -> Self {
         Self::App("\0ocr\0\0\0The scan needs an OCR model.".into())
+    }
+
+    /// The installed OCR pack does not pass its checks.
+    pub fn ocr_pack_refused(message: &str) -> Self {
+        Self::App(format!("\0ocr-refused\0\0\0{message}").into())
+    }
+
+    /// The OCR program did not give the text of a page.
+    pub fn ocr_failed(message: &str) -> Self {
+        Self::App(format!("\0ocr-failed\0\0\0{message}").into())
     }
 
     /// The command needs an external program.

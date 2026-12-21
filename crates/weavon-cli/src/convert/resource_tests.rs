@@ -381,6 +381,7 @@ fn the_citation_filter_reads_its_files_under_the_sandbox() {
             &settings,
             &ReaderOptions::default(),
             "markdown",
+            None,
             &mut context,
         )
         .unwrap();

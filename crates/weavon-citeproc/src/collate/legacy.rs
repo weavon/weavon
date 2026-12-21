@@ -11,6 +11,18 @@ pub(crate) struct Entry {
     pub(crate) weights: Vec<(u16, u16, u8)>,
 }
 
+impl Legacy {
+    pub(crate) fn full_decomposition(&self, cp: u32) -> Vec<u32> {
+        match self.decompositions.iter().find(|&&(from, _)| from == cp) {
+            Some((_, parts)) => parts
+                .iter()
+                .flat_map(|&part| self.full_decomposition(part))
+                .collect(),
+            None => vec![cp],
+        }
+    }
+}
+
 struct Reader<'a>(&'a [u8]);
 
 impl Reader<'_> {

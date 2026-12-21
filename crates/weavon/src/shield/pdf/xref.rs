@@ -1,8 +1,8 @@
 use std::collections::HashMap;
-use weavon_ast::{SortCold as _, slicing::SliceExt as _};
+use weavon_ast::slicing::SliceExt as _;
 
 use super::lex::{Dict, Lexer, Object, Token, is_white, whole};
-use super::{CommentLines, Document, Outside, Revision, find_from};
+use super::{CommentLines, Document, Message, Revision, find_from, note, sorted};
 use crate::shield::{Sink, Site};
 
 const MAX_SECTIONS: usize = 64;
@@ -20,7 +20,7 @@ pub(super) struct Table {
     entries: Vec<Entry>,
     found: bool,
     corrupt: bool,
-    startxref_at: usize,
+    startxref_end: usize,
 }
 
 impl Table {
@@ -39,13 +39,50 @@ impl Table {
     }
 }
 
+pub(super) struct KeywordSearch<'r> {
+    bytes: &'r [u8],
+    objects: std::iter::Peekable<std::slice::Iter<'r, (usize, usize)>>,
+    lines: CommentLines,
+    at: usize,
+}
+
+impl<'r> KeywordSearch<'r> {
+    pub(super) fn new(bytes: &'r [u8], objects: &'r [(usize, usize)], at: usize) -> Self {
+        KeywordSearch {
+            bytes,
+            objects: objects.iter().peekable(),
+            lines: CommentLines::default(),
+            at,
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn end_of_next(&mut self, keyword: &[u8]) -> Option<usize> {
+        loop {
+            let offset = find_from(self.bytes, self.at, keyword)?;
+            self.at = offset + keyword.len();
+            while let Some(&(_, end)) = self.objects.next_if(|&&(_, end)| end <= offset) {
+                self.lines.skip_to(end);
+            }
+            let in_object = self
+                .objects
+                .peek()
+                .is_some_and(|&&(start, _)| start <= offset);
+            if !in_object && !self.lines.contains(self.bytes, offset) {
+                return Some(self.at);
+            }
+        }
+    }
+}
+
+#[inline(never)]
 pub(super) fn parse(document: &Document<'_>, sink: &mut Sink<'_>) -> Table {
     let mut table = Table::default();
-    let Some((startxref_at, start)) = last_startxref(document) else {
+    let Some((startxref_end, start)) = last_startxref(document) else {
         return table;
     };
     table.found = true;
-    table.startxref_at = startxref_at;
+    table.startxref_end = startxref_end;
     let mut stack = vec![start];
     let mut visited: Vec<usize> = Vec::new();
     let max_entries = sink.options.limits.max_archive_entries;
@@ -66,23 +103,14 @@ pub(super) fn parse(document: &Document<'_>, sink: &mut Sink<'_>) -> Table {
 }
 
 fn last_startxref(document: &Document<'_>) -> Option<(usize, usize)> {
-    let mut at = 0;
     let mut last = None;
-    let mut outside = Outside {
-        objects: document.ranges.iter().peekable(),
-        lines: CommentLines::default(),
-    };
-    while let Some(found) = find_from(document.bytes, at, b"startxref") {
-        at = found + 9;
-        if !outside.contains(document.bytes, found) {
-            continue;
-        }
+    let mut search = KeywordSearch::new(document.bytes, &document.ranges, 0);
+    while let Some(at) = search.end_of_next(b"startxref") {
         let mut lexer = Lexer::new(document.bytes, at, 4);
-        if let Some(Token::Object(Object::Number(value))) = lexer.token()
-            && let Some(offset) = whole(value)
+        if let Some(offset) = lexer.next_number()
             && offset < document.bytes.len()
         {
-            last = Some((found, offset));
+            last = Some((at, offset));
         }
     }
     last
@@ -125,12 +153,9 @@ fn read_table(
         match lexer.token() {
             Some(Token::Keyword("trailer")) => break,
             Some(Token::Object(Object::Number(first))) => {
-                let Some(Token::Object(Object::Number(count))) = lexer.token() else {
-                    return false;
-                };
                 let (Some(first), Some(count)) = (
                     whole(first).and_then(|n| u32::try_from(n).ok()),
-                    whole(count),
+                    lexer.next_float().and_then(whole),
                 ) else {
                     return false;
                 };
@@ -139,11 +164,8 @@ fn read_table(
                 }
                 seen += count;
                 for index in 0..count {
-                    let (
-                        Some(Token::Object(Object::Number(entry_offset))),
-                        Some(Token::Object(Object::Number(_))),
-                        Some(Token::Keyword(flag)),
-                    ) = (lexer.token(), lexer.token(), lexer.token())
+                    let (Some(entry_offset), Some(_), Some(Token::Keyword(flag))) =
+                        (lexer.next_float(), lexer.next_float(), lexer.token())
                     else {
                         return false;
                     };
@@ -174,15 +196,10 @@ fn read_table(
     true
 }
 
-fn object_number(lexer: &mut Lexer<'_>) -> Option<f64> {
-    match (lexer.token(), lexer.token(), lexer.token()) {
-        (
-            Some(Token::Object(Object::Number(number))),
-            Some(Token::Object(Object::Number(_))),
-            Some(Token::Keyword("obj")),
-        ) => Some(number),
-        _ => None,
-    }
+fn object_number(lexer: &mut Lexer<'_>) -> Option<usize> {
+    let first = lexer.next_number()?;
+    lexer.next_number()?;
+    (lexer.next_word() == b"obj").then_some(first)
 }
 
 fn read_stream(
@@ -208,17 +225,11 @@ fn read_stream(
     }
     push_followups(document, dict, stack);
 
-    let Some(widths) = document.value(dict, "W").and_then(Object::array) else {
+    let number = |object: &Object| document.resolve(object).number().and_then(whole);
+    let [w0, w1, w2] = document.array(dict, "W") else {
         return false;
     };
-    if widths.len() != 3 {
-        return false;
-    }
-    let (Some(w0), Some(w1), Some(w2)) = (
-        document.resolve(&widths[0]).number().and_then(whole),
-        document.resolve(&widths[1]).number().and_then(whole),
-        document.resolve(&widths[2]).number().and_then(whole),
-    ) else {
+    let (Some(w0), Some(w1), Some(w2)) = (number(w0), number(w1), number(w2)) else {
         return false;
     };
     let row_len = w0.saturating_add(w1).saturating_add(w2);
@@ -230,10 +241,7 @@ fn read_stream(
     match document.value(dict, "Index").and_then(Object::array) {
         Some(items) => {
             for [first, count] in items.as_chunks::<2>().0 {
-                if let (Some(first), Some(count)) = (
-                    document.resolve(first).number().and_then(whole),
-                    document.resolve(count).number().and_then(whole),
-                ) {
+                if let (Some(first), Some(count)) = (number(first), number(count)) {
                     ranges.push((first, count));
                 }
             }
@@ -300,6 +308,7 @@ fn read_be(bytes: &[u8]) -> u64 {
         .fold(0u64, |acc, &byte| (acc << 8) | u64::from(byte))
 }
 
+#[inline(never)]
 pub(super) fn apply(document: &mut Document<'_>, sink: &mut Sink<'_>, direct_replacements: usize) {
     let table = parse(document, sink);
     if !table.found {
@@ -310,48 +319,49 @@ pub(super) fn apply(document: &mut Document<'_>, sink: &mut Sink<'_>, direct_rep
             .iter()
             .any(|&index| matches!(document.revisions.at(index).object, Object::Dict(_)));
         if ambiguous_dict {
-            sink.note(
-                &Site::default(),
-                crate::shield::Message::AmbiguousDictionary,
-            );
+            note(sink, Message::AmbiguousDictionary);
         }
         return;
     }
-    let mut by_offset: HashMap<usize, usize> = document
-        .revisions
-        .iter()
-        .enumerate()
-        .filter(|(_, rev)| rev.source_stm.is_none())
-        .map(|(index, rev)| (rev.offset, index))
-        .collect();
+    let mut by_offset = HashMap::new();
+    for (index, revision) in document.revisions.iter().enumerate() {
+        if revision.source_stm.is_none() {
+            by_offset.insert(revision.offset, index);
+        }
+    }
     let max_objects = sink.options.limits.max_archive_entries;
-    let mut pairs: Vec<(usize, usize)> = table.index.iter().map(|(&n, &i)| (n, i)).collect();
-    pairs.sort_cold();
-    for (number, entry_idx) in pairs {
+    for (number, entry_idx) in sorted(&table.index) {
         let Entry::Offset(off) = table.entries.copy_at(entry_idx) else {
             continue;
         };
         let already = by_offset
             .get(&off)
             .is_some_and(|&idx| document.revisions.at(idx).number as usize == number);
-        if already || document.revisions.len() >= max_objects {
+        if already {
             continue;
         }
-        let mut lexer = Lexer::new(document.bytes, off, document.max_depth);
-        if object_number(&mut lexer).and_then(whole) == Some(number)
-            && let Ok(num_u32) = u32::try_from(number)
-            && let Some(object) = lexer.object()
-        {
-            document.too_deep |= lexer.too_deep;
-            let idx = document.revisions.len();
-            document.revisions.push(Revision {
-                number: num_u32,
-                offset: off,
-                source_stm: None,
-                object,
-            });
-            by_offset.insert(off, idx);
+        if document.room.full {
+            break;
         }
+        let mut lexer = document.room.lexer(document.bytes, off, document.max_depth);
+        let object = (object_number(&mut lexer) == Some(number))
+            .then(|| lexer.object())
+            .flatten();
+        document.room.settle_read(&lexer, off);
+        let (Ok(num_u32), Some(object)) = (u32::try_from(number), object) else {
+            continue;
+        };
+        if document.revisions.len() >= max_objects {
+            document.room.full = true;
+            break;
+        }
+        by_offset.insert(off, document.revisions.len());
+        document.revisions.push(Revision {
+            number: num_u32,
+            offset: off,
+            source_stm: None,
+            object,
+        });
     }
     document.current.clear();
     document.older.clear();
@@ -368,9 +378,9 @@ pub(super) fn apply(document: &mut Document<'_>, sink: &mut Sink<'_>, direct_rep
         }
     }
     // A later update can have a trailer but no cross-reference table.
-    if has_trailer_after(document, table.startxref_at) {
+    if has_trailer_after(document, table.startxref_end) {
         for (index, revision) in document.revisions.iter().enumerate() {
-            if revision.offset > table.startxref_at {
+            if revision.offset >= table.startxref_end {
                 document.current.insert(revision.number as usize, index);
             }
         }
@@ -382,25 +392,17 @@ pub(super) fn apply(document: &mut Document<'_>, sink: &mut Sink<'_>, direct_rep
     }
     document.order_objects();
     if table.corrupt && !document.older.is_empty() {
-        sink.note(&Site::default(), crate::shield::Message::CorruptXref);
+        note(sink, Message::CorruptXref);
     }
 }
 
 fn has_trailer_after(document: &Document<'_>, after: usize) -> bool {
-    let mut at = after;
-    let mut outside = Outside {
-        objects: document.ranges.iter().peekable(),
-        lines: CommentLines::default(),
-    };
-    while let Some(found) = find_from(document.bytes, at, b"trailer") {
-        at = found + 7;
-        if outside.contains(document.bytes, found) {
-            return true;
-        }
-    }
-    false
+    KeywordSearch::new(document.bytes, &document.ranges, after)
+        .end_of_next(b"trailer")
+        .is_some()
 }
 
+#[inline(never)]
 pub(super) fn trailing_gaps(
     document: &Document<'_>,
     archive: Option<std::ops::Range<usize>>,

@@ -40,6 +40,24 @@ class ParityTest(unittest.TestCase):
                 for member, result in actual.items():
                     self.assertEqual(result, expected[member], f"{fixture} {member} {RECORD_HINT}")
 
+    def test_each_address_gives_the_result_of_the_rust_program(self) -> None:
+        text = (PARITY / "expected" / "addresses.json").read_text("utf-8")
+        table = json.loads(text.replace("weavon-VERSION/", f"weavon-{weavon.version()}/"))
+        for fixture, expected in table.items():
+            source = f"addresses/{fixture}"
+            data = (PARITY / source).read_bytes()
+            with self.subTest(fixture):
+                self.assertEqual(weavon.inspect(data, source_name=source), expected["inspect"], RECORD_HINT)
+            for address, result in expected["read"].items():
+                with self.subTest(fixture, address=address):
+                    if "error" in result:
+                        with self.assertRaises(weavon.WeavonInvalidArgError) as refused:
+                            weavon.extract(data, address=address, source_name=source)
+                        self.assertEqual(str(refused.exception), result["error"], RECORD_HINT)
+                    else:
+                        actual = weavon.extract(data, address=address, source_name=source)
+                        self.assertEqual(actual, result, RECORD_HINT)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1208,6 +1208,57 @@ fn chunk_rejects_a_zero_limit_and_a_large_overlap() {
 }
 
 #[test]
+fn extract_of_chunks_rejects_a_zero_limit_and_a_large_overlap() {
+    let work = Work::new("extract-chunk-options");
+    for (args, message) in [
+        (
+            &["extract", "-", "--format", "chunks", "--max-tokens=0"][..],
+            "weavon extract: --max-tokens must be 1 or more.",
+        ),
+        (
+            &[
+                "extract",
+                "-",
+                "--format=chunks",
+                "--max-tokens=10",
+                "--overlap=10",
+            ],
+            "weavon extract: --overlap (10) must be less than --max-tokens (10).",
+        ),
+        (
+            &[
+                "extract",
+                "-",
+                "--overlap=20",
+                "--max-tokens=10",
+                "-t",
+                "chunks",
+            ],
+            "weavon extract: --overlap (20) must be less than --max-tokens (10).",
+        ),
+    ] {
+        let run = work.run(args, "Some text.\n");
+        assert_eq!(run.code, 6, "{args:?}: {}", run.stderr);
+        assert!(run.stdout.is_empty(), "{args:?}: {}", run.stdout);
+        assert!(run.stderr.contains(message), "{args:?}: {}", run.stderr);
+    }
+    for args in [
+        &[
+            "extract",
+            "-",
+            "--format=chunks",
+            "--max-tokens=10",
+            "--overlap=4",
+        ][..],
+        &["extract", "-", "--format=chunks", "--max-tokens=10"],
+        &["extract", "-", "--format=markdown", "--max-tokens=0"],
+    ] {
+        let run = work.run(args, "Some text.\n");
+        assert_eq!(run.code, 0, "{args:?}: {}", run.stderr);
+    }
+}
+
+#[test]
 fn machine_diagnostics_keep_standard_error_one_document() {
     let work = Work::new("machine-diagnostics");
     let json = |run: &Run| -> serde_json::Value {

@@ -514,7 +514,12 @@ fn a_stamp_refuses_a_value_that_is_not_finite_or_out_of_range() {
         y: 0.0,
     };
     cases.push(stamp);
-    for size in [0.0, -1.0, f64::NAN] {
+    for (x, y) in [(1e300, 0.0), (0.0, -14_401.0)] {
+        let mut stamp = text_stamp("x", 10.0);
+        stamp.placement = Placement::At { x, y };
+        cases.push(stamp);
+    }
+    for size in [0.0, -1.0, f64::NAN, 1e-300, 14_401.0, 1e300] {
         cases.push(text_stamp("x", size));
     }
     cases.push(text_stamp("", 10.0));
@@ -542,11 +547,13 @@ fn a_stamp_refuses_a_value_that_is_not_finite_or_out_of_range() {
         height: 1,
         pixels: vec![0],
     };
-    cases.push(Stamp::new(StampContent::Image(ImageStamp::new(
-        gray,
-        f64::NAN,
-        1.0,
-    ))));
+    for width in [f64::NAN, 1e300] {
+        cases.push(Stamp::new(StampContent::Image(ImageStamp::new(
+            gray.clone(),
+            width,
+            1.0,
+        ))));
+    }
     for stamp in &cases {
         let error = stamp_error(&base, stamp);
         assert!(
@@ -554,6 +561,32 @@ fn a_stamp_refuses_a_value_that_is_not_finite_or_out_of_range() {
             "{stamp:?}: {error:?}"
         );
     }
+}
+
+#[test]
+fn a_stamp_writes_no_number_outside_the_pdf_real_range() {
+    let mut wide = text_stamp("x", 14_400.0);
+    wide.placement = Placement::At {
+        x: -14_400.0,
+        y: 14_400.0,
+    };
+    let contents = page_streams(&stamped(&three_pages(), &all(), &wide)).concat();
+    assert!(
+        contents
+            .iter()
+            .any(|stream| { String::from_utf8_lossy(stream).contains("14400 Tf") })
+    );
+    let far = one_page(
+        &format!(
+            "<</Type /Page /Parent 2 0 R /MediaBox [0 0 1{:0>300} 10]>>",
+            0
+        ),
+        &[],
+    );
+    assert!(matches!(
+        stamp_error(&far, &text_stamp("x", 10.0)),
+        CosError::Invalid(_)
+    ));
 }
 
 #[test]

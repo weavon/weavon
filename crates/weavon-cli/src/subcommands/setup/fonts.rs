@@ -1,5 +1,7 @@
 //! The font packs of `weavon setup --fonts`.
 
+use std::io::Read;
+
 use super::*;
 use crate::CliResult;
 use weavon::shared::IntoText;
@@ -98,7 +100,7 @@ pub(super) fn is_list(spec: &str) -> bool {
 /// digest of `pack`. A symbolic link, a FIFO or a file that is too large is
 /// not installed.
 pub(super) fn is_installed(pack: &FontPackSpec, path: &Path) -> bool {
-    read_bounded_regular_file(path, MAX_FONT_PACK_BYTES)
+    weavon::read_regular_nofollow_file(path, Some(MAX_FONT_PACK_BYTES as usize))
         .is_ok_and(|bytes| sha256_hex(&bytes) == pack.sha256)
 }
 
@@ -236,82 +238,106 @@ fn is_github_asset_url(url: &str) -> bool {
     })
 }
 
-/// Downloads a pack file with one request to its pinned URL. The request
-/// follows no redirect, so a server or a proxy cannot send it to another
-/// host. The one exception is a `github.com` URL, whose redirect to the
-/// release file host of GitHub gets one more request. The SHA-256 check of
-/// the caller makes the content safe. The fetch uses
-/// [`AddressPolicy::Any`], so `curl` uses the proxy of `HTTPS_PROXY` or
-/// `ALL_PROXY` and accepts the addresses of a fake-IP DNS proxy, for
-/// example `198.18.0.0/15`.
-fn download_pack(pack: &FontPackSpec, host: &mut dyn Host) -> CliResult<Vec<u8>> {
+pub(super) fn download(
+    url: &str,
+    what: &str,
+    max_bytes: u64,
+    host: &mut dyn Host,
+) -> Result<Vec<u8>> {
     let http_error = |message: String| Error::Http {
-        url: pack.url.into_text(),
+        url: url.into_text(),
+        message: message.into_text(),
+    };
+    let body = open_download(url, what, max_bytes, host)?;
+    let mut bytes = Vec::new();
+    body.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|error| {
+            error
+                .downcast::<Error>()
+                .unwrap_or_else(|error| http_error(error.to_string()))
+        })?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(http_error(weavon::ast::join_text!(
+            "the response exceeds ",
+            max_bytes,
+            " bytes"
+        )));
+    }
+    Ok(bytes)
+}
+
+/// Starts the download of a file with one request to `url`, and gives its
+/// content as a stream of at most `max_bytes` bytes. The request follows no
+/// redirect, so a server or a proxy cannot send it to another host. The one
+/// exception is a `github.com` URL, whose redirect to the release file host
+/// of GitHub gets one more request. The fetch uses [`AddressPolicy::Any`],
+/// so `curl` uses the proxy of `HTTPS_PROXY` or `ALL_PROXY` and accepts the
+/// addresses of a fake-IP DNS proxy, for example `198.18.0.0/15`.
+pub(super) fn open_download(
+    url: &str,
+    what: &str,
+    max_bytes: u64,
+    host: &mut dyn Host,
+) -> Result<Box<dyn Read>> {
+    let http_error = |message: String| Error::Http {
+        url: url.into_text(),
         message: message.into_text(),
     };
     if !host.supports_single_hop_fetch() {
         return Err(http_error(weavon::ast::join_text!(
-            "cannot download font pack '",
-            pack.id,
-            "' without following redirects"
-        ))
-        .into());
+            "cannot download ",
+            what,
+            " without following redirects"
+        )));
     }
     let fetch = |host: &mut dyn Host, url: &str| {
         let request = FetchRequest {
-            max_bytes: MAX_FONT_PACK_BYTES,
+            max_bytes,
             addresses: AddressPolicy::Any,
             ..FetchRequest::new(url, &[])
-        }
-        .no_redirects();
-        host.fetch(&request)
+        };
+        host.fetch_stream(&request)
     };
-    let mut response = fetch(host, pack.url)?;
+    let (mut response, mut body) = fetch(host, url)?;
     if (300..400).contains(&response.status)
-        && pack.url.starts_with("https://github.com/")
+        && url.starts_with("https://github.com/")
         && let Some(target) = response
             .location
             .as_deref()
             .filter(|target| is_github_asset_url(target))
             .map(str::to_owned)
     {
-        response = fetch(host, &target)?;
+        (response, body) = fetch(host, &target)?;
     }
     if (300..400).contains(&response.status) {
         return Err(http_error(format!(
-            "Refused HTTP {} redirect for font pack '{}' to {}",
+            "Refused HTTP {} redirect for {what} to {}",
             response.status,
-            pack.id,
             response.location.as_deref().unwrap_or("an unknown URL")
-        ))
-        .into());
+        )));
     }
     if !response.is_success() {
         return Err(http_error(weavon::ast::join_text!(
             "HTTP ",
             response.status,
-            " while downloading font pack '",
-            pack.id,
-            "'"
-        ))
-        .into());
+            " while downloading ",
+            what
+        )));
     }
-    if response.body.len() as u64 > MAX_FONT_PACK_BYTES {
-        return Err(http_error(weavon::ast::join_text!(
-            "the response exceeds ",
-            MAX_FONT_PACK_BYTES,
-            " bytes"
-        ))
-        .into());
-    }
-    Ok(response.body)
+    Ok(body)
+}
+
+fn download_pack(pack: &FontPackSpec, host: &mut dyn Host) -> Result<Vec<u8>> {
+    let what = weavon_data::concat3("font pack '", pack.id, "'");
+    download(pack.url, &what, MAX_FONT_PACK_BYTES, host)
 }
 
 /// Reads the file of `pack` from `folder` (`--from DIR`), at most
 /// [`MAX_FONT_PACK_BYTES`] bytes.
 fn read_local_pack(pack: &FontPackSpec, folder: &Path) -> CliResult<Vec<u8>> {
     let path = folder.join(pack.filename);
-    read_bounded_regular_file(&path, MAX_FONT_PACK_BYTES)
+    weavon::read_regular_nofollow_file(&path, Some(MAX_FONT_PACK_BYTES as usize))
         .map_err(|error| {
             let shown = path.display();
             let message = if error.kind() == std::io::ErrorKind::NotFound {
@@ -325,60 +351,15 @@ fn read_local_pack(pack: &FontPackSpec, folder: &Path) -> CliResult<Vec<u8>> {
                     folder.display(),
                 )
             } else {
-                format!("weavon setup --fonts {}: {shown}: {error}", pack.id)
+                format!(
+                    "weavon setup --fonts {}: {}",
+                    pack.id,
+                    at_path(&path, &error)
+                )
             };
             Error::App(message.into_text())
         })
         .map_err(Into::into)
-}
-
-/// Reads a regular file of at most `max_bytes` bytes. The function refuses a
-/// symbolic link and a file that is not regular, for example a FIFO or a
-/// device, before it reads. On Unix the open also uses `O_NOFOLLOW` and
-/// `O_NONBLOCK`, so a file that changes to a link or a FIFO after the check
-/// does not make the open follow the link or wait for a FIFO writer. The
-/// read stops after `max_bytes + 1` bytes, so a file that grows does not
-/// fill the memory.
-pub(super) fn read_bounded_regular_file(path: &Path, max_bytes: u64) -> std::io::Result<Vec<u8>> {
-    use std::io::Read as _;
-    let not_regular = || {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "not a regular file (a symbolic link, a FIFO, a device or a folder)",
-        )
-    };
-    let too_large = || {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            weavon::ast::join_text!("the file is larger than ", max_bytes, " bytes"),
-        )
-    };
-    if !std::fs::symlink_metadata(path)?.is_file() {
-        return Err(not_regular());
-    }
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use nix::fcntl::OFlag;
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.custom_flags((OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK).bits());
-    }
-    let file = options.open(path)?;
-    let metadata = file.metadata()?;
-    if !metadata.is_file() {
-        return Err(not_regular());
-    }
-    if metadata.len() > max_bytes {
-        return Err(too_large());
-    }
-    let mut body = Vec::new();
-    file.take(max_bytes.saturating_add(1))
-        .read_to_end(&mut body)?;
-    if body.len() as u64 > max_bytes {
-        return Err(too_large());
-    }
-    Ok(body)
 }
 
 /// Creates a new file at `path` that only the owner can read and write.

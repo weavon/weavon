@@ -28,7 +28,8 @@ pub(crate) fn is_invisible(c: char) -> bool {
             | '\u{061C}'
             | '\u{115F}'
             | '\u{1160}'
-            | '\u{180E}'
+            | '\u{17B4}'..='\u{17B5}'
+            | '\u{180B}'..='\u{180F}'
             | '\u{200B}'..='\u{200F}'
             | '\u{202A}'..='\u{202E}'
             | '\u{2060}'..='\u{2064}'
@@ -37,6 +38,8 @@ pub(crate) fn is_invisible(c: char) -> bool {
             | '\u{FE00}'..='\u{FE0F}'
             | '\u{FEFF}'
             | '\u{FFA0}'
+            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{1BCA0}'..='\u{1BCA3}'
             | '\u{E0000}'..='\u{E007F}'
             | '\u{E0100}'..='\u{E01EF}'
     )
@@ -49,9 +52,7 @@ pub(crate) fn has_text(text: &str) -> bool {
 const SNIPPET_CHARS: usize = 200;
 
 fn is_unsafe_in_a_terminal(c: char) -> bool {
-    c.is_control()
-        || is_invisible(c)
-        || matches!(c, '\u{2028}' | '\u{2029}' | '\u{FFF9}'..='\u{FFFB}')
+    c.is_control() || is_invisible(c) || matches!(c, '\u{2028}' | '\u{2029}')
 }
 
 fn push_escaped(out: &mut String, c: char) {
@@ -444,21 +445,19 @@ fn is_unspaced_script(c: char) -> bool {
     in_blocks(UNSPACED_SCRIPTS, c)
 }
 
+fn is_duployan(c: char) -> bool {
+    ('\u{1BC00}'..='\u{1BC9F}').contains(&c)
+}
+
 fn is_hidden_mark(c: char) -> bool {
-    matches!(
-        c,
-        '\u{200B}'..='\u{200F}'
-            | '\u{2060}'..='\u{2064}'
-            | '\u{00AD}'
-            | '\u{034F}'
-            | '\u{061C}'
-            | '\u{115F}'
-            | '\u{1160}'
-            | '\u{180E}'
-            | '\u{3164}'
-            | '\u{FEFF}'
-            | '\u{FFA0}'
-    )
+    is_invisible(c)
+        && !matches!(
+            c,
+            '\u{202A}'..='\u{202E}'
+                | '\u{2066}'..='\u{206F}'
+                | '\u{FE00}'..='\u{FE0F}'
+                | '\u{E0000}'..='\u{E01EF}'
+        )
 }
 
 fn is_hangul(c: char) -> bool {
@@ -482,6 +481,7 @@ fn mark_is_normal(chars: &[(usize, char)], index: usize, rtl: bool) -> bool {
     };
     let (before, after) = (near(-1), near(1));
     let both = |test: fn(char) -> bool| before.is_some_and(test) && after.is_some_and(test);
+    let unspaced = |c: Option<char>| c.is_some_and(is_unspaced_script);
     let letters = |deltas: [isize; 2]| {
         deltas
             .iter()
@@ -501,10 +501,15 @@ fn mark_is_normal(chars: &[(usize, char)], index: usize, rtl: bool) -> bool {
         }
         '\u{200D}' => both(is_emoji_part) || both(is_joining_script),
         '\u{200C}' => both(is_joining_script),
+        '\u{17B4}' | '\u{17B5}' | '\u{180B}'..='\u{180F}' => before.is_some_and(is_joining_script),
+        '\u{1BCA0}'..='\u{1BCA3}' => before.is_some_and(is_duployan),
+        '\u{FFF9}'..='\u{FFFB}' => unspaced(before) || unspaced(after),
         '\u{200B}' => {
-            before.is_some_and(is_unspaced_script)
-                || after.is_some_and(is_unspaced_script)
-                || before.is_some_and(|c| matches!(c, '/' | '-' | '_' | '.' | '@' | '='))
+            let letter = |delta| near(delta).is_some_and(char::is_alphabetic);
+            unspaced(before)
+                || unspaced(after)
+                || (before.is_some_and(|c| matches!(c, '/' | '-' | '_' | '.' | '@' | '='))
+                    && (!letter(-2) || letter(-3)))
         }
         _ => false,
     }

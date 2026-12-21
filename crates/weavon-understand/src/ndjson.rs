@@ -42,7 +42,7 @@ const SCHEMA_VERSION: u64 = 1;
 /// A page record ends with `blocks`, the number of block records that
 /// follow it. A block record ends with these fields:
 ///
-/// - `element_type`: `heading`, `paragraph`, `bullet_list`,
+/// - `element_type`: `heading`, `paragraph`, `equation`, `bullet_list`,
 ///   `ordered_list`, `table`, `code_block`, `figure`, `running_header` or
 ///   `running_footer`. A heading also has `level`.
 /// - `confidence`: the score of a recognition model. It is `null`, because
@@ -303,7 +303,7 @@ fn coordinate(value: f32) -> String {
     ((f64::from(value) * 100.0).round() / 100.0).to_string()
 }
 
-fn locator(source: &str, page: PageNumber, block: Option<usize>) -> Result<String> {
+pub(crate) fn locator(source: &str, page: PageNumber, block: Option<usize>) -> Result<String> {
     let invalid =
         || Error::Option(format!("no locator for page {} of {source}", page.get()).into());
     let page = PageNo::new(page.get()).ok_or_else(invalid)?;
@@ -343,6 +343,7 @@ fn kind_name(kind: BlockKind) -> &'static str {
     match kind {
         BlockKind::Heading { .. } => "heading",
         BlockKind::Paragraph => "paragraph",
+        BlockKind::Equation => "equation",
         BlockKind::BulletList => "bullet_list",
         BlockKind::OrderedList => "ordered_list",
         BlockKind::Table => "table",

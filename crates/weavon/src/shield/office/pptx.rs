@@ -116,7 +116,7 @@ impl Shape {
     }
 }
 
-fn color_of(holder: &XmlElement) -> Option<Rgb> {
+pub(super) fn color_of(holder: &XmlElement) -> Option<Rgb> {
     let element = holder.elements().next()?;
     let value = element.attr_unqualified("val");
     let mut color = weavon_ast::match_name! { element.name.local.as_str(),

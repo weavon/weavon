@@ -1,15 +1,12 @@
 //! Legacy single-byte and CJK text encodings for `pandoc.text.fromencoding`
 //! and `pandoc.text.toencoding`.
 //!
-//! `tools/gen_encodings.py` stores differences between consecutive code
-//! points in `encodings.zlib`. The first conversion decodes the tables.
+//! `tools/gen_encodings.py` writes `encodings.lzma` and describes its format.
+//! The first conversion decodes the tables.
 
-use std::io::Read as _;
+use std::ops::RangeInclusive;
 use std::sync::OnceLock;
-use weavon_ast::slicing::CopyExt as _;
 use weavon_ast::slicing::SliceExt as _;
-
-use flate2::read::ZlibDecoder;
 
 const SINGLE_BYTE_COUNT: usize = 31;
 const SINGLE_BYTE_LEN: usize = 128;
@@ -20,7 +17,7 @@ const CP949_LEN: usize = 126 * 178;
 const TOTAL_U16: usize =
     SINGLE_BYTE_COUNT * SINGLE_BYTE_LEN + JIS_LEN + GBK_LEN + BIG5_LEN + CP949_LEN;
 
-static COMPRESSED_TABLES: &[u8] = include_bytes!("encodings.zlib");
+static COMPRESSED_TABLES: &[u8] = include_bytes!("encodings.lzma");
 
 /// All supported legacy encodings beyond UTF-8/16/32, ASCII, and Latin-1.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -82,45 +79,90 @@ struct Tables {
     gb18030_bmp: OnceLock<Vec<u16>>,
 }
 
+/// The first row of the older standard that GBK and CP949 extend.
+const ROW_OF_LEAD_A1: usize = 0xA1 - 0x81;
+
+struct ExtendedTable {
+    width: usize,
+    standard_column: usize,
+    completed_block: RangeInclusive<u16>,
+}
+
+const GBK: ExtendedTable = ExtendedTable {
+    width: 190,
+    standard_column: 96,
+    completed_block: 0x4E00..=0x9FA5,
+};
+const CP949: ExtendedTable = ExtendedTable {
+    width: 178,
+    standard_column: 84,
+    completed_block: 0xAC00..=0xD7A3,
+};
+
+struct Deltas<'a>(std::iter::Zip<std::slice::Iter<'a, u8>, std::slice::Iter<'a, u8>>);
+
+impl Deltas<'_> {
+    fn apply(&mut self, prediction: u16) -> u16 {
+        let (&high, &low) = self.0.next().unwrap_or((&0, &0));
+        let zigzag = u16::from_be_bytes([high, low]);
+        prediction.wrapping_add((zigzag >> 1) ^ (zigzag & 1).wrapping_neg())
+    }
+
+    fn sequence(&mut self, len: usize) -> Vec<u16> {
+        let mut previous = 0;
+        std::iter::repeat_with(|| {
+            previous = self.apply(previous);
+            previous
+        })
+        .take(len)
+        .collect()
+    }
+
+    fn extended(&mut self, len: usize, format: &ExtendedTable) -> Vec<u16> {
+        let is_standard = |cell: &usize| {
+            cell / format.width >= ROW_OF_LEAD_A1 && cell % format.width >= format.standard_column
+        };
+        let mut table = vec![0; len];
+        let mut in_standard = vec![false; 1 << 16];
+        let mut previous = 0;
+        for cell in (0..len).filter(is_standard) {
+            previous = self.apply(previous);
+            *table.at_mut(cell) = previous;
+            *in_standard.at_mut(usize::from(previous)) = true;
+        }
+        let mut next = *format.completed_block.start();
+        for cell in (0..len).filter(|cell| !is_standard(cell)) {
+            while in_standard.copy_at(usize::from(next)) {
+                next = next.wrapping_add(1);
+            }
+            let code = self.apply(next);
+            *table.at_mut(cell) = code;
+            if format.completed_block.contains(&code) {
+                next = code + 1;
+            }
+        }
+        table
+    }
+}
+
 static TABLES: OnceLock<Tables> = OnceLock::new();
 
 fn tables() -> &'static Tables {
     TABLES.get_or_init(|| {
-        let mut raw = Vec::with_capacity(TOTAL_U16 * 2);
-        let mut decoder = ZlibDecoder::new(COMPRESSED_TABLES);
-        let _ = decoder.read_to_end(&mut raw);
-        let mut u16s = vec![0u16; TOTAL_U16];
-        if raw.len() == TOTAL_U16 * 2 {
-            let (hi, lo) = raw.split_at(TOTAL_U16);
-            let mut previous = 0u16;
-            for (slot, (&h, &l)) in u16s.iter_mut().zip(hi.iter().zip(lo)) {
-                let zigzag = u16::from_be_bytes([h, l]);
-                let delta = (zigzag >> 1) ^ (zigzag & 1).wrapping_neg();
-                previous = previous.wrapping_add(delta);
-                *slot = previous;
-            }
-        }
-        let mut offset = 0;
-        let mut single_byte = Vec::with_capacity(SINGLE_BYTE_COUNT);
-        for _ in 0..SINGLE_BYTE_COUNT {
-            let mut arr = [0u16; SINGLE_BYTE_LEN];
-            arr.copy_all(u16s.at(offset..offset + SINGLE_BYTE_LEN));
-            single_byte.push(arr);
-            offset += SINGLE_BYTE_LEN;
-        }
-        let jis0208 = u16s.at(offset..offset + JIS_LEN).to_vec();
-        offset += JIS_LEN;
-        let gbk = u16s.at(offset..offset + GBK_LEN).to_vec();
-        offset += GBK_LEN;
-        let big5 = u16s.at(offset..offset + BIG5_LEN).to_vec();
-        offset += BIG5_LEN;
-        let cp949 = u16s.at(offset..offset + CP949_LEN).to_vec();
+        let raw = weavon_core::lzma_decompress_prefix(COMPRESSED_TABLES, TOTAL_U16 * 2)
+            .unwrap_or_default();
+        let (high, low) = raw.split_at(raw.len() / 2);
+        let mut deltas = Deltas(high.iter().zip(low));
         Tables {
-            single_byte,
-            jis0208,
-            gbk,
-            big5,
-            cp949,
+            single_byte: deltas
+                .sequence(SINGLE_BYTE_COUNT * SINGLE_BYTE_LEN)
+                .as_chunks()
+                .0
+                .to_vec(),
+            jis0208: deltas.sequence(JIS_LEN),
+            gbk: deltas.extended(GBK_LEN, &GBK),
+            big5: deltas.sequence(BIG5_LEN),
+            cp949: deltas.extended(CP949_LEN, &CP949),
             jis_rev: OnceLock::new(),
             gbk_rev: OnceLock::new(),
             big5_rev: OnceLock::new(),
@@ -747,7 +789,38 @@ pub(crate) fn encode_legacy(
 
 #[cfg(test)]
 mod tests {
-    use super::{ErrorMode, LegacyKind, decode_legacy, encode_legacy};
+    use super::{ErrorMode, LegacyKind, SINGLE_BYTE_COUNT, decode_legacy, encode_legacy};
+
+    const SHA256_OF_ALL_CONVERSIONS: &str =
+        "8b8933458bc097f80dc1c8e47882e347ea2e7b7fa03220f2eeb2e59264d3dd4e";
+
+    #[test]
+    fn each_byte_pair_and_each_character_converts_as_in_the_standard_tables() {
+        use LegacyKind::{Big5, Cp949, EucJp, EucKr, Gb2312, Gb18030, Gbk, ShiftJis};
+        let mut results = String::new();
+        let single = (0..SINGLE_BYTE_COUNT).map(LegacyKind::SingleByte);
+        for kind in single.chain([ShiftJis, EucJp, Gb2312, Gbk, Gb18030, Big5, EucKr, Cp949]) {
+            for lead in 0x80..=0xFF {
+                let trails = if matches!(kind, LegacyKind::SingleByte(_)) {
+                    0x41..=0x41
+                } else {
+                    0x00..=0xFF
+                };
+                for trail in trails {
+                    let decoded = decode_legacy(kind, ErrorMode::Strict, &[lead, trail]);
+                    results.push_str(&format!("{decoded:?}\n"));
+                }
+            }
+            for c in (0x80..=0xFFFF).filter_map(char::from_u32) {
+                let encoded = encode_legacy(kind, ErrorMode::Strict, c.encode_utf8(&mut [0; 4]));
+                results.push_str(&format!("{encoded:?}\n"));
+            }
+        }
+        assert_eq!(
+            weavon_core::shared::sha256_hex(results.as_bytes()),
+            SHA256_OF_ALL_CONVERSIONS
+        );
+    }
 
     #[test]
     fn first_and_last_jis_cells_keep_their_byte_positions() {

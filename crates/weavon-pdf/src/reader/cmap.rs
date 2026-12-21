@@ -18,16 +18,17 @@ use crate::embedded::font::Font as StandardFont;
 
 /// The largest number of entries that the reader processes in one CMap.
 /// Each entry of a `bfrange` counts, a duplicate entry too.
-const MAX_CMAP_ENTRIES: usize = 65_536;
+pub(crate) const MAX_CMAP_ENTRIES: usize = 65_536;
 /// The largest number of entries that the reader processes in one `/W`
 /// or `/Differences` array. Each entry of a range counts, a duplicate
 /// entry too.
 const MAX_WIDTH_ENTRIES: usize = 65_536;
-/// The largest number of operands that a CMap section keeps.
+/// The largest number of operands that a CMap section keeps. An array
+/// counts, and each of its items too.
 const MAX_CMAP_OPERANDS: usize = 3 * MAX_CMAP_ENTRIES;
 /// The largest destination of one CMap code, in bytes of UTF-16 data. The
 /// reader cuts a longer destination. Real ligatures use a few code units.
-const MAX_CMAP_DESTINATION: usize = 64;
+pub(crate) const MAX_CMAP_DESTINATION: usize = 64;
 /// The largest number of bytes of text that one CMap keeps.
 const MAX_CMAP_TEXT_PER_CMAP: usize = 1 << 20;
 /// The number of CIDs, which is the largest number of entries of a
@@ -52,7 +53,7 @@ pub(crate) struct CMap {
     codespaces: Vec<Codespace>,
     map: Vec<(u32, String)>,
     /// The bytes of text in `map`, replaced entries included.
-    text: usize,
+    pub(crate) text: usize,
     vertical: bool,
 }
 
@@ -73,17 +74,17 @@ impl CMap {
                     break;
                 };
                 let code = slice.iter().fold(0u32, |acc, &b| (acc << 8) | u32::from(b));
-                let in_codespace = self.codespaces.is_empty()
-                    || self
-                        .codespaces
-                        .iter()
-                        .any(|cs| cs.len == len && code >= cs.low && code <= cs.high);
+                let in_codespace =
+                    self.codespaces.is_empty() || in_codespaces(&self.codespaces, code, len);
                 if in_codespace && let Some(text) = self.get(code) {
                     matched = Some((len, text));
                     break;
                 }
             }
             let (used, text) = matched?;
+            if out.len() + text.len() > MAX_CMAP_TEXT_PER_CMAP {
+                return None;
+            }
             out.push_str(text);
             pos += used;
         }
@@ -106,6 +107,15 @@ impl CMap {
             } else {
                 false
             }
+        });
+        let spaces = &mut self.codespaces;
+        weavon_ast::SortCold::sort_cold_by_key(spaces.as_mut_slice(), |s| (s.len, s.low));
+        spaces.dedup_by(|later, earlier| {
+            let joined = later.len == earlier.len && later.low <= earlier.high;
+            if joined {
+                earlier.high = earlier.high.max(later.high);
+            }
+            joined
         });
     }
 
@@ -472,11 +482,7 @@ impl Font {
     fn next_code(&self, bytes: &[u8]) -> (u32, usize) {
         for len in 1..=4usize.min(bytes.len()) {
             let code = be(bytes.get(..len).unwrap_or_default());
-            if self
-                .codespaces
-                .iter()
-                .any(|space| space.len == len && (space.low..=space.high).contains(&code))
-            {
+            if in_codespaces(&self.codespaces, code, len) {
                 return (code, len);
             }
         }
@@ -505,6 +511,15 @@ impl Font {
             Widths::Fixed(width) => *width * 1000.0,
         }
     }
+}
+
+/// Returns `true` when a range has `code` of `len` bytes. `CMap::finish` puts
+/// the ranges in order and joins the ranges that overlap.
+fn in_codespaces(spaces: &[Codespace], code: u32, len: usize) -> bool {
+    let index = spaces.partition_point(|space| (space.len, space.high) < (len, code));
+    spaces
+        .get(index)
+        .is_some_and(|space| space.len == len && space.low <= code)
 }
 
 fn be(bytes: &[u8]) -> u32 {
@@ -563,7 +578,7 @@ fn simple_encoding(
             let differences = match document.lookup(&encoding, "Differences")? {
                 Object::Array(items) => {
                     let mut steps = document.font_steps(MAX_WIDTH_ENTRIES);
-                    let table = differences(&items, &mut steps)?;
+                    let table = differences(&items, &mut steps, &mut document.cmap_text)?;
                     document.spend_font_steps(&steps);
                     table
                 }
@@ -578,19 +593,30 @@ fn simple_encoding(
 
 /// Reads a `/Differences` array: a code followed by glyph names for the
 /// codes that follow. Each item takes one step.
-fn differences(items: &[Object], steps: &mut Steps<'_>) -> Result<Vec<(u8, String)>> {
+fn differences(
+    items: &[Object],
+    steps: &mut Steps<'_>,
+    text_left: &mut usize,
+) -> Result<Vec<(u8, String)>> {
     let mut out = Vec::new();
     let mut code: Option<u32> = None;
     for item in items {
-        if !steps.step()? {
+        if *text_left == 0 || !steps.step()? {
             break;
         }
         match item {
             Object::Int(value) => code = u32::try_from(*value).ok(),
             Object::Name(name) => {
                 if let Some(current) = code {
-                    if let (Ok(byte), Some(text)) = (u8::try_from(current), glyph_text(name)) {
-                        out.push((byte, text));
+                    if let Ok(byte) = u8::try_from(current) {
+                        let text = glyph_text(name);
+                        let size = text.as_deref().unwrap_or(name).len();
+                        if size > *text_left {
+                            *text_left = 0;
+                            break;
+                        }
+                        *text_left -= size;
+                        out.extend(text.map(|text| (byte, text)));
                     }
                     code = Some(current.saturating_add(1));
                 }
@@ -799,6 +825,7 @@ pub(crate) fn parse_cmap(data: &[u8], steps: &mut Steps<'_>, max_text: usize) ->
     let mut lexer = Lexer::new(data, 0);
     let mut operands: Vec<Operand> = Vec::new();
     let mut array: Option<Vec<Vec<u8>>> = None;
+    let mut kept = 0usize;
     let mut section: Option<Section> = None;
     let mut wmode = false;
     while let Ok(Some(token)) = lexer.next() {
@@ -809,20 +836,22 @@ pub(crate) fn parse_cmap(data: &[u8], steps: &mut Steps<'_>, max_text: usize) ->
         if lexer.tokens.is_multiple_of(4096) {
             steps.check_deadline()?;
         }
-        let keep = operands.len() < MAX_CMAP_OPERANDS;
+        let keep = kept < MAX_CMAP_OPERANDS;
         match token {
-            Token::Str(bytes) => match &mut array {
-                Some(items) if items.len() < MAX_CMAP_ENTRIES => items.push(bytes),
-                Some(_) => {}
-                None if keep => operands.push(Operand::Str(bytes)),
-                None => {}
-            },
+            Token::Str(bytes) if keep => {
+                kept += 1;
+                match &mut array {
+                    Some(items) => items.push(bytes),
+                    None => operands.push(Operand::Str(bytes)),
+                }
+            }
             Token::Int(mode) if after_wmode => cmap.vertical = mode == 1,
             Token::ArrayOpen => array = Some(Vec::new()),
             Token::ArrayClose => {
                 if let Some(items) = array.take()
                     && keep
                 {
+                    kept += 1;
                     operands.push(Operand::Array(items));
                 }
             }
@@ -843,6 +872,7 @@ pub(crate) fn parse_cmap(data: &[u8], steps: &mut Steps<'_>, max_text: usize) ->
                 }
                 operands.clear();
                 array = None;
+                kept = 0;
             }
             _ => {}
         }
@@ -870,6 +900,7 @@ fn apply(
                     && !low.is_empty()
                     && low.len() <= 4
                     && low.len() == high.len()
+                    && low <= high
                 {
                     cmap.codespaces.push(Codespace {
                         len: low.len(),
@@ -1010,6 +1041,32 @@ mod tests {
     }
 
     #[test]
+    fn array_operands_count_to_the_operand_limit() {
+        let arrays: String = (0..4)
+            .map(|high| {
+                let items = "<41>".repeat(MAX_CMAP_ENTRIES);
+                format!("<{high:02X}0000> <{high:02X}FFFF> [{items}]")
+            })
+            .collect();
+        let data = format!("4 beginbfrange {arrays} endbfrange");
+        let mut steps = Steps::new(2 * MAX_CMAP_OPERANDS, None);
+        let cmap = parse_cmap(data.as_bytes(), &mut steps, MAX_CMAP_TEXT_PER_CMAP).unwrap();
+        assert_eq!(cmap.get(0), Some("\u{4100}"));
+        assert!(cmap.map.len() <= MAX_CMAP_OPERANDS, "{}", cmap.map.len());
+    }
+
+    #[test]
+    fn decoded_text_stops_at_the_text_limit() {
+        let data = format!("1 beginbfchar <31> <{}> endbfchar", "0031".repeat(32));
+        let cmap = parse(data.as_bytes());
+        assert_eq!(cmap.decode_bytes(b"11").map(|text| text.len()), Some(64));
+        assert_eq!(
+            cmap.decode_bytes(&b"1".repeat(MAX_CMAP_TEXT_PER_CMAP / 16)),
+            None
+        );
+    }
+
+    #[test]
     fn differences_follow_codes() {
         let items = vec![
             Object::Int(65),
@@ -1018,7 +1075,8 @@ mod tests {
             Object::Int(1),
             Object::Name("alpha".into()),
         ];
-        let table = differences(&items, &mut Steps::new(MAX_WIDTH_ENTRIES, None)).unwrap();
+        let mut steps = Steps::new(MAX_WIDTH_ENTRIES, None);
+        let table = differences(&items, &mut steps, &mut 64).unwrap();
         assert_eq!(
             table,
             vec![
@@ -1027,6 +1085,30 @@ mod tests {
                 (1, "α".to_owned())
             ]
         );
+        let cut = differences(&items, &mut steps, &mut 5).unwrap();
+        assert_eq!(cut, table[..2]);
+    }
+
+    #[test]
+    fn code_spaces_that_overlap_keep_the_code_lengths() {
+        let cmap = parse(
+            b"4 begincodespacerange <8140> <9FFC> <00> <40> <30> <80> <9000> <A0FF> endcodespacerange",
+        );
+        let font = Font {
+            composite: true,
+            codespaces: cmap.codespaces,
+            ..Font::fallback()
+        };
+        let codes = [
+            (&b"\x00\x41"[..], (0x00, 1)),
+            (b"\x80\x41", (0x80, 1)),
+            (b"\x81\x40", (0x8140, 2)),
+            (b"\xA0\xFF", (0xA0FF, 2)),
+            (b"\xA1\x00", (0xA100, 2)),
+        ];
+        for (bytes, code) in codes {
+            assert_eq!(font.next_code(bytes), code);
+        }
     }
 
     #[test]

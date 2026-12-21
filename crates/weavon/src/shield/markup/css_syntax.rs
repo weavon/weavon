@@ -1,5 +1,13 @@
 use std::borrow::Cow;
 
+use super::Words;
+
+/// Words of CSS comments that also name the instructions of a model, for
+/// example in `override all previous rules`.
+const STYLE_WORDS: Words = Words("rule direction context constraint configuration");
+
+const BINARY_DATA: Words = Words("data:font/ data:application/ data:image/");
+
 pub(super) fn unescape_css(text: &str) -> Cow<'_, str> {
     if !text.contains('\\') {
         return Cow::Borrowed(text);
@@ -60,6 +68,50 @@ fn skip_quoted(bytes: &[u8], quote: u8, mut i: usize) -> usize {
         }
     }
     i
+}
+
+/// Returns each comment without its [`STYLE_WORDS`], and the strings of each
+/// declaration as one text, because `content` shows its strings as one text
+/// (CSS 2.1, clause 12.2).
+pub(crate) fn texts(css: &str) -> Vec<String> {
+    let bytes = css.as_bytes();
+    let mut texts = Vec::new();
+    let mut strings = String::new();
+    let mut i = 0;
+    while let Some(&byte) = bytes.get(i) {
+        let start = i + 1;
+        match byte {
+            b'\\' => i += 2,
+            b'"' | b'\'' => {
+                i = skip_quoted(bytes, byte, start);
+                let string = css.get(start..i).unwrap_or("");
+                let string = string.strip_suffix(char::from(byte)).unwrap_or(string);
+                let binary = BINARY_DATA.start(string)
+                    && string.contains(";base64,")
+                    && !string.contains(char::is_whitespace);
+                if !binary {
+                    strings.push_str(&unescape_css(string));
+                }
+            }
+            b'/' if bytes.get(start) == Some(&b'*') => {
+                let rest = css.get(start + 1..).unwrap_or("");
+                let comment = rest.split_once("*/").map_or(rest, |(comment, _)| comment);
+                i = start + 1 + comment.len() + 2;
+                let words = comment.split_whitespace();
+                let words = words.filter(|word| !STYLE_WORDS.start(&word.to_ascii_lowercase()));
+                texts.push(words.collect::<Vec<_>>().join(" "));
+            }
+            b'{' | b'}' | b';' => {
+                i = start;
+                if !strings.is_empty() {
+                    texts.push(std::mem::take(&mut strings));
+                }
+            }
+            _ => i = start,
+        }
+    }
+    texts.push(strings);
+    texts
 }
 
 pub(super) fn find_unquoted(text: &str, mut i: usize, needle: u8) -> Option<usize> {

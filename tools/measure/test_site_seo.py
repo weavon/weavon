@@ -579,7 +579,7 @@ class SiteSeoTests(unittest.TestCase):
 
     def test_mcp_page_lists_the_advertised_tools(self) -> None:
         descriptions = ROOT / "crates/weavon-data/data/cold/srv_mcp_tools.txt"
-        tools = [line.split("\t")[0] for line in descriptions.read_text(encoding="utf-8").splitlines()]
+        tools = [name for line in descriptions.read_text(encoding="utf-8").splitlines() if ":" not in (name := line.split("\t")[0])]
         page = (SITE / "weavon-mcp.html").read_text(encoding="utf-8")
         section = page.split('<section id="tools"', 1)[1].split("</section>", 1)[0]
         self.assertEqual(re.findall(r"<dt><code>([^<]+)</code></dt>", section), tools)

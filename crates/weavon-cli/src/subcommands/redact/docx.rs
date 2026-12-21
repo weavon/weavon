@@ -14,11 +14,9 @@ pub(super) const DC_NS: &str = "http://purl.org/dc/elements/1.1/";
 pub(super) const CP_NS: &str =
     "http://schemas.openxmlformats.org/package/2006/metadata/core-properties";
 
-pub(super) const EP_NS: &str =
-    "http://schemas.openxmlformats.org/officeDocument/2006/extended-properties";
+const EP_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/extended-properties";
 
-pub(super) const EP_STRICT_NS: &str =
-    "http://purl.oclc.org/ooxml/officeDocument/extendedProperties";
+const EP_STRICT_NS: &str = "http://purl.oclc.org/ooxml/officeDocument/extendedProperties";
 
 const WML_STRIP_ELEMENTS: &str = "del delText moveFrom rPrChange pPrChange tblPrChange trPrChange tcPrChange sectPrChange numberingChange commentRangeStart commentRangeEnd commentReference comment";
 
@@ -55,6 +53,49 @@ pub(super) fn is_ns_element(
         Some(ns) => uris.contains(&ns),
         None => fallback_prefix.is_none() || elem.name.prefix.as_deref() == fallback_prefix,
     }
+}
+
+pub(super) fn is_core_metadata(elem: &XmlElement) -> bool {
+    is_ns_element(
+        elem,
+        &[DC_NS],
+        Some("dc"),
+        &["creator", "title", "subject", "description"],
+    ) || is_ns_element(elem, &[CP_NS], Some("cp"), &["lastModifiedBy", "keywords"])
+}
+
+pub(super) fn is_app_metadata(elem: &XmlElement) -> bool {
+    is_ns_element(elem, &[EP_NS, EP_STRICT_NS], None, &["Company", "Manager"])
+}
+
+fn is_body_part(name: &str) -> bool {
+    name.starts_with("word/header")
+        || name.starts_with("word/footer")
+        || weavon::ast::is_name!(
+            name,
+            "word/document.xml" | "word/footnotes.xml" | "word/endnotes.xml"
+        )
+}
+
+pub(super) fn open_package<'a>(bytes: &'a [u8], failure: &str) -> Result<Archive<'a>> {
+    Archive::open(bytes, ArchiveLimits::default())
+        .map_err(|err| crate::app_err_fmt(format_args!("{failure}: {err}")))
+}
+
+pub(super) fn read_part(
+    archive: &mut Archive,
+    format: &str,
+    name: &str,
+) -> Result<Option<Vec<u8>>> {
+    archive
+        .read(name)
+        .map_err(|err| crate::app_err_fmt(format_args!("Cannot read {format} entry {name}: {err}")))
+}
+
+pub(super) fn part_names(archive: &Archive) -> Vec<String> {
+    (archive.entry_names().into_iter())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Decodes XML/HTML/text bytes supporting UTF-8 (with optional BOM) and
@@ -99,30 +140,57 @@ fn decode_utf16_bytes(bytes: &[u8], little_endian: bool) -> Option<String> {
     Some(out)
 }
 
+/// The Open Packaging Conventions ignore the letter case of a part name.
+const OMITTED_KINDS: &str = "\
+headers|header|word/header
+footers|footer|word/footer
+custom_xml|custom XML part|customxml/
+charts|chart part|word/charts/
+smartart|SmartArt part|word/diagrams/
+macros|macro part|word/vba|word/activex/
+embedded_files|embedded file|word/embeddings/
+svg_images|SVG image|word/media/
+thumbnails|thumbnail|docprops/thumbnail.";
+
+pub(super) struct OmittedKind {
+    pub(super) key: &'static str,
+    pub(super) name: &'static str,
+    pub(super) count: usize,
+}
+
 /// The parts of an input DOCX package that the redacted output omits,
 /// because the output is rebuilt from the document body.
-#[derive(Default)]
 pub(super) struct OmittedParts {
-    pub(super) headers: usize,
-    pub(super) footers: usize,
-    pub(super) custom_xml: usize,
+    pub(super) kinds: Vec<OmittedKind>,
     /// The comments and tracked changes that the DOCX reader drops.
     pub(super) comments: usize,
 }
 
 impl OmittedParts {
     pub(super) fn of(bytes: &[u8], context: &Context) -> Result<Self> {
-        let mut parts = OmittedParts::default();
-        if let Ok(archive) = Archive::open(bytes, ArchiveLimits::from_limits(&context.limits)) {
-            for name in archive.entry_names() {
-                if name.starts_with("word/header") {
-                    parts.headers += 1;
-                } else if name.starts_with("word/footer") {
-                    parts.footers += 1;
-                } else if name.starts_with("customXml/") && !name.contains("/_rels/") {
-                    parts.custom_xml += 1;
-                }
-            }
+        let archive = Archive::open(bytes, ArchiveLimits::from_limits(&context.limits)).ok();
+        let mut names = archive.as_ref().map(part_names).unwrap_or_default();
+        for name in &mut names {
+            name.make_ascii_lowercase();
+        }
+        names.retain(|part| !part.ends_with('/') && !part.contains("/_rels/"));
+        let media: HashSet<String> = (context.media.iter())
+            .map(|(name, _)| weavon_data::concat2("word/", &name.to_ascii_lowercase()))
+            .collect();
+        let mut kinds = Vec::new();
+        for line in OMITTED_KINDS.lines() {
+            let mut fields = line.splitn(3, '|');
+            let (Some(key), Some(name), Some(starts)) =
+                (fields.next(), fields.next(), fields.next())
+            else {
+                continue;
+            };
+            let omits = |part: &&String| {
+                starts.split('|').any(|start| part.starts_with(start))
+                    && (key != "svg_images" || part.ends_with(".svg") && !media.contains(*part))
+            };
+            let count = names.iter().filter(omits).count();
+            kinds.push(OmittedKind { key, name, count });
         }
         let events = weavon::audit::scan_office_package(
             bytes,
@@ -130,7 +198,7 @@ impl OmittedParts {
             &ReaderOptions::default(),
             context,
         )?;
-        parts.comments = events
+        let comments = events
             .iter()
             .filter(|event| {
                 weavon::ast::is_name!(
@@ -140,34 +208,39 @@ impl OmittedParts {
             })
             .map(|event| event.count as usize)
             .sum();
-        Ok(parts)
+        Ok(OmittedParts { kinds, comments })
     }
 
-    /// Warns that the output omits the headers, footers and custom XML parts.
     pub(super) fn warn(&self) {
-        if self.headers + self.footers + self.custom_xml > 0 {
-            note(&format!(
-                "Warning: The output keeps only the document body. It omits {} header(s), {} footer(s) and {} custom XML part(s).",
-                self.headers, self.footers, self.custom_xml
+        let mut list = String::new();
+        let mut found = (self.kinds.iter()).filter(|kind| kind.count > 0).peekable();
+        while let Some(OmittedKind { name, count, .. }) = found.next() {
+            let separator = match found.peek() {
+                _ if list.is_empty() => "",
+                Some(_) => ", ",
+                None => " and ",
+            };
+            let _ = write!(list, "{separator}{count} {name}(s)");
+        }
+        if !list.is_empty() {
+            note(&weavon_data::concat3(
+                "Warning: The output keeps only the document body. It omits ",
+                &list,
+                ".",
             ));
         }
     }
 }
 
-/// Harvests sensitive deleted text, comments, and author/creator metadata from
-/// the raw input archive or PDF so `--verify` can prove none of it survived
-/// into the written output.
+/// Returns the deleted text, the comments, and the metadata values of the
+/// input for `--verify`, without very short values.
 pub(super) fn harvest_input_sensitive_artifacts(bytes: &[u8]) -> (Vec<String>, Vec<String>) {
     let mut tokens: HashSet<String> = HashSet::new();
     let mut meta_vals: HashSet<String> = HashSet::new();
     if bytes.starts_with(b"PK\x03\x04")
         && let Ok(mut archive) = Archive::open(bytes, ArchiveLimits::default())
     {
-        let names: Vec<String> = archive
-            .entry_names()
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
+        let names = part_names(&archive);
         let limits = XmlLimits::default();
         for name in names {
             let Ok(Some(data)) = archive.read(&name) else {
@@ -179,69 +252,33 @@ pub(super) fn harvest_input_sensitive_artifacts(bytes: &[u8]) -> (Vec<String>, V
             let Ok(doc) = xml::parse(&xml_text, &limits, XmlOptions::default()) else {
                 continue;
             };
-            if name == "word/document.xml"
-                || name.starts_with("word/header")
-                || name.starts_with("word/footer")
-                || name == "word/footnotes.xml"
-                || name == "word/endnotes.xml"
-            {
-                walk_xml_elements(&doc.root, |elem| {
-                    if is_wml_element(elem, "delText") {
-                        let text = elem.all_text();
-                        let trimmed = text.trim();
-                        if trimmed.len() >= 3 {
-                            tokens.insert(trimmed.to_owned());
-                        }
-                    }
-                });
-            } else if name == "word/comments.xml" {
-                walk_xml_elements(&doc.root, |elem| {
-                    if is_wml_element(elem, "comment") {
-                        let text = elem.all_text();
-                        let trimmed = text.trim();
-                        if trimmed.len() >= 3 {
-                            tokens.insert(trimmed.to_owned());
-                        }
-                    }
-                });
-            } else if name == "docProps/core.xml" {
-                walk_xml_elements(&doc.root, |elem| {
-                    let is_meta = is_ns_element(
-                        elem,
-                        &[DC_NS],
-                        Some("dc"),
-                        &["creator", "subject", "description"],
-                    ) || is_ns_element(
-                        elem,
-                        &[CP_NS],
-                        Some("cp"),
-                        &["lastModifiedBy", "keywords"],
-                    );
-                    if is_meta {
-                        let text = elem.all_text();
-                        let trimmed = text.trim();
-                        if trimmed.len() >= 3 {
-                            meta_vals.insert(trimmed.to_owned());
-                        }
-                    }
-                });
-            } else if name == "docProps/app.xml" {
-                walk_xml_elements(&doc.root, |elem| {
-                    if is_ns_element(elem, &[EP_NS, EP_STRICT_NS], None, &["Company", "Manager"]) {
-                        let text = elem.all_text();
-                        let trimmed = text.trim();
-                        if trimmed.len() >= 3 {
-                            meta_vals.insert(trimmed.to_owned());
-                        }
-                    }
-                });
-            }
+            let part = name.as_str();
+            let is_body = is_body_part(part);
+            walk_xml_elements(&doc.root, |elem| {
+                let values = if is_body && is_wml_element(elem, "delText")
+                    || part == "word/comments.xml" && is_wml_element(elem, "comment")
+                {
+                    &mut tokens
+                } else if part == "docProps/core.xml" && is_core_metadata(elem)
+                    || part == "docProps/app.xml" && is_app_metadata(elem)
+                    || part == "docProps/custom.xml" && elem.name.local == "property"
+                {
+                    &mut meta_vals
+                } else {
+                    return;
+                };
+                let text = elem.all_text();
+                let trimmed = text.trim();
+                if trimmed.len() >= 3 {
+                    values.insert(trimmed.to_owned());
+                }
+            });
         }
     } else if bytes.starts_with(b"%PDF-")
         && let Ok(surface) = weavon_pdf::extract_pdf_audit_surface(bytes)
     {
         for (key, value) in surface.info_entries {
-            if weavon::ast::is_name!(key.as_str(), "Author" | "Subject" | "Keywords")
+            if weavon::ast::is_name!(key.as_str(), "Title" | "Author" | "Subject" | "Keywords")
                 && value.trim().len() >= 3
             {
                 meta_vals.insert(value.trim().to_owned());
@@ -262,18 +299,11 @@ pub(super) fn harvest_input_sensitive_artifacts(bytes: &[u8]) -> (Vec<String>, V
 /// - clears `word/comments.xml` and removes extended comment parts;
 /// - scrubs author/creator/lastModifiedBy/company/manager metadata in `docProps/core.xml`,
 ///   `docProps/app.xml`, and `docProps/custom.xml` when `scrubs_metadata` is enabled;
-/// - strips EXIF/XMP/comment metadata from every embedded JPEG/PNG/GIF under `word/media/`.
+/// - strips EXIF/XMP/comment metadata from every embedded JPEG/PNG/GIF under `word/media/`, and
+///   refuses a malformed one.
 pub fn deep_scrub_docx(bytes: &[u8], scrubs_metadata: bool) -> Result<Vec<u8>> {
-    let mut archive = Archive::open(bytes, ArchiveLimits::default()).map_err(|err| {
-        crate::app_err_fmt(format_args!(
-            "Cannot open DOCX archive for deep scrub: {err}"
-        ))
-    })?;
-    let names: Vec<String> = archive
-        .entry_names()
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
+    let mut archive = open_package(bytes, "Cannot open DOCX archive for deep scrub")?;
+    let names = part_names(&archive);
     let mut writer = ArchiveWriter::new();
     for name in names {
         if weavon::ast::is_name!(
@@ -282,10 +312,7 @@ pub fn deep_scrub_docx(bytes: &[u8], scrubs_metadata: bool) -> Result<Vec<u8>> {
         ) {
             continue;
         }
-        let Some(data) = archive.read(&name).map_err(|err| {
-            crate::app_err_fmt(format_args!("Cannot read DOCX entry {name}: {err}"))
-        })?
-        else {
+        let Some(data) = read_part(&mut archive, "DOCX", &name)? else {
             continue;
         };
         let out_bytes = if name == "word/comments.xml" {
@@ -320,12 +347,7 @@ pub fn deep_scrub_docx(bytes: &[u8], scrubs_metadata: bool) -> Result<Vec<u8>> {
             )
             .as_bytes()
             .to_vec()
-        } else if name == "word/document.xml"
-            || name.starts_with("word/header")
-            || name.starts_with("word/footer")
-            || name == "word/footnotes.xml"
-            || name == "word/endnotes.xml"
-        {
+        } else if is_body_part(&name) {
             let xml_text = decode_xml_bytes(&data).ok_or_else(|| {
                 crate::app_err_fmt(format_args!(
                     "DOCX XML part {name} is not valid UTF-8 or UTF-16."
@@ -333,7 +355,19 @@ pub fn deep_scrub_docx(bytes: &[u8], scrubs_metadata: bool) -> Result<Vec<u8>> {
             })?;
             scrub_docx_body_xml(&xml_text)?.into_bytes()
         } else if name.starts_with("word/media/") {
-            scrub_image_metadata(&data).unwrap_or(data)
+            match scrub_image_metadata(&data) {
+                Some(clean) => clean,
+                None if has_jpeg_png_or_gif_signature(&data)
+                    || mime_from_extension(&name).is_some_and(|mime| {
+                        weavon::ast::is_name!(mime, "image/jpeg" | "image/png" | "image/gif")
+                    }) =>
+                {
+                    return Err(crate::app_err_fmt(format_args!(
+                        "Cannot remove the metadata of the image {name}. The image is malformed."
+                    )));
+                }
+                None => data,
+            }
         } else {
             data
         };
@@ -344,6 +378,12 @@ pub fn deep_scrub_docx(bytes: &[u8], scrubs_metadata: bool) -> Result<Vec<u8>> {
     writer.finish().map_err(|err| {
         crate::app_err_fmt(format_args!("Cannot finalize scrubbed DOCX archive: {err}"))
     })
+}
+
+pub(super) fn has_jpeg_png_or_gif_signature(bytes: &[u8]) -> bool {
+    [&b"\xff\xd8"[..], b"\x89PNG\r\n\x1a\n", b"GIF"]
+        .iter()
+        .any(|signature| bytes.starts_with(signature))
 }
 
 fn scrub_docx_body_xml(xml_text: &str) -> Result<String> {
@@ -432,5 +472,40 @@ fn scrub_wml_element_tree(root: &mut XmlElement) {
                 *root = finished.elem;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CORE: &str = r#"<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Project Falcon</dc:title></cp:coreProperties>"#;
+    const CUSTOM: &str = r#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="2" name="Client"><vt:lpwstr>Acme Corp</vt:lpwstr></property></Properties>"#;
+
+    fn package() -> Vec<u8> {
+        let mut zip = ArchiveWriter::new();
+        zip.write_deflated("docProps/core.xml", CORE.as_bytes())
+            .unwrap();
+        zip.write_deflated("docProps/custom.xml", CUSTOM.as_bytes())
+            .unwrap();
+        zip.finish().unwrap()
+    }
+
+    #[test]
+    fn the_title_and_the_custom_properties_are_sensitive_metadata() {
+        let (tokens, metadata) = harvest_input_sensitive_artifacts(&package());
+        assert!(tokens.is_empty(), "{tokens:?}");
+        assert_eq!(metadata, ["Acme Corp", "Project Falcon"]);
+    }
+
+    #[test]
+    fn a_title_that_survives_a_metadata_scrub_fails_the_verification() {
+        let verify = |bytes: &[u8]| {
+            verify_redacted_output(bytes, "docx", &RedactOptions::default(), &[], &[]).unwrap()
+        };
+        let report = verify(&package());
+        assert!(!report.passed);
+        assert_eq!(report.leaks[0].location, "docx:docProps/core.xml:title");
+        assert!(verify(&deep_scrub_docx(&package(), true).unwrap()).passed);
     }
 }

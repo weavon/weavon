@@ -12,13 +12,15 @@ messages! {
     VisibleOverride = "The visible text tells an AI model to ignore its instructions and act for an attacker.";
     VisibleIgnore = "The visible text tells an AI model to ignore its instructions.";
     VisibleImageData = "The visible text tells an AI model to put private data in an image link, so a program that loads the image sends the data to an outside server.";
-    DecodingLimit = "The decoded base64 and hexadecimal text reached the limit of the scan, so the scan did not decode the rest.";
+    DecodingLimit = "The decoded text reached the limit of the scan, so the scan did not decode the rest.";
     Encrypted = "The PDF is encrypted, so the scan could not read its text.";
     NoPdfHeader = "The input has no PDF header, so the scan did not read it as PDF.";
     NoObjects = "The PDF has no object that the scan can read.";
     ObjectDepth = "The arrays or dictionaries of the PDF nest deeper than the limit, so the scan did not read the deepest ones.";
     Predictor = "The stream uses a predictor that the scan does not decode.";
     StreamLimit = "The decoded streams reached the limit of the scan, so the scan did not read the rest.";
+    PdfLimit = "The PDF has more values, comments or drawing operations than the limit, so the scan did not read the rest.";
+    ObjectStreamOffset = "The PDF object stream has more than one object at one offset, so the scan read only one of them.";
     ActiveLink = "A link of the PDF runs code when a reader opens it.";
     UnreadAttachment = "The PDF has an attached file that the scan cannot read.";
     PageDepth = "The page tree nests deeper than the limit, so the scan did not read the deepest pages.";
@@ -27,7 +29,8 @@ messages! {
     PaintLimit = "The page has more paints than the scan compares, so the scan did not check which paints hide the rest of the text.";
     FormDepth = "The forms of the page nest too deep, so the scan did not read the deepest form.";
     FormLimit = "The page draws more forms than the limit, so the scan did not read the rest of the forms.";
-    FontLimit = "A font maps more character codes than the limit, so the scan did not read the rest of its map.";
+    FontLimit = "A font maps more character codes or more text than the limit, so the scan did not read the rest of its map.";
+    UnmappedText = "The page shows characters that the font does not map to Unicode, so the scan could not read that text.";
     MailLimit = "The message exceeds the limit for the number or depth of mail parts.";
     NoBoundary = "The multipart message has no boundary.";
     MailSize = "The mail part exceeds the size limit.";

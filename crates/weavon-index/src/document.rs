@@ -4,7 +4,6 @@ use std::ops::Range;
 use crate::error::IndexError;
 
 const MAX_PATH_BYTES: usize = 4096;
-const MAX_LOCATOR_BYTES: usize = 256;
 
 /// The path of a document, relative to the root of its corpus.
 ///
@@ -85,17 +84,20 @@ impl BlockKind {
 }
 
 /// The part of an ADR 0002 locator that names a block, for example `b3`,
-/// `p1/b2` or `h4.2`. A locator is shown after the path and a `#`.
+/// `p1/b2` or `Sales/A2:D2`. A locator is shown after the path and a `#`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct BlockLocator(pub(crate) String);
 
 impl BlockLocator {
+    /// The length limit of a locator.
+    pub const MAX_BYTES: usize = 4096;
+
     /// Returns the locator `part` after a check of its form.
     ///
     /// # Errors
     ///
-    /// [`IndexError::InvalidLocator`] when the text is empty, longer than 256
-    /// bytes, or holds `#` or a control character.
+    /// [`IndexError::InvalidLocator`] when the text is empty, longer than
+    /// [`Self::MAX_BYTES`], or holds `#` or a control character.
     pub fn new(part: impl Into<String>) -> Result<Self, IndexError> {
         let part = part.into();
         if is_locator(&part) {
@@ -106,8 +108,12 @@ impl BlockLocator {
     }
 
     /// Returns the locator of the part `part` of `weavon_core`.
-    pub fn from_part(part: &weavon_core::locator::Part) -> Self {
-        BlockLocator(part.to_string())
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`BlockLocator::new`].
+    pub fn from_part(part: &weavon_core::locator::Part) -> Result<Self, IndexError> {
+        Self::new(part.to_string())
     }
 
     /// Returns the locator text.
@@ -139,7 +145,7 @@ pub fn address(path: &str, part: &str) -> String {
 
 pub(crate) fn is_locator(text: &str) -> bool {
     !text.is_empty()
-        && text.len() <= MAX_LOCATOR_BYTES
+        && text.len() <= BlockLocator::MAX_BYTES
         && !text.chars().any(|c| c == '#' || c.is_control())
 }
 

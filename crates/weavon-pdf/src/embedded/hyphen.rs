@@ -2,7 +2,7 @@
 //!
 //! The pattern table ([`PATTERNS`]) stores 11 audited, strictly permissive
 //! languages from `hyphenation/tex-hyphen` (MIT, BSD-3-Clause, or Kuiken/Knuth
-//! all-permissive notice). The build script packs the patterns together.
+//! all-permissive notice).
 //! The PDF engine builds each language trie on first use.
 
 use std::sync::OnceLock;
@@ -353,10 +353,8 @@ struct BuildNode {
     values: Vec<(u8, u8)>,
 }
 
-static SOLID_RAW: OnceLock<Option<Vec<u8>>> = OnceLock::new();
-
-fn language_data(code: &str) -> Option<(usize, usize, &'static [u8])> {
-    if PATTERNS.get(..4)? != MAGIC || *PATTERNS.get(4)? != 4 {
+fn language_data(code: &str) -> Option<(usize, usize, Vec<u8>)> {
+    if PATTERNS.get(..4)? != MAGIC || *PATTERNS.get(4)? != 5 {
         return None;
     }
     let header_end = 8 + usize::from(*PATTERNS.get(5)?) * 20;
@@ -371,10 +369,8 @@ fn language_data(code: &str) -> Option<(usize, usize, &'static [u8])> {
         })?;
     let offset = u32::from_le_bytes(entry[12..16].try_into().ok()?) as usize;
     let len = u32::from_le_bytes(entry[16..20].try_into().ok()?) as usize;
-    let solid = SOLID_RAW
-        .get_or_init(|| weavon_core::decompress_bwt(&PATTERNS[header_end..]))
-        .as_ref()?;
-    let data = solid.get(offset..offset.checked_add(len)?)?;
+    let stream = PATTERNS.get(offset..offset.checked_add(len)?)?;
+    let data = weavon_core::decompress_bwt(stream)?;
     Some((usize::from(entry[8]), usize::from(entry[9]), data))
 }
 
@@ -523,7 +519,8 @@ mod tests {
             let code = std::str::from_utf8(&entry[..8])
                 .unwrap()
                 .trim_end_matches('\0');
-            let (left, right, mut packed) = language_data(code).unwrap();
+            let (left, right, data) = language_data(code).unwrap();
+            let mut packed = data.as_slice();
             assert_eq!(
                 (left, right),
                 (usize::from(entry[8]), usize::from(entry[9]))

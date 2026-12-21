@@ -166,7 +166,8 @@ pub(crate) fn stale_records(root: &Path, declared: &str) -> Result<Vec<String>, 
         if RECORDS.iter().any(|(path, _)| *path == relative) {
             continue;
         }
-        if !UNSTAMPED_SPEC_FILES.contains(&relative.as_str()) {
+        let is_receipt = Path::new(&relative).parent() == Some(Path::new("spec/proof"));
+        if !is_receipt && !UNSTAMPED_SPEC_FILES.contains(&relative.as_str()) {
             stale.push(format!("{relative} (not a listed record or input)"));
             continue;
         }
@@ -413,6 +414,7 @@ mod tests {
             r#"{"oracle":"pandoc 9.9","units":{}}"#,
         );
         write("spec/unstable.json", "{}");
+        write("spec/proof/eval-agents.json", r#"{"gate":"eval-agents"}"#);
         assert_eq!(
             stale_records(&root, "pandoc 9.9").unwrap(),
             Vec::<String>::new()
@@ -432,6 +434,14 @@ mod tests {
         );
         write("spec/unstable.json", r#"{"meta":{"oracle":"pandoc 3.13"}}"#);
         write(
+            "spec/proof/eval-agents.json",
+            r#"{"gate":"eval-agents","oracle":"pandoc 3.13"}"#,
+        );
+        write(
+            "spec/proof/old/eval-agents.json",
+            r#"{"gate":"eval-agents"}"#,
+        );
+        write(
             "spec/unlabelled-record.json",
             r#"{"pandoc_version":"3.13","passing":65000}"#,
         );
@@ -441,6 +451,8 @@ mod tests {
                 "spec/corpus.json (pandoc 3.13)",
                 "crates/weavon-lua/MODULES.md (pandoc 3.13)",
                 "docs/csl/author-date-behaviour.md ()",
+                "spec/proof/eval-agents.json (pandoc 3.13)",
+                "spec/proof/old/eval-agents.json (not a listed record or input)",
                 "spec/unlabelled-record.json (not a listed record or input)",
                 "spec/unstable.json (pandoc 3.13)",
             ]

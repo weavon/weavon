@@ -30,6 +30,7 @@ mod node;
 mod report;
 pub use report::JsonMode;
 pub mod opts;
+mod pack_loader;
 pub mod settings;
 mod stderr;
 mod steps;
@@ -549,30 +550,7 @@ impl Environment for NativeEnvironment {
 
 impl defaults::Loader for NativeEnvironment {
     fn read(&mut self, path: &str) -> std::io::Result<Vec<u8>> {
-        let bytes = std::fs::read(path).map_err(|error| {
-            if cfg!(windows) {
-                if error.kind() == std::io::ErrorKind::PermissionDenied
-                    && std::path::Path::new(path).is_dir()
-                {
-                    return std::io::Error::new(std::io::ErrorKind::IsADirectory, "Is a directory");
-                }
-                if error.kind() == std::io::ErrorKind::NotFound
-                    && std::path::Path::new(path)
-                        .ancestors()
-                        .skip(1)
-                        .any(|ancestor| {
-                            !ancestor.as_os_str().is_empty()
-                                && std::fs::metadata(ancestor).is_ok_and(|meta| !meta.is_dir())
-                        })
-                {
-                    return std::io::Error::new(
-                        std::io::ErrorKind::NotADirectory,
-                        "Not a directory",
-                    );
-                }
-            }
-            error
-        })?;
+        let bytes = weavon::read_real_file_limited(path, usize::MAX)?;
         self.defaults_read.push(path.to_owned());
         Ok(bytes)
     }
@@ -773,7 +751,20 @@ fn run_info(command: &cli::InfoCommand, program: &str, settings: &Settings) -> R
         .data_dir
         .clone()
         .unwrap_or_else(default_user_data_dir);
-    let bytes = info::run(command, program, &data_dir, settings.native.mode)?;
+    let mut bytes = info::run(command, program, &data_dir, settings.native.mode)?;
+    if matches!(command, cli::InfoCommand::ListInputFormats) && settings.native.mode.is_native() {
+        let (formats, refused) = pack_loader::plugin_formats();
+        if !formats.is_empty() {
+            bytes = info::with_names(&bytes, &formats);
+        }
+        for error in refused {
+            let _ = stderr::text(&weavon_data::concat3(
+                "[WARNING] ",
+                &error.to_string(),
+                "\n",
+            ));
+        }
+    }
     let bytes = if info::command_uses_native_eol(command, &bytes) {
         info::apply_native_eol(bytes, cfg!(windows))
     } else {

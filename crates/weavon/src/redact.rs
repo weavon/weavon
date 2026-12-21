@@ -7,6 +7,7 @@ mod image_metadata;
 mod pii;
 mod scrubber;
 mod secrets;
+mod svg;
 mod terms;
 mod verifier;
 
@@ -73,7 +74,8 @@ pub struct RedactReport {
     pub exif_images: usize,
     /// The number of PNG and GIF images from which metadata was removed.
     pub other_scrubbed_images: usize,
-    /// The number of images omitted because their framing failed validation.
+    /// The number of images omitted because their framing failed validation,
+    /// or because their SVG text cannot be read or cleaned.
     pub skipped_images: usize,
     /// The number of removed collaboration markers and comments.
     pub comments: usize,

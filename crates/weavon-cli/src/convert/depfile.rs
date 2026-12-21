@@ -25,6 +25,7 @@ pub struct Depfile {
 struct Record {
     reads: BTreeSet<String>,
     named_fonts: HashSet<String>,
+    contents: Option<Vec<(String, Vec<u8>)>>,
 }
 
 impl PartialEq for Depfile {
@@ -43,6 +44,16 @@ impl Depfile {
         }
     }
 
+    pub(crate) fn with_contents() -> Self {
+        let depfile = Self::new(String::new());
+        depfile.lock().contents = Some(Vec::new());
+        depfile
+    }
+
+    pub(crate) fn take_contents(&self) -> Vec<(String, Vec<u8>)> {
+        self.lock().contents.take().unwrap_or_default()
+    }
+
     fn lock(&self) -> MutexGuard<'_, Record> {
         self.record.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -54,12 +65,24 @@ impl Depfile {
         }
     }
 
-    fn record_unless_temporary(&self, temporary: &[Text], path: &str) {
-        if !temporary
+    #[inline(never)]
+    fn record_read(&self, temporary: &[Text], path: &str, bytes: &[u8]) {
+        let mut record = self.lock();
+        let new = !record.reads.contains(path);
+        if let Some(contents) = &mut record.contents {
+            let bytes = bytes.to_vec();
+            match contents.iter_mut().find(|(name, _)| !new && name == path) {
+                Some((_, last)) => *last = bytes,
+                None => contents.push((path.to_owned(), bytes)),
+            }
+        } else if temporary
             .iter()
             .any(|dir| Path::new(path).starts_with(&**dir))
         {
-            self.record(path);
+            return;
+        }
+        if new {
+            record.reads.insert(path.to_owned());
         }
     }
 
@@ -338,8 +361,8 @@ macro_rules! recorded {
     ($(fn $name:ident(&mut self, path: &str $(, $arg:ident: $ty:ty)*) -> $ret:ty;)*) => {
         $(fn $name(&mut self, path: &str $(, $arg: $ty)*) -> $ret {
             let result = self.inner.$name(path $(, $arg)*);
-            if result.is_ok() {
-                self.depfile.record_unless_temporary(&self.temporary, path);
+            if let Ok(bytes) = &result {
+                self.depfile.record_read(&self.temporary, path, bytes);
             }
             result
         })*

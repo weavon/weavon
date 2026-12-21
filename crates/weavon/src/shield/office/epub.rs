@@ -1,7 +1,9 @@
 use crate::shield::markup::css::Sheet;
+use crate::shield::markup::css_syntax;
 use crate::shield::markup::html::{self, Mode};
 use crate::shield::rules;
 use crate::shield::{Sink, Site};
+use crate::util::percent_decode;
 
 use super::package::{Package, children, leaves, macro_part, paragraph_text, report, resolve};
 
@@ -79,6 +81,10 @@ pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>) {
             && let Some(css) = package.text(sink, &item.name)
         {
             sheet.add(&css);
+            let site = Site::part(item.name.as_str());
+            for text in css_syntax::texts(&css) {
+                sink.hidden_text(rules::HTML_HIDDEN, &site, &text);
+            }
         }
     }
     for item in &items {
@@ -142,27 +148,4 @@ fn check_encryption(sink: &mut Sink<'_>, package: &mut Package<'_>) {
     if entries == 0 || encrypted {
         sink.note(&Site::part(NAME), crate::shield::Message::EncryptedEpub);
     }
-}
-
-fn percent_decode(href: &str) -> String {
-    let bytes = href.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while let Some(&byte) = bytes.get(index) {
-        let escaped = (byte == b'%')
-            .then(|| href.get(index + 1..index + 3))
-            .flatten()
-            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
-        match escaped {
-            Some(value) => {
-                out.push(value);
-                index += 3;
-            }
-            None => {
-                out.push(byte);
-                index += 1;
-            }
-        }
-    }
-    String::from_utf8(out).unwrap_or_else(|_| href.to_owned())
 }

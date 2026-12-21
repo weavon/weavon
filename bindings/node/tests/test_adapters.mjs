@@ -94,14 +94,14 @@ test("bytes and a Blob without a name have the source dash", async () => {
 });
 
 test(
-  "a PDF record has no address",
+  "a PDF record has page addresses",
   { skip: version().features.includes("pdf") ? false : "the module has no pdf feature" },
   async () => {
     const pdf = convert("# Title\n\nText.\n", { from: "markdown", to: "pdf" });
     const [document] = await new WeavonLoader(pdf, { source: "a.pdf", ...SMALL }).load();
     assert.equal(document.metadata.format, "pdf");
-    assert.deepEqual(document.metadata.addresses, []);
-    assert.equal("address" in document.metadata, false);
+    assert.deepEqual(document.metadata.addresses, ["a.pdf#p1/b1", "a.pdf#p1/b2"]);
+    assert.equal(document.metadata.address, "a.pdf#p1/b1");
   },
 );
 
@@ -157,6 +157,16 @@ test("the weavonTool description has no text of the documents", { skip }, () => 
     assert.equal(description.includes(words), false, description);
   }
 });
+
+test(
+  "the weavonTool description has no sheet name",
+  { skip: skip || (version().features.includes("office") ? false : "the module has no office feature") },
+  () => {
+    const book = readFileSync(`${PARITY}addresses/book.xlsx`);
+    const { description } = weavonTool({ documents: { "book.xlsx": book } });
+    assert.ok(description.endsWith("book.xlsx: cell ranges, SHEET/CELL:CELL."), description);
+  },
+);
 
 test("weavonTool reads a document or one block in the envelope", { skip }, async () => {
   const tool = weavonTool({ documents: { "notes.md": NOTES_TEXT } });

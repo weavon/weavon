@@ -489,6 +489,48 @@ fn embeds_svg_images_as_vector_forms() {
 }
 
 #[test]
+fn text_with_a_pattern_paint_gives_a_warning_and_a_shape_gives_none() {
+    let codes_of = |body: &str| {
+        let svg = format!(
+            r##"<svg width="100" height="50"><pattern id="p" width="4" height="4" patternUnits="userSpaceOnUse"><rect width="2" height="4" fill="#ff0000"/></pattern>{body}</svg>"##
+        );
+        let mut context = Context::pure();
+        context.media.insert(
+            "label.svg",
+            MediaItem {
+                mime_type: "image/svg+xml".into(),
+                contents: svg.into_bytes(),
+            },
+        );
+        let document = doc(
+            &[],
+            vec![Block::Para(vec![Inline::image(
+                Attr::default(),
+                words("A label"),
+                Target::new("label.svg", ""),
+            )])],
+        );
+        let pdf =
+            write_embedded_pdf(&document, &EmbeddedPdfOptions::default(), &mut context).unwrap();
+        check_structure(&pdf);
+        if let Some(warning) = context.diagnostics().first() {
+            assert!(warning.message.contains("label.svg"), "{warning:?}");
+            assert!(warning.message.contains("pattern"), "{warning:?}");
+        }
+        codes(&context)
+    };
+    for text in [
+        r##"<text x="5" y="20" fill="url(#p)">PAT</text>"##,
+        r##"<text x="5" y="20">one <tspan fill="url(#p)">PAT</tspan></text>"##,
+        r##"<text x="5" y="20" fill="none" stroke="url(#p)">PAT</text>"##,
+    ] {
+        assert_eq!(codes_of(text), ["W_SVG_FEATURE_UNSUPPORTED"], "{text}");
+    }
+    let drawn = r##"<rect width="50" height="50" fill="url(#p)"/><text x="5" y="20">Label</text>"##;
+    assert!(codes_of(drawn).is_empty());
+}
+
+#[test]
 fn oversized_svg_form_uses_a_placeholder_and_preserves_page_content() {
     let clip = r#"<rect width="20" height="20"/>"#.repeat(12);
     let shapes = r##"<rect width="50" height="50" clip-path="url(#c)"/>"##.repeat(300);

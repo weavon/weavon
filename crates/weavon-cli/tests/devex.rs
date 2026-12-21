@@ -1006,15 +1006,15 @@ fn setup_rejects_conflicting_options() {
     for (args, message) in [
         (
             &["setup", "--as-pandoc", "--unlink"][..],
-            "weavon setup: use only one of pandoc, --fonts, --as-pandoc, or --unlink.",
+            "weavon setup: use only one of pandoc, plugin, ocr, --fonts, --plugins, --models, --as-pandoc, or --unlink.",
         ),
         (
             &["setup", "pandoc", "--fonts", "cjk"][..],
-            "weavon setup: use only one of pandoc, --fonts, --as-pandoc, or --unlink.",
+            "weavon setup: use only one of pandoc, plugin, ocr, --fonts, --plugins, --models, --as-pandoc, or --unlink.",
         ),
         (
             &["setup", "--undo"][..],
-            "weavon setup: --undo works only with pandoc. Run 'weavon setup pandoc --undo'.",
+            "weavon setup: --undo works only with pandoc, plugin, or ocr. Run 'weavon setup pandoc --undo'.",
         ),
         (
             &["setup", "pandoc", "--force"][..],
@@ -1022,7 +1022,7 @@ fn setup_rejects_conflicting_options() {
         ),
         (
             &["setup", "--dir", "x"][..],
-            "weavon setup: --dir works only with pandoc or --fonts.",
+            "weavon setup: --dir works only with pandoc, --fonts, plugin, or ocr.",
         ),
         (
             &["setup", "pandocs"][..],

@@ -3,7 +3,7 @@
 //! `Origin` checks, and the bearer token check.
 
 use std::io::{self, Write};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread::{self, JoinHandle};
@@ -101,29 +101,11 @@ pub fn write_stream_head(out: &mut dyn Write, headers: &[(&str, &str)]) -> io::R
     out.flush()
 }
 
-/// Returns `true` when the host part of an authority (`host[:port]`) is
-/// `localhost` or a loopback address.
+/// Returns `true` for an authority (`host[:port]`) of a loopback server:
+/// `localhost`, a loopback IPv4 address or a bracketed loopback IPv6
+/// address, then an optional numeric port. Other bytes give `false`.
 pub fn is_loopback_authority(authority: &str) -> bool {
-    let host = match authority.strip_prefix('[') {
-        Some(rest) => rest.split(']').next().unwrap_or_default(),
-        None => authority.split(':').next().unwrap_or_default(),
-    };
-    host.eq_ignore_ascii_case("localhost")
-        || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
-}
-
-/// Returns `true` for a browser `Origin` of a loopback server: `http://`
-/// or `https://`, then `localhost`, a loopback IPv4 address or a bracketed
-/// loopback IPv6 address, then an optional numeric port. User information,
-/// a path, a query, a fragment and other bytes give `false`.
-pub fn is_loopback_origin(origin: &str) -> bool {
-    let Some(rest) = origin
-        .strip_prefix("http://")
-        .or_else(|| origin.strip_prefix("https://"))
-    else {
-        return false;
-    };
-    let (host_ok, port) = match rest.strip_prefix('[') {
+    let (host_ok, port) = match authority.strip_prefix('[') {
         Some(inner) => match inner.split_once(']') {
             Some((host, port)) => (
                 host.parse::<Ipv6Addr>().is_ok_and(|ip| ip.is_loopback()),
@@ -132,7 +114,7 @@ pub fn is_loopback_origin(origin: &str) -> bool {
             None => return false,
         },
         None => {
-            let (host, port) = rest.split_at(rest.find(':').unwrap_or(rest.len()));
+            let (host, port) = authority.split_at(authority.find(':').unwrap_or(authority.len()));
             let ok = host.eq_ignore_ascii_case("localhost")
                 || host.parse::<Ipv4Addr>().is_ok_and(|ip| ip.is_loopback());
             (ok, port)
@@ -145,6 +127,16 @@ pub fn is_loopback_origin(origin: &str) -> bool {
                 && digits.parse::<u16>().is_ok()
         });
     host_ok && port_ok
+}
+
+/// Returns `true` for a browser `Origin` of a loopback server: `http://`
+/// or `https://`, then an authority that passes [`is_loopback_authority`].
+/// User information, a path, a query and a fragment give `false`.
+pub fn is_loopback_origin(origin: &str) -> bool {
+    origin
+        .strip_prefix("http://")
+        .or_else(|| origin.strip_prefix("https://"))
+        .is_some_and(is_loopback_authority)
 }
 
 /// Checks the `Host` and `Origin` headers of a request to a loopback
@@ -349,6 +341,43 @@ mod tests {
             "http://localhost:80@evil.example",
         ] {
             assert!(!is_loopback_origin(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_loopback_host_has_no_port_or_a_numeric_port() {
+        for good in [
+            "localhost",
+            "LocalHost:8080",
+            "127.0.0.1",
+            "127.1.2.3:0",
+            "[::1]",
+            "[::1]:65535",
+        ] {
+            assert!(is_loopback_authority(good), "{good}");
+            assert!(is_loopback_origin(&format!("http://{good}")), "{good}");
+        }
+        for bad in [
+            "",
+            "localhost:",
+            "localhost:evil.example",
+            "localhost:80:80",
+            "localhost:65536",
+            "localhost:+80",
+            "localhost:80@evil.example",
+            "127.0.0.1:80 ",
+            "127.0.0.1:x",
+            "[::1]evil.example",
+            "[::1]:",
+            "[::1]:x",
+            "[::1",
+            "[localhost]",
+            "[127.0.0.1]",
+            "::1",
+            "localhost.evil.example",
+        ] {
+            assert!(!is_loopback_authority(bad), "{bad}");
+            assert!(!is_loopback_origin(&format!("http://{bad}")), "{bad}");
         }
     }
 

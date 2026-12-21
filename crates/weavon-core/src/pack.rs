@@ -52,11 +52,11 @@ pub use crate::context::FsPackStore;
 pub use ed25519::{PublicKey, SEED_LEN, SIGNATURE_LEN, Signature, SigningKey};
 pub use error::PackError;
 pub use index::{IndexPackEntry, PackIndex, RootKeyRing, SigningKeyInfo};
-pub use install::{InstallOutcome, PackStore, StagedPack, install_pack};
+pub use install::{InstallOutcome, PackStore, StageOutcome, StagedPack, install_pack, stage_pack};
 pub use manifest::{PERMITTED_LICENCES, PackFileEntry, PackManifest};
 pub use plugin_descriptor::{PluginDescriptor, PluginFormat};
 pub use sha512::{Sha512Hasher, sha384, sha512};
-pub use wvpk::{PackBuilder, VerifiedPack, verify_pack};
+pub use wvpk::{PackBuilder, VerifiedPack, unverified_plugin_descriptor, verify_pack};
 
 /// The domain tag of a pack signature, by rule 4. The signed message is
 /// the tag followed by the manifest.

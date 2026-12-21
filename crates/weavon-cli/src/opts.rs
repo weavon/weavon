@@ -407,21 +407,49 @@ impl std::fmt::Debug for NativeAction {
     }
 }
 
+pub(crate) fn take_options(
+    args: &mut Vec<String>,
+    prefixes: &[&str],
+    mut take: impl FnMut(&str, &mut std::vec::IntoIter<String>) -> Result<bool, weavon::Error>,
+) -> Result<(), weavon::Error> {
+    if !args
+        .iter()
+        .any(|arg| prefixes.iter().any(|prefix| arg.starts_with(prefix)))
+    {
+        return Ok(());
+    }
+    let mut words = std::mem::take(args).into_iter();
+    let mut usage = None;
+    while let Some(arg) = words.next() {
+        if take(&arg, &mut words)? {
+            continue;
+        }
+        let usage = usage.get_or_insert_with(|| crate::help::usage(&arg));
+        let value = crate::help::takes_value(usage, &arg);
+        let last = arg == "--";
+        args.push(arg);
+        if value {
+            args.extend(words.next());
+        } else if last {
+            args.extend(words.by_ref());
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn requires_value(arg: &str) -> bool {
-    let def = if let Some(name) = arg.strip_prefix("--") {
+    let required = |def: &OptDef| matches!(def.arg_kind, ArgKind::Required);
+    if let Some(name) = arg.strip_prefix("--") {
         if let Some(option) = crate::native::native_options()
             .iter()
             .find(|def| def.long == name)
         {
             return option.value.is_some() && !option.optional;
         }
-        find_long(name).ok()
-    } else if let [b'-', short] = arg.as_bytes() {
-        find_short(char::from(*short))
-    } else {
-        None
-    };
-    def.is_some_and(|def| matches!(def.arg_kind, ArgKind::Required))
+        return find_long(name).is_ok_and(required);
+    }
+    let mut cluster = arg.strip_prefix('-').unwrap_or_default().chars();
+    cluster.any(|c| find_short(c).is_some_and(required)) && cluster.as_str().is_empty()
 }
 
 fn find_short(c: char) -> Option<&'static OptDef> {

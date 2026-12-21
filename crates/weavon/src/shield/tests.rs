@@ -461,11 +461,23 @@ fn pdf_invisible_text_with_an_instruction_is_suspicious() {
 }
 
 fn scanned_pdf_ops(render_ops: &str, text: &str, catalog_extra: &str) -> Vec<u8> {
+    let picture: String = (0..408 * 528)
+        .map(|pixel| if pixel % 408 % 7 < 3 { ' ' } else { '~' })
+        .collect();
+    scanned_pdf(render_ops, text, catalog_extra, (408, 528), &picture)
+}
+
+/// A page that shows one gray image and writes `text` over the image.
+fn scanned_pdf(
+    render_ops: &str,
+    text: &str,
+    catalog_extra: &str,
+    (width, height): (usize, usize),
+    picture: &str,
+) -> Vec<u8> {
     let content = format!(
         "q 612 0 0 792 0 0 cm /Im1 Do Q BT {render_ops} /F1 11 Tf 72 700 Td ({text}) Tj ET"
     );
-    let img = vec![b'x'; 1024];
-    let img_str = std::str::from_utf8(&img).unwrap();
     pdf(
         &[
             format!("<< /Type /Catalog /Pages 2 0 R {catalog_extra}>>"),
@@ -474,8 +486,8 @@ fn scanned_pdf_ops(render_ops: &str, text: &str, catalog_extra: &str) -> Vec<u8>
             format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
             format!(
-                "<< /Type /XObject /Subtype /Image /Width 32 /Height 32 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length {} >>\nstream\n{img_str}\nendstream",
-                img_str.len()
+                "<< /Type /XObject /Subtype /Image /Width {width} /Height {height} /ColorSpace /DeviceGray /BitsPerComponent 8 /Length {} >>\nstream\n{picture}\nendstream",
+                picture.len()
             ),
         ],
         "",
@@ -728,9 +740,12 @@ mod packages {
 }
 
 mod channel_cases;
+mod disguise_cases;
 mod markup_cases;
 #[cfg(any(feature = "format-html", feature = "format-office"))]
 mod package_cases;
 mod pdf_cases;
+mod pdf_channels;
+mod pdf_limits;
 mod routing;
 mod speed;

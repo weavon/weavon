@@ -8,6 +8,7 @@ use crate::forms::{FieldKind, FieldTree, TerminalField, choice_options, flatten,
 use crate::geometry::Bounds;
 use crate::object::{Dict, Name, ObjRef, Object};
 use crate::overlay::{Node, Overlay};
+use crate::sort::sorted_by;
 use crate::stamp_font::EmbeddedFont;
 use crate::text::{self, text_string};
 
@@ -336,7 +337,7 @@ fn select(
             }
         }
     }
-    indices.sort_unstable();
+    let mut indices = sorted_by(indices, Ord::cmp);
     indices.dedup();
     let value = match exports.as_slice() {
         [] => Object::Null,

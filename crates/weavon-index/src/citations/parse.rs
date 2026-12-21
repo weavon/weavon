@@ -1,5 +1,8 @@
 use std::ops::{Range, RangeInclusive};
 
+use weavon_ast::SortCold as _;
+use weavon_ast::slicing::SliceExt as _;
+
 use crate::fold::fold;
 
 const MAX_DOI_BYTES: usize = 256;
@@ -30,7 +33,7 @@ pub(super) fn words(text: &str) -> Vec<Word> {
             (false, Some(from)) => {
                 out.push(Word {
                     span: from..at,
-                    folded: fold(&text[from..at]),
+                    folded: fold(text.at(from..at)),
                 });
                 start = None;
             }
@@ -64,16 +67,18 @@ pub(super) fn dois(text: &str) -> Vec<(Range<usize>, String)> {
         if !DOI_PREFIX_DIGITS.contains(&digits) || bytes.get(slash) != Some(&b'/') {
             continue;
         }
-        let suffix = text[slash + 1..]
+        let suffix = text
+            .at(slash + 1..)
             .find(|c: char| c.is_whitespace() || matches!(c, '"' | '<' | '>'))
             .map_or(text.len(), |end| slash + 1 + end);
         let end = slash
             + 1
-            + text[slash + 1..suffix]
+            + text
+                .at(slash + 1..suffix)
                 .trim_end_matches(['.', ',', ';', ':', ')', ']'])
                 .len();
         if end > slash + 1 && end - start <= MAX_DOI_BYTES {
-            out.push((start..end, text[start..end].to_lowercase()));
+            out.push((start..end, text.at(start..end).to_lowercase()));
         }
     }
     out
@@ -85,14 +90,14 @@ pub(super) fn arxiv_ids(text: &str) -> Vec<(Range<usize>, String)> {
     for prefix in ["arxiv:", "arxiv.org/abs/"] {
         for (at, _) in lower.match_indices(prefix) {
             let start = at + prefix.len();
-            let start = start + text[start..].len() - text[start..].trim_start().len();
-            let Some((id, end)) = arxiv_id(&lower[start..]) else {
+            let start = start + text.at(start..).len() - text.at(start..).trim_start().len();
+            let Some((id, end)) = arxiv_id(lower.at(start..)) else {
                 continue;
             };
             out.push((start..start + end, id));
         }
     }
-    out.sort_by_key(|(span, _)| span.start);
+    out.sort_cold_by_key(|(span, _)| span.start);
     out
 }
 
@@ -107,20 +112,21 @@ fn arxiv_id(text: &str) -> Option<(String, usize)> {
     let (id_end, id) =
         if digits(0) == 4 && bytes.get(4) == Some(&b'.') && (4..=5).contains(&digits(5)) {
             let end = 5 + digits(5);
-            (end, text[..end].to_owned())
+            (end, text.at(..end).to_owned())
         } else {
             let archive = text
                 .find(|c: char| !(c.is_ascii_lowercase() || c == '-' || c == '.'))
                 .filter(|&end| end > 0 && bytes[end] == b'/')?;
             (digits(archive + 1) == 7).then_some(())?;
             let end = archive + 8;
-            (end, text[..end].to_owned())
+            (end, text.at(..end).to_owned())
         };
     let mut end = id_end;
     if bytes.get(end) == Some(&b'v') && digits(end + 1) > 0 {
         end += 1 + digits(end + 1);
     }
-    let alone = text[end..]
+    let alone = text
+        .at(end..)
         .chars()
         .next()
         .is_none_or(|c| !c.is_alphanumeric());
@@ -135,7 +141,8 @@ pub(super) struct Entry {
 
 fn entry_number(line: &str) -> Option<u32> {
     let digits_at = usize::from(line.starts_with('['));
-    let digits = line[digits_at..]
+    let digits = line
+        .at(digits_at..)
         .bytes()
         .take_while(u8::is_ascii_digit)
         .count();
@@ -143,11 +150,11 @@ fn entry_number(line: &str) -> Option<u32> {
         return None;
     }
     let closed = matches!(
-        (digits_at, line[digits_at + digits..].chars().next()),
+        (digits_at, line.at(digits_at + digits..).chars().next()),
         (1, Some(']')) | (0, Some('.' | ')'))
     );
     closed.then_some(())?;
-    line[digits_at..digits_at + digits].parse().ok()
+    line.at(digits_at..digits_at + digits).parse().ok()
 }
 
 pub(super) fn entries(block: usize, text: &str, out: &mut Vec<Entry>) {
@@ -159,7 +166,7 @@ pub(super) fn entries(block: usize, text: &str, out: &mut Vec<Entry>) {
         if start >= end {
             continue;
         }
-        match entry_number(&text[start..end]) {
+        match entry_number(text.at(start..end)) {
             Some(number) => out.push(Entry {
                 number: Some(number),
                 block,
@@ -180,10 +187,10 @@ pub(super) fn entries(block: usize, text: &str, out: &mut Vec<Entry>) {
 pub(super) fn markers(text: &str) -> Vec<(Range<usize>, Vec<u32>)> {
     let mut out = Vec::new();
     for (open, _) in text.match_indices('[') {
-        let Some(close) = text[open..].find(']').map(|at| open + at) else {
+        let Some(close) = text.at(open..).find(']').map(|at| open + at) else {
             continue;
         };
-        let inside = &text[open + 1..close];
+        let inside = text.at(open + 1..close);
         if inside.is_empty()
             || !inside
                 .chars()
@@ -238,12 +245,12 @@ pub(super) fn author_years(text: &str) -> Vec<AuthorYear> {
         if bytes.get(year_end).is_some_and(u8::is_ascii_alphanumeric) {
             continue;
         }
-        let (names, end) = if let Some(head) = text[..at].strip_suffix(", ") {
+        let (names, end) = if let Some(head) = text.at(..at).strip_suffix(", ") {
             (
-                closes_parenthetical(head, &text[year_end..]).then_some(head),
+                closes_parenthetical(head, text.at(year_end..)).then_some(head),
                 year_end,
             )
-        } else if let Some(head) = text[..at].strip_suffix('(')
+        } else if let Some(head) = text.at(..at).strip_suffix('(')
             && bytes.get(year_end) == Some(&b')')
         {
             (Some(head.trim_end()), year_end + 1)
@@ -256,11 +263,11 @@ pub(super) fn author_years(text: &str) -> Vec<AuthorYear> {
         let Some(start) = trailing_names(names) else {
             continue;
         };
-        if let Some(surname) = first_surname(&names[start..]) {
+        if let Some(surname) = first_surname(names.at(start..)) {
             out.push(AuthorYear {
                 span: start..end,
                 surname,
-                year: text[at..at + 4].to_owned(),
+                year: text.at(at..at + 4).to_owned(),
             });
         }
     }
@@ -270,8 +277,8 @@ pub(super) fn author_years(text: &str) -> Vec<AuthorYear> {
 fn closes_parenthetical(head: &str, tail: &str) -> bool {
     let paren = head
         .rfind(['(', ';'])
-        .and_then(|open| head[..=open].rfind('('));
-    paren.is_some_and(|paren| !head[paren..].contains(')') && tail.starts_with([')', ';']))
+        .and_then(|open| head.at(..=open).rfind('('));
+    paren.is_some_and(|paren| !head.at(paren..).contains(')') && tail.starts_with([')', ';']))
 }
 
 fn trailing_names(text: &str) -> Option<usize> {
@@ -295,7 +302,9 @@ fn trailing_names(text: &str) -> Option<usize> {
         [.., (start, last)] if capital(last) => Some(*start),
         _ => None,
     }
-    .map(|start| start + text[start..].len() - text[start..].trim_start_matches(['(', ';']).len())
+    .map(|start| {
+        start + text.at(start..).len() - text.at(start..).trim_start_matches(['(', ';']).len()
+    })
 }
 
 fn first_surname(item: &str) -> Option<String> {

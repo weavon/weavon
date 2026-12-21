@@ -402,10 +402,12 @@ fn a_copy_counts_the_larger_of_the_size_and_the_compressed_size() {
     let entry = open(&deflated).raw_entry(0).unwrap();
     let compressed = entry.data().len() as u64;
     let mut limited = ArchiveWriter::with_input_limit(compressed - 1);
-    assert!(matches!(
+    assert_eq!(
         limited.copy_raw(&entry),
-        Err(ArchiveError::Write { .. })
-    ));
+        Err(ArchiveError::TotalTooLarge {
+            limit: compressed - 1
+        })
+    );
     ArchiveWriter::with_input_limit(compressed)
         .copy_raw(&entry)
         .unwrap();
@@ -499,7 +501,7 @@ fn a_failed_copy_leaves_the_writer_unchanged() {
     let mut limited = ArchiveWriter::with_input_limit(6);
     assert!(matches!(
         limited.copy_raw(&entry),
-        Err(ArchiveError::Write { .. })
+        Err(ArchiveError::TotalTooLarge { limit: 6 })
     ));
     assert_eq!(limited.written_len(), 0);
 }

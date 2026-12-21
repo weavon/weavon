@@ -4,9 +4,7 @@ use std::path::Path;
 use weavon::ast::json::{JsonTape, JsonWriter};
 use weavon::pack::{PublicKey, Signature, SigningKey};
 use weavon::revision::Sha256Digest;
-use weavon::{
-    Diagnostic, DiagnosticFormat, Host, Result, Severity, SourceMap, WEAVON_VERSION, render_json,
-};
+use weavon::{Diagnostic, DiagnosticFormat, Host, Result, Severity, SourceMap};
 use weavon_archive::media::{base64_decode, base64_encode};
 use weavon_archive::zip::ArchiveWriter;
 
@@ -32,17 +30,10 @@ fn record(name: &str, source: &[u8], report: &Report, timestamp: i64) -> String 
             .field_str("source", name)
             .field_str("sha256", &weavon::shared::sha256_hex(source))
             .field_i64("timestamp", timestamp);
-        if let Some((diagnostics, sources)) = &report.diagnostics {
-            out.field_raw("findings", render_json(diagnostics, sources).trim_end());
-        } else {
-            out.field_raw("findings", "[]");
-        }
-        if let Some(loss) = &report.loss {
-            out.field_raw(
-                "audit",
-                loss.render(DiagnosticFormat::Json, false, WEAVON_VERSION)
-                    .trim_end(),
-            );
+        let findings = report.findings(DiagnosticFormat::Json);
+        out.field_raw("findings", findings.as_deref().unwrap_or("[]").trim_end());
+        if let Some(audit) = report.audit(DiagnosticFormat::Json) {
+            out.field_raw("audit", audit.trim_end());
         }
     });
     json.into_string()
@@ -101,6 +92,7 @@ pub(super) fn bundle(path: &str) -> Result<&str> {
     Ok(path)
 }
 
+#[inline(never)]
 pub(super) fn write(
     path: &str,
     key: Option<&str>,
@@ -111,7 +103,7 @@ pub(super) fn write(
     let name = Path::new(input)
         .file_name()
         .and_then(|n| n.to_str())
-        .filter(|n| safe_name(n))
+        .filter(|n| *n != "-" && safe_name(n))
         .unwrap_or("input");
     let timestamp = match std::env::var_os("SOURCE_DATE_EPOCH") {
         Some(value) => value
@@ -201,6 +193,7 @@ fn verify_bytes(bytes: &[u8]) -> Option<PublicKey> {
     .then_some(key)
 }
 
+#[inline(never)]
 pub(super) fn verify(path: &str, pin: Option<&str>, format: DiagnosticFormat) -> Result<i32> {
     let bytes =
         weavon::read_regular_nofollow_file(Path::new(path), Some(MAX_BUNDLE)).map_err(|e| {

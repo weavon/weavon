@@ -1158,7 +1158,7 @@ class TestSingleSourceFacts(unittest.TestCase):
                     ("crates/weavon-cli/cold_texts.txt", 94),
                     ("crates/weavon-cli/cold_texts.txt", 105),
                     ("crates/weavon-cli/cold_texts.txt", 114),
-                    ("crates/weavon-data/data/cold/cli_usage_setup.txt", 5),
+                    ("crates/weavon-data/data/cold/cli_usage_setup.txt", 7),
                 ],
             )
 

@@ -277,32 +277,41 @@ fn open_index(path: &Path) -> io::Result<File> {
 }
 
 #[cfg(unix)]
-fn lock(path: &Path, interrupt: &Interrupt) -> Result<nix::fcntl::Flock<File>, IndexError> {
+struct Lock(File);
+
+#[cfg(unix)]
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = rustix::fs::flock(&self.0, rustix::fs::FlockOperation::Unlock);
+    }
+}
+
+#[cfg(unix)]
+fn lock(path: &Path, interrupt: &Interrupt) -> Result<Lock, IndexError> {
     use std::os::unix::fs::OpenOptionsExt;
 
-    use nix::errno::Errno;
-    use nix::fcntl::{Flock, FlockArg, OFlag};
-    let mut file = fs::OpenOptions::new()
+    use rustix::fs::{FlockOperation, OFlags, flock};
+    use rustix::io::Errno;
+    let file = fs::OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
-        .custom_flags((OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK).bits())
+        .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits().cast_signed())
         .open(path)?;
     if !file.metadata()?.is_file() {
         return Err(not_a_lock_file());
     }
     let mut backoff = Backoff::new();
     loop {
-        match Flock::lock(file, FlockArg::LockExclusiveNonblock) {
-            Ok(locked) => return Ok(locked),
-            Err((returned, Errno::EINTR)) => file = returned,
-            Err((returned, errno)) if errno == Errno::EWOULDBLOCK => {
-                file = returned;
+        match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => return Ok(Lock(file)),
+            Err(Errno::INTR) => {}
+            Err(Errno::WOULDBLOCK) => {
                 interrupt.check()?;
                 backoff.pause();
             }
-            Err((_, errno)) => return Err(io::Error::from(errno).into()),
+            Err(errno) => return Err(io::Error::from(errno).into()),
         }
     }
 }

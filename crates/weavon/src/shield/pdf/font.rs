@@ -16,6 +16,21 @@ pub(super) const MAX_FONT_ENTRIES: usize = 1 << 16;
 /// The most map entries that all the fonts of one document may hold.
 pub(super) const MAX_DOCUMENT_ENTRIES: usize = 1 << 18;
 
+const MAX_FONT_TEXT: usize = 1 << 20;
+
+const MAX_DOCUMENT_TEXT: usize = 4 << 20;
+
+const MAX_DOCUMENT_WIDTHS: usize = 1 << 22;
+
+/// The most bytes that map entries may add to the shown text past
+/// [`FREE_ENTRY_TEXT`] bytes for each code.
+const MAX_EXCESS_TEXT: usize = 16 << 20;
+
+const FREE_ENTRY_TEXT: usize = 4;
+
+/// The fewest codes without text that give a note.
+const MIN_UNMAPPED: usize = 8;
+
 #[derive(Debug, Clone, Default)]
 pub(super) struct Font {
     pub(super) wide: bool,
@@ -43,14 +58,27 @@ impl Font {
         })
     }
 
-    pub(super) fn decode(&self, bytes: &[u8]) -> (String, Option<f64>) {
+    pub(super) fn decode(&self, bytes: &[u8], entries: &mut Entries) -> (String, Option<f64>) {
         let mut advance = Some(0.0);
         let mut out = String::new();
         for code in self.codes(bytes) {
             match self.map.get(&code) {
-                Some(text) => out.push_str(text),
+                Some(text) => {
+                    if entries.unmapped_score < MIN_UNMAPPED && !text.trim().is_empty() {
+                        entries.unmapped_score /= 2;
+                    }
+                    let excess = entries.excess_text + text.len().saturating_sub(FREE_ENTRY_TEXT);
+                    if excess > MAX_EXCESS_TEXT {
+                        entries.full = true;
+                    } else {
+                        entries.excess_text = excess;
+                        out.push_str(text);
+                    }
+                }
                 None if self.wide && self.unicode_codes => out.extend(char::from_u32(code)),
-                None if self.wide => {}
+                None if self.wide => {
+                    entries.unmapped(code);
+                }
                 None => out.push(crate::shield::windows_1252(u8::try_from(code).unwrap_or(0))),
             }
             let Some(total) = advance else { continue };
@@ -67,11 +95,75 @@ impl Font {
     }
 }
 
-/// The count of map entries that the fonts of a document hold. The first
-/// font that passes a limit gets a note that the scan is incomplete.
+/// What the fonts of a document used of their limits. The first font that
+/// passes a limit gets a note that the scan is incomplete.
+#[derive(Default)]
 pub(super) struct Entries {
-    pub(super) used: usize,
-    pub(super) capped: bool,
+    used: usize,
+    text: usize,
+    widths: usize,
+    excess_text: usize,
+    full: bool,
+    capped: bool,
+    /// Rises with each code without text. A code with text halves a value below
+    /// [`MIN_UNMAPPED`], so a symbol here and there does not add up.
+    unmapped_score: usize,
+    /// The last three codes without text, the newest first and without repeats.
+    last_unmapped: [Option<u32>; 3],
+    unread: bool,
+}
+
+impl Entries {
+    /// One code or two codes in turn, many times, are a leader line and not a
+    /// text.
+    fn unmapped(&mut self, code: u32) {
+        let code = Some(code);
+        let [first, second, third] = self.last_unmapped;
+        if code == first {
+            return;
+        }
+        self.unmapped_score += usize::from(code != second || first != third);
+        self.last_unmapped = [code, first, second];
+    }
+
+    pub(super) fn report(&mut self, sink: &mut Sink<'_>, site: &Site) {
+        if self.full && !self.capped {
+            self.capped = true;
+            sink.note(site, super::Message::FontLimit);
+        }
+        if self.unmapped_score >= MIN_UNMAPPED && !self.unread {
+            self.unread = true;
+            sink.note(site, super::Message::UnmappedText);
+        }
+    }
+}
+
+struct Room {
+    entries: usize,
+    text: usize,
+}
+
+impl Room {
+    fn take(&mut self, bytes: usize) -> bool {
+        let left = self.text.checked_sub(bytes);
+        self.text = left.unwrap_or(self.text);
+        left.is_some()
+    }
+
+    /// Adds the text of one code. A code without text costs one byte too, so
+    /// the room bounds the work. Returns `false` when no room is left.
+    fn insert(&mut self, map: &mut HashMap<u32, String>, code: u32, text: Option<String>) -> bool {
+        if !self.take(text.as_ref().map_or(0, String::len).max(1)) {
+            return false;
+        }
+        if let Some(text) = text {
+            if map.len() >= self.entries && !map.contains_key(&code) {
+                return false;
+            }
+            map.insert(code, text);
+        }
+        true
+    }
 }
 
 pub(super) fn load(
@@ -96,56 +188,66 @@ pub(super) fn load(
         widths: Vec::new(),
         default_width: None,
     };
+    let text = MAX_FONT_TEXT.min(MAX_DOCUMENT_TEXT - entries.text);
+    let mut room = Room {
+        entries: MAX_FONT_ENTRIES.min(MAX_DOCUMENT_ENTRIES - entries.used),
+        text,
+    };
     if let Some(Object::Dict(encoding)) = encoding {
-        differences(document, encoding, &mut font.map);
+        entries.full |= !differences(document, encoding, &mut font.map, &mut room);
     }
-    widths(document, dict, composite, &mut font);
-    match document.value(dict, "ToUnicode") {
-        Some(stream @ Object::Stream(..)) => {
-            if let Some(data) = document.stream_data(sink, stream, site) {
-                let limit = MAX_FONT_ENTRIES.min(MAX_DOCUMENT_ENTRIES.saturating_sub(entries.used));
-                let full = cmap(&data, &mut font.map, limit);
-                entries.used += font.map.len();
-                if full && !entries.capped {
-                    entries.capped = true;
-                    sink.note(site, super::Message::FontLimit);
-                }
-            }
-        }
-        _ if composite && !unicode_codes => font.readable = false,
-        _ => {}
+    let most = MAX_FONT_ENTRIES.min(MAX_DOCUMENT_WIDTHS - entries.widths);
+    entries.full |= !widths(document, dict, composite, &mut font, most);
+    entries.widths += font.widths.len();
+    if let Some(stream @ Object::Stream(..)) = document.value(dict, "ToUnicode")
+        && let Some(data) = document.stream_data(sink, stream, site)
+    {
+        entries.full |= !cmap(&data, &mut font.map, &mut room);
     }
+    font.readable = !composite || unicode_codes || !font.map.is_empty();
+    entries.used += font.map.len();
+    entries.text += text - room.text;
+    entries.report(sink, site);
     font
 }
 
-fn widths(document: &Document<'_>, dict: &Dict, composite: bool, font: &mut Font) {
+/// Reads at most `most` glyph widths. Returns `false` when the font has more.
+fn widths(
+    document: &Document<'_>,
+    dict: &Dict,
+    composite: bool,
+    font: &mut Font,
+    most: usize,
+) -> bool {
+    let mut complete = true;
+    let mut push = |font: &mut Font, low: u32, high: u32, width: f64| {
+        if font.widths.len() >= most {
+            complete = false;
+        } else if low <= high {
+            font.widths.push((low, high, width));
+        }
+        complete
+    };
     let number = |object: &Object| document.resolve(object).number();
     if composite {
         let Some(descendant) = document
-            .value(dict, "DescendantFonts")
-            .and_then(Object::array)
-            .and_then(|fonts| fonts.first())
+            .array(dict, "DescendantFonts")
+            .first()
             .and_then(|font| document.resolve(font).dict())
         else {
-            return;
+            return true;
         };
-        font.default_width = Some(
-            document
-                .value(descendant, "DW")
-                .and_then(Object::number)
-                .unwrap_or(1000.0),
-        );
-        let items = document
-            .value(descendant, "W")
-            .and_then(Object::array)
-            .unwrap_or(&[]);
+        font.default_width = Some(document.number(descendant, "DW").unwrap_or(1000.0));
+        let items = document.array(descendant, "W");
         let mut index = 0;
         while let Some(first) = items.get(index).and_then(number).and_then(code) {
             match items.get(index + 1).map(|item| document.resolve(item)) {
                 Some(Object::Array(list)) => {
                     for (offset, width) in list.iter().filter_map(number).enumerate() {
                         let code = first.saturating_add(u32::try_from(offset).unwrap_or(u32::MAX));
-                        push_width(font, code, code, width);
+                        if !push(font, code, code, width) {
+                            break;
+                        }
                     }
                     index += 2;
                 }
@@ -153,7 +255,7 @@ fn widths(document: &Document<'_>, dict: &Dict, composite: bool, font: &mut Font
                     if let (Some(last), Some(width)) =
                         (code(*last), items.get(index + 2).and_then(number))
                     {
-                        push_width(font, first, last, width);
+                        push(font, first, last, width);
                     }
                     index += 3;
                 }
@@ -162,58 +264,50 @@ fn widths(document: &Document<'_>, dict: &Dict, composite: bool, font: &mut Font
         }
     } else {
         let first = document
-            .value(dict, "FirstChar")
-            .and_then(Object::number)
+            .number(dict, "FirstChar")
             .and_then(code)
             .unwrap_or(0);
-        let list = document
-            .value(dict, "Widths")
-            .and_then(Object::array)
-            .unwrap_or(&[]);
-        for (offset, width) in list.iter().filter_map(number).enumerate() {
-            let code = first.saturating_add(u32::try_from(offset).unwrap_or(u32::MAX));
-            push_width(font, code, code, width);
+        let list = document.array(dict, "Widths");
+        let codes = first..=u32::from(u8::MAX);
+        for (code, width) in codes.zip(list.iter().filter_map(number)) {
+            push(font, code, code, width);
         }
         font.default_width = document
-            .value(dict, "FontDescriptor")
-            .and_then(Object::dict)
-            .and_then(|descriptor| document.value(descriptor, "MissingWidth"))
-            .and_then(Object::number)
+            .dict(dict, "FontDescriptor")
+            .and_then(|descriptor| document.number(descriptor, "MissingWidth"))
             .filter(|_| !font.widths.is_empty());
     }
     font.widths.sort_cold_by_key(|&(low, _, _)| low);
-}
-
-fn push_width(font: &mut Font, low: u32, high: u32, width: f64) {
-    if font.widths.len() < MAX_FONT_ENTRIES && low <= high {
-        font.widths.push((low, high, width));
-    }
+    complete
 }
 
 fn code(value: f64) -> Option<u32> {
     super::lex::whole(value).and_then(|value| u32::try_from(value).ok())
 }
 
-fn differences(document: &Document<'_>, encoding: &Dict, map: &mut HashMap<u32, String>) {
-    let Some(items) = document
-        .value(encoding, "Differences")
-        .and_then(Object::array)
-    else {
-        return;
-    };
+/// Reads the glyph names of an encoding into `map`. Returns `false` when the
+/// encoding holds more than the room permits.
+fn differences(
+    document: &Document<'_>,
+    encoding: &Dict,
+    map: &mut HashMap<u32, String>,
+    room: &mut Room,
+) -> bool {
+    let items = document.array(encoding, "Differences");
     let mut next = 0u32;
     for item in items.iter().take(MAX_FONT_ENTRIES) {
         match item {
             Object::Number(value) => next = code(*value).unwrap_or(0),
             Object::Name(name) => {
-                if let Some(text) = glyph(name) {
-                    map.insert(next, text);
+                if !room.take(name.len()) || !room.insert(map, next, glyph(name)) {
+                    return false;
                 }
                 next = next.saturating_add(1);
             }
             _ => {}
         }
     }
+    items.len() <= MAX_FONT_ENTRIES
 }
 
 /// Maps a glyph name to its text by the rules of the Adobe Glyph List
@@ -290,16 +384,14 @@ fn component_text(name: &str) -> Option<String> {
     Some(text.to_owned())
 }
 
-/// Reads a `ToUnicode` CMap into `map`, up to `limit` entries. Returns `true`
-/// when the CMap holds more entries than the limit. The count of codes that
-/// the ranges may step through is also bounded, so ranges that map to no
-/// valid text cannot use time without limit.
-fn cmap(data: &[u8], map: &mut HashMap<u32, String>, limit: usize) -> bool {
+/// Reads a `ToUnicode` CMap into `map`. Returns `false` when the CMap holds
+/// more than the room permits.
+fn cmap(data: &[u8], map: &mut HashMap<u32, String>, room: &mut Room) -> bool {
     let mut lexer = Lexer::new(data, 0, 8);
+    lexer.items_left = MAX_FONT_ENTRIES * 3;
     let mut section = "";
     let mut values: Vec<Object> = Vec::new();
-    let mut full = false;
-    let mut steps = limit.saturating_mul(2).max(16);
+    let mut complete = true;
     while let Some(token) = lexer.token() {
         match token {
             Token::Keyword(word @ ("beginbfchar" | "beginbfrange")) => {
@@ -311,21 +403,21 @@ fn cmap(data: &[u8], map: &mut HashMap<u32, String>, limit: usize) -> bool {
                 values.clear();
             }
             Token::Keyword("endbfchar" | "endbfrange") => {
-                full |= apply_cmap(section, &values, map, limit, &mut steps);
+                complete &= apply_cmap(section, &values, map, room);
                 section = "";
                 values.clear();
             }
             Token::Object(object) if !section.is_empty() => {
-                if values.len() < limit.max(1) * 3 {
+                if values.len() < MAX_FONT_ENTRIES * 3 {
                     values.push(object);
                 } else {
-                    full = true;
+                    complete = false;
                 }
             }
             _ => {}
         }
     }
-    full
+    complete && !lexer.full
 }
 
 pub(super) fn utf16(bytes: &[u8]) -> String {
@@ -341,9 +433,10 @@ pub(super) fn utf16(bytes: &[u8]) -> String {
 /// Returns the text of `target` with its last character moved `offset` code
 /// points up, so the step carries past `0x??FF`.
 fn step(target: &str, offset: u32) -> Option<String> {
-    let mut text = target.to_owned();
-    let last = text.pop()?;
-    text.push(char::from_u32(u32::from(last).checked_add(offset)?)?);
+    let last = target.chars().next_back()?;
+    let moved = char::from_u32(u32::from(last).checked_add(offset)?)?;
+    let mut text = target.strip_suffix(last)?.to_owned();
+    text.push(moved);
     Some(text)
 }
 
@@ -351,8 +444,7 @@ fn apply_cmap(
     section: &str,
     values: &[Object],
     map: &mut HashMap<u32, String>,
-    limit: usize,
-    steps: &mut usize,
+    room: &mut Room,
 ) -> bool {
     let code = |object: &Object| match object {
         Object::String(bytes) => Some(
@@ -362,30 +454,16 @@ fn apply_cmap(
         ),
         _ => None,
     };
-    let mut insert = |source: u32, text: Option<String>| {
-        if *steps == 0 {
-            return false;
-        }
-        *steps -= 1;
-        let Some(text) = text else {
-            return true;
-        };
-        if map.len() >= limit && !map.contains_key(&source) {
-            return false;
-        }
-        map.insert(source, text);
-        true
-    };
     if section == "char" {
         for pair in values.chunks(2) {
             if let [source, Object::String(target)] = pair
                 && let Some(source) = code(source)
-                && !insert(source, Some(utf16(target)))
+                && !room.insert(map, source, Some(utf16(target)))
             {
-                return true;
+                return false;
             }
         }
-        return false;
+        return true;
     }
     for triple in values.chunks(3) {
         let [low, high, target] = triple else {
@@ -410,38 +488,43 @@ fn apply_cmap(
                 },
                 _ => None,
             };
-            if !insert(source, text) {
-                return true;
+            if !room.insert(map, source, text) {
+                return false;
             }
         }
     }
-    false
+    true
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
 
-    use super::{cmap, glyph};
+    use super::{MAX_FONT_ENTRIES, MAX_FONT_TEXT, Room, cmap, glyph};
+
+    fn room(entries: usize) -> Room {
+        Room {
+            entries,
+            text: MAX_FONT_TEXT,
+        }
+    }
 
     #[test]
     fn a_range_carries_past_the_end_of_a_byte() {
         let mut map = HashMap::new();
-        let full = cmap(
+        assert!(cmap(
             b"1 beginbfrange <00FE> <0101> <00FE> endbfrange",
             &mut map,
-            1 << 16,
-        );
-        assert!(!full);
+            &mut room(MAX_FONT_ENTRIES),
+        ));
         assert_eq!(map.get(&0x00FF).map(String::as_str), Some("\u{FF}"));
         assert_eq!(map.get(&0x0100).map(String::as_str), Some("\u{100}"));
         let mut map = HashMap::new();
-        let full = cmap(
+        assert!(cmap(
             b"1 beginbfrange <0000> <012B> <0041> endbfrange",
             &mut map,
-            1 << 16,
-        );
-        assert!(!full);
+            &mut room(MAX_FONT_ENTRIES),
+        ));
         assert_eq!(map.len(), 0x12C);
         assert_eq!(map.get(&0x012B).map(String::as_str), Some("\u{16C}"));
     }
@@ -451,7 +534,7 @@ mod tests {
         let mut map = HashMap::new();
         let ranges = "<0000> <FFFF> <0041>\n".repeat(1_000);
         let data = format!("1000 beginbfrange\n{ranges}endbfrange");
-        assert!(cmap(data.as_bytes(), &mut map, 1 << 10));
+        assert!(!cmap(data.as_bytes(), &mut map, &mut room(1 << 10)));
         assert!(map.len() <= 1 << 10);
     }
 

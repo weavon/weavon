@@ -34,6 +34,7 @@ TAG = "v0.1.0"
 FAKE_WEAVON = b"#!/bin/sh\necho 'weavon 0.1.0'\n"
 OTHER_PANDOC = b"#!/bin/sh\necho 'pandoc 3.13'\n"
 UNIX_TARGET = "x86_64-unknown-linux-gnu"
+SHELLS = [name for name in ("sh", "bash", "dash", "zsh") if shutil.which(name)]
 FAKE_WGET = r"""#!/bin/sh
 show=0 secure=0 out="" url=""
 while [ "$#" -gt 0 ]; do
@@ -58,6 +59,13 @@ name="${url##*/}"
 [ -f "$WGET_ROOT/$name" ] || { echo "wget: server returned error: HTTP/1.1 404 Not Found" >&2; exit 1; }
 case "$secure$WGET_LOCATION" in 1*" http:"*) name=/dev/null ;; *) name="$WGET_ROOT/$name" ;; esac
 cat "$name" > "$out"
+"""
+# With `--retry`, curl 8.14.1 of macOS exits 0 after a failure that it does not retry, such as HTTP 404.
+FAKE_CURL_WITH_RETRY_FAULT = """#!/bin/sh
+"$REAL_CURL" "$@"
+status=$?
+case " $* " in *" --retry "*) exit 0 ;; esac
+exit "$status"
 """
 INSTALLER_TOOLS_WITHOUT_DOWNLOADERS = ("sh", "awk", "basename", "cat", "chmod", "cp", "cut", "dirname", "find", "grep", "gzip", "head", "ln", "mkdir", "mktemp",
                    "mv", "openssl", "readlink", "rm", "sed", "sha256sum", "shasum", "tail", "tar", "tr", "uname", "wc")
@@ -125,8 +133,17 @@ def pwsh_env(home):
 
 
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
-    def log_message(self, *args):
+    def do_GET(self):
+        if self.server.first_statuses:
+            self.send_error(self.server.first_statuses.pop(0))
+        else:
+            super().do_GET()
+
+    def log_request(self, code="-", size="-"):
         self.server.paths.append(self.path)
+
+    def log_message(self, *args):
+        pass
 
 
 class Release:
@@ -136,6 +153,7 @@ class Release:
         handler = functools.partial(QuietHandler, directory=str(root))
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.server.paths = []
+        self.server.first_statuses = []
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
@@ -161,8 +179,9 @@ class InstallShTest(unittest.TestCase):
         self.server.close()
         shutil.rmtree(self.temp, ignore_errors=True)
 
-    def run_installer(self, *args, target=UNIX_TARGET, extra=None, piped=None):
-        """Runs install.sh, or pipes the text `piped` into sh as `curl | sh` does."""
+    def run_installer(self, *args, target=UNIX_TARGET, extra=None, piped=None, set_version_and_dir=True, cwd=None,
+                      shell="sh"):
+        """Runs install.sh, or pipes the text `piped` into the shell as `curl | sh` does."""
         env = {
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
             "HOME": str(self.home),
@@ -173,10 +192,12 @@ class InstallShTest(unittest.TestCase):
         if target is not None:
             env["WEAVON_TARGET"] = target
         env.update(extra or {})
+        env = {name: value for name, value in env.items() if value is not None}
         script = [str(INSTALL_SH)] if piped is None else ["-s", "--"]
-        return subprocess.run(["sh", *script, "--version", TAG, "--dir", str(self.bin), *args],
+        options = ["--version", TAG, "--dir", str(self.bin)] if set_version_and_dir else []
+        return subprocess.run([shell, *script, *options, *args],
                               env=env, capture_output=True, text=True, check=False, timeout=60,
-                              input=piped)
+                              input=piped, cwd=cwd)
 
     def keeps_modes(self):
         probe = self.temp / "mode-probe"
@@ -218,6 +239,37 @@ class InstallShTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assert_weavon_runs(self.bin / "weavon")
 
+    def test_each_shell_installs_and_uninstalls(self):
+        write_release(self.release, UNIX_TARGET)
+        zshrc = self.home / ".zshrc"
+        for shell in SHELLS:
+            for piped in (None, INSTALL_SH.read_text(encoding="utf-8")):
+                with self.subTest(shell=shell, piped=piped is not None):
+                    installed = self.run_installer("--as-pandoc", shell=shell, piped=piped)
+                    self.assertEqual(installed.returncode, 0, installed.stderr)
+                    self.assert_weavon_runs(self.bin / "pandoc")
+                    self.assertEqual(zshrc.read_text(), f'# Added by weavon installer\nexport PATH="{self.bin}:$PATH"\n')
+                    removed = self.run_installer("--uninstall", shell=shell, piped=piped)
+                    self.assertEqual(removed.returncode, 0, removed.stderr)
+                    self.assertEqual(list(self.bin.iterdir()), [])
+                    self.assertEqual(zshrc.read_text(), "")
+
+    def test_each_shell_installs_on_a_linux_system_with_an_unknown_ldd(self):
+        for libc in ("gnu", "musl"):
+            write_release(self.release, f"x86_64-unknown-linux-{libc}")
+        tools = self.temp / "tools"
+        tools.mkdir()
+        (tools / "uname").write_text('#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo x86_64 ;; *) exit 1 ;; esac\n')
+        (tools / "ldd").write_text("#!/bin/sh\necho unknown\n")
+        for tool in tools.iterdir():
+            tool.chmod(0o755)
+        for shell in SHELLS:
+            with self.subTest(shell=shell):
+                result = self.run_installer(target=None, shell=shell,
+                                            extra={"PATH": f"{tools}:{os.environ.get('PATH', '/usr/bin:/bin')}"})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assert_weavon_runs(self.bin / "weavon")
+
     def test_fresh_install_detects_the_target_and_verifies_the_binary(self):
         target = host_target()
         if target is None:
@@ -246,7 +298,7 @@ class InstallShTest(unittest.TestCase):
         zshrc = self.home / ".zshrc"
         self.assertFalse(zshrc.exists(), "--no-modify-path must not touch ~/.zshrc")
         self.assertIn(f"{self.bin} is not on your PATH", no_mod.stdout)
-        self.assertIn(f"echo 'export PATH=\"{self.bin}:$PATH\"' >> ~/.zshrc", no_mod.stdout)
+        self.assertIn(f"printf '%s\\n' 'export PATH=\"{self.bin}:$PATH\"' >> ~/.zshrc", no_mod.stdout)
 
         env_no_mod = self.run_installer(extra={"WEAVON_NO_MODIFY_PATH": "1"})
         self.assertEqual(env_no_mod.returncode, 0, env_no_mod.stderr)
@@ -291,6 +343,50 @@ class InstallShTest(unittest.TestCase):
         again = self.run_installer()
         self.assertNotEqual(again.returncode, 0)
         self.assertEqual((self.bin / "weavon").read_bytes(), b"old program")
+
+    def curl_with_retry_fault(self):
+        folder = self.temp / "fake-curl"
+        folder.mkdir(exist_ok=True)
+        (folder / "curl").write_text(FAKE_CURL_WITH_RETRY_FAULT)
+        (folder / "curl").chmod(0o755)
+        return {"PATH": f"{folder}:{os.environ.get('PATH', '/usr/bin:/bin')}", "REAL_CURL": shutil.which("curl")}
+
+    def test_a_missing_release_file_reports_a_failed_download(self):
+        archive = f"{TAG}/weavon-{TAG}-{UNIX_TARGET}.tar.gz"
+        for base in (self.server.url, self.release.as_uri()):
+            for curl in ({}, self.curl_with_retry_fault()):
+                for missing in (archive, f"{archive}.sha256"):
+                    with self.subTest(base=base, missing=missing, fake_curl=bool(curl)):
+                        write_release(self.release, UNIX_TARGET)
+                        (self.release / missing).unlink()
+                        self.server.server.paths.clear()
+                        result = self.run_installer(extra={"WEAVON_RELEASE_BASE_URL": base, **curl})
+                        self.assertEqual(result.returncode, 1, result.stdout)
+                        self.assertIn(f"could not download {base}/{missing}.", result.stderr)
+                        for later_step in ("SHA-256", "awk:", "sha256sum:", "shasum:"):
+                            self.assertNotIn(later_step, result.stderr)
+                        self.assertLessEqual(self.server.server.paths.count(f"/{missing}"), 1)
+                        self.assertFalse(self.bin.exists())
+
+    def test_an_empty_release_file_reports_a_failed_download(self):
+        archive = f"{TAG}/weavon-{TAG}-{UNIX_TARGET}.tar.gz"
+        for empty in (archive, f"{archive}.sha256"):
+            with self.subTest(empty=empty):
+                write_release(self.release, UNIX_TARGET)
+                (self.release / empty).write_bytes(b"")
+                result = self.run_installer()
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(f"could not download {self.server.url}/{empty}.", result.stderr)
+                self.assertFalse(self.bin.exists())
+
+    def test_a_server_that_is_busy_gets_a_second_request(self):
+        write_release(self.release, UNIX_TARGET)
+        self.server.server.first_statuses.append(503)
+        result = self.run_installer(extra=self.curl_with_retry_fault())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_weavon_runs(self.bin / "weavon")
+        archive = f"/{TAG}/weavon-{TAG}-{UNIX_TARGET}.tar.gz"
+        self.assertEqual(self.server.server.paths, [archive, archive, f"{archive}.sha256"])
 
     def test_as_pandoc_links_refuses_a_foreign_pandoc_and_uninstall_cleans_up(self):
         write_release(self.release, UNIX_TARGET)
@@ -388,7 +484,7 @@ class InstallShTest(unittest.TestCase):
         self.assertEqual(os.readlink(link), str(target))
         self.assertFalse(os.path.lexists(saved))
 
-    def run_with_wget(self, location, *args, base="https://example.org/download", kind="gnu"):
+    def run_with_wget(self, location, *args, base="https://example.org/download", kind="gnu", set_version_and_dir=True):
         tools = self.temp / "tools"
         tools.mkdir(exist_ok=True)
         for name in INSTALLER_TOOLS_WITHOUT_DOWNLOADERS:
@@ -398,7 +494,7 @@ class InstallShTest(unittest.TestCase):
         (tools / "wget").write_text(FAKE_WGET)
         (tools / "wget").chmod(0o755)
         write_release(self.release, UNIX_TARGET)
-        return self.run_installer(*args, extra={
+        return self.run_installer(*args, set_version_and_dir=set_version_and_dir, extra={
             "PATH": str(tools), "WEAVON_RELEASE_BASE_URL": base, "WGET_ROOT": str(self.release / TAG),
             "WGET_LOCATION": location, "WGET_KIND": kind})
 
@@ -413,6 +509,8 @@ class InstallShTest(unittest.TestCase):
 
     def test_wget_follows_each_redirect_that_stays_on_https(self):
         for kind, location in (("gnu", "Location: https://objects.example.org/a?b=http://c"), ("busybox", "location: /a"),
+                               ("gnu", "Location: relative/weavon.tar.gz"), ("gnu", "Location: ../a?b=http://c"),
+                               ("busybox", "location: //objects.example.org/a"), ("gnu", "Location: ?b=1"),
                                ("wget2", "Location: https://objects.example.org/a")):
             with self.subTest(kind=kind, location=location):
                 result = self.run_with_wget(location, kind=kind)
@@ -437,10 +535,183 @@ class InstallShTest(unittest.TestCase):
     def test_the_latest_release_comes_only_from_an_https_redirect(self):
         for scheme, code in (("https", 0), ("http", 1)):
             with self.subTest(scheme=scheme):
-                result = self.run_with_wget(f"Location: {scheme}://example.org/releases/tag/{TAG}", "--version=")
+                result = self.run_with_wget(f"Location: {scheme}://example.org/releases/tag/{TAG}",
+                                            "--dir", str(self.bin), set_version_and_dir=False)
                 self.assertEqual(result.returncode, code, result.stdout + result.stderr)
                 if code:
                     self.assertIn("could not find the latest release", result.stderr)
+
+    def test_the_latest_release_of_a_relative_redirect(self):
+        result = self.run_with_wget(f"Location: tag/{TAG}", "--dir", str(self.bin), set_version_and_dir=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"installing weavon {TAG}", result.stdout)
+
+    def test_an_option_with_an_empty_value_stops_before_a_download(self):
+        for args in (["--version="], ["--version", ""], ["--dir="], ["--dir", ""]):
+            with self.subTest(args=args):
+                result = self.run_installer(*args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"option {args[0].rstrip('=')} needs a value", result.stderr)
+                self.assertEqual(self.server.server.paths, [])
+
+    def test_a_home_folder_without_HOME_stops_before_a_download(self):
+        write_release(self.release, UNIX_TARGET)
+        for folder in ("~", "~/", "~/bin", None):
+            with self.subTest(folder=folder):
+                result = self.run_installer("--version", TAG, set_version_and_dir=False,
+                                            extra={"HOME": None, "WEAVON_INSTALL_DIR": folder})
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("no install folder. Set HOME or use --dir DIR.", result.stderr)
+                self.assertEqual(self.server.server.paths, [])
+        for folder in ("~", "~/bin", None):
+            with self.subTest(folder=folder, home=True):
+                result = self.run_installer("--version", TAG, set_version_and_dir=False, extra={"WEAVON_INSTALL_DIR": folder})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assert_weavon_runs(self.home / (folder or "~/.local/bin").lstrip("~/") / "weavon")
+
+    def test_a_folder_name_is_literal_text_in_each_profile(self):
+        write_release(self.release, UNIX_TARGET)
+        marker = self.temp / "marker"
+        self.bin = self.temp / f"a $(touch {marker.name}) `touch {marker.name}` $HOME \"q\" it's \\ \\\\ & end"
+        for name, profile in (("zsh", ".zshrc"), ("bash", None), ("sh", ".profile")):
+            shell = shutil.which(name)
+            if shell is None:
+                continue
+            with self.subTest(shell=name):
+                extra = {"SHELL": shell}
+                if profile is None:
+                    profile = ".bash_profile" if platform.system() == "Darwin" else ".bashrc"
+                path = self.home / profile
+                first_entry = ["-c", '. "$1" && printf %s "${PATH%:/usr/bin:/bin}"', name, str(path)]
+
+                def entry():
+                    probe = subprocess.run([shell, *first_entry], env={"HOME": str(self.home), "PATH": "/usr/bin:/bin"},
+                                           cwd=self.temp, capture_output=True, text=True, check=True, timeout=30)
+                    self.assertFalse(marker.exists(), path.read_text())
+                    return probe.stdout
+
+                shown = self.run_installer("--no-modify-path", extra=extra)
+                self.assertEqual(shown.returncode, 0, shown.stderr)
+                command = next(line for line in shown.stdout.splitlines() if line.startswith("  printf "))
+                subprocess.run([shell, "-c", command], env={"HOME": str(self.home), "PATH": "/usr/bin:/bin"},
+                               cwd=self.temp, check=True, timeout=30)
+                self.assertEqual(entry(), str(self.bin))
+                path.unlink()
+
+                path.write_text("export KEEP=1\n")
+                self.assertEqual(self.run_installer(extra=extra).returncode, 0)
+                self.assertEqual(entry(), str(self.bin))
+                written = path.read_text()
+                self.assertIn("already adds", self.run_installer(extra=extra).stdout)
+                self.assertEqual(path.read_text(), written)
+                self.assertEqual(self.run_installer("--uninstall", extra=extra).returncode, 0)
+                self.assertEqual(path.read_text(), "export KEEP=1\n")
+
+    def test_a_folder_name_is_literal_text_in_the_fish_profile(self):
+        write_release(self.release, UNIX_TARGET)
+        self.bin = self.temp / "it's $(x) \\ end"
+        extra = {"SHELL": "/usr/bin/fish"}
+        self.assertEqual(self.run_installer(extra=extra).returncode, 0)
+        config = self.home / ".config" / "fish" / "config.fish"
+        escaped = str(self.bin).replace("\\", "\\\\").replace("'", "\\'")
+        self.assertEqual(config.read_text(), f"# Added by weavon installer\nfish_add_path '{escaped}'\n")
+        fish = shutil.which("fish")
+        if fish:
+            probe = subprocess.run([fish, "--no-config", "-c", f"source {shlex.quote(str(config))}; string join \\n $PATH"],
+                                   env={"HOME": str(self.home), "PATH": "/usr/bin:/bin"},
+                                   capture_output=True, text=True, check=True, timeout=30)
+            self.assertIn(str(self.bin), probe.stdout.splitlines())
+        self.assertEqual(self.run_installer("--uninstall", extra=extra).returncode, 0)
+        self.assertEqual(config.read_text(), "")
+
+    def test_only_the_whole_path_line_counts_as_present(self):
+        write_release(self.release, UNIX_TARGET)
+        line = f'export PATH="{self.bin}:$PATH"'
+        for other in (f"# note about {self.bin}-extra", f"# {line}", f'export PATH="{self.bin}-extra:$PATH"'):
+            with self.subTest(other=other):
+                zshrc = self.home / ".zshrc"
+                zshrc.write_text(f"{other}\n")
+                result = self.run_installer()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(zshrc.read_text(), f"{other}\n# Added by weavon installer\n{line}\n")
+
+    def test_a_folder_with_a_line_break_is_refused(self):
+        for folder in (f"{self.bin}\nx", f"{self.bin}\rx", f"{self.bin}\r", f"{self.bin}\r\n"):
+            for given in ({"args": ("--dir", folder)}, {"extra": {"WEAVON_INSTALL_DIR": folder}}):
+                with self.subTest(folder=folder, given=given):
+                    result = self.run_installer("--version", TAG, *given.get("args", ()),
+                                                extra=given.get("extra"), set_version_and_dir=False)
+                    self.assertEqual(result.returncode, 1, result.stdout)
+                    self.assertIn("must not hold a line break", result.stderr)
+                    self.assertEqual(self.server.server.paths, [])
+                    self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_a_relative_folder_works_from_each_later_folder(self):
+        write_release(self.release, UNIX_TARGET)
+        start = self.temp.resolve() / "start"
+        start.mkdir()
+        for folder, absolute in (("./mybin", start / "mybin"), ("mybin", start / "mybin"), ("a/b", start / "a" / "b"),
+                                 (".", start), ("./", start), ("-x", start / "-x"), ("..", start.parent), ("../up", start.parent / "up"),
+                                 ("a/./b//../c/", start / "a" / "c")):
+            with self.subTest(folder=folder):
+                zshrc = self.home / ".zshrc"
+                installed = self.run_installer("--version", TAG, "--dir", folder, set_version_and_dir=False, cwd=start)
+                self.assertEqual(installed.returncode, 0, installed.stderr)
+                self.assertEqual(zshrc.read_text(), f'# Added by weavon installer\nexport PATH="{absolute}:$PATH"\n')
+                found = subprocess.run(["sh", "-c", '. "$HOME/.zshrc" && weavon --version'], cwd=self.temp,
+                                       env={"HOME": str(self.home), "PATH": "/usr/bin:/bin"},
+                                       capture_output=True, text=True, check=False, timeout=30)
+                self.assertTrue(found.stdout.startswith("weavon "), found.stderr)
+                again = self.run_installer("--version", TAG, "--dir", f"{absolute}/", set_version_and_dir=False)
+                self.assertIn("already adds", again.stdout, again.stderr)
+                removed = self.run_installer("--uninstall", "--dir", str(absolute), set_version_and_dir=False)
+                self.assertEqual(removed.returncode, 0, removed.stderr)
+                self.assertFalse(Path(absolute, "weavon").exists())
+                self.assertEqual(zshrc.read_text(), "")
+                zshrc.unlink()
+
+    def test_a_relative_folder_next_to_the_current_folder_stays_when_the_current_folder_goes(self):
+        write_release(self.release, UNIX_TARGET)
+        parent = self.temp.resolve()
+        start = parent / "start"
+        start.mkdir()
+        installed = self.run_installer("--version", TAG, "--dir", "../up", set_version_and_dir=False, cwd=start)
+        self.assertEqual(installed.returncode, 0, installed.stderr)
+        start.rmdir()
+        found = subprocess.run(["sh", "-c", '. "$HOME/.zshrc" && command -v weavon'],
+                               env={"HOME": str(self.home), "PATH": "/usr/bin:/bin"},
+                               capture_output=True, text=True, check=False, timeout=30)
+        self.assertEqual(found.stdout, f"{parent}/up/weavon\n")
+
+    def test_a_relative_folder_in_the_root_folder_has_one_slash(self):
+        relative = self.temp.resolve().relative_to("/")
+        for folder, absolute in ((f"./{relative}", f"/{relative}"), (f"../{relative}", f"/{relative}"), (f"//{relative}//", f"/{relative}")):
+            with self.subTest(folder=folder):
+                result = self.run_installer("--uninstall", "--dir", folder, set_version_and_dir=False, cwd="/")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, f"weavon: nothing to remove in {absolute}\n")
+
+    def test_uninstall_removes_the_path_line_of_an_older_installer(self):
+        zshrc = self.home / ".zshrc"
+        for folder in (f"{self.bin}/", "./mybin"):
+            with self.subTest(folder=folder):
+                zshrc.write_text(f'# Added by weavon installer\nexport PATH="{folder}:$PATH"\n')
+                result = self.run_installer("--uninstall", "--dir", folder, set_version_and_dir=False, cwd=self.temp)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(zshrc.read_text(), "")
+
+    def test_a_relative_folder_needs_a_current_folder(self):
+        write_release(self.release, UNIX_TARGET)
+        gone = self.temp / "gone"
+        for name in SHELLS:
+            with self.subTest(shell=name):
+                gone.mkdir()
+                result = subprocess.run(
+                    [name, "-c", 'cd "$1" && rmdir "$1" && exec env -u PWD "$2" "$3" --uninstall --dir ./x', name, gone, name, INSTALL_SH],
+                    env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(self.home)},
+                    capture_output=True, text=True, check=False, timeout=30)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("the current folder does not exist", result.stderr)
 
     def test_help_and_bad_options(self):
         result = subprocess.run(["sh", str(INSTALL_SH), "--help"], capture_output=True,
@@ -707,12 +978,12 @@ class InstallPs1PandocTest(unittest.TestCase):
         self.saved = self.bin / "pandoc.exe.weavon-saved"
         self.weavon = self.bin / "weavon.exe"
 
-    def run_installer(self, *args, shims=""):
+    def run_installer(self, *args, shims="", path_option="-NoModifyPath"):
         env = dict(pwsh_env(self.temp), PROCESSOR_ARCHITECTURE="AMD64")
         env.pop("PROCESSOR_ARCHITEW6432", None)
         env.pop("WEAVON_AS_PANDOC", None)
         command = (f"try {{ & {{ {shims} & '{INSTALL_PS1}' -Version {TAG} -InstallDir '{self.bin}' "
-                   f"-ReleaseBaseUrl '{self.server.url}' -NoModifyPath {' '.join(args)} }} }} "
+                   f"-ReleaseBaseUrl '{self.server.url}' {path_option} {' '.join(args)} }} }} "
                    "catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }")
         return subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command", command],
                               env=env, capture_output=True, text=True, check=False, timeout=120)
@@ -736,6 +1007,15 @@ class InstallPs1PandocTest(unittest.TestCase):
         self.assertEqual(removed.returncode, 0, removed.stderr)
         self.assertIn(f"removed {self.pandoc}", removed.stdout)
         self.assertFalse(self.bin.exists(), "-Uninstall removes the empty folder")
+
+    @unittest.skipUnless(os.name == "nt", "I-SETUP-01. The user PATH test needs Windows.")
+    def test_the_variable_for_the_path_changes_no_path(self):
+        for value in ("1", "true", "yes"):
+            with self.subTest(value=value):
+                result = self.run_installer(shims=f"$env:WEAVON_NO_MODIFY_PATH = '{value}';", path_option="")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse((self.bin / ".weavon-path-owned").exists())
+                self.assertNotIn("to your user PATH", result.stdout)
 
     def test_another_pandoc_is_refused_saved_and_restored(self):
         self.bin.mkdir()
@@ -824,6 +1104,12 @@ class ReleaseNamesTest(unittest.TestCase):
         cls.manifest = CLI_MANIFEST.read_text()
         cls.targets = set(re.findall(r"^\s*- target: (\S+)$", cls.release, re.MULTILINE))
 
+    def powershell(self):
+        pwsh = shutil.which("pwsh") or shutil.which("powershell")
+        if pwsh is None:
+            self.skipTest("PowerShell is not installed")
+        return pwsh
+
     def test_the_workflow_builds_each_target_and_publishes_checksums(self):
         self.assertEqual(self.targets, {
             "aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu",
@@ -873,10 +1159,42 @@ class ReleaseNamesTest(unittest.TestCase):
         for name in ("Version", "InstallDir", "AsPandoc", "Force", "Uninstall", "ReleaseBaseUrl"):
             self.assertRegex(self.ps1, rf"\] \${name}\b")
 
+    def test_install_ps1_reads_each_variable_that_install_sh_reads(self):
+        shared = ("WEAVON_VERSION", "WEAVON_INSTALL_DIR", "WEAVON_AS_PANDOC", "WEAVON_NO_MODIFY_PATH",
+                  "WEAVON_RELEASE_BASE_URL")
+        for name in shared:
+            with self.subTest(name=name):
+                self.assertIn(f"${{{name}:-", self.sh)
+                self.assertIn(f"$env:{name}", self.ps1)
+
+    def test_install_ps1_follows_redirects_itself(self):
+        self.assertNotRegex(self.ps1, r"(?m)^[^#\n]*Invoke-(WebRequest|RestMethod)")
+        self.assertIn("AllowAutoRedirect = $false", self.ps1)
+        self.assertEqual(self.ps1.count("GetResponse()"), 1, "each download must use one function")
+
+    def test_install_ps1_refuses_a_redirect_that_leaves_https(self):
+        pwsh = self.powershell()
+        function = re.search(r"(?ms)^    function Resolve-Redirect\b.*?^    }\n", self.ps1)
+        self.assertIsNotNone(function, "install.ps1 needs Resolve-Redirect")
+        cases = (
+            ("https://example.org/a/b", "https://objects.example.org/c", "https://objects.example.org/c"),
+            ("https://example.org/a/b", "/c", "https://example.org/c"),
+            ("https://example.org/a/b", "c", "https://example.org/a/c"),
+            ("https://example.org/a/b", "//objects.example.org/c", "https://objects.example.org/c"),
+            ("http://127.0.0.1/a", "http://127.0.0.1/b", "http://127.0.0.1/b"),
+            ("https://example.org/a/b", "http://example.org/c", "refused"),
+            ("https://example.org/a/b", "HTTP://example.org/c", "refused"),
+            ("https://example.org/a/b", "ftp://example.org/c", "refused"),
+        )
+        calls = "\n".join(f"try {{ (Resolve-Redirect '{base}' '{location}').AbsoluteUri }} catch {{ 'refused' }}"
+                          for base, location, _ in cases)
+        with tempfile.TemporaryDirectory(prefix="weavon-ps1-") as home:
+            result = subprocess.run([pwsh, "-NoProfile", "-Command", function[0] + calls], env=pwsh_env(home),
+                                    capture_output=True, text=True, check=False, timeout=120)
+        self.assertEqual(result.stdout.split(), [expected for _, _, expected in cases], result.stderr)
+
     def test_install_ps1_parses(self):
-        pwsh = shutil.which("pwsh") or shutil.which("powershell")
-        if pwsh is None:
-            self.skipTest("PowerShell is not installed")
+        pwsh = self.powershell()
         script = ("$errors = $null; [void][System.Management.Automation.Language.Parser]::"
                   f"ParseFile('{INSTALL_PS1}', [ref]$null, [ref]$errors); "
                   "if ($errors) { $errors | ForEach-Object { $_.ToString() }; exit 1 }")

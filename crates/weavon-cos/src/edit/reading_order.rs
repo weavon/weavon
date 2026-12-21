@@ -5,6 +5,7 @@ use crate::error::{CosError, Result};
 use crate::incremental::IncrementalWriter;
 use crate::limits::Limit;
 use crate::object::{Dict, Indirect, ObjRef, Object};
+use crate::sort::sorted_by;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Span {
@@ -138,12 +139,12 @@ pub(super) fn reorder(
 }
 
 fn page_order(items: &[Kid]) -> Option<(Span, Vec<usize>)> {
-    let mut order = items
+    let order = items
         .iter()
         .enumerate()
         .map(|(i, kid)| Some((kid.span?, i)))
         .collect::<Option<Vec<_>>>()?;
-    order.sort_unstable();
+    let order = sorted_by(order, Ord::cmp);
     for pair in order.windows(2) {
         let (left, i) = pair[0];
         let (right, j) = pair[1];

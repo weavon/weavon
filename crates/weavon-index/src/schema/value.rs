@@ -1,6 +1,8 @@
 use std::cmp::Ordering;
 use std::ops::Range;
 
+use weavon_ast::slicing::SliceExt as _;
+
 use super::model::{Kind, Scalar};
 use crate::entity::{EntityKind, extract_entities};
 use crate::fold::fold;
@@ -173,7 +175,7 @@ pub(super) fn parse(
                 None => {
                     let end = before_remark(body)?;
                     span.end = span.start + end;
-                    parse_number(&body[..end], decimal_comma, scalar.money)?
+                    parse_number(body.at(..end), decimal_comma, scalar.money)?
                 }
             };
             if scalar.kind == Kind::Integer && !number.is_integer() {
@@ -229,8 +231,9 @@ fn parse_string(scalar: &Scalar, text: &str, span: Range<usize>) -> Option<(Valu
 
 fn before_remark(body: &str) -> Option<usize> {
     let open = body.rfind('(')?;
-    let before = body[..open].trim_end();
-    (!before.is_empty() && before.len() < open && is_remark(&body[open..])).then_some(before.len())
+    let before = body.at(..open).trim_end();
+    (!before.is_empty() && before.len() < open && is_remark(body.at(open..)))
+        .then_some(before.len())
 }
 
 pub(super) fn is_remark(text: &str) -> bool {
@@ -244,7 +247,7 @@ pub(super) fn trimmed(text: &str, strip_period: bool) -> Range<usize> {
     let start = text.len() - text.trim_start().len();
     let mut end = text.trim_end().len();
     if end > start
-        && (text[..end].ends_with([',', ';']) || strip_period && text[..end].ends_with('.'))
+        && (text.at(..end).ends_with([',', ';']) || strip_period && text.at(..end).ends_with('.'))
     {
         end -= 1;
     }
@@ -418,7 +421,7 @@ fn digits(text: &str, decimal_comma: bool) -> Option<Decimal> {
         (None, None) => None,
     };
     let (whole, fraction) = match decimal_at {
-        Some(at) => (&text[..at], &text[at + 1..]),
+        Some(at) => (text.at(..at), text.at(at + 1..)),
         None => (text, ""),
     };
     if !fraction.bytes().all(|b| b.is_ascii_digit()) {

@@ -20,7 +20,7 @@ use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Indirect, ObjRef, Object, StreamRef};
 use crate::output::{Layout, Trailer};
 use crate::rewrite::{Copier, Destinations, Source, Unreadable};
-use crate::stream;
+use crate::stream::{self, Codec, Step};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Node {
@@ -196,15 +196,42 @@ impl<'d, 's> Overlay<'d, 's> {
                 data_len: *len,
             }),
             Data::Owned(data) => {
-                let mut resolve = |object: &Object| match self.resolve(object)? {
-                    Node::Object(object) => Ok(object),
-                    Node::Stream(_) => Err(CosError::malformed(0, "a filter value is a stream")),
-                };
-                let chain = stream::filter_chain(&stream.dict, 0, &mut resolve)?;
-                let src = SliceSource(&data[..]);
-                stream::decode_data(&src, 0, data.len() as u64, &chain, self.limits())
+                let chain = stream::filter_chain(&stream.dict, 0, &mut self.filter_value())?;
+                self.decode_owned(data, &chain)
             }
         }
+    }
+
+    pub(crate) fn decode_to_codec(&self, stream: &Stream) -> Result<(Vec<u8>, Codec)> {
+        match &stream.data {
+            Data::Source { offset, len } => self.doc.decode_to_codec(&StreamRef {
+                dict: stream.dict.clone(),
+                data_offset: *offset,
+                data_len: *len,
+            }),
+            Data::Owned(data) => {
+                let (steps, codec) =
+                    stream::split_at_image_codec(&stream.dict, 0, &mut self.filter_value())?;
+                Ok((self.decode_owned(data, &steps)?, codec))
+            }
+        }
+    }
+
+    fn filter_value(&self) -> impl FnMut(&Object) -> Result<Object> {
+        |object| match self.resolve(object)? {
+            Node::Object(object) => Ok(object),
+            Node::Stream(_) => Err(CosError::malformed(0, "a filter value is a stream")),
+        }
+    }
+
+    fn decode_owned(&self, data: &[u8], steps: &[Step]) -> Result<Vec<u8>> {
+        stream::decode_data(
+            &SliceSource(data),
+            0,
+            data.len() as u64,
+            steps,
+            self.limits(),
+        )
     }
 
     pub(crate) fn raw(&self, stream: &Stream) -> Result<Vec<u8>> {

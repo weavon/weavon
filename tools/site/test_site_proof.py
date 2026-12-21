@@ -66,9 +66,15 @@ class PublishedPageTest(unittest.TestCase):
             self.assertIn(path, receipts)
         self.assertEqual(len([p for p in receipts if p.startswith("benchmarks/results/")]), 3)
 
-    def test_checks_with_no_receipt_are_pending(self) -> None:
+    def test_each_check_shows_the_status_of_its_receipt(self) -> None:
         rows = re.findall(r'<tr><th scope="row">([^<]+)</th><td>(Pending|Pass|Fail)</td>', PAGE)
-        self.assertEqual(rows, [(gate.name, "Pending") for gate in site_proof.GATES])
+        expected = []
+        for gate in site_proof.GATES:
+            path = ROOT / site_proof.RECEIPT_DIR / f"{gate.key}.json"
+            receipt = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+            status = "Pending" if receipt is None else "Pass" if receipt["passed"] == receipt["total"] else "Fail"
+            expected.append((gate.name, status))
+        self.assertEqual(rows, expected)
 
     def test_the_benchmark_command_names_each_result_file(self) -> None:
         command = next(line for line in PAGE.splitlines() if "verify_results.py" in line)

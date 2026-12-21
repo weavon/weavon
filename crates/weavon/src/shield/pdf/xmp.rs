@@ -6,6 +6,7 @@ use crate::shield::{Sink, Site, TextKind, find, office, rules};
 use super::lex::{Object, get};
 use super::{Document, MAX_EMBEDDED_DEPTH, check, scan_depth};
 
+#[inline(never)]
 pub(super) fn scan_metadata(document: &Document<'_>, sink: &mut Sink<'_>, depth: usize) {
     let mut files: Vec<(u32, &Object)> = Vec::new();
     let mut xfas: Vec<(u32, &Object)> = Vec::new();
@@ -105,13 +106,16 @@ fn xfa_stream(document: &Document<'_>, sink: &mut Sink<'_>, number: u32, object:
     let Some(data) = document.stream_data(sink, object, &site) else {
         return;
     };
-    let text = std::str::from_utf8(&data)
-        .ok()
-        .filter(|text| !text.contains('\0'));
-    match text {
+    match plain_text(&data) {
         Some(text) => markup::scan(sink, text, TextKind::Html, &site),
         None => sink.note(&site, crate::shield::Message::XfaBinary),
     }
+}
+
+fn plain_text(data: &[u8]) -> Option<&str> {
+    std::str::from_utf8(data)
+        .ok()
+        .filter(|text| !text.contains('\0'))
 }
 
 fn embedded_file(
@@ -141,10 +145,7 @@ fn embedded_file(
         }
         return;
     }
-    let text = std::str::from_utf8(&data)
-        .ok()
-        .filter(|text| !text.contains('\0'));
-    match text {
+    match plain_text(&data) {
         Some(text) => {
             let kind = markup::sniff(text);
             let hidden_site = Site {
@@ -159,6 +160,7 @@ fn embedded_file(
 
 /// Returns the text nodes, the attribute values and the comments of XMP
 /// metadata.
+#[inline(never)]
 pub(super) fn text(sink: &Sink<'_>, xml: &str) -> String {
     #[cfg(any(feature = "format-html", feature = "format-office"))]
     {
@@ -169,11 +171,9 @@ pub(super) fn text(sink: &Sink<'_>, xml: &str) -> String {
         {
             let mut out = String::new();
             let attributes = |element: &XmlElement, out: &mut String| {
-                for (name, value) in &element.attrs {
-                    if name.local.as_str() != "about" {
-                        out.push_str(value);
-                        out.push('\n');
-                    }
+                for (_, value) in &element.attrs {
+                    out.push_str(value);
+                    out.push('\n');
                 }
             };
             attributes(&document.root, &mut out);

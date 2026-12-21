@@ -10,6 +10,8 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use weavon_ast::SortCold as _;
+
 use super::file_source::FileByteSource;
 use crate::byte_source::ByteSource;
 use crate::pack::{
@@ -118,6 +120,89 @@ impl FsPackStore {
         self.check_against_kept(kept.as_deref(), roots, index, signature, limits)
     }
 
+    /// Returns the last index that [`FsPackStore::accept_index`] accepted,
+    /// after the check with `roots`. Returns `None` when the folder keeps no
+    /// index.
+    ///
+    /// # Errors
+    ///
+    /// [`PackError::InvalidIndex`] when the kept index does not pass the
+    /// check, or [`PackError::Io`] for an error of the file system.
+    pub fn kept_index(
+        &self,
+        roots: &RootKeyRing,
+        limits: &PackLimits,
+    ) -> Result<Option<PackIndex>, PackError> {
+        let Some(folder) = self.folder()? else {
+            return Ok(None);
+        };
+        read_kept_index(&folder, limits)?
+            .map(|kept| {
+                self.check_kept(&kept, roots, limits)
+                    .map(|(index, _)| index)
+            })
+            .transpose()
+    }
+
+    /// Returns the name of each `NAME.wvpk` in the folder, sorted. The call
+    /// checks no pack. A missing folder has no pack.
+    ///
+    /// # Errors
+    ///
+    /// The folder is a symbolic link or not a folder, or an error of the
+    /// file system.
+    pub fn installed_names(&self) -> io::Result<Vec<PackName>> {
+        let mut names = Vec::new();
+        if self.folder()?.is_none() {
+            return Ok(names);
+        }
+        for entry in fs::read_dir(&self.dir)? {
+            if let Some(stem) = entry?
+                .file_name()
+                .to_str()
+                .and_then(|f| f.strip_suffix(".wvpk"))
+                && let Ok(name) = PackName::new(stem)
+            {
+                names.push(name);
+            }
+        }
+        names.sort_cold();
+        Ok(names)
+    }
+
+    /// Deletes the pack `name` and its temporary files. Returns `false` when
+    /// the pack was not in the folder.
+    ///
+    /// # Errors
+    ///
+    /// An error of the file system.
+    pub fn remove_pack(&self, name: &PackName) -> io::Result<bool> {
+        let Some(folder) = self.folder()? else {
+            return Ok(false);
+        };
+        self.remove_stale_tmp(name)?;
+        let present = fs::symlink_metadata(self.pack_path(name)).is_ok();
+        folder.remove(&installed_name(name))?;
+        Ok(present)
+    }
+
+    fn check_kept<'k>(
+        &self,
+        kept: &'k [u8],
+        roots: &RootKeyRing,
+        limits: &PackLimits,
+    ) -> Result<(PackIndex, &'k [u8]), PackError> {
+        let (signature, index) = kept.split_at(SIGNATURE_LEN.min(kept.len()));
+        PackIndex::verify_update(roots, None, index, signature, limits)
+            .map(|checked| (checked, index))
+            .map_err(|error| {
+                PackError::InvalidIndex(format!(
+                    "The kept index {} does not pass the check. {error} Delete it to trust a different root key.",
+                    self.dir.join(KEPT_INDEX).display()
+                ))
+            })
+    }
+
     fn check_against_kept(
         &self,
         kept: Option<&[u8]>,
@@ -128,15 +213,7 @@ impl FsPackStore {
     ) -> Result<PackIndex, PackError> {
         let previous = match kept {
             Some(kept) => {
-                let (kept_signature, kept_index) = kept.split_at(SIGNATURE_LEN.min(kept.len()));
-                let checked =
-                    PackIndex::verify_update(roots, None, kept_index, kept_signature, limits)
-                        .map_err(|error| {
-                            PackError::InvalidIndex(format!(
-                                "The kept index {} does not pass the check. {error} Delete it to trust a different root key.",
-                                self.dir.join(KEPT_INDEX).display()
-                            ))
-                        })?;
+                let (checked, kept_index) = self.check_kept(kept, roots, limits)?;
                 Some((checked.sequence, kept_index))
             }
             None => None,
@@ -265,16 +342,28 @@ impl PackStore for FsPackStore {
     }
 }
 
+fn not_a_folder() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "the pack folder is a symbolic link or not a folder",
+    )
+}
+
 #[cfg(unix)]
 struct Folder(File);
 
 #[cfg(unix)]
 impl Folder {
     fn open(dir: &Path) -> io::Result<Folder> {
+        use nix::errno::Errno;
         use nix::fcntl::{OFlag, open};
         use nix::sys::stat::Mode;
         let flags = OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
-        Ok(Folder(File::from(open(dir, flags, Mode::empty())?)))
+        match open(dir, flags, Mode::empty()) {
+            Ok(folder) => Ok(Folder(File::from(folder))),
+            Err(Errno::ELOOP | Errno::ENOTDIR) => Err(not_a_folder()),
+            Err(error) => Err(error.into()),
+        }
     }
 
     fn create(&self, file_name: &str) -> io::Result<File> {
@@ -314,15 +403,15 @@ impl Folder {
         self.0.sync_all()
     }
 
-    fn lock(&self) -> io::Result<nix::fcntl::Flock<File>> {
-        use nix::errno::Errno;
-        match lock_exclusive(self.0.try_clone()?) {
-            Err(Errno::EBADF | Errno::ENOTSUP | Errno::ENOLCK) => self.lock_file(),
+    fn lock(&self) -> io::Result<Lock> {
+        use rustix::io::Errno;
+        match Lock::take(self.0.try_clone()?) {
+            Err(Errno::BADF | Errno::NOTSUP | Errno::NOLCK) => self.lock_file(),
             locked => Ok(locked?),
         }
     }
 
-    fn lock_file(&self) -> io::Result<nix::fcntl::Flock<File>> {
+    fn lock_file(&self) -> io::Result<Lock> {
         use nix::fcntl::{OFlag, openat};
         use nix::sys::stat::Mode;
         let flags = OFlag::O_RDWR | OFlag::O_CREAT | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
@@ -334,18 +423,28 @@ impl Folder {
                 weavon_ast::join_text!(LOCK_FILE, ": not a regular file"),
             ));
         }
-        Ok(lock_exclusive(file)?)
+        Ok(Lock::take(file)?)
     }
 }
 
 #[cfg(unix)]
-fn lock_exclusive(mut file: File) -> nix::Result<nix::fcntl::Flock<File>> {
-    use nix::fcntl::{Flock, FlockArg};
-    loop {
-        match Flock::lock(file, FlockArg::LockExclusive) {
-            Err((returned, nix::errno::Errno::EINTR)) => file = returned,
-            locked => return locked.map_err(|(_, errno)| errno),
-        }
+#[derive(Debug)]
+struct Lock(File);
+
+#[cfg(unix)]
+impl Lock {
+    fn take(file: File) -> rustix::io::Result<Lock> {
+        use rustix::fs::{FlockOperation, flock};
+        rustix::io::retry_on_intr(|| flock(&file, FlockOperation::LockExclusive))?;
+        Ok(Lock(file))
+    }
+}
+
+// The handle of the folder can share the lock, so the close of the file alone does not end it.
+#[cfg(unix)]
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = rustix::fs::flock(&self.0, rustix::fs::FlockOperation::Unlock);
     }
 }
 
@@ -357,13 +456,7 @@ impl Folder {
     fn open(dir: &Path) -> io::Result<Folder> {
         let meta = fs::symlink_metadata(dir)?;
         if meta.file_type().is_symlink() || !meta.is_dir() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                weavon_ast::join_text!(
-                    dir.display(),
-                    ": the pack folder is a symbolic link or not a folder"
-                ),
-            ));
+            return Err(not_a_folder());
         }
         Ok(Folder(dir.to_path_buf()))
     }
@@ -464,9 +557,11 @@ mod tests {
     use crate::context::FileByteSource;
     #[cfg(unix)]
     use crate::pack::PackStore;
-    use crate::pack::test_support::{data_pack, index_json, name, root_key, roots, verified_index};
+    use crate::pack::test_support::{
+        data_pack, index_json, name, root_key, roots, signer, verified_index,
+    };
     use crate::pack::{
-        InstallOutcome, PackError, PackIndex, PackLimits, install_pack, verify_pack,
+        InstallOutcome, PackError, PackIndex, PackLimits, RootKeyRing, install_pack, verify_pack,
     };
 
     const WAIT: Duration = Duration::from_secs(20);
@@ -811,6 +906,42 @@ mod tests {
     }
 
     #[test]
+    fn a_store_names_its_packs_gives_its_kept_index_and_removes_a_pack() {
+        let dir = temp_dir("names");
+        let store = FsPackStore::new(&dir);
+        let limits = PackLimits::default();
+        assert_eq!(store.installed_names().unwrap(), []);
+        assert_eq!(store.kept_index(&roots(), &limits).unwrap(), None);
+        assert!(!store.remove_pack(&name("zeta")).unwrap());
+
+        SignedIndex::new(3, &[]).accept(&store).unwrap();
+        let kept = store.kept_index(&roots(), &limits).unwrap().unwrap();
+        assert_eq!(kept.sequence, 3);
+        let other = RootKeyRing::new([signer().public_key()]);
+        let error = store.kept_index(&other, &limits).unwrap_err();
+        assert!(matches!(error, PackError::InvalidIndex(_)), "{error:?}");
+
+        for file in [
+            "zeta.wvpk",
+            "alpha.wvpk",
+            "zeta.wvpk.1.2.3.tmp",
+            "No.wvpk",
+            "a.txt",
+        ] {
+            std::fs::write(dir.join(file), b"x").unwrap();
+        }
+        assert_eq!(
+            store.installed_names().unwrap(),
+            [name("alpha"), name("zeta")]
+        );
+        assert!(store.remove_pack(&name("zeta")).unwrap());
+        assert!(!store.remove_pack(&name("zeta")).unwrap());
+        assert_eq!(store.installed_names().unwrap(), [name("alpha")]);
+        assert!(!dir.join("zeta.wvpk.1.2.3.tmp").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn an_install_replaces_a_corrupt_tmp_file_from_an_earlier_run() {
         let dir = temp_dir("crash");
         let store = FsPackStore::new(&dir);
@@ -903,6 +1034,9 @@ mod tests {
         std::fs::create_dir_all(&real).unwrap();
         let link = dir.join("link");
         std::os::unix::fs::symlink(&real, &link).unwrap();
+        for target in [&link, &dir.join("link/")] {
+            assert!(FsPackStore::new(target).installed_names().is_err());
+        }
         let pack = data_pack("fonts", &[("a.txt", b"alpha")]);
         let index = verified_index(&index_json(1, &[("fonts", &pack)]));
         let error = install_pack(
@@ -937,12 +1071,13 @@ mod tests {
                 let store = FsPackStore::new(format!("{}{suffix}", target.display()));
                 let refused = (
                     store.open_installed(&name("fonts")).is_err(),
+                    store.installed_names().is_err(),
                     store.remove_stale_tmp(&name("fonts")).is_err(),
                     store.write_tmp(&name("fonts"), &mut &b"WVPK"[..]).is_err(),
                 );
                 assert_eq!(
                     (refused, file_names(&real)),
-                    ((true, true, true), files.map(String::from).to_vec()),
+                    ((true, true, true, true), files.map(String::from).to_vec()),
                     "{}{suffix}",
                     target.display()
                 );

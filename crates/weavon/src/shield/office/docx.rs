@@ -8,6 +8,7 @@ use crate::shield::{Sink, Site};
 use super::package::{
     Package, PartKind, alternative_text, branches, first_part, leaves, parts, report,
 };
+use super::pptx::color_of;
 use super::style::{Look, Styles, TINY_POINTS};
 
 const HIGHLIGHTS: Words = Words(
@@ -38,7 +39,7 @@ fn highlight(name: &str) -> Option<Rgb> {
     Some(Rgb::from_bytes(red, green, blue))
 }
 
-fn run_look(properties: Option<&XmlElement>) -> Look {
+fn run_look(theme: &Theme, properties: Option<&XmlElement>) -> Look {
     let mut look = Look::default();
     let Some(properties) = properties else {
         return look;
@@ -56,10 +57,13 @@ fn run_look(properties: Option<&XmlElement>) -> Look {
                     .map(|half_points| half_points as f32 / 2.0 <= TINY_POINTS);
             },
             "color" => {
-                look.color =
-                    value.map(|value| parse_hex(value).map_or(Shade::Unknown, Shade::Known));
+                look.color = theme
+                    .color(element, "themeColor", "themeTint", "themeShade")
+                    .or_else(|| value.and_then(parse_hex))
+                    .map(Shade::Known)
+                    .or(value.map(|_| Shade::Unknown));
             },
-            "shd" => look.fill = element.attr_local("fill").and_then(parse_hex).or(look.fill),
+            "shd" => look.fill = fill(theme, element).or(look.fill),
             "highlight" => look.fill = value.and_then(highlight).or(look.fill),
             _ => {}
         }
@@ -67,16 +71,75 @@ fn run_look(properties: Option<&XmlElement>) -> Look {
     look
 }
 
-fn shading(properties: Option<&XmlElement>) -> Option<Rgb> {
-    parse_hex(properties?.child_local("shd")?.attr_local("fill")?)
+#[derive(Default)]
+struct Theme(Vec<(String, Rgb)>);
+
+impl Theme {
+    fn read(sink: &mut Sink<'_>, package: &mut Package<'_>, main: &str) -> Theme {
+        let Some((_, root)) = first_part(sink, package, main, "theme", "word/theme/theme1.xml")
+        else {
+            return Theme::default();
+        };
+        let scheme = root
+            .child_local("themeElements")
+            .and_then(|elements| elements.child_local("clrScheme"));
+        Theme(scheme.map_or_else(Vec::new, |scheme| {
+            let color = |slot: &XmlElement| Some((slot.name.local.to_string(), color_of(slot)?));
+            scheme.elements().filter_map(color).collect()
+        }))
+    }
+
+    /// Returns the color that the attribute `name` of `element` gives. A tint
+    /// moves the color to white, and a shade moves the color to black. A theme
+    /// without the color has a white page, black text, and no other color.
+    fn color(&self, element: &XmlElement, name: &str, tint: &str, shade: &str) -> Option<Rgb> {
+        let level = |name| {
+            element
+                .attr_local(name)
+                .and_then(|level| u8::from_str_radix(level, 16).ok())
+                .map_or(1.0, |level| f32::from(level) / 255.0)
+        };
+        let name = element.attr_local(name)?;
+        let slot = weavon_ast::match_name! { name,
+            "background1" | "light1" => "lt1",
+            "text1" | "dark1" => "dk1",
+            "background2" | "light2" => "lt2",
+            "text2" | "dark2" => "dk2",
+            "hyperlink" => "hlink",
+            "followedHyperlink" => "folHlink",
+            _ => name,
+        };
+        let known = self.0.iter().find(|(known, _)| known == slot);
+        let color = match (known, slot) {
+            (Some(&(_, color)), _) => color,
+            (None, "lt1") => Rgb::WHITE,
+            (None, "dk1") => Rgb::BLACK,
+            _ => return None,
+        };
+        let (tint, shade) = (level(tint), level(shade));
+        let mix = |part: f32| (part * tint + 1.0 - tint) * shade;
+        let mixed = Rgb::new(mix(color.red), mix(color.green), mix(color.blue));
+        Some(mixed.with_alpha(color.alpha))
+    }
 }
 
-fn styles(sink: &mut Sink<'_>, package: &mut Package<'_>, main: &str) -> Styles {
+fn fill(theme: &Theme, shading: &XmlElement) -> Option<Rgb> {
+    theme
+        .color(shading, "themeFill", "themeFillTint", "themeFillShade")
+        .or_else(|| parse_hex(shading.attr_local("fill")?))
+}
+
+fn shading(theme: &Theme, properties: Option<&XmlElement>) -> Option<Rgb> {
+    fill(theme, properties?.child_local("shd")?)
+}
+
+fn styles(sink: &mut Sink<'_>, package: &mut Package<'_>, main: &str, theme: &Theme) -> Styles {
     let mut styles = Styles::default();
     let Some((name, root)) = first_part(sink, package, main, "styles", "word/styles.xml") else {
         return styles;
     };
     styles.defaults = run_look(
+        theme,
         root.child_local("docDefaults")
             .and_then(|defaults| defaults.child_local("rPrDefault"))
             .and_then(|default| default.child_local("rPr")),
@@ -88,8 +151,8 @@ fn styles(sink: &mut Sink<'_>, package: &mut Package<'_>, main: &str) -> Styles 
         let based_on = style
             .child_local("basedOn")
             .and_then(|base| base.attr_local("val"));
-        let mut look = run_look(style.child_local("rPr"));
-        look.fill = look.fill.or(shading(style.child_local("pPr")));
+        let mut look = run_look(theme, style.child_local("rPr"));
+        look.fill = look.fill.or(shading(theme, style.child_local("pPr")));
         styles.add(id, based_on, look);
     }
     styles.resolve(sink, &Site::part(name.as_str()));
@@ -110,6 +173,7 @@ struct Walker<'s, 'o> {
     site: Site,
     rule: Option<Rule>,
     styles: &'s Styles,
+    theme: &'s Theme,
     page: Rgb,
     fills: Vec<Rgb>,
     paragraphs: Vec<Paragraph>,
@@ -153,7 +217,8 @@ const PARTS: [PartKind; 6] = [
 ];
 
 pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>, main: &str, root: &XmlElement) {
-    let styles = styles(sink, package, main);
+    let theme = Theme::read(sink, package, main);
+    let styles = styles(sink, package, main, &theme);
     let parts = parts(sink, package, &[main.to_owned()], &PARTS);
     let walk = |sink: &mut Sink<'_>, name: &str, rule, root: &XmlElement| {
         let page = root
@@ -166,6 +231,7 @@ pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>, main: &str, r
             site: Site::part(name),
             rule,
             styles: &styles,
+            theme: &theme,
             page,
             fills: Vec::new(),
             paragraphs: Vec::new(),
@@ -203,7 +269,7 @@ impl Walker<'_, '_> {
                 .and_then(|properties| properties.child_local("pStyle"))
                 .and_then(|style| style.attr_local("val"));
             let mut look = self.styles.get(style);
-            look.fill = shading(properties).or(look.fill);
+            look.fill = shading(self.theme, properties).or(look.fill);
             self.paragraphs.push(Paragraph {
                 look,
                 ..Paragraph::default()
@@ -232,7 +298,7 @@ impl Walker<'_, '_> {
                 self.deleted -= 1;
             },
             "tc" => {
-                let fill = shading(element.child_local("tcPr"));
+                let fill = shading(self.theme, element.child_local("tcPr"));
                 if let Some(fill) = fill {
                     self.fills.push(fill);
                 }
@@ -279,7 +345,7 @@ impl Walker<'_, '_> {
             .map(|paragraph| paragraph.look)
             .unwrap_or_default();
         let page = self.fills.last().copied().unwrap_or(self.page);
-        let hides = run_look(properties)
+        let hides = run_look(self.theme, properties)
             .over(self.styles.get(style))
             .over(paragraph)
             .over(self.styles.defaults)

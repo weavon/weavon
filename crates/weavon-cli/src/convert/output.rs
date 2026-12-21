@@ -319,11 +319,12 @@ pub(super) fn write_media(
 
 pub(super) fn envelope(
     converted: Converted,
-    meta: Option<EnvelopeMeta>,
+    facts: Option<Facts>,
     inputs: &[String],
 ) -> Result<Converted> {
-    let meta =
-        meta.ok_or_else(|| crate::opt_err("weavon: --envelope needs the conversion of an input."))?;
+    let meta = facts
+        .ok_or_else(|| crate::opt_err("weavon: --envelope needs the conversion of an input."))?
+        .into_meta();
     let source = match inputs {
         [input] if input != "-" => Some(input.as_str()),
         _ => None,
@@ -339,17 +340,16 @@ pub(super) fn envelope(
             )
         })?;
         Ok(Converted::Bytes(
-            crate::envelope::wrap(&text, meta.clone(), source)?.into_bytes(),
+            crate::envelope::wrap(&text, &meta, source)?.into_bytes(),
         ))
     };
     match converted {
-        Converted::Targets { outputs, media } => Ok(Converted::Targets {
-            outputs: outputs
-                .into_iter()
-                .map(|(path, output)| Ok((path, wrap(output)?)))
-                .collect::<Result<_>>()?,
-            media,
-        }),
+        Converted::Targets { mut outputs, media } => {
+            for (_, output) in &mut outputs {
+                *output = wrap(std::mem::replace(output, Converted::Streamed))?;
+            }
+            Ok(Converted::Targets { outputs, media })
+        }
         converted => wrap(converted),
     }
 }
@@ -384,15 +384,16 @@ pub(super) fn commit(
             write_media(None, &dir, &path, bytes, context)
                 .map_err(|error| write_error(&path, "withBinaryFile", &error))?;
         }
-        folders
-            .iter()
-            .try_for_each(|(dir, zip)| write_chunked_html_dir(dir, zip))
+        for (dir, zip) in &folders {
+            write_chunked_html_dir(dir, zip)?;
+        }
+        for (temporary, path) in &staged {
+            std::fs::rename(temporary, path)
+                .map_err(|error| write_error(path, "withFile", &error))?;
+        }
+        Ok(())
     };
-    let result = write().and_then(|()| {
-        staged.iter().try_for_each(|(temporary, path)| {
-            std::fs::rename(temporary, path).map_err(|error| write_error(path, "withFile", &error))
-        })
-    });
+    let result = write();
     if result.is_err() {
         for (temporary, _) in &staged {
             let _ = std::fs::remove_file(temporary);

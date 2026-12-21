@@ -2,7 +2,7 @@ use std::io;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use weavon_core::byte_source::{ByteSource, SliceSource};
-use weavon_core::{Context, Error};
+use weavon_core::{Context, Error, Password};
 use weavon_pages::{Page, PageItem, PageNumber};
 use weavon_pdf::{PdfPages, extract_pdf_pages, stream_pdf_pages};
 
@@ -64,7 +64,7 @@ fn assert_same_pages(bytes: &[u8], what: &str) {
         "{what}: {memory:?}"
     );
     let source = SliceSource(bytes);
-    let streamed = read_all(stream_pdf_pages(&source, &context));
+    let streamed = read_all(stream_pdf_pages(&source, &Password::default(), &context));
     assert_eq!(streamed, memory, "{what}");
 }
 
@@ -142,7 +142,8 @@ fn extract_provenance_keeps_the_file_page_numbers_and_boxes_of_pages_10_to_12() 
     let bytes = numbered_pages(15);
     let context = Context::pure();
     let source = SliceSource(bytes.as_slice());
-    let mut pages = stream_pdf_pages(&source, &context).expect("open the file");
+    let mut pages =
+        stream_pdf_pages(&source, &Password::default(), &context).expect("open the file");
     assert_eq!(pages.page_count(), 15);
     pages
         .select(&[number(10), number(11), number(12)])
@@ -170,7 +171,8 @@ fn selected_pages_come_in_the_order_of_the_selection() {
     let bytes = numbered_pages(3);
     let context = Context::pure();
     let source = SliceSource(bytes.as_slice());
-    let mut pages = stream_pdf_pages(&source, &context).expect("open the file");
+    let mut pages =
+        stream_pdf_pages(&source, &Password::default(), &context).expect("open the file");
     pages.select(&[number(3), number(1)]).expect("select");
     let numbers: Vec<u32> = pages
         .map(|page| page.expect("read the page").number.get())
@@ -223,6 +225,24 @@ fn streamed_pages_are_the_pages_of_the_file_in_memory() {
 }
 
 #[test]
+fn an_encrypted_source_opens_only_with_its_password() {
+    let source = SliceSource(include_bytes!("../fixtures/encrypted/rc4-128.pdf").as_slice());
+    let context = Context::pure();
+    for (case, password, opens) in [
+        ("correct", "user128", true),
+        ("wrong", "wrong", false),
+        ("empty", "", false),
+    ] {
+        let (pages, _) = read_all(stream_pdf_pages(
+            &source,
+            &Password::new(password),
+            &context,
+        ));
+        assert_eq!(pages.is_ok(), opens, "{case}");
+    }
+}
+
+#[test]
 fn a_stream_with_a_wrong_length_ends_at_the_same_place_from_a_source() {
     for size in 900..=1200 {
         let text = "BT /F1 10 Tf 100 600 Td (Padded) Tj ET\n%";
@@ -268,7 +288,7 @@ fn the_reader_takes_the_file_in_windows_that_are_small_parts_of_it() {
         reads: AtomicUsize::new(0),
     };
     let context = Context::pure();
-    let pages = stream_pdf_pages(&source, &context).expect("open the file");
+    let pages = stream_pdf_pages(&source, &Password::default(), &context).expect("open the file");
     assert_eq!(pages.count(), 300);
     let largest = source.largest.load(Ordering::Relaxed);
     assert!(
@@ -293,7 +313,9 @@ impl ByteSource for Failing {
 #[test]
 fn a_source_that_does_not_read_is_a_parse_error() {
     let context = Context::pure();
-    let error = stream_pdf_pages(&Failing, &context).err().expect("no file");
+    let error = stream_pdf_pages(&Failing, &Password::default(), &context)
+        .err()
+        .expect("no file");
     let Error::Parse(message) = error else {
         panic!("{error:?}");
     };
@@ -310,7 +332,7 @@ fn page_blocks_read_the_source_in_linear_work() {
             reads: AtomicUsize::new(0),
         };
         let context = Context::pure();
-        let pages = stream_pdf_pages(&source, &context).unwrap();
+        let pages = stream_pdf_pages(&source, &Password::default(), &context).unwrap();
         let mut seen = 0;
         for page in pages.into_page_blocks() {
             let (number, blocks) = page.unwrap();

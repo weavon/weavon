@@ -1,5 +1,6 @@
 //! The C ABI gives the results of the Rust program for each file of
-//! `tests/parity/`.
+//! `tests/parity/`. `tools/make_address_fixtures.py` writes the files of
+//! `tests/parity/addresses/`, and `tools/record_parity.py` records the results.
 
 #![allow(
     clippy::unwrap_used,
@@ -13,8 +14,8 @@ use std::ptr;
 use weavon::document_tools::DEFAULT_TOKENS;
 use weavon_ast::json::{JsonKind, JsonValue, parse_value, write_escaped_str};
 use weavon_c::{
-    WEAVON_OK, WeavonResult, weavon_check, weavon_chunk_ex, weavon_document_options_default,
-    weavon_extract, weavon_inspect, weavon_result_free,
+    WEAVON_ERR_INVALID_ARG, WEAVON_OK, WeavonResult, weavon_check, weavon_chunk_ex,
+    weavon_document_options_default, weavon_extract, weavon_inspect, weavon_result_free,
 };
 
 const FIXTURES: [&str; 4] = ["notes.md", "page.html", "table.csv", "report.docx"];
@@ -67,20 +68,26 @@ fn canonical_text(json: &str) -> String {
 }
 
 #[allow(unsafe_code, reason = "reads and releases a result of the C ABI")]
-fn take(mut result: WeavonResult) -> String {
+fn take(mut result: WeavonResult) -> Result<String, String> {
     let error = (!result.error.is_null()).then(|| {
         // SAFETY: the error of a result is a C string of this library.
         unsafe { CStr::from_ptr(result.error) }
             .to_string_lossy()
             .into_owned()
     });
-    assert_eq!(result.status, WEAVON_OK, "{error:?}");
+    if let Some(error) = error {
+        assert_eq!(result.status, WEAVON_ERR_INVALID_ARG, "{error}");
+        // SAFETY: the result came from this library and is released once.
+        unsafe { weavon_result_free(&raw mut result) };
+        return Err(error);
+    }
+    assert_eq!(result.status, WEAVON_OK);
     // SAFETY: a successful result holds `len` bytes.
     let bytes = unsafe { std::slice::from_raw_parts(result.data, result.len) };
     let text = String::from_utf8(bytes.to_vec()).unwrap();
     // SAFETY: the result came from this library and is released once.
     unsafe { weavon_result_free(&raw mut result) };
-    text
+    Ok(text)
 }
 
 #[allow(unsafe_code, reason = "calls the C ABI of `weavon-c`")]
@@ -98,9 +105,12 @@ fn results(
     let (data, len) = (input.as_ptr(), input.len());
     // SAFETY: the pointers come from a live buffer, live C strings and live options.
     unsafe {
-        let chunks = take(weavon_chunk_ex(data, len, max_tokens, overlap, &options));
+        let chunks = take(weavon_chunk_ex(data, len, max_tokens, overlap, &options)).unwrap();
         vec![
-            ("inspect", take(weavon_inspect(data, len, &options))),
+            (
+                "inspect",
+                take(weavon_inspect(data, len, &options)).unwrap(),
+            ),
             (
                 "extract",
                 take(weavon_extract(
@@ -110,7 +120,8 @@ fn results(
                     DEFAULT_TOKENS,
                     0,
                     &options,
-                )),
+                ))
+                .unwrap(),
             ),
             (
                 "extract_address",
@@ -121,9 +132,10 @@ fn results(
                     DEFAULT_TOKENS,
                     0,
                     &options,
-                )),
+                ))
+                .unwrap(),
             ),
-            ("check", take(weavon_check(data, len, &options))),
+            ("check", take(weavon_check(data, len, &options)).unwrap()),
             (
                 "chunks",
                 format!("[{}]", chunks.lines().collect::<Vec<_>>().join(",")),
@@ -140,16 +152,18 @@ fn number(value: JsonValue<'_>) -> usize {
     text.unwrap().parse().unwrap()
 }
 
+fn expected(name: &str) -> String {
+    let path = parity_dir().join("expected").join(format!("{name}.json"));
+    let version = format!("weavon-{}/", weavon::WEAVON_VERSION);
+    std::fs::read_to_string(path)
+        .unwrap()
+        .replace("weavon-VERSION/", &version)
+}
+
 #[test]
 fn the_c_abi_gives_the_results_of_the_rust_program() {
-    let version = format!("weavon-{}/", weavon::WEAVON_VERSION);
     for fixture in FIXTURES {
-        let path = parity_dir()
-            .join("expected")
-            .join(format!("{fixture}.json"));
-        let expected = std::fs::read_to_string(path)
-            .unwrap()
-            .replace("weavon-VERSION/", &version);
+        let expected = expected(fixture);
         let tape = parse_value(&expected, 128).unwrap();
         let root = tape.root();
         let address = root.lookup("address").unwrap().as_str().unwrap();
@@ -162,6 +176,45 @@ fn the_c_abi_gives_the_results_of_the_rust_program() {
                 canonical(root.lookup(member).unwrap()),
                 "{fixture} {member} differs; after an intended change, run crates/weavon-c/tools/record_parity.py"
             );
+        }
+    }
+}
+
+#[test]
+#[allow(unsafe_code, reason = "calls the C ABI of `weavon-c`")]
+fn the_c_abi_gives_the_result_of_the_rust_program_for_each_address() {
+    let expected = expected("addresses");
+    let tape = parse_value(&expected, 128).unwrap();
+    for (fixture, expected) in tape.root().entries() {
+        let source = format!("addresses/{fixture}");
+        let input = std::fs::read(parity_dir().join(&source)).unwrap();
+        let source = CString::new(source).unwrap();
+        let mut options = weavon_document_options_default();
+        options.source = source.as_ptr();
+        let (data, len) = (input.as_ptr(), input.len());
+        // SAFETY: the pointers come from a live buffer, a live C string and live options.
+        let inspected = take(unsafe { weavon_inspect(data, len, &options) }).unwrap();
+        assert_eq!(
+            canonical_text(&inspected),
+            canonical(expected.lookup("inspect").unwrap()),
+            "{fixture}"
+        );
+        for (address, expected) in expected.lookup("read").unwrap().entries() {
+            let wanted = CString::new(address).unwrap();
+            // SAFETY: the pointers come from a live buffer, live C strings and live options.
+            let read = take(unsafe {
+                weavon_extract(data, len, wanted.as_ptr(), DEFAULT_TOKENS, 0, &options)
+            });
+            match expected.lookup("error") {
+                Some(error) => {
+                    assert_eq!(read.unwrap_err(), error.as_str().unwrap(), "{fixture}");
+                }
+                None => assert_eq!(
+                    canonical_text(&read.unwrap()),
+                    canonical(expected),
+                    "{fixture} {address}"
+                ),
+            }
         }
     }
 }

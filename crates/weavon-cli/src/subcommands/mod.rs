@@ -38,6 +38,8 @@ mod merge;
 pub(crate) mod output_record;
 mod pdf;
 mod preview;
+#[cfg(any(feature = "office-edit", feature = "pdf-edit"))]
+mod publish;
 pub mod redact;
 mod setup;
 mod trust;
@@ -46,22 +48,6 @@ mod watch;
 use std::borrow::Cow;
 
 use weavon::Result;
-
-#[cfg(all(unix, any(feature = "office-edit", feature = "pdf-edit")))]
-fn copy_access_mode(input: &std::path::Path, staged: &std::path::Path) -> std::io::Result<()> {
-    use std::fs;
-    use std::os::unix::fs::PermissionsExt;
-
-    let metadata = fs::symlink_metadata(input)?;
-    if !metadata.is_file() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "The input is not a regular file.",
-        ));
-    }
-    let mode = metadata.permissions().mode() & 0o777;
-    fs::set_permissions(staged, fs::Permissions::from_mode(mode))
-}
 
 /// A native subcommand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -331,21 +317,4 @@ pub(crate) fn run_with_mode(
         Subcommand::Read => index::run(index::Job::Read, arguments),
         Subcommand::Edit => edit::run(arguments),
     }
-}
-
-#[cfg(all(test, unix, any(feature = "office-edit", feature = "pdf-edit")))]
-#[test]
-fn access_mode_rejects_a_symbolic_link_to_a_regular_file() -> std::io::Result<()> {
-    use std::fs;
-    use std::os::unix::fs::symlink;
-
-    let file = std::env::temp_dir().join(format!("weavon-mode-{}", std::process::id()));
-    let link = file.with_extension("link");
-    fs::File::create_new(&file)?;
-    symlink(&file, &link)?;
-    let result = copy_access_mode(&link, &file);
-    fs::remove_file(link)?;
-    fs::remove_file(file)?;
-    assert!(result.is_err());
-    Ok(())
 }

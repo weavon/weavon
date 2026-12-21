@@ -13,7 +13,7 @@ use weavon_ast::Text;
 
 use super::{Host, PathKind, Timestamp};
 
-pub(super) fn too_large(max_bytes: usize) -> io::Error {
+pub(super) fn too_large(max_bytes: impl std::fmt::Display) -> io::Error {
     io::Error::new(
         io::ErrorKind::FileTooLarge,
         weavon_ast::join_text!("the file is larger than ", max_bytes, " bytes"),
@@ -326,8 +326,11 @@ pub fn read_regular_nofollow_file(path: &Path, max_bytes: Option<usize>) -> io::
     let mut bytes = Vec::new();
     match max_bytes {
         Some(max) => {
-            let limit = u64::try_from(max).unwrap_or(u64::MAX).saturating_add(1);
-            file.take(limit).read_to_end(&mut bytes)?;
+            let limit = u64::try_from(max).unwrap_or(u64::MAX);
+            if file.metadata()?.len() > limit {
+                return Err(too_large(max));
+            }
+            file.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
             if bytes.len() > max {
                 return Err(too_large(max));
             }
@@ -339,13 +342,11 @@ pub fn read_regular_nofollow_file(path: &Path, max_bytes: Option<usize>) -> io::
     Ok(bytes)
 }
 
-/// Reads a real regular file without blocking on FIFOs or devices.
+/// Opens a real regular file without blocking on FIFOs or devices.
 ///
 /// Opens with `O_NONBLOCK` on Unix and verifies `file.metadata()?.is_file()` on
-/// the opened handle BEFORE reading (never clearing `O_NONBLOCK` on a
-/// non-regular file).
-pub(super) fn read_real_regular_file(path: &str, max_bytes: Option<usize>) -> io::Result<Vec<u8>> {
-    use std::io::Read;
+/// the opened handle (never clearing `O_NONBLOCK` on a non-regular file).
+pub(super) fn open_real_regular_file(path: &str) -> io::Result<std::fs::File> {
     #[cfg(unix)]
     let file = open_nonblock_unix(Path::new(path), false)?;
     #[cfg(not(unix))]
@@ -363,6 +364,12 @@ pub(super) fn read_real_regular_file(path: &str, max_bytes: Option<usize>) -> io
             weavon_ast::join_text!(path, ": not a regular file"),
         ));
     }
+    Ok(file)
+}
+
+pub(super) fn read_real_regular_file(path: &str, max_bytes: Option<usize>) -> io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut file = open_real_regular_file(path)?;
     let mut bytes = Vec::new();
     match max_bytes {
         Some(max) => {
@@ -373,7 +380,6 @@ pub(super) fn read_real_regular_file(path: &str, max_bytes: Option<usize>) -> io
             }
         }
         None => {
-            let mut file = file;
             file.read_to_end(&mut bytes)?;
         }
     }

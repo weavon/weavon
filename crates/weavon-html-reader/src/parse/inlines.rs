@@ -155,10 +155,10 @@ impl<'a> Parser<'a> {
             "s" | "strike" | "del" => self.wrapped(name, out, Inline::Strikeout),
             "sub" => self.wrapped(name, out, Inline::Subscript),
             "sup" => self.wrapped(name, out, Inline::Superscript),
-            "small" => {
-                let attr = Attr::new("", vec![text_from(name)], Vec::new());
-                self.wrapped(name, out, |content| Inline::span(attr, content))
-            }
+            "small" => self.wrapped(name, out, |content| {
+                let attr = Attr::new("", vec![text_from("small")], Vec::new());
+                Inline::span(attr, content)
+            }),
             "mark" | "kbd" | "dfn" | "abbr" => {
                 let mut attr = to_attr(&self.clean_attrs(attr_range));
                 attr.classes.insert(0, text_from(name));
@@ -333,7 +333,7 @@ impl<'a> Parser<'a> {
         &mut self,
         tag: &str,
         out: &mut Inlines,
-        wrap: impl FnOnce(Vec<Inline>) -> Inline,
+        wrap: fn(Vec<Inline>) -> Inline,
     ) -> Parse<()> {
         if self.depth < self.max_depth
             && let Some(&t1) = self.tokens.tokens.get(self.pos + 1)
