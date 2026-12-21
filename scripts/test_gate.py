@@ -416,6 +416,11 @@ class WorkflowAuditTests(GateTestCase):
         reason = self._audit_with(gate.workflow_audit.PUBLISH, lambda t: t.replace("@sha256:daedec8e", "@sha256:"))
         self.assertIn("pin the container 'quay.io/pypa/manylinux_2_28_aarch64:", reason)
 
+    def test_planted_fault_python_install_without_hashes_fails(self) -> None:
+        pinned = "python -m pip install --require-hashes -r tools/publish/python-build-requirements.txt"
+        reason = self._audit_with(gate.workflow_audit.PUBLISH, lambda t: t.replace(pinned, "python -m pip install --upgrade build twine", 1))
+        self.assertIn("install Python packages with `pip install --require-hashes -r FILE`", reason)
+
     def test_the_job_that_publishes_to_pypi_runs_no_script(self) -> None:
         data = gate.workflow_audit.workflow_yaml.loads((gate.ROOT / gate.workflow_audit.PUBLISH).read_text(encoding="utf-8"))
         job = data["jobs"]["publish-pypi"]

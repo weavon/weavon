@@ -438,6 +438,9 @@ def audit_supply_chain(rel: str, data: dict, steps: list[Step], problems: list[s
             if CHOSEN_REF.search(options.get("ref", "")):
                 chosen_ref_jobs.add(step.job)
         run = step.data.get("run")
+        for command in run_commands(run) if isinstance(run, str) else []:
+            if re.search(r"\bpip3? install\b", command) and "--require-hashes" not in command:
+                problems.append(f"{step.label}: install Python packages with `pip install --require-hashes -r FILE`")
         for expression in re.findall(r"\$\{\{\s*(.*?)\s*\}\}", run if isinstance(run, str) else ""):
             if not RUN_EXPRESSION.match(expression):
                 problems.append(f"{step.label}: pass ${{{{ {expression} }}}} through `env:`, not inside `run:`")
