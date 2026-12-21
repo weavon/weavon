@@ -239,7 +239,7 @@ weavon report.md --css print.css -o report.pdf
 - Named pages (`@page cover`, `@page cover:first`, `@page :nth(1 of cover)`) selected by the inherited `page` property on divs, paragraphs, and headings. A page takes the name of the first `page` property that starts inside it, and the name carries on until another `page` property starts a new group.
 - Page counter resets with `counter-reset: page N` on a named page rule. The first page of a group takes the reset value and the pages after it count on from there.
 - `counter(group-pages)` prints the page count of the current named page group, for a footer such as `counter(page) " / " counter(group-pages)`. A page without a name reports the document page count. This counter is a Weavon extension with no CSS specification.
-- Six margin boxes (`@top-left`, `@top-center`, `@top-right`, `@bottom-left`, `@bottom-center`, `@bottom-right`) supporting `content` with quoted strings, `counter(page)`, `counter(page, decimal|upper-roman|lower-roman|upper-alpha|lower-alpha)`, `counter(pages)`, `string(name, first|last|start)`, plus `font-size`, `color`, `font-weight`, `font-style`, `font-family`, `text-align`, `border-top`, and `border-bottom`.
+- Six margin boxes (`@top-left`, `@top-center`, `@top-right`, `@bottom-left`, `@bottom-center`, `@bottom-right`) supporting `content` with quoted strings, `counter(page)`, `counter(page, decimal|upper-roman|lower-roman|upper-alpha|lower-alpha)`, `counter(pages)`, `counter(group-pages)`, `string(name, first|last|start)`, plus `font-size`, `color`, `font-weight`, `font-style`, `font-family`, `text-align`, `border-top`, and `border-bottom`.
 - Running strings (`string-set`) and internal link page numbers (`target-counter(attr(href), page [, style])`).
 - Leaders (`leader('.')` and `leader(" ")`) at the start of a link `::after` rule. In a table of contents entry (`a::after { content: leader('.') target-counter(attr(href), page); }`), the dots fill the rest of the line and the page number ends at the right edge.
 - Page break controls (`break-before`, `break-inside`, `break-after` and their `page-break-*` aliases).
@@ -879,7 +879,10 @@ Text in an equation stays text. Weavon does not change an equation to LaTeX. A t
 
 ### `weavon extract --ocr`
 
-The PDF reader does no optical character recognition (OCR). A page with images and no text is a scanned page. `weavon extract --ocr CMD` uses the output of `CMD` as the content of each scanned page.
+The PDF reader has no optical character recognition (OCR) model. A page with images and no text is a scanned page, and the reader gives it the warning `W_PDF_SCANNED_PAGE_NEEDS_OCR`. `weavon extract` reads scanned pages in two ways:
+
+- When you give no `--ocr`, `weavon extract` uses the signed offline OCR pack that `weavon setup ocr` installs. With no OCR pack, the scanned pages keep the warning.
+- `weavon extract --ocr CMD` uses the output of `CMD` as the content of each scanned page.
 
 ```sh
 weavon extract scan.pdf --ocr ./ocr-tesseract.sh --ocr-max-pages 50 --timeout 600 -o scan.md
@@ -895,7 +898,7 @@ For other programs and single pages, Weavon starts `CMD` once per scan.
 
 Weavon reads the output as Pandoc JSON when it starts with `{`, as HTML when it starts with `<`, and as Markdown in all other cases. Output that is not Pandoc JSON also reads as Markdown. The headings, tables, and lists of the output stay headings, tables, and lists. Plain text reads as Markdown, so the plain text of Tesseract gives one paragraph for each block of lines. A form feed is a line end.
 
-`weavon setup ocr --from DIR` installs the signed OCR pack for this computer, and `weavon setup` then shows the command for `--ocr`. See [Signed plugins and the OCR pack](#signed-plugins-and-the-ocr-pack).
+`weavon setup ocr --from DIR` installs the signed OCR pack for this computer. `weavon extract` then uses the pack for scanned pages, and `weavon setup` shows the command for `--ocr`. See [Signed plugins and the OCR pack](#signed-plugins-and-the-ocr-pack).
 
 When the program fails, exits with a code that is not 0, or writes no text, Weavon prints a warning and the page gives the warning `W_PDF_SCANNED_PAGE_NEEDS_OCR`. The other pages do not change. `--ocr-max-pages N` runs `CMD` on the first N scanned pages only, and each scanned page after them gives `W_PDF_SCANNED_PAGE_NEEDS_OCR`. `--timeout` is the time limit of the full command with each OCR run, and its default is 30 seconds.
 
@@ -980,7 +983,7 @@ weavon read 'docs/terms.md#b3' --max-tokens 400
 
 Each JSON output has the fields `schema` and `schema_version`. The schemas are `weavon.index`, `weavon.grep`, `weavon.read`, `weavon.citations`, and `weavon.fields`.
 
-A slide of a PPTX file and a cell range of an XLSX file have no address yet. The blocks of these files have `bM` addresses.
+The form of an address depends on the file. A PDF file and a PPTX file have `pN` for page N and `pN/bM` for block M of page N. A PPTX file has one page for each slide. An XLSX or ODS file has `SHEET/CELL:CELL` for a cell range, such as `book.xlsx#Sales/A1:F40`. A document without pages has `bM` for top-level block M. `weavon read` also takes `hNUMBER` for the section of a numbered heading, such as `contract.pdf#h4.2`. [ADR 0002](adr/0002-locators.md) has the full grammar.
 
 ### `weavon fmt`
 

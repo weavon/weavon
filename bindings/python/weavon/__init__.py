@@ -568,7 +568,7 @@ def _parse_managed_document(
 
 
 def version() -> str:
-    """Returns the Weavon version, for example ``"0.3.0"``."""
+    """Returns the Weavon version, for example ``"0.3.1"``."""
     if _native_mod is not None:
         return _native_mod.version()
     return default_client().version()

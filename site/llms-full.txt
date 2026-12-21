@@ -40,7 +40,7 @@ The output formats are ansi, asciidoc, asciidoc_legacy, asciidoctor, bbcode, bbc
 - Limits. Weavon stops with an error at limits for nesting depth, input size, table size, and archive size. Pandoc can use all memory or run without end on such input.
 - Error messages. Compat mode prints the Haskell call stack lines of Pandoc only for uncaught file errors, the JSON integer stop and the `mdoc` stop. Some JSON and YAML error texts differ.
 - Native Office round trips. Same-format conversion can preserve unchanged package parts. Edited content can require regeneration. Cross-format conversion can lose Office-specific features. To work around it, check the output after a conversion that changes the document.
-- Embedded PDF and PDF input. The embedded engine supports a subset of LaTeX. The PDF reader needs an external OCR (optical character recognition) command for scanned pages. To work around it, use `lualatex` for unsupported LaTeX or `weavon extract --ocr CMD` for scans.
+- Embedded PDF and PDF input. The embedded engine supports a subset of LaTeX. The PDF reader has no OCR (optical character recognition) model for scanned pages. To work around it, use `lualatex` for unsupported LaTeX. For scans, install the offline OCR pack once with `weavon setup ocr`, and `weavon extract` uses it. You can also pass `--ocr CMD`.
 
 ## Compat mode and native mode
 
@@ -52,7 +52,7 @@ The output formats are ansi, asciidoc, asciidoc_legacy, asciidoctor, bbcode, bbc
 - `weavon init --template NAME` scaffolds complete starter projects (`paper`, `resume`, `book`, `slides`, `invoice`, `report`).
 - `weavon build` converts folders or multi-target `weavon.yaml` book projects (`pdf`, `epub`, `docx`, `html`, and `search.json`) in parallel with `-j N`, and supports live CSV, TSV, XLSX, and JSON tables via `x_include`.
 - `weavon preview FILE` serves a local hot-reload browser preview for HTML, slides, or PDF, updating automatically when inputs or includes change.
-- `weavon extract INPUT` extracts Office files, multi-column PDFs, HTML, or web URLs (`--allow-network`) to Markdown, JSON, or RAG chunks, with an optional `--ocr CMD` hook for scanned PDF pages.
+- `weavon extract INPUT` extracts Office files, multi-column PDFs, HTML, or web URLs (`--allow-network`) to Markdown, JSON, or RAG chunks, and reads scanned PDF pages with the offline OCR pack of `weavon setup ocr` or with `--ocr CMD`.
 - `weavon redact INPUT` deterministically scrubs PII, API secrets, custom terms, glob patterns, and EXIF, PNG, or GIF image metadata, with text or JSON audit reports.
 - `weavon diff OLD NEW` performs semantic block and word diffing into Word tracked changes, PDF redlines, CriticMarkup, HTML, Markdown, or JSON, alongside lossless DOCX and PPTX round-trip (`--track-changes=accept|reject|all`).
 - `weavon chunk` writes JSON Lines chunks for RAG, with `heading_path`, `markdown`, `token_estimate`, `char_count`, `block_start`, and `block_end`.
@@ -71,18 +71,18 @@ The output formats are ansi, asciidoc, asciidoc_legacy, asciidoctor, bbcode, bbc
 
 ## PDF reader
 
-Weavon reads born-digital PDFs in native mode. A tagged PDF gives its blocks from the structure tree, and an untagged multi-column page uses an XY-cut layout engine to recover reading order, headings, paragraphs, lists, and tables. Scanned image pages emit `W_PDF_SCANNED_PAGE_NEEDS_OCR` unless you pass `--ocr CMD` to `weavon extract`.
+Weavon reads born-digital PDFs in native mode. A tagged PDF gives its blocks from the structure tree, and an untagged multi-column page uses an XY-cut layout engine to recover reading order, headings, paragraphs, lists, and tables. Scanned image pages emit `W_PDF_SCANNED_PAGE_NEEDS_OCR` unless `weavon extract` has OCR. It uses the offline OCR pack that `weavon setup ocr` installs, or the command that you pass with `--ocr CMD`.
 
 ## Bindings and embedding
 
 - Rust uses the `weavon` crate, with Cargo features per format group. `PolicyHost` limits files, URL hosts, and external programs.
-- The C ABI is `weavon-c` with `include/weavon.h`, running sandboxed in-memory conversion, diff, chunk, and lint with 64 MiB limits.
+- The C ABI is `weavon-c` with `include/weavon.h`, running sandboxed in-memory conversion, diff, chunk, lint, inspect, extract, and check with 64 MiB limits.
 - Python installs with `pip install weavon`, shipping `libweavon_c` via `ctypes` and a `pypandoc` compat module (the optional zero-copy PyO3 extension builds from `bindings/python/native`).
 - Node.js installs with `npm install weavon`, shipping bundled `weavon_wasm.wasm`, TypeScript AST types, and a Vite plugin (the optional N-API native addon builds from `bindings/node/native`).
 
 ## WebAssembly
 
-The `weavon-wasm` crate builds a browser module with an ES module wrapper in `crates/weavon-wasm/js/weavon.mjs` and zero npm dependencies. The operations are `convert`, `convertBytes`, `convertWithLog`, `convertBytesWithLog`, `diff`, `chunk`, `lint`, `sniffFormat`, and `version`. With the `dist` profile, the v0.3.1 core bundle is 2,064,908 bytes (1.97 MiB) gzipped (4.83 MiB raw). In v0.3.1, adding `--features pdf` gives 2,916,979 bytes (2.78 MiB) gzipped (6.56 MiB raw). The v0.3.1 `dist` module converts 122 KB of Markdown to HTML in 6.13 ms (4.21 ms for CommonMark) in Node.js v22.14.0 on a GitHub Actions macOS ARM64 runner. The playground at https://weavon.org/playground.html runs it locally.
+The `weavon-wasm` crate builds a browser module with an ES module wrapper in `crates/weavon-wasm/js/weavon.mjs` and zero npm dependencies. The operations are `version`, `sniffFormat`, `convert`, `convertBytes`, `convertWithLog`, `convertBytesWithLog`, `diff`, `chunk`, `lint`, `inspect`, `extract`, and `check`. With the `dist` profile, the v0.3.1 core bundle is 2,064,908 bytes (1.97 MiB) gzipped (4.83 MiB raw). In v0.3.1, adding `--features pdf` gives 2,916,979 bytes (2.78 MiB) gzipped (6.56 MiB raw). The v0.3.1 `dist` module converts 122 KB of Markdown to HTML in 6.13 ms (4.21 ms for CommonMark) in Node.js v22.14.0 on a GitHub Actions macOS ARM64 runner. The playground at https://weavon.org/playground.html runs it locally.
 
 ## Benchmarks
 

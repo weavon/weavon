@@ -6,7 +6,7 @@ Status. Accepted. Recorded on 2026-12-09, accepted on 2026-12-10. It binds the l
 
 A locator is a short text that names one part of a document. The `read`, `grep`, `extract` and `index` commands of [0001](0001-commands.md) print locators and take them as input. Each chunk that `extract` writes holds one locator. One grammar must serve each of these places, so that a locator that one command prints works as input to a different command.
 
-Today, on `origin/main`, no command prints or reads a locator. `weavon chunk` and `weavon extract` write chunks with no address. Each rule of this record is the target.
+When this record was written, on 2026-12-09, no command on `origin/main` printed or read a locator. `weavon chunk` and `weavon extract` wrote chunks with no address. Each rule of this record was the target. [`NATIVE_FEATURES.md`](../NATIVE_FEATURES.md) tells which commands print and read locators now.
 
 ## Decision
 

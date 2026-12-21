@@ -3692,7 +3692,7 @@
     },
     {
       "path": "docs/BENCHMARKS.md",
-      "text": "| `benchmarks/results/` | The first baselines, `main.json` (Weavon) and `oracle.json` (Pandoc 3.13), and the release results `0.1.0-*.json`. <!-- history --> |",
+      "text": "| `benchmarks/results/` | The schema-v2 result files of one `benchmarks.yml` run, one for each platform, such as `0ce1977-macos-arm64.json`. The first baselines, `main.json` (Weavon) and `oracle.json` (Pandoc 3.13), and the release results `0.1.0-*.json`. <!-- history --> |",
       "class": "record",
       "reason": "benchmark methodology parameter, sample count, or threshold"
     },
@@ -5390,7 +5390,7 @@
     },
     {
       "path": "tools/site/site_copy.py",
-      "text": "- The C ABI is `weavon-c` with `include/weavon.h`, running sandboxed in-memory conversion, diff, chunk, and lint with 64 MiB limits.",
+      "text": "- The C ABI is `weavon-c` with `include/weavon.h`, running sandboxed in-memory conversion, diff, chunk, lint, inspect, extract, and check with 64 MiB limits.",
       "class": "not-a-fact",
       "reason": "site generator template or historical benchmark copy"
     },

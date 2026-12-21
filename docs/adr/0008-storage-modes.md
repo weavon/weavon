@@ -6,7 +6,7 @@ Status. Accepted. Recorded on 2026-12-09. The modes are accepted. The command na
 
 The commands of [0001](0001-commands.md) use a document in different ways. A conversion reads the full document and writes a new one. A search in a large PDF needs only one page at a time. An edit of a signed PDF must not change the bytes that the signature covers. One way to hold a document in memory cannot serve each of these uses. A storage mode is one way to hold a document while a command works on it.
 
-Today, on `origin/main`, the code has no storage mode. No type or option names one, and each command reads its full input. The three modes are the target.
+When this record was written, on 2026-12-09, the code on `origin/main` had no storage mode. No type or option named one, and each command read its full input. The three modes were the target.
 
 ## Decision
 

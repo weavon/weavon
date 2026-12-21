@@ -7,7 +7,7 @@ Check a document for problems
 Format Markdown
 Show the format, extensions and tree of a document
 Check the environment
-Set up drop-in mode (weavon as pandoc) or fonts
+Set up pandoc mode, fonts, and signed plugin or OCR packs
 Print a shell completion script
 Run the Model Context Protocol (MCP) server
 Run the Language Server Protocol (LSP) server

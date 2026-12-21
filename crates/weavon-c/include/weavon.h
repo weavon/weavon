@@ -89,7 +89,7 @@ typedef struct WeavonResult {
 typedef struct WeavonCancelToken WeavonCancelToken;
 
 /*
- * Returns the Weavon version, for example "0.3.0". The string is static.
+ * Returns the Weavon version, for example "0.3.1". The string is static.
  * Do not free it.
  */
 const char *weavon_version(void);

@@ -13,7 +13,7 @@
 ### Fixed
 
 - `--json` and `--error-format=json` stay the value of an option such as `--author`, `--term`, `--replacement`, `--text`, or `--replace` when they come after that option.
-- The JSON help lists the options that `build`, `watch`, `edit`, and `pdf` take. The help of `extract`, `inspect`, and `build` names `--schema`, `--citations`, and `--to vault` in a build with the `index` feature.
+- The JSON help lists the options that `build`, `watch`, `edit`, and `pdf` take. The help of `extract`, `inspect`, and `build` names `--schema`, `--citations`, and `--to vault` when the build has the `index` feature, as the default build does.
 - `weavon redact` refuses an output that is the input file, also through a symbolic link.
 - `weavon inspect --citations` reads the `doi` and `arxiv` keys of the document metadata.
 - Two `-o` options that reach one new file through symbolic links are refused.

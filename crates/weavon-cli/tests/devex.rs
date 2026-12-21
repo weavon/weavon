@@ -378,7 +378,7 @@ fn native_help_leads_with_the_quick_start_and_compat_help_is_unchanged() {
         "  weavon build docs --output-dir site",
         "  weavon setup pandoc",
         "    init         Write a starter weavon.yaml or project template\n",
-        "    setup        Set up drop-in mode (weavon as pandoc) or fonts\n",
+        "    setup        Set up pandoc mode, fonts, and signed plugin or OCR packs\n",
         "    completions  Print a shell completion script\n",
         "    server       Run the HTTP conversion server\n",
         "weavon --help-all",

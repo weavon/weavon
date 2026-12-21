@@ -10,9 +10,9 @@ The current help screen lists each command word on its own line. Some words name
 
 ### Commands
 
-1. The first help screen has one line for each of these 17 commands, in this order. The column "Today" tells what `origin/main` does. A command marked "Name of the plan" does not exist on `origin/main`.
+1. The first help screen has one line for each of these 17 commands, in this order. The middle column tells what `origin/main` did on 2026-12-10, when the owner accepted this record. It is history. A command marked "Name of the plan" did not exist on that date. [`NATIVE_FEATURES.md`](../NATIVE_FEATURES.md) tells what each command does now.
 
-   | Command | Today, on `origin/main` | Target |
+   | Command | On `origin/main` on 2026-12-10 | Target |
    | --- | --- | --- |
    | convert, written `weavon IN -o OUT` with no command word, or `weavon convert IN -o OUT` | Both forms work. `weavon help convert` prints the help of `convert`. | Also repeated conversion after each change, as `--watch` |
    | `inspect` | Exists. It shows the format, the extensions and the tree of a document. | Also the citation graph, as `inspect DIR --citations` |
@@ -21,26 +21,26 @@ The current help screen lists each command word on its own line. Some words name
    | `extract` | Exists. It extracts documents and URLs to Markdown, JSON or chunks. | Also the chunks of `chunk` |
    | `index` | Name of the plan | A search index of documents |
    | `edit` | Name of the plan | Change a document. Signing, as `edit --sign`. Formatting, as `edit --fmt` |
-   | `fill` | Name of the plan. Today `weavon merge` fills a template from a data file and needs `--output-dir DIR`, also for one row. | Data in a template: a document template or a PDF form. One row gives one output with `-o`. Many rows need `--output-dir` |
+   | `fill` | Name of the plan. `weavon merge` filled a template from a data file and needed `--output-dir DIR`, also for one row. | Data in a template: a document template or a PDF form. One row gives one output with `-o`. Many rows need `--output-dir` |
    | `redact` | Exists | No change of the command |
-   | `pdf` | Exists. `pdf info` prints the PDF version, the page count, the size and the SHA-256 of a file. The default build has the `pdf-edit` feature, so it also rotates, crops, extracts, reorders, merges and repairs pages, and sets the document information. | Page operations on a PDF file |
-   | `check` | Exists. Lint, audit, font, PDF compliance and injection checks, which `--checks` selects. Use `--preflight` for page layout. Both use `--fail-on` (rule 17). The default is `error`. | Also citations and evidence bundles |
+   | `pdf` | Name of the plan | Page operations on a PDF file |
+   | `check` | Exists. Font, glyph and PDF compliance checks, with `--fail-on error`, `warning` or `never`. The default is `warning`. | Also lint, audit, citations, evidence bundles and the PDF preflight, with one `--fail-on` (rule 17) |
    | `diff` | Exists. A semantic diff of two documents | Also a matrix of many documents, as `diff --matrix` |
    | `build` | Exists. A parallel batch conversion. Many inputs give many outputs, and the output folder mirrors the tree of the inputs. | Also many inputs to one output, a vault as `build DIR --to vault`, and `--watch` |
-   | `serve` | Name of the plan. Today `weavon server` runs the HTTP server, and `weavon preview` runs the live preview. | The HTTP conversion server with no file. The live preview of a file, as `serve FILE` |
+   | `serve` | Name of the plan. `weavon server` ran the HTTP server, and `weavon preview` ran the live preview. | The HTTP conversion server with no file. The live preview of a file, as `serve FILE` |
    | `mcp` | Exists | No change |
    | `lsp` | Exists | No change |
    | `setup` | Exists. The drop-in `pandoc` link, with `--as-pandoc`, `--unlink` and `--fonts` | Also init, shell completions, Git setup as `setup git`, the environment check as `setup --check`, and `--tokens` |
 
 2. The help screen shows a command only when its code exists. The list of 17 is the target. A command that does not exist yet is not on the screen.
 3. `index` is the one new top-level command. Each other command on the list holds the job of one or more old commands.
-4. `check` never writes a document. There is no `check --fix`. `weavon help licenses` is a help topic and not a command. It is a name of the plan. Today `weavon help licenses` gives the error `unknown command 'licenses'`. Today `weavon licenses` reads `licenses` as the path of an input file. When no file has that name, it gives the error `cannot read licenses: no such file`.
+4. `check` never writes a document. There is no `check --fix`. `weavon help licenses` is a help topic and not a command. On 2026-12-10, it was a name of the plan. On `origin/main` on 2026-12-10, `weavon help licenses` gave the error `unknown command 'licenses'`, and `weavon licenses` read `licenses` as the path of an input file. When no file had that name, it gave the error `cannot read licenses: no such file`.
 
 ### Old names
 
 5. An old name works as a hidden alias of its new form. The help screen and `--help --json` show one name for each command. They do not show the old name. This table gives the new form of each old name. A name marked "Never shipped" is a name of the plan that no release had. It is an alias so that the plan and the documents can use one table.
 
-   | Old name | On `origin/main` | New form |
+   | Old name | On `origin/main` on 2026-12-10 | New form |
    | --- | --- | --- |
    | `weavon watch` | Exists | `weavon IN -o OUT --watch` |
    | `weavon preview FILE` | Exists | `weavon serve FILE` |
@@ -52,9 +52,9 @@ The current help screen lists each command word on its own line. Some words name
    | `weavon init`, `weavon completions` | Exist | `weavon setup` |
    | `weavon git-setup` | Exists | `weavon setup git` |
    | `weavon doctor` | Exists | `weavon setup --check` |
-   | `weavon scan FILE` | Exists. It runs `weavon check --checks=injection FILE`. | `weavon check FILE` |
+   | `weavon scan FILE` | Never shipped | `weavon check FILE` |
    | `weavon cite-check` | Never shipped | `weavon check --citations` |
-   | `weavon preflight` | Alias | `weavon check --preflight` |
+   | `weavon preflight` | Never shipped | `weavon check --preflight` |
    | `weavon bundle-evidence out.zip` | Never shipped | `weavon check --evidence out.zip`. On a bundle that exists, it verifies the bundle. |
    | `weavon pack`, `weavon mux` | Never shipped | `weavon build` with many inputs |
    | `weavon concat a.docx b.xlsx c.pptx d.pdf -o all.pdf` | Never shipped | `weavon build a.docx b.xlsx c.pptx d.pdf -o all.pdf` |
@@ -72,7 +72,7 @@ The current help screen lists each command word on its own line. Some words name
    - `weavon fmt --check f.md` prints `would reformat` and the path when the file would change. The exit code is then 1.
    - `weavon fmt -w f.md` is `weavon edit --fmt --in-place f.md`.
    - `weavon fmt` is `weavon edit --fmt` for each format. For an Office or EPUB package, it writes the canonical form of the package.
-   - `weavon fmt -w` with standard input, or with `-`, refuses the input, as `--in-place` does in rule 15. Today it prints the formatted text and exits with 0, so the release notes name this change.
+   - `weavon fmt -w` with standard input, or with `-`, refuses the input, as `--in-place` does in rule 15. On 2026-12-10, it printed the formatted text and exited with 0, so the release notes name this change.
 8. The change that adds a command also adds a test for each of its aliases. The test `alias_NAME` checks that the alias gives the same bytes as its new form.
 9. `locate`, `synth` and `view` are not on the help screen. `weavon help --all` lists them.
 10. A file with the same name as a command needs `./` before its name. For example, `weavon ./check -o check.html` converts the file `check`, and `weavon check` runs the command.
@@ -82,14 +82,14 @@ The current help screen lists each command word on its own line. Some words name
 11. `fill` puts data into one template. One data row gives one output with `-o`. Many rows need `--output-dir`.
 12. `-F` stays the Pandoc option `--filter`. No command gives `-F` a different meaning. A graph of filters is the option `--filter-graph`.
 13. Each example in the help and in the documents writes a copy with `-o`.
-14. Today `weavon fmt -w` writes in place. No other command has `--in-place` yet.
+14. On 2026-12-10, `weavon fmt -w` wrote in place, and no other command had `--in-place`.
 15. `--in-place` writes the result back to the input file. It writes a temporary file and renames it over the input. It refuses standard input. `--expect-sha256 HEX` guards the write. Weavon writes the file only when the SHA-256 of the input is `HEX`.
 16. `-i` has these meanings. One letter must not mean "ignore case" on one command and "overwrite the file" on a different command that also searches text.
 
-   | Where | `-i` means | Today |
+   | Where | `-i` means | On 2026-12-10 |
    | --- | --- | --- |
-   | A command that writes a document and does not search text: `edit`, `fill`, and the `pdf` operations that change a file | `--in-place` | The commands do not exist yet |
-   | `grep` and `read` | `--ignore-case` | The commands do not exist yet |
+   | A command that writes a document and does not search text: `edit`, `fill`, and the `pdf` operations that change a file | `--in-place` | The commands did not exist |
+   | `grep` and `read` | `--ignore-case` | The commands did not exist |
    | `redact` | Nothing. `redact` has no `-i`. Use `--ignore-case` or `--in-place` | `redact` has `--ignore-case` and no `-i` |
    | A conversion, with or without the word `convert` | The Pandoc option `--incremental` | Works |
 
@@ -97,17 +97,17 @@ The current help screen lists each command word on its own line. Some words name
 
 17. `weavon check` has one option `--fail-on`. Its value is a comma list, for example `--fail-on error,dropped`. Each item of the list is a value of this table. `check` exits with 1 when one finding matches one item of the list. Otherwise it exits with 0.
 
-   | Value | A finding that matches | Today |
+   | Value | A finding that matches | On 2026-12-10 |
    | --- | --- | --- |
-   | `error` | A diagnostic with the severity `error` | `check`, `lint` and `audit` |
-   | `warning` | A diagnostic with the severity `error` or `warning` | `check`, `lint` and `audit` |
-   | `dropped` | An audit event for a dropped element | `check`, `lint` and `audit` |
-   | `degraded` | An audit event for a dropped or degraded element | `check`, `lint` and `audit` |
-   | `any` | Each diagnostic and each audit event | `check`, `lint` and `audit` |
+   | `error` | A diagnostic with the severity `error` | `check` and `lint` |
+   | `warning` | A diagnostic with the severity `error` or `warning` | `check` and `lint` |
+   | `dropped` | An audit event for a dropped element | `audit` |
+   | `degraded` | An audit event for a dropped or degraded element | `audit` |
+   | `any` | Each diagnostic and each audit event | `audit`, for each audit event |
    | `never` | No finding. `never` must be the only item of the list. | `check`, `lint` and `audit` |
 
    - The default of `weavon check` is `error`. The default was `warning` before, so the release notes name this change.
-   - When the user gives no `--fail-on`, the alias `weavon lint` uses `--fail-on warning`, and the alias `weavon audit` uses `--fail-on dropped`. These are the defaults of today, so each alias keeps its exit code.
+   - When the user gives no `--fail-on`, the alias `weavon lint` uses `--fail-on warning`, and the alias `weavon audit` uses `--fail-on dropped`. These were the defaults on 2026-12-10, so each alias keeps its exit code.
    - A value that is not in the table, an empty item and a list with `never` and a different item are errors.
 
 18. `weavon check --preflight FILE` checks the visible page area after cropping and rotation. For other input formats, Weavon first makes a PDF with its embedded engine. Preflight reports overlapping items, clipping, text below 5 points, blank pages, missing resources and unsupported layout. A warning can describe an intentional choice, such as a blank page.
@@ -136,7 +136,7 @@ The current help screen lists each command word on its own line. Some words name
 - `-i` is `--ignore-case` in each well-known search tool, and `grep` and `read` write no file. `redact` searches text and also writes, so a short form would mean one of two things.
 - One `--fail-on` with one set of values lets a user join the checks of `lint`, `audit` and `check` in one command. A comma list sets a threshold for each kind of finding.
 - The default `error` of `check` fails only on a real fault. The aliases keep their defaults, so a script that uses `lint` or `audit` gets the same exit code.
-- A "Today" column keeps a contributor from building on a command that does not exist yet.
+- The column of 2026-12-10 kept a contributor from building on a command that did not exist yet.
 - A copy keeps the original file when a result is wrong. A rename over the input never leaves a half-written file. The SHA-256 guard stops an in-place write when a different program changed the file after the user read it.
 
 ## Rejected options

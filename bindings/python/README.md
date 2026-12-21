@@ -164,7 +164,7 @@ The metadata of a chunk has these members.
 | `document_metadata` | The metadata of the document, for example `title` |
 | `untrusted_envelope` | The `open` and `close` lines of the untrusted-content envelope of the document |
 
-To give a chunk to a language model as untrusted data, put it between the two envelope lines. A document of the whole file has `outline` in place of `heading_path`. Weavon keeps no page numbers, so the metadata has none.
+To give a chunk to a language model as untrusted data, put it between the two envelope lines. A document of the whole file has `outline` in place of `heading_path`. The metadata has no `page` field. For a PDF or PPTX file, each block address in `address` and `addresses` names its page, for example `report.pdf#p4/b7` for block 7 of page 4.
 
 `WeavonMarkItDown` converts a path, bytes or a binary stream to GitHub Markdown. `convert_stream` takes the format from `stream_info` or `file_extension`. `diagnostics` holds the findings of `check`. The adapter reads local data only and does not fetch URLs.
 

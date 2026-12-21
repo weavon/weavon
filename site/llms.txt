@@ -34,7 +34,7 @@
 - [Weavon vs Carta](https://weavon.org/weavon-vs-carta.html) compares the scope of Weavon and Carta 0.0.16.
 - [Weavon vs ferrodoc](https://weavon.org/weavon-vs-ferrodoc.html) compares the scope of Weavon and ferrodoc 1.0.1.
 - [DOCX to Markdown](https://weavon.org/docx-to-markdown.html) covers fast Word conversion, tracked changes, lossless round-trip, and Git diffs.
-- [PDF to Markdown in Rust](https://weavon.org/pdf-to-markdown-rust.html) covers structure-tree and XY-cut multi-column PDF extraction with an optional OCR hook.
+- [PDF to Markdown in Rust](https://weavon.org/pdf-to-markdown-rust.html) covers structure-tree and XY-cut multi-column PDF extraction, with offline OCR for scanned pages.
 - [MarkItDown alternative](https://weavon.org/markitdown-alternative.html) compares single-binary Rust extraction, chunking, and PII redaction with MarkItDown.
 - [Weavon MCP server](https://weavon.org/weavon-mcp.html) gives AI agents six document tools over stdio and Streamable HTTP.
 - [Weavon LSP and preview](https://weavon.org/weavon-lsp.html) covers editor diagnostics, outline, hover, completion, and live hot-reload preview.

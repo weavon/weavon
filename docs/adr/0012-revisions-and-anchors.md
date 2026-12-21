@@ -14,7 +14,7 @@ An identifier made from the content does not solve this problem. One such identi
 2. A different edit inserts a third copy of the clause above the two clauses.
 3. The program sends its edit for `HASH/2`. `HASH/2` now names the clause that was first. The text matches the hash, so the check passes, and the edit changes the wrong clause with no error.
 
-Today, on `origin/main`, Weavon has no `edit` command and no MCP tool that edits a document at a locator. No output holds a revision. Each rule below is the target.
+When this record was written, on 2026-12-14, Weavon on `origin/main` had no `edit` command and no MCP tool that edited a document at a locator. No output held a revision. Each rule below was the target.
 
 ## Decision
 

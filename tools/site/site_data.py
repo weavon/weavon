@@ -30,6 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from api_inventory import wasm_operations  # noqa: E402
 from source_anchor import Source  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -791,6 +792,7 @@ HIGHLIGHT_REPLAY_CASES = _REPO["highlightReplayCases"]
 TRANSLATED_LANGUAGE_TAGS = _REPO["translatedLanguageTags"]
 NATIVE_INPUT_FORMATS = _REPO["inputFormats"]["nativeTotal"]
 NATIVE_OUTPUT_FORMATS = _REPO["outputFormats"]["nativeTotal"]
+WASM_OPERATIONS = wasm_operations(ROOT)
 CRATES = _REPO["crates"]
 CRATES_PUBLISHED = _REPO["cratesPublished"]
 CRATES_FORBID_UNSAFE = _REPO["cratesForbidUnsafe"]
@@ -828,7 +830,7 @@ DIFFERENCES = [
     ("Limits", "Weavon stops with an error at limits for nesting depth, input size, table size, and archive size. Pandoc can use all memory or run without end on such input.", "None for normal documents."),
     ("Error messages", "Compat mode prints the Haskell call stack lines of Pandoc only for uncaught file errors, the JSON integer stop and the `mdoc` stop. Some JSON and YAML error texts differ.", "None."),
     ("Native Office round trips", "Same-format conversion can preserve unchanged package parts. Edited content can require regeneration. Cross-format conversion can lose Office-specific features.", "Check the output after a conversion that changes the document."),
-    ("Embedded PDF and PDF input", "The embedded engine supports a subset of LaTeX. The PDF reader needs an external OCR (optical character recognition) command for scanned pages.", "Use `lualatex` for unsupported LaTeX or `weavon extract --ocr CMD` for scans."),
+    ("Embedded PDF and PDF input", "The embedded engine supports a subset of LaTeX. The PDF reader has no OCR (optical character recognition) model for scanned pages.", "Use `lualatex` for unsupported LaTeX. For scans, install the offline OCR pack once with `weavon setup ocr`, and `weavon extract` uses it. You can also pass `--ocr CMD`."),
 ]
 
 

@@ -264,7 +264,7 @@ because `--expect-equal` finds the deliberate differences above.
 
 | Path | Purpose |
 | --- | --- |
-| `tools/bench/suite.py` | Runs the full benchmark suite (12 Weavon vs <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> workloads, 5-engine PDF comparison, <!-- fact:release_targets -->7<!-- /fact -->-target release asset sizes, and WASM bundle sizes and speed) and writes one schema-v2 JSON result file. |
+| `tools/bench/suite.py` | Runs the full benchmark suite (12 Weavon vs <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> workloads, which are the cold start and <!-- fact:wall_count -->11<!-- /fact --> conversions, 5-engine PDF comparison, <!-- fact:release_targets -->7<!-- /fact -->-target release asset sizes, and WASM bundle sizes and speed) and writes one schema-v2 JSON result file. |
 | `tools/bench/verify_results.py` | Validates schema-v2 result files: required fields, sample-to-median and spread arithmetic, and repository input SHA-256 digests. |
 | `tools/bench/run.py` | Runs the benchmarks, writes the raw data, compares two programs. |
 | `tools/bench/make_inputs.py` | Writes the files in `benchmarks/inputs/`. |
@@ -276,7 +276,7 @@ because `--expect-equal` finds the deliberate differences above.
 | `tools/bench/pdf_engines.py` | Benchmarks `weavon --pdf-engine=embedded` against locally installed Typst and Tectonic engines. |
 | `tools/bench/report.py` | Writes the Markdown tables of the release results. |
 | `benchmarks/launch.toml` | The benchmarks of the release measurement. |
-| `benchmarks/results/` | The first baselines, `main.json` (Weavon) and `oracle.json` (Pandoc 3.13), and the release results `0.1.0-*.json`. <!-- history --> |
+| `benchmarks/results/` | The schema-v2 result files of one `benchmarks.yml` run, one for each platform, such as `0ce1977-macos-arm64.json`. The first baselines, `main.json` (Weavon) and `oracle.json` (Pandoc 3.13), and the release results `0.1.0-*.json`. <!-- history --> |
 
 The tools use Python 3.11 or later and only the standard library. `make_slow.py`
 also needs a C compiler (`cc`).

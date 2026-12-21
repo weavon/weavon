@@ -1,6 +1,6 @@
 # 0007. Layout input
 
-Status. Accepted. Recorded on 2026-12-09. The crates `weavon-scene` and `weavon-align` are not on `origin/main` yet, and their design is in work. This record fixes what each crate owns. The exact rules are in the documents of `weavon-scene` and `weavon-align`.
+Status. Accepted. Recorded on 2026-12-09. On that date, the crates `weavon-scene` and `weavon-align` were not on `origin/main`, and their design was in work. This record fixes what each crate owns. The exact rules are in the documents of `weavon-scene` and `weavon-align`.
 
 ## Context
 

@@ -12,7 +12,7 @@ Three more needs come from the planned packs.
 - An offline OCR engine is native code with a large model. 0004 rejects native plugins as shared libraries. The WebAssembly sandbox runs no SIMD and no threads, and an OCR engine needs both for speed.
 - An install can stop in the middle, for example after a crash or a lost connection. A second run of the same install must give the same result.
 
-Today, on `origin/main`, the font packs of `weavon setup --fonts` have a pinned SHA-256 and a size limit, and no signature. No other pack exists. `weavon extract --ocr COMMAND` starts an OCR program for each page that the PDF reader sends to it. Each rule below is the target.
+When this record was written, on 2026-12-14, the font packs of `weavon setup --fonts` on `origin/main` had a pinned SHA-256 and a size limit, and no signature. No other pack existed. `weavon extract --ocr COMMAND` started an OCR program for each page that the PDF reader sent to it. Each rule below was the target.
 
 ## Decision
 

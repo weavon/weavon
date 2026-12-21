@@ -170,7 +170,7 @@ def run_case(weavon: str, folder: Path, record: dict) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="pdf_weavon.py", description="Run weavon pdf on the PDF edit gate.")
-    parser.add_argument("weavon", help="the weavon program, built with the pdf-edit feature")
+    parser.add_argument("weavon", help="the weavon program, a default build or a build that has the pdf-edit feature")
     parser.add_argument("folder", type=Path, help="an empty or earlier corpus folder")
     parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument("--report", type=Path, help="write the JSON report of the gate to this file")

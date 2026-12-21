@@ -6,9 +6,9 @@ Status. Proposed. Recorded on 2026-12-11. It adds fields to the diagnostics sche
 
 A program that runs Weavon must find out three facts about each problem. Which problem is it? Where in the input is it? What change removes it? A program reads these facts from the diagnostics. A diagnostic is the JSON object that Weavon writes for an error, a warning or a hint.
 
-Today, on `origin/main`, these commands write diagnostics as JSON.
+When this record was written, on 2026-12-11, these commands on `origin/main` wrote diagnostics as JSON.
 
-| Output | Form today |
+| Output | Form on 2026-12-11 |
 | --- | --- |
 | `weavon lint --diagnostics json`, `weavon check --format json` | A JSON array of diagnostics on standard output |
 | A conversion with `--diagnostics=json` | A JSON array of diagnostics. When the run fails, the array has one diagnostic for the error, on standard error, and Weavon exits with the exit code of the error. |
@@ -16,7 +16,7 @@ Today, on `origin/main`, these commands write diagnostics as JSON.
 
 `render_json` in `crates/weavon-core/src/diagnostics.rs` writes each diagnostic with these keys, in this order.
 
-| Key | JSON type today | Content |
+| Key | JSON type on 2026-12-11 | Content |
 | --- | --- | --- |
 | `code` | string | The stable code of the problem |
 | `severity` | string | `"error"`, `"warning"`, `"info"` or `"hint"` |

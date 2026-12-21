@@ -358,12 +358,21 @@ as a single conversion.
 
 ## C ABI
 
-`weavon-c` exports `weavon_convert`, `weavon_convert_with_options`,
-`weavon_convert_cancellable`, `weavon_convert_ex`, `weavon_diff`,
-`weavon_chunk`, `weavon_lint`, the format lists
-`weavon_list_input_formats` and `weavon_list_output_formats`, the cancel
-token functions, `weavon_result_free`, and a version function. Each call
-follows these rules.
+`crates/weavon-c/include/weavon.h` declares these functions.
+
+- Conversion: `weavon_convert`, `weavon_convert_with_options`,
+  `weavon_convert_ex`, `weavon_convert_with_reference_doc`, and
+  `weavon_convert_options_default`.
+- Other operations: `weavon_diff`, `weavon_diff_ex`, `weavon_chunk`,
+  `weavon_chunk_ex`, `weavon_lint`, `weavon_inspect`, `weavon_extract`,
+  `weavon_check`, and `weavon_document_options_default`.
+- Format lists: `weavon_list_input_formats` and
+  `weavon_list_output_formats`.
+- Cancel tokens: `weavon_cancel_token_new`, `weavon_cancel_token_cancel`,
+  `weavon_cancel_token_is_cancelled`, and `weavon_cancel_token_free`.
+- Memory and version: `weavon_result_free` and `weavon_version`.
+
+Each operation follows these rules.
 
 1. It uses `PureHost::sandboxed()`, with no files, no network, and no
    processes.
@@ -439,7 +448,11 @@ These limits do not need a deadline. A used budget gives
 ## Python and Node bindings
 
 `bindings/python` loads `libweavon_c` with `ctypes`. `bindings/node` loads
-the WASM module. Neither starts a subprocess. Each one gives the
+the WASM module. Each package also has an optional native addon that links
+the `weavon` crate. The PyO3 extension of `bindings/python/native` is
+`weavon._native`, and the Node-API addon of `bindings/node/native` is
+`weavon.node`. A package uses its addon when the addon is present, and
+otherwise uses `ctypes` or WASM. No package starts a subprocess. Each package gives the
 operations of the C ABI, a typed Pandoc AST, and a bottom-up `walk` for
 filters in the host language. Both packages map the C ABI status codes 5
 and 6 to their own errors. Python raises `WeavonCancelledError` and

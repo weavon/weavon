@@ -20,6 +20,7 @@ LOOKUPS = {
     "crates/weavon-markdown-writer/tools/json_cases_probe.py": lambda tool: tool.cases(),
     "crates/weavon-lua/tools/classic-probe.py": lambda tool: tool.cases(),
     "tools/site/site_data.py": lambda tool: tool.native_formats(ROOT),
+    "tools/api_inventory.py": lambda tool: tool.c_abi_functions(ROOT) + tool.wasm_operations(ROOT),
     "tools/hygiene_rust.py": lambda tool: tool.RustTree(ROOT, []).format_names,
     "crates/weavon-highlight/tools/oracle-tokens.py": lambda tool: [
         case for unit in sorted(HIGHLIGHT_CASES.glob("unit_*.rs")) for case in tool.cases(unit)

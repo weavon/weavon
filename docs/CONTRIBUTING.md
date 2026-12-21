@@ -59,7 +59,7 @@ Each check reports `PASS`, `FAIL`, or `SKIP` with the reason. A skip is a failur
 
 The pinned versions of `cargo-deny`, `cargo-audit` and `cargo-semver-checks` are `PINNED_TOOLS` in `scripts/gate.py`. Each `taiki-e/install-action` step installs only the pinned tools that the gate calls of its job use. To update a pin, change it in `PINNED_TOOLS` and in each `tool:` input that names the tool. The workflow audit fails until both agree.
 
-The `cargo-semver-checks` check compares the public API of `weavon`, `weavon-ast`, `weavon-core` and `weavon-c` with their 0.3.0 release on crates.io. A breaking change fails the check. The `semver` job of `ci.yml` runs it beside the `check` job, and the `release` and `publish` profiles run it before a release.
+The `cargo-semver-checks` check compares the public API of `weavon`, `weavon-ast`, `weavon-core` and `weavon-c` with their 0.3.1 release on crates.io. A breaking change fails the check. The `semver` job of `ci.yml` runs it beside the `check` job, and the `release` and `publish` profiles run it before a release.
 
 A test does not assert on a wall-clock time, because a loaded machine makes it fail on correct code. Assert on a deterministic measure, for example a step count, and put a real time limit inside `if std::env::var_os("WEAVON_TIMING").is_some() { ... }`. The `wallclock-tests` check finds a time limit outside that block. `scripts/gate.sh --profile timing` runs `tools/timing_tests.py`. It sets `WEAVON_TIMING`, runs each guarded test one at a time, and runs a failed test 2 more times. A guarded test that does not run is a failure. The workflow `timing.yml` runs this profile on each push to `main` and once each day. It is not a required check.
 
@@ -173,7 +173,7 @@ Only maintainers make a release. A tag `vX.Y.Z` on `main` starts three workflows
 
 1. Set the new version in the manifests. The `verify-version` job of `release.yml` and `publish.yml` stops when one of them is different from the tag.
    - `Cargo.toml` (`[workspace.package]` and each `weavon-*` line in `[workspace.dependencies]`)
-   - `bindings/python/pyproject.toml` and `bindings/python/native/Cargo.toml`
+   - `bindings/python/pyproject.toml`, `bindings/python/native/Cargo.toml`, and `__version__` in `bindings/python/weavon/__init__.py`
    - `bindings/node/package.json` and `bindings/node/native/Cargo.toml`
    - `plugins/vscode/package.json`
 2. Set the same version in the files that no job checks. These are `CITATION.cff`, the `WEAVON_VERSION` default in `Dockerfile`, and the `version` default in `action.yml`.

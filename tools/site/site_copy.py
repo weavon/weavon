@@ -195,7 +195,7 @@ INSTALL_MORE = [
         ("github-action", "actions", "GitHub Actions", "Installs Weavon on each runner. `as-pandoc: true` routes Pandoc steps to it.", ACTION_STEP),
         ("docker", "container", "Docker", "Writes PDF with no TeX. Mount your folder at `/data`.", DOCKER_RUN),
         ("pre-commit", "commit", "pre-commit", "Runs `weavon` from PATH with no Python or Node setup.", PRE_COMMIT),
-        ("vscode", "editor", "VS Code", "Converts files, exports PDF with no TeX, and reports lint findings via `weavon lsp`.", VSCODE_INSTALL),
+        ("vscode", "editor", "VS Code", "Converts files, exports PDF with no TeX, and reports lint findings from `weavon lint`.", VSCODE_INSTALL),
         ("neovim", "editor", "Neovim", "Adds `:WeavonConvert`, `:WeavonPdf`, `:WeavonLint`, and `:WeavonDiff` via lazy.nvim.", NEOVIM_SPEC),
         ("vim", "editor", "Vim", "Adds `:WeavonConvert`, `:WeavonPdf`, `:WeavonLint`, and `:WeavonDiff` as a Vim package.", VIM_SPEC),
     ]),
@@ -574,7 +574,7 @@ EMBEDDED_PDF = {
 </section>
 <section id="reader" aria-labelledby="reader-title">
 <h2 id="reader-title">Multi-column XY-cut PDF reader</h2>
-<p class="prose">Weavon reads born-digital PDFs in native mode using the structure tree for tagged PDFs and an XY-cut multi-column layout engine for untagged pages. Scanned pages emit <code>W_PDF_SCANNED_PAGE_NEEDS_OCR</code> unless you pass <code>--ocr CMD</code> to <code>weavon extract</code>.</p>
+<p class="prose">Weavon reads born-digital PDFs in native mode using the structure tree for tagged PDFs and an XY-cut multi-column layout engine for untagged pages. <code>weavon extract</code> reads scanned pages with the OCR pack of <code>weavon setup ocr</code> or with <code>--ocr CMD</code>.</p>
 </section>
 <section id="steps" aria-labelledby="steps-title">
 <h2 id="steps-title">Make a PDF</h2>
@@ -642,7 +642,7 @@ LLM_RAG = {
 {_related([
     ("./markitdown-alternative.html", "MarkItDown alternative", "Compare Weavon extract and redact against Python stacks."),
     ("./weavon-mcp.html", "Weavon MCP server", "Let agents search and read selected parts of a document."),
-    ("./pdf-to-markdown-rust.html", "PDF to Markdown", "How the XY-cut multi-column PDF reader and OCR hook work."),
+    ("./pdf-to-markdown-rust.html", "PDF to Markdown", "How the XY-cut multi-column PDF reader and offline OCR work."),
 ])}""",
     "howto": {
         "name": "Prepare a web page or PDF for a RAG pipeline with Weavon",
@@ -660,7 +660,7 @@ LLM_RAG = {
         ("What does weavon chunk output?", "It writes JSON Lines. Each chunk contains `heading_path`, `markdown`, `token_estimate`, `char_count`, and its block range."),
         ("How do I control chunk size?", "Pass `--max-tokens N` and optionally `--overlap-tokens M`. The token count is a fast estimate, not one model-specific tokenizer."),
         ("Can Weavon generate llms.txt files?", "Yes. `--emit-llms-txt` writes `llms.txt` and `llms-full.txt` for a batch of documents."),
-        ("Can Weavon read PDF files for RAG?", "Yes. Weavon reads tagged and multi-column untagged PDFs natively, and passes scanned pages to `--ocr CMD` when provided."),
+        ("Can Weavon read PDF files for RAG?", "Yes. Weavon reads tagged and multi-column untagged PDFs natively, and reads scanned pages with the offline OCR pack of `weavon setup ocr` or with `--ocr CMD`."),
         ("Can I chunk documents in Node.js or the browser?", "Yes. The WebAssembly module and N-API bindings expose the same `chunk` operation, and the playground runs it locally."),
     ],
 }
@@ -1225,7 +1225,7 @@ LLMS_TXT = f"""# Weavon
 - [Weavon vs Carta]({D.SITE_URL}/weavon-vs-carta.html) compares the scope of Weavon and Carta 0.0.16.
 - [Weavon vs ferrodoc]({D.SITE_URL}/weavon-vs-ferrodoc.html) compares the scope of Weavon and ferrodoc 1.0.1.
 - [DOCX to Markdown]({D.SITE_URL}/docx-to-markdown.html) covers fast Word conversion, tracked changes, lossless round-trip, and Git diffs.
-- [PDF to Markdown in Rust]({D.SITE_URL}/pdf-to-markdown-rust.html) covers structure-tree and XY-cut multi-column PDF extraction with an optional OCR hook.
+- [PDF to Markdown in Rust]({D.SITE_URL}/pdf-to-markdown-rust.html) covers structure-tree and XY-cut multi-column PDF extraction, with offline OCR for scanned pages.
 - [MarkItDown alternative]({D.SITE_URL}/markitdown-alternative.html) compares single-binary Rust extraction, chunking, and PII redaction with MarkItDown.
 - [Weavon MCP server]({D.SITE_URL}/weavon-mcp.html) gives AI agents six document tools over stdio and Streamable HTTP.
 - [Weavon LSP and preview]({D.SITE_URL}/weavon-lsp.html) covers editor diagnostics, outline, hover, completion, and live hot-reload preview.
@@ -1318,7 +1318,7 @@ The output formats are {outputs}.
 - `weavon init --template NAME` scaffolds complete starter projects (`paper`, `resume`, `book`, `slides`, `invoice`, `report`).
 - `weavon build` converts folders or multi-target `weavon.yaml` book projects (`pdf`, `epub`, `docx`, `html`, and `search.json`) in parallel with `-j N`, and supports live CSV, TSV, XLSX, and JSON tables via `x_include`.
 - `weavon preview FILE` serves a local hot-reload browser preview for HTML, slides, or PDF, updating automatically when inputs or includes change.
-- `weavon extract INPUT` extracts Office files, multi-column PDFs, HTML, or web URLs (`--allow-network`) to Markdown, JSON, or RAG chunks, with an optional `--ocr CMD` hook for scanned PDF pages.
+- `weavon extract INPUT` extracts Office files, multi-column PDFs, HTML, or web URLs (`--allow-network`) to Markdown, JSON, or RAG chunks, and reads scanned PDF pages with the offline OCR pack of `weavon setup ocr` or with `--ocr CMD`.
 - `weavon redact INPUT` deterministically scrubs PII, API secrets, custom terms, glob patterns, and EXIF, PNG, or GIF image metadata, with text or JSON audit reports.
 - `weavon diff OLD NEW` performs semantic block and word diffing into Word tracked changes, PDF redlines, CriticMarkup, HTML, Markdown, or JSON, alongside lossless DOCX and PPTX round-trip (`--track-changes=accept|reject|all`).
 - `weavon chunk` writes JSON Lines chunks for RAG, with `heading_path`, `markdown`, `token_estimate`, `char_count`, `block_start`, and `block_end`.
@@ -1337,18 +1337,18 @@ The output formats are {outputs}.
 
 ## PDF reader
 
-Weavon reads born-digital PDFs in native mode. A tagged PDF gives its blocks from the structure tree, and an untagged multi-column page uses an XY-cut layout engine to recover reading order, headings, paragraphs, lists, and tables. Scanned image pages emit `W_PDF_SCANNED_PAGE_NEEDS_OCR` unless you pass `--ocr CMD` to `weavon extract`.
+Weavon reads born-digital PDFs in native mode. A tagged PDF gives its blocks from the structure tree, and an untagged multi-column page uses an XY-cut layout engine to recover reading order, headings, paragraphs, lists, and tables. Scanned image pages emit `W_PDF_SCANNED_PAGE_NEEDS_OCR` unless `weavon extract` has OCR. It uses the offline OCR pack that `weavon setup ocr` installs, or the command that you pass with `--ocr CMD`.
 
 ## Bindings and embedding
 
 - Rust uses the `weavon` crate, with Cargo features per format group. `PolicyHost` limits files, URL hosts, and external programs.
-- The C ABI is `weavon-c` with `include/weavon.h`, running sandboxed in-memory conversion, diff, chunk, and lint with 64 MiB limits.
+- The C ABI is `weavon-c` with `include/weavon.h`, running sandboxed in-memory conversion, diff, chunk, lint, inspect, extract, and check with 64 MiB limits.
 - Python installs with `pip install weavon`, shipping `libweavon_c` via `ctypes` and a `pypandoc` compat module (the optional zero-copy PyO3 extension builds from `bindings/python/native`).
 - Node.js installs with `npm install weavon`, shipping bundled `weavon_wasm.wasm`, TypeScript AST types, and a Vite plugin (the optional N-API native addon builds from `bindings/node/native`).
 
 ## WebAssembly
 
-The `weavon-wasm` crate builds a browser module with an ES module wrapper in `crates/weavon-wasm/js/weavon.mjs` and zero npm dependencies. The operations are `convert`, `convertBytes`, `convertWithLog`, `convertBytesWithLog`, `diff`, `chunk`, `lint`, `sniffFormat`, and `version`. With the `dist` profile, the v{MV} core bundle is {WASM_CORE_GZ_BYTES} ({WASM_CORE_GZ}) gzipped ({WASM_CORE_RAW} raw). In v{MV}, adding `--features pdf` gives {WASM_PDF_GZ_BYTES} ({WASM_PDF_GZ}) gzipped ({WASM_PDF_RAW} raw). The v{MV} `dist` module converts {D.WASM_SPEED['inputBytes'] / 1000:.0f} KB of Markdown to HTML in {D.WASM_SPEED['mdMs']:.2f} ms ({D.WASM_SPEED['cmMs']:.2f} ms for CommonMark) in {D.WASM_SPEED['runtime']} on {WHERE}. The playground at {D.SITE_URL}/playground.html runs it locally.
+The `weavon-wasm` crate builds a browser module with an ES module wrapper in `crates/weavon-wasm/js/weavon.mjs` and zero npm dependencies. The operations are {', '.join(f'`{name}`' for name in D.WASM_OPERATIONS[:-1])}, and `{D.WASM_OPERATIONS[-1]}`. With the `dist` profile, the v{MV} core bundle is {WASM_CORE_GZ_BYTES} ({WASM_CORE_GZ}) gzipped ({WASM_CORE_RAW} raw). In v{MV}, adding `--features pdf` gives {WASM_PDF_GZ_BYTES} ({WASM_PDF_GZ}) gzipped ({WASM_PDF_RAW} raw). The v{MV} `dist` module converts {D.WASM_SPEED['inputBytes'] / 1000:.0f} KB of Markdown to HTML in {D.WASM_SPEED['mdMs']:.2f} ms ({D.WASM_SPEED['cmMs']:.2f} ms for CommonMark) in {D.WASM_SPEED['runtime']} on {WHERE}. The playground at {D.SITE_URL}/playground.html runs it locally.
 
 ## Benchmarks
 

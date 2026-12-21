@@ -602,10 +602,12 @@ gives the design.
 - **PDF input.** The opt-in Cargo feature `reader-pdf` reads born-digital PDF
   in native mode. A tagged PDF gives its blocks from the structure tree, and
   an untagged page gives headings, paragraphs, lists and tables from the
-  layout, also for academic papers with columns. The reader does no OCR
-  (optical character recognition). A page with images and no text goes to a
-  `PdfPageFallback` hook, or gives the warning
-  `W_PDF_SCANNED_PAGE_NEEDS_OCR`.
+  layout, also for academic papers with columns. The reader has no OCR
+  (optical character recognition) model. A page with images and no text goes
+  to a `PdfPageFallback` hook, or gives the warning
+  `W_PDF_SCANNED_PAGE_NEEDS_OCR`. `weavon extract` reads such pages with the
+  signed offline OCR pack that `weavon setup ocr` installs, or with
+  `--ocr CMD`.
 
 These commands show the native workflows.
 
@@ -687,7 +689,7 @@ The table below lists every user-visible difference from Pandoc, and
 | Limits | Weavon stops with an error at limits for nesting depth, input size, table size, and archive size. Pandoc can use all memory or run without end on such input. | None for normal documents. |
 | Error messages | Compat mode prints the Haskell call stack lines of Pandoc only for uncaught file errors, the JSON integer stop and the `mdoc` stop. Some JSON and YAML error texts differ. | None. |
 | Native Office round trips | Same-format conversion can preserve unchanged package parts. Edited content can require regeneration. Cross-format conversion can lose Office-specific features. | Check the output after a conversion that changes the document. |
-| Embedded PDF and PDF input | The embedded engine supports a subset of LaTeX. The PDF reader needs an external optical character recognition (OCR) command for scanned pages. | Use `lualatex` for unsupported LaTeX or `weavon extract --ocr CMD` for scans. |
+| Embedded PDF and PDF input | The embedded engine supports a subset of LaTeX. The PDF reader has no optical character recognition (OCR) model for scanned pages. | Use `lualatex` for unsupported LaTeX. For scans, install the offline OCR pack once with `weavon setup ocr`, and `weavon extract` uses it. You can also pass `--ocr CMD`. |
 
 ## Safety
 

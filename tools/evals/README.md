@@ -156,4 +156,4 @@ python3 -B -m unittest discover -s tools/evals -p 'test_*.py'
 - No test opens an output in Microsoft Office, LibreOffice, `qpdf`, or veraPDF. The gates check the package and the PDF syntax, and not the result in those programs.
 - The PDF inputs come from 10 synthetic producer styles. They are not files from real producers.
 - The input files of the 20 tasks are synthetic. Claim M11b asks for 10 of the 20 tasks from an outside source.
-- `weavon pdf merge` and `weavon pdf rotate` need the `pdf-edit` feature, so `run-weavon` fails task G08 with a build that has `--no-default-features`.
+- `weavon pdf merge` and `weavon pdf rotate` come from the `pdf-edit` feature of the default build. A build with `--no-default-features` and no `pdf-edit` feature fails task G08 in `run-weavon`.

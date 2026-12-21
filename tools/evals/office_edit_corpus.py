@@ -111,7 +111,7 @@ def run_weavon(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="office_edit_corpus.py run", description="Run weavon edit on each case, then verify the outputs.")
     parser.add_argument("corpus", type=Path)
     parser.add_argument("outputs", type=Path)
-    parser.add_argument("--weavon", required=True, help="the weavon program, built with the office-edit feature")
+    parser.add_argument("--weavon", required=True, help="the weavon program, a default build or a build that has the office-edit feature")
     parser.add_argument("--report", type=Path, help="write the JSON report to this file")
     args = parser.parse_args(argv)
     records = json.loads((args.corpus / "cases.json").read_text(encoding="utf-8"))["records"]

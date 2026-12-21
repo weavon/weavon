@@ -1,6 +1,6 @@
 ### Added
 
-- With the `pdf-edit` feature, `weavon pdf forms FILE` lists each form field with its name, type, value, options, and the read-only and required flags. `--format json` gives the same list as JSON. `weavon_cos::FormField` adds `read_only` and `required`, and each entry of `options` is now a `FieldOption` with the value and the display text of a choice option.
+- `weavon pdf forms FILE` lists each form field with its name, type, value, options, and the read-only and required flags. `--format json` gives the same list as JSON. `weavon_cos::FormField` adds `read_only` and `required`, and each entry of `options` is now a `FieldOption` with the value and the display text of a choice option.
 - `weavon pdf fill FILE` sets field values from `--set NAME=VALUE` and from a JSON object in `--data FILE`. `--flatten` draws the values into the pages and removes the fields. A flatten of a signed form is refused, and the file stays unchanged.
 - `weavon pdf stamp FILE --text TEXT` draws a text on each page of `--pages`, at the center, on the diagonal, in the header, in the footer or at a point, with `--opacity` and `--size`. The pages keep their content and the structure tree stays.
 - `weavon pdf optimize FILE` writes a copy with only the objects that the file uses, one copy of equal objects, and compressed streams. The pages and their content stay the same. An optimize of a signed file is refused.
