@@ -502,14 +502,17 @@ fn a_pack_folder_that_does_not_open_stops_only_an_explicit_format() {
     let work = Work::new("conversion-bad-folder");
     fallback_input(&work);
     fs::write(work.path("file"), b"x").unwrap();
-    let mut folders = vec!["file"];
     #[cfg(unix)]
     {
         fs::create_dir(work.path("real")).unwrap();
         std::os::unix::fs::symlink(work.path("real"), work.path("link")).unwrap();
-        folders.push("link");
     }
-    for folder in folders {
+    let folders: &[&str] = if cfg!(unix) {
+        &["file", "link"]
+    } else {
+        &["file"]
+    };
+    for &folder in folders {
         let shown = work.path(folder).display().to_string();
         let run = |args: &[&str]| {
             let mut command = work.command();
