@@ -10,9 +10,7 @@ mod verify;
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
-use std::io::Write as _;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 use weavon::ast::SortCold as _;
 
 use weavon::ast::json::JsonWriter;
@@ -205,27 +203,18 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     }
     let output_file = output.as_deref().filter(|path| *path != "-");
     let verification = if verify {
-        let mut staged = match output_file {
-            Some(path) => Some((path, write_staged_temp_file(path, &bytes)?)),
-            None => None,
-        };
-        let written = match &staged {
-            Some((path, file)) => std::fs::read(file.path())
-                .map_err(|e| weavon::error::io_error(path, "withBinaryFile", &e))?,
-            None => bytes,
-        };
+        if let Some(path) = output_file {
+            check_output_file(path, "-o takes")?;
+        }
         let ver = verify_redacted_output(
-            &written,
+            &bytes,
             &spec.name,
             &rule,
             &outcome.redacted_tokens,
             &outcome.removed_metadata_values,
         )?;
         if ver.passed {
-            match &mut staged {
-                Some((path, file)) => file.publish(path)?,
-                None => crate::write_stdout(&written)?,
-            }
+            write_regular_output(output.as_deref(), &bytes, "-o takes")?;
         }
         Some(ver)
     } else {
@@ -336,86 +325,6 @@ fn redacted_bytes(
             body
         }
     })
-}
-
-static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-/// Private staged temporary file next to the target output path.
-/// Automatically deleted on drop unless explicitly published via [`Self::publish`].
-struct StagedOutput {
-    path: Option<PathBuf>,
-}
-
-impl StagedOutput {
-    fn path(&self) -> &Path {
-        self.path.as_deref().unwrap_or_else(|| Path::new(""))
-    }
-
-    fn publish(&mut self, dest: &str) -> CliResult<()> {
-        let Some(temp) = self.path.as_ref() else {
-            return Ok(());
-        };
-        std::fs::rename(temp, dest).map_err(|e| weavon::error::io_error(dest, "renameFile", &e))?;
-        self.path = None;
-        Ok(())
-    }
-}
-
-impl Drop for StagedOutput {
-    fn drop(&mut self) {
-        if let Some(temp) = self.path.take() {
-            let _ = std::fs::remove_file(temp);
-        }
-    }
-}
-
-fn write_staged_temp_file(dest: &str, bytes: &[u8]) -> CliResult<StagedOutput> {
-    check_output_file(dest, "-o takes")?;
-    let dest_path = Path::new(dest);
-    let parent = dest_path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    if parent != Path::new(".") {
-        std::fs::create_dir_all(parent).map_err(|e| {
-            weavon::error::io_error(&parent.to_string_lossy(), "createDirectory", &e)
-        })?;
-    }
-    let pid = std::process::id();
-    for _ in 0..128 {
-        let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let candidate = parent.join(weavon::ast::join_text!(
-            ".weavon-redact-verify-",
-            pid,
-            "-",
-            seq,
-            ".tmp"
-        ));
-        let mut opts = std::fs::OpenOptions::new();
-        opts.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            opts.mode(0o600);
-        }
-        match opts.open(&candidate) {
-            Ok(mut file) => {
-                let staged = StagedOutput {
-                    path: Some(candidate),
-                };
-                file.write_all(bytes)
-                    .and_then(|()| file.flush())
-                    .map_err(|e| weavon::error::io_error(dest, "withFile", &e))?;
-                return Ok(staged);
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(err) => return Err(weavon::error::io_error(dest, "withFile", &err).into()),
-        }
-    }
-    Err(
-        crate::app_err("Could not create a unique temporary staging file for redact --verify.")
-            .into(),
-    )
 }
 
 fn write_metadata(
