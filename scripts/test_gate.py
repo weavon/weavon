@@ -422,6 +422,13 @@ class WorkflowAuditTests(GateTestCase):
         self.assertEqual(job["permissions"], {"id-token": "write"})
         self.assertEqual([step for step in job["steps"] if "run" in step], [])
 
+    def test_dependabot_proposes_the_action_pins_in_one_monthly_group(self) -> None:
+        data = gate.workflow_audit.workflow_yaml.loads((gate.ROOT / ".github/dependabot.yml").read_text(encoding="utf-8"))
+        [actions] = [entry for entry in data["updates"] if entry["package-ecosystem"] == "github-actions"]
+        self.assertEqual(actions["directory"], "/")
+        self.assertEqual(actions["schedule"], {"interval": "monthly"})
+        self.assertEqual(actions["groups"], {"github-actions": {"patterns": ["*"]}})
+
     def test_community_guard_runs_the_default_branch_script_with_least_privilege(self) -> None:
         data = gate.workflow_audit.workflow_yaml.loads((gate.ROOT / gate.workflow_audit.GUARD).read_text(encoding="utf-8"))
         events = ("issue_comment", "pull_request_review_comment", "discussion_comment")
