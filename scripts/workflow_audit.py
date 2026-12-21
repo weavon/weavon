@@ -145,6 +145,7 @@ NON_CHECK_STEPS: dict[tuple[str, str, str], str] = {
     (PUBLISH, "publish-crates", "Install the Rust toolchain from rust-toolchain.toml"): _RUST,
     (PUBLISH, "publish-crates", "Publish the crates in dependency order"): "publish: uploads the crates",
     (PUBLISH, "publish-vscode", "Install the Rust toolchain from rust-toolchain.toml"): _RUST + " for the weavon program of the tests",
+    (PUBLISH, "publish-vscode", "Install vsce from the lockfile"): "setup: installs the vsce of tools/publish/package-lock.json",
     (PUBLISH, "publish-vscode", "Package the extension"): "package: writes weavon.vsix",
     (PUBLISH, "publish-vscode", "Publish to the VS Code Marketplace"): "publish: uploads weavon.vsix",
     (IGNORED, "ignored", "Install the Rust toolchain from rust-toolchain.toml"): _RUST,
@@ -441,6 +442,8 @@ def audit_supply_chain(rel: str, data: dict, steps: list[Step], problems: list[s
         for command in run_commands(run) if isinstance(run, str) else []:
             if re.search(r"\bpip3? install\b", command) and "--require-hashes" not in command:
                 problems.append(f"{step.label}: install Python packages with `pip install --require-hashes -r FILE`")
+            if re.search(r"(^|[\s;&|(])npx\s", command):
+                problems.append(f"{step.label}: install npm programs with `npm ci` from a lockfile, not with npx")
         for expression in re.findall(r"\$\{\{\s*(.*?)\s*\}\}", run if isinstance(run, str) else ""):
             if not RUN_EXPRESSION.match(expression):
                 problems.append(f"{step.label}: pass ${{{{ {expression} }}}} through `env:`, not inside `run:`")

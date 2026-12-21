@@ -421,6 +421,11 @@ class WorkflowAuditTests(GateTestCase):
         reason = self._audit_with(gate.workflow_audit.PUBLISH, lambda t: t.replace(pinned, "python -m pip install --upgrade build twine", 1))
         self.assertIn("install Python packages with `pip install --require-hashes -r FILE`", reason)
 
+    def test_planted_fault_npx_in_a_run_step_fails(self) -> None:
+        local = "../../tools/publish/node_modules/.bin/vsce package"
+        reason = self._audit_with(gate.workflow_audit.PUBLISH, lambda t: t.replace(local, "npx --yes @vscode/vsce@3.6.0 package", 1))
+        self.assertIn("install npm programs with `npm ci` from a lockfile, not with npx", reason)
+
     def test_the_job_that_publishes_to_pypi_runs_no_script(self) -> None:
         data = gate.workflow_audit.workflow_yaml.loads((gate.ROOT / gate.workflow_audit.PUBLISH).read_text(encoding="utf-8"))
         job = data["jobs"]["publish-pypi"]

@@ -1,0 +1,8 @@
+{
+  "name": "weavon-publish-tools",
+  "private": true,
+  "description": "The pinned vsce program of .github/workflows/publish.yml",
+  "devDependencies": {
+    "@vscode/vsce": "3.6.0"
+  }
+}

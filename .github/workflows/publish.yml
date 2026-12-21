@@ -570,9 +570,11 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python3 -B scripts/gate.py --profile publish-vscode
+      - name: Install vsce from the lockfile
+        run: npm ci --ignore-scripts --no-audit --no-fund --prefix tools/publish
       - name: Package the extension
         working-directory: plugins/vscode
-        run: npx --yes @vscode/vsce@3.6.0 package --out weavon.vsix
+        run: ../../tools/publish/node_modules/.bin/vsce package --out weavon.vsix
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: weavon-vscode
@@ -588,5 +590,5 @@ jobs:
           elif [[ -z "$VSCE_PAT" ]]; then
             echo "VSCE_PAT is not set. The extension is in the weavon-vscode artifact."
           else
-            npx --yes @vscode/vsce@3.6.0 publish --packagePath weavon.vsix
+            ../../tools/publish/node_modules/.bin/vsce publish --packagePath weavon.vsix
           fi
