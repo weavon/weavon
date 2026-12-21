@@ -1,4 +1,4 @@
-use std::fs::{self, File, OpenOptions, Permissions};
+use std::fs::{self, File, Permissions};
 use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf, is_separator};
 
@@ -7,7 +7,7 @@ use weavon::{Error, Result};
 use weavon_pages::{OverlayOptions, Page, PageNumber, render_overlay_svg};
 use weavon_understand::PageUnderstanding;
 
-use crate::subcommands::document::{check_output_file, first_non_folder, temp_path};
+use crate::subcommands::document::{check_output_file, create_output, first_non_folder, temp_path};
 
 #[derive(Default)]
 pub(super) struct Rollback {
@@ -21,8 +21,8 @@ impl Rollback {
         self.folders.clear();
     }
 
-    fn file(&mut self, path: &Path) -> std::io::Result<File> {
-        let file = OpenOptions::new().write(true).create_new(true).open(path)?;
+    fn file(&mut self, path: &Path, replaced: Option<Permissions>) -> std::io::Result<File> {
+        let file = create_output(path, replaced)?;
         self.files.push(path.to_path_buf());
         Ok(file)
     }
@@ -80,13 +80,7 @@ impl<'a> RecordFile<'a> {
     pub(super) fn create(&mut self, rollback: &mut Rollback) -> Result<File> {
         rollback.parent_folder(&self.temporary)?;
         rollback
-            .file(&self.temporary)
-            .and_then(|file| {
-                if let Some(permissions) = self.permissions.take() {
-                    file.set_permissions(permissions)?;
-                }
-                Ok(file)
-            })
+            .file(&self.temporary, self.permissions.take())
             .map_err(|error| io_error(self.path, "withFile", &error))
     }
 
@@ -178,7 +172,7 @@ impl<'a> Overlay<'a> {
         let file = self.file(page.number);
         rollback.parent_folder(&file)?;
         rollback
-            .file(&file)
+            .file(&file, None)
             .and_then(|mut out| out.write_all(svg.as_bytes()))
             .map_err(|error| match error.kind() {
                 ErrorKind::AlreadyExists => exists(&file),

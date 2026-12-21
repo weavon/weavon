@@ -199,14 +199,8 @@ pub(super) fn write_regular_output(path: Option<&str>, bytes: &[u8], needs: &str
         })?;
     }
     let temporary = temp_path(target).map_err(|error| Error::Io(error.to_string().into_text()))?;
-    let written = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)
+    let written = create_output(&temporary, permissions)
         .and_then(|mut file| {
-            if let Some(permissions) = permissions {
-                file.set_permissions(permissions)?;
-            }
             file.write_all(bytes)?;
             file.sync_all()
         })
@@ -215,6 +209,26 @@ pub(super) fn write_regular_output(path: Option<&str>, bytes: &[u8], needs: &str
         let _ = std::fs::remove_file(&temporary);
     }
     written.map_err(|error| weavon::error::io_error(path, "withFile", &error))
+}
+
+/// Makes a new file. A file that replaces one with `replaced` permissions
+/// starts private, so no other user opens it before it takes them.
+pub(super) fn create_output(
+    path: &std::path::Path,
+    replaced: Option<std::fs::Permissions>,
+) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if replaced.is_some() {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let file = options.open(path)?;
+    if let Some(permissions) = replaced {
+        file.set_permissions(permissions)?;
+    }
+    Ok(file)
 }
 
 pub(super) fn temp_path(
