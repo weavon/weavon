@@ -58,13 +58,15 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     if inputs.is_empty() {
         inputs.push("-".to_owned());
     }
+    if write && !check {
+        for input in inputs.iter().filter(|input| !is_stdin(Some(input))) {
+            check_output_file(input, "--write takes")?;
+        }
+    }
     let mut needs_change = false;
     for input in &inputs {
         let path = Some(input.as_str());
         let in_place = write && !check && !is_stdin(path);
-        if in_place {
-            check_output_file(input, "--write takes")?;
-        }
         let source = String::from_utf8(read_bytes(path, &mut native_context())?).map_err(|e| {
             crate::convert::utf8_decoding_error(input, e.as_bytes(), e.utf8_error())
         })?;
