@@ -90,8 +90,8 @@ jobs:
         run: python3 -B scripts/gate.py --profile ci --keep-going
 
   platform:
-    needs: [changes, check]
-    if: ${{ !cancelled() && needs.check.result == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.rust != 'false') }}
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.rust != 'false') }}
     strategy:
       fail-fast: false
       matrix:

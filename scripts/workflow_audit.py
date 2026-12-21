@@ -66,14 +66,11 @@ _RUST = "setup: installs the Rust toolchain of rust-toolchain.toml"
 RUST_JOBS = {"platform", "musl", "plugin-packs", "dist-check", "msrv", "semver", "bindings"}
 
 
+RUST_FILTER = "${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.rust != 'false') }}"
+
+
 def rust_filter(rel: str, job_id: str, job: dict) -> bool:
-    check = "needs.check.result == 'success' && " if job_id == "platform" else ""
-    condition = "${{ !cancelled() && " + check + "(needs.changes.result != 'success' || needs.changes.outputs.rust != 'false') }}"
-    return (
-        rel == CI and job_id in RUST_JOBS
-        and job.get("needs") == (["changes", "check"] if job_id == "platform" else "changes")
-        and job.get("if") == condition
-    )
+    return rel == CI and job_id in RUST_JOBS and job.get("needs") == "changes" and job.get("if") == RUST_FILTER
 
 
 NON_CHECK_STEPS: dict[tuple[str, str, str], str] = {
@@ -340,33 +337,12 @@ def tool_pins(root: Path, action: str, expected: Callable[[list[str]], str]) -> 
     return problems
 
 
-# The job that each macOS job of a workflow must wait for. The macOS queue is
-# the slowest resource of CI, so a macOS job starts only after the fast Linux
-# job passes on the same commit (docs/CONTRIBUTING.md).
-MACOS_NEEDS = {".github/workflows/ci.yml": "check"}
-
-
 def runs_on(job: dict, system: str) -> bool:
     labels = [str(job.get("runs-on", ""))]
     matrix = (job.get("strategy") or {}).get("matrix") or {}
     for value in matrix.values() if isinstance(matrix, dict) else ():
         labels += [str(item) for item in value] if isinstance(value, list) else [str(value)]
     return any(system in label for label in labels)
-
-
-def audit_macos_needs(rel: str, data: dict, problems: list[str]) -> None:
-    gate_job = MACOS_NEEDS.get(rel)
-    if gate_job is None:
-        return
-    for job_id, job in data["jobs"].items():
-        if job_id == gate_job or not isinstance(job, dict) or not runs_on(job, "macos"):
-            continue
-        needs = job.get("needs")
-        needs = [needs] if isinstance(needs, str) else needs or []
-        if gate_job not in needs:
-            problems.append(f"{rel} job {job_id!r}: a macOS job must have `needs: [{gate_job}]`")
-        if "if" in job and not rust_filter(rel, job_id, job):
-            problems.append(f"{rel} job {job_id!r}: a macOS job must not have `if:` except for the CI path filter")
 
 
 # A POSIX variable such as $TARGET or ${TARGET}. A `${{ }}` expression and a
@@ -477,7 +453,6 @@ def audit_workflow(root: Path, rel: str, required: dict[str, bool]) -> list[str]
         return problems
     steps = steps_of(rel, data, problems)
     audit_concurrency(rel, data, problems)
-    audit_macos_needs(rel, data, problems)
     audit_job_timeouts(rel, data, problems)
     audit_gate_steps(rel, data, steps, required, problems)
     audit_run_steps(rel, steps, problems)

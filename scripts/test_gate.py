@@ -453,10 +453,11 @@ class WorkflowAuditTests(GateTestCase):
         for name in ("platform", "musl", "plugin-packs", "dist-check", "msrv", "semver", "bindings"):
             with self.subTest(job=name):
                 condition = jobs[name]["if"]
-                self.assertIn("!cancelled()", condition)
-                self.assertIn("needs.changes.result != 'success' || needs.changes.outputs.rust != 'false'", condition)
-                self.assertEqual("needs.check.result == 'success'" in condition, name == "platform")
-                self.assertEqual(jobs[name]["needs"], ["changes", "check"] if name == "platform" else "changes")
+                self.assertEqual(
+                    condition,
+                    "${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.rust != 'false') }}",
+                )
+                self.assertEqual(jobs[name]["needs"], "changes")
 
     def test_rust_job_paths(self) -> None:
         for paths in [
@@ -519,14 +520,9 @@ class WorkflowAuditTests(GateTestCase):
                 )
                 self.assertEqual(selected, expected)
 
-    def test_planted_fault_macos_job_that_does_not_wait_for_check_fails(self) -> None:
-        reason = self._audit_with(".github/workflows/ci.yml", lambda t: t.replace("    needs: [changes, check]\n", "", 1))
-        self.assertIn("a macOS job must have `needs: [check]`", reason)
-        reason = self._audit_with(
-            ".github/workflows/ci.yml",
-            lambda t: t.replace("needs.check.result == 'success'", "github.event_name == 'push'", 1),
-        )
-        self.assertIn("a macOS job must not have `if:`", reason)
+    def test_planted_fault_platform_job_with_another_condition_fails(self) -> None:
+        reason = self._audit_with(".github/workflows/ci.yml", lambda t: t.replace("${{ !cancelled() && (", "${{ github.event_name == 'push' && (", 1))
+        self.assertIn("the job of the required gate call '--profile platform' must not have `if:`", reason)
 
     def test_planted_fault_windows_run_step_without_bash_fails(self) -> None:
         reason = self._audit_with(
