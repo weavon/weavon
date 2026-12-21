@@ -202,27 +202,24 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         note_diagnostics_from(&context, noted);
     }
     let output_file = output.as_deref().filter(|path| *path != "-");
-    let verification = if verify {
-        if let Some(path) = output_file {
-            check_output_file(path, "-o takes")?;
-        }
-        let ver = verify_redacted_output(
-            &bytes,
-            &spec.name,
-            &rule,
-            &outcome.redacted_tokens,
-            &outcome.removed_metadata_values,
-        )?;
-        if ver.passed {
-            write_regular_output(output.as_deref(), &bytes, "-o takes")?;
-        }
-        Some(ver)
-    } else {
-        write_regular_output(output.as_deref(), &bytes, "-o takes")?;
-        None
-    };
-
+    if verify && let Some(path) = output_file {
+        check_output_file(path, "-o takes")?;
+    }
+    let verification = verify
+        .then(|| {
+            verify_redacted_output(
+                &bytes,
+                &spec.name,
+                &rule,
+                &outcome.redacted_tokens,
+                &outcome.removed_metadata_values,
+            )
+        })
+        .transpose()?;
     let passed = verification.as_ref().is_none_or(|ver| ver.passed);
+    if passed {
+        write_regular_output(output.as_deref(), &bytes, "-o takes")?;
+    }
     let text = match (report_format, &verification) {
         (Some(json), ver) => Some(text_of(ver.as_ref(), json)),
         (None, Some(ver)) => Some(ver.format_human()),
