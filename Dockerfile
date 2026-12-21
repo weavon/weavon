@@ -22,10 +22,11 @@
 
 ARG WEAVON_VERSION=v0.3.1
 ARG WEAVON_SOURCE=release
-# Keep this value equal to the channel in rust-toolchain.toml.
+# Keep this value equal to the channel in rust-toolchain.toml. Docker uses the
+# digest of the binary-source image, not its tag, so change that digest with it.
 ARG RUST_VERSION=1.99.1
 
-FROM --platform=$BUILDPLATFORM debian:12-slim AS binary-release
+FROM --platform=$BUILDPLATFORM debian:12-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS binary-release
 ARG WEAVON_VERSION
 ARG TARGETARCH
 RUN apt-get update \
@@ -50,7 +51,7 @@ RUN set -eu; \
     ln -s weavon /out/bin/pandoc; \
     cp -R "$name"/. /out/doc/
 
-FROM rust:${RUST_VERSION}-bookworm AS binary-source
+FROM rust:${RUST_VERSION}-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c AS binary-source
 ARG TARGETARCH
 RUN apt-get update \
  && apt-get install -y --no-install-recommends musl-tools \

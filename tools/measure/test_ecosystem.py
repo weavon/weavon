@@ -353,6 +353,14 @@ class ContainerTest(unittest.TestCase):
         toolchain = (ROOT / "rust-toolchain.toml").read_text(encoding="utf-8")
         self.assertEqual(self.arg("RUST_VERSION"), re.search(r'channel = "([^"]+)"', toolchain)[1])
 
+    def test_each_base_image_is_pinned_to_a_digest(self):
+        images = re.findall(r"^FROM (?:--platform=\S+ )?(\S+)", self.dockerfile, re.M)
+        stages = set(re.findall(r" AS (\S+)$", self.dockerfile, re.M))
+        external = [image for image in images if image != "scratch" and image not in stages and not image.startswith("binary-")]
+        self.assertEqual(len(external), 2)
+        for image in external:
+            self.assertRegex(image, r"^[\w.${}/:-]+@sha256:[0-9a-f]{64}$")
+
     def test_both_platforms_use_the_static_musl_program(self):
         targets = release_targets()
         for arch, target in (("amd64", "x86_64-unknown-linux-musl"), ("arm64", "aarch64-unknown-linux-musl")):

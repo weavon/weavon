@@ -103,7 +103,7 @@ class DockerfileTest(unittest.TestCase):
         end = next(i for i in range(start + 1, len(steps)) if steps[i].keyword == "FROM")
         stage = steps[start:end]
         self.assertEqual([s.keyword for s in stage], ["FROM", "ARG", "RUN", "WORKDIR", "COPY", "RUN"])
-        self.assertEqual(stage[0].value, "rust:${RUST_VERSION}-bookworm AS binary-source")
+        self.assertRegex(stage[0].value, r"^rust:\$\{RUST_VERSION\}-bookworm@sha256:[0-9a-f]{64} AS binary-source$")
         self.assertEqual(stage[1].value, "TARGETARCH")
         self.assertIn("musl-tools", stage[2].value)
         subprocess.run(["sh", "-n", "-c", stage[2].value], check=True)

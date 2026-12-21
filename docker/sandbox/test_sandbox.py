@@ -9,7 +9,7 @@ BASES = {
     "daytona": "ubuntu:24.04",
     "openhands": "python:3.12-bookworm",
     "modal": "python:3.12-slim-bookworm",
-    "actions-runner-images": "ghcr.io/actions/actions-runner:latest",
+    "actions-runner-images": "ghcr.io/actions/actions-runner:2.339.1",
 }
 
 
@@ -29,7 +29,8 @@ class SandboxTests(unittest.TestCase):
         for name, base in BASES.items():
             with self.subTest(image=name):
                 text = (HERE / f"Dockerfile.{name}").read_text()
-                self.assertEqual(re.findall(r"^FROM (.+)$", text, re.M), [base])
+                self.assertRegex(text, rf"\AFROM {re.escape(base)}@sha256:[0-9a-f]{{64}}\n")
+                self.assertEqual(len(re.findall(r"^FROM ", text, re.M)), 1)
                 self.assertNotRegex(text, r"\b(?:curl|wget|ADD)\b")
                 lines = text.replace("\\\n", "").splitlines()
                 commands = [" ".join(line.split()) for line in lines]
