@@ -792,7 +792,7 @@ mod with_index {
     #[test]
     fn the_help_lists_the_search_commands_and_each_job_has_its_help() {
         let work = Work::new();
-        let help = work.ok(&["--help"]);
+        let help = work.ok(&["--help"]).replace("\r\n", "\n");
         assert!(help.contains("  Search:\n    index "), "{help}");
         for (args, first) in [
             (&["index", "--help"][..], "Usage: weavon index [DIR]"),
