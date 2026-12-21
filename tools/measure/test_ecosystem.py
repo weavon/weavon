@@ -967,6 +967,10 @@ class NeovimTest(unittest.TestCase):
 
 
 class VimTest(unittest.TestCase):
+    def test_install_docs_do_not_recommend_vim_plug(self):
+        for path in (VIM / "README.md", GUIDE):
+            self.assertNotIn("Plug 'weavon/weavon'", path.read_text(encoding="utf-8"), path)
+
     def test_no_shell(self):
         source = (VIM / "autoload" / "weavon.vim").read_text(encoding="utf-8")
         self.assertIn("job_start", source)

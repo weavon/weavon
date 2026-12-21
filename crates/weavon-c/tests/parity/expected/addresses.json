@@ -1,0 +1,745 @@
+{
+  "contract.md": {
+    "inspect": {
+      "format": "markdown",
+      "blocks": 11,
+      "metadata": [],
+      "outline": [
+        {
+          "level": 1,
+          "id": "money",
+          "text": "4 Money",
+          "address": "addresses/contract.md#b1",
+          "section": "addresses/contract.md#h4"
+        },
+        {
+          "level": 2,
+          "id": "price",
+          "text": "4.1 Price",
+          "address": "addresses/contract.md#b2"
+        },
+        {
+          "level": 2,
+          "id": "payment",
+          "text": "4.2 Payment",
+          "address": "addresses/contract.md#b4",
+          "section": "addresses/contract.md#h4.2"
+        },
+        {
+          "level": 2,
+          "id": "tax",
+          "text": "4.10 Tax",
+          "address": "addresses/contract.md#b7",
+          "section": "addresses/contract.md#h4.10"
+        },
+        {
+          "level": 1,
+          "id": "schedule",
+          "text": "Schedule",
+          "address": "addresses/contract.md#b9"
+        },
+        {
+          "level": 2,
+          "id": "price-1",
+          "text": "4.1 Price",
+          "address": "addresses/contract.md#b10"
+        }
+      ],
+      "revision": {
+        "source": "addresses/contract.md",
+        "source_sha256": "c89b8f1077a1539e767c4c8b3f10ba683c480f0d032b97c98feac74c89c0b3e9",
+        "analysis_id": "weavon-VERSION/blocks"
+      },
+      "parts": [
+        {
+          "kind": "Header",
+          "address": "addresses/contract.md#b1"
+        },
+        {
+          "kind": "Header",
+          "address": "addresses/contract.md#b2"
+        },
+        {
+          "kind": "Para",
+          "address": "addresses/contract.md#b3"
+        },
+        {
+          "kind": "Header",
+          "address": "addresses/contract.md#b4"
+        },
+        {
+          "kind": "Para",
+          "address": "addresses/contract.md#b5"
+        },
+        {
+          "kind": "Para",
+          "address": "addresses/contract.md#b6"
+        },
+        {
+          "kind": "Header",
+          "address": "addresses/contract.md#b7"
+        },
+        {
+          "kind": "Para",
+          "address": "addresses/contract.md#b8"
+        },
+        {
+          "kind": "Header",
+          "address": "addresses/contract.md#b9"
+        },
+        {
+          "kind": "Header",
+          "address": "addresses/contract.md#b10"
+        },
+        {
+          "kind": "Para",
+          "address": "addresses/contract.md#b11"
+        }
+      ]
+    },
+    "read": {
+      "h4": {
+        "text": "# 4 Money\n\n## 4.1 Price\n\nThe price is *fixed*.\n\n## 4.2 Payment\n\nPay in 30 days.\n\nA late payment has a fee.\n\n## 4.10 Tax\n\nTax is extra.",
+        "revision": {
+          "source": "addresses/contract.md",
+          "source_sha256": "c89b8f1077a1539e767c4c8b3f10ba683c480f0d032b97c98feac74c89c0b3e9",
+          "analysis_id": "weavon-VERSION/blocks"
+        },
+        "tokens": 44,
+        "truncated": false,
+        "address": "addresses/contract.md#h4"
+      },
+      "h4.2": {
+        "text": "## 4.2 Payment\n\nPay in 30 days.\n\nA late payment has a fee.",
+        "revision": {
+          "source": "addresses/contract.md",
+          "source_sha256": "c89b8f1077a1539e767c4c8b3f10ba683c480f0d032b97c98feac74c89c0b3e9",
+          "analysis_id": "weavon-VERSION/blocks"
+        },
+        "tokens": 18,
+        "truncated": false,
+        "address": "addresses/contract.md#h4.2"
+      },
+      "h4.10": {
+        "text": "## 4.10 Tax\n\nTax is extra.",
+        "revision": {
+          "source": "addresses/contract.md",
+          "source_sha256": "c89b8f1077a1539e767c4c8b3f10ba683c480f0d032b97c98feac74c89c0b3e9",
+          "analysis_id": "weavon-VERSION/blocks"
+        },
+        "tokens": 10,
+        "truncated": false,
+        "address": "addresses/contract.md#h4.10"
+      },
+      "b4": {
+        "text": "## 4.2 Payment",
+        "revision": {
+          "source": "addresses/contract.md",
+          "source_sha256": "c89b8f1077a1539e767c4c8b3f10ba683c480f0d032b97c98feac74c89c0b3e9",
+          "analysis_id": "weavon-VERSION/blocks"
+        },
+        "tokens": 6,
+        "truncated": false,
+        "address": "addresses/contract.md#b4"
+      },
+      "b5": {
+        "text": "Pay in 30 days.",
+        "revision": {
+          "source": "addresses/contract.md",
+          "source_sha256": "c89b8f1077a1539e767c4c8b3f10ba683c480f0d032b97c98feac74c89c0b3e9",
+          "analysis_id": "weavon-VERSION/blocks"
+        },
+        "tokens": 5,
+        "truncated": false,
+        "address": "addresses/contract.md#b5"
+      },
+      "h4.1": {
+        "error": "addresses/contract.md has 2 headings or clauses with the number 4.1. Read addresses/contract.md#b2 or addresses/contract.md#b10."
+      },
+      "h9": {
+        "error": "addresses/contract.md has no heading or clause with the number 9."
+      },
+      "b99": {
+        "error": "the document has no block b99; its blocks are b1 to b11"
+      },
+      "p1": {
+        "error": "addresses/contract.md is a markdown file, and p1 is not an address in it. This format has no fixed pages. Use `bM` or `hNUMBER`."
+      },
+      "p1/b1": {
+        "error": "addresses/contract.md is a markdown file, and p1/b1 is not an address in it. This format has no fixed pages. Use `bM` or `hNUMBER`."
+      },
+      "Summary/A1:B2": {
+        "error": "addresses/contract.md is a markdown file, and Summary/A1:B2 is not an address in it. A cell range is valid only on a spreadsheet."
+      },
+      "#": {
+        "error": "the address `#` is not valid. A locator has a path before the `#`"
+      },
+      "other.md#b1": {
+        "error": "the address `other.md#b1` names another file"
+      }
+    }
+  },
+  "numbered.docx": {
+    "inspect": {
+      "format": "docx",
+      "blocks": 5,
+      "metadata": [],
+      "outline": [
+        {
+          "level": 1,
+          "id": "money",
+          "text": "Money",
+          "address": "addresses/numbered.docx#b1",
+          "section": "addresses/numbered.docx#h1"
+        },
+        {
+          "level": 2,
+          "id": "price",
+          "text": "Price",
+          "address": "addresses/numbered.docx#b2",
+          "section": "addresses/numbered.docx#h1.1"
+        },
+        {
+          "level": 2,
+          "id": "payment",
+          "text": "Payment",
+          "address": "addresses/numbered.docx#b4",
+          "section": "addresses/numbered.docx#h1.2"
+        }
+      ],
+      "revision": {
+        "source": "addresses/numbered.docx",
+        "source_sha256": "89cf8d32a9028d704b13c276c722dbaecb020590800edcaadfcde216f7ce7474",
+        "analysis_id": "weavon-VERSION/blocks"
+      },
+      "parts": [
+        {
+          "kind": "Header",
+          "address": "addresses/numbered.docx#b1"
+        },
+        {
+          "kind": "Header",
+          "address": "addresses/numbered.docx#b2"
+        },
+        {
+          "kind": "Para",
+          "address": "addresses/numbered.docx#b3"
+        },
+        {
+          "kind": "Header",
+          "address": "addresses/numbered.docx#b4"
+        },
+        {
+          "kind": "Para",
+          "address": "addresses/numbered.docx#b5"
+        }
+      ]
+    },
+    "read": {
+      "h1": {
+        "text": "# Money\n\n## Price\n\nThe price is fixed.\n\n## Payment\n\nPay in 30 days.\n",
+        "revision": {
+          "source": "addresses/numbered.docx",
+          "source_sha256": "89cf8d32a9028d704b13c276c722dbaecb020590800edcaadfcde216f7ce7474",
+          "analysis_id": "weavon-VERSION/blocks"
+        },
+        "tokens": 18,
+        "truncated": false,
+        "address": "addresses/numbered.docx#h1"
+      },
+      "h1.2": {
+        "text": "## Payment\n\nPay in 30 days.\n",
+        "revision": {
+          "source": "addresses/numbered.docx",
+          "source_sha256": "89cf8d32a9028d704b13c276c722dbaecb020590800edcaadfcde216f7ce7474",
+          "analysis_id": "weavon-VERSION/blocks"
+        },
+        "tokens": 8,
+        "truncated": false,
+        "address": "addresses/numbered.docx#h1.2"
+      },
+      "b1": {
+        "text": "# Money\n",
+        "revision": {
+          "source": "addresses/numbered.docx",
+          "source_sha256": "89cf8d32a9028d704b13c276c722dbaecb020590800edcaadfcde216f7ce7474",
+          "analysis_id": "weavon-VERSION/blocks"
+        },
+        "tokens": 3,
+        "truncated": false,
+        "address": "addresses/numbered.docx#b1"
+      },
+      "h4.2": {
+        "error": "addresses/numbered.docx has no heading or clause with the number 4.2."
+      },
+      "p1": {
+        "error": "addresses/numbered.docx is a docx file, and p1 is not an address in it. This format has no fixed pages. Use `bM` or `hNUMBER`."
+      }
+    }
+  },
+  "deck.pptx": {
+    "inspect": {
+      "format": "pptx",
+      "blocks": 7,
+      "metadata": [],
+      "outline": [
+        {
+          "level": 2,
+          "id": "slide-1",
+          "text": "Plan",
+          "address": "addresses/deck.pptx#p1/b1"
+        },
+        {
+          "level": 2,
+          "id": "slide-2",
+          "text": "Slide 2",
+          "address": "addresses/deck.pptx#p2/b1"
+        },
+        {
+          "level": 2,
+          "id": "slide-3",
+          "text": "4.2 Payment",
+          "address": "addresses/deck.pptx#p3/b1",
+          "section": "addresses/deck.pptx#h4.2"
+        }
+      ],
+      "revision": {
+        "source": "addresses/deck.pptx",
+        "source_sha256": "b45fd6ed9b7699b9902dbdc0a082b704fd597c0e6b4ddf724b638265316fd3d1",
+        "analysis_id": "weavon-VERSION/blocks"
+      },
+      "parts": [
+        {
+          "kind": "Header",
+          "address": "addresses/deck.pptx#p1/b1"
+        },
+        {
+          "kind": "Para",
+          "address": "addresses/deck.pptx#p1/b2"
+        },
+        {
+          "kind": "Header",
+          "address": "addresses/deck.pptx#p2/b1"
+        },
+        {
+          "kind": "Para",
+          "address": "addresses/deck.pptx#p2/b2"
+        },
+        {
+          "kind": "Header",
+          "address": "addresses/deck.pptx#p3/b1"
+        },
+        {
+          "kind": "Para",
+          "address": "addresses/deck.pptx#p3/b2"
+        },
+        {
+          "kind": "Para",
+          "address": "addresses/deck.pptx#p3/b3"
+        }
+      ]
+    },
+    "read": {
+      "p1": {
+        "text": "## Plan\n\nShip in May.\n",
+        "revision": {
+          "source": "addresses/deck.pptx",
+          "source_sha256": "b45fd6ed9b7699b9902dbdc0a082b704fd597c0e6b4ddf724b638265316fd3d1",
+          "analysis_id": "weavon-VERSION/blocks"
+        },
+        "tokens": 7,
+        "truncated": false,
+        "address": "addresses/deck.pptx#p1"
+      },
+      "p2": {
+        "text": "## Slide 2\n\nAsk the team.\n",
+        "revision": {
+          "source": "addresses/deck.pptx",
+          "source_sha256": "b45fd6ed9b7699b9902dbdc0a082b704fd597c0e6b4ddf724b638265316fd3d1",
+          "analysis_id": "weavon-VERSION/blocks"
+        },
+        "tokens": 8,
+        "truncated": false,
+        "address": "addresses/deck.pptx#p2"
+      },
+      "p3": {
+        "text": "## 4.2 Payment\n\nPay in 30 days.\n\nCash only.\n",
+        "revision": {
+          "source": "addresses/deck.pptx",
+          "source_sha256": "b45fd6ed9b7699b9902dbdc0a082b704fd597c0e6b4ddf724b638265316fd3d1",
+          "analysis_id": "weavon-VERSION/blocks"
+        },
+        "tokens": 14,
+        "truncated": false,
+        "address": "addresses/deck.pptx#p3"
+      },
+      "p3/b2": {
+        "text": "Pay in 30 days.\n",
+        "revision": {
+          "source": "addresses/deck.pptx",
+          "source_sha256": "b45fd6ed9b7699b9902dbdc0a082b704fd597c0e6b4ddf724b638265316fd3d1",
+          "analysis_id": "weavon-VERSION/blocks"
+        },
+        "tokens": 5,
+        "truncated": false,
+        "address": "addresses/deck.pptx#p3/b2"
+      },
+      "h4.2": {
+        "text": "## 4.2 Payment\n\nPay in 30 days.\n\nCash only.\n",
+        "revision": {
+          "source": "addresses/deck.pptx",
+          "source_sha256": "b45fd6ed9b7699b9902dbdc0a082b704fd597c0e6b4ddf724b638265316fd3d1",
+          "analysis_id": "weavon-VERSION/blocks"
+        },
+        "tokens": 14,
+        "truncated": false,
+        "address": "addresses/deck.pptx#h4.2"
+      },
+      "p4": {
+        "error": "addresses/deck.pptx has no part p4 with text. Its parts are p1/b1 to p3/b3."
+      },
+      "p3/b9": {
+        "error": "addresses/deck.pptx has no part p3/b9 with text. Its parts are p1/b1 to p3/b3."
+      },
+      "b1": {
+        "error": "addresses/deck.pptx is a pptx file, and b1 is not an address in it. This format has fixed pages. Use `pN/bM`."
+      },
+      "Summary/A1:B2": {
+        "error": "addresses/deck.pptx is a pptx file, and Summary/A1:B2 is not an address in it. A cell range is valid only on a spreadsheet."
+      }
+    }
+  },
+  "report.pdf": {
+    "inspect": {
+      "format": "pdf",
+      "blocks": 7,
+      "metadata": [],
+      "outline": [
+        {
+          "level": 1,
+          "id": "",
+          "text": "4 Money",
+          "address": "addresses/report.pdf#p1/b1",
+          "section": "addresses/report.pdf#h4"
+        },
+        {
+          "level": 3,
+          "id": "",
+          "text": "4.2 Payment",
+          "address": "addresses/report.pdf#p1/b3",
+          "section": "addresses/report.pdf#h4.2"
+        },
+        {
+          "level": 3,
+          "id": "",
+          "text": "4.3 Tax",
+          "address": "addresses/report.pdf#p2/b2",
+          "section": "addresses/report.pdf#h4.3"
+        }
+      ],
+      "revision": {
+        "source": "addresses/report.pdf",
+        "source_sha256": "d9a0501cee198835e8fcd0d64deefebc49ec8d4525028763a515ed56d2acb94e",
+        "analysis_id": "weavon-VERSION/blocks"
+      },
+      "parts": [
+        {
+          "kind": "Header",
+          "address": "addresses/report.pdf#p1/b1"
+        },
+        {
+          "kind": "Para",
+          "address": "addresses/report.pdf#p1/b2"
+        },
+        {
+          "kind": "Header",
+          "address": "addresses/report.pdf#p1/b3"
+        },
+        {
+          "kind": "Para",
+          "address": "addresses/report.pdf#p1/b4"
+        },
+        {
+          "kind": "Para",
+          "address": "addresses/report.pdf#p2/b1"
+        },
+        {
+          "kind": "Header",
+          "address": "addresses/report.pdf#p2/b2"
+        },
+        {
+          "kind": "Para",
+          "address": "addresses/report.pdf#p2/b3"
+        }
+      ]
+    },
+    "read": {
+      "p1": {
+        "text": "# 4 Money\n\nThe price is fixed.\n\n### 4.2 Payment\n\nPay in 30 days.\n",
+        "revision": {
+          "source": "addresses/report.pdf",
+          "source_sha256": "d9a0501cee198835e8fcd0d64deefebc49ec8d4525028763a515ed56d2acb94e",
+          "analysis_id": "weavon-VERSION/blocks"
+        },
+        "tokens": 20,
+        "truncated": false,
+        "address": "addresses/report.pdf#p1"
+      },
+      "p2": {
+        "text": "A late payment has a fee.\n\n### 4.3 Tax\n\nTax is extra.\n",
+        "revision": {
+          "source": "addresses/report.pdf",
+          "source_sha256": "d9a0501cee198835e8fcd0d64deefebc49ec8d4525028763a515ed56d2acb94e",
+          "analysis_id": "weavon-VERSION/blocks"
+        },
+        "tokens": 18,
+        "truncated": false,
+        "address": "addresses/report.pdf#p2"
+      },
+      "p1/b1": {
+        "text": "# 4 Money\n",
+        "revision": {
+          "source": "addresses/report.pdf",
+          "source_sha256": "d9a0501cee198835e8fcd0d64deefebc49ec8d4525028763a515ed56d2acb94e",
+          "analysis_id": "weavon-VERSION/blocks"
+        },
+        "tokens": 4,
+        "truncated": false,
+        "address": "addresses/report.pdf#p1/b1"
+      },
+      "h4.2": {
+        "text": "### 4.2 Payment\n\nPay in 30 days.\n\nA late payment has a fee.\n",
+        "revision": {
+          "source": "addresses/report.pdf",
+          "source_sha256": "d9a0501cee198835e8fcd0d64deefebc49ec8d4525028763a515ed56d2acb94e",
+          "analysis_id": "weavon-VERSION/blocks"
+        },
+        "tokens": 19,
+        "truncated": false,
+        "address": "addresses/report.pdf#h4.2"
+      },
+      "p3": {
+        "error": "addresses/report.pdf has no part p3 with text. Its parts are p1/b1 to p2/b3."
+      },
+      "p1/b99": {
+        "error": "addresses/report.pdf has no part p1/b99 with text. Its parts are p1/b1 to p2/b3."
+      },
+      "b1": {
+        "error": "addresses/report.pdf is a pdf file, and b1 is not an address in it. This format has fixed pages. Use `pN/bM`."
+      },
+      "Summary/A1:B2": {
+        "error": "addresses/report.pdf is a pdf file, and Summary/A1:B2 is not an address in it. A cell range is valid only on a spreadsheet."
+      }
+    }
+  },
+  "book.xlsx": {
+    "inspect": {
+      "format": "xlsx",
+      "blocks": 5,
+      "metadata": [],
+      "outline": [
+        {
+          "level": 2,
+          "id": "sheet-1",
+          "text": "Summary",
+          "address": "addresses/book.xlsx#Summary/A1:B3"
+        },
+        {
+          "level": 2,
+          "id": "sheet-2",
+          "text": "Empty"
+        },
+        {
+          "level": 2,
+          "id": "sheet-3",
+          "text": "Q1#A%C",
+          "address": "addresses/book.xlsx#Q1%23A%25C/A1:B2"
+        }
+      ],
+      "revision": {
+        "source": "addresses/book.xlsx",
+        "source_sha256": "bdce15e7b8b068c43d6ad390696ddee6260fefd755157bc1cf19dc7bae200a48",
+        "analysis_id": "weavon-VERSION/blocks"
+      },
+      "parts": [
+        {
+          "kind": "Header",
+          "address": "addresses/book.xlsx#Summary/A1:B3"
+        },
+        {
+          "kind": "Table",
+          "address": "addresses/book.xlsx#Summary/A1:B3"
+        },
+        {
+          "kind": "Header"
+        },
+        {
+          "kind": "Header",
+          "address": "addresses/book.xlsx#Q1%23A%25C/A1:B2"
+        },
+        {
+          "kind": "Table",
+          "address": "addresses/book.xlsx#Q1%23A%25C/A1:B2"
+        }
+      ]
+    },
+    "read": {
+      "Summary/A1:B2": {
+        "text": "Region\tTotal\nNorth\t10",
+        "revision": {
+          "source": "addresses/book.xlsx",
+          "source_sha256": "bdce15e7b8b068c43d6ad390696ddee6260fefd755157bc1cf19dc7bae200a48",
+          "analysis_id": "weavon-VERSION/blocks"
+        },
+        "tokens": 6,
+        "truncated": false,
+        "address": "addresses/book.xlsx#Summary/A1:B2"
+      },
+      "Summary/A2:B3": {
+        "text": "North\t10\nSouth\t20",
+        "revision": {
+          "source": "addresses/book.xlsx",
+          "source_sha256": "bdce15e7b8b068c43d6ad390696ddee6260fefd755157bc1cf19dc7bae200a48",
+          "analysis_id": "weavon-VERSION/blocks"
+        },
+        "tokens": 6,
+        "truncated": false,
+        "address": "addresses/book.xlsx#Summary/A2:B3"
+      },
+      "Q1%23A%25C/A1:B2": {
+        "text": "\tWidgets\nLate\t",
+        "revision": {
+          "source": "addresses/book.xlsx",
+          "source_sha256": "bdce15e7b8b068c43d6ad390696ddee6260fefd755157bc1cf19dc7bae200a48",
+          "analysis_id": "weavon-VERSION/blocks"
+        },
+        "tokens": 4,
+        "truncated": false,
+        "address": "addresses/book.xlsx#Q1%23A%25C/A1:B2"
+      },
+      "Summary/D9:E9": {
+        "error": "Summary/D9:E9 holds no text. The cells with text are in Summary/A1:B3."
+      },
+      "Empty/A1:A1": {
+        "error": "Empty/A1:A1 holds no text. The sheet Empty has no text."
+      },
+      "Nope/A1:A1": {
+        "error": "addresses/book.xlsx has no sheet Nope. Its sheets are Summary, Empty, Q1#A%C."
+      },
+      "b1": {
+        "error": "addresses/book.xlsx is a xlsx file, and b1 is not an address in it. A spreadsheet has no `bM`. Use `SHEET/CELL:CELL`."
+      },
+      "p1": {
+        "error": "addresses/book.xlsx is a xlsx file, and p1 is not an address in it. A spreadsheet has no fixed pages. Use `SHEET/CELL:CELL`."
+      },
+      "h4.2": {
+        "error": "addresses/book.xlsx is a xlsx file, and h4.2 is not an address in it. A spreadsheet has no headings. Use `SHEET/CELL:CELL`."
+      }
+    }
+  },
+  "book.ods": {
+    "inspect": {
+      "format": "ods",
+      "blocks": 5,
+      "metadata": [],
+      "outline": [
+        {
+          "level": 2,
+          "id": "",
+          "text": "Summary",
+          "address": "addresses/book.ods#Summary/A1:B3"
+        },
+        {
+          "level": 2,
+          "id": "",
+          "text": "Empty"
+        },
+        {
+          "level": 2,
+          "id": "",
+          "text": "Q1#A%C",
+          "address": "addresses/book.ods#Q1%23A%25C/A1:B2"
+        }
+      ],
+      "revision": {
+        "source": "addresses/book.ods",
+        "source_sha256": "ce6ed49e07ce731a8b80fdfc7f6d3533ae948286ad11b78aa8a8407c80025afb",
+        "analysis_id": "weavon-VERSION/blocks"
+      },
+      "parts": [
+        {
+          "kind": "Header",
+          "address": "addresses/book.ods#Summary/A1:B3"
+        },
+        {
+          "kind": "Table",
+          "address": "addresses/book.ods#Summary/A1:B3"
+        },
+        {
+          "kind": "Header"
+        },
+        {
+          "kind": "Header",
+          "address": "addresses/book.ods#Q1%23A%25C/A1:B2"
+        },
+        {
+          "kind": "Table",
+          "address": "addresses/book.ods#Q1%23A%25C/A1:B2"
+        }
+      ]
+    },
+    "read": {
+      "Summary/A1:B2": {
+        "text": "Region\tTotal\nNorth\t10",
+        "revision": {
+          "source": "addresses/book.ods",
+          "source_sha256": "ce6ed49e07ce731a8b80fdfc7f6d3533ae948286ad11b78aa8a8407c80025afb",
+          "analysis_id": "weavon-VERSION/blocks"
+        },
+        "tokens": 6,
+        "truncated": false,
+        "address": "addresses/book.ods#Summary/A1:B2"
+      },
+      "Summary/A2:B3": {
+        "text": "North\t10\nSouth\t20",
+        "revision": {
+          "source": "addresses/book.ods",
+          "source_sha256": "ce6ed49e07ce731a8b80fdfc7f6d3533ae948286ad11b78aa8a8407c80025afb",
+          "analysis_id": "weavon-VERSION/blocks"
+        },
+        "tokens": 6,
+        "truncated": false,
+        "address": "addresses/book.ods#Summary/A2:B3"
+      },
+      "Q1%23A%25C/A1:B2": {
+        "text": "\tWidgets\nLate\t",
+        "revision": {
+          "source": "addresses/book.ods",
+          "source_sha256": "ce6ed49e07ce731a8b80fdfc7f6d3533ae948286ad11b78aa8a8407c80025afb",
+          "analysis_id": "weavon-VERSION/blocks"
+        },
+        "tokens": 4,
+        "truncated": false,
+        "address": "addresses/book.ods#Q1%23A%25C/A1:B2"
+      },
+      "Summary/D9:E9": {
+        "error": "Summary/D9:E9 holds no text. The cells with text are in Summary/A1:B3."
+      },
+      "Empty/A1:A1": {
+        "error": "Empty/A1:A1 holds no text. The sheet Empty has no text."
+      },
+      "Nope/A1:A1": {
+        "error": "addresses/book.ods has no sheet Nope. Its sheets are Summary, Empty, Q1#A%C."
+      },
+      "b1": {
+        "error": "addresses/book.ods is a ods file, and b1 is not an address in it. A spreadsheet has no `bM`. Use `SHEET/CELL:CELL`."
+      },
+      "p1": {
+        "error": "addresses/book.ods is a ods file, and p1 is not an address in it. A spreadsheet has no fixed pages. Use `SHEET/CELL:CELL`."
+      },
+      "h4.2": {
+        "error": "addresses/book.ods is a ods file, and h4.2 is not an address in it. A spreadsheet has no headings. Use `SHEET/CELL:CELL`."
+      }
+    }
+  }
+}

@@ -2,7 +2,7 @@ use weavon_ast::{
     Alignment, Attr, Block, Cell, ColSpec, ColWidth, Row, Table, TableBody, TableHead,
 };
 use weavon_core::{Context, Result};
-use weavon_pages::{Color, Page, PageItem, PathOp, Point, Rect, VectorPath};
+use weavon_pages::{Color, Page, PageItem, PathOp, Point, ReadingFrame, Rect, VectorPath};
 
 use crate::TableReport;
 use crate::inlines::{Bold, Lexicon, paragraph_inlines};
@@ -297,11 +297,12 @@ impl Grid {
 
 pub(crate) fn ruled<'p>(
     page: &Page,
+    frame: &ReadingFrame,
     runs: Vec<TextRun<'p>>,
     budget: &mut CellBudget,
     context: &Context,
 ) -> Result<(Vec<TableModel<'p>>, Vec<TextRun<'p>>)> {
-    let grids: Vec<(Grid, Rect)> = grids(page, context)?
+    let grids: Vec<(Grid, Rect)> = grids(page, frame, context)?
         .into_iter()
         .filter_map(|grid| grid.bbox().map(|bbox| (grid, bbox)))
         .collect();
@@ -392,12 +393,12 @@ fn grid_table<'p>(
     })
 }
 
-pub(crate) fn grids(page: &Page, context: &Context) -> Result<Vec<Grid>> {
+pub(crate) fn grids(page: &Page, frame: &ReadingFrame, context: &Context) -> Result<Vec<Grid>> {
     let mut horizontal = Vec::new();
     let mut vertical = Vec::new();
     for item in &page.items {
         if let PageItem::Path(path) = item {
-            path_rules(path, &mut horizontal, &mut vertical);
+            path_rules(path, frame, &mut horizontal, &mut vertical);
         }
     }
     let horizontal = merge_collinear(horizontal);
@@ -485,7 +486,13 @@ fn paints(color: Color, opacity: f32) -> bool {
     !color.is_transparent() && opacity > 0.0
 }
 
-fn path_rules(path: &VectorPath, horizontal: &mut Vec<Rule>, vertical: &mut Vec<Rule>) {
+fn path_rules(
+    path: &VectorPath,
+    frame: &ReadingFrame,
+    horizontal: &mut Vec<Rule>,
+    vertical: &mut Vec<Rule>,
+) {
+    let turn = frame.from_display();
     let stroked = path
         .stroke
         .as_ref()
@@ -515,12 +522,13 @@ fn path_rules(path: &VectorPath, horizontal: &mut Vec<Rule>, vertical: &mut Vec<
                 _ => continue,
             };
             current = Some(to);
-            if let Some(from) = from {
+            if let Some(from) = from.and_then(|from| turn.transform_point(from))
+                && let Some(to) = turn.transform_point(to)
+            {
                 add_rule(from, to, horizontal, vertical);
             }
         }
-    } else if filled {
-        let bbox = path.bbox;
+    } else if filled && let Some(bbox) = turn.transform_rect(path.bbox) {
         let middle = bbox.center();
         if bbox.height() <= THIN && bbox.width() >= 2.0 * THIN {
             horizontal.push(Rule {

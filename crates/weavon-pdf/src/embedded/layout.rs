@@ -42,7 +42,7 @@ use weavon_highlight::{
 };
 use weavon_math::layout::DisplayList;
 use weavon_vector::{
-    Fill as VecFill, MAX_PDF_OPS_BYTES, PdfResources, PdfTextEmitter, Stroke as VecStroke,
+    Fill as VecFill, MAX_PDF_OPS_BYTES, Paint, PdfResources, PdfTextEmitter, Stroke as VecStroke,
     TextAnchor, TextChunk, TextItem, emit_pdf_with_resources, parse_svg,
 };
 
@@ -128,7 +128,7 @@ pub(super) use line::{
 pub(super) use links::accepts_link;
 use links::{link_target, push_bounded};
 use lists::{indent, ordered_markers, split_task_item};
-use media::{SvgText, image_alt, single_image};
+use media::{SvgText, image_alt, pattern_text_warning, single_image};
 use notes::Footnotes;
 pub(super) use notes::{NotePlacement, note_placement};
 use page_setup::PageCounter;

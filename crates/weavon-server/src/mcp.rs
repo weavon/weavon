@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use weavon::ast::json::{JsonTape, JsonValue};
 use weavon::memory::MemoryLimit;
+use weavon::parts::is_ods_format;
 use weavon::{
     CapabilityPolicy, CompatMode, ConfiguredNativeHost, Context, ConversionLimits,
     LOCAL_SERVER_INPUT, NetworkPolicy, PolicyHost, Reader, formats,
@@ -27,6 +28,7 @@ mod child;
 mod document;
 mod edit;
 mod handlers;
+mod lock;
 mod tools;
 mod transport;
 
@@ -140,9 +142,16 @@ fn too_large(what: &str, limit: u64, max_input: u64) -> String {
 /// Returns `true` when `input` is Base64 because `from` names a binary
 /// format.
 fn binary_input(a: Args<'_>) -> bool {
-    a.str("from")
-        .and_then(|from| formats::reader_with_mode(from, CompatMode::Native))
-        .is_some_and(|reader| matches!(reader, Reader::Binary(_)))
+    a.str("from").is_some_and(is_binary_format)
+}
+
+fn is_binary_format(format: &str) -> bool {
+    let name = formats::format_spec_with_mode(format, CompatMode::Native).name;
+    is_ods_format(&name)
+        || matches!(
+            formats::reader_with_mode(&name, CompatMode::Native),
+            Some(Reader::Binary(_))
+        )
 }
 
 impl Default for McpConfig {
@@ -487,7 +496,12 @@ fn tool_call(tool: &str, arguments: serde_json::Value) -> serde_json::Value {
 
 #[cfg(test)]
 fn temp_root(name: &str) -> std::path::PathBuf {
-    let root = std::env::temp_dir().join(format!("weavon-mcp-{name}-{}", std::process::id()));
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let root = std::env::temp_dir().join(format!(
+        "weavon-mcp-{name}-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     root

@@ -10,7 +10,10 @@ use weavon_ast::{
     ListNumberDelim, ListNumberStyle, Meta, MetaValue, Pandoc, Row, Table, TableBody, TableFoot,
     TableHead, Target, drop_deep,
 };
-use weavon_core::{CompatMode, Context, Error, MediaItem, PureHost, Timestamp, WriterOptions};
+use weavon_core::{
+    CapabilityPolicy, CompatMode, Context, Error, MediaItem, PolicyHost, PureHost, Timestamp,
+    WriterOptions,
+};
 use weavon_pdf::{
     EmbeddedPdfOptions, PageSize, write_embedded_pdf, write_embedded_pdf_from_writer_options,
 };

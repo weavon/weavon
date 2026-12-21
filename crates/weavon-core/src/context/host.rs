@@ -4,6 +4,7 @@ use std::time::Instant;
 use weavon_ast::Text;
 
 use super::{Accounts, AddressPolicy, EntryAccess, files};
+use crate::byte_source::{ByteSource, SliceSource};
 use crate::control::CancelToken;
 use crate::error::{Error, Result};
 use crate::logging::LogMessage;
@@ -248,6 +249,16 @@ pub trait Host: Send {
         }
     }
 
+    /// Opens a regular file of at most `max_bytes` bytes for reads at any
+    /// offset, with the checks of [`Host::read_regular_file`]. A host with
+    /// access to real files keeps the file open and reads no byte here. The
+    /// default reads the whole file.
+    fn open_regular_file(&mut self, path: &str, max_bytes: u64) -> io::Result<Box<dyn ByteSource>> {
+        let limit = usize::try_from(max_bytes).unwrap_or(usize::MAX);
+        let bytes = self.read_regular_file(path, Some(limit))?;
+        Ok(Box::new(SliceSource(bytes)))
+    }
+
     /// Returns `true` when the file exists.
     fn file_exists(&mut self, _path: &str) -> bool {
         false
@@ -349,6 +360,24 @@ pub trait Host: Send {
     ) -> Result<FetchResponse> {
         let _ = idle_timeout;
         self.fetch(request)
+    }
+
+    /// Sends one request, and gives the response with an empty
+    /// [`FetchResponse::body`] and the body as a stream. So a large download
+    /// needs no memory for its body. The host follows no redirect.
+    ///
+    /// The stream ends with an error when the transfer fails or when the body
+    /// has more than [`FetchRequest::max_bytes`] bytes, so an end of the
+    /// stream with no error is the end of the full body.
+    ///
+    /// The default calls [`Host::fetch`], which holds the full body.
+    fn fetch_stream(
+        &mut self,
+        request: &FetchRequest<'_>,
+    ) -> Result<(FetchResponse, Box<dyn io::Read>)> {
+        let mut response = self.fetch(&request.no_redirects())?;
+        let body = std::mem::take(&mut response.body);
+        Ok((response, Box::new(io::Cursor::new(body))))
     }
 
     /// Returns the current time.

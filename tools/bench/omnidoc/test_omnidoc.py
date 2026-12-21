@@ -186,6 +186,35 @@ class ScoreTests(unittest.TestCase):
         self.assertEqual(report["by_script"]["ZH"]["pages"], 0)
         self.assertIsNone(report["by_script"]["ZH"]["text"]["edit_distance"])
 
+    def test_an_equation_block_is_an_equation(self) -> None:
+        run = Run(self)
+        run.page("page-1.json", english_page())
+        records = english_records()
+        records[-1] = block_record("equation", para("a + b = c"))
+        run.records("page-1", records)
+        _, report, _ = run.score()
+        self.assertEqual(report["overall"]["equation"]["edit_distance"], 0.0)
+        self.assertEqual(report["overall"]["text"]["extra"], 0)
+
+    def test_an_equation_block_keeps_its_powers_and_its_indices(self) -> None:
+        def script(kind: str, text: str) -> dict:
+            return {"t": kind, "c": [{"t": "Str", "c": text}]}
+
+        block = {
+            "t": "Para",
+            "c": [
+                *inlines("E = mc"),
+                script("Superscript", "2"),
+                *inlines("+ x"),
+                script("Subscript", "ij"),
+                {"t": "Emph", "c": [{"t": "Str", "c": "y"}, script("Superscript", "n")]},
+            ],
+        }
+        found = omnidoc.predicted_places("equation", block)
+        self.assertEqual(found, [[omnidoc.Element("equation", "E=mc^2+x_{ij}y^n")]])
+        found = omnidoc.predicted_places("paragraph", block)
+        self.assertEqual(found, [[omnidoc.Element("text", omnidoc.normalize_text("E = mc2+ xijyn"))]])
+
     def test_blocks_in_the_wrong_order_cost_reading_order_only(self) -> None:
         run = Run(self)
         run.page("page-1.json", english_page())

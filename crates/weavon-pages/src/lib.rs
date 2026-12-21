@@ -74,6 +74,7 @@ mod codec;
 mod geometry;
 mod overlay;
 mod page;
+mod reading;
 mod summary;
 mod svg;
 mod validate;
@@ -91,6 +92,7 @@ pub use page::{
     PageImage, PageItem, PageNumber, PageSummary, PathOp, Stroke, StructChild, StructNode,
     TextRenderMode, VectorPath, WritingDirection,
 };
+pub use reading::ReadingFrame;
 pub use summary::{
     AnalysisMode, DocumentSummary, DocumentSummaryBuilder, RepeatedBand, SummaryLimits,
 };

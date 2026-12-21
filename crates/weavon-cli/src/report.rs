@@ -36,42 +36,25 @@ impl JsonMode {
 
     pub(crate) fn take(args: &mut Vec<String>) -> Result<Self> {
         let mut mode = Self::Off;
-        if !args
-            .iter()
-            .any(|arg| arg == "--json" || arg.starts_with("--error-format"))
-        {
-            return Ok(mode);
-        }
-        let mut words = std::mem::take(args).into_iter();
-        let mut usage = None;
-        while let Some(arg) = words.next() {
+        crate::opts::take_options(args, &["--json", "--error-format"], |arg, words| {
             if arg == "--json" {
                 mode = Self::Output;
-                continue;
+                return Ok(true);
             }
             let format = match arg.strip_prefix("--error-format") {
                 Some("") => Some(words.next().unwrap_or_default()),
                 Some(value) => value.strip_prefix('=').map(str::to_owned),
                 None => None,
             };
-            if let Some(format) = format {
-                if DiagnosticFormat::parse(&format) == Some(DiagnosticFormat::Json) {
+            if let Some(format) = &format {
+                if DiagnosticFormat::parse(format) == Some(DiagnosticFormat::Json) {
                     mode = mode.max(Self::Errors);
                 } else if format != "text" {
                     return Err(crate::opt_err("Use text or json with --error-format."));
                 }
-                continue;
             }
-            let usage = usage.get_or_insert_with(|| help::usage(&arg));
-            let value = help::takes_value(usage, &arg);
-            let last = arg == "--";
-            args.push(arg);
-            if value {
-                args.extend(words.next());
-            } else if last {
-                args.extend(words.by_ref());
-            }
-        }
+            Ok(format.is_some())
+        })?;
         Ok(mode)
     }
 

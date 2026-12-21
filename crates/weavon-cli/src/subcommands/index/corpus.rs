@@ -1,15 +1,17 @@
-//! Block locators follow ADR 0002 rules 9 and 10.
+//! Block locators follow ADR 0002 rules 9, 10 and 19 to 22.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
-use weavon::ast::{Block, Caption, Inline, Pandoc, Row, Table};
-use weavon::locator::{BlockNo, PageNo, Part};
-use weavon::shared::{stringify, stringify_meta};
+use weavon::ast::Pandoc;
+use weavon::locator::Part;
+use weavon::parts::sheets::{self, MAX_PART_BYTES, Sheet};
+use weavon::parts::{self, PartError, PartText, Pieces, block_parts, is_ods_file};
+use weavon::shared::stringify_meta;
 use weavon::{FormatId, Result, formats};
 use weavon_index::{
     BlockKind, BlockLocator, Corpus, CorpusEntry, CorpusIndex, DocPath, DocumentText, FileStamp,
-    IndexBuilder, IndexConfig, IndexError, IndexStore, Interrupt, TextBlock,
+    IndexBuilder, IndexConfig, IndexError, IndexLimits, IndexStore, Interrupt, TextBlock,
 };
 
 use super::super::document::{LoadOptions, load_bytes, native_context};
@@ -17,6 +19,7 @@ use super::super::document::{LoadOptions, load_bytes, native_context};
 const STORE: &str = ".weavon/index";
 const DOCUMENT_TIME: Duration = Duration::from_secs(30);
 const TITLE_CHARS: usize = 160;
+const _: () = assert!(MAX_PART_BYTES == BlockLocator::MAX_BYTES);
 
 pub(super) fn store(root: &Path) -> IndexStore {
     IndexStore::new(root.join(STORE))
@@ -108,7 +111,7 @@ impl Corpus for Folder {
             return Ok(DocumentText::default());
         }
         let name = self.root.join(path.as_str());
-        match document_text(&name.to_string_lossy(), bytes) {
+        match Source::read(&name.to_string_lossy(), bytes).and_then(Source::for_index) {
             Ok(text) => Ok(text),
             Err(error) => {
                 self.fail(path.as_str(), error);
@@ -120,6 +123,7 @@ impl Corpus for Folder {
 
 fn indexed(name: &str) -> bool {
     formats::native_extension_format(name).is_some()
+        || is_ods_file(name)
         || Path::new(name)
             .extension()
             .is_some_and(|extension| extension.eq_ignore_ascii_case("txt"))
@@ -153,40 +157,131 @@ pub(super) fn current_index(root: &Path, config: &IndexConfig) -> Result<(Corpus
     Ok((index, folder))
 }
 
-pub(super) fn document_text(name: &str, bytes: &[u8]) -> Result<DocumentText> {
-    let mut context = native_context();
-    context.set_deadline(Instant::now().checked_add(DOCUMENT_TIME));
-    let format = formats::native_input_format(name, bytes)?;
-    if FormatId::from_name(format) == Some(FormatId::Pdf) {
-        return pdf_text(bytes, &context);
-    }
-    let options = LoadOptions {
-        preserve_yaml_types: true,
-        ..LoadOptions::default()
-    };
-    let loaded = load_bytes(bytes, name, &options, &mut context)?;
-    Ok(with_fallback_title(DocumentText {
-        format: loaded.format,
-        title: title(&loaded.doc),
-        ids: ids(&loaded.doc),
-        blocks: located(&loaded.doc.blocks, |block| Part::DocBlock { block }),
-    }))
+pub(super) struct Source {
+    about: DocumentText,
+    body: Body,
 }
 
-fn pdf_text(bytes: &[u8], context: &weavon::Context) -> Result<DocumentText> {
-    let mut text = DocumentText {
-        format: FormatId::Pdf.as_str().to_owned(),
-        ..DocumentText::default()
-    };
-    for result in weavon_pdf::extract_pdf_pages(bytes, context)?.into_page_blocks() {
-        let (number, blocks) = result?;
-        let Some(page) = PageNo::new(number.get()) else {
-            break;
+enum Body {
+    Pieces(Pieces),
+    Sheets {
+        sheets: Vec<Sheet>,
+        max_empty: usize,
+    },
+}
+
+impl Source {
+    pub(super) fn read(name: &str, bytes: &[u8]) -> Result<Self> {
+        let mut context = native_context();
+        context.set_deadline(Instant::now().checked_add(DOCUMENT_TIME));
+        let format = if is_ods_file(name) {
+            "ods"
+        } else {
+            formats::native_input_format(name, bytes)?
         };
-        text.blocks
-            .extend(located(&blocks, |block| Part::Block { page, block }));
+        let id = FormatId::from_name(format);
+        if is_ods_file(name) || id == Some(FormatId::Xlsx) {
+            return Ok(Source {
+                about: about(format),
+                body: Body::Sheets {
+                    sheets: sheets::read(format, bytes, &context)?,
+                    max_empty: context.limits.max_table_cells,
+                },
+            });
+        }
+        if id == Some(FormatId::Pdf) {
+            let (parts, blocks) = parts::pdf_blocks(bytes, &context)?;
+            return Ok(Source {
+                about: about(format),
+                body: Body::Pieces(Pieces::of_blocks(&blocks, &parts)),
+            });
+        }
+        let numbered = id == Some(FormatId::Docx) && parts::has_word_numbers(bytes, &context)?;
+        context.set_capture_scene(numbered);
+        let options = LoadOptions {
+            preserve_yaml_types: true,
+            ..LoadOptions::default()
+        };
+        let loaded = load_bytes(bytes, name, &options, &mut context)?;
+        let parts = block_parts(&loaded.format, &loaded.doc.blocks);
+        Ok(Source {
+            about: DocumentText {
+                title: title(&loaded.doc),
+                ids: ids(&loaded.doc),
+                ..about(&loaded.format)
+            },
+            body: Body::Pieces(Pieces::of_document(
+                &loaded.doc,
+                &parts,
+                context.scene.as_deref(),
+            )),
+        })
     }
-    Ok(with_fallback_title(text))
+
+    pub(super) fn for_index(self) -> Result<DocumentText> {
+        let max_texts = IndexLimits::default().max_blocks as usize;
+        let texts = match &self.body {
+            Body::Pieces(pieces) => pieces.texts(),
+            Body::Sheets { sheets, .. } => sheets::row_texts(sheets, max_texts),
+        };
+        text_of(self.about, texts).map(with_fallback_title)
+    }
+
+    pub(super) fn for_reader(self) -> Result<DocumentText> {
+        let texts = match &self.body {
+            Body::Pieces(pieces) => pieces.texts(),
+            Body::Sheets { sheets, max_empty } => {
+                sheets::table_texts(sheets, *max_empty).map_err(read_error)?
+            }
+        };
+        text_of(self.about, texts).map(with_fallback_title)
+    }
+
+    pub(super) fn select(self, path: &str, part: &Part) -> Result<DocumentText> {
+        let format = self.about.format;
+        parts::check_family(path, &format, part).map_err(read_error)?;
+        let texts = match (&self.body, part) {
+            (Body::Sheets { sheets, max_empty }, Part::Range { range }) => {
+                vec![sheets::select(path, sheets, range, *max_empty).map_err(read_error)?]
+            }
+            (Body::Pieces(pieces), part) => pieces.select(path, part).map_err(read_error)?.texts,
+            (Body::Sheets { .. }, _) => Vec::new(),
+        };
+        text_of(about(&format), texts)
+    }
+}
+
+fn read_error(error: PartError) -> weavon::Error {
+    match error {
+        PartError::Address(text) => crate::opt_err_fmt(format_args!("weavon read: {text}")),
+        PartError::TooLarge(text) => crate::app_err_fmt(format_args!("weavon read: {text}")),
+    }
+}
+
+fn about(format: &str) -> DocumentText {
+    DocumentText {
+        format: format.to_owned(),
+        ..DocumentText::default()
+    }
+}
+
+fn text_of(about: DocumentText, texts: Vec<PartText>) -> Result<DocumentText> {
+    let block = |text: PartText| {
+        Ok(TextBlock {
+            kind: if text.heading {
+                BlockKind::Heading
+            } else {
+                BlockKind::Body
+            },
+            locator: BlockLocator::from_part(&text.part).map_err(index_error)?,
+            text: text.text,
+            source_span: None,
+        })
+    };
+    Ok(DocumentText {
+        blocks: texts.into_iter().map(block).collect::<Result<_>>()?,
+        ..about
+    })
 }
 
 fn title(doc: &Pandoc) -> String {
@@ -200,7 +295,7 @@ fn ids(doc: &Pandoc) -> String {
     let mut ids = String::new();
     for (key, value) in &doc.meta.0 {
         if key.eq_ignore_ascii_case("doi") || key.eq_ignore_ascii_case("arxiv") {
-            push_line(
+            parts::push_line(
                 &mut ids,
                 &weavon_data::concat3(key, ":", &stringify_meta(value)),
             );
@@ -220,135 +315,16 @@ fn with_fallback_title(mut text: DocumentText) -> DocumentText {
     text
 }
 
-fn located(blocks: &[Block], part: impl Fn(BlockNo) -> Part) -> Vec<TextBlock> {
-    blocks
-        .iter()
-        .zip(1u32..)
-        .filter_map(|(block, number)| {
-            let mut text = String::new();
-            push_block(block, &mut text);
-            let text = text.trim_end_matches('\n');
-            if text.trim().is_empty() {
-                return None;
-            }
-            Some(TextBlock {
-                kind: if matches!(block, Block::Header(..)) {
-                    BlockKind::Heading
-                } else {
-                    BlockKind::Body
-                },
-                locator: BlockLocator::from_part(&part(BlockNo::new(number)?)),
-                text: text.to_owned(),
-                source_span: None,
-            })
-        })
-        .collect()
-}
-
-fn push_block(block: &Block, out: &mut String) {
-    match block {
-        Block::Plain(inlines) | Block::Para(inlines) => push_lines_at_breaks(out, inlines),
-        Block::Header(header) => push_line(out, &stringify(&header.2)),
-        Block::LineBlock(lines) => lines
-            .iter()
-            .for_each(|line| push_line(out, &stringify(line))),
-        Block::CodeBlock(code) => push_line(out, &code.1),
-        Block::RawBlock(_) | Block::HorizontalRule => {}
-        Block::BlockQuote(blocks) => push_blocks(blocks, out),
-        Block::Div(div) => push_blocks(&div.1, out),
-        Block::Figure(figure) => {
-            push_blocks(&figure.2, out);
-            push_caption(&figure.1, out);
-        }
-        Block::BulletList(items) => items.iter().for_each(|item| push_blocks(item, out)),
-        Block::OrderedList(list) => list.1.iter().for_each(|item| push_blocks(item, out)),
-        Block::DefinitionList(items) => {
-            for (term, definitions) in items {
-                push_line(out, &stringify(term));
-                definitions
-                    .iter()
-                    .for_each(|definition| push_blocks(definition, out));
-            }
-        }
-        Block::Table(table) => push_table(table, out),
-    }
-}
-
-fn push_blocks(blocks: &[Block], out: &mut String) {
-    blocks.iter().for_each(|block| push_block(block, out));
-}
-
-fn push_lines_at_breaks(out: &mut String, inlines: &[Inline]) {
-    inlines
-        .split(|inline| matches!(inline, Inline::SoftBreak | Inline::LineBreak))
-        .for_each(|line| push_line(out, &stringify(line)));
-}
-
-fn push_line(out: &mut String, line: &str) {
-    let line = line.trim();
-    if !line.is_empty() {
-        out.push_str(line);
-        out.push('\n');
-    }
-}
-
-fn push_caption(caption: &Caption, out: &mut String) {
-    push_blocks(&caption.long, out);
-}
-
-fn push_table(table: &Table, out: &mut String) {
-    let rows = table
-        .head
-        .rows
-        .iter()
-        .chain(
-            table
-                .bodies
-                .iter()
-                .flat_map(|body| body.head.iter().chain(&body.body)),
-        )
-        .chain(&table.foot.rows);
-    let mut width = 0;
-    for row in rows {
-        width = width.max(row.cells.len());
-        push_row(row, out);
-    }
-    let mut caption = String::new();
-    push_caption(&table.caption, &mut caption);
-    let caption = one_line(&caption);
-    if !caption.is_empty() {
-        out.push_str(&caption);
-        (1..width).for_each(|_| out.push('\t'));
-        out.push('\n');
-    }
-}
-
-fn push_row(row: &Row, out: &mut String) {
-    for (at, cell) in row.cells.iter().enumerate() {
-        if at > 0 {
-            out.push('\t');
-        }
-        let mut text = String::new();
-        push_blocks(&cell.content, &mut text);
-        out.push_str(&one_line(&text));
-    }
-    out.push('\n');
-}
-
-fn one_line(text: &str) -> String {
-    text.split(['\n', '\t'])
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 #[cfg(test)]
 mod tests {
+    use weavon::locator::{BlockNo, PageNo};
+
     use super::*;
 
     fn blocks(markdown: &str) -> Vec<(BlockKind, String, String)> {
-        document_text("a.md", markdown.as_bytes())
+        Source::read("a.md", markdown.as_bytes())
+            .unwrap()
+            .for_index()
             .unwrap()
             .blocks
             .into_iter()
@@ -376,7 +352,10 @@ mod tests {
 
     #[test]
     fn a_document_with_no_title_takes_its_first_short_line() {
-        let title = |text: &str| document_text("a.txt", text.as_bytes()).unwrap().title;
+        let title = |text: &str| {
+            let source = Source::read("a.txt", text.as_bytes()).unwrap();
+            source.for_index().unwrap().title
+        };
         assert_eq!(title("---\ntitle: Set\n---\n\nFirst Line\n"), "Set");
         assert_eq!(
             title("# Payment terms\n\nPay in 30 days.\n"),
@@ -436,14 +415,20 @@ mod tests {
             let loaded =
                 load_bytes(&copy, "one.pdf", &LoadOptions::default(), &mut context).unwrap();
             let page = PageNo::new(number as u32).unwrap();
+            let parts: Vec<Part> = (1..)
+                .filter_map(BlockNo::new)
+                .take(loaded.doc.blocks.len())
+                .map(|block| Part::Block { page, block })
+                .collect();
+            let found = Pieces::of_blocks(&loaded.doc.blocks, &parts).texts();
             expected
                 .blocks
-                .extend(located(&loaded.doc.blocks, |block| Part::Block {
-                    page,
-                    block,
-                }));
+                .extend(text_of(DocumentText::default(), found).unwrap().blocks);
         }
-        let actual = document_text("book.pdf", pdf.as_bytes()).unwrap();
+        let actual = Source::read("book.pdf", pdf.as_bytes())
+            .unwrap()
+            .for_index()
+            .unwrap();
         assert_eq!(actual, with_fallback_title(expected));
         assert_eq!(actual.title, "Header");
         assert_eq!(actual.blocks.last().unwrap().locator.as_str(), "p8/b2");

@@ -3,6 +3,7 @@
 use super::links::next_unique_heading_id;
 use super::*;
 use crate::CliResult;
+use weavon::config::{is_inline_css, names_css_file};
 use weavon::shared::IntoText;
 
 pub(super) fn load_cached_template(
@@ -34,16 +35,22 @@ pub(super) fn load_cached_template(
     Ok((*arc).clone())
 }
 
+/// Returns the `css` items of the target, or of the project when the target
+/// has none.
+pub(super) fn css_items<'a>(target: &'a TargetConfig, config: &'a ResolvedConfig) -> &'a [String] {
+    if target.css.is_empty() {
+        &config.css
+    } else {
+        &target.css
+    }
+}
+
 pub(super) fn apply_writer_css(
     opts: &mut WriterOptions,
     target: &TargetConfig,
     config: &ResolvedConfig,
 ) {
-    let css = if !target.css.is_empty() {
-        &target.css
-    } else {
-        &config.css
-    };
+    let css = css_items(target, config);
     if !css.is_empty() {
         let vals = css
             .iter()
@@ -366,14 +373,9 @@ pub(super) fn load_inline_css(
     config: &ResolvedConfig,
     ctx: &mut Context,
 ) -> String {
-    let sources = if !target.css.is_empty() {
-        &target.css
-    } else {
-        &config.css
-    };
     let mut out = String::new();
-    for src in sources {
-        if src.contains('{') {
+    for src in css_items(target, config) {
+        if is_inline_css(src) {
             out.push_str(src);
             out.push('\n');
         } else if let Ok(bytes) = ctx.host().read_file_limited(src, 1 << 20) {
@@ -382,6 +384,52 @@ pub(super) fn load_inline_css(
         }
     }
     out
+}
+
+/// Returns the `pdf-css` value for the PDF engine. The engine reads a value
+/// with no brace that ends with `.css` as a file. This function reads the
+/// file itself, so that only a file that the build checked is open.
+pub(super) fn load_pdf_css(
+    meta: &mut weavon::ast::Meta,
+    target: &TargetConfig,
+    config: &ResolvedConfig,
+    ctx: &mut Context,
+) -> Option<String> {
+    let mut text = load_inline_css(target, config, ctx);
+    if text.trim().is_empty() {
+        let from_meta;
+        let css = match css_items(target, config)
+            .first()
+            .or_else(|| config.variables.get("pdf-css"))
+        {
+            Some(css) => css.trim(),
+            None => {
+                from_meta = stringify_meta(normalized_css(meta, "pdf-css").first()?);
+                from_meta.trim()
+            }
+        };
+        if !names_css_file(css) {
+            return Some(css.to_owned());
+        }
+        text = match ctx.read_file_limited(css, 1 << 20) {
+            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+            Err(_) => {
+                ctx.emit_diagnostic(weavon::Diagnostic::warning(
+                    "W_PDF_CSS_UNAVAILABLE",
+                    weavon_data::concat3(
+                        "The embedded PDF engine cannot read the style sheet ",
+                        css,
+                        ".",
+                    ),
+                ));
+                String::new()
+            }
+        };
+    }
+    if names_css_file(&text) {
+        text.push_str("/**/");
+    }
+    Some(text)
 }
 
 fn split_chapters(blocks: &[Block]) -> Vec<&[Block]> {

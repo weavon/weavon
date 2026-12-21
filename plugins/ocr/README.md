@@ -102,6 +102,8 @@ An OCR pack folder holds the files of the pack, `manifest.json`, and `ocr.json`.
 }
 ```
 
+`weavon setup ocr` installs the pack `ocr.wvpk`, or `ocr-TRIPLE.wvpk` for the Rust target triple of the computer. The pack must hold the program as `bin/weavon-ocr`, or `bin/weavon-ocr.exe` on Windows. Weavon makes each file in `bin/` executable, so the runner also belongs there.
+
 `weavon-ocr pack-check DIR` checks a pack folder. `weavon-ocr pack-check FILE.wvpk` checks a signed pack file against a signed index and a root key, with the rules of `weavon-core`. Each check also applies these rules.
 
 - The kind of the pack is `executable`, and the pack has a version, a key identifier, and a target triple.

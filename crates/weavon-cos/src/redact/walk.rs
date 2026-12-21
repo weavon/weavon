@@ -9,6 +9,7 @@ use crate::font::{Font, StandardFont};
 use crate::geometry::{Bounds, Matrix};
 use crate::object::{Dict, Name, ObjRef, Object};
 use crate::overlay::Overlay;
+use crate::sort::sorted_by;
 
 pub(crate) struct Glyph {
     pub(crate) item: usize,
@@ -520,16 +521,14 @@ impl Walker<'_, '_, '_, '_> {
 }
 
 pub(crate) fn reading_order(glyphs: &[Glyph]) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..glyphs.len()).collect();
     let line = |glyph: &Glyph| {
         let step = (glyph.height / 2.0).max(1.0);
         (-glyph.origin.1 / step).round()
     };
-    order.sort_by(|&a, &b| {
+    sorted_by((0..glyphs.len()).collect(), |&a, &b| {
         let (a, b) = (&glyphs[a], &glyphs[b]);
         line(a)
             .total_cmp(&line(b))
             .then(a.origin.0.total_cmp(&b.origin.0))
-    });
-    order
+    })
 }

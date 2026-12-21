@@ -601,6 +601,7 @@ dependencies = [
  "weavon-roff",
  "weavon-rst",
  "weavon-rtf",
+ "weavon-scene",
  "weavon-tabular",
  "weavon-tagsoup",
  "weavon-tail-writers",
@@ -682,7 +683,6 @@ dependencies = [
 name = "weavon-citeproc"
 version = "0.3.1"
 dependencies = [
- "flate2",
  "weavon-ast",
  "weavon-buildutil",
  "weavon-core",

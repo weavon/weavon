@@ -124,7 +124,8 @@ impl TextEdit {
 /// the edited parts is a byte copy of the source entry. `source_id` names
 /// the package in the receipt and in each locator.
 /// Each edited part can have `limits.max_entry` bytes, and the edited parts
-/// together can have `limits.max_total` bytes.
+/// together can have `limits.max_total` bytes. Without tracking, a
+/// replacement of text with the same text returns `bytes`.
 ///
 /// # Errors
 ///
@@ -156,7 +157,10 @@ pub fn edit_docx_text(
     if let EditTarget::Part(path) = &edit.target {
         package.load_part(path)?;
     }
-    let found = find_matches(&package, edit)?;
+    let mut found = find_matches(&package, edit)?;
+    if edit.old == edit.new && edit.track.is_none() {
+        found.clear();
+    }
     let mut ids = package.fresh_ids();
     let markup = edit.track.as_ref().map(Markup::Track);
     let mut budget = Budget::new(limits);

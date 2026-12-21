@@ -28,6 +28,9 @@ const MAX_EXCESS_TEXT: usize = 16 << 20;
 
 const FREE_ENTRY_TEXT: usize = 4;
 
+/// The fewest codes without text that give a note.
+const MIN_UNMAPPED: usize = 8;
+
 #[derive(Debug, Clone, Default)]
 pub(super) struct Font {
     pub(super) wide: bool,
@@ -61,6 +64,9 @@ impl Font {
         for code in self.codes(bytes) {
             match self.map.get(&code) {
                 Some(text) => {
+                    if entries.unmapped_score < MIN_UNMAPPED && !text.trim().is_empty() {
+                        entries.unmapped_score /= 2;
+                    }
                     let excess = entries.excess_text + text.len().saturating_sub(FREE_ENTRY_TEXT);
                     if excess > MAX_EXCESS_TEXT {
                         entries.full = true;
@@ -70,7 +76,9 @@ impl Font {
                     }
                 }
                 None if self.wide && self.unicode_codes => out.extend(char::from_u32(code)),
-                None if self.wide => {}
+                None if self.wide => {
+                    entries.unmapped(code);
+                }
                 None => out.push(crate::shield::windows_1252(u8::try_from(code).unwrap_or(0))),
             }
             let Some(total) = advance else { continue };
@@ -97,13 +105,35 @@ pub(super) struct Entries {
     excess_text: usize,
     full: bool,
     capped: bool,
+    /// Rises with each code without text. A code with text halves a value below
+    /// [`MIN_UNMAPPED`], so a symbol here and there does not add up.
+    unmapped_score: usize,
+    /// The last three codes without text, the newest first and without repeats.
+    last_unmapped: [Option<u32>; 3],
+    unread: bool,
 }
 
 impl Entries {
+    /// One code or two codes in turn, many times, are a leader line and not a
+    /// text.
+    fn unmapped(&mut self, code: u32) {
+        let code = Some(code);
+        let [first, second, third] = self.last_unmapped;
+        if code == first {
+            return;
+        }
+        self.unmapped_score += usize::from(code != second || first != third);
+        self.last_unmapped = [code, first, second];
+    }
+
     pub(super) fn report(&mut self, sink: &mut Sink<'_>, site: &Site) {
         if self.full && !self.capped {
             self.capped = true;
             sink.note(site, super::Message::FontLimit);
+        }
+        if self.unmapped_score >= MIN_UNMAPPED && !self.unread {
+            self.unread = true;
+            sink.note(site, super::Message::UnmappedText);
         }
     }
 }
@@ -169,15 +199,12 @@ pub(super) fn load(
     let most = MAX_FONT_ENTRIES.min(MAX_DOCUMENT_WIDTHS - entries.widths);
     entries.full |= !widths(document, dict, composite, &mut font, most);
     entries.widths += font.widths.len();
-    match document.value(dict, "ToUnicode") {
-        Some(stream @ Object::Stream(..)) => {
-            if let Some(data) = document.stream_data(sink, stream, site) {
-                entries.full |= !cmap(&data, &mut font.map, &mut room);
-            }
-        }
-        _ if composite && !unicode_codes => font.readable = false,
-        _ => {}
+    if let Some(stream @ Object::Stream(..)) = document.value(dict, "ToUnicode")
+        && let Some(data) = document.stream_data(sink, stream, site)
+    {
+        entries.full |= !cmap(&data, &mut font.map, &mut room);
     }
+    font.readable = !composite || unicode_codes || !font.map.is_empty();
     entries.used += font.map.len();
     entries.text += text - room.text;
     entries.report(sink, site);
@@ -204,23 +231,14 @@ fn widths(
     let number = |object: &Object| document.resolve(object).number();
     if composite {
         let Some(descendant) = document
-            .value(dict, "DescendantFonts")
-            .and_then(Object::array)
-            .and_then(|fonts| fonts.first())
+            .array(dict, "DescendantFonts")
+            .first()
             .and_then(|font| document.resolve(font).dict())
         else {
             return true;
         };
-        font.default_width = Some(
-            document
-                .value(descendant, "DW")
-                .and_then(Object::number)
-                .unwrap_or(1000.0),
-        );
-        let items = document
-            .value(descendant, "W")
-            .and_then(Object::array)
-            .unwrap_or(&[]);
+        font.default_width = Some(document.number(descendant, "DW").unwrap_or(1000.0));
+        let items = document.array(descendant, "W");
         let mut index = 0;
         while let Some(first) = items.get(index).and_then(number).and_then(code) {
             match items.get(index + 1).map(|item| document.resolve(item)) {
@@ -246,23 +264,17 @@ fn widths(
         }
     } else {
         let first = document
-            .value(dict, "FirstChar")
-            .and_then(Object::number)
+            .number(dict, "FirstChar")
             .and_then(code)
             .unwrap_or(0);
-        let list = document
-            .value(dict, "Widths")
-            .and_then(Object::array)
-            .unwrap_or(&[]);
+        let list = document.array(dict, "Widths");
         let codes = first..=u32::from(u8::MAX);
         for (code, width) in codes.zip(list.iter().filter_map(number)) {
             push(font, code, code, width);
         }
         font.default_width = document
-            .value(dict, "FontDescriptor")
-            .and_then(Object::dict)
-            .and_then(|descriptor| document.value(descriptor, "MissingWidth"))
-            .and_then(Object::number)
+            .dict(dict, "FontDescriptor")
+            .and_then(|descriptor| document.number(descriptor, "MissingWidth"))
             .filter(|_| !font.widths.is_empty());
     }
     font.widths.sort_cold_by_key(|&(low, _, _)| low);
@@ -281,12 +293,7 @@ fn differences(
     map: &mut HashMap<u32, String>,
     room: &mut Room,
 ) -> bool {
-    let Some(items) = document
-        .value(encoding, "Differences")
-        .and_then(Object::array)
-    else {
-        return true;
-    };
+    let items = document.array(encoding, "Differences");
     let mut next = 0u32;
     for item in items.iter().take(MAX_FONT_ENTRIES) {
         match item {
@@ -410,7 +417,7 @@ fn cmap(data: &[u8], map: &mut HashMap<u32, String>, room: &mut Room) -> bool {
             _ => {}
         }
     }
-    complete && lexer.items_left > 0
+    complete && !lexer.full
 }
 
 pub(super) fn utf16(bytes: &[u8]) -> String {

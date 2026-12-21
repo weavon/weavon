@@ -3,6 +3,7 @@ mod encode;
 use std::collections::BTreeMap;
 use std::ops::{Index, IndexMut, Range};
 
+use weavon_ast::SortCold as _;
 use weavon_core::shared::{FastHashMap, sha256};
 
 use crate::analyze::Analyzer;
@@ -169,7 +170,7 @@ impl IndexBuilder {
         interrupt.check()?;
         let limits = self.config.limits.clone();
         let mut entries = corpus.list()?;
-        entries.sort_by(|a, b| a.path.cmp(&b.path));
+        entries.sort_cold_by(|a, b| a.path.cmp(&b.path));
         if let Some(pair) = entries.windows(2).find(|pair| pair[0].path == pair[1].path) {
             return Err(IndexError::DuplicatePath(pair[0].path.to_string()));
         }

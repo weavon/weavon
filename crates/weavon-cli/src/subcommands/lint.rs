@@ -44,13 +44,13 @@ pub(super) struct Lint {
 
 impl Lint {
     pub(super) fn of_check(from: Option<String>, input: String, sandbox: bool) -> Lint {
+        let mut disabled = BTreeSet::new();
+        if sandbox {
+            disabled.insert("W009".to_owned());
+        }
         Lint {
             from,
-            disabled: if sandbox {
-                BTreeSet::from(["W009".to_owned()])
-            } else {
-                BTreeSet::new()
-            },
+            disabled,
             check_files: !sandbox,
             config_path: None,
             no_config: sandbox,

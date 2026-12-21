@@ -427,6 +427,8 @@ fn v1_request_errors_have_json_bodies() {
         "/v1/convert?to=%zz",
         "/v1/chunk?max_tokens=0",
         "/v1/chunk?overlap=-3",
+        "/v1/chunk?max_tokens=10&overlap=10",
+        "/v1/chunk?overlap=512",
         "/v1/lint?format=xml",
     ] {
         let reply = raw_post(&server, target, b"text");
@@ -648,4 +650,21 @@ fn v1_lint_accepts_text_format_alias() {
         Some("text/plain; charset=utf-8")
     );
     assert!(reply.body().contains("W002"), "{}", reply.body());
+}
+
+#[test]
+fn v1_chunk_takes_an_overlap_below_the_token_limit() {
+    let server = native_server();
+    for target in [
+        "/v1/chunk?from=markdown&max_tokens=10&overlap=9",
+        "/v1/chunk?from=markdown&max_tokens=10",
+    ] {
+        let reply = raw_post(&server, target, b"Some text.\n");
+        assert_eq!(reply.status, 200, "{target}: {}", reply.body());
+    }
+    let reply = raw_post(&server, "/v1/chunk?max_tokens=5&overlap=100", b"text");
+    assert_eq!(
+        reply.json()["error"],
+        "The query parameter 'overlap' must be less than 'max_tokens'."
+    );
 }

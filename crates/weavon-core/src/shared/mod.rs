@@ -88,7 +88,7 @@ pub use md5::md5_parts;
 
 pub use inlines::{ascii_words_to_inlines, block_kind_name, drain_trimmed_exact, words_to_inlines};
 pub use lang::Bcp47Lang;
-pub use nfc::{is_nfc_quick, nfc, nfc_with_spans};
+pub use nfc::{canonical_decomposition, combining_class, is_nfc_quick, nfc, nfc_with_spans};
 pub use schemes::{is_non_local_url, is_scheme_url, is_uri_scheme};
 pub use text::{
     normalize_line_endings, parse_a1_range, parse_roman_numeral, read_as_int, stringify,

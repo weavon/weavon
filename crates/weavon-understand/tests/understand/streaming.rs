@@ -175,7 +175,7 @@ fn the_analysis_identity_follows_the_summary_and_the_options() {
 
     let document = with(Some(&summary), &defaults);
 
-    assert_eq!(document.segmentation_version, "understand-1");
+    assert_eq!(document.segmentation_version, "understand-2");
     assert_eq!(document, with(Some(&summary), &defaults));
     assert_ne!(document, with(None, &defaults));
     assert_ne!(document, with(Some(&summary), &kept));

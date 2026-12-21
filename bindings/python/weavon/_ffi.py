@@ -666,11 +666,13 @@ class WeavonClient:
         """Returns the format, the metadata keys, the outline and the address
         of each top-level block.
 
-        An address is ``SOURCE#bN``, where ``N`` counts the top-level blocks
-        from 1, for example ``report.md#b2``. ``source_name`` is the SOURCE
-        of the addresses and the revision, and its default is ``-``. With no
-        ``from_format``, its extension and the bytes give the format. PDF,
-        PPTX and XLSX documents have no addresses.
+        An address is ``SOURCE#PART``, for example ``report.md#b2`` for block
+        2, ``report.pdf#p14/b3`` for block 3 of page 14 or
+        ``book.xlsx#Summary/A1:C4`` for a cell range. A heading with a number
+        that no other heading has also has ``section``, for example
+        ``report.md#h4.2``. ``source_name`` is the SOURCE of the addresses and
+        the revision, and its default is ``-``. With no ``from_format``, its
+        extension and the bytes give the format.
         """
         self._require("weavon_inspect", "inspect")
         raw = self._document_call(
@@ -694,13 +696,15 @@ class WeavonClient:
         timeout_ms: int = 0,
         cancel_token: Any = None,
     ) -> Dict[str, Any]:
-        """Returns the text of the document, or of the block at ``address``,
+        """Returns the text of the document, or of the part at ``address``,
         with at most ``tokens`` tokens.
 
-        ``address`` is for example ``"b2"`` or ``"report.md#b2"``. The text
-        of a text format is the source text. The text of another format is
-        Markdown for a language model. With ``envelope``, the text is in an
-        untrusted-content envelope that names the source and its SHA-256.
+        ``address`` is for example ``"b2"``, ``"report.md#h4.2"``,
+        ``"p14/b3"`` or ``"Summary/A1:C4"``. The text of a text format is the
+        source text. A cell range has one line for each row with text and a
+        tab between two cells. Other text is Markdown for a language model.
+        With ``envelope``, the text is in an untrusted-content envelope that
+        names the source and its SHA-256.
         The other arguments have the meaning of ``inspect``.
         """
         tokens = _size(tokens, "tokens")

@@ -1238,3 +1238,38 @@ fn inline_code_takes_its_css_size_weight_style_padding_and_border() {
     assert!((nums[2] - 58.0).abs() < 0.1, "padded width: {pill}");
     assert!((nums[3] - 26.4).abs() < 0.1, "padded height: {pill}");
 }
+
+#[test]
+fn a_style_sheet_file_is_found_beside_the_input_and_on_the_resource_path() {
+    let sheet = |width: u32| format!("@page {{ size: {width}pt 400pt }}").into_bytes();
+    let render = |css: &str, resource_path: &[&str]| {
+        let mut host = PureHost::default();
+        host.files.insert("doc/inside.css".into(), sheet(310));
+        host.files.insert("styles/shared.css".into(), sheet(320));
+        host.files.insert("outside.css".into(), sheet(330));
+        let policy = CapabilityPolicy::deny_all()
+            .allow_read_root("doc")
+            .allow_read_root("styles");
+        let mut context = Context::new(Box::new(PolicyHost::new(host, policy)));
+        context.set_compat_mode(CompatMode::Native);
+        context.state.resource_path = resource_path.iter().map(|&dir| dir.into()).collect();
+        context.source_map_mut().add_file("doc/in.md", "Text");
+        let document = doc(&[("pdf-css", meta_text(css))], vec![para("Text")]);
+        let pdf = write_embedded_pdf(&document, &EmbeddedPdfOptions::default(), &mut context)
+            .expect("the PDF is written");
+        let missing = context
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.code == "W_PDF_CSS_UNAVAILABLE");
+        (media_boxes(&pdf)[0].0, missing)
+    };
+
+    assert_eq!(render("inside.css", &["."]), (310.0, false));
+    assert_eq!(render("inside.css", &[]), (310.0, false));
+    assert_eq!(render("shared.css", &[".", "styles"]), (320.0, false));
+    assert_eq!(render("../styles/shared.css", &["."]), (320.0, false));
+    for outside in ["../outside.css", "outside.css", "missing.css"] {
+        let (width, missing) = render(outside, &[".", "styles"]);
+        assert!(missing && width != 330.0, "{outside}");
+    }
+}

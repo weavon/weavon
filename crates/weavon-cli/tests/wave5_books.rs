@@ -1549,3 +1549,417 @@ fn fmt_and_fmt_check_handle_grid_tables_with_code_blocks() {
         "reference link must be resolved cleanly: {formatted}"
     );
 }
+
+#[test]
+fn a_style_sheet_with_a_brace_in_its_name_is_a_file_inside_the_project() {
+    let work = Work::new("css-brace");
+    let config = |css: &str, pdf_css: &str| {
+        format!(
+            "title: Book\nchapters: [ch1.md]\ncss: {css:?}\nmetadata:\n  pdf-css: {pdf_css:?}\ntargets: [html]\n"
+        )
+    };
+    let inside = "body { border: 7px solid green; }";
+    work.write("outside{1}.css", "body { color: magenta; }\n");
+    work.write("proj/ch1.md", "# Chapter One\n\nBody.\n");
+    work.write("proj/theme{1}.css", format!("{inside}\n"));
+    let proj = work.path("proj");
+    let build = |css: &str, pdf_css: &str| {
+        work.write("proj/weavon.yaml", config(css, pdf_css));
+        let trust = run_in(&proj, &["trust"]);
+        assert_eq!(trust.code, 0, "{}", trust.stderr);
+        run_in(&proj, &["build", "--force"])
+    };
+    let html = || std::fs::read_to_string(proj.join("dist/index.html")).expect("read the book");
+
+    let file = build("theme{1}.css", "");
+    assert_eq!(file.code, 0, "{}", file.stderr);
+    assert!(html().contains(inside), "{}", html());
+    assert!(!html().contains("theme{1}.css"), "{}", html());
+
+    let text = build("p { color: teal; }", "");
+    assert_eq!(text.code, 0, "{}", text.stderr);
+    assert!(html().contains("p { color: teal; }"), "{}", html());
+
+    let absolute = work.path("outside{1}.css").display().to_string();
+    for (css, pdf_css) in [
+        ("../outside{1}.css", ""),
+        (absolute.as_str(), ""),
+        ("", "../outside{1}.css"),
+    ] {
+        let run = build(css, pdf_css);
+        assert_eq!(run.code, 6, "{css} {pdf_css}: {}", run.stderr);
+        assert!(
+            run.stderr.contains("resolves outside allowed root"),
+            "{css} {pdf_css}: {}",
+            run.stderr
+        );
+    }
+}
+
+#[test]
+fn the_pdf_style_sheet_of_a_book_can_have_a_brace_in_its_name() {
+    let work = Work::new("pdf-css-brace");
+    work.write("ch1.md", "# Chapter One\n\nBody.\n");
+    work.write("page{a5}.css", "@page { size: a5; }\n");
+    for key in ["css: ", "metadata:\n  pdf-css: ", "variables:\n  pdf-css: "] {
+        work.write(
+            "weavon.yaml",
+            format!("title: Book\nchapters: [ch1.md]\n{key}\"page{{a5}}.css\"\ntargets: [pdf]\n"),
+        );
+        let trust = run_in(&work.0, &["trust"]);
+        assert_eq!(trust.code, 0, "{}", trust.stderr);
+        let run = run_in(&work.0, &["build", "--force"]);
+        assert_eq!(run.code, 0, "{}", run.stderr);
+        let pdf = std::fs::read(work.path("dist/ch1.pdf")).expect("read the PDF");
+        assert!(
+            String::from_utf8_lossy(&pdf).contains("/MediaBox [0 0 419."),
+            "{key}: {}",
+            run.stderr
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_style_sheet_outside_the_project_is_not_read() {
+    let work = Work::new("css-outside");
+    let css = "@page { size: a5; } p { color: magenta; }\n";
+    work.write("outside.css", css);
+    work.write("proj/ch1.md", "# Chapter One\n\nBody.\n");
+    work.write("proj/name.css", "../outside.css\n");
+    work.write("proj/ab:/x", "");
+    let proj = work.path("proj");
+    for link in ["link.css", "a{1}.txt"] {
+        std::os::unix::fs::symlink("../outside.css", proj.join(link)).expect("make the link");
+    }
+    for (value, target, code) in [
+        ("link.css ", "pdf", 0),
+        ("name.css", "pdf", 0),
+        ("ab://../../outside.css", "html", 6),
+        ("ab://../../outside.css", "pdf", 6),
+        ("a{1}.txt", "epub", 1),
+    ] {
+        work.write(
+            "proj/weavon.yaml",
+            format!("title: Book\nchapters: [ch1.md]\ncss: {value:?}\ntargets: [{target}]\n"),
+        );
+        let trust = run_in(&proj, &["trust"]);
+        assert_eq!(trust.code, 0, "{}", trust.stderr);
+        let run = run_in(&proj, &["build", "--force"]);
+        assert_eq!(run.code, code, "{value} {target}: {}", run.stderr);
+        if target == "pdf" && code == 0 {
+            let pdf = std::fs::read(proj.join("dist/ch1.pdf")).expect("read the PDF");
+            assert!(
+                !String::from_utf8_lossy(&pdf).contains("/MediaBox [0 0 419."),
+                "{value}"
+            );
+        }
+    }
+}
+
+fn epub_holds(path: &Path, text: &[u8]) -> bool {
+    let bytes = std::fs::read(path).expect("read the EPUB");
+    let mut zip = Archive::open(&bytes, ArchiveLimits::default()).expect("open the EPUB");
+    let names: Vec<String> = zip.entry_names().into_iter().map(str::to_owned).collect();
+    names.iter().any(|name| {
+        let part = zip.read(name).expect("read a part").expect("a part");
+        part.windows(text.len()).any(|window| window == text)
+    })
+}
+
+#[test]
+fn the_front_matter_of_a_chapter_names_only_style_sheets_in_the_project() {
+    const OUTSIDE: &str = "resolves outside allowed root";
+    let work = Work::new("front-matter-css");
+    let css = "@page { size: a5; } p { color: magenta; }\n";
+    for name in [
+        "outside.txt",
+        "outside.css",
+        "outside{1}.css",
+        "proj/theme.css",
+        "proj/theme{1}.css",
+    ] {
+        work.write(name, css);
+    }
+    let proj = work.path("proj");
+    let chapter = |key: &str, value: &str| {
+        work.write(
+            "proj/ch1.md",
+            format!("---\n{key}: {value:?}\n---\n\n# Chapter One\n\nBody.\n"),
+        );
+    };
+    let book = |target: &str| {
+        work.write(
+            "proj/weavon.yaml",
+            format!("title: Book\nchapters: [ch1.md]\ntargets: [{target}]\n"),
+        );
+        let trust = run_in(&proj, &["trust"]);
+        assert_eq!(trust.code, 0, "{}", trust.stderr);
+        run_in(&proj, &["build", "--force", "--no-cache"])
+    };
+    let folder = |target: &str, more: &[&str]| {
+        let _ = std::fs::remove_file(proj.join("weavon.yaml"));
+        let args = ["build", "ch1.md", "--force", "--no-cache", "-t", target];
+        run_in(&proj, &[&args[..], more].concat())
+    };
+    let clean = || {
+        let _ = std::fs::remove_dir_all(proj.join("dist"));
+    };
+    let has_style = |target: &str| {
+        let path = proj.join(format!("dist/ch1.{target}"));
+        match target {
+            "epub" => epub_holds(&path, b"magenta"),
+            _ => String::from_utf8_lossy(&std::fs::read(path).expect("read the PDF"))
+                .contains("/MediaBox [0 0 419."),
+        }
+    };
+
+    let absolute = work.path("outside.css").display().to_string();
+    for (key, target) in [("pdf-css", "pdf"), ("css", "epub")] {
+        for value in ["../outside.css", "../outside{1}.css", absolute.as_str()] {
+            chapter(key, value);
+            for (run, code) in [(book(target), 6), (folder(target, &[]), 1)] {
+                assert_eq!(run.code, code, "{key} {value}: {}", run.stderr);
+                assert!(
+                    run.stderr.contains(OUTSIDE),
+                    "{key} {value}: {}",
+                    run.stderr
+                );
+                assert!(!proj.join(format!("dist/ch1.{target}")).exists());
+                clean();
+            }
+        }
+        for value in ["theme.css", "theme{1}.css"] {
+            chapter(key, value);
+            let run = book(target);
+            assert_eq!(run.code, 0, "{key} {value}: {}", run.stderr);
+            assert!(has_style(target), "{key} {value}: {}", run.stderr);
+            clean();
+        }
+        chapter(key, "theme.css");
+        let run = folder(target, &[]);
+        assert_eq!(run.code, 0, "{key}: {}", run.stderr);
+        assert!(has_style(target), "{key}: {}", run.stderr);
+        clean();
+    }
+
+    chapter("css", "../outside.txt");
+    for (run, code) in [
+        (book("epub"), 6),
+        (folder("epub", &[]), 1),
+        (folder("html", &["-s", "--embed-resources"]), 1),
+    ] {
+        assert_eq!(run.code, code, "{}", run.stderr);
+        assert!(run.stderr.contains(OUTSIDE), "{}", run.stderr);
+    }
+
+    work.write("proj/part/ch2.md", "---\ncss: ../theme.css\n---\n\n# Two\n");
+    let part = || {
+        let args = "build part/ch2.md --force --no-cache -t html -s --embed-resources";
+        run_in(&proj, &args.split(' ').collect::<Vec<_>>())
+    };
+    let run = part();
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&absolute, proj.join("part/link.css")).expect("make a link");
+    for value in [
+        #[cfg(unix)]
+        "link.css",
+        "%2e%2e/../outside.css",
+        "../../outside.css?v=1",
+        "../../outside.css#v",
+        "file:../../outside.css",
+    ] {
+        work.write(
+            "proj/part/ch2.md",
+            format!("---\ncss: {value:?}\n---\n\n# Two\n"),
+        );
+        let run = part();
+        assert_eq!(run.code, 1, "{value}: {}", run.stderr);
+        assert!(run.stderr.contains(OUTSIDE), "{value}: {}", run.stderr);
+    }
+
+    chapter("css", "");
+    let run = folder("epub", &[]);
+    assert!(!run.stderr.contains("empty path"), "{}", run.stderr);
+
+    chapter("css", "../outside.css");
+    let run = book("html");
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    chapter("title", "A");
+    let run = folder("epub", &["-M", "css=../outside.css"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(has_style("epub"), "{}", run.stderr);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_backslash_in_the_front_matter_does_not_hide_a_style_sheet() {
+    let work = Work::new("front-matter-backslash");
+    work.write("outside.css", "@page { size: a5; } p { color: magenta; }\n");
+    let proj = work.path("proj");
+    work.write("proj/inside\\theme.css", "@page { size: a5; }\n");
+    std::os::unix::fs::symlink("../outside.css", proj.join("link\\theme.css"))
+        .expect("make the link");
+    for (key, target) in [("pdf-css", "pdf"), ("css", "epub")] {
+        for (value, outside) in [("link\\theme.css", true), ("inside\\theme.css", false)] {
+            work.write(
+                "proj/ch1.md",
+                format!("---\n{key}: {value:?}\n---\n\n# Chapter One\n\nBody.\n"),
+            );
+            work.write(
+                "proj/weavon.yaml",
+                format!("title: Book\nchapters: [ch1.md]\ntargets: [{target}]\n"),
+            );
+            let trust = run_in(&proj, &["trust"]);
+            assert_eq!(trust.code, 0, "{}", trust.stderr);
+            let book = run_in(&proj, &["build", "--force", "--no-cache"]);
+            std::fs::remove_file(proj.join("weavon.yaml")).expect("remove the configuration");
+            let args = ["build", "ch1.md", "--force", "--no-cache", "-t", target];
+            let folder = run_in(&proj, &args);
+            for (run, code) in [(book, 6), (folder, 1)] {
+                let label = format!("{key} {value}: {}", run.stderr);
+                assert_eq!(run.code, if outside { code } else { 0 }, "{label}");
+                assert_eq!(
+                    run.stderr.contains("resolves outside allowed root"),
+                    outside,
+                    "{label}"
+                );
+                assert!(!run.stderr.contains("cannot read"), "{label}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_book_takes_images_only_from_the_project() {
+    let work = Work::new("image-roots");
+    work.write("outside.gif", b"GIF89a outside");
+    work.write("proj/inside.gif", b"GIF89a inside");
+    work.write(
+        "proj/ch1.md",
+        "# Chapter One\n\n![a](../outside.gif) ![b](inside.gif)\n",
+    );
+    work.write(
+        "proj/weavon.yaml",
+        "title: Book\nchapters: [ch1.md]\ntargets: [epub]\n",
+    );
+    let proj = work.path("proj");
+    let trust = run_in(&proj, &["trust"]);
+    assert_eq!(trust.code, 0, "{}", trust.stderr);
+    let run = run_in(&proj, &["build", "--force"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let book = proj.join("dist/ch1.epub");
+    assert!(epub_holds(&book, b"GIF89a inside"), "{}", run.stderr);
+    assert!(!epub_holds(&book, b"GIF89a outside"), "{}", run.stderr);
+}
+
+#[test]
+fn a_folder_build_embeds_only_files_of_the_project() {
+    let work = Work::new("folder-embed");
+    work.write("outside.gif", b"GIF89a outside");
+    work.write("outside.css", "p { color: magenta; }\n");
+    work.write("proj/inside.gif", b"GIF89a inside");
+    work.write("proj/inside.css", "p { color: teal; }\n");
+    work.write(
+        "proj/ch1.md",
+        concat!(
+            "---\nheader-includes: |\n  <style>@import \"inside.css\"; @import \"../outside.css\";",
+            " b { background: url(../outside.gif) }</style>\n---\n\n",
+            "# Chapter One\n\n![a](../outside.gif) ![b](inside.gif)\n",
+        ),
+    );
+    let proj = work.path("proj");
+    let build = |target: &str, more: &[&str]| {
+        let args = ["build", "ch1.md", "--force", "--no-cache", "-t", target];
+        let run = run_in(&proj, &[&args[..], more].concat());
+        assert_eq!(run.code, 0, "{target} {more:?}: {}", run.stderr);
+        (proj.join(format!("dist/ch1.{target}")), run.stderr)
+    };
+
+    for target in ["epub", "docx"] {
+        let (output, stderr) = build(target, &[]);
+        assert!(epub_holds(&output, b"GIF89a inside"), "{target}: {stderr}");
+        assert!(
+            !epub_holds(&output, b"GIF89a outside"),
+            "{target}: {stderr}"
+        );
+    }
+
+    let embed = ["-s", "--embed-resources"];
+    let gif = |bytes: &[u8]| weavon_archive::media::base64_encode(bytes);
+    let page = |more: &[&str]| {
+        let (output, stderr) = build("html", &[&embed[..], more].concat());
+        let html = std::fs::read_to_string(output).expect("read the page");
+        assert!(html.contains("color: teal"), "{stderr}");
+        assert!(html.contains(&gif(b"GIF89a inside")), "{stderr}");
+        (html, stderr)
+    };
+    let (html, stderr) = page(&[]);
+    assert!(!html.contains("magenta"), "{html}");
+    assert!(!html.contains(&gif(b"GIF89a outside")), "{html}");
+    assert!(stderr.contains("outside.gif"), "{stderr}");
+
+    let (html, _) = page(&["--css", "../outside.css"]);
+    assert!(html.contains("magenta"), "{html}");
+    assert!(!html.contains(&gif(b"GIF89a outside")), "{html}");
+    let folders = if cfg!(windows) { ".;.." } else { ".:.." };
+    let (html, _) = page(&["--resource-path", folders]);
+    assert!(html.contains(&gif(b"GIF89a outside")), "{html}");
+}
+
+#[test]
+fn a_chapter_style_sheet_is_relative_to_the_project_from_each_folder() {
+    let work = Work::new("front-matter-css-folder");
+    let parent = work.path("");
+    let outside = "p { color: teal; }\n";
+    work.write("outside.css", outside);
+    work.write(
+        "proj/theme.css",
+        "@page { size: a5; } p { color: magenta; }\n",
+    );
+    for (key, target) in [("pdf-css", "pdf"), ("css", "epub")] {
+        work.write(
+            "proj/weavon.yaml",
+            format!("title: Book\nchapters: [ch1.md]\ntargets: [{target}]\n"),
+        );
+        let trust = run_in(&work.path("proj"), &["trust"]);
+        assert_eq!(trust.code, 0, "{}", trust.stderr);
+        let output = work.path(&format!("proj/dist/ch1.{target}"));
+        let build = |value: &str| {
+            let _ = std::fs::remove_file(&output);
+            work.write(
+                "proj/ch1.md",
+                format!("---\n{key}: {value:?}\n---\n\n# Chapter One\n\nBody.\n"),
+            );
+            let args = "build --force --no-cache --config proj/weavon.yaml";
+            run_in(&parent, &args.split(' ').collect::<Vec<_>>())
+        };
+        for other_theme in [false, true] {
+            if other_theme {
+                work.write("theme.css", outside);
+            }
+            for value in ["theme.css", "proj/theme.css"] {
+                let run = build(value);
+                assert_eq!(run.code, 0, "{key} {value}: {}", run.stderr);
+                let styled = match target {
+                    "epub" => epub_holds(&output, b"magenta"),
+                    _ => String::from_utf8_lossy(&std::fs::read(&output).expect("read the PDF"))
+                        .contains("/MediaBox [0 0 419."),
+                };
+                assert!(styled, "{key} {value}: {}", run.stderr);
+            }
+        }
+        std::fs::remove_file(work.path("theme.css")).expect("remove the style sheet");
+        for value in ["../outside.css", "%2e%2e/outside.css", "outside.css"] {
+            let run = build(value);
+            assert_eq!(run.code, 6, "{key} {value}: {}", run.stderr);
+            assert!(
+                run.stderr.contains("resolves outside allowed root"),
+                "{key} {value}: {}",
+                run.stderr
+            );
+            assert!(!output.exists(), "{key} {value}");
+        }
+    }
+}

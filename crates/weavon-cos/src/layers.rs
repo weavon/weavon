@@ -7,6 +7,7 @@ use crate::error::{CosError, Result};
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Name, ObjRef, Object};
 use crate::rewrite::{Copier, Source};
+use crate::sort::insert_all;
 
 const PLAIN_KEYS: [&str; 3] = ["Name", "Creator", "ListMode"];
 
@@ -87,7 +88,7 @@ impl Layers {
                 }
             }
         }
-        let new = order.iter().copied().collect();
+        let new = insert_all(order.iter().copied());
         Ok(Layers { order, new })
     }
 }

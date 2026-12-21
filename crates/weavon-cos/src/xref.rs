@@ -12,6 +12,7 @@ use crate::lexer::{Keyword, Token, is_whitespace, next_token};
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Object};
 use crate::parser::{Parsed, Parser, parse_indirect};
+use crate::sort::sorted_by;
 use crate::stream;
 
 const STARTXREF_SEARCH_LEN: usize = 1024;
@@ -177,6 +178,19 @@ pub(crate) fn read_chain(src: &dyn ByteSource, limits: &CosLimits) -> Result<Cha
     }
 }
 
+pub(crate) fn entries_of(
+    src: &dyn ByteSource,
+    revision: &Revision,
+    limits: &CosLimits,
+) -> Result<Vec<(u32, XrefEntry)>> {
+    match revision.xref {
+        XrefKind::Table { offset }
+        | XrefKind::Hybrid { offset, .. }
+        | XrefKind::Stream { offset } => Ok(read_section(src, offset, limits)?.1),
+        XrefKind::Repaired => Ok(Vec::new()),
+    }
+}
+
 /// Reads the section at `offset`. In a hybrid section, an entry of the
 /// table comes first, then the stream fills the numbers that the table
 /// leaves free (ISO 32000-1, 7.5.8.4).
@@ -306,9 +320,8 @@ impl Subsection {
     }
 }
 
-fn check_disjoint(mut subsections: Vec<Subsection>, offset: u64) -> Result<()> {
-    subsections.sort_unstable_by_key(|subsection| subsection.first);
-    if subsections
+fn check_disjoint(subsections: Vec<Subsection>, offset: u64) -> Result<()> {
+    if sorted_by(subsections, |a, b| a.first.cmp(&b.first))
         .windows(2)
         .any(|pair| u64::from(pair[1].first) < pair[0].end())
     {

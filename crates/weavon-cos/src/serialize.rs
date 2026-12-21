@@ -118,7 +118,7 @@ fn write_real(value: f64, out: &mut Vec<u8>) {
     }
 }
 
-fn is_plain_name_byte(byte: u8) -> bool {
+pub(crate) fn is_plain_name_byte(byte: u8) -> bool {
     byte != b'#' && byte.is_ascii_graphic() && is_regular(byte)
 }
 

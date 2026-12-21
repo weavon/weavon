@@ -66,7 +66,7 @@ pub(super) fn check_fonts(doc: &mut Document<'_>, pages: &[Page]) -> (bool, Stri
     let mut missing_to_unicode: Vec<String> = Vec::new();
     let mut truncated = false;
 
-    let mut queue: Vec<Dict> = pages.iter().map(|p| (*p.resources).clone()).collect();
+    let mut queue: Vec<Rc<Dict>> = pages.iter().map(|p| Rc::clone(&p.resources)).collect();
     let mut res_count = 0usize;
 
     while let Some(resources) = queue.pop() {
@@ -78,6 +78,10 @@ pub(super) fn check_fonts(doc: &mut Document<'_>, pages: &[Page]) -> (bool, Stri
         if let Ok(font_obj) = doc.lookup(&resources, "Font")
             && let Some(font_dict) = font_obj.as_dict()
         {
+            if !doc.visit(font_dict.len()) {
+                truncated = true;
+                break;
+            }
             for (font_key, font_val) in font_dict {
                 if let Some(id) = font_val.ref_id()
                     && !visited_fonts.insert(id)
@@ -85,8 +89,9 @@ pub(super) fn check_fonts(doc: &mut Document<'_>, pages: &[Page]) -> (bool, Stri
                     continue;
                 }
                 let Ok(resolved) = doc.resolve(font_val) else {
-                    unembedded.push(weavon_ast::join_text!(font_key, " (unresolvable)"));
-                    missing_to_unicode.push(weavon_ast::join_text!(font_key, " (unresolvable)"));
+                    let name = weavon_ast::join_text!(font_key, " (unresolvable)");
+                    list(&mut unembedded, name.clone());
+                    list(&mut missing_to_unicode, name);
                     continue;
                 };
                 let Some(fdict) = resolved.as_dict() else {
@@ -114,7 +119,7 @@ pub(super) fn check_fonts(doc: &mut Document<'_>, pages: &[Page]) -> (bool, Stri
                     _ => check_descriptor_embedded(doc, fdict),
                 };
                 if !embedded {
-                    unembedded.push(base_name.clone());
+                    list(&mut unembedded, base_name.clone());
                 }
 
                 let is_simple_font =
@@ -123,12 +128,14 @@ pub(super) fn check_fonts(doc: &mut Document<'_>, pages: &[Page]) -> (bool, Stri
                     Ok(true) => {}
                     Ok(false) => {
                         if !(is_simple_font && has_permitted_standard_encoding(doc, fdict)) {
-                            missing_to_unicode.push(base_name);
+                            list(&mut missing_to_unicode, base_name);
                         }
                     }
                     Err(reason) => {
-                        missing_to_unicode
-                            .push(weavon_ast::join_text!(base_name, " (", reason, ")"));
+                        list(
+                            &mut missing_to_unicode,
+                            weavon_ast::join_text!(base_name, " (", reason, ")"),
+                        );
                     }
                 }
             }
@@ -137,6 +144,10 @@ pub(super) fn check_fonts(doc: &mut Document<'_>, pages: &[Page]) -> (bool, Stri
         if let Ok(xobj_obj) = doc.lookup(&resources, "XObject")
             && let Some(xobj_dict) = xobj_obj.as_dict()
         {
+            if !doc.visit(xobj_dict.len()) {
+                truncated = true;
+                break;
+            }
             for xval in xobj_dict.values() {
                 if let Some(id) = xval.ref_id()
                     && !visited_resources.insert(id)
@@ -151,15 +162,16 @@ pub(super) fn check_fonts(doc: &mut Document<'_>, pages: &[Page]) -> (bool, Stri
                         .as_deref()
                         == Some("Form")
                     && let Ok(sub_res) = doc.lookup(&stream.dict, "Resources")
-                    && let Some(sub_dict) = sub_res.as_dict()
+                    && let Some(sub_dict) = sub_res.shared_dict()
                 {
-                    queue.push(sub_dict.clone());
+                    queue.push(Rc::clone(sub_dict));
                 }
             }
         }
     }
 
     if truncated {
+        doc.limited = true;
         let msg = weavon_ast::join_text!(
             "Resource traversal exceeded ",
             MAX_RESOURCE_NODES,
@@ -172,15 +184,7 @@ pub(super) fn check_fonts(doc: &mut Document<'_>, pages: &[Page]) -> (bool, Stri
     let embed_msg = if embed_ok {
         weavon_ast::join_text!("All ", total_fonts, " font(s) have embedded font programs.")
     } else {
-        weavon_ast::join_text!(
-            "Unembedded font(s) found: ",
-            unembedded
-                .into_iter()
-                .take(8)
-                .collect::<Vec<_>>()
-                .join(", "),
-            "."
-        )
+        weavon_ast::join_text!("Unembedded font(s) found: ", unembedded.join(", "), ".")
     };
     let tu_ok = missing_to_unicode.is_empty();
     let tu_msg = if tu_ok {
@@ -192,11 +196,7 @@ pub(super) fn check_fonts(doc: &mut Document<'_>, pages: &[Page]) -> (bool, Stri
     } else {
         weavon_ast::join_text!(
             "Font(s) missing valid /ToUnicode CMap: ",
-            missing_to_unicode
-                .into_iter()
-                .take(8)
-                .collect::<Vec<_>>()
-                .join(", "),
+            missing_to_unicode.join(", "),
             "."
         )
     };

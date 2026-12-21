@@ -4,6 +4,7 @@ use crate::error::{CosError, Result};
 use crate::limits::Limit;
 use crate::object::{Dict, ObjRef, Object};
 use crate::overlay::Overlay;
+use crate::sort::insert_all;
 
 /// A marked-content sequence: the page or the stream that holds it, and its
 /// marked-content ID (ISO 32000-1, 14.7.4).
@@ -48,7 +49,7 @@ pub(crate) fn redact_structure(overlay: &mut Overlay<'_, '_>, removed: &Removed)
     };
     let mut pass = Pass {
         removed,
-        seen: BTreeSet::from([tree]),
+        seen: insert_all([tree]),
         texts: 0,
     };
     if let Some(kids) = dict.get(b"K").cloned() {

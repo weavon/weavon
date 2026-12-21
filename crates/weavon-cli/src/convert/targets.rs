@@ -92,7 +92,7 @@ pub(super) fn convert_targets(
     data_dir: &str,
     context: &mut Context,
     process_exits: bool,
-    mut envelope_meta: Option<&mut Option<EnvelopeMeta>>,
+    mut envelope_facts: Option<&mut Option<Facts>>,
 ) -> Result<Converted> {
     let outputs = &settings.native.outputs;
     let mut shared = SharedRead::new(context);
@@ -113,7 +113,7 @@ pub(super) fn convert_targets(
         context.media = weavon::MediaBag::default();
         let captures = Captures {
             shared: Some(&mut shared),
-            envelope_meta: envelope_meta.as_deref_mut(),
+            envelope_facts: envelope_facts.as_deref_mut(),
             ..Captures::default()
         };
         let target = pipeline::convert_with_cache(

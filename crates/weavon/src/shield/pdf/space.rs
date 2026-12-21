@@ -6,7 +6,11 @@ use crate::shield::color::Rgb;
 use crate::shield::{Sink, Site};
 
 use super::Document;
-use super::lex::{Dict, Object, get};
+use super::lex::Object;
+
+/// The most bytes in the color table of an `/Indexed` space. A table has 256
+/// colors at most.
+const MAX_TABLE: u64 = 1 << 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Base {
@@ -101,7 +105,7 @@ impl Space {
     }
 }
 
-fn family(name: &str) -> Option<Space> {
+pub(super) fn family(name: &str) -> Option<Space> {
     Some(weavon_ast::match_name! { name,
         "DeviceGray" | "G" | "CalGray" => Space::Device(Base::Gray),
         "DeviceRGB" | "RGB" | "CalRGB" => Space::Device(Base::Rgb),
@@ -110,26 +114,6 @@ fn family(name: &str) -> Option<Space> {
         "Pattern" => Space::Other,
         _ => return None,
     })
-}
-
-/// Reads the color space that an operator `cs` or `CS` names.
-pub(super) fn read(
-    document: &Document<'_>,
-    sink: &mut Sink<'_>,
-    site: &Site,
-    resources: Option<&Dict>,
-    name: &str,
-) -> Space {
-    if let Some(space) = family(name) {
-        return space;
-    }
-    let Some(object) = resources
-        .and_then(|resources| document.resolve_dict(get(resources, "ColorSpace")))
-        .and_then(|group| get(group, name))
-    else {
-        return Space::Other;
-    };
-    parse(document, sink, site, object)
 }
 
 fn base(document: &Document<'_>, object: &Object) -> Option<Base> {
@@ -149,9 +133,7 @@ fn parse_simple(document: &Document<'_>, object: &Object) -> Option<Space> {
                 "ICCBased" => {
                     let components = item(1)
                         .and_then(Object::dict)
-                        .and_then(|dict| document.value(dict, "N"))
-                        .and_then(Object::number)
-                        .and_then(super::lex::whole);
+                        .and_then(|dict| document.whole(dict, "N"));
                     Some(match components {
                         Some(1) => Space::Device(Base::Gray),
                         Some(3) => Space::Device(Base::Rgb),
@@ -166,7 +148,12 @@ fn parse_simple(document: &Document<'_>, object: &Object) -> Option<Space> {
     }
 }
 
-fn parse(document: &Document<'_>, sink: &mut Sink<'_>, site: &Site, object: &Object) -> Space {
+pub(super) fn parse(
+    document: &Document<'_>,
+    sink: &mut Sink<'_>,
+    site: &Site,
+    object: &Object,
+) -> Space {
     if let Some(space) = parse_simple(document, object) {
         return space;
     }
@@ -180,13 +167,14 @@ fn parse(document: &Document<'_>, sink: &mut Sink<'_>, site: &Site, object: &Obj
                 return Space::Other;
             };
             let table = match item(3) {
-                Some(Object::String(bytes)) => bytes.clone(),
+                Some(Object::String(bytes)) => Rc::from(bytes.as_slice()),
                 Some(stream @ Object::Stream(..)) => {
-                    document.stream_data(sink, stream, site).unwrap_or_default()
+                    let data = document.stream_within(sink, stream, site, MAX_TABLE);
+                    Rc::from(data.as_deref().unwrap_or(&[]))
                 }
                 _ => return Space::Other,
             };
-            Space::Indexed(base, Rc::from(table))
+            Space::Indexed(base, table)
         }
         Some("Separation") => match item(1).and_then(Object::name) {
             Some("None") => Space::Nothing,

@@ -15,7 +15,9 @@ use weavon::{
 use weavon_archive::media::{hashed_media_path, sha1_hex};
 
 use super::args::{Arg, Args};
-use super::document::{LoadOptions, load, native_context, note, write_output};
+use super::document::{
+    LoadOptions, load, native_context, note, refuse_output_over_input, write_output,
+};
 
 const KNOWN: &str =
     "from from-old from-new to author date no-word-level stats standalone output exit-code help";
@@ -112,12 +114,8 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
             "weavon diff: give two inputs, OLD and NEW.\nTry weavon diff --help for more information.",
         ));
     };
-    if let Some(path) = output.as_deref().filter(|path| *path != "-")
-        && [old_path, new_path]
-            .iter()
-            .any(|input| crate::convert::same_file(input.as_ref(), path.as_ref()))
-    {
-        return Err(crate::opt_err("The output would replace the input."));
+    for input in [old_path, new_path] {
+        refuse_output_over_input(input, output.as_deref())?;
     }
     // A binary output to a terminal fails before any read or render.
     let format = to.unwrap_or_else(|| match output.as_deref() {

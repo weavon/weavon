@@ -354,7 +354,11 @@ impl Tool {
     }
 
     fn description(&self) -> &'static str {
-        crate::cold_text::lookup(crate::cold_text::MCP_TOOLS, self.name).unwrap_or_default()
+        let key = match self.name {
+            "edit" if cfg!(feature = "office-edit") => "edit:office-edit",
+            name => name,
+        };
+        crate::cold_text::lookup(crate::cold_text::MCP_TOOLS, key).unwrap_or_default()
     }
 
     fn json(&self, version: ProtocolVersion) -> String {
@@ -788,7 +792,7 @@ mod tests {
     fn each_tool_has_a_description_and_annotations() {
         let server = McpServer::new(McpConfig::default()).unwrap();
         let cold = crate::cold_text::get(crate::cold_text::MCP_TOOLS);
-        assert_eq!(cold.lines().count(), TOOLS.len());
+        assert_eq!(cold.lines().count(), TOOLS.len() + 1);
         let reply = session(&server, "2025-03-26", &[list_request()]).remove(0);
         let tools = reply["result"]["tools"].as_array().unwrap();
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
@@ -1137,6 +1141,46 @@ mod tests {
         let older = &session(&server, "2025-03-26", &request)[0]["result"];
         assert_eq!(older["isError"], true, "{older}");
         assert_eq!(older["_meta"], json!({"untrusted": true}), "{older}");
+    }
+
+    #[test]
+    fn a_refusal_that_can_quote_a_sheet_name_is_untrusted() {
+        let parity = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../weavon-c/tests/parity/addresses");
+        let server = McpServer::new(McpConfig {
+            root: Some(parity),
+            ..McpConfig::default()
+        })
+        .unwrap();
+        for tool in ["inspect", "read"] {
+            for (path, from, untrusted) in [
+                ("book.xlsx", None, true),
+                ("book.xlsx", Some("xlsx"), true),
+                ("book.xlsx", Some("XLSX"), true),
+                ("book.xlsx", Some("Xlsx"), true),
+                ("book.xlsx", Some("xlsx+east_asian_line_breaks"), true),
+                ("book.xlsx", Some("xlsx-east_asian_line_breaks"), true),
+                ("book.ods", None, true),
+                ("book.ods", Some("ods"), true),
+                ("book.ods", Some("ODS"), true),
+                ("deck.pptx", None, false),
+                ("deck.pptx", Some("PPTX"), false),
+            ] {
+                let mut args = json!({"path": path, "address": "Nope/A1:A1"});
+                if let Some(from) = from {
+                    args["from"] = json!(from);
+                }
+                let request = [tool_call(tool, args)];
+                let latest = &session(&server, "2025-06-18", &request)[0]["result"];
+                let root = &latest["structuredContent"];
+                assert_eq!(root["diagnostics"][0]["code"], "E_ADDRESS", "{latest}");
+                assert_eq!(root["untrusted"] == true, untrusted, "{from:?} {latest}");
+                assert_eq!(latest["_meta"]["untrusted"] == true, untrusted, "{latest}");
+                let older = &session(&server, "2025-03-26", &request)[0]["result"];
+                assert_eq!(older["isError"], true, "{older}");
+                assert_eq!(older["_meta"]["untrusted"] == true, untrusted, "{older}");
+            }
+        }
     }
 
     #[test]

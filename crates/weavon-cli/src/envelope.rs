@@ -1,41 +1,91 @@
-use std::fmt::Write as _;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use weavon::shared::{IntoText, Sha256Hasher};
 
 use weavon::revision::Sha256Digest;
 use weavon::shield::{
     EnvelopeMeta, ShieldInput, ShieldOptions, ShieldVerdict, UntrustedEnvelope, scan,
 };
-use weavon::{Error, Result};
+use weavon::{Context, Error, Result};
 
-/// Scans each input, in order, and returns the facts of all of them.
-pub(crate) fn meta<'a>(inputs: impl IntoIterator<Item = (&'a [u8], &'a str)>) -> EnvelopeMeta {
-    let mut meta = EnvelopeMeta::unscanned(&[]);
-    let mut digest = Sha256Hasher::new();
-    let (mut suspicious, mut complete) = (false, true);
-    for (bytes, name) in inputs {
-        digest.update(bytes);
+use crate::convert::{Depfile, real_path};
+
+pub(crate) struct Facts {
+    meta: EnvelopeMeta,
+    digest: Sha256Hasher,
+    files: HashSet<PathBuf>,
+}
+
+impl Facts {
+    pub(crate) fn new() -> Self {
+        let mut meta = EnvelopeMeta::unscanned(&[]);
+        meta.verdict = ShieldVerdict::Clean;
+        meta.complete = true;
+        Facts {
+            meta,
+            digest: Sha256Hasher::new(),
+            files: HashSet::new(),
+        }
+    }
+
+    #[inline(never)]
+    pub(crate) fn of_input(bytes: &[u8], name: &str) -> Self {
+        let mut facts = Facts::new();
+        facts.add_input(bytes, name);
+        facts
+    }
+
+    pub(crate) fn add_input(&mut self, bytes: &[u8], name: &str) {
+        self.digest.update(bytes);
+        self.add(bytes, name);
+    }
+
+    pub(crate) fn add(&mut self, bytes: &[u8], name: &str) {
         let report = scan(
             &ShieldInput::new(bytes).with_source_name(name),
             &ShieldOptions::default(),
         );
-        suspicious |= report.verdict() == ShieldVerdict::Suspicious;
-        complete &= report.complete();
-        meta.finding_count += report.findings().len();
+        self.meta.complete &= report.complete();
+        self.meta.finding_count += report.findings().len();
+        self.meta.verdict = if report.verdict() == ShieldVerdict::Suspicious
+            || self.meta.verdict == ShieldVerdict::Suspicious
+        {
+            ShieldVerdict::Suspicious
+        } else if self.meta.complete {
+            ShieldVerdict::Clean
+        } else {
+            ShieldVerdict::Incomplete
+        };
     }
-    meta.source_sha256 = Sha256Digest::from_bytes(digest.finish());
-    meta.complete = complete;
-    meta.verdict = if suspicious {
-        ShieldVerdict::Suspicious
-    } else if complete {
-        ShieldVerdict::Clean
-    } else {
-        ShieldVerdict::Incomplete
-    };
-    meta
+
+    pub(crate) fn into_meta(mut self) -> EnvelopeMeta {
+        self.meta.source_sha256 = Sha256Digest::from_bytes(self.digest.finish());
+        self.meta
+    }
 }
 
-pub(crate) fn wrap(text: &str, meta: EnvelopeMeta, source: Option<&str>) -> Result<String> {
-    let mut meta = meta.with_boundary_token(random_boundary_token()?);
+/// The text of a file that `convert` reads can go into the document, so the
+/// facts also cover each such file.
+pub(crate) fn scan_reads(
+    facts: Option<&mut Facts>,
+    context: &mut Context,
+    convert: &mut dyn FnMut(&mut Context) -> Result<()>,
+) -> Result<()> {
+    let Some(facts) = facts else {
+        return convert(context);
+    };
+    let reads = Depfile::with_contents();
+    context.with_host_layer(|lent| reads.layer(lent), convert)?;
+    for (name, bytes) in reads.take_contents() {
+        if facts.files.insert(real_path(Path::new(&name), true)) {
+            facts.add(&bytes, &name);
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn wrap(text: &str, meta: &EnvelopeMeta, source: Option<&str>) -> Result<String> {
+    let mut meta = meta.clone().with_boundary_token(random_boundary_token()?);
     meta.source = source.map(str::to_owned);
     let mut wrapped = UntrustedEnvelope::wrap_text(text, meta);
     wrapped.push('\n');
@@ -54,9 +104,5 @@ fn random_boundary_token() -> Result<String> {
             .into_text(),
         )
     })?;
-    let mut token = String::with_capacity(16);
-    for byte in bytes {
-        let _ = write!(token, "{byte:02x}");
-    }
-    Ok(token)
+    Ok(format!("{:016x}", u64::from_be_bytes(bytes)))
 }

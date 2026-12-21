@@ -397,6 +397,12 @@ pub(crate) fn native_help_all() -> String {
     text
 }
 
+pub(crate) fn with_names(text: &[u8], names: &[String]) -> Vec<u8> {
+    let text = String::from_utf8_lossy(text);
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    sorted_lines(text.lines(), &names).into_bytes()
+}
+
 /// Runs an information command and returns the bytes for standard output.
 ///
 /// Compat mode gives the text of Pandoc 3.14 byte for byte. Native mode

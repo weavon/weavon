@@ -404,6 +404,15 @@ fn reorder_appends_an_update_that_lists_the_same_pages() {
 #[test]
 fn a_stamp_keeps_a_pdfua_file_valid_and_poppler_reads_its_text() {
     let work = Work::new("stamp-ua");
+    work.ok(&[
+        "input.md",
+        "--pdf-engine=embedded",
+        "--pdf-standard=pdfua-1",
+        "-V",
+        "pagestyle=empty",
+        "-o",
+        "input.pdf",
+    ]);
     check_ua(&work.read("input.pdf"));
     for position in ["center", "diagonal", "footer"] {
         let args = [
@@ -692,4 +701,190 @@ fn crop_refuses_a_box_with_its_corners_in_the_wrong_order() {
         "-o",
         "out.pdf",
     ]);
+}
+
+#[cfg(feature = "pdf-edit")]
+fn emptied_pages(input: &[u8]) -> Vec<u8> {
+    use weavon_cos::{Dict, IncrementalWriter, Object};
+    let source = SliceSource(input);
+    let doc = CosDoc::open(&source, strict()).unwrap();
+    let mut writer = IncrementalWriter::new(&doc).unwrap();
+    for page in doc.pages().unwrap() {
+        let mut dict = page.dict.clone();
+        let empty = writer.add_stream(Dict::new(), Vec::new());
+        dict.insert("Contents", Object::Ref(empty));
+        writer.set_object(page.r, Object::Dict(dict));
+    }
+    let mut updated = Vec::new();
+    writer.write_to(&mut updated).unwrap();
+    updated
+}
+
+#[cfg(feature = "pdf-edit")]
+#[test]
+fn verify_redaction_reads_the_page_text_of_an_earlier_revision() {
+    let work = Work::new("earlier");
+    work.write("input.md", b"Project codename is HYPERION_VAULT_9941.\n");
+    work.ok(&["input.md", "--pdf-engine=embedded", "-o", "input.pdf"]);
+    work.write("updated.pdf", &emptied_pages(&work.read("input.pdf")));
+    let verify = |term| ["pdf", "verify-redaction", "updated.pdf", "--term", term];
+    let found = work.fails(&verify("HYPERION_VAULT_9941"));
+    assert!(
+        found.contains("Term 1 remains in the data of stream"),
+        "{found}"
+    );
+    assert!(!found.contains("could not be checked"), "{found}");
+    work.ok(&verify("HYPERION_VAULT_9942"));
+}
+
+#[cfg(feature = "pdf-edit")]
+#[test]
+fn redact_keeps_the_text_of_a_font_when_the_term_is_a_word_of_its_map() {
+    let work = Work::new("map");
+    for (term, output) in [("range", "range.pdf"), ("char", "char.pdf")] {
+        work.ok(&["pdf", "redact", "input.pdf", "--term", term, "-o", output]);
+        let found = work.fails(&["pdf", "verify-redaction", output, "--term", "the link"]);
+        assert!(
+            found.contains("Term 1 remains in the text of page 1."),
+            "{term}: {found}"
+        );
+    }
+}
+
+/// Returns a PDF file with the `/Prev` offset of its own cross-reference
+/// table in the trailer.
+#[cfg(feature = "pdf-edit")]
+fn pdf_with_prev_cycle(pages: &str, contents: &str) -> Vec<u8> {
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        pages,
+        &format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 99 99] /Contents {contents} >>"),
+        "<< /Length 3 >>\nstream\nq Q\nendstream",
+    ];
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let mut rows = String::new();
+    for (number, object) in (1..).zip(objects) {
+        rows.push_str(&format!("{:010} 00000 n \n", out.len()));
+        out.extend(format!("{number} 0 obj\n{object}\nendobj\n").bytes());
+    }
+    let xref = out.len();
+    out.extend(
+        format!(
+            "xref\n0 5\n0000000000 65535 f \n{rows}trailer\n<< /Size 5 /Root 1 0 R /Prev {xref} >>\nstartxref\n{xref}\n%%EOF\n"
+        )
+        .bytes(),
+    );
+    out
+}
+
+#[cfg(feature = "pdf-edit")]
+#[test]
+fn a_failed_repair_names_the_failed_check_and_the_damage() {
+    let work = Work::new("repair-cause");
+    let one = "<< /Type /Pages /Kids [3 0 R] /Count 1 >>";
+    work.write("sound.pdf", &pdf_with_prev_cycle(one, "4 0 R"));
+    work.ok(&["pdf", "repair", "sound.pdf", "-o", "fixed.pdf"]);
+    work.ok(&["pdf", "info", "fixed.pdf"]);
+
+    for (pages, contents, check) in [
+        (
+            one,
+            "42",
+            "a page has a /Contents entry that is not a stream",
+        ),
+        (
+            "<< /Type /Pages /Kids [] /Count 0 >>",
+            "4 0 R",
+            "it has no pages",
+        ),
+    ] {
+        work.write("broken.pdf", &pdf_with_prev_cycle(pages, contents));
+        let stderr = error(&work, &["pdf", "repair", "broken.pdf", "-o", "out.pdf"], 4);
+        assert!(
+            stderr.starts_with(&format!(
+                "The edited PDF did not pass verification because {check}.\n\
+                 The input is damaged because the PDF is malformed at byte "
+            )) && stderr
+                .ends_with("(the /Prev chain comes back to a section that it read before).\n"),
+            "{stderr}"
+        );
+        assert!(!work.0.join("out.pdf").exists());
+    }
+}
+
+#[cfg(feature = "pdf-edit")]
+#[test]
+fn a_stamp_outside_the_page_limits_is_refused() {
+    let work = Work::new("stamp-limits");
+    for (option, value, cause) in [
+        (
+            "--size",
+            "1e300",
+            "the font size is not from 0.0001 to 14400 points",
+        ),
+        (
+            "--position",
+            "1e300,0",
+            "the position is not from -14400 to 14400 points",
+        ),
+    ] {
+        let args = [
+            "pdf",
+            "stamp",
+            "input.pdf",
+            "--text",
+            "Draft",
+            option,
+            value,
+            "-o",
+            "out.pdf",
+        ];
+        assert_eq!(
+            error(&work, &args, 4),
+            format!("The argument is not valid ({cause}).\n")
+        );
+        assert!(!work.0.join("out.pdf").exists());
+    }
+}
+
+#[cfg(all(unix, feature = "pdf-edit"))]
+#[test]
+fn an_in_place_edit_names_the_path_that_blocks_it() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let work = Work::new("blocked");
+    let bytes = work.read("input.pdf");
+    let hash = sha256_hex(&bytes);
+    let undo = format!("input.{hash}.undo");
+    let edit = ["pdf", "set-info", "input.pdf", "Title", "New"];
+    let mut args = edit.to_vec();
+    args.extend(["--in-place", "--expect-sha256", &hash]);
+
+    work.write(".input.pdf.weavon.lock", b"held");
+    assert_eq!(
+        error(&work, &args, 4),
+        "Another in-place edit of input.pdf is running. If no edit runs, delete .input.pdf.weavon.lock.\n"
+    );
+    fs::remove_file(work.0.join(".input.pdf.weavon.lock")).unwrap();
+    work.write(&undo, b"other data");
+    assert_eq!(
+        error(&work, &args, 4),
+        format!(
+            "I{} exists and holds other data. Move it, then repeat the edit.\n",
+            &undo[1..]
+        )
+    );
+    assert_eq!(work.read(&undo), b"other data");
+    fs::remove_file(work.0.join(&undo)).unwrap();
+    work.write("taken.pdf", b"taken");
+    let mut copy = edit.to_vec();
+    copy.extend(["-o", "taken.pdf"]);
+    let taken = work.fails(&copy);
+    let mode = |bits| fs::set_permissions(&work.0, fs::Permissions::from_mode(bits)).unwrap();
+    mode(0o300);
+    let unreadable = work.fails(&args);
+    mode(0o700);
+    assert_eq!(taken, "taken.pdf exists. Use -o with a new file name.\n");
+    assert_eq!(unreadable, "error: cannot write .: permission denied\n");
+    assert_eq!(work.read("input.pdf"), bytes);
 }

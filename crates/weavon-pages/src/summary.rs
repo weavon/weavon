@@ -1,7 +1,8 @@
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
-use crate::page::{GlyphRun, Page, PageItem, WritingDirection};
+use crate::geometry::Rect;
+use crate::page::{Page, PageItem, WritingDirection};
 
 /// How much of the document an analysis knew when it read a page.
 #[non_exhaustive]
@@ -146,7 +147,7 @@ impl<K: Ord + Clone> SpaceSaving<K> {
 ///
 /// Each call of [`Self::observe`] updates counters with caps from
 /// [`SummaryLimits`] and keeps no page. A run that a reader cannot see
-/// ([`GlyphRun::is_invisible`]) counts only in [`DocumentSummary::total_runs`].
+/// ([`crate::GlyphRun::is_invisible`]) counts only in [`DocumentSummary::total_runs`].
 #[derive(Clone, Debug)]
 pub struct DocumentSummaryBuilder {
     limits: SummaryLimits,
@@ -205,7 +206,8 @@ impl DocumentSummaryBuilder {
     /// with the number of characters of the run that are not white space.
     /// A size that is NaN, infinite, or rounds to less than a quarter point
     /// does not count. A margin band holds each visible run that is not all
-    /// white space and whose middle is in the band, on the page. The run
+    /// white space and whose middle is in the band, on the page. The bands
+    /// are at the top and the bottom of [`Page::reading_frame`]. The run
     /// joins the line of the runs above it whose vertical extent holds its
     /// middle. Each line counts once for each page, as its template.
     pub fn observe(&mut self, page: &Page) {
@@ -213,6 +215,8 @@ impl DocumentSummaryBuilder {
         let (width, height) = page.boxes.display_size();
         self.widths.add(whole_points(width), 1);
         self.heights.add(whole_points(height), 1);
+        let frame = page.reading_frame();
+        let (_, height) = frame.size();
         let header_end = height * self.limits.header_band_ratio;
         let footer_start = height * (1.0 - self.limits.footer_band_ratio);
         let mut header = Vec::new();
@@ -243,7 +247,15 @@ impl DocumentSummaryBuilder {
             }
             let direction = &mut self.directions[direction_index(run.direction)];
             *direction = direction.saturating_add(weight);
-            let middle = run.bbox.center().y();
+            let Some(bbox) = frame.from_display().transform_rect(run.bbox) else {
+                continue;
+            };
+            let middle = bbox.center().y();
+            let run = BandRun {
+                bbox,
+                text: &run.text,
+                font_size: run.font_size,
+            };
             if (0.0..header_end).contains(&middle) {
                 header.push(run);
             } else if middle > footer_start && middle <= height {
@@ -561,14 +573,20 @@ impl Template {
 
 const WORD_GAP: f32 = 0.15;
 
-fn line_templates(mut runs: Vec<&GlyphRun>, max_bytes: usize) -> Vec<String> {
+struct BandRun<'p> {
+    bbox: Rect,
+    text: &'p str,
+    font_size: f32,
+}
+
+fn line_templates(mut runs: Vec<BandRun<'_>>, max_bytes: usize) -> Vec<String> {
     runs.sort_by(|a, b| {
         a.bbox
             .y0()
             .total_cmp(&b.bbox.y0())
             .then(a.bbox.x0().total_cmp(&b.bbox.x0()))
     });
-    let mut lines: Vec<(f32, Vec<&GlyphRun>)> = Vec::new();
+    let mut lines: Vec<(f32, Vec<BandRun<'_>>)> = Vec::new();
     for run in runs {
         match lines.last_mut() {
             Some((bottom, line)) if run.bbox.center().y() <= *bottom => {
@@ -591,7 +609,7 @@ fn line_templates(mut runs: Vec<&GlyphRun>, max_bytes: usize) -> Vec<String> {
                 {
                     template.push(" ");
                 }
-                template.push(&run.text);
+                template.push(run.text);
                 let right = before.map_or(x1, |(right, _)| right.max(x1));
                 before = Some((right, run.font_size));
             }

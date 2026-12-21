@@ -4,7 +4,10 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 mod ns;
+mod ods;
 mod reader;
+
+pub use ods::sheet_cells;
 
 use std::sync::Arc;
 

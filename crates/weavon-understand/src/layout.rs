@@ -13,7 +13,7 @@ const TOUCH: f32 = 0.5;
 
 pub(crate) enum Element<'p> {
     Text(TextLine<'p>),
-    Image(&'p PageImage),
+    Image { image: &'p PageImage, bbox: Rect },
     Table(TableModel<'p>),
 }
 
@@ -21,7 +21,7 @@ impl Element<'_> {
     pub(crate) fn bbox(&self) -> Rect {
         match self {
             Self::Text(line) => line.bbox,
-            Self::Image(image) => image.bbox,
+            Self::Image { bbox, .. } => *bbox,
             Self::Table(table) => table.bbox,
         }
     }

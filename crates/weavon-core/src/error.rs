@@ -661,6 +661,8 @@ mod tests {
             (Error::Cancelled, "E_CANCELLED", 4),
             (Error::Timeout, "E_TIMEOUT", 4),
             (Error::ocr_pack_missing(), "E_OCR_PACK_MISSING", 4),
+            (Error::ocr_pack_refused("x"), "E_OCR_PACK_REFUSED", 4),
+            (Error::ocr_failed("x"), "E_OCR_FAILED", 4),
             (Error::tool_missing("7z"), "E_TOOL_MISSING", 4),
             (Error::address("a#b9", Some("a#b2")), "E_ADDRESS", 6),
             (

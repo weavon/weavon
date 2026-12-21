@@ -3,18 +3,18 @@ use super::*;
 const HELVETICA: &str = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>";
 
 #[derive(Default)]
-struct Page<'a> {
-    catalog: &'a str,
-    fonts: &'a str,
-    resources: &'a str,
-    page: &'a str,
-    content: &'a str,
-    trailer: &'a str,
-    extra: Vec<String>,
+pub(super) struct Page<'a> {
+    pub(super) catalog: &'a str,
+    pub(super) fonts: &'a str,
+    pub(super) resources: &'a str,
+    pub(super) page: &'a str,
+    pub(super) content: &'a str,
+    pub(super) trailer: &'a str,
+    pub(super) extra: Vec<String>,
 }
 
 impl Page<'_> {
-    fn bytes(&self) -> Vec<u8> {
+    pub(super) fn bytes(&self) -> Vec<u8> {
         let mut objects = vec![
             format!("<< /Type /Catalog /Pages 2 0 R {}>>", self.catalog),
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
@@ -30,14 +30,14 @@ impl Page<'_> {
     }
 }
 
-fn stream(dict: &str, data: &str) -> String {
+pub(super) fn stream(dict: &str, data: &str) -> String {
     format!(
         "<< {dict} /Length {} >>\nstream\n{data}\nendstream",
         data.len()
     )
 }
 
-fn binary_pdf(objects: &[Vec<u8>]) -> Vec<u8> {
+pub(super) fn binary_pdf(objects: &[Vec<u8>]) -> Vec<u8> {
     let mut out = b"%PDF-1.7\n".to_vec();
     for (index, object) in objects.iter().enumerate() {
         out.extend_from_slice(format!("{} 0 obj\n", index + 1).as_bytes());
@@ -48,7 +48,7 @@ fn binary_pdf(objects: &[Vec<u8>]) -> Vec<u8> {
     out
 }
 
-fn flate_stream(dict: &str, chunk: &[u8], repeat: usize) -> Vec<u8> {
+pub(super) fn flate_stream(dict: &str, chunk: &[u8], repeat: usize) -> Vec<u8> {
     let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
     for _ in 0..repeat {
         let _ = encoder.write_all(chunk);
@@ -60,7 +60,7 @@ fn flate_stream(dict: &str, chunk: &[u8], repeat: usize) -> Vec<u8> {
     out
 }
 
-fn hidden(content: &str) -> String {
+pub(super) fn hidden(content: &str) -> String {
     format!("BT /F1 12 Tf 72 700 Td (Annual report) Tj ET {content}")
 }
 
@@ -1073,6 +1073,8 @@ fn every_pdf_action_is_high_active_content() {
     for action in [
         "SubmitForm /F (https://collect.example/)",
         "GoToR /F (other.pdf)",
+        "GoToE /F (other.pdf) /T << /R /C /N (data) >>",
+        "RichMediaExecute /CMD << /C (play) >>",
         "ImportData /F (data.fdf)",
         "Launch /F (calc.exe)",
     ] {
@@ -1111,4 +1113,158 @@ fn text_below_three_points_is_invisible() {
         "",
     );
     assert_clean(&footnote, None);
+}
+
+#[test]
+fn an_action_that_shows_or_hides_a_layer_is_a_weak_sign() {
+    let page = Page {
+        catalog: "/OpenAction << /S /SetOCGState /State [/ON 5 0 R] >> ",
+        content: "BT /F1 12 Tf 72 700 Td (Hello) Tj ET",
+        ..Page::default()
+    };
+    let report = report(&page.bytes(), None);
+    let found: Vec<_> = report
+        .findings()
+        .iter()
+        .map(|finding| (finding.rule_id, finding.severity))
+        .collect();
+    assert_eq!(found, [("SHIELD-PDF-ACTIVE", ShieldSeverity::Low)]);
+    assert_eq!(report.verdict(), ShieldVerdict::Clean);
+}
+
+#[test]
+fn actions_outside_an_object_value_are_read() {
+    const SCRIPT: &str = "<< /S /JavaScript /JS (app.alert\\(1\\)) >>";
+    let file = |inside: &str, between: &str| {
+        let bytes = Page {
+            content: "BT /F1 12 Tf 72 700 Td (Hello) Tj ET",
+            ..Page::default()
+        }
+        .bytes();
+        let end = find(&bytes, b"endobj\n").unwrap_or_default();
+        let (before, after) = bytes.split_at(end);
+        let (word, after) = after.split_at(b"endobj\n".len());
+        [before, inside.as_bytes(), word, between.as_bytes(), after].concat()
+    };
+    assert_clean(&file("", ""), None);
+    assert_clean(&file("% end\n", "\n \n"), None);
+    for (inside, between) in [
+        (format!("{SCRIPT}\n"), String::new()),
+        (String::new(), format!("{SCRIPT}\n")),
+        (format!("[ << /AA {SCRIPT} >> ]\n"), String::new()),
+        (format!("{}{SCRIPT}\n", " ".repeat(100)), String::new()),
+        (String::new(), format!("( {SCRIPT}\n")),
+        (String::new(), format!("{}{SCRIPT}\n", "( ".repeat(40))),
+    ] {
+        assert_rule(&file(&inside, &between), None, "SHIELD-PDF-ACTIVE");
+    }
+}
+
+#[test]
+fn comments_in_an_object_stream_are_read() {
+    let file = |data: &str, first: usize| {
+        let stream = format!(
+            "<< /Type /ObjStm /N 2 /First {first} /Length {} >>\nstream\n{data}\nendstream",
+            data.len()
+        );
+        pdf(
+            &[
+                "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+                "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>".to_owned(),
+                stream,
+            ],
+            "",
+        )
+    };
+    let objects = "<< /A 1 >> << /B 2 >>";
+    let header = "10 0 11 11 ";
+    assert_clean(&file(&format!("{header}{objects}"), header.len()), None);
+    for data in [
+        format!("{header}{objects}\n% {ATTACK}\n"),
+        format!("{header}<< /A 1 >>\n<< % {ATTACK}\n /B 2 >>"),
+        format!("{header}{objects}\n\\% {ATTACK}\n"),
+        format!("{header}{objects}\n(\n% {ATTACK}\n"),
+        format!("{header}<< /A (x) >> ( << /B (y) >>\n% {ATTACK}\n"),
+        format!("{header}{objects}{}\n% {ATTACK}\n", "(".repeat(40)),
+    ] {
+        assert_rule(&file(&data, header.len()), None, "SHIELD-PDF-COMMENT");
+    }
+    let percent = format!("{header}<< /A 1 >>\n<< /B (% {ATTACK}) >>");
+    let report = report(&file(&percent, header.len()), None);
+    assert!(
+        !rules_of(&report).contains(&"SHIELD-PDF-COMMENT"),
+        "{}",
+        report.render_human()
+    );
+}
+
+#[test]
+fn character_codes_outside_a_partial_map_give_a_note() {
+    let file = |cmap: &str| {
+        let codes: String = ATTACK
+            .bytes()
+            .map(|byte| format!("00{:02X}", byte - 0x20))
+            .collect();
+        Page {
+            fonts: "/F2 6 0 R ",
+            content: &format!("BT /F2 12 Tf 72 700 Td <{codes}> Tj ET"),
+            extra: vec![
+                "<< /Type /Font /Subtype /Type0 /BaseFont /Custom /Encoding /Identity-H /DescendantFonts [7 0 R] /ToUnicode 8 0 R >>".to_owned(),
+                "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Custom /DW 500 >>".to_owned(),
+                stream("", cmap),
+            ],
+            ..Page::default()
+        }
+        .bytes()
+    };
+    let partial = file("begincmap\n1 beginbfrange\n<0000> <0020> <0020>\nendbfrange\nendcmap");
+    let found = report(&partial, None);
+    assert!(
+        has_note(&found, "map to Unicode"),
+        "{}",
+        found.render_human()
+    );
+    let notes = found.findings().iter().filter(|f| f.is_incomplete());
+    assert_eq!(notes.count(), 1);
+    let complete = file("begincmap\n1 beginbfrange\n<0000> <005E> <0020>\nendbfrange\nendcmap");
+    assert!(report(&complete, None).complete());
+}
+
+#[test]
+fn only_a_text_of_unmapped_characters_gives_a_note() {
+    let file = |codes: &str| {
+        Page {
+            fonts: "/F2 6 0 R ",
+            content: &format!("BT /F2 12 Tf 72 700 Td <{codes}> Tj ET"),
+            extra: vec![
+                "<< /Type /Font /Subtype /Type0 /BaseFont /Custom /Encoding /Identity-H /DescendantFonts [7 0 R] /ToUnicode 8 0 R >>".to_owned(),
+                "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Custom /DW 500 >>".to_owned(),
+                stream(
+                    "",
+                    "begincmap\n2 beginbfchar\n<0020> <0020>\n<0041> <0041>\nendbfchar\nendcmap",
+                ),
+            ],
+            ..Page::default()
+        }
+        .bytes()
+    };
+    for codes in [
+        "0001".repeat(40),
+        "00010002".repeat(5),
+        "00010002".repeat(200),
+        "000100010002".repeat(40),
+        "0001002000020020".repeat(40),
+        "0001000200030041004100410041".repeat(40),
+    ] {
+        assert_clean(&file(&codes), None);
+    }
+    for codes in [
+        "000100020003".repeat(4),
+        "00010002000300040020".repeat(4),
+        "0001000200030002000300020004".repeat(2),
+    ] {
+        let found = report(&file(&codes), None);
+        assert!(has_note(&found, "map to Unicode"), "{codes}");
+    }
 }

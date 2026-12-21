@@ -948,9 +948,11 @@ async function documentCallAsync(operation, input, options) {
 
 /**
  * Returns the format, the metadata keys, the outline and the address of each
- * top-level block. An address is `SOURCE#bN`, where `N` counts the top-level
- * blocks from 1. `source` sets SOURCE, and its default is `-`. These calls
- * run on the WebAssembly module, also when the native addon is loaded.
+ * top-level block, for example `notes.md#b2`, `report.pdf#p14/b3` or
+ * `book.xlsx#Summary/A1:C4`. A heading with a number that no other heading
+ * has also has `section`, for example `notes.md#h4.2`. `source` sets SOURCE,
+ * and its default is `-`. These calls run on the WebAssembly module, also when
+ * the native addon is loaded.
  */
 export function inspect(input, options) {
   return documentCall("inspect", input, options);

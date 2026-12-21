@@ -44,14 +44,15 @@ cooperative cancellation, initialize `WeavonConvertOptions` with
 
 ## Document calls
 
-These calls return JSON with the same block addresses as the Rust library
-and the MCP server. An address is `SOURCE#bN`, for example `report.md#b2`,
-where `N` counts the top-level blocks from 1.
+These calls return JSON with the same addresses as the Rust library and the
+MCP server. An address is `SOURCE#PART`. PART is a block (`b2`), the section of
+a numbered heading or clause (`h4.2`), a page or slide (`p14`), a block on it
+(`p14/b3`) or a cell range of an XLSX or ODS document (`Summary/A1:C4`).
 
 | Call | Result |
 | --- | --- |
 | `weavon_inspect` | The format, the outline and the address of each block |
-| `weavon_extract` | The text of the document or of one block, with an optional untrusted-content envelope |
+| `weavon_extract` | The text of the document or of one address, with an optional untrusted-content envelope |
 | `weavon_check` | Each finding of the checks, with its block address |
 | `weavon_chunk_ex` | The chunks of `weavon_chunk` |
 | `weavon_diff_ex` | The comparison of `weavon_diff` |

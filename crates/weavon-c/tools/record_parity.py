@@ -12,6 +12,20 @@ from pathlib import Path
 
 PARITY = Path(__file__).resolve().parent.parent / "tests" / "parity"
 FIXTURE_ADDRESSES = {"notes.md": "b2", "page.html": "b2", "table.csv": "b1", "report.docx": "b2"}
+ADDRESSES = {
+    "contract.md": [
+        "h4", "h4.2", "h4.10", "b4", "b5",
+        "h4.1", "h9", "b99", "p1", "p1/b1", "Summary/A1:B2", "#", "other.md#b1",
+    ],
+    "numbered.docx": ["h1", "h1.2", "b1", "h4.2", "p1"],
+    "deck.pptx": ["p1", "p2", "p3", "p3/b2", "h4.2", "p4", "p3/b9", "b1", "Summary/A1:B2"],
+    "report.pdf": ["p1", "p2", "p1/b1", "h4.2", "p3", "p1/b99", "b1", "Summary/A1:B2"],
+    "book.xlsx": [
+        "Summary/A1:B2", "Summary/A2:B3", "Q1%23A%25C/A1:B2",
+        "Summary/D9:E9", "Empty/A1:A1", "Nope/A1:A1", "b1", "p1", "h4.2",
+    ],
+}
+ADDRESSES["book.ods"] = ADDRESSES["book.xlsx"]
 CHUNK_OPTIONS = {"max_tokens": 40, "overlap_tokens": 8}
 ENVELOPE_KEYS = ("schema", "schema_version", "untrusted")
 VERSION = re.compile(r"^weavon-[^/]+/")
@@ -52,9 +66,11 @@ class Mcp:
                 return reply["result"]
         raise RuntimeError(f"weavon mcp stopped before the reply to {method}")
 
-    def tool(self, name: str, arguments: dict) -> dict:
+    def tool(self, name: str, arguments: dict, refusal: bool = False) -> dict:
         result = self.request("tools/call", {"name": name, "arguments": arguments})
         content = result["structuredContent"]
+        if refusal and result.get("isError"):
+            return {"error": content["diagnostics"][0]["message"]}
         if result.get("isError"):
             raise RuntimeError(f"{name} {arguments}: {content}")
         if content.get("untrusted") is not True or result["_meta"].get("untrusted") is not True:
@@ -114,6 +130,17 @@ def record(weavon: str) -> dict[str, str]:
             }
             text = json.dumps(without_version(expected), indent=2, ensure_ascii=False) + "\n"
             files[f"{fixture}.json"] = text
+        addresses = {
+            fixture: {
+                "inspect": mcp.tool("inspect", {"path": f"addresses/{fixture}"}),
+                "read": {
+                    address: mcp.tool("read", {"path": f"addresses/{fixture}", "address": address}, refusal=True)
+                    for address in addresses
+                },
+            }
+            for fixture, addresses in ADDRESSES.items()
+        }
+        files["addresses.json"] = json.dumps(without_version(addresses), indent=2, ensure_ascii=False) + "\n"
     finally:
         mcp.close()
     return files

@@ -581,6 +581,32 @@ fn contact_sheet_of_50_letter_pages() -> Result {
 }
 
 #[test]
+fn contact_sheet_fits_the_largest_page() -> Result {
+    let work = Work::new("sheet-sizes")?;
+    let rect = "10 10 30 20 re f";
+    for (small, large) in [(1, 4), (4, 1)] {
+        work.pdf("/MediaBox [0 0 2000 2000]", &[rect; 5])?;
+        let path = work.0.join("doc.pdf");
+        let mut pdf = fs::read_to_string(&path)?;
+        let pages = if small == 1 { 0..1 } else { 0..4 };
+        for index in pages {
+            let page = format!("/Contents {} 0 R >>", 4 + 2 * index);
+            pdf = pdf.replace(
+                &page,
+                &format!("/Contents {} 0 R /MediaBox [0 0 50 50] >>", 4 + 2 * index),
+            );
+        }
+        fs::write(&path, pdf)?;
+        work.run(&["doc.pdf", "-o", "sheet.png", "--contact-sheet"])?;
+        let image = work.png("sheet.png")?;
+        let pixels = u64::from(image.width) * u64::from(image.height);
+        assert!(pixels <= 64 << 20, "{small} {large}: {pixels}");
+        assert_eq!(image.width * 2, image.height * 3, "{small} {large}");
+    }
+    Ok(())
+}
+
+#[test]
 fn overlay_refuses_a_file_name_that_is_not_png() -> Result {
     let work = Work::new("overlay-ext")?;
     work.pdf(MEDIA, &[""])?;

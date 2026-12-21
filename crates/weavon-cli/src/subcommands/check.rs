@@ -17,7 +17,9 @@ use weavon::{
 };
 
 use super::args::{Arg, Args};
-use super::document::{is_stdin, native_context, read_bytes, write_output};
+use super::document::{
+    is_stdin, native_context, read_bytes, refuse_output_over_input, write_output,
+};
 use super::lint::{self, Lint};
 use crate::convert::RunHooks;
 use crate::settings::{Settings, VarValue};
@@ -82,21 +84,22 @@ impl FailOn {
     }
 
     fn fails(self, report: &Report) -> bool {
-        let diagnostics = report
-            .diagnostics
-            .iter()
-            .flat_map(|(diagnostics, _)| diagnostics)
-            .map(Self::severity);
-        let events = report
-            .loss
-            .iter()
-            .flat_map(|loss| &loss.events)
-            .map(|event| match event.severity {
-                LossSeverity::Dropped => DROPPED,
-                LossSeverity::Degraded => DEGRADED,
-                LossSeverity::Flattened => FLATTENED,
-            });
-        diagnostics.chain(events).any(|kind| self.0 & kind != 0)
+        let mut kinds = 0;
+        if let Some((diagnostics, _)) = &report.diagnostics {
+            for diagnostic in diagnostics {
+                kinds |= Self::severity(diagnostic);
+            }
+        }
+        if let Some(loss) = &report.loss {
+            for event in &loss.events {
+                kinds |= match event.severity {
+                    LossSeverity::Dropped => DROPPED,
+                    LossSeverity::Degraded => DEGRADED,
+                    LossSeverity::Flattened => FLATTENED,
+                };
+            }
+        }
+        self.0 & kinds != 0
     }
 }
 
@@ -107,27 +110,57 @@ pub(crate) struct Report {
 
 impl Report {
     pub(super) fn write(&self, format: DiagnosticFormat, fail_on: FailOn) -> Result<i32> {
-        let mut text = match &self.diagnostics {
-            Some((diagnostics, sources)) => match format {
-                DiagnosticFormat::Human => render_human(
-                    diagnostics,
-                    sources,
-                    crate::terminal::stdout_surface().styled(),
-                ),
-                DiagnosticFormat::Json => render_json(diagnostics, sources),
-                DiagnosticFormat::Sarif => render_lint_sarif(diagnostics, sources, WEAVON_VERSION),
-            },
-            None => String::new(),
+        let text = match (self.findings(format), self.audit(format)) {
+            (Some(findings), Some(audit)) => both(format, &findings, &audit),
+            (findings, audit) => findings.or(audit).unwrap_or_default(),
         };
-        if let Some(loss) = &self.loss {
-            if format == DiagnosticFormat::Human && !text.is_empty() {
-                text.push('\n');
-            }
-            text.push_str(&loss.render(format, false, WEAVON_VERSION));
-        }
         write_output(None, text.as_bytes())?;
         Ok(i32::from(fail_on.fails(self)))
     }
+
+    fn findings(&self, format: DiagnosticFormat) -> Option<String> {
+        let (diagnostics, sources) = self.diagnostics.as_ref()?;
+        Some(match format {
+            DiagnosticFormat::Human => render_human(
+                diagnostics,
+                sources,
+                crate::terminal::stdout_surface().styled(),
+            ),
+            DiagnosticFormat::Json => render_json(diagnostics, sources),
+            DiagnosticFormat::Sarif => render_lint_sarif(diagnostics, sources, WEAVON_VERSION),
+        })
+    }
+
+    fn audit(&self, format: DiagnosticFormat) -> Option<String> {
+        Some(self.loss.as_ref()?.render(format, false, WEAVON_VERSION))
+    }
+}
+
+/// Code scanning refuses two runs of one tool with the same category, so the
+/// run of the audit gets its own category.
+fn both(format: DiagnosticFormat, findings: &str, audit: &str) -> String {
+    let (open, findings, between, audit, close) = match format {
+        DiagnosticFormat::Human if findings.is_empty() => ("", "", "", audit, ""),
+        DiagnosticFormat::Human => ("", findings, "\n", audit, ""),
+        DiagnosticFormat::Json => (
+            "{\"findings\":",
+            findings.trim_ascii_end(),
+            ",\"audit\":",
+            audit.trim_ascii_end(),
+            "}\n",
+        ),
+        DiagnosticFormat::Sarif => (
+            "",
+            findings
+                .trim_ascii_end()
+                .strip_suffix("]}")
+                .unwrap_or(findings),
+            ",{\"automationDetails\":{\"id\":\"audit/\"},",
+            audit.split_once("\"runs\":[{").unwrap_or_default().1,
+            "",
+        ),
+    };
+    [open, findings, between, audit, close].concat()
 }
 
 fn option_error(text: String) -> Error {
@@ -231,13 +264,13 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     }
 
     if !preflight && (overlay.is_some() || settings.native.contact_sheet) {
-        return Err(option_error(
-            "--overlay and --contact-sheet need --preflight.".to_owned(),
+        return Err(crate::opt_err(
+            "--overlay and --contact-sheet need --preflight.",
         ));
     }
     if preflight && (checks.is_some() || bundle.is_some()) {
-        return Err(option_error(
-            "Use --preflight without --checks or --evidence.".to_owned(),
+        return Err(crate::opt_err(
+            "Use --preflight without --checks or --evidence.",
         ));
     }
     let check_flags = checks.is_some()
@@ -277,14 +310,14 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let to_pdf = *settings.to.get_or_insert_with(|| "pdf".to_owned()) == FormatId::Pdf;
     let converts = checks & (AUDIT | FONTS) != 0 || checks & PDF != 0 && !pdf_input;
     if checks & PDF != 0 && !pdf_input && !to_pdf {
-        return Err(option_error(
-            "weavon check: --checks pdf needs a PDF input or --to pdf.".to_owned(),
+        return Err(crate::opt_err(
+            "weavon check: --checks pdf needs a PDF input or --to pdf.",
         ));
     }
     let readers = [checks & LINT != 0, converts, checks & INJECTION != 0];
     if stdin && readers.into_iter().filter(|reads| *reads).count() > 1 {
-        return Err(option_error(
-            "weavon check: these checks read standard input more than one time. Give the document as FILE.".to_owned(),
+        return Err(crate::opt_err(
+            "weavon check: these checks read standard input more than one time. Give the document as FILE.",
         ));
     }
 
@@ -316,10 +349,10 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         Conversion::default()
     };
     if checks & FONTS != 0 {
-        diagnostics.extend(conversion.diagnostics.into_iter().map(|mut diagnostic| {
+        for mut diagnostic in conversion.diagnostics {
             diagnostic.primary = None;
-            diagnostic
-        }));
+            diagnostics.push(diagnostic);
+        }
     }
     let read = || -> Result<Cow<'_, [u8]>> {
         match &snapshot {
@@ -380,14 +413,14 @@ impl Report {
         shield.source_name = source;
         shield.format = format;
         let name = source.unwrap_or("<stdin>");
-        let file = sources.add_file(name, String::from_utf8_lossy(&bytes));
         let report = scan(&shield, &ShieldOptions::default());
-        diagnostics.extend(
-            report
-                .findings()
-                .iter()
-                .map(|finding| shield_diagnostic(finding, file)),
-        );
+        // Without a span, a large PDF needs no second copy in memory.
+        let spans = report.findings().iter().any(|f| f.byte_span.is_some());
+        let text = if spans { &bytes[..] } else { &[] };
+        let file = sources.add_file(name, String::from_utf8_lossy(text));
+        for finding in report.findings() {
+            diagnostics.push(shield_diagnostic(finding, file));
+        }
     }
 }
 

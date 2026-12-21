@@ -58,6 +58,13 @@ pub(super) enum Token<'a> {
     Keyword(&'a str),
 }
 
+/// The most collection items and comments that a new lexer keeps.
+pub(super) const MAX_ITEMS: usize = 1 << 19;
+
+/// The most strings without an end that a lexer reads again. Each one costs a
+/// read to the end of the bytes.
+pub(super) const MAX_UNCLOSED: u8 = 8;
+
 /// A comment and the offset of its first byte after `%`.
 pub(super) type Comment<'a> = (usize, &'a [u8]);
 
@@ -69,8 +76,16 @@ pub(super) struct Lexer<'a> {
     /// Tells if an array or a dictionary nests deeper than `max_depth`, so
     /// the lexer read it as `null`.
     pub(super) too_deep: bool,
+    /// The offset after the words that [`Lexer::object`] read past a number or
+    /// a dictionary. A reference or a stream does not set it.
+    pub(super) reached: usize,
+    /// How many more strings without an end the lexer can read again from the
+    /// byte after `(`. At 0, each `(` is a word. With `None`, such a string goes
+    /// to the end of the bytes.
+    pub(super) unclosed_left: Option<u8>,
     /// The collection items and the comments that the lexer can still keep.
     pub(super) items_left: usize,
+    pub(super) full: bool,
 }
 
 pub(super) fn is_white(byte: u8) -> bool {
@@ -85,6 +100,7 @@ pub(super) fn is_delimiter(byte: u8) -> bool {
 }
 
 impl<'a> Lexer<'a> {
+    #[inline(never)]
     pub(super) fn new(bytes: &'a [u8], at: usize, max_depth: usize) -> Self {
         Lexer {
             bytes,
@@ -92,14 +108,18 @@ impl<'a> Lexer<'a> {
             max_depth,
             comments: Vec::new(),
             too_deep: false,
-            items_left: usize::MAX,
+            reached: at,
+            unclosed_left: None,
+            items_left: MAX_ITEMS,
+            full: false,
         }
     }
 
     fn take_item(&mut self) -> bool {
-        let keep = self.items_left > 0;
-        self.items_left = self.items_left.saturating_sub(1);
-        keep
+        let left = self.items_left.checked_sub(1);
+        self.full |= left.is_none();
+        self.items_left = left.unwrap_or(0);
+        left.is_some()
     }
 
     fn peek(&self) -> Option<u8> {
@@ -129,6 +149,22 @@ impl<'a> Lexer<'a> {
         }
     }
 
+    /// Reads to the end and keeps only the comments.
+    pub(super) fn skip_to_end(&mut self) {
+        loop {
+            self.skip_white();
+            match self.peek() {
+                None => break,
+                Some(byte) => {
+                    self.at += 1;
+                    if byte == b'(' && self.unclosed_left != Some(0) {
+                        self.literal();
+                    }
+                }
+            }
+        }
+    }
+
     fn word(&mut self) -> &'a [u8] {
         let start = self.at;
         while self
@@ -152,7 +188,7 @@ impl<'a> Lexer<'a> {
                 self.at += 1;
                 Object::Name(self.name())
             }
-            b'(' => {
+            b'(' if self.unclosed_left != Some(0) => {
                 self.at += 1;
                 Object::String(self.literal())
             }
@@ -168,7 +204,7 @@ impl<'a> Lexer<'a> {
                 self.at += 1;
                 return Some(Token::Object(self.collection(depth, false)));
             }
-            b']' | b'>' | b')' | b'{' | b'}' => {
+            b'(' | b']' | b'>' | b')' | b'{' | b'}' => {
                 self.at += 1;
                 let token = self.bytes.get(self.at - 1..self.at)?;
                 return Some(Token::Keyword(std::str::from_utf8(token).ok()?));
@@ -227,6 +263,7 @@ impl<'a> Lexer<'a> {
     fn literal(&mut self) -> Vec<u8> {
         let mut out = Vec::new();
         let mut depth = 0usize;
+        let start = self.at;
         while let Some(byte) = self.peek() {
             self.at += 1;
             match byte {
@@ -234,7 +271,7 @@ impl<'a> Lexer<'a> {
                     depth += 1;
                     out.push(byte);
                 }
-                b')' if depth == 0 => break,
+                b')' if depth == 0 => return out,
                 b')' => {
                     depth -= 1;
                     out.push(byte);
@@ -242,6 +279,11 @@ impl<'a> Lexer<'a> {
                 b'\\' => self.escape(&mut out),
                 _ => out.push(byte),
             }
+        }
+        if let Some(left) = &mut self.unclosed_left {
+            *left = left.saturating_sub(1);
+            self.at = start;
+            out.clear();
         }
         out
     }
@@ -312,9 +354,10 @@ impl<'a> Lexer<'a> {
             }
         }
         if !dictionary {
+            items.shrink_to_fit();
             return Object::Array(items);
         }
-        let mut dict = Dict::new();
+        let mut dict = Dict::with_capacity(items.len() / 2);
         let mut items = items.into_iter();
         while let Some(key) = items.next() {
             if let (Object::Name(key), Some(value)) = (key, items.next()) {
@@ -329,31 +372,45 @@ impl<'a> Lexer<'a> {
             return None;
         };
         let before = self.at;
-        match first {
-            Object::Dict(dict) => match self.token() {
-                Some(Token::Keyword("stream")) => Some(self.stream(dict)),
-                _ => {
-                    self.at = before;
-                    Some(Object::Dict(dict))
+        let object = match first {
+            Object::Dict(dict) => {
+                if self.next_word() == b"stream" {
+                    return Some(self.stream(dict));
                 }
-            },
-            Object::Number(number) => {
-                let reference = match (self.token(), self.token()) {
-                    (Some(Token::Object(Object::Number(_))), Some(Token::Keyword("R"))) => {
-                        whole(number).and_then(|number| u32::try_from(number).ok())
-                    }
-                    _ => None,
-                };
-                match reference {
-                    Some(number) => Some(Object::Ref(number)),
-                    None => {
-                        self.at = before;
-                        Some(Object::Number(number))
-                    }
-                }
+                Object::Dict(dict)
             }
-            other => Some(other),
+            Object::Number(number) => {
+                if self.next_number().is_some()
+                    && self.next_word() == b"R"
+                    && let Some(number) = whole(number).and_then(|n| u32::try_from(n).ok())
+                {
+                    return Some(Object::Ref(number));
+                }
+                Object::Number(number)
+            }
+            other => other,
+        };
+        self.reached = self.at;
+        self.at = before;
+        Some(object)
+    }
+
+    #[inline(never)]
+    pub(super) fn next_float(&mut self) -> Option<f64> {
+        match self.token()? {
+            Token::Object(Object::Number(value)) => Some(value),
+            _ => None,
         }
+    }
+
+    pub(super) fn next_word(&mut self) -> &'a [u8] {
+        self.skip_white();
+        self.word()
+    }
+
+    pub(super) fn next_number(&mut self) -> Option<usize> {
+        let word = std::str::from_utf8(self.next_word()).ok()?;
+        word.parse::<u32>().ok().map(|number| number as usize)
     }
 
     fn stream(&mut self, dict: Dict) -> Object {

@@ -9,7 +9,7 @@ mod package;
 mod pptx;
 mod xlsx;
 
-pub use xlsx::{SheetTable, SheetValue, extract_sheet_rows, extract_sheet_values};
+pub use xlsx::{SheetTable, SheetValue, extract_sheet_rows, extract_sheet_values, sheet_cells};
 
 use weavon_core::{FormatId, Reader, Writer};
 

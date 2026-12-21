@@ -1,5 +1,5 @@
 pub(crate) mod css;
-mod css_syntax;
+pub(crate) mod css_syntax;
 pub(crate) mod html;
 mod latex;
 pub(crate) mod markdown;
@@ -8,7 +8,7 @@ mod rtf;
 use weavon_core::shared::{named_entity, numeric_entity};
 
 use super::rules::{self, Rule};
-use super::{ShieldSeverity, Sink, Site, windows_1252};
+use super::{ShieldSeverity, Sink, Site, intent, windows_1252};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TextKind {
@@ -106,6 +106,11 @@ pub(crate) fn scan(sink: &mut Sink<'_>, text: &str, kind: TextKind, base: &Site)
         TextKind::Rst | TextKind::Asciidoc | TextKind::Org => basic(sink, text, kind, base),
     }
     role_tokens_hidden_by_markup(sink, base, text);
+    if !sink.found(rules::ROLE_OVERRIDE)
+        && let Some(quote) = intent::whole_quote(text)
+    {
+        sink.visible_text(&base.sub(0, text.len()), quote);
+    }
 }
 
 fn basic(sink: &mut Sink<'_>, text: &str, kind: TextKind, base: &Site) {

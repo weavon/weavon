@@ -30,6 +30,14 @@ The `plugin-packs` job of CI runs `python3 -B scripts/gate.py --profile plugin-p
 
 The modules are `mail.wasm`, `iwork.wasm`, `ebooks.wasm`, `exports.wasm`, and `xml.wasm` in `plugins/packs/target/wasm32-unknown-unknown/release/`, the files that the `plugin.json` descriptors name. The tests in `tests/wasm.rs` of each plugin build the release module and run it in `weavon_wasm_filter` with `PluginLimits::restricted()`. The other tests run the plugin on the host through `weavon_plugin_sdk::run_on_bytes`.
 
+## Install a plugin
+
+`weavon setup plugin NAME --from DIR` installs the pack `NAME.wvpk` of the signed index in `DIR`. The pack holds `plugin.json` and each module that the file names. [Signed plugins and the OCR pack](../../docs/NATIVE_FEATURES.md#signed-plugins-and-the-ocr-pack) tells how a conversion uses the plugin. This command builds the mail plugin, signs it with a test key, installs it, and converts a message.
+
+```sh
+cargo test -p weavon-cli --test plugin_conversion -- --ignored
+```
+
 ## Write a plugin
 
 1. Make a `cdylib` crate with `#![forbid(unsafe_code)]`.

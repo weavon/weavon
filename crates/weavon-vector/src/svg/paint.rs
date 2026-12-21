@@ -11,8 +11,8 @@ use super::style::{
     PaintSpec, StyleState, apply_properties, parse_fraction, parse_length, parse_view_box,
 };
 use super::{
-    CachedClip, Child, MAX_GRADIENT_STOPS, MAX_PATTERN_NESTING, Node, SvgParser, ViewportCacheKey,
-    limit_err,
+    CachedClip, Child, MAX_GRADIENT_STOPS, MAX_PATTERN_ITEMS, MAX_PATTERN_NESTING, Node, SvgParser,
+    ViewportCacheKey, limit_err,
 };
 
 impl SvgParser<'_> {
@@ -88,12 +88,13 @@ impl SvgParser<'_> {
             return Ok(None);
         };
         let key = self.viewport_cache_key(node_id);
-        if let Some((_, cached)) = self.paint_cache.iter().find(|(k, _)| *k == key) {
-            return Ok(cached.clone());
+        if let Some((_, cached, items)) = self.paint_cache.iter().find(|(k, ..)| *k == key) {
+            let (paint, items) = (cached.clone(), *items);
+            return Ok(self.count_pattern_items(paint, items));
         }
         let is_pattern = self.nodes.get(node_id).is_some_and(|n| n.tag == "pattern");
-        let paint = if !is_pattern {
-            self.resolve_gradient(node_id)
+        let (paint, items) = if !is_pattern {
+            (self.resolve_gradient(node_id), 0)
         } else if self.pattern_stack.contains(&node_id) {
             return Ok(None);
         } else if self.pattern_stack.len() >= MAX_PATTERN_NESTING {
@@ -108,12 +109,36 @@ impl SvgParser<'_> {
             return Ok(None);
         } else {
             self.pattern_stack.push(node_id);
+            let outer = std::mem::take(&mut self.pattern_items);
             let paint = self.resolve_pattern(node_id, depth);
+            let nested = std::mem::replace(&mut self.pattern_items, outer);
             self.pattern_stack.pop();
-            paint?
+            let paint = paint?;
+            let own = match &paint {
+                Some(Paint::Pattern(pattern)) => pattern.items.len(),
+                _ => 0,
+            };
+            (paint, own + nested)
         };
-        self.paint_cache.push((key, paint.clone()));
-        Ok(paint)
+        self.paint_cache.push((key, paint.clone(), items));
+        Ok(self.count_pattern_items(paint, items))
+    }
+
+    fn count_pattern_items(&mut self, paint: Option<Paint>, items: usize) -> Option<Paint> {
+        let total = self.pattern_items + items;
+        if total > MAX_PATTERN_ITEMS {
+            self.note_unsupported(
+                "pattern",
+                &weavon_ast::join_text!(
+                    "patterns that paint more than ",
+                    MAX_PATTERN_ITEMS,
+                    " shapes in total are not drawn"
+                ),
+            );
+            return None;
+        }
+        self.pattern_items = total;
+        paint
     }
 
     /// Returns `node_id` and the paint servers that it inherits from through

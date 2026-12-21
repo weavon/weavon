@@ -34,7 +34,7 @@ pub(super) struct FigureScanState {
 pub(super) fn scan_stream_untagged_images(
     doc: &mut Document<'_>,
     stream: &[u8],
-    resources: &Dict,
+    resources: &Rc<Dict>,
     page_idx: usize,
     page_obj_id: Option<u32>,
     stream_scope: StreamScope,
@@ -64,16 +64,19 @@ pub(super) fn scan_stream_untagged_images(
     let props_dict = doc
         .lookup(resources, "Properties")
         .ok()
-        .and_then(|o| o.as_dict().cloned());
+        .and_then(|o| o.shared_dict().cloned());
     let xobj_dict = doc
         .lookup(resources, "XObject")
         .ok()
-        .and_then(|o| o.as_dict().cloned());
+        .and_then(|o| o.shared_dict().cloned());
 
     loop {
         let token = match parser.lexer.next() {
             Ok(Some(tok)) => tok,
-            Ok(None) | Err(_) => break,
+            Ok(None) | Err(_) => {
+                doc.limited |= parser.lexer.at_token_limit();
+                break;
+            }
         };
         if in_inline_dict {
             if matches!(token, Token::Keyword(b"ID")) {
@@ -103,7 +106,7 @@ pub(super) fn scan_stream_untagged_images(
                 let tag = operands.first().and_then(Object::as_name).unwrap_or("");
                 let mcid = operands
                     .get(1)
-                    .and_then(|o| marked_content_id(doc, props_dict.as_ref(), o));
+                    .and_then(|o| marked_content_id(doc, props_dict.as_deref(), o));
                 let mcid_in_fig = mcid
                     .is_some_and(|m| is_figure_mcid(figure_mcids, stream_scope, page_obj_id, m));
                 mc_stack.push(McFrame {
@@ -118,11 +121,8 @@ pub(super) fn scan_stream_untagged_images(
                 let in_artifact = initial_artifact || mc_stack.iter().any(|f| f.is_artifact);
                 let in_figure = initial_figure || mc_stack.iter().any(|f| f.is_figure);
                 if !in_artifact && !in_figure {
-                    state.untagged.push(weavon_ast::join_text!(
-                        "page ",
-                        page_idx + 1,
-                        " inline image"
-                    ));
+                    let image = weavon_ast::join_text!("page ", page_idx + 1, " inline image");
+                    list(&mut state.untagged, image);
                 }
                 in_inline_dict = true;
             }
@@ -141,9 +141,13 @@ pub(super) fn scan_stream_untagged_images(
                         match subtype.as_deref() {
                             Some("Image") => {
                                 if !in_artifact && !in_figure {
-                                    state
-                                        .untagged
-                                        .push(format!("page {} image /{name}", page_idx + 1));
+                                    let image = weavon_ast::join_text!(
+                                        "page ",
+                                        page_idx + 1,
+                                        " image /",
+                                        name
+                                    );
+                                    list(&mut state.untagged, image);
                                 }
                             }
                             Some("Form") => {
@@ -179,8 +183,8 @@ pub(super) fn scan_stream_untagged_images(
                                             let sub_res = doc
                                                 .lookup(&xstream.dict, "Resources")
                                                 .ok()
-                                                .and_then(|o| o.as_dict().cloned())
-                                                .unwrap_or_else(|| resources.clone());
+                                                .and_then(|o| o.shared_dict().cloned())
+                                                .unwrap_or_else(|| Rc::clone(resources));
                                             if let Some(id) = ref_id {
                                                 state.active_forms.push(id);
                                             }
@@ -225,7 +229,7 @@ fn marked_content_id(
         Object::Name(name) => props_dict
             .and_then(|p| p.get(name.as_ref()))
             .and_then(|entry| doc.resolve(entry).ok())
-            .and_then(|o| o.as_dict().cloned())
+            .and_then(|o| o.shared_dict().cloned())
             .and_then(|d| doc.lookup(&d, "MCID").ok())
             .and_then(|v| v.as_i64()),
         _ => None,
@@ -282,7 +286,7 @@ pub(super) fn check_figure_alt(
             "Missing /StructTreeRoot; cannot verify Figure /Alt text.".to_owned(),
         );
     };
-    let role_map = load_role_map(doc, root);
+    let role_map = doc.lookup_dict(root, "RoleMap").unwrap_or_default();
 
     let mut figure_count = 0usize;
     let mut missing_alt = 0usize;
@@ -320,6 +324,10 @@ pub(super) fn check_figure_alt(
                 });
             }
             Object::Array(kids) => {
+                if nodes + stack.len() + kids.len() > MAX_STRUCT_NODES {
+                    truncated = true;
+                    break;
+                }
                 for kid in kids.iter().rev() {
                     stack.push((kid.clone(), in_figure, inherited_pg));
                 }
@@ -356,6 +364,7 @@ pub(super) fn check_figure_alt(
     }
 
     if truncated {
+        doc.limited = true;
         return (
             false,
             weavon_ast::join_text!(
@@ -387,6 +396,7 @@ pub(super) fn check_figure_alt(
     }
 
     if let Some(reason) = scan_state.incomplete {
+        doc.limited = true;
         return (
             false,
             weavon_ast::join_text!(reason, "; /Figure /Alt audit is incomplete."),
@@ -394,12 +404,7 @@ pub(super) fn check_figure_alt(
     }
 
     if !scan_state.untagged.is_empty() {
-        let shown = scan_state
-            .untagged
-            .into_iter()
-            .take(6)
-            .collect::<Vec<_>>()
-            .join(", ");
+        let shown = shown(&scan_state.untagged, ", ");
         let detail = if missing_alt > 0 {
             format!(
                 "{missing_alt} of {figure_count} /Figure structure element(s) are missing /Alt text, and visible content image(s) lack a /Figure tag: {shown}."

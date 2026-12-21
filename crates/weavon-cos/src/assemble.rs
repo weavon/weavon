@@ -14,6 +14,7 @@ use crate::output::{Layout, Trailer};
 use crate::page_range::{PageRange, PageRangeError};
 use crate::pages::{Page, PageTree};
 use crate::rewrite::{Copier, Destinations, Source, Unreadable};
+use crate::sort::insert_all;
 use crate::xref::Version;
 
 /// Writes to `out` a new file with the pages of `pages` in the order of
@@ -241,7 +242,7 @@ fn drop_omitted_annotations<'a, 's>(
     if part.picked.len() == part.tree.pages.len() {
         return Ok(());
     }
-    let picked: BTreeSet<usize> = part.picked.iter().copied().collect();
+    let picked: BTreeSet<usize> = insert_all(part.picked.iter().copied());
     let mut kept = BTreeSet::new();
     let mut omitted = BTreeSet::new();
     for (at, page) in part.tree.pages.iter().enumerate() {

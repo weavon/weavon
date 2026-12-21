@@ -18,12 +18,17 @@ export async function weavonDocument(input, { maxTokens, overlapTokens, ...optio
   };
 }
 
+const HAS_NO_DOCUMENT_TEXT = /^(p\d+\/)?b\d+$/;
+
 function blocks(source, input) {
   const { parts, outline } = inspect(input, { source });
   const local = ({ address }) => address.slice(address.lastIndexOf("#") + 1);
   const addressed = parts.filter((part) => part.address !== undefined).map(local);
   if (addressed.length === 0) {
     return `${source}: no block addresses`;
+  }
+  if (!addressed.every((address) => HAS_NO_DOCUMENT_TEXT.test(address))) {
+    return `${source}: cell ranges, SHEET/CELL:CELL`;
   }
   const headings = outline.filter((entry) => entry.address !== undefined).map(local);
   const range = `${source}: blocks ${addressed[0]} to ${addressed.at(-1)}`;
@@ -46,7 +51,8 @@ export function weavonTool({ documents = {}, tokens, schema = (json) => json } =
       source: { type: "string", enum: sources, description: "The name of the document." },
       address: {
         type: "string",
-        description: "The address of one block, for example b2. Leave it out to read the whole document.",
+        description: "The address of one block, for example b2, or of the section of a heading number, for example h4.2. " +
+          "Leave it out to read the whole document.",
       },
     },
     required: ["source"],

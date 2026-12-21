@@ -314,32 +314,21 @@ pub fn resolve_mode_with_origin(
     env_value: Option<&str>,
     program: &str,
 ) -> Result<(CompatMode, Vec<String>, bool)> {
-    let mut rest = Vec::with_capacity(args.len());
+    let mut rest = args.to_vec();
     let mut explicit = None;
-    let mut iter = args.iter();
-    while let Some(arg) = iter.next() {
-        if arg == "--" {
-            rest.push(arg.clone());
-            rest.extend(iter.by_ref().cloned());
-            break;
-        }
-        if arg.strip_prefix("--") == Some(SECRET) {
-            rest.push(arg.clone());
-            rest.extend(iter.next().cloned());
-            continue;
-        }
+    crate::opts::take_options(&mut rest, &["--compat"], |arg, words| {
         let value = if let Some(value) = arg.strip_prefix("--compat=") {
             value.to_owned()
         } else if arg == "--compat" {
-            iter.next()
-                .cloned()
+            words
+                .next()
                 .ok_or_else(|| crate::opt_err("option `--compat' requires an argument MODE"))?
         } else {
-            rest.push(arg.clone());
-            continue;
+            return Ok(false);
         };
         explicit = Some(parse_mode(&value, "--compat")?);
-    }
+        Ok(true)
+    })?;
     if explicit.is_some()
         && rest.first().is_some_and(|command| command == "check")
         && rest
@@ -890,6 +879,31 @@ mod tests {
         let (mode, rest) = resolve_mode(&args(&["--", "--compat=native"]), None, "pandoc").unwrap();
         assert_eq!(mode, CompatMode::Pandoc3_14);
         assert_eq!(rest, args(&["--", "--compat=native"]));
+    }
+
+    #[test]
+    fn a_compat_word_that_is_the_value_of_an_option_stays() {
+        for (program, list) in [
+            ("weavon", &["-M", "--compat=x", "a.md"][..]),
+            ("weavon", &["a.md", "--title-prefix", "--compat", "b.md"]),
+            ("weavon", &["extract", "--format", "--compat=x", "a.md"]),
+            ("weavon", &["diff", "--to", "--compat=x", "a.md", "b.md"]),
+            ("pandoc", &["-sM", "--compat=native", "a.md"]),
+        ] {
+            let (mode, rest, explicit) =
+                resolve_mode_with_origin(&args(list), None, program).unwrap();
+            assert_eq!(mode, CompatMode::for_program_name(program), "{list:?}");
+            assert_eq!(rest, args(list));
+            assert!(!explicit, "{list:?}");
+        }
+        let (mode, rest) = resolve_mode(
+            &args(&["-M", "--compat=x", "-s", "--compat=pandoc", "a.md"]),
+            None,
+            "weavon",
+        )
+        .unwrap();
+        assert_eq!(mode, CompatMode::Pandoc3_14);
+        assert_eq!(rest, args(&["-M", "--compat=x", "-s", "a.md"]));
     }
 
     #[test]

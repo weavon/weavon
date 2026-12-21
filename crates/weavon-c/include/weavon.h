@@ -321,8 +321,10 @@ WeavonDocumentOptions weavon_document_options_default(void);
 
 /*
  * The document calls read the input in native mode and return JSON. An
- * address is SOURCE#bN, where N counts the top-level blocks from 1, for
- * example "report.md#b2". PDF, PPTX and XLSX documents have no addresses.
+ * address is SOURCE#PART, for example "report.md#b2" for top-level block 2,
+ * "report.md#h4.2" for the section of a numbered heading, "deck.pptx#p3" for
+ * a page or slide, "report.pdf#p14/b3" for block 3 of page 14, and
+ * "book.xlsx#Summary/A1:C4" for a cell range of an XLSX or ODS document.
  * Each JSON object has the member "revision": {"source", "source_sha256",
  * "analysis_id"}. A cancel gives WEAVON_ERR_CANCELLED, and a timeout gives
  * WEAVON_ERR_TIMEOUT. Weavon checks the token and the deadline while it
@@ -334,22 +336,23 @@ WeavonDocumentOptions weavon_document_options_default(void);
 /*
  * Returns the format, the metadata keys, the outline and the address of
  * each top-level block, as JSON: {"format", "blocks", "metadata",
- * "outline": [{"level", "id", "text", "address"}], "revision",
- * "parts": [{"kind", "address"}]}.
+ * "outline": [{"level", "id", "text", "address", "section"}], "revision",
+ * "parts": [{"kind", "address"}]}. Only a heading with a number that no
+ * other heading has gives "section". A block of a PDF document has no
+ * "address" when the pages do not hold its text as often as the document.
  */
 WeavonResult weavon_inspect(const uint8_t *input, size_t input_len,
                             const WeavonDocumentOptions *options);
 
 /*
- * Returns the text of a document, or of one block, as JSON: {"text",
+ * Returns the text of a document, or of one address, as JSON: {"text",
  * "revision", "tokens", "truncated", "address"}. The text of a text format
- * is the source text. The text of another format is Markdown for a
- * language model.
+ * is the source text. A cell range has one line for each row with text and
+ * a tab between two cells. Other text is Markdown for a language model.
  *
- * address   A block address, for example "b2" or "report.md#b2", or NULL
- *           for the whole document. An address of another source, an
- *           address of a block that the document does not have, and an
- *           address of a PDF, PPTX or XLSX document give
+ * address   An address, for example "b2" or "report.md#b2", or NULL for the
+ *           whole document. An address of another source, and an address
+ *           that names no part or more than one part of the document, give
  *           WEAVON_ERR_INVALID_ARG.
  * tokens    The largest token estimate of the text. 0 gives an empty
  *           text. The other interfaces use 4000 when the caller gives no

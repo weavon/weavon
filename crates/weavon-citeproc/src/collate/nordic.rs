@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 
-use super::{Element, Table};
+use super::{Element, decomposition, mark_class};
 
 /// The Nordic alphabet to use for sorting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,12 +27,7 @@ const BASE: u16 = 0x20;
 const AFTER_ACCENTS: u16 = 0x116;
 
 impl Nordic {
-    pub(super) fn take(
-        self,
-        table: &Table,
-        queue: &mut VecDeque<u32>,
-        out: &mut Vec<Element>,
-    ) -> Option<()> {
+    pub(super) fn take(self, queue: &mut VecDeque<u32>, out: &mut Vec<Element>) -> Option<()> {
         let c = char::from_u32(*queue.front()?)?;
         let case = if c.is_uppercase() { 8 } else { 2 };
         if matches!(c, 'þ' | 'Þ') {
@@ -74,7 +69,7 @@ impl Nordic {
             let mut last_class = 0;
             let mut weights = None;
             for (index, &cp) in queue.iter().enumerate().skip(1) {
-                let class = table.combining_class(cp);
+                let class = mark_class(cp);
                 if class <= last_class {
                     break;
                 }
@@ -88,20 +83,13 @@ impl Nordic {
             weights?
         } else {
             // An unnormalized key can start with a precomposed letter.
-            table
-                .decompositions
-                .binary_search_by_key(&u32::from(c), |&(k, _, _)| k)
-                .ok()?;
-            let mut decomposed = Vec::new();
-            table.decompose(u32::from(c), &mut decomposed);
-            let (&base, marks) = decomposed.split_first()?;
-            let base = char::from_u32(base)?;
+            let (&base, marks) = decomposition(u32::from(c))?.split_first()?;
             if let Some(weights) = self.letter(base) {
                 remaining_marks.extend_from_slice(marks);
                 weights
             } else {
                 let (&mark, tail) = marks.split_first()?;
-                let weights = self.mark(base, mark)?;
+                let weights = self.mark(base, u32::from(mark))?;
                 remaining_marks.extend_from_slice(tail);
                 weights
             }
@@ -112,7 +100,7 @@ impl Nordic {
         }
         queue.pop_front();
         for cp in remaining_marks.into_iter().rev() {
-            queue.push_front(cp);
+            queue.push_front(u32::from(cp));
         }
         Some(())
     }

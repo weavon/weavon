@@ -371,12 +371,18 @@ fn office_open_xml(sink: &mut Sink<'_>, package: &mut Package<'_>) -> bool {
 }
 
 fn part_text(sink: &mut Sink<'_>, name: &str, root: &XmlElement) {
-    report(
-        sink,
-        Some(rules::OFFICE_META),
-        &Site::part(name),
-        &paragraph_text(root),
-    );
+    let mut attributes = String::new();
+    let mut stack = vec![root];
+    while let Some(element) = stack.pop() {
+        for (_, value) in &element.attrs {
+            attributes.push_str(value);
+            attributes.push('\n');
+        }
+        stack.extend(element.elements());
+    }
+    let site = Site::part(name);
+    report(sink, Some(rules::OFFICE_META), &site, &paragraph_text(root));
+    report(sink, Some(rules::OFFICE_META), &site, &attributes);
 }
 
 pub(super) fn check_part(
@@ -610,10 +616,6 @@ fn scan_unlisted_parts(sink: &mut Sink<'_>, package: &mut Package<'_>) {
                 markup::scan(sink, &text, kind, &site);
             }
         } else if extension == ".xml"
-            && !weavon_ast::is_name!(
-                lower.as_str(),
-                "[content_types].xml" | "meta-inf/manifest.xml" | "settings.xml"
-            )
             && let Some(root) = package.xml(sink, name)
         {
             part_text(sink, name, &root);

@@ -16,6 +16,8 @@ pub const MAX_GRADIENT_STOPS: usize = 256;
 /// Maximum number of patterns that paint inside the tile of another pattern.
 const MAX_PATTERN_NESTING: usize = 8;
 
+const MAX_PATTERN_ITEMS: usize = 500_000;
+
 /// Upper bound on total text bytes emitted across all [`TextItem`]s in a [`Scene`].
 const MAX_SCENE_TEXT_BYTES: usize = 4 * 1024 * 1024;
 
@@ -221,7 +223,8 @@ struct SvgParser<'a> {
     use_stack: Vec<usize>,
     ancestors: Vec<usize>,
     clip_cache: Vec<(ViewportCacheKey, CachedClip)>,
-    paint_cache: Vec<(ViewportCacheKey, Option<Paint>)>,
+    paint_cache: Vec<(ViewportCacheKey, Option<Paint>, usize)>,
+    pattern_items: usize,
     pattern_stack: Vec<usize>,
     viewport_w: f64,
     viewport_h: f64,
@@ -244,6 +247,7 @@ impl<'a> SvgParser<'a> {
             ancestors: Vec::new(),
             clip_cache: Vec::new(),
             paint_cache: Vec::new(),
+            pattern_items: 0,
             pattern_stack: Vec::new(),
             viewport_w: 300.0,
             viewport_h: 150.0,

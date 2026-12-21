@@ -160,19 +160,19 @@ fn pdf_decrypt_refuses_perms_that_do_not_match_the_dictionary() {
         .position(|window| window == b"/P -4 ")
         .expect("the /P entry");
     permissions[at + 4] = b'8';
-    for (pdf, password) in [
-        (bytes.clone(), "perms-user"),
-        (bytes, "perms-owner"),
-        (permissions, "r6-user"),
+    for (case, pdf, password) in [
+        ("user password", bytes.clone(), "perms-user"),
+        ("owner password", bytes, "perms-owner"),
+        ("other permissions", permissions, "r6-user"),
     ] {
         let mut context = Context::pure();
         let message = match read_pdf(&pdf, &with_password(Some(password)), &mut context) {
             Err(error @ Error::Parse(_)) => error.to_string(),
-            other => panic!("{password}: expected a parse error, got {other:?}"),
+            other => panic!("{case}: expected a parse error, got {other:?}"),
         };
         assert_eq!(
             message, "PDF: the encryption dictionary of the file is not valid",
-            "{password}"
+            "{case}"
         );
     }
 }

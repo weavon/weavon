@@ -517,16 +517,18 @@ impl<'d> Layout<'d, '_> {
                 self.ctx.check_deadline()?;
                 let mut ops = String::new();
                 let budget = self.output_limit.saturating_sub(total_bytes);
+                let mut text = SvgText {
+                    fonts: &mut self.ts.fonts,
+                    pattern: false,
+                };
                 let emitted = parse_svg(data, limits).ok().and_then(|(scene, _)| {
-                    emit_pdf_with_resources(
-                        &scene,
-                        &mut ops,
-                        Some(&mut SvgText(&mut self.ts.fonts)),
-                        budget,
-                    )
-                    .ok()
-                    .map(|resources| (scene.width, scene.height, resources))
+                    emit_pdf_with_resources(&scene, &mut ops, Some(&mut text), budget)
+                        .ok()
+                        .map(|resources| (scene.width, scene.height, resources))
                 });
+                if emitted.is_some() && text.pattern {
+                    self.ctx.emit_diagnostic(pattern_text_warning(source));
+                }
                 let (width, height, resources) = match emitted {
                     Some(emitted) => emitted,
                     None => {

@@ -1063,11 +1063,7 @@ def check_site_wasm(ctx: GateContext) -> Result:
     return PASSED
 
 
-PDF_EDIT_TESTS = ["cargo", "test", "--locked", "-p", "weavon-cli", "--features", "pdf-edit", "--test", "pdf_ops"]
-OPT_IN_FEATURE_TESTS = [
-    "cargo", "test", "--locked", "-p", "weavon-cli", "--features", "pdf-edit,office-edit,index",
-    "--test", "edit_ops", "--test", "index_cli", "--test", "pdf_ops_extra",
-]
+MCP_DOCX_TESTS = ["cargo", "test", "--locked", "-p", "weavon-server", "--features", "office-edit"]
 
 
 def check_cargo_features(ctx: GateContext) -> Result:
@@ -1099,7 +1095,13 @@ def check_cargo_features(ctx: GateContext) -> Result:
             "convert_bytes_handles_1000_random_and_truncated_inputs_per_binary_format",
         ]
     )
-    combos += [PDF_EDIT_TESTS, OPT_IN_FEATURE_TESTS]
+    cli = tomllib.loads((ctx.root / "crates/weavon-cli/Cargo.toml").read_text(encoding="utf-8"))
+    combos += [
+        ["cargo", "check", "--locked", "-p", "weavon-cli", "--no-default-features", "--features", feature]
+        for feature in sorted(cli.get("features", {}))
+        if feature != "default"
+    ]
+    combos.append(MCP_DOCX_TESTS)
     for argv in combos:
         code, _ = run_cmd(argv, ctx)
         if code != 0:
@@ -1159,6 +1161,8 @@ def check_plugin_packs(ctx: GateContext) -> Result:
         (["cargo", "clippy", *workspace, "--all-targets", "--", "-D", "warnings"], None),
         (["cargo", "doc", *workspace, "--no-deps"], {"RUSTDOCFLAGS": "-D warnings"}),
         (["cargo", "test", *workspace], None),
+        (["cargo", "test", "--locked", "-p", "weavon-cli", "--test", "plugin_conversion", "--",
+          "--ignored", "--exact", "the_mail_plugin_of_this_repository_reads_a_message"], None),
     ):
         code, _ = run_cmd(argv, ctx, env=env)
         if code != 0:
@@ -1611,7 +1615,7 @@ def release_binary(ctx: GateContext) -> Path:
     return repo_paths.cargo_binary("weavon", "dist", root=ctx.root)
 
 
-def build_base_binary(ctx: GateContext, head: Path, folder: Path) -> Path | Result:
+def build_base_binary(ctx: GateContext, head: Path, folder: Path) -> tuple[Path, list[str]] | Result:
     saved = folder / "head"
     shutil.copy2(head, saved)
     tree = folder / "base-tree"
@@ -1619,13 +1623,14 @@ def build_base_binary(ctx: GateContext, head: Path, folder: Path) -> Path | Resu
     if code != 0:
         return failed(f"cannot check out the base {ctx.base}: {out.strip()[-300:]}")
     try:
+        default_features = size_ledger.default_features(tree)
         features = ctx.features if size_ledger.declares_feature(tree, ctx.features) else "default"
         code = build_dist(ctx, tree, features)
         if code != 0:
             return failed(f"dist build of the base {ctx.base} failed (exit {code})")
         base = folder / "base"
         shutil.copy2(head, base)
-        return base
+        return base, default_features
     finally:
         run_cmd(["git", "worktree", "remove", "--force", str(tree)], ctx)
         shutil.copy2(saved, head)
@@ -1643,10 +1648,15 @@ def check_binary_size(ctx: GateContext) -> Result:
         argv += ["--target", target]
     with tempfile.TemporaryDirectory(prefix="weavon-size-base-") as tmp:
         if ctx.base:
-            base = build_base_binary(ctx, binary, Path(tmp))
-            if isinstance(base, Result):
-                return base
-            argv += ["--base-binary", str(base)]
+            built = build_base_binary(ctx, binary, Path(tmp))
+            if isinstance(built, Result):
+                return built
+            base, base_defaults = built
+            argv += [
+                "--base-binary", str(base),
+                "--base-default-features", ",".join(base_defaults),
+                "--head-default-features", ",".join(size_ledger.default_features(ctx.root)),
+            ]
         code, _ = run_cmd(argv, ctx)
     return PASSED if code == 0 else failed(f"binary size gate failed for {binary} ({target}, {ctx.features})")
 
@@ -2412,7 +2422,7 @@ CHECKS: list[Check] = [
     Check("rust-tests", check_rust_tests, ("local", "ci", "platform"), "Workspace tests and conformance baseline", not_for=docs_only_pull_request),
     Check("trust-check-cost", check_trust_check_cost, ("platform",), "The cost of the owner check of weavon trust on Windows", hosts=("windows",), not_for=docs_only_pull_request),
     Check("trust-second-user", check_trust_second_user, ("ci",), "A second user cannot change a trusted program, in a container with two users", hosts=("linux",)),
-    Check("cargo-features", check_cargo_features, ("ci",), "Each Cargo feature set of weavon, the tests of the opt-in features of weavon-cli, and server isolation"),
+    Check("cargo-features", check_cargo_features, ("ci",), "Each Cargo feature set of weavon, each feature of weavon-cli alone, the DOCX tests of the MCP server, and server isolation"),
     Check("wasm-check", check_wasm, ("ci",), "WebAssembly wasm32 build and all-formats tests"),
     Check("plugin-packs", check_plugin_packs, ("local", "plugin-packs"), "Format, wasm32 build, clippy, rustdoc, and tests of the plugins/packs workspace"),
     Check("docs-fmt", check_docs_fmt, ("local", "ci", "release"), "weavon fmt --check and AST round-trip on repo docs"),

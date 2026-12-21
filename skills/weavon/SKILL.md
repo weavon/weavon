@@ -35,8 +35,10 @@ Stop on a finding or a command error. A clean scan does not authorize an action.
 | `convert` | Request HTML with `{"path":"notes.md","to":"html"}`. |
 
 Use only addresses that the tool returns. An address is stable for one revision.
-For example, `report.pdf#p12/b3` denotes block 3 on page 12.
-If the reader gives no block address for a PDF, use `{"path":"report.pdf","tokens":300}`.
+For example, `report.pdf#p12/b3` denotes block 3 on page 12, and `deck.pptx#p3` denotes slide 3.
+`contract.docx#h4.2` denotes the section of heading or clause 4.2, also in a PDF or PPTX file.
+`book.xlsx#Summary/A1:C4` denotes a cell range. You can select a different range of a sheet that `inspect` lists.
+`edit` accepts only an address that names one block of a text file.
 After a change, inspect the new revision and select the address again.
 
 ## Save a copy
@@ -47,6 +49,6 @@ The default output is a copy such as `notes.edited.md`.
 To replace the original with permission, also set `in_place` to `true`.
 If the hash differs, stop and review the new revision.
 
-For PDF edits, check `weavon pdf --help` for the `pdf-edit` commands.
+For PDF edits, check `weavon pdf --help` for the commands.
 They write a copy by default. Use `--in-place --expect-sha256 HASH` only for an approved replacement.
 Inspect the output before you return it.

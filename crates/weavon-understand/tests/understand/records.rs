@@ -75,11 +75,11 @@ fn each_record_names_its_page_its_box_and_its_analysis() {
     assert_eq!(text_at(page, &["locator"]), "reports/q%233.pdf#p7");
     assert_eq!(number(page, &["blocks"]) as usize, understood.blocks.len());
     assert_eq!(text_at(page, &["analysis_mode"]), "document_wide");
-    assert_eq!(text_at(page, &["segmentation_version"]), "understand-1");
+    assert_eq!(text_at(page, &["segmentation_version"]), "understand-2");
     let fingerprint = understood.analysis.fingerprint.unwrap().to_string();
     assert_eq!(
         text_at(page, &["analysis_id"]),
-        format!("understand-1:{fingerprint}")
+        format!("understand-2:{fingerprint}")
     );
 
     let blocks = &tapes[1..];

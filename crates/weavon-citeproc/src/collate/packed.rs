@@ -54,18 +54,13 @@ impl<'a> Column<'a> {
 }
 
 pub(super) fn parse(data: &[u8]) -> Option<Table> {
-    let mut data = data.strip_prefix(b"RDUCET2\0")?;
+    let mut data = data.strip_prefix(b"RDUCET3\0")?;
     let lengths = Column::take_column(&mut data)?;
     let mut starts = Column::take_column(&mut data)?;
     let mut tails = Column::take_column(&mut data)?;
     let mut primary = Column::take_column(&mut data)?;
     let mut secondary = Column::take_column(&mut data)?;
     let mut tertiary = Column::take_column(&mut data)?;
-    let decomp_lengths = Column::take_column(&mut data)?;
-    let mut decomp_starts = Column::take_column(&mut data)?;
-    let mut decomp_values = Column::take_column(&mut data)?;
-    let class_values = Column::take_column(&mut data)?;
-    let mut class_starts = Column::take_column(&mut data)?;
     let mut table = Table {
         nodes: vec![Node::default()],
         ..Table::default()
@@ -122,34 +117,6 @@ pub(super) fn parse(data: &[u8]) -> Option<Table> {
     table.children.extend(extra_children);
     table.children.sort_cold_by_key(|&(k, _)| k);
 
-    let (mut cp, mut prev_value) = (0u32, 0);
-    for &length in decomp_lengths.0 {
-        cp = cp.checked_add(decomp_starts.varint()?)?;
-        let start = u32::try_from(table.decomp_values.len()).ok()?;
-        for _ in 0..length {
-            table
-                .decomp_values
-                .push(decomp_values.signed_delta(&mut prev_value, 0)?);
-        }
-        table.decompositions.push((cp, start, length));
-    }
-    table.decompositions.sort_cold_by_key(|&(k, _, _)| k);
-
-    let mut cp = 0u32;
-    for &class in class_values.0 {
-        cp = cp.checked_add(class_starts.varint()?)?;
-        table.classes.push((cp, class));
-    }
-    table.classes.sort_cold_by_key(|&(k, _)| k);
-    let columns = [
-        starts,
-        tails,
-        primary,
-        secondary,
-        tertiary,
-        decomp_starts,
-        decomp_values,
-        class_starts,
-    ];
+    let columns = [starts, tails, primary, secondary, tertiary];
     (data.is_empty() && columns.iter().all(|column| column.0.is_empty())).then_some(table)
 }
