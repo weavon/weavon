@@ -80,9 +80,13 @@ struct MergeCli {
 }
 
 #[inline(never)]
-pub(super) fn run(arguments: &[String]) -> Result<i32> {
+pub(super) fn run(arguments: &[String], mut json: crate::JsonMode) -> Result<i32> {
     let started = Instant::now();
-    let cli = parse_args(arguments)?;
+    let mut cli = parse_args(arguments)?;
+    if cli.json {
+        json = crate::JsonMode::Output;
+    }
+    cli.keep_going |= json.enabled();
 
     let template_path = cli.template_path.as_deref().ok_or_else(|| {
         crate::opt_err("weavon merge: specify a TEMPLATE input file.\nTry weavon merge --help for more information.")
@@ -108,7 +112,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     }
 
     // Load template and data upfront using bounded local reads.
-    let mut load_ctx = Context::new(Box::new(ConfiguredNativeHost::new(NetworkPolicy::Disabled)));
+    let mut load_ctx = Context::new(ConfiguredNativeHost::new(NetworkPolicy::Disabled).boxed());
     load_ctx.set_compat_mode(CompatMode::Native);
     load_ctx.limits.max_nesting_depth = crate::CLI_MAX_NESTING_DEPTH;
 
@@ -168,7 +172,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             planned_rows.len(),
             output_dir,
             true,
-            cli.json,
+            json,
             started,
         )
         .map_err(Into::into);
@@ -214,7 +218,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         planned_rows.len(),
         output_dir,
         false,
-        cli.json,
+        json,
         started,
     )
     .map_err(Into::into)
@@ -294,55 +298,55 @@ fn parse_args(arguments: &[String]) -> CliResult<MergeCli> {
                 cli.template_path = Some(path);
             }
             Arg::Positional(path) => return Err(args.extra(&path).into()),
-            Arg::Option(name, value) => weavon::ast::match_name! { name.as_str(),
-                "-d" | "--data" => cli.data_path = Some(args.value(&name, value)?),
-                "--data-format" => cli.data_format = Some(args.value(&name, value)?),
-                "--sheet" => cli.sheet = Some(args.value(&name, value)?),
-                "--range" => cli.range = Some(args.value(&name, value)?),
-                "--output-dir" => cli.output_dir = Some(args.value(&name, value)?),
-                "--filename" => cli.filename = Some(args.value(&name, value)?),
-                "-f" | "--from" => cli.from = Some(args.value(&name, value)?),
-                "-t" | "--to" => cli.to = Some(args.value(&name, value)?),
-                "--pdf-engine" => cli.pdf_engine = Some(args.value(&name, value)?),
+            Arg::Option(name, value) => weavon::ast::match_name! { name,
+                "-d" | "--data" => cli.data_path = Some(args.value(name, value)?),
+                "--data-format" => cli.data_format = Some(args.value(name, value)?),
+                "--sheet" => cli.sheet = Some(args.value(name, value)?),
+                "--range" => cli.range = Some(args.value(name, value)?),
+                "--output-dir" => cli.output_dir = Some(args.value(name, value)?),
+                "--filename" => cli.filename = Some(args.value(name, value)?),
+                "-f" | "--from" => cli.from = Some(args.value(name, value)?),
+                "-t" | "--to" => cli.to = Some(args.value(name, value)?),
+                "--pdf-engine" => cli.pdf_engine = Some(args.value(name, value)?),
                 "--pdf-preset" => {
-                    let raw = args.value(&name, value)?;
-                    cli.pdf_preset = Some(crate::native::parse_pdf_preset(&raw)?);
+                    let raw = args.text(name, value)?;
+                    cli.pdf_preset = Some(crate::native::parse_pdf_preset(raw)?);
                 },
                 "--pdf-standard" => {
-                    let raw = args.value(&name, value)?;
-                    cli.pdf_standard = Some(crate::native::parse_pdf_standard(&raw)?);
+                    let raw = args.text(name, value)?;
+                    cli.pdf_standard = Some(crate::native::parse_pdf_standard(raw)?);
                 },
-                "--template" => cli.layout_template = Some(args.value(&name, value)?),
-                "--css" => cli.css.push(args.value(&name, value)?),
+                "--template" => cli.layout_template = Some(args.value(name, value)?),
+                "--css" => cli.css.push(args.value(name, value)?),
                 "-j" | "--jobs" => {
-                    let raw = args.value(&name, value)?;
-                    cli.jobs = Some(crate::native::parse_jobs(&raw)?);
+                    let raw = args.text(name, value)?;
+                    cli.jobs = Some(crate::native::parse_jobs(raw)?);
                 },
                 "-s" | "--standalone" => {
-                    args.flag(&name, value)?;
+                    args.flag(name, value)?;
                     cli.standalone = true;
                 },
                 "--strict" => {
-                    args.flag(&name, value)?;
+                    args.flag(name, value)?;
                     cli.strict = true;
                 },
                 "--keep-going" => {
-                    args.flag(&name, value)?;
+                    args.flag(name, value)?;
                     cli.keep_going = true;
                 },
                 "--dry-run" => {
-                    args.flag(&name, value)?;
+                    args.flag(name, value)?;
                     cli.dry_run = true;
                 },
                 "--sandbox" => {
-                    args.flag(&name, value)?;
+                    args.flag(name, value)?;
                     cli.sandbox = true;
                 },
                 "--json" => {
-                    args.flag(&name, value)?;
+                    args.flag(name, value)?;
                     cli.json = true;
                 },
-                _ => return Err(args.unknown(&name).into()),
+                _ => return Err(args.unknown(name).into()),
             },
         }
     }
@@ -708,7 +712,7 @@ mod tests {
             planned.len(),
             "out",
             false,
-            false,
+            crate::JsonMode::Off,
             Instant::now(),
         )
         .unwrap();
@@ -736,7 +740,7 @@ mod tests {
             planned.len(),
             "out",
             false,
-            false,
+            crate::JsonMode::Off,
             Instant::now(),
         )
         .unwrap();
@@ -747,8 +751,15 @@ mod tests {
 
         // Even if the results slice has fewer items than planned, exit code is 1.
         let partial_ok = vec![make_ok(0), make_ok(1)];
-        let code_partial =
-            emit_summary(&partial_ok, 3, "out", false, false, Instant::now()).unwrap();
+        let code_partial = emit_summary(
+            &partial_ok,
+            3,
+            "out",
+            false,
+            crate::JsonMode::Off,
+            Instant::now(),
+        )
+        .unwrap();
         assert_eq!(
             code_partial, 1,
             "incomplete result set must not return exit code 0"

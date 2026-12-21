@@ -82,176 +82,144 @@ impl Default for StyleState {
 
 pub(super) fn apply_properties(parent: &StyleState, props: &HashMap<String, String>) -> StyleState {
     let mut s = parent.clone();
+    let value = |name: &str| props.get(name).map(String::as_str);
+    let keyword = |name: &str| value(name).map(str::to_ascii_lowercase).unwrap_or_default();
+    let fraction = |name: &str| Some(parse_fraction(value(name)?)?.clamp(0.0, 1.0));
 
-    if let Some(v) = props.get("color")
-        && let Some(c) = Color::parse(v)
-    {
+    if let Some(c) = value("color").and_then(Color::parse) {
         s.color = c;
     }
-    if let Some(v) = props.get("font-family")
+    if let Some(v) = value("font-family")
         && !v.is_empty()
     {
-        s.font_family = v.clone();
+        s.font_family = v.to_owned();
     }
-    if let Some(v) = props.get("font-size")
+    if let Some(v) = value("font-size")
         && let Some(sz) = parse_length(v, parent.font_size, parent.font_size)
         && sz > 0.0
     {
         s.font_size = sz;
     }
-    if let Some(v) = props.get("font-weight") {
-        let lower = v.to_ascii_lowercase();
-        s.bold = weavon_ast::match_name! { lower.as_str(),
+    if value("font-weight").is_some() {
+        let weight = keyword("font-weight");
+        s.bold = match weight.as_str() {
             "bold" | "bolder" => true,
-            "normal" | "lighter" => false,
-            _ => lower.parse::<u32>().is_ok_and(|w| w >= 600),
+            _ => weight.parse::<u32>().is_ok_and(|w| w >= 600),
         };
     }
-    if let Some(v) = props.get("font-style") {
-        let lower = v.to_ascii_lowercase();
-        s.italic = matches!(lower.as_str(), "italic" | "oblique");
+    if value("font-style").is_some() {
+        s.italic = matches!(keyword("font-style").as_str(), "italic" | "oblique");
     }
-    if let Some(v) = props.get("text-anchor") {
-        weavon_ast::match_name! { v.to_ascii_lowercase().as_str(),
-            "start" => s.text_anchor = TextAnchor::Start,
-            "middle" => s.text_anchor = TextAnchor::Middle,
-            "end" => s.text_anchor = TextAnchor::End,
-            _ => {}
-        }
+    weavon_ast::match_name! { keyword("text-anchor").as_str(),
+        "start" => s.text_anchor = TextAnchor::Start,
+        "middle" => s.text_anchor = TextAnchor::Middle,
+        "end" => s.text_anchor = TextAnchor::End,
+        _ => {}
     }
-    if let Some(v) = props.get("dominant-baseline") {
-        weavon_ast::match_name! { v.to_ascii_lowercase().as_str(),
-            "central" | "middle" | "mathematical" => s.dominant_baseline = BaselineAlign::Central,
-            "hanging" | "text-before-edge" => s.dominant_baseline = BaselineAlign::Hanging,
-            "text-after-edge" | "ideographic" => s.dominant_baseline = BaselineAlign::TextAfterEdge,
-            "auto" | "alphabetic" | "baseline" => s.dominant_baseline = BaselineAlign::Auto,
-            _ => {}
-        }
+    weavon_ast::match_name! { keyword("dominant-baseline").as_str(),
+        "central" | "middle" | "mathematical" => s.dominant_baseline = BaselineAlign::Central,
+        "hanging" | "text-before-edge" => s.dominant_baseline = BaselineAlign::Hanging,
+        "text-after-edge" | "ideographic" => s.dominant_baseline = BaselineAlign::TextAfterEdge,
+        "auto" | "alphabetic" | "baseline" => s.dominant_baseline = BaselineAlign::Auto,
+        _ => {}
     }
-    if let Some(v) = props.get("baseline-shift") {
-        let lower = v.trim().to_ascii_lowercase();
-        let shift = weavon_ast::match_name! { lower.as_str(),
-            "baseline" => Some(0.0),
-            "sub" => Some(s.font_size * 0.28),
-            "super" => Some(-s.font_size * 0.4),
-            _ => parse_length(&lower, s.font_size, s.font_size).map(|len| -len),
-        };
-        if let Some(delta) = shift {
-            if lower == "baseline" {
-                s.baseline_shift = 0.0;
-            } else {
-                s.baseline_shift += delta;
+    let shift = keyword("baseline-shift");
+    weavon_ast::match_name! { shift.as_str(),
+        "baseline" => s.baseline_shift = 0.0,
+        "sub" => s.baseline_shift += s.font_size * 0.28,
+        "super" => s.baseline_shift += -s.font_size * 0.4,
+        _ => {
+            if let Some(len) = parse_length(&shift, s.font_size, s.font_size) {
+                s.baseline_shift += -len;
             }
         }
     }
-    if let Some(v) = props.get("xml:space") {
-        match v.trim().to_ascii_lowercase().as_str() {
-            "preserve" => s.preserve_space = true,
-            "default" => s.preserve_space = false,
-            _ => {}
-        }
+    match keyword("xml:space").as_str() {
+        "preserve" => s.preserve_space = true,
+        "default" => s.preserve_space = false,
+        _ => {}
     }
-    if let Some(v) = props.get("white-space") {
-        weavon_ast::match_name! { v.trim().to_ascii_lowercase().as_str(),
-            "pre" | "pre-wrap" | "break-spaces" => s.preserve_space = true,
-            "normal" | "nowrap" => s.preserve_space = false,
-            _ => {}
-        }
+    weavon_ast::match_name! { keyword("white-space").as_str(),
+        "pre" | "pre-wrap" | "break-spaces" => s.preserve_space = true,
+        "normal" | "nowrap" => s.preserve_space = false,
+        _ => {}
     }
-    if let Some(v) = props.get("visibility") {
-        weavon_ast::match_name! { v.to_ascii_lowercase().as_str(),
-            "hidden" | "collapse" => s.visible = false,
-            "visible" => s.visible = true,
-            _ => {}
-        }
+    weavon_ast::match_name! { keyword("visibility").as_str(),
+        "hidden" | "collapse" => s.visible = false,
+        "visible" => s.visible = true,
+        _ => {}
     }
-    if let Some(v) = props.get("fill") {
+    if let Some(v) = value("fill") {
         s.fill = parse_paint_spec(v);
     }
-    if let Some(v) = props.get("fill-opacity")
-        && let Some(op) = parse_fraction(v)
-    {
-        s.fill_opacity = op.clamp(0.0, 1.0);
+    if let Some(opacity) = fraction("fill-opacity") {
+        s.fill_opacity = opacity;
     }
-    if let Some(v) = props.get("fill-rule") {
-        match v.to_ascii_lowercase().as_str() {
-            "evenodd" => s.fill_rule = FillRule::EvenOdd,
-            "nonzero" => s.fill_rule = FillRule::NonZero,
-            _ => {}
-        }
+    match keyword("fill-rule").as_str() {
+        "evenodd" => s.fill_rule = FillRule::EvenOdd,
+        "nonzero" => s.fill_rule = FillRule::NonZero,
+        _ => {}
     }
-    if let Some(v) = props.get("stroke") {
+    if let Some(v) = value("stroke") {
         s.stroke = parse_paint_spec(v);
     }
-    if let Some(v) = props.get("stroke-width")
-        && let Some(w) = parse_length(v, 100.0, s.font_size)
-        && w >= 0.0
+    let stroke_length = |name: &str| parse_length(value(name)?, 100.0, s.font_size);
+    if let Some(width) = stroke_length("stroke-width")
+        && width >= 0.0
     {
-        s.stroke_width = w;
+        s.stroke_width = width;
     }
-    if let Some(v) = props.get("stroke-opacity")
-        && let Some(op) = parse_fraction(v)
-    {
-        s.stroke_opacity = op.clamp(0.0, 1.0);
+    if let Some(offset) = stroke_length("stroke-dashoffset") {
+        s.stroke_dashoffset = offset;
     }
-    if let Some(v) = props.get("stroke-linecap") {
-        weavon_ast::match_name! { v.to_ascii_lowercase().as_str(),
-            "butt" => s.stroke_linecap = LineCap::Butt,
-            "round" => s.stroke_linecap = LineCap::Round,
-            "square" => s.stroke_linecap = LineCap::Square,
-            _ => {}
-        }
+    if let Some(opacity) = fraction("stroke-opacity") {
+        s.stroke_opacity = opacity;
     }
-    if let Some(v) = props.get("stroke-linejoin") {
-        weavon_ast::match_name! { v.to_ascii_lowercase().as_str(),
-            "miter" => s.stroke_linejoin = LineJoin::Miter,
-            "round" => s.stroke_linejoin = LineJoin::Round,
-            "bevel" => s.stroke_linejoin = LineJoin::Bevel,
-            _ => {}
-        }
+    weavon_ast::match_name! { keyword("stroke-linecap").as_str(),
+        "butt" => s.stroke_linecap = LineCap::Butt,
+        "round" => s.stroke_linecap = LineCap::Round,
+        "square" => s.stroke_linecap = LineCap::Square,
+        _ => {}
     }
-    if let Some(v) = props.get("stroke-miterlimit")
-        && let Ok(ml) = v.trim().parse::<f64>()
+    weavon_ast::match_name! { keyword("stroke-linejoin").as_str(),
+        "miter" => s.stroke_linejoin = LineJoin::Miter,
+        "round" => s.stroke_linejoin = LineJoin::Round,
+        "bevel" => s.stroke_linejoin = LineJoin::Bevel,
+        _ => {}
+    }
+    if let Some(v) = value("stroke-miterlimit")
+        && let Ok(ml) = v.parse::<f64>()
         && ml.is_finite()
         && ml >= 1.0
     {
         s.stroke_miterlimit = ml;
     }
-    if let Some(v) = props.get("stroke-dasharray") {
-        if v.eq_ignore_ascii_case("none") {
-            s.stroke_dasharray.clear();
-        } else {
-            let mut cur = Cursor::new(v);
-            let mut dashes = Vec::new();
-            let mut valid = true;
-            while let Some(d) = cur.next_number() {
-                if !d.is_finite() || d < 0.0 {
-                    valid = false;
-                    break;
-                }
-                dashes.push(d);
-                if dashes.len() >= 128 {
-                    break;
-                }
-            }
-            if valid && !dashes.is_empty() && dashes.iter().sum::<f64>() > 0.0 {
-                s.stroke_dasharray = dashes;
-            } else if !valid {
-                s.stroke_dasharray.clear();
-            }
-        }
+    if let Some(dashes) = value("stroke-dasharray").and_then(parse_dashes) {
+        s.stroke_dasharray = dashes;
     }
-    if let Some(v) = props.get("stroke-dashoffset")
-        && let Some(off) = parse_length(v, 100.0, s.font_size)
-    {
-        s.stroke_dashoffset = off;
-    }
-    if let Some(v) = props.get("opacity")
-        && let Some(op) = parse_fraction(v)
-    {
-        s.opacity = (parent.opacity * op.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+    if let Some(opacity) = fraction("opacity") {
+        s.opacity = (parent.opacity * opacity).clamp(0.0, 1.0);
     }
     s
+}
+
+/// Returns no dashes for `none` and for a list with a negative number, and
+/// `None` for a list that keeps the inherited dashes.
+fn parse_dashes(raw: &str) -> Option<Vec<f64>> {
+    if raw.eq_ignore_ascii_case("none") {
+        return Some(Vec::new());
+    }
+    let mut cur = Cursor::new(raw);
+    let mut dashes = Vec::new();
+    while dashes.len() < 128
+        && let Some(d) = cur.next_number()
+    {
+        if d < 0.0 {
+            return Some(Vec::new());
+        }
+        dashes.push(d);
+    }
+    (dashes.iter().sum::<f64>() > 0.0).then_some(dashes)
 }
 
 fn parse_paint_spec(raw: &str) -> Option<PaintSpec> {
@@ -308,24 +276,16 @@ pub(super) fn parse_length(raw: &str, ref_len: f64, font_size: f64) -> Option<f6
         let out = (val / 100.0) * ref_len;
         return out.is_finite().then_some(out);
     }
-    let (num_str, factor) = if let Some(s) = t.strip_suffix("px") {
-        (s, 1.0)
-    } else if let Some(s) = t.strip_suffix("pt") {
-        (s, 96.0 / 72.0)
-    } else if let Some(s) = t.strip_suffix("pc") {
-        (s, 16.0)
-    } else if let Some(s) = t.strip_suffix("in") {
-        (s, 96.0)
-    } else if let Some(s) = t.strip_suffix("cm") {
-        (s, 96.0 / 2.54)
-    } else if let Some(s) = t.strip_suffix("mm") {
-        (s, 96.0 / 25.4)
-    } else if let Some(s) = t.strip_suffix("em") {
-        (s, font_size)
-    } else if let Some(s) = t.strip_suffix("ex") {
-        (s, font_size * 0.5)
-    } else {
-        (t, 1.0)
+    let (num_str, factor) = match t.len().checked_sub(2).and_then(|i| t.split_at_checked(i)) {
+        Some((s, "px")) => (s, 1.0),
+        Some((s, "pt")) => (s, 96.0 / 72.0),
+        Some((s, "pc")) => (s, 16.0),
+        Some((s, "in")) => (s, 96.0),
+        Some((s, "cm")) => (s, 96.0 / 2.54),
+        Some((s, "mm")) => (s, 96.0 / 25.4),
+        Some((s, "em")) => (s, font_size),
+        Some((s, "ex")) => (s, font_size * 0.5),
+        _ => (t, 1.0),
     };
     let val: f64 = num_str.trim().parse().ok()?;
     let out = val * factor;

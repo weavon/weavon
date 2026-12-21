@@ -761,6 +761,8 @@ fn mcp_convert_by_extension(dir: &Path, path: &str) -> String {
     mcp_convert(dir, &format!(r#"{{"path":"{path}","to":"plain"}}"#))
 }
 
+const INITIALIZE: &str = r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#;
+
 fn mcp_convert(dir: &Path, arguments: &str) -> String {
     let call = format!(
         r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"convert","arguments":{arguments}}}}}"#
@@ -781,10 +783,11 @@ fn mcp_convert(dir: &Path, arguments: &str) -> String {
         .expect("run weavon mcp");
     child_stdin::write(
         child.stdin.take().expect("stdin is piped"),
-        format!("{call}\n").as_bytes(),
+        format!("{INITIALIZE}\n{call}\n").as_bytes(),
     );
     let out = child.wait_with_output().expect("weavon mcp ends");
-    String::from_utf8_lossy(&out.stdout).into_owned()
+    let out = String::from_utf8_lossy(&out.stdout);
+    out.lines().last().unwrap_or_default().to_owned()
 }
 
 #[test]

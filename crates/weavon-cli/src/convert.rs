@@ -13,6 +13,7 @@ mod office_fonts;
 mod output;
 mod pdf_output;
 mod pipeline;
+mod plugin;
 #[cfg(test)]
 mod resource_tests;
 mod resources;
@@ -26,7 +27,7 @@ pub(crate) use ast_cache::{finalize_recorded_deps, record_host_reads};
 pub use depfile::Depfile;
 #[cfg(feature = "lua")]
 pub(crate) use depfile::active as active_depfile;
-pub(crate) use input::{check_utf8, native_format_spec, read_stdin_limited};
+pub(crate) use input::{check_utf8, native_format_spec, read_stdin_limited, utf8_decoding_error};
 pub use input::{decode, expand_tabs};
 pub(crate) use metadata::{citation_keys, yaml_references};
 #[cfg(feature = "lua")]
@@ -47,9 +48,9 @@ pub(crate) use weavon::formats::is_http_url;
 use std::io::{BufWriter, IsTerminal, Write as _};
 use std::path::Path;
 
+use crate::envelope::{Facts, scan_reads};
 use weavon::ast::{Block, Inline, MetaValue, Pandoc};
 use weavon::error::io_error;
-use weavon::revision::Sha256Digest;
 use weavon::{
     Context, Error, Extension, FormatId, HighlightMethod, LogMessage, Output, ProgressEvent,
     ReaderOptions, Result, Stage, Verbosity, WrapOption, WriterOptions, formats,
@@ -92,7 +93,10 @@ fn write_error(path: &str, operation: &str, error: &std::io::Error) -> Error {
     if error.kind() == std::io::ErrorKind::IsADirectory
         || (cfg!(windows) && Path::new(path).is_dir())
     {
-        Error::Io(
+        Error::file(
+            path,
+            weavon::error::FileFailure::Output,
+            &std::io::ErrorKind::IsADirectory.into(),
             weavon_data::concat4(
                 path,
                 ": ",
@@ -354,10 +358,14 @@ pub fn run(settings: Settings, positional: Vec<String>) -> Result<()> {
 pub(crate) fn run_native(settings: Box<Settings>, positional: Vec<String>) -> Result<i32> {
     let inputs = input_files(&settings, positional.clone());
     let progress = crate::terminal::convert_progress(&settings, &inputs);
-    let result = match crate::memory::limit_conversion(settings.native.max_memory)? {
-        Some(code) => Ok(code),
-        None => run_once(*settings, positional).map(|()| 0),
-    };
+    let result =
+        match crate::memory::limit_conversion(settings.native.max_memory, settings.native.json)? {
+            Some(code) => Ok(code),
+            None if crate::subcommands::check::preflight::wants_png(&settings) => {
+                crate::subcommands::check::preflight::png(*settings, positional)
+            }
+            None => run_once(*settings, positional).map(|()| 0),
+        };
     if let Some(progress) = progress {
         progress.finish(matches!(result, Ok(0)));
     }
@@ -394,6 +402,7 @@ pub(crate) type PostProcessHook<'a> = &'a mut dyn FnMut(&mut Pandoc, &mut Contex
 /// The extra parts of a run for the native subcommands `build` and `watch`.
 #[derive(Default)]
 pub(crate) struct RunHooks<'a> {
+    pub preloaded: Option<Vec<u8>>,
     /// Gets the document as the writer gets it, after the filters and the
     /// native steps.
     pub capture: Option<&'a mut Option<Pandoc>>,
@@ -414,7 +423,7 @@ pub(crate) struct RunHooks<'a> {
     pub loss_report: Option<&'a mut Option<weavon::audit::LossReport>>,
     /// Collects all structured diagnostics emitted during conversion (used by
     /// `weavon check`).
-    pub diagnostics: Option<&'a mut Vec<weavon::Diagnostic>>,
+    pub diagnostics: Option<(&'a mut Vec<weavon::Diagnostic>, &'a mut weavon::SourceMap)>,
     /// Optional content-addressed persistent build cache (used by `weavon build`).
     pub persistent_cache: Option<std::sync::Arc<weavon::cache::PersistentCache>>,
     /// Optional composite SHA-256 hash of build-level dependencies (config, CSS,
@@ -425,13 +434,14 @@ pub(crate) struct RunHooks<'a> {
 /// What [`convert`] collects for the caller besides the output.
 #[derive(Default)]
 struct Captures<'a> {
+    preloaded: Option<Vec<u8>>,
     /// Gets the document as the writer gets it.
     doc: Option<&'a mut Option<Pandoc>>,
     /// Gets the loss events of the reader and the document tree, and the
     /// names of the formats. `None` turns the loss analysis off.
     loss: Option<&'a mut LossCapture>,
     shared: Option<&'a mut pipeline::SharedRead>,
-    input_digest: Option<&'a mut Option<Sha256Digest>>,
+    envelope_facts: Option<&'a mut Option<Facts>>,
 }
 
 /// The loss events that [`convert`] finds before the writer runs.
@@ -456,6 +466,7 @@ pub(crate) fn run_with(
     hooks: RunHooks<'_>,
 ) -> Result<()> {
     let RunHooks {
+        preloaded,
         capture,
         post_process,
         output,
@@ -479,7 +490,8 @@ pub(crate) fn run_with(
 
     let mut context = new_context(&settings, &inputs, &data_dir, host);
 
-    let can_stream_json = output.is_none()
+    let can_stream_json = !settings.native.json.enabled()
+        && output.is_none()
         && settings.native.outputs.is_empty()
         && rule.is_none()
         && !settings.native.envelope;
@@ -506,12 +518,13 @@ pub(crate) fn run_with(
     }
     let mut loss = LossCapture::default();
     let mut single = pipeline::SharedRead::single(&context);
-    let mut input_digest = None;
+    let mut envelope_facts = None;
     let captures = Captures {
+        preloaded,
         doc: capture,
         loss: loss_format.map(|_| &mut loss),
         shared: rule.is_some().then_some(&mut single),
-        input_digest: settings.native.envelope.then_some(&mut input_digest),
+        envelope_facts: settings.native.envelope.then_some(&mut envelope_facts),
     };
     let convert = |context: &mut Context| {
         if settings.native.outputs.is_empty() {
@@ -534,7 +547,7 @@ pub(crate) fn run_with(
                 &data_dir,
                 context,
                 process_exits,
-                captures.input_digest,
+                captures.envelope_facts,
             )
         }
     };
@@ -542,6 +555,15 @@ pub(crate) fn run_with(
         Some(rule) => rule.run(&settings, &mut context, convert),
         None => convert(&mut context),
     };
+    if result.is_ok()
+        && settings.native.json.enabled()
+        && context
+            .diagnostics()
+            .iter()
+            .any(|d| d.code == weavon_pdf::SCANNED_PAGE_DIAGNOSTIC_CODE)
+    {
+        return Err(weavon::Error::ocr_pack_missing());
+    }
     if result.is_ok()
         && let Some(format) = loss_format
     {
@@ -551,14 +573,11 @@ pub(crate) fn run_with(
             None => emit_loss_report(&report, format, &settings.native)?,
         }
     }
-    if let Some(slot) = diagnostics {
-        slot.extend(context.diagnostics().iter().cloned());
-    }
     match result {
         Ok(Converted::Streamed) => Ok(()),
         Ok(converted) => {
             let enveloped = if settings.native.envelope {
-                output::envelope(converted, input_digest, &inputs)
+                output::envelope(converted, envelope_facts, &inputs)
             } else {
                 Ok(converted)
             };
@@ -566,21 +585,23 @@ pub(crate) fn run_with(
             let finalized = enveloped.and_then(|converted| {
                 finalize_log_and_warnings(&settings, &context).map(|()| converted)
             });
-            if settings.native.mode.is_native() {
+            if settings.native.mode.is_native() && !settings.native.json.enabled() {
                 native_steps::print_diagnostics(
                     &settings.native,
                     &context,
                     finalized.as_ref().err(),
                 );
-            } else if context.state.verbosity >= Verbosity::Warning {
+            } else if settings.native.mode.is_compat()
+                && context.state.verbosity >= Verbosity::Warning
+            {
                 // Missing glyphs in the embedded PDF engine must never be
                 // silent, even in Pandoc-compat mode.
-                let missing: Vec<_> = context
-                    .diagnostics()
-                    .iter()
-                    .filter(|d| d.code == "W_PDF_GLYPH_MISSING")
-                    .cloned()
-                    .collect();
+                let mut missing = Vec::new();
+                for diagnostic in context.diagnostics() {
+                    if diagnostic.code == "W_PDF_GLYPH_MISSING" {
+                        missing.push(diagnostic.clone());
+                    }
+                }
                 if !missing.is_empty() {
                     let text = weavon::render_terminal(
                         &missing,
@@ -591,6 +612,10 @@ pub(crate) fn run_with(
                 }
             }
             let mut converted = finalized?;
+            if let Some((slot, sources)) = diagnostics {
+                slot.extend(context.diagnostics().iter().cloned());
+                *sources = std::mem::take(context.source_map_mut());
+            }
             if let Some(slot) = output {
                 if let Converted::Bytes(bytes) | Converted::ChunkedHtml(bytes) = converted {
                     *slot = Some(bytes);
@@ -616,12 +641,16 @@ pub(crate) fn run_with(
             .map_err(|error| error.uncaught_io(settings.native.mode))
         }
         Err(error) => {
-            if settings.native.mode.is_native() {
+            if settings.native.mode.is_native() && !settings.native.json.enabled() {
                 native_steps::print_diagnostics(&settings.native, &context, Some(&error));
             }
             Err(error)
         }
     }
+}
+
+fn texts(items: &[String]) -> Vec<weavon::Text> {
+    items.iter().map(|item| item.as_str().into_text()).collect()
 }
 
 fn new_context(
@@ -646,13 +675,10 @@ fn new_context(
     context.limits.max_nesting_depth = crate::CLI_MAX_NESTING_DEPTH;
     context.state.verbosity = settings.verbosity;
     context.state.trace = settings.trace;
-    context.state.input_files = inputs.iter().map(|s| s.as_str().into_text()).collect();
+    context.state.input_files = texts(inputs);
     context.state.output_file = settings.output_file.as_deref().map(Into::into);
     context.state.user_data_dir = Some(data_dir.into_text());
-    context.state.data_dirs = crate::pandoc_data_dirs()
-        .into_iter()
-        .map(Into::into)
-        .collect();
+    context.state.data_dirs = texts(&crate::pandoc_data_dirs());
     context.state.resource_path = settings
         .resource_path
         .iter()
@@ -667,11 +693,12 @@ fn new_context(
     context.set_compat_mode(settings.native.mode);
     // `--diagnostics=json` and `sarif` write each log message in the one
     // document of `native_steps::print_diagnostics`, not as text.
-    if settings.native.mode.is_native()
-        && matches!(
-            settings.native.diagnostics,
-            Some(weavon::DiagnosticFormat::Json | weavon::DiagnosticFormat::Sarif)
-        )
+    if settings.native.json.enabled()
+        || settings.native.mode.is_native()
+            && matches!(
+                settings.native.diagnostics,
+                Some(weavon::DiagnosticFormat::Json | weavon::DiagnosticFormat::Sarif)
+            )
     {
         context.set_show_messages(false);
     }
@@ -771,7 +798,7 @@ fn overwrite_error(flag: &str, file: &str, role: &str) -> Error {
 }
 
 /// Returns `true` when two paths name the same file.
-fn same_file(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -785,7 +812,13 @@ fn same_file(a: &Path, b: &Path) -> bool {
             && a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
 }
 
-fn real_path(path: &Path, resolve_links: bool) -> std::path::PathBuf {
+const MAX_LINKS: u8 = 40;
+
+pub(crate) fn real_path(path: &Path, resolve_links: bool) -> std::path::PathBuf {
+    follow_links(path, &mut if resolve_links { MAX_LINKS } else { 0 })
+}
+
+fn follow_links(path: &Path, links: &mut u8) -> std::path::PathBuf {
     let mut real = std::path::PathBuf::new();
     for part in std::path::absolute(path)
         .unwrap_or_else(|_| path.to_path_buf())
@@ -798,11 +831,15 @@ fn real_path(path: &Path, resolve_links: bool) -> std::path::PathBuf {
             }
             part => {
                 real.push(part);
-                if resolve_links
-                    && matches!(part, std::path::Component::Normal(_))
-                    && let Ok(resolved) = real.canonicalize()
-                {
+                if *links == 0 || !matches!(part, std::path::Component::Normal(_)) {
+                    continue;
+                }
+                if let Ok(resolved) = real.canonicalize() {
                     real = resolved;
+                } else if let Ok(target) = std::fs::read_link(&real) {
+                    *links -= 1;
+                    real.pop();
+                    real = follow_links(&real.join(target), links);
                 }
             }
         }

@@ -1,5 +1,6 @@
 //! The stream filters that hold text (ISO 32000-1, clause 7.4).
 
+use std::cell::Cell;
 use std::io::Read;
 
 use flate2::read::ZlibDecoder;
@@ -23,28 +24,69 @@ impl std::fmt::Display for FilterError {
     }
 }
 
-pub(super) fn decode(name: &str, data: &[u8], limit: u64) -> Result<Vec<u8>, FilterError> {
+/// Replaces `out` with the decoded bytes of `data`. Data that fails also counts
+/// against `left`.
+pub(super) fn decode(
+    name: &str,
+    data: &[u8],
+    limit: u64,
+    left: &Cell<u64>,
+    out: &mut Vec<u8>,
+) -> Result<(), FilterError> {
+    let limit = limit.min(left.get());
+    out.clear();
     let mut out = Output {
-        bytes: Vec::new(),
+        bytes: out,
+        read: 0,
         limit: usize::try_from(limit).unwrap_or(usize::MAX),
     };
-    match name {
-        "FlateDecode" | "Fl" => return inflate(data, limit),
-        "ASCIIHexDecode" | "AHx" => ascii_hex(data, &mut out)?,
-        "ASCII85Decode" | "A85" => ascii85(data, &mut out)?,
-        "RunLengthDecode" | "RL" => run_length(data, &mut out)?,
+    let result = weavon_ast::match_name! { name,
+        "FlateDecode" | "Fl" => inflate(data, &mut out),
+        "ASCIIHexDecode" | "AHx" => {
+            (*out.bytes, _) = ascii_hex(data, out.limit);
+            out.room(0)
+        },
+        "ASCII85Decode" | "A85" => ascii85(data, &mut out),
+        "RunLengthDecode" | "RL" => run_length(data, &mut out),
         other => return Err(FilterError::Unsupported(other.to_owned())),
+    };
+    let read = out.read.max(out.bytes.len() as u64);
+    left.set(left.get().saturating_sub(read));
+    result
+}
+
+/// Reverses PNG row predictors (10..=15) for 8-bit samples (ISO 32000-1, clause 7.4.4.4).
+pub(super) fn unpredict_png(
+    data: &[u8],
+    stride: usize,
+    limit: u64,
+) -> Result<Vec<u8>, FilterError> {
+    if stride == 0 {
+        return Err(FilterError::Corrupt("Predictor"));
     }
-    Ok(out.bytes)
+    let row_bytes = stride
+        .checked_add(1)
+        .ok_or(FilterError::Corrupt("Predictor"))?;
+    if !data.len().is_multiple_of(row_bytes) {
+        return Err(FilterError::Corrupt("Predictor"));
+    }
+    let rows = data.len() / row_bytes;
+    let total = rows.checked_mul(stride).ok_or(FilterError::TooLarge)?;
+    if u64::try_from(total).unwrap_or(u64::MAX) > limit {
+        return Err(FilterError::TooLarge);
+    }
+    weavon_core::shared::png::decode_rows(data, stride).ok_or(FilterError::Corrupt("Predictor"))
 }
 
 /// The decoded bytes of a filter.
-struct Output {
-    bytes: Vec<u8>,
+struct Output<'v> {
+    bytes: &'v mut Vec<u8>,
+    /// The bytes that a filter decoded, also those that it did not keep.
+    read: u64,
     limit: usize,
 }
 
-impl Output {
+impl Output<'_> {
     fn room(&self, count: usize) -> Result<(), FilterError> {
         if self.bytes.len().saturating_add(count) > self.limit {
             return Err(FilterError::TooLarge);
@@ -65,39 +107,68 @@ impl Output {
     }
 }
 
-fn inflate(data: &[u8], limit: u64) -> Result<Vec<u8>, FilterError> {
-    let mut out = Vec::new();
-    ZlibDecoder::new(data)
-        .take(limit.saturating_add(1))
-        .read_to_end(&mut out)
-        .map_err(|_| FilterError::Corrupt("FlateDecode"))?;
-    if u64::try_from(out.len()).unwrap_or(u64::MAX) > limit {
+/// The filter counts the bytes of a larger Flate output first, so the buffer
+/// grows one time only.
+const FIRST_PART: u64 = 1 << 20;
+
+fn inflate(data: &[u8], out: &mut Output<'_>) -> Result<(), FilterError> {
+    let corrupt = |_| FilterError::Corrupt("FlateDecode");
+    let limit = (out.limit as u64).saturating_add(1);
+    let mut first = ZlibDecoder::new(data).take(limit.min(FIRST_PART));
+    first.read_to_end(out.bytes).map_err(corrupt)?;
+    if (out.bytes.len() as u64) < FIRST_PART {
+        return out.room(0);
+    }
+    let mut all = ZlibDecoder::new(data).take(limit);
+    let mut buffer = [0; 1 << 14];
+    loop {
+        match all.read(&mut buffer).map_err(corrupt)? {
+            0 => break,
+            count => out.read += count as u64,
+        }
+    }
+    if out.read >= limit {
         return Err(FilterError::TooLarge);
     }
-    Ok(out)
+    let more = usize::try_from(out.read).unwrap_or(0) - out.bytes.len();
+    out.bytes.reserve(more + 32);
+    let mut rest = first.into_inner();
+    rest.read_to_end(out.bytes).map_err(corrupt)?;
+    Ok(())
 }
 
-fn ascii_hex(data: &[u8], out: &mut Output) -> Result<(), FilterError> {
+/// Hexadecimal strings and ASCIIHexDecode share the end marker and
+/// pad a final single digit with zero (ISO 32000-1, 7.3.4.3 and 7.4.2).
+pub(super) fn ascii_hex(data: &[u8], limit: usize) -> (Vec<u8>, usize) {
+    let mut out = Vec::new();
     let mut high = None;
-    for byte in data.iter().take_while(|&&byte| byte != b'>') {
-        let Some(digit) = char::from(*byte)
-            .to_digit(16)
-            .and_then(|digit| u8::try_from(digit).ok())
-        else {
+    let mut used = 0;
+    for &byte in data {
+        used += 1;
+        if byte == b'>' {
+            break;
+        }
+        let Some(digit) = char::from(byte).to_digit(16) else {
             continue;
         };
+        let digit = digit as u8;
         match high.take() {
-            Some(high) => out.extend(&[high * 16 + digit])?,
+            Some(high) => {
+                out.push(high * 16 + digit);
+                if out.len() > limit {
+                    break;
+                }
+            }
             None => high = Some(digit),
         }
     }
     if let Some(high) = high {
-        out.extend(&[high * 16])?;
+        out.push(high * 16);
     }
-    Ok(())
+    (out, used)
 }
 
-fn ascii85(data: &[u8], out: &mut Output) -> Result<(), FilterError> {
+fn ascii85(data: &[u8], out: &mut Output<'_>) -> Result<(), FilterError> {
     let mut group = [0u8; 5];
     let mut count = 0;
     let mut bytes = data.iter().copied();
@@ -142,7 +213,7 @@ fn ascii85_group(group: &[u8; 5]) -> Result<[u8; 4], FilterError> {
     Ok(value.to_be_bytes())
 }
 
-fn run_length(data: &[u8], out: &mut Output) -> Result<(), FilterError> {
+fn run_length(data: &[u8], out: &mut Output<'_>) -> Result<(), FilterError> {
     let mut index = 0;
     while let Some(&length) = data.get(index) {
         index += 1;

@@ -15,7 +15,7 @@ EXCEL_DIGITS = 15
 FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
 ZIP_TIME = (1980, 1, 1, 0, 0, 0)
 STYLE_TEXT, STYLE_QUOTED = 0, 1
-NOT_XML = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
+NOT_XML = {cp: f"_x{cp:04X}_" for cp in (*range(0x00, 0x09), 0x0B, 0x0C, *range(0x0E, 0x20), 0xFFFE, 0xFFFF)}
 ESCAPE_LIKE = re.compile(r"_(x[0-9A-Fa-f]{4}_)")
 
 Table = list[list[str]]
@@ -38,7 +38,7 @@ def read_csv(path: Path) -> tuple[Table, set[int]]:
 
 def xml_text(value: str) -> str:
     value = ESCAPE_LIKE.sub(r"_x005F_\1", value)
-    return escape(NOT_XML.sub(lambda m: f"_x{ord(m.group()):04X}_", value))
+    return escape(value.translate(NOT_XML))
 
 
 def read_yaml(path: Path) -> tuple[Table, set[int]]:
@@ -172,7 +172,7 @@ def main(argv: list[str] | None = None) -> int:
         if missing:
             raise InputError(f"--text names no column of the header: {', '.join(missing)}")
         text_columns |= {table[0].index(name) for name in args.text}
-        if NOT_XML.search(args.sheet):
+        if any(ord(c) in NOT_XML for c in args.sheet):
             raise InputError("--sheet has a control character")
         write_xlsx(workbook(table, text_columns, args.sheet), args.output)
     except (OSError, UnicodeDecodeError, csv.Error, InputError) as error:

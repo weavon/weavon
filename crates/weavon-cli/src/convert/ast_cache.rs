@@ -201,7 +201,7 @@ pub(super) fn read_cached_document(
     include_deps: &mut Vec<weavon::cache::DepDigest>,
     context: &mut Context,
 ) -> Result<Pandoc> {
-    let raw = read_inputs(inputs, None, context)?;
+    let raw = read_inputs(inputs, context)?;
     let file_meta_json = weavon::ast::json::to_json(&Pandoc {
         meta: file_metadata.clone().unwrap_or_default(),
         blocks: Vec::new(),

@@ -44,13 +44,13 @@ pub(super) struct Lint {
 
 impl Lint {
     pub(super) fn of_check(from: Option<String>, input: String, sandbox: bool) -> Lint {
+        let mut disabled = BTreeSet::new();
+        if sandbox {
+            disabled.insert("W009".to_owned());
+        }
         Lint {
             from,
-            disabled: if sandbox {
-                BTreeSet::from(["W009".to_owned()])
-            } else {
-                BTreeSet::new()
-            },
+            disabled,
             check_files: !sandbox,
             config_path: None,
             no_config: sandbox,
@@ -72,24 +72,24 @@ impl Lint {
         let mut inputs = Vec::new();
         while let Some(arg) = args.next_arg() {
             match arg {
-                Arg::Option(name, value) => weavon::ast::match_name! { name.as_str(),
-                    "-f" | "--from" => from = Some(args.value(&name, value)?),
-                    "--config" => config_path = Some(args.value(&name, value)?),
-                    "--bibliography" => bibliographies.push(args.value(&name, value)?),
+                Arg::Option(name, value) => weavon::ast::match_name! { name,
+                    "-f" | "--from" => from = Some(args.value(name, value)?),
+                    "--config" => config_path = Some(args.value(name, value)?),
+                    "--bibliography" => bibliographies.push(args.value(name, value)?),
                     "--no-config" => {
-                        args.flag(&name, value)?;
+                        args.flag(name, value)?;
                         no_config = true;
                     },
                     "--diagnostics" => {
-                        let value = args.value(&name, value)?;
-                        format = DiagnosticFormat::parse(&value).ok_or_else(|| {
+                        let value = args.text(name, value)?;
+                        format = DiagnosticFormat::parse(value).ok_or_else(|| {
                             crate::opt_err_fmt(format_args!(
                                 "weavon lint: unknown --diagnostics value '{value}'. The values are human, json and sarif."
                             ))
                         })?;
                     },
                     "--disable" => {
-                        let rules = args.value(&name, value)?;
+                        let rules = args.text(name, value)?;
                         for rule in rules
                             .split(',')
                             .map(str::trim)
@@ -105,11 +105,11 @@ impl Lint {
                         }
                     },
                     "--no-check-files" => {
-                        args.flag(&name, value)?;
+                        args.flag(name, value)?;
                         check_files = false;
                     },
-                    "--fail-on" => fail_on = FailOn::parse("lint", &args.value(&name, value)?)?,
-                    _ => return Err(args.unknown(&name)),
+                    "--fail-on" => fail_on = FailOn::parse("lint", args.text(name, value)?)?,
+                    _ => return Err(args.unknown(name)),
                 },
                 Arg::Positional(path) => inputs.push(path),
             }
@@ -130,7 +130,10 @@ impl Lint {
     }
 }
 
-pub(super) fn findings(lint: Lint) -> Result<(Vec<Diagnostic>, SourceMap)> {
+pub(super) fn findings(
+    lint: Lint,
+    snapshot: Option<&[u8]>,
+) -> Result<(Vec<Diagnostic>, SourceMap)> {
     let Lint {
         from,
         mut disabled,
@@ -147,7 +150,7 @@ pub(super) fn findings(lint: Lint) -> Result<(Vec<Diagnostic>, SourceMap)> {
             config: config_path,
             ..Default::default()
         };
-        crate::native::config::load(&native, false, &inputs, None, &mut weavon::NativeHost)?
+        crate::native::config::load(&native, false, &inputs, None, weavon::NativeHost.as_dyn())?
     };
     let rules = project
         .as_ref()
@@ -176,13 +179,20 @@ pub(super) fn findings(lint: Lint) -> Result<(Vec<Diagnostic>, SourceMap)> {
             from: from.clone(),
             ..LoadOptions::default()
         };
-        let bytes = read_bytes(Some(input), &mut context)?;
+        let raw;
+        let bytes = match snapshot {
+            Some(bytes) => bytes,
+            None => {
+                raw = read_bytes(Some(input), &mut context)?;
+                &raw
+            }
+        };
         let file_name = if is_stdin(Some(input)) {
             ""
         } else {
             input.as_str()
         };
-        match load_bytes(&bytes, file_name, &load_options, &mut context) {
+        match load_bytes(bytes, file_name, &load_options, &mut context) {
             Ok(loaded) => {
                 let ids = collect_document_ids(&loaded.doc);
                 prepared.push(PreparedInput::Loaded {
@@ -193,7 +203,7 @@ pub(super) fn findings(lint: Lint) -> Result<(Vec<Diagnostic>, SourceMap)> {
                 });
             }
             Err(err @ weavon::Error::Parse(_)) => {
-                let text = String::from_utf8_lossy(&bytes).into_owned();
+                let text = String::from_utf8_lossy(bytes).into_owned();
                 prepared.push(PreparedInput::ParseError {
                     input: input.clone(),
                     text,
@@ -298,7 +308,7 @@ pub(super) fn findings(lint: Lint) -> Result<(Vec<Diagnostic>, SourceMap)> {
 pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let (format, fail_on, lint) = Lint::parse(arguments)?;
     Report {
-        diagnostics: Some(findings(lint)?),
+        diagnostics: Some(findings(lint, None)?),
         loss: None,
     }
     .write(format, fail_on)
@@ -692,7 +702,7 @@ fn collect_book_chapter_targets(
 /// reads no file and no network resource, so an include, an input or an
 /// image of a chapter from an untrusted `weavon.yaml` stays unread.
 fn sibling_context() -> Context {
-    let mut context = Context::new(Box::new(weavon::PureHost::sandboxed()));
+    let mut context = Context::new(weavon::PureHost::sandboxed().boxed());
     context.set_compat_mode(CompatMode::Native);
     context.limits.max_nesting_depth = crate::CLI_MAX_NESTING_DEPTH;
     context.set_show_messages(false);

@@ -19,15 +19,15 @@ use std::fmt;
 
 pub use font_bridge::FontOutliner;
 pub use pdf::{
-    MAX_PDF_OPS_BYTES, PdfExtGState, PdfTextEmitter, emit_pdf, emit_pdf_with_gstates,
-    emit_pdf_with_gstates_bounded,
+    MAX_PDF_OPS_BYTES, PdfExtGState, PdfPattern, PdfResources, PdfTextEmitter, emit_pdf,
+    emit_pdf_with_resources,
 };
 pub use png::encode_png;
 pub use raster::{GlyphOutliner, Rgba8, render};
 pub use scene::{
     ClipPath, Color, Fill, FillRule, GradientStop, GradientUnits, Item, LineCap, LineJoin,
-    LinearGradient, Paint, PathSeg, RadialGradient, Scene, SpreadMethod, Stroke, TextAnchor,
-    TextChunk, TextItem, TextSpan, Transform, sample_gradient_stops,
+    LinearGradient, Paint, PathSeg, Pattern, RadialGradient, Scene, SpreadMethod, Stroke,
+    TextAnchor, TextChunk, TextItem, TextSpan, Transform, sample_gradient_stops,
 };
 pub use svg::parse_svg;
 
@@ -65,8 +65,8 @@ impl Default for SvgLimits {
 /// rendered by this subset engine.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnsupportedFeature {
-    /// Feature name (for example `"filter"`, `"mask"`, `"pattern"`,
-    /// `"foreignObject"`, `"image"`, or `"@font-face"`).
+    /// Feature name (for example `"filter"`, `"mask"`, `"foreignObject"`,
+    /// `"image"`, or `"@font-face"`).
     pub feature: String,
     /// Human-readable description or source detail.
     pub detail: String,

@@ -419,7 +419,7 @@ impl<'d> Layout<'d, '_> {
         if self.is_hidden_attr("img", attr) {
             return Ok(None);
         }
-        let Some(index) = self.images.load(self.ctx, url)? else {
+        let Some(index) = self.images.load(self.ctx, url, "")? else {
             return Ok(None);
         };
         let (_, content_w) = self.content_box();

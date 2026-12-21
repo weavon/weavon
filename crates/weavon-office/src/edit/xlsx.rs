@@ -91,12 +91,13 @@ pub enum XlsxEdit {
 /// The edit changes only the parts that it must change, and copies each
 /// other archive entry byte for byte. A cell edit in a workbook with
 /// formulas makes a spreadsheet program compute the formulas when it opens
-/// the file. A formula that the edit writes or removes also removes the
-/// calculation chain. A row insert moves each reference of a cell formula
-/// to a moved row, and makes a spreadsheet program compute the formulas when
-/// it opens the file. A row edit refuses other content that names cells by
-/// row, such as a shared formula, a defined name, a table or a chart, and a
-/// row delete refuses each formula.
+/// the file, and removes the stored result of each formula. A formula that
+/// the edit writes or removes also removes the calculation chain. A row
+/// insert moves each reference of a cell formula to a moved row, and makes a
+/// spreadsheet program compute the formulas when it opens the file. A row
+/// edit refuses other content that names cells by row, such as a shared
+/// formula, a defined name, a table or a chart, and a row delete refuses
+/// each formula.
 ///
 /// # Errors
 ///
@@ -172,7 +173,7 @@ fn apply(bytes: &[u8], edit: &XlsxEdit, options: &EditOptions) -> EditResult<Edi
             let located = session.locator(area.part(&sheet.name)?)?;
             let written = cell_text::apply(&mut session, &book, &sheet, area, find, replace, *all)
                 .map_err(|error| error.at(located))?;
-            book::recalculate(&mut session, &book, false)?;
+            book::values_changed(&mut session, &book, false)?;
             return session.finish(read_without_tables, bytes, |output, limits| {
                 check_cells(output, limits, &[written])
             });
@@ -227,7 +228,7 @@ fn fill(
     }
     if !written.is_empty() {
         let formulas = written.iter().any(|cells| cells.formulas);
-        book::recalculate(&mut session, &book, formulas)?;
+        book::values_changed(&mut session, &book, formulas)?;
     }
     session.finish(read_without_tables, bytes, |output, limits| {
         check_cells(output, limits, &written)
@@ -292,7 +293,7 @@ fn set_cells(
         }
     }
     let written = write_cells(session, book, sheet, &writes)?;
-    book::recalculate(session, book, written.formulas)?;
+    book::values_changed(session, book, written.formulas)?;
     let grid_text = |pick: fn(&CellChange) -> &Shown| {
         let lines: Vec<String> = written
             .cells

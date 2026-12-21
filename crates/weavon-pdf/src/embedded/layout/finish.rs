@@ -87,16 +87,16 @@ impl<'d> Layout<'d, '_> {
         Ok(())
     }
 
+    pub(super) fn defer(&mut self, diagnostic: Diagnostic) {
+        self.pending_diagnostics.push((diagnostic, None));
+    }
+
     /// Gives the deferred pass diagnostics and raw HTML warnings.
     /// Font missing-glyph and complex-script diagnostics are reported by the
     /// caller after watermark/Bates stamps have also shaped their text.
     pub(super) fn report(&mut self) {
-        let mut nodes = std::mem::take(&mut self.pending_nodes);
-        for (index, diagnostic) in std::mem::take(&mut self.pending_diagnostics)
-            .into_iter()
-            .enumerate()
-        {
-            match nodes.remove(&index) {
+        for (diagnostic, node) in std::mem::take(&mut self.pending_diagnostics) {
+            match node {
                 Some(node) => self.ctx.emit_node_diagnostic(diagnostic, node),
                 None => self.ctx.emit_diagnostic(diagnostic),
             }
@@ -517,17 +517,19 @@ impl<'d> Layout<'d, '_> {
                 self.ctx.check_deadline()?;
                 let mut ops = String::new();
                 let budget = self.output_limit.saturating_sub(total_bytes);
+                let mut text = SvgText {
+                    fonts: &mut self.ts.fonts,
+                    pattern: false,
+                };
                 let emitted = parse_svg(data, limits).ok().and_then(|(scene, _)| {
-                    emit_pdf_with_gstates_bounded(
-                        &scene,
-                        &mut ops,
-                        Some(&mut SvgText(&mut self.ts.fonts)),
-                        budget,
-                    )
-                    .ok()
-                    .map(|gstates| (scene.width, scene.height, gstates))
+                    emit_pdf_with_resources(&scene, &mut ops, Some(&mut text), budget)
+                        .ok()
+                        .map(|resources| (scene.width, scene.height, resources))
                 });
-                let (width, height, gstates) = match emitted {
+                if emitted.is_some() && text.pattern {
+                    self.ctx.emit_diagnostic(pattern_text_warning(source));
+                }
+                let (width, height, resources) = match emitted {
                     Some(emitted) => emitted,
                     None => {
                         total_bytes += budget.min(MAX_PDF_OPS_BYTES);
@@ -539,15 +541,20 @@ impl<'d> Layout<'d, '_> {
                             .with_help("Simplify the SVG image, or convert it to PNG."),
                         );
                         ops.push_str("q 0.5 G 0.01 w 0.01 0.01 0.98 0.98 re S 0.01 0.01 m 0.99 0.99 l 0.01 0.99 m 0.99 0.01 l S Q\n");
-                        (1.0, 1.0, Vec::new())
+                        (1.0, 1.0, PdfResources::default())
                     }
                 };
-                total_bytes = total_bytes.saturating_add(ops.len());
+                total_bytes = resources
+                    .patterns
+                    .iter()
+                    .fold(total_bytes.saturating_add(ops.len()), |total, p| {
+                        total.saturating_add(p.content.len())
+                    });
                 image.form = Some(Form::Vector {
                     ops,
                     width,
                     height,
-                    gstates,
+                    resources,
                 });
             }
         }

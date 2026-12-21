@@ -3,8 +3,8 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
 
 use crate::schema::{
-    NumberFormat, Object, array, budget_error, charge, decoding, encode, invalid, metadata, object,
-    text, validate_text,
+    Fault, NumberFormat, Object, array, budget_error, charge, decoding, encode, integer, invalid,
+    is_text, metadata, object, text,
 };
 use weavon_archive::media::{
     base64_decode_lenient, decode_percent_bytes, extension_for_mime, sha1_hex,
@@ -18,37 +18,33 @@ use weavon_core::{
     Context, Extension, FormatId, IpynbOutput, MediaItem, ReaderOptions, Result, Sources,
 };
 
-fn required<'a>(map: &Object<'a>, key: &str) -> Result<JsonValue<'a>> {
-    map.get(key).copied().ok_or_else(invalid)
+type Decoded<T> = std::result::Result<T, Fault>;
+
+fn required<'a, T>(
+    map: &Object<'a>,
+    key: &'static str,
+    decode: impl FnOnce(JsonValue<'a>) -> Option<T>,
+) -> Decoded<T> {
+    map.get(key)
+        .copied()
+        .and_then(decode)
+        .ok_or(Fault::Field(key))
 }
 
-fn optional<'a>(map: &Object<'a>, key: &str) -> Option<JsonValue<'a>> {
+fn optional<'a, T>(
+    map: &Object<'a>,
+    key: &'static str,
+    decode: impl FnOnce(JsonValue<'a>) -> Option<T>,
+) -> Decoded<Option<T>> {
     map.get(key)
         .copied()
         .filter(|value| value.kind() != JsonKind::Null)
-}
-
-fn optional_object<'a>(map: &Object<'a>, key: &str) -> Result<Object<'a>> {
-    optional(map, key)
-        .map(object)
+        .map(|value| decode(value).ok_or(Fault::Field(key)))
         .transpose()
-        .map(Option::unwrap_or_default)
 }
 
-fn as_string(value: JsonValue<'_>) -> Result<&str> {
-    value.as_str().ok_or_else(invalid)
-}
-
-fn string<'a>(map: &Object<'a>, key: &str) -> Result<&'a str> {
-    as_string(required(map, key)?)
-}
-
-fn integer(value: JsonValue<'_>) -> Result<i64> {
-    crate::schema::integer(value).ok_or_else(invalid)
-}
-
-fn optional_count(map: &Object<'_>, key: &str) -> Result<Option<i64>> {
-    optional(map, key).map(integer).transpose()
+fn string(value: JsonValue<'_>) -> Option<&str> {
+    value.as_str()
 }
 
 pub(crate) fn read(
@@ -64,6 +60,8 @@ pub(crate) fn read(
     if size > context.limits.max_input_size {
         return Err(budget_error());
     }
+    let native = context.compat_mode().is_native();
+    let explain = |fault: Fault| fault.explain("The notebook", native);
     let mut source = sources.concat();
     source.push('\n');
     let tape = parse_value(&source, context.limits.max_nesting_depth).map_err(|error| {
@@ -72,22 +70,28 @@ pub(crate) fn read(
         } else {
             let message = error.to_string();
             if message == "Trailing garbage" {
-                invalid()
+                if native {
+                    decoding("The notebook has text after its JSON value")
+                } else {
+                    invalid()
+                }
             } else {
                 decoding(&message)
             }
         }
     })?;
     let root = tape.root();
-    let root = object(root).map_err(|_| {
+    let root = object(root).ok_or_else(|| {
         decoding(&weavon_ast::join_text!(
             "Error in $: parsing Notebook failed, expected Object, but encountered ",
             root.type_name()
         ))
     })?;
-    let version = optional(&root, "nbformat")
+    let version = root
+        .get("nbformat")
+        .filter(|value| value.kind() != JsonKind::Null)
         .map(|value| {
-            integer(value).map_err(|_| match value.kind() {
+            integer(*value).ok_or_else(|| match value.kind() {
                 JsonKind::Number(source) => decoding(&weavon_ast::join_text!("Error in $.nbformat: parsing Int failed, value is either floating or will cause over or underflow ", source)),
                 _ => decoding(&weavon_ast::join_text!("Error in $.nbformat: parsing Int failed, expected Number, but encountered ", value.type_name())),
             })
@@ -95,10 +99,21 @@ pub(crate) fn read(
         .transpose()?
         .unwrap_or_default();
     if version > 4 {
-        return Err(invalid());
+        return Err(if native {
+            decoding(&weavon_ast::join_text!(
+                "Weavon reads nbformat 4 and earlier, and the notebook has nbformat ",
+                version
+            ))
+        } else {
+            invalid()
+        });
     }
-    let minor = optional_count(&root, "nbformat_minor")?.unwrap_or_default();
-    let fields = optional_object(&root, "metadata")?;
+    let minor = optional(&root, "nbformat_minor", integer)
+        .map_err(explain)?
+        .unwrap_or_default();
+    let fields = optional(&root, "metadata", object)
+        .map_err(explain)?
+        .unwrap_or_default();
     let mut notebook = Notebook {
         options,
         budget: usize::try_from(
@@ -117,14 +132,17 @@ pub(crate) fn read(
         .and_then(|value| value.as_str())
         .unwrap_or("python");
     let cells = if version == 4 {
-        array(required(&root, "cells")?)?.collect::<Vec<_>>()
+        required(&root, "cells", array)
+            .map_err(explain)?
+            .collect::<Vec<_>>()
     } else {
-        let worksheets = root
-            .get("worksheets")
-            .ok_or_else(|| decoding("Error in $: key \"worksheets\" not found"))?;
+        if root.get("worksheets").is_none() {
+            return Err(decoding("Error in $: key \"worksheets\" not found"));
+        }
         let mut cells = Vec::new();
-        for sheet in array(*worksheets)? {
-            cells.extend(array(required(&object(sheet)?, "cells")?)?);
+        for sheet in required(&root, "worksheets", array).map_err(explain)? {
+            let sheet = object(sheet).ok_or_else(|| explain(Fault::Field("worksheets")))?;
+            cells.extend(required(&sheet, "cells", array).map_err(explain)?);
         }
         cells
     };
@@ -141,8 +159,12 @@ pub(crate) fn read(
         MetaValue::MetaString(minor.to_string().into_text()),
     );
     let mut blocks = Vec::with_capacity(cells.len());
-    for cell in cells {
-        blocks.push(notebook.cell(&object(cell)?, language, version < 4)?);
+    for (number, cell) in (1_usize..).zip(cells) {
+        let block = object(cell)
+            .ok_or(Fault::CellNotObject)
+            .and_then(|cell| notebook.cell(&cell, language, version < 4))
+            .map_err(|fault| fault.explain(&weavon_ast::join_text!("Cell ", number), native))?;
+        blocks.push(block);
     }
     let mut doc_meta = std::collections::BTreeMap::new();
     doc_meta.insert("jupyter".into_text(), MetaValue::MetaMap(meta));
@@ -173,29 +195,26 @@ impl Notebook<'_> {
         Ok(out)
     }
 
-    fn cell(&mut self, cell: &Object<'_>, language: &str, legacy: bool) -> Result<Block> {
-        let kind = string(cell, "cell_type")?;
-        let id = optional(cell, "id")
-            .map(as_string)
-            .transpose()?
-            .unwrap_or_default();
+    fn cell(&mut self, cell: &Object<'_>, language: &str, legacy: bool) -> Decoded<Block> {
+        let kind = required(cell, "cell_type", string)?;
+        let id = optional(cell, "id", string)?.unwrap_or_default();
         let metadata = if legacy {
-            optional_object(cell, "metadata")?
+            optional(cell, "metadata", object)?.unwrap_or_default()
         } else {
-            object(required(cell, "metadata")?)?
+            required(cell, "metadata", object)?
         };
         let mut attr = Attr::new(id, vec!["cell".into_text(), kind.into_text()], Vec::new());
         let blocks = match kind {
             "markdown" if self.options.extensions.contains(Extension::RawMarkdown) => {
                 vec![Block::raw_block(
                     Format("markdown".into_text()),
-                    text(required(cell, "source")?)?.into_text(),
+                    required(cell, "source", text)?.into_text(),
                 )]
             }
             "markdown" | "heading" if kind == "markdown" || legacy => {
-                let mut source = text(required(cell, "source")?)?;
+                let mut source = required(cell, "source", text)?;
                 if kind == "heading" {
-                    let level = integer(required(cell, "level")?)?.clamp(1, 6) as usize;
+                    let level = required(cell, "level", integer)?.clamp(1, 6) as usize;
                     source = format!("{} {source}", "#".repeat(level));
                     *attr.classes.at_mut(1) = "markdown".into_text();
                 }
@@ -203,8 +222,8 @@ impl Notebook<'_> {
                 options.standalone = false;
                 let mut blocks =
                     weavon_markdown::read_markdown(&source, "", &options, self.context)?.blocks;
-                let attachments = optional_object(cell, "attachments")?;
-                let mut media: Result<()> = Ok(());
+                let attachments = optional(cell, "attachments", object)?.unwrap_or_default();
+                let mut media: Decoded<()> = Ok(());
                 let native = self.context.compat_mode().is_native();
                 let mut resolved = HashMap::<String, Text>::new();
                 walk_inlines_mut(&mut blocks, |inline| {
@@ -228,12 +247,15 @@ impl Notebook<'_> {
                             })
                         {
                             media = (|| {
-                                if let Some((mime, bytes)) = object(*bundle)?.into_iter().next() {
+                                let invalid = || Fault::Field("attachments");
+                                let bundle = object(*bundle).ok_or_else(invalid)?;
+                                if let Some((mime, bytes)) = bundle.into_iter().next() {
+                                    let content = text(bytes).ok_or_else(invalid)?;
                                     let content_path = native
                                         && (attr.id.is_empty()
                                             || self.context.media.get(path.as_str()).is_some());
                                     let target = (!content_path).then_some(path.as_str());
-                                    path = self.media(mime, bytes, target)?.into_text();
+                                    path = self.media(mime, content, target)?.into_text();
                                 }
                                 Ok(())
                             })();
@@ -246,29 +268,32 @@ impl Notebook<'_> {
                 blocks
             }
             "code" => {
-                let source = text(required(cell, if legacy { "input" } else { "source" })?)?;
-                if let Some(count) = optional_count(
+                let source = required(cell, if legacy { "input" } else { "source" }, text)?;
+                if let Some(count) = optional(
                     cell,
                     if legacy {
                         "prompt_number"
                     } else {
                         "execution_count"
                     },
+                    integer,
                 )? {
                     attr.attributes
                         .push(("execution_count".into_text(), count.to_string().into_text()));
                 }
-                if legacy && let Some(raw) = cell.get("language") {
+                if legacy && cell.get("language").is_some() {
+                    let language = required(cell, "language", string)?;
                     attr.attributes
-                        .push(("language".into_text(), as_string(*raw)?.into_text()));
+                        .push(("language".into_text(), language.into_text()));
                 }
                 let code = Block::code_block(
                     Attr::new("", vec![language.into_text()], vec![]),
                     source.into_text(),
                 );
                 let mut blocks = vec![code];
-                for output in array(required(cell, "outputs")?)? {
-                    blocks.push(self.output(&object(output)?, legacy)?);
+                for output in required(cell, "outputs", array)? {
+                    let output = object(output).ok_or(Fault::Field("outputs"))?;
+                    blocks.push(self.output(&output, legacy)?);
                 }
                 blocks
             }
@@ -279,17 +304,17 @@ impl Notebook<'_> {
                     .unwrap_or("ipynb");
                 vec![Block::raw_block(
                     Format(raw_format(mime).unwrap_or(mime).into_text()),
-                    text(required(cell, "source")?)?.into_text(),
+                    required(cell, "source", text)?.into_text(),
                 )]
             }
-            _ => return Err(invalid()),
+            _ => return Err(Fault::Field("cell_type")),
         };
         attr.attributes.extend(self.attrs(metadata, true)?);
         Ok(Block::div(attr, blocks))
     }
 
-    fn output(&mut self, output: &Object<'_>, legacy: bool) -> Result<Block> {
-        let kind = string(output, "output_type")?;
+    fn output(&mut self, output: &Object<'_>, legacy: bool) -> Decoded<Block> {
+        let kind = required(output, "output_type", string)?;
         let kind = match (legacy, kind) {
             (true, "pyout") => "execute_result",
             (true, "pyerr") => "error",
@@ -303,16 +328,16 @@ impl Notebook<'_> {
             "stream" | "error" => {
                 let text = if kind == "stream" {
                     attr.classes
-                        .push(string(output, if legacy { "stream" } else { "name" })?.into_text());
-                    text(required(output, "text")?)?
+                        .push(required(output, if legacy { "stream" } else { "name" }, string)?.into_text());
+                    required(output, "text", text)?
                 } else {
                     for key in ["ename", "evalue"] {
                         attr.attributes
-                            .push((key.into_text(), string(output, key)?.into_text()));
+                            .push((key.into_text(), required(output, key, string)?.into_text()));
                     }
                     let mut trace = String::new();
-                    for line in array(required(output, "traceback")?)? {
-                        trace.push_str(as_string(line)?);
+                    for line in required(output, "traceback", array)? {
+                        trace.push_str(line.as_str().ok_or(Fault::Field("traceback"))?);
                         trace.push('\n');
                     }
                     trace
@@ -332,28 +357,25 @@ impl Notebook<'_> {
             },
             "execute_result" | "display_data" => {
                 if kind == "execute_result" {
-                    let count = required(
-                        output,
-                        if legacy {
-                            "prompt_number"
-                        } else {
-                            "execution_count"
-                        },
-                    )?;
+                    let key = if legacy {
+                        "prompt_number"
+                    } else {
+                        "execution_count"
+                    };
                     let count = if !legacy
                         && self.context.compat_mode().is_native()
-                        && count.kind() == JsonKind::Null
+                        && (output.get(key)).is_some_and(|count| count.kind() == JsonKind::Null)
                     {
                         "null".into_text()
                     } else {
-                        integer(count)?.to_string().into_text()
+                        required(output, key, integer)?.to_string().into_text()
                     };
                     attr.attributes.push(("execution_count".into_text(), count));
                 }
                 let metadata = if legacy {
-                    optional_object(output, "metadata")?
+                    optional(output, "metadata", object)?.unwrap_or_default()
                 } else {
-                    object(required(output, "metadata")?)?
+                    required(output, "metadata", object)?
                 };
                 let mut data = if legacy {
                     [
@@ -369,11 +391,12 @@ impl Notebook<'_> {
                     .filter_map(|(key, mime)| output.get(key).map(|raw| (mime, *raw)))
                     .collect()
                 } else {
-                    object(required(output, "data")?)?
+                    required(output, "data", object)?
                 };
+                let wrong_data = || Fault::Field("data");
                 for (mime, value) in &data {
-                    if !is_json(mime) {
-                        validate_text(*value)?;
+                    if !is_json(mime) && !is_text(*value) {
+                        return Err(wrong_data());
                     }
                 }
                 if none {
@@ -409,22 +432,27 @@ impl Notebook<'_> {
                 let mut blocks = Vec::new();
                 for (mime, raw) in data {
                     let block = if mime == "application/pdf" || mime.starts_with("image/") {
-                        let path = self.media(mime, raw, None)?;
-                        let image_attr = self.attrs(optional_object(&metadata, mime)?, false)?;
+                        let path = self.media(mime, text(raw).ok_or_else(wrong_data)?, None)?;
+                        let image_attr = (metadata.get(mime).copied())
+                            .filter(|value| value.kind() != JsonKind::Null)
+                            .map(|value| object(value).ok_or(Fault::Field("metadata")))
+                            .transpose()?
+                            .unwrap_or_default();
+                        let image_attr = self.attrs(image_attr, false)?;
                         Block::Para(vec![Inline::image(
                             Attr::new("", vec![], image_attr),
                             vec![],
                             Target::new(path, ""),
                         )])
                     } else if let Some(format) = raw_format(mime) {
-                        Block::raw_block(Format(format.into_text()), text(raw)?.into_text())
+                        Block::raw_block(Format(format.into_text()), text(raw).ok_or_else(wrong_data)?.into_text())
                     } else if is_json(mime) {
                         Block::code_block(
                             Attr::new("", vec!["json".into_text()], vec![]),
                             encode(raw, NumberFormat::Compact, &mut self.budget)?.into_text(),
                         )
                     } else if mime == "text/plain" {
-                        Block::code_block(Attr::default(), text(raw)?.into_text())
+                        Block::code_block(Attr::default(), text(raw).ok_or_else(wrong_data)?.into_text())
                     } else {
                         continue;
                     };
@@ -432,13 +460,12 @@ impl Notebook<'_> {
                 }
                 blocks
             },
-            _ => return Err(invalid()),
+            _ => return Err(Fault::Field("output_type")),
         };
         Ok(Block::div(attr, blocks))
     }
 
-    fn media(&mut self, mime: &str, raw: JsonValue<'_>, path: Option<&str>) -> Result<String> {
-        let text = text(raw)?;
+    fn media(&mut self, mime: &str, text: String, path: Option<&str>) -> Result<String> {
         let limit = usize::try_from(self.context.limits.max_resource_size)
             .unwrap_or(usize::MAX)
             .min(self.budget);

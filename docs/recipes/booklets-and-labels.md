@@ -2,7 +2,7 @@
 
 Use [booklets_and_labels.py](../../tools/recipes/booklets_and_labels.py) to arrange short text items on A4 sheets.
 The script uses the default Weavon PDF writer and checks the page count with `weavon pdf info`.
-It needs no `pdf-edit` build. It lays out text before conversion.
+It needs no `weavon pdf` edit command. It lays out text before conversion.
 
 ## Prepare the items
 

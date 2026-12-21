@@ -1,5 +1,6 @@
 use super::*;
 use weavon_ast::slicing::CellExt as _;
+use weavon_core::shared::PushCold as _;
 
 /// Line byte-presence flags computed once in a single SWAR pass.
 /// Each bit is a conservative superset: if cleared, the corresponding byte(s)
@@ -509,7 +510,7 @@ pub fn expand_tabs(line: &str, tab_stop: usize) -> Text {
             out.extend(std::iter::repeat_n(' ', n));
             col += n;
         } else {
-            out.push(c);
+            out.push_cold(c);
             col += 1;
         }
     }

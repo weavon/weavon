@@ -95,6 +95,18 @@ impl OfficeShadow {
         }
     }
 
+    /// Keeps `bytes`, the source archive, for a byte-for-byte round trip
+    /// when each entry name of the package is relative. A package with
+    /// another name gets a new archive, which refuses that name.
+    pub fn keep_archive(&mut self, bytes: &[u8]) {
+        let relative = self
+            .package
+            .entries
+            .keys()
+            .all(|name| crate::is_relative_entry_name(name.as_bytes()));
+        self.archive = relative.then(|| Arc::from(bytes));
+    }
+
     /// Records the original XML string for a parsed top-level `block`.
     pub fn record_block(&mut self, block: &Block, xml: impl Into<Arc<str>>) {
         let hash = hash_block(block);

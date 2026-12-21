@@ -73,17 +73,17 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let mut template = None;
     while let Some(arg) = args.next_arg() {
         match arg {
-            Arg::Option(name, value) if name == "--dir" => {
-                dir = Some(PathBuf::from(args.value(&name, value)?));
+            Arg::Option(name @ "--dir", value) => {
+                dir = Some(PathBuf::from(args.text(name, value)?));
             }
-            Arg::Option(name, value) if name == "--force" => {
-                args.flag(&name, value)?;
+            Arg::Option(name @ "--force", value) => {
+                args.flag(name, value)?;
                 force = true;
             }
-            Arg::Option(name, value) if name == "--template" || name == "-t" => {
-                template = Some(args.value(&name, value)?);
+            Arg::Option(name @ ("--template" | "-t"), value) => {
+                template = Some(args.value(name, value)?);
             }
-            Arg::Option(name, _) => return Err(args.unknown(&name)),
+            Arg::Option(name, _) => return Err(args.unknown(name)),
             Arg::Positional(path) => return Err(args.extra(&path)),
         }
     }

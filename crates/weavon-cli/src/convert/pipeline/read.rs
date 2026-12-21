@@ -9,10 +9,10 @@ pub(super) struct ReadRequest<'r> {
     pub(super) reader_options: &'r ReaderOptions,
     pub(super) setup: &'r mut WriterSetup,
     pub(super) clipped_page: Option<clipper::ClippedPage>,
-    pub(super) stdin_bytes: Option<Vec<u8>>,
+    pub(super) preloaded: Option<RawInput>,
     pub(super) apply_east_asian: bool,
     pub(super) json_passthrough: bool,
-    pub(super) input_digest: Option<&'r mut Option<Sha256Digest>>,
+    pub(super) envelope_facts: Option<&'r mut Option<Facts>>,
 }
 
 /// The result of the reader phase.
@@ -79,10 +79,10 @@ pub(super) fn read_document(
         reader_options,
         setup,
         clipped_page,
-        stdin_bytes,
+        preloaded,
         apply_east_asian,
         json_passthrough,
-        input_digest,
+        envelope_facts,
     } = request;
     let WriterSetup {
         writer,
@@ -93,9 +93,8 @@ pub(super) fn read_document(
     let mut office_events = Vec::new();
     let mut cached = CachedSteps::default();
     let doc = if let Some(page) = clipped_page {
-        if let Some(slot) = input_digest {
-            *slot = Some(Sha256Digest::of(&page.bytes));
-        }
+        let facts =
+            envelope_facts.map(|slot| slot.insert(Facts::of_input(&page.bytes, &page.final_url)));
         read_sandbox_named_files(settings, context)?;
         load_translations(
             reader_language(settings).as_deref(),
@@ -111,18 +110,22 @@ pub(super) fn read_document(
                 bytes: page.bytes,
                 content_type: page.content_type,
             }];
-            reader.read(&from_spec.name, settings, raw, reader_options, context)?
+            read_scanned(reader, job, format, raw, reader_options, facts, context)?
         };
         if apply_east_asian {
             remove_east_asian_line_breaks(&mut parsed);
         }
         parsed
+    } else if let (Some(plugin), None, None) =
+        (reader.plugin_for_files(inputs), &preloaded, &envelope_facts)
+    {
+        plugin::read_files_with_plugin(plugin, inputs, settings, context)?
     } else if let Some(pc) = active_cache.filter(|_| {
-        stdin_bytes.is_none()
+        preloaded.is_none()
             && reader.is_builtin()
             && !needs_source_layout
             && !inputs.iter().any(|p| is_http_url(p))
-            && input_digest.is_none()
+            && envelope_facts.is_none()
             && reader_options.password.as_bytes().is_empty()
     }) {
         read_cached_document(
@@ -142,13 +145,15 @@ pub(super) fn read_document(
             context,
         )?
     } else {
-        let raw = read_inputs(inputs, stdin_bytes, context)?;
-        if let Some(slot) = input_digest {
-            let mut hasher = weavon::shared::Sha256Hasher::new();
+        let raw = match preloaded {
+            Some(input) => vec![input],
+            None => read_inputs(inputs, context)?,
+        };
+        let mut facts = envelope_facts.map(|slot| slot.insert(Facts::new()));
+        if let Some(facts) = &mut facts {
             for item in &raw {
-                hasher.update(&item.bytes);
+                facts.add_input(&item.bytes, &item.name);
             }
-            *slot = Some(Sha256Digest::from_bytes(hasher.finish()));
         }
         if needs_source_layout
             && mode.is_native()
@@ -217,7 +222,7 @@ pub(super) fn read_document(
             }
         }
         // The reader takes the input bytes, so they are freed before the writer runs.
-        let mut parsed = reader.read(&from_spec.name, settings, raw, reader_options, context)?;
+        let mut parsed = read_scanned(reader, job, format, raw, reader_options, facts, context)?;
         if apply_east_asian {
             remove_east_asian_line_breaks(&mut parsed);
         }
@@ -243,12 +248,31 @@ pub(super) fn read_document(
     }))
 }
 
+fn read_scanned(
+    reader: &mut InputReader,
+    job: &Job<'_>,
+    format: &FormatPlan<'_>,
+    mut raw: Vec<RawInput>,
+    options: &ReaderOptions,
+    facts: Option<&mut Facts>,
+    context: &mut Context,
+) -> Result<Pandoc> {
+    let mut doc = Pandoc::default();
+    scan_reads(facts, context, &mut |context| {
+        let raw = std::mem::take(&mut raw);
+        doc = reader.read(&format.from_spec.name, job.settings, raw, options, context)?;
+        Ok(())
+    })?;
+    Ok(doc)
+}
+
 pub(super) fn resolve_document(
     job: &Job<'_>,
     doc: &mut Pandoc,
     cached: &CachedSteps,
     file_metadata: &mut Option<weavon::ast::Meta>,
     reader_options: &ReaderOptions,
+    facts: Option<&mut Facts>,
     context: &mut Context,
 ) -> Result<()> {
     let Job {
@@ -263,7 +287,9 @@ pub(super) fn resolve_document(
         }
     }
     if native && !cached.expanded_include {
-        native_steps::include(doc, inputs, reader_options, settings, context)?;
+        scan_reads(facts, context, &mut |context| {
+            native_steps::include(doc, inputs, reader_options, settings, context)
+        })?;
     }
     Ok(())
 }
@@ -274,6 +300,7 @@ pub(super) fn expand_document(
     doc: &mut Pandoc,
     include_deps: &[weavon::cache::DepDigest],
     reader_options: &ReaderOptions,
+    facts: Option<&mut Facts>,
     context: &mut Context,
 ) -> Result<()> {
     let Job {
@@ -299,6 +326,7 @@ pub(super) fn expand_document(
             active_cache,
             build_dep_hash,
             include_deps,
+            facts,
             context,
         )?;
     }

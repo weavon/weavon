@@ -272,17 +272,23 @@ export declare function convertWithLog(
   options: ConvertOptions & { cancelToken?: CancelToken; progress?: (event: ProgressEvent) => void },
 ): ConvertWithLogResult<string | Buffer>;
 /**
- * The options that stop an async call. A stopped call rejects with the code
- * `ResultCode.CANCELLED`. With `cancelToken` or `signal`, the call runs the
- * WebAssembly module in a worker thread, and a cancel stops the worker. The
- * exception is `convertAsync` on the native addon, which runs on the libuv
- * thread pool. With neither option, the call runs on the calling thread.
+ * The options that stop an async call. A cancelled call rejects with the code
+ * `ResultCode.CANCELLED`, and a call that passes `timeoutMs` rejects with
+ * `ResultCode.TIMEOUT`. With `cancelToken`, `signal` or `timeoutMs`, the call
+ * runs the WebAssembly module in a worker thread, and a stop ends the worker.
+ * The exception is `convertAsync` on the native addon, which runs on the libuv
+ * thread pool. With none of these options, the call runs on the calling thread.
  */
 export interface StopOptions {
   /** A token whose `cancel()` stops the call. */
   cancelToken?: CancelToken;
   /** A signal whose abort stops the call. */
   signal?: AbortSignal;
+  /**
+   * The time limit of the call in milliseconds, a whole number from 1 to
+   * 2147483647. Only the async calls accept it.
+   */
+  timeoutMs?: number;
 }
 
 /**
@@ -322,13 +328,15 @@ export type ExtractCallOptions = Omit<ExtractOptions, "input" | "inputBase64"> &
 
 /**
  * Returns the format, the metadata keys, the outline and the address of each
- * top-level block. An address is `SOURCE#bN`, where `N` counts the top-level
- * blocks from 1. `source` sets SOURCE, and its default is `-`. The document
- * calls run on the WebAssembly module, also when the native addon is loaded.
+ * top-level block, for example `notes.md#b2`, `report.pdf#p14/b3` or
+ * `book.xlsx#Summary/A1:C4`. A heading with a number that no other heading
+ * has also has `section`, for example `notes.md#h4.2`. `source` sets SOURCE,
+ * and its default is `-`. The document calls run on the WebAssembly module,
+ * also when the native addon is loaded.
  */
 export declare function inspect(input: string | BinaryInput, options?: DocumentCallOptions): InspectResult;
 export declare function inspect(options: DocumentOptions & StopOptions): InspectResult;
-/** Returns the text of the document, or of the block at `address`, with at most `tokens` tokens. */
+/** Returns the text of the document, or of the part at `address`, with at most `tokens` tokens. */
 export declare function extract(input: string | BinaryInput, options?: ExtractCallOptions): ExtractResult;
 export declare function extract(options: ExtractOptions & StopOptions): ExtractResult;
 /** Checks a document and returns each finding with the address of its block. */
@@ -401,7 +409,7 @@ export declare class WeavonClient {
   lint(options: LintOptions & { cancelToken?: CancelToken }): LintFinding[];
   /** Returns the format, the outline and the address of each top-level block. */
   inspect(options: DocumentOptions & { cancelToken?: CancelToken }): InspectResult;
-  /** Returns the text of the document, or of the block at `address`. */
+  /** Returns the text of the document, or of the part at `address`. */
   extract(options: ExtractOptions & { cancelToken?: CancelToken }): ExtractResult;
   /** Checks a document and returns each finding with the address of its block. */
   check(options: DocumentOptions & { cancelToken?: CancelToken }): CheckResult;

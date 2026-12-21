@@ -192,10 +192,9 @@ impl weavon::Host for SandboxHost {
         true
     }
 
-    /// Reads a named file of each kind, also `/dev/stdin` or a pipe, as Pandoc does.
+    /// Reads a named file, also `/dev/stdin` or a pipe with a writer, as Pandoc does.
     fn read_file(&mut self, path: &str) -> std::io::Result<Vec<u8>> {
-        self.check_read(path)?;
-        std::fs::read(path)
+        self.read_file_limited(path, usize::MAX)
     }
 
     fn read_file_limited(&mut self, path: &str, max_bytes: usize) -> std::io::Result<Vec<u8>> {
@@ -212,6 +211,22 @@ impl weavon::Host for SandboxHost {
     ) -> std::io::Result<Vec<u8>> {
         self.check_read(path)?;
         read_regular_file_nofollow(path, max_bytes)
+    }
+
+    fn open_regular_file(
+        &mut self,
+        path: &str,
+        max_bytes: u64,
+    ) -> std::io::Result<Box<dyn weavon::byte_source::ByteSource>> {
+        self.check_read(path)?;
+        let source = weavon::byte_source::FileByteSource::open(Path::new(path))?;
+        if weavon::byte_source::ByteSource::len(&source) > max_bytes {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::FileTooLarge,
+                format!("{path}: file is larger than {max_bytes} bytes"),
+            ));
+        }
+        Ok(Box::new(source))
     }
 
     /// Reads a font file that the caller names, or a font pack of the user
@@ -464,7 +479,38 @@ fn read_regular_file_nofollow(path: &str, max_bytes: Option<usize>) -> std::io::
 
 #[cfg(test)]
 mod tests {
-    use super::read_regular_file_nofollow;
+    use super::{SandboxHost, read_regular_file_nofollow};
+    use crate::settings::Settings;
+
+    #[test]
+    fn an_open_input_streams_from_the_file_and_only_a_named_regular_file_opens() {
+        let base = std::env::temp_dir().join(format!("weavon-sandbox-open-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let text = |name: &str| base.join(name).to_str().unwrap().to_owned();
+        let (named, other, link, folder) = (text("a"), text("b"), text("link"), text("folder"));
+        std::fs::write(&named, b"old bytes").unwrap();
+        std::fs::write(&other, b"other").unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&named, &link).unwrap();
+        let inputs = [named.clone(), link.clone(), folder.clone()];
+        let mut host = SandboxHost::new(&Settings::default(), &inputs, "");
+        let mut open = |path: &str, limit| weavon::Host::open_regular_file(&mut host, path, limit);
+
+        let source = open(&named, 9).unwrap();
+        std::fs::write(&named, b"new bytes").unwrap();
+        let mut bytes = [0; 9];
+        source.read_exact_at(0, &mut bytes).unwrap();
+        assert_eq!(&bytes, b"new bytes");
+
+        let kind = |opened: std::io::Result<_>| opened.map(drop).unwrap_err().kind();
+        assert_eq!(kind(open(&named, 8)), std::io::ErrorKind::FileTooLarge);
+        assert_eq!(kind(open(&other, 9)), std::io::ErrorKind::NotFound);
+        assert!(open(&link, 9).is_err());
+        assert!(open(&folder, 9).is_err());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
 
     #[test]
     fn read_regular_file_nofollow_blocks_dir_symlink_and_fifo() {

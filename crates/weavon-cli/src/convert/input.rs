@@ -3,6 +3,7 @@ use weavon::shared::IntoText;
 
 use weavon::ast::walk::{VisitorMut, walk_mut};
 use weavon::ast::{Attr, Block, Inline, Pandoc};
+use weavon::byte_source::SliceSource;
 use weavon::{
     Context, DecodeTextError, Error, Extension, FormatId, FormatSpec, LogMessage, Reader,
     ReaderOptions, Result, Source, Sources, Text, formats,
@@ -10,6 +11,7 @@ use weavon::{
 
 use super::format_from_extension;
 use crate::lua::ScriptKind;
+use crate::pack_loader::Plugin;
 use crate::settings::Settings;
 use weavon::shared::percent_decode;
 
@@ -372,13 +374,8 @@ pub(super) fn fetch_input_url(
 }
 
 /// Reads the input files (local files, standard input, or HTTP(S) URLs).
-/// An empty list or `-` is standard input. `stdin_bytes` holds standard input
-/// when the caller read it before.
-pub(super) fn read_inputs(
-    inputs: &[String],
-    mut stdin_bytes: Option<Vec<u8>>,
-    context: &mut Context,
-) -> Result<Vec<RawInput>> {
+/// An empty list or `-` is standard input.
+pub(super) fn read_inputs(inputs: &[String], context: &mut Context) -> Result<Vec<RawInput>> {
     let mut stdin_used = false;
     let mut out = Vec::new();
     let max_bytes = context.limits.max_input_size;
@@ -396,13 +393,9 @@ pub(super) fn read_inputs(
                 ));
             }
             stdin_used = true;
-            let bytes = match stdin_bytes.take() {
-                Some(bytes) => bytes,
-                None => read_stdin_limited(max_bytes)?,
-            };
             out.push(RawInput {
                 name: String::new(),
-                bytes,
+                bytes: read_stdin_limited(max_bytes)?,
                 content_type: None,
             });
         } else if super::is_http_url(&path) {
@@ -483,7 +476,7 @@ pub(crate) fn check_utf8(name: &str, bytes: &[u8]) -> Result<()> {
     Err(utf8_decoding_error(name, bytes, error))
 }
 
-pub(super) fn utf8_decoding_error(name: &str, bytes: &[u8], error: std::str::Utf8Error) -> Error {
+pub(crate) fn utf8_decoding_error(name: &str, bytes: &[u8], error: std::str::Utf8Error) -> Error {
     let offset = utf8_error_offset(bytes, error.valid_up_to());
     Error::Utf8Decoding {
         source: weavon::ast::join_text!("'", name, "'").into_text(),
@@ -617,6 +610,7 @@ pub(super) fn input_files(settings: &Settings, positional: Vec<String>) -> Vec<S
 pub(super) enum InputReader {
     Text(ReaderSource<dyn weavon::TextReader>),
     Binary(ReaderSource<dyn weavon::BinaryReader>),
+    Plugin(Plugin),
 }
 
 pub(super) enum ReaderSource<R: ?Sized> {
@@ -645,6 +639,13 @@ impl InputReader {
             InputReader::Text(ReaderSource::Builtin(_))
                 | InputReader::Binary(ReaderSource::Builtin(_))
         )
+    }
+
+    pub(super) fn plugin_for_files(&self, inputs: &[String]) -> Option<&Plugin> {
+        match self {
+            InputReader::Plugin(plugin) if super::plugin::are_local_files(inputs) => Some(plugin),
+            _ => None,
+        }
     }
 
     pub(super) fn select(
@@ -707,6 +708,16 @@ impl InputReader {
         context: &mut Context,
     ) -> Result<Pandoc> {
         Ok(match self {
+            InputReader::Plugin(plugin) => {
+                let mut combined = Pandoc::default();
+                for input in raw {
+                    append(
+                        &mut combined,
+                        plugin.read(&SliceSource(input.bytes), context)?,
+                    );
+                }
+                combined
+            }
             InputReader::Text(reader) => {
                 let tab_stop = if settings.preserve_tabs || keeps_tabs(format) {
                     0
@@ -813,13 +824,17 @@ impl InputReader {
                             script.read_binary(&input.bytes, options, names, context)
                         }
                     }?;
-                    combined.meta.0.extend(part.meta.0);
-                    combined.blocks.extend(part.blocks);
+                    append(&mut combined, part);
                 }
                 combined
             }
         })
     }
+}
+
+pub(super) fn append(combined: &mut Pandoc, part: Pandoc) {
+    combined.meta.0.extend(part.meta.0);
+    combined.blocks.extend(part.blocks);
 }
 
 #[cfg(test)]
@@ -843,7 +858,7 @@ mod limit_tests {
         host.files.insert("big.md".into(), vec![b'x'; 64]);
         let mut ctx = Context::new(Box::new(host));
         ctx.limits.max_input_size = 16;
-        let err = read_inputs(&["big.md".to_owned()], None, &mut ctx).unwrap_err();
+        let err = read_inputs(&["big.md".to_owned()], &mut ctx).unwrap_err();
         assert!(err.to_string().contains("16 bytes"), "{err}");
     }
 

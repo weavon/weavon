@@ -6,8 +6,9 @@ use std::sync::Arc;
 
 use weavon_ast::Text;
 use weavon_core::{
-    Accounts, EntryAccess, FetchRequest, FetchResponse, Host, LogMessage, PathKind, PathTimes,
-    ProcessOutput, ProcessRequest, Result, StandardStream, Timestamp,
+    Accounts, CapabilityPolicy, ConfiguredNativeHost, EntryAccess, FetchRequest, FetchResponse,
+    Host, LogMessage, NetworkPolicy, PathKind, PathTimes, PolicyHost, ProcessOutput,
+    ProcessRequest, Result, StandardStream, Timestamp,
 };
 
 use super::{BatchCache, FileKey};
@@ -24,12 +25,28 @@ use super::{BatchCache, FileKey};
 pub struct CachedHost<H> {
     pub(super) inner: H,
     cache: Arc<BatchCache>,
+    reads: Option<PolicyHost<ConfiguredNativeHost>>,
 }
 
 impl<H: Host> CachedHost<H> {
     /// Makes a host that reads files through `cache`.
     pub fn new(inner: H, cache: Arc<BatchCache>) -> Self {
-        CachedHost { inner, cache }
+        CachedHost {
+            inner,
+            cache,
+            reads: None,
+        }
+    }
+
+    /// Limits each file read to the read roots and the read files of `policy`,
+    /// and to the temporary directories that the host makes. These reads use
+    /// the working directory of the process, and not the cache or the inner
+    /// host. The policy does not limit [`Host::read_font`].
+    #[must_use]
+    pub fn with_read_policy(mut self, policy: CapabilityPolicy) -> Self {
+        let native = ConfiguredNativeHost::new(NetworkPolicy::Disabled);
+        self.reads = Some(PolicyHost::new(native, policy));
+        self
     }
 
     /// Returns the absolute form of `path` against the working directory
@@ -52,6 +69,9 @@ impl<H: Host> Host for CachedHost<H> {
     }
 
     fn read_file(&mut self, path: &str) -> io::Result<Vec<u8>> {
+        if let Some(reads) = &mut self.reads {
+            return reads.read_file(path);
+        }
         match self.cached_path(path) {
             Some(full) if FileKey::of(&full).is_ok() => {
                 self.cache.read_shared(&full).map(|bytes| bytes.to_vec())
@@ -61,6 +81,9 @@ impl<H: Host> Host for CachedHost<H> {
     }
 
     fn read_file_limited(&mut self, path: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
+        if let Some(reads) = &mut self.reads {
+            return reads.read_file_limited(path, max_bytes);
+        }
         let Some(full) = self.cached_path(path) else {
             return self.inner.read_file_limited(path, max_bytes);
         };
@@ -78,6 +101,9 @@ impl<H: Host> Host for CachedHost<H> {
     }
 
     fn read_regular_file(&mut self, path: &str, max_bytes: Option<usize>) -> io::Result<Vec<u8>> {
+        if let Some(reads) = &mut self.reads {
+            return reads.read_regular_file(path, max_bytes);
+        }
         let Some(full) = self.cached_path(path) else {
             return self.inner.read_regular_file(path, max_bytes);
         };
@@ -91,7 +117,10 @@ impl<H: Host> Host for CachedHost<H> {
     }
 
     fn file_exists(&mut self, path: &str) -> bool {
-        self.inner.file_exists(path)
+        match &mut self.reads {
+            Some(reads) => reads.file_exists(path),
+            None => self.inner.file_exists(path),
+        }
     }
 
     fn write_file(&mut self, path: &str, contents: &[u8]) -> io::Result<()> {
@@ -253,7 +282,12 @@ impl<H: Host> Host for CachedHost<H> {
     }
 
     fn create_temporary_directory(&mut self, parent: &str, template: &str) -> io::Result<Text> {
-        self.inner.create_temporary_directory(parent, template)
+        let directory = self.inner.create_temporary_directory(parent, template)?;
+        if let Some(reads) = self.reads.take() {
+            let policy = reads.policy().clone().allow_read_root(&*directory);
+            self.reads = Some(PolicyHost::new(reads.into_inner(), policy));
+        }
+        Ok(directory)
     }
 
     fn processor_time(&mut self) -> io::Result<std::time::Duration> {

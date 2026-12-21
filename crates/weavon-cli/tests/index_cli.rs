@@ -4,6 +4,7 @@
 
 #![allow(
     clippy::expect_used,
+    clippy::panic,
     clippy::unwrap_used,
     reason = "a failed step stops the test with a panic"
 )]
@@ -101,6 +102,10 @@ fn without_the_feature_each_job_names_the_feature() {
 }
 
 #[cfg(feature = "index")]
+#[path = "index_cli/locators.rs"]
+mod locators;
+
+#[cfg(feature = "index")]
 mod with_index {
     use std::collections::{BTreeMap, BTreeSet};
     use std::fs;
@@ -116,7 +121,7 @@ mod with_index {
     );
 
     impl Work {
-        fn ok(&self, args: &[&str]) -> String {
+        pub(super) fn ok(&self, args: &[&str]) -> String {
             let output = self.run(args);
             assert!(
                 output.status.success(),
@@ -378,6 +383,16 @@ mod with_index {
         );
         let error = work.fails(&["read", "report.md#b99"], 6);
         assert!(error.contains("report.md has no part b99 with text. Its parts are b1 to b31."));
+        for json in [&[][..], &["--json"]] {
+            let error = work.fails(
+                &[&["read", "report.md", "--max-tokens", "0"], json].concat(),
+                6,
+            );
+            assert!(
+                error.contains("weavon read: --max-tokens must be 1 or more."),
+                "{error}"
+            );
+        }
         let output = work.run(&["read", "report.md", "--max-tokens", "2"]);
         assert!(output.stdout.is_empty());
         let note = String::from_utf8(output.stderr).unwrap();
@@ -507,6 +522,75 @@ mod with_index {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn each_index_job_writes_only_a_new_or_a_regular_file() {
+        use std::os::unix::fs::{OpenOptionsExt as _, symlink};
+
+        let fifo = |path: &Path| {
+            nix::unistd::mkfifo(path, nix::sys::stat::Mode::S_IRWXU).unwrap();
+            fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(nix::fcntl::OFlag::O_NONBLOCK.bits())
+                .open(path)
+                .unwrap()
+        };
+        let work = Work::new();
+        docs(&work);
+        work.put("a.txt", "Total: 5\n");
+        work.put(
+            "s.json",
+            r#"{"type":"object","properties":{"total":{"type":"number"}}}"#,
+        );
+        work.put("target.txt", "kept");
+        work.put("real/.keep", "");
+        work.ok(&["build", "docs", "--to", "vault", "--output-dir", "v1"]);
+        let _reader = fifo(&work.0.join("fifo.json"));
+        symlink("target.txt", work.0.join("live.json")).unwrap();
+        symlink("real", work.0.join("linkdir")).unwrap();
+        let refused = |args: &[&str]| {
+            let output = work.run(args);
+            let message = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(6), "{args:?}: {message}");
+            assert_eq!(fs::read(work.0.join("target.txt")).unwrap(), b"kept");
+            assert_eq!(
+                fs::read_dir(work.0.join("real")).unwrap().count(),
+                1,
+                "{args:?}"
+            );
+            message.into_owned()
+        };
+        for output in [
+            "fifo.json",
+            "live.json",
+            "linkdir/out.json",
+            "linkdir/new/out.json",
+            "newdot/.",
+        ] {
+            for args in [
+                &["extract", "a.txt", "--schema", "s.json", "-o", output][..],
+                &["inspect", "docs", "--citations", "-o", output],
+            ] {
+                let message = refused(args);
+                assert!(message.contains("-o takes a new file"), "{message}");
+            }
+        }
+        let vault_refused = |args: &[&str]| {
+            let message = refused(args);
+            assert!(message.contains("The vault needs a new file"), "{message}");
+            assert!(!message.contains("-o takes"), "{message}");
+        };
+        refused(&["build", "docs", "--to", "vault", "--output-dir", "linkdir"]);
+        let page = work.0.join("v1/index.html");
+        fs::remove_file(&page).unwrap();
+        symlink("../target.txt", &page).unwrap();
+        vault_refused(&["build", "docs", "--to", "vault", "--output-dir", "v1"]);
+        fs::remove_file(&page).unwrap();
+        let _page_reader = fifo(&page);
+        vault_refused(&["build", "docs", "--to", "vault", "--output-dir", "v1"]);
+        assert!(!work.0.join("newdot").exists());
+    }
+
     fn copy_folder(from: &Path, to: &Path) {
         fs::create_dir_all(to).unwrap();
         for entry in fs::read_dir(from).unwrap() {
@@ -596,6 +680,71 @@ mod with_index {
     }
 
     #[test]
+    fn the_front_matter_gives_the_identifiers_of_a_document() {
+        let work = Work::new();
+        work.put(
+            "docs/doi.md",
+            "---\ntitle: One\nDOI: https://doi.org/10.1000/Yaml.123\n---\n\nText.\n",
+        );
+        work.put(
+            "docs/arxiv.md",
+            "---\ntitle: Two\narxiv: 2101.00010\n---\n\nText.\n",
+        );
+        work.put(
+            "docs/url.md",
+            "---\ntitle: Three\narXiv: https://arxiv.org/abs/1706.03762v5\n---\n\nText.\n",
+        );
+        work.put(
+            "docs/cites.md",
+            "# Review\n\nSee [1], [2] and [3].\n\n# References\n\n\
+             [1] https://doi.org/10.1000/yaml.123\n\n[2] arXiv:2101.00010\n\n[3] arXiv:1706.03762\n",
+        );
+        let want = [
+            ("cites.md", "arxiv.md", "arxiv"),
+            ("cites.md", "doi.md", "doi"),
+            ("cites.md", "url.md", "arxiv"),
+        ];
+        let edges = || {
+            let json = work.ok(&["inspect", "docs", "--citations"]);
+            let graph: Value = serde_json::from_str(&json).unwrap();
+            assert_eq!(graph["unresolved"], serde_json::json!([]));
+            let mut found: Vec<(String, String, String)> = graph["citations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|edge| {
+                    let text = |key: &str| edge[key].as_str().unwrap().to_owned();
+                    (text("from"), text("to"), text("by"))
+                })
+                .collect();
+            found.sort();
+            found
+        };
+        let want = want.map(|(from, to, by)| (from.to_owned(), to.to_owned(), by.to_owned()));
+        assert_eq!(edges(), want);
+        work.ok(&["index", "docs"]);
+        assert_eq!(edges(), want, "from the stored index");
+    }
+
+    #[test]
+    fn a_required_field_with_two_values_is_missing_and_in_conflict() {
+        let work = Work::new();
+        work.put("a.txt", "Total: 5\n\nTotal: 6\n");
+        work.put(
+            "s.json",
+            r#"{"type":"object","properties":{"total":{"type":"number"},"tax":{"type":"number"}},"required":["total","tax"]}"#,
+        );
+        let json = work.ok(&["extract", "a.txt", "--schema", "s.json"]);
+        let found: Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(found["data"], serde_json::json!({}));
+        assert_eq!(
+            found["missing_required"],
+            serde_json::json!(["/total", "/tax"])
+        );
+        assert_eq!(found["conflicts"][0]["pointer"], "/total");
+    }
+
+    #[test]
     fn a_schema_gives_each_number_with_its_evidence_and_invents_no_field() {
         let work = Work::new();
         work.put(
@@ -643,7 +792,7 @@ mod with_index {
     #[test]
     fn the_help_lists_the_search_commands_and_each_job_has_its_help() {
         let work = Work::new();
-        let help = work.ok(&["--help"]);
+        let help = work.ok(&["--help"]).replace("\r\n", "\n");
         assert!(help.contains("  Search:\n    index "), "{help}");
         for (args, first) in [
             (&["index", "--help"][..], "Usage: weavon index [DIR]"),

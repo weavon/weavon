@@ -1,10 +1,169 @@
-//! The text of XMP metadata (ISO 16684-1) and of other XML in a PDF.
+use std::collections::HashSet;
 
-use crate::shield::Sink;
-use crate::shield::markup::decode_entities;
+use crate::shield::markup::{self, decode_entities};
+use crate::shield::{Sink, Site, TextKind, find, office, rules};
+
+use super::lex::{Object, get};
+use super::{Document, MAX_EMBEDDED_DEPTH, Nesting, check, scan_nested};
+
+#[inline(never)]
+pub(super) fn scan_metadata(document: &Document<'_>, sink: &mut Sink<'_>) {
+    let mut files: Vec<(u32, &Object)> = Vec::new();
+    let mut xfas: Vec<(u32, &Object)> = Vec::new();
+    for (number, object, dict) in document.dictionaries() {
+        match document.name(dict, "Type") {
+            Some("Metadata") if matches!(object, Object::Stream(..)) => {
+                let site = super::object_site(number);
+                if let Some(data) = document.stream_data(sink, object, &site) {
+                    let text = text(sink, &String::from_utf8_lossy(&data));
+                    check(sink, rules::PDF_META, &site, &text);
+                }
+            }
+            Some("EmbeddedFile") if matches!(object, Object::Stream(..)) => {
+                files.push((number, object));
+            }
+            _ => {}
+        }
+        if let Some(raw_xfa) = get(dict, "XFA") {
+            collect_xfa(document, sink, number, raw_xfa, &mut xfas);
+        }
+        let Some(streams) = document.resolve_dict(get(dict, "EF")) else {
+            continue;
+        };
+        for (_, stream) in streams {
+            if let Object::Ref(inner) = stream
+                && let resolved @ Object::Stream(..) = document.resolve(stream)
+            {
+                files.push((*inner, resolved));
+            }
+        }
+    }
+    let mut seen = HashSet::new();
+    for (number, object) in xfas {
+        if let Object::Stream(_, start, _) = object
+            && seen.insert(*start)
+        {
+            xfa_stream(document, sink, number, object);
+        }
+    }
+    seen.clear();
+    for (number, object) in files {
+        if let Object::Stream(_, start, _) = object
+            && seen.insert(*start)
+        {
+            embedded_file(document, sink, number, object);
+        }
+    }
+}
+
+fn collect_xfa<'b>(
+    document: &'b Document<'_>,
+    sink: &mut Sink<'_>,
+    owner: u32,
+    raw: &'b Object,
+    out: &mut Vec<(u32, &'b Object)>,
+) {
+    let mut missing = false;
+    match document.resolve(raw) {
+        stream @ Object::Stream(..) => {
+            let num = match raw {
+                Object::Ref(n) => *n,
+                _ => owner,
+            };
+            out.push((num, stream));
+        }
+        Object::Array(items) => {
+            for item in items {
+                let resolved = document.resolve(item);
+                match resolved {
+                    Object::Stream(..) => {
+                        let num = match item {
+                            Object::Ref(n) => *n,
+                            _ => owner,
+                        };
+                        out.push((num, resolved));
+                    }
+                    Object::String(_) => {}
+                    _ => missing = true,
+                }
+            }
+        }
+        _ => missing = true,
+    }
+    if missing {
+        sink.note(
+            &super::object_site(owner),
+            crate::shield::Message::XfaStream,
+        );
+    }
+}
+
+fn xfa_stream(document: &Document<'_>, sink: &mut Sink<'_>, number: u32, object: &Object) {
+    let site = Site {
+        hidden_part: Some(rules::PDF_META),
+        ..super::object_site(number)
+    };
+    let Some(data) = document.stream_data(sink, object, &site) else {
+        return;
+    };
+    match plain_text(&data) {
+        Some(text) => markup::scan(sink, text, TextKind::Html, &site),
+        None => sink.note(&site, crate::shield::Message::XfaBinary),
+    }
+}
+
+fn plain_text(data: &[u8]) -> Option<&str> {
+    std::str::from_utf8(data)
+        .ok()
+        .filter(|text| !text.contains('\0'))
+}
+
+fn embedded_file(document: &Document<'_>, sink: &mut Sink<'_>, number: u32, object: &Object) {
+    let site = super::object_site(number);
+    let Nesting {
+        depth, outer_bytes, ..
+    } = document.nesting;
+    let limit = document.max_stream.saturating_sub(outer_bytes);
+    let Some(data) = document.stream_within(sink, object, &site, limit) else {
+        return;
+    };
+    if find(data.get(..1024).unwrap_or(&data), b"%PDF-").is_some() {
+        if depth < MAX_EMBEDDED_DEPTH {
+            let nesting = Nesting {
+                depth: depth + 1,
+                outer_bytes: outer_bytes + data.len() as u64,
+                ..document.nesting
+            };
+            scan_nested(sink, &data, nesting, None);
+        } else {
+            sink.note(&site, crate::shield::Message::PdfDepth);
+        }
+        return;
+    }
+    if data.starts_with(b"PK\x03\x04") || data.starts_with(b"PK\x05\x06") {
+        if depth < MAX_EMBEDDED_DEPTH {
+            office::scan(sink, &data);
+        } else {
+            sink.note(&site, crate::shield::Message::ArchiveDepth);
+        }
+        return;
+    }
+    match plain_text(&data) {
+        Some(text) => {
+            let kind = markup::sniff(text);
+            let hidden_site = Site {
+                hidden_part: Some(rules::PDF_META),
+                ..site
+            };
+            markup::scan(sink, text, kind, &hidden_site);
+        }
+        None => sink.note(&site, crate::shield::Message::UnreadAttachment),
+    }
+}
 
 /// Returns the text nodes, the attribute values and the comments of XMP
 /// metadata.
+#[inline(never)]
 pub(super) fn text(sink: &Sink<'_>, xml: &str) -> String {
     #[cfg(any(feature = "format-html", feature = "format-office"))]
     {
@@ -15,11 +174,9 @@ pub(super) fn text(sink: &Sink<'_>, xml: &str) -> String {
         {
             let mut out = String::new();
             let attributes = |element: &XmlElement, out: &mut String| {
-                for (name, value) in &element.attrs {
-                    if name.local.as_str() != "about" {
-                        out.push_str(value);
-                        out.push('\n');
-                    }
+                for (_, value) in &element.attrs {
+                    out.push_str(value);
+                    out.push('\n');
                 }
             };
             attributes(&document.root, &mut out);

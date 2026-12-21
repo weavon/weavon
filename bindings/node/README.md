@@ -57,9 +57,18 @@ weavon.chunk({ input: text, maxTokens: 512 });                    // chunks with
 weavon.lint({ input: text, format: "sarif" });                    // a SARIF 2.1.0 log
 ```
 
-## Block addresses
+## Addresses
 
-`inspect`, `extract` and `check` give each top-level block an address, `SOURCE#bN`. `N` counts the blocks from 1. The Rust library, the C ABI, the Python package and the WebAssembly module give the same addresses. `source` sets SOURCE, and its default is `-`.
+`inspect`, `extract` and `check` name a part of a document with an address, `SOURCE#PART`. The Rust library, the C ABI, the Python package and the WebAssembly module give the same addresses. `source` sets SOURCE, and its default is `-`.
+
+| Format | Address | Example |
+| --- | --- | --- |
+| Markdown, DOCX, HTML, ODT and other text documents | `bN`, the top-level block N | `notes.md#b2` |
+| The same formats, PDF and PPTX | `hNUMBER`, the section of a numbered heading or clause | `contract.docx#h4.2` |
+| PDF and PPTX | `pN`, the page or slide N, and `pN/bM`, its block M | `report.pdf#p14/b3` |
+| XLSX and ODS | `SHEET/CELL:CELL`, a cell range | `book.xlsx#Summary/A1:C4` |
+
+Numbers count from 1. `inspect` gives an address to each block that has one, and `section` to each heading with a number that no other heading has. A block of a PDF document has no address when the pages do not hold its text as often as the document, for example a table that crosses two pages. `extract` also takes `pN` and any other cell range. The text of a cell range has one line for each row with text and a tab between two cells. An address that names no part, or more than one, is an error that names the correct form or the candidates. These calls always use the WebAssembly module. DOCX, PPTX, XLSX and ODS need a module with the Cargo feature `office`, which the packaged module does not have.
 
 ```js
 import { check, extract, inspect } from "weavon";
@@ -68,10 +77,12 @@ const outline = inspect(text, { from: "markdown", source: "notes.md" });
 outline.parts[1];   // { kind: "Para", address: "notes.md#b2" }
 const block = extract(text, { from: "markdown", source: "notes.md", address: "b2" });
 block.text;         // the source text of block 2
+const section = extract(text, { from: "markdown", source: "notes.md", address: "h4.2" });
+const page = extract(pdf, { source: "report.pdf", address: "p14" });
 const { findings } = check(text, { from: "markdown", source: "notes.md" });
 ```
 
-Each result has `revision`, with the source, the SHA-256 of the input and the analysis id. `extract` gives at most `tokens` tokens of text, 4000 by default. With `envelope: true`, the text is in an untrusted-content envelope. A PDF document has no addresses. The `block_start` of a chunk counts from 0, so the address of its first block is `b${block_start + 1}`. A `WeavonClient` has the same three methods.
+Each result has `revision`, with the source, the SHA-256 of the input and the analysis id. `extract` gives at most `tokens` tokens of text, 4000 by default. With `envelope: true`, the text is in an untrusted-content envelope. The `block_start` of a chunk counts from 0, so `outline.parts[block_start]` has the address of its first block. A `WeavonClient` has the same three methods.
 
 ## AI framework adapters
 
@@ -87,9 +98,9 @@ const documents = await new WeavonReader().loadData("notes.md"); // [{ text, met
 const { text, chunks, metadata, addresses, untrustedEnvelope } = await weavonDocument(markdown, { source: "notes.md" });
 ```
 
-The loader and the reader read a path, a `file` URL, a Blob or bytes. They give one document for each chunk. With `mode: "document"`, they give one document for the whole file. `maxTokens` and `overlapTokens` set the chunks, 512 and 64 by default. `cancelToken` or `signal` stops them. The metadata has the same members as in the Python package: `source`, `address`, `addresses`, `revision`, `heading_path`, `chunk_index`, `block_start`, `block_end`, `token_estimate`, `document_metadata` and `untrusted_envelope`, the `open` and `close` lines of the untrusted-content envelope. Weavon keeps no page numbers, so the metadata has none.
+The loader and the reader read a path, a `file` URL, a Blob or bytes. A path or a `file` URL must name a regular file of at most `MAX_INPUT_BYTES` bytes. They give one document for each chunk. With `mode: "document"`, they give one document for the whole file. `maxTokens` and `overlapTokens` set the chunks, 512 and 64 by default. `cancelToken` or `signal` stops them. The metadata has the same members as in the Python package: `source`, `address`, `addresses`, `revision`, `heading_path`, `chunk_index`, `block_start`, `block_end`, `token_estimate`, `document_metadata` and `untrusted_envelope`, the `open` and `close` lines of the untrusted-content envelope. The address of a PDF or PPTX block holds its page number.
 
-`weavonDocument` reads text or bytes. `untrustedEnvelope` is the whole document in the envelope. `weavonTool` gives a tool that reads a document, or one block of it, in the envelope. Its description lists the block addresses and the addresses of the headings. It has no text of the documents, because that text is untrusted.
+`weavonDocument` reads text or bytes. `untrustedEnvelope` is the whole document in the envelope. `weavonTool` gives a tool that reads a document, or one block of it, in the envelope. Its description lists the block addresses and the addresses of the headings. It has no text of the documents and no sheet names, because that text is untrusted.
 
 ```js
 import { generateText, jsonSchema, tool } from "ai";
@@ -177,7 +188,19 @@ const pending = chunkAsync(text, { from: "markdown", signal: controller.signal }
 controller.abort(); // pending rejects with ResultCode.CANCELLED
 ```
 
-The methods of a `WeavonClient` run on the calling thread, so a timer on that thread cannot run until the call returns. In a browser, run the client in a Web Worker and call `worker.terminate()` to stop it.
+## Timeouts
+
+Give `timeoutMs` to an async function to set its time limit in milliseconds. The value is a whole number from 1 to 2147483647. When the call passes the limit, the promise rejects with `ResultCode.TIMEOUT`. An `AbortSignal` from `AbortSignal.timeout()` gives the same code. A value that is not a whole number in that range throws `ResultCode.INVALID_ARG`.
+
+```js
+import { convertAsync } from "weavon";
+
+const html = await convertAsync(text, { from: "markdown", to: "html", timeoutMs: 5000 });
+```
+
+The sync functions, for example `convert` and `chunk`, refuse `timeoutMs`, because a timer cannot stop a call that holds the thread. Use the async function of the same name.
+
+The methods of a `WeavonClient` run on the calling thread, so a timer on that thread cannot run until the call returns. They refuse `timeoutMs` too. In a browser, run the client in a Web Worker and call `worker.terminate()` to stop it.
 
 ## Vite and Rollup
 
@@ -207,7 +230,7 @@ Each method throws a `WeavonError` on failure. The `code` property holds one of 
 | `PANIC` | 3 | Weavon stopped on an internal error. |
 | `UTF8` | 4 | A text input is not valid UTF-8. |
 | `CANCELLED` | 5 | The call was cancelled through its `CancelToken` or `AbortSignal`. |
-| `TIMEOUT` | 6 | The conversion passed its time limit. |
+| `TIMEOUT` | 6 | The call passed its `timeoutMs` limit. |
 
 After an internal error, the instance refuses later calls. Load a new instance.
 

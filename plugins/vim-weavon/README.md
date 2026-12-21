@@ -6,13 +6,7 @@ The plugin needs Vim 8.2 or later with the `+job` and `+channel` features and th
 
 ## Install
 
-The plugin lives in the `plugins/vim-weavon` folder of the Weavon repository. Add that folder to the runtime path with a plugin manager, or copy it into `~/.vim/pack/weavon/start/`.
-
-With vim-plug, add this line to your `vimrc`.
-
-```vim
-Plug 'weavon/weavon', {'rtp': 'plugins/vim-weavon'}
-```
+The plugin lives in the `plugins/vim-weavon` folder of the Weavon repository. Do not add `weavon/weavon` with vim-plug, because vim-plug clones the whole Weavon repository into its plugin folder. Add only the `plugins/vim-weavon` folder to the runtime path with a Vim package, or copy it into `~/.vim/pack/weavon/start/`.
 
 With Vim 8 packages, make a link in the pack folder.
 

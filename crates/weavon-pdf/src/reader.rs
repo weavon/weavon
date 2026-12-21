@@ -177,7 +177,7 @@ pub fn read_pdf_with_fallback(
                     weavon_ast::join_text!("the structure tree has more alternate text than the reader work limit; the reader drops ", tree.dropped_text, " alternate text(s) or link target(s)"),
                 ));
             }
-            let built = tags::build(&tree, &contents, cells_left);
+            let built = tags::build(&tree, &contents, cells_left, shared)?;
             (!built.blocks.is_empty()).then_some(built)
         }
         Some(Err(message)) => {

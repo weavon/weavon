@@ -206,7 +206,7 @@ impl Store {
         let file = format!("{}{separator}{name}", self.dir);
         let opened = weavon::open_regular_nofollow(std::path::Path::new(&file))
             .map_err(|_| Unread::Missing)?;
-        rule::check(&file, &mut weavon::NativeHost).map_err(|refusal| {
+        rule::check(&file, weavon::NativeHost.as_dyn()).map_err(|refusal| {
             Unread::Ignored(format!(
                 "the trust record {file} is not safe, because {}, so Weavon ignores the record. Run 'weavon trust' to write it again.",
                 refusal.fact()

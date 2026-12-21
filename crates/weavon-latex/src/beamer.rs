@@ -601,7 +601,13 @@ impl LatexWriter<'_> {
         attr: &Attr,
         body: impl FnOnce(&mut Self) -> Result<()>,
     ) -> Result<()> {
-        let mut ends = Vec::new();
+        self.open_columns(attr);
+        let res = body(self);
+        self.close_columns(attr);
+        res
+    }
+
+    fn open_columns(&mut self, attr: &Attr) {
         if attr.has_class("columns") {
             let align = column_align(attr.get("align")).unwrap_or("T");
             let total = attr
@@ -616,7 +622,6 @@ impl LatexWriter<'_> {
             self.out
                 .text_parts(&["\\begin{columns}[", align, &total, text_width, "]"]);
             self.out.cr();
-            ends.push("\\end{columns}");
         }
         if attr.has_class("column") {
             let width = match attr.get("width") {
@@ -632,14 +637,16 @@ impl LatexWriter<'_> {
             self.out
                 .text_parts(&["\\begin{column}", &align, "{", &width, "\\linewidth}"]);
             self.out.cr();
-            ends.push("\\end{column}");
         }
-        let res = body(self);
-        for end in ends.into_iter().rev() {
-            self.out.cr();
-            self.out.text(end);
+    }
+
+    fn close_columns(&mut self, attr: &Attr) {
+        for (class, end) in [("column", "\\end{column}"), ("columns", "\\end{columns}")] {
+            if attr.has_class(class) {
+                self.out.cr();
+                self.out.text(end);
+            }
         }
-        res
     }
 }
 

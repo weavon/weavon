@@ -5,8 +5,8 @@ use weavon::{FormatId, Result};
 use weavon_index::{CitationGraph, IndexConfig, Interrupt, Schema, Vault, VaultFile, VaultOptions};
 
 use super::super::args::{Arg, Args};
-use super::super::document::{native_context, note, read_bytes, write_output};
-use super::corpus::{current_index, document_text, index_error};
+use super::super::document::{native_context, note, read_bytes, write_regular_output};
+use super::corpus::{Source, current_index, index_error};
 use super::find::{existing_folder, in_folder, note_failed};
 
 const OWNED_FOLDERS: [&str; 2] = ["docs", "data/s"];
@@ -18,18 +18,18 @@ pub(super) fn vault(arguments: &[String]) -> Result<i32> {
         match arg {
             Arg::Positional(path) if dir.is_none() => dir = Some(path),
             Arg::Positional(path) => return Err(args.extra(&path)),
-            Arg::Option(name, value) => weavon::ast::match_name! { name.as_str(),
+            Arg::Option(name, value) => weavon::ast::match_name! { name,
                 "-t" | "--to" => {
-                    let format = args.value(&name, value)?;
+                    let format = args.text(name, value)?;
                     if format != "vault" {
                         return Err(crate::opt_err_fmt(format_args!(
                             "weavon build: --to vault writes only a vault, not '{format}' too."
                         )));
                     }
                 },
-                "--output-dir" => output = Some(args.value(&name, value)?),
-                "--title" => options.title = args.value(&name, value)?,
-                _ => return Err(args.unknown(&name)),
+                "--output-dir" => output = Some(args.value(name, value)?),
+                "--title" => options.title = args.value(name, value)?,
+                _ => return Err(args.unknown(name)),
             },
         }
     }
@@ -45,7 +45,11 @@ pub(super) fn vault(arguments: &[String]) -> Result<i32> {
     note_failed("build", &dir, &failed.failed);
     let vault = Vault::build(&index, &options, &Interrupt::none()).map_err(index_error)?;
     for file in &vault.files {
-        write_output(Some(&in_folder(&output, &file.path)), &file.bytes)?;
+        write_regular_output(
+            Some(&in_folder(&output, &file.path)),
+            &file.bytes,
+            "The vault needs",
+        )?;
     }
     remove_old_files(target, &vault.files)?;
     note(&format!(
@@ -95,11 +99,11 @@ pub(super) fn citations(arguments: &[String]) -> Result<i32> {
         match arg {
             Arg::Positional(path) if dir.is_none() => dir = Some(path),
             Arg::Positional(path) => return Err(args.extra(&path)),
-            Arg::Option(name, value) => weavon::ast::match_name! { name.as_str(),
-                "--citations" => args.flag(&name, value)?,
+            Arg::Option(name, value) => weavon::ast::match_name! { name,
+                "--citations" => args.flag(name, value)?,
                 "-t" | "--to" => {
-                    let format = args.value(&name, value)?;
-                    dot = match FormatId::from_name(&format) {
+                    let format = args.text(name, value)?;
+                    dot = match FormatId::from_name(format) {
                         Some(FormatId::Json) => false,
                         _ if format == "dot" => true,
                         _ => {
@@ -109,8 +113,8 @@ pub(super) fn citations(arguments: &[String]) -> Result<i32> {
                         }
                     };
                 },
-                "-o" | "--output" => output = Some(args.value(&name, value)?),
-                _ => return Err(args.unknown(&name)),
+                "-o" | "--output" => output = Some(args.value(name, value)?),
+                _ => return Err(args.unknown(name)),
             },
         }
     }
@@ -122,7 +126,7 @@ pub(super) fn citations(arguments: &[String]) -> Result<i32> {
     if !text.ends_with('\n') {
         text.push('\n');
     }
-    write_output(output.as_deref(), text.as_bytes())?;
+    write_regular_output(output.as_deref(), text.as_bytes(), "-o takes")?;
     Ok(0)
 }
 
@@ -133,10 +137,10 @@ pub(super) fn schema(arguments: &[String]) -> Result<i32> {
         match arg {
             Arg::Positional(path) if input.is_none() => input = Some(path),
             Arg::Positional(path) => return Err(args.extra(&path)),
-            Arg::Option(name, value) => weavon::ast::match_name! { name.as_str(),
-                "--schema" => schema = Some(args.value(&name, value)?),
-                "-o" | "--output" => output = Some(args.value(&name, value)?),
-                _ => return Err(args.unknown(&name)),
+            Arg::Option(name, value) => weavon::ast::match_name! { name,
+                "--schema" => schema = Some(args.value(name, value)?),
+                "-o" | "--output" => output = Some(args.value(name, value)?),
+                _ => return Err(args.unknown(name)),
             },
         }
     }
@@ -153,12 +157,12 @@ pub(super) fn schema(arguments: &[String]) -> Result<i32> {
         ))
     })?;
     let bytes = read_bytes(Some(&input), &mut context)?;
-    let text = document_text(&input, &bytes)?;
+    let text = Source::read(&input, &bytes)?.for_reader()?;
     let found = fields
         .extract(&input, &text, &Interrupt::none())
         .map_err(index_error)?;
     let mut json = found.to_json();
     json.push('\n');
-    write_output(output.as_deref(), json.as_bytes())?;
+    write_regular_output(output.as_deref(), json.as_bytes(), "-o takes")?;
     Ok(0)
 }

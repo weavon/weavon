@@ -11,119 +11,18 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 mod blob;
+mod lzma;
+#[doc(hidden)]
+pub use lzma::lzma_decompress_prefix;
 pub mod cold;
 pub mod csl;
 pub mod fonts;
 pub mod terms;
 
-use blob::{FILES, index_text};
+use blob::{DEFAULT_TEMPLATES, FILES, index_text};
 
 pub use blob::inflate_zlib;
 pub use csl::{default_style, locale_tags, locale_xml, page_labels};
-
-/// Format name and the path of its default template.
-/// The slice is sorted by format name. A format that is not here has no
-/// default template.
-/// A string of `DEFAULT_TEMPLATE_TEXT`: its start and end byte offsets.
-type Span = (u16, u16);
-
-fn template_text((start, end): Span) -> &'static str {
-    DEFAULT_TEMPLATE_TEXT
-        .get(usize::from(start)..usize::from(end))
-        .unwrap_or_default()
-}
-
-/// The text of `DEFAULT_TEMPLATES`.
-const DEFAULT_TEMPLATE_TEXT: &str = concat!(
-    "templates/default.jats_articleauthoringtemplates/default.jats_publishingtemplates/defaul",
-    "t.jats_archivingtemplates/default.opendocumenttemplates/default.chunkedhtmltemplates/def",
-    "ault.commonmarktemplates/default.mediawikitemplates/default.asciidoctemplates/default.bi",
-    "blatextemplates/default.docbook4templates/default.docbook5templates/default.dokuwikitemp",
-    "lates/default.dzslidestemplates/default.markdowntemplates/default.revealjstemplates/defa",
-    "ult.slideoustemplates/default.contexttemplates/default.haddocktemplates/default.openxmlt",
-    "emplates/default.texinfotemplates/default.textiletemplates/default.zimwikitemplates/defa",
-    "ult.bbcodetemplates/default.beamertemplates/default.bibtextemplates/default.markuatempla",
-    "tes/default.vimdoctemplates/default.epub2templates/default.epub3templates/default.html4t",
-    "emplates/default.html5templates/default.latextemplates/default.plaintemplates/default.sl",
-    "idytemplates/default.typsttemplates/default.xwikitemplates/default.ansitemplates/default",
-    ".djottemplates/default.icmltemplates/default.jiratemplates/default.musetemplates/default",
-    ".opmltemplates/default.mantemplates/default.orgtemplates/default.rsttemplates/default.rt",
-    "ftemplates/default.t2ttemplates/default.teitemplates/default.mstemplates/default.s5markd",
-    "own_phpextraasciidoc_legacybbcode_hubzillamarkdown_githubmarkdown_strictbbcode_xenforobb",
-    "code_fluxbbbbcode_phpbbbbcode_steamcommonmark_xmarkdown_mmdasciidoctordocxfodtgfm",
-);
-
-static DEFAULT_TEMPLATES: [(Span, Span); 69] = [
-    ((947, 951), (929, 951)),
-    ((236, 244), (218, 244)),
-    ((1244, 1259), (218, 244)),
-    ((1379, 1390), (218, 244)),
-    ((620, 626), (602, 626)),
-    ((1318, 1331), (602, 626)),
-    ((1259, 1274), (602, 626)),
-    ((1331, 1343), (602, 626)),
-    ((1343, 1355), (602, 626)),
-    ((1304, 1318), (602, 626)),
-    ((644, 650), (626, 650)),
-    ((262, 270), (244, 270)),
-    ((668, 674), (650, 674)),
-    ((152, 163), (134, 163)),
-    ((181, 191), (163, 191)),
-    ((1355, 1367), (163, 191)),
-    ((470, 477), (452, 477)),
-    ((969, 973), (951, 973)),
-    ((288, 295), (296, 322)),
-    ((288, 296), (270, 296)),
-    ((314, 322), (296, 322)),
-    ((1390, 1394), (502, 527)),
-    ((340, 348), (322, 348)),
-    ((366, 374), (348, 374)),
-    ((740, 744), (745, 768)),
-    ((740, 745), (722, 745)),
-    ((763, 768), (745, 768)),
-    ((1394, 1398), (104, 134)),
-    ((1398, 1401), (163, 191)),
-    ((495, 502), (477, 502)),
-    ((159, 163), (791, 814)),
-    ((786, 791), (768, 791)),
-    ((809, 814), (791, 814)),
-    ((991, 995), (973, 995)),
-    ((18, 22), (72, 104)),
-    ((90, 104), (72, 104)),
-    ((18, 39), (0, 39)),
-    ((57, 72), (39, 72)),
-    ((1013, 1017), (995, 1017)),
-    ((265, 270), (814, 837)),
-    ((1079, 1082), (1061, 1082)),
-    ((392, 400), (374, 400)),
-    ((1274, 1289), (374, 400)),
-    ((1367, 1379), (374, 400)),
-    ((1227, 1244), (374, 400)),
-    ((1289, 1304), (374, 400)),
-    ((692, 698), (674, 698)),
-    ((209, 218), (191, 218)),
-    ((1205, 1207), (1187, 1207)),
-    ((1035, 1039), (1017, 1039)),
-    ((1395, 1398), (104, 134)),
-    ((122, 134), (104, 134)),
-    ((1057, 1061), (1039, 1061)),
-    ((1100, 1103), (1082, 1103)),
-    ((855, 860), (837, 860)),
-    ((418, 426), (400, 426)),
-    ((1121, 1124), (1103, 1124)),
-    ((1142, 1145), (1124, 1145)),
-    ((1225, 1227), (1207, 1227)),
-    ((444, 452), (426, 452)),
-    ((878, 883), (860, 883)),
-    ((1163, 1166), (1145, 1166)),
-    ((1184, 1187), (1166, 1187)),
-    ((545, 552), (527, 552)),
-    ((570, 577), (552, 577)),
-    ((901, 906), (883, 906)),
-    ((716, 722), (698, 722)),
-    ((924, 929), (906, 929)),
-    ((595, 602), (577, 602)),
-];
 
 /// Returns the content of the embedded data file `name`.
 ///
@@ -152,10 +51,10 @@ fn file(name: &str) -> Option<&'static str> {
 /// template (for example `json`) or is not known.
 pub fn default_template(format: &str) -> Option<&'static str> {
     let index = DEFAULT_TEMPLATES
-        .binary_search_by(|&(name, _)| template_text(name).cmp(format))
+        .binary_search_by(|&(name, _)| index_text(name).cmp(format))
         .ok()?;
     let &(_, path) = DEFAULT_TEMPLATES.get(index)?;
-    file(template_text(path))
+    file(index_text(path))
 }
 
 /// Concatenates two string slices without invoking `core::fmt`.
@@ -597,14 +496,14 @@ mod tests {
         assert!(
             DEFAULT_TEMPLATES
                 .windows(2)
-                .all(|w| template_text(w[0].0) < template_text(w[1].0))
+                .all(|w| index_text(w[0].0) < index_text(w[1].0))
         );
         let mut fp: u64 = 0xcbf2_9ce4_8422_2325;
         for &(k, v) in &DEFAULT_TEMPLATES {
-            let ks = DEFAULT_TEMPLATE_TEXT
+            let ks = blob::INDEX_TEXT
                 .get(usize::from(k.0)..usize::from(k.1))
                 .expect("span");
-            let vs = DEFAULT_TEMPLATE_TEXT
+            let vs = blob::INDEX_TEXT
                 .get(usize::from(v.0)..usize::from(v.1))
                 .expect("span");
             for byte in ks.bytes().chain([0xFF]).chain(vs.bytes()).chain([0xFF]) {
@@ -617,8 +516,8 @@ mod tests {
     #[test]
     fn each_format_maps_to_an_existing_file() {
         for &(format, path) in &DEFAULT_TEMPLATES {
-            let format = template_text(format);
-            let path = template_text(path);
+            let format = index_text(format);
+            let path = index_text(path);
             assert!(data_file(path).is_some(), "{format} -> {path}");
             assert_eq!(
                 default_template(format).map(str::as_bytes),

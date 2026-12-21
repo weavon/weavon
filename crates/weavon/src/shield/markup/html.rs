@@ -1,67 +1,14 @@
 use crate::shield::rules::{self, Rule};
-use crate::shield::stages::Stage;
 use crate::shield::{ShieldSeverity, Sink, Site};
 
-use super::css::Style;
+use super::css::{Paint, Sheet};
+use super::css_syntax::unescape_css;
 use super::{VisibleBlock, Words, check_url, decode_entities, hidden_entities, markdown};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mode {
     Html,
     Markdown,
-}
-
-pub(crate) trait Cascade: Sized {
-    type Paint: Copy;
-
-    fn page(sheets: Option<&Self>, sink: &mut Sink<'_>, text: &str, base: &Site) -> Self;
-
-    fn style_of(
-        &mut self,
-        sheets: Option<&Self>,
-        sink: &mut Sink<'_>,
-        base: &Site,
-        tag: &Tag<'_>,
-    ) -> Style;
-
-    fn paint(
-        sink: &mut Sink<'_>,
-        base: &Site,
-        style: &Style,
-        parent: Option<Self::Paint>,
-    ) -> Painted<Self::Paint>;
-}
-
-pub(crate) struct Painted<P> {
-    pub(crate) paint: P,
-    pub(crate) hidden_by_color: bool,
-}
-
-pub(crate) struct NoCascade;
-
-impl Cascade for NoCascade {
-    type Paint = ();
-
-    fn page(_: Option<&Self>, sink: &mut Sink<'_>, text: &str, base: &Site) -> Self {
-        if find_ci(text, 0, "<", "style").is_some() {
-            sink.missing(Stage::MarkupHtmlCss, base);
-        }
-        NoCascade
-    }
-
-    fn style_of(&mut self, _: Option<&Self>, _: &mut Sink<'_>, _: &Site, _: &Tag<'_>) -> Style {
-        Style::default()
-    }
-
-    fn paint(sink: &mut Sink<'_>, base: &Site, style: &Style, _: Option<()>) -> Painted<()> {
-        if style.paints() {
-            sink.missing(Stage::MarkupHtmlCss, base);
-        }
-        Painted {
-            paint: (),
-            hidden_by_color: false,
-        }
-    }
 }
 
 enum Token<'t> {
@@ -179,13 +126,17 @@ impl<'t> Tokens<'t> {
             let end = self.find_from(start, "<");
             return self.text_to(start, end);
         }
-        if rest.starts_with("<!--") {
-            let body = self.body_until(start + 4, "-->");
-            return Step::Token(Token::Comment {
-                start,
-                end: self.at,
-                body,
-            });
+        if let Some(after) = rest.strip_prefix("<!--") {
+            let (end, body) = if after.starts_with('>') {
+                (start + 5, "")
+            } else if after.starts_with("->") {
+                (start + 6, "")
+            } else {
+                let body = self.body_until(start + 4, "-->");
+                (self.at, body)
+            };
+            self.at = end;
+            return Step::Token(Token::Comment { start, end, body });
         }
         if rest.starts_with("<![CDATA[") {
             let raw = self.body_until(start + 9, "]]>");
@@ -196,10 +147,25 @@ impl<'t> Tokens<'t> {
         }
         let second = rest.as_bytes().get(1).copied().unwrap_or(b' ');
         if second == b'!' || second == b'?' {
-            self.at = self
-                .find_from(start, ">")
-                .map_or(text.len(), |close| close + 1);
-            return Step::Skip;
+            let close = self.find_from(start, ">");
+            let end = close.map_or(text.len(), |at| at + 1);
+            self.at = end;
+            let body_end = close.unwrap_or(text.len());
+            let mut body = text.get(start + 2..body_end).unwrap_or("");
+            if second == b'?' {
+                body = body.strip_suffix('?').unwrap_or(body);
+            }
+            let lower_head = body.get(..8).unwrap_or(body).to_ascii_lowercase();
+            let prolog = (second == b'!'
+                && lower_head.starts_with("doctype")
+                && body.as_bytes().get(7).is_none_or(u8::is_ascii_whitespace))
+                || (second == b'?'
+                    && lower_head.starts_with("xml")
+                    && body.as_bytes().get(3).is_none_or(u8::is_ascii_whitespace));
+            if prolog || body.trim().is_empty() {
+                return Step::Skip;
+            }
+            return Step::Token(Token::Comment { start, end, body });
         }
         if second == b'/' && rest.as_bytes().get(2).is_some_and(u8::is_ascii_alphabetic) {
             let close = self.find_from(start, ">").unwrap_or(text.len());
@@ -226,18 +192,22 @@ fn tag_name(text: &str) -> String {
     text.get(..end).unwrap_or("").to_ascii_lowercase()
 }
 
+/// Returns the first position from `at` whose byte does not pass `test`.
+#[inline(never)]
+fn skip(bytes: &[u8], mut at: usize, test: fn(u8) -> bool) -> usize {
+    while bytes.get(at).is_some_and(|&byte| test(byte)) {
+        at += 1;
+    }
+    at
+}
+
 fn parse_tag(text: &str, start: usize) -> Tag<'_> {
     let bytes = text.as_bytes();
     let name = tag_name(text.get(start + 1..).unwrap_or(""));
     let mut at = start + 1 + name.len();
     let mut attributes = Vec::new();
     loop {
-        while bytes
-            .get(at)
-            .is_some_and(|b| b.is_ascii_whitespace() || *b == b'/')
-        {
-            at += 1;
-        }
+        at = skip(bytes, at, |b| b.is_ascii_whitespace() || b == b'/');
         match bytes.get(at) {
             None => break,
             Some(b'>') => {
@@ -247,22 +217,14 @@ fn parse_tag(text: &str, start: usize) -> Tag<'_> {
             Some(_) => {}
         }
         let name_start = at;
-        while bytes
-            .get(at)
-            .is_some_and(|b| !b.is_ascii_whitespace() && !matches!(b, b'=' | b'>' | b'/'))
-        {
-            at += 1;
-        }
+        at = skip(bytes, at, |b| {
+            !b.is_ascii_whitespace() && !matches!(b, b'=' | b'>' | b'/')
+        });
         let attribute_name = text.get(name_start..at).unwrap_or("").to_ascii_lowercase();
-        while bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
-            at += 1;
-        }
+        at = skip(bytes, at, |b| b.is_ascii_whitespace());
         let mut value = ("", at);
         if bytes.get(at) == Some(&b'=') {
-            at += 1;
-            while bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
-                at += 1;
-            }
+            at = skip(bytes, at + 1, |b| b.is_ascii_whitespace());
             match bytes.get(at) {
                 Some(&quote @ (b'"' | b'\'')) => {
                     let value_start = at + 1;
@@ -275,12 +237,7 @@ fn parse_tag(text: &str, start: usize) -> Tag<'_> {
                 }
                 _ => {
                     let value_start = at;
-                    while bytes
-                        .get(at)
-                        .is_some_and(|b| !b.is_ascii_whitespace() && *b != b'>')
-                    {
-                        at += 1;
-                    }
+                    at = skip(bytes, at, |b| !b.is_ascii_whitespace() && b != b'>');
                     value = (text.get(value_start..at).unwrap_or(""), value_start);
                 }
             }
@@ -303,9 +260,9 @@ fn parse_tag(text: &str, start: usize) -> Tag<'_> {
     }
 }
 
-struct Frame<P> {
+struct Frame {
     name: String,
-    paint: P,
+    paint: Paint,
 }
 
 struct Hidden {
@@ -313,33 +270,45 @@ struct Hidden {
     start: usize,
     end: usize,
     text: String,
+    decoded: bool,
+}
+
+/// Adjacent comments, with only white space between them.
+#[derive(Default)]
+struct Comments {
+    start: usize,
+    end: usize,
+    bodies: Vec<String>,
+    found: bool,
 }
 
 const MAX_DEPTH: usize = 512;
 
 const TOO_DEEP: &str = "The elements nest more than 512 levels deep, so the scan did not read the style of the deeper elements.";
 
-struct Walker<'s, 'o, 'b, C: Cascade> {
+struct Walker<'s, 'o, 'b> {
     sink: &'s mut Sink<'o>,
     base: &'b Site,
     mode: Mode,
-    sheets: Option<&'b C>,
-    page: C,
-    stack: Vec<Frame<C::Paint>>,
+    sheets: Option<&'b Sheet>,
+    page: Sheet,
+    stack: Vec<Frame>,
     hidden: Option<Hidden>,
+    closed: Option<Hidden>,
+    comments: Comments,
     block: VisibleBlock,
     script: bool,
     too_deep: bool,
 }
 
-pub(crate) fn scan<C: Cascade>(
+pub(crate) fn scan(
     sink: &mut Sink<'_>,
     text: &str,
     mode: Mode,
-    sheets: Option<&C>,
+    sheets: Option<&Sheet>,
     base: &Site,
 ) {
-    let page = C::page(sheets, sink, text, base);
+    let page = Sheet::page(sheets, sink, text, base);
     let mut walker = Walker {
         sink,
         base,
@@ -348,6 +317,8 @@ pub(crate) fn scan<C: Cascade>(
         page,
         stack: Vec::new(),
         hidden: None,
+        closed: None,
+        comments: Comments::default(),
         block: VisibleBlock::default(),
         script: false,
         too_deep: false,
@@ -364,24 +335,56 @@ pub(crate) fn scan<C: Cascade>(
             Step::Done => break,
         }
     }
+    walker.send_comments();
     walker.close_hidden();
     walker.flush();
 }
 
-impl<C: Cascade> Walker<'_, '_, '_, C> {
+impl Walker<'_, '_, '_> {
     fn token(&mut self, token: Token<'_>) {
+        match &token {
+            Token::Comment { .. } => {}
+            Token::Text { raw, .. } if raw.trim().is_empty() => {}
+            _ => self.send_comments(),
+        }
         match token {
-            Token::Comment { start, end, body } => {
-                let rule = match self.mode {
-                    Mode::Html => rules::HTML_COMMENT,
-                    Mode::Markdown => rules::MD_HIDDEN,
-                };
-                self.check_hidden(rule, start, end, body);
-            }
+            Token::Comment { start, end, body } => self.comment(start, end, body),
             Token::Text { start, raw } => self.text(start, raw),
             Token::End { name } => self.end(&name),
             Token::Start(tag) => self.start(&tag),
         }
+    }
+
+    fn comment(&mut self, start: usize, end: usize, body: &str) {
+        let found = self.check_comment(start, end, body);
+        let comments = &mut self.comments;
+        if comments.bodies.is_empty() {
+            comments.start = start;
+        }
+        comments.end = end;
+        comments.found |= found;
+        comments.bodies.push(body.trim().to_owned());
+    }
+
+    /// Reads adjacent comments as one text, as words and as parts of words,
+    /// when no comment alone gave a finding.
+    fn send_comments(&mut self) {
+        let comments = std::mem::take(&mut self.comments);
+        if comments.bodies.len() > 1 && !comments.found {
+            let (start, end) = (comments.start, comments.end);
+            let _ = self.check_comment(start, end, &comments.bodies.join(" "))
+                || self.check_comment(start, end, &comments.bodies.concat());
+        }
+    }
+
+    fn check_comment(&mut self, start: usize, end: usize, body: &str) -> bool {
+        let rule = match self.mode {
+            Mode::Html => rules::HTML_COMMENT,
+            Mode::Markdown => rules::MD_HIDDEN,
+        };
+        let before = self.sink.findings.len();
+        self.check_hidden(rule, start, end, body);
+        self.sink.findings.len() != before
     }
 
     fn check_hidden(&mut self, rule: Rule, start: usize, end: usize, raw: &str) {
@@ -397,7 +400,12 @@ impl<C: Cascade> Walker<'_, '_, '_, C> {
                 }
                 Some(rules::HTML_HIDDEN)
             }
-            Some("style" | "xmp") => Some(rules::HTML_HIDDEN),
+            Some("style") => {
+                let css = unescape_css(raw);
+                self.check_hidden(rules::HTML_HIDDEN, start, start + raw.len(), &css);
+                return;
+            }
+            Some("xmp") => Some(rules::HTML_HIDDEN),
             Some("title") => Some(rules::HTML_META),
             _ => None,
         };
@@ -410,12 +418,19 @@ impl<C: Cascade> Walker<'_, '_, '_, C> {
             return;
         }
         let decoded = decode_entities(raw);
+        let changed = decoded != raw;
         if let Some(hidden) = &mut self.hidden {
             hidden.text.push_str(&decoded);
             hidden.end = start + raw.len();
+            hidden.decoded |= changed;
             return;
         }
-        if decoded != raw {
+        if let Some(closed) = self.closed.as_mut().filter(|_| decoded.trim().is_empty()) {
+            closed.text.push_str(&decoded);
+            return;
+        }
+        self.send_hidden();
+        if changed {
             let site = self.base.sub(start, start + raw.len());
             self.sink.unicode_decoded(&site, &decoded);
         }
@@ -423,26 +438,35 @@ impl<C: Cascade> Walker<'_, '_, '_, C> {
     }
 
     fn active_script(&mut self, start: usize, end: usize, snippet: &str) {
-        self.sink.push(
+        self.sink.active(
             rules::HTML_ACTIVE,
-            ShieldSeverity::Medium,
             &self.base.sub(start, end),
             snippet,
-            "The page has a script that runs when a browser opens it.".to_owned(),
+            crate::shield::Message::PageScript,
         );
     }
 
     fn flush(&mut self) {
+        self.send_hidden();
         self.block.flush(self.sink, self.base);
     }
 
+    /// Keeps the text of a closed hidden element open, so that hidden
+    /// siblings with only white space between them are read as one text.
     fn close_hidden(&mut self) {
         if let Some(hidden) = self.hidden.take() {
-            self.sink.hidden_text(
-                rules::HTML_HIDDEN,
-                &self.base.sub(hidden.start, hidden.end),
-                &hidden.text,
-            );
+            self.closed = Some(hidden);
+        }
+    }
+
+    fn send_hidden(&mut self) {
+        if let Some(hidden) = self.closed.take() {
+            let site = self.base.sub(hidden.start, hidden.end);
+            if hidden.decoded {
+                self.sink.unicode_decoded(&site, &hidden.text);
+            }
+            self.sink
+                .hidden_text(rules::HTML_HIDDEN, &site, &hidden.text);
         }
     }
 
@@ -507,10 +531,7 @@ impl<C: Cascade> Walker<'_, '_, '_, C> {
             style.add(&decode_entities(inline));
         }
         let parent = self.stack.last().map(|frame| frame.paint);
-        let Painted {
-            paint,
-            hidden_by_color,
-        } = C::paint(self.sink, self.base, &style, parent);
+        let (paint, hidden_by_color) = Sheet::paint(&style, parent);
         self.stack.push(Frame {
             name: tag.name.clone(),
             paint,
@@ -522,14 +543,20 @@ impl<C: Cascade> Walker<'_, '_, '_, C> {
             || tag
                 .attribute("aria-hidden")
                 .is_some_and(|value| decode_entities(value).trim().eq_ignore_ascii_case("true"))
-            || matches!(tag.name.as_str(), "template" | "noscript");
+            || matches!(tag.name.as_str(), "template" | "noscript" | "desc")
+            || (tag.name == "dialog" && tag.attribute("open").is_none());
         if style.hides() || hidden_by_color || hidden_by_markup {
-            self.flush();
-            self.hidden = Some(Hidden {
-                depth: self.stack.len() - 1,
-                start: tag.start,
-                end: tag.end,
-                text: String::new(),
+            self.block.flush(self.sink, self.base);
+            let depth = self.stack.len() - 1;
+            self.hidden = Some(match self.closed.take() {
+                Some(earlier) => Hidden { depth, ..earlier },
+                None => Hidden {
+                    depth,
+                    start: tag.start,
+                    end: tag.end,
+                    text: String::new(),
+                    decoded: false,
+                },
             });
         }
     }
@@ -547,12 +574,15 @@ impl<C: Cascade> Walker<'_, '_, '_, C> {
             if name.len() > 2 && name.starts_with("on") && !attribute.value.trim().is_empty() {
                 self.sink.push(
                     rules::HTML_ACTIVE,
-                    ShieldSeverity::Medium,
+                    ShieldSeverity::High,
                     &site,
                     attribute.value,
-                    format!(
-                        "The {name} attribute of the <{}> element runs a script.",
-                        tag.name
+                    weavon_ast::join_text!(
+                        "The ",
+                        name,
+                        " attribute of the <",
+                        tag.name.as_str(),
+                        "> element runs a script."
                     ),
                 );
             }
@@ -581,7 +611,8 @@ impl<C: Cascade> Walker<'_, '_, '_, C> {
             "href" => matches!(tag.name.as_str(), "link" | "image"),
             _ => matches!(name, "background" | "poster"),
         };
-        let owner = format!("{name} attribute of the <{}> element", tag.name);
+        let owner =
+            weavon_ast::join_text!(name, " attribute of the <", tag.name.as_str(), "> element");
         check_url(self.sink, site, url, &owner, loads);
     }
 }
@@ -610,7 +641,10 @@ fn optional_end_group(name: &str) -> Option<EndGroup> {
 /// MIME type (HTML, clause 4.12.1, and MIME Sniffing, clause 4.6). A data
 /// block, such as `application/ld+json`, does not run.
 fn may_run_script(tag: &Tag<'_>) -> bool {
-    let Some(kind) = tag.attribute("type") else {
+    let Some(kind) = tag
+        .attribute("type")
+        .or_else(|| tag.attribute("contenttype"))
+    else {
         return true;
     };
     let kind = decode_entities(kind).trim().to_ascii_lowercase();
@@ -618,7 +652,7 @@ fn may_run_script(tag: &Tag<'_>) -> bool {
     let javascript = |subtype: &str| {
         matches!(
             subtype.strip_prefix("x-").unwrap_or(subtype),
-            "javascript" | "ecmascript"
+            "javascript" | "ecmascript" | "formcalc"
         )
     };
     match essence.split_once('/') {

@@ -261,22 +261,29 @@ fn pdf() -> Vec<u8> {
 }
 
 #[test]
-fn a_pdf_has_no_block_addresses() {
+fn a_pdf_has_page_and_block_addresses() {
     let pdf = pdf();
     let options = Options::new(None, Some("notes.pdf"));
     let json = inspect(&pdf, &options).ok();
     assert_eq!(at(&json, &["format"]).unwrap(), "pdf");
-    assert!(!json.contains("\"address\""), "{json}");
-    let whole = extract(&pdf, None, DEFAULT_TOKENS, false, &options).ok();
-    assert!(
-        at(&whole, &["text"]).unwrap().contains("Some text."),
-        "{whole}"
+    assert_eq!(
+        at(&json, &["parts", "1", "address"]).unwrap(),
+        "notes.pdf#p1/b2",
+        "{json}"
     );
+    for address in [None, Some("p1"), Some("notes.pdf#p1/b2")] {
+        let found = extract(&pdf, address, DEFAULT_TOKENS, false, &options).ok();
+        assert!(
+            at(&found, &["text"]).unwrap().contains("Some text."),
+            "{found}"
+        );
+    }
     let block = extract(&pdf, Some("b1"), DEFAULT_TOKENS, false, &options);
     assert_eq!(block.status, WEAVON_ERR_INVALID_ARG);
     assert_eq!(
         block.error,
-        "a pdf document has no block addresses; read it with no `address`"
+        "notes.pdf is a pdf file, and b1 is not an address in it. \
+         This format has fixed pages. Use `pN/bM`."
     );
 }
 

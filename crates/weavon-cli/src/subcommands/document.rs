@@ -27,6 +27,9 @@ pub(super) struct LoadOptions {
     pub(super) clean: bool,
     /// The base URL of relative links and images.
     pub(super) base_url: Option<String>,
+    pub(super) password: weavon::Password,
+    pub(super) quiet: bool,
+    pub(super) preserve_yaml_types: bool,
 }
 
 /// A document and the facts of its read.
@@ -47,7 +50,7 @@ pub(super) struct Loaded {
 pub(super) fn native_context() -> Context {
     let offline = crate::native::offline_from_env();
     let host = weavon::GuardedNativeHost::for_mode(CompatMode::Native, offline, &[]);
-    let mut context = Context::new(Box::new(host));
+    let mut context = Context::new(host.boxed());
     context.set_compat_mode(CompatMode::Native);
     context.limits.max_nesting_depth = crate::CLI_MAX_NESTING_DEPTH;
     context
@@ -56,6 +59,15 @@ pub(super) fn native_context() -> Context {
 /// Returns `true` for standard input: no path or `-`.
 pub(super) fn is_stdin(path: Option<&str>) -> bool {
     path.is_none_or(|path| path == "-")
+}
+
+pub(super) fn refuse_output_over_input(input: &str, output: Option<&str>) -> Result<()> {
+    if output.is_some_and(|path| {
+        input != "-" && path != "-" && crate::convert::same_file(input.as_ref(), path.as_ref())
+    }) {
+        return Err(crate::opt_err("The output would replace the input."));
+    }
+    Ok(())
 }
 
 /// Reads the bytes of a file, or of standard input, up to the input size
@@ -80,7 +92,9 @@ pub(super) fn load(
     let bytes = read_bytes(path, context)?;
     let name = path.filter(|_| !is_stdin(path)).unwrap_or_default();
     let loaded = load_bytes(&bytes, name, options, context)?;
-    note_diagnostics(context);
+    if !options.quiet {
+        note_diagnostics(context);
+    }
     Ok(loaded)
 }
 
@@ -114,6 +128,8 @@ pub(super) fn load_bytes(
     let mut reader_options = ReaderOptions::default();
     reader_options.extensions = extensions;
     reader_options.native_features = true;
+    reader_options.password = options.password.clone();
+    reader_options.preserve_yaml_types = options.preserve_yaml_types;
     let mut text = None;
     let mut doc = match reader {
         Reader::Binary(reader) => reader.read(bytes, &reader_options, context)?,
@@ -186,6 +202,108 @@ pub(super) fn write_output(path: Option<&str>, bytes: &[u8]) -> Result<()> {
     }
 }
 
+pub(super) fn write_regular_output(path: Option<&str>, bytes: &[u8], needs: &str) -> Result<()> {
+    use std::io::Write as _;
+
+    let Some(path) = path.filter(|path| *path != "-") else {
+        return crate::write_stdout(bytes);
+    };
+    let permissions = check_output_file(path, needs)?;
+    let target = std::path::Path::new(path);
+    if let Some(parent) = target.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent).map_err(|error| {
+            weavon::error::io_error(&parent.to_string_lossy(), "createDirectory", &error)
+        })?;
+    }
+    let temporary = temp_path(target).map_err(|error| Error::Io(error.to_string().into_text()))?;
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)
+        .and_then(|mut file| {
+            if let Some(permissions) = permissions {
+                file.set_permissions(permissions)?;
+            }
+            file.write_all(bytes)
+        })
+        .and_then(|()| std::fs::rename(&temporary, target));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    written.map_err(|error| weavon::error::io_error(path, "withFile", &error))
+}
+
+pub(super) fn temp_path(
+    dest: &std::path::Path,
+) -> std::result::Result<std::path::PathBuf, getrandom::Error> {
+    let mut nonce = [0u8; 16];
+    getrandom::fill(&mut nonce)?;
+    Ok(dest.with_file_name(format!(".weavon-{:032x}.tmp", u128::from_ne_bytes(nonce))))
+}
+
+pub(super) fn check_output_file(path: &str, needs: &str) -> Result<Option<std::fs::Permissions>> {
+    let not_a_file = || {
+        crate::opt_err_fmt(format_args!(
+            "{needs} a new file or a regular file, not '{path}'."
+        ))
+    };
+    let target = std::path::Path::new(path);
+    let last = path
+        .rsplit(std::path::is_separator)
+        .next()
+        .unwrap_or_default();
+    if matches!(last, "" | "." | "..") || target.file_name().is_none() {
+        return Err(not_a_file());
+    }
+    if let Some((folder, metadata)) = first_non_folder(target.parent())?
+        && metadata.is_symlink()
+    {
+        return Err(crate::opt_err_fmt(format_args!(
+            "{needs} a new file or a regular file, but {} is a symbolic link.",
+            folder.display()
+        )));
+    }
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if !metadata.is_file() => Err(not_a_file()),
+        Ok(metadata) if metadata.permissions().readonly() => {
+            let denied = std::io::ErrorKind::PermissionDenied.into();
+            Err(weavon::error::io_error(path, "withFile", &denied))
+        }
+        Ok(metadata) => Ok(Some(metadata.permissions())),
+        Err(_) => Ok(None),
+    }
+}
+
+/// A link directly below the root, as `/tmp` on macOS, belongs to the
+/// system and counts as a folder.
+pub(super) fn first_non_folder(
+    folder: Option<&std::path::Path>,
+) -> Result<Option<(std::path::PathBuf, std::fs::Metadata)>> {
+    let mut walked = std::path::PathBuf::new();
+    for component in folder.into_iter().flat_map(std::path::Path::components) {
+        let below_root = cfg!(unix) && walked.has_root() && walked.parent().is_none();
+        walked.push(component);
+        if !matches!(component, std::path::Component::Normal(_)) {
+            continue;
+        }
+        match std::fs::symlink_metadata(&walked) {
+            Ok(metadata) if metadata.is_dir() || metadata.is_symlink() && below_root => {}
+            Ok(metadata) => return Ok(Some((walked, metadata))),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => {
+                return Err(weavon::error::io_error(
+                    &walked.to_string_lossy(),
+                    "createDirectory",
+                    &error,
+                ));
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// Writes a line to standard error. A failed write does not stop the
 /// subcommand.
 pub(super) fn note(text: &str) {
@@ -193,9 +311,15 @@ pub(super) fn note(text: &str) {
 }
 
 pub(super) fn note_diagnostics(context: &Context) {
-    if !context.diagnostics().is_empty() {
+    note_diagnostics_from(context, 0);
+}
+
+/// Writes the diagnostics after the first `start` ones.
+pub(super) fn note_diagnostics_from(context: &Context, start: usize) {
+    let diagnostics = context.diagnostics().get(start..).unwrap_or_default();
+    if !diagnostics.is_empty() {
         note(
-            weavon::render_human(context.diagnostics(), context.source_map(), false)
+            weavon::render_human(diagnostics, context.source_map(), false)
                 .as_str()
                 .trim_end(),
         );

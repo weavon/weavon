@@ -277,6 +277,35 @@ fn compat_mode_keeps_the_last_output() {
     assert_eq!(work.text("second.html"), "<p>Text.</p>\n");
 }
 
+#[cfg(unix)]
+#[test]
+fn two_outputs_that_reach_one_new_file_through_links_are_refused() {
+    use std::os::unix::fs::symlink;
+
+    let work = Work::new("dangling");
+    work.write("in.md", b"Text.\n");
+    fs::create_dir(work.0.join("sub")).unwrap();
+    symlink("new.html", work.0.join("one.html")).unwrap();
+    symlink("../one.html", work.0.join("sub/two.html")).unwrap();
+    symlink(work.0.join("new.html"), work.0.join("full.html")).unwrap();
+    symlink("loop.html", work.0.join("loop.html")).unwrap();
+    for pair in [
+        ["new.html", "one.html"],
+        ["one.html", "new.html"],
+        ["new.html", "full.html"],
+        ["new.html", "sub/two.html"],
+        ["sub/two.html", "full.html"],
+    ] {
+        let run = work.run(&["in.md", "-o", pair[0], "-o", pair[1]]);
+        assert_eq!(run.status.code(), Some(6), "{pair:?}");
+        let want = format!("the output {} is given two times", pair[1]);
+        assert!(stderr(&run).contains(&want), "{pair:?} {}", stderr(&run));
+        assert!(!work.exists("new.html"), "{pair:?}");
+    }
+    let run = work.run(&["in.md", "-o", "new.html", "-o", "loop.html"]);
+    assert!(run.status.success(), "{}", stderr(&run));
+}
+
 #[test]
 fn a_wrong_list_of_outputs_is_refused_before_any_write() {
     let work = Work::new("refused");

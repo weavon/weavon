@@ -38,28 +38,16 @@ mod merge;
 pub(crate) mod output_record;
 mod pdf;
 mod preview;
+#[cfg(any(feature = "office-edit", feature = "pdf-edit"))]
+mod publish;
 pub mod redact;
 mod setup;
 mod trust;
 mod watch;
 
+use std::borrow::Cow;
+
 use weavon::Result;
-
-#[cfg(all(unix, any(feature = "office-edit", feature = "pdf-edit")))]
-fn copy_access_mode(input: &std::path::Path, staged: &std::path::Path) -> std::io::Result<()> {
-    use std::fs;
-    use std::os::unix::fs::PermissionsExt;
-
-    let metadata = fs::symlink_metadata(input)?;
-    if !metadata.is_file() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "The input is not a regular file.",
-        ));
-    }
-    let mode = metadata.permissions().mode() & 0o777;
-    fs::set_permissions(staged, fs::Permissions::from_mode(mode))
-}
 
 /// A native subcommand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -214,12 +202,17 @@ impl Subcommand {
     /// Returns the subcommand of a hidden old name (ADR 0001 rule 5) and the
     /// option that the old name puts before its arguments.
     pub fn from_alias(name: &str) -> Option<(Self, &'static str)> {
-        (name == "scan").then_some((Subcommand::Check, "--checks=injection"))
+        let flag = match name {
+            "scan" => "--checks=injection",
+            "preflight" => "--preflight",
+            _ => return None,
+        };
+        Some((Subcommand::Check, flag))
     }
 
-    pub(crate) fn usage(self) -> &'static str {
+    pub(crate) fn usage(self) -> Cow<'static, str> {
         use crate::cold_text as ct;
-        match self {
+        let text = match self {
             Subcommand::Build => ct::local(ct::LOCAL_USAGE_BATCH),
             Subcommand::Merge => ct::local(ct::LOCAL_USAGE_MERGE),
             Subcommand::Diff => ct::local(ct::LOCAL_USAGE_DIFF),
@@ -246,6 +239,16 @@ impl Subcommand {
             Subcommand::Grep => index::usage(index::Job::Grep),
             Subcommand::Read => index::usage(index::Job::Read),
             Subcommand::Edit => edit::USAGE,
+        };
+        match index::options(self) {
+            "" => text.into(),
+            more => text
+                .replacen(
+                    "  -h, --help",
+                    &weavon_data::concat2(more, "  -h, --help"),
+                    1,
+                )
+                .into(),
         }
     }
 }
@@ -258,13 +261,28 @@ impl Subcommand {
 /// A bad option gives [`weavon::Error::Option`]. A read, conversion or
 /// write error stops the subcommand.
 pub fn run(command: Subcommand, arguments: &[String]) -> Result<i32> {
-    let job = index::option_job(command, arguments);
-    let help = arguments
+    run_with_mode(command, arguments, crate::JsonMode::Off)
+}
+
+/// Returns whether `-h` or `--help` comes before `--`.
+pub(crate) fn asks_help(arguments: &[String]) -> bool {
+    arguments
         .iter()
         .take_while(|arg| *arg != "--")
-        .any(|arg| arg == "-h" || arg == "--help");
-    if help {
-        let usage = job.map_or_else(|| command.usage(), index::usage);
+        .any(|arg| arg == "-h" || arg == "--help")
+}
+
+pub(crate) fn run_with_mode(
+    command: Subcommand,
+    arguments: &[String],
+    json: crate::JsonMode,
+) -> Result<i32> {
+    let job = index::option_job(command, arguments);
+    if asks_help(arguments) {
+        if json == crate::JsonMode::Output {
+            return crate::help::json(Some(command.name()));
+        }
+        let usage = job.map_or_else(|| command.usage(), |job| index::usage(job).into());
         crate::write_stdout(usage.as_bytes())?;
         return Ok(0);
     }
@@ -275,45 +293,28 @@ pub fn run(command: Subcommand, arguments: &[String]) -> Result<i32> {
         Subcommand::Init => init::run(arguments),
         Subcommand::Setup => setup::run(arguments),
         Subcommand::Chunk => chunk::run(arguments),
-        Subcommand::Diff => diff::run(arguments),
+        Subcommand::Diff => diff::run(arguments, json),
         Subcommand::Lint => lint::run(arguments),
         Subcommand::Fmt => fmt::run(arguments),
         Subcommand::Inspect => inspect::run(arguments),
         Subcommand::Doctor => doctor::run(arguments),
-        Subcommand::Build => batch::run(arguments),
+        Subcommand::Build => batch::run(arguments, json),
         Subcommand::Watch => watch::run(arguments),
         Subcommand::Completions => completions::run(arguments),
         Subcommand::Mcp => mcp::run(arguments),
         Subcommand::Lsp => lsp::run(arguments),
         Subcommand::Preview => preview::run(arguments),
-        Subcommand::Extract => extract::run(arguments),
+        Subcommand::Extract => extract::run(arguments, json),
         Subcommand::Redact => redact::run(arguments),
         Subcommand::GitSetup => git_setup::run(arguments),
-        Subcommand::Merge => merge::run(arguments),
+        Subcommand::Merge => merge::run(arguments, json),
         Subcommand::Audit => audit::run(arguments),
         Subcommand::Check => check::run(arguments),
         Subcommand::Trust => trust::run(arguments),
-        Subcommand::Pdf => pdf::run(arguments),
+        Subcommand::Pdf => pdf::run(arguments, json),
         Subcommand::Index => index::run(index::Job::Index, arguments),
         Subcommand::Grep => index::run(index::Job::Grep, arguments),
         Subcommand::Read => index::run(index::Job::Read, arguments),
         Subcommand::Edit => edit::run(arguments),
     }
-}
-
-#[cfg(all(test, unix, any(feature = "office-edit", feature = "pdf-edit")))]
-#[test]
-fn access_mode_rejects_a_symbolic_link_to_a_regular_file() -> std::io::Result<()> {
-    use std::fs;
-    use std::os::unix::fs::symlink;
-
-    let file = std::env::temp_dir().join(format!("weavon-mode-{}", std::process::id()));
-    let link = file.with_extension("link");
-    fs::File::create_new(&file)?;
-    symlink(&file, &link)?;
-    let result = copy_access_mode(&link, &file);
-    fs::remove_file(link)?;
-    fs::remove_file(file)?;
-    assert!(result.is_err());
-    Ok(())
 }

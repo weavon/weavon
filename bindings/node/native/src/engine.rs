@@ -81,7 +81,9 @@ pub fn parse_compat(value: Option<&str>) -> Result<CompatMode, EngineError> {
     match value {
         None | Some("native") => Ok(CompatMode::Native),
         Some(other) => CompatMode::parse(other).ok_or_else(|| {
-            EngineError::InvalidArg("compat must be \"native\" or \"pandoc-3.14\".".to_owned())
+            EngineError::InvalidArg(
+                "compat must be \"native\", \"pandoc-3.14\" or \"pandoc-3.13\".".to_owned(),
+            )
         }),
     }
 }

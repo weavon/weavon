@@ -72,6 +72,8 @@ mod rewrite;
 #[cfg(feature = "document")]
 mod serialize;
 #[cfg(feature = "document")]
+mod sort;
+#[cfg(feature = "document")]
 mod stamp;
 #[cfg(feature = "document")]
 mod stamp_font;

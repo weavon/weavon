@@ -355,6 +355,73 @@ fn an_agent_finds_clause_4_2_among_300_contracts_in_few_calls() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
+#[cfg(feature = "office-edit")]
+#[test]
+fn an_agent_changes_clause_4_2_of_one_docx_contract_of_300_in_place() {
+    use weavon_archive::zip::{Archive, ArchiveLimits};
+
+    let root = temp_root("docx-edit");
+    std::fs::create_dir_all(root.join("contracts")).unwrap();
+    let target = "contracts/c-138.docx";
+    let mut originals = Vec::new();
+    for number in 0..300 {
+        let buyer = if number == 138 {
+            "Northwind Traders Ltd".to_owned()
+        } else {
+            format!("Buyer {number:03} GmbH")
+        };
+        let name = format!("contracts/c-{number:03}.docx");
+        let bytes = contract_with_more_paragraphs_than_blocks(&buyer);
+        std::fs::write(root.join(&name), &bytes).unwrap();
+        originals.push((name, bytes));
+    }
+    let exchanges = session(&server(&root), |agent| {
+        let party = agent.ok("find", json!({"query": "Northwind", "path": "contracts"}));
+        assert_eq!(party["matches"][0]["path"], target);
+        let clause = agent.ok("find", json!({"query": "4.2", "path": target}));
+        let address = &clause["matches"][0]["address"];
+        let revision = &clause["revision"]["source_sha256"];
+        let change = json!({"path": target, "old": "within 30 days of", "new": "within 45 days of",
+            "in_place": true, "expect_sha256": revision});
+        let receipt = agent.ok("edit", change.clone());
+        assert_eq!(receipt["changes"], json!([{"address": address}]));
+        assert_eq!(receipt["old_sha256"], *revision);
+        let read = agent.ok("read", json!({"address": address}));
+        assert_eq!(
+            read["text"],
+            "4.2 Payment terms. The Buyer pays each invoice within 45 days of receipt.\n"
+        );
+        assert_eq!(read["revision"]["source_sha256"], receipt["new_sha256"]);
+        let (failed, stale) = agent.call("edit", change);
+        assert!(failed, "{stale}");
+        assert_eq!(stale["diagnostics"][0]["code"], "E_ADDRESS_STALE");
+        std::mem::take(&mut agent.exchanges)
+    });
+    report(&exchanges);
+    for (name, bytes) in &originals {
+        let now = std::fs::read(root.join(name)).unwrap();
+        if name != target {
+            assert_eq!(&now, bytes, "{name}");
+            continue;
+        }
+        let limits = ArchiveLimits::default();
+        let old = Archive::open(bytes, limits).unwrap();
+        let new = Archive::open(&now, limits).unwrap();
+        assert_eq!(old.len(), new.len());
+        for at in 0..old.len() {
+            let (a, b) = (old.raw_entry(at).unwrap(), new.raw_entry(at).unwrap());
+            assert_eq!(a.name(), b.name());
+            let same = a.local_header() == b.local_header() && a.data() == b.data();
+            assert_eq!(same, a.name() != b"word/document.xml");
+        }
+    }
+    assert_eq!(
+        std::fs::read_dir(root.join("contracts")).unwrap().count(),
+        300
+    );
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
 fn report(exchanges: &[Exchange]) {
     println!(
         "{:<8} {:>9} {:>10} {:>7}",

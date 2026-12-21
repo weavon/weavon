@@ -607,19 +607,36 @@ fn pptx_reference_skips_unsafe_zip_entries() {
         reference.write_stored(&name, &bytes).unwrap();
     }
     let unsafe_names = [
-        "../outside.txt",
-        "/absolute.txt",
-        "C:drive.txt",
-        "ppt//bad.txt",
+        ("xx/outside.txt", "../outside.txt"),
+        ("xabsolute.txt", "/absolute.txt"),
+        ("Cxdrive.txt", "C:drive.txt"),
+        ("ppt//bad.txt", "ppt//bad.txt"),
     ];
-    for name in unsafe_names {
-        reference.write_stored(name, b"unsafe").unwrap();
+    for (placeholder, _) in unsafe_names {
+        reference.write_stored(placeholder, b"unsafe").unwrap();
     }
     reference
         .write_stored("ppt/media/image9.txt", b"safe")
         .unwrap();
+    let mut bytes = reference.finish().unwrap();
+    for (placeholder, name) in unsafe_names {
+        let (placeholder, name) = (placeholder.as_bytes(), name.as_bytes());
+        let mut at = 0;
+        while let Some(found) = bytes[at..]
+            .windows(placeholder.len())
+            .position(|window| window == placeholder)
+        {
+            at += found;
+            bytes[at..at + name.len()].copy_from_slice(name);
+            at += name.len();
+        }
+    }
+    let patched = Archive::open(&bytes, limits).unwrap();
+    for (_, name) in unsafe_names {
+        assert!(patched.contains(name), "{name}");
+    }
     let host = PureHost {
-        files: BTreeMap::from([("reference.pptx".into(), reference.finish().unwrap())]),
+        files: BTreeMap::from([("reference.pptx".into(), bytes)]),
         ..PureHost::default()
     };
     let mut context = Context::new(Box::new(host));
@@ -630,7 +647,7 @@ fn pptx_reference_skips_unsafe_zip_entries() {
         result.read("ppt/media/image9.txt").unwrap().unwrap(),
         b"safe"
     );
-    for name in unsafe_names {
+    for (_, name) in unsafe_names {
         assert!(!result.contains(name), "{name}");
     }
 }

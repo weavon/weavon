@@ -559,10 +559,10 @@ fn run_scoped_op(
                 .try_borrow_mut()
                 .map_err(|_| PeekError::throw(BUSY.into()))?;
             let mut native = weavon_core::NativeHost;
-            let host: &mut dyn weavon_core::Host = if environment.context_system_host {
+            let host = if environment.context_system_host {
                 context.host()
             } else {
-                &mut native
+                weavon_core::Host::as_dyn(&mut native)
             };
             system::call(&cx, host, &mut os, guard.as_deref(), &name, rest)
         })(),
@@ -763,9 +763,11 @@ pub fn apply_filter_files(
     context: &mut Context,
 ) -> Result<(), Error> {
     for path in paths {
-        let source = std::fs::read(path).map_err(|error| Error::Filter {
-            filter: weavon_core::shared::text_from(path),
-            message: weavon_core::shared::text_owned(open_error(path, &error)),
+        let source = weavon_core::read_real_file_limited(path, usize::MAX).map_err(|error| {
+            Error::Filter {
+                filter: weavon_core::shared::text_from(path),
+                message: weavon_core::shared::text_owned(open_error(path, &error)),
+            }
         })?;
         let filter = LuaFilter {
             path,

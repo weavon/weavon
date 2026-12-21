@@ -1,14 +1,12 @@
-#[cfg(any(feature = "format-html", feature = "format-office"))]
-use super::markup::{css, html};
-use super::rules::{self, ConstRule, Rule};
-use super::stages::Stage;
-use super::{ScanStages, ShieldFinding, ShieldOptions, ShieldSeverity, unicode};
+use super::rules::{self, Rule};
+use super::{ShieldFinding, ShieldOptions, ShieldSeverity, intent, unicode};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Site {
     pub(crate) part: Option<String>,
     pub(crate) locator: Option<String>,
     pub(crate) span: Option<(usize, usize)>,
+    pub(crate) hidden_part: Option<Rule>,
 }
 
 impl Site {
@@ -44,42 +42,25 @@ type FindingKey = (Rule, Option<String>, Option<(usize, usize)>, String);
 
 pub(crate) struct Sink<'a> {
     pub(crate) options: &'a ShieldOptions,
-    pub(crate) stages: &'a ScanStages,
     pub(super) findings: Vec<ShieldFinding>,
     seen: Vec<FindingKey>,
     pub(super) truncated: bool,
     pub(crate) decoded_left: u64,
-    missing: u16,
+    pub(super) mail_blocks: Option<Vec<String>>,
+    /// The scan reads the values of citation data, which can be titles.
+    pub(super) in_value: bool,
 }
 
 impl<'a> Sink<'a> {
-    pub(super) fn new(options: &'a ShieldOptions, stages: &'a ScanStages) -> Self {
+    pub(super) fn new(options: &'a ShieldOptions) -> Self {
         Sink {
             options,
-            stages,
             findings: Vec::new(),
             seen: Vec::new(),
             truncated: false,
             decoded_left: options.limits.max_embedded_size,
-            missing: 0,
-        }
-    }
-
-    #[cold]
-    #[inline(never)]
-    pub(crate) fn missing(&mut self, stage: Stage, site: &Site) {
-        let bit = 1 << stage as u16;
-        if self.missing & bit == 0 {
-            self.missing |= bit;
-            self.push_incomplete(
-                site,
-                stage.name(),
-                weavon_ast::join_text!(
-                    "The scan runs without its ",
-                    stage.name(),
-                    " stage, so it did not read the parts that need that stage."
-                ),
-            );
+            mail_blocks: None,
+            in_value: false,
         }
     }
 
@@ -97,34 +78,44 @@ impl<'a> Sink<'a> {
         }
     }
 
-    pub(crate) fn push_const(
+    #[cold]
+    #[inline(never)]
+    pub(super) fn active(
         &mut self,
-        rule: ConstRule,
-        severity: ShieldSeverity,
+        rule: Rule,
         site: &Site,
         snippet: &str,
-        message: String,
+        message: super::Message,
     ) {
-        if let Some((site, snippet, message)) = self.admit(rule.rule, site, snippet, message) {
-            self.findings
-                .push(rule.finding(severity, &site, snippet, message));
-        }
+        self.push(
+            rule,
+            ShieldSeverity::High,
+            site,
+            snippet,
+            message.text().to_owned(),
+        );
     }
 
     #[cold]
     #[inline(never)]
     pub(crate) fn incomplete(&mut self, site: &Site, message: String) {
-        self.push_incomplete(site, "", message);
+        self.push(rules::INCOMPLETE, ShieldSeverity::Low, site, "", message);
     }
 
-    fn push_incomplete(&mut self, site: &Site, snippet: &str, message: String) {
-        self.push_const(
-            rules::INCOMPLETE_RULE,
-            ShieldSeverity::Low,
+    /// Reports that the scan could not do `what`, because of `error`.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn failed(&mut self, site: &Site, what: &str, error: &dyn std::fmt::Display) {
+        self.incomplete(
             site,
-            snippet,
-            message,
+            weavon_ast::join_text!("The scan could not ", what, ", because ", error, "."),
         );
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn note(&mut self, site: &Site, message: super::Message) {
+        self.incomplete(site, message.text().to_owned());
     }
 
     fn admit(
@@ -168,6 +159,7 @@ impl<'a> Sink<'a> {
                 .as_deref()
                 .map(|locator| unicode::escape_text(locator).into_owned()),
             span: site.span,
+            hidden_part: site.hidden_part,
         };
         Some((site, snippet, unicode::escape_text(&message).into_owned()))
     }
@@ -177,42 +169,32 @@ impl<'a> Sink<'a> {
     }
 
     pub(crate) fn hidden_text(&mut self, rule: Rule, site: &Site, text: &str) {
-        match self.stages.intent {
-            Some(intent) => intent.hidden(self, rule, site, text),
-            None => self.missing(Stage::Intent, site),
-        }
+        intent::hidden_text(self, rule, site, text);
     }
 
     pub(crate) fn visible_text(&mut self, site: &Site, text: &str) {
-        match self.stages.intent {
-            Some(intent) => (intent.visible)(self, site, text),
-            None => self.missing(Stage::Intent, site),
+        if let Some(rule) = site.hidden_part {
+            self.hidden_text(rule, site, text);
+        } else {
+            if let Some(blocks) = &mut self.mail_blocks {
+                blocks.push(text.to_owned());
+            }
+            intent::visible_text(self, site, text);
         }
     }
 
     pub(crate) fn code_text(&mut self, site: &Site, text: &str) {
-        if !self.options.check_visible_directives {
-            return;
-        }
-        match self.stages.intent {
-            Some(intent) => (intent.code)(self, site, text),
-            None => self.missing(Stage::Intent, site),
+        if self.options.check_visible_directives {
+            intent::code_text(self, site, text);
         }
     }
 
     pub(crate) fn unicode(&mut self, site: &Site, text: &str) {
-        self.unicode_hits(site, text, true);
+        unicode::report(self, site, text, true);
     }
 
     pub(crate) fn unicode_decoded(&mut self, site: &Site, text: &str) {
-        self.unicode_hits(site, text, false);
-    }
-
-    fn unicode_hits(&mut self, site: &Site, text: &str, spans: bool) {
-        match self.stages.unicode {
-            Some(report) => report(self, site, text, spans),
-            None => self.missing(Stage::Unicode, site),
-        }
+        unicode::report(self, site, text, false);
     }
 
     pub(crate) fn hidden(&mut self, rule: Rule, site: &Site, text: &str) {
@@ -220,27 +202,8 @@ impl<'a> Sink<'a> {
         self.hidden_text(rule, site, text);
     }
 
-    #[cfg(any(feature = "format-html", feature = "format-office"))]
     pub(crate) fn visible(&mut self, site: &Site, text: &str) {
         self.unicode(site, text);
         self.visible_text(site, text);
-    }
-
-    #[cfg(any(feature = "format-html", feature = "format-office"))]
-    pub(crate) fn html(&mut self, text: &str, mode: html::Mode, sheet: &css::Sheet, site: &Site) {
-        match self.stages.markup_html_css {
-            Some(html) => (html.scan)(self, text, mode, sheet, site),
-            None => self.missing(Stage::MarkupHtmlCss, site),
-        }
-    }
-
-    #[cfg(any(feature = "format-html", feature = "format-office"))]
-    pub(crate) fn style(&mut self, sheet: &mut css::Sheet, text: &str, site: &Site) {
-        if let Some(html) = self.stages.markup_html_css {
-            match html.add_sheet {
-                Some(add) => add(sheet, text),
-                None => self.missing(Stage::MarkupHtmlCss, site),
-            }
-        }
     }
 }

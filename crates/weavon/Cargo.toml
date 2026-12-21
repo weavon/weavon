@@ -23,6 +23,7 @@ weavon-markdown-writer = { workspace = true, optional = true }
 weavon-html = { workspace = true, optional = true }
 weavon-markdown = { workspace = true, optional = true }
 weavon-native = { workspace = true }
+weavon-scene = { workspace = true }
 weavon-citeproc = { workspace = true, optional = true }
 weavon-html-reader = { workspace = true, optional = true }
 weavon-tagsoup = { workspace = true, optional = true }

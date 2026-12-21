@@ -555,10 +555,17 @@ pub(super) fn read_syntax_definitions(
 }
 
 /// Reads and validates custom KDE XML syntax definition files from `paths`.
+pub(crate) fn read_syntax_definition_paths<'a>(
+    mut paths: impl ExactSizeIterator<Item = &'a str>,
+    context: &mut Context,
+) -> Result<Vec<weavon::LoadedFile>> {
+    read_syntax_definition_files(&mut paths, context)
+}
+
 #[cold]
 #[inline(never)]
-pub(crate) fn read_syntax_definition_paths<'a>(
-    paths: impl ExactSizeIterator<Item = &'a str>,
+fn read_syntax_definition_files(
+    paths: &mut dyn ExactSizeIterator<Item = &str>,
     context: &mut Context,
 ) -> Result<Vec<weavon::LoadedFile>> {
     if paths.len() > weavon_highlight::MAX_DEFINITION_FILES {

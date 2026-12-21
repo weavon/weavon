@@ -34,6 +34,11 @@ impl Work {
 
     #[cfg(feature = "office-edit")]
     fn with_book(name: &str, sheet_name: &str) -> Self {
+        Self::with_rows(name, sheet_name, None)
+    }
+
+    #[cfg(feature = "office-edit")]
+    fn with_rows(name: &str, sheet_name: &str, extra: Option<&str>) -> Self {
         let work = Self::new(name);
         let main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
         let rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -56,6 +61,7 @@ impl Work {
                     text(&format!("A{row}"), name)
                 )
             })
+            .chain(extra.map(str::to_owned))
             .collect();
         let parts = [
             (
@@ -273,7 +279,11 @@ fn an_edit_writes_a_new_copy_and_never_replaces_a_file() {
             .contains("Gross revenue rose.")
     );
     let edited = work.read("doc.edited.docx");
-    assert!(work.fails(&edit).contains("doc.edited.docx exists"));
+    let taken = "doc.edited.docx exists. Use -o with a new file name.\n";
+    assert_eq!(work.fails(&edit), taken);
+    let mut named = edit.to_vec();
+    named.extend(["-o", "doc.edited.docx"]);
+    assert_eq!(work.fails(&named), taken);
     assert_eq!(work.read("doc.edited.docx"), edited);
     let mut over_input = edit.to_vec();
     over_input.extend(["-o", "doc.docx"]);
@@ -284,6 +294,51 @@ fn an_edit_writes_a_new_copy_and_never_replaces_a_file() {
     work.ok(&other);
     assert_eq!(work.read("other.docx"), edited);
     assert_eq!(work.leftovers(), Vec::<String>::new());
+}
+
+#[cfg(feature = "office-edit")]
+#[test]
+fn a_file_error_names_the_file_and_the_cause() {
+    let work = Work::new("file-errors");
+    let edit = |file: &str, rest: &[&str]| -> serde_json::Value {
+        let head = [
+            "edit",
+            "replace-text",
+            file,
+            "--find",
+            "Net",
+            "--replace",
+            "Gross",
+            "--json",
+        ];
+        let result = work.run_with(&[&head, rest].concat(), b"");
+        assert_eq!(result.status.code(), Some(1), "{file} {rest:?}");
+        serde_json::from_slice(&result.stderr).unwrap()
+    };
+    let found = edit("absent.docx", &[]);
+    assert_eq!(found["code"], "E_INPUT");
+    assert_eq!(found["address"], "absent.docx");
+    assert_eq!(
+        found["message"],
+        "error: cannot read absent.docx: no such file"
+    );
+    let found = edit("doc.docx", &["-o", "no/a.docx"]);
+    assert_eq!(found["code"], "E_OUTPUT");
+    assert_eq!(found["address"], "no/a.docx");
+    assert_eq!(
+        found["message"],
+        "error: cannot write no/a.docx: no such folder"
+    );
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("doc.docx", work.0.join("link.docx")).unwrap();
+        let hash = sha256_hex(&work.read("doc.docx"));
+        let found = edit("link.docx", &["--in-place", "--expect-sha256", &hash]);
+        assert_eq!(
+            found["message"],
+            "error: cannot read link.docx: it is a symbolic link. Give the path of the file."
+        );
+    }
 }
 
 #[cfg(feature = "office-edit")]
@@ -384,6 +439,37 @@ fn edits_preserve_permissions_and_keep_the_undo_copy_private() {
         input.metadata().unwrap().permissions().mode() & 0o7777,
         0o644
     );
+}
+
+#[cfg(all(unix, feature = "office-edit"))]
+#[test]
+fn an_in_place_edit_refuses_a_read_only_file() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let work = Work::new("read-only");
+    let input = work.0.join("doc.docx");
+    let doc = work.read("doc.docx");
+    let hash = sha256_hex(&doc);
+    fs::set_permissions(&input, fs::Permissions::from_mode(0o444)).unwrap();
+    let error = work.fails(&[
+        "edit",
+        "replace-text",
+        "doc.docx",
+        "--find",
+        "Net",
+        "--replace",
+        "Gross",
+        "--in-place",
+        "--expect-sha256",
+        &hash,
+    ]);
+    let mode = input.metadata().unwrap().permissions().mode() & 0o7777;
+    fs::set_permissions(&input, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(error.contains("read-only"), "{error}");
+    assert_eq!(mode, 0o444);
+    assert_eq!(work.read("doc.docx"), doc);
+    assert!(!work.exists(&format!("doc.{hash}.undo")));
+    assert_eq!(work.leftovers(), Vec::<String>::new());
 }
 
 #[cfg(feature = "office-edit")]
@@ -928,6 +1014,53 @@ fn tracking_and_comment_fields_are_checked_before_any_write() {
 
 #[cfg(feature = "office-edit")]
 #[test]
+fn set_cell_writes_a_number_and_no_stale_formula_result() {
+    let total = r#"<row r="4"><c r="A4" t="inlineStr"><is><t>Total</t></is></c><c r="B4"><f>SUM(B2:B3)</f><v>31</v></c></row>"#;
+    let work = Work::with_rows("numbers", "Sales", Some(total));
+    let set = |value: &str, extra: &[&str], out: &str| {
+        work.ok(&[
+            &[
+                "edit",
+                "set-cell",
+                "book.xlsx",
+                "--at",
+                "Sales/B2",
+                "--value",
+                value,
+            ],
+            extra,
+            &["-o", out],
+        ]
+        .concat());
+        let bytes = work.read(out);
+        let mut archive = weavon_archive::zip::Archive::open(
+            &bytes,
+            weavon_archive::zip::ArchiveLimits::default(),
+        )
+        .unwrap();
+        String::from_utf8(archive.read("xl/worksheets/sheet1.xml").unwrap().unwrap()).unwrap()
+    };
+    let sheet = set("99", &[], "number.xlsx");
+    assert!(sheet.contains(r#"<c r="B2"><v>99</v></c>"#), "{sheet}");
+    assert!(
+        sheet.contains(r#"<c r="B4"><f>SUM(B2:B3)</f></c>"#),
+        "{sheet}"
+    );
+    assert!(!work.plain("number.xlsx").contains("31"));
+    let sheet = set("99", &["--type", "text"], "text.xlsx");
+    assert!(
+        sheet.contains(r#"<c r="B2" t="inlineStr"><is><t>99</t></is></c>"#),
+        "{sheet}"
+    );
+    let sheet = set("007", &[], "code.xlsx");
+    assert!(
+        sheet.contains(r#"<c r="B2" t="inlineStr"><is><t>007</t></is></c>"#),
+        "{sheet}"
+    );
+}
+
+#[cfg(feature = "office-edit")]
+#[test]
 fn sheet_names_accept_literal_and_encoded_number_signs() {
     let work = Work::with_book("number-sign", "Sales #1");
     for (at, name) in [
@@ -997,4 +1130,135 @@ fn inline_notes_flag_selects_the_notes_or_the_slide() {
         work.plain("deck.edited.pptx")
             .contains("Gross revenue rose.")
     );
+}
+
+/// Returns a ZIP archive of stored entries, with any entry name.
+fn stored_zip(entries: &[(String, Vec<u8>)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    for (name, data) in entries {
+        let mut crc = flate2::Crc::new();
+        crc.update(data);
+        let offset = out.len() as u32;
+        let mut fields = Vec::new();
+        for value in [10u16, 0, 0, 0, 0] {
+            fields.extend(value.to_le_bytes());
+        }
+        for value in [crc.sum(), data.len() as u32, data.len() as u32] {
+            fields.extend(value.to_le_bytes());
+        }
+        fields.extend((name.len() as u16).to_le_bytes());
+        fields.extend(0u16.to_le_bytes());
+        out.extend(0x0403_4b50u32.to_le_bytes());
+        out.extend(&fields);
+        out.extend(name.as_bytes());
+        out.extend(data);
+        central.extend(0x0201_4b50u32.to_le_bytes());
+        central.extend(20u16.to_le_bytes());
+        central.extend(&fields);
+        central.extend([0; 10]);
+        central.extend(offset.to_le_bytes());
+        central.extend(name.as_bytes());
+    }
+    let start = out.len() as u32;
+    let count = entries.len() as u16;
+    out.extend(&central);
+    out.extend(0x0605_4b50u32.to_le_bytes());
+    out.extend([0; 4]);
+    out.extend(count.to_le_bytes());
+    out.extend(count.to_le_bytes());
+    out.extend((central.len() as u32).to_le_bytes());
+    out.extend(start.to_le_bytes());
+    out.extend([0; 2]);
+    out
+}
+
+#[test]
+fn a_package_with_an_unsafe_entry_name_gives_no_output() {
+    let work = Work::new("zip-slip");
+    let docx = work.read("doc.docx");
+    let mut source =
+        weavon_archive::zip::Archive::open(&docx, weavon_archive::zip::ArchiveLimits::default())
+            .unwrap();
+    let names: Vec<String> = source
+        .entry_names()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let parts: Vec<(String, Vec<u8>)> = names
+        .into_iter()
+        .map(|name| {
+            let data = source.read(&name).unwrap().unwrap();
+            (name, data)
+        })
+        .collect();
+    for hostile in [
+        "../../../../tmp/weavon-zip-slip-proof.txt",
+        "/abs-slip.txt",
+        "word/media/..\\..\\..\\evil.png",
+    ] {
+        let mut entries = parts.clone();
+        entries.push((hostile.to_owned(), b"payload".to_vec()));
+        work.write("slip.docx", &stored_zip(&entries));
+        let error = work.fails(&["slip.docx", "-o", "round.docx"]);
+        assert!(error.contains(hostile), "{error}");
+        assert!(!work.exists("round.docx"), "{hostile}");
+        #[cfg(feature = "office-edit")]
+        {
+            let args = ["edit", "replace-text", "slip.docx", "--find", "total"];
+            let edit = [&args[..], &["--replace", "sum", "-o", "edited.docx"]].concat();
+            work.fails(&edit);
+            assert!(!work.exists("edited.docx"), "{hostile}");
+        }
+    }
+}
+
+#[cfg(all(unix, feature = "office-edit"))]
+#[test]
+fn an_in_place_edit_names_the_path_that_blocks_it() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let work = Work::new("blocked");
+    let doc = work.read("doc.docx");
+    let hash = sha256_hex(&doc);
+    let undo = format!("doc.{hash}.undo");
+    let edit = [
+        "edit",
+        "replace-text",
+        "doc.docx",
+        "--find",
+        "Net",
+        "--replace",
+        "Gross",
+    ];
+    let mut args = edit.to_vec();
+    args.extend(["--in-place", "--expect-sha256", &hash]);
+
+    work.write(".doc.docx.weavon.lock", b"held");
+    assert_eq!(
+        work.fails(&args),
+        "Another in-place edit of doc.docx is running. If no edit runs, delete .doc.docx.weavon.lock.\n"
+    );
+    fs::remove_file(work.0.join(".doc.docx.weavon.lock")).unwrap();
+    work.write(&undo, b"other data");
+    assert_eq!(
+        work.fails(&args),
+        format!("{undo} exists and holds other data. Move it, then repeat the edit.\n")
+    );
+    assert_eq!(work.read(&undo), b"other data");
+    fs::remove_file(work.0.join(&undo)).unwrap();
+    work.write("taken.docx", b"taken");
+    let mut copy = edit.to_vec();
+    copy.extend(["-o", "taken.docx"]);
+    let taken = work.fails(&copy);
+    let mode = |bits| fs::set_permissions(&work.0, fs::Permissions::from_mode(bits)).unwrap();
+    mode(0o300);
+    let unreadable = work.fails(&args);
+    mode(0o700);
+    assert_eq!(taken, "taken.docx exists. Use -o with a new file name.\n");
+    assert_eq!(
+        unreadable,
+        format!("error: cannot write {undo}: permission denied\n")
+    );
+    assert_eq!(work.read("doc.docx"), doc);
 }

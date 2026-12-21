@@ -5,8 +5,9 @@ use weavon::{DiagnosticFormat, Error, Result, byte_source::SliceSource};
 use weavon_cos::{CosDoc, FieldKind, FieldValue, FillValue, FormField, list_form_fields};
 
 use super::MAX_BYTES;
-use super::edit::{failed, invalid, limits, read, unopened};
+use super::edit::{failed, invalid, limits, unopened};
 use super::flags::{Flags, usage};
+use crate::subcommands::publish::read;
 
 const MAX_DATA: usize = 16 << 20;
 
@@ -21,13 +22,14 @@ pub(super) enum UntypedValue {
     List(Vec<String>),
 }
 
-pub(super) fn list(args: &[String]) -> Result<i32> {
+pub(super) fn list(args: &[String], json: bool) -> Result<i32> {
     let flags = Flags::parse(args, &["--format"])?;
     let [file] = flags.files[..] else {
         return Err(usage());
     };
     let json = match flags.one("--format").map(DiagnosticFormat::parse) {
-        None | Some(Some(DiagnosticFormat::Human)) => false,
+        None => json,
+        Some(Some(DiagnosticFormat::Human)) => false,
         Some(Some(DiagnosticFormat::Json)) => true,
         Some(_) => return Err(usage()),
     };
@@ -251,6 +253,30 @@ fn data(file: &str) -> Result<Vec<Setting>> {
     Ok(settings)
 }
 
+/// Returns each text that a fill of `values` can draw. These are the new
+/// values, and the values and the options that the form holds.
+pub(super) fn drawn_text(doc: &CosDoc<'_>, values: &[(&str, FillValue)]) -> Result<String> {
+    let mut text = String::new();
+    for value in values {
+        match &value.1 {
+            FillValue::Text(one) | FillValue::Select(one) => text.push_str(one),
+            FillValue::SelectMany(many) => text.extend(many.iter().map(String::as_str)),
+            _ => {}
+        }
+    }
+    for field in list_form_fields(doc).map_err(failed)? {
+        match &field.value {
+            Some(FieldValue::Text(one)) => text.push_str(one),
+            Some(FieldValue::Choices(many)) => text.extend(many.iter().map(String::as_str)),
+            _ => {}
+        }
+        for option in &field.options {
+            text.push_str(option.label.as_deref().unwrap_or(&option.value));
+        }
+    }
+    Ok(text)
+}
+
 pub(super) fn resolve<'s>(
     doc: &CosDoc<'_>,
     settings: &'s [Setting],
@@ -315,7 +341,7 @@ pub(super) fn confirm(
             Some(field) => !flatten && holds(field, value),
         };
         if !kept {
-            return Err(invalid());
+            return Err(invalid("a form field does not have the new value"));
         }
     }
     Ok(())

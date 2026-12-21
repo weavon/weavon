@@ -108,6 +108,33 @@ pub(super) fn usage(job: Job) -> &'static str {
     }
 }
 
+pub(super) fn options(command: Subcommand) -> &'static str {
+    if !cfg!(feature = "index") {
+        return "";
+    }
+    match command {
+        Subcommand::Build => {
+            "\
+\x20     --to vault           Write an offline search page for a folder.
+      --title TEXT         With --to vault, the title of the search page.
+"
+        }
+        Subcommand::Inspect => {
+            "\
+\x20     --citations      Print the citation graph of a folder.
+  -t, --to FORMAT      With --citations, json or dot. The default is json.
+  -o, --output FILE    With --citations, write to FILE.
+"
+        }
+        Subcommand::Extract => {
+            "\
+\x20     --schema SCHEMA     Print the fields of a JSON Schema as a JSON object.
+"
+        }
+        _ => "",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

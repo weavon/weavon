@@ -1,5 +1,6 @@
 use std::ops::Range;
 
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::parse_roman_numeral;
 
 use super::{EntityKind, Found, Scan, digits_end, spaces_end};
@@ -71,7 +72,7 @@ pub(super) fn cross_references(scan: &Scan<'_>, found: &mut Found<'_>) -> Result
     for entry in &WORDS {
         for (word, list) in [(entry.singular, false), (entry.plural, true)] {
             for start in scan.words(word) {
-                let capital = scan.text[start..].starts_with(char::is_uppercase);
+                let capital = scan.text.at(start..).starts_with(char::is_uppercase);
                 let at = spaces_end(scan.text, start + word.len());
                 if at > start + word.len() && (capital || !entry.verb) {
                     references(scan, entry, start..at, list, found)?;
@@ -80,8 +81,8 @@ pub(super) fn cross_references(scan: &Scan<'_>, found: &mut Found<'_>) -> Result
         }
     }
     for (start, _) in scan.text.match_indices(SECTION_SIGN) {
-        if !scan.text[..start].ends_with(SECTION_SIGN) {
-            let list = scan.text[start..].starts_with(SECTION_SIGNS);
+        if !scan.text.at(..start).ends_with(SECTION_SIGN) {
+            let list = scan.text.at(start..).starts_with(SECTION_SIGNS);
             let label = if list { SECTION_SIGNS } else { SECTION_SIGN };
             let at = spaces_end(scan.text, start + label.len());
             references(scan, &WORDS[0], start..at, list, found)?;
@@ -107,7 +108,8 @@ fn references(
     ))?;
     while list
         && let Some(next) = LIST_JOINS.iter().find_map(|join| {
-            scan.lower[end..]
+            scan.lower
+                .at(end..)
                 .starts_with(join)
                 .then(|| end + join.len())
         })
@@ -126,21 +128,22 @@ fn references(
 fn identifier(scan: &Scan<'_>, at: usize, form: IdForm) -> Option<(String, usize)> {
     let text = scan.text;
     let letters = at
-        + text[at..]
+        + text
+            .at(at..)
             .bytes()
             .take_while(u8::is_ascii_uppercase)
             .count();
-    let (mut key, mut end) = if text[at..].starts_with(|c: char| c.is_ascii_digit()) {
+    let (mut key, mut end) = if text.at(at..).starts_with(|c: char| c.is_ascii_digit()) {
         number(text, at)
     } else if form == IdForm::Roman && letters > at && scan.boundary_after(letters) {
-        let roman = &text[at..letters];
+        let roman = text.at(at..letters);
         (parse_roman_numeral(roman)?.to_string(), letters)
     } else if form == IdForm::Letter && letters == at + 1 {
         let mut end = letters;
-        if text[end..].starts_with('-') && digits_end(text, end + 1) > end + 1 {
+        if text.at(end..).starts_with('-') && digits_end(text, end + 1) > end + 1 {
             end = digits_end(text, end + 1);
         }
-        (text[at..end].to_ascii_lowercase(), end)
+        (text.at(at..end).to_ascii_lowercase(), end)
     } else {
         return None;
     };
@@ -153,14 +156,14 @@ fn identifier(scan: &Scan<'_>, at: usize, form: IdForm) -> Option<(String, usize
 
 fn number(text: &str, at: usize) -> (String, usize) {
     let mut end = digits_end(text, at);
-    while text[end..].starts_with('.') && digits_end(text, end + 1) > end + 1 {
+    while text.at(end..).starts_with('.') && digits_end(text, end + 1) > end + 1 {
         end = digits_end(text, end + 1);
     }
-    (text[at..end].to_owned(), end)
+    (text.at(at..end).to_owned(), end)
 }
 
 fn sub_part(text: &str, at: usize) -> Option<Range<usize>> {
-    let rest = text[at..].strip_prefix('(')?;
+    let rest = text.at(at..).strip_prefix('(')?;
     let inner = rest.bytes().take_while(u8::is_ascii_alphanumeric).count();
-    ((1..=4).contains(&inner) && rest[inner..].starts_with(')')).then(|| at..at + inner + 2)
+    ((1..=4).contains(&inner) && rest.at(inner..).starts_with(')')).then(|| at..at + inner + 2)
 }

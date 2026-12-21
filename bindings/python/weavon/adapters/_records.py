@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import os
+import stat
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 import weavon
@@ -13,6 +13,8 @@ WHOLE_DOCUMENT_TOKENS = 2**32 - 1
 
 MODES = ("chunks", "document")
 
+MAX_INPUT_BYTES = 64 * 1024 * 1024
+
 
 @dataclass(frozen=True)
 class Record:
@@ -21,10 +23,25 @@ class Record:
     metadata: Dict[str, Any]
 
 
+def _open_without_waiting(path: str, flags: int) -> int:
+    return os.open(path, flags | getattr(os, "O_NONBLOCK", 0))
+
+
+def _read_file(path: str) -> bytes:
+    with open(path, "rb", opener=_open_without_waiting) as file:
+        info = os.fstat(file.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise weavon.WeavonInvalidArgError(f"{path} is not a regular file.", 1)
+        if info.st_size > MAX_INPUT_BYTES:
+            raise weavon.WeavonInvalidArgError(f"{path} is larger than the limit of {MAX_INPUT_BYTES} bytes.", 1)
+        return file.read()
+
+
 def read(source: Source, source_name: Optional[str] = None) -> Tuple[bytes, str]:
     if isinstance(source, (bytes, bytearray, memoryview)):
         return bytes(source), source_name or "-"
-    return Path(source).read_bytes(), source_name or os.fspath(source)
+    path = os.fspath(source)
+    return _read_file(path), source_name or path
 
 
 class AddressedDocument:

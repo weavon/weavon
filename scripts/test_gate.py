@@ -10,6 +10,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -29,6 +30,11 @@ import test_linux_packages  # noqa: E402
 # defect that the check must report as FAIL. test_each_check_has_a_planted_fault
 # fails when a registered check has no such test.
 PLANTED: dict[str, list[str]] = {}
+CLI_FEATURES = sorted(
+    feature
+    for feature in tomllib.loads((gate.ROOT / "crates/weavon-cli/Cargo.toml").read_text(encoding="utf-8"))["features"]
+    if feature != "default"
+)
 
 
 def planted_fault(*checks: str):
@@ -302,7 +308,7 @@ class WorkflowAuditTests(GateTestCase):
                 self.assertIn(message, reason)
 
     def test_planted_fault_job_without_a_time_limit_fails(self) -> None:
-        reason = self._audit_with(".github/workflows/ci.yml", lambda t: t.replace("    timeout-minutes: 50\n", "", 1))
+        reason = self._audit_with(".github/workflows/ci.yml", lambda t: t.replace("    timeout-minutes: 75\n", "", 1))
         self.assertIn("job 'check': set `timeout-minutes`", reason)
         reason = self._audit_with(".github/workflows/pages.yml", lambda t: t.replace("    timeout-minutes: 10\n", "    timeout-minutes: 600\n", 1))
         self.assertIn("job 'build': set `timeout-minutes`", reason)
@@ -371,7 +377,62 @@ class WorkflowAuditTests(GateTestCase):
     def test_each_non_check_step_has_a_reason(self) -> None:
         for key, reason in gate.workflow_audit.NON_CHECK_STEPS.items():
             with self.subTest(step=key):
-                self.assertRegex(reason, r"^(setup|build|package|publish|retry): \S")
+                self.assertRegex(reason, r"^(setup|build|package|publish|retry|moderate): \S")
+
+    def test_planted_fault_unpinned_action_fails(self) -> None:
+        pin = "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683"
+        reason = self._audit_with(".github/workflows/pages.yml", lambda t: t.replace(pin, "actions/checkout@v4", 1))
+        self.assertIn("pin 'actions/checkout@v4' to a full commit SHA", reason)
+
+    def test_planted_fault_checkout_that_keeps_the_token_fails(self) -> None:
+        reason = self._audit_with(gate.workflow_audit.GUARD, lambda t: t.replace("persist-credentials: false", "persist-credentials: true"))
+        self.assertIn("set `persist-credentials: false`", reason)
+
+    def test_planted_fault_other_repository_by_tag_fails(self) -> None:
+        reason = self._audit_with(".github/workflows/ignored-tests.yml", lambda t: re.sub(r"ref: [0-9a-f]{40}.*", 'ref: "3.14"', t))
+        self.assertIn("pin the repository 'jgm/pandoc' to a full commit SHA", reason)
+
+    def test_planted_fault_cache_saved_from_a_chosen_ref_fails(self) -> None:
+        reason = self._audit_with(gate.workflow_audit.PUBLISH, lambda t: re.sub(r"\n +save-if: .*", "\n          save-if: true", t))
+        self.assertIn("set `save-if: ${{ github.event_name == 'push' }}`", reason)
+
+    def test_planted_fault_event_value_in_a_run_script_fails(self) -> None:
+        reason = self._audit_with(gate.workflow_audit.GUARD, lambda t: t.replace('"$GITHUB_EVENT_NAME"', '"${{ github.event.comment.body }}"'))
+        self.assertIn("pass ${{ github.event.comment.body }} through `env:`, not inside `run:`", reason)
+
+    def test_planted_fault_workflow_without_permissions_fails(self) -> None:
+        reason = self._audit_with(gate.workflow_audit.GUARD, lambda t: t.replace("permissions: {}\n", ""))
+        self.assertIn("set a top-level `permissions:` mapping with no write access", reason)
+
+    def test_planted_fault_top_level_write_permission_fails(self) -> None:
+        reason = self._audit_with(".github/workflows/pages.yml", lambda t: t.replace("permissions:\n  contents: read\n", "permissions:\n  contents: write\n", 1))
+        self.assertIn("set a top-level `permissions:` mapping with no write access", reason)
+
+    def test_planted_fault_pull_request_target_fails(self) -> None:
+        reason = self._audit_with(".github/workflows/font-metrics.yml", lambda t: t.replace("  pull_request:\n", "  pull_request_target:\n"))
+        self.assertIn("do not use `pull_request_target`", reason)
+
+    def test_planted_fault_container_without_a_digest_fails(self) -> None:
+        reason = self._audit_with(gate.workflow_audit.PUBLISH, lambda t: t.replace("@sha256:daedec8e", "@sha256:"))
+        self.assertIn("pin the container 'quay.io/pypa/manylinux_2_28_aarch64:", reason)
+
+    def test_the_job_that_publishes_to_pypi_runs_no_script(self) -> None:
+        data = gate.workflow_audit.workflow_yaml.loads((gate.ROOT / gate.workflow_audit.PUBLISH).read_text(encoding="utf-8"))
+        job = data["jobs"]["publish-pypi"]
+        self.assertEqual(job["permissions"], {"id-token": "write"})
+        self.assertEqual([step for step in job["steps"] if "run" in step], [])
+
+    def test_community_guard_runs_the_default_branch_script_with_least_privilege(self) -> None:
+        data = gate.workflow_audit.workflow_yaml.loads((gate.ROOT / gate.workflow_audit.GUARD).read_text(encoding="utf-8"))
+        events = ("issue_comment", "pull_request_review_comment", "discussion_comment")
+        for event in events:
+            self.assertEqual(data["on"][event], {"types": ["created", "edited"]})
+        self.assertEqual(data["permissions"], {})
+        job = data["jobs"]["guard"]
+        self.assertEqual(job["permissions"], {"contents": "read", "issues": "write", "pull-requests": "write", "discussions": "write"})
+        checkout = job["steps"][0]["with"]
+        self.assertEqual(checkout["ref"], "${{ github.event.repository.default_branch }}")
+        self.assertEqual(checkout["sparse-checkout"], "scripts/community_safety_guard.py")
 
     def test_planted_fault_release_gate_without_the_annotated_tag_fetch_fails(self) -> None:
         for rel in (".github/workflows/release.yml", ".github/workflows/publish.yml"):
@@ -1341,7 +1402,7 @@ class SiteAssetsAndSizeLedgerTests(GateTestCase):
         with mock.patch.object(
             gate,
             "run_cmd",
-            side_effect=[(0, "")] * (len(gate.EXPECTED_WEAVON_FEATURES) + 4)
+            side_effect=[(0, "")] * (len(gate.EXPECTED_WEAVON_FEATURES) + len(CLI_FEATURES) + 4)
             + [(0, "weavon-cli v0.3.0\n└── weavon-lua v0.3.0\n")],
         ):
             reason = gate.check_cargo_features(gate.GateContext(root=gate.ROOT, profile="ci"))
@@ -1349,14 +1410,15 @@ class SiteAssetsAndSizeLedgerTests(GateTestCase):
             self.assertIn("weavon-lua", reason)
 
     @planted_fault("cargo-features")
-    def test_cargo_features_runs_the_pdf_edit_tests_of_the_cli(self) -> None:
-        cli = tomllib.loads((gate.ROOT / "crates/weavon-cli/Cargo.toml").read_text(encoding="utf-8"))
-        self.assertIn("pdf-edit", cli["features"])
-        self.assertTrue((gate.ROOT / "crates/weavon-cli/tests/pdf_ops.rs").is_file())
-        pdf_edit = "cargo test --locked -p weavon-cli --features pdf-edit --test pdf_ops"
-        with mock.patch.object(gate, "run_cmd", side_effect=lambda argv, *_, **__: (101 if " ".join(argv) == pdf_edit else 0, "")):
-            reason = self.assertFails(gate.check_cargo_features(gate.GateContext(root=gate.ROOT, profile="ci")))
-        self.assertIn(f"feature check failed: {pdf_edit} (exit 101)", reason)
+    def test_cargo_features_builds_each_cli_feature_alone_and_the_mcp_docx_tests(self) -> None:
+        self.assertLessEqual({"lua", "server", "pdf-edit", "office-edit", "index", "next"}, set(CLI_FEATURES))
+        commands = [f"cargo check --locked -p weavon-cli --no-default-features --features {f}" for f in CLI_FEATURES]
+        commands.append("cargo test --locked -p weavon-server --features office-edit")
+        for command in commands:
+            with self.subTest(command=command):
+                with mock.patch.object(gate, "run_cmd", side_effect=lambda argv, *_, **__: (101 if " ".join(argv) == command else 0, "")):
+                    reason = self.assertFails(gate.check_cargo_features(gate.GateContext(root=gate.ROOT, profile="ci")))
+                self.assertIn(f"feature check failed: {command} (exit 101)", reason)
 
     @planted_fault("packaging-scratch")
     def test_packaging_scratch_fails_on_a_runtime_image_that_is_not_scratch(self) -> None:
@@ -1886,6 +1948,10 @@ class MockedCommandPlantedFaultTests(GateTestCase):
         with mock.patch.object(shutil, "which", return_value="/bin/rustup"), \
                 mock.patch.object(gate, "run_cmd", return_value=(0, "aarch64-apple-darwin\n")):
             self.assertIn("wasm32-unknown-unknown", self.assertSkips(gate.check_plugin_packs(gate.GateContext(profile="local"))))
+        with mock.patch.object(gate, "missing_wasm_target", return_value=None), \
+                mock.patch.object(gate, "run_cmd", side_effect=[(0, "")] * 6 + [(101, "")]):
+            reason = self.assertFails(gate.check_plugin_packs(gate.GateContext(profile="local")))
+        self.assertIn("--ignored --exact the_mail_plugin_of_this_repository_reads_a_message", reason)
 
     @planted_fault("msrv-check")
     def test_planted_fault_msrv_compile_error_fails(self) -> None:
@@ -1948,18 +2014,28 @@ class MockedCommandPlantedFaultTests(GateTestCase):
             reason = self.assertFails(gate.check_binary_size(gate.GateContext(binary=Path(tmp) / "absent")))
             self.assertIn("binary not found", reason)
 
-    def _size_repo(self, root: Path, size: int, next_feature: bool) -> None:
+    def _size_repo(self, root: Path, size: int, next_feature: bool, default: tuple[str, ...] = ("lua", "server"),
+                   exception: dict | None = None) -> None:
         for rel in ("tools/measure/size_ledger.py", "tools/measure/size_breakdown.py", "tools/measure/dist_build.py",
                     "tools/paths.py", "spec/size-budgets.json"):
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(gate.ROOT / rel, root / rel)
+        raw = json.loads((root / "spec/size-budgets.json").read_text(encoding="utf-8"))
+        raw.pop("growth_exception", None)
+        if exception is not None:
+            raw["growth_exception"] = exception
+        (root / "spec/size-budgets.json").write_text(gate.size_ledger.dump_budgets(raw), encoding="utf-8")
         (root / "Cargo.toml").write_text('[workspace.package]\nversion = "0.3.0"\n', encoding="utf-8")
         (root / "crates/weavon-cli").mkdir(parents=True, exist_ok=True)
-        features = '[features]\nnext = ["weavon/next"]\n' if next_feature else "[features]\n"
+        features = f"[features]\ndefault = {json.dumps(list(default))}\n"
+        if next_feature:
+            features += 'next = ["weavon/next"]\n'
         (root / "crates/weavon-cli/Cargo.toml").write_text(features, encoding="utf-8")
         (root / "size.txt").write_text(str(size), encoding="utf-8")
 
-    def _size_check(self, base_size: int, head_size: int, *, features: str = "default", base_next: bool = True):
+    def _size_check(self, base_size: int, head_size: int, *, features: str = "default", base_next: bool = True,
+                    base_default: tuple[str, ...] = ("lua", "server"), head_default: tuple[str, ...] = ("lua", "server"),
+                    exception: dict | None = None):
         real_run = gate.run_cmd
         builds: list[tuple[Path, list[str]]] = []
 
@@ -1980,10 +2056,10 @@ class MockedCommandPlantedFaultTests(GateTestCase):
             root.mkdir()
             git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
             subprocess.run([*git, "init", "-q"], cwd=root, check=True)
-            self._size_repo(root, base_size, base_next)
+            self._size_repo(root, base_size, base_next, base_default, exception)
             subprocess.run([*git, "add", "-A"], cwd=root, check=True)
             subprocess.run([*git, "commit", "-q", "-m", "base"], cwd=root, check=True)
-            self._size_repo(root, head_size, True)
+            self._size_repo(root, head_size, True, head_default, exception)
             subprocess.run([*git, "commit", "-q", "-am", "head"], cwd=root, check=True)
             ctx = gate.GateContext(root=root, profile="dist", base="HEAD^1", features=features)
             with mock.patch.dict(gate.os.environ, {"CARGO_TARGET_DIR": str(target_dir)}), \
@@ -2008,6 +2084,18 @@ class MockedCommandPlantedFaultTests(GateTestCase):
         result, _, head_bytes, _ = self._size_check(1_000_000, 1_016_000)
         self.assertPasses(result)
         self.assertEqual(head_bytes, 1_016_000)
+
+    def test_the_growth_exception_passes_only_its_change_of_the_default_features(self) -> None:
+        full = ("index", "lua", "office-edit", "pdf-edit", "server")
+        exception = {"from": ["lua", "server"], "to": list(full), "reason": "Edit and index by default"}
+        result, _, _, _ = self._size_check(1_000_000, 1_400_000, head_default=full, exception=exception)
+        self.assertPasses(result)
+        for base_default, head_default in ((full, full), (("lua", "server"), ("lua", "server", "index"))):
+            with self.subTest(base=base_default, head=head_default):
+                result, _, _, _ = self._size_check(
+                    1_000_000, 1_017_000, base_default=base_default, head_default=head_default, exception=exception
+                )
+                self.assertIn("binary size gate failed", self.assertFails(result))
 
     def test_a_growth_check_of_a_cross_target_binary_fails(self) -> None:
         with tempfile.TemporaryDirectory(prefix="weavon-size-gate-") as tmp:

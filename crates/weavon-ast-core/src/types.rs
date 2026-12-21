@@ -59,7 +59,7 @@ pub enum MetaValue {
 }
 
 /// A block element.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub enum Block {
     /// Plain text that is not a paragraph.
     Plain(Vec<Inline>),
@@ -124,7 +124,7 @@ impl Block {
 }
 
 /// An inline element.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug)]
 pub enum Inline {
     /// Text without spaces.
     Str(Text),
@@ -166,6 +166,83 @@ pub enum Inline {
     Note(Vec<Block>),
     /// A generic inline container with attributes.
     Span(Box<(Attr, Vec<Inline>)>),
+}
+
+// Derived impls are `#[inline]`, so each crate that clones or compares nodes
+// keeps its own copy of them. These impls keep one copy in the program.
+impl Clone for Block {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Plain(x) => Self::Plain(x.clone()),
+            Self::Para(x) => Self::Para(x.clone()),
+            Self::LineBlock(x) => Self::LineBlock(x.clone()),
+            Self::CodeBlock(x) => Self::CodeBlock(x.clone()),
+            Self::RawBlock(x) => Self::RawBlock(x.clone()),
+            Self::BlockQuote(x) => Self::BlockQuote(x.clone()),
+            Self::OrderedList(x) => Self::OrderedList(x.clone()),
+            Self::BulletList(x) => Self::BulletList(x.clone()),
+            Self::DefinitionList(x) => Self::DefinitionList(x.clone()),
+            Self::Header(x) => Self::Header(x.clone()),
+            Self::HorizontalRule => Self::HorizontalRule,
+            Self::Table(x) => Self::Table(x.clone()),
+            Self::Figure(x) => Self::Figure(x.clone()),
+            Self::Div(x) => Self::Div(x.clone()),
+        }
+    }
+}
+
+impl Clone for Inline {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Str(x) => Self::Str(x.clone()),
+            Self::Emph(x) => Self::Emph(x.clone()),
+            Self::Underline(x) => Self::Underline(x.clone()),
+            Self::Strong(x) => Self::Strong(x.clone()),
+            Self::Strikeout(x) => Self::Strikeout(x.clone()),
+            Self::Superscript(x) => Self::Superscript(x.clone()),
+            Self::Subscript(x) => Self::Subscript(x.clone()),
+            Self::SmallCaps(x) => Self::SmallCaps(x.clone()),
+            Self::Quoted(kind, x) => Self::Quoted(*kind, x.clone()),
+            Self::Cite(x) => Self::Cite(x.clone()),
+            Self::Code(x) => Self::Code(x.clone()),
+            Self::Space => Self::Space,
+            Self::SoftBreak => Self::SoftBreak,
+            Self::LineBreak => Self::LineBreak,
+            Self::Math(kind, x) => Self::Math(*kind, x.clone()),
+            Self::RawInline(x) => Self::RawInline(x.clone()),
+            Self::Link(x) => Self::Link(x.clone()),
+            Self::Image(x) => Self::Image(x.clone()),
+            Self::Note(x) => Self::Note(x.clone()),
+            Self::Span(x) => Self::Span(x.clone()),
+        }
+    }
+}
+
+impl PartialEq for Inline {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Str(a), Self::Str(b)) => a == b,
+            (Self::Emph(a), Self::Emph(b))
+            | (Self::Underline(a), Self::Underline(b))
+            | (Self::Strong(a), Self::Strong(b))
+            | (Self::Strikeout(a), Self::Strikeout(b))
+            | (Self::Superscript(a), Self::Superscript(b))
+            | (Self::Subscript(a), Self::Subscript(b))
+            | (Self::SmallCaps(a), Self::SmallCaps(b)) => a == b,
+            (Self::Quoted(x, a), Self::Quoted(y, b)) => x == y && a == b,
+            (Self::Cite(a), Self::Cite(b)) => a == b,
+            (Self::Code(a), Self::Code(b)) => a == b,
+            (Self::Space, Self::Space)
+            | (Self::SoftBreak, Self::SoftBreak)
+            | (Self::LineBreak, Self::LineBreak) => true,
+            (Self::Math(x, a), Self::Math(y, b)) => x == y && a == b,
+            (Self::RawInline(a), Self::RawInline(b)) => a == b,
+            (Self::Link(a), Self::Link(b)) | (Self::Image(a), Self::Image(b)) => a == b,
+            (Self::Note(a), Self::Note(b)) => a == b,
+            (Self::Span(a), Self::Span(b)) => a == b,
+            _ => false,
+        }
+    }
 }
 
 impl Inline {

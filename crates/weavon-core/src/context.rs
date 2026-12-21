@@ -41,8 +41,9 @@ pub use access::{
 #[cfg(any(unix, windows))]
 pub use file_source::FileByteSource;
 pub use files::{
-    PureHost, canonicalize_real_path, is_safe_media_segment, open_regular_nofollow,
-    read_real_file_limited, read_regular_nofollow_file, write_real_media_file,
+    PureHost, canonicalize_real_path, is_relative_entry_name, is_safe_media_segment,
+    open_regular_nofollow, read_real_file_limited, read_regular_nofollow_file,
+    write_real_media_file,
 };
 pub use host::{
     FetchRequest, FetchResponse, Host, PathKind, PathTimes, ProcessOutput, ProcessRequest,
@@ -816,12 +817,12 @@ impl Context {
 
     /// Makes a context with no access to the system.
     pub fn pure() -> Self {
-        Context::new(Box::new(PureHost::default()))
+        Context::new(PureHost::default().boxed())
     }
 
     /// Makes a context with access to the real system.
     pub fn native() -> Self {
-        Context::new(Box::new(NativeHost))
+        Context::new(NativeHost.boxed())
     }
 
     /// Returns the host, for system access.

@@ -70,7 +70,7 @@ pub(super) fn record_shadow(
                 .or_default();
         }
     }
-    shadow.archive = Some(Arc::from(bytes));
+    shadow.keep_archive(bytes);
     shadow
 }
 

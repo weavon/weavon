@@ -70,7 +70,6 @@ impl<'d, 'c> Layout<'d, 'c> {
             used_target_anchors: HashSet::new(),
             dry_run,
             pending_diagnostics: Vec::new(),
-            pending_nodes: BTreeMap::new(),
             section_numbers: initial_section_numbers,
             min_heading_level: 1,
             heading_index: HashMap::new(),
@@ -923,7 +922,7 @@ impl<'d> Layout<'d, '_> {
         url: &str,
         style: &RunStyle,
     ) -> Result<Option<ImagePiece>> {
-        let Some(index) = self.images.load(self.ctx, url)? else {
+        let Some(index) = self.images.load(self.ctx, url, alt)? else {
             return Ok(None);
         };
         let (_, content_w) = self.content_box();

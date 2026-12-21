@@ -29,21 +29,21 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let (mut http, mut sandbox) = (None, false);
     while let Some(arg) = args.next_arg() {
         match arg {
-            Arg::Option(name, value) => weavon::ast::match_name! { name.as_str(),
-                "--http" => http = Some(args.value(&name, value)?),
+            Arg::Option(name, value) => weavon::ast::match_name! { name,
+                "--http" => http = Some(args.value(name, value)?),
                 "--token" => {
-                    let token = args.value(&name, value)?;
+                    let token = args.value(name, value)?;
                     if token.trim().is_empty() {
                         return Err(crate::opt_err("weavon mcp: --token cannot be empty"));
                     }
                     config.token = Some(token);
                 },
-                "--root" => config.root = Some(args.value(&name, value)?.into()),
+                "--root" => config.root = Some(args.value(name, value)?.into()),
                 "--timeout" => {
-                    config.timeout = Duration::from_secs(args.number(&name, value)? as u64)
+                    config.timeout = Duration::from_secs(args.number(name, value)? as u64)
                 },
                 "--max-input" => {
-                    let mebibytes = args.number(&name, value)? as u64;
+                    let mebibytes = args.number(name, value)? as u64;
                     if mebibytes == 0 {
                         return Err(crate::opt_err("weavon mcp: --max-input must be 1 or more"));
                     }
@@ -55,21 +55,21 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                     config.max_input = mebibytes << 20;
                 },
                 "--max-memory" => {
-                    let value = args.value(&name, value)?;
-                    let limit = MemoryLimit::parse_mib(&value).map_err(|message| {
+                    let value = args.text(name, value)?;
+                    let limit = MemoryLimit::parse_mib(value).map_err(|message| {
                         crate::opt_err_fmt(format_args!("weavon mcp: {message}"))
                     })?;
                     config.max_memory = Some(limit);
                 },
                 "--sandbox" | "--allow-write" | "--allow-network" => {
-                    args.flag(&name, value)?;
-                    match name.as_str() {
+                    args.flag(name, value)?;
+                    match name {
                         "--sandbox" => sandbox = true,
                         "--allow-write" => config.allow_write = true,
                         _ => config.allow_network = true,
                     }
                 },
-                _ => return Err(args.unknown(&name)),
+                _ => return Err(args.unknown(name)),
             },
             Arg::Positional(input) => return Err(args.extra(&input)),
         }

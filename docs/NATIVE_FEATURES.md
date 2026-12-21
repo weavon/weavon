@@ -658,7 +658,7 @@ weavon chunk notes.md --envelope -o chunks.jsonl
 The output of the first command has this form:
 
 ```text
-<<<WEAVON_UNTRUSTED_DOCUMENT_5116d110ed1db435 source="report.md" sha256="75669758c70da60d3d0bd7ee3b23cc866fbdcbee217f49b3512cbe46bc0efb65" verdict="incomplete" complete=false findings=0>>>
+<<<WEAVON_UNTRUSTED_DOCUMENT_5116d110ed1db435 source="report.md" sha256="75669758c70da60d3d0bd7ee3b23cc866fbdcbee217f49b3512cbe46bc0efb65" verdict="clean" complete=true findings=0>>>
 # Title
 
 Some *text*.
@@ -668,7 +668,7 @@ Some *text*.
 - The boundary token is 16 lowercase hexadecimal digits from the random number generator of the operating system on each platform. When the operating system gives no random bytes, the command stops with exit code 1 and writes no output. Each run gets a new token, so a document cannot contain the close line of its own envelope. When the content contains the token, Weavon uses a different token.
 - `source` is the input as you give it on the command line. With standard input or more than one input, the open line has no `source`. Weavon escapes each quote, `<`, `>`, control character, and invisible character in the name.
 - `sha256` is the SHA-256 digest of the input bytes that Weavon read. With more than one input, it is the digest of the inputs one after the other. With a URL, it is the digest of the response body.
-- `verdict="incomplete"`, `complete=false`, and `findings=0` tell that no scan read the document. The envelope marks the text as untrusted. It does not find or remove hidden instructions.
+- `verdict`, `complete`, and `findings` give the result of the injection scan of `weavon check --checks injection` on the input. `verdict` is `clean` when the scan read each part of the input and found no more than weak signs, such as a PDF button that shows a layer, `suspicious` when it found a hidden instruction, a hidden channel, or active content, and `incomplete` when it could not read each part. `complete` is `false` when a part was not read. `findings` is the number of findings. With more than one input, the values are for all of the inputs together. The scan also reads each file that the document includes, for example with `!include`, and the values are for these files too. With `--citeproc`, the scan also reads each bibliography, citation style, and abbreviation file that the filter reads from a file. `sha256` does not cover an included file, a bibliography, a citation style, or an abbreviation file. The envelope marks the text as untrusted. It does not remove hidden instructions.
 - The content between the lines is the normal output of the command, byte for byte. A line end follows the content when the content does not end with one, and a line end follows the close line. The open line and the close line always end with LF (`\n`), also when the content has CRLF line ends.
 
 The envelope is the same for each output format. With `weavon extract --format json`, `weavon extract --format chunks`, and `weavon chunk`, the JSON or JSON Lines output is between the lines. Remove the first line and the last line to get the normal output.
@@ -760,6 +760,46 @@ Common CLI flags fall into three groups.
 - Conversion and PDF styling (`-f`, `-t`, `--pdf-engine`, `--pdf-preset`, `--pdf-standard`, `--template`, `--css`, and `-s`).
 - Execution and reporting (`-j`, `--keep-going`, `--dry-run`, `--sandbox`, and `--json`).
 
+### Signed evidence with `weavon check`
+
+To save the input and the findings in a new ZIP file, give both the bundle name and the input file.
+
+```sh
+weavon check --checks injection --format json --evidence report.zip notes.md
+weavon check --evidence report.zip
+```
+
+The first command writes the bundle even when a finding causes exit code 1.
+The second command checks the signature, source digest, and ZIP structure.
+Exit code 0 means that the bundle is intact. A changed bundle gives exit code 1.
+Verification does not run the checks again.
+
+With `--checks audit,injection`, the JSON report is one object. `findings` has the list of the findings, and `audit` has the loss report. The SARIF report has one run for the findings and one run for the audit. With only one of the two checks, the report keeps its form.
+
+By default, Weavon generates a new Ed25519 key for each bundle and discards the private key.
+Anyone can replace the entire bundle and sign it with a different key.
+To check the identity of the signer, get the public key from a trusted source.
+
+```sh
+weavon check --checks injection --signing-key seed --evidence signed.zip notes.md
+weavon check --verify-key public --evidence signed.zip
+```
+
+The signing key file contains the private Ed25519 seed.
+The verification key file contains the public key.
+Each file holds 32 bytes or 64 hexadecimal digits (case-insensitive).
+Keep the seed private. The bundle contains the complete input, including hidden text.
+
+The ZIP file contains three uncompressed entries in this order.
+
+- `source/NAME` contains the original bytes. Weavon uses the file name without its directory, or `input` for standard input and for an unsafe name.
+- `record.json` contains the schema `weavon.check.evidence`, version 1, the source name, its SHA-256 digest, a Unix timestamp, and the JSON findings. An audit adds the loss report. If you set `SOURCE_DATE_EPOCH`, the timestamp is zero.
+- `signature.txt` contains the Base64 encoding of the 32-byte public key followed by the 64-byte signature. Ed25519 signs the UTF-8 text `weavon.check.evidence.v1`, one zero byte, and the exact record bytes. The signed name and digest bind the source to the record.
+
+The input limit is 64 MiB. The record limit is 8 MiB and 1,048,576 JSON values.
+Use an existing directory and a new file name for the bundle.
+You cannot combine `--evidence` with `--compat`.
+
 ### `weavon audit`
 
 `weavon audit` reports elements that a target format drops, degrades, or flattens, with optional source locations (exact when the input reader records spans, approximate when inferred, or absent when no span is available). You can also emit the same report during a normal conversion with `--loss-report` (`human`, `json`, or `sarif`) and `--loss-report-file=PATH`.
@@ -796,6 +836,10 @@ weavon redact notes.md --profile pii --term "Project Falcon" --dry-run --report 
 
 Options include `-f`, `-t`, `-o`, `--profile` (`pii`, `secrets`, `metadata`, `all`), `--scrub-metadata`, `--term`, `--terms-file`, `--pattern`, `--replacement`, `--ignore-case` (alias `--case-insensitive`), `--typed-placeholders`, `--report` (`text`, `json`), `--dry-run`, and `--verify`. `--verify` reads back the emitted output bytes and re-checks them for recognized redacted tokens, active profile detectors, and scrubbed metadata (including Word revisions and comments, PDF text and metadata surfaces, and image metadata chunks), so it cannot be combined with `--dry-run`.
 
+`weavon redact` reads the input into a document tree and writes a new file from that tree. A redacted DOCX file keeps only the document body. It does not keep the headers, the footers, the comments, the deleted text of tracked changes, the `customXml` parts, the files in `word/embeddings`, or an SVG image that the body does not show. The report counts the comments and tracked changes in `Comments and change markers` (`comments` in JSON). It counts the other parts in `Omitted headers`, `Omitted footers`, `Omitted custom XML parts`, `Omitted embedded files`, and `Omitted SVG images` (`omitted_parts` in JSON). The command prints a warning when the input has one of these other parts, except with `--report json`.
+
+The command also redacts the text and the attributes of each SVG image that the output keeps. It omits an SVG image that it cannot read or clean, and the report counts that image in `Omitted malformed images` (`skipped_images` in JSON).
+
 ### `weavon diff`
 
 `weavon diff OLD NEW` compares two documents block by block and word by word across any supported input formats.
@@ -812,6 +856,26 @@ weavon diff old.md new.md -t html -s -o diff.html
 ```
 
 Output formats (`-t` or inferred from `-o`) are `criticmarkup` (default), `html`, `markdown`, `docx`, `json`, and `pdf`. Additional options are `-f`, `--from-old`, `--from-new`, `--author`, `--date`, `--no-word-level`, `--stats`, `-s` (`--standalone`), and `-o`.
+
+### `weavon extract --stream` and `--overlay`
+
+`--stream` and `--overlay` give the blocks of a PDF file with their places. They need the `pdf-edit` feature, which the default build has. A block is a heading, paragraph, equation, list, table, code block, figure, running header, or running footer.
+
+```sh
+weavon extract book.pdf --stream --pages 10-12 -o book.ndjson
+weavon extract book.pdf --overlay boxes
+weavon extract book.pdf --stream --overlay boxes/out.svg
+```
+
+`--stream` writes JSON Lines. Each page gives one `page` record, and then one `block` record for each block in reading order. A block record has `page`, `bbox` in points from the top left corner of the page, `element_type`, `locator`, and `block` as Pandoc JSON. The locator `book.pdf#p12/b3` names the third block of page 12. Weavon reads one page at a time and does not keep the pages that it wrote. With `-o`, the file gets its name after the last page. `-o` does not take a symbolic link, a pipe, or a device.
+
+`--overlay` draws the same blocks as numbered boxes on one SVG file for each page. A folder gets `page-12.svg` for page 12. With `--overlay out.svg`, the first page goes to `out.svg`, and page 12 goes to `out-12.svg`. Weavon does not replace a file that exists, and it does not write through a symbolic link to a folder. With `--json` and without `--stream`, Weavon writes one JSON object with `schema`, `schema_version`, `pages`, and the list `files`.
+
+When a page has an error, Weavon deletes the files and the folders that the command made. An `-o` file from before the command keeps its content.
+
+`--pages` selects pages of the file, such as `2,5-7,9-`. The pages come in the order of the list and keep their numbers. A page that the file does not have, or a page that is in the list two times, is an error.
+
+Text in an equation stays text. Weavon does not change an equation to LaTeX. A title that repeats at the top of the pages is a running header from the third page on, because Weavon does not read later pages first.
 
 ### `weavon extract --ocr`
 
@@ -830,6 +894,8 @@ For other programs and single pages, Weavon starts `CMD` once per scan.
 - The program writes the text of the page to the standard output, at most 1 MiB, and exits with code 0.
 
 Weavon reads the output as Pandoc JSON when it starts with `{`, as HTML when it starts with `<`, and as Markdown in all other cases. Output that is not Pandoc JSON also reads as Markdown. The headings, tables, and lists of the output stay headings, tables, and lists. Plain text reads as Markdown, so the plain text of Tesseract gives one paragraph for each block of lines. A form feed is a line end.
+
+`weavon setup ocr --from DIR` installs the signed OCR pack for this computer, and `weavon setup` then shows the command for `--ocr`. See [Signed plugins and the OCR pack](#signed-plugins-and-the-ocr-pack).
 
 When the program fails, exits with a code that is not 0, or writes no text, Weavon prints a warning and the page gives the warning `W_PDF_SCANNED_PAGE_NEEDS_OCR`. The other pages do not change. `--ocr-max-pages N` runs `CMD` on the first N scanned pages only, and each scanned page after them gives `W_PDF_SCANNED_PAGE_NEEDS_OCR`. `--timeout` is the time limit of the full command with each OCR run, and its default is 30 seconds.
 
@@ -887,7 +953,7 @@ print(text)
 
 ### Search a folder with `weavon index`, `weavon grep`, and `weavon read`
 
-These commands and the three modes after them need the `index` feature. Install the program with `cargo install weavon-cli --features index`. Without the feature, each command prints the install command and exits with code 6.
+These commands and the three modes after them need the `index` feature, which the default build has. A build without the feature prints the install command for each command and exits with code 6.
 
 ```sh
 # Build or update the index of the folder docs in docs/.weavon/index
@@ -908,9 +974,9 @@ weavon read 'docs/terms.md#b3' --max-tokens 400
 
 `weavon build DIR --to vault --output-dir FOLDER` writes an offline search page. Open `FOLDER/index.html` in a browser. The page loads nothing from the network. A new vault replaces the old vault in the same folder, and Weavon refuses a folder that holds other files.
 
-`weavon inspect DIR --citations` prints which document of the folder cites which, by DOI, arXiv identifier, or title, with the place of each citation. `--to dot` prints the graph in the DOT language of Graphviz.
+`weavon inspect DIR --citations` prints which document of the folder cites which, by DOI, arXiv identifier, or title, with the place of each citation. The identifiers of a document come from the `doi` and `arxiv` keys of its metadata, or else from its first blocks. `--to dot` prints the graph in the DOT language of Graphviz.
 
-`weavon extract INPUT --schema SCHEMA` finds the fields of a JSON Schema in a document. The output gives each value with the address and the text that it came from. A field that the document does not give has no value, and a required field with no value is in `missing_required`.
+`weavon extract INPUT --schema SCHEMA` finds the fields of a JSON Schema in a document. The output gives each value with the address and the text that it came from. A field that the document does not give has no value. A field with two different values is in `conflicts` and has no value. `missing_required` lists each required field with no value.
 
 Each JSON output has the fields `schema` and `schema_version`. The schemas are `weavon.index`, `weavon.grep`, `weavon.read`, `weavon.citations`, and `weavon.fields`.
 
@@ -928,7 +994,7 @@ weavon fmt --check docs/*.md
 weavon fmt --write --columns 100 --wrap auto docs/*.md
 ```
 
-Options are `--check`, `-w` (`--write`, refuses symlinks), `--columns N`, and `--wrap` (`preserve`, `auto`, `none`).
+Options are `--check`, `-w` (`--write`, refuses symlinks), `--columns N`, and `--wrap` (`preserve`, `auto`, `none`). The width of `--columns` is 1 or more. A file that is not UTF-8 text gives exit code 92.
 
 ### `weavon lint`
 
@@ -981,6 +1047,31 @@ weavon lint paper.md --fail-on=error
 ### Sandboxed Lua filters
 
 In native mode with `--sandbox` (`weavon --sandbox`), Lua filters and custom scripts run in `Mode::Sandboxed` with bounded work steps (500 million), combined Lua and host memory (256 MiB), and a 30-second deadline. Scripts receive no host paths, no host environment variables (`os.getenv` returns `nil`), no `pandoc.system` host functions, no `debug` library, no `os.execute` or `io.popen`, and a fixed epoch clock (`os.time() == 0`). `PANDOC_WRITER_OPTIONS.variables.curdir` and `PANDOC_STATE.user_data_dir` are omitted, `PANDOC_STATE.resource_path` is `{ "." }`, and `PANDOC_SCRIPT_FILE`, error source names, `PANDOC_STATE.input_files`, `PANDOC_STATE.output_file`, `sourcefile`, `outputfile`, and `reference_doc` expose only file basenames. `io.open` can read only regular files explicitly passed as document inputs by their basename. Compatibility mode (`pandoc --sandbox`) matches Pandoc 3.14, which runs Lua filters outside the sandbox.
+
+## Signed plugins and the OCR pack
+
+A WebAssembly plugin adds input formats to Weavon, for example `eml` or `pages`. [`plugins/packs/`](../plugins/packs/README.md) has the plugins of this repository. The OCR pack holds [`weavon-ocr`](../plugins/ocr/README.md) and its models. Each pack is a signed `.wvpk` file ([ADR 0013](adr/0013-pack-signatures.md)).
+
+This version has no official pack address and no official root key. `DIR` must have `index.json`, `index.json.sig`, and the `.wvpk` files. `KEY` is the root public key that signed the index, as 64 lowercase hexadecimal digits.
+
+```sh
+export WEAVON_PACK_ROOT_KEY=KEY
+weavon setup plugin list --from DIR
+weavon setup plugin mail --from DIR
+weavon message.eml -o message.docx
+weavon -f eml message.bin -t markdown
+
+weavon setup ocr --from DIR
+weavon setup
+```
+
+`weavon setup --plugins mail` and `weavon setup --models ocr` do the same. Add `--undo` to remove a pack.
+
+- A built-in reader always comes first. Weavon asks the plugins only when no built-in reader has the format of `-f` or the file extension.
+- `weavon --list-input-formats` shows the formats of the plugins. `--compat=pandoc` never uses a plugin.
+- Weavon checks the index, the signature, and the hash of each file before each run of a plugin. It refuses a pack that fails a check. The conversion stops when the input has a file extension of that pack, or when `-f` names a format that no other reader has. Another input converts, with a warning.
+- When two plugins read the same format or file extension, Weavon uses the first one in name order and shows a warning.
+- A plugin runs in a sandbox with limits for its instructions, memory, and output. It reads only the input file. `--sandbox` lowers the limits.
 
 ## Terminal output
 

@@ -531,17 +531,19 @@ mod tests {
 
     #[test]
     fn a_cancelled_context_stops_the_decryption_of_a_stream() {
-        let files: [(&[u8], &str); 2] = [
+        let files: [(&str, &[u8], &str); 2] = [
             (
+                "RC4",
                 include_bytes!("../../tests/fixtures/encrypted/rc4-128.pdf"),
                 "user128",
             ),
             (
+                "AES",
                 include_bytes!("../../tests/fixtures/encrypted/aes-128.pdf"),
                 "aes128",
             ),
         ];
-        for (bytes, password) in files {
+        for (case, bytes, password) in files {
             let token = CancelToken::new();
             let mut context = Context::pure();
             context.set_cancel_token(Some(token.clone()));
@@ -552,17 +554,14 @@ mod tests {
                 Ok(Object::Stream(stream)) => stream,
                 Ok(Object::Array(items)) => match document.resolve(&items[0]) {
                     Ok(Object::Stream(stream)) => stream,
-                    other => panic!("{password}: the first content is {other:?}"),
+                    other => panic!("{case}: the first content is {other:?}"),
                 },
-                other => panic!("{password}: the contents are {other:?}"),
+                other => panic!("{case}: the contents are {other:?}"),
             };
             token.cancel();
             let read = document.encoded_stream_bytes(&stream);
             let cancelled = matches!(read.map_err(|error| *error.0), Err(Error::Cancelled));
-            assert!(
-                cancelled,
-                "{password}: the stream decrypted after the cancel"
-            );
+            assert!(cancelled, "{case}: the stream decrypted after the cancel");
         }
     }
 
@@ -583,8 +582,8 @@ mod tests {
             };
             let key = check.key(b"password").map_err(|error| *error.0);
             match revision {
-                5 => assert!(matches!(key, Ok(None)), "{key:?}"),
-                _ => assert!(matches!(key, Err(Error::Cancelled)), "{key:?}"),
+                5 => assert!(matches!(key, Ok(None)), "revision {revision}"),
+                _ => assert!(matches!(key, Err(Error::Cancelled)), "revision {revision}"),
             }
         }
     }

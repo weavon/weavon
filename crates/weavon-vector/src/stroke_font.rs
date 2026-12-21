@@ -5,7 +5,7 @@
 //! on a 4×8 integer grid (`y = 0` cap top, `y = 2` x-height, `y = 6` baseline,
 //! `y = 8` descender) as 1 byte per vertex (`0x80` marks `MoveTo`).
 
-use crate::scene::{PathSeg, TextAnchor, TextItem};
+use crate::scene::{PathSeg, TextItem};
 
 const fn mv(x: u8, y: u8) -> u8 {
     0x80 | ((x & 0x07) << 4) | (y & 0x0F)
@@ -579,11 +579,7 @@ pub(crate) fn fallback_run_paths(
 /// local coordinate space (before `item.transform`).
 pub(crate) fn fallback_text_paths(item: &TextItem) -> (Vec<PathSeg>, f64) {
     let total_adv = fallback_text_advance(&item.text, item.font_size);
-    let start_x = match item.anchor {
-        TextAnchor::Start => item.x,
-        TextAnchor::Middle => item.x - total_adv * 0.5,
-        TextAnchor::End => item.x - total_adv,
-    };
+    let start_x = item.anchor.start_x(item.x, total_adv);
     fallback_run_paths(
         &item.text,
         start_x,

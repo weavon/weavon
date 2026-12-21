@@ -1,3 +1,4 @@
+use weavon::ast::json::JsonWriter;
 use weavon::shared::IntoText as _;
 use weavon::{Error, Result};
 use weavon_cos::Version;
@@ -47,15 +48,23 @@ KEY is Title, Author, Subject, Keywords, Creator or Producer.
 PLACE is center, diagonal, header, footer or X,Y.
 The --data file holds a JSON object of field names and values.
 Each edit checks its result before it writes the file.
-Edits of input.pdf create input.edited.pdf. Use -o OUT to select a new file.
-To replace the first input, use --in-place --expect-sha256 HASH.
-The undo copy is input.HASH.undo. Each job accepts up to 256 MiB.\n";
+Each job accepts up to 256 MiB.
 
-pub(super) fn run(args: &[String]) -> Result<i32> {
+Options of each edit:
+  -o, --output OUT        Write to the new file OUT. The default is
+                          input.edited.pdf for input.pdf.
+      --in-place          Replace the first input, and keep the undo copy
+                          input.HASH.undo. --expect-sha256 is necessary.
+      --expect-sha256 HASH
+                          Stop when HASH is not the SHA-256 of the first input.
+  -h, --help              Show this text.\n";
+
+pub(super) fn run(args: &[String], json: crate::JsonMode) -> Result<i32> {
+    let json = json == crate::JsonMode::Output;
     #[cfg(feature = "pdf-edit")]
     match args.first().map(String::as_str) {
         None | Some("info") => {}
-        Some("forms") => return forms::list(&args[1..]),
+        Some("forms") => return forms::list(&args[1..], json),
         Some("verify-redaction") => return redact::check(&args[1..]),
         Some(_) => return edit::run(args),
     }
@@ -72,7 +81,7 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
         _ => return Err(Error::Option(USAGE.into_text())),
     };
     let bytes = weavon::read_regular_nofollow_file(file.as_ref(), Some(MAX_BYTES))
-        .map_err(|e| weavon::error::io_error(file, "readFile", &e))?;
+        .map_err(|e| crate::native::hints::native_io_error(file, &e))?;
     let hash = weavon::shared::sha256_hex(&bytes);
     if expected.is_some_and(|value| !hash.eq_ignore_ascii_case(value)) {
         return Err(Error::App(
@@ -83,8 +92,19 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
         .ok_or_else(|| Error::App("The file has no PDF header.".into_text()))?;
     let pages = weavon_pdf::pdf_page_count(&bytes)?;
     let len = bytes.len();
-    crate::write_stdout(
-        format!("PDF {version}\nPages: {pages}\nBytes: {len}\nSHA-256: {hash}\n").as_bytes(),
-    )?;
+    let text = if json {
+        let mut w = JsonWriter::new();
+        w.object(|w| {
+            w.field_usize("schema_version", 1)
+                .field_str("pdf_version", &version.to_string())
+                .field_usize("pages", pages)
+                .field_usize("bytes", len)
+                .field_str("sha256", &hash);
+        });
+        w.into_string() + "\n"
+    } else {
+        format!("PDF {version}\nPages: {pages}\nBytes: {len}\nSHA-256: {hash}\n")
+    };
+    crate::write_stdout(text.as_bytes())?;
     Ok(0)
 }

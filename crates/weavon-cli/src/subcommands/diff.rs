@@ -15,7 +15,9 @@ use weavon::{
 use weavon_archive::media::{hashed_media_path, sha1_hex};
 
 use super::args::{Arg, Args};
-use super::document::{LoadOptions, load, native_context, note, write_output};
+use super::document::{
+    LoadOptions, load, native_context, note, refuse_output_over_input, write_output,
+};
 
 const KNOWN: &str =
     "from from-old from-new to author date no-word-level stats standalone output exit-code help";
@@ -60,7 +62,7 @@ impl DiffFormat {
 }
 
 #[inline(never)]
-pub(super) fn run(arguments: &[String]) -> Result<i32> {
+pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     let mut args = Args::new("diff", KNOWN, arguments);
     let (mut from, mut from_old, mut from_new) = (None, None, None);
     let mut to = None;
@@ -70,38 +72,38 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let mut inputs = Vec::new();
     while let Some(arg) = args.next_arg() {
         match arg {
-            Arg::Option(name, value) => weavon::ast::match_name! { name.as_str(),
-                "-f" | "--from" => from = Some(args.value(&name, value)?),
-                "--from-old" => from_old = Some(args.value(&name, value)?),
-                "--from-new" => from_new = Some(args.value(&name, value)?),
+            Arg::Option(name, value) => weavon::ast::match_name! { name,
+                "-f" | "--from" => from = Some(args.value(name, value)?),
+                "--from-old" => from_old = Some(args.value(name, value)?),
+                "--from-new" => from_new = Some(args.value(name, value)?),
                 "-t" | "--to" => {
-                    let format = args.value(&name, value)?;
-                    to = Some(DiffFormat::parse(&format).ok_or_else(|| {
+                    let format = args.text(name, value)?;
+                    to = Some(DiffFormat::parse(format).ok_or_else(|| {
                         crate::opt_err_fmt(format_args!(
                             "weavon diff: unknown output format '{format}'. The formats are criticmarkup, html, markdown, docx, json and pdf."
                         ))
                     })?);
                 },
-                "--author" => options.author = Some(args.value(&name, value)?.into_text()),
-                "--date" => options.date = Some(args.value(&name, value)?.into_text()),
+                "--author" => options.author = Some(args.value(name, value)?.into_text()),
+                "--date" => options.date = Some(args.value(name, value)?.into_text()),
                 "--no-word-level" => {
-                    args.flag(&name, value)?;
+                    args.flag(name, value)?;
                     options.word_level = false;
                 },
                 "--stats" => {
-                    args.flag(&name, value)?;
+                    args.flag(name, value)?;
                     stats = true;
                 },
                 "-s" | "--standalone" => {
-                    args.flag(&name, value)?;
+                    args.flag(name, value)?;
                     standalone = true;
                 },
                 "--exit-code" => {
-                    args.flag(&name, value)?;
+                    args.flag(name, value)?;
                     exit_code = true;
                 },
-                "-o" | "--output" => output = Some(args.value(&name, value)?),
-                _ => return Err(args.unknown(&name)),
+                "-o" | "--output" => output = Some(args.value(name, value)?),
+                _ => return Err(args.unknown(name)),
             },
             Arg::Positional(path) if inputs.len() < 2 => inputs.push(path),
             Arg::Positional(path) => return Err(args.extra(&path)),
@@ -112,8 +114,14 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             "weavon diff: give two inputs, OLD and NEW.\nTry weavon diff --help for more information.",
         ));
     };
+    for input in [old_path, new_path] {
+        refuse_output_over_input(input, output.as_deref())?;
+    }
     // A binary output to a terminal fails before any read or render.
-    let format = to.unwrap_or_else(|| DiffFormat::for_output(output.as_deref()));
+    let format = to.unwrap_or_else(|| match output.as_deref() {
+        None if json == crate::JsonMode::Output => DiffFormat::Json,
+        path => DiffFormat::for_output(path),
+    });
     let binary = match format {
         DiffFormat::Docx => Some("docx"),
         DiffFormat::Pdf => Some("pdf"),

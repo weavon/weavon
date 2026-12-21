@@ -28,13 +28,13 @@ pub fn reader(format: &str) -> Option<Reader> {
 /// Returns the Djot writer for `djot`.
 pub fn writer(format: &str) -> Option<Writer> {
     (format == FormatId::Djot).then(|| {
-        Writer::Text(Arc::new(TemplateWriter::from_fn(
+        TemplateWriter::writer(
             |doc: &weavon_ast::Pandoc,
              options: &weavon_core::WriterOptions,
              context: &mut weavon_core::Context| {
                 writer::write(doc, options, context).map(weavon_core::shared::text_owned)
             },
-        )))
+        )
     })
 }
 

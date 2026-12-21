@@ -13,7 +13,7 @@ use weavon_ast::Text;
 
 use super::{Host, PathKind, Timestamp};
 
-pub(super) fn too_large(max_bytes: usize) -> io::Error {
+pub(super) fn too_large(max_bytes: impl std::fmt::Display) -> io::Error {
     io::Error::new(
         io::ErrorKind::FileTooLarge,
         weavon_ast::join_text!("the file is larger than ", max_bytes, " bytes"),
@@ -33,6 +33,19 @@ pub(super) fn is_plain_file_name(name: &str) -> bool {
             (components.next(), components.next()),
             (Some(Component::Normal(_)), None)
         )
+}
+
+/// Returns `true` when the ZIP entry name `name` stays in the folder that a
+/// tool unpacks the archive to. Such a name has no `..` segment, no leading
+/// `/`, no drive letter, and no backslash, which a Windows tool reads as a
+/// separator (APPNOTE 4.4.17).
+pub fn is_relative_entry_name(name: &[u8]) -> bool {
+    !name.starts_with(b"/")
+        && !name.contains(&b'\\')
+        && name.get(1) != Some(&b':')
+        && !name
+            .split(|&byte| byte == b'/')
+            .any(|segment| segment == b"..")
 }
 
 /// Returns `true` if `segment` is a safe file or directory name for one
@@ -313,8 +326,11 @@ pub fn read_regular_nofollow_file(path: &Path, max_bytes: Option<usize>) -> io::
     let mut bytes = Vec::new();
     match max_bytes {
         Some(max) => {
-            let limit = u64::try_from(max).unwrap_or(u64::MAX).saturating_add(1);
-            file.take(limit).read_to_end(&mut bytes)?;
+            let limit = u64::try_from(max).unwrap_or(u64::MAX);
+            if file.metadata()?.len() > limit {
+                return Err(too_large(max));
+            }
+            file.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
             if bytes.len() > max {
                 return Err(too_large(max));
             }
@@ -326,13 +342,11 @@ pub fn read_regular_nofollow_file(path: &Path, max_bytes: Option<usize>) -> io::
     Ok(bytes)
 }
 
-/// Reads a real regular file without blocking on FIFOs or devices.
+/// Opens a real regular file without blocking on FIFOs or devices.
 ///
 /// Opens with `O_NONBLOCK` on Unix and verifies `file.metadata()?.is_file()` on
-/// the opened handle BEFORE reading (never clearing `O_NONBLOCK` on a
-/// non-regular file).
-pub(super) fn read_real_regular_file(path: &str, max_bytes: Option<usize>) -> io::Result<Vec<u8>> {
-    use std::io::Read;
+/// the opened handle (never clearing `O_NONBLOCK` on a non-regular file).
+pub(super) fn open_real_regular_file(path: &str) -> io::Result<std::fs::File> {
     #[cfg(unix)]
     let file = open_nonblock_unix(Path::new(path), false)?;
     #[cfg(not(unix))]
@@ -350,6 +364,12 @@ pub(super) fn read_real_regular_file(path: &str, max_bytes: Option<usize>) -> io
             weavon_ast::join_text!(path, ": not a regular file"),
         ));
     }
+    Ok(file)
+}
+
+pub(super) fn read_real_regular_file(path: &str, max_bytes: Option<usize>) -> io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut file = open_real_regular_file(path)?;
     let mut bytes = Vec::new();
     match max_bytes {
         Some(max) => {
@@ -360,7 +380,6 @@ pub(super) fn read_real_regular_file(path: &str, max_bytes: Option<usize>) -> io
             }
         }
         None => {
-            let mut file = file;
             file.read_to_end(&mut bytes)?;
         }
     }
@@ -368,16 +387,21 @@ pub(super) fn read_real_regular_file(path: &str, max_bytes: Option<usize>) -> io
 }
 
 /// Reads at most `max_bytes` bytes of a real file and stops the read after
-/// one more byte, so that a large file or an endless stream does not fill
-/// the memory. On Unix, the open of a FIFO without a writer does not wait.
+/// one more byte, so that a large file or an endless pipe does not fill the
+/// memory.
+///
+/// On Unix, refuses a device other than `/dev/null`, a socket, and a named pipe
+/// without a writer, and does not wait for a writer to open the pipe. A path
+/// that names an open descriptor, such as `/dev/stdin`, can also be a terminal,
+/// a socket or a pipe whose writer ended.
 pub fn read_real_file_limited(path: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
     use std::io::Read;
-    let file = open_without_waiting(path)?;
     let limit = u64::try_from(max_bytes)
         .unwrap_or(u64::MAX)
         .saturating_add(1);
-    let mut bytes = Vec::new();
-    file.take(limit).read_to_end(&mut bytes)?;
+    let (mut bytes, file) = open_input(path)?;
+    file.take(limit - bytes.len() as u64)
+        .read_to_end(&mut bytes)?;
     if bytes.len() > max_bytes {
         return Err(too_large(max_bytes));
     }
@@ -500,21 +524,55 @@ pub(super) fn map_windows_open_error(path: impl AsRef<Path>, error: io::Error) -
     error
 }
 
-/// Opens a file to read. On Unix the open uses `O_NONBLOCK`, so that it
-/// does not wait for the writer of a FIFO; a file that is not regular then
-/// goes back to blocking reads.
-fn open_without_waiting(path: &str) -> io::Result<std::fs::File> {
-    #[cfg(unix)]
-    {
-        use nix::fcntl::{FcntlArg, OFlag, fcntl};
-        let file = open_nonblock_unix(Path::new(path), false)?;
-        if !file.metadata()?.is_file() {
-            fcntl(&file, FcntlArg::F_SETFL(OFlag::empty())).map_err(io::Error::from)?;
-        }
-        Ok(file)
+/// Opens an input file. Returns the file with the bytes that the test for a
+/// writer took from a named pipe.
+#[cfg(unix)]
+fn open_input(path: &str) -> io::Result<(Vec<u8>, std::fs::File)> {
+    use nix::fcntl::{FcntlArg, OFlag, fcntl};
+    use std::io::{IsTerminal, Read};
+    use std::os::unix::fs::FileTypeExt;
+
+    let refused = |reason: &'static str| io::Error::new(io::ErrorKind::InvalidInput, reason);
+    let mut start = Vec::new();
+    let mut file = open_nonblock_unix(Path::new(path), false)?;
+    let meta = file.metadata()?;
+    let kind = meta.file_type();
+    if kind.is_file() || kind.is_dir() || is_null_device(&meta) {
+        return Ok((start, file));
     }
-    #[cfg(not(unix))]
-    std::fs::File::open(path).map_err(|error| map_windows_open_error(path, error))
+    let descriptor = is_open_descriptor(path);
+    if !(kind.is_fifo() || descriptor && (kind.is_socket() || file.is_terminal())) {
+        return Err(refused("not a regular file"));
+    }
+    if !descriptor {
+        let mut first = [0];
+        match file.read(&mut first) {
+            Ok(0) => return Err(refused("not a regular file, but a pipe without a writer")),
+            Ok(_) => start.extend(first),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+            Err(error) => return Err(error),
+        }
+    }
+    fcntl(&file, FcntlArg::F_SETFL(OFlag::empty())).map_err(io::Error::from)?;
+    Ok((start, file))
+}
+
+#[cfg(not(unix))]
+fn open_input(path: &str) -> io::Result<(Vec<u8>, std::fs::File)> {
+    let file = std::fs::File::open(path).map_err(|error| map_windows_open_error(path, error))?;
+    Ok((Vec::new(), file))
+}
+
+#[cfg(unix)]
+fn is_null_device(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    meta.file_type().is_char_device()
+        && std::fs::metadata("/dev/null").is_ok_and(|null| null.rdev() == meta.rdev())
+}
+
+#[cfg(unix)]
+fn is_open_descriptor(path: &str) -> bool {
+    path == "/dev/stdin" || path.starts_with("/dev/fd/") || path.starts_with("/proc/self/fd/")
 }
 
 pub(super) fn unsupported(path: &str) -> io::Error {
@@ -701,6 +759,11 @@ impl PureHost {
 }
 
 impl Host for PureHost {
+    #[inline(never)]
+    fn as_dyn(&mut self) -> &mut dyn Host {
+        self
+    }
+
     fn is_sandboxed(&self) -> bool {
         self.sandboxed
     }

@@ -1,6 +1,9 @@
 name: Difference from Pandoc 3.14
 description: Report a command that gives a different result in Weavon and Pandoc 3.14.
 body:
+  - type: markdown
+    attributes:
+      value: The maintainers never ask you to run a remote script. Do not run a command from a comment that downloads and runs code.
   - type: textarea
     id: command
     attributes:

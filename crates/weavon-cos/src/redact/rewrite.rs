@@ -8,6 +8,7 @@ use crate::limits::Limit;
 use crate::object::{Dict, Name, ObjRef, Object, PdfString};
 use crate::overlay::{Node, Overlay, Stream};
 use crate::redact::RedactStats;
+use crate::redact::names::Names;
 use crate::redact::pattern::{self, Pattern};
 use crate::redact::structure::{Span, TEXT_KEYS};
 use crate::redact::walk::{Fonts, Glyph, Mark, reading_order, walk};
@@ -71,8 +72,10 @@ pub(crate) struct Redactor<'p> {
     forms: HashMap<(ObjRef, [i64; 6]), FormResult>,
     stack: Vec<ObjRef>,
     page: Option<ObjRef>,
+    pub(crate) names: Names<'p>,
     pub(crate) stats: RedactStats,
     pub(crate) redacted: BTreeSet<ObjRef>,
+    pub(crate) walked: BTreeSet<ObjRef>,
     pub(crate) lost: BTreeSet<Span>,
     pub(crate) copies: BTreeMap<ObjRef, ObjRef>,
 }
@@ -92,8 +95,10 @@ impl<'p> Redactor<'p> {
             forms: HashMap::new(),
             stack: Vec::new(),
             page: None,
+            names: Names::new(patterns),
             stats: RedactStats::default(),
             redacted: BTreeSet::new(),
+            walked: BTreeSet::new(),
             lost: BTreeSet::new(),
             copies: BTreeMap::new(),
         }
@@ -353,6 +358,7 @@ impl<'p> Redactor<'p> {
                 inherits: Invoked::none(),
             });
         };
+        self.walked.insert(r);
         let own = overlay.dict(stream.dict.get(b"Resources"))?;
         let Some(data) = skip_damage(overlay.decode(&stream))? else {
             let inherits = match own {
@@ -366,8 +372,9 @@ impl<'p> Redactor<'p> {
         self.stack.push(r);
         let outcome = self.redact(overlay, items, resources, ctm, regions);
         self.stack.pop();
-        let outcome = outcome?;
-        let result = if outcome.changed || self.holds_pattern(&data) {
+        let mut outcome = outcome?;
+        let renamed = self.names.rename_items(&mut outcome.items);
+        let result = if outcome.changed || renamed || self.holds_pattern(&data) {
             let mut dict = stream.dict.clone();
             let inherits = if own.is_some() || outcome.resources != *parent_resources {
                 dict.insert("Resources", Object::Dict(outcome.resources));
@@ -455,6 +462,18 @@ fn fresh_name(overlay: &Overlay<'_, '_>, resources: &Dict, name: &Name) -> Resul
         .unwrap_or_else(|| name.clone()))
 }
 
+/// Adds an advance to a `TJ` array and joins it with an advance just
+/// before it, so the array never shows the width of each removed glyph.
+fn push_advance(parts: &mut Vec<Object>, advance: f64) {
+    if let Some(last) = parts.last_mut()
+        && let Some(before) = last.as_number()
+    {
+        *last = number(before + advance);
+    } else {
+        parts.push(number(advance));
+    }
+}
+
 fn text_items(item: &Item, glyphs: &[Glyph], gone: &[bool]) -> Vec<Item> {
     let Item::Op { operands, operator } = item else {
         return vec![item.clone()];
@@ -473,7 +492,7 @@ fn text_items(item: &Item, glyphs: &[Glyph], gone: &[bool]) -> Vec<Item> {
                         form: string.form,
                     }));
                 }
-                out.push(number(glyph.tj_advance));
+                push_advance(out, glyph.tj_advance);
             } else {
                 run.extend_from_slice(&string.bytes[glyph.bytes.clone()]);
             }
@@ -492,7 +511,10 @@ fn text_items(item: &Item, glyphs: &[Glyph], gone: &[bool]) -> Vec<Item> {
             for (part, element) in elements.iter().enumerate() {
                 match element {
                     Object::String(string) => array(part, string, &mut parts),
-                    other => parts.push(other.clone()),
+                    other => match other.as_number() {
+                        Some(advance) => push_advance(&mut parts, advance),
+                        None => parts.push(other.clone()),
+                    },
                 }
             }
         }

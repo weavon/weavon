@@ -1,4 +1,4 @@
-//! Lazily inflated Zopfli-compressed cold static texts and lookup tables
+//! Lazily inflated LZMA-compressed cold static texts and lookup tables
 //! shared across Weavon crates.
 
 #![allow(
@@ -8,7 +8,7 @@
 
 use std::sync::OnceLock;
 
-static BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/cold-tables.zlib"));
+static BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/cold-tables.lzma"));
 include!(concat!(env!("OUT_DIR"), "/cold-tables.rs"));
 
 static CACHE: OnceLock<String> = OnceLock::new();
@@ -16,14 +16,9 @@ static CACHE: OnceLock<String> = OnceLock::new();
 #[inline(never)]
 pub fn get(id: usize) -> &'static str {
     let text = CACHE.get_or_init(|| {
-        let mut out = String::with_capacity(UNCOMPRESSED_LEN);
-        if std::io::Read::read_to_string(&mut flate2::read::ZlibDecoder::new(BLOB), &mut out)
-            .is_ok()
-        {
-            out
-        } else {
-            String::new()
-        }
+        crate::lzma_decompress_prefix(BLOB, UNCOMPRESSED_LEN)
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .unwrap_or_default()
     });
     let Some(&[start, end]) = SLOTS.get(id..id + 2) else {
         return "";

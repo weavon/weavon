@@ -58,17 +58,10 @@ pub fn native_io_error(path: &str, error: &std::io::Error) -> Error {
     use std::io::ErrorKind;
     let msg = match error.kind() {
         ErrorKind::NotFound => {
-            if let Some(near) = nearby_file_hint(path) {
-                weavon::ast::join_text!(
-                    "error: cannot read ",
-                    path,
-                    ": no such file\nhint: did you mean '",
-                    near,
-                    "'?"
-                )
-            } else {
-                weavon::ast::join_text!("error: cannot read ", path, ": no such file")
-            }
+            let hint = nearby_file_hint(path).map_or_else(String::new, |near| {
+                weavon_data::concat3("\nhint: did you mean '", &near, "'?")
+            });
+            weavon::ast::join_text!("error: cannot read ", path, ": no such file", hint)
         }
         ErrorKind::PermissionDenied => {
             weavon::ast::join_text!("error: cannot read ", path, ": permission denied")
@@ -76,9 +69,43 @@ pub fn native_io_error(path: &str, error: &std::io::Error) -> Error {
         ErrorKind::IsADirectory => {
             weavon::ast::join_text!("error: cannot read ", path, ": is a directory")
         }
+        _ if Path::new(path).is_symlink() => weavon::ast::join_text!(
+            "error: cannot read ",
+            path,
+            ": it is a symbolic link. Give the path of the file."
+        ),
         _ => weavon::ast::join_text!("error: cannot read ", path, ": ", error),
     };
-    Error::Io(msg.into_text())
+    Error::file(
+        path,
+        weavon::error::FileFailure::Input,
+        error,
+        msg.into_text(),
+    )
+}
+
+#[cfg(any(feature = "office-edit", feature = "pdf-edit"))]
+pub(crate) fn native_write_error(path: &Path, error: &std::io::Error) -> Error {
+    use std::io::ErrorKind;
+    let path = path.to_string_lossy();
+    let cause = match error.kind() {
+        ErrorKind::AlreadyExists => {
+            weavon::ast::join_text!(path, " exists. Use -o with a new file name.")
+        }
+        ErrorKind::NotFound => {
+            weavon::ast::join_text!("error: cannot write ", path, ": no such folder")
+        }
+        ErrorKind::PermissionDenied => {
+            weavon::ast::join_text!("error: cannot write ", path, ": permission denied")
+        }
+        _ => weavon::ast::join_text!("error: cannot write ", path, ": ", error),
+    };
+    Error::file(
+        &path,
+        weavon::error::FileFailure::Output,
+        error,
+        cause.into_text(),
+    )
 }
 
 /// Formats an I/O error according to the active compatibility mode: native mode
@@ -161,6 +188,15 @@ pub fn error_hint(error: &Error, args: &[String]) -> Option<String> {
         return Some(PDF_ENGINE_HINT.to_owned());
     }
     match error {
+        Error::Parse(text) if text.contains("the file is encrypted and needs a password") => {
+            let command = args.first().map(|word| crate::help::usage(word));
+            command
+                .is_none_or(|usage| usage.is_empty() || usage.contains("--password-env"))
+                .then(|| {
+                    "Use --password-env NAME to read the password from the environment variable NAME."
+                        .to_owned()
+                })
+        }
         Error::UnknownReader(_) => Some(match error_suggestion(error, args) {
             Some(near) => weavon::ast::join_text!(
                 "Did you mean '",

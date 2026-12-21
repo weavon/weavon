@@ -1294,6 +1294,218 @@ fn embedded_pdf_css_rejects_symlinks_and_fifos_and_extensionless_fifo_is_not_dou
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn each_document_command_refuses_a_device_and_a_named_pipe_without_a_writer() {
+    let work = Work::new("special-input");
+    work.write("ok.md", "# Title\n");
+    let pipe = work.path("pipe");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .expect("mkfifo")
+            .success()
+    );
+    let mut commands: Vec<&[&str]> = vec![
+        &["-t", "html"],
+        &["--compat=pandoc", "-f", "markdown", "-t", "html"],
+        &["--sandbox", "-f", "markdown", "-t", "html"],
+        &["extract"],
+        &["diff", "ok.md"],
+        &["fmt", "--check"],
+        &["inspect"],
+        &["check"],
+        &["lint"],
+        &["chunk"],
+        &["redact", "--term", "Title", "-o", "out.md"],
+    ];
+    if cfg!(feature = "index") {
+        commands.push(&["read"]);
+    }
+    for input in [pipe.to_str().unwrap(), "/dev/zero", "/dev/urandom"] {
+        for command in &commands {
+            let run = run_in(&work.0, &[command, &[input][..]].concat());
+            assert_ne!(run.code, 0, "{command:?} {input}");
+            assert!(
+                run.stderr.contains("not a regular file"),
+                "{command:?} {input}: {}",
+                run.stderr
+            );
+        }
+    }
+    assert!(!work.path("out.md").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn each_file_option_refuses_a_device_and_a_named_pipe_without_a_writer() {
+    let work = Work::new("special-option");
+    work.write("ok.md", "# Title\n");
+    let pipe = work.path("pipe");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .expect("mkfifo")
+            .success()
+    );
+    let mut options: Vec<&[&str]> = vec![
+        &["--defaults"],
+        &["--metadata-file"],
+        &["--include-in-header"],
+        &["--include-before-body"],
+        &["--include-after-body"],
+        &["--template"],
+        &["--abbreviations"],
+        &["-t", "epub", "-o", "out.epub", "--epub-metadata"],
+        &["--citeproc", "--bibliography"],
+        &["--embed-resources", "--css"],
+        &["--sandbox", "--bibliography"],
+        &["--sandbox", "--metadata-file"],
+        &["--sandbox", "--template"],
+        &["--compat=pandoc", "--metadata-file"],
+    ];
+    if cfg!(feature = "lua") {
+        options.push(&["--lua-filter"]);
+    }
+    for file in [pipe.to_str().unwrap(), "/dev/zero", "/dev/urandom"] {
+        for option in &options {
+            let run = run_in(&work.0, &[&["ok.md", "-s"], *option, &[file]].concat());
+            assert_ne!(run.code, 0, "{option:?} {file}");
+            assert!(
+                run.stderr.contains("not a regular file"),
+                "{option:?} {file}: {}",
+                run.stderr
+            );
+        }
+    }
+    assert!(!work.path("out.epub").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_option_reads_the_null_device_and_standard_input() {
+    let work = Work::new("stream-option");
+    work.write("ok.md", "text\n");
+    for option in ["--metadata-file", "--include-in-header", "--abbreviations"] {
+        let run = run_in(&work.0, &["ok.md", option, "/dev/null", "-t", "html"]);
+        assert_eq!(run.code, 0, "{option}: {}", run.stderr);
+    }
+    for (option, text) in [
+        ("--defaults", "metadata:\n  title: Piped\n"),
+        ("--metadata-file", "title: Piped\n"),
+        ("--template", "Piped"),
+    ] {
+        let args = ["ok.md", "-s", "-t", "html", option, "/dev/stdin"];
+        let run = run_in_with(&work.0, &args, Some(text.as_bytes()), |_| {});
+        assert_eq!(run.code, 0, "{option}: {}", run.stderr);
+        assert!(run.stdout.contains("Piped"), "{option}: {}", run.stdout);
+    }
+}
+
+#[test]
+fn extract_and_chunk_refuse_an_output_that_is_the_input() {
+    let work = Work::new("output-is-input");
+    let source = "# Title\n\ntext\n";
+    work.write("in.md", source);
+    work.write("sub/other.md", source);
+    let full = work.path("in.md");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("in.md", work.path("link.md")).unwrap();
+        fs::hard_link(&full, work.path("hard.md")).unwrap();
+    }
+    let pairs = [
+        ("in.md", "in.md"),
+        ("in.md", "./in.md"),
+        ("in.md", "sub/../in.md"),
+        ("in.md", full.to_str().unwrap()),
+        #[cfg(unix)]
+        ("in.md", "link.md"),
+        #[cfg(unix)]
+        ("link.md", "in.md"),
+        #[cfg(unix)]
+        ("in.md", "hard.md"),
+    ];
+    for command in ["extract", "chunk"] {
+        for (input, output) in &pairs {
+            let run = run_in(&work.0, &[command, input, "-o", output]);
+            assert_eq!(run.code, 6, "{command} {input} {output}: {}", run.stderr);
+            assert_eq!(
+                run.stderr.trim_end(),
+                "The output would replace the input.",
+                "{command} {input} {output}"
+            );
+            assert_eq!(fs::read_to_string(&full).unwrap(), source);
+        }
+        let run = run_in(&work.0, &[command, "in.md", "-o", "sub/other.md"]);
+        assert_eq!(run.code, 0, "{command}: {}", run.stderr);
+        let written = fs::read_to_string(work.path("sub/other.md")).unwrap();
+        assert!(written.contains("Title"), "{command}: {written}");
+        let args = [command, "-", "-o", "./-"];
+        let run = run_in_with(&work.0, &args, Some(source.as_bytes()), |_| {});
+        assert_eq!(run.code, 0, "{command}: {}", run.stderr);
+    }
+}
+
+#[test]
+fn a_compat_word_after_an_option_with_a_value_is_the_value() {
+    let work = Work::new("compat-value");
+    work.write("a.md", "key `--compat=native` end\n");
+    for args in [
+        &["a.md", "-t", "plain", "-V", "--compat=none"][..],
+        &["a.md", "-t", "plain", "-sV", "--compat=none"],
+        &["--variable", "--compat", "a.md", "-t", "plain"],
+    ] {
+        let run = run_in(&work.0, args);
+        assert_eq!(run.code, 0, "{args:?}: {}", run.stderr);
+        assert!(run.stdout.contains("key"), "{args:?}: {}", run.stdout);
+    }
+    let run = run_in(
+        &work.0,
+        &[
+            "redact",
+            "a.md",
+            "-o",
+            "out.md",
+            "--term",
+            "--compat=native",
+        ],
+    );
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let redacted = fs::read_to_string(work.path("out.md")).unwrap();
+    assert!(!redacted.contains("compat"), "{redacted}");
+    let run = run_in(&work.0, &["a.md", "-s", "--compat=none"]);
+    assert_eq!(run.code, 6);
+    assert!(
+        run.stderr.contains("--compat value 'none'"),
+        "{}",
+        run.stderr
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_path_that_names_standard_input_reads_a_terminal() {
+    let work = Work::new("terminal-input");
+    let pty = nix::pty::openpty(None, None).expect("open a terminal");
+    let mut keyboard = fs::File::from(pty.master);
+    let end_of_input = b"\x04";
+    keyboard.write_all(b"*typed*\n").expect("type a line");
+    keyboard.write_all(end_of_input).expect("end the input");
+    let run = run_in_with(
+        &work.0,
+        &["-f", "markdown", "-t", "html", "/dev/stdin"],
+        None,
+        |command| {
+            command.stdin(pty.slave);
+        },
+    );
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(run.stdout, "<p><em>typed</em></p>\n");
+}
+
 #[test]
 fn mcp_rejects_empty_token() {
     let work = Work::new("mcp-empty-token");
@@ -1553,4 +1765,29 @@ targets:
         html.contains("href=\"#intro-1\""),
         "lowercase #intro link must point to #intro-1: {html}"
     );
+}
+
+#[test]
+fn fmt_reports_bad_utf8_with_its_place_and_refuses_a_width_of_zero() {
+    let work = Work::new("fmt-input");
+    work.write_bytes("bad.md", b"ab\xFFc\n");
+    work.write("a.md", "Text.\n");
+    for args in [
+        &["fmt", "bad.md"][..],
+        &["fmt", "--check", "a.md", "bad.md"],
+        &["fmt", "-w", "bad.md"],
+    ] {
+        let out = run_in(&work.0, args);
+        assert_eq!(out.code, 92, "{args:?} {}", out.stderr);
+        assert!(out.stderr.contains("bad.md"), "{}", out.stderr);
+    }
+    let out = run_in(&work.0, &["fmt", "bad.md", "--json"]);
+    let record: serde_json::Value = serde_json::from_str(&out.stderr).expect("a JSON error");
+    assert_eq!(record["code"], "E_UTF8_DECODING");
+    let out = run_in(&work.0, &["fmt", "--wrap=auto", "--columns", "0", "a.md"]);
+    assert_eq!(out.code, 6);
+    assert!(out.stderr.contains("--columns"), "{}", out.stderr);
+    assert!(out.stdout.is_empty());
+    let out = run_in(&work.0, &["fmt", "--wrap=auto", "--columns", "1", "a.md"]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
 }

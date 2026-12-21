@@ -10,15 +10,15 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let (mut list, mut remove, mut file) = (false, false, None);
     while let Some(arg) = args.next_arg() {
         match arg {
-            Arg::Option(name, value) if name == "--list" => {
-                args.flag(&name, value)?;
+            Arg::Option(name @ "--list", value) => {
+                args.flag(name, value)?;
                 list = true;
             }
-            Arg::Option(name, value) if name == "--remove" => {
-                args.flag(&name, value)?;
+            Arg::Option(name @ "--remove", value) => {
+                args.flag(name, value)?;
                 remove = true;
             }
-            Arg::Option(name, _) => return Err(args.unknown(&name)),
+            Arg::Option(name, _) => return Err(args.unknown(name)),
             Arg::Positional(path) if file.is_none() => file = Some(path),
             Arg::Positional(path) => return Err(args.extra(&path)),
         }
@@ -28,31 +28,32 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             "weavon trust: --list cannot be used with --remove or a file.",
         ));
     }
-    let mut host = weavon::NativeHost;
-    let store = Store::open(&mut host)
+    let mut native = weavon::NativeHost;
+    let host = native.as_dyn();
+    let store = Store::open(host)
         .map_err(|message| crate::opt_err_fmt(format_args!("weavon trust: {message}")))?;
     let cwd = host
         .working_directory()
         .map(|cwd| cwd.as_str().to_owned())
         .unwrap_or_default();
     if list {
-        return show_records(&store, &cwd, &mut host);
+        return show_records(&store, &cwd, host);
     }
     let path = match file {
         Some(path) => path,
-        None => crate::native::config::discover(".", &mut host).ok_or_else(|| {
+        None => crate::native::config::discover(".", host).ok_or_else(|| {
             crate::opt_err(
                 "weavon trust: no weavon.yaml was found from this folder up to the folder with .git.",
             )
         })?,
     };
     if remove {
-        let key = config_identity(&path, &mut host)
-            .unwrap_or_else(|_| PathStyle::HOST.absolute(&path, &cwd));
+        let key =
+            config_identity(&path, host).unwrap_or_else(|_| PathStyle::HOST.absolute(&path, &cwd));
         let removed = store
-            .remove(&key, &mut host)
+            .remove(&key, host)
             .map_err(|message| crate::opt_err_fmt(format_args!("weavon trust: {message}")))?;
-        let display = shown(&key, &cwd, &mut host);
+        let display = shown(&key, &cwd, host);
         return if removed {
             write(&weavon::ast::join_text!(
                 "Removed the trust of ",
@@ -65,7 +66,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             )))
         };
     }
-    let recorded = trust_file(&path, &mut host)
+    let recorded = trust_file(&path, host)
         .map_err(|message| crate::opt_err_fmt(format_args!("weavon trust: {message}")))?;
     if recorded.stopped {
         crate::native::config::warn(
@@ -74,13 +75,13 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     }
     let mut text = weavon::ast::join_text!(
         "Trusted ",
-        shown(&recorded.record.config.path, &cwd, &mut host),
+        shown(&recorded.record.config.path, &cwd, host),
         "\n"
     );
     for script in &recorded.scripts {
         text.push_str(&weavon::ast::join_text!(
             "Script: ",
-            shown(script, &cwd, &mut host),
+            shown(script, &cwd, host),
             "\n"
         ));
     }
@@ -94,7 +95,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         if !scripts.contains(&entry.path.as_str()) {
             text.push_str(&weavon::ast::join_text!(
                 "Lua file: ",
-                shown(&entry.path, &cwd, &mut host),
+                shown(&entry.path, &cwd, host),
                 "\n"
             ));
         }

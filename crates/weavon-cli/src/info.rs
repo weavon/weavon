@@ -77,6 +77,11 @@ pub fn version_text_with_data_dirs(
     text.push_str(SERVER_FEATURE);
     text.push(' ');
     text.push_str(LUA_FEATURE);
+    if program != "pandoc" {
+        for name in COMMAND_FEATURES {
+            weavon_data::push2(&mut text, " +", name);
+        }
+    }
     text.push_str("\nUser data directory: ");
     text.push_str(user_data_dir);
     text.push('\n');
@@ -88,6 +93,15 @@ pub fn version_text_with_data_dirs(
     text.push_str(COPYRIGHT);
     text
 }
+
+pub(crate) const COMMAND_FEATURES: &[&str] = &[
+    #[cfg(feature = "pdf-edit")]
+    "pdf-edit",
+    #[cfg(feature = "office-edit")]
+    "office-edit",
+    #[cfg(feature = "index")]
+    "index",
+];
 
 const SERVER_FEATURE: &str = if cfg!(feature = "server") {
     "+server"
@@ -293,10 +307,16 @@ fn push_cmd_line(text: &mut String, name: &str, summary: &str) {
 }
 
 fn push_grouped_commands(text: &mut String) {
+    commands(&mut |heading, name, summary| {
+        text.push_str(heading);
+        push_cmd_line(text, name, summary);
+    });
+}
+
+pub(crate) fn commands(visit: &mut dyn FnMut(&str, &str, &str)) {
     use crate::subcommands::Subcommand as S;
-    text.push_str("  Convert:\n");
-    push_cmd_line(
-        text,
+    visit(
+        "  Convert:\n",
         "convert",
         "Convert files or stdin (explicit alias for default action)",
     );
@@ -310,6 +330,7 @@ fn push_grouped_commands(text: &mut String) {
         (
             "  Check and compare:\n",
             &[
+                S::Check,
                 S::Lint,
                 S::Fmt,
                 S::Diff,
@@ -337,15 +358,16 @@ fn push_grouped_commands(text: &mut String) {
         ("  Search:\n", search),
         ("  Servers:\n", &[S::Lsp]),
     ];
-    for &(heading, items) in groups.iter().filter(|(_, items)| !items.is_empty()) {
-        text.push_str(heading);
+    for &(heading, items) in groups {
+        let mut title = heading;
         for &command in items.iter().filter(|command| !command.hidden()) {
-            push_cmd_line(text, command.name(), command.summary());
+            visit(title, command.name(), command.summary());
+            title = "";
         }
     }
     if cfg!(feature = "server") {
         let (name, summary) = crate::subcommands::SERVER;
-        push_cmd_line(text, name, summary);
+        visit("", name, summary);
     }
 }
 
@@ -373,6 +395,12 @@ pub(crate) fn native_help_all() -> String {
     let pandoc = crate::opts::help_text();
     text.push_str(pandoc.split_once('\n').map_or("", |(_, options)| options));
     text
+}
+
+pub(crate) fn with_names(text: &[u8], names: &[String]) -> Vec<u8> {
+    let text = String::from_utf8_lossy(text);
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    sorted_lines(text.lines(), &names).into_bytes()
 }
 
 /// Runs an information command and returns the bytes for standard output.

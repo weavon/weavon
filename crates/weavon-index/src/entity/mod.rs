@@ -5,6 +5,8 @@ mod xref;
 
 use std::ops::Range;
 
+use weavon_ast::SortCold as _;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::FastHashSet;
 
 use crate::error::IndexError;
@@ -130,7 +132,7 @@ pub(crate) fn extract(
         pass(&scan, &mut found)?;
     }
     let mut entities = found.entities;
-    entities.sort_by_key(|entity| (entity.span.start, entity.kind, entity.span.end));
+    entities.sort_cold_by_key(|entity| (entity.span.start, entity.kind, entity.span.end));
     Ok(entities)
 }
 
@@ -187,14 +189,16 @@ impl<'a> Scan<'a> {
     }
 
     fn boundary_before(&self, at: usize) -> bool {
-        self.text[..at]
+        self.text
+            .at(..at)
             .chars()
             .next_back()
             .is_none_or(|c| !c.is_alphanumeric())
     }
 
     fn boundary_after(&self, at: usize) -> bool {
-        self.text[at..]
+        self.text
+            .at(at..)
             .chars()
             .next()
             .is_none_or(|c| !c.is_alphanumeric())
@@ -211,11 +215,12 @@ impl<'a> Scan<'a> {
 }
 
 fn digits_end(text: &str, at: usize) -> usize {
-    at + text[at..].bytes().take_while(u8::is_ascii_digit).count()
+    at + text.at(at..).bytes().take_while(u8::is_ascii_digit).count()
 }
 
 fn spaces_end(text: &str, at: usize) -> usize {
-    at + text[at..]
+    at + text
+        .at(at..)
         .chars()
         .take_while(|&c| is_space(c))
         .map(char::len_utf8)

@@ -202,15 +202,12 @@ impl Html<'_> {
                         .entry("highlight-js".into())
                         .or_insert(Val::Bool(true));
                 }
-                for (key, value) in REVEAL_DEFAULTS {
-                    fields
-                        .0
-                        .entry((*key).into())
-                        .or_insert_with(|| match *value {
-                            "true" => Val::Bool(true),
-                            "false" => Val::Bool(false),
-                            _ => Val::text(*value),
-                        });
+                for (key, value) in reveal_defaults() {
+                    fields.0.entry(key.into()).or_insert_with(|| match value {
+                        "true" => Val::Bool(true),
+                        "false" => Val::Bool(false),
+                        _ => Val::text(value),
+                    });
                 }
                 let auto = match fields.get("scrollProgress") {
                     None | Some(Val::Null) => true,
@@ -387,53 +384,12 @@ impl Html<'_> {
 }
 
 /// Default values of the Reveal.js configuration fields in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
-const REVEAL_DEFAULTS: &[(&str, &str)] = &[
-    ("autoPlayMedia", "null"),
-    ("autoSlide", "0"),
-    ("autoSlideMethod", "null"),
-    ("autoSlideStoppable", "true"),
-    ("backgroundTransition", "fade"),
-    ("center", "true"),
-    ("controls", "true"),
-    ("controlsBackArrows", "faded"),
-    ("controlsLayout", "bottom-right"),
-    ("controlsTutorial", "true"),
-    ("defaultTiming", "null"),
-    ("disableLayout", "false"),
-    ("display", "block"),
-    ("embedded", "false"),
-    ("fragmentInURL", "true"),
-    ("fragments", "true"),
-    ("hash", "true"),
-    ("hashOneBasedIndex", "false"),
-    ("help", "true"),
-    ("hideCursorTime", "5000"),
-    ("hideInactiveCursor", "true"),
-    ("history", "false"),
-    ("keyboard", "true"),
-    ("loop", "false"),
-    ("mobileViewDistance", "2"),
-    ("mouseWheel", "false"),
-    ("navigationMode", "default"),
-    ("overview", "true"),
-    ("pause", "true"),
-    ("preloadIframes", "null"),
-    ("previewLinks", "false"),
-    ("progress", "true"),
-    ("respondToHashChanges", "true"),
-    ("rtl", "false"),
-    ("scrollActivationWidth", "0"),
-    ("scrollLayout", "full"),
-    ("scrollSnap", "mandatory"),
-    ("showNotes", "false"),
-    ("showSlideNumber", "all"),
-    ("shuffle", "false"),
-    ("slideNumber", "false"),
-    ("touch", "true"),
-    ("transition", "slide"),
-    ("transitionSpeed", "default"),
-    ("viewDistance", "3"),
-];
+fn reveal_defaults() -> impl Iterator<Item = (&'static str, &'static str)> {
+    use weavon_data::cold;
+    cold::get(cold::REVEAL_DEFAULTS)
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+}
 
 /// The body of the KaTeX loader script element for `--katex`, observed in
 /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> output. Written inside a flush region so template indentation

@@ -27,7 +27,10 @@ mod lua;
 pub mod memory;
 pub mod native;
 mod node;
+mod report;
+pub use report::JsonMode;
 pub mod opts;
+mod pack_loader;
 pub mod settings;
 mod stderr;
 mod steps;
@@ -217,7 +220,7 @@ pub fn main_with_args(mut args: Vec<String>) -> i32 {
                 return server_result(result);
             }
             Some(ServerDispatch::Http(mode, arguments)) => {
-                return run_server(&program, mode, &arguments);
+                return run_server(&program, mode, arguments);
             }
             Some(ServerDispatch::Invalid(error)) => return exit_code(Err(error), None),
             None => {}
@@ -308,23 +311,30 @@ fn server_program(program: &str) -> &str {
 }
 
 #[cfg(feature = "server")]
-fn native_server_help(program: &str) -> String {
+fn write_native_server_help(program: &str) -> Result<()> {
     let text = cold_text::get(cold_text::LIB_NATIVE_SERVER_HELP);
     if program == "weavon-server" {
-        text.replacen("weavon server", "weavon-server", 1)
+        write_stdout(
+            text.replacen("weavon server", "weavon-server", 1)
+                .as_bytes(),
+        )
     } else {
-        text.to_owned()
+        write_stdout(text.as_bytes())
     }
 }
 
 #[cfg(feature = "server")]
-fn run_server(program: &str, mode: CompatMode, arguments: &[String]) -> i32 {
+fn run_server(program: &str, mode: CompatMode, mut arguments: Vec<String>) -> i32 {
     use weavon_server::ServerCliAction;
 
+    let json = match mode.is_native().then(|| JsonMode::take(&mut arguments)) {
+        Some(Err(error)) => return exit_code(Err(error), None),
+        json => json.is_some_and(|json| json.is_ok_and(JsonMode::enabled)),
+    };
     let parsed = if mode.is_native() {
-        weavon_server::parse_native_server_args(arguments)
+        weavon_server::parse_native_server_args(&arguments)
     } else {
-        weavon_server::parse_server_args(arguments)
+        weavon_server::parse_server_args(&arguments)
     };
     let result = match parsed {
         Ok(ServerCliAction::Run(config)) => memory::child_isolation().and_then(|isolation| {
@@ -333,23 +343,23 @@ fn run_server(program: &str, mode: CompatMode, arguments: &[String]) -> i32 {
                 ..config.with_compat(mode)
             })
         }),
-        Ok(ServerCliAction::Help(text)) => {
-            if mode.is_native() {
-                write_stdout_text(&native_server_help(program))
-            } else {
-                write_stdout_text(&text)
-            }
-        }
+        Ok(ServerCliAction::Help(_)) if json => help::json(Some("server")).map(drop),
+        Ok(ServerCliAction::Help(_)) if mode.is_native() => write_native_server_help(program),
+        Ok(ServerCliAction::Help(text)) => write_stdout_text(&text),
         // Pandoc prints the text of `pandoc --version`.
         Ok(ServerCliAction::Version(_)) => write_stdout_text(&info::version_text(
             server_program(program),
             &default_user_data_dir(),
         )),
+        Err(error) if json => Err(Error::Option(error.to_string().into())),
         Err(error) => {
             let _ = stderr::text(&error.to_string());
             return error.exit_code();
         }
     };
+    if json && let Err(error) = &result {
+        return report::exit(error);
+    }
     server_result(result)
 }
 
@@ -377,12 +387,20 @@ fn run(args: &[String]) -> i32 {
         return exit_code(lua_interpreter("pandoc lua", arguments).map(|()| 0), None);
     }
     let variable = std::env::var(native::COMPAT_VARIABLE).ok();
-    let (mode, rest, compat_explicit) =
+    let (mode, mut rest, compat_explicit) =
         match native::resolve_mode_with_origin(rest, variable.as_deref(), program) {
             Ok(resolved) => resolved,
+            Err(error) if program != "pandoc" && JsonMode::requested(rest) => {
+                return report::exit(&error);
+            }
             Err(error) => return exit_code(Err(error), None),
         };
-    let result = run_checked(program, mode, compat_explicit, &rest);
+    if mode.is_native()
+        && let Some(code) = JsonMode::dispatch(program, compat_explicit, &mut rest)
+    {
+        return code;
+    }
+    let result = run_checked(program, mode, compat_explicit, &rest, JsonMode::Off);
     exit_code(result, mode.is_native().then_some(rest.as_slice()))
 }
 
@@ -532,30 +550,7 @@ impl Environment for NativeEnvironment {
 
 impl defaults::Loader for NativeEnvironment {
     fn read(&mut self, path: &str) -> std::io::Result<Vec<u8>> {
-        let bytes = std::fs::read(path).map_err(|error| {
-            if cfg!(windows) {
-                if error.kind() == std::io::ErrorKind::PermissionDenied
-                    && std::path::Path::new(path).is_dir()
-                {
-                    return std::io::Error::new(std::io::ErrorKind::IsADirectory, "Is a directory");
-                }
-                if error.kind() == std::io::ErrorKind::NotFound
-                    && std::path::Path::new(path)
-                        .ancestors()
-                        .skip(1)
-                        .any(|ancestor| {
-                            !ancestor.as_os_str().is_empty()
-                                && std::fs::metadata(ancestor).is_ok_and(|meta| !meta.is_dir())
-                        })
-                {
-                    return std::io::Error::new(
-                        std::io::ErrorKind::NotADirectory,
-                        "Not a directory",
-                    );
-                }
-            }
-            error
-        })?;
+        let bytes = weavon::read_real_file_limited(path, usize::MAX)?;
         self.defaults_read.push(path.to_owned());
         Ok(bytes)
     }
@@ -688,6 +683,7 @@ fn run_checked(
     mode: CompatMode,
     compat_explicit: bool,
     rest: &[String],
+    json: JsonMode,
 ) -> Result<i32> {
     if version_requested(rest) {
         let display_program = if mode.is_native() { "weavon" } else { program };
@@ -720,22 +716,25 @@ fn run_checked(
                 if arguments.is_empty() && std::io::stdin().is_terminal()
                     || matches!(arguments, [flag] if matches!(flag.as_str(), "-h" | "--help"))
                 {
+                    if json == JsonMode::Output {
+                        return help::json(Some("convert"));
+                    }
                     write_stdout(cold_text::local(cold_text::LOCAL_CONVERT_HELP).as_bytes())?;
                     return Ok(0);
                 }
-                return run_native_with_origin(program, arguments, compat_explicit, false);
+                return run_native_with_origin(program, arguments, compat_explicit, false, json);
             }
             if let Some(command) = subcommands::Subcommand::from_name(name) {
-                return subcommands::run(command, arguments);
+                return subcommands::run_with_mode(command, arguments, json);
             }
             if let Some((command, option)) = subcommands::Subcommand::from_alias(name) {
                 let arguments: Vec<String> = std::iter::once(option.to_owned())
                     .chain(arguments.iter().cloned())
                     .collect();
-                return subcommands::run(command, &arguments);
+                return subcommands::run_with_mode(command, &arguments, json);
             }
         }
-        return run_native_with_origin(program, rest, compat_explicit, true);
+        return run_native_with_origin(program, rest, compat_explicit, true, json);
     }
     let mut env = NativeEnvironment::default();
     let (settings, positional, command) = settings_from_args(rest, &mut env)?;
@@ -752,7 +751,20 @@ fn run_info(command: &cli::InfoCommand, program: &str, settings: &Settings) -> R
         .data_dir
         .clone()
         .unwrap_or_else(default_user_data_dir);
-    let bytes = info::run(command, program, &data_dir, settings.native.mode)?;
+    let mut bytes = info::run(command, program, &data_dir, settings.native.mode)?;
+    if matches!(command, cli::InfoCommand::ListInputFormats) && settings.native.mode.is_native() {
+        let (formats, refused) = pack_loader::plugin_formats();
+        if !formats.is_empty() {
+            bytes = info::with_names(&bytes, &formats);
+        }
+        for error in refused {
+            let _ = stderr::text(&weavon_data::concat3(
+                "[WARNING] ",
+                &error.to_string(),
+                "\n",
+            ));
+        }
+    }
     let bytes = if info::command_uses_native_eol(command, &bytes) {
         info::apply_native_eol(bytes, cfg!(windows))
     } else {
@@ -773,17 +785,19 @@ fn run_native_with_origin(
     rest: &[String],
     compat_explicit: bool,
     allow_subcommand_hint: bool,
+    json: JsonMode,
 ) -> Result<i32> {
     let (run, after_separator) = native_settings_with_origin(
         program,
         rest,
         compat_explicit,
         native::config::ProjectConfig::Find,
-        &mut weavon::NativeHost,
+        weavon::Host::as_dyn(&mut weavon::NativeHost),
     )?;
     match run {
         NativeRun::Exit(code) => Ok(code),
-        NativeRun::Convert(settings, positional) => {
+        NativeRun::Convert(mut settings, positional) => {
+            settings.native.json = json;
             convert::native_steps::set_machine_format(settings.native.diagnostics);
             if allow_subcommand_hint && !after_separator {
                 check_mistyped_subcommand(&positional)?;
@@ -1180,10 +1194,23 @@ mod tests {
     #[test]
     fn native_version_word_prints_version_when_no_file_exists() {
         assert!(!std::path::Path::new("version").exists());
-        let code = run_checked("weavon", CompatMode::Native, false, &args(&["version"])).unwrap();
+        let code = run_checked(
+            "weavon",
+            CompatMode::Native,
+            false,
+            &args(&["version"]),
+            JsonMode::Off,
+        )
+        .unwrap();
         assert_eq!(code, 0);
-        let compat_err =
-            run_checked("weavon", CompatMode::Pandoc3_14, true, &args(&["version"])).unwrap_err();
+        let compat_err = run_checked(
+            "weavon",
+            CompatMode::Pandoc3_14,
+            true,
+            &args(&["version"]),
+            JsonMode::Off,
+        )
+        .unwrap_err();
         assert_eq!(compat_err.exit_code(), 1);
     }
 

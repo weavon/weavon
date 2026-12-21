@@ -183,11 +183,14 @@ impl Interpreter<'_, '_> {
         depth: usize,
     ) -> Result<()> {
         let xobjects = self.document.lookup_dict(resources, "XObject")?;
-        let Some(entry) = xobjects.get(name) else {
-            return Ok(());
-        };
+        let entry = xobjects.get(name).unwrap_or(&Object::Null);
         let id = entry.ref_id();
         let Object::Stream(stream) = self.document.resolve(entry)? else {
+            if let Some(geometry) = &self.geometry
+                && geometry.preflight
+            {
+                (geometry.recorder.record_image)(self, name, (0, 0));
+            }
             return Ok(());
         };
         match stream.dict.get("Subtype").and_then(Object::as_name) {

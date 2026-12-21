@@ -3,68 +3,74 @@ use std::sync::Arc;
 use crate::VecResult;
 use crate::scene::{
     ClipPath, Color, Fill, FillRule, GradientStop, GradientUnits, LinearGradient, Paint, PathSeg,
-    RadialGradient, SpreadMethod, Stroke, Transform,
+    Pattern, RadialGradient, SpreadMethod, Stroke, Transform,
 };
-use crate::svg_path::{parse_transform, path_bounds};
+use crate::svg_path::{obb_transform, parse_transform, path_bounds, transform_seg};
 
-use super::shape::transform_path;
-use super::style::{PaintSpec, StyleState, parse_fraction, parse_length};
-use super::{CachedClip, Child, MAX_GRADIENT_STOPS, Node, SvgParser, ViewportCacheKey, limit_err};
+use super::style::{
+    PaintSpec, StyleState, apply_properties, parse_fraction, parse_length, parse_view_box,
+};
+use super::{
+    CachedClip, Child, MAX_GRADIENT_STOPS, MAX_PATTERN_ITEMS, MAX_PATTERN_NESTING, Node, SvgParser,
+    ViewportCacheKey, limit_err,
+};
 
 impl SvgParser<'_> {
-    fn resolve_paint(&mut self, spec: &PaintSpec, current_color: Color) -> Option<Paint> {
-        match spec {
+    fn resolve_paint(
+        &mut self,
+        spec: &PaintSpec,
+        current_color: Color,
+        depth: usize,
+    ) -> VecResult<Option<Paint>> {
+        Ok(match spec {
             PaintSpec::Color(c) => Some(Paint::Solid(*c)),
             PaintSpec::CurrentColor => Some(Paint::Solid(current_color)),
-            PaintSpec::Url(id, fallback) => {
-                if let Some(paint) = self.resolve_gradient(id) {
-                    Some(paint)
-                } else {
-                    if let Some(&target_id) = self.ids.get(id)
-                        && let Some(node) = self.nodes.get(target_id)
-                        && node.tag.eq_ignore_ascii_case("pattern")
-                    {
-                        self.note_unsupported(
-                            "pattern",
-                            weavon_ast::join_text!(
-                                "pattern paint server url(#",
-                                id,
-                                ") is not supported"
-                            ),
-                        );
-                    }
-                    fallback.map(Paint::Solid)
-                }
-            }
-        }
-    }
-
-    pub(super) fn resolve_fill(&mut self, style: &StyleState) -> Option<Fill> {
-        let spec = style.fill.as_ref()?.clone();
-        let paint = self.resolve_paint(&spec, style.color)?;
-        Some(Fill {
-            paint,
-            rule: style.fill_rule,
-            opacity: style.fill_opacity,
+            PaintSpec::Url(id, fallback) => self
+                .resolve_paint_server(id, depth)?
+                .or(fallback.map(Paint::Solid)),
         })
     }
 
-    pub(super) fn resolve_stroke(&mut self, style: &StyleState) -> Option<Stroke> {
+    pub(super) fn resolve_fill(
+        &mut self,
+        style: &StyleState,
+        depth: usize,
+    ) -> VecResult<Option<Fill>> {
+        let Some(spec) = &style.fill else {
+            return Ok(None);
+        };
+        Ok(self
+            .resolve_paint(spec, style.color, depth)?
+            .map(|paint| Fill {
+                paint,
+                rule: style.fill_rule,
+                opacity: style.fill_opacity,
+            }))
+    }
+
+    pub(super) fn resolve_stroke(
+        &mut self,
+        style: &StyleState,
+        depth: usize,
+    ) -> VecResult<Option<Stroke>> {
         if !(style.stroke_width > 0.0 && style.stroke_width.is_finite()) {
-            return None;
+            return Ok(None);
         }
-        let spec = style.stroke.as_ref()?.clone();
-        let paint = self.resolve_paint(&spec, style.color)?;
-        Some(Stroke {
-            paint,
-            width: style.stroke_width,
-            cap: style.stroke_linecap,
-            join: style.stroke_linejoin,
-            miter_limit: style.stroke_miterlimit,
-            dash_array: style.stroke_dasharray.clone(),
-            dash_offset: style.stroke_dashoffset,
-            opacity: style.stroke_opacity,
-        })
+        let Some(spec) = &style.stroke else {
+            return Ok(None);
+        };
+        Ok(self
+            .resolve_paint(spec, style.color, depth)?
+            .map(|paint| Stroke {
+                paint,
+                width: style.stroke_width,
+                cap: style.stroke_linecap,
+                join: style.stroke_linejoin,
+                miter_limit: style.stroke_miterlimit,
+                dash_array: style.stroke_dasharray.clone(),
+                dash_offset: style.stroke_dashoffset,
+                opacity: style.stroke_opacity,
+            }))
     }
 
     fn viewport_cache_key(&self, node_id: usize) -> ViewportCacheKey {
@@ -75,26 +81,69 @@ impl SvgParser<'_> {
         )
     }
 
-    fn resolve_gradient(&mut self, id: &str) -> Option<Paint> {
-        let &node_id = self.ids.get(id)?;
+    /// Resolves `url(#id)` to a gradient or a pattern. A missing server, or
+    /// a pattern that refers to itself through its content, gives `None`.
+    fn resolve_paint_server(&mut self, id: &str, depth: usize) -> VecResult<Option<Paint>> {
+        let Some(&node_id) = self.ids.get(id) else {
+            return Ok(None);
+        };
         let key = self.viewport_cache_key(node_id);
-        if let Some((_, cached)) = self.gradient_cache.iter().find(|(k, _)| *k == key) {
-            return cached.clone();
+        if let Some((_, cached, items)) = self.paint_cache.iter().find(|(k, ..)| *k == key) {
+            let (paint, items) = (cached.clone(), *items);
+            return Ok(self.count_pattern_items(paint, items));
         }
-        let paint = self.resolve_gradient_uncached(node_id);
-        self.gradient_cache.push((key, paint.clone()));
+        let is_pattern = self.nodes.get(node_id).is_some_and(|n| n.tag == "pattern");
+        let (paint, items) = if !is_pattern {
+            (self.resolve_gradient(node_id), 0)
+        } else if self.pattern_stack.contains(&node_id) {
+            return Ok(None);
+        } else if self.pattern_stack.len() >= MAX_PATTERN_NESTING {
+            self.note_unsupported(
+                "pattern",
+                &weavon_ast::join_text!(
+                    "patterns nested more than ",
+                    MAX_PATTERN_NESTING,
+                    " levels deep are not drawn"
+                ),
+            );
+            return Ok(None);
+        } else {
+            self.pattern_stack.push(node_id);
+            let outer = std::mem::take(&mut self.pattern_items);
+            let paint = self.resolve_pattern(node_id, depth);
+            let nested = std::mem::replace(&mut self.pattern_items, outer);
+            self.pattern_stack.pop();
+            let paint = paint?;
+            let own = match &paint {
+                Some(Paint::Pattern(pattern)) => pattern.items.len(),
+                _ => 0,
+            };
+            (paint, own + nested)
+        };
+        self.paint_cache.push((key, paint.clone(), items));
+        Ok(self.count_pattern_items(paint, items))
+    }
+
+    fn count_pattern_items(&mut self, paint: Option<Paint>, items: usize) -> Option<Paint> {
+        let total = self.pattern_items + items;
+        if total > MAX_PATTERN_ITEMS {
+            self.note_unsupported(
+                "pattern",
+                &weavon_ast::join_text!(
+                    "patterns that paint more than ",
+                    MAX_PATTERN_ITEMS,
+                    " shapes in total are not drawn"
+                ),
+            );
+            return None;
+        }
+        self.pattern_items = total;
         paint
     }
 
-    fn resolve_gradient_uncached(&self, node_id: usize) -> Option<Paint> {
-        let node = self.nodes.get(node_id)?;
-        let is_linear = node.tag.eq_ignore_ascii_case("linearGradient");
-        let is_radial = node.tag.eq_ignore_ascii_case("radialGradient");
-        if !is_linear && !is_radial {
-            return None;
-        }
-
-        // Collect href inheritance chain (derived -> base), guarded against cycles.
+    /// Returns `node_id` and the paint servers that it inherits from through
+    /// `href`, nearest first, without cycles.
+    fn href_chain(&self, node_id: usize) -> Vec<usize> {
         let mut chain = Vec::new();
         let mut cur = Some(node_id);
         while let Some(cid) = cur {
@@ -105,21 +154,81 @@ impl SvgParser<'_> {
             cur = self
                 .nodes
                 .get(cid)
-                .and_then(Node::href)
-                .and_then(|h| h.trim().strip_prefix('#'))
-                .and_then(|name| self.ids.get(name).copied());
+                .and_then(Node::href_id)
+                .and_then(|id| self.ids.get(id).copied());
+        }
+        chain
+    }
+
+    fn chain_attr<'s>(&'s self, chain: &[usize], name: &str) -> Option<&'s str> {
+        chain
+            .iter()
+            .find_map(|&cid| self.nodes.get(cid)?.attr(name))
+    }
+
+    fn resolve_pattern(&mut self, node_id: usize, depth: usize) -> VecResult<Option<Paint>> {
+        let chain = self.href_chain(node_id);
+        let attr = |name| self.chain_attr(&chain, name);
+        let units = units_or(attr("patternUnits"), GradientUnits::ObjectBoundingBox);
+        let content_units = units_or(attr("patternContentUnits"), GradientUnits::UserSpaceOnUse);
+        let length = |name, reference| {
+            attr(name)
+                .and_then(|raw| server_length(raw, units, reference))
+                .unwrap_or(0.0)
+        };
+        let tile = [
+            length("x", self.viewport_w),
+            length("y", self.viewport_h),
+            length("width", self.viewport_w),
+            length("height", self.viewport_h),
+        ];
+        let transform = attr("patternTransform")
+            .map(parse_transform)
+            .unwrap_or_default();
+        let view_box = attr("viewBox").and_then(parse_view_box);
+        let content = chain
+            .iter()
+            .copied()
+            .find(|&cid| !self.element_children(cid).is_empty());
+        let mut items = Vec::new();
+        if let Some(content) = content
+            && tile[2] > 0.0
+            && tile[3] > 0.0
+        {
+            let style = apply_properties(&StyleState::default(), &self.collect_properties(content));
+            let ancestors = std::mem::take(&mut self.ancestors);
+            let res =
+                self.visit_children(content, &style, Transform::identity(), depth, &mut items);
+            self.ancestors = ancestors;
+            res?;
+        }
+        if items.is_empty() {
+            return Ok(Some(Paint::Solid(Color::TRANSPARENT)));
+        }
+        Ok(Some(Paint::Pattern(Pattern {
+            tile,
+            units,
+            content_units,
+            view_box,
+            transform,
+            items: Arc::from(items),
+        })))
+    }
+
+    fn resolve_gradient(&self, node_id: usize) -> Option<Paint> {
+        let node = self.nodes.get(node_id)?;
+        let is_linear = node.tag == "lineargradient";
+        if !is_linear && node.tag != "radialgradient" {
+            return None;
         }
 
-        let attr_chain = |name: &str| -> Option<&str> {
-            chain
-                .iter()
-                .find_map(|&cid| self.nodes.get(cid)?.attr(name))
-        };
+        let chain = self.href_chain(node_id);
+        let attr_chain = |name: &str| self.chain_attr(&chain, name);
 
-        let units = match attr_chain("gradientUnits") {
-            Some(v) if v.eq_ignore_ascii_case("userSpaceOnUse") => GradientUnits::UserSpaceOnUse,
-            _ => GradientUnits::ObjectBoundingBox,
-        };
+        let units = units_or(
+            attr_chain("gradientUnits"),
+            GradientUnits::ObjectBoundingBox,
+        );
         let spread = match attr_chain("spreadMethod") {
             Some(v) if v.eq_ignore_ascii_case("reflect") => SpreadMethod::Reflect,
             Some(v) if v.eq_ignore_ascii_case("repeat") => SpreadMethod::Repeat,
@@ -143,7 +252,7 @@ impl SvgParser<'_> {
                 let Some(snode) = self.nodes.get(sid) else {
                     continue;
                 };
-                if !snode.tag.eq_ignore_ascii_case("stop") {
+                if snode.tag != "stop" {
                     continue;
                 }
                 if stops.len() >= MAX_GRADIENT_STOPS {
@@ -176,12 +285,7 @@ impl SvgParser<'_> {
 
         let grad_coord = |name: &str, default_val: f64, ref_len: f64| -> f64 {
             match attr_chain(name) {
-                Some(raw) => match units {
-                    GradientUnits::ObjectBoundingBox => parse_fraction(raw).unwrap_or(default_val),
-                    GradientUnits::UserSpaceOnUse => {
-                        parse_length(raw, ref_len, 16.0).unwrap_or(default_val)
-                    }
-                },
+                Some(raw) => server_length(raw, units, ref_len).unwrap_or(default_val),
                 None => match units {
                     GradientUnits::ObjectBoundingBox => default_val,
                     GradientUnits::UserSpaceOnUse => default_val * ref_len,
@@ -235,27 +339,15 @@ impl SvgParser<'_> {
         if let Some((_, cached)) = self.clip_cache.iter().find(|(k, _)| *k == key) {
             return Ok(cached.clone());
         }
-        let (is_clip, clip_xform, is_obb, children) = {
-            let Some(node) = self.nodes.get(node_id) else {
-                return Ok(None);
-            };
-            let is_clip = node.tag.eq_ignore_ascii_case("clipPath");
-            let clip_xform = node
-                .attr("transform")
-                .map(parse_transform)
-                .unwrap_or_default();
-            let is_obb = node
-                .attr("clipPathUnits")
-                .is_some_and(|u| u.eq_ignore_ascii_case("objectBoundingBox"));
-            let children = self.element_children(node_id);
-            (is_clip, clip_xform, is_obb, children)
-        };
-        if !is_clip {
+        let Some(node) = self.nodes.get(node_id).filter(|n| n.tag == "clippath") else {
             self.clip_cache.push((key, None));
             return Ok(None);
-        }
+        };
+        let clip_xform = node.transform("transform");
+        let is_obb = units_or(node.attr("clipPathUnits"), GradientUnits::UserSpaceOnUse)
+            == GradientUnits::ObjectBoundingBox;
         let mut paths = Vec::new();
-        for cid in children {
+        for cid in self.element_children(node_id) {
             self.collect_clip_shapes(cid, Transform::identity(), depth + 1, &mut paths)?;
         }
         let resolved = if paths.is_empty() {
@@ -275,13 +367,13 @@ impl SvgParser<'_> {
         item_xform: Transform,
         depth: usize,
     ) -> VecResult<Option<ClipPath>> {
-        let Some([min_x, min_y, max_x, max_y]) = path_bounds(segs) else {
+        let Some(bounds) = path_bounds(segs) else {
             return Ok(None);
         };
         let Some((paths, clip_xform, _)) = self.resolve_clip_path(id, depth)? else {
             return Ok(None);
         };
-        let obb = Transform([max_x - min_x, 0.0, 0.0, max_y - min_y, min_x, min_y]);
+        let obb = obb_transform(GradientUnits::ObjectBoundingBox, Some(bounds));
         Ok(Some(ClipPath {
             paths,
             transform: item_xform.multiply(obb).multiply(clip_xform),
@@ -298,7 +390,7 @@ impl SvgParser<'_> {
         if depth > self.limits.max_depth {
             return Err(limit_err("max_depth"));
         }
-        let (tag, local_xform, clip_rule, href) = {
+        let (tag, local_xform, clip_rule, target) = {
             let Some(node) = self.nodes.get(node_id) else {
                 return Ok(());
             };
@@ -309,34 +401,29 @@ impl SvgParser<'_> {
             };
             (
                 node.tag.clone(),
-                node.attr("transform")
-                    .map(parse_transform)
-                    .unwrap_or_default(),
+                node.transform("transform"),
                 rule,
-                node.href().map(str::to_owned),
+                node.href_id().and_then(|id| self.ids.get(id).copied()),
             )
         };
         let xform = parent_xform.multiply(local_xform);
-        weavon_ast::match_name! { tag.to_ascii_lowercase().as_str(),
+        weavon_ast::match_name! { tag.as_str(),
             "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon" | "path" => {
-                let mut segs = self.extract_shape_path(node_id, &tag, 16.0)?;
+                let mut segs = self.extract_shape_path(node_id, 16.0)?;
                 if !segs.is_empty() {
                     if !xform.is_identity() {
-                        transform_path(&mut segs, xform);
+                        for seg in &mut segs {
+                            *seg = transform_seg(*seg, xform);
+                        }
                     }
                     out.push((segs, clip_rule));
                 }
             },
             "use" => {
-                if let Some(href) = href
-                    && let Some(name) = href.trim().strip_prefix('#')
-                    && let Some(&tid) = self.ids.get(name)
+                if let Some(tid) = target
                     && !self.use_stack.contains(&tid)
                 {
-                    self.use_expansions = self.use_expansions.saturating_add(1);
-                    if self.use_expansions > self.limits.max_use_expansions {
-                        return Err(limit_err("max_use_expansions"));
-                    }
+                    self.charge_use()?;
                     self.use_stack.push(tid);
                     let res = self.collect_clip_shapes(tid, xform, depth + 1, out);
                     self.use_stack.pop();
@@ -346,5 +433,21 @@ impl SvgParser<'_> {
             _ => {}
         }
         Ok(())
+    }
+}
+
+fn units_or(attr: Option<&str>, default: GradientUnits) -> GradientUnits {
+    match attr {
+        Some(v) if v.eq_ignore_ascii_case("userSpaceOnUse") => GradientUnits::UserSpaceOnUse,
+        Some(v) if v.eq_ignore_ascii_case("objectBoundingBox") => GradientUnits::ObjectBoundingBox,
+        _ => default,
+    }
+}
+
+/// Parses a coordinate of a gradient or a pattern in `units`.
+fn server_length(raw: &str, units: GradientUnits, reference: f64) -> Option<f64> {
+    match units {
+        GradientUnits::ObjectBoundingBox => parse_fraction(raw),
+        GradientUnits::UserSpaceOnUse => parse_length(raw, reference, 16.0),
     }
 }

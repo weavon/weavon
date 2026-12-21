@@ -1,6 +1,6 @@
 use super::*;
 use weavon_ast::slicing::CellExt as _;
-use weavon_core::shared::text_from;
+use weavon_core::shared::{PushCold as _, text_from};
 
 pub fn fence_open(s: &str) -> Option<(char, usize, usize, &str)> {
     let ind = indent(s);
@@ -191,9 +191,9 @@ impl Parser {
         let mut text = Text::default();
         for (idx, line) in body.iter().enumerate() {
             if idx > 0 {
-                text.push('\n');
+                text.push_cold('\n');
             }
-            text.push_str(line);
+            text.push_str_cold(line);
         }
         out.push(Block::code_block(attr, text));
         last_text

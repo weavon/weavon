@@ -1,33 +1,32 @@
 use crate::shield::markup::css::Sheet;
-use crate::shield::markup::html::Mode;
+use crate::shield::markup::css_syntax;
+use crate::shield::markup::html::{self, Mode};
 use crate::shield::rules;
-use crate::shield::{ShieldSeverity, Sink, Site};
+use crate::shield::{Sink, Site};
+use crate::util::percent_decode;
 
-use super::package::{Package, leaves, macro_part, paragraph_text, resolve};
+use super::package::{Package, children, leaves, macro_part, paragraph_text, report, resolve};
 
 struct Item {
     name: String,
     media_type: String,
     scripted: bool,
+    non_linear: bool,
 }
 
 pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>) {
-    let rootfile = if package.has("META-INF/container.xml") {
-        package
-            .xml(sink, "META-INF/container.xml")
-            .and_then(|root| {
-                let rootfiles = root.child_local("rootfiles")?;
-                rootfiles
-                    .children_local("rootfile")
-                    .find_map(|file| file.attr_unqualified("full-path").map(str::to_owned))
-            })
-    } else {
-        None
-    };
+    check_encryption(sink, package);
+    let rootfile = package
+        .xml(sink, "META-INF/container.xml")
+        .and_then(|root| {
+            root.child_local("rootfiles")?
+                .children_local("rootfile")
+                .find_map(|file| file.attr_unqualified("full-path").map(str::to_owned))
+        });
     let Some(rootfile) = rootfile.filter(|name| package.has(name)) else {
-        sink.incomplete(
+        sink.note(
             &Site::part("META-INF/container.xml"),
-            "The EPUB package names no package document that the scan can read.".to_owned(),
+            crate::shield::Message::MissingEpubDocument,
         );
         return;
     };
@@ -43,101 +42,110 @@ pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>) {
         );
     }
     let folder = rootfile.rsplit_once('/').map_or("", |(folder, _)| folder);
-    let items: Vec<Item> = opf
-        .child_local("manifest")
-        .map(|manifest| {
-            manifest
-                .children_local("item")
-                .filter_map(|item| {
-                    let href = item.attr_unqualified("href")?;
-                    let href = href.split('#').next().unwrap_or(href);
-                    Some(Item {
-                        name: resolve(folder, &percent_decode(href)),
-                        media_type: item
-                            .attr_unqualified("media-type")
-                            .unwrap_or("")
-                            .split(';')
-                            .next()
-                            .unwrap_or("")
-                            .trim()
-                            .to_ascii_lowercase(),
-                        scripted: item
-                            .attr_unqualified("properties")
-                            .is_some_and(|properties| {
-                                properties
-                                    .split_whitespace()
-                                    .any(|value| value == "scripted")
-                            }),
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut non_linear = Vec::new();
+    for itemref in children(&opf, "spine", "itemref") {
+        if itemref.attr_unqualified("linear") == Some("no") {
+            non_linear.extend(itemref.attr_unqualified("idref"));
+        }
+    }
+    let mut items = Vec::new();
+    for item in children(&opf, "manifest", "item") {
+        let Some(href) = item.attr_unqualified("href") else {
+            continue;
+        };
+        let href = href.split('#').next().unwrap_or(href);
+        let media_type = item.attr_unqualified("media-type").unwrap_or("");
+        items.push(Item {
+            name: resolve(folder, &percent_decode(href)),
+            media_type: media_type
+                .split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase(),
+            scripted: item
+                .attr_unqualified("properties")
+                .is_some_and(|properties| {
+                    properties
+                        .split_whitespace()
+                        .any(|value| value == "scripted")
+                }),
+            non_linear: item
+                .attr_unqualified("id")
+                .is_some_and(|id| non_linear.contains(&id)),
+        });
+    }
     let mut sheet = Sheet::default();
-    for item in items.iter().filter(|item| item.media_type == "text/css") {
-        if package.has(&item.name)
+    for item in &items {
+        if item.media_type == "text/css"
             && let Some(css) = package.text(sink, &item.name)
         {
-            sink.style(&mut sheet, &css, &Site::part(item.name.as_str()));
+            sheet.add(&css);
+            let site = Site::part(item.name.as_str());
+            for text in css_syntax::texts(&css) {
+                sink.hidden_text(rules::HTML_HIDDEN, &site, &text);
+            }
         }
     }
     for item in &items {
         if item.media_type.contains("javascript") || item.media_type.contains("ecmascript") {
-            macro_part(sink, &item.name, "a script", ShieldSeverity::High);
+            macro_part(sink, &item.name, "a script");
             continue;
         }
         if item.scripted {
-            macro_part(sink, &item.name, "a scripted page", ShieldSeverity::Medium);
+            macro_part(sink, &item.name, "a scripted page");
         }
-        if !package.has(&item.name) {
-            continue;
-        }
-        let site = Site::part(item.name.as_str());
+        let site = Site {
+            hidden_part: item.non_linear.then_some(rules::OFFICE_META),
+            ..Site::part(item.name.as_str())
+        };
         weavon_ast::match_name! { item.media_type.as_str(),
             "application/xhtml+xml" | "text/html" | "image/svg+xml" => {
                 if let Some(text) = package.text(sink, &item.name) {
                     sink.unicode(&site, &text);
-                    sink.html(&text, Mode::Html, &sheet, &site);
+                    html::scan(sink, &text, Mode::Html, Some(&sheet), &site);
                 }
             },
             "application/x-dtbncx+xml" => {
                 if let Some(root) = package.xml(sink, &item.name) {
-                    let text = paragraph_text(&root);
-                    if text.chars().any(char::is_alphanumeric) {
-                        sink.visible(&site, &text);
-                    }
+                    report(sink, None, &site, &paragraph_text(&root));
                 }
             },
             _ => {}
         }
     }
-    let listed: Vec<&str> = items.iter().map(|item| item.name.as_str()).collect();
     for name in package.names("", ".js") {
-        if !listed.contains(&name.as_str()) {
-            macro_part(sink, &name, "a script", ShieldSeverity::High);
+        if !items.iter().any(|item| item.name == name) {
+            macro_part(sink, &name, "a script");
         }
     }
 }
 
-fn percent_decode(href: &str) -> String {
-    let bytes = href.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while let Some(&byte) = bytes.get(index) {
-        let escaped = (byte == b'%')
-            .then(|| href.get(index + 1..index + 3))
-            .flatten()
-            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
-        match escaped {
-            Some(value) => {
-                out.push(value);
-                index += 3;
-            }
-            None => {
-                out.push(byte);
-                index += 1;
-            }
+fn check_encryption(sink: &mut Sink<'_>, package: &mut Package<'_>) {
+    const NAME: &str = "META-INF/encryption.xml";
+    if !package.has(NAME) {
+        return;
+    }
+    let Some(root) = package.xml(sink, NAME) else {
+        return;
+    };
+    let mut entries = 0usize;
+    let mut encrypted = false;
+    for data in root.children_local("EncryptedData") {
+        entries += 1;
+        let algorithm = data
+            .child_local("EncryptionMethod")
+            .and_then(|method| method.attr_unqualified("Algorithm"))
+            .unwrap_or("");
+        let font_obfuscation = matches!(
+            algorithm,
+            "http://www.idpf.org/2008/embedding" | "http://ns.adobe.com/pdf/enc#RC"
+        );
+        if !font_obfuscation {
+            encrypted = true;
         }
     }
-    String::from_utf8(out).unwrap_or_else(|_| href.to_owned())
+    if entries == 0 || encrypted {
+        sink.note(&Site::part(NAME), crate::shield::Message::EncryptedEpub);
+    }
 }

@@ -1,5 +1,6 @@
 use crate::shield::color::Rgb;
 use crate::shield::rules::{self, Rule};
+use crate::shield::tables::Message;
 use crate::shield::{Sink, Site, windows_1252};
 
 use super::Words;
@@ -31,7 +32,7 @@ const WORD_NAMES: Words = Words(
 );
 
 impl Word {
-    const ALL: [Word; 35] = {
+    const ALL: [Word; WORD_NAMES.count()] = {
         use Word::*;
         [
             Unicode,
@@ -78,17 +79,18 @@ impl Word {
 }
 
 const SKIP: Words = Words(
-    "fonttbl stylesheet pict themedata colorschememapping datastore latentstyles listtable listoverridetable rsidtbl xmlnstbl generator pgdsctbl filetbl revtbl nonshppict shppict sp atnid atnauthor bkmkstart bkmkend fldtype mmathPr wgrffmtfilter listtext pntext pntxta pntxtb falt panose",
+    "pict themedata colorschememapping datastore latentstyles listtable listoverridetable rsidtbl xmlnstbl pgdsctbl filetbl revtbl nonshppict shppict fldtype mmathPr wgrffmtfilter listtext pntext pntxta pntxtb panose",
 );
 
 const INFO: Words = Words(
-    "info title subject author operator keywords comment doccomm company category manager hlinkbase userprops",
+    "info title subject author operator keywords comment doccomm company category manager hlinkbase userprops fonttbl stylesheet sp atnid atnauthor bkmkstart bkmkend generator falt",
 );
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Destination {
     Text,
     Skip,
+    Ignored,
     Info,
     Annotation,
     Field,
@@ -179,10 +181,8 @@ impl Reader<'_, '_, '_, '_> {
                     if self.stack.len() >= self.sink.options.limits.max_nesting_depth {
                         if !self.too_deep {
                             self.too_deep = true;
-                            self.sink.incomplete(
-                                &self.base.sub(at, at + 1),
-                                "The RTF groups nest deeper than the limit, so the scan did not read the deepest groups.".to_owned(),
-                            );
+                            self.sink
+                                .note(&self.base.sub(at, at + 1), Message::RtfDepth);
                         }
                     } else {
                         self.stack.push(self.state);
@@ -195,7 +195,10 @@ impl Reader<'_, '_, '_, '_> {
                         self.state = state;
                     }
                     if closed != self.state.destination
-                        || matches!(closed, Destination::Info | Destination::Annotation)
+                        || matches!(
+                            closed,
+                            Destination::Ignored | Destination::Info | Destination::Annotation
+                        )
                     {
                         self.flush();
                     }
@@ -330,17 +333,16 @@ impl Reader<'_, '_, '_, '_> {
                 self.state.destination = Destination::Skip;
                 if !self.has_object {
                     self.has_object = true;
-                    self.sink.incomplete(
-                        &self.base.sub(at, end),
-                        "The RTF file has an embedded object, and the scan does not read embedded objects.".to_owned(),
-                    );
+                    self.sink.note(&self.base.sub(at, end), Message::RtfObject);
                 }
             }
             _ if SKIP.contains(name) => self.state.destination = Destination::Skip,
             _ if INFO.contains(name) && self.state.destination != Destination::Skip => {
                 self.state.destination = Destination::Info;
             }
-            _ if optional => self.state.destination = Destination::Skip,
+            _ if optional && self.state.destination != Destination::Skip => {
+                self.state.destination = Destination::Ignored;
+            }
             _ => {}
         }
     }
@@ -376,6 +378,7 @@ impl Reader<'_, '_, '_, '_> {
             Destination::Info => Some(rules::OFFICE_META),
             Destination::Annotation => Some(rules::OFFICE_COMMENT),
             Destination::Field => Some(rules::OFFICE_ATTR),
+            Destination::Ignored => Some(rules::RTF_HIDDEN),
             Destination::Text if self.hides() => Some(rules::RTF_HIDDEN),
             Destination::Text => None,
         };
@@ -401,17 +404,17 @@ impl Reader<'_, '_, '_, '_> {
             0 => None,
             index => entry(index),
         };
+        let foreground = entry(self.state.color).unwrap_or(Rgb::BLACK);
         self.state.hidden
             || self.state.size <= 3
-            || entry(self.state.color)
-                .is_some_and(|color| color.hides_on(background.unwrap_or(Rgb::WHITE)))
+            || foreground.hides_on(background.unwrap_or(Rgb::WHITE))
     }
 
     fn flush(&mut self) {
         let Some(run) = self.run.take() else {
             return;
         };
-        if !run.text.chars().any(char::is_alphanumeric) {
+        if !crate::shield::unicode::has_text(&run.text) {
             return;
         }
         let site = self.base.sub(run.start, run.end);
@@ -427,11 +430,10 @@ impl Reader<'_, '_, '_, '_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{WORD_NAMES, Word};
+    use super::Word;
 
     #[test]
     fn each_control_word_name_has_its_meaning() {
-        assert_eq!(WORD_NAMES.0.split(' ').count(), Word::ALL.len());
         for (name, want) in [
             ("u", Word::Unicode),
             ("page", Word::Paragraph),

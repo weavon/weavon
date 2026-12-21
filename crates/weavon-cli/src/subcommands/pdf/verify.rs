@@ -14,7 +14,7 @@ pub(super) fn verify(
     let pages = output.pages().map_err(failed)?;
     let doc = &docs[0];
     if pages.is_empty() {
-        return Err(invalid());
+        return Err(invalid("it has no pages"));
     }
     match op {
         Edit::Extract(_) | Edit::Merge | Edit::Repair => {
@@ -23,7 +23,7 @@ pub(super) fn verify(
         Edit::Optimize => return optimized(doc, output, &sources[0].0, saved),
         Edit::Redact(targets) => {
             if pages.len() != doc.pages().map_err(failed)?.len() {
-                return Err(invalid());
+                return Err(invalid("the number of pages is not correct"));
             }
             if let Some(lines) = redact::findings(&SliceSource(saved), targets).map_err(failed)? {
                 return Err(failed(weavon::ast::join_text!(
@@ -37,17 +37,17 @@ pub(super) fn verify(
     }
     let before = doc.pages().map_err(failed)?;
     let count = before.len();
-    if pages.len() != count
-        || !saved.starts_with(&sources[0].0)
-        || output.revisions().len() != doc.revisions().len() + 1
-    {
-        return Err(invalid());
+    if pages.len() != count {
+        return Err(invalid("the number of pages is not correct"));
+    }
+    if !saved.starts_with(&sources[0].0) || output.revisions().len() != doc.revisions().len() + 1 {
+        return Err(invalid("it is not the input with one added revision"));
     }
     match op {
         Edit::Rotate(range, rotation) => {
             for i in range.resolve(count).map_err(failed)? {
                 if pages[i].dict.get_int(b"Rotate") != Some(rotation.degrees()) {
-                    return Err(invalid());
+                    return Err(invalid("a page does not have the new rotation"));
                 }
             }
         }
@@ -55,7 +55,7 @@ pub(super) fn verify(
             for i in range.resolve(count).map_err(failed)? {
                 let wanted = rect
                     .intersect(box_of(doc, &before[i], b"MediaBox")?)
-                    .ok_or_else(invalid)?;
+                    .ok_or_else(|| invalid("the crop box is outside a page"))?;
                 let found = box_of(output, &pages[i], b"CropBox")?;
                 if wanted
                     .coords()
@@ -63,21 +63,22 @@ pub(super) fn verify(
                     .zip(found.coords())
                     .any(|(a, b)| (a - b).abs() > 0.000051)
                 {
-                    return Err(invalid());
+                    return Err(invalid("a page does not have the new crop box"));
                 }
             }
         }
         Edit::Info(key, text) => {
+            let wrong = || invalid("the document information does not have the new value");
             let info = output
-                .get_object(output.info().ok_or_else(invalid)?)
+                .get_object(output.info().ok_or_else(wrong)?)
                 .map_err(failed)?;
             let value = info
                 .dict()
                 .and_then(|d| d.get(key.name().as_bytes()))
                 .and_then(Object::as_string)
-                .ok_or_else(invalid)?;
+                .ok_or_else(wrong)?;
             if value.to_text() != *text {
-                return Err(invalid());
+                return Err(wrong());
             }
         }
         Edit::Reorder(_) => copied(op, docs, output, &pages, sources, saved)?,
@@ -106,14 +107,16 @@ fn copied(
             _ => (0..input.len()).collect(),
         };
         for i in order {
-            let page = written.next().ok_or_else(invalid)?;
+            let page = written
+                .next()
+                .ok_or_else(|| invalid("the number of pages is not correct"))?;
             if streams(doc, &input[i], &source.0)? != streams(output, page, saved)? {
-                return Err(invalid());
+                return Err(invalid("the contents of a page changed"));
             }
         }
     }
     if written.next().is_some() {
-        return Err(invalid());
+        return Err(invalid("the number of pages is not correct"));
     }
     Ok(())
 }
@@ -137,12 +140,15 @@ fn stamped(
             new == old
         };
         if !kept {
-            return Err(invalid());
+            return Err(invalid("the contents of a page changed"));
         }
     }
     let tree = |doc: &CosDoc<'_>| -> Result<Option<Object>> {
         let catalog = doc
-            .get_object(doc.root().ok_or_else(invalid)?)
+            .get_object(
+                doc.root()
+                    .ok_or_else(|| invalid("it has no document catalog"))?,
+            )
             .map_err(failed)?;
         Ok(catalog
             .dict()
@@ -150,7 +156,7 @@ fn stamped(
             .cloned())
     };
     if tree(doc)? != tree(output)? {
-        return Err(invalid());
+        return Err(invalid("the structure tree changed"));
     }
     Ok(())
 }
@@ -159,20 +165,20 @@ fn optimized(doc: &CosDoc<'_>, output: &CosDoc<'_>, source: &[u8], saved: &[u8])
     let before = doc.pages().map_err(failed)?;
     let after = output.pages().map_err(failed)?;
     if before.len() != after.len() {
-        return Err(invalid());
+        return Err(invalid("the number of pages is not correct"));
     }
     for (old, new) in before.iter().zip(&after) {
         let old = contents(doc, old)?;
         let new = contents(output, new)?;
         if old.len() != new.len() {
-            return Err(invalid());
+            return Err(invalid("the contents of a page changed"));
         }
         for (a, b) in old.iter().zip(&new) {
             if raw(source, a)? != raw(saved, b)?
                 && doc.decode_stream(a).map_err(failed)?
                     != output.decode_stream(b).map_err(failed)?
             {
-                return Err(invalid());
+                return Err(invalid("the contents of a page changed"));
             }
         }
     }
@@ -191,10 +197,11 @@ fn raw<'a>(bytes: &'a [u8], stream: &StreamRef) -> Result<&'a [u8]> {
     let len = usize::try_from(stream.data_len).map_err(failed)?;
     bytes
         .get(start..start.saturating_add(len))
-        .ok_or_else(invalid)
+        .ok_or_else(|| invalid("a page has contents outside the file"))
 }
 
 fn contents(doc: &CosDoc<'_>, page: &Page) -> Result<Vec<StreamRef>> {
+    let wrong = || invalid("a page has a /Contents entry that is not a stream");
     let Some(contents) = page.get(b"Contents") else {
         return Ok(Vec::new());
     };
@@ -205,18 +212,19 @@ fn contents(doc: &CosDoc<'_>, page: &Page) -> Result<Vec<StreamRef>> {
             let mut streams = Vec::new();
             for item in items {
                 let Indirect::Stream(stream) = doc.resolve(&item).map_err(failed)? else {
-                    return Err(invalid());
+                    return Err(wrong());
                 };
                 streams.push(stream);
             }
             Ok(streams)
         }
-        _ => Err(invalid()),
+        _ => Err(wrong()),
     }
 }
 
 fn box_of(doc: &CosDoc<'_>, page: &Page, key: &[u8]) -> Result<Rect> {
-    weavon_cos::rect_of(doc, page.get(key).ok_or_else(invalid)?)
+    let wrong = || invalid("a page has no valid page box");
+    weavon_cos::rect_of(doc, page.get(key).ok_or_else(wrong)?)
         .map_err(failed)?
-        .ok_or_else(invalid)
+        .ok_or_else(wrong)
 }

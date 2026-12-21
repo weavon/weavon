@@ -4,7 +4,7 @@ use weavon_ast::slicing::SliceExt as _;
 pub(super) fn strip_bare_pagination_footer(
     content: &mut Vec<u8>,
     resources: &Obj,
-    objects: &[Copied],
+    fonts: &mut FooterFonts<'_>,
 ) {
     const MARKER: &[u8] = b"/Artifact <</Type /Pagination /Subtype /Footer>> BDC";
     let mut out = Vec::with_capacity(content.len());
@@ -17,7 +17,7 @@ pub(super) fn strip_bare_pagination_footer(
         };
         let block = content.at(rel + MARKER.len()..emc_pos);
         let nested = find(block, b"BDC", 0).is_some() || find(block, b"BMC", 0).is_some();
-        if !nested && is_bare_page_number_block(block, resources, objects) {
+        if !nested && is_bare_page_number_block(block, resources, fonts) {
             out.extend_from_slice(content.at(pos..rel));
             pos = emc_pos + 3;
             while matches!(content.get(pos), Some(b'\n' | b'\r')) {
@@ -35,7 +35,11 @@ pub(super) fn strip_bare_pagination_footer(
     }
 }
 
-pub(super) fn is_bare_page_number_block(block: &[u8], resources: &Obj, objects: &[Copied]) -> bool {
+pub(super) fn is_bare_page_number_block(
+    block: &[u8],
+    resources: &Obj,
+    fonts: &mut FooterFonts<'_>,
+) -> bool {
     let mut i = 0usize;
     let mut iterations = 0usize;
     let max_iterations = block.len();
@@ -132,8 +136,7 @@ pub(super) fn is_bare_page_number_block(block: &[u8], resources: &Obj, objects: 
                     let Some(font_name) = active_font.as_deref() else {
                         return false;
                     };
-                    let Some(cmap) = decode_imported_font_cmap(font_name, resources, objects)
-                    else {
+                    let Some(cmap) = fonts.cmap(font_name, resources) else {
                         return false;
                     };
                     let Some(decoded) = cmap.decode_bytes(&raw_bytes) else {

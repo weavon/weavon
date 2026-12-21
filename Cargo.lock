@@ -664,6 +664,7 @@ dependencies = [
  "weavon-roff",
  "weavon-rst",
  "weavon-rtf",
+ "weavon-scene",
  "weavon-tabular",
  "weavon-tagsoup",
  "weavon-tail-writers",
@@ -763,7 +764,6 @@ dependencies = [
 name = "weavon-citeproc"
 version = "0.3.1"
 dependencies = [
- "flate2",
  "nix",
  "weavon-ast",
  "weavon-buildutil",
@@ -799,10 +799,12 @@ dependencies = [
  "weavon-lua",
  "weavon-native",
  "weavon-office",
+ "weavon-pages",
  "weavon-pdf",
  "weavon-server",
  "weavon-tabular",
  "weavon-templates",
+ "weavon-understand",
  "weavon-vector",
  "weavon-wasm-filter",
  "weavon-yaml",
@@ -949,6 +951,7 @@ dependencies = [
  "serde",
  "serde_json",
  "weavon-ast",
+ "weavon-buildutil",
  "weavon-core",
  "weavon-highlight-core",
 ]
@@ -1014,7 +1017,7 @@ name = "weavon-index"
 version = "0.3.1"
 dependencies = [
  "flate2",
- "nix",
+ "rustix",
  "weavon-ast",
  "weavon-core",
 ]
@@ -1109,7 +1112,6 @@ name = "weavon-lua"
 version = "0.3.1"
 dependencies = [
  "cc",
- "flate2",
  "mlua",
  "mlua-sys",
  "weavon",
@@ -1313,6 +1315,7 @@ version = "0.3.1"
 dependencies = [
  "flate2",
  "nix",
+ "rustix",
  "serde",
  "serde_json",
  "weavon",
@@ -1320,6 +1323,7 @@ dependencies = [
  "weavon-ast",
  "weavon-core",
  "weavon-data",
+ "weavon-docx",
  "weavon-embed",
  "weavon-lua",
  "weavon-pdf",

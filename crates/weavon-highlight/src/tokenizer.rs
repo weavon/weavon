@@ -46,7 +46,13 @@ pub fn highlight(
     text: &str,
     max_depth: usize,
 ) -> Result<Vec<SourceLine>, String> {
-    weavon_highlight_core::tokenizer::highlight(registry, COLD_HOOKS, syntax, text, max_depth)
+    weavon_highlight_core::tokenizer::highlight(
+        registry.as_lookup(),
+        COLD_HOOKS,
+        syntax,
+        text,
+        max_depth,
+    )
 }
 
 /// Highlights `text` as [`highlight`] does, and stops when `deadline`
@@ -77,7 +83,12 @@ pub fn highlight_with_deadline(
     deadline: Option<Instant>,
 ) -> Result<Vec<SourceLine>, HighlightError> {
     weavon_highlight_core::tokenizer::highlight_with_deadline(
-        registry, COLD_HOOKS, syntax, text, max_depth, deadline,
+        registry.as_lookup(),
+        COLD_HOOKS,
+        syntax,
+        text,
+        max_depth,
+        deadline,
     )
 }
 
@@ -91,7 +102,8 @@ impl<'s> SliceSession<'s> {
     #[inline]
     pub fn new(registry: &'s Registry) -> Self {
         Self(weavon_highlight_core::SliceSessionCore::new(
-            registry, COLD_HOOKS,
+            registry.as_lookup(),
+            COLD_HOOKS,
         ))
     }
 
@@ -149,7 +161,12 @@ pub fn tokenize_slices<'text>(
     emit: impl FnMut(usize, TokenType, &'text str),
 ) -> Result<(), String> {
     weavon_highlight_core::tokenizer::tokenize_slices(
-        registry, COLD_HOOKS, syntax, text, max_depth, emit,
+        registry.as_lookup(),
+        COLD_HOOKS,
+        syntax,
+        text,
+        max_depth,
+        emit,
     )
 }
 

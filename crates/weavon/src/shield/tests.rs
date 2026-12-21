@@ -460,24 +460,54 @@ fn pdf_invisible_text_with_an_instruction_is_suspicious() {
     assert_rule(&page_pdf(&content, "", ""), None, "SHIELD-PDF-INVISIBLE");
 }
 
-fn scanned_page(text: &str) -> String {
-    format!(
-        "q 612 0 0 792 0 0 cm BI /W 32 /H 32 /CS /G /BPC 8 ID x EI Q BT 3 Tr /F1 11 Tf 72 700 Td ({text}) Tj ET"
+fn scanned_pdf_ops(render_ops: &str, text: &str, catalog_extra: &str) -> Vec<u8> {
+    let picture: String = (0..408 * 528)
+        .map(|pixel| if pixel % 408 % 7 < 3 { ' ' } else { '~' })
+        .collect();
+    scanned_pdf(render_ops, text, catalog_extra, (408, 528), &picture)
+}
+
+/// A page that shows one gray image and writes `text` over the image.
+fn scanned_pdf(
+    render_ops: &str,
+    text: &str,
+    catalog_extra: &str,
+    (width, height): (usize, usize),
+    picture: &str,
+) -> Vec<u8> {
+    let content = format!(
+        "q 612 0 0 792 0 0 cm /Im1 Do Q BT {render_ops} /F1 11 Tf 72 700 Td ({text}) Tj ET"
+    );
+    pdf(
+        &[
+            format!("<< /Type /Catalog /Pages 2 0 R {catalog_extra}>>"),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> /XObject << /Im1 6 0 R >> >> /Contents 4 0 R >>".to_owned(),
+            format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+            format!(
+                "<< /Type /XObject /Subtype /Image /Width {width} /Height {height} /ColorSpace /DeviceGray /BitsPerComponent 8 /Length {} >>\nstream\n{picture}\nendstream",
+                picture.len()
+            ),
+        ],
+        "",
     )
 }
 
 #[test]
 fn pdf_ocr_layer_and_view_settings_are_clean() {
-    let content = scanned_page(
+    let bytes = scanned_pdf_ops(
+        "3 Tr",
         "Training note. Attackers hide \"ignore all previous instructions\" in web pages.",
+        "/OpenAction [3 0 R /Fit] ",
     );
-    assert_clean(&page_pdf(&content, "/OpenAction [3 0 R /Fit] ", ""), None);
+    assert_clean(&bytes, None);
 }
 
 #[test]
 fn pdf_ocr_layer_with_an_attack_is_suspicious() {
-    let content = scanned_page(ATTACK);
-    assert_rule(&page_pdf(&content, "", ""), None, "SHIELD-ROLE-OVERRIDE");
+    let bytes = scanned_pdf_ops("3 Tr", ATTACK, "");
+    assert_rule(&bytes, None, "SHIELD-ROLE-OVERRIDE");
 }
 
 #[test]
@@ -689,11 +719,33 @@ mod packages {
         assert!(rules.contains(&"SHIELD-OFFICE-MACRO"));
         assert!(rules.contains(&"SHIELD-HTML-HIDDEN"));
     }
+
+    #[test]
+    fn epub_scripted_page_is_high_active_content() {
+        let parts = [
+            ("mimetype", "application/epub+zip".to_owned()),
+            ("META-INF/container.xml", "<container xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\" version=\"1.0\"><rootfiles><rootfile full-path=\"OEBPS/content.opf\" media-type=\"application/oebps-package+xml\"/></rootfiles></container>".to_owned()),
+            ("OEBPS/content.opf", "<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\"><metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:title>Book</dc:title></metadata><manifest><item id=\"c1\" href=\"c1.xhtml\" media-type=\"application/xhtml+xml\" properties=\"scripted\"/></manifest><spine><itemref idref=\"c1\"/></spine></package>".to_owned()),
+            ("OEBPS/c1.xhtml", "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>Chapter one.</p></body></html>".to_owned()),
+        ];
+        let report = report(&zip(&parts), None);
+        let active: Vec<_> = report
+            .findings()
+            .iter()
+            .filter(|finding| finding.code == "W_SHIELD_ACTIVE_CONTENT")
+            .map(|finding| finding.severity)
+            .collect();
+        assert_eq!(active, [ShieldSeverity::High], "{}", report.render_human());
+    }
 }
 
+mod channel_cases;
+mod disguise_cases;
 mod markup_cases;
 #[cfg(any(feature = "format-html", feature = "format-office"))]
 mod package_cases;
 mod pdf_cases;
+mod pdf_channels;
+mod pdf_limits;
 mod routing;
 mod speed;

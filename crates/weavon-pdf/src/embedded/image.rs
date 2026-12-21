@@ -22,7 +22,7 @@ use weavon_core::shared::sha256_hex;
 use weavon_core::{Context, Diagnostic, Error};
 
 use crate::{BoxError, PdfResult as Result};
-use weavon_vector::{PdfExtGState, SvgLimits, parse_svg};
+use weavon_vector::{PdfResources, SvgLimits, parse_svg};
 
 use super::image_decode::{self, DecodedImage, check_input_dimensions, target_dimensions};
 use super::page_import::ImportedPage;
@@ -33,7 +33,7 @@ mod png;
 use jpeg_info::parse_jpeg;
 use png::{PNG_SIGNATURE, decode_png};
 #[cfg(test)]
-use png::{inflate_reserve, paeth, sample, to_8_bits, unfilter};
+use png::{inflate_reserve, sample, to_8_bits, unfilter};
 
 /// The largest width or height of an image, in pixels.
 pub(super) const MAX_DIMENSION: u32 = 8192;
@@ -127,7 +127,7 @@ pub(super) enum Form {
         ops: String,
         width: f64,
         height: f64,
-        gstates: Vec<PdfExtGState>,
+        resources: PdfResources,
     },
     /// The first page of a PDF file.
     Page(Box<ImportedPage>),
@@ -372,7 +372,12 @@ impl ImageStore {
     /// the PDF must show the alt text. A failed image gives the warning
     /// `W_PDF_IMAGE_FALLBACK` one time for each URL. Returns an error only
     /// when the conversion must stop.
-    pub(super) fn load(&mut self, context: &mut Context, url: &str) -> Result<Option<usize>> {
+    pub(super) fn load(
+        &mut self,
+        context: &mut Context,
+        url: &str,
+        alt: &str,
+    ) -> Result<Option<usize>> {
         // A long data URI keys the cache by its digest, so the cache does
         // not keep a second copy of the image.
         let key = if url.len() > 1024 {
@@ -429,12 +434,12 @@ impl ImageStore {
                     } else {
                         "Check that the image path exists and is readable, or pass --resource-path."
                     };
-                    warn_fallback(context, url, &reason, help.to_owned());
+                    warn_fallback(context, url, alt, &reason, help.to_owned());
                     None
                 }
                 FailureKind::Skip(reason) => {
                     let help = "Use a JPEG, PNG, GIF, WebP or SVG image within the size limits.";
-                    warn_fallback(context, url, &reason, help.to_owned());
+                    warn_fallback(context, url, alt, &reason, help.to_owned());
                     None
                 }
                 FailureKind::Budget(reason) => {
@@ -447,7 +452,7 @@ impl ImageStore {
                     } else {
                         "Use smaller or fewer images.".to_owned()
                     };
-                    warn_fallback(context, url, &reason, help);
+                    warn_fallback(context, url, alt, &reason, help);
                     None
                 }
             },
@@ -751,17 +756,22 @@ fn decode(
 }
 
 /// Gives the warning `W_PDF_IMAGE_FALLBACK` for the image at `url`.
-fn warn_fallback(context: &mut Context, url: &str, reason: &str, help: String) {
-    context.emit_diagnostic(
-        Diagnostic::warning(
-            "W_PDF_IMAGE_FALLBACK",
-            format!(
-                "The embedded PDF engine cannot show the image {}: {reason}. The PDF shows the alt text.",
-                short_url(url)
-            ),
-        )
-        .with_help(help),
-    );
+fn warn_fallback(context: &mut Context, url: &str, alt: &str, reason: &str, help: String) {
+    let url = short_url(url);
+    let mut diagnostic = Diagnostic::warning(
+        "W_PDF_IMAGE_FALLBACK",
+        format!(
+            "The embedded PDF engine cannot show the image {url}: {reason}. The PDF shows the alt text."
+        ),
+    )
+    .with_help(help);
+    if !alt.is_empty() {
+        let label = weavon_ast::join_text!("[", alt, "]");
+        let length = label.len() as u32;
+        let file = context.source_map_mut().add_file(url, label);
+        diagnostic.primary = Some(weavon_core::ByteSpan::new(file, 0, length));
+    }
+    context.emit_diagnostic(diagnostic);
 }
 
 /// Returns a URL for a message: a data URI shows only its media type.
@@ -904,7 +914,6 @@ mod tests {
         unfilter(4, &mut paeth_row, Some(&previous), 1).ok();
         assert_eq!(paeth_row, [11, 22, 33, 44]);
         assert!(unfilter(5, &mut [0u8], None, 1).is_err());
-        assert_eq!(paeth(10, 20, 15), 15);
     }
 
     #[test]

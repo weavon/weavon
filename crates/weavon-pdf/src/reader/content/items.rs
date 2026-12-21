@@ -50,6 +50,8 @@ pub(super) struct Geometry {
     bytes_left: usize,
     clip_pending: bool,
     pub(super) items: Vec<PageItem>,
+    pub(super) preflight: bool,
+    pub(super) substitutes: Vec<usize>,
 }
 
 impl Geometry {
@@ -60,6 +62,8 @@ impl Geometry {
             bytes_left: MAX_PAGE_ITEM_BYTES.min(max_output),
             clip_pending: false,
             items: Vec::new(),
+            preflight: false,
+            substitutes: Vec::new(),
         }
     }
 
@@ -846,6 +850,12 @@ impl Interpreter<'_, '_> {
         run.transform = transform;
         run.mcid = mcid_of(self.mcid());
         run.clipped_out = !self.is_visible(bbox);
+        if font.needs_substitute
+            && let Some(geometry) = &mut self.geometry
+            && geometry.preflight
+        {
+            geometry.substitutes.push(geometry.items.len());
+        }
         self.push_item(PageItem::GlyphRun(run));
     }
 }

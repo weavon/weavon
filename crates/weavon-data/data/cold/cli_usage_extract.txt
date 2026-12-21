@@ -3,10 +3,11 @@ Usage: weavon extract INPUT [OPTIONS]
 Extracts clean Markdown, JSON, or RAG chunks from a document or URL.
 
 Options:
+      --password-env NAME  Read the PDF password from environment variable NAME.
   -f, --from FORMAT       The input format.
   -o, --output PATH       Write the result to PATH.
-  -t, --to FORMAT         Output format: markdown (default), llm-markdown, json, or chunks
-                          (--format is accepted as an alias).
+  -t, --to FORMAT         Output format: markdown (default), llm-markdown, json, or chunks.
+      --format FORMAT     Alias for --to.
       --max-tokens N      Largest chunk size estimate for chunks output.
       --overlap N         Number of tokens that each chunk repeats.
       --clean             Remove markup from the document.
@@ -19,4 +20,7 @@ Options:
                           WEAVON_OCR_HEIGHT_PT, and WEAVON_OCR_IMAGE_COUNT. It writes
                           Pandoc JSON, HTML, Markdown, or plain text to stdout.
       --ocr-max-pages N   Run CMD on N scanned pages at most.
+      --stream            Write each PDF block as a JSON line with its page and box.
+      --overlay PATH      Draw the PDF blocks in the folder or .svg file PATH.
+      --pages LIST        Pages for --stream and --overlay, such as 2,5-7.
   -h, --help              Show this text.

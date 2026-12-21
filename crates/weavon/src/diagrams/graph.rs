@@ -18,7 +18,8 @@ pub(crate) use layout::{BoxLayout, compute_layout};
 
 use std::collections::HashMap;
 
-use super::style::{Style, StyleMap};
+use super::budget::Budget;
+use super::style::{Property, Style, StyleMap};
 use super::svg::{
     Anchor, LINE_HEIGHT, Marker, Paint, Stroke, Svg, TextPaint, label_lines, label_size,
 };
@@ -91,10 +92,25 @@ pub(crate) struct Node {
     pub(crate) height: Option<f64>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Endpoint {
+    Node(usize),
+    Group(usize),
+}
+
+impl Endpoint {
+    pub(crate) fn node(self) -> Option<usize> {
+        match self {
+            Endpoint::Node(index) => Some(index),
+            Endpoint::Group(_) => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct Edge {
-    pub(crate) from: usize,
-    pub(crate) to: usize,
+    pub(crate) from: Endpoint,
+    pub(crate) to: Endpoint,
     pub(crate) label: Option<String>,
     pub(crate) stroke: Stroke,
     /// A marker at the target.
@@ -174,6 +190,7 @@ pub(crate) struct Graph {
     pub(crate) direction: Direction,
     pub(crate) nodes: Vec<Node>,
     ids: HashMap<String, usize>,
+    group_ids: HashMap<String, usize>,
     pub(crate) edges: Vec<Edge>,
     pub(crate) groups: Vec<Group>,
     limits: Limits,
@@ -189,6 +206,7 @@ impl Graph {
             direction: Direction::default(),
             nodes: Vec::new(),
             ids: HashMap::new(),
+            group_ids: HashMap::new(),
             edges: Vec::new(),
             groups: Vec::new(),
             limits,
@@ -252,7 +270,12 @@ impl Graph {
 
     /// Adds a group and returns its index. A diagram has at most 64
     /// groups, nested at most 16 deep.
-    pub(crate) fn group(&mut self, title: String, depth: usize) -> crate::StrResult<usize> {
+    pub(crate) fn group(
+        &mut self,
+        id: Option<&str>,
+        title: String,
+        depth: usize,
+    ) -> crate::StrResult<usize> {
         if self.groups.len() >= MAX_GROUPS {
             return Err(weavon_ast::join_text!(
                 "the diagram has more than ",
@@ -274,7 +297,15 @@ impl Graph {
             members: Vec::new(),
             depth,
         });
-        Ok(self.groups.len() - 1)
+        let index = self.groups.len() - 1;
+        if let Some(id) = id {
+            self.group_ids.insert(id.to_owned(), index);
+        }
+        Ok(index)
+    }
+
+    pub(crate) fn group_named(&self, id: &str) -> Option<usize> {
+        self.group_ids.get(id).copied()
     }
 
     /// Adds a node to each open group. When a group that is not open already
@@ -315,6 +346,7 @@ pub(crate) fn render(
     title: &str,
     ids: &str,
     theme: &Theme,
+    budget: &Budget,
 ) -> crate::StrResult<String> {
     for label in graph
         .nodes
@@ -324,10 +356,12 @@ pub(crate) fn render(
         .chain(graph.groups.iter().map(|group| group.title.as_str()))
         .chain(graph.accessible_name.as_deref())
     {
+        budget.step()?;
         check_label(label)?;
     }
     let sizes: Vec<(f64, f64)> = graph.nodes.iter().map(node_size).collect();
-    let edge_pairs: Vec<(usize, usize)> = graph.edges.iter().map(|e| (e.from, e.to)).collect();
+    let edge_pairs: Vec<(Endpoint, Endpoint)> =
+        graph.edges.iter().map(|e| (e.from, e.to)).collect();
     let has_labels = graph.edges.iter().any(|edge| edge.label.is_some());
     let layout = compute_layout(
         graph.direction,
@@ -336,6 +370,7 @@ pub(crate) fn render(
         &graph.groups,
         has_labels,
         graph.limits,
+        budget,
     )?;
 
     let mut svg = Svg::new(ids, *theme);
@@ -368,31 +403,20 @@ pub(crate) fn render(
     // Edges.
     let mut labels = Vec::new();
     for (index, (edge, middle)) in graph.edges.iter().zip(&layout.edge_middle).enumerate() {
-        let Some((from_node, &from_center, &from_size)) = graph
-            .nodes
-            .get(edge.from)
-            .zip(layout.node_center.get(edge.from))
-            .zip(sizes.get(edge.from))
-            .map(|((n, c), s)| (n, c, s))
-        else {
+        budget.step()?;
+        let Some(from) = end_geometry(edge.from, graph, &layout, &sizes) else {
             continue;
         };
-        let Some((to_node, &to_center, &to_size)) = graph
-            .nodes
-            .get(edge.to)
-            .zip(layout.node_center.get(edge.to))
-            .zip(sizes.get(edge.to))
-            .map(|((n, c), s)| (n, c, s))
-        else {
+        let Some(to) = end_geometry(edge.to, graph, &layout, &sizes) else {
             continue;
         };
         let mut points: Vec<(f64, f64)> = if edge.from == edge.to {
-            self_loop_points(from_center, from_size)
+            self_loop_points(from.center, from.size)
         } else {
-            let first_toward = middle.first().copied().unwrap_or(to_center);
-            let last_from = middle.last().copied().unwrap_or(from_center);
-            let start = boundary(from_node, from_size, from_center, first_toward);
-            let end = boundary(to_node, to_size, to_center, last_from);
+            let first_toward = middle.first().copied().unwrap_or(to.center);
+            let last_from = middle.last().copied().unwrap_or(from.center);
+            let start = boundary(from.shape, from.size, from.center, first_toward);
+            let end = boundary(to.shape, to.size, to.center, last_from);
             let mut points = vec![start];
             points.extend_from_slice(middle);
             points.push(end);
@@ -403,10 +427,10 @@ pub(crate) fn render(
         let tail = edge.tail;
         let style = graph.styles.edge(index);
         let paint = Paint {
-            stroke: style.stroke.as_deref(),
-            stroke_width: style.stroke_width.as_deref(),
-            dasharray: style.dasharray.as_deref(),
-            opacity: style.opacity.as_deref(),
+            stroke: style.get(Property::Stroke),
+            stroke_width: style.get(Property::StrokeWidth),
+            dasharray: style.get(Property::Dasharray),
+            opacity: style.get(Property::Opacity),
         };
         svg.polyline_painted(&points, paint, edge.stroke, tail, head);
         if let Some(label) = &edge.label {
@@ -422,11 +446,14 @@ pub(crate) fn render(
         .zip(&sizes)
         .zip(&node_styles)
     {
+        budget.step()?;
         draw_node(&mut svg, node, style, x, y, width, height);
     }
     // Edge labels go last, so a line does not cross them.
     let boxes = node_boxes(&layout.node_center, &sizes);
-    for ((x, y), label) in place_edge_labels(labels, &boxes) {
+    let placed = place_edge_labels(labels, &boxes, budget);
+    budget.check()?;
+    for ((x, y), label) in placed {
         draw_edge_label(&mut svg, x, y, &label);
     }
     match &graph.accessible_name {
@@ -492,10 +519,39 @@ pub(crate) fn rect_boundary(
     (center.0 + dx * scale, center.1 + dy * scale)
 }
 
+struct EndGeometry {
+    center: (f64, f64),
+    size: (f64, f64),
+    shape: Shape,
+}
+
+fn end_geometry(
+    end: Endpoint,
+    graph: &Graph,
+    layout: &BoxLayout,
+    sizes: &[(f64, f64)],
+) -> Option<EndGeometry> {
+    match end {
+        Endpoint::Node(index) => Some(EndGeometry {
+            center: *layout.node_center.get(index)?,
+            size: *sizes.get(index)?,
+            shape: graph.nodes.get(index)?.shape,
+        }),
+        Endpoint::Group(group) => {
+            let (x0, y0, x1, y1) = layout.group_boxes.get(group).copied().flatten()?;
+            Some(EndGeometry {
+                center: ((x0 + x1) / 2.0, (y0 + y1) / 2.0),
+                size: (x1 - x0, y1 - y0),
+                shape: Shape::Box,
+            })
+        }
+    }
+}
+
 /// Returns the point where the line from `center` toward `toward` leaves
-/// the outline of the node.
+/// the outline of a node shape.
 fn boundary(
-    node: &Node,
+    shape: Shape,
     (width, height): (f64, f64),
     center: (f64, f64),
     toward: (f64, f64),
@@ -505,7 +561,7 @@ fn boundary(
         return center;
     }
     let (half_w, half_h) = (width / 2.0, height / 2.0);
-    let scale = match node.shape {
+    let scale = match shape {
         Shape::Diamond => 1.0 / (dx.abs() / half_w + dy.abs() / half_h),
         Shape::Circle | Shape::Ellipse => {
             1.0 / ((dx / half_w).powi(2) + (dy / half_h).powi(2)).sqrt()
@@ -544,14 +600,18 @@ const LABEL_ACROSS_STEPS: i32 = 4;
 pub(crate) fn place_edge_labels(
     labels: Vec<EdgeLabel>,
     obstacles: &[(f64, f64, f64, f64)],
+    budget: &Budget,
 ) -> Vec<((f64, f64), String)> {
     let mut taken: Vec<(f64, f64, f64, f64)> = Vec::new();
     let mut placed = Vec::with_capacity(labels.len());
     for (points, label) in labels {
+        if budget.spent() {
+            break;
+        }
         let lines = label_lines(&label);
         let (width, height) = label_size(&lines);
         let size = (width + 12.0, height + 4.0);
-        let anchor = free_anchor(&points, size, &taken, obstacles);
+        let anchor = free_anchor(&points, size, &taken, obstacles, budget);
         taken.push((
             anchor.0 - size.0 / 2.0,
             anchor.1 - size.1 / 2.0,
@@ -594,6 +654,7 @@ fn free_anchor(
     size: (f64, f64),
     taken: &[(f64, f64, f64, f64)],
     obstacles: &[(f64, f64, f64, f64)],
+    budget: &Budget,
 ) -> (f64, f64) {
     let path = EdgePath::new(points);
     let free = |anchor: (f64, f64)| {
@@ -610,6 +671,9 @@ fn free_anchor(
     };
     let margin = ((size.1 + 8.0) / path.total).min(0.25);
     for ring in 0..=LABEL_ACROSS_STEPS {
+        if budget.spent() {
+            break;
+        }
         for &fraction in &LABEL_FRACTIONS {
             let (point, direction) = path.at(fraction.clamp(margin, 1.0 - margin));
             let normal = (-direction.1, direction.0);
@@ -694,12 +758,12 @@ impl<'a> EdgePath<'a> {
 
 fn draw_node(svg: &mut Svg, node: &Node, style: &Style, x: f64, y: f64, width: f64, height: f64) {
     let theme = svg.theme();
-    let fill = style.fill.as_deref().unwrap_or(theme.node_fill);
+    let fill = style.get(Property::Fill).unwrap_or(theme.node_fill);
     let paint = Paint {
-        stroke: style.stroke.as_deref(),
-        stroke_width: style.stroke_width.as_deref(),
-        dasharray: style.dasharray.as_deref(),
-        opacity: style.opacity.as_deref(),
+        stroke: style.get(Property::Stroke),
+        stroke_width: style.get(Property::StrokeWidth),
+        dasharray: style.get(Property::Dasharray),
+        opacity: style.get(Property::Opacity),
     };
     let (left, top) = (x - width / 2.0, y - height / 2.0);
     match node.shape {
@@ -800,20 +864,19 @@ fn draw_node(svg: &mut Svg, node: &Node, style: &Style, x: f64, y: f64, width: f
     } else {
         0.0
     };
-    let bold = match style.font_weight.as_deref() {
+    let bold = match style.get(Property::FontWeight) {
         Some("bold") => true,
         Some(weight) => weight.parse::<u32>().is_ok_and(|weight| weight >= 600),
         None => false,
     };
     let text = TextPaint {
-        fill: style.color.as_deref(),
+        fill: style.get(Property::Color),
         font_size: style
-            .font_size
-            .as_deref()
+            .get(Property::FontSize)
             .and_then(|size| size.parse().ok()),
         bold,
-        italic: style.font_style.as_deref() == Some("italic"),
-        opacity: style.opacity.as_deref(),
+        italic: style.get(Property::FontStyle) == Some("italic"),
+        opacity: style.get(Property::Opacity),
     };
     svg.text_painted(x, y + offset, &lines, Anchor::Middle, text);
 }

@@ -6,6 +6,11 @@
 #   docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/data" ghcr.io/weavon/weavon notes.md -o notes.pdf
 #   docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/data" --entrypoint pandoc ghcr.io/weavon/weavon notes.md -o notes.html
 #
+# weavon server listens on 127.0.0.1:3030 by default, which a published port
+# cannot reach. Give --host 0.0.0.0 to serve outside the container.
+#
+#   docker run -p 3030:3030 ghcr.io/weavon/weavon server --host 0.0.0.0
+#
 # The default build copies the static musl binary of a GitHub Release. It runs
 # no program of the target platform, so a multi-platform build needs no emulator.
 #
@@ -35,8 +40,8 @@ RUN set -eu; \
     esac; \
     name="weavon-$WEAVON_VERSION-$target"; \
     base="https://github.com/weavon/weavon/releases/download/$WEAVON_VERSION"; \
-    curl -fsSL --retry 3 -o "$name.tar.gz" "$base/$name.tar.gz"; \
-    curl -fsSL --retry 3 -o "$name.tar.gz.sha256" "$base/$name.tar.gz.sha256"; \
+    curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$name.tar.gz" "$base/$name.tar.gz"; \
+    curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$name.tar.gz.sha256" "$base/$name.tar.gz.sha256"; \
     sha256sum -c "$name.tar.gz.sha256"; \
     tar --no-same-owner -xzf "$name.tar.gz"; \
     mkdir -p /out/bin /out/doc /out/data /out/tmp; \

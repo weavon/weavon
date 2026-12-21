@@ -7,13 +7,19 @@
 #
 # Run with --help for all options. The script needs only a POSIX shell,
 # curl or wget, tar, and sha256sum, shasum or openssl.
+if [ -n "${ZSH_VERSION:-}" ]; then
+  emulate sh
+fi
 set -eu
 
+# The shell reads the braces to the end before it runs a command, so a
+# download that stops early runs nothing.
+{
 REPO_URL="https://github.com/weavon/weavon"
 API_URL="https://api.github.com/repos/weavon/weavon/releases/latest"
 
 version="${WEAVON_VERSION:-}"
-install_dir="${WEAVON_INSTALL_DIR:-${HOME:-}/.local/bin}"
+install_dir="${WEAVON_INSTALL_DIR:-~/.local/bin}"
 base_url="${WEAVON_RELEASE_BASE_URL:-$REPO_URL/releases/download}"
 target="${WEAVON_TARGET:-}"
 as_pandoc=0
@@ -95,13 +101,19 @@ while [ "$#" -gt 0 ]; do
       version="$2"
       shift
       ;;
-    --version=*) version="${1#*=}" ;;
+    --version=*)
+      need_value --version "${1#*=}"
+      version="${1#*=}"
+      ;;
     --dir)
       need_value "$@"
       install_dir="$2"
       shift
       ;;
-    --dir=*) install_dir="${1#*=}" ;;
+    --dir=*)
+      need_value --dir "${1#*=}"
+      install_dir="${1#*=}"
+      ;;
     --as-pandoc) as_pandoc=1 ;;
     --force) force=1 ;;
     --no-modify-path) no_modify_path=1 ;;
@@ -115,13 +127,42 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 
-[ -n "$install_dir" ] || fail "no install folder. Set HOME or use --dir DIR."
-# Match a literal leading tilde from --dir or WEAVON_INSTALL_DIR.
+nl=$(printf '\n_')
+nl=${nl%_}
+cr=$(printf '\r')
+given_dir="$install_dir"
 # shellcheck disable=SC2088
 case "$install_dir" in
-  "~") install_dir="${HOME:-}" ;;
-  "~/"*) install_dir="${HOME:-}/${install_dir#"~/"}" ;;
+  /*) ;;
+  "~" | "~/"*)
+    [ -n "${HOME:-}" ] || fail "no install folder. Set HOME or use --dir DIR."
+    install_dir="$HOME${install_dir#"~"}"
+    given_dir="$install_dir"
+    ;;
+  *)
+    # In a removed folder, zsh sets PWD to a dot.
+    case "${PWD:-}" in
+      /*) install_dir="$PWD/$install_dir" ;;
+      *) fail "the current folder does not exist. Use an absolute folder with --dir DIR." ;;
+    esac
+    ;;
 esac
+case "$install_dir" in
+  *"$nl"* | *"$cr"*) fail "the install folder must not hold a line break." ;;
+esac
+
+rest="$install_dir/"
+install_dir=""
+while [ -n "$rest" ]; do
+  part="${rest%%/*}"
+  rest="${rest#*/}"
+  case "$part" in
+    "" | .) ;;
+    ..) install_dir="${install_dir%/*}" ;;
+    *) install_dir="$install_dir/$part" ;;
+  esac
+done
+install_dir="${install_dir:-/}"
 
 has() {
   command -v "$1" >/dev/null 2>&1
@@ -142,15 +183,65 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+# A location without a scheme is relative and stays on HTTPS (RFC 3986, section 4.2).
+leaves_https() {
+  grep -Ei '^[[:space:]]*location:[[:space:]]*[a-z][a-z0-9+.-]*:' "$1" |
+    grep -Eiqv '^[[:space:]]*location:[[:space:]]*https:'
+}
+
+# GNU wget obeys `--https-only` only in a recursive download, but it prints the
+# headers of each redirect, as BusyBox does. wget2 prints no headers with -q, but
+# it obeys `--https-only` and leaves an empty file. An old BusyBox has neither
+# option, so there a redirect to HTTP passes without a check.
+wget_download() {
+  case "$1" in
+    https://*) ;;
+    *)
+      wget -q -O "$2" "$1"
+      return
+      ;;
+  esac
+  show=$(wget --help 2>&1 | sed -n 's/^[[:space:]]*-S[, ].*/-S/p')
+  secure=$(wget --help 2>&1 | sed -n 's/^[[:space:]]*--https-only .*/--https-only/p')
+  if ! wget -q ${show:+"$show"} ${secure:+"$secure"} -O "$2" "$1" >"$2.headers" 2>&1; then
+    grep '^wget:' "$2.headers" >&2
+    return 1
+  fi
+  if [ ! -s "$2" ] || leaves_https "$2.headers"; then
+    rm -f "$2"
+    printf '%s\n' "$1 is empty or redirects to a URL that is not HTTPS." >&2
+    return 1
+  fi
+}
+
+# With `--retry`, curl 8.14.1 of macOS exits 0 after a failure that it does not
+# retry, such as HTTP 404, so this loop does the retries.
+curl_download() {
+  for delay in 1 2 4 ""; do
+    rc=0
+    http_code=$(curl -fsSL -w '%{http_code}' "$@") || rc=$?
+    case "$rc:$http_code" in
+      28:* | 22:408 | 22:429 | 22:50[0234]) ;;
+      *) return "$rc" ;;
+    esac
+    [ -z "$delay" ] || sleep "$delay"
+  done
+  return "$rc"
+}
+
 # Writes the body of URL $1 to the file $2.
 download() {
   if has curl; then
     case "$1" in
-      https://*) curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$2" "$1" ;;
-      *) curl -fsSL --retry 3 -o "$2" "$1" ;;
-    esac
+      https://*) curl_download --proto '=https' --tlsv1.2 -o "$2" "$1" ;;
+      *) curl_download -o "$2" "$1" ;;
+    esac || return
+    if [ ! -s "$2" ]; then
+      printf '%s\n' "$1 is empty." >&2
+      return 1
+    fi
   elif has wget; then
-    wget -q -O "$2" "$1"
+    wget_download "$1" "$2"
   else
     fail "curl or wget is necessary. Install one of them and run the installer again."
   fi
@@ -162,7 +253,9 @@ latest_tag() {
   if has curl; then
     tag=$(curl -fsSLI --proto '=https' --tlsv1.2 -o /dev/null -w '%{url_effective}' "$REPO_URL/releases/latest" 2>/dev/null || true)
   elif has wget; then
-    tag=$(wget -q -S --spider "$REPO_URL/releases/latest" 2>&1 | sed -n 's/^ *[Ll]ocation: *//p' | tail -n 1 || true)
+    headers="$work/latest.headers"
+    wget -q -S --spider "$REPO_URL/releases/latest" >"$headers" 2>&1 || true
+    leaves_https "$headers" || tag=$(sed -n 's/^ *[Ll]ocation: *//p' "$headers" | tail -n 1)
   fi
   tag=$(printf '%s' "${tag##*/}" | tr -d '\r')
   case "$tag" in
@@ -180,8 +273,6 @@ latest_tag() {
 }
 
 validate_version() {
-  nl=$(printf '\n_')
-  nl=${nl%_}
   case "$1" in
     *"$nl"*) fail "invalid version '$1'. Use a release tag such as v0.3.1." ;;
   esac
@@ -272,12 +363,22 @@ is_weavon_link() {
   esac
 }
 
+posix_path_line() {
+  printf "export PATH=\"%s:\$PATH\"\\n" "$(printf '%s\n' "$1" | LC_ALL=C sed 's/[\\"$`]/\\&/g')"
+}
+
+fish_path_line() {
+  printf "fish_add_path '%s'\\n" "$(printf '%s\n' "$1" | LC_ALL=C sed "s/[\\\\']/\\\\&/g")"
+}
+
 remove_path_from_profile() {
   candidate="$1"
   [ -f "$candidate" ] || return 1
   grep -Fq '# Added by weavon installer' "$candidate" 2>/dev/null || return 1
-  export_line="export PATH=\"$install_dir:\$PATH\""
-  fish_line="fish_add_path '$install_dir'"
+  export_line=$(posix_path_line "$install_dir")
+  fish_line=$(fish_path_line "$install_dir")
+  export_line_0_3_1=$(posix_path_line "$given_dir")
+  fish_line_0_3_1=$(fish_path_line "$given_dir")
   if [ ! -w "$candidate" ]; then
     note "$candidate is read-only, so the installer did not remove the PATH entry."
     return 1
@@ -290,17 +391,20 @@ remove_path_from_profile() {
   if WEAVON_MARKER='# Added by weavon installer' \
     WEAVON_LINE1="$export_line" \
     WEAVON_LINE2="$fish_line" \
+    WEAVON_LINE3="$export_line_0_3_1" \
+    WEAVON_LINE4="$fish_line_0_3_1" \
     awk '
       BEGIN {
         marker = ENVIRON["WEAVON_MARKER"]
-        line1 = ENVIRON["WEAVON_LINE1"]
-        line2 = ENVIRON["WEAVON_LINE2"]
+        for (i = 1; i <= 4; i++) {
+          path_lines[ENVIRON["WEAVON_LINE" i]] = 1
+        }
         pending = 0
         removed = 0
       }
       {
         if (pending) {
-          if ($0 == line1 || $0 == line2) {
+          if ($0 in path_lines) {
             pending = 0
             removed = 1
             next
@@ -446,7 +550,7 @@ detect_shell_profile() {
     zsh)
       zdotdir="${ZDOTDIR:-$home_dir}"
       profile="$zdotdir/.zshrc"
-      path_line="export PATH=\"$install_dir:\$PATH\""
+      path_line=$(posix_path_line "$install_dir")
       reload_cmd=". \"$profile\""
       ;;
     bash)
@@ -473,17 +577,17 @@ detect_shell_profile() {
           profile="$home_dir/.bashrc"
         fi
       fi
-      path_line="export PATH=\"$install_dir:\$PATH\""
+      path_line=$(posix_path_line "$install_dir")
       reload_cmd=". \"$profile\""
       ;;
     fish)
       profile="${XDG_CONFIG_HOME:-$home_dir/.config}/fish/config.fish"
-      path_line="fish_add_path '$install_dir'"
+      path_line=$(fish_path_line "$install_dir")
       reload_cmd="source \"$profile\""
       ;;
     *)
       profile="$home_dir/.profile"
-      path_line="export PATH=\"$install_dir:\$PATH\""
+      path_line=$(posix_path_line "$install_dir")
       reload_cmd=". \"$profile\""
       ;;
   esac
@@ -504,7 +608,10 @@ print_manual_path_help() {
   note "$install_dir is not on your PATH. Add it with this command, then open a new shell."
   case "$shell_name" in
     fish) printf '\n  %s\n\n' "$path_line" ;;
-    *) printf '\n  %s\n\n' "echo '$path_line' >> $profile_display" ;;
+    *)
+      quoted=$(printf '%s\n' "$path_line" | LC_ALL=C sed "s/'/'\\\\''/g")
+      printf '\n  %s\n\n' "printf '%s\\n' '$quoted' >> $profile_display"
+      ;;
   esac
 }
 
@@ -523,7 +630,7 @@ configure_path() {
     return 0
   fi
   detect_shell_profile
-  if [ -f "$profile" ] && grep -Fq "$install_dir" "$profile" 2>/dev/null; then
+  if [ -f "$profile" ] && grep -Fxq -e "$path_line" "$profile" 2>/dev/null; then
     say "$profile already adds $install_dir to PATH. Run '$reload_cmd' or open a new shell."
     return 0
   fi
@@ -635,3 +742,4 @@ fi
 configure_path
 say "try it:    ${bold}echo '# Hello' | weavon -t html${reset}"
 say "next step: ${bold}weavon doctor${reset}"
+}

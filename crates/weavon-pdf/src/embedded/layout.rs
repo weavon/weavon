@@ -14,7 +14,7 @@
 //! artifact content.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::slice;
 use weavon_ast::SortCold as _;
@@ -42,8 +42,8 @@ use weavon_highlight::{
 };
 use weavon_math::layout::DisplayList;
 use weavon_vector::{
-    Fill as VecFill, MAX_PDF_OPS_BYTES, Paint, PdfTextEmitter, Stroke as VecStroke, TextAnchor,
-    TextChunk, TextItem, emit_pdf_with_gstates_bounded, parse_svg, sample_gradient_stops,
+    Fill as VecFill, MAX_PDF_OPS_BYTES, Paint, PdfResources, PdfTextEmitter, Stroke as VecStroke,
+    TextAnchor, TextChunk, TextItem, emit_pdf_with_resources, parse_svg,
 };
 
 use super::cjk::{self, EmphasisPosition, EmphasisStyle, TextAutospace, TextSpacingTrim};
@@ -128,7 +128,7 @@ pub(super) use line::{
 pub(super) use links::accepts_link;
 use links::{link_target, push_bounded};
 use lists::{indent, ordered_markers, split_task_item};
-use media::{SvgText, image_alt, single_image};
+use media::{SvgText, image_alt, pattern_text_warning, single_image};
 use notes::Footnotes;
 pub(super) use notes::{NotePlacement, note_placement};
 use page_setup::PageCounter;
@@ -625,7 +625,7 @@ pub(super) fn render(
                 .all(|id| anchor_pages.get(id) == new_anchor_pages.get(id));
         if converged || is_final_allowed {
             if !converged {
-                layout.pending_diagnostics.push(Diagnostic::warning(
+                layout.defer(Diagnostic::warning(
                     "W_PDF_TARGET_COUNTER_UNCONVERGED",
                     cat_u(
                         "CSS target-counter page numbers did not stabilize after ",
@@ -710,10 +710,8 @@ struct Layout<'d, 'c> {
     used_target_anchors: HashSet<String>,
     /// True on the initial discovery pass of multi-pass `target-counter` layout.
     dry_run: bool,
-    /// Non-fatal diagnostics collected during this pass; flushed only on the winning pass.
-    pending_diagnostics: Vec<Diagnostic>,
-    /// The node of a pending diagnostic, by its index in `pending_diagnostics`.
-    pending_nodes: BTreeMap<usize, NodePath>,
+    /// Only the final pass reports these diagnostics and their source nodes.
+    pending_diagnostics: Vec<(Diagnostic, Option<NodePath>)>,
     /// Running section number counters for `--number-sections`.
     section_numbers: Vec<i64>,
     /// Minimum heading level seen in the document (for Pandoc-compatible section numbering).

@@ -8,10 +8,7 @@ use format::{PATTERN_END, STEP_END};
 
 static RULES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shield_rules.zlib"));
 static COLORS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shield_colors.zlib"));
-static ENGLISH_PATTERNS: &[u8] =
-    include_bytes!(concat!(env!("OUT_DIR"), "/shield_patterns_english.zlib"));
-static OTHER_PATTERNS: &[u8] =
-    include_bytes!(concat!(env!("OUT_DIR"), "/shield_patterns_other.zlib"));
+static PATTERNS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shield_patterns.zlib"));
 
 fn inflate(cell: &'static OnceLock<String>, blob: &[u8]) -> &'static str {
     cell.get_or_init(|| {
@@ -31,14 +28,43 @@ fn pairs(text: &'static str) -> Vec<(&'static str, &'static str)> {
     pairs
 }
 
-pub(crate) fn rule_text(index: usize) -> (&'static str, &'static str) {
+macro_rules! messages {
+    ($($name:ident = $text:literal;)*) => {
+        pub(super) enum Message {
+            $($name,)*
+        }
+
+        #[cfg(test)]
+        #[test]
+        fn messages_match_the_source_text() {
+            $(assert_eq!(Message::$name.text(), $text);)*
+        }
+    };
+}
+
+include!("../../data/shield/messages.rs");
+
+const FIELDS_PER_RULE: usize = 3;
+
+impl Message {
+    pub(super) fn text(self) -> &'static str {
+        field(FIELDS_PER_RULE * super::rules::ALL.len() + self as usize)
+    }
+}
+
+fn field(index: usize) -> &'static str {
     static TEXT: OnceLock<String> = OnceLock::new();
-    static TABLE: OnceLock<Vec<(&str, &str)>> = OnceLock::new();
+    static TABLE: OnceLock<Vec<&str>> = OnceLock::new();
     TABLE
-        .get_or_init(|| pairs(inflate(&TEXT, RULES)))
+        .get_or_init(|| inflate(&TEXT, RULES).split('\0').collect())
         .get(index)
         .copied()
         .unwrap_or_default()
+}
+
+pub(crate) fn rule_text(index: usize) -> (&'static str, &'static str, &'static str) {
+    let start = index * FIELDS_PER_RULE;
+    (field(start), field(start + 1), field(start + 2))
 }
 
 pub(crate) fn color(name: &str) -> Option<&'static str> {
@@ -50,8 +76,8 @@ pub(crate) fn color(name: &str) -> Option<&'static str> {
 }
 
 pub(crate) struct Pattern {
-    pub(crate) order: usize,
     pub(crate) kind: Kind,
+    pub(crate) english: bool,
     pub(crate) gap: usize,
     steps: &'static str,
 }
@@ -62,57 +88,44 @@ impl Pattern {
     }
 }
 
-pub(crate) fn english_patterns() -> impl Iterator<Item = Pattern> {
+pub(crate) fn patterns(english_only: bool) -> impl Iterator<Item = Pattern> {
     static TEXT: OnceLock<String> = OnceLock::new();
-    records(inflate(&TEXT, ENGLISH_PATTERNS))
-}
-
-pub(crate) fn all_patterns() -> Vec<Pattern> {
-    static TEXT: OnceLock<String> = OnceLock::new();
-    let mut all: Vec<Pattern> = english_patterns().collect();
-    for pattern in records(inflate(&TEXT, OTHER_PATTERNS)) {
-        let at = all.partition_point(|known| known.order < pattern.order);
-        all.insert(at, pattern);
-    }
-    all
-}
-
-fn records(text: &'static str) -> impl Iterator<Item = Pattern> {
-    text.split_terminator(PATTERN_END).map_while(pattern)
+    inflate(&TEXT, PATTERNS)
+        .split_terminator(PATTERN_END)
+        .map_while(pattern)
+        .filter(move |pattern| !english_only || pattern.english)
 }
 
 fn pattern(text: &'static str) -> Option<Pattern> {
     let (head, steps) = text.split_once(STEP_END)?;
-    let mut head = head.split(' ').map(|field| field.parse::<usize>().ok());
+    let (kind, gap) = head.split_once(' ')?;
+    let english = kind.strip_prefix('E');
     Some(Pattern {
-        order: head.next()??,
-        kind: *Kind::ALL.get(head.next()??)?,
-        gap: head.next()??,
+        english: english.is_some(),
+        kind: *Kind::ALL.get(english.unwrap_or(kind).parse::<usize>().ok()?)?,
+        gap: gap.parse().ok()?,
         steps,
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ENGLISH_PATTERNS, OTHER_PATTERNS, PATTERN_END, all_patterns, english_patterns};
-
-    fn records(blob: &[u8]) -> usize {
-        let text = weavon_data::inflate_zlib(blob).unwrap_or_default();
-        String::from_utf8_lossy(&text)
-            .split_terminator(PATTERN_END)
-            .count()
-    }
+    use super::{PATTERN_END, PATTERNS, STEP_END, patterns};
 
     #[test]
-    fn each_record_of_the_pattern_blobs_parses_in_the_order_of_the_scan() {
-        let english = records(ENGLISH_PATTERNS);
-        let other = records(OTHER_PATTERNS);
-        assert!(english > 0 && other > 0);
-        assert_eq!(english_patterns().count(), english);
-        let all = all_patterns();
-        assert_eq!(all.len(), english + other);
-        for (order, pattern) in all.iter().enumerate() {
-            assert_eq!(pattern.order, order);
+    fn each_record_of_the_pattern_blob_parses_in_the_order_of_the_scan() {
+        let data = weavon_data::inflate_zlib(PATTERNS).unwrap_or_default();
+        let text = String::from_utf8_lossy(&data);
+        let records: Vec<_> = text.split_terminator(PATTERN_END).collect();
+        let english = records.iter().filter(|row| row.starts_with('E')).count();
+        assert!(english > 0 && english < records.len());
+        assert_eq!(patterns(true).count(), english);
+        assert_eq!(patterns(false).count(), records.len());
+        for (pattern, record) in patterns(false).zip(records) {
+            assert_eq!(
+                Some(pattern.steps),
+                record.split_once(STEP_END).map(|(_, steps)| steps)
+            );
         }
     }
 }

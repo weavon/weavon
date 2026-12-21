@@ -63,8 +63,8 @@ impl Matrix {
         )
     }
 
-    pub(crate) fn is_finite(self) -> bool {
-        self.0.iter().all(|value| value.is_finite())
+    pub(crate) fn has_pdf_form(self) -> bool {
+        self.0.iter().copied().all(has_pdf_form)
     }
 
     pub(crate) fn to_objects(self) -> Vec<Object> {
@@ -167,17 +167,38 @@ impl Bounds {
     }
 }
 
-/// Returns an integer object for a whole number, else a real number. A
-/// value that is not finite has no PDF form (ISO 32000-1, 7.3.3) and
-/// becomes 0.
+/// Returns `true` for a value in the range of a PDF real number, which is
+/// the range of a 32-bit float (ISO 32000-1, Annex C).
+fn has_pdf_form(value: f64) -> bool {
+    value.abs() <= f64::from(f32::MAX)
+}
+
+/// Returns `value` rounded to four decimals, as an integer object when it is
+/// a whole number in the integer range of Annex C. A value that has no PDF
+/// form becomes 0.
 pub(crate) fn number(value: f64) -> Object {
-    if !value.is_finite() {
+    if !has_pdf_form(value) {
         return Object::Int(0);
     }
     let rounded = (value * 10_000.0).round() / 10_000.0;
-    if rounded.fract() == 0.0 && rounded.abs() < 1e15 {
+    if rounded.fract() == 0.0 && rounded.abs() <= f64::from(i32::MAX) {
         Object::Int(rounded as i64)
     } else {
         Object::Real(rounded)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_number_outside_the_pdf_real_range_is_not_written() {
+        assert_eq!(number(12.0), Object::Int(12));
+        assert_eq!(number(-0.25), Object::Real(-0.25));
+        assert_eq!(number(3_000_000_000.0), Object::Real(3_000_000_000.0));
+        for value in [1e300, -1e39, f64::INFINITY, f64::NAN] {
+            assert_eq!(number(value), Object::Int(0), "{value}");
+        }
     }
 }

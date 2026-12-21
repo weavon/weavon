@@ -1,9 +1,16 @@
-use std::collections::{HashMap, HashSet};
+use crate::shield::tables::Message;
+use std::collections::HashSet;
 
-use crate::shield::color::{Rgb, Shade, parse_css, without_important};
+use weavon_ast::SortCold as _;
+
+use crate::shield::cache::Cache;
+use crate::shield::color::{Rgb, Shade, parse_css, scaled, without_important};
 use crate::shield::{Sink, Site};
 
-use super::html::{Cascade, Painted, Tag, find_ci};
+use super::css_syntax::{
+    find_unquoted, matching_brace, split_outside, strip_comments, unescape_css,
+};
+use super::html::{Tag, find_ci};
 use super::{Words, decode_entities};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -12,6 +19,8 @@ enum Property {
     Visibility,
     Opacity,
     FontSize,
+    Font,
+    Filter,
     Width,
     Height,
     MaxWidth,
@@ -21,6 +30,7 @@ enum Property {
     Left,
     Top,
     Right,
+    Bottom,
     MarginLeft,
     TextIndent,
     Transform,
@@ -34,17 +44,19 @@ enum Property {
 }
 
 const PROPERTY_NAMES: Words = Words(
-    "display visibility opacity font-size width height max-width max-height overflow position left top right margin-left text-indent transform scale clip-path clip color background-color background-image background",
+    "display visibility opacity font-size font filter width height max-width max-height overflow position left top right bottom margin-left text-indent transform scale clip-path clip color background-color background-image background",
 );
 
 impl Property {
-    const ALL: [Property; 23] = {
+    const ALL: [Property; PROPERTY_NAMES.count()] = {
         use Property::*;
         [
             Display,
             Visibility,
             Opacity,
             FontSize,
+            Font,
+            Filter,
             Width,
             Height,
             MaxWidth,
@@ -54,6 +66,7 @@ impl Property {
             Left,
             Top,
             Right,
+            Bottom,
             MarginLeft,
             TextIndent,
             Transform,
@@ -102,12 +115,14 @@ impl Style {
     }
 
     pub(crate) fn add(&mut self, body: &str) {
-        for declaration in strip_comments(body).split(';') {
-            if let Some((property, value)) = declaration.split_once(':')
-                && let Some(known) = Property::named(property.trim())
-            {
-                let value = value.to_ascii_lowercase();
-                self.set(known, without_important(&value).to_owned());
+        let stripped = strip_comments(body);
+        for declaration in split_outside(&stripped, |c| c == ';') {
+            if let Some((property, value)) = declaration.split_once(':') {
+                let name = unescape_css(property.trim());
+                if let Some(known) = Property::named(name.trim()) {
+                    let value = unescape_css(value).to_ascii_lowercase();
+                    self.set(known, without_important(&value).to_owned());
+                }
             }
         }
     }
@@ -148,32 +163,20 @@ impl Style {
         value(Display).starts_with("none")
             || matches!(value(Visibility), "hidden" | "collapse")
             || fraction(value(Opacity)).unwrap_or(f32::NAN) <= 0.05
+            || filter_hides(value(Filter))
             || is_tiny_size(value(FontSize))
+            || font_shorthand_hides(value(Font))
             || (tiny(Width) && tiny(Height))
             || (matches!(value(Overflow), "hidden" | "clip")
                 && (tiny(Height) || tiny(Width) || tiny(MaxHeight) || tiny(MaxWidth)))
             || (matches!(value(Position), "absolute" | "fixed")
-                && (far(Left) || far(Top) || far(Right) || far(MarginLeft)))
+                && (far(Left) || far(Top) || far(Right) || far(Bottom) || far(MarginLeft)))
             || length(TextIndent) <= -999.0
             || transform_hides(value(Transform))
             || function_hides("scale", value(Scale))
-            || ["inset(50%", "inset(100%", "circle(0"]
-                .iter()
-                .any(|shape| value(ClipPath).contains(shape))
+            || clip_path_hides(value(ClipPath))
             || clip.starts_with("rect(0000")
             || clip.starts_with("rect(1111")
-    }
-
-    pub(crate) fn paints(&self) -> bool {
-        self.declarations.iter().any(|(property, _)| {
-            matches!(
-                property,
-                Property::Color
-                    | Property::BackgroundColor
-                    | Property::BackgroundImage
-                    | Property::Background
-            )
-        })
     }
 
     fn background(&self) -> Option<Shade> {
@@ -206,11 +209,7 @@ fn number(value: &str) -> Option<f32> {
 
 /// Reads a number, or a percentage divided by one hundred, as a fraction.
 fn fraction(value: &str) -> Option<f32> {
-    let value = value.trim();
-    match value.strip_suffix('%') {
-        Some(percent) => number(percent).map(|percent| percent / 100.0),
-        None => number(value),
-    }
+    scaled(value, 100.0, 1.0)
 }
 
 /// The units of a CSS length and their sizes in CSS pixels (CSS Values 4,
@@ -235,7 +234,7 @@ const UNIT_PIXELS: [f32; 15] = [
     10.0,
 ];
 
-fn pixels(value: &str) -> Option<f32> {
+pub(crate) fn pixels(value: &str) -> Option<f32> {
     let value = value.trim();
     let mut longest: Option<(&str, f32)> = None;
     for (unit, size) in UNITS.0.split(' ').zip(UNIT_PIXELS) {
@@ -260,6 +259,72 @@ fn tiny_factor(factor: Option<f32>) -> bool {
     factor.is_some_and(|factor| factor.abs() <= 0.05)
 }
 
+/// Tells if a basic shape of `clip-path` has no area (CSS Shapes 1,
+/// clause 3.1). An `inset()` hides when its top and bottom, or its left and
+/// right, meet or overlap.
+fn clip_path_hides(value: &str) -> bool {
+    let Some((name, rest)) = value.split_once('(') else {
+        return false;
+    };
+    let mut tokens = Vec::new();
+    for token in arguments(rest.split(')').next().unwrap_or("")) {
+        match token {
+            "nonzero" | "evenodd" => {}
+            "at" | "round" => break,
+            token => tokens.push(token),
+        }
+    }
+    let size = |index: usize| {
+        let token = tokens.get(index)?;
+        pixels(token).or_else(|| fraction(token))
+    };
+    let side = |index: usize| {
+        tokens
+            .get(index)
+            .or_else(|| tokens.get(index & 1))
+            .or_else(|| tokens.first())
+            .and_then(|token| token.strip_suffix('%'))
+            .and_then(number)
+            .unwrap_or(0.0)
+    };
+    match arguments(name).last().unwrap_or("") {
+        "circle" | "ellipse" => (0..tokens.len()).any(|index| size(index) == Some(0.0)),
+        "inset" => side(0) + side(2) >= 100.0 || side(1) + side(3) >= 100.0,
+        "rect" => {
+            let (Some(top), Some(right), Some(bottom), Some(left)) =
+                (size(0), size(1), size(2), size(3))
+            else {
+                return false;
+            };
+            top >= bottom || left >= right
+        }
+        "xywh" => size(2).is_some_and(|w| w <= 0.0) || size(3).is_some_and(|h| h <= 0.0),
+        "polygon" => {
+            let corners = tokens.len() / 2;
+            let mut twice_area = 0.0;
+            for index in 0..corners {
+                let next = (index + 1) % corners;
+                let (Some(ax), Some(ay), Some(bx), Some(by)) = (
+                    size(index * 2),
+                    size(index * 2 + 1),
+                    size(next * 2),
+                    size(next * 2 + 1),
+                ) else {
+                    return false;
+                };
+                twice_area += ax * by - bx * ay;
+            }
+            twice_area.abs() < 1e-6
+        }
+        _ => false,
+    }
+}
+
+fn arguments(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|argument| !argument.is_empty())
+}
+
 /// Reads each function of a `transform` value and returns `true` when one
 /// scales the text to almost nothing or moves it far off the page.
 fn transform_hides(value: &str) -> bool {
@@ -278,10 +343,7 @@ fn transform_hides(value: &str) -> bool {
 fn function_hides(name: &str, arguments: &str) -> bool {
     let mut factors = [None; 4];
     let mut far = false;
-    let arguments = arguments
-        .split(|c: char| c == ',' || c.is_whitespace())
-        .filter(|argument| !argument.is_empty());
-    for (index, argument) in arguments.enumerate() {
+    for (index, argument) in self::arguments(arguments).enumerate() {
         if let Some(factor) = factors.get_mut(index) {
             *factor = fraction(argument);
         }
@@ -370,17 +432,18 @@ struct Element<'e> {
 }
 
 impl Element<'_> {
-    fn keys(&self) -> impl Iterator<Item = (usize, &str)> + '_ {
-        self.id
-            .map(|id| (BY_ID, id))
-            .into_iter()
-            .chain(self.classes.iter().map(|class| (BY_CLASS, *class)))
-            .chain(
-                self.attributes
-                    .iter()
-                    .map(|(name, _)| (BY_ATTRIBUTE, *name)),
-            )
-            .chain([(BY_TAG, self.tag)])
+    fn keys(&self) -> Vec<(usize, &str)> {
+        let mut keys = vec![(BY_TAG, self.tag)];
+        if let Some(id) = self.id {
+            keys.push((BY_ID, id));
+        }
+        for class in self.classes {
+            keys.push((BY_CLASS, class));
+        }
+        for (name, _) in self.attributes {
+            keys.push((BY_ATTRIBUTE, name));
+        }
+        keys
     }
 }
 
@@ -403,16 +466,19 @@ const BY_TAG: usize = 3;
 pub(crate) struct Sheet {
     rules: Vec<CssRule>,
     styles: Vec<Style>,
-    index: [HashMap<String, Vec<usize>>; 4],
+    index: [Cache<Vec<usize>>; 4],
     any: Vec<usize>,
     incomplete: bool,
     budget: usize,
 }
 
-impl Cascade for Sheet {
-    type Paint = Paint;
-
-    fn page(sheets: Option<&Sheet>, sink: &mut Sink<'_>, text: &str, base: &Site) -> Sheet {
+impl Sheet {
+    pub(super) fn page(
+        sheets: Option<&Sheet>,
+        sink: &mut Sink<'_>,
+        text: &str,
+        base: &Site,
+    ) -> Sheet {
         let mut page = Sheet {
             budget: CSS_BUDGET,
             ..Sheet::default()
@@ -428,16 +494,12 @@ impl Cascade for Sheet {
             from = body_end;
         }
         if page.incomplete || sheets.is_some_and(|sheets| sheets.incomplete) {
-            sink.incomplete(
-                base,
-                "The style sheet nests its rules too deep, so the scan did not read the deepest rules."
-                    .to_owned(),
-            );
+            sink.note(base, Message::StyleDepth);
         }
         page
     }
 
-    fn style_of(
+    pub(super) fn style_of(
         &mut self,
         sheets: Option<&Sheet>,
         sink: &mut Sink<'_>,
@@ -487,16 +549,13 @@ impl Cascade for Sheet {
             }
             None => {
                 self.budget = 0;
-                sink.incomplete(
-                    base,
-                    "The page has more style rules for its elements than the scan tests, so the scan did not test the rest.".to_owned(),
-                );
+                sink.note(base, Message::StyleLimit);
                 Style::default()
             }
         }
     }
 
-    fn paint(_: &mut Sink<'_>, _: &Site, style: &Style, parent: Option<Paint>) -> Painted<Paint> {
+    pub(super) fn paint(style: &Style, parent: Option<Paint>) -> (Paint, bool) {
         let parent = parent.unwrap_or(Paint::ROOT);
         let own_background = style.background();
         let own_color = style.get(Property::Color).and_then(parse_css);
@@ -510,23 +569,19 @@ impl Cascade for Sheet {
             && background
                 .known()
                 .is_some_and(|background| color.hides_on(background));
-        Painted {
-            paint: Paint { background, color },
-            hidden_by_color: hides,
-        }
+        (Paint { background, color }, hides)
     }
-}
 
-impl Sheet {
     pub(crate) fn add(&mut self, css: &str) {
         self.add_rules(&strip_comments(css), 0);
     }
 
     fn add_rules(&mut self, css: &str, depth: usize) {
         let mut rest = css;
-        while let Some(open) = rest.find('{') {
+        while let Some(open) = find_unquoted(rest, 0, b'{') {
             let prelude = rest.get(..open).unwrap_or("").trim();
             let Some(close) = matching_brace(rest, open) else {
+                self.incomplete = true;
                 break;
             };
             let body = rest.get(open + 1..close).unwrap_or("");
@@ -564,7 +619,10 @@ impl Sheet {
         let position = self.rules.len();
         let key = rule.last_compound.last().map(Simple::key);
         match key.and_then(|(kind, name)| Some((self.index.get_mut(kind)?, name))) {
-            Some((index, name)) => index.entry(name.to_owned()).or_default().push(position),
+            Some((index, name)) => match index.get_mut(name) {
+                Some(bucket) => bucket.push(position),
+                None => index.insert(name, vec![position]),
+            },
             None => self.any.push(position),
         }
         self.rules.push(rule);
@@ -584,7 +642,9 @@ impl Sheet {
                 candidates.extend_from_slice(bucket);
             }
         }
-        candidates.sort_unstable();
+        if !candidates.is_sorted() {
+            candidates.sort_cold();
+        }
         debug_assert!(
             candidates.is_sorted_by(|before, after| before < after),
             "an element meets each rule once"
@@ -625,54 +685,19 @@ fn groups_rules(at_rule: &str) -> bool {
     }
 }
 
-fn matching_brace(text: &str, open: usize) -> Option<usize> {
-    let mut depth = 0usize;
-    for (index, byte) in text.bytes().enumerate().skip(open) {
-        match byte {
-            b'{' => depth += 1,
-            b'}' => {
-                depth = depth.checked_sub(1)?;
-                if depth == 0 {
-                    return Some(index);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
+fn filter_hides(value: &str) -> bool {
+    value.split(')').any(|part| {
+        part.rsplit_once("opacity(")
+            .and_then(|(_, arg)| fraction(arg))
+            .is_some_and(|opacity| opacity <= 0.05)
+    })
 }
 
-fn strip_comments(css: &str) -> String {
-    let mut out = String::with_capacity(css.len());
-    let mut rest = css;
-    while let Some(start) = rest.find("/*") {
-        out.push_str(rest.get(..start).unwrap_or(""));
-        rest = match rest.get(start + 2..).and_then(|after| after.find("*/")) {
-            Some(end) => rest.get(start + 2 + end + 2..).unwrap_or(""),
-            None => "",
-        };
-    }
-    out.push_str(rest);
-    out
-}
-
-fn split_outside(text: &str, split: fn(char) -> bool) -> Vec<&str> {
-    let mut parts = Vec::new();
-    let mut depth = 0usize;
-    let mut start = 0;
-    for (index, c) in text.char_indices() {
-        match c {
-            '(' | '[' => depth += 1,
-            ')' | ']' => depth = depth.saturating_sub(1),
-            c if depth == 0 && split(c) => {
-                parts.push(text.get(start..index).unwrap_or(""));
-                start = index + c.len_utf8();
-            }
-            _ => {}
-        }
-    }
-    parts.push(text.get(start..).unwrap_or(""));
-    parts
+fn font_shorthand_hides(value: &str) -> bool {
+    value.split_whitespace().any(|token| {
+        let size = token.split('/').next().unwrap_or(token);
+        is_tiny_size(size)
+    })
 }
 
 fn is_name_char(c: char) -> bool {

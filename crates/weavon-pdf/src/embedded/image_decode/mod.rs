@@ -29,6 +29,18 @@ pub(super) struct DecodedImage {
     pub(super) alpha: Option<Vec<u8>>,
 }
 
+pub(crate) fn jpeg_samples(
+    bytes: &[u8],
+    context: &weavon_core::Context,
+    limit: usize,
+    size: (u32, u32),
+) -> Option<Vec<u8>> {
+    decode_jpeg(bytes, context, limit)
+        .ok()
+        .filter(|image| (image.width, image.height) == size)
+        .map(|image| image.color)
+}
+
 pub(super) fn check_input_dimensions(width: u32, height: u32) -> Result<(), Failure> {
     if width == 0 || height == 0 {
         return skip("the image has no pixels");

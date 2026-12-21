@@ -1,6 +1,7 @@
 use super::*;
 use weavon_core::FormatId;
 use weavon_core::options::Abbreviations;
+use weavon_core::shared::PushCold as _;
 
 /// Lookup table of ASCII bytes that end a plain `str_run`.
 /// Non-ASCII bytes (`>= 0x80`) are always `false`, so scanning raw bytes never
@@ -183,14 +184,14 @@ impl Inl<'_, '_> {
                 self.i += 2;
                 self.p.has_escaped_period = true;
                 let mut t = Text::default();
-                t.push(ESCAPED_PERIOD);
-                t.push('.');
+                t.push_cold(ESCAPED_PERIOD);
+                t.push_cold('.');
                 out.push(Inline::Str(t));
             }
             Some(c) if self.escapable(c) => {
                 self.i += 1 + c.len_utf8();
                 let mut t = Text::default();
-                t.push(c);
+                t.push_cold(c);
                 out.push(Inline::Str(t));
             }
             Some(c) if c.is_alphabetic() && self.ext(Extension::RawTex) => {
@@ -586,11 +587,11 @@ pub fn unescape(s: &str) -> Text {
             && let Some(&next) = chars.peek()
             && next.is_ascii_punctuation()
         {
-            out.push(next);
+            out.push_cold(next);
             chars.next();
             continue;
         }
-        out.push(c);
+        out.push_cold(c);
     }
     out
 }

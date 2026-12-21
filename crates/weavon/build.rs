@@ -22,11 +22,19 @@ use format::{PATTERN_END, STEP_END};
 
 macro_rules! rules {
     ($($name:ident = $id:literal, $code:ident, $channel:ident, $subject:literal, $fix:literal;)*) => {
-        const RULES: &[(&str, &str)] = &[$(($subject, $fix)),*];
+        const RULES: &[&str] = &[$($id, $subject, $fix),*];
     };
 }
 
 include!("data/shield/rules.rs");
+
+macro_rules! messages {
+    ($($name:ident = $text:literal;)*) => {
+        const MESSAGES: &[&str] = &[$($text),*];
+    };
+}
+
+include!("data/shield/messages.rs");
 
 fn invalid(what: &str) -> io::Error {
     io::Error::other(format!("cannot pack {what}"))
@@ -52,20 +60,16 @@ fn pack_colors() -> io::Result<String> {
     pairs(&rows)
 }
 
-fn pack_patterns() -> io::Result<(String, String)> {
-    let (mut english, mut other) = (String::new(), String::new());
-    for (order, (pattern, language)) in patterns::all().enumerate() {
-        let out = match language {
-            patterns::Language::English => &mut english,
-            patterns::Language::Other => &mut other,
-        };
+fn pack_patterns() -> io::Result<String> {
+    let mut out = String::new();
+    for (pattern, language) in patterns::all() {
+        if matches!(language, patterns::Language::English) {
+            out.push('E');
+        }
         if pattern.steps.is_empty() {
             return Err(invalid("PATTERNS: a pattern has no step"));
         }
-        out.push_str(&format!(
-            "{order} {} {}",
-            pattern.kind as usize, pattern.gap
-        ));
+        out.push_str(&format!("{} {}", pattern.kind as usize, pattern.gap));
         for step in pattern.steps {
             if step.is_empty()
                 || step
@@ -81,7 +85,7 @@ fn pack_patterns() -> io::Result<(String, String)> {
         }
         out.push(PATTERN_END);
     }
-    Ok((english, other))
+    Ok(out)
 }
 
 fn main() -> io::Result<()> {
@@ -91,12 +95,14 @@ fn main() -> io::Result<()> {
     let out_dir = PathBuf::from(
         env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("OUT_DIR is missing"))?,
     );
-    let (english, other) = pack_patterns()?;
+    let fields = [RULES, MESSAGES].concat();
+    if fields.iter().any(|field| field.contains('\0')) {
+        return Err(invalid("shield text with a null byte"));
+    }
     for (name, text) in [
-        ("shield_rules.zlib", pairs(RULES)?),
+        ("shield_rules.zlib", fields.join("\0")),
         ("shield_colors.zlib", pack_colors()?),
-        ("shield_patterns_english.zlib", english),
-        ("shield_patterns_other.zlib", other),
+        ("shield_patterns.zlib", pack_patterns()?),
     ] {
         fs::write(out_dir.join(name), weavon_buildutil::zlib(text.as_bytes())?)?;
     }

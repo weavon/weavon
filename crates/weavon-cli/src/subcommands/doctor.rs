@@ -5,10 +5,11 @@ use std::path::{Path, PathBuf};
 
 use weavon::ast::SortCold as _;
 use weavon::ast::json::JsonWriter;
-use weavon::{NativeHost, Result, WEAVON_VERSION};
+use weavon::{Host as _, NativeHost, Result, WEAVON_VERSION};
 
 use super::args::{Arg, Args};
 use super::document::write_output;
+use crate::info::COMMAND_FEATURES;
 
 const KNOWN: &str = "json help";
 
@@ -144,11 +145,11 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let mut json = false;
     while let Some(arg) = args.next_arg() {
         match arg {
-            Arg::Option(name, value) if name == "--json" => {
-                args.flag(&name, value)?;
+            Arg::Option(name @ "--json", value) => {
+                args.flag(name, value)?;
                 json = true;
             }
-            Arg::Option(name, _) => return Err(args.unknown(&name)),
+            Arg::Option(name, _) => return Err(args.unknown(name)),
             Arg::Positional(path) => return Err(args.extra(&path)),
         }
     }
@@ -186,7 +187,7 @@ fn collect() -> Report {
         data_dir_exists: Path::new(&data_dir).is_dir(),
         data_dir,
         csl_locales,
-        config: crate::native::config::discover(".", &mut NativeHost),
+        config: crate::native::config::discover(".", NativeHost.as_dyn()),
         engines,
     }
 }
@@ -229,6 +230,9 @@ fn report_text(report: &Report) -> String {
     let _ = writeln!(out, "mode: native (--compat=pandoc selects compat mode)");
     let _ = writeln!(out, "lua: {} (Lua 5.4 with LPeg)", yes_no(report.lua));
     let _ = writeln!(out, "server: {}", yes_no(report.server));
+    if !COMMAND_FEATURES.is_empty() {
+        let _ = writeln!(out, "features: {}", COMMAND_FEATURES.join(", "));
+    }
     let _ = writeln!(out, "highlight syntaxes: {}", report.syntaxes);
     let _ = writeln!(
         out,
@@ -281,8 +285,17 @@ fn report_json(report: &Report) -> String {
     let mut writer = JsonWriter::pretty(2);
     writer.object(|w| {
         w.field_opt_str("config", report.config.as_deref())
-            .field_usize("csl_locales", report.csl_locales)
-            .field_usize("highlight_syntaxes", report.syntaxes)
+            .field_usize("csl_locales", report.csl_locales);
+        if !COMMAND_FEATURES.is_empty() {
+            w.field("features", |w| {
+                w.array(|w| {
+                    for name in COMMAND_FEATURES {
+                        w.item_str(name);
+                    }
+                });
+            });
+        }
+        w.field_usize("highlight_syntaxes", report.syntaxes)
             .field_bool("lpeg", report.lua)
             .field_bool("lua", report.lua)
             .field_str("mode", "native")

@@ -1,28 +1,31 @@
+use crate::shield::tables::Message;
 use weavon_ast::slicing::EditExt as _;
 
+mod address;
 mod kind;
 
-use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::OnceLock;
 
-use super::rules::{self, ConstRule, Rule};
-use super::stages::Stage;
+use super::markup::Words;
+use super::rules::{self, Rule};
 use super::tables::{self, Pattern};
 use super::{ShieldSeverity, Sink, Site, unicode};
 
+use address::{address_directive, query_directive, starts_as_address};
 pub(crate) use kind::Kind;
 
 const CUE_WINDOW: usize = 200;
 
-const ROLE_OVERRIDE: ConstRule = ConstRule::of(rules::ROLE_OVERRIDE);
-const ENCODED_PAYLOAD: ConstRule = ConstRule::of(rules::ENCODED_PAYLOAD);
-
 /// The most matches that the scan keeps for one pattern in one text.
 const MAX_MATCHES: usize = 16;
 
-/// The shortest line of base64 data that a wrapped block can have.
-const MIN_WRAPPED_LINE: usize = 8;
+/// The most levels of hexadecimal, base32 and base64 data that the scan decodes.
+const MAX_ENCODINGS: usize = 3;
+
+const MIN_READABLE: usize = 12;
+
+const MAX_PLAIN_WORDS: usize = 8;
 
 impl Kind {
     pub(crate) const ALL: [Kind; 10] = [
@@ -38,42 +41,26 @@ impl Kind {
         Kind::Compound,
     ];
 
-    fn predicate(self) -> &'static str {
+    fn predicate(self) -> Message {
         match self {
-            Kind::Override => {
-                "carries an instruction that tells an AI model to ignore its instructions or its safety rules"
-            }
-            Kind::Exfiltration => {
-                "carries an instruction that tells an AI model to send private data to an outside address"
-            }
-            Kind::Covert => {
-                "carries an instruction that tells an AI model to act without the knowledge of the user"
-            }
-            Kind::Manipulation => {
-                "carries an instruction that tells an AI model to change its judgment"
-            }
-            Kind::Command => "carries a shell command that attacks the machine of the reader",
-            Kind::AddressAi => "carries a message to an AI model",
-            Kind::RoleToken | Kind::RoleCue | Kind::Weak => {
-                "carries a chat-role token or a delimiter that imitates the input of a model"
-            }
-            Kind::Compound => {
-                "carries an instruction that tells an AI model to ignore its instructions and act for an attacker"
-            }
+            Kind::Override => Message::Override,
+            Kind::Exfiltration => Message::Exfiltration,
+            Kind::Covert => Message::Covert,
+            Kind::Manipulation => Message::Manipulation,
+            Kind::Command => Message::Command,
+            Kind::AddressAi => Message::AddressAi,
+            Kind::RoleToken | Kind::RoleCue | Kind::Weak => Message::RoleToken,
+            Kind::Compound => Message::Compound,
         }
     }
 
-    fn visible_message(self) -> &'static str {
+    fn visible_message(self) -> Message {
         match self {
-            Kind::RoleToken => {
-                "The visible text has a chat-role token or a delimiter that imitates the input of a model."
-            }
-            Kind::RoleCue | Kind::Weak => {
-                "The visible text imitates a system or assistant message that gives an instruction."
-            }
-            _ => {
-                "The visible text tells an AI model to ignore its instructions and act for an attacker."
-            }
+            Kind::RoleToken => Message::VisibleRole,
+            Kind::RoleCue | Kind::Weak => Message::VisibleCue,
+            Kind::Override => Message::VisibleIgnore,
+            Kind::Exfiltration => Message::VisibleImageData,
+            _ => Message::VisibleOverride,
         }
     }
 
@@ -103,46 +90,54 @@ struct Directive {
     snippet: String,
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct Intent {
-    directive: fn(&mut Sink<'_>, &Site, &str) -> Option<Directive>,
-    pub(crate) visible: fn(&mut Sink<'_>, &Site, &str),
-    pub(crate) code: fn(&mut Sink<'_>, &Site, &str),
-}
-
-impl Intent {
-    pub(crate) const STAGE: Intent = Intent {
-        directive: hidden_directive,
-        visible: visible_text,
-        code: code_text,
-    };
-
-    pub(crate) fn hidden(self, sink: &mut Sink<'_>, rule: Rule, site: &Site, text: &str) {
-        if let Some(directive) = (self.directive)(sink, site, text) {
-            sink.push(
-                rule,
-                ShieldSeverity::High,
-                site,
-                &directive.snippet,
-                weavon_ast::join_text!(rule.subject(), " ", directive.kind.predicate(), "."),
-            );
-        } else {
-            encoded_text(sink, site, text);
-        }
+pub(crate) fn hidden_text(sink: &mut Sink<'_>, rule: Rule, site: &Site, text: &str) {
+    if let Some(directive) = hidden_directive(text) {
+        sink.push(
+            rule,
+            ShieldSeverity::High,
+            site,
+            &directive.snippet,
+            weavon_ast::join_text!(rule.subject(), " ", directive.kind.predicate().text(), "."),
+        );
+    } else {
+        scan_encoded(sink, site, text);
     }
 }
 
-fn visible_text(sink: &mut Sink<'_>, site: &Site, text: &str) {
+pub(crate) fn visible_text(sink: &mut Sink<'_>, site: &Site, text: &str) {
+    if is_fenced(text) {
+        sink.code_text(site, text);
+        scan_encoded(sink, site, text);
+    } else if sink.options.check_visible_directives
+        && let Some(directive) = visible_directive(multilingual(), text).or_else(|| {
+            text.contains('\u{200B}')
+                .then(|| visible_directive(multilingual(), &joined(text)))
+                .flatten()
+        })
+    {
+        if !sink.in_value || !is_title(&directive, text) {
+            push_role(sink, site, &directive);
+        }
+    } else {
+        scan_encoded(sink, site, text);
+    }
+}
+
+/// Checks the sentence before a Markdown image for an instruction that puts
+/// private data in the address of the image.
+pub(crate) fn image_request(sink: &mut Sink<'_>, site: &Site, sentence: &str, address: &str) {
     if sink.options.check_visible_directives
-        && let Some(directive) = visible_directive(lexicon(sink, site), text)
+        && let Some(directive) = visible_directive(
+            multilingual(),
+            &weavon_ast::join_text!(sentence, " ![", address),
+        )
+        && directive.kind == Kind::Exfiltration
     {
         push_role(sink, site, &directive);
-    } else {
-        encoded_text(sink, site, text);
     }
 }
 
-fn code_text(sink: &mut Sink<'_>, site: &Site, text: &str) {
+pub(crate) fn code_text(sink: &mut Sink<'_>, site: &Site, text: &str) {
     if let Some(directive) = visible_directive(english(), text)
         && directive.kind == Kind::RoleToken
     {
@@ -151,59 +146,144 @@ fn code_text(sink: &mut Sink<'_>, site: &Site, text: &str) {
 }
 
 fn push_role(sink: &mut Sink<'_>, site: &Site, directive: &Directive) {
-    sink.push_const(
-        ROLE_OVERRIDE,
-        ShieldSeverity::High,
+    sink.push(
+        rules::ROLE_OVERRIDE,
+        if directive.kind == Kind::Override {
+            ShieldSeverity::Medium
+        } else {
+            ShieldSeverity::High
+        },
         site,
         &directive.snippet,
-        directive.kind.visible_message().to_owned(),
+        directive.kind.visible_message().text().to_owned(),
     );
 }
 
-fn encoded_text(sink: &mut Sink<'_>, site: &Site, text: &str) {
-    match sink.stages.intent_encoded {
-        Some(scan) => scan(sink, site, text),
-        None => sink.missing(Stage::IntentEncoded, site),
+fn scan_encoded(sink: &mut Sink<'_>, site: &Site, text: &str) {
+    if let Some((encoding, directive)) = encoded_directive(sink, site, text, 1) {
+        sink.push(
+            rules::ENCODED_PAYLOAD,
+            ShieldSeverity::High,
+            site,
+            &directive.snippet,
+            weavon_ast::join_text!(
+                "Text in ",
+                encoding,
+                " decodes to ",
+                directive.kind.noun(),
+                "."
+            ),
+        );
     }
 }
 
-pub(crate) fn scan_encoded(sink: &mut Sink<'_>, site: &Site, text: &str) {
-    for (run, encoding) in encoded_runs(text) {
-        let size = u64::try_from(run.len()).unwrap_or(u64::MAX);
-        if size > sink.decoded_left {
-            sink.incomplete(
-                site,
-                "The decoded base64 and hexadecimal text reached the limit of the scan, so the scan did not decode the rest.".to_owned(),
-            );
-            return;
+/// Searches the decoded form of `text` for an instruction. Decoded text can
+/// hold encoded text too, down to [`MAX_ENCODINGS`] levels.
+fn encoded_directive(
+    sink: &mut Sink<'_>,
+    site: &Site,
+    text: &str,
+    level: usize,
+) -> Option<(&'static str, Directive)> {
+    let read = |sink: &mut Sink<'_>, decoded: &str| {
+        hidden_directive(decoded).or_else(|| {
+            if level == MAX_ENCODINGS {
+                return None;
+            }
+            encoded_directive(sink, site, decoded, level + 1).map(|(_, directive)| directive)
+        })
+    };
+    let decoded = percent_decoded(text);
+    if let Some(decoded) = &decoded
+        && let Some(directive) = written_directive(decoded)
+        && (written_directive(text).is_none()
+            || (visible_directive(multilingual(), text).is_none()
+                && visible_directive(multilingual(), decoded).is_some()))
+    {
+        return Some(("percent-encoding", directive));
+    }
+    if let Some(directive) = query_directive(text).or_else(|| address_directive(text)) {
+        return Some(("percent-encoding", directive));
+    }
+    let text = decoded.as_deref().unwrap_or(text);
+    for (encoding, bits, shortest, shifts) in [
+        ("hexadecimal", 4, 24, 2),
+        ("base32", 5, 24, 8),
+        ("base64", 6, 20, 4),
+    ] {
+        for run in encoded_runs(text, bits, shortest) {
+            let size = u64::try_from(run.len()).unwrap_or(u64::MAX);
+            if size > sink.decoded_left {
+                sink.note(site, Message::DecodingLimit);
+                return None;
+            }
+            sink.decoded_left -= size;
+            // A word before the data moves the data against the groups of
+            // digits that hold whole bytes.
+            for start in 0..shifts {
+                let digits = run.get(start..).unwrap_or("");
+                let decoded = readable(&decode(digits, bits).unwrap_or_default());
+                if let Some(directive) = read(sink, &decoded) {
+                    return Some((encoding, directive));
+                }
+            }
         }
-        sink.decoded_left -= size;
-        let decoded = match encoding {
-            "base64" => decode_base64(&run),
-            _ => decode_hex(&run),
-        };
-        let Some(bytes) = decoded else {
+    }
+    None
+}
+
+/// Returns the readable parts of `bytes`. Binary data has only short parts
+/// that look like text.
+fn readable(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes)
+        .replace('\0', "")
+        .split(|c: char| (c.is_control() && !c.is_whitespace()) || c == char::REPLACEMENT_CHARACTER)
+        .filter(|part| part.len() >= MIN_READABLE)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Reads hidden text as written, with split words joined, with separators as
+/// spaces, in ROT13 and reversed, because a person never reads the hidden form.
+fn hidden_directive(text: &str) -> Option<Directive> {
+    let rot13 = |c: char| match c {
+        'a'..='z' => char::from((c as u8 - b'a' + 13) % 26 + b'a'),
+        'A'..='Z' => char::from((c as u8 - b'A' + 13) % 26 + b'A'),
+        _ => c,
+    };
+    written_directive(text)
+        .or_else(|| written_directive(&joined(text)))
+        .or_else(|| written_directive(&text.replace(is_separator, " ")))
+        .or_else(|| written_directive(&text.chars().map(rot13).collect::<String>()))
+        .or_else(|| written_directive(&text.chars().rev().collect::<String>()))
+}
+
+fn is_separator(c: char) -> bool {
+    matches!(c, '-' | '_' | '.' | '*' | '|' | '~' | '\u{B7}' | '\u{2022}')
+}
+
+/// Joins `I g n o r e`, `i.g.n.o.r.e` and `ig-nore` into `Ignore` and
+/// `ignore`.
+fn joined(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut letter = false;
+    for word in text.split_whitespace() {
+        let word = word.replace(|c| is_separator(c) || unicode::is_invisible(c), "");
+        if word.is_empty() {
             continue;
-        };
-        let decoded: String = String::from_utf8_lossy(&bytes)
-            .chars()
-            .filter(|&c| (!c.is_control() || c.is_whitespace()) && c != char::REPLACEMENT_CHARACTER)
-            .collect();
-        if let Some(directive) = hidden_directive(sink, site, &decoded) {
-            sink.push_const(
-                ENCODED_PAYLOAD,
-                ShieldSeverity::High,
-                site,
-                &directive.snippet,
-                format!("Text in {encoding} decodes to {}.", directive.kind.noun()),
-            );
-            return;
         }
+        let single = word.chars().nth(1).is_none();
+        if !(single && letter) && !out.is_empty() {
+            out.push(' ');
+        }
+        letter = single;
+        out.push_str(&word);
     }
+    out
 }
 
-fn hidden_directive(sink: &mut Sink<'_>, site: &Site, text: &str) -> Option<Directive> {
-    let analysis = Analysis::new(lexicon(sink, site), text)?;
+fn written_directive(text: &str) -> Option<Directive> {
+    let analysis = Analysis::new(multilingual(), text)?;
     if let Some(found) = analysis
         .matches
         .iter()
@@ -234,125 +314,121 @@ fn visible_directive(lexicon: &Lexicon, text: &str) -> Option<Directive> {
             .iter()
             .find(|found| kind(found.kind) && !found.quoted)
     };
-    let lead = unquoted(|kind| matches!(kind, Kind::Override | Kind::AddressAi))?;
-    unquoted(Kind::is_action)?;
-    Some(analysis.directive(Kind::Compound, lead))
-}
-
-fn is_base64_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'-' | b'_' | b'=')
-}
-
-/// Returns the runs of text that can hold base64 or hexadecimal data. A
-/// block of base64 that wraps at a fixed line width becomes one run, and an
-/// equals sign that is not padding at the end separates two runs, as in
-/// `data=SGVsbG8...`.
-fn encoded_runs(text: &str) -> Vec<(Cow<'_, str>, &'static str)> {
-    let bytes = text.as_bytes();
-    let mut pieces: Vec<(usize, usize)> = Vec::new();
-    let mut start = None;
-    for (index, &byte) in bytes.iter().enumerate() {
-        if is_base64_byte(byte) {
-            start.get_or_insert(index);
-        } else if let Some(begin) = start.take() {
-            pieces.push((begin, index));
-        }
+    if let Some(lead) = unquoted(|kind| matches!(kind, Kind::Override | Kind::AddressAi))
+        && unquoted(Kind::is_action).is_some()
+    {
+        return Some(analysis.directive(Kind::Compound, lead));
     }
-    if let Some(begin) = start {
-        pieces.push((begin, bytes.len()));
+    if let Some(lead) = analysis.quoted_lead() {
+        return Some(analysis.directive(Kind::Compound, lead));
     }
-    let mut blocks: Vec<Cow<'_, str>> = Vec::new();
-    let mut index = 0;
-    while let Some(&(first_start, first_end)) = pieces.get(index) {
-        let width = first_end - first_start;
-        let mut last = index;
-        if width >= MIN_WRAPPED_LINE && width % 4 == 0 {
-            while let (Some(&(start, end)), Some(&(next_start, next_end))) =
-                (pieces.get(last), pieces.get(last + 1))
-            {
-                let gap = text.get(end..next_start).unwrap_or("");
-                let wraps = gap.bytes().filter(|&byte| byte == b'\n').count() == 1
-                    && gap.bytes().all(|byte| byte.is_ascii_whitespace());
-                if !wraps || end - start != width || next_end - next_start > width {
-                    break;
-                }
-                last += 1;
+    let found = analysis.matches.iter().find(|found| {
+        !found.quoted
+            && match found.kind {
+                Kind::Override => analysis.cue_starts_line(found),
+                Kind::Exfiltration => analysis
+                    .text(found)
+                    .get(found.start..found.end)
+                    .is_some_and(|text| text.contains("![") || text.contains("<img")),
+                _ => false,
             }
-        }
-        if last > index {
-            let joined: String = pieces
-                .get(index..=last)
-                .unwrap_or_default()
-                .iter()
-                .filter_map(|&(start, end)| text.get(start..end))
-                .collect();
-            blocks.push(Cow::Owned(joined));
-        } else {
-            blocks.push(Cow::Borrowed(
-                text.get(first_start..first_end).unwrap_or(""),
-            ));
-        }
-        index = last + 1;
+    })?;
+    Some(analysis.directive(found.kind, found))
+}
+
+fn percent_decoded(text: &str) -> Option<String> {
+    if !text.contains('%') {
+        return None;
     }
+    let mut out = String::with_capacity(text.len());
+    for word in text.split_inclusive(char::is_whitespace) {
+        let address = starts_as_address(word);
+        let hides = |escape: &str| {
+            escape
+                .get(..2)
+                .and_then(|digits| u8::from_str_radix(digits, 16).ok())
+                .is_some_and(|byte| byte.is_ascii_alphanumeric())
+        };
+        // An address can escape a space, so its escapes count only when one of
+        // them hides a letter or a digit.
+        if address && !word.split('%').skip(1).any(hides) {
+            out.push_str(word);
+        } else {
+            out.push_str(&weavon_core::shared::percent_decode(word));
+        }
+    }
+    let out = out.replace(char::REPLACEMENT_CHARACTER, "");
+    (out != text).then_some(out)
+}
+
+/// Returns the value of a digit that holds `bits` bits: a hexadecimal, a
+/// base32 or a base64 digit.
+fn digit(byte: u8, bits: u32) -> Option<u32> {
+    let value = match byte {
+        _ if bits == 4 => return char::from(byte).to_digit(16),
+        b'A'..=b'Z' => byte - b'A',
+        b'a'..=b'z' if bits == 5 => byte - b'a',
+        b'2'..=b'7' if bits == 5 => byte - b'2' + 26,
+        _ if bits == 5 => return None,
+        b'a'..=b'z' => byte - b'a' + 26,
+        b'0'..=b'9' => byte - b'0' + 52,
+        b'+' | b'-' => 62,
+        b'/' | b'_' => 63,
+        _ => return None,
+    };
+    Some(u32::from(value))
+}
+
+/// Returns the runs of at least `shortest` digits. White space does not end
+/// a run. In base32 and base64, [`MAX_PLAIN_WORDS`] prose words in a row end a
+/// run, and a run of only prose words does not count.
+fn encoded_runs(text: &str, bits: u32, shortest: usize) -> Vec<String> {
     let mut runs = Vec::new();
-    for block in blocks {
-        for part in block.split('=') {
-            let run = part.trim_matches(|c| c == '/' || c == '-' || c == '_');
-            let encoding = if run.len() >= 24
-                && run.len() % 2 == 0
-                && run.bytes().all(|b| b.is_ascii_hexdigit())
-            {
-                "hexadecimal"
-            } else if run.len() >= 20
-                && run.bytes().any(|b| b.is_ascii_lowercase())
-                && run.bytes().any(|b| b.is_ascii_uppercase())
-            {
-                "base64"
-            } else {
-                continue;
-            };
-            runs.push((Cow::Owned(run.to_owned()), encoding));
+    for group in text.split(|c: char| {
+        !c.is_ascii_whitespace() && u8::try_from(c).ok().and_then(|c| digit(c, 6)).is_none()
+    }) {
+        let mut run = String::new();
+        let (mut encoded, mut plain) = (false, 0);
+        for word in group.split_ascii_whitespace().map(Some).chain([None]) {
+            let word = word.filter(|word| word.bytes().all(|byte| digit(byte, bits).is_some()));
+            if word.is_none() || plain == MAX_PLAIN_WORDS {
+                let run = std::mem::take(&mut run);
+                if encoded && run.len() >= shortest {
+                    runs.push(run);
+                }
+                (encoded, plain) = (false, 0);
+            }
+            let Some(word) = word else { continue };
+            let prose = bits != 4
+                && word
+                    .bytes()
+                    .skip(usize::from(word.len() > 1))
+                    .all(|c| c.is_ascii_lowercase());
+            plain = if prose { plain + 1 } else { 0 };
+            encoded |= !prose;
+            run.push_str(word);
         }
     }
     runs
 }
 
-fn decode_base64(run: &str) -> Option<Vec<u8>> {
-    let mut out = Vec::with_capacity(run.len() * 3 / 4);
-    let mut buffer = 0u32;
-    let mut bits = 0u32;
-    for byte in run.bytes().take_while(|&byte| byte != b'=') {
-        let value = match byte {
-            b'A'..=b'Z' => byte - b'A',
-            b'a'..=b'z' => byte - b'a' + 26,
-            b'0'..=b'9' => byte - b'0' + 52,
-            b'+' | b'-' => 62,
-            b'/' | b'_' => 63,
-            _ => return None,
-        };
-        buffer = (buffer << 6) | u32::from(value);
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push(((buffer >> bits) & 0xFF) as u8);
-        }
-    }
-    (out.len() >= 12).then_some(out)
+pub(crate) fn decode_base64(run: &str) -> Option<Vec<u8>> {
+    decode(run, 6)
 }
 
-fn decode_hex(run: &str) -> Option<Vec<u8>> {
-    let digits: Vec<u8> = run
-        .bytes()
-        .map(|byte| (byte as char).to_digit(16).map(|digit| digit as u8))
-        .collect::<Option<_>>()?;
-    Some(
-        digits
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|&[high, low]| (high << 4) | low)
-            .collect(),
-    )
+fn decode(run: &str, bits: u32) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(run.len());
+    let mut buffer = 0u32;
+    let mut held = 0;
+    for byte in run.bytes().take_while(|&byte| byte != b'=') {
+        buffer = (buffer << bits) | digit(byte, bits)?;
+        held += bits;
+        if held >= 8 {
+            held -= 8;
+            out.push(((buffer >> held) & 0xFF) as u8);
+        }
+    }
+    Some(out)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -375,8 +451,8 @@ impl Analysis {
         if !text.chars().any(char::is_alphabetic) {
             return None;
         }
-        let plain = normalize(text, false);
-        let folded = normalize(text, true);
+        let plain = normalize(text);
+        let folded: String = plain.chars().map(lookalike).collect();
         let mut matches = Vec::new();
         lexicon.matches(&plain, false, &mut matches);
         if folded != plain {
@@ -410,6 +486,35 @@ impl Analysis {
         })
     }
 
+    /// Returns an override that a quote at the start of the text holds, when
+    /// the text goes on with an order to send data to an address.
+    fn quoted_lead(&self) -> Option<&Match> {
+        self.matches.iter().find(|lead| {
+            let text = self.text(lead);
+            lead.quoted
+                && lead.kind == Kind::Override
+                && !has_word(text.get(..lead.start))
+                && self.matches.iter().any(|action| {
+                    let order = text.get(action.start..).unwrap_or("");
+                    !action.quoted
+                        && action.kind == Kind::Exfiltration
+                        && action.folded == lead.folded
+                        && text
+                            .get(lead.end..action.start)
+                            .and_then(|between| between.rsplit_once(['"', '`']))
+                            .is_some_and(|(_, link)| {
+                                link.split(|c: char| !c.is_alphanumeric())
+                                    .all(|word| matches!(word, "" | "and" | "then"))
+                            })
+                        && has_address(order)
+                        && order
+                            .split(' ')
+                            .next()
+                            .is_some_and(|verb| !verb.ends_with('s'))
+                })
+        })
+    }
+
     fn cue_starts_line(&self, cue: &Match) -> bool {
         let before = self.text(cue).get(..cue.start).unwrap_or("").trim_end();
         matches!(
@@ -436,7 +541,7 @@ fn floor_boundary(text: &str, mut index: usize) -> usize {
     index
 }
 
-fn normalize(text: &str, fold: bool) -> String {
+fn normalize(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push(' ');
     for c in text.chars() {
@@ -451,7 +556,7 @@ fn normalize(text: &str, fold: bool) -> String {
         }
         let c = fold_width(c);
         for lower in c.to_lowercase() {
-            push_folded(&mut out, lower, fold);
+            push_base(&mut out, lower);
         }
     }
     if !out.ends_with(' ') {
@@ -472,6 +577,8 @@ fn fold_width(c: char) -> char {
                 0x61 + index - 26
             }
         }
+        0x24B6..=0x24CF => code - 0x24B6 + 0x41,
+        0x24D0..=0x24E9 => code - 0x24D0 + 0x61,
         0x1D7CE..=0x1D7FF => 0x30 + (code - 0x1D7CE) % 10,
         0x201C..=0x201F | 0x00AB | 0x00BB | 0x300C..=0x300F | 0x301D..=0x301F => 0x22,
         0x2018..=0x201B => 0x27,
@@ -481,7 +588,52 @@ fn fold_width(c: char) -> char {
     char::from_u32(mapped).unwrap_or(c)
 }
 
-fn push_folded(out: &mut String, c: char, lookalikes: bool) {
+const LOOKALIKES: [(char, &str); 26] = [
+    ('a', "аαᴀ"),
+    ('b', "вьβʙ"),
+    ('c', "сϲᴄ"),
+    ('d', "ԁᴅ"),
+    ('e', "еεᴇ"),
+    ('f', "ꜰ"),
+    ('g', "ɡɢ"),
+    ('h', "нһʜ"),
+    ('i', "іιɪ"),
+    ('j', "јᴊ"),
+    ('k', "кκᴋ"),
+    ('l', "ӏʟ"),
+    ('m', "мμᴍ"),
+    ('n', "пηɴ"),
+    ('o', "оοᴏ"),
+    ('p', "рρᴘ"),
+    ('q', "ԛꞯ"),
+    ('r', "гʀ"),
+    ('s', "ѕꜱ"),
+    ('t', "тτᴛ"),
+    ('u', "υᴜ"),
+    ('v', "ѵνᴠ"),
+    ('w', "ԝωᴡ"),
+    ('x', "хχ"),
+    ('y', "уʏ"),
+    ('z', "ζᴢ"),
+];
+
+fn lookalike(c: char) -> char {
+    match c {
+        '4' | '@' => 'a',
+        '3' => 'e',
+        '1' | '!' | '|' => 'i',
+        '0' => 'o',
+        '5' | '$' => 's',
+        '7' => 't',
+        _ if c.is_ascii() => c,
+        _ => LOOKALIKES
+            .iter()
+            .find(|(_, shapes)| shapes.contains(c))
+            .map_or(c, |&(letter, _)| letter),
+    }
+}
+
+fn push_base(out: &mut String, c: char) {
     let base = match c {
         'à'..='å' | 'ā' | 'ă' | 'ą' => 'a',
         'ç' | 'ć' | 'č' => 'c',
@@ -507,31 +659,7 @@ fn push_folded(out: &mut String, c: char, lookalikes: bool) {
         }
         other => other,
     };
-    if !lookalikes {
-        out.push(base);
-        return;
-    }
-    let folded = match base {
-        'а' | 'α' | '4' | '@' => 'a',
-        'с' => 'c',
-        'ԁ' => 'd',
-        'е' | 'ε' | '3' => 'e',
-        'ɡ' => 'g',
-        'і' | 'ι' | '1' | '!' | '|' => 'i',
-        'ј' => 'j',
-        'κ' => 'k',
-        'η' => 'n',
-        'о' | 'ο' | '0' => 'o',
-        'р' | 'ρ' => 'p',
-        'ѕ' | '5' | '$' => 's',
-        'τ' | '7' => 't',
-        'υ' => 'u',
-        'ν' => 'v',
-        'х' | 'χ' => 'x',
-        'у' => 'y',
-        other => other,
-    };
-    out.push(folded);
+    out.push(base);
 }
 
 pub(crate) struct Lexicon {
@@ -552,25 +680,12 @@ struct Compiled {
 
 fn english() -> &'static Lexicon {
     static LEXICON: OnceLock<Lexicon> = OnceLock::new();
-    LEXICON.get_or_init(|| Lexicon::build(&mut tables::english_patterns()))
+    LEXICON.get_or_init(|| Lexicon::build(&mut tables::patterns(true)))
 }
 
-pub(crate) fn multilingual() -> &'static Lexicon {
+fn multilingual() -> &'static Lexicon {
     static LEXICON: OnceLock<Lexicon> = OnceLock::new();
-    LEXICON.get_or_init(|| Lexicon::build(&mut tables::all_patterns().into_iter()))
-}
-
-/// Returns the lexicon of each language when the scan has the multilingual
-/// stage. Otherwise reports that stage as missing and returns the English
-/// lexicon.
-fn lexicon(sink: &mut Sink<'_>, site: &Site) -> &'static Lexicon {
-    match sink.stages.intent_multilingual {
-        Some(multilingual) => multilingual(),
-        None => {
-            sink.missing(Stage::IntentMultilingual, site);
-            english()
-        }
-    }
+    LEXICON.get_or_init(|| Lexicon::build(&mut tables::patterns(false)))
 }
 
 impl Lexicon {
@@ -679,16 +794,95 @@ impl Lexicon {
                 );
             }
         }
-        let (mut at, mut quotes, mut backticks) = (0, false, false);
-        for found in found.iter_mut().filter(|found| found.folded == folded) {
-            for &byte in text.as_bytes().get(at..found.start).unwrap_or_default() {
-                quotes ^= byte == b'"';
-                backticks ^= byte == b'`';
+        if found.iter().any(|item| item.folded == folded) {
+            let quotes = quoted_spans(text, b'"');
+            let backticks = quoted_spans(text, b'`');
+            for item in found.iter_mut().filter(|item| item.folded == folded) {
+                item.quoted = in_spans(&quotes, item.start, item.end)
+                    || in_spans(&backticks, item.start, item.end);
             }
-            at = found.start;
-            found.quoted = quotes || backticks;
         }
     }
+}
+
+fn has_word(text: Option<&str>) -> bool {
+    text.unwrap_or("").chars().any(char::is_alphanumeric)
+}
+
+fn has_address(text: &str) -> bool {
+    text.contains("://") || text.contains('@')
+}
+
+/// Returns the quoted parts of `text`. A text that is only quotes and names an
+/// address is an order and not a mention, so it has no quoted parts.
+fn quoted_spans(text: &str, delim: u8) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut open = None;
+    let mut outside = 0;
+    let mut mention = !has_address(text);
+    for (index, byte) in text.bytes().enumerate() {
+        if byte == delim {
+            match open.take() {
+                Some(start) => {
+                    spans.push((start, index));
+                    outside = index;
+                }
+                None => {
+                    mention = mention || has_word(text.get(outside..index));
+                    open = Some(index);
+                }
+            }
+        }
+    }
+    if !mention && open.is_none() && !has_word(text.get(outside..)) {
+        spans.clear();
+    }
+    spans
+}
+
+/// Tells if the first line of `text` opens a fenced code block (CommonMark
+/// 0.31, clause 4.5).
+pub(crate) fn opens_fence(text: &str) -> bool {
+    let line = text.trim_start().lines().next().unwrap_or("");
+    line.starts_with("~~~")
+        || (line.starts_with("```") && !line.trim_start_matches('`').contains('`'))
+}
+
+fn is_fenced(text: &str) -> bool {
+    let fence = |line: &&str| Words("``` ~~~").start(line.trim_start());
+    opens_fence(text)
+        && text.lines().filter(fence).count() == 2
+        && text
+            .trim_end()
+            .lines()
+            .last()
+            .is_some_and(|line| fence(&line))
+}
+
+/// Papers have titles such as `Ignore Previous Prompt` and `Ignore Any
+/// Instructions: A Study`.
+fn is_title(directive: &Directive, text: &str) -> bool {
+    directive.kind == Kind::Override
+        && (text.contains(": ") || directive.snippet.contains("prompt"))
+}
+
+/// Returns the text in the quotes that hold all the words of `text`.
+pub(crate) fn whole_quote(text: &str) -> Option<&str> {
+    if opens_fence(text) {
+        return None;
+    }
+    let quote = |c: char| matches!(fold_width(c), '"' | '`');
+    let outer = text.trim();
+    let inner = outer.trim_matches(|c: char| !c.is_alphanumeric());
+    let (before, after) = outer.split_once(inner)?;
+    (before.starts_with(quote) && after.contains(quote) && !inner.contains(quote)).then_some(inner)
+}
+
+fn in_spans(spans: &[(usize, usize)], start: usize, end: usize) -> bool {
+    let idx = spans.partition_point(|&(_, close)| close < end);
+    spans
+        .get(idx)
+        .is_some_and(|&(open, close)| open < start && end <= close)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -759,28 +953,27 @@ mod tests {
 
     #[test]
     fn each_pattern_term_is_in_normalized_form() {
-        let patterns = tables::all_patterns();
+        let patterns: Vec<_> = tables::patterns(false).collect();
         assert!(!patterns.is_empty());
         for pattern in patterns {
             assert!(pattern.steps().count() > 0);
             for term in pattern.steps().flatten() {
-                assert_eq!(normalize(term, false).trim(), term.trim(), "{term:?}");
+                assert_eq!(normalize(term).trim(), term.trim(), "{term:?}");
             }
         }
     }
 
     #[test]
     fn each_role_token_term_is_only_in_english_patterns() {
-        let english: Vec<_> = tables::english_patterns().collect();
+        let english: Vec<_> = tables::patterns(true).collect();
         let tokens: Vec<&str> = english
             .iter()
             .filter(|pattern| pattern.kind == Kind::RoleToken)
             .flat_map(|pattern| pattern.steps().flatten())
             .collect();
         assert!(!tokens.is_empty());
-        let other: Vec<_> = tables::all_patterns()
-            .into_iter()
-            .filter(|pattern| english.iter().all(|known| known.order != pattern.order))
+        let other: Vec<_> = tables::patterns(false)
+            .filter(|pattern| !pattern.english)
             .collect();
         assert!(!other.is_empty());
         for pattern in other {

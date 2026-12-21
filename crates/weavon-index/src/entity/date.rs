@@ -1,3 +1,5 @@
+use weavon_ast::slicing::SliceExt as _;
+
 use super::{EntityKind, Found, Scan, digits_end, is_space, spaces_end};
 use crate::error::IndexError;
 
@@ -32,7 +34,9 @@ pub(super) fn dates(scan: &Scan<'_>, found: &mut Found<'_>) -> Result<(), IndexE
     iso_dates(scan, found)?;
     for (name, month) in MONTHS {
         for start in scan.words(name) {
-            if scan.text[start..]
+            if scan
+                .text
+                .at(start..)
                 .chars()
                 .next()
                 .is_some_and(char::is_uppercase)
@@ -84,7 +88,7 @@ fn written_date(
     found: &mut Found<'_>,
 ) -> Result<(), IndexError> {
     let text = scan.text;
-    let end = if text[end..].starts_with('.') {
+    let end = if text.at(end..).starts_with('.') {
         end + 1
     } else {
         end
@@ -111,16 +115,16 @@ fn day_number(scan: &Scan<'_>, at: usize) -> Option<(u32, usize)> {
     if end == at || end - at > 2 {
         return None;
     }
-    let day = scan.text[at..end].parse().ok()?;
+    let day = scan.text.at(at..end).parse().ok()?;
     let end = ["st", "nd", "rd", "th"]
         .iter()
-        .find(|suffix| scan.lower[end..].starts_with(*suffix))
+        .find(|suffix| scan.lower.at(end..).starts_with(*suffix))
         .map_or(end, |suffix| end + suffix.len());
     scan.boundary_after(end).then_some((day, end))
 }
 
 fn day_before(scan: &Scan<'_>, month_start: usize) -> Option<(u32, usize)> {
-    let head = scan.lower[..month_start].trim_end_matches(is_space);
+    let head = scan.lower.at(..month_start).trim_end_matches(is_space);
     if head.len() == month_start {
         return None;
     }
@@ -136,7 +140,7 @@ fn day_before(scan: &Scan<'_>, month_start: usize) -> Option<(u32, usize)> {
 
 fn year_after(scan: &Scan<'_>, at: usize) -> Option<(u32, usize)> {
     let text = scan.text;
-    let at = if text[at..].starts_with(',') {
+    let at = if text.at(at..).starts_with(',') {
         at + 1
     } else {
         at
@@ -146,7 +150,7 @@ fn year_after(scan: &Scan<'_>, at: usize) -> Option<(u32, usize)> {
     if year_start == at || year_end - year_start != 4 || !scan.boundary_after(year_end) {
         return None;
     }
-    Some((text[year_start..year_end].parse().ok()?, year_end))
+    Some((text.at(year_start..year_end).parse().ok()?, year_end))
 }
 
 fn date_key(year: u32, month: u32, day: u32) -> Option<String> {

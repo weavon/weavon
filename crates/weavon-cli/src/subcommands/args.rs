@@ -4,15 +4,14 @@
 //! or `-x VALUE`. `--` ends the options, and `-` is standard input.
 
 use crate::CliResult;
-use weavon::ast::slicing::SliceExt as _;
 use weavon::shared::IntoText;
 use weavon::{Error, did_you_mean};
 
 /// One argument.
-pub(super) enum Arg {
+pub(super) enum Arg<'a> {
     /// An option as the user typed its name (`--from`, `-f`) and the value
     /// after `=` or after a short name.
-    Option(String, Option<String>),
+    Option(&'a str, Option<&'a str>),
     /// An input.
     Positional(String),
 }
@@ -38,7 +37,7 @@ impl<'a> Args<'a> {
     }
 
     /// Returns the next argument.
-    pub(super) fn next_arg(&mut self) -> Option<Arg> {
+    pub(super) fn next_arg(&mut self) -> Option<Arg<'a>> {
         let arg = self.rest.next()?;
         if self.only_inputs || arg == "-" || !arg.starts_with('-') {
             return Some(Arg::Positional(arg.clone()));
@@ -47,41 +46,36 @@ impl<'a> Args<'a> {
             self.only_inputs = true;
             return self.next_arg();
         }
-        if let Some(long) = arg.strip_prefix("--") {
-            return Some(match long.split_once('=') {
-                Some((name, value)) => {
-                    Arg::Option(weavon_data::concat2("--", name), Some(value.to_owned()))
-                }
-                None => Arg::Option(arg.clone(), None),
-            });
+        if arg.starts_with("--") {
+            let (name, value) = arg
+                .split_once('=')
+                .map_or((arg.as_str(), None), |(name, value)| (name, Some(value)));
+            return Some(Arg::Option(name, value));
         }
-        let mut chars = arg.at(1..).chars();
-        let short = chars.next().map(String::from).unwrap_or_default();
-        let tail = chars.as_str();
-        Some(Arg::Option(
-            weavon_data::concat2("-", &short),
-            (!tail.is_empty()).then(|| tail.to_owned()),
-        ))
+        let end = arg.char_indices().nth(2).map_or(arg.len(), |(i, _)| i);
+        let (name, tail) = arg.split_at(end);
+        Some(Arg::Option(name, (!tail.is_empty()).then_some(tail)))
     }
 
-    /// Returns the value of an option: the inline value, else the next
-    /// argument.
-    pub(super) fn value(&mut self, name: &str, inline: Option<String>) -> CliResult<String> {
-        match inline {
-            Some(value) => Ok(value),
-            None => self.rest.next().cloned().ok_or_else(|| {
+    pub(super) fn value(&mut self, name: &str, inline: Option<&'a str>) -> CliResult<String> {
+        self.text(name, inline).map(str::to_owned)
+    }
+
+    pub(super) fn text(&mut self, name: &str, inline: Option<&'a str>) -> CliResult<&'a str> {
+        inline
+            .or_else(|| self.rest.next().map(String::as_str))
+            .ok_or_else(|| {
                 crate::opt_err_fmt(format_args!(
                     "weavon {}: option `{name}' requires an argument",
                     self.command
                 ))
                 .into()
-            }),
-        }
+            })
     }
 
     /// Returns the value of an option as a whole number.
-    pub(super) fn number(&mut self, name: &str, inline: Option<String>) -> CliResult<usize> {
-        let value = self.value(name, inline)?;
+    pub(super) fn number(&mut self, name: &str, inline: Option<&'a str>) -> CliResult<usize> {
+        let value = self.text(name, inline)?;
         value
             .parse()
             .map_err(|_| {
@@ -94,7 +88,7 @@ impl<'a> Args<'a> {
     }
 
     /// Checks that a flag has no value.
-    pub(super) fn flag(&self, name: &str, inline: Option<String>) -> CliResult<()> {
+    pub(super) fn flag(&self, name: &str, inline: Option<&str>) -> CliResult<()> {
         match inline {
             None => Ok(()),
             Some(_) => Err(crate::opt_err_fmt(format_args!(
@@ -109,10 +103,10 @@ impl<'a> Args<'a> {
     pub(super) fn unknown(&self, name: &str) -> Error {
         let mut message =
             weavon_data::concat5("weavon ", self.command, ": unknown option ", name, ".");
-        if let Some(near) = name
-            .strip_prefix("--")
-            .and_then(|long| did_you_mean(long, self.known.split_ascii_whitespace()))
-        {
+        if let Some(near) = name.strip_prefix("--").and_then(|long| {
+            let mut known = self.known.split_ascii_whitespace();
+            did_you_mean(long, known.clone()).or_else(|| known.find(|name| name.starts_with(long)))
+        }) {
             message.push_str(&weavon_data::concat3("\nDid you mean '--", near, "'?"));
         }
         message.push_str(&weavon::ast::join_text!(

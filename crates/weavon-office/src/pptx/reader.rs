@@ -111,7 +111,7 @@ fn read_pptx_inner(
     }
     if let Some(mut shadow) = shadow {
         shadow.slides = slide_shadows;
-        shadow.archive = Some(Arc::from(bytes));
+        shadow.keep_archive(bytes);
         context.office_shadow = Some(shadow);
     }
     Ok(Pandoc {

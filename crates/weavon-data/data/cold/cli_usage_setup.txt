@@ -1,4 +1,6 @@
 Usage: weavon setup [pandoc [--undo] | --fonts PACK] [--from DIR] [--dir DIR] [--force]
+       weavon setup plugin NAME|list|all [--undo] [--from DIR] [--root-key FILE]
+       weavon setup ocr [--undo] [--from DIR] [--root-key FILE]
 
 Without an argument, prints whether drop-in mode is on and the commands that
 turn it on and install the shell completions. In drop-in mode a program
@@ -14,6 +16,9 @@ Commands:
   pandoc --undo    Remove each pandoc link to weavon on the PATH and in the
                    folder of weavon, and move each pandoc.weavon-saved back
                    to pandoc.
+  plugin NAME      Install signed plugins that read more input formats.
+  ocr              Install the signed OCR pack for this computer.
+                   With --undo, plugin and ocr remove the pack.
 
 Options:
       --fonts PACK Download SHA-256 verified font packs into the Weavon data
@@ -23,16 +28,22 @@ Options:
                    the Office fonts), all, list, or a comma-separated list
                    of names.
                    The download uses the proxy of HTTPS_PROXY or ALL_PROXY.
+      --plugins NAMES, --models ocr
+                   Other forms of plugin and ocr.
+      --root-key FILE
+                   Trust the keys in FILE, not WEAVON_PACK_ROOT_KEY.
       --from DIR   With --fonts, copy the pack files from DIR instead of
                    downloading them. Each file keeps its name from --fonts
                    list and must have the pinned SHA-256 digest.
-      --dir DIR    Use DIR for the link or font pack folder instead of the
+                   With plugin and ocr, replaces WEAVON_PACK_URL.
+      --dir DIR    Use DIR for the link or pack folder instead of the
                    default folder. With pandoc --undo, change only DIR.
       --force      With --fonts, install the packs again from the selected
                    source (the download or --from DIR), also when they are
                    installed.
+      --as-pandoc  The old form of pandoc. With --force, it moves another
+                   program named pandoc to pandoc.weavon-saved.
+      --unlink     The old form of pandoc --undo. The old forms use DIR, or
+                   else the folder of weavon or ~/.local/bin, and they refuse
+                   another program named pandoc.
   -h, --help       Show this text.
-
-The old options --as-pandoc and --unlink still work as before. They use DIR,
-or else the folder of weavon or ~/.local/bin, and they refuse another program
-named pandoc. --as-pandoc --force moves that program to pandoc.weavon-saved.

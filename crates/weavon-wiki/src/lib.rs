@@ -90,14 +90,14 @@ pub fn reader(format: &str) -> Option<Reader> {
 pub fn writer(format: &str) -> Option<Writer> {
     match FormatId::from_name(format) {
         Some(FormatId::Xwiki) => {
-            return Some(Writer::Text(Arc::new(TemplateWriter::from_fn(
-                |doc, options, context| xwiki::write(doc, options, context).map_err(Into::into),
-            ))));
+            return Some(TemplateWriter::writer(|doc, options, context| {
+                xwiki::write(doc, options, context).map_err(Into::into)
+            }));
         }
         Some(FormatId::Zimwiki) => {
-            return Some(Writer::Text(Arc::new(TemplateWriter::from_fn(
-                |doc, options, context| zimwiki::write(doc, options, context).map_err(Into::into),
-            ))));
+            return Some(TemplateWriter::writer(|doc, options, context| {
+                zimwiki::write(doc, options, context).map_err(Into::into)
+            }));
         }
         _ => {}
     }

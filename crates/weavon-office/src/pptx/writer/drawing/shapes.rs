@@ -1,5 +1,4 @@
 use weavon_archive::xml::{XmlBudget, XmlLimits};
-use weavon_core::shared::IntoText as _;
 
 use crate::package::PartXml;
 use weavon_ast::{Attr, Target};

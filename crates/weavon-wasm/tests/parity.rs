@@ -50,21 +50,21 @@ fn call(operation: fn(&[u8]) -> WasmOutput, request: &Value) -> Value {
     serde_json::from_str(&ok(&operation(request.to_string().as_bytes()))).unwrap()
 }
 
+fn expected(name: &str) -> Value {
+    let path = parity_dir().join("expected").join(format!("{name}.json"));
+    let version = format!("weavon-{}/", weavon::WEAVON_VERSION);
+    let text = std::fs::read_to_string(path).unwrap();
+    serde_json::from_str(&text.replace("weavon-VERSION/", &version)).unwrap()
+}
+
 #[test]
 fn the_module_gives_the_results_of_the_rust_program() {
-    let version = format!("weavon-{}/", weavon::WEAVON_VERSION);
     let mut compared = 0;
     for (fixture, format) in FIXTURES {
         if weavon::formats::reader_with_mode(format, weavon::CompatMode::Native).is_none() {
             continue;
         }
-        let path = parity_dir()
-            .join("expected")
-            .join(format!("{fixture}.json"));
-        let expected = std::fs::read_to_string(path)
-            .unwrap()
-            .replace("weavon-VERSION/", &version);
-        let expected: Value = serde_json::from_str(&expected).unwrap();
+        let expected = expected(fixture);
         let input = base64(&std::fs::read(parity_dir().join(fixture)).unwrap());
         let document = json!({ "input_base64": input, "source": fixture });
         let mut addressed = document.clone();
@@ -92,4 +92,36 @@ fn the_module_gives_the_results_of_the_rust_program() {
         compared += 1;
     }
     assert!(compared >= 2, "no fixture ran");
+}
+
+#[test]
+fn the_module_gives_the_result_of_the_rust_program_for_each_address() {
+    let mut compared = 0;
+    for (fixture, expected) in expected("addresses").as_object().unwrap() {
+        let format = match expected["inspect"]["format"].as_str().unwrap() {
+            "ods" => "xlsx",
+            format => format,
+        };
+        if weavon::formats::reader_with_mode(format, weavon::CompatMode::Native).is_none() {
+            continue;
+        }
+        let source = format!("addresses/{fixture}");
+        let input = base64(&std::fs::read(parity_dir().join(&source)).unwrap());
+        let document = json!({ "input_base64": input, "source": source });
+        assert_eq!(
+            call(api::inspect, &document),
+            expected["inspect"],
+            "{fixture}"
+        );
+        for (address, expected) in expected["read"].as_object().unwrap() {
+            let mut addressed = document.clone();
+            addressed["address"] = json!(address);
+            let output = api::extract(addressed.to_string().as_bytes());
+            let read: Value = serde_json::from_slice(&output.data).unwrap();
+            assert_eq!(&read, expected, "{fixture} {address}");
+            assert_eq!(output.is_ok(), expected.get("error").is_none());
+        }
+        compared += 1;
+    }
+    assert!(compared >= 1, "no fixture ran");
 }

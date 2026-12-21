@@ -92,6 +92,9 @@ pub(super) fn scan_object_device_color(
     if depth > 16 || usage.incomplete.is_some() {
         return;
     }
+    if !doc.visit(1) {
+        return;
+    }
     let resolved = match doc.resolve(obj) {
         Ok(val) => val,
         Err(err) => {
@@ -122,7 +125,11 @@ pub(super) fn scan_object_device_color(
     }
 }
 
-pub(super) fn scan_content_device_color(stream: &[u8], usage: &mut DeviceColorUsage) {
+pub(super) fn scan_content_device_color(
+    doc: &mut Document<'_>,
+    stream: &[u8],
+    usage: &mut DeviceColorUsage,
+) {
     let mut lexer = Lexer::new(stream, 0);
     lexer.max_tokens = 2_000_000;
     let mut in_inline_dict = false;
@@ -160,6 +167,7 @@ pub(super) fn scan_content_device_color(stream: &[u8], usage: &mut DeviceColorUs
             Ok(Some(_)) => prev_name = None,
             Ok(None) => break,
             Err(_) => {
+                doc.limited |= lexer.at_token_limit();
                 usage.incomplete =
                     Some("content stream color-space scan exceeded lexer limit".to_owned());
                 break;
@@ -172,11 +180,11 @@ pub(super) fn scan_device_color_spaces(doc: &mut Document<'_>, pages: &[Page]) -
     let mut usage = DeviceColorUsage::default();
     let mut visited_xobjs: HashSet<u32> = HashSet::new();
     let mut res_nodes = 0usize;
-    let mut resource_queue: Vec<(Dict, usize)> = Vec::new();
+    let mut resource_queue: Vec<(Rc<Dict>, usize)> = Vec::new();
 
     for (idx, page) in pages.iter().enumerate() {
         match page_content_bytes(doc, page) {
-            Ok(stream) => scan_content_device_color(&stream, &mut usage),
+            Ok(stream) => scan_content_device_color(doc, &stream, &mut usage),
             Err(reason) => {
                 usage.incomplete = Some(format!("page {}: {reason}", idx + 1));
                 return usage;
@@ -185,7 +193,7 @@ pub(super) fn scan_device_color_spaces(doc: &mut Document<'_>, pages: &[Page]) -
         if usage.incomplete.is_some() {
             return usage;
         }
-        resource_queue.push(((*page.resources).clone(), 0));
+        resource_queue.push((Rc::clone(&page.resources), 0));
     }
 
     while let Some((res_dict, depth)) = resource_queue.pop() {
@@ -199,6 +207,7 @@ pub(super) fn scan_device_color_spaces(doc: &mut Document<'_>, pages: &[Page]) -
             return usage;
         }
         if depth > MAX_XOBJECT_DEPTH {
+            doc.limited = true;
             usage.incomplete = Some(weavon_ast::join_text!(
                 "Form XObject nesting exceeded ",
                 MAX_XOBJECT_DEPTH,
@@ -216,6 +225,9 @@ pub(super) fn scan_device_color_spaces(doc: &mut Document<'_>, pages: &[Page]) -
             && let Some(xobj_dict) = xobj_obj.as_dict()
         {
             for xval in xobj_dict.values() {
+                if !doc.visit(1) {
+                    return usage;
+                }
                 if let Some(id) = xval.ref_id()
                     && !visited_xobjs.insert(id)
                 {
@@ -239,7 +251,7 @@ pub(super) fn scan_device_color_spaces(doc: &mut Document<'_>, pages: &[Page]) -
                     }
                     Some("Form") => {
                         match doc.decode_stream(&stream) {
-                            Ok(Ok(bytes)) => scan_content_device_color(&bytes, &mut usage),
+                            Ok(Ok(bytes)) => scan_content_device_color(doc, &bytes, &mut usage),
                             Ok(Err(msg)) => {
                                 usage.incomplete = Some(weavon_ast::join_text!(
                                     "Form XObject decode failed: ",
@@ -259,9 +271,9 @@ pub(super) fn scan_device_color_spaces(doc: &mut Document<'_>, pages: &[Page]) -
                             return usage;
                         }
                         if let Ok(sub_res) = doc.lookup(&stream.dict, "Resources")
-                            && let Some(sub_dict) = sub_res.as_dict()
+                            && let Some(sub_dict) = sub_res.shared_dict()
                         {
-                            resource_queue.push((sub_dict.clone(), depth + 1));
+                            resource_queue.push((Rc::clone(sub_dict), depth + 1));
                         }
                     }
                     _ => {}
@@ -306,22 +318,21 @@ pub(super) fn check_output_intents(
         if subtype.as_deref() != Some("GTS_PDFA1") {
             continue;
         }
-        match doc.lookup(dict, "DestOutputProfile") {
+        let reason = match doc.lookup(dict, "DestOutputProfile") {
             Ok(Object::Stream(icc)) => match doc.decode_stream(&icc) {
                 Ok(Ok(decoded)) => match validate_icc_profile(&decoded, &icc.dict, doc) {
                     Ok(space) => {
                         profile_space = Some(space);
                         break;
                     }
-                    Err(reason) => profile_errors.push(reason),
+                    Err(reason) => reason,
                 },
-                Ok(Err(msg)) => {
-                    profile_errors.push(weavon_ast::join_text!("ICC stream decode failed: ", msg))
-                }
-                Err(err) => profile_errors.push(weavon_ast::join_text!("ICC stream error: ", err)),
+                Ok(Err(msg)) => weavon_ast::join_text!("ICC stream decode failed: ", msg),
+                Err(err) => weavon_ast::join_text!("ICC stream error: ", err),
             },
-            _ => profile_errors.push("missing /DestOutputProfile stream".to_owned()),
-        }
+            _ => "missing /DestOutputProfile stream".to_owned(),
+        };
+        list(&mut profile_errors, reason);
     }
     let Some(space) = profile_space else {
         let detail = if profile_errors.is_empty() {

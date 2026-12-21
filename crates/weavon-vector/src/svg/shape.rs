@@ -2,183 +2,119 @@ use std::f64::consts::PI;
 
 use crate::VecResult;
 use crate::scene::{Item, PathSeg, Transform};
-use crate::svg_path::{ellipse_path, parse_path_data, parse_points, rect_path};
+use crate::svg_path::{charge_segments, ellipse_path, parse_path_data, parse_points, rect_path};
 
-use super::style::{StyleState, parse_length, parse_view_box};
-use super::{SvgParser, limit_err};
-
-pub(super) fn transform_path(segs: &mut [PathSeg], xform: Transform) {
-    for seg in segs {
-        match seg {
-            PathSeg::MoveTo(x, y) | PathSeg::LineTo(x, y) => {
-                (*x, *y) = xform.apply(*x, *y);
-            }
-            PathSeg::QuadTo(x1, y1, x, y) => {
-                (*x1, *y1) = xform.apply(*x1, *y1);
-                (*x, *y) = xform.apply(*x, *y);
-            }
-            PathSeg::CubicTo(x1, y1, x2, y2, x, y) => {
-                (*x1, *y1) = xform.apply(*x1, *y1);
-                (*x2, *y2) = xform.apply(*x2, *y2);
-                (*x, *y) = xform.apply(*x, *y);
-            }
-            PathSeg::Close => {}
-        }
-    }
-}
+use super::style::{StyleState, parse_length};
+use super::{Node, SvgParser};
 
 /// Computes the endpoint position and tangent angle (radians) at the start or
 /// end of a path, for orienting SVG markers.
 pub(super) fn path_endpoint_tangent(segs: &[PathSeg], at_start: bool) -> Option<(f64, f64, f64)> {
     let mut points = Vec::new();
-    let mut cur = (0.0, 0.0);
     let mut start = (0.0, 0.0);
     for &seg in segs {
         match seg {
             PathSeg::MoveTo(x, y) => {
-                cur = (x, y);
                 start = (x, y);
                 points.push((x, y));
             }
-            PathSeg::LineTo(x, y) => {
-                cur = (x, y);
-                points.push((x, y));
-            }
-            PathSeg::QuadTo(x1, y1, x, y) => {
-                points.push((x1, y1));
-                cur = (x, y);
-                points.push((x, y));
-            }
+            PathSeg::LineTo(x, y) => points.push((x, y)),
+            PathSeg::QuadTo(x1, y1, x, y) => points.extend([(x1, y1), (x, y)]),
             PathSeg::CubicTo(x1, y1, x2, y2, x, y) => {
-                points.push((x1, y1));
-                points.push((x2, y2));
-                cur = (x, y);
-                points.push((x, y));
+                points.extend([(x1, y1), (x2, y2), (x, y)]);
             }
-            PathSeg::Close => {
-                cur = start;
-                points.push(start);
-            }
+            PathSeg::Close => points.push(start),
         }
     }
-    let _ = cur;
-    if points.len() < 2 {
-        return None;
+    if !at_start {
+        points.reverse();
     }
-    if at_start {
-        let p0 = points[0];
-        let p1 = points
-            .iter()
-            .skip(1)
-            .copied()
-            .find(|p| (p.0 - p0.0).hypot(p.1 - p0.1) > 1e-9)?;
-        Some((p0.0, p0.1, (p1.1 - p0.1).atan2(p1.0 - p0.0)))
-    } else {
-        let pn = *points.last()?;
-        let prev = points
-            .iter()
-            .rev()
-            .skip(1)
-            .copied()
-            .find(|p| (pn.0 - p.0).hypot(pn.1 - p.1) > 1e-9)?;
-        Some((pn.0, pn.1, (pn.1 - prev.1).atan2(pn.0 - prev.0)))
+    let (&p, rest) = points.split_first()?;
+    let near = rest.iter().find(|q| (q.0 - p.0).hypot(q.1 - p.1) > 1e-9)?;
+    let (from, to) = if at_start { (&p, near) } else { (near, &p) };
+    Some((p.0, p.1, (to.1 - from.1).atan2(to.0 - from.0)))
+}
+
+/// Parses a length from its text, the reference of a percentage, and the font size.
+pub(super) type LengthParser = fn(&str, f64, f64) -> Option<f64>;
+
+impl Node {
+    pub(super) fn length(
+        &self,
+        name: &str,
+        reference: f64,
+        font_size: f64,
+        parse: LengthParser,
+    ) -> Option<f64> {
+        parse(self.attr(name)?, reference, font_size)
     }
 }
 
 impl SvgParser<'_> {
+    /// Reads four lengths of `node` that alternate between the x and y axes.
+    pub(super) fn axis_lengths(
+        &self,
+        node: &Node,
+        names: [&str; 4],
+        font_size: f64,
+        parse: LengthParser,
+    ) -> [Option<f64>; 4] {
+        let mut axes = [self.viewport_w, self.viewport_h].into_iter().cycle();
+        names.map(|name| node.length(name, axes.next()?, font_size, parse))
+    }
+
     pub(super) fn extract_shape_path(
         &mut self,
         node_id: usize,
-        tag: &str,
         font_size: f64,
     ) -> VecResult<Vec<PathSeg>> {
         let Some(node) = self.nodes.get(node_id) else {
             return Ok(Vec::new());
         };
-        let vw = self.viewport_w;
-        let vh = self.viewport_h;
-        let diag = (vw * vw + vh * vh).sqrt() / std::f64::consts::SQRT_2;
-        let get_len = |name: &str, ref_len: f64| -> Option<f64> {
-            node.attr(name)
-                .and_then(|v| parse_length(v, ref_len, font_size))
+        let (vw, vh) = (self.viewport_w, self.viewport_h);
+        let lengths = |names| {
+            self.axis_lengths(node, names, font_size, parse_length)
+                .map(|len| len.unwrap_or(0.0))
         };
+        let text = |name| node.attr(name).unwrap_or("");
 
-        let segs = weavon_ast::match_name! { tag.to_ascii_lowercase().as_str(),
+        let segs = weavon_ast::match_name! { node.tag.as_str(),
             "rect" => {
-                let x = get_len("x", vw).unwrap_or(0.0);
-                let y = get_len("y", vh).unwrap_or(0.0);
-                let w = get_len("width", vw).unwrap_or(0.0);
-                let h = get_len("height", vh).unwrap_or(0.0);
-                let rx_opt = get_len("rx", vw);
-                let ry_opt = get_len("ry", vh);
-                let (rx, ry) = match (rx_opt, ry_opt) {
-                    (Some(rx), Some(ry)) => (rx, ry),
-                    (Some(rx), None) => (rx, rx),
-                    (None, Some(ry)) => (ry, ry),
-                    (None, None) => (0.0, 0.0),
-                };
+                let [x, y, w, h] = lengths(["x", "y", "width", "height"]);
+                let rx = node.length("rx", vw, font_size, parse_length);
+                let ry = node.length("ry", vh, font_size, parse_length);
+                let (rx, ry) = (rx.or(ry).unwrap_or(0.0), ry.or(rx).unwrap_or(0.0));
                 if w > 0.0 && h > 0.0 {
                     let needed = if rx > 0.0 && ry > 0.0 { 10 } else { 5 };
-                    self.charge_segments(needed)?;
-                    rect_path(x, y, w, h, rx, ry)
-                } else {
-                    Vec::new()
+                    charge_segments(&mut self.total_segments, self.limits, needed)?;
                 }
+                rect_path(x, y, w, h, rx, ry)
             },
-            "circle" => {
-                let cx = get_len("cx", vw).unwrap_or(0.0);
-                let cy = get_len("cy", vh).unwrap_or(0.0);
-                let r = get_len("r", diag).unwrap_or(0.0);
-                if r > 0.0 {
-                    self.charge_segments(6)?;
-                    ellipse_path(cx, cy, r, r)
-                } else {
-                    Vec::new()
+            "circle" | "ellipse" => {
+                let [cx, cy, mut rx, mut ry] = lengths(["cx", "cy", "rx", "ry"]);
+                if node.tag == "circle" {
+                    let diag = (vw * vw + vh * vh).sqrt() / std::f64::consts::SQRT_2;
+                    rx = node.length("r", diag, font_size, parse_length).unwrap_or(0.0);
+                    ry = rx;
                 }
-            },
-            "ellipse" => {
-                let cx = get_len("cx", vw).unwrap_or(0.0);
-                let cy = get_len("cy", vh).unwrap_or(0.0);
-                let rx = get_len("rx", vw).unwrap_or(0.0);
-                let ry = get_len("ry", vh).unwrap_or(0.0);
                 if rx > 0.0 && ry > 0.0 {
-                    self.charge_segments(6)?;
-                    ellipse_path(cx, cy, rx, ry)
-                } else {
-                    Vec::new()
+                    charge_segments(&mut self.total_segments, self.limits, 6)?;
                 }
+                ellipse_path(cx, cy, rx, ry)
             },
             "line" => {
-                let x1 = get_len("x1", vw).unwrap_or(0.0);
-                let y1 = get_len("y1", vh).unwrap_or(0.0);
-                let x2 = get_len("x2", vw).unwrap_or(0.0);
-                let y2 = get_len("y2", vh).unwrap_or(0.0);
-                self.charge_segments(2)?;
+                let [x1, y1, x2, y2] = lengths(["x1", "y1", "x2", "y2"]);
+                charge_segments(&mut self.total_segments, self.limits, 2)?;
                 vec![PathSeg::MoveTo(x1, y1), PathSeg::LineTo(x2, y2)]
             },
-            "polyline" => {
-                let pts = node.attr("points").unwrap_or("").to_owned();
-                parse_points(&pts, false, self.limits, &mut self.total_segments)?
+            "polyline" | "polygon" => {
+                let closed = node.tag == "polygon";
+                parse_points(text("points"), closed, self.limits, &mut self.total_segments)?
             },
-            "polygon" => {
-                let pts = node.attr("points").unwrap_or("").to_owned();
-                parse_points(&pts, true, self.limits, &mut self.total_segments)?
-            },
-            "path" => {
-                let d = node.attr("d").unwrap_or("").to_owned();
-                parse_path_data(&d, self.limits, &mut self.total_segments)?
-            },
+            "path" => parse_path_data(text("d"), self.limits, &mut self.total_segments)?,
             _ => Vec::new(),
         };
         Ok(segs)
-    }
-
-    fn charge_segments(&mut self, count: usize) -> VecResult<()> {
-        self.total_segments = self.total_segments.saturating_add(count);
-        if self.total_segments > self.limits.max_path_segments {
-            return Err(limit_err("max_path_segments"));
-        }
-        Ok(())
     }
 
     #[allow(
@@ -200,44 +136,20 @@ impl SvgParser<'_> {
             return Ok(());
         };
         let (px, py, angle) = endpoint;
-        let (is_marker, view_box, ref_x, ref_y, mw, mh, orient, user_space, children) = {
-            let Some(node) = self.nodes.get(node_id) else {
-                return Ok(());
-            };
-            let is_marker = node.tag.eq_ignore_ascii_case("marker");
-            let vb = node.attr("viewBox").and_then(parse_view_box);
-            let ref_x = node
-                .attr("refX")
-                .and_then(|v| v.trim().parse::<f64>().ok())
-                .filter(|v| v.is_finite())
-                .unwrap_or(0.0);
-            let ref_y = node
-                .attr("refY")
-                .and_then(|v| v.trim().parse::<f64>().ok())
-                .filter(|v| v.is_finite())
-                .unwrap_or(0.0);
-            let mw = node
-                .attr("markerWidth")
-                .and_then(|v| v.trim().parse::<f64>().ok())
-                .filter(|v| v.is_finite() && *v > 0.0)
-                .unwrap_or(3.0);
-            let mh = node
-                .attr("markerHeight")
-                .and_then(|v| v.trim().parse::<f64>().ok())
-                .filter(|v| v.is_finite() && *v > 0.0)
-                .unwrap_or(3.0);
-            let orient = node.attr("orient").unwrap_or("0").trim().to_owned();
-            let user_space = node
-                .attr("markerUnits")
-                .is_some_and(|v| v.eq_ignore_ascii_case("userSpaceOnUse"));
-            let children = self.element_children(node_id);
-            (
-                is_marker, vb, ref_x, ref_y, mw, mh, orient, user_space, children,
-            )
-        };
-        if !is_marker {
+        let Some(node) = self.nodes.get(node_id).filter(|n| n.tag == "marker") else {
             return Ok(());
-        }
+        };
+        let view_box = node.view_box();
+        let number = |name| {
+            node.attr(name)
+                .and_then(|v| v.trim().parse::<f64>().ok())
+                .filter(|v| v.is_finite())
+        };
+        let ref_x = number("refX").unwrap_or(0.0);
+        let ref_y = number("refY").unwrap_or(0.0);
+        let size = |name| number(name).filter(|v| *v > 0.0).unwrap_or(3.0);
+        let (mw, mh) = (size("markerWidth"), size("markerHeight"));
+        let orient = node.attr("orient").unwrap_or("0").trim();
         let rot = if orient.eq_ignore_ascii_case("auto") {
             angle
         } else if orient.eq_ignore_ascii_case("auto-start-reverse") {
@@ -245,6 +157,9 @@ impl SvgParser<'_> {
         } else {
             orient.parse::<f64>().unwrap_or(0.0).to_radians()
         };
+        let user_space = node
+            .attr("markerUnits")
+            .is_some_and(|v| v.eq_ignore_ascii_case("userSpaceOnUse"));
         let unit_scale = if user_space { 1.0 } else { stroke_width };
         let (sx, sy) = match view_box {
             Some([_, _, vw, vh]) if vw > 0.0 && vh > 0.0 => {
@@ -259,13 +174,10 @@ impl SvgParser<'_> {
             .multiply(Transform::translate(-ref_x, -ref_y));
 
         let marker_style = StyleState {
-            stroke_width: 1.0,
-            stroke_dasharray: Vec::new(),
-            stroke_dashoffset: 0.0,
             clip: parent_style.clip.clone(),
             ..StyleState::default()
         };
-        for cid in children {
+        for cid in self.element_children(node_id) {
             self.visit_element(cid, &marker_style, marker_xform, depth + 1, false, items)?;
         }
         Ok(())

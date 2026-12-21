@@ -238,7 +238,7 @@ fn reply(content_type: &'static str, body: Vec<u8>, scope: &Scope) -> Outcome {
 /// restricted limits with the server byte limits, the request deadline and
 /// the cancel token of the job.
 fn context(scope: &Scope, mode: CompatMode) -> Context {
-    let mut context = Context::new(Box::new(PureHost::sandboxed()));
+    let mut context = Context::new(PureHost::sandboxed().boxed());
     context.set_conversion_limits(conversion_limits(
         scope.limits.max_body_bytes,
         scope.limits.max_response_bytes,
@@ -696,7 +696,7 @@ impl DiffRequest {
             Ok(())
         };
         for (key, value) in entries {
-            match key {
+            weavon_ast::match_name! { key,
                 "old" => {
                     if old.is_some() {
                         return Err(invalid("duplicate field `old`"));
@@ -712,7 +712,7 @@ impl DiffRequest {
                             })?
                             .to_owned(),
                     );
-                }
+                },
                 "new" => {
                     if new.is_some() {
                         return Err(invalid("duplicate field `new`"));
@@ -728,7 +728,7 @@ impl DiffRequest {
                             })?
                             .to_owned(),
                     );
-                }
+                },
                 "old_from" => set_opt(&mut old_from, key, value)?,
                 "new_from" => set_opt(&mut new_from, key, value)?,
                 "to" => set_opt(&mut to, key, value)?,
@@ -861,6 +861,11 @@ fn chunk(request: &Request, query: &str, scope: &Scope) -> Outcome {
         overlap_tokens: query.number("overlap", 64, 0)?,
         ..ChunkOptions::default()
     };
+    if query.get("overlap").is_some() && options.overlap_tokens >= options.max_tokens {
+        return Err(Failure::bad(
+            "The query parameter 'overlap' must be less than 'max_tokens'.",
+        ));
+    }
     let clean = query.flag("clean")?;
     let base_url = query.get("base_url").filter(|base| !base.is_empty());
     let from = query.get("from").filter(|from| !from.is_empty());

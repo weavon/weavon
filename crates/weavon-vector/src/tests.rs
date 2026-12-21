@@ -4,11 +4,12 @@ use flate2::read::ZlibDecoder;
 
 use crate::{
     Color, Fill, FillRule, GlyphOutliner, GradientStop, GradientUnits, Item, LineCap, LineJoin,
-    LinearGradient, Paint, PathSeg, PdfExtGState, PdfTextEmitter, Rgba8, Scene, SpreadMethod,
-    Stroke, SvgLimits, TextAnchor, TextItem, Transform, VectorError, emit_pdf,
-    emit_pdf_with_gstates, emit_pdf_with_gstates_bounded, encode_png, parse_svg, render,
-    svg_to_png, svg_to_png_with_outliner,
+    LinearGradient, MAX_PDF_OPS_BYTES, Paint, PathSeg, PdfExtGState, PdfTextEmitter, Rgba8, Scene,
+    SpreadMethod, Stroke, SvgLimits, TextAnchor, TextItem, Transform, VectorError, emit_pdf,
+    emit_pdf_with_resources, encode_png, parse_svg, render, svg_to_png, svg_to_png_with_outliner,
 };
+
+mod pattern;
 
 fn decode_and_verify_png(png: &[u8]) -> (u32, u32, Vec<u8>) {
     assert!(png.len() >= 8 + 25 + 12 + 12, "PNG too short");
@@ -370,6 +371,18 @@ fn reused_gradient_resolves_percentages_in_each_viewport() {
 }
 
 #[test]
+fn a_zero_length_arc_ends_the_curve_that_a_smooth_command_continues() {
+    let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20">
+  <path d="M0 10 Q5 0 10 10 A5 5 0 0 1 10 10 T20 10"/>
+</svg>"##;
+    let (scene, _) = parse_svg(svg, &SvgLimits::default()).unwrap();
+    let Some(Item::Path { segs, .. }) = scene.items.first() else {
+        panic!("expected a path");
+    };
+    assert_eq!(segs.last(), Some(&PathSeg::QuadTo(10.0, 10.0, 20.0, 10.0)));
+}
+
+#[test]
 fn gradients_clip_paths_styles_and_transforms_render_accurately() {
     let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
   <style>
@@ -502,25 +515,18 @@ fn unsupported_features_are_recorded_without_failing() {
   </defs>
   <foreignObject x="0" y="0" width="20" height="20"><div/></foreignObject>
   <image href="https://example.com/photo.png" width="20" height="20"/>
-  <rect x="10" y="10" width="40" height="40" filter="url(#f)" mask="url(#m)" fill="url(#p) #00cc44"/>
+  <rect x="10" y="10" width="40" height="40" filter="url(#f)" mask="url(#m)" fill="url(#missing) #00cc44"/>
 </svg>"##;
 
     let (scene, unsupported) = parse_svg(svg, &SvgLimits::default()).unwrap();
     let names: Vec<&str> = unsupported.iter().map(|u| u.feature.as_str()).collect();
-    for expected in [
-        "@font-face",
-        "filter",
-        "mask",
-        "pattern",
-        "foreignObject",
-        "image",
-    ] {
+    for expected in ["@font-face", "filter", "mask", "foreignObject", "image"] {
         assert!(
             names.contains(&expected),
             "missing unsupported feature {expected}: {names:?}"
         );
     }
-    // Fallback color `#00cc44` after `url(#p)` still renders cleanly!
+    // The fallback color `#00cc44` after `url(#missing)` still renders.
     let img = render(&scene, 1.0, &SvgLimits::default(), None).unwrap();
     assert_eq!(img.pixel(30, 30), Some([0x00, 0xcc, 0x44, 255]));
 }
@@ -745,21 +751,22 @@ fn pdf_form_budget_rejects_incomplete_output() {
     let (scene, _) = parse_svg(svg, &SvgLimits::default()).unwrap();
     let mut complete = String::new();
     assert_eq!(
-        emit_pdf_with_gstates_bounded(&scene, &mut complete, None, 1024)
+        emit_pdf_with_resources(&scene, &mut complete, None, 1024)
             .unwrap()
+            .gstates
             .len(),
         1
     );
     for budget in [44, complete.len() - 1] {
         let mut existing = String::from("q Q\n");
         assert_eq!(
-            emit_pdf_with_gstates_bounded(&scene, &mut existing, None, budget),
+            emit_pdf_with_resources(&scene, &mut existing, None, budget).map(|_| ()),
             Err(VectorError::LimitExceeded("max_pdf_ops_bytes"))
         );
         assert_eq!(existing, "q Q\n");
     }
     let mut exact = String::new();
-    emit_pdf_with_gstates_bounded(&scene, &mut exact, None, complete.len()).unwrap();
+    emit_pdf_with_resources(&scene, &mut exact, None, complete.len()).unwrap();
     assert_eq!(exact, complete);
 }
 
@@ -1284,7 +1291,7 @@ fn pdf_emitter_union_clip_finite_nums_singular_cm_and_extgstate() {
         "PDF emitted singular cm: {extreme_pdf}"
     );
 
-    // 4. `emit_pdf_with_gstates` emits `/GSn gs` for non-opaque alpha while `emit_pdf` stays compatible.
+    // 4. `emit_pdf_with_resources` emits `/GSn gs` for non-opaque alpha while `emit_pdf` stays compatible.
     let alpha_svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="40">
   <rect x="0" y="0" width="20" height="20" fill="#ff0000" fill-opacity="0.5"/>
   <rect x="25" y="0" width="20" height="20" fill="#00ff00" fill-opacity="0.5"/>
@@ -1301,9 +1308,10 @@ fn pdf_emitter_union_clip_finite_nums_singular_cm_and_extgstate() {
     );
 
     let mut gs_pdf = String::new();
-    let gstates = emit_pdf_with_gstates(&alpha_scene, &mut gs_pdf, None).unwrap();
+    let resources =
+        emit_pdf_with_resources(&alpha_scene, &mut gs_pdf, None, MAX_PDF_OPS_BYTES).unwrap();
     assert_eq!(
-        gstates,
+        resources.gstates,
         vec![
             PdfExtGState {
                 name: "GS1".to_owned(),

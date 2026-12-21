@@ -81,6 +81,8 @@ impl FilterApiVersion {
 pub struct NativeSettings {
     /// The conversion mode.
     pub mode: CompatMode,
+    /// Output selected by `--json` or `--error-format=json`.
+    pub json: crate::JsonMode,
     /// True when `--compat` or `WEAVON_COMPAT` was explicitly provided.
     pub compat_explicit: bool,
     /// `--help-all`: print full native and Pandoc option tables.
@@ -185,6 +187,10 @@ pub struct NativeSettings {
     pub pdf_watermark: Option<String>,
     /// `--pdf-bates=SPEC` stamps sequential Bates numbers (e.g. `CASE-000001`) on every page.
     pub pdf_bates: Option<String>,
+    /// Mark layout findings on PNG output.
+    pub overlay: bool,
+    /// Tile the pages in a single PNG file.
+    pub contact_sheet: bool,
     /// `--pdf-check[=pdfa-2u|pdfa-2b|pdfua-1|all]` runs built-in PDF compliance checks.
     pub pdf_check: Option<PdfCheckTarget>,
     /// True when `--pdf-check=<STANDARD>` was passed explicitly (rather than bare `--pdf-check`).
@@ -224,6 +230,14 @@ impl NativeSettings {
             .as_ref()
             .is_none_or(|trusted| trusted.names(setting))
     }
+}
+
+pub(crate) fn password_env(name: &str) -> Result<String> {
+    std::env::var(name).map_err(|_| {
+        crate::opt_err_fmt(format_args!(
+            "The environment variable '{name}' of --password-env is not set."
+        ))
+    })
 }
 
 /// Parses the value of `--filter-api`.
@@ -300,31 +314,29 @@ pub fn resolve_mode_with_origin(
     env_value: Option<&str>,
     program: &str,
 ) -> Result<(CompatMode, Vec<String>, bool)> {
-    let mut rest = Vec::with_capacity(args.len());
+    let mut rest = args.to_vec();
     let mut explicit = None;
-    let mut iter = args.iter();
-    while let Some(arg) = iter.next() {
-        if arg == "--" {
-            rest.push(arg.clone());
-            rest.extend(iter.by_ref().cloned());
-            break;
-        }
-        if arg.strip_prefix("--") == Some(SECRET) {
-            rest.push(arg.clone());
-            rest.extend(iter.next().cloned());
-            continue;
-        }
+    crate::opts::take_options(&mut rest, &["--compat"], |arg, words| {
         let value = if let Some(value) = arg.strip_prefix("--compat=") {
             value.to_owned()
         } else if arg == "--compat" {
-            iter.next()
-                .cloned()
+            words
+                .next()
                 .ok_or_else(|| crate::opt_err("option `--compat' requires an argument MODE"))?
         } else {
-            rest.push(arg.clone());
-            continue;
+            return Ok(false);
         };
         explicit = Some(parse_mode(&value, "--compat")?);
+        Ok(true)
+    })?;
+    if explicit.is_some()
+        && rest.first().is_some_and(|command| command == "check")
+        && rest
+            .iter()
+            .take_while(|arg| *arg != "--")
+            .any(|arg| arg == "--evidence" || arg.starts_with("--evidence="))
+    {
+        return Err(crate::opt_err("Cannot combine --evidence with --compat."));
     }
     let env_non_empty = env_value.filter(|value| !value.is_empty());
     let from_explicit = explicit.is_some() || env_non_empty.is_some();
@@ -450,11 +462,7 @@ pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> Result<()> {
             let password = if action.name == "password" {
                 value
             } else {
-                std::env::var(&value).map_err(|_| {
-                    crate::opt_err_fmt(format_args!(
-                        "The environment variable '{value}' of --password-env is not set."
-                    ))
-                })?
+                password_env(&value)?
             };
             native.password = Some(PasswordOption {
                 option: action.name,
@@ -527,6 +535,8 @@ pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> Result<()> {
             }
             native.pdf_bates = Some(value.trim().to_owned());
         },
+        "overlay" => native.overlay = true,
+        "contact-sheet" => native.contact_sheet = true,
         "pdf-check" => {
             let (standard, explicit) = match action.value.as_deref() {
                 None => (
@@ -869,6 +879,31 @@ mod tests {
         let (mode, rest) = resolve_mode(&args(&["--", "--compat=native"]), None, "pandoc").unwrap();
         assert_eq!(mode, CompatMode::Pandoc3_14);
         assert_eq!(rest, args(&["--", "--compat=native"]));
+    }
+
+    #[test]
+    fn a_compat_word_that_is_the_value_of_an_option_stays() {
+        for (program, list) in [
+            ("weavon", &["-M", "--compat=x", "a.md"][..]),
+            ("weavon", &["a.md", "--title-prefix", "--compat", "b.md"]),
+            ("weavon", &["extract", "--format", "--compat=x", "a.md"]),
+            ("weavon", &["diff", "--to", "--compat=x", "a.md", "b.md"]),
+            ("pandoc", &["-sM", "--compat=native", "a.md"]),
+        ] {
+            let (mode, rest, explicit) =
+                resolve_mode_with_origin(&args(list), None, program).unwrap();
+            assert_eq!(mode, CompatMode::for_program_name(program), "{list:?}");
+            assert_eq!(rest, args(list));
+            assert!(!explicit, "{list:?}");
+        }
+        let (mode, rest) = resolve_mode(
+            &args(&["-M", "--compat=x", "-s", "--compat=pandoc", "a.md"]),
+            None,
+            "weavon",
+        )
+        .unwrap();
+        assert_eq!(mode, CompatMode::Pandoc3_14);
+        assert_eq!(rest, args(&["-M", "--compat=x", "-s", "a.md"]));
     }
 
     #[test]

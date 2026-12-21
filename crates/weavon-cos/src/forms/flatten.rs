@@ -2,12 +2,14 @@ use std::collections::BTreeSet;
 
 use crate::content;
 use crate::error::{CosError, Result};
+use crate::forms::appearance::Fallback;
 use crate::forms::fill::{refresh, update};
 use crate::forms::{FieldKind, FieldTree, TerminalField, has_signature};
 use crate::geometry::{Bounds, Matrix};
 use crate::object::{Dict, Name, ObjRef, Object};
 use crate::overlay::{Node, Overlay};
 use crate::page_edit::PageEdit;
+use crate::sort::insert_all;
 
 /// Bits of the `/F` entry of an annotation (ISO 32000-1, Table 165).
 const HIDDEN: i64 = 1 << 1;
@@ -18,6 +20,7 @@ pub(crate) fn flatten(
     tree: &FieldTree,
     signatures: bool,
     drawn: &BTreeSet<ObjRef>,
+    fallback: &mut Fallback<'_>,
 ) -> Result<()> {
     if !signatures && has_signature(overlay, Some(tree))? {
         return Err(CosError::Invalid(
@@ -31,14 +34,14 @@ pub(crate) fn flatten(
             && !drawn.contains(&field.r)
             && (regenerate || !has_appearances(overlay, field)?)
         {
-            refresh(overlay, tree, field)?;
+            refresh(overlay, tree, field, fallback)?;
         }
     }
-    let widgets: BTreeSet<ObjRef> = tree
-        .fields
-        .iter()
-        .flat_map(|field| field.widgets.iter().copied())
-        .collect();
+    let widgets: BTreeSet<ObjRef> = insert_all(
+        tree.fields
+            .iter()
+            .flat_map(|field| field.widgets.iter().copied()),
+    );
     let resources = tree.form.get(b"DR").cloned();
     for page in overlay.doc().pages()? {
         overlay.limits().check()?;
@@ -135,7 +138,7 @@ fn burn(
             rect.height() / shown.height(),
         ))
         .then(Matrix::translate(rect.x0, rect.y0));
-    if !fit.is_finite() {
+    if !fit.has_pdf_form() {
         return Ok(());
     }
     if !stream.dict.has_name(b"Subtype", b"Form") || stream.dict.get(b"Resources").is_none() {

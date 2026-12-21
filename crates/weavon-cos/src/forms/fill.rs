@@ -3,11 +3,13 @@ use std::io::Write;
 
 use crate::doc::CosDoc;
 use crate::error::{CosError, Result};
-use crate::forms::appearance::{Shown, check_appearances, text_appearance};
+use crate::forms::appearance::{Fallback, Shown, check_appearances, text_appearance};
 use crate::forms::{FieldKind, FieldTree, TerminalField, choice_options, flatten, on_state};
 use crate::geometry::Bounds;
 use crate::object::{Dict, Name, ObjRef, Object};
 use crate::overlay::{Node, Overlay};
+use crate::sort::sorted_by;
+use crate::stamp_font::EmbeddedFont;
 use crate::text::{self, text_string};
 
 /// A value that [`fill_form`] sets on a field.
@@ -27,8 +29,8 @@ pub enum FillValue {
     SelectMany(Vec<String>),
 }
 
-/// How [`fill_form`] treats the form after the new values.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// How [`fill_form`] draws the new values and treats the form after them.
+#[derive(Debug, Clone, Default, PartialEq)]
 #[non_exhaustive]
 pub struct FillOptions {
     /// Draws the appearance of each widget into the content of its page,
@@ -39,6 +41,10 @@ pub struct FillOptions {
     /// document and a document with usage rights, because the new page
     /// content breaks the signature.
     pub flatten_signatures: bool,
+    /// The font of a value that neither the font of the field nor
+    /// Helvetica in WinAnsiEncoding can show, such as CJK text. It goes
+    /// into the file only when a value needs it.
+    pub font: Option<EmbeddedFont>,
 }
 
 impl FillOptions {
@@ -46,8 +52,15 @@ impl FillOptions {
     pub fn flatten() -> Self {
         FillOptions {
             flatten: true,
-            flatten_signatures: false,
+            ..FillOptions::default()
         }
+    }
+
+    /// Returns the options with `font` for a value that the font of its
+    /// field cannot show.
+    pub fn with_font(mut self, font: EmbeddedFont) -> Self {
+        self.font = Some(font);
+        self
     }
 }
 
@@ -69,7 +82,9 @@ const RADIOS_IN_UNISON: u32 = 26;
 /// `address.city`.
 ///
 /// A text field gets a new normal appearance in the font of its `/DA`, so
-/// a viewer shows the value without `/NeedAppearances`. A check box and a
+/// a viewer shows the value without `/NeedAppearances`. A value that the
+/// font cannot encode shows in Helvetica in WinAnsiEncoding, or else in
+/// [`FillOptions::font`]. A check box and a
 /// radio group get the new `/V` and the `/AS` of each widget. A password
 /// field takes a value only with [`FillOptions::flatten`], because its
 /// text must not go into the file (ISO 32000-1, Table 228). The page then
@@ -82,7 +97,8 @@ const RADIOS_IN_UNISON: u32 = 26;
 /// read-only, or when a field cannot take its value, such as a
 /// selection that is not an option, a password with no flatten, `Off` for
 /// a radio group that keeps one button on, or an on state that two radio
-/// buttons share when they do not turn on in unison.
+/// buttons share when they do not turn on in unison, or a value with a
+/// character that no font of the fill can show.
 /// [`CosError::Invalid`] for a flatten of a form with a signature, of a
 /// certified document or of a document with usage rights, without
 /// [`FillOptions::flatten_signatures`]. The errors of [`list_form_fields`]
@@ -97,6 +113,7 @@ pub fn fill_form(
 ) -> Result<()> {
     let mut overlay = Overlay::new(doc);
     let tree = FieldTree::read(&overlay)?;
+    let mut fallback = Fallback::new(options.font.as_ref());
     let mut named = BTreeSet::new();
     let mut drawn = BTreeSet::new();
     for (name, value) in values {
@@ -117,18 +134,30 @@ pub fn fill_form(
         if field.flag(READ_ONLY) {
             return Err(refuse("the field is read-only"));
         }
-        fill_field(&mut overlay, tree, field, value, options.flatten).map_err(
-            |error| match error {
-                CosError::Invalid(reason) => refuse(reason),
-                error => error,
-            },
-        )?;
+        fill_field(
+            &mut overlay,
+            tree,
+            field,
+            value,
+            options.flatten,
+            &mut fallback,
+        )
+        .map_err(|error| match error {
+            CosError::Invalid(reason) => refuse(reason),
+            error => error,
+        })?;
         drawn.insert(field.r);
     }
     if options.flatten
         && let Some(tree) = FieldTree::read(&overlay)?
     {
-        flatten::flatten(&mut overlay, &tree, options.flatten_signatures, &drawn)?;
+        flatten::flatten(
+            &mut overlay,
+            &tree,
+            options.flatten_signatures,
+            &drawn,
+            &mut fallback,
+        )?;
     }
     overlay.write_update(out)
 }
@@ -139,6 +168,7 @@ fn fill_field(
     field: &TerminalField,
     value: &FillValue,
     flatten: bool,
+    fallback: &mut Fallback<'_>,
 ) -> Result<()> {
     match (field.kind, value) {
         (FieldKind::Text, FillValue::Text(text)) => {
@@ -154,12 +184,12 @@ fn fill_field(
                         "a password field takes a value only with a flatten",
                     ));
                 }
-                return draw(overlay, tree, field, std::slice::from_ref(text));
+                return draw(overlay, tree, field, std::slice::from_ref(text), fallback);
             }
             update(overlay, field.r, |dict| {
                 dict.insert("V", Object::String(text_string(text)));
             })?;
-            refresh(overlay, tree, field)
+            refresh(overlay, tree, field, fallback)
         }
         (FieldKind::Checkbox | FieldKind::Radio, FillValue::Checked(false)) => {
             set_state(overlay, field, None)
@@ -190,15 +220,15 @@ fn fill_field(
                 dict.insert("V", Object::String(text_string(text)));
                 dict.remove(b"I");
             })?;
-            refresh(overlay, tree, field)
+            refresh(overlay, tree, field, fallback)
         }
         (FieldKind::Choice, FillValue::Select(choice)) => {
-            select(overlay, tree, field, std::slice::from_ref(choice))
+            select(overlay, tree, field, std::slice::from_ref(choice), fallback)
         }
         (FieldKind::Choice, FillValue::SelectMany(choices))
             if field.flag(MULTI_SELECT) || choices.len() < 2 =>
         {
-            select(overlay, tree, field, choices)
+            select(overlay, tree, field, choices, fallback)
         }
         (FieldKind::Choice, FillValue::SelectMany(_)) => {
             Err(CosError::Invalid("the list box takes one selection"))
@@ -285,6 +315,7 @@ fn select(
     tree: &FieldTree,
     field: &TerminalField,
     choices: &[String],
+    fallback: &mut Fallback<'_>,
 ) -> Result<()> {
     let options = choice_options(overlay, field)?;
     let mut indices = Vec::with_capacity(choices.len());
@@ -306,7 +337,7 @@ fn select(
             }
         }
     }
-    indices.sort_unstable();
+    let mut indices = sorted_by(indices, Ord::cmp);
     indices.dedup();
     let value = match exports.as_slice() {
         [] => Object::Null,
@@ -332,13 +363,14 @@ fn select(
             dict.insert("I", Object::Array(items));
         }
     })?;
-    refresh(overlay, tree, field)
+    refresh(overlay, tree, field, fallback)
 }
 
 pub(crate) fn refresh(
     overlay: &mut Overlay<'_, '_>,
     tree: &FieldTree,
     field: &TerminalField,
+    fallback: &mut Fallback<'_>,
 ) -> Result<()> {
     let own = overlay
         .dict(Some(&Object::Ref(field.r)))?
@@ -355,7 +387,7 @@ pub(crate) fn refresh(
             .collect(),
         _ => Vec::new(),
     };
-    draw(overlay, tree, field, &texts)
+    draw(overlay, tree, field, &texts, fallback)
 }
 
 fn draw(
@@ -363,10 +395,11 @@ fn draw(
     tree: &FieldTree,
     field: &TerminalField,
     texts: &[String],
+    fallback: &mut Fallback<'_>,
 ) -> Result<()> {
     let shown = match field.kind {
         FieldKind::Text => {
-            let mut text = texts.concat();
+            let mut text = texts.concat().replace("\r\n", "\n").replace('\r', "\n");
             if field.flag(PASSWORD) {
                 text = "*".repeat(text.chars().count());
             }
@@ -423,7 +456,7 @@ fn draw(
         let dict = overlay
             .dict(Some(&Object::Ref(widget)))?
             .unwrap_or_default();
-        let stream = text_appearance(overlay, tree, field, &dict, &shown)?;
+        let stream = text_appearance(overlay, tree, field, &dict, &shown, fallback)?;
         let normal = overlay.add(Node::Stream(stream))?;
         let mut appearances = Dict::new();
         appearances.insert("N", Object::Ref(normal));

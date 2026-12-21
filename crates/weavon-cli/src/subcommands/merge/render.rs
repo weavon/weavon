@@ -100,7 +100,7 @@ pub(super) fn render_rows(
                             if !keep_going {
                                 stop.store(true, Ordering::Relaxed);
                             }
-                            plan.result(0, Some(err.to_string()))
+                            plan.result(0, Some(err.into()))
                         }
                     }
                 }
@@ -265,7 +265,7 @@ pub(super) fn make_worker_context(
     cache: &Arc<BatchCache>,
 ) -> Context {
     let mut ctx = if sandbox {
-        Context::new(Box::new(PureHost::sandboxed()))
+        Context::new(PureHost::sandboxed().boxed())
     } else {
         let guarded = GuardedNativeHost::for_mode(CompatMode::Native, offline, &[]);
         let host = CachedHost::new(guarded, Arc::clone(cache));

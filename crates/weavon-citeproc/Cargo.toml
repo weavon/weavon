@@ -14,7 +14,6 @@ exclude = ["tests/", "tools/"]
 weavon-ast = { workspace = true }
 weavon-core = { workspace = true }
 weavon-data = { workspace = true }
-flate2 = { workspace = true }
 
 [build-dependencies]
 weavon-buildutil.workspace = true

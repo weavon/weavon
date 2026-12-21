@@ -1,8 +1,9 @@
 //! Layout and SVG drawing of state diagrams.
 
 use super::{NodeKind, NoteSide, StateDiagram, StateScope};
+use crate::diagrams::budget::Budget;
 use crate::diagrams::graph::{
-    BoxLayout, Direction, EdgeLabel, compute_layout, rect_boundary, self_loop_points,
+    BoxLayout, Direction, EdgeLabel, Endpoint, compute_layout, rect_boundary, self_loop_points,
 };
 use crate::diagrams::svg::{
     Anchor, FONT_SIZE, LINE_HEIGHT, Marker, Stroke, Svg, label_lines, label_size, text_width,
@@ -29,6 +30,7 @@ pub(super) fn compute_scope_layout(
     diagram: &StateDiagram,
     scope_idx: usize,
     children: &[Option<ScopeLayout>],
+    budget: &Budget,
 ) -> crate::StrResult<ScopeLayout> {
     let Some(scope) = diagram.scopes.get(scope_idx) else {
         return Err("missing state scope".into());
@@ -51,12 +53,21 @@ pub(super) fn compute_scope_layout(
     // Each region has a layout of its own. A transition between two regions
     // is a straight line.
     for region in scope.regions() {
-        let (inside, pairs): (Vec<usize>, Vec<(usize, usize)>) = scope
+        budget.step()?;
+        let (inside, pairs): (Vec<usize>, Vec<(Endpoint, Endpoint)>) = scope
             .edges
             .iter()
             .enumerate()
             .filter(|(_, e)| region.contains(&e.from) && region.contains(&e.to))
-            .map(|(i, e)| (i, (e.from - region.start, e.to - region.start)))
+            .map(|(i, e)| {
+                (
+                    i,
+                    (
+                        Endpoint::Node(e.from - region.start),
+                        Endpoint::Node(e.to - region.start),
+                    ),
+                )
+            })
             .unzip();
         let part = compute_layout(
             scope.direction,
@@ -65,6 +76,7 @@ pub(super) fn compute_scope_layout(
             &[],
             has_labels,
             diagram.limits,
+            budget,
         )?;
         let extent = part
             .edge_middle
@@ -173,6 +185,10 @@ fn measure_node(node: &NodeKind, children: &[Option<ScopeLayout>]) -> (f64, f64)
     }
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the recursion passes one drawing state as separate parts"
+)]
 pub(super) fn draw_scope(
     diagram: &StateDiagram,
     scope_idx: usize,
@@ -181,13 +197,14 @@ pub(super) fn draw_scope(
     svg: &mut Svg,
     edge_labels: &mut Vec<EdgeLabel>,
     node_boxes: &mut Vec<(f64, f64, f64, f64)>,
-) {
+    budget: &Budget,
+) -> crate::StrResult<()> {
     let theme = svg.theme();
     let (Some(sl), Some(scope)) = (
         layouts.get(scope_idx).and_then(Option::as_ref),
         diagram.scopes.get(scope_idx),
     ) else {
-        return;
+        return Ok(());
     };
     let shift = |(x, y): (f64, f64)| (x + offset.0, y + offset.1);
 
@@ -198,6 +215,7 @@ pub(super) fn draw_scope(
         .zip(&sl.layout.node_center)
         .zip(&sl.sizes)
     {
+        budget.step()?;
         let (cx, cy) = shift(center);
         let left = cx - w / 2.0;
         let top = cy - h / 2.0;
@@ -295,7 +313,8 @@ pub(super) fn draw_scope(
                         svg,
                         edge_labels,
                         node_boxes,
-                    );
+                        budget,
+                    )?;
                 }
             }
         }
@@ -303,6 +322,7 @@ pub(super) fn draw_scope(
 
     // Draw transitions in this scope.
     for (edge, edge_mid) in scope.edges.iter().zip(&sl.layout.edge_middle) {
+        budget.step()?;
         let (Some(&fc), Some(&tc), Some(&fs), Some(&ts), Some(fn_node), Some(tn_node)) = (
             sl.layout.node_center.get(edge.from),
             sl.layout.node_center.get(edge.to),
@@ -336,6 +356,7 @@ pub(super) fn draw_scope(
     }
 
     draw_notes(scope, sl, offset, svg);
+    Ok(())
 }
 
 fn draw_notes(scope: &StateScope, sl: &ScopeLayout, offset: (f64, f64), svg: &mut Svg) {

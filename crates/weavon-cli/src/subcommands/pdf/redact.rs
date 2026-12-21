@@ -7,8 +7,9 @@ use weavon_cos::{
 };
 
 use super::MAX_BYTES;
-use super::edit::{failed, limits, read};
+use super::edit::{failed, limits};
 use super::flags::{Flags, usage};
+use crate::subcommands::publish::read;
 
 pub(super) fn targets(flags: &Flags<'_>) -> Result<Vec<RedactTarget>> {
     let mut targets: Vec<RedactTarget> = flags

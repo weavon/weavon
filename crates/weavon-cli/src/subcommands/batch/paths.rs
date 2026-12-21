@@ -2,6 +2,9 @@
 
 use super::*;
 use crate::CliResult;
+use crate::settings::{VarJson, VarValue};
+use weavon::config::{is_inline_css, names_css_file};
+use weavon::shared::IntoText as _;
 
 static ATOMIC_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -128,6 +131,12 @@ pub(in crate::subcommands) fn ensure_within_root(
     Ok(resolved)
 }
 
+/// Returns `true` for a URL that is not also the path of a local file. The
+/// host opens each value that it cannot fetch as a local path.
+fn is_remote(value: &str) -> bool {
+    is_url_like(value) && !Path::new(value).exists()
+}
+
 /// Validates canonical project-root containment on all book inputs and resource
 /// paths before any file read or write. Returns the canonical paths of all
 /// inputs so `--clean` never removes source files.
@@ -143,124 +152,229 @@ pub(super) fn validate_book_input_paths(
     {
         canonical_inputs.push(real);
     }
+    let mut check = |label: &str, path: &str| -> Result<()> {
+        let path = ensure_within_root(canonical_project_root, Path::new(path), label, path)?;
+        canonical_inputs.push(path);
+        Ok(())
+    };
     for ch in chapters {
-        canonical_inputs.push(ensure_within_root(
-            canonical_project_root,
-            Path::new(ch),
-            "chapter",
-            ch,
-        )?);
+        check("chapter", ch)?;
     }
     for bib in &config.bibliography {
-        if !is_url_like(bib) {
-            canonical_inputs.push(ensure_within_root(
-                canonical_project_root,
-                Path::new(bib),
-                "bibliography",
-                bib,
-            )?);
+        if !is_remote(bib) {
+            check("bibliography", bib)?;
         }
     }
     if let Some(csl) = &config.csl
-        && !is_url_like(csl)
+        && !is_remote(csl)
     {
-        canonical_inputs.push(ensure_within_root(
-            canonical_project_root,
-            Path::new(csl),
-            "csl",
-            csl,
-        )?);
+        check("csl", csl)?;
     }
-    if let Some(tpl) = &config.template {
-        canonical_inputs.push(ensure_within_root(
-            canonical_project_root,
-            Path::new(tpl),
-            "template",
-            tpl,
-        )?);
-    }
-    if let Some(ref_doc) = &config.reference_doc {
-        canonical_inputs.push(ensure_within_root(
-            canonical_project_root,
-            Path::new(ref_doc),
-            "reference-doc",
-            ref_doc,
-        )?);
-    }
-    for css in &config.css {
-        if !css.contains('{') && !is_url_like(css) {
-            canonical_inputs.push(ensure_within_root(
-                canonical_project_root,
-                Path::new(css),
-                "css",
-                css,
-            )?);
-        }
-    }
-    for syntax_def in &config.syntax_definitions {
-        canonical_inputs.push(ensure_within_root(
-            canonical_project_root,
-            Path::new(syntax_def),
-            "syntax-definitions",
-            syntax_def,
-        )?);
-    }
-    for (src_label, value) in [
+    for (src_label, css) in [
         ("metadata.pdf-css", config.metadata.get("pdf-css")),
         ("variables.pdf-css", config.variables.get("pdf-css")),
     ] {
-        if let Some(css) = value {
-            let trimmed = css.trim();
-            if !trimmed.contains('{') && trimmed.to_ascii_lowercase().ends_with(".css") {
-                canonical_inputs.push(ensure_within_root(
-                    canonical_project_root,
-                    Path::new(trimmed),
-                    src_label,
-                    trimmed,
-                )?);
+        if let Some(css) = css
+            && names_css_file(css)
+        {
+            check(src_label, css.trim())?;
+        }
+    }
+    let mut check_files = |prefix: &str,
+                           template: &Option<String>,
+                           reference_doc: &Option<String>,
+                           css: &[String],
+                           syntax_definitions: &[String]|
+     -> Result<()> {
+        let mut check_each = |label: &str, paths: &[String]| -> Result<()> {
+            for path in paths {
+                check(&weavon_data::concat2(prefix, label), path)?;
+            }
+            Ok(())
+        };
+        check_each("template", template.as_slice())?;
+        check_each("reference-doc", reference_doc.as_slice())?;
+        for css in css {
+            if !is_inline_css(css) && !is_remote(css) {
+                check_each("css", std::slice::from_ref(css))?;
             }
         }
+        check_each("syntax-definitions", syntax_definitions)
+    };
+    check_files(
+        "",
+        &config.template,
+        &config.reference_doc,
+        &config.css,
+        &config.syntax_definitions,
+    )?;
+    for target in targets {
+        check_files(
+            &weavon_data::concat3("targets.", &target.format, "."),
+            &target.template,
+            &target.reference_doc,
+            &target.css,
+            &target.syntax_definitions,
+        )?;
     }
     if let Some(out) = &config.output_file {
         ensure_within_root(canonical_project_root, Path::new(out), "output-file", out)?;
     }
-    for target in targets {
-        if let Some(tpl) = &target.template {
-            canonical_inputs.push(ensure_within_root(
-                canonical_project_root,
-                Path::new(tpl),
-                &weavon_data::concat3("targets.", &(target.format), ".template"),
-                tpl,
-            )?);
-        }
-        if let Some(ref_doc) = &target.reference_doc {
-            canonical_inputs.push(ensure_within_root(
-                canonical_project_root,
-                Path::new(ref_doc),
-                &weavon_data::concat3("targets.", &(target.format), ".reference-doc"),
-                ref_doc,
-            )?);
-        }
-        for css in &target.css {
-            if !css.contains('{') && !is_url_like(css) {
-                canonical_inputs.push(ensure_within_root(
-                    canonical_project_root,
-                    Path::new(css),
-                    &weavon_data::concat3("targets.", &(target.format), ".css"),
-                    css,
-                )?);
-            }
-        }
-        for syntax_def in &target.syntax_definitions {
-            canonical_inputs.push(ensure_within_root(
-                canonical_project_root,
-                Path::new(syntax_def),
-                &weavon_data::concat3("targets.", &(target.format), ".syntax-definitions"),
-                syntax_def,
-            )?);
+    Ok(canonical_inputs)
+}
+
+pub(super) fn normalized_css<'a>(
+    meta: &'a mut weavon::ast::Meta,
+    key: &str,
+) -> &'a mut [MetaValue] {
+    let items = match meta.0.get_mut(key) {
+        Some(MetaValue::MetaList(items)) => items.as_mut_slice(),
+        Some(item) => std::slice::from_mut(item),
+        None => &mut [],
+    };
+    for item in &mut *items {
+        // A Windows path in the front matter has raw TeX, for example `\Users`.
+        let css = weavon_pdf::embedded_font_meta_text(item);
+        if stringify_meta(item).trim() != css.trim() {
+            *item = MetaValue::MetaString(css.into_text());
         }
     }
-    Ok(canonical_inputs)
+    items
+}
+
+pub(super) fn metadata_css_key(format: &str) -> Option<&'static str> {
+    match FormatId::from_name(format)? {
+        FormatId::Pdf => Some("pdf-css"),
+        FormatId::Epub | FormatId::Epub2 | FormatId::Epub3 => Some("css"),
+        _ => None,
+    }
+}
+
+pub(super) fn resolve_metadata_css(
+    meta: &mut weavon::ast::Meta,
+    key: &str,
+    project_dir: &str,
+    canonical_project_root: &Path,
+) {
+    let items = normalized_css(meta, key);
+    if resolve_real_path(Path::new("")).is_ok_and(|folder| folder == canonical_project_root) {
+        return;
+    }
+    for item in items {
+        let css = stringify_meta(item);
+        let css = css.trim();
+        if css.is_empty() || is_url_like(css) || key != "css" && !names_css_file(css) {
+            continue;
+        }
+        let path = Path::new(project_dir).join(css);
+        let only_in_current_folder = !path.exists() && Path::new(css).exists();
+        if !only_in_current_folder {
+            *item = MetaValue::MetaString(path.to_string_lossy().into_owned().into_text());
+        }
+    }
+}
+
+pub(super) fn check_metadata_css(
+    meta: &mut weavon::ast::Meta,
+    key: &str,
+    resource_path: &[weavon::ast::Text],
+    project_root: &Path,
+    asset_roots: &[PathBuf],
+) -> Result<()> {
+    for item in normalized_css(meta, key) {
+        let css = stringify_meta(item);
+        let css = css.trim();
+        if key != "css" && !names_css_file(css) {
+            continue;
+        }
+        for path in local_candidates(css, resource_path) {
+            if let Ok(real) = path.canonicalize()
+                && !asset_roots.iter().any(|root| real.starts_with(root))
+            {
+                ensure_within_root(project_root, &path, key, css)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn local_candidates(name: &str, resource_path: &[weavon::ast::Text]) -> Vec<PathBuf> {
+    let local = |url| weavon::local_resource(url, CompatMode::Native);
+    let (whole, part) = (local(name), local(split_url_suffix(name).0));
+    let names = [
+        name,
+        whole.path().unwrap_or(name),
+        part.path().unwrap_or(name),
+    ];
+    let mut paths: Vec<PathBuf> = names.iter().map(PathBuf::from).collect();
+    for folder in resource_path {
+        for name in names {
+            paths.push(Path::new(&**folder).join(name));
+        }
+    }
+    paths
+}
+
+/// Permits the files in `roots` and in the data folders, and the files that
+/// `--css`, `--reference-doc`, the EPUB options, `-M` and `-V` name.
+pub(super) fn writer_read_policy(
+    settings: &Settings,
+    roots: &[&Path],
+    context: &Context,
+) -> weavon::CapabilityPolicy {
+    let state = &context.state;
+    let mut policy = weavon::CapabilityPolicy::deny_all();
+    for root in roots {
+        policy.read_roots.push(root.to_string_lossy().into_owned());
+    }
+    for folder in state.user_data_dir.iter().chain(&state.data_dirs) {
+        if !folder.is_empty() {
+            policy.read_roots.push(folder.to_string());
+        }
+    }
+    let mut allow = |name: &str| {
+        for path in local_candidates(name, &state.resource_path) {
+            if path.is_file() {
+                let path = path.to_string_lossy().into_owned();
+                policy.allowed_read_files.insert(path);
+            }
+        }
+    };
+    for name in settings.css.iter().chain(&settings.epub_fonts) {
+        allow(name);
+    }
+    for name in [
+        &settings.reference_doc,
+        &settings.epub_cover_image,
+        &settings.epub_metadata,
+    ] {
+        allow(name.as_deref().unwrap_or_default());
+    }
+    for (_, value) in &settings.metadata {
+        let values = match value {
+            MetaValue::MetaList(items) => items.as_slice(),
+            value => std::slice::from_ref(value),
+        };
+        for value in values {
+            allow(&stringify_meta(value));
+        }
+    }
+    for (_, value) in &settings.variables {
+        let values = match value {
+            VarValue::Text(text) => {
+                allow(text);
+                continue;
+            }
+            VarValue::Json(VarJson::Array(items)) => items.as_slice(),
+            VarValue::Json(value) => std::slice::from_ref(value),
+        };
+        for value in values {
+            if let VarJson::String(text) = value {
+                allow(text);
+            }
+        }
+    }
+    policy
 }
 
 /// Writes `bytes` atomically via a unique sibling temp file and rename so a

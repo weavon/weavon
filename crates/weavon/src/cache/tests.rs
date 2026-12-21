@@ -233,11 +233,11 @@ fn a_folder_is_not_a_cache_key() {
 
 #[cfg(unix)]
 #[test]
-fn a_device_keeps_the_byte_limit_of_the_inner_host() {
+fn a_device_gets_the_refusal_of_the_inner_host() {
     let cache = BatchCache::new();
     let mut host = CachedHost::new(weavon_core::NativeHost, Arc::clone(&cache));
     let error = host.read_file_limited("/dev/zero", 16).unwrap_err();
-    assert_eq!(error.kind(), io::ErrorKind::FileTooLarge);
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
     assert_eq!(cache.stats().entries, 0);
 }
 
@@ -256,6 +256,43 @@ fn relative_paths_use_the_working_directory_of_the_inner_host() {
         assert_eq!(host.read_file_limited("shared.css", 5).unwrap(), b"inner");
     }
     assert_eq!(cache.stats().entries, 1);
+}
+
+#[test]
+fn a_read_policy_confines_each_file_read_but_not_a_font() {
+    let dir = TempDir::new("policy");
+    let outside = dir.file("outside.css", "outside");
+    let font = dir.file("outside.ttf", "font");
+    std::fs::create_dir(dir.0.join("root")).unwrap();
+    let inside = dir.file("root/inside.css", "inside");
+    let named = dir.file("named.css", "named");
+    let policy = weavon_core::CapabilityPolicy::deny_all()
+        .allow_read_root(dir.0.join("root").to_string_lossy())
+        .allow_read_file(&named);
+    let cache = BatchCache::new();
+    let mut host = CachedHost::new(weavon_core::ScopedNativeHost::new(), cache);
+    assert_eq!(host.read_file(&outside).unwrap(), b"outside");
+    let mut host = host.with_read_policy(policy);
+    for (path, text) in [(&inside, "inside"), (&named, "named")] {
+        assert_eq!(host.read_file(path).unwrap(), text.as_bytes());
+        assert!(host.file_exists(path));
+    }
+    for result in [
+        host.read_file(&outside),
+        host.read_file_limited(&outside, 99),
+        host.read_regular_file(&outside, None),
+    ] {
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    }
+    assert!(!host.file_exists(&outside));
+    assert_eq!(host.read_font(&font, 99).unwrap(), b"font");
+
+    let parent = dir.0.to_string_lossy();
+    let made = host.create_temporary_directory(&parent, "made").unwrap();
+    let output = format!("{made}/output.pdf");
+    host.write_file(&output, b"pdf").unwrap();
+    assert_eq!(host.read_file(&output).unwrap(), b"pdf");
+    assert!(host.read_file(&outside).is_err());
 }
 
 #[test]

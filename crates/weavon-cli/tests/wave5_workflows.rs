@@ -425,73 +425,27 @@ fn extract_requires_network_permission() {
 }
 
 #[test]
-fn extract_reads_a_url_with_permission() {
-    use std::io::{BufRead, BufReader, Write};
+fn extract_refuses_a_loopback_page_even_with_permission() {
     use std::net::TcpListener;
-    use std::time::Duration;
 
     let socket = TcpListener::bind("127.0.0.1:0").expect("local test server");
     socket.set_nonblocking(true).expect("nonblocking listener");
-    let url = format!(
-        "http://{}/articles/current",
-        socket.local_addr().expect("server address")
-    );
-    let server = std::thread::spawn(move || {
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        let mut conn = loop {
-            match socket.accept() {
-                Ok((conn, _)) => break conn,
-                Err(error)
-                    if error.kind() == std::io::ErrorKind::WouldBlock
-                        && std::time::Instant::now() < deadline =>
-                {
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                Err(error) => return Err(error),
-            }
-        };
-        // On Windows, the accepted socket keeps the non-blocking mode of the listener.
-        conn.set_nonblocking(false)?;
-        conn.set_read_timeout(Some(Duration::from_secs(5)))?;
-        let mut reader = BufReader::new(&mut conn);
-        let mut line = String::new();
-        while reader.read_line(&mut line)? != 0 && line != "\r\n" {
-            line.clear();
-        }
-        let html = r#"<html><head><title>Page title</title></head><body><main><h1>Web extraction</h1><p>Read the <a href="next">next chapter</a> for another example of this document.</p></main></body></html>"#;
-        write!(
-            conn,
-            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}",
-            html.len()
-        )
-    });
+    let port = socket.local_addr().expect("server address").port();
     let w = Work::new();
-    let output = w.command(&[
-        "extract",
-        &url,
-        "--allow-network",
-        "--main-content",
-        "--format=json",
-        "--timeout=5",
-    ]);
-    server
-        .join()
-        .expect("local server thread")
-        .expect("serve HTML");
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+    for url in [
+        format!("http://127.0.0.1:{port}/articles/current"),
+        format!("http://[::1]:{port}/articles/current"),
+        format!("http://localhost:{port}/articles/current"),
+    ] {
+        let output = w.command(&["extract", &url, "--allow-network", "--timeout=5"]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{url}");
+        assert!(stderr.contains("blocked loopback"), "{url}: {stderr}");
+    }
+    assert_eq!(
+        socket.accept().map_err(|error| error.kind()).err(),
+        Some(std::io::ErrorKind::WouldBlock)
     );
-    let data: Value = from_slice(&output.stdout).expect("URL extraction JSON");
-    assert_eq!(data["format"], "html");
-    assert!(
-        data["markdown"]
-            .as_str()
-            .is_some_and(|s| s.contains("next chapter"))
-    );
-    let next = url.replace("/current", "/next");
-    assert_eq!(data["links"][0]["url"], next);
 }
 
 #[test]

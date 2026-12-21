@@ -22,19 +22,24 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let mut inputs = Vec::new();
     while let Some(arg) = args.next_arg() {
         match arg {
-            Arg::Option(name, value) => weavon::ast::match_name! { name.as_str(),
+            Arg::Option(name, value) => weavon::ast::match_name! { name,
                 "--check" => {
-                    args.flag(&name, value)?;
+                    args.flag(name, value)?;
                     check = true;
                 },
                 "-w" | "--write" => {
-                    args.flag(&name, value)?;
+                    args.flag(name, value)?;
                     write = true;
                 },
-                "--columns" => options.columns = args.number(&name, value)?,
+                "--columns" => {
+                    options.columns = args.number(name, value)?;
+                    if options.columns == 0 {
+                        return Err(crate::opt_err("Use a --columns width of 1 or more."));
+                    }
+                },
                 "--wrap" => {
-                    let value = args.value(&name, value)?;
-                    options.wrap = weavon::ast::match_name! { value.as_str(),
+                    let value = args.text(name, value)?;
+                    options.wrap = weavon::ast::match_name! { value,
                         "preserve" => WrapOption::WrapPreserve,
                         "auto" => WrapOption::WrapAuto,
                         "none" => WrapOption::WrapNone,
@@ -45,7 +50,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                         }
                     };
                 },
-                _ => return Err(args.unknown(&name)),
+                _ => return Err(args.unknown(name)),
             },
             Arg::Positional(path) => inputs.push(path),
         }
@@ -57,8 +62,8 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let mut needs_change = false;
     for input in &inputs {
         let path = Some(input.as_str());
-        let source = String::from_utf8(read_bytes(path, &mut native_context())?).map_err(|_| {
-            crate::opt_err_fmt(format_args!("weavon fmt: {input} is not valid UTF-8 text"))
+        let source = String::from_utf8(read_bytes(path, &mut native_context())?).map_err(|e| {
+            crate::convert::utf8_decoding_error(input, e.as_bytes(), e.utf8_error())
         })?;
         let result = format_markdown(&source, &options, &mut native_context())?;
         let name = if is_stdin(path) { "<stdin>" } else { input };

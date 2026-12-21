@@ -3,8 +3,9 @@
 //! Both parts are built directly on `flate2`. They support the `Stored`
 //! (method 0) and `Deflated` (method 8) compression methods, UTF-8 entry
 //! names (general purpose flag bit 11), data descriptors (flag bit 3), and
-//! ZIP64 sizes, offsets, and entry counts. The reader rejects encrypted
-//! entries and all other compression methods.
+//! ZIP64 sizes, offsets, and entry counts. In native mode, an archive with an
+//! encrypted entry does not open. The reader rejects all other compression
+//! methods.
 
 use std::fmt;
 use weavon_core::shared::IntoText;
@@ -603,7 +604,7 @@ mod tests {
         writer.write_stored("mimetype", b"abc").expect("stored");
         assert!(matches!(
             writer.write_deflated("rejected", b"def"),
-            Err(ArchiveError::Write { .. })
+            Err(ArchiveError::TotalTooLarge { limit: 5 })
         ));
         writer
             .write_deflated("content", b"de")
@@ -611,7 +612,7 @@ mod tests {
         writer.write_stored("empty", b"").expect("empty entry");
         assert!(matches!(
             writer.write_stored("too-much", b"f"),
-            Err(ArchiveError::Write { .. })
+            Err(ArchiveError::TotalTooLarge { limit: 5 })
         ));
         let bytes = writer.finish().expect("archive bytes");
         let archive = Archive::open(&bytes, ArchiveLimits::default()).expect("open archive");
@@ -1370,27 +1371,66 @@ mod tests {
     }
 
     #[test]
-    fn rejects_encrypted_entries_and_unsupported_methods() {
-        let bytes = build_raw(&[
-            Raw {
-                flags: FLAG_ENCRYPTED,
-                ..Raw::new(b"secret.txt", b"ciphertext")
-            },
-            Raw {
-                method: 12,
-                ..Raw::new(b"bzip2.bin", b"BZh")
-            },
-        ]);
-        let mut archive = Archive::open(&bytes, ArchiveLimits::default()).unwrap();
-        for (name, detail) in [
-            ("secret.txt", "encrypted"),
-            ("bzip2.bin", "compression method 12"),
+    fn an_archive_with_an_encrypted_entry_does_not_open() {
+        for (name, local, central) in [
+            (&b"secret.txt"[..], FLAG_ENCRYPTED, FLAG_ENCRYPTED),
+            (b"secret.txt", FLAG_ENCRYPTED, 0),
+            (b"secret.txt", 0, FLAG_ENCRYPTED),
+            (b"caf\x82.txt", FLAG_ENCRYPTED, FLAG_ENCRYPTED),
+            (b"caf\x82.txt", FLAG_ENCRYPTED, 0),
         ] {
-            let Err(ArchiveError::Corrupt { detail: got, .. }) = archive.read(name) else {
-                panic!("{name} must be rejected");
+            let mut bytes = build_raw(&[
+                Raw {
+                    flags: local,
+                    ..Raw::new(name, b"ciphertext")
+                },
+                Raw::new(b"plain.txt", b"text"),
+            ]);
+            let header = central_start(&bytes);
+            bytes[header + 8..header + 10].copy_from_slice(&central.to_le_bytes());
+            let opened = Archive::open(&bytes, ArchiveLimits::default()).map(|_| ());
+            let Err(ArchiveError::Corrupt { detail, .. }) = opened else {
+                panic!("the archive must not open: {opened:?}");
             };
-            assert!(got.contains(detail), "{got}");
+            assert_eq!(detail, "encrypted entries are not supported");
+            let overlay = ArchiveOverlay::open(&bytes, ArchiveLimits::default()).map(|_| ());
+            assert!(
+                matches!(overlay, Err(ArchiveError::Corrupt { .. })),
+                "{overlay:?}"
+            );
+            let compat =
+                Archive::open_in_mode(&bytes, ArchiveLimits::default(), CompatMode::Pandoc3_14);
+            assert!(compat.is_ok());
         }
+    }
+
+    #[test]
+    fn an_entry_without_a_local_header_is_corrupt_when_it_is_read() {
+        let bytes = make_zip(&[("a.txt", b"one", true), ("b.txt", b"two", true)]);
+        let central = central_start(&bytes);
+        for offset in [1, central as u32 - 3, bytes.len() as u32 - 1, u32::MAX - 1] {
+            let mut bytes = bytes.clone();
+            bytes[central + 42..central + 46].copy_from_slice(&offset.to_le_bytes());
+            let mut archive = Archive::open(&bytes, ArchiveLimits::default()).unwrap();
+            let Err(ArchiveError::Corrupt { name, detail }) = archive.read("a.txt") else {
+                panic!("the entry at {offset} must be rejected");
+            };
+            assert_eq!(name.as_str(), "a.txt");
+            assert_eq!(detail, "local file header is invalid or out of bounds");
+        }
+    }
+
+    #[test]
+    fn rejects_an_unsupported_method() {
+        let bytes = build_raw(&[Raw {
+            method: 12,
+            ..Raw::new(b"bzip2.bin", b"BZh")
+        }]);
+        let mut archive = Archive::open(&bytes, ArchiveLimits::default()).unwrap();
+        let Err(ArchiveError::Corrupt { detail, .. }) = archive.read("bzip2.bin") else {
+            panic!("the entry must be rejected");
+        };
+        assert!(detail.contains("compression method 12"), "{detail}");
         assert_eq!(archive.used_bytes(), 0);
     }
 
@@ -1474,6 +1514,49 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn writer_rejects_an_entry_name_that_leaves_the_archive_folder() {
+        for name in [
+            "../../tmp/x.txt",
+            "a/../b.txt",
+            "..",
+            "/abs.txt",
+            "word/media/..\\..\\evil.png",
+            "C:/drive.txt",
+            "c:evil.txt",
+        ] {
+            let mut writer = ArchiveWriter::new();
+            assert!(
+                matches!(
+                    writer.write_stored(name, b"1"),
+                    Err(ArchiveError::Write { .. })
+                ),
+                "{name}"
+            );
+        }
+        let mut writer = ArchiveWriter::new();
+        for name in [
+            "word/document.xml",
+            "META-INF/",
+            "a..b/c.txt",
+            "x/.hidden",
+            "\u{540d}.txt",
+        ] {
+            writer.write_stored(name, b"").unwrap();
+        }
+        let mut bytes = make_zip(&[("ok.txt", b"1", true), ("xx/evil.txt", b"2", true)]);
+        while let Some(at) = bytes.windows(11).position(|w| w == b"xx/evil.txt") {
+            bytes[at..at + 2].copy_from_slice(b"..");
+        }
+        let source = Archive::open(&bytes, ArchiveLimits::default()).unwrap();
+        let mut writer = ArchiveWriter::new();
+        let copied: Vec<bool> = source
+            .raw_entries()
+            .map(|entry| writer.copy_raw(&entry.unwrap()).is_ok())
+            .collect();
+        assert_eq!(copied, [true, false]);
     }
 
     #[test]

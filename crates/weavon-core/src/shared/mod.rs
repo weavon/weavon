@@ -55,6 +55,8 @@ mod md5;
 pub mod meta_context;
 mod nfc;
 mod packed;
+#[doc(hidden)]
+pub mod png;
 mod schemes;
 #[rustfmt::skip]
 mod nfc_tables;
@@ -86,7 +88,7 @@ pub use md5::md5_parts;
 
 pub use inlines::{ascii_words_to_inlines, block_kind_name, drain_trimmed_exact, words_to_inlines};
 pub use lang::Bcp47Lang;
-pub use nfc::{is_nfc_quick, nfc, nfc_with_spans};
+pub use nfc::{canonical_decomposition, combining_class, is_nfc_quick, nfc, nfc_with_spans};
 pub use schemes::{is_non_local_url, is_scheme_url, is_uri_scheme};
 pub use text::{
     normalize_line_endings, parse_a1_range, parse_roman_numeral, read_as_int, stringify,
@@ -127,6 +129,28 @@ pub fn text_from(s: &str) -> weavon_ast::Text {
 #[inline(never)]
 pub fn text_owned(s: String) -> weavon_ast::Text {
     weavon_ast::Text::from(s)
+}
+
+/// Appends to a [`weavon_ast::Text`] through one shared function, so a cold
+/// call site does not get its own copy of the `CompactString` append code.
+pub trait PushCold {
+    /// Appends one character, as `push` does.
+    fn push_cold(&mut self, c: char);
+
+    /// Appends a string, as `push_str` does.
+    fn push_str_cold(&mut self, s: &str);
+}
+
+impl PushCold for weavon_ast::Text {
+    #[inline(never)]
+    fn push_cold(&mut self, c: char) {
+        self.push(c);
+    }
+
+    #[inline(never)]
+    fn push_str_cold(&mut self, s: &str) {
+        self.push_str(s);
+    }
 }
 
 /// Splits a space-delimited literal into a `Vec<Text>` out-of-line.

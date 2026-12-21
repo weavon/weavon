@@ -43,17 +43,17 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     while let Some(arg) = args.next_arg() {
         match arg {
             Arg::Positional(path) => return Err(args.extra(&path)),
-            Arg::Option(name, value) => weavon::ast::match_name! { name.as_str(),
-                "--dir" => dir = PathBuf::from(args.value(&name, value)?),
+            Arg::Option(name, value) => weavon::ast::match_name! { name,
+                "--dir" => dir = PathBuf::from(args.text(name, value)?),
                 "--global" | "--pre-commit" | "--dry-run" => {
-                    args.flag(&name, value)?;
-                    match name.as_str() {
+                    args.flag(name, value)?;
+                    match name {
                         "--global" => global = true,
                         "--pre-commit" => hook = true,
                         _ => dry = true,
                     }
                 },
-                _ => return Err(args.unknown(&name)),
+                _ => return Err(args.unknown(name)),
             },
         }
     }

@@ -80,7 +80,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let mut shell = None;
     while let Some(arg) = args.next_arg() {
         match arg {
-            Arg::Option(name, _) => return Err(args.unknown(&name)),
+            Arg::Option(name, _) => return Err(args.unknown(name)),
             Arg::Positional(word) if shell.is_none() => shell = Some(parse_shell(&word)?),
             Arg::Positional(word) => return Err(args.extra(&word)),
         }

@@ -220,6 +220,29 @@ fn pure_host_limited_read_checks_the_size_and_the_path() {
 }
 
 #[test]
+fn an_open_regular_file_reads_at_offsets_and_keeps_the_size_limit() {
+    let dir = scratch("open-regular");
+    let path = &format!("{dir}/a.bin");
+    std::fs::write(path, b"0123456789").unwrap();
+    let mut pure = PureHost::default();
+    pure.files
+        .insert(path.as_str().into(), b"0123456789".to_vec());
+    for host in [&mut NativeHost as &mut dyn Host, &mut pure] {
+        let source = host.open_regular_file(path, 10).unwrap();
+        let mut tail = [0; 4];
+        source.read_exact_at(6, &mut tail).unwrap();
+        assert_eq!((source.len(), &tail), (10, b"6789"));
+        let error = host.open_regular_file(path, 9).err().unwrap();
+        assert_eq!(error.kind(), io::ErrorKind::FileTooLarge);
+        assert!(error.to_string().contains("9 bytes"), "{error}");
+        let error = host.open_regular_file("missing", 9).err().unwrap();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+    }
+    assert!(NativeHost.open_regular_file(&dir, 10).is_err());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn temporary_directory_template_must_be_a_plain_file_name() {
     let dir = scratch("temp-template");
     let mut host = NativeHost;
@@ -255,5 +278,86 @@ fn temporary_directory_template_must_be_a_plain_file_name() {
         assert_eq!(mode & 0o777, 0o700);
     }
     assert_eq!(Path::new(&made).parent(), Some(Path::new(&dir)));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_read_refuses_a_device_and_a_named_pipe_without_a_writer() {
+    let dir = scratch("limited-special");
+    let pipe = format!("{dir}/pipe");
+    nix::unistd::mkfifo(Path::new(&pipe), nix::sys::stat::Mode::S_IRWXU).unwrap();
+    for path in ["/dev/zero", "/dev/urandom", pipe.as_str()] {
+        for error in [
+            NativeHost.read_file_limited(path, 10).unwrap_err(),
+            NativeHost.read_file(path).unwrap_err(),
+        ] {
+            assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{path}: {error}");
+            assert!(error.to_string().contains("not a regular file"), "{error}");
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_read_accepts_the_null_device_and_an_empty_open_descriptor() {
+    use std::os::fd::AsRawFd as _;
+    let (reader, writer) = io::pipe().unwrap();
+    drop(writer);
+    let descriptor = format!("/dev/fd/{}", reader.as_raw_fd());
+    for path in ["/dev/null", descriptor.as_str()] {
+        assert_eq!(
+            NativeHost.read_file_limited(path, 10).unwrap(),
+            b"",
+            "{path}"
+        );
+        assert_eq!(NativeHost.read_file(path).unwrap(), b"", "{path}");
+    }
+}
+
+// Linux does not open a socket through `/dev/fd`.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_limited_read_accepts_an_open_descriptor_of_a_socket() {
+    use std::io::Write as _;
+    use std::os::fd::AsRawFd as _;
+    let (mut writer, reader) = std::os::unix::net::UnixStream::pair().unwrap();
+    writer.write_all(b"data").unwrap();
+    drop(writer);
+    let descriptor = format!("/dev/fd/{}", reader.as_raw_fd());
+    assert_eq!(
+        NativeHost.read_file_limited(&descriptor, 10).unwrap(),
+        b"data"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_limited_read_refuses_an_open_descriptor_of_an_endless_device() {
+    use std::os::fd::AsRawFd as _;
+    let device = std::fs::File::open("/dev/zero").unwrap();
+    let descriptor = format!("/dev/fd/{}", device.as_raw_fd());
+    let error = NativeHost.read_file_limited(&descriptor, 10).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_limited_read_waits_for_the_writer_of_a_named_pipe_and_keeps_the_limit() {
+    use std::io::Write as _;
+    let dir = scratch("limited-pipe");
+    let pipe = format!("{dir}/pipe");
+    nix::unistd::mkfifo(Path::new(&pipe), nix::sys::stat::Mode::S_IRWXU).unwrap();
+    let mut writer = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&pipe)
+        .unwrap();
+    let reader = std::thread::spawn(move || NativeHost.read_file_limited(&pipe, 3));
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    writer.write_all(b"data").unwrap();
+    let error = reader.join().unwrap().unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::FileTooLarge, "{error}");
     std::fs::remove_dir_all(&dir).unwrap();
 }

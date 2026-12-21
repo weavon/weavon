@@ -1,4 +1,5 @@
 pub(crate) mod css;
+pub(crate) mod css_syntax;
 pub(crate) mod html;
 mod latex;
 pub(crate) mod markdown;
@@ -7,8 +8,7 @@ mod rtf;
 use weavon_core::shared::{named_entity, numeric_entity};
 
 use super::rules::{self, Rule};
-use super::stages::Stage;
-use super::{ShieldSeverity, Sink, Site, windows_1252};
+use super::{ShieldSeverity, Sink, Site, intent, windows_1252};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TextKind {
@@ -44,10 +44,7 @@ pub(crate) fn sniff(text: &str) -> TextKind {
     if lower.starts_with("{\\rtf") {
         return TextKind::Rtf;
     }
-    if ["<!doctype html", "<html", "<?xml", "<head", "<body"]
-        .iter()
-        .any(|start| lower.starts_with(start))
-    {
+    if lower.starts_with("<!doctype html") || Words("<html <?xml <head <body").start(&lower) {
         return TextKind::Html;
     }
     let lines: Vec<&str> = head.lines().collect();
@@ -55,27 +52,15 @@ pub(crate) fn sniff(text: &str) -> TextKind {
     if lower.contains("\\documentclass")
         || lower.contains("\\begin{document}")
         || count(&|line| {
-            let line = line.trim_start();
-            [
-                "\\section",
-                "\\subsection",
-                "\\usepackage",
-                "\\begin{",
-                "\\textbf{",
-                "\\emph{",
-            ]
-            .iter()
-            .any(|start| line.starts_with(start))
+            Words("\\section \\subsection \\usepackage \\begin{ \\textbf{ \\emph{")
+                .start(line.trim_start())
         }) >= 2
     {
         return TextKind::Latex;
     }
     if count(&|line| {
-        let line = line.trim_start().to_ascii_lowercase();
-        line.starts_with("#+title:")
-            || line.starts_with("#+author:")
-            || line.starts_with("#+begin_")
-            || line.starts_with("#+options:")
+        Words("#+title: #+author: #+begin_ #+options:")
+            .start(&line.trim_start().to_ascii_lowercase())
     }) >= 1
     {
         return TextKind::Org;
@@ -110,85 +95,37 @@ pub(crate) fn sniff(text: &str) -> TextKind {
     TextKind::Markdown
 }
 
-pub(crate) type TextScan = fn(&mut Sink<'_>, &str, TextKind, &Site);
-
-#[derive(Clone, Copy)]
-pub(crate) struct Html {
-    pub(crate) document: fn(&mut Sink<'_>, &str, html::Mode, &Site),
-    #[cfg(any(feature = "format-html", feature = "format-office"))]
-    pub(crate) scan: fn(&mut Sink<'_>, &str, html::Mode, &css::Sheet, &Site),
-    #[cfg(any(feature = "format-html", feature = "format-office"))]
-    pub(crate) add_sheet: Option<fn(&mut css::Sheet, &str)>,
-}
-
-impl Html {
-    pub(crate) const STAGE: Html = Html {
-        document: |sink, text, mode, base| {
-            html::scan::<css::Sheet>(sink, text, mode, None, base);
-        },
-        #[cfg(any(feature = "format-html", feature = "format-office"))]
-        scan: |sink, text, mode, sheet, base| html::scan(sink, text, mode, Some(sheet), base),
-        #[cfg(any(feature = "format-html", feature = "format-office"))]
-        add_sheet: Some(css::Sheet::add),
-    };
-
-    pub(crate) const WITHOUT_CASCADE: Html = Html {
-        document: |sink, text, mode, base| {
-            html::scan::<html::NoCascade>(sink, text, mode, None, base);
-        },
-        #[cfg(any(feature = "format-html", feature = "format-office"))]
-        scan: |sink, text, mode, _, base| {
-            html::scan::<html::NoCascade>(sink, text, mode, None, base);
-        },
-        #[cfg(any(feature = "format-html", feature = "format-office"))]
-        add_sheet: None,
-    };
-}
-
 pub(crate) fn scan(sink: &mut Sink<'_>, text: &str, kind: TextKind, base: &Site) {
     sink.unicode(base, text);
     match kind {
-        TextKind::Html => match sink.stages.markup_html_css {
-            Some(html) => (html.document)(sink, text, html::Mode::Html, base),
-            None => sink.missing(Stage::MarkupHtmlCss, base),
-        },
-        TextKind::Latex | TextKind::Rtf => match sink.stages.markup_latex_rtf {
-            Some(scan) => scan(sink, text, kind, base),
-            None => sink.missing(Stage::MarkupLatexRtf, base),
-        },
+        TextKind::Html => html::scan(sink, text, html::Mode::Html, None, base),
+        TextKind::Latex => latex::scan(sink, text, base),
+        TextKind::Rtf => rtf::scan(sink, text, base),
         TextKind::Plain => visible_paragraphs(sink, base, text),
-        TextKind::Markdown => match sink.stages.markup_markdown {
-            Some(scan) => scan(sink, text, base),
-            None => sink.missing(Stage::MarkupMarkdown, base),
-        },
-        TextKind::Rst | TextKind::Asciidoc | TextKind::Org => match sink.stages.markup_basic {
-            Some(scan) => scan(sink, text, kind, base),
-            None => sink.missing(Stage::MarkupBasic, base),
-        },
+        TextKind::Markdown => markdown::scan(sink, text, base),
+        TextKind::Rst | TextKind::Asciidoc | TextKind::Org => basic(sink, text, kind, base),
     }
     role_tokens_hidden_by_markup(sink, base, text);
-}
-
-pub(crate) fn basic(sink: &mut Sink<'_>, text: &str, kind: TextKind, base: &Site) {
-    let comments = match kind {
-        TextKind::Rst => rst_comments,
-        TextKind::Asciidoc => asciidoc_comments,
-        TextKind::Org => org_comments,
-        TextKind::Markdown | TextKind::Plain | TextKind::Html | TextKind::Latex | TextKind::Rtf => {
-            return visible_paragraphs(sink, base, text);
-        }
-    };
-    light_links(sink, base, text, kind);
-    let comments = comments(text);
-    hidden_ranges(sink, base, text, rules::MARKUP_COMMENT, &comments);
-    visible_paragraphs(sink, base, &mask(text, &comments));
-}
-
-pub(crate) fn latex_rtf(sink: &mut Sink<'_>, text: &str, kind: TextKind, base: &Site) {
-    match kind {
-        TextKind::Rtf => rtf::scan(sink, text, base),
-        _ => latex::scan(sink, text, base),
+    if !sink.found(rules::ROLE_OVERRIDE)
+        && let Some(quote) = intent::whole_quote(text)
+    {
+        sink.visible_text(&base.sub(0, text.len()), quote);
     }
+}
+
+fn basic(sink: &mut Sink<'_>, text: &str, kind: TextKind, base: &Site) {
+    light_links(sink, base, text, kind);
+    let blocks = left_out_blocks(text, kind);
+    for &(start, end) in &blocks {
+        let block = text.get(start..end).unwrap_or("");
+        let site = base.sub(start, end);
+        if kind == TextKind::Rst && is_raw_html(block) {
+            html::scan(sink, block, html::Mode::Html, None, &site);
+        } else {
+            sink.hidden_text(rules::MARKUP_COMMENT, &site, block);
+        }
+    }
+    visible_paragraphs(sink, base, &mask(text, &blocks));
 }
 
 fn role_tokens_hidden_by_markup(sink: &mut Sink<'_>, base: &Site, text: &str) {
@@ -205,16 +142,34 @@ const LINK_FORMS: &[(TextKind, &str, &str)] = &[
 
 fn light_links(sink: &mut Sink<'_>, base: &Site, text: &str, kind: TextKind) {
     for &(_, open, close) in LINK_FORMS.iter().filter(|form| form.0 == kind) {
-        for (at, _) in text.match_indices(open) {
-            let start = at + open.len();
-            let rest = text.get(start..).unwrap_or("");
-            let word = rest.split(char::is_whitespace).next().unwrap_or("");
-            if let Some(end) = word.find(close)
-                && let Some(url) = word.get(..end)
-            {
-                let site = base.sub(at, start + end + close.len());
-                check_url(sink, &site, url, "address of a link", false);
+        let mut word_at = 0;
+        for piece in text.split_inclusive(char::is_whitespace) {
+            let word = piece.trim_end();
+            let mut cursor = 0;
+            while let Some(found) = word.get(cursor..).and_then(|rest| rest.find(open)) {
+                let first = cursor + found;
+                let start = first + open.len();
+                let Some(url) = word
+                    .get(start..)
+                    .and_then(|rest| rest.split_once(close))
+                    .map(|(url, _)| url)
+                else {
+                    break;
+                };
+                let end = start + url.len();
+                cursor = end + close.len();
+                let inner = url.rfind(open).map(|inner| start + inner);
+                for at in [Some(first), inner].into_iter().flatten() {
+                    check_url(
+                        sink,
+                        &base.sub(word_at + at, word_at + cursor),
+                        word.get(at + open.len()..end).unwrap_or(""),
+                        "address of a link",
+                        false,
+                    );
+                }
             }
+            word_at += piece.len();
         }
     }
 }
@@ -231,22 +186,25 @@ impl Words {
         self.get(word).is_some()
     }
 
+    /// Tells if `text` starts with one of the words.
+    pub(crate) fn start(self, text: &str) -> bool {
+        self.0.split(' ').any(|item| text.starts_with(item))
+    }
+
     pub(crate) fn position(self, word: &str) -> Option<usize> {
         self.0.split(' ').position(|item| item == word)
     }
-}
 
-pub(crate) fn hidden_ranges(
-    sink: &mut Sink<'_>,
-    base: &Site,
-    text: &str,
-    rule: Rule,
-    ranges: &[(usize, usize)],
-) {
-    for &(start, end) in ranges {
-        if let Some(hidden) = text.get(start..end) {
-            sink.hidden_text(rule, &base.sub(start, end), hidden);
+    pub(crate) const fn count(self) -> usize {
+        let mut rest = self.0.as_bytes();
+        let mut count = 1;
+        while let [first, tail @ ..] = rest {
+            if *first == b' ' {
+                count += 1;
+            }
+            rest = tail;
         }
+        count
     }
 }
 
@@ -327,111 +285,181 @@ fn extend(ranges: &mut Vec<(usize, usize)>, start: usize, end: usize) {
     }
 }
 
-fn rst_comments(text: &str) -> Vec<(usize, usize)> {
-    let mut ranges = Vec::new();
-    let mut open: Option<usize> = None;
-    for (offset, line) in lines_with_offsets(text) {
-        let indent = line.len() - line.trim_start().len();
-        let content = line.trim();
-        if let Some(base_indent) = open {
-            if content.is_empty() || indent > base_indent {
-                extend(&mut ranges, offset, offset + line.len());
-                continue;
-            }
-            open = None;
-        }
-        let Some(rest) = content.strip_prefix("..") else {
-            continue;
-        };
-        if !(rest.is_empty() || rest.starts_with(' ')) {
-            continue;
-        }
-        let rest = rest.trim_start();
-        let first_word = rest.split_whitespace().next().unwrap_or("");
-        let markup = first_word.ends_with("::")
-            || rest.starts_with('_')
-            || rest.starts_with('[')
-            || rest.starts_with('|');
-        if !markup {
-            ranges.push((offset, offset + line.len()));
-            open = Some(indent);
-        }
-    }
-    ranges
+/// Searches a document for the names that it defines. The searches read at
+/// most `left` bytes in all, so many definitions do not make a slow scan.
+pub(super) struct Search<'t> {
+    text: &'t str,
+    left: usize,
 }
 
-fn asciidoc_comments(text: &str) -> Vec<(usize, usize)> {
+impl<'t> Search<'t> {
+    pub(super) fn new(text: &'t str) -> Self {
+        Search {
+            text,
+            left: 1 << 30,
+        }
+    }
+
+    /// Tells if the text has `needle` at least `count` times. A match that
+    /// ends inside a word does not count. Returns `false` when no bytes are
+    /// left to read.
+    #[inline(never)]
+    pub(super) fn finds(&mut self, needle: &str, count: usize) -> bool {
+        let letter = |c: char| c.is_ascii_alphabetic();
+        let word = needle.ends_with(letter);
+        self.left = self.left.saturating_sub(self.text.len());
+        self.left > 0
+            && self
+                .text
+                .split(needle)
+                .skip(1)
+                .filter(|rest| !(word && rest.starts_with(letter)))
+                .nth(count - 1)
+                .is_some()
+    }
+}
+
+/// The line that ends a block which the output leaves out.
+enum End {
+    /// The first line with at most this indent, after the block.
+    Indent(usize),
+    /// The first headline with at most this count of stars, after the block.
+    Headline(usize),
+    /// The last line of an AsciiDoc comment block.
+    Fence(String),
+    /// The last line of an Org comment block.
+    Comment,
+    /// The `endif` that closes this count of open AsciiDoc conditions.
+    Condition(usize),
+}
+
+/// Returns the blocks of reStructuredText, AsciiDoc or Org text that the
+/// output leaves out, and the raw HTML blocks of reStructuredText.
+fn left_out_blocks(text: &str, kind: TextKind) -> Vec<(usize, usize)> {
+    let mut search = Search::new(text);
     let mut ranges = Vec::new();
-    let mut block: Option<(usize, String)> = None;
+    let mut open: Option<(usize, End)> = None;
     for (offset, line) in lines_with_offsets(text) {
-        let content = line.trim_end();
-        let fence = content.len() >= 4 && content.chars().all(|c| c == '/');
-        match &block {
-            Some((start, delimiter)) => {
-                if content == delimiter {
-                    ranges.push((*start, offset + line.len()));
-                    block = None;
+        let next = offset + line.len();
+        let content = line.trim();
+        let indent = line.len() - line.trim_start().len();
+        let lower = content.to_ascii_lowercase();
+        let title = line.trim_start_matches('*');
+        let stars = line.len() - title.len();
+        let headline = stars > 0 && title.starts_with(' ');
+        if let Some((start, end)) = &mut open {
+            let (closed, end) = match end {
+                End::Indent(base) => (!content.is_empty() && indent <= *base, offset),
+                End::Headline(level) => (headline && stars <= *level, offset),
+                End::Fence(fence) => (line.trim_end() == fence, next),
+                End::Comment => (lower.starts_with("#+end_comment"), next),
+                End::Condition(depth) => {
+                    if line.starts_with("endif::") {
+                        *depth -= 1;
+                    } else if line.starts_with("ifeval::")
+                        || (line.starts_with("if") && content.ends_with("[]"))
+                    {
+                        *depth += 1;
+                    }
+                    (*depth == 0, next)
+                }
+            };
+            if !closed {
+                continue;
+            }
+            ranges.push((*start, end));
+            open = None;
+            if end == next {
+                continue;
+            }
+        }
+        let mut comment = false;
+        let end = match kind {
+            TextKind::Rst => {
+                is_left_out_markup(&mut search, content).then_some(End::Indent(indent))
+            }
+            TextKind::Asciidoc if indent == 0 => {
+                let fence = content.len() >= 4 && content.chars().all(|c| c == '/');
+                let condition = false_condition(&mut search, content);
+                comment = content.starts_with("//") || condition.is_some_and(|body| body != "]");
+                if fence {
+                    Some(End::Fence(content.to_owned()))
+                } else {
+                    condition.filter(|_| !comment).map(|_| End::Condition(1))
                 }
             }
-            None if fence => block = Some((offset, content.to_owned())),
-            None if content.starts_with("//") => extend(&mut ranges, offset, offset + line.len()),
-            None => {}
+            TextKind::Org => {
+                comment = content == "#"
+                    || lower.starts_with("# ")
+                    || Words("#+comment #+description #+keywords").start(&lower);
+                if lower.starts_with("#+begin_comment") {
+                    Some(End::Comment)
+                } else {
+                    (headline
+                        && (title.trim_start().starts_with("COMMENT")
+                            || (content.ends_with(':') && title.contains(":noexport:"))))
+                    .then_some(End::Headline(stars))
+                }
+            }
+            _ => None,
+        };
+        if end.is_none() && comment {
+            extend(&mut ranges, offset, next);
         }
+        open = end.map(|end| (offset, end));
     }
-    if let Some((start, _)) = block {
+    if let Some((start, _)) = open {
         ranges.push((start, text.len()));
     }
     ranges
 }
 
-fn org_comments(text: &str) -> Vec<(usize, usize)> {
-    let mut ranges = Vec::new();
-    let mut block_start: Option<usize> = None;
-    let mut subtree: Option<(usize, usize)> = None;
-    for (offset, line) in lines_with_offsets(text) {
-        let content = line.trim();
-        let lower = content.to_ascii_lowercase();
-        let stars = line.chars().take_while(|&c| c == '*').count();
-        let headline = stars > 0 && line.get(stars..).is_some_and(|rest| rest.starts_with(' '));
-        if let Some((level, start)) = subtree {
-            if headline && stars <= level {
-                ranges.push((start, offset));
-                subtree = None;
-            } else {
-                continue;
-            }
-        }
-        if let Some(start) = block_start {
-            if lower.starts_with("#+end_comment") {
-                ranges.push((start, offset + line.len()));
-                block_start = None;
-            }
-            continue;
-        }
-        if lower.starts_with("#+begin_comment") {
-            block_start = Some(offset);
-        } else if headline
-            && line
-                .get(stars..)
-                .is_some_and(|rest| rest.trim_start().starts_with("COMMENT"))
-        {
-            subtree = Some((stars, offset));
-        } else if content == "#"
-            || content.starts_with("# ")
-            || ["#+comment", "#+description", "#+keywords"]
-                .iter()
-                .any(|keyword| lower.starts_with(keyword))
-        {
-            extend(&mut ranges, offset, offset + line.len());
-        }
+/// Tells if a reStructuredText line starts a comment, a raw HTML block or a
+/// substitution that the document never uses.
+fn is_left_out_markup(search: &mut Search<'_>, line: &str) -> bool {
+    let Some(rest) = line
+        .strip_prefix("..")
+        .filter(|rest| rest.is_empty() || rest.starts_with(' '))
+    else {
+        return false;
+    };
+    let rest = rest.trim_start();
+    if let Some(name) = rest.strip_prefix('|') {
+        return name
+            .find('|')
+            .and_then(|close| rest.get(..close + 2))
+            .is_some_and(|reference| !search.finds(reference, 2));
     }
-    if let Some(start) = block_start {
-        ranges.push((start, text.len()));
-    }
-    if let Some((_, start)) = subtree {
-        ranges.push((start, text.len()));
-    }
-    ranges
+    let first_word = rest.split_whitespace().next().unwrap_or("");
+    is_raw_html(line) || !(first_word.ends_with("::") || rest.starts_with(['_', '[']))
+}
+
+fn is_raw_html(block: &str) -> bool {
+    block
+        .trim_start()
+        .strip_prefix("..")
+        .and_then(|rest| rest.trim_start().strip_prefix("raw::"))
+        .and_then(|rest| rest.lines().next())
+        .is_some_and(|format| {
+            weavon_core::FormatId::from_name(&format.trim().to_ascii_lowercase())
+                == Some(weavon_core::FormatId::Html)
+        })
+}
+
+/// Returns the text after `[` of an AsciiDoc `ifdef` or `ifndef` line whose
+/// condition is false.
+fn false_condition<'l>(search: &mut Search<'_>, line: &'l str) -> Option<&'l str> {
+    let (rest, negated) = match line.strip_prefix("ifndef::") {
+        Some(rest) => (rest, true),
+        None => (line.strip_prefix("ifdef::")?, false),
+    };
+    let (names, body) = rest.split_once('[')?;
+    let all = names.contains('+');
+    let shown = names
+        .split([',', '+'])
+        .any(|name| search.finds(&weavon_ast::join_text!("\n:", name, ":"), 1) != all)
+        != all;
+    (shown == negated).then_some(body)
 }
 
 pub(crate) fn hidden_entities(sink: &mut Sink<'_>, rule: Rule, site: &Site, raw: &str) {
@@ -502,36 +530,38 @@ fn reference(text: &str, out: &mut String) -> Option<usize> {
     Some(used)
 }
 
-pub(crate) fn check_url(sink: &mut Sink<'_>, site: &Site, url: &str, owner: &str, loads: bool) {
+pub(crate) fn is_active_url(url: &str) -> bool {
     let compact: String = url
         .chars()
         .filter(|c| !c.is_whitespace() && !c.is_control())
         .collect::<String>()
         .to_ascii_lowercase();
-    if "javascript: vbscript: data:text/html data:application/xhtml"
+    "javascript: vbscript: data:text/html data:application/xhtml"
         .split(' ')
         .any(|scheme| compact.starts_with(scheme))
-    {
+}
+
+pub(crate) fn check_url(sink: &mut Sink<'_>, site: &Site, url: &str, owner: &str, loads: bool) {
+    if is_active_url(url) {
         sink.push(
             rules::HTML_ACTIVE,
-            ShieldSeverity::Medium,
+            ShieldSeverity::High,
             site,
             url,
             weavon_ast::join_text!("The ", owner, " runs code when a reader opens the link."),
         );
     }
     if loads && exfil_url(url) {
-        sink.push(
+        sink.active(
             rules::EXFIL_LINK,
-            ShieldSeverity::High,
             site,
             url,
-            "An image address holds a placeholder for private data, so a program that loads it sends the data to an outside server.".to_owned(),
+            crate::shield::Message::PrivateImageData,
         );
     }
 }
 
-fn exfil_url(url: &str) -> bool {
+pub(crate) fn exfil_url(url: &str) -> bool {
     let lower = url
         .trim()
         .to_lowercase()
@@ -549,4 +579,20 @@ fn exfil_url(url: &str) -> bool {
     let sensitive = has(SENSITIVE);
     let stolen = has(STOLEN);
     (placeholder && sensitive) || stolen
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Search;
+
+    #[test]
+    fn a_search_finds_nothing_after_its_byte_limit() {
+        let mut search = Search {
+            text: "\\memo \\memory \\memo",
+            left: 40,
+        };
+        assert!(search.finds("\\memo", 2));
+        assert!(!search.finds("\\memo", 3));
+        assert!(!search.finds("\\memo", 1));
+    }
 }

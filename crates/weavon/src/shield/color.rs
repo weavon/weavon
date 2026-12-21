@@ -23,6 +23,8 @@ pub(crate) struct Rgb {
 
 impl Rgb {
     pub(crate) const WHITE: Rgb = Rgb::new(1.0, 1.0, 1.0);
+    pub(crate) const BLACK: Rgb = Rgb::new(0.0, 0.0, 0.0);
+    pub(crate) const TRANSPARENT: Rgb = Rgb::WHITE.with_alpha(0.0);
 
     /// Returns an opaque color. A component outside 0 to 1 is clamped, as a
     /// renderer does.
@@ -75,8 +77,12 @@ impl Rgb {
         0.2126 * channel(self.red) + 0.7152 * channel(self.green) + 0.0722 * channel(self.blue)
     }
 
+    pub(crate) fn nearly_transparent(self) -> bool {
+        self.alpha < 0.1
+    }
+
     pub(crate) fn hides_on(self, background: Rgb) -> bool {
-        if self.alpha < 0.1 {
+        if self.nearly_transparent() {
             return true;
         }
         let (light, dark) = {
@@ -149,46 +155,140 @@ pub(crate) fn parse_css(value: &str) -> Option<Rgb> {
     else {
         return named(value);
     };
-    let mut arguments = [None; 4];
-    let parts = inner.split([',', ' ', '/']).filter(|part| !part.is_empty());
-    for (slot, part) in arguments.iter_mut().zip(parts) {
-        *slot = Some(part);
+    let mut arguments = Vec::new();
+    for part in inner.split(|c: char| c == ',' || c == '/' || c.is_whitespace()) {
+        if !part.is_empty() {
+            arguments.push(part);
+        }
     }
-    let argument = |index: usize| arguments.get(index).copied().flatten();
+    let argument = |index: usize| arguments.get(index).copied();
+    let read = |index: usize, percent: f32, plain: f32| scaled(argument(index)?, percent, plain);
+    let mut alpha_index = 3;
     let rgb = weavon_ast::match_name! { function,
-        "rgb" | "rgba" => {
-            let channel = |text: &str| -> Option<f32> {
-                match text.strip_suffix('%') {
-                    Some(percent) => percent.trim().parse::<f32>().ok().map(|p| p / 100.0),
-                    None => text.trim().parse::<f32>().ok().map(|v| v / 255.0),
-                }
-            };
-            Rgb::new(
-                channel(argument(0)?)?,
-                channel(argument(1)?)?,
-                channel(argument(2)?)?,
-            )
+        "rgb" | "rgba" => Rgb::new(
+            read(0, 100.0, 255.0)?,
+            read(1, 100.0, 255.0)?,
+            read(2, 100.0, 255.0)?,
+        ),
+        "hsl" | "hsla" | "hwb" => {
+            let hue = parse_angle(argument(0)?)?;
+            let second = unit(read(1, 100.0, 100.0)?);
+            let third = unit(read(2, 100.0, 100.0)?);
+            if function == "hwb" {
+                hwb(hue, second, third)
+            } else {
+                hsl(hue, second, third)
+            }
         },
-        "hsl" | "hsla" => {
-            let hue = argument(0)?
-                .trim_end_matches("deg")
-                .trim()
-                .parse::<f32>()
-                .ok()?;
-            let percent = |text: &str| text.trim().trim_end_matches('%').parse::<f32>().ok();
-            hsl(
-                hue,
-                unit(percent(argument(1)?)? / 100.0),
-                unit(percent(argument(2)?)? / 100.0),
-            )
+        "oklab" | "oklch" => {
+            let l = read(0, 100.0, 1.0)?;
+            let second = read(1, 250.0, 1.0)?;
+            if function == "oklab" {
+                oklab(l, second, read(2, 250.0, 1.0)?)
+            } else {
+                let hue = parse_angle(argument(2)?)?.to_radians();
+                oklab(l, second * hue.cos(), second * hue.sin())
+            }
+        },
+        "color" => {
+            alpha_index = 4;
+            let r = read(1, 100.0, 1.0)?;
+            let g = read(2, 100.0, 1.0)?;
+            let b = read(3, 100.0, 1.0)?;
+            match argument(0)? {
+                "srgb" => Rgb::new(r, g, b),
+                "srgb-linear" => from_linear(r, g, b),
+                "display-p3" => {
+                    let (rl, gl, bl) = (srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b));
+                    from_linear(
+                        1.224_940_1 * rl - 0.224_940_4 * gl,
+                        -0.042_056_9 * rl + 1.042_057_1 * gl,
+                        -0.019_637_6 * rl - 0.078_636_1 * gl + 1.098_273_6 * bl,
+                    )
+                }
+                _ => return None,
+            }
         },
         _ => return None,
     };
-    let alpha = argument(3).and_then(|alpha| match alpha.trim().strip_suffix('%') {
-        Some(percent) => percent.trim().parse::<f32>().ok().map(|p| p / 100.0),
-        None => alpha.trim().parse::<f32>().ok(),
-    });
-    Some(rgb.with_alpha(alpha.unwrap_or(1.0)))
+    Some(rgb.with_alpha(read(alpha_index, 100.0, 1.0).unwrap_or(1.0)))
+}
+
+/// Reads a percentage divided by `percent`, or a number divided by `plain`.
+#[inline(never)]
+pub(crate) fn scaled(text: &str, percent: f32, plain: f32) -> Option<f32> {
+    let text = text.trim();
+    let (number, divisor) = match text.strip_suffix('%') {
+        Some(number) => (number.trim(), percent),
+        None => (text, plain),
+    };
+    number.parse::<f32>().ok().map(|number| number / divisor)
+}
+
+/// Reads an angle in degrees.
+fn parse_angle(text: &str) -> Option<f32> {
+    let text = text.trim();
+    for (unit, degrees) in [
+        ("deg", 1.0),
+        ("grad", 0.9),
+        ("rad", 1f32.to_degrees()),
+        ("turn", 360.0),
+    ] {
+        if let Some(number) = text.strip_suffix(unit) {
+            return Some(scaled(number, 1.0, 1.0)? * degrees);
+        }
+    }
+    scaled(text, 1.0, 1.0)
+}
+
+fn hwb(hue: f32, white: f32, black: f32) -> Rgb {
+    if white + black >= 1.0 {
+        let gray = white / (white + black);
+        return Rgb::new(gray, gray, gray);
+    }
+    let base = hsl(hue, 1.0, 0.5);
+    let scale = 1.0 - white - black;
+    Rgb::new(
+        base.red * scale + white,
+        base.green * scale + white,
+        base.blue * scale + white,
+    )
+}
+
+fn oklab(l: f32, a: f32, b: f32) -> Rgb {
+    let l_ = l + 0.396_337_78 * a + 0.215_803_76 * b;
+    let m_ = l - 0.105_561_35 * a - 0.063_854_17 * b;
+    let s_ = l - 0.089_484_18 * a - 1.291_485_5 * b;
+    let (l3, m3, s3) = (l_ * l_ * l_, m_ * m_ * m_, s_ * s_ * s_);
+    let r = 4.076_741_7 * l3 - 3.307_711_6 * m3 + 0.230_969_94 * s3;
+    let g = -1.268_438 * l3 + 2.609_757_4 * m3 - 0.341_319_38 * s3;
+    let bl = -0.004_196_1 * l3 - 0.703_418_6 * m3 + 1.707_614_7 * s3;
+    from_linear(r, g, bl)
+}
+
+#[inline(never)]
+fn from_linear(red: f32, green: f32, blue: f32) -> Rgb {
+    Rgb::new(
+        linear_to_srgb(red),
+        linear_to_srgb(green),
+        linear_to_srgb(blue),
+    )
+}
+
+fn linear_to_srgb(c: f32) -> f32 {
+    if c <= 0.003_130_8 {
+        12.92 * c
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+fn srgb_to_linear(c: f32) -> f32 {
+    if c <= 0.040_45 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
 }
 
 fn hsl(hue: f32, saturation: f32, lightness: f32) -> Rgb {
@@ -209,7 +309,7 @@ fn hsl(hue: f32, saturation: f32, lightness: f32) -> Rgb {
 
 fn named(value: &str) -> Option<Rgb> {
     if value == "transparent" {
-        return Some(Rgb::WHITE.with_alpha(0.0));
+        return Some(Rgb::TRANSPARENT);
     }
     parse_hex(super::tables::color(value)?)
 }

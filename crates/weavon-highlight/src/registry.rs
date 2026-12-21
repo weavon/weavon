@@ -13,7 +13,6 @@ use crate::tokenizer::HighlightError;
 use crate::xml;
 
 mod builtin;
-mod lzma;
 
 use builtin::{BuiltinMeta, builtin_index, builtins, parse_builtin};
 
@@ -291,6 +290,15 @@ fn definition_files(dir: &str, names: Vec<String>) -> Result<Vec<String>, String
     }
     weavon_ast::SortCold::sort_cold(files.as_mut_slice());
     Ok(files)
+}
+
+impl Registry {
+    // Callers in many crates inline the highlight functions, so the registry
+    // becomes a trait object here and the program keeps one method table.
+    #[inline(never)]
+    pub(crate) fn as_lookup(&self) -> &dyn weavon_highlight_core::SyntaxLookup {
+        self
+    }
 }
 
 impl weavon_highlight_core::SyntaxLookup for Registry {

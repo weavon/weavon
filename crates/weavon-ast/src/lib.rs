@@ -52,6 +52,7 @@ mod drop;
 pub mod json;
 #[doc(hidden)]
 pub mod keyword;
+mod pairs;
 #[doc(hidden)]
 pub mod slicing;
 pub mod sort;

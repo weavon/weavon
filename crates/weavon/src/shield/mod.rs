@@ -9,8 +9,9 @@
 //! [`ShieldReport`].
 //!
 //! The scan reads HTML, Markdown, LaTeX, reStructuredText, AsciiDoc, Org,
-//! RTF, plain text, PDF and, with the `format-office` or `format-html`
-//! feature, DOCX, PPTX, XLSX, ODF and EPUB packages.
+//! RTF, plain text, PDF and mail messages in `.eml` and `.mbox` files.
+//! With the `format-office` or `format-html` feature, the scan also reads
+//! DOCX, PPTX, XLSX, ODF and EPUB packages.
 //!
 //! A report is [`ShieldVerdict::Clean`] only when the scan read each part
 //! of the document and found nothing. When a part stays unread, for example
@@ -32,16 +33,18 @@
 //! assert_eq!(report.findings()[0].rule_id, "SHIELD-HTML-COMMENT");
 //! ```
 
+mod cache;
 mod color;
+mod data;
 mod envelope;
 mod intent;
+mod mail;
 mod markup;
 mod office;
 mod pdf;
 mod render;
 mod rules;
 mod sink;
-mod stages;
 mod tables;
 mod unicode;
 
@@ -54,22 +57,23 @@ use weavon_core::locator::{Loc, Locator, PlainPath};
 use weavon_core::revision::Sha256Digest;
 use weavon_core::{ByteSpan, Diagnostic, DiagnosticEntry, DiagnosticFix, FileId, FormatId, Limits};
 
+use tables::Message;
+
 pub use envelope::{EnvelopeMeta, EnvelopeOutput, UntrustedEnvelope};
-pub use stages::ScanStages;
 
 use markup::TextKind;
 use sink::{Sink, Site};
-use stages::Stage;
 
 /// The result of a scan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ShieldVerdict {
     /// The scan read each part of the document and found no hidden
-    /// instruction, hidden channel or active content.
+    /// instruction, no active content and no hidden channel above
+    /// [`ShieldSeverity::Low`].
     Clean,
-    /// The scan found at least one hidden instruction, hidden channel or
-    /// active content.
+    /// The scan found at least one hidden instruction, active content or
+    /// hidden channel above [`ShieldSeverity::Low`].
     Suspicious,
     /// The scan could not read each part of the document and found nothing
     /// in the parts that it read.
@@ -91,7 +95,9 @@ impl ShieldVerdict {
 /// How sure the scan is that a finding is an attack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ShieldSeverity {
-    /// A weak sign, or a part that the scan could not read.
+    /// A weak sign, such as text that CSS hides with no instruction in it,
+    /// or a part that the scan could not read. A weak sign alone does not
+    /// make the verdict [`ShieldVerdict::Suspicious`].
     Low,
     /// A hidden channel or active content with no instruction in it.
     Medium,
@@ -240,9 +246,10 @@ pub struct ShieldOptions {
     /// more, the report keeps the first findings, adds one
     /// `W_SHIELD_INCOMPLETE` finding and is not complete.
     pub max_findings: usize,
-    /// Also checks the visible text for chat-role tokens, delimiter tokens
-    /// and instructions that tell an AI system to ignore its instructions
-    /// and send data to an address. A visible sentence that only discusses
+    /// Also checks the visible text for chat-role tokens, delimiter tokens,
+    /// a sentence that starts by telling an AI system to ignore its
+    /// instructions, and instructions that send data to an address or put
+    /// private data in an image link. A visible sentence that only discusses
     /// or quotes an attack gives no finding.
     pub check_visible_directives: bool,
 }
@@ -342,12 +349,17 @@ pub struct ShieldReport {
 }
 
 impl ShieldReport {
-    /// Returns [`ShieldVerdict::Suspicious`] when a finding is about a
-    /// hidden channel, an instruction or active content. Else returns
-    /// [`ShieldVerdict::Incomplete`] when the scan could not read a part,
-    /// and [`ShieldVerdict::Clean`] when it read each part.
+    /// Returns [`ShieldVerdict::Suspicious`] when a finding above
+    /// [`ShieldSeverity::Low`] is about a hidden channel, an instruction or
+    /// active content. Else returns [`ShieldVerdict::Incomplete`] when the
+    /// scan could not read a part, and [`ShieldVerdict::Clean`] when it read
+    /// each part.
     pub fn verdict(&self) -> ShieldVerdict {
-        if self.findings.iter().any(|finding| !finding.is_incomplete()) {
+        if self
+            .findings
+            .iter()
+            .any(|finding| finding.severity > ShieldSeverity::Low)
+        {
             ShieldVerdict::Suspicious
         } else if self.complete() {
             ShieldVerdict::Clean
@@ -421,20 +433,9 @@ impl ShieldReport {
 /// The scan does no input and output and has no clock, so it gives the same
 /// report for the same bytes and options on each platform.
 pub fn scan(input: &ShieldInput<'_>, options: &ShieldOptions) -> ShieldReport {
-    scan_with_stages(input, options, &ScanStages::ALL)
-}
-
-/// Scans one document with the stages `stages` only. A part that needs a
-/// stage that is not in `stages` gives a `W_SHIELD_INCOMPLETE` finding.
-#[doc(hidden)]
-pub fn scan_with_stages(
-    input: &ShieldInput<'_>,
-    options: &ShieldOptions,
-    stages: &ScanStages,
-) -> ShieldReport {
-    let mut sink = Sink::new(options, stages);
+    let mut sink = Sink::new(options);
     let archive = zip_span(input.bytes);
-    let kinds = detect(input, archive.is_some());
+    let kinds = detect(input, archive.as_ref());
     let size = u64::try_from(input.bytes.len()).unwrap_or(u64::MAX);
     if size > options.limits.max_input_size {
         sink.incomplete(
@@ -447,27 +448,25 @@ pub fn scan_with_stages(
     } else {
         let read_as_text = kinds
             .iter()
-            .any(|kind| matches!(kind, DocumentKind::Text(_)));
+            .any(|kind| matches!(kind, DocumentKind::Text(_) | DocumentKind::Data(_)));
         for &kind in &kinds {
-            match kind {
-                DocumentKind::Pdf => {
-                    match stages.pdf_structure {
-                        Some(scan) => scan(&mut sink, input.bytes),
-                        None => sink.missing(Stage::PdfStructure, &Site::default()),
-                    }
-                    if !read_as_text {
-                        text_after_pdf(&mut sink, input.bytes, archive.clone());
-                    }
-                }
-                DocumentKind::Package => match stages.office {
-                    Some(formats) => formats.scan(&mut sink, input.bytes),
-                    None => sink.missing(Stage::Office, &Site::default()),
-                },
-                DocumentKind::Text(text_kind) => scan_text(&mut sink, input.bytes, text_kind, 0),
-                DocumentKind::Binary => sink.incomplete(
-                    &Site::default(),
-                    "The input is binary data in a format that the scan cannot read.".to_owned(),
-                ),
+            if kind == DocumentKind::Pdf {
+                pdf::scan_top(
+                    &mut sink,
+                    input.bytes,
+                    (!read_as_text).then(|| archive.clone()),
+                );
+            } else {
+                read(&mut sink, input.bytes, kind, &Site::default(), Some(0));
+            }
+        }
+        let worst = |sink: &Sink<'_>| sink.findings.iter().map(|found| found.severity).max();
+        let (in_text, count) = (worst(&sink), sink.findings.len());
+        if in_text < Some(ShieldSeverity::High) {
+            data::scan_values(&mut sink, input);
+            // An equal result is the same text a second time.
+            if in_text > Some(ShieldSeverity::Low) && worst(&sink) == in_text {
+                sink.findings.truncate(count);
             }
         }
     }
@@ -488,20 +487,65 @@ pub fn scan_with_stages(
     }
 }
 
-fn scan_text(sink: &mut Sink<'_>, bytes: &[u8], kind: TextKind, offset: usize) {
-    let text = decode_lossy(bytes);
-    let base = if text.as_bytes() == bytes {
-        Site::span(offset, offset + text.len())
-    } else {
-        Site::default()
-    };
-    markup::scan(sink, &text, kind, &base);
+/// Reads `bytes` as a document of the kind `kind`. The text of `bytes`
+/// starts at `offset` in the input, or is not in the input with `None`.
+fn read(sink: &mut Sink<'_>, bytes: &[u8], kind: DocumentKind, site: &Site, offset: Option<usize>) {
+    match kind {
+        DocumentKind::Pdf => pdf::scan(sink, bytes),
+        DocumentKind::Package => office::scan(sink, bytes),
+        DocumentKind::Mail => mail::scan(sink, bytes, offset),
+        DocumentKind::Data(format) => {
+            if !data::scan(sink, bytes, format) {
+                read(
+                    sink,
+                    bytes,
+                    DocumentKind::Text(TextKind::Plain),
+                    site,
+                    offset,
+                );
+            }
+        }
+        DocumentKind::Text(text_kind) => {
+            let text = decode_lossy(bytes);
+            let base = match offset {
+                Some(start) if text.as_bytes() == bytes => Site {
+                    span: Some((start, start + text.len())),
+                    ..site.clone()
+                },
+                _ => site.clone(),
+            };
+            markup::scan(sink, &text, text_kind, &base);
+        }
+        DocumentKind::Binary => sink.note(site, Message::BinaryInput),
+    }
+}
+
+pub(super) fn scan_pdf_trailing(sink: &mut Sink<'_>, bytes: &[u8], from: usize, to: usize) {
+    let rest = bytes.get(from..to).unwrap_or_default();
+    if rest
+        .iter()
+        .all(|&byte| byte == 0 || byte.is_ascii_whitespace())
+    {
+        return;
+    }
+    if is_binary(rest) {
+        sink.note(&Site::span(from, to), Message::BinaryAfterPdf);
+        return;
+    }
+    let kind = markup::sniff(&decode_lossy(rest));
+    read(
+        sink,
+        rest,
+        DocumentKind::Text(kind),
+        &Site::default(),
+        Some(from),
+    );
 }
 
 /// Reads the bytes after the last `%%EOF` of a PDF as text. The PDF file
 /// ends at that marker (ISO 32000-1, clause 7.5.5), but a program that reads
 /// the file as HTML or text also reads the bytes after it.
-fn text_after_pdf(sink: &mut Sink<'_>, bytes: &[u8], archive: Option<Range<usize>>) {
+pub(super) fn text_after_pdf(sink: &mut Sink<'_>, bytes: &[u8], archive: Option<Range<usize>>) {
     let archive = archive.unwrap_or(bytes.len()..bytes.len());
     let last_end = |from: usize, to: usize| {
         bytes
@@ -518,22 +562,7 @@ fn text_after_pdf(sink: &mut Sink<'_>, bytes: &[u8], archive: Option<Range<usize
         (end, archive.start.max(end)),
         (archive.end.max(end), bytes.len()),
     ] {
-        let rest = bytes.get(from..to).unwrap_or_default();
-        if rest
-            .iter()
-            .all(|&byte| byte == 0 || byte.is_ascii_whitespace())
-        {
-            continue;
-        }
-        if is_binary(rest) {
-            sink.incomplete(
-                &Site::span(from, to),
-                "The PDF has binary data after its end, which the scan cannot read.".to_owned(),
-            );
-            continue;
-        }
-        let kind = markup::sniff(&decode_lossy(rest));
-        scan_text(sink, rest, kind, from);
+        scan_pdf_trailing(sink, bytes, from, to);
     }
 }
 
@@ -589,6 +618,8 @@ fn full_locator(source: Option<&str>, part: &str) -> Option<String> {
 enum DocumentKind {
     Pdf,
     Package,
+    Mail,
+    Data(FormatId),
     Text(TextKind),
     Binary,
 }
@@ -597,8 +628,12 @@ impl DocumentKind {
     fn name(self, hint: Option<FormatId>) -> &'static str {
         match (self, hint) {
             (DocumentKind::Pdf, _) => FormatId::Pdf.as_str(),
-            (DocumentKind::Package | DocumentKind::Text(_), Some(format)) => format.as_str(),
+            (DocumentKind::Data(format), _) => format.as_str(),
+            (DocumentKind::Package | DocumentKind::Mail | DocumentKind::Text(_), Some(format)) => {
+                format.as_str()
+            }
             (DocumentKind::Package, None) => "package",
+            (DocumentKind::Mail, None) => "eml",
             (DocumentKind::Text(kind), None) => kind.name(),
             (DocumentKind::Binary, _) => "binary",
         }
@@ -606,6 +641,9 @@ impl DocumentKind {
 
     fn from_format(format: FormatId) -> Self {
         use FormatId as F;
+        if data::is_data(format) {
+            return DocumentKind::Data(format);
+        }
         match format {
             F::Pdf => DocumentKind::Pdf,
             F::Docx
@@ -637,7 +675,6 @@ impl DocumentKind {
             | F::Tei
             | F::Fb2
             | F::Fodt
-            | F::Opml
             | F::Icml => DocumentKind::Text(TextKind::Html),
             F::Markdown
             | F::Gfm
@@ -668,16 +705,16 @@ impl DocumentKind {
 }
 
 /// Returns each kind that the bytes can be read as, the main kind first.
-fn detect(input: &ShieldInput<'_>, has_archive: bool) -> Vec<DocumentKind> {
+fn detect(input: &ShieldInput<'_>, archive: Option<&Range<usize>>) -> Vec<DocumentKind> {
     let bytes = input.bytes;
+    let has_archive = archive.is_some();
     let zip = bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06");
     let pdf = find(bytes.get(..1024).unwrap_or(bytes), b"%PDF-");
-    let declared = input.format.or_else(|| {
-        input
-            .source_name
-            .and_then(|name| name.rsplit_once('.'))
-            .and_then(|(_, extension)| format_of_extension(&extension.to_ascii_lowercase()))
-    });
+    let extension = extension_of(input);
+    let mail = matches!(extension.as_deref(), Some("eml" | "mbox"));
+    let declared = input
+        .format
+        .or_else(|| format_of_extension(extension.as_deref()?));
     let declared = declared.map(DocumentKind::from_format);
     let mut kinds = Vec::new();
     if input.format.is_some() {
@@ -690,9 +727,15 @@ fn detect(input: &ShieldInput<'_>, has_archive: bool) -> Vec<DocumentKind> {
         kinds.push(DocumentKind::Pdf);
     }
     kinds.extend(declared);
-    let text = matches!(declared, Some(DocumentKind::Text(_)));
+    let text = matches!(
+        declared,
+        Some(DocumentKind::Text(_) | DocumentKind::Data(_))
+    );
     let plain = declared == Some(DocumentKind::Text(TextKind::Plain));
     let sniffed = || {
+        if mail || mail::sniff(bytes) {
+            return DocumentKind::Mail;
+        }
         DocumentKind::Text(markup::sniff(&decode_lossy(
             bytes.get(..64 * 1024).unwrap_or(bytes),
         )))
@@ -700,10 +743,17 @@ fn detect(input: &ShieldInput<'_>, has_archive: bool) -> Vec<DocumentKind> {
     if pdf.is_some_and(|at| at > 0) && !zip && (!text || plain) {
         kinds.push(sniffed());
     } else if !zip && pdf.is_none() {
-        if is_binary(bytes) {
+        let non_archive = archive.map_or(bytes, |span| bytes.get(..span.start).unwrap_or(bytes));
+        if is_binary(non_archive) {
             kinds.push(DocumentKind::Binary);
         } else if !text {
             kinds.push(sniffed());
+        } else if plain && input.format.is_none() {
+            let detected = sniffed();
+            if detected != DocumentKind::Text(TextKind::Markdown) {
+                kinds.retain(|&kind| kind != DocumentKind::Text(TextKind::Plain));
+                kinds.push(detected);
+            }
         }
     }
     if has_archive {
@@ -716,6 +766,11 @@ fn detect(input: &ShieldInput<'_>, has_archive: bool) -> Vec<DocumentKind> {
         }
     }
     unique
+}
+
+fn extension_of(input: &ShieldInput<'_>) -> Option<String> {
+    let (_, extension) = input.source_name?.rsplit_once('.')?;
+    Some(extension.to_ascii_lowercase())
 }
 
 fn format_of_extension(extension: &str) -> Option<FormatId> {
@@ -734,9 +789,8 @@ fn format_of_extension(extension: &str) -> Option<FormatId> {
     Some(format)
 }
 
-fn is_binary(bytes: &[u8]) -> bool {
-    let head = bytes.get(..8192).unwrap_or(bytes);
-    !(head.starts_with(&[0xFF, 0xFE]) || head.starts_with(&[0xFE, 0xFF])) && head.contains(&0)
+pub(super) fn is_binary(bytes: &[u8]) -> bool {
+    !(bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF])) && bytes.contains(&0)
 }
 
 pub(crate) fn decode_lossy(bytes: &[u8]) -> String {
@@ -752,7 +806,7 @@ pub(crate) fn decode_lossy(bytes: &[u8]) -> String {
     }
 }
 
-fn decode_utf16(bytes: &[u8], read: fn([u8; 2]) -> u16) -> String {
+pub(super) fn decode_utf16(bytes: &[u8], read: fn([u8; 2]) -> u16) -> String {
     let units = bytes.as_chunks::<2>().0.iter().map(|&pair| read(pair));
     char::decode_utf16(units)
         .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER))

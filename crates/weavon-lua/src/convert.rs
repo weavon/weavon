@@ -57,10 +57,13 @@ pub(crate) fn without_system_access<T>(
         return convert(context);
     }
     context.load_pending_translations();
-    let mut inner = Context::new(Box::new(PureHost {
-        time: context.host().current_time(),
-        ..PureHost::default()
-    }));
+    let mut inner = Context::new(
+        PureHost {
+            time: context.host().current_time(),
+            ..PureHost::default()
+        }
+        .boxed(),
+    );
     inner.state = context.state.clone();
     inner.set_conversion_limits(context.conversion_limits());
     inner.media = std::mem::take(&mut context.media);
@@ -186,11 +189,14 @@ fn with_read_env<T>(
     convert: impl FnOnce(&mut Context) -> T,
 ) -> T {
     context.load_pending_translations();
-    let mut inner = Context::new(Box::new(PureHost {
-        files,
-        time: context.host().current_time(),
-        ..PureHost::default()
-    }));
+    let mut inner = Context::new(
+        PureHost {
+            files,
+            time: context.host().current_time(),
+            ..PureHost::default()
+        }
+        .boxed(),
+    );
     inner.state = context.state.clone();
     inner.set_conversion_limits(context.conversion_limits());
     inner.media = std::mem::take(&mut context.media);

@@ -67,6 +67,37 @@ pub(crate) fn invalid() -> Error {
     decoding("Error in $: expected nbformat <= 3")
 }
 
+/// A part of a notebook that does not decode.
+pub(crate) enum Fault {
+    Field(&'static str),
+    CellNotObject,
+    Explained(Error),
+}
+
+impl From<Error> for Fault {
+    fn from(error: Error) -> Self {
+        Self::Explained(error)
+    }
+}
+
+impl Fault {
+    /// Returns the error for a fault in `part` of the notebook. Compat mode
+    /// has one message for all faults.
+    pub(crate) fn explain(self, part: &str, native: bool) -> Error {
+        match self {
+            Self::Explained(error) => error,
+            _ if !native => invalid(),
+            Self::Field(key) => decoding(&weavon_ast::join_text!(
+                part,
+                " has a missing or invalid \"",
+                key,
+                "\" field"
+            )),
+            Self::CellNotObject => decoding(&weavon_ast::join_text!(part, " is not an object")),
+        }
+    }
+}
+
 pub(crate) fn budget_error() -> Error {
     decoding("Notebook exceeds the conversion size limit")
 }
@@ -76,11 +107,8 @@ pub(crate) fn charge(budget: &mut usize, size: usize) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn object(value: JsonValue<'_>) -> Result<Object<'_>> {
-    if value.kind() != JsonKind::Object {
-        return Err(invalid());
-    }
-    Ok(fields(value))
+pub(crate) fn object(value: JsonValue<'_>) -> Option<Object<'_>> {
+    (value.kind() == JsonKind::Object).then(|| fields(value))
 }
 
 fn fields(value: JsonValue<'_>) -> Object<'_> {
@@ -90,11 +118,8 @@ fn fields(value: JsonValue<'_>) -> Object<'_> {
     Object(fields)
 }
 
-pub(crate) fn array(value: JsonValue<'_>) -> Result<JsonItems<'_>> {
-    if value.kind() != JsonKind::Array {
-        return Err(invalid());
-    }
-    Ok(value.items())
+pub(crate) fn array(value: JsonValue<'_>) -> Option<JsonItems<'_>> {
+    (value.kind() == JsonKind::Array).then(|| value.items())
 }
 
 pub(crate) fn integer(value: JsonValue<'_>) -> Option<i64> {
@@ -109,21 +134,16 @@ pub(crate) fn integer(value: JsonValue<'_>) -> Option<i64> {
     })
 }
 
-pub(crate) fn text(value: JsonValue<'_>) -> Result<String> {
+pub(crate) fn text(value: JsonValue<'_>) -> Option<String> {
     if let Some(text) = value.as_str() {
-        return Ok(text.into());
+        return Some(text.into());
     }
-    array(value)?
-        .map(|item| item.as_str().ok_or_else(invalid))
-        .collect()
+    array(value)?.map(|item| item.as_str()).collect()
 }
 
-pub(crate) fn validate_text(value: JsonValue<'_>) -> Result<()> {
-    if value.as_str().is_some() || array(value)?.all(|item| item.as_str().is_some()) {
-        Ok(())
-    } else {
-        Err(invalid())
-    }
+pub(crate) fn is_text(value: JsonValue<'_>) -> bool {
+    value.as_str().is_some()
+        || array(value).is_some_and(|mut items| items.all(|item| item.as_str().is_some()))
 }
 
 // These iterators visit only one level of the tape at a time.

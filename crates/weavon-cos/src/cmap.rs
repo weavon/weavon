@@ -4,6 +4,7 @@ use crate::content::{self, Item};
 use crate::error::Result;
 use crate::limits::CosLimits;
 use crate::object::Object;
+use crate::sort::sorted_by;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Codespace {
@@ -78,7 +79,7 @@ impl CMap {
                 _ => {}
             }
         }
-        cmap.ranges.sort_by_key(|range| range.0);
+        cmap.ranges = sorted_by(cmap.ranges, |a, b| a.0.cmp(&b.0));
         Ok(cmap)
     }
 

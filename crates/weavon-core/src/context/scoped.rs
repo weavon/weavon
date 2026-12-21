@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use weavon_ast::Text;
 
+use crate::byte_source::ByteSource;
 use crate::logging::LogMessage;
 
 use super::native::{check_environment_change, exit_code, os_text, path_text};
@@ -151,6 +152,10 @@ impl Host for ScopedNativeHost {
 
     fn read_regular_file(&mut self, path: &str, max_bytes: Option<usize>) -> io::Result<Vec<u8>> {
         NativeHost.read_regular_file(&self.resolve(path), max_bytes)
+    }
+
+    fn open_regular_file(&mut self, path: &str, max_bytes: u64) -> io::Result<Box<dyn ByteSource>> {
+        NativeHost.open_regular_file(&self.resolve(path), max_bytes)
     }
 
     fn file_exists(&mut self, path: &str) -> bool {

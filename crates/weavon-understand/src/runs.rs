@@ -1,10 +1,11 @@
 use std::collections::BTreeMap;
 
 use weavon_core::{Error, Result};
-use weavon_pages::{GlyphRun, Page, PageItem, Rect, WritingDirection};
+use weavon_pages::{GlyphRun, Page, PageItem, ReadingFrame, Rect, WritingDirection};
+
+use crate::equations::is_math_font;
 
 const DESCENT_RATIO: f32 = 0.2;
-const MAX_UPRIGHT_SLOPE: f32 = 0.25;
 
 const BOLD_MARKS: &[&str] = &["bold", "black", "heavy", "semibold", "demi"];
 const ITALIC_MARKS: &[&str] = &["italic", "oblique", "slanted"];
@@ -12,6 +13,7 @@ const MONO_MARKS: &[&str] = &[
     "mono",
     "courier",
     "consolas",
+    "cousine",
     "menlo",
     "typewriter",
     "code",
@@ -59,6 +61,7 @@ pub(crate) struct TextRun<'p> {
     pub(crate) size: f32,
     pub(crate) baseline: f32,
     pub(crate) style: FontStyle,
+    pub(crate) math: bool,
     pub(crate) direction: WritingDirection,
     pub(crate) upright: bool,
 }
@@ -112,40 +115,35 @@ pub(crate) fn too_large() -> Error {
     Error::Parse("the box of a block is too large for an f32".into())
 }
 
-pub(crate) fn text_runs(page: &Page) -> Vec<TextRun<'_>> {
+pub(crate) fn text_runs<'p>(page: &'p Page, frame: &ReadingFrame) -> Vec<TextRun<'p>> {
     page.items
         .iter()
         .filter_map(|item| match item {
-            PageItem::GlyphRun(run) => text_run(run),
+            PageItem::GlyphRun(run) => text_run(run, frame),
             _ => None,
         })
         .collect()
 }
 
-fn text_run(run: &GlyphRun) -> Option<TextRun<'_>> {
+fn text_run<'p>(run: &'p GlyphRun, frame: &ReadingFrame) -> Option<TextRun<'p>> {
     let size = run.font_size.abs();
     if run.is_invisible() || !size.is_finite() || size <= 0.0 || run.text.trim().is_empty() {
         return None;
     }
-    let [a, b, c, d, ..] = run.transform.coefficients();
-    let baseline = run.glyphs.first().map_or_else(
-        || run.bbox.y1() - DESCENT_RATIO * size,
-        |glyph| glyph.origin.y(),
-    );
-    let upright = match run.direction {
-        WritingDirection::VerticalRl | WritingDirection::VerticalLr => {
-            c.abs() <= d.abs() * MAX_UPRIGHT_SLOPE
-        }
-        _ => b.abs() <= a * MAX_UPRIGHT_SLOPE,
+    let bbox = frame.from_display().transform_rect(run.bbox)?;
+    let baseline = match run.glyphs.first() {
+        Some(glyph) => frame.from_display().transform_point(glyph.origin)?.y(),
+        None => bbox.y1() - DESCENT_RATIO * size,
     };
     Some(TextRun {
         text: &run.text,
-        bbox: run.bbox,
+        bbox,
         size,
         baseline,
         style: FontStyle::of_font(&run.font),
+        math: is_math_font(&run.font),
         direction: run.direction,
-        upright,
+        upright: frame.is_level(run),
     })
 }
 

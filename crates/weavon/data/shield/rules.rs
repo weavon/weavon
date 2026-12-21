@@ -92,4 +92,10 @@ rules! {
     INCOMPLETE = "SHIELD-INCOMPLETE", Incomplete, IncompleteInspection,
         "A part of the document",
         "Inspect the unread part by another method or raise the limit before a model reads the document.";
+    MAIL_HEADER = "SHIELD-MAIL-HEADER", Injection, MetadataOrCustomXml,
+        "A mail header that a mail program does not show",
+        "Remove the instruction from the header field.";
+    MAIL_PART = "SHIELD-MAIL-PART", Injection, HiddenComment,
+        "Mail text that a mail program does not show",
+        "Remove the part, or make each alternative of the message hold the same text.";
 }

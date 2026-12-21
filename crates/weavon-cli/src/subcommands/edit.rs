@@ -27,22 +27,42 @@ PPTX operations:
   chart --slide N --spec CHART
 
 Each FIELD is also a key of a JSON operation, for example
-{"op": "set-cell", "at": "Data/B2", "value": 42}. SPEC is a JSON file, or -
+{"op": "set-cell", "at": "Data/B2", "value": 42}. A set-cell VALUE in JSON
+number form, such as 42 or -1.5, is a number. Use --type text to keep it as
+text. SPEC is a JSON file, or -
 for standard input, with one operation or a list of operations. The edit
 writes no file when one operation fails. CHART is a chart block in YAML or
 JSON. The data of fill is a JSON file or, in SPEC, a JSON object.
 With --track-changes, replace-text writes a tracked deletion and insertion.
 A comment marks the one match of --find, or the paragraph without --find.
 DATE is an ISO 8601 date and time. The default is SOURCE_DATE_EPOCH or now.
-Edits of input.docx create input.edited.docx. Use -o OUT to select a new file.
-To replace the input, use --in-place --expect-sha256 HASH.
-The undo copy is input.HASH.undo. Each job accepts up to 256 MiB.
+Each job accepts up to 256 MiB.
+
+Options:
+      --ops SPEC          Apply the operations of SPEC.
+  -o, --output OUT        Write to the new file OUT. The default is
+                          input.edited.docx for input.docx.
+      --in-place          Replace the input, and keep the undo copy
+                          input.HASH.undo. --expect-sha256 is necessary.
+      --expect-sha256 HASH
+                          Stop when HASH is not the SHA-256 of the input.
+  -h, --help              Show this text.
 "#;
 
 mod args;
 mod ops;
 mod package;
-mod publish;
+
+use super::publish::{Destination, Wording, read};
+
+const WORDING: Wording = Wording {
+    error: app,
+    not_saved: "The edited file did not save correctly.",
+    undo_not_saved: "The undo copy did not save correctly.",
+    input_changed: "The input file changed before the replacement.",
+    #[cfg(unix)]
+    sync_error_names_folder: false,
+};
 
 const MAX_BYTES: usize = 256 << 20;
 
@@ -52,6 +72,17 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
     let format = ops::Format::of(job.file)?;
     let ops = ops::parse(&job.spec, format).map_err(|error| Error::Option(error.into()))?;
     let source = read(path, MAX_BYTES)?;
+    if matches!(job.dest, Destination::Replace(_))
+        && std::fs::metadata(path)
+            .map_err(app)?
+            .permissions()
+            .readonly()
+    {
+        return Err(app(format!(
+            "{} is read-only. Make it writable to edit it in place.",
+            path.display()
+        )));
+    }
     if job
         .expected
         .is_some_and(|hash| !weavon::shared::sha256_hex(&source).eq_ignore_ascii_case(hash))
@@ -67,17 +98,16 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
         })?;
         bytes = Cow::Owned(edited);
     }
-    publish::publish(path, &source, &bytes, &job.dest, |saved| {
-        package::check(&source, saved).map_err(app)
+    WORDING.publish(path, &source, bytes, &job.dest, &|saved| {
+        package::check(&source, &saved).map_err(app)?;
+        if read(path, source.len())? != source {
+            return Err(app("The input file changed during the edit."));
+        }
+        Ok(())
     })?;
     Ok(0)
 }
 
 fn app(message: impl fmt::Display) -> Error {
     Error::App(message.to_string().into())
-}
-
-fn read(path: &Path, limit: usize) -> Result<Vec<u8>> {
-    weavon::read_regular_nofollow_file(path, Some(limit))
-        .map_err(|error| weavon::error::io_error(&path.to_string_lossy(), "readFile", &error))
 }

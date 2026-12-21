@@ -1,7 +1,6 @@
-//! Pure-Rust PNG encoder (`IHDR`, Paeth-filtered `IDAT`, `IEND`) backed by `flate2`.
+//! PNG chunks, scanline filters and encoding.
 
 use std::io::Write as _;
-use weavon_ast::slicing::SliceExt as _;
 
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
@@ -21,6 +20,23 @@ const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
 /// `image.height == 0`, or `image.data.len() != width * height * 4`, or
 /// [`VectorError::Encoding`] if zlib compression fails.
 pub fn encode_png(image: &Rgba8) -> Result<Vec<u8>, VectorError> {
+    encode(image, Compression::default(), false)
+}
+
+/// Encode a PNG at maximum compression. Omit the alpha channel if all pixels are opaque.
+///
+/// # Errors
+///
+/// Returns the same errors as [`encode_png`].
+pub fn encode_png_best(image: &Rgba8) -> Result<Vec<u8>, VectorError> {
+    encode(image, Compression::best(), true)
+}
+
+fn encode(
+    image: &Rgba8,
+    compression: Compression,
+    omit_opaque: bool,
+) -> Result<Vec<u8>, VectorError> {
     if image.width == 0 || image.height == 0 {
         return Err(VectorError::InvalidParameter(
             "PNG image dimensions must be non-zero",
@@ -38,29 +54,27 @@ pub fn encode_png(image: &Rgba8) -> Result<Vec<u8>, VectorError> {
         ));
     }
 
-    // Filter each scanline with Paeth (filter type 4) and stream into zlib.
-    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+    let opaque = omit_opaque && image.data.as_chunks::<4>().0.iter().all(|px| px[3] == 255);
+    let mut encoder = ZlibEncoder::new(Vec::new(), compression);
     let mut filtered = Vec::with_capacity(row_bytes + 1);
-    let mut prev_row: &[u8] = &[];
-
-    for y in 0..(image.height as usize) {
-        let row = image.data.at(y * row_bytes..(y + 1) * row_bytes);
+    let mut previous = &[][..];
+    for row in image.data.chunks_exact(row_bytes) {
         filtered.clear();
-        filtered.push(4); // Paeth filter
-        for (i, &cur) in row.iter().enumerate() {
-            let a = if i >= 4 { row.copy_at(i - 4) } else { 0 };
-            let b = prev_row.get(i).copied().unwrap_or(0);
-            let c = if i >= 4 {
-                prev_row.get(i - 4).copied().unwrap_or(0)
-            } else {
-                0
-            };
-            filtered.push(cur.wrapping_sub(paeth_predictor(a, b, c)));
+        filtered.push(4);
+        for (i, &byte) in row.iter().enumerate() {
+            if opaque && i % 4 == 3 {
+                continue;
+            }
+            let left = i.wrapping_sub(4);
+            let a = row.get(left).copied().unwrap_or(0);
+            let b = previous.get(i).copied().unwrap_or(0);
+            let c = previous.get(left).copied().unwrap_or(0);
+            filtered.push(byte.wrapping_sub(paeth_predictor(a, b, c)));
         }
         encoder
             .write_all(&filtered)
             .map_err(|_| VectorError::Encoding("zlib compression write failed"))?;
-        prev_row = row;
+        previous = row;
     }
     let compressed = encoder
         .finish()
@@ -69,15 +83,11 @@ pub fn encode_png(image: &Rgba8) -> Result<Vec<u8>, VectorError> {
     let mut out = Vec::with_capacity(8 + 25 + 12 + compressed.len() + 12);
     out.extend_from_slice(&PNG_SIGNATURE);
 
-    // IHDR: width, height, bit_depth=8, color_type=6 (RGBA), compression=0, filter=0, interlace=0
     let mut ihdr = [0u8; 13];
     ihdr[0..4].copy_from_slice(&image.width.to_be_bytes());
     ihdr[4..8].copy_from_slice(&image.height.to_be_bytes());
     ihdr[8] = 8;
-    ihdr[9] = 6;
-    ihdr[10] = 0;
-    ihdr[11] = 0;
-    ihdr[12] = 0;
+    ihdr[9] = if opaque { 2 } else { 6 };
     write_chunk(&mut out, *b"IHDR", &ihdr)?;
 
     write_chunk(&mut out, *b"IDAT", &compressed)?;
@@ -111,39 +121,74 @@ fn write_chunk(out: &mut Vec<u8>, chunk_type: [u8; 4], data: &[u8]) -> Result<()
     out.extend_from_slice(&len.to_be_bytes());
     out.extend_from_slice(&chunk_type);
     out.extend_from_slice(data);
-    let crc = crc32_chunks(&chunk_type, data);
-    out.extend_from_slice(&crc.to_be_bytes());
+    let mut crc = flate2::Crc::new();
+    crc.update(&chunk_type);
+    crc.update(data);
+    out.extend_from_slice(&crc.sum().to_be_bytes());
     Ok(())
 }
 
-/// Computes IEEE 802.3 CRC-32 over `chunk_type || data` using a compact nibble table.
-fn crc32_chunks(chunk_type: &[u8; 4], data: &[u8]) -> u32 {
-    const TABLE: [u32; 16] = make_crc_nibble_table();
-    let mut crc = 0xFFFF_FFFF_u32;
-    for &byte in chunk_type.iter().chain(data.iter()) {
-        crc ^= u32::from(byte);
-        crc = (crc >> 4) ^ TABLE[(crc & 0x0F) as usize];
-        crc = (crc >> 4) ^ TABLE[(crc & 0x0F) as usize];
-    }
-    !crc
+/// Read a chunk type, its data and the next offset. Skip the checksum.
+pub fn read_chunk(bytes: &[u8], pos: usize) -> Option<(&[u8], &[u8], usize)> {
+    let chunk = bytes.get(pos..)?;
+    let len = u32::from_be_bytes(*chunk.first_chunk()?);
+    let data = chunk.get(8..)?.get(..len as usize)?;
+    let next = (pos + 8 + data.len()).checked_add(4)?;
+    (next <= bytes.len()).then_some((chunk.get(4..8)?, data, next))
 }
 
-const fn make_crc_nibble_table() -> [u32; 16] {
-    let mut table = [0u32; 16];
-    let mut i = 0usize;
-    while i < 16 {
-        let mut c = i as u32;
-        let mut bit = 0;
-        while bit < 4 {
-            if (c & 1) != 0 {
-                c = (c >> 1) ^ 0xEDB8_8320;
-            } else {
-                c >>= 1;
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read as _;
+
+    #[test]
+    fn maximum_compression_omits_only_a_fully_opaque_alpha_channel() {
+        let mut image = Rgba8 {
+            width: 2,
+            height: 2,
+            data: vec![1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, 10, 11, 12, 255],
+        };
+        for (alpha, color_type, channels) in [(255, 2, 3), (254, 6, 4)] {
+            image.data[15] = alpha;
+            let png = encode_png_best(&image).unwrap();
+            let (_, header, next) = read_chunk(&png, 8).unwrap();
+            assert_eq!(header[9], color_type);
+            let (kind, data, _) = read_chunk(&png, next).unwrap();
+            assert_eq!(kind, b"IDAT");
+            let mut rows = Vec::new();
+            flate2::read::ZlibDecoder::new(data)
+                .read_to_end(&mut rows)
+                .unwrap();
+            let stride = 1 + 2 * channels;
+            for i in 0..rows.len() {
+                if i % stride == 0 {
+                    assert_eq!(rows[i], 4);
+                    continue;
+                }
+                let left = if i % stride > channels {
+                    rows[i - channels]
+                } else {
+                    0
+                };
+                let above = i.checked_sub(stride).map_or(0, |j| rows[j]);
+                let corner = if i % stride > channels {
+                    i.checked_sub(stride + channels).map_or(0, |j| rows[j])
+                } else {
+                    0
+                };
+                rows[i] = rows[i].wrapping_add(paeth_predictor(left, above, corner));
             }
-            bit += 1;
+            let (first, second) = rows.split_at(stride);
+            let (top, bottom) = (&first[1..], &second[1..]);
+            for (pixel, original) in top
+                .chunks_exact(channels)
+                .chain(bottom.chunks_exact(channels))
+                .zip(image.data.as_chunks::<4>().0)
+            {
+                assert_eq!(pixel, &original[..channels]);
+            }
+            assert_eq!(bottom.len(), 2 * channels);
         }
-        table[i] = c;
-        i += 1;
     }
-    table
 }

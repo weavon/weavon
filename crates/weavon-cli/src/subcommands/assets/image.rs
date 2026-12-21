@@ -1,7 +1,7 @@
 //! The decoding, the downscale and the encoding of PNG and BMP images.
 
 use super::*;
-use weavon::ast::slicing::CopyExt as _;
+pub(super) use weavon_vector::Rgba8 as RgbaImage;
 
 /// Maximum single image dimension (width or height) accepted by the decoder.
 pub(crate) const MAX_IMAGE_DIM: u32 = 16_384;
@@ -17,14 +17,6 @@ const PNG_RECOMPRESS_THRESHOLD: usize = 64 * 1024;
 
 /// Standard 8-byte PNG signature.
 pub(super) const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
-
-/// Decoded 8-bit straight RGBA pixel buffer.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RgbaImage {
-    pub width: u32,
-    pub height: u32,
-    pub data: Vec<u8>,
-}
 
 /// Metadata extracted from a verified image file signature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -273,7 +265,7 @@ pub(crate) fn decode_png_rgba8(bytes: &[u8]) -> Option<RgbaImage> {
         } else {
             None
         };
-        unfilter_scanline(filter_type, current, prev, filter_step)?;
+        unfilter(filter_type, current, prev, filter_step).then_some(())?;
     }
 
     let pixel_count = usize::try_from(width).ok()?.checked_mul(height_usize)?;
@@ -298,73 +290,6 @@ pub(crate) fn decode_png_rgba8(bytes: &[u8]) -> Option<RgbaImage> {
         height,
         data: rgba,
     })
-}
-
-fn read_png_chunk(bytes: &[u8], pos: usize) -> Option<(&[u8], &[u8], usize)> {
-    let len_bytes = bytes.get(pos..pos + 4)?;
-    let len = usize::try_from(u32::from_be_bytes([
-        len_bytes[0],
-        len_bytes[1],
-        len_bytes[2],
-        len_bytes[3],
-    ]))
-    .ok()?;
-    let ctype = bytes.get(pos + 4..pos + 8)?;
-    let start = pos + 8;
-    let end = start.checked_add(len)?;
-    let next = end.checked_add(4)?;
-    if next > bytes.len() {
-        return None;
-    }
-    Some((ctype, &bytes[start..end], next))
-}
-
-fn unfilter_scanline(
-    filter: u8,
-    current: &mut [u8],
-    prev: Option<&[u8]>,
-    step: usize,
-) -> Option<()> {
-    match filter {
-        0 => Some(()),
-        1 => {
-            for i in step..current.len() {
-                current[i] = current[i].wrapping_add(current[i - step]);
-            }
-            Some(())
-        }
-        2 => {
-            if let Some(prev) = prev {
-                for (cur, &up) in current.iter_mut().zip(prev) {
-                    *cur = cur.wrapping_add(up);
-                }
-            }
-            Some(())
-        }
-        3 => {
-            for i in 0..current.len() {
-                let left = if i >= step { current[i - step] } else { 0 };
-                let up = prev.and_then(|p| p.get(i).copied()).unwrap_or(0);
-                let avg = ((u16::from(left) + u16::from(up)) / 2) as u8;
-                current[i] = current[i].wrapping_add(avg);
-            }
-            Some(())
-        }
-        4 => {
-            for i in 0..current.len() {
-                let a = if i >= step { current[i - step] } else { 0 };
-                let b = prev.and_then(|p| p.get(i).copied()).unwrap_or(0);
-                let c = if i >= step {
-                    prev.and_then(|p| p.get(i - step).copied()).unwrap_or(0)
-                } else {
-                    0
-                };
-                current[i] = current[i].wrapping_add(paeth_predictor(a, b, c));
-            }
-            Some(())
-        }
-        _ => None,
-    }
 }
 
 fn decode_png_row(
@@ -630,74 +555,11 @@ pub(crate) fn downscale_rgba(src: &RgbaImage, dst_w: u32, dst_h: u32) -> RgbaIma
     }
 }
 
-/// Encodes an RGBA8 image as a valid PNG using Paeth filtering and `flate2`
-/// compression level 9 (`Compression::best()`). Automatically selects color
-/// type 2 (RGB) when every pixel is fully opaque to save 25% raw scanline size.
-pub(crate) fn encode_png_best(image: &RgbaImage) -> Option<Vec<u8>> {
-    if image.width == 0 || image.height == 0 {
-        return None;
-    }
-    let w = usize::try_from(image.width).ok()?;
-    let h = usize::try_from(image.height).ok()?;
-    if image.data.len() != w.checked_mul(h)?.checked_mul(4)? {
-        return None;
-    }
-
-    let opaque = image.data.as_chunks::<4>().0.iter().all(|px| px[3] == 255);
-    let (color_type, bpp): (u8, usize) = if opaque { (2, 3) } else { (6, 4) };
-    let row_bytes = w.checked_mul(bpp)?;
-
-    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::best());
-    let mut cur_row = Vec::with_capacity(row_bytes);
-    let mut prev_row: Vec<u8> = Vec::new();
-    let mut filtered = Vec::with_capacity(row_bytes + 1);
-
-    for y in 0..h {
-        let rgba_row = image.data.at(y * w * 4..(y + 1) * w * 4);
-        cur_row.clear();
-        if opaque {
-            for px in rgba_row.as_chunks::<4>().0 {
-                cur_row.extend_from_slice(&px[..3]);
-            }
-        } else {
-            cur_row.extend_from_slice(rgba_row);
-        }
-
-        filtered.clear();
-        filtered.push(4); // Paeth scanline filter
-        for (i, &cur) in cur_row.iter().enumerate() {
-            let a = if i >= bpp {
-                cur_row.copy_at(i - bpp)
-            } else {
-                0
-            };
-            let b = prev_row.get(i).copied().unwrap_or(0);
-            let c = if i >= bpp {
-                prev_row.get(i - bpp).copied().unwrap_or(0)
-            } else {
-                0
-            };
-            filtered.push(cur.wrapping_sub(paeth_predictor(a, b, c)));
-        }
-        encoder.write_all(&filtered).ok()?;
-        std::mem::swap(&mut prev_row, &mut cur_row);
-    }
-
-    let compressed = encoder.finish().ok()?;
-    let mut out = Vec::with_capacity(8 + 25 + 12 + compressed.len() + 12);
-    out.extend_from_slice(&PNG_SIGNATURE);
-
-    let mut ihdr = [0u8; 13];
-    ihdr.at_mut(0..4).copy_all(&image.width.to_be_bytes());
-    ihdr.at_mut(4..8).copy_all(&image.height.to_be_bytes());
-    ihdr[8] = 8;
-    ihdr[9] = color_type;
-    write_png_chunk(&mut out, *b"IHDR", &ihdr)?;
-    write_png_chunk(&mut out, *b"IDAT", &compressed)?;
-    write_png_chunk(&mut out, *b"IEND", &[])?;
-    Some(out)
+pub(super) fn encode_png_best(image: &RgbaImage) -> Option<Vec<u8>> {
+    weavon_vector::png::encode_png_best(image).ok()
 }
 
+#[cfg(test)]
 pub(super) fn write_png_chunk(out: &mut Vec<u8>, ctype: [u8; 4], data: &[u8]) -> Option<()> {
     let len = u32::try_from(data.len()).ok()?;
     out.extend_from_slice(&len.to_be_bytes());

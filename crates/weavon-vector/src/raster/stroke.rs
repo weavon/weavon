@@ -24,7 +24,7 @@ pub(super) fn stroke_to_polygons(
     let raw_subpaths = flatten_path(segs, Transform::identity(), tol, None, budget)?;
     let subpaths = if !stroke.dash_array.is_empty() {
         apply_dash_pattern(
-            &raw_subpaths,
+            raw_subpaths,
             &stroke.dash_array,
             stroke.dash_offset,
             hw,
@@ -50,16 +50,6 @@ pub(super) fn stroke_to_polygons(
         )?;
     }
     Ok(out)
-}
-
-pub(super) fn clone_subpaths(subpaths: &[Subpath]) -> Vec<Subpath> {
-    subpaths
-        .iter()
-        .map(|sp| Subpath {
-            pts: sp.pts.clone(),
-            closed: sp.closed,
-        })
-        .collect()
 }
 
 /// Liang-Barsky parametric clipping of segment `(a, b)` against axis-aligned
@@ -155,11 +145,8 @@ fn stroke_subpath(
             }
             LineCap::Round => {
                 budget.try_take(16)?;
-                let mut ring = Vec::with_capacity(16);
-                for i in 0..16 {
-                    let a = (i as f64 / 16.0) * 2.0 * PI;
-                    ring.push((p.0 + hw * a.cos(), p.1 + hw * a.sin()));
-                }
+                let mut ring = vec![(p.0 + hw, p.1)];
+                push_arc(&mut ring, p, hw, 0.0, 2.0 * PI, 16);
                 out.push(ring);
             }
         }
@@ -188,79 +175,77 @@ fn stroke_subpath(
     let mut left: Vec<(f64, f64)> = Vec::new();
     let mut right: Vec<(f64, f64)> = Vec::new();
 
-    if sp.closed {
-        for i in 0..seg_count {
-            let prev = if i == 0 { seg_count - 1 } else { i - 1 };
-            let p = pt_at(&pts, i);
-            let n1 = pt_at(&normals, prev);
-            let n2 = pt_at(&normals, i);
-            let t1 = pt_at(&tangents, prev);
-            let t2 = pt_at(&tangents, i);
-            let cross = t1.0 * t2.1 - t1.1 * t2.0;
-            add_join(&mut left, p, n1, n2, hw, join, miter_limit, cross < 0.0);
+    let n_start = pt_at(&normals, 0);
+    if !sp.closed {
+        left.push((p0.0 + n_start.0 * hw, p0.1 + n_start.1 * hw));
+        right.push((p0.0 - n_start.0 * hw, p0.1 - n_start.1 * hw));
+    }
+    // A closed contour also has a join at its first point.
+    for i in usize::from(!sp.closed)..seg_count {
+        let prev = if i == 0 { seg_count - 1 } else { i - 1 };
+        let p = pt_at(&pts, i);
+        let n1 = pt_at(&normals, prev);
+        let n2 = pt_at(&normals, i);
+        let t1 = pt_at(&tangents, prev);
+        let t2 = pt_at(&tangents, i);
+        let cross = t1.0 * t2.1 - t1.1 * t2.0;
+        for (contour, side) in [(&mut left, 1.0), (&mut right, -1.0)] {
             add_join(
-                &mut right,
+                contour,
                 p,
-                (-n1.0, -n1.1),
-                (-n2.0, -n2.1),
+                (n1.0 * side, n1.1 * side),
+                (n2.0 * side, n2.1 * side),
                 hw,
                 join,
                 miter_limit,
-                cross > 0.0,
+                cross * side < 0.0,
             );
         }
+    }
+    if sp.closed {
         right.reverse();
         out.push(left);
         out.push(right);
-    } else {
-        // Open subpath: build one combined closed contour (left forward -> end cap -> right backward -> start cap).
-        let p_start = p0;
-        let n_start = pt_at(&normals, 0);
-        left.push((p_start.0 + n_start.0 * hw, p_start.1 + n_start.1 * hw));
-        right.push((p_start.0 - n_start.0 * hw, p_start.1 - n_start.1 * hw));
-
-        for i in 1..seg_count {
-            let p = pt_at(&pts, i);
-            let n1 = pt_at(&normals, i - 1);
-            let n2 = pt_at(&normals, i);
-            let t1 = pt_at(&tangents, i - 1);
-            let t2 = pt_at(&tangents, i);
-            let cross = t1.0 * t2.1 - t1.1 * t2.0;
-            add_join(&mut left, p, n1, n2, hw, join, miter_limit, cross < 0.0);
-            add_join(
-                &mut right,
-                p,
-                (-n1.0, -n1.1),
-                (-n2.0, -n2.1),
-                hw,
-                join,
-                miter_limit,
-                cross > 0.0,
-            );
-        }
-
-        let p_end = pts.last().copied().unwrap_or(p0);
-        let n_end = normals.last().copied().unwrap_or(n_start);
-        let t_end = tangents.last().copied().unwrap_or((1.0, 0.0));
-        left.push((p_end.0 + n_end.0 * hw, p_end.1 + n_end.1 * hw));
-        right.push((p_end.0 - n_end.0 * hw, p_end.1 - n_end.1 * hw));
-
-        add_cap(&mut left, p_end, n_end, t_end, hw, cap);
-        for &pt in right.iter().rev() {
-            left.push(pt);
-        }
-        let t_start = pt_at(&tangents, 0);
-        add_cap(
-            &mut left,
-            p_start,
-            (-n_start.0, -n_start.1),
-            (-t_start.0, -t_start.1),
-            hw,
-            cap,
-        );
-        out.push(left);
+        return Ok(());
     }
+
+    // Close an open subpath as left forward, end cap, right backward, start cap.
+    let p_end = pts.last().copied().unwrap_or(p0);
+    let n_end = normals.last().copied().unwrap_or(n_start);
+    let t_end = tangents.last().copied().unwrap_or((1.0, 0.0));
+    left.push((p_end.0 + n_end.0 * hw, p_end.1 + n_end.1 * hw));
+    right.push((p_end.0 - n_end.0 * hw, p_end.1 - n_end.1 * hw));
+    add_cap(&mut left, p_end, n_end, t_end, hw, cap);
+    left.extend(right.iter().rev());
+    let t_start = pt_at(&tangents, 0);
+    add_cap(
+        &mut left,
+        p0,
+        (-n_start.0, -n_start.1),
+        (-t_start.0, -t_start.1),
+        hw,
+        cap,
+    );
+    out.push(left);
     Ok(())
+}
+
+/// Adds the `steps - 1` inner points of an arc around `center`.
+fn push_arc(
+    contour: &mut Vec<(f64, f64)>,
+    center: (f64, f64),
+    radius: f64,
+    start: f64,
+    sweep: f64,
+    steps: usize,
+) {
+    for k in 1..steps {
+        let angle = start + sweep * (k as f64 / steps as f64);
+        contour.push((
+            center.0 + radius * angle.cos(),
+            center.1 + radius * angle.sin(),
+        ));
+    }
 }
 
 #[allow(
@@ -319,10 +304,7 @@ fn add_join(
                 delta += 2.0 * PI;
             }
             let steps = ((delta.abs() / (PI / 8.0)).ceil() as usize).clamp(2, 16);
-            for k in 1..steps {
-                let ang = a1 + delta * (k as f64 / steps as f64);
-                contour.push((p.0 + hw * ang.cos(), p.1 + hw * ang.sin()));
-            }
+            push_arc(contour, p, hw, a1, delta, steps);
             contour.push(p2);
         }
     }
@@ -349,11 +331,7 @@ fn add_cap(
             // Sweep toward `tangent` by pi radians.
             let cross = normal.0 * tangent.1 - normal.1 * tangent.0;
             let dir = if cross >= 0.0 { 1.0 } else { -1.0 };
-            const STEPS: usize = 8;
-            for k in 1..STEPS {
-                let ang = start + dir * PI * (k as f64 / STEPS as f64);
-                contour.push((p.0 + hw * ang.cos(), p.1 + hw * ang.sin()));
-            }
+            push_arc(contour, p, hw, start, dir * PI, 8);
         }
     }
 }

@@ -183,6 +183,30 @@ fn find_end(bytes: &[u8], start: usize) -> Option<(usize, usize)> {
     None
 }
 
+/// Tells whether `data` is content with an operator that shows text (ISO
+/// 32000-1, Table 109). For content that does not parse, this function looks
+/// for a string or an array before the operator.
+pub(crate) fn shows_text(data: &[u8], limits: &CosLimits) -> Result<bool> {
+    const SHOW: [&[u8]; 4] = [b"Tj", b"TJ", b"'", b"\""];
+    if !data.windows(2).any(|pair| pair == b"BT") {
+        return Ok(false);
+    }
+    match parse(data, limits) {
+        Ok(items) => Ok(items.iter().any(
+            |item| matches!(item, Item::Op { operator, .. } if SHOW.contains(&operator.as_slice())),
+        )),
+        Err(error @ (CosError::Cancelled | CosError::Timeout | CosError::Io(_))) => Err(error),
+        Err(_) => Ok((1..data.len()).any(|at| {
+            let rest = data[at..].trim_ascii_start();
+            matches!(data[at - 1], b')' | b'>' | b']')
+                && SHOW.iter().any(|operator| {
+                    rest.strip_prefix(*operator)
+                        .is_some_and(|after| after.first().is_none_or(|&byte| is_whitespace(byte)))
+                })
+        })),
+    }
+}
+
 pub(crate) fn write(items: &[Item], out: &mut Vec<u8>) {
     for item in items {
         match item {

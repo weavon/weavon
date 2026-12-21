@@ -173,8 +173,12 @@ fn parse<T: DeserializeOwned>(request: &[u8]) -> Result<T, Failure> {
     }
     let text = std::str::from_utf8(request)
         .map_err(|_| Failure::Utf8("the request is not valid UTF-8.".to_owned()))?;
-    serde_json::from_str(text)
-        .map_err(|error| invalid(format!("the request is not valid: {error}")))
+    serde_json::from_str(text).map_err(|error| {
+        let message = error.to_string();
+        let location = format!(" at line {} column {}", error.line(), error.column());
+        let message = message.strip_suffix(&location).unwrap_or(&message);
+        invalid(format!("the request is not valid: {message}."))
+    })
 }
 
 /// Rejects a text input that is larger than [`MAX_INPUT_BYTES`].
@@ -205,7 +209,7 @@ fn wasm_limits() -> ConversionLimits {
 /// Returns a context with no system access, the limits of the module and
 /// no deadline.
 fn sandboxed_context(mode: CompatMode, source_date_epoch: Option<i64>) -> Context {
-    let mut context = Context::new(Box::new(PureHost::sandboxed()));
+    let mut context = Context::new(PureHost::sandboxed().boxed());
     context.set_conversion_limits(wasm_limits());
     context.set_compat_mode(mode);
     context.set_deadline(None);

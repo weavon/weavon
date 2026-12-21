@@ -9,7 +9,7 @@ pub fn default_style() -> &'static str {
     crate::blob::text(crate::blob::CSL_STYLE)
 }
 
-static CSL_TERMS_BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/csl-terms.zlib"));
+static CSL_TERMS_BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/csl-terms.lzma"));
 
 struct TermRow {
     name: u8,
@@ -30,7 +30,7 @@ struct CslTerms {
 fn csl_terms() -> &'static CslTerms {
     static DATA: OnceLock<CslTerms> = OnceLock::new();
     DATA.get_or_init(|| {
-        let bytes = crate::blob::inflate_zlib(CSL_TERMS_BLOB).unwrap_or_default();
+        let bytes = crate::lzma_decompress_prefix(CSL_TERMS_BLOB, usize::MAX).unwrap_or_default();
         let mut pos = 0usize;
         let next_nul = |b: &[u8], pos: &mut usize| -> (usize, usize) {
             let start = *pos;

@@ -165,11 +165,11 @@ impl<'a, 'c> Parser<'a, 'c> {
                 out.push(Inline::LineBreak);
             }
             '(' => {
-                let text = self.math_until(|kind| kind == Kind::Symbol(')'))?;
+                let text = self.math_until(Kind::Symbol(')'))?;
                 out.push(Inline::Math(MathType::InlineMath, text));
             }
             '[' => {
-                let text = self.math_until(|kind| kind == Kind::Symbol(']'))?;
+                let text = self.math_until(Kind::Symbol(']'))?;
                 out.push(Inline::Math(MathType::DisplayMath, text));
             }
             '^' | '~'
@@ -200,7 +200,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 return Ok(());
             }
             self.bump();
-            let text = self.math_until(|kind| kind == Kind::Dollar)?;
+            let text = self.math_until(Kind::Dollar)?;
             if !self
                 .peek_raw()
                 .is_some_and(|tok| tok.tag() == KindTag::Dollar)
@@ -210,21 +210,21 @@ impl<'a, 'c> Parser<'a, 'c> {
             self.bump();
             out.push(Inline::Math(MathType::DisplayMath, text));
         } else {
-            let text = self.math_until(|kind| kind == Kind::Dollar)?;
+            let text = self.math_until(Kind::Dollar)?;
             out.push(Inline::Math(MathType::InlineMath, text));
         }
         Ok(())
     }
 
     /// The source text up to a closing token, which it consumes.
-    fn math_until(&mut self, closes: impl Fn(Kind) -> bool) -> R<Text> {
+    fn math_until(&mut self, close: Kind) -> R<Text> {
         let previous = self.math_mode.replace(true);
-        let result = self.math_tokens_until(closes);
+        let result = self.math_tokens_until(close);
         self.math_mode = previous;
         result
     }
 
-    fn math_tokens_until(&mut self, closes: impl Fn(Kind) -> bool) -> R<Text> {
+    fn math_tokens_until(&mut self, close: Kind) -> R<Text> {
         let mut text = Text::default();
         let mut previous_word = false;
         let mut escaped_space_end = 0;
@@ -240,7 +240,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 self.ends_inside("unexpected end of input")?;
                 break;
             };
-            if groups == 0 && closes(tok.kind()) {
+            if groups == 0 && tok.kind() == close {
                 break;
             }
             match tok.kind() {

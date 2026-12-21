@@ -230,6 +230,29 @@ fn doctor_json(work: &Work, path: &Path) -> serde_json::Value {
 }
 
 #[test]
+fn doctor_names_the_optional_features_of_the_build() {
+    let work = Work::new("doctor-features");
+    let names: Vec<&str> = [
+        ("pdf-edit", cfg!(feature = "pdf-edit")),
+        ("office-edit", cfg!(feature = "office-edit")),
+        ("index", cfg!(feature = "index")),
+    ]
+    .into_iter()
+    .filter_map(|(name, built)| built.then_some(name))
+    .collect();
+    let report = doctor_json(&work, &work.path("empty"));
+    let text = run(&work, &["doctor"], |_| {}).stdout;
+    if names.is_empty() {
+        assert_eq!(report.get("features"), None);
+        assert!(!text.contains("features:"), "{text}");
+    } else {
+        assert_eq!(report["features"], serde_json::json!(names));
+        let line = format!("\nfeatures: {}\n", names.join(", "));
+        assert!(text.contains(&line), "{text}");
+    }
+}
+
+#[test]
 fn doctor_reports_the_pandoc_on_the_path() {
     let work = Work::new("doctor");
     let empty = work.path("empty");
@@ -338,6 +361,11 @@ fn native_help_leads_with_the_quick_start_and_compat_help_is_unchanged() {
         .count();
     assert_eq!(edit_lines, usize::from(cfg!(feature = "office-edit")));
     let search_group_lines = if cfg!(feature = "index") { 4 } else { 0 };
+    let edit = "    edit         Edit DOCX, XLSX and PPTX files";
+    assert_eq!(
+        native.stdout.lines().any(|line| line == edit),
+        cfg!(feature = "office-edit")
+    );
     assert!(
         native.stdout.lines().count() <= 46 + search_group_lines + edit_lines,
         "{}",
@@ -978,15 +1006,15 @@ fn setup_rejects_conflicting_options() {
     for (args, message) in [
         (
             &["setup", "--as-pandoc", "--unlink"][..],
-            "weavon setup: use only one of pandoc, --fonts, --as-pandoc, or --unlink.",
+            "weavon setup: use only one of pandoc, plugin, ocr, --fonts, --plugins, --models, --as-pandoc, or --unlink.",
         ),
         (
             &["setup", "pandoc", "--fonts", "cjk"][..],
-            "weavon setup: use only one of pandoc, --fonts, --as-pandoc, or --unlink.",
+            "weavon setup: use only one of pandoc, plugin, ocr, --fonts, --plugins, --models, --as-pandoc, or --unlink.",
         ),
         (
             &["setup", "--undo"][..],
-            "weavon setup: --undo works only with pandoc. Run 'weavon setup pandoc --undo'.",
+            "weavon setup: --undo works only with pandoc, plugin, or ocr. Run 'weavon setup pandoc --undo'.",
         ),
         (
             &["setup", "pandoc", "--force"][..],
@@ -994,7 +1022,7 @@ fn setup_rejects_conflicting_options() {
         ),
         (
             &["setup", "--dir", "x"][..],
-            "weavon setup: --dir works only with pandoc or --fonts.",
+            "weavon setup: --dir works only with pandoc, --fonts, plugin, or ocr.",
         ),
         (
             &["setup", "pandocs"][..],
@@ -1129,15 +1157,19 @@ fn version_fast_path_matches_worker_path_for_weavon_and_pandoc() {
         assert_eq!(pandoc_long.stdout, pandoc_short.stdout);
         assert_eq!(pandoc_long.stdout, pandoc_worker.stdout);
         assert!(pandoc_long.stdout.starts_with("pandoc 3.14\n"));
-        // Native `weavon --version` has a single version header line (no duplicate Weavon line);
-        // everything from `Features:` onward matches `pandoc --version`.
         fn after_features(s: &str) -> Option<&str> {
             s.find("Features:").map(|idx| &s[idx..])
         }
-        assert_eq!(
-            after_features(&weavon_long.stdout),
-            after_features(&pandoc_long.stdout),
-        );
+        let mut native = after_features(&weavon_long.stdout).map(str::to_owned);
+        for (name, built) in [
+            (" +pdf-edit", cfg!(feature = "pdf-edit")),
+            (" +office-edit", cfg!(feature = "office-edit")),
+            (" +index", cfg!(feature = "index")),
+        ] {
+            assert_eq!(weavon_long.stdout.contains(name), built, "{name}");
+            native = native.map(|text| text.replacen(name, "", 1));
+        }
+        assert_eq!(native.as_deref(), after_features(&pandoc_long.stdout));
         assert!(
             !weavon_long.stdout.contains("\nWeavon "),
             "native --version should not repeat version on two lines: {}",

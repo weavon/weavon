@@ -211,6 +211,7 @@ fn a_formula_edit_removes_the_calculation_chain() {
             "xl/calcChain.xml",
             "xl/workbook.xml",
             SALES,
+            DATA,
         ]
     );
     let text_only = edit(&input, &one("Sales/B1:B1", text("Total")));
@@ -219,6 +220,33 @@ fn a_formula_edit_removes_the_calculation_chain() {
             .iter()
             .any(|name| name == "xl/calcChain.xml")
     );
+}
+
+#[test]
+fn a_value_edit_removes_each_stored_formula_result() {
+    let input = workbook(TRANSITIONAL, true);
+    let replace = XlsxEdit::ReplaceText {
+        target: CellTarget::Part(range("Data Sheet/A2:A2")),
+        find: "x".to_owned(),
+        replace: "y".to_owned(),
+        all: false,
+    };
+    for edit_of in [one("Sales/B2:B2", CellValue::Number(7.0)), replace] {
+        let output = edit(&input, &edit_of);
+        let output = output.bytes();
+        assert!(part(output, SALES).contains(r#"<c r="C2"><f>B2*2</f></c>"#));
+        let data = part(output, DATA);
+        for cell in [
+            r#"<c r="B2"><v>10</v></c>"#,
+            r#"<c r="C2"><f t="shared" ref="C2:C3" si="0">B2*2</f></c>"#,
+            r#"<c r="C3"><f t="shared" si="0"/></c>"#,
+            r#"<c r="D4"><f t="array" ref="D4:D5">B2:B3*2</f></c>"#,
+            r#"<c r="D5"></c>"#,
+        ] {
+            assert!(data.contains(cell), "{cell} in {data}");
+        }
+        assert!(part(output, "xl/workbook.xml").contains(r#"fullCalcOnLoad="1""#));
+    }
 }
 
 #[test]

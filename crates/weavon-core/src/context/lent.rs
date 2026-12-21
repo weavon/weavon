@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use weavon_ast::Text;
 
+use crate::byte_source::ByteSource;
 use crate::error::Result;
 use crate::logging::LogMessage;
 
@@ -23,7 +24,7 @@ pub struct LentHost {
 
 impl Drop for LentHost {
     fn drop(&mut self) {
-        let inner = std::mem::replace(&mut self.inner, Box::new(PureHost::default()));
+        let inner = std::mem::replace(&mut self.inner, PureHost::default().boxed());
         *self.slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(inner);
     }
 }
@@ -42,7 +43,7 @@ impl Context {
         }
         impl Drop for Restore<'_> {
             fn drop(&mut self) {
-                drop(self.context.replace_host(Box::new(PureHost::default())));
+                drop(self.context.replace_host(PureHost::default().boxed()));
                 let inner = self
                     .slot
                     .lock()
@@ -56,7 +57,7 @@ impl Context {
 
         let slot = Slot::default();
         let lent = LentHost {
-            inner: self.replace_host(Box::new(PureHost::default())),
+            inner: self.replace_host(PureHost::default().boxed()),
             slot: Arc::clone(&slot),
         };
         let _ = self.replace_host(wrap(lent));
@@ -87,6 +88,10 @@ impl Host for LentHost {
 
     fn read_regular_file(&mut self, path: &str, max_bytes: Option<usize>) -> io::Result<Vec<u8>> {
         self.inner.read_regular_file(path, max_bytes)
+    }
+
+    fn open_regular_file(&mut self, path: &str, max_bytes: u64) -> io::Result<Box<dyn ByteSource>> {
+        self.inner.open_regular_file(path, max_bytes)
     }
 
     fn file_exists(&mut self, path: &str) -> bool {

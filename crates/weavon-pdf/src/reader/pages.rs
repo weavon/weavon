@@ -1,3 +1,5 @@
+mod pixels;
+
 use std::iter::FusedIterator;
 
 use weavon_ast::Block;
@@ -58,7 +60,8 @@ pub fn extract_pdf_pages<'a>(bytes: &'a [u8], context: &'a Context) -> Result<Pd
 }
 
 /// Opens a PDF file in `source` to read its positioned pages, one page at a
-/// time, as [`extract_pdf_pages`] reads a file in memory.
+/// time, as [`extract_pdf_pages`] reads a file in memory. An encrypted file
+/// opens with `password`, as the user password or as the owner password.
 ///
 /// The reader reads `source` one window at a time and keeps one page at a
 /// time, so it does not hold the file or all of its pages in memory. When
@@ -72,7 +75,7 @@ pub fn extract_pdf_pages<'a>(bytes: &'a [u8], context: &'a Context) -> Result<Pd
 /// # fn run(bytes: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
 /// let context = weavon_core::Context::pure();
 /// let source = SliceSource(bytes);
-/// let mut pages = weavon_pdf::stream_pdf_pages(&source, &context)?;
+/// let mut pages = weavon_pdf::stream_pdf_pages(&source, &Default::default(), &context)?;
 /// let last = PageNumber::new(pages.page_count() as u32).ok_or("no page")?;
 /// pages.select(&[last])?;
 /// for page in pages {
@@ -84,16 +87,15 @@ pub fn extract_pdf_pages<'a>(bytes: &'a [u8], context: &'a Context) -> Result<Pd
 ///
 /// # Errors
 ///
-/// The errors of [`extract_pdf_pages`], and [`weavon_core::Error::Parse`]
-/// when `source` does not read.
+/// The errors of [`extract_pdf_pages`], with `password` in place of the
+/// empty password, and [`weavon_core::Error::Parse`] when `source` does not
+/// read.
 pub fn stream_pdf_pages<'a>(
     source: &'a dyn ByteSource,
+    password: &Password,
     context: &'a Context,
 ) -> Result<PdfPages<'a>> {
-    PdfPages::new(
-        Document::open_source(source, context, &Password::default())?,
-        context,
-    )
+    PdfPages::new(Document::open_source(source, context, password)?, context)
 }
 
 /// The pages of a PDF file in order, from [`extract_pdf_pages`] or
@@ -241,6 +243,29 @@ impl<'a> PdfPages<'a> {
         Ok(self.summary.finish())
     }
 
+    /// Returns the largest width and the largest height of the pages of the
+    /// file, in points. This operation does not read the content of a page.
+    ///
+    /// # Errors
+    ///
+    /// Returns a page read error or a resource limit error.
+    pub fn largest_size(&mut self) -> Result<(f32, f32)> {
+        let mut largest = (0.0_f32, 0.0_f32);
+        for index in 0..self.nodes.len() {
+            let (width, height) = self.open_page(index)?.2.display_size();
+            largest = (largest.0.max(width), largest.1.max(height));
+        }
+        Ok(largest)
+    }
+
+    fn open_page(&mut self, index: usize) -> PdfResult<(document::Page, f64, PageBoxes)> {
+        self.document.check_deadline()?;
+        let page = self.document.page(&self.nodes[index])?;
+        let unit = user_unit(&mut self.document, &page)?;
+        let boxes = page_boxes(&mut self.document, &page, unit)?;
+        Ok((page, unit, boxes))
+    }
+
     fn next_number(&mut self) -> Option<PageNumber> {
         let Some(&number) = self.order.get(self.next).filter(|_| !self.done) else {
             self.done = true;
@@ -250,12 +275,25 @@ impl<'a> PdfPages<'a> {
         Some(number)
     }
 
-    fn read(&mut self, number: PageNumber) -> PdfResult<Page> {
-        self.document.check_deadline()?;
+    /// Read the next page before the crop removes off-page content.
+    /// The second result lists the indices of runs that need a substitute font.
+    /// A missing image has zero dimensions. This operation skips the summary.
+    ///
+    /// # Errors
+    ///
+    /// Returns a page read error or a resource limit error.
+    pub fn next_for_preflight(&mut self) -> Result<Option<(Page, Vec<usize>)>> {
+        let Some(number) = self.next_number() else {
+            return Ok(None);
+        };
+        let page = self.read(number, true);
+        self.done |= page.is_err();
+        Ok(Some(page?))
+    }
+
+    fn read(&mut self, number: PageNumber, preflight: bool) -> PdfResult<(Page, Vec<usize>)> {
         let index = number.get() as usize - 1;
-        let page = self.document.page(&self.nodes[index])?;
-        let unit = user_unit(&mut self.document, &page)?;
-        let boxes = page_boxes(&mut self.document, &page, unit)?;
+        let (page, unit, boxes) = self.open_page(index)?;
         let (width, height) = boxes.display_size();
         let no_size = || {
             pdf_err(weavon_ast::join_text!(
@@ -268,13 +306,13 @@ impl<'a> PdfPages<'a> {
         let page_to_display = Transform2D::new([unit as f32, 0.0, 0.0, unit as f32, 0.0, 0.0])
             .and_then(|scale| scale.multiply(boxes.pdf_to_display_transform()))
             .ok_or_else(no_size)?;
-        let (content, items) = content::interpret_items(
+        let (content, items, substitutes) = content::interpret_items(
             &mut self.document,
             &mut self.cache,
             &mut self.budget,
             &page,
             page_to_display,
-            visible,
+            (!preflight).then_some(visible),
             usize::try_from(self.context.limits.max_output_size).unwrap_or(usize::MAX),
         )?;
         if content.skipped_streams > 0 {
@@ -294,7 +332,7 @@ impl<'a> PdfPages<'a> {
         self.document.trim_cache();
         let mut out = Page::new(number, boxes);
         out.items = items;
-        Ok(out)
+        Ok((out, substitutes))
     }
 }
 
@@ -303,7 +341,10 @@ impl Iterator for PdfPages<'_> {
 
     fn next(&mut self) -> Option<Result<Page>> {
         let number = self.next_number()?;
-        let page = self.read(number).map_err(Into::into);
+        let page = self
+            .read(number, false)
+            .map(|(page, _)| page)
+            .map_err(Into::into);
         match &page {
             Ok(page) => self.summary.observe(page),
             Err(_) => self.done = true,

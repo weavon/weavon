@@ -10,10 +10,15 @@
 mod clean;
 #[path = "shield/content.rs"]
 mod content;
+#[cfg(feature = "all-formats")]
+#[path = "shield/data.rs"]
+mod data;
 #[path = "shield/fixture.rs"]
 mod fixture;
 #[path = "shield/injection.rs"]
 mod injection;
+#[path = "shield/mail.rs"]
+mod mail;
 #[path = "shield/markup.rs"]
 mod markup;
 #[cfg(any(feature = "format-office", feature = "format-epub"))]
@@ -21,8 +26,8 @@ mod markup;
 mod package;
 #[path = "shield/pdf.rs"]
 mod pdf;
-#[path = "shield/stages.rs"]
-mod stages;
+#[path = "shield/pdf_read.rs"]
+mod pdf_read;
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -763,7 +768,7 @@ fn report_digest_is_the_sha256_of_the_input() {
 }
 
 const FULL_CORPUS_REPORTS_SHA256: &str =
-    "f54afb10231591025882da8d7a1b69b0cebba5587ae7904b6d4e00773aaf33b8";
+    "7d2d2099a3c2c0d7307da26e6191fc114a8167793edd2159b6db780c9da5ff87";
 
 #[test]
 fn reports_of_the_corpus_keep_their_digest() {

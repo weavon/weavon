@@ -6,11 +6,12 @@
 
 use std::collections::HashSet;
 use std::fmt::Write as _;
+use std::rc::Rc;
 
 use weavon_ast::json::JsonWriter;
 use weavon_core::{Context, Password, Result};
 
-use crate::reader::budget::{Budget, Steps};
+use crate::reader::budget::Budget;
 use crate::reader::cmap;
 use crate::reader::content::{self, ResourceCache, TextRun};
 use crate::reader::document::{Document, Page};
@@ -34,7 +35,7 @@ use color::check_output_intents;
 use figures::{check_figure_alt, has_non_empty_pdf_string};
 use fonts::check_fonts;
 use structure::{
-    check_balanced_marked_content, check_heading_hierarchy, check_struct_tree_root, load_role_map,
+    check_balanced_marked_content, check_heading_hierarchy, check_struct_tree_root,
     page_content_bytes, resolve_role, skip_inline_image_data,
 };
 use xmp::{check_pdfa_xmp, check_pdfua_xmp, check_xmp_title, extract_stream_xmp, extract_xmp};
@@ -43,10 +44,16 @@ use xmp::{check_pdfa_xmp, check_pdfua_xmp, check_xmp_title, extract_stream_xmp, 
 const MAX_STRUCT_NODES: usize = 100_000;
 
 /// Maximum number of action/outline nodes visited when checking forbidden actions.
-const MAX_ACTION_NODES: usize = 50_000;
+const MAX_ACTION_NODES: usize = 200_000;
 
 /// Maximum number of resource/XObject dictionaries traversed for font or audit inspection.
 const MAX_RESOURCE_NODES: usize = 10_000;
+
+/// Maximum number of object tokens for the page tree and one check together.
+const MAX_CHECK_TOKENS: usize = 5 << 20;
+
+/// Maximum number of objects that one check names in its message.
+const MAX_LISTED: usize = 8;
 
 /// Maximum nesting depth of Form XObject recursion during compliance and audit walks.
 const MAX_XOBJECT_DEPTH: usize = 16;
@@ -168,6 +175,18 @@ impl ComplianceReport {
 }
 
 #[inline(never)]
+fn list(names: &mut Vec<String>, name: String) {
+    if names.len() < MAX_LISTED {
+        names.push(name);
+    }
+}
+
+#[inline(never)]
+fn shown(names: &[String], separator: &str) -> String {
+    names.get(..6).unwrap_or(names).join(separator)
+}
+
+#[inline(never)]
 fn push_check(
     checks: &mut Vec<ComplianceCheck>,
     id: &str,
@@ -230,6 +249,7 @@ fn run_checks(bytes: &[u8], standard: ComplianceStandard, context: &Context) -> 
         standard,
         ComplianceStandard::PdfUa1 | ComplianceStandard::All
     );
+    let std_label = if run_pdfa { pdfa_label } else { "pdfua-1" };
     let mut checks = Vec::new();
 
     if run_pdfa {
@@ -240,7 +260,6 @@ fn run_checks(bytes: &[u8], standard: ComplianceStandard, context: &Context) -> 
     let mut doc = match Document::open_raw(bytes, context) {
         Ok(doc) => doc,
         Err(err) => {
-            let std_label = if run_pdfa { pdfa_label } else { "pdfua-1" };
             push_check(
                 &mut checks,
                 "pdf.parse",
@@ -255,6 +274,9 @@ fn run_checks(bytes: &[u8], standard: ComplianceStandard, context: &Context) -> 
             };
         }
     };
+
+    doc.part_tokens = MAX_CHECK_TOKENS;
+    doc.start_part();
 
     let encrypted = doc.is_encrypted();
     if run_pdfa {
@@ -280,7 +302,6 @@ fn run_checks(bytes: &[u8], standard: ComplianceStandard, context: &Context) -> 
     let catalog = match doc.catalog() {
         Ok(cat) => cat,
         Err(err) => {
-            let std_label = if run_pdfa { pdfa_label } else { "pdfua-1" };
             push_check(
                 &mut checks,
                 "pdf.catalog",
@@ -299,7 +320,6 @@ fn run_checks(bytes: &[u8], standard: ComplianceStandard, context: &Context) -> 
     let pages = match doc.pages() {
         Ok(pages) => pages,
         Err(err) => {
-            let std_label = if run_pdfa { pdfa_label } else { "pdfua-1" };
             push_check(
                 &mut checks,
                 "pdf.pages",
@@ -315,6 +335,8 @@ fn run_checks(bytes: &[u8], standard: ComplianceStandard, context: &Context) -> 
         }
     };
 
+    doc.part_tokens = doc.tokens_left;
+    doc.start_part();
     let xmp_xml = extract_xmp(&mut doc, &catalog);
     let font_check = (run_pdfa || run_ua1).then(|| check_fonts(&mut doc, &pages));
 
@@ -328,6 +350,7 @@ fn run_checks(bytes: &[u8], standard: ComplianceStandard, context: &Context) -> 
             xmp_msg,
         );
 
+        doc.start_part();
         let (oi_ok, oi_msg) = check_output_intents(&mut doc, &catalog, &pages);
         push_check(
             &mut checks,
@@ -356,6 +379,7 @@ fn run_checks(bytes: &[u8], standard: ComplianceStandard, context: &Context) -> 
             }
         }
 
+        doc.start_part();
         let (act_ok, act_msg) = check_no_forbidden_actions(&mut doc, &catalog, &pages);
         push_check(
             &mut checks,
@@ -366,14 +390,32 @@ fn run_checks(bytes: &[u8], standard: ComplianceStandard, context: &Context) -> 
         );
     }
 
-    if run_ua1 {
-        run_pdfua_checks(
+    if run_ua1
+        && let Err(err) = run_pdfua_checks(
             &mut checks,
             &mut doc,
             &catalog,
             &pages,
             xmp_xml.as_deref(),
             font_check,
+        )
+    {
+        push_check(
+            &mut checks,
+            "pdfua.stopped",
+            "pdfua-1",
+            false,
+            weavon_ast::join_text!("The PDF/UA-1 checks stopped: ", err),
+        );
+    }
+
+    if doc.limited {
+        push_check_str(
+            &mut checks,
+            "pdf.limits",
+            std_label,
+            false,
+            "A limit stopped a part of the work, so the checks are not complete.",
         );
     }
 
@@ -429,6 +471,8 @@ fn encrypted_report(
     }
 }
 
+type DocumentCheck = fn(&mut Document<'_>, &Dict, &[Page]) -> (bool, String);
+
 fn run_pdfua_checks(
     checks: &mut Vec<ComplianceCheck>,
     doc: &mut Document<'_>,
@@ -436,7 +480,7 @@ fn run_pdfua_checks(
     pages: &[Page],
     xmp_xml: Option<&str>,
     font_check: Option<(bool, String, bool, String)>,
-) {
+) -> Result<()> {
     let (ua_xmp_ok, ua_xmp_msg) = check_pdfua_xmp(xmp_xml);
     push_check(
         checks,
@@ -475,47 +519,31 @@ fn run_pdfua_checks(
         );
     }
 
-    let (tree_ok, tree_msg) = check_struct_tree_root(doc, catalog);
-    push_check(
-        checks,
-        "pdfua.struct_tree_root",
-        "pdfua-1",
-        tree_ok,
-        tree_msg,
-    );
-
-    let (head_ok, head_msg) = check_heading_hierarchy(doc, catalog);
-    push_check(
-        checks,
-        "pdfua.heading_hierarchy",
-        "pdfua-1",
-        head_ok,
-        head_msg,
-    );
-
-    let (fig_ok, fig_msg) = check_figure_alt(doc, catalog, pages);
-    push_check(checks, "pdfua.figure_alt", "pdfua-1", fig_ok, fig_msg);
-
-    let (link_ok, link_msg) = check_link_annotations(doc, pages);
-    push_check(
-        checks,
-        "pdfua.link_annotations",
-        "pdfua-1",
-        link_ok,
-        link_msg,
-    );
-
-    let (tabs_ok, tabs_msg) = check_page_tabs(doc, pages);
-    push_check(checks, "pdfua.page_tabs", "pdfua-1", tabs_ok, tabs_msg);
-
-    let (mc_ok, mc_msg) = check_balanced_marked_content(doc, pages);
-    push_check(
-        checks,
-        "pdfua.balanced_marked_content",
-        "pdfua-1",
-        mc_ok,
-        mc_msg,
-    );
+    let document_checks: [(&str, DocumentCheck); 6] = [
+        ("pdfua.struct_tree_root", |doc, catalog, _| {
+            check_struct_tree_root(doc, catalog)
+        }),
+        ("pdfua.heading_hierarchy", |doc, catalog, _| {
+            check_heading_hierarchy(doc, catalog)
+        }),
+        ("pdfua.figure_alt", check_figure_alt),
+        ("pdfua.link_annotations", |doc, _, pages| {
+            check_link_annotations(doc, pages)
+        }),
+        ("pdfua.page_tabs", |doc, _, pages| {
+            check_page_tabs(doc, pages)
+        }),
+        ("pdfua.balanced_marked_content", |doc, _, pages| {
+            check_balanced_marked_content(doc, pages)
+        }),
+    ];
+    for (id, check) in document_checks {
+        doc.check_deadline()?;
+        doc.start_part();
+        let (passed, message) = check(doc, catalog, pages);
+        push_check(checks, id, "pdfua-1", passed, message);
+    }
+    Ok(())
 }
 
 fn check_header_and_binary_comment(bytes: &[u8]) -> (bool, String) {
@@ -690,6 +718,32 @@ mod tests {
             .as_bytes(),
         );
         pdf
+    }
+
+    #[test]
+    fn a_cancel_stops_the_pdfua_checks_of_an_open_document() {
+        let pdf = write_embedded_pdf(
+            &sample_doc(),
+            &EmbeddedPdfOptions::default(),
+            &mut Context::pure(),
+        )
+        .unwrap();
+        let token = weavon_core::CancelToken::new();
+        let mut context = Context::pure();
+        context.set_cancel_token(Some(token.clone()));
+        let mut doc = Document::open_raw(&pdf, &context).unwrap();
+        let catalog = doc.catalog().unwrap();
+        let pages = doc.pages().unwrap();
+        let mut checks = Vec::new();
+        let done = run_pdfua_checks(&mut checks, &mut doc, &catalog, &pages, None, None);
+        assert!(done.is_ok());
+        assert!(checks.iter().any(|check| check.id == "pdfua.figure_alt"));
+
+        token.cancel();
+        checks.clear();
+        let stopped = run_pdfua_checks(&mut checks, &mut doc, &catalog, &pages, None, None);
+        assert!(matches!(stopped, Err(weavon_core::Error::Cancelled)));
+        assert!(checks.iter().all(|check| check.id != "pdfua.figure_alt"));
     }
 
     #[test]

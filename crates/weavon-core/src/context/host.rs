@@ -4,6 +4,7 @@ use std::time::Instant;
 use weavon_ast::Text;
 
 use super::{Accounts, AddressPolicy, EntryAccess, files};
+use crate::byte_source::{ByteSource, SliceSource};
 use crate::control::CancelToken;
 use crate::error::{Error, Result};
 use crate::logging::LogMessage;
@@ -197,6 +198,16 @@ pub enum StandardStream {
 /// Each method has a default that reports "not supported", so that a new
 /// method does not break a host.
 pub trait Host: Send {
+    /// Returns the host as a trait object. A host of `weavon-core`
+    /// implements it with a method that the compiler does not inline, so
+    /// that the program keeps one method table of the host.
+    fn as_dyn(&mut self) -> &mut dyn Host
+    where
+        Self: Sized,
+    {
+        self
+    }
+
     /// Returns `true` if the host runs the conversion in sandbox mode.
     fn is_sandboxed(&self) -> bool {
         false
@@ -236,6 +247,16 @@ pub trait Host: Send {
             Some(limit) => self.read_file_limited(path, limit),
             None => self.read_file(path),
         }
+    }
+
+    /// Opens a regular file of at most `max_bytes` bytes for reads at any
+    /// offset, with the checks of [`Host::read_regular_file`]. A host with
+    /// access to real files keeps the file open and reads no byte here. The
+    /// default reads the whole file.
+    fn open_regular_file(&mut self, path: &str, max_bytes: u64) -> io::Result<Box<dyn ByteSource>> {
+        let limit = usize::try_from(max_bytes).unwrap_or(usize::MAX);
+        let bytes = self.read_regular_file(path, Some(limit))?;
+        Ok(Box::new(SliceSource(bytes)))
     }
 
     /// Returns `true` when the file exists.
@@ -339,6 +360,24 @@ pub trait Host: Send {
     ) -> Result<FetchResponse> {
         let _ = idle_timeout;
         self.fetch(request)
+    }
+
+    /// Sends one request, and gives the response with an empty
+    /// [`FetchResponse::body`] and the body as a stream. So a large download
+    /// needs no memory for its body. The host follows no redirect.
+    ///
+    /// The stream ends with an error when the transfer fails or when the body
+    /// has more than [`FetchRequest::max_bytes`] bytes, so an end of the
+    /// stream with no error is the end of the full body.
+    ///
+    /// The default calls [`Host::fetch`], which holds the full body.
+    fn fetch_stream(
+        &mut self,
+        request: &FetchRequest<'_>,
+    ) -> Result<(FetchResponse, Box<dyn io::Read>)> {
+        let mut response = self.fetch(&request.no_redirects())?;
+        let body = std::mem::take(&mut response.body);
+        Ok((response, Box::new(io::Cursor::new(body))))
     }
 
     /// Returns the current time.
@@ -538,3 +577,26 @@ pub trait Host: Send {
         Err(files::not_available("the processor time"))
     }
 }
+
+// Each host becomes a trait object in this crate only, so the program keeps
+// one table of the methods of each host. `Host::as_dyn` does the same for a
+// borrowed host.
+macro_rules! host_object {
+    ($($host:ty),+) => {$(
+        impl $host {
+            /// Returns the host as the boxed host of a [`Context`](super::Context).
+            #[inline(never)]
+            #[must_use]
+            pub fn boxed(self) -> Box<dyn Host> {
+                Box::new(self)
+            }
+        }
+    )+};
+}
+
+host_object!(
+    super::PureHost,
+    super::NativeHost,
+    super::GuardedNativeHost,
+    super::ConfiguredNativeHost
+);

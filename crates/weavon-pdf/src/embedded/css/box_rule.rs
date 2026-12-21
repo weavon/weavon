@@ -266,11 +266,7 @@ pub(in super::super) enum LinkPseudoPos {
 /// `a.toc-link::after { content: " ... " target-counter(attr(href), page); }`.
 #[derive(Clone, Debug, PartialEq)]
 pub(in super::super) struct LinkPseudoRule {
-    pub(in super::super) pos: LinkPseudoPos,
-    pub(in super::super) ancestor_class: Option<String>,
-    pub(in super::super) ancestor_id: Option<String>,
-    pub(in super::super) link_class: Option<String>,
-    pub(in super::super) internal_only: bool,
+    pub(in super::super) target: LinkPseudoTarget,
     pub(in super::super) content: Vec<ContentItem>,
     /// The first item of `content` when it is a `leader()`, which the layout
     /// draws as a stretched fill up to the page number.
@@ -290,23 +286,24 @@ impl LinkPseudoRule {
         ancestor_classes: &[String],
         ancestor_ids: &[String],
     ) -> bool {
-        if self.pos != pos {
+        let target = &self.target;
+        if target.pos != pos {
             return false;
         }
-        if (self.internal_only || self.uses_target_counter()) && !is_internal {
+        if (target.internal_only || self.uses_target_counter()) && !is_internal {
             return false;
         }
-        if let Some(cls) = &self.link_class
+        if let Some(cls) = &target.link_class
             && !link_attr.classes.iter().any(|c| c.as_str() == cls.as_str())
         {
             return false;
         }
-        if let Some(anc) = &self.ancestor_class
+        if let Some(anc) = &target.ancestor_class
             && !ancestor_classes.iter().any(|c| c == anc)
         {
             return false;
         }
-        if let Some(anc_id) = &self.ancestor_id
+        if let Some(anc_id) = &target.ancestor_id
             && !ancestor_ids.iter().any(|id| id == anc_id)
         {
             return false;

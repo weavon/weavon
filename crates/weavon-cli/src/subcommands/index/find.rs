@@ -2,16 +2,16 @@ use std::path::Path;
 
 use weavon::Result;
 use weavon::ast::json::JsonWriter;
-use weavon::locator::{Locator, Part};
+use weavon::locator::Locator;
 use weavon_index::{
-    BlockKind, BudgetedRead, DocumentText, IndexConfig, IndexError, Interrupt, OmissionKind, Query,
-    QueryMode, SearchHit, UpdateStats, address, read_within,
+    BlockKind, BudgetedRead, IndexConfig, IndexError, Interrupt, OmissionKind, Query, QueryMode,
+    SearchHit, UpdateStats, address, read_within,
 };
 
 use super::super::args::{Arg, Args};
 use super::super::document::{native_context, note, read_bytes, write_output};
 use super::Job;
-use super::corpus::{Folder, current_index, document_text, index_error, store};
+use super::corpus::{Folder, Source, current_index, index_error, store};
 
 const INDEX_USAGE: &str = "Usage: weavon index [DIR] [OPTIONS]
 
@@ -47,9 +47,12 @@ Options:
 
 const READ_USAGE: &str = "Usage: weavon read INPUT[#PART] [OPTIONS]
 
-Prints the text of a document, or of one part of it. PART is bM for block
-M, pN for page N of a PDF file, or pN/bM. weavon grep prints these
-addresses.
+Prints the text of a document, or of one part of it. weavon grep prints
+the address of a part. PART has one of these forms:
+  bM                Block M of a document with no pages.
+  pN, pN/bM         Page N of a PDF file or slide N, and its block M.
+  SHEET/CELL:CELL   A cell range of a spreadsheet, such as Sales/B2:C9.
+  hNUMBER           The section of a numbered heading, such as h4.2.
 
 With --max-tokens, a long text keeps its headings, the first sentence of
 each paragraph and the first and last rows of each table. Each part that
@@ -92,8 +95,8 @@ const SCHEMA_USAGE: &str = "Usage: weavon extract INPUT --schema SCHEMA [OPTIONS
 Finds the fields of the JSON Schema in the file SCHEMA in a document, and
 prints a JSON object. data holds each value found, and evidence gives the
 address and the text of each value. missing_required lists each required
-field with no value, and conflicts lists each field with two different
-values. A field that the document does not give has no value.
+field that data does not hold, and conflicts lists each field with two
+different values. A field that the document does not give has no value.
 
 Options:
       --schema SCHEMA   The JSON Schema of the fields.
@@ -158,12 +161,12 @@ pub(super) fn index(arguments: &[String]) -> Result<i32> {
             Arg::Positional(path) if dir.is_none() => dir = Some(path),
             Arg::Positional(path) => return Err(args.extra(&path)),
             Arg::Option(name, value) => {
-                let flag = match name.as_str() {
+                let flag = match name {
                     "--rebuild" => &mut rebuild,
                     "--json" => &mut json,
-                    _ => return Err(args.unknown(&name)),
+                    _ => return Err(args.unknown(name)),
                 };
-                args.flag(&name, value)?;
+                args.flag(name, value)?;
                 *flag = true;
             }
         }
@@ -287,23 +290,23 @@ fn grep_options(arguments: &[String]) -> Result<GrepOptions> {
             Arg::Positional(words) if query.is_none() => query = Some(words),
             Arg::Positional(path) if options.dir.is_none() => options.dir = Some(path),
             Arg::Positional(path) => return Err(args.extra(&path)),
-            Arg::Option(name, value) => weavon::ast::match_name! { name.as_str(),
-                "--kind" => options.kind = Some(block_kind(&args.value(&name, value)?)?),
-                "--limit" => options.limit = args.number(&name, value)?,
+            Arg::Option(name, value) => weavon::ast::match_name! { name,
+                "--kind" => options.kind = Some(block_kind(args.text(name, value)?)?),
+                "--limit" => options.limit = args.number(name, value)?,
                 "--index" => {
-                    args.flag(&name, value)?;
+                    args.flag(name, value)?;
                     options.stored = true;
                 },
                 "--any" => {
-                    args.flag(&name, value)?;
+                    args.flag(name, value)?;
                     options.mode = QueryMode::Any;
                 },
                 "--json" => {
-                    args.flag(&name, value)?;
+                    args.flag(name, value)?;
                     options.json = true;
                 },
-                "-i" | "--ignore-case" => args.flag(&name, value)?,
-                _ => return Err(args.unknown(&name)),
+                "-i" | "--ignore-case" => args.flag(name, value)?,
+                _ => return Err(args.unknown(name)),
             },
         }
     }
@@ -431,17 +434,22 @@ pub(super) fn read(arguments: &[String]) -> Result<i32> {
         match arg {
             Arg::Positional(path) if input.is_none() => input = Some(path),
             Arg::Positional(path) => return Err(args.extra(&path)),
-            Arg::Option(name, value) => match name.as_str() {
-                "--max-tokens" => max_tokens = Some(args.number(&name, value)?),
+            Arg::Option(name, value) => match name {
+                "--max-tokens" => max_tokens = Some(args.number(name, value)?),
                 "--json" => {
-                    args.flag(&name, value)?;
+                    args.flag(name, value)?;
                     json = true;
                 }
-                _ => return Err(args.unknown(&name)),
+                _ => return Err(args.unknown(name)),
             },
         }
     }
     let input = input.ok_or_else(|| crate::opt_err("weavon read: give a file to read."))?;
+    if max_tokens == Some(0) {
+        return Err(crate::opt_err(
+            "weavon read: --max-tokens must be 1 or more.",
+        ));
+    }
     let (path, part) = if input.contains('#') {
         let locator: Locator = input.parse().map_err(|error| {
             crate::opt_err_fmt(format_args!(
@@ -453,16 +461,18 @@ pub(super) fn read(arguments: &[String]) -> Result<i32> {
         (input.clone(), None)
     };
     let bytes = read_bytes(Some(&path), &mut native_context())?;
-    let mut text = document_text(&path, &bytes)?;
-    if let Some(part) = &part {
-        text = select(&path, text, part)?;
-    } else if text
-        .blocks
-        .first()
-        .is_some_and(|first| first.text == text.title)
-    {
-        text.title.clear();
-    }
+    let source = Source::read(&path, &bytes)?;
+    let text = match &part {
+        Some(part) => source.select(&path, part)?,
+        None => {
+            let mut text = source.for_reader()?;
+            let first = text.blocks.first();
+            if first.is_some_and(|first| first.text == text.title) {
+                text.title.clear();
+            }
+            text
+        }
+    };
     let read = read_within(
         &path,
         &text,
@@ -492,49 +502,6 @@ pub(super) fn read(arguments: &[String]) -> Result<i32> {
     };
     write_output(None, report.as_bytes())?;
     Ok(0)
-}
-
-fn select(path: &str, text: DocumentText, part: &Part) -> Result<DocumentText> {
-    let named = part.to_string();
-    let wanted = |locator: &str| match part {
-        Part::Page { .. } => locator
-            .strip_prefix(named.as_str())
-            .is_some_and(|rest| rest.starts_with('/')),
-        _ => locator == named,
-    };
-    let range = match (text.blocks.first(), text.blocks.last()) {
-        (Some(first), Some(last)) => weavon::ast::join_text!(
-            "Its parts are ",
-            first.locator.as_str(),
-            " to ",
-            last.locator.as_str(),
-            "."
-        ),
-        _ => "It has no text.".to_owned(),
-    };
-    if !matches!(
-        part,
-        Part::Page { .. } | Part::Block { .. } | Part::DocBlock { .. }
-    ) {
-        return Err(crate::opt_err_fmt(format_args!(
-            "weavon read: an address part is bM, pN or pN/bM, not {named}. {range}"
-        )));
-    }
-    let blocks: Vec<_> = text
-        .blocks
-        .into_iter()
-        .filter(|block| wanted(block.locator.as_str()))
-        .collect();
-    if blocks.is_empty() {
-        return Err(crate::opt_err_fmt(format_args!(
-            "weavon read: {path} has no part {named} with text. {range}"
-        )));
-    }
-    Ok(DocumentText {
-        format: text.format,
-        title: String::new(),
-        blocks,
-    })
 }
 
 fn omission_name(kind: OmissionKind) -> &'static str {

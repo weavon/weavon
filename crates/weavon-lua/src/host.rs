@@ -63,7 +63,7 @@ impl<'a, 'context> Host<'a, 'context> {
         self.context_dyn(&mut |context| {
             let mode = self.environment.mode;
             let saved = (mode == Mode::Full && self.environment.sandbox)
-                .then(|| context.replace_host(Box::new(NativeHost)));
+                .then(|| context.replace_host(NativeHost.boxed()));
             let result = without_system_access(mode, context, |context| step(context));
             if let Some(saved) = saved {
                 context.replace_host(saved);
@@ -100,7 +100,7 @@ impl<'a, 'context> Host<'a, 'context> {
 }
 
 pub(crate) fn call(host: &Host, module: &str, call: &Call) -> Peek<Vec<Value>> {
-    match module {
+    weavon_ast::match_name! { module,
         "mediabag" => crate::mediabag::call(host, call),
         "log" => crate::log::call(host, call),
         "zip" => crate::zip::call(host, call),

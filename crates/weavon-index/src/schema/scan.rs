@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
+use weavon_ast::slicing::SliceExt as _;
+
 use super::model::{Kind, Node, Scalar, Shape, label_words};
 use super::value::{self, Value};
 use crate::document::{BlockKind, TextBlock};
@@ -319,7 +321,7 @@ impl Reader<'_, '_> {
             let longest = (first..=index).find(|&start| {
                 body[words[start].clone()].starts_with(char::is_alphabetic)
                     && matches!(
-                        self.find(scopes, &body[words[start].start..label_end]),
+                        self.find(scopes, body.at(words[start].start..label_end)),
                         Some((_, Class::Exact))
                     )
             });
@@ -332,7 +334,8 @@ impl Reader<'_, '_> {
         starts
             .windows(2)
             .map(|part| {
-                cell.start + part[0]..cell.start + part[0] + body[part[0]..part[1]].trim_end().len()
+                cell.start + part[0]
+                    ..cell.start + part[0] + body.at(part[0]..part[1]).trim_end().len()
             })
             .collect()
     }
@@ -396,7 +399,7 @@ impl Reader<'_, '_> {
         let body = &text[span.clone()];
         let mut parts: Vec<Range<usize>> = Vec::new();
         for (at, mark) in body.match_indices([',', ';']) {
-            if body[at + mark.len()..].starts_with(char::is_whitespace) {
+            if body.at(at + mark.len()..).starts_with(char::is_whitespace) {
                 parts.push(start..span.start + at);
                 start = span.start + at + mark.len();
             }
@@ -447,7 +450,7 @@ impl Reader<'_, '_> {
             if let Some(link) = LINKS.iter().find(|link| {
                 tail.get(..link.len())
                     .is_some_and(|head| head.eq_ignore_ascii_case(link))
-                    && tail[link.len()..].starts_with(char::is_whitespace)
+                    && tail.at(link.len()..).starts_with(char::is_whitespace)
             }) {
                 rest.start += link.len();
             }
@@ -456,7 +459,7 @@ impl Reader<'_, '_> {
                 value::parse(scalar, &text[rest.clone()], self.decimal_comma)
                 && part.start == whole.start
                 && (part.end == whole.end
-                    || value::is_remark(&text[rest.start + part.end..rest.start + whole.end]))
+                    || value::is_remark(text.at(rest.start + part.end..rest.start + whole.end)))
             {
                 let span = rest.start + part.start..rest.start + part.end;
                 self.hit(
@@ -698,18 +701,19 @@ fn is_rule(line: &str) -> bool {
 fn label_value(cell: &str) -> Option<(Range<usize>, Range<usize>)> {
     let (at, colon) = cell.char_indices().find(|&(at, c)| {
         (c == ':'
-            && cell[at + 1..]
+            && cell
+                .at(at + 1..)
                 .chars()
                 .next()
                 .is_none_or(char::is_whitespace))
             || c == '\u{FF1A}'
     })?;
-    let label = cell[..at].trim_end();
+    let label = cell.at(..at).trim_end();
     if label.is_empty() || label.len() > MAX_LABEL_BYTES || !label.contains(char::is_alphabetic) {
         return None;
     }
     let value_start = at + colon.len_utf8();
-    let value = &cell[value_start..];
+    let value = cell.at(value_start..);
     let lead = value.len() - value.trim_start().len();
     Some((
         0..label.len(),
@@ -726,7 +730,7 @@ fn sentences(line: &str) -> Vec<Range<usize>> {
             '(' => depth += 1,
             ')' => depth = depth.saturating_sub(1),
             '.' | ';' | '!' | '?' if depth == 0 => {
-                let after = &line[at + 1..];
+                let after = line.at(at + 1..);
                 let next = after.trim_start();
                 if after.starts_with(' ') && next.starts_with(char::is_uppercase) {
                     out.push(start..at + 1);
@@ -769,8 +773,8 @@ fn whole_words(text: &str, word: &str) -> Vec<Range<usize>> {
         .match_indices(&needle)
         .map(|(at, _)| at..at + needle.len())
         .filter(|span| {
-            !text[..span.start].ends_with(char::is_alphanumeric)
-                && !text[span.end..].starts_with(char::is_alphanumeric)
+            !text.at(..span.start).ends_with(char::is_alphanumeric)
+                && !text.at(span.end..).starts_with(char::is_alphanumeric)
         })
         .collect()
 }

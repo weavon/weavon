@@ -474,7 +474,7 @@ fn replace_note_refs_in_inlines(
 /// Calls `f` for each block of `blocks`, children first, in the order of
 /// `walk_blocks_mut`. It does not read the inlines: before `resolve_notes`
 /// puts the notes in, no inline of the tree holds blocks.
-fn walk_blocks_only(blocks: &mut [Block], f: &mut impl FnMut(&mut Block)) {
+fn walk_blocks_only(blocks: &mut [Block], f: &mut dyn FnMut(&mut Block)) {
     for block in blocks {
         match block {
             Block::BlockQuote(inner) => walk_blocks_only(inner, f),

@@ -35,6 +35,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
+use weavon::Host as _;
 use weavon::ast::SortCold as _;
 
 use crate::native::trust::Refusal;
@@ -76,15 +77,18 @@ pub(super) use folder::output_extension;
 pub use folder::run_conversion_batch;
 use folder::{file_stem, prune_rule, run_conversion_batch_inner, slash_path};
 use html_book::{
-    apply_writer_css, is_rtl_language, load_book_syntax_definitions, load_cached_template,
-    load_inline_css, render_html_book, slugify, text_words,
+    apply_writer_css, css_items, is_rtl_language, load_book_syntax_definitions,
+    load_cached_template, load_pdf_css, render_html_book, slugify, text_words,
 };
 use links::{
     collect_chapter_anchor, copy_referenced_local_assets, normalize_chapter_image_urls,
-    rewrite_book_markdown_links,
+    rewrite_book_markdown_links, split_url_suffix,
 };
 use output_plan::{OutputPlanner, begin_book_record, plan_target_outputs};
-use paths::validate_book_input_paths;
+use paths::{
+    check_metadata_css, metadata_css_key, normalized_css, resolve_metadata_css,
+    validate_book_input_paths, writer_read_policy,
+};
 pub(super) use paths::{ensure_within_root, resolve_real_path, write_bytes_atomic};
 use target_steps::{BookFilters, expand_target_figures};
 use weavon::shared::is_scheme_url as is_url_like;
@@ -183,10 +187,12 @@ struct TargetPlan {
 }
 
 #[inline(never)]
-pub(super) fn run(arguments: &[String]) -> Result<i32> {
+pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     let _pool = crate::lua::enable_thread_pool();
-    let cli = scan_build_args(arguments)?;
-    let loaded = load_raw_book_config(&cli, &mut weavon::NativeHost)?;
+    let mut cli = scan_build_args(arguments)?;
+    cli.json = json;
+    cli.json_summary |= json == crate::JsonMode::Output;
+    let loaded = load_raw_book_config(&cli, weavon::NativeHost.as_dyn())?;
     let wants_target = !cli.targets.is_empty();
     if wants_target {
         if let Some(unknown) = &cli.unknown_option {
@@ -247,18 +253,22 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         .map(|loaded| crate::native::config::parent_folder(&loaded.file.path))
         .unwrap_or_else(|| ".".to_owned());
     let project = crate::native::config::ProjectConfig::Loaded(loaded.map(Box::new));
-    match crate::native_settings("weavon", &forwarded_args, project, &mut weavon::NativeHost)? {
+    match crate::native_settings(
+        "weavon",
+        &forwarded_args,
+        project,
+        weavon::NativeHost.as_dyn(),
+    )? {
         crate::NativeRun::Exit(code) => Ok(code),
         crate::NativeRun::Convert(mut settings, positional) => {
+            settings.native.json = json;
             if settings.native.output_dir.is_none() {
                 settings.native.output_dir = Some("dist".to_owned());
             }
             let output_dir = settings.native.output_dir.as_deref().unwrap_or("dist");
+            let canonical_project_root = resolve_real_path(Path::new(&project_dir))
+                .map_err(|error| weavon::error::io_error(&project_dir, "canonicalize", &error))?;
             if cli.output_dir.is_none() {
-                let canonical_project_root =
-                    resolve_real_path(Path::new(&project_dir)).map_err(|error| {
-                        weavon::error::io_error(&project_dir, "canonicalize", &error)
-                    })?;
                 ensure_within_root(
                     &canonical_project_root,
                     Path::new(output_dir),
@@ -271,8 +281,14 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                     "[WARNING] weavon build: '--clean' is deprecated; use '--clean-markup' to clean markup or '--clean-output' to delete build outputs.",
                 );
             }
-            run_conversion_batch_inner(*settings, positional, cli.clean_output, cli.force)
-                .map_err(Into::into)
+            run_conversion_batch_inner(
+                *settings,
+                positional,
+                cli.clean_output,
+                cli.force,
+                Some(canonical_project_root),
+            )
+            .map_err(Into::into)
         }
     }
 }
@@ -423,6 +439,16 @@ fn run_multi_target_book(
         &book_dep_hash,
     )?;
 
+    for target in &targets {
+        if css_items(target, &config).is_empty()
+            && let Some(key) = metadata_css_key(&target.format)
+        {
+            let mut meta = assembled.meta.clone();
+            resolve_metadata_css(&mut meta, key, &project_dir, &canonical_project_root);
+            check_metadata_css(&mut meta, key, &[], &canonical_project_root, &[])?;
+        }
+    }
+
     let (mut record, journal) = begin_book_record(
         cli,
         &plans,
@@ -441,13 +467,7 @@ fn run_multi_target_book(
 
     let optimize_assets = cli.optimize_assets || config.optimize_assets.unwrap_or(false);
     let (emitted_asset_urls, asset_summary) = if optimize_assets {
-        let mut opt_ctx = book_context(
-            &project_dir,
-            &canonical_project_root,
-            sandboxed,
-            offline,
-            &cache,
-        );
+        let mut opt_ctx = book_context(&project_dir, &canonical_project_root, sandboxed, offline);
         opt_ctx.media = std::mem::take(&mut book_media);
         let optimized = optimize_book_assets(
             cli,
@@ -468,7 +488,7 @@ fn run_multi_target_book(
 
     let next = AtomicUsize::new(0);
     let stop = AtomicBool::new(false);
-    let keep_going = cli.keep_going || config.keep_going.unwrap_or(false);
+    let keep_going = cli.json.enabled() || cli.keep_going || config.keep_going.unwrap_or(false);
     let results: Vec<Mutex<Option<CliResult<()>>>> =
         plans.iter().map(|_| Mutex::new(None)).collect();
     let progress = book_progress_status(cli, plans.len())
@@ -529,23 +549,26 @@ fn run_multi_target_book(
     run_workers(threads, &worker);
     drop(progress);
 
-    let (built, failed) = tally_book_targets(&plans, results);
+    let mut errors = Vec::new();
+    let (built, failed) = tally_book_targets(&plans, results, cli.json, &mut errors);
     if built > 0 {
         mark_weavon_output_dir(&approved_output_root, Some(&canonical_project_root));
     }
     journal.finish(&mut record);
-    if let Some(summary) = asset_summary {
-        note(&summary);
-    }
     let elapsed_ms = started.elapsed().as_millis();
-    note_summary(built, failed, plans.len(), "targets", |counts| {
-        format!("Built {counts} into {output_dir} in {elapsed_ms} ms")
-    });
+    if !cli.json.enabled() {
+        if let Some(summary) = asset_summary {
+            note(&summary);
+        }
+        note_summary(built, failed, plans.len(), "targets", |counts| {
+            format!("Built {counts} into {output_dir} in {elapsed_ms} ms")
+        });
+    }
     report_cache_and_summary(
-        cli.verbose,
+        cli.verbose && !cli.json.enabled(),
         cli.json_summary,
         "book",
-        (built, plans.len(), failed),
+        (built, plans.len(), failed, &errors),
         elapsed_ms,
         &output_dir,
         persistent_cache.as_deref(),
@@ -654,6 +677,8 @@ fn optimize_book_assets(
 fn tally_book_targets(
     plans: &[TargetPlan],
     results: Vec<Mutex<Option<CliResult<()>>>>,
+    json: crate::JsonMode,
+    errors: &mut Vec<String>,
 ) -> (usize, usize) {
     let mut built = 0usize;
     let mut failed = 0usize;
@@ -662,12 +687,19 @@ fn tally_book_targets(
             Some(Ok(())) => built += 1,
             Some(Err(err)) => {
                 failed += 1;
-                note(&weavon::ast::join_text!(
-                    "target ",
-                    plan.target.format,
-                    ": ",
-                    err.to_string().trim_end()
-                ));
+                if json.enabled() {
+                    errors.push(crate::report::failure(
+                        &err,
+                        Some(&plan.output_path.to_string_lossy()),
+                    ));
+                } else {
+                    note(&weavon::ast::join_text!(
+                        "target ",
+                        plan.target.format,
+                        ": ",
+                        err.to_string().trim_end()
+                    ));
+                }
             }
             None => {}
         }
@@ -686,7 +718,7 @@ fn steps_status(verb: &str, total: usize, noun: &str) -> crate::terminal::Status
 }
 
 fn book_progress_status(cli: &BookCli, targets: usize) -> Option<crate::terminal::Status> {
-    (!cli.json_summary).then(|| steps_status("Building", targets, "target"))
+    (!cli.json_summary && !cli.json.enabled()).then(|| steps_status("Building", targets, "target"))
 }
 
 /// Writes the statistics of the persistent cache when `verbose`, and the
@@ -695,7 +727,7 @@ fn report_cache_and_summary(
     verbose: bool,
     json_summary: bool,
     mode: &str,
-    (succeeded, total, failed): (usize, usize, usize),
+    (succeeded, total, failed, errors): (usize, usize, usize, &[String]),
     elapsed_ms: u128,
     output_dir: &str,
     persistent_cache: Option<&PersistentCache>,
@@ -703,30 +735,9 @@ fn report_cache_and_summary(
     if verbose && let Some(pc) = persistent_cache {
         note(&pc.stats().summary_line());
     }
-    if json_summary {
-        let json = build_summary_json(
-            mode,
-            succeeded,
-            total,
-            failed,
-            elapsed_ms,
-            output_dir,
-            persistent_cache,
-        );
-        crate::write_stdout(weavon_data::concat2(&json, "\n").as_bytes())?;
+    if !json_summary {
+        return Ok(());
     }
-    Ok(())
-}
-
-fn build_summary_json(
-    mode: &str,
-    succeeded: usize,
-    total: usize,
-    failed: usize,
-    elapsed_ms: u128,
-    output_dir: &str,
-    persistent_cache: Option<&PersistentCache>,
-) -> String {
     let mut writer = JsonWriter::new();
     writer.object(|w| {
         w.field_str("mode", mode)
@@ -736,12 +747,23 @@ fn build_summary_json(
             .field_u64("elapsed_ms", u64::try_from(elapsed_ms).unwrap_or(u64::MAX))
             .field_str("output_dir", output_dir)
             .field_bool("cache_enabled", persistent_cache.is_some());
+        if !errors.is_empty() {
+            crate::report::partial(w);
+            w.field("errors", |w| {
+                w.array(|w| {
+                    for error in errors {
+                        w.item_raw(error);
+                    }
+                });
+            });
+        }
         if let Some(pc) = persistent_cache {
             let stats = pc.stats();
             w.field("cache", |w| stats.write_json(w));
         }
     });
-    writer.into_string()
+    crate::write_stdout(weavon_data::concat2(&writer.into_string(), "\n").as_bytes())?;
+    Ok(())
 }
 
 fn is_html_target(format: &str) -> bool {
@@ -792,13 +814,7 @@ fn emit_book_target(
 ) -> CliResult<BookHashes> {
     let target = &plan.target;
     let out_path = &plan.output_path;
-    let mut ctx = book_context(
-        project_dir,
-        canonical_project_root,
-        sandboxed,
-        offline,
-        cache,
-    );
+    let mut ctx = book_context(project_dir, canonical_project_root, sandboxed, offline);
     for (k, v) in book_media.iter() {
         ctx.media.insert(k.clone(), v.clone());
     }
@@ -820,6 +836,9 @@ fn emit_book_target(
         &mut ctx,
     )?;
     let mut doc = filters.run(doc, target, out_path, extensions, &mut ctx)?;
+    if let Some(key) = metadata_css_key(format) {
+        resolve_metadata_css(&mut doc.meta, key, project_dir, canonical_project_root);
+    }
 
     if let Some(parent) = out_path.parent()
         && !parent.as_os_str().is_empty()
@@ -866,20 +885,9 @@ fn emit_book_target(
                 opts.variables
                     .insert("pdf-standard", weavon_templates::Val::text(s));
             }
-            let css_sources: &[String] = if !target.css.is_empty() {
-                &target.css
-            } else {
-                &config.css
-            };
-            if !css_sources.is_empty() {
-                let combined = load_inline_css(target, config, &mut ctx);
-                if !combined.trim().is_empty() {
-                    opts.variables
-                        .insert("pdf-css", weavon_templates::Val::text(combined));
-                } else if let Some(first_css) = css_sources.first() {
-                    opts.variables
-                        .insert("pdf-css", weavon_templates::Val::text(first_css.as_str()));
-                }
+            if let Some(css) = load_pdf_css(&mut doc.meta, target, config, &mut ctx) {
+                opts.variables
+                    .insert("pdf-css", weavon_templates::Val::text(css));
             }
             let bytes = weavon_pdf::write_embedded_pdf_from_writer_options(&doc, &opts, &mut ctx)?;
             note_diagnostics(&ctx);
@@ -903,6 +911,15 @@ fn emit_book_target(
             return render_html_book(&mut doc, config, plan, cache, syntax_definitions, &mut ctx);
         }
         Some(FormatId::Epub | FormatId::Epub3 | FormatId::Epub2) => {
+            if let Some(css) = css_items(target, config)
+                .iter()
+                .find(|css| weavon::config::is_inline_css(css))
+            {
+                return Err(crate::opt_err_fmt(format_args!(
+                    "The {format} target needs a .css file in css, and '{css}' is not one."
+                ))
+                .into());
+            }
             let epub2 = format == FormatId::Epub2;
             let epub_fmt = if epub2 { "epub2" } else { "epub3" };
             let writer = formats::writer_with_mode(epub_fmt, CompatMode::Native)
@@ -1283,7 +1300,7 @@ mod tests {
             .iter()
             .map(|s| (*s).to_owned())
             .collect();
-        let err = run(&bad_args).unwrap_err();
+        let err = run(&bad_args, crate::JsonMode::Off).unwrap_err();
         assert!(
             err.to_string().contains("--to"),
             "expected error naming --to, got: {err}"
@@ -1294,7 +1311,7 @@ mod tests {
             .iter()
             .map(|s| (*s).to_owned())
             .collect();
-        let err = run(&unknown_short).unwrap_err();
+        let err = run(&unknown_short, crate::JsonMode::Off).unwrap_err();
         assert!(
             err.to_string().contains("-z"),
             "expected error naming -z, got: {err}"
@@ -1537,6 +1554,59 @@ mod tests {
         );
     }
 
+    fn windows_css_meta(key: &str, start: &str) -> weavon::ast::Meta {
+        let tex = |text: &str| {
+            let format = weavon::ast::Format("tex".into());
+            Inline::RawInline(Box::new((format, text.into())))
+        };
+        let mut meta = weavon::ast::Meta::default();
+        meta.insert(
+            key,
+            MetaValue::MetaInlines(vec![
+                Inline::Str(start.into()),
+                tex("\\Users"),
+                tex("\\theme"),
+                Inline::Str(".css".into()),
+            ]),
+        );
+        meta
+    }
+
+    #[test]
+    fn a_windows_style_sheet_path_in_the_front_matter_stays_in_the_project() {
+        let dir =
+            std::env::temp_dir().join(format!("weavon-windows-css-check-{}", std::process::id()));
+        let project = dir.join("proj");
+        std::fs::create_dir_all(&project).unwrap();
+        let outside = dir.join(r"outside\Users\theme.css");
+        std::fs::create_dir_all(outside.parent().unwrap()).unwrap();
+        std::fs::write(&outside, "p { color: magenta; }").unwrap();
+        let root = resolve_real_path(&project).unwrap();
+        let folders = [weavon::ast::Text::from(project.to_string_lossy().as_ref())];
+        let mut results = Vec::new();
+        for key in ["pdf-css", "css"] {
+            let mut meta = windows_css_meta(key, "../outside");
+            let result = check_metadata_css(&mut meta, key, &folders, &root, &[]);
+            results.push((key, result.map_err(|error| error.to_string())));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        for (key, result) in results {
+            let error = result.expect_err(key);
+            assert!(error.contains("resolves outside allowed root"), "{error}");
+            assert!(error.contains(r"../outside\Users\theme.css"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_windows_drive_path_in_the_front_matter_is_one_path() {
+        for key in ["pdf-css", "css"] {
+            let mut meta = windows_css_meta(key, "C:");
+            resolve_metadata_css(&mut meta, key, "proj", Path::new("another-folder"));
+            let css = stringify_meta(meta.get(key).unwrap());
+            assert!(css.ends_with(r"C:\Users\theme.css"), "{key}: {css}");
+        }
+    }
+
     #[test]
     fn book_context_omits_missing_user_data_dir_without_pdf_font_warnings() {
         let dir = std::env::temp_dir().join(format!(
@@ -1547,14 +1617,12 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let missing = dir.join("no-such-user-data-dir");
         let canonical = std::fs::canonicalize(&dir).unwrap();
-        let cache = Arc::new(BatchCache::default());
         let mut ctx = book_context_with_user_data(
             &dir.to_string_lossy(),
             &canonical,
             missing.to_string_lossy().into_owned(),
             false,
             true,
-            &cache,
         );
         assert!(
             ctx.state.user_data_dir.is_none(),
@@ -1667,7 +1735,7 @@ mod tests {
             "--no-cache".into(),
         ]
         .into();
-        assert_eq!(run(&args_clean).unwrap(), 0);
+        assert_eq!(run(&args_clean, crate::JsonMode::Off).unwrap(), 0);
         assert_eq!(
             std::fs::read_to_string(out_clean.join("page.html"))
                 .unwrap()
@@ -1684,7 +1752,7 @@ mod tests {
             "--no-cache".into(),
         ]
         .into();
-        assert_eq!(run(&args_markup).unwrap(), 0);
+        assert_eq!(run(&args_markup, crate::JsonMode::Off).unwrap(), 0);
         assert_eq!(
             std::fs::read_to_string(out_markup.join("page.html"))
                 .unwrap()
@@ -1700,7 +1768,7 @@ mod tests {
             "--no-cache".into(),
         ]
         .into();
-        assert_eq!(run(&args_first).unwrap(), 0);
+        assert_eq!(run(&args_first, crate::JsonMode::Off).unwrap(), 0);
         let args_clean_out: Vec<String> = [
             docs.to_string_lossy().into_owned(),
             "--output-dir".into(),
@@ -1709,7 +1777,7 @@ mod tests {
             "--no-cache".into(),
         ]
         .into();
-        assert_eq!(run(&args_clean_out).unwrap(), 0);
+        assert_eq!(run(&args_clean_out, crate::JsonMode::Off).unwrap(), 0);
         let html = std::fs::read_to_string(out_delete.join("page.html")).unwrap();
         assert!(html.contains("class=\"myclass\""), "{html}");
 

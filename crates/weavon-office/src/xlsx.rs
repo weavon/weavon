@@ -7,13 +7,17 @@ use weavon_archive::xml::XmlElement;
 use weavon_ast::{
     Attr, Block, Cell, Inline, Pandoc, Row, SortCold as _, Target, json::show_double,
 };
-use weavon_core::{BinaryReader, Context, ReaderOptions};
+use weavon_core::{BinaryReader, Context, ReaderOptions, locator};
 
-use crate::package::{Package, internal_target, rel_attr, rel_index, rel_kind, table};
+use crate::package::{Package, RelIndex, internal_target, rel_attr, rel_index, rel_kind, table};
 
+mod book;
 mod format;
 mod worksheet;
 
+pub use book::sheet_cells;
+
+use book::{Book, SheetRef};
 use format::{Font, NumFmtKind, font_styles, format_excel_date_time, format_excel_general};
 use worksheet::{
     extract_sheet_rows_inner, extract_sheet_values_inner, finalize_occupied, lookup_shared_string,
@@ -119,56 +123,14 @@ pub(crate) fn read_without_tables(bytes: &[u8], context: &mut Context) -> weavon
 }
 
 fn read_xlsx_inner(bytes: &[u8], context: &mut Context, tables: Tables) -> Result<Pandoc> {
-    let mut package = Package::open(bytes, context, "XLSX")?;
-    let root = package.relationships("")?;
-    let workbook = match root.iter().find(|rel| rel_kind(rel, "officeDocument")) {
-        Some(rel) => target(&package, "", rel)?,
-        None => "xl/workbook.xml".into(),
-    };
-    let doc = package.xml(&workbook)?;
-    let ns = doc.root.name.ns.as_deref().unwrap_or_default();
-    let date1904 = doc
-        .root
-        .child(ns, "workbookPr")
-        .and_then(|pr| pr.attr_unqualified("date1904"))
-        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
-    let rels = package.relationships(&workbook)?;
-    let mut strings = Vec::new();
-    let mut styles = Vec::new();
-    for rel in &rels {
-        if rel_kind(rel, "sharedStrings") {
-            let path = target(&package, &workbook, rel)?;
-            let xml = package.xml(&path)?;
-            strings = xml
-                .root
-                .children_ns(ns, "si")
-                .map(|element| SharedText::from(shared_text(element, ns)))
-                .collect();
-        } else if rel_kind(rel, "styles") {
-            let path = target(&package, &workbook, rel)?;
-            styles = font_styles(&package.xml(&path)?.root, ns);
-        }
-    }
-    let rels = rel_index(rels);
+    let mut book = Book::open(bytes, context)?;
     let mut remaining_cells = context.limits.max_table_cells;
-    let mut remaining_text = context
-        .limits
-        .max_input_size
-        .min(package.xml_budget.limits.max_dom_bytes as u64)
-        .min((bytes.len() as u64).saturating_mul(256));
     let mut blocks = Vec::new();
-    for (index, sheet) in doc
-        .root
-        .child(ns, "sheets")
-        .into_iter()
-        .flat_map(|sheets| sheets.children_ns(ns, "sheet"))
-        .enumerate()
+    for (index, SheetRef { name, rel_id }) in
+        std::mem::take(&mut book.sheets).into_iter().enumerate()
     {
-        let rel = rel_attr(sheet, "id")
-            .and_then(|id| rels.get(id))
-            .ok_or_else(|| package.error("Missing sheet relationship"))?;
-        let path = target(&package, &workbook, rel)?;
-        let xml = package.xml(&path)?;
+        let path = book.sheet_path(rel_id.as_deref())?;
+        let xml = book.package.xml(&path)?;
         blocks.push(Block::header(
             2,
             Attr::new(
@@ -176,18 +138,18 @@ fn read_xlsx_inner(bytes: &[u8], context: &mut Context, tables: Tables) -> Resul
                 vec![],
                 vec![],
             ),
-            text_inlines(sheet.attr_unqualified("name").unwrap_or_default()),
+            text_inlines(&name),
         ));
         if tables == Tables::Dense
-            && let Some(data) = xml.root.child(ns, "sheetData")
+            && let Some(data) = xml.root.child(&book.ns, "sheetData")
         {
             let mut links = HashMap::new();
             let sheet_rels;
-            if context.compat_mode().is_native()
-                && let Some(hyperlinks) = xml.root.child(ns, "hyperlinks")
+            if book.native
+                && let Some(hyperlinks) = xml.root.child(&book.ns, "hyperlinks")
             {
-                sheet_rels = rel_index(package.relationships(&path)?);
-                for link in hyperlinks.children_ns(ns, "hyperlink") {
+                sheet_rels = rel_index(book.package.relationships(&path)?);
+                for link in hyperlinks.children_ns(&book.ns, "hyperlink") {
                     let position = link.attr_unqualified("ref").and_then(coordinate);
                     let relationship = rel_attr(link, "id").and_then(|id| sheet_rels.get(id));
                     if let (Some(position), Some(rel)) = (position, relationship)
@@ -205,19 +167,9 @@ fn read_xlsx_inner(bytes: &[u8], context: &mut Context, tables: Tables) -> Resul
                     }
                 }
             }
-            if let Some(table) = sheet_table(
-                &package,
-                &xml.root,
-                data,
-                ns,
-                &strings,
-                &styles,
-                &links,
-                date1904,
-                context.compat_mode().is_native(),
-                &mut remaining_cells,
-                &mut remaining_text,
-            )? {
+            if let Some(table) =
+                sheet_table(&mut book, &xml.root, data, &links, &mut remaining_cells)?
+            {
                 blocks.push(table);
             }
         }
@@ -347,91 +299,62 @@ fn coordinate(value: &str) -> Option<(usize, usize)> {
     (row > 0).then_some((row, col))
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "a sheet needs the package, the sheet XML, the shared strings and styles, the date base and the two input limits"
-)]
-fn sheet_table(
-    package: &Package<'_>,
-    root: &XmlElement,
-    data: &XmlElement,
-    ns: &str,
-    strings: &[SharedText],
-    styles: &[Font],
-    links: &HashMap<(usize, usize), (&str, &str)>,
-    date1904: bool,
-    native: bool,
-    remaining_cells: &mut usize,
-    remaining_text: &mut u64,
-) -> Result<Option<Block>> {
+fn occupied_cells<'a>(data: &'a XmlElement, ns: &str) -> Vec<(CellPos, &'a XmlElement)> {
     let mut raw_occupied = Vec::new();
-    let (mut first_row, mut first_col, mut last_row, mut last_col) = (usize::MAX, usize::MAX, 0, 0);
     for row in data.children_ns(ns, "row") {
         for cell in row.children_ns(ns, "c") {
-            let Some((r, c)) = cell.attr_unqualified("r").and_then(coordinate) else {
-                continue;
-            };
-            first_row = first_row.min(r);
-            first_col = first_col.min(c);
-            last_row = last_row.max(r);
-            last_col = last_col.max(c);
-            let seq = raw_occupied.len();
-            raw_occupied.push(((r, c), seq, cell));
+            if let Some(place) = cell.attr_unqualified("r").and_then(coordinate) {
+                raw_occupied.push((place, raw_occupied.len(), cell));
+            }
         }
     }
-    let occupied = finalize_occupied(raw_occupied);
-    if occupied.is_empty() {
+    finalize_occupied(raw_occupied)
+}
+
+fn sheet_table(
+    book: &mut Book<'_>,
+    root: &XmlElement,
+    data: &XmlElement,
+    links: &HashMap<(usize, usize), (&str, &str)>,
+    remaining_cells: &mut usize,
+) -> Result<Option<Block>> {
+    let occupied = occupied_cells(data, &book.ns);
+    let (Some(&((first_row, _), _)), Some(&((last_row, _), _))) =
+        (occupied.first(), occupied.last())
+    else {
         return Ok(None);
-    }
+    };
+    let (first_col, last_col) = occupied
+        .iter()
+        .fold((usize::MAX, 0), |(first, last), &((_, col), _)| {
+            (first.min(col), last.max(col))
+        });
     let width = last_col
         .checked_sub(first_col)
         .and_then(|span| span.checked_add(1))
-        .ok_or_else(|| package.error("Table exceeds the cell limit"))?;
+        .ok_or_else(|| book.package.error("Table exceeds the cell limit"))?;
     let height = last_row
         .checked_sub(first_row)
         .and_then(|span| span.checked_add(1))
-        .ok_or_else(|| package.error("Table exceeds the cell limit"))?;
+        .ok_or_else(|| book.package.error("Table exceeds the cell limit"))?;
     let padding = height
         .checked_mul(width)
         .and_then(|area| area.checked_sub(occupied.len()))
-        .ok_or_else(|| package.error("Table exceeds the cell limit"))?;
+        .ok_or_else(|| book.package.error("Table exceeds the cell limit"))?;
     *remaining_cells = remaining_cells
         .checked_sub(padding)
-        .ok_or_else(|| package.error("Table exceeds the cell limit"))?;
+        .ok_or_else(|| book.package.error("Table exceeds the cell limit"))?;
     let mut last_nonempty = first_row;
     let mut contents: Vec<((usize, usize), Vec<Inline>)> = Vec::new();
     for ((row, col), cell) in occupied {
-        let value = cell
-            .child(ns, "v")
-            .map(XmlElement::text)
-            .unwrap_or_default();
-        let style = index(cell, "s").and_then(|id| styles.get(id)).copied();
-        let num_fmt = style.map_or(NumFmtKind::General, |s| s.num_fmt);
-        let mut inlines = match cell.attr_unqualified("t") {
-            Some("inlineStr") => inline_string(package, cell, ns, remaining_text)?,
-            Some("b") => bool_inlines(&value),
-            None | Some("n") => {
-                if let Some(number) = read_double(&value) {
-                    if let Some(dt) = format_excel_date_time(number, num_fmt, date1904, native) {
-                        text_inlines(&dt)
-                    } else {
-                        vec![Inline::Str(weavon_core::shared::text_owned(
-                            format_excel_general(number),
-                        ))]
-                    }
-                } else {
-                    text_inlines(&value)
-                }
-            }
-            _ => read_value(package, cell, &value, strings, remaining_text, true)?,
-        };
+        let mut inlines = book.cell_inlines(cell)?;
         let has_text = inlines
             .iter()
             .any(|inline| matches!(inline, Inline::Str(_)));
         if has_text {
             last_nonempty = last_nonempty.max(row);
         }
-        if let Some(style) = style {
+        if let Some(style) = book.font(cell) {
             if style.bold {
                 inlines = vec![Inline::Strong(inlines)];
             }
@@ -441,9 +364,10 @@ fn sheet_table(
         }
         if !inlines.is_empty() {
             if has_text && let Some(&(url, title)) = links.get(&(row, col)) {
-                *remaining_text = remaining_text
+                book.remaining_text = book
+                    .remaining_text
                     .checked_sub(url.len().saturating_add(title.len()) as u64)
-                    .ok_or_else(|| package.error("Cell link exceeds the output limit"))?;
+                    .ok_or_else(|| book.package.error("Cell link exceeds the output limit"))?;
                 inlines = vec![Inline::link(
                     Attr::default(),
                     inlines,
@@ -453,7 +377,14 @@ fn sheet_table(
             contents.push(((row, col), inlines));
         }
     }
-    let merges = parse_clipped_merges(root, ns, first_row, last_nonempty, first_col, last_col);
+    let merges = parse_clipped_merges(
+        root,
+        &book.ns,
+        first_row,
+        last_nonempty,
+        first_col,
+        last_col,
+    );
     let mut active: Vec<MergeRect> = Vec::new();
     let mut next_rect = 0usize;
     let mut raw_intervals: Vec<(usize, usize)> = Vec::new();
@@ -760,9 +691,9 @@ mod tests {
     use crate::package::{R, RELS};
     use weavon_archive::zip::ArchiveWriter;
 
-    const S: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    pub(super) const S: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 
-    fn build_workbook(sheet_xml: &str) -> Vec<u8> {
+    pub(super) fn build_workbook(sheet_xml: &str) -> Vec<u8> {
         build_workbook_with_parts(sheet_xml, &[])
     }
 

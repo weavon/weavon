@@ -7,6 +7,7 @@ mod image_metadata;
 mod pii;
 mod scrubber;
 mod secrets;
+mod svg;
 mod terms;
 mod verifier;
 
@@ -73,7 +74,8 @@ pub struct RedactReport {
     pub exif_images: usize,
     /// The number of PNG and GIF images from which metadata was removed.
     pub other_scrubbed_images: usize,
-    /// The number of images omitted because their framing failed validation.
+    /// The number of images omitted because their framing failed validation,
+    /// or because their SVG text cannot be read or cleaned.
     pub skipped_images: usize,
     /// The number of removed collaboration markers and comments.
     pub comments: usize,
@@ -1005,6 +1007,32 @@ mod tests {
         );
         assert!(
             leaks.iter().any(|leak| leak.category == "EMAIL"),
+            "{leaks:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_term_with_a_plus_for_its_space_in_a_query_is_redacted_and_verified() -> Result<()> {
+        let options = RedactOptions {
+            terms: vec!["Mallory Quint".into()],
+            profile: RedactProfile::Metadata,
+            ..typed()
+        };
+        assert_eq!(
+            engine(
+                "https://example.com/u/Mallory%20Quint?n=Mallory+Quint&q=C++",
+                &options
+            )
+            .0,
+            "https://example.com/u/[REDACTED:TERM]?n=[REDACTED:TERM]&q=C++"
+        );
+        assert_eq!(engine("Mallory+Quint", &options).0, "Mallory+Quint");
+        let mut verifier = RedactionVerifier::new(&options, &[], &[])?;
+        let mut leaks = Vec::new();
+        verifier.scan_text("out", "https://example.com/u?n=Mallory+Quint", &mut leaks);
+        assert!(
+            leaks.iter().any(|leak| leak.category == "TERM"),
             "{leaks:?}"
         );
         Ok(())

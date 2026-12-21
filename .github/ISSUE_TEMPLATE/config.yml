@@ -1,5 +1,8 @@
 blank_issues_enabled: true
 contact_links:
+  - name: Report a vulnerability privately
+    url: https://github.com/weavon/weavon/security/advisories/new
+    about: Do not report a vulnerability in a public issue.
   - name: Feature requests and ideas
     url: https://github.com/weavon/weavon/discussions/new?category=ideas
     about: Propose a new feature, format, or workflow improvement in GitHub Discussions.

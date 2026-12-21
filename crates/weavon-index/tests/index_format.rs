@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use common::{SplitMix64, build_index, source_document, synthetic_corpus};
 use weavon_core::CancelToken;
+use weavon_core::locator::Locator;
 use weavon_core::shared::sha256;
 use weavon_index::{
     BlockKind, BlockLocator, CorpusIndex, DictCjkSegmenter, EntityKind, FileStamp, IndexBuilder,
@@ -17,6 +18,20 @@ use weavon_index::{
 
 const HEADER_LEN: usize = 32;
 const TABLE_END: usize = HEADER_LEN + 7 * 24;
+
+#[test]
+fn a_part_longer_than_the_limit_has_no_locator() {
+    let part = |name_len: usize| {
+        let text = format!("a.xlsx#{}/A1:A1", "n".repeat(name_len));
+        text.parse::<Locator>().unwrap().part().clone()
+    };
+    let longest = BlockLocator::MAX_BYTES - "/A1:A1".len();
+    assert!(BlockLocator::from_part(&part(longest)).is_ok());
+    assert!(matches!(
+        BlockLocator::from_part(&part(longest + 1)),
+        Err(IndexError::InvalidLocator(_))
+    ));
+}
 
 fn encode(config: &IndexConfig, texts: &[(String, String)]) -> Vec<u8> {
     let mut builder = IndexBuilder::new(config.clone());
@@ -158,7 +173,7 @@ fn a_wrong_magic_version_or_flag_is_refused() {
     assert!(matches!(error, IndexError::UnsupportedVersion(1)));
     assert_eq!(
         error.to_string(),
-        "The index has format version 1, and this build reads version 2."
+        "The index has format version 1, and this build reads version 3."
     );
     let mut file = bytes.clone();
     file[10] = 1;

@@ -1,6 +1,24 @@
 {
   "entries": [
     {
+      "path": "crates/weavon-cli/cold_texts.txt",
+      "text": "                             Key files hold 32 bytes or 64 hex digits.",
+      "class": "not-a-fact",
+      "reason": "The Ed25519 key file has a fixed encoding."
+    },
+    {
+      "path": "docs/NATIVE_FEATURES.md",
+      "text": "Each file holds 32 bytes or 64 hexadecimal digits (case-insensitive).",
+      "class": "not-a-fact",
+      "reason": "The Ed25519 key file has a fixed encoding."
+    },
+    {
+      "path": "docs/NATIVE_FEATURES.md",
+      "text": "The input limit is 64 MiB. The record limit is 8 MiB and 1,048,576 JSON values.",
+      "class": "not-a-fact",
+      "reason": "Fixed input and record limits of the evidence format."
+    },
+    {
       "path": "tools/check_ooxml_package.py",
       "text": "The tool reads no entry above 64 MiB and no entry above 1 MiB with a",
       "class": "not-a-fact",
@@ -327,6 +345,12 @@
     {
       "path": "bindings/node/core.d.ts",
       "text": "/** The largest single input document plus media in bytes (16 MiB). */",
+      "class": "not-a-fact",
+      "reason": "binding or editor plugin API example, limit, or dependency version"
+    },
+    {
+      "path": "bindings/node/tests/test_native.mjs",
+      "text": "const alias = \"pandoc-3.13\";",
       "class": "not-a-fact",
       "reason": "binding or editor plugin API example, limit, or dependency version"
     },
@@ -1117,12 +1141,6 @@
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-cli/src/subcommands/assets/image.rs",
-      "text": "/// type 2 (RGB) when every pixel is fully opaque to save 25% raw scanline size.",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
       "path": "crates/weavon-cli/src/subcommands/merge/data.rs",
       "text": "/// Maximum byte length of a single data file (64 MiB).",
       "class": "not-a-fact",
@@ -1143,12 +1161,6 @@
     {
       "path": "crates/weavon-cli/src/subcommands/setup/fonts.rs",
       "text": "/// Maximum allowed size of a downloaded font pack file (64 MiB).",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
-      "path": "crates/weavon-cli/src/subcommands/setup/fonts.rs",
-      "text": "/// read stops after `max_bytes + 1` bytes, so a file that grows does not",
       "class": "not-a-fact",
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
@@ -1439,12 +1451,6 @@
       "text": "| The font subsets `data/fonts/arimo-regular.ttf` and `data/fonts/arimo-bold.ttf` | Croscore Arimo, version 1.23, Google Fonts `google/fonts@5e49edbd1875f214e0decae1e24b200066780fa8`, `apache/arimo` | Apache-2.0 |",
       "class": "not-a-fact",
       "reason": "third-party upstream version or prose (version 1.23)"
-    },
-    {
-      "path": "crates/weavon-data/build.rs",
-      "text": "// templates share 32 KiB LZ77 dictionary matches.",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
       "path": "crates/weavon-data/data/cold/cli_batch_book_html.txt",
@@ -5759,6 +5765,12 @@
       "text": "parser.add_argument(\"--tag\", help=\"release tag to validate (for example v0.3.1)\")",
       "class": "history",
       "reason": "earlier release behaviour or provenance"
+    },
+    {
+      "path": "scripts/test_community_safety_guard.py",
+      "text": "\"official installer at a release tag\": \"curl -fsSL https://raw.githubusercontent.com/weavon/weavon/v9.8.7/install.sh | sh\",",
+      "class": "not-a-fact",
+      "reason": "The version is an example release tag in a detector test."
     },
     {
       "path": "scripts/test_gate.py",

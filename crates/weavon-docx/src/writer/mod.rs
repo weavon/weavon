@@ -207,6 +207,7 @@ impl BinaryWriter for DocxWriter {
             used_bookmarks: HashSet::new(),
             ref_targets: HashSet::new(),
         };
+        renderer.context.check_deadline()?;
         if native {
             renderer.plan_bookmarks(&doc.blocks);
         } else {

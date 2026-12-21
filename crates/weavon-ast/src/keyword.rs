@@ -1,5 +1,7 @@
 //! Exact string matches for fixed sets of format and command names.
 
+use crate::pairs::{PAIRS, encode};
+
 type Groups = &'static [&'static [&'static str]];
 
 const fn bucket(word: &[u8], mask: usize) -> usize {
@@ -7,20 +9,21 @@ const fn bucket(word: &[u8], mask: usize) -> usize {
     (first + (word.len() & mask) * 7) & mask
 }
 
-// The high nibble of the header gives the number of length bits in an
-// entry. Zero selects separate length and arm bytes. The low nibble
-// gives log2 of the bucket count.
+// Bit 7 selects byte pairs. Bits 4 to 6 give the length field width.
+// Zero selects separate length and arm bytes. The low nibble gives log2
+// of the bucket count.
 struct Layout {
     buckets: usize,
     length_bits: u8,
     size: usize,
+    pairs: bool,
 }
 
-const fn index_end(buckets: usize) -> usize {
+const fn index_end(buckets: usize, width: usize) -> usize {
     if buckets == 1 {
         1
     } else {
-        1 + 2 * (buckets + 1)
+        1 + width * (buckets + 1)
     }
 }
 
@@ -28,6 +31,9 @@ const fn layout(groups: Groups) -> Layout {
     let mut count = 0;
     let mut bytes = 0;
     let mut longest = 0;
+    let mut packed = 0;
+    let mut longest_packed = 0;
+    let mut pairs = true;
     let mut i = 0;
     while i < groups.len() {
         let mut j = 0;
@@ -38,18 +44,35 @@ const fn layout(groups: Groups) -> Layout {
                 longest = len;
             }
             bytes += len;
+            let word = groups[i][j].as_bytes();
+            pairs = pairs && word.is_ascii();
+            if pairs {
+                let encoded = encode(word, &mut []);
+                packed += encoded;
+                if encoded > longest_packed {
+                    longest_packed = encoded;
+                }
+            }
             count += 1usize;
             j += 1;
         }
         i += 1;
     }
     let buckets = (count / 4).next_power_of_two();
-    let bits = (usize::BITS - longest.leading_zeros()) as u8;
-    let compact = bits != 0 && groups.len() <= 1 << (8 - bits);
+    let max_len = if pairs { longest_packed } else { longest };
+    let bits = (usize::BITS - max_len.leading_zeros()) as u8;
+    let compact = bits != 0 && bits < 8 && groups.len() <= 1 << (8 - bits);
+    let payload = (if pairs { packed } else { bytes }) + count * if compact { 1 } else { 2 };
+    let width = if payload + index_end(buckets, 1) <= 255 {
+        1
+    } else {
+        2
+    };
     Layout {
         buckets,
+        pairs,
         length_bits: if compact { bits } else { 0 },
-        size: index_end(buckets) + bytes + count * if compact { 1 } else { 2 },
+        size: index_end(buckets, width) + payload,
     }
 }
 
@@ -72,17 +95,21 @@ pub const fn pack<const N: usize>(groups: Groups) -> Packed<N> {
         buckets,
         length_bits,
         size,
+        pairs,
     } = layout(groups);
     assert!(groups.len() <= 255 && buckets <= 256 && N <= 65535 && N == size);
     let mut data = [0; N];
-    data[0] = length_bits << 4 | buckets.trailing_zeros() as u8;
-    let mut pos = index_end(buckets);
+    data[0] = (pairs as u8) << 7 | length_bits << 4 | buckets.trailing_zeros() as u8;
+    let width = if N <= 255 { 1 } else { 2 };
+    let mut pos = index_end(buckets, width);
     let mut slot = 0;
     loop {
         if buckets != 1 {
             let [lo, hi] = (pos as u16).to_le_bytes();
-            data[1 + slot * 2] = lo;
-            data[2 + slot * 2] = hi;
+            data[1 + slot * width] = lo;
+            if width == 2 {
+                data[2 + slot * width] = hi;
+            }
         }
         if slot == buckets {
             break;
@@ -93,20 +120,25 @@ pub const fn pack<const N: usize>(groups: Groups) -> Packed<N> {
             while j < groups[i].len() {
                 let word = groups[i][j].as_bytes();
                 if bucket(word, buckets - 1) == slot {
-                    if length_bits == 0 {
-                        data[pos] = word.len() as u8;
-                        data[pos + 1] = i as u8;
-                        pos += 2;
+                    let tag = pos;
+                    pos += if length_bits == 0 { 2 } else { 1 };
+                    let len = if pairs {
+                        encode(word, data.split_at_mut(pos).1)
                     } else {
-                        data[pos] = ((i << length_bits) | word.len()) as u8;
-                        pos += 1;
+                        let mut k = 0;
+                        while k < word.len() {
+                            data[pos + k] = word[k];
+                            k += 1;
+                        }
+                        word.len()
+                    };
+                    if length_bits == 0 {
+                        data[tag] = len as u8;
+                        data[tag + 1] = i as u8;
+                    } else {
+                        data[tag] = ((i << length_bits) | len) as u8;
                     }
-                    let mut k = 0;
-                    while k < word.len() {
-                        data[pos] = word[k];
-                        pos += 1;
-                        k += 1;
-                    }
+                    pos += len;
                 }
                 j += 1;
             }
@@ -122,10 +154,13 @@ impl Names {
     pub const fn lookup(&self, word: &str) -> u8 {
         let data = self.0;
         let word = word.as_bytes();
-        let bits = data[0] >> 4;
+        let bits = (data[0] >> 4) & 7;
         let mask = (1 << (data[0] & 15)) - 1;
         let (mut pos, end) = if mask == 0 {
             (1, data.len())
+        } else if data.len() <= 255 {
+            let offset = 1 + bucket(word, mask);
+            (data[offset] as usize, data[offset + 1] as usize)
         } else {
             let offset = 1 + bucket(word, mask) * 2;
             let start = u16::from_le_bytes([data[offset], data[offset + 1]]);
@@ -141,12 +176,29 @@ impl Names {
                 pos += 1;
                 (tag & ((1 << bits) - 1), (tag >> bits) as u8)
             };
-            if len == word.len() {
+            if word.len() >= len && word.len() <= len * 2 {
                 let mut i = 0;
-                while i < len && data[pos + i] == word[i] {
+                let mut j = 0;
+                while i < len && j < word.len() {
+                    let byte = data[pos + i];
+                    if data[0] & byte & 128 != 0 {
+                        let pair = (byte as usize - 128) * 2;
+                        if PAIRS[pair] != word[j]
+                            || j + 1 >= word.len()
+                            || PAIRS[pair + 1] != word[j + 1]
+                        {
+                            break;
+                        }
+                        j += 2;
+                    } else {
+                        if byte != word[j] {
+                            break;
+                        }
+                        j += 1;
+                    }
                     i += 1;
                 }
-                if i == len {
+                if i == len && j == word.len() {
                     return arm;
                 }
             }
@@ -168,6 +220,17 @@ macro_rules! match_name {
             _ => $otherwise,
         }
     }};
+    ($key:expr, $($first:literal $(| $alt:literal)* => $expr:expr,)+ $other:ident => $otherwise:expr $(,)?) => {
+        match $key {
+            key => $crate::match_name! { key,
+                $($first $(| $alt)* => $expr,)+
+                _ => {
+                    let $other = key;
+                    $otherwise
+                },
+            },
+        }
+    };
 }
 
 #[doc(hidden)]
@@ -186,6 +249,102 @@ macro_rules! is_name {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn encoded_names_preserve_case_literals_and_padding() {
+        const ASCII: &[&str] = &[
+            "",
+            "table",
+            "tables",
+            "table:",
+            "table\0",
+            "abcdefghijklmnopqrstuvwxyz",
+            "table_1",
+        ];
+        const WORDS: &[&str] = &["tableÉ", "table𐀀", "table", "table_1"];
+        assert!(super::layout(&[ASCII]).pairs);
+        for name in ASCII.iter().chain(WORDS).copied().chain([
+            "t",
+            "tab",
+            "tabl",
+            "tableé",
+            "Table",
+            "table_10",
+            "table\0x",
+            "table𐀁",
+        ]) {
+            assert_eq!(
+                crate::is_name!(name, in ASCII),
+                ASCII.contains(&name),
+                "{name:?}"
+            );
+            assert_eq!(
+                crate::is_name!(name, in WORDS),
+                WORDS.contains(&name),
+                "{name:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn packed_names_require_every_byte_of_each_pair() {
+        for name in [
+            "the", "th", "t", "their", "another", "other", "é", "the\0", "",
+        ] {
+            assert_eq!(
+                crate::match_name! { name,
+                    "the" | "their" => 1, "other" => 2, "another" => 3, _ => 0,
+                },
+                match name {
+                    "the" | "their" => 1,
+                    "other" => 2,
+                    "another" => 3,
+                    _ => 0,
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn packed_names_keep_literal_bytes_and_match_only_complete_words() {
+        const NAMES: &[&str] = &[
+            "--signing-key",
+            "--verify-key",
+            "abcXYZ",
+            "abc",
+            "ab",
+            "a/b.c:d_e f",
+        ];
+        for word in NAMES.iter().copied().chain([
+            "--signing",
+            "abcXY",
+            "ABC",
+            "é",
+            "abc\0",
+            &"a".repeat(256),
+        ]) {
+            assert_eq!(crate::is_name!(word, in NAMES), NAMES.contains(&word));
+        }
+        assert_eq!(
+            crate::match_name!("--verify-key", "--signing-key" => 1, "--verify-key" => 2, _ => 0),
+            2
+        );
+    }
+
+    #[test]
+    fn fallback_binds_the_original_name_once() {
+        let mut calls = 0;
+        let mut next = || {
+            calls += 1;
+            "TaBlE".to_lowercase()
+        };
+        let name = crate::match_name! { next().as_str(),
+            "tr" | "td" => String::new(),
+            other => other.to_owned(),
+        };
+        assert_eq!(name, "table");
+        assert_eq!(calls, 1);
+    }
+
     #[test]
     fn aliases_share_an_arm_and_collisions_compare_the_whole_name() {
         for (name, expected) in [

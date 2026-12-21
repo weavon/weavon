@@ -158,6 +158,7 @@ pub struct ArchiveWriter {
     central: Vec<u8>,
     count: u64,
     names: HashSet<Vec<u8>>,
+    max_input: u64,
     remaining_input: u64,
 }
 
@@ -180,6 +181,7 @@ impl ArchiveWriter {
             central: Vec::new(),
             count: 0,
             names: HashSet::new(),
+            max_input: max,
             remaining_input: max,
         }
     }
@@ -273,10 +275,19 @@ impl ArchiveWriter {
     }
 
     fn admit(&self, name: &[u8], size: u64) -> Result<u64, ArchiveError> {
-        let remaining = self
-            .remaining_input
-            .checked_sub(size)
-            .ok_or_else(|| write_error("ZIP input exceeds the uncompressed byte limit"))?;
+        if !weavon_core::is_relative_entry_name(name) {
+            return Err(write_error(weavon_ast::join_text!(
+                "unsafe ZIP entry name '",
+                String::from_utf8_lossy(name),
+                "': an entry name is a relative path with no .. segment and no backslash"
+            )));
+        }
+        let remaining =
+            self.remaining_input
+                .checked_sub(size)
+                .ok_or(ArchiveError::TotalTooLarge {
+                    limit: self.max_input,
+                })?;
         if self.names.contains(name) {
             return Err(write_error(weavon_ast::join_text!(
                 "duplicate ZIP entry name '",

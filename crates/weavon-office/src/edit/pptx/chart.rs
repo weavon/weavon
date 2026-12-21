@@ -48,7 +48,7 @@ pub fn embed_pptx_chart(
 /// `E_INVALID_VALUE` for a chart that [`ChartSpec::validate`] refuses.
 pub fn build_pptx_with_chart(spec: &ChartSpec, limits: &Limits) -> Result<Vec<u8>, EditError> {
     spec.validate(limits)?;
-    let mut context = Context::new(Box::new(PureHost::default()));
+    let mut context = Context::new(PureHost::default().boxed());
     context.limits = *limits;
     let blank = Pandoc {
         blocks: vec![Block::Div(Box::new((Attr::default(), Vec::new())))],

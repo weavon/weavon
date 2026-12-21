@@ -9,11 +9,25 @@ use weavon::Context;
 use weavon_core::PathKind;
 use weavon_core::revision::Sha256Digest;
 
-use super::document::{ITEMS_PER_DEADLINE_CHECK, comma_member, parse_bytes};
-use super::handlers::io_error;
+use super::document::{ITEMS_PER_DEADLINE_CHECK, comma_member, is_docx, parse_bytes};
+use super::handlers::{input_format, io_error, leaves_root, outside_root};
+use super::lock::{FolderLock, retry};
 use super::tools::{Out, ToolError};
-use super::{Args, McpServer, too_large};
+use super::{Args, McpServer, is_binary_format, too_large};
 use crate::rpc::quote as q;
+
+#[cfg(feature = "office-edit")]
+mod docx;
+
+#[cfg(feature = "office-edit")]
+const NOT_EDITABLE: &str = "edit changes UTF-8 text files and DOCX files only";
+#[cfg(not(feature = "office-edit"))]
+const NOT_EDITABLE: &str = "edit changes UTF-8 text files only";
+
+struct Edited {
+    bytes: Vec<u8>,
+    changes_json: String,
+}
 
 enum Destination {
     NewFile(String),
@@ -71,99 +85,21 @@ impl McpServer {
         {
             return Err(stale(path, &expected, &current));
         }
-        let text = std::str::from_utf8(&bytes)
-            .map_err(|_| ToolError::option("edit changes UTF-8 text files only"))?;
         let target = self.target(path, &destination, cx)?;
-        let replace_all = a.flag("replace_all");
-        let parsed = parse_bytes(Some(path), &bytes, a, cx);
-        let (parsed, range) = if let Some(address) = a.str("address") {
-            if expected.is_none() {
-                return Err(ToolError::option("`address` needs `expect_sha256`"));
-            }
-            let analysis = a.need("analysis_id")?;
-            let doc = parsed?;
-            if doc.revision().analysis.segmentation_version != analysis {
-                return Err(ToolError::new(
-                    "E_ADDRESS_STALE",
-                    "The block analysis changed. Read the file again.",
-                )
-                .untrusted());
-            }
-            let index = doc.resolve_block(address)?;
-            let range = doc
-                .block_range(index)
-                .ok_or_else(|| ToolError::option("This block has no source range."))?;
-            (Some(doc), raw_range(text, range))
-        } else {
-            if a.str("analysis_id").is_some() {
-                return Err(ToolError::option("`analysis_id` needs `address`"));
-            }
-            (parsed.ok(), 0..text.len())
-        };
-        let selection = text
-            .get(range.clone())
-            .ok_or_else(|| ToolError::option("The source range is invalid."))?;
-        let replaced = match selection.matches(old).count() {
-            0 => {
-                return Err(ToolError::new(
-                    "E_NO_MATCH",
-                    weavon_data::concat2(path, " does not hold `old`"),
-                ));
-            }
-            count if count > 1 && !replace_all => return Err(ambiguous(path, count)),
-            count => count,
-        };
-        let (max_input, max_output) = (cx.limits.max_input_size, cx.limits.max_output_size);
-        let limit = |what| ToolError::limit(too_large(what, max_output, max_input));
-        let fits = |size: usize| u64::try_from(size).is_ok_and(|size| size <= max_output);
-        let size = new
-            .len()
-            .checked_mul(replaced)
-            .and_then(|added| (text.len() - old.len() * replaced).checked_add(added))
-            .filter(|&size| fits(size))
-            .ok_or_else(|| limit("edited file"))?;
-        let mut edited = String::with_capacity(size);
-        let mut changes = String::new();
-        let mut cursor = DecodeCursor::new(text);
-        let mut copied = 0;
-        for (number, (offset, _)) in selection.match_indices(old).enumerate() {
-            let offset = offset + range.start;
-            if number % ITEMS_PER_DEADLINE_CHECK == 0 {
-                cx.check_deadline()?;
-            }
-            edited.push_str(text.at(copied..offset));
-            edited.push_str(new);
-            copied = offset + old.len();
-            let Place {
-                line,
-                decoded_offset,
-            } = cursor.advance(offset);
-            let address = parsed.as_ref().and_then(|p| {
-                p.block_at(decoded_offset)
-                    .and_then(|index| p.address(index))
-            });
-            if number > 0 {
-                changes.push(',');
-            }
-            changes.push_str(&format!(
-                r#"{{"line":{line}{}}}"#,
-                comma_member("address", address.as_deref())
-            ));
-            if !fits(changes.len()) {
-                return Err(limit("list of changes"));
-            }
-        }
-        edited.push_str(text.at(copied..));
-        let result = Sha256Digest::of(edited.as_bytes());
+        let Edited {
+            bytes: edited,
+            changes_json,
+        } = replace(path, &bytes, old, new, a, cx)?;
+        let result = Sha256Digest::of(&edited);
         if !dry_run {
-            self.publish(path, &destination, &target, edited.as_bytes(), cx)?;
+            self.publish(path, &destination, &target, &edited, cx)?;
         }
         let output = match &destination {
             Destination::NewFile(output) => output.as_str(),
             Destination::Source { .. } => path,
         };
         Ok(Out::Members(format!(
-            r#""old_sha256":"{current}","new_sha256":"{result}","output_path":{},"in_place":{},"dry_run":{dry_run},"changes":[{changes}]"#,
+            r#""old_sha256":"{current}","new_sha256":"{result}","output_path":{},"in_place":{},"dry_run":{dry_run},"changes":[{changes_json}]"#,
             q(output),
             matches!(destination, Destination::Source { .. }),
         )))
@@ -205,24 +141,32 @@ impl McpServer {
         }
         .map_err(|kind| write_error(shown, kind))?;
         let target = Path::new(folder.as_str()).join(name);
-        match (
-            destination,
-            cx.host().path_kind(&target.to_string_lossy(), false),
-        ) {
-            (Destination::NewFile(_), Ok(PathKind::Missing))
-            | (Destination::Source { .. }, Ok(PathKind::File)) => {}
-            (Destination::NewFile(_), Ok(_)) => return Err(exists(shown)),
-            (Destination::Source { .. }, Ok(_)) => {
-                return Err(ToolError::option(weavon_data::concat2(
-                    path,
-                    " is not a regular file",
-                )));
+        let permissions = retry(cx, |cx, busy| {
+            match (
+                destination,
+                cx.host().path_kind(&target.to_string_lossy(), false),
+            ) {
+                (Destination::NewFile(_), Ok(PathKind::Missing))
+                | (Destination::Source { .. }, Ok(PathKind::File)) => {}
+                (Destination::NewFile(_), Ok(_)) => return Err(exists(shown)),
+                (Destination::Source { .. }, Ok(_)) => {
+                    return Err(ToolError::option(weavon_data::concat2(
+                        path,
+                        " is not a regular file",
+                    )));
+                }
+                (_, Err(error)) => {
+                    busy.note_host(&error, &target.to_string_lossy(), cx);
+                    return Err(write_error(shown, error.kind()));
+                }
             }
-            (_, Err(error)) => return Err(write_error(shown, error.kind())),
-        }
-        let permissions = std::fs::metadata(self.full_path(path)?)
-            .map_err(|error| io_error(path, error.kind(), cx.limits.max_input_size))?
-            .permissions();
+            std::fs::metadata(self.full_path(path)?)
+                .map(|source| source.permissions())
+                .map_err(|error| {
+                    busy.note(&error);
+                    io_error(path, error.kind(), cx.limits.max_input_size)
+                })
+        })?;
         #[cfg(unix)]
         let read_only = std::os::unix::fs::PermissionsExt::mode(&permissions) & 0o200 == 0;
         #[cfg(not(unix))]
@@ -254,33 +198,152 @@ impl McpServer {
         let temporary = target.path.with_file_name(name);
         create(&temporary, bytes, &target.permissions)
             .map_err(|error| write_error(shown, error.kind()))?;
-        let checked = read_back(cx, &temporary, bytes, shown).and_then(|()| match destination {
-            Destination::Source { expected } => {
-                let current = Sha256Digest::of(&self.read_file(path, cx)?);
-                if current == *expected {
-                    Ok(())
-                } else {
-                    Err(stale(path, expected, &current))
-                }
-            }
-            Destination::NewFile(_) => Ok(()),
-        });
-        if let Err(error) = checked {
-            let _ = std::fs::remove_file(&temporary);
-            return Err(error);
-        }
-        match destination {
+        let published = read_back(cx, &temporary, bytes, shown).and_then(|()| match destination {
             Destination::NewFile(_) => link_or_create(cx, &temporary, target, bytes, |from, to| {
                 std::fs::hard_link(from, to)
             }),
-            Destination::Source { .. } => {
-                std::fs::rename(&temporary, &target.path).map_err(|error| {
-                    let _ = std::fs::remove_file(&temporary);
-                    write_error(shown, error.kind())
+            Destination::Source { expected } => {
+                self.replace_if_unchanged(path, expected, &temporary, target, cx, |from, to| {
+                    std::fs::rename(from, to)
                 })
             }
+        });
+        if published.is_err() {
+            let _ = std::fs::remove_file(&temporary);
+        }
+        published
+    }
+
+    fn replace_if_unchanged(
+        &self,
+        path: &str,
+        expected: &Sha256Digest,
+        temporary: &Path,
+        target: &Target,
+        cx: &mut Context,
+        rename: fn(&Path, &Path) -> io::Result<()>,
+    ) -> Result<(), ToolError> {
+        let shown = target.shown.as_str();
+        let folder = target.path.parent().unwrap_or(Path::new("."));
+        let _lock = FolderLock::take(folder, shown, cx)?;
+        retry(cx, |cx, busy| {
+            let current = Sha256Digest::of(&self.try_read_file(path, cx, busy)?);
+            if current != *expected {
+                return Err(stale(path, expected, &current));
+            }
+            rename(temporary, &target.path).map_err(|error| {
+                busy.note(&error);
+                write_error(shown, error.kind())
+            })
+        })
+    }
+}
+
+fn replace(
+    path: &str,
+    bytes: &[u8],
+    old: &str,
+    new: &str,
+    a: Args<'_>,
+    cx: &mut Context,
+) -> Result<Edited, ToolError> {
+    if is_docx(a, bytes, path) {
+        #[cfg(feature = "office-edit")]
+        return docx::replace(path, bytes, old, new, a, cx);
+        #[cfg(not(feature = "office-edit"))]
+        return Err(ToolError::option(
+            "a DOCX edit needs a build with the office-edit feature",
+        ));
+    }
+    if has_binary_format(a, bytes, path) {
+        return Err(ToolError::option(NOT_EDITABLE));
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| ToolError::option(NOT_EDITABLE))?;
+    let parsed = parse_bytes(Some(path), bytes, a, cx);
+    let (parsed, range) = if let Some(address) = a.str("address") {
+        if a.str("expect_sha256").is_none() {
+            return Err(ToolError::option("`address` needs `expect_sha256`"));
+        }
+        let analysis = a.need("analysis_id")?;
+        let doc = parsed?;
+        if doc.revision().analysis.segmentation_version != analysis {
+            return Err(ToolError::new(
+                "E_ADDRESS_STALE",
+                "The block analysis changed. Read the file again.",
+            )
+            .untrusted());
+        }
+        let index = doc.resolve_block(address)?;
+        let range = doc
+            .block_range(index)
+            .ok_or_else(|| ToolError::option("This block has no source range."))?;
+        (Some(doc), raw_range(text, range))
+    } else {
+        if a.str("analysis_id").is_some() {
+            return Err(ToolError::option("`analysis_id` needs `address`"));
+        }
+        (parsed.ok(), 0..text.len())
+    };
+    let scope = a.str("address").unwrap_or(path);
+    let selection = text
+        .get(range.clone())
+        .ok_or_else(|| ToolError::option("The source range is invalid."))?;
+    let replaced = match selection.matches(old).count() {
+        0 => return Err(no_match(scope)),
+        count if count > 1 && !a.flag("replace_all") => return Err(ambiguous(scope, count)),
+        count => count,
+    };
+    let size = new
+        .len()
+        .checked_mul(replaced)
+        .and_then(|added| (text.len() - old.len() * replaced).checked_add(added))
+        .filter(|&size| fits(size, cx))
+        .ok_or_else(|| over_limit("edited file", cx))?;
+    let mut edited = String::with_capacity(size);
+    let mut changes = String::new();
+    let mut cursor = DecodeCursor::new(text);
+    let mut copied = 0;
+    for (number, (offset, _)) in selection.match_indices(old).enumerate() {
+        let offset = offset + range.start;
+        if number % ITEMS_PER_DEADLINE_CHECK == 0 {
+            cx.check_deadline()?;
+        }
+        edited.push_str(text.at(copied..offset));
+        edited.push_str(new);
+        copied = offset + old.len();
+        let Place {
+            line,
+            decoded_offset,
+        } = cursor.advance(offset);
+        let address = parsed.as_ref().and_then(|p| {
+            p.block_at(decoded_offset)
+                .and_then(|index| p.address(index))
+        });
+        if number > 0 {
+            changes.push(',');
+        }
+        changes.push_str(&format!(
+            r#"{{"line":{line}{}}}"#,
+            comma_member("address", address.as_deref())
+        ));
+        if !fits(changes.len(), cx) {
+            return Err(over_limit("list of changes", cx));
         }
     }
+    edited.push_str(text.at(copied..));
+    Ok(Edited {
+        bytes: edited.into_bytes(),
+        changes_json: changes,
+    })
+}
+
+fn has_binary_format(a: Args<'_>, bytes: &[u8], path: &str) -> bool {
+    weavon::is_binary_input(bytes)
+        || input_format(a, bytes, Some(path)).is_ok_and(|format| is_binary_format(&format))
+}
+
+fn fits(size: usize, cx: &Context) -> bool {
+    u64::try_from(size).is_ok_and(|size| size <= cx.limits.max_output_size)
 }
 
 /// Makes the new file `target` a hard link to `temporary`, then removes
@@ -461,11 +524,30 @@ fn edited_name(path: &str) -> String {
 
 #[cold]
 #[inline(never)]
-fn ambiguous(path: &str, count: usize) -> ToolError {
+fn over_limit(what: &str, cx: &Context) -> ToolError {
+    ToolError::limit(too_large(
+        what,
+        cx.limits.max_output_size,
+        cx.limits.max_input_size,
+    ))
+}
+
+#[cold]
+#[inline(never)]
+fn no_match(scope: &str) -> ToolError {
+    ToolError::new(
+        "E_NO_MATCH",
+        weavon_data::concat2(scope, " does not hold `old`"),
+    )
+}
+
+#[cold]
+#[inline(never)]
+fn ambiguous(scope: &str, count: usize) -> ToolError {
     ToolError::new(
         "E_AMBIGUOUS",
         weavon_ast::join_text!(
-            path,
+            scope,
             " holds `old` ",
             count,
             " times; give more text in `old`, or set `replace_all`"
@@ -494,8 +576,9 @@ fn stale(path: &str, expected: &Sha256Digest, current: &Sha256Digest) -> ToolErr
 
 #[cold]
 #[inline(never)]
-fn write_error(path: &str, kind: io::ErrorKind) -> ToolError {
+pub(super) fn write_error(path: &str, kind: io::ErrorKind) -> ToolError {
     let reason = match kind {
+        io::ErrorKind::PermissionDenied if leaves_root(path) => return outside_root(path),
         io::ErrorKind::PermissionDenied => "permission denied",
         io::ErrorKind::ReadOnlyFilesystem => "the file system is read-only",
         io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => "the disk is full",
@@ -512,9 +595,10 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+    use crate::mcp::lock::access_denied;
     use crate::mcp::{MIB, McpConfig, structured, temp_root};
 
-    fn writer(root: &std::path::Path) -> McpServer {
+    pub(super) fn writer(root: &std::path::Path) -> McpServer {
         McpServer::new(McpConfig {
             root: Some(root.to_path_buf()),
             allow_write: true,
@@ -523,11 +607,11 @@ mod tests {
         .unwrap()
     }
 
-    fn sha256(bytes: &[u8]) -> String {
+    pub(super) fn sha256(bytes: &[u8]) -> String {
         Sha256Digest::of(bytes).to_string()
     }
 
-    fn names(root: &std::path::Path) -> Vec<String> {
+    pub(super) fn names(root: &std::path::Path) -> Vec<String> {
         let mut names: Vec<String> = std::fs::read_dir(root)
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
@@ -536,7 +620,7 @@ mod tests {
         names
     }
 
-    fn refusal(root: &Value) -> (&str, &str) {
+    pub(super) fn refusal(root: &Value) -> (&str, &str) {
         let diagnostic = &root["diagnostics"][0];
         (
             diagnostic["code"].as_str().unwrap(),
@@ -545,6 +629,64 @@ mod tests {
     }
 
     const TEXT: &str = "# Terms\n\nPay in 30 days.\n";
+
+    #[test]
+    fn an_edit_of_a_file_that_is_not_editable_names_what_edit_changes() {
+        let root = temp_root("edit-binary");
+        let server = writer(&root);
+        for name in ["a.docx", "a.png"] {
+            std::fs::write(root.join(name), b"\x89 30").unwrap();
+        }
+        std::fs::write(root.join("text.DOCX"), "Pay in 30 days.").unwrap();
+        let refused = |path: &str| {
+            let args = json!({"path": path, "old": "30", "new": "60"});
+            let (failed, refused) = structured(&server, "edit", args);
+            assert!(failed, "{refused}");
+            let (code, message) = refusal(&refused);
+            (code.to_owned(), message.to_owned())
+        };
+        let (code, message) = refused("a.png");
+        assert_eq!(code, "E_OPTION");
+        assert!(message.contains("UTF-8 text files"), "{message}");
+        assert!(!message.contains("office-edit"), "{message}");
+        for docx in ["a.docx", "text.DOCX"] {
+            let (code, message) = refused(docx);
+            if cfg!(feature = "office-edit") {
+                assert_eq!(code, "E_PARSE", "{message}");
+            } else {
+                assert_eq!(code, "E_OPTION");
+                assert!(message.contains("office-edit"), "{message}");
+            }
+        }
+        assert_eq!(names(&root), ["a.docx", "a.png", "text.DOCX"]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn an_edit_refuses_a_pdf_that_is_also_valid_utf8() {
+        let root = temp_root("edit-ascii-pdf");
+        let pdf = std::fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../weavon-c/tests/parity/addresses/report.pdf"),
+        )
+        .unwrap();
+        assert!(pdf.is_ascii());
+        let late_header = [b"\n".as_slice(), &pdf].concat();
+        let server = writer(&root);
+        for (name, bytes) in [
+            ("report.pdf", &pdf),
+            ("report.txt", &pdf),
+            ("late.pdf", &late_header),
+        ] {
+            std::fs::write(root.join(name), bytes).unwrap();
+            let args = json!({"path": name, "old": "30 days", "new": "60 days"});
+            let (failed, refused) = structured(&server, "edit", args);
+            assert!(failed, "{name}: {refused}");
+            assert_eq!(refusal(&refused), ("E_OPTION", NOT_EDITABLE), "{name}");
+        }
+        assert_eq!(names(&root), ["late.pdf", "report.pdf", "report.txt"]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn an_edit_writes_a_checked_copy_and_does_not_replace_a_file() {
@@ -603,7 +745,7 @@ mod tests {
             "analysis_id":rev["analysis_id"],"old":"30 days","new":"45 days"});
         for (key, value, code) in [
             ("address", Some("b1"), "E_NO_MATCH"),
-            ("address", Some("other.md#b3"), "E_OPTION"),
+            ("address", Some("other.md#b3"), "E_ADDRESS"),
             ("address", None, "E_OPTION"),
             ("analysis_id", None, "E_OPTION"),
             ("analysis_id", Some("older"), "E_ADDRESS_STALE"),
@@ -631,6 +773,72 @@ mod tests {
             std::fs::read_to_string(root.join("a.md")).unwrap(),
             original
         );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_clause_number_edits_a_section_of_one_block_and_no_other() {
+        let root = temp_root("edit-clause");
+        let original = "4.1 Pay in 30 days.\n\n4.2 A late payment has a fee.\n\nPay in 30 days.\n";
+        std::fs::write(root.join("a.md"), original).unwrap();
+        let server = writer(&root);
+        let (_, read) = structured(&server, "read", json!({"address":"a.md#h4.1"}));
+        assert_eq!(read["text"], "4.1 Pay in 30 days.");
+        let rev = &read["revision"];
+        let edit = |address: &str| {
+            let args = json!({"path":"a.md","address":address,"expect_sha256":rev["source_sha256"],
+                "analysis_id":rev["analysis_id"],"old":"30 days","new":"45 days"});
+            structured(&server, "edit", args)
+        };
+        for (address, reason) in [
+            (
+                "h4.2",
+                "the address `h4.2` names more than one block; \
+                 give the address of one block that `inspect` lists",
+            ),
+            ("h9", "a.md has no heading or clause with the number 9."),
+        ] {
+            let (failed, result) = edit(address);
+            assert!(failed, "{result}");
+            assert_eq!(refusal(&result), ("E_ADDRESS", reason), "{result}");
+            assert_eq!(names(&root), ["a.md"]);
+        }
+        let (failed, result) = edit("h4.1");
+        assert!(!failed, "{result}");
+        assert_eq!(
+            std::fs::read_to_string(root.join("a.edited.md")).unwrap(),
+            original.replacen("30 days", "45 days", 1)
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_block_edit_names_the_block_where_old_is_missing_or_repeated() {
+        let root = temp_root("edit-block-miss");
+        std::fs::write(root.join("e.md"), "# A\n\nbeta\n\ngamma gamma\n\ndelta\n").unwrap();
+        let server = writer(&root);
+        let (_, read) = structured(&server, "read", json!({"address":"e.md#b3"}));
+        let rev = &read["revision"];
+        let edit = |old: &str| {
+            let args = json!({"path":"e.md","address":"e.md#b3","expect_sha256":rev["source_sha256"],
+                "analysis_id":rev["analysis_id"],"old":old,"new":"x"});
+            let (failed, result) = structured(&server, "edit", args);
+            assert!(failed, "{result}");
+            let (code, message) = refusal(&result);
+            (code.to_owned(), message.to_owned())
+        };
+        assert_eq!(
+            edit("beta"),
+            ("E_NO_MATCH".into(), "e.md#b3 does not hold `old`".into())
+        );
+        assert_eq!(
+            edit("gamma"),
+            (
+                "E_AMBIGUOUS".into(),
+                "e.md#b3 holds `old` 2 times; give more text in `old`, or set `replace_all`".into()
+            )
+        );
+        assert_eq!(names(&root), ["e.md"]);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -677,6 +885,134 @@ mod tests {
         assert!(failed, "{repeated}");
         assert_eq!(refusal(&repeated).0, "E_ADDRESS_STALE");
         assert_eq!(names(&root), ["a.md"]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn concurrent_edits_in_place_keep_each_reported_change() {
+        const WORKERS: usize = 4;
+        const EDITS: usize = 12;
+        let root = temp_root("edit-concurrent");
+        let file = root.join("log.md");
+        std::fs::write(&file, "# Log\n\nEND\n").unwrap();
+        let start = std::sync::Barrier::new(WORKERS);
+        std::thread::scope(|scope| {
+            for worker in 0..WORKERS {
+                let (root, file, start) = (&root, &file, &start);
+                scope.spawn(move || {
+                    let server = writer(root);
+                    start.wait();
+                    for number in 0..EDITS {
+                        loop {
+                            let text = retry(&mut Context::pure(), |_, busy| {
+                                std::fs::read(file).map_err(|error| {
+                                    busy.note(&error);
+                                    write_error("log.md", error.kind())
+                                })
+                            });
+                            let hash = sha256(&text.unwrap());
+                            let args = json!({"path": "log.md", "old": "END", "new": format!("w{worker}-{number}.\nEND"),
+                                "in_place": true, "expect_sha256": hash});
+                            let (failed, reply) = structured(&server, "edit", args);
+                            if !failed {
+                                break;
+                            }
+                            assert_eq!(refusal(&reply).0, "E_ADDRESS_STALE", "{reply}");
+                        }
+                    }
+                });
+            }
+        });
+        let text = std::fs::read_to_string(&file).unwrap();
+        let lost: Vec<String> = (0..WORKERS * EDITS)
+            .map(|index| format!("w{}-{}.", index / EDITS, index % EDITS))
+            .filter(|change| text.lines().filter(|line| line == change).count() != 1)
+            .collect();
+        assert_eq!(lost, Vec::<String>::new(), "{text}");
+        assert_eq!(names(&root), ["log.md"]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn of_concurrent_edits_of_one_revision_one_edit_succeeds() {
+        const WORKERS: usize = 4;
+        let root = temp_root("edit-one-revision");
+        let file = root.join("a.md");
+        let hash = sha256(TEXT.as_bytes());
+        for round in 0..10 {
+            std::fs::write(&file, TEXT).unwrap();
+            let start = std::sync::Barrier::new(WORKERS);
+            let written: Vec<String> = std::thread::scope(|scope| {
+                let workers: Vec<_> = (0..WORKERS)
+                    .map(|worker| {
+                        let (root, start, hash) = (&root, &start, &hash);
+                        scope.spawn(move || {
+                            let server = writer(root);
+                            let new = format!("{worker}{worker}");
+                            let args = json!({"path": "a.md", "old": "30", "new": new,
+                                "in_place": true, "expect_sha256": hash});
+                            start.wait();
+                            let (failed, reply) = structured(&server, "edit", args);
+                            assert!(!failed || refusal(&reply).0 == "E_ADDRESS_STALE", "{reply}");
+                            (!failed).then(|| TEXT.replace("30", &new))
+                        })
+                    })
+                    .collect();
+                workers
+                    .into_iter()
+                    .filter_map(|worker| worker.join().unwrap())
+                    .collect()
+            });
+            assert_eq!(
+                written,
+                [std::fs::read_to_string(&file).unwrap()],
+                "{round}"
+            );
+        }
+        assert_eq!(names(&root), ["a.md"]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_replacement_of_a_busy_file_waits_and_keeps_a_later_change() {
+        type Rename = fn(&Path, &Path) -> io::Result<()>;
+        let root = temp_root("edit-busy");
+        let (file, staged) = (root.join("a.md"), root.join("staged"));
+        let server = writer(&root);
+        let mut cx = server.context(None, crate::mcp::tools::find("edit").unwrap());
+        let busy_once: Rename = |from, to| {
+            if std::fs::remove_file(to.with_file_name("busy")).is_ok() {
+                return Err(access_denied());
+            }
+            std::fs::rename(from, to)
+        };
+        let changed_while_busy: Rename = |_, to| {
+            std::fs::write(to, "changed")?;
+            Err(access_denied())
+        };
+        let always_busy: Rename = |_, _| Err(access_denied());
+        for (rename, refusal, text) in [
+            (busy_once, None, "new"),
+            (changed_while_busy, Some("E_ADDRESS_STALE"), "changed"),
+            (always_busy, Some("permission denied"), TEXT),
+        ] {
+            std::fs::write(&file, TEXT).unwrap();
+            std::fs::write(&staged, "new").unwrap();
+            std::fs::write(root.join("busy"), "").unwrap();
+            let target = Target {
+                path: file.clone(),
+                shown: "a.md".to_owned(),
+                permissions: std::fs::metadata(&file).unwrap().permissions(),
+            };
+            let expected = Sha256Digest::of(TEXT.as_bytes());
+            let replaced =
+                server.replace_if_unchanged("a.md", &expected, &staged, &target, &mut cx, rename);
+            match refusal {
+                None => assert!(replaced.is_ok(), "{replaced:?}"),
+                Some(reason) => assert!(format!("{replaced:?}").contains(reason), "{replaced:?}"),
+            }
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        }
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -986,7 +1322,7 @@ mod tests {
         let attempts = [
             (
                 json!({"output": "../outside.md"}),
-                "../outside.md: permission denied",
+                "../outside.md: outside the workspace root, permission denied",
             ),
             (json!({}), "a.edited.md exists"),
             (

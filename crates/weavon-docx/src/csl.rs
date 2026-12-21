@@ -353,25 +353,27 @@ fn exponent_value(text: &str) -> Option<i64> {
     Some(if negative { -value } else { value })
 }
 
-/// A CSL locator label: the term name, the short singular form and the
-/// short plural form, in English.
-const LABELS: &[(&str, &str, &str)] = &[
-    ("book", "bk.", "bks."),
-    ("chapter", "chap.", "chaps."),
-    ("column", "col.", "cols."),
-    ("figure", "fig.", "figs."),
-    ("folio", "fol.", "fols."),
-    ("line", "l.", "ll."),
-    ("note", "n.", "nn."),
-    ("number", "no.", "nos."),
-    ("opus", "op.", "opp."),
-    ("page", "p.", "pp."),
-    ("paragraph", "para.", "paras."),
-    ("part", "pt.", "pts."),
-    ("section", "sec.", "secs."),
-    ("verse", "v.", "vv."),
-    ("volume", "vol.", "vols."),
-];
+/// Each English locator has a term name and two short forms, singular and plural.
+fn labels() -> impl Iterator<Item = (&'static str, &'static str, &'static str)> {
+    const LABELS: &str = "\
+        book bk. bks. \
+        chapter chap. chaps. \
+        column col. cols. \
+        figure fig. figs. \
+        folio fol. fols. \
+        line l. ll. \
+        note n. nn. \
+        number no. nos. \
+        opus op. opp. \
+        page p. pp. \
+        paragraph para. paras. \
+        part pt. pts. \
+        section sec. secs. \
+        verse v. vv. \
+        volume vol. vols.";
+    let mut words = LABELS.split(' ');
+    std::iter::from_fn(move || Some((words.next()?, words.next()?, words.next()?)))
+}
 
 /// Returns the CSL label of a locator term, for example `page` for `p.`,
 /// `pp.`, `page` or `pages`.
@@ -382,7 +384,7 @@ fn label_of(word: &str) -> Option<&'static str> {
         _ => {}
     }
     let lower = word.to_lowercase();
-    LABELS.iter().find_map(|&(name, short, plural)| {
+    labels().find_map(|(name, short, plural)| {
         let plural_name = lower.strip_suffix('s');
         (lower == name || lower == short || lower == plural || plural_name == Some(name))
             .then_some(name)
@@ -393,10 +395,9 @@ fn label_of(word: &str) -> Option<&'static str> {
 /// `pp. 4-6`. An unknown label stays as it is.
 pub(crate) fn short_label<'a>(label: &'a str, locator: &str) -> &'a str {
     let plural = locator.contains(['-', '\u{2013}', ',', '&']);
-    LABELS
-        .iter()
+    labels()
         .find(|(name, ..)| *name == label)
-        .map_or(label, |&(_, short, many)| if plural { many } else { short })
+        .map_or(label, |(_, short, many)| if plural { many } else { short })
 }
 
 /// The locator of a citation suffix, split as Zotero stores it.

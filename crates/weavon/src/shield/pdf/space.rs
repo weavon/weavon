@@ -6,7 +6,11 @@ use crate::shield::color::Rgb;
 use crate::shield::{Sink, Site};
 
 use super::Document;
-use super::lex::{Dict, Object, get};
+use super::lex::Object;
+
+/// The most bytes in the color table of an `/Indexed` space. A table has 256
+/// colors at most.
+const MAX_TABLE: u64 = 1 << 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Base {
@@ -24,19 +28,15 @@ impl Base {
         }
     }
 
-    fn color(self, values: &[f32]) -> Rgb {
-        let value = |index: usize| values.get(index).copied().unwrap_or(0.0);
+    fn color(self, [a, b, c, black]: [f32; 4]) -> Rgb {
         match self {
-            Base::Gray => Rgb::new(value(0), value(0), value(0)),
-            Base::Rgb => Rgb::new(value(0), value(1), value(2)),
-            Base::Cmyk => {
-                let black = value(3);
-                Rgb::new(
-                    (1.0 - value(0)) * (1.0 - black),
-                    (1.0 - value(1)) * (1.0 - black),
-                    (1.0 - value(2)) * (1.0 - black),
-                )
-            }
+            Base::Gray => Rgb::new(a, a, a),
+            Base::Rgb => Rgb::new(a, b, c),
+            Base::Cmyk => Rgb::new(
+                (1.0 - a) * (1.0 - black),
+                (1.0 - b) * (1.0 - black),
+                (1.0 - c) * (1.0 - black),
+            ),
         }
     }
 }
@@ -59,22 +59,31 @@ pub(super) enum Space {
 impl Space {
     /// Returns the color of the components `values` in this space.
     pub(super) fn color(&self, values: &[f64]) -> Option<Rgb> {
-        let values: Vec<f32> = values.iter().map(|&value| value as f32).collect();
+        let first = || values.first().map(|&value| value as f32);
         match self {
-            Space::Device(base) => (values.len() >= base.count()).then(|| base.color(&values)),
-            Space::Lab => values.first().map(|lightness| {
+            Space::Device(base) => {
+                let mut components = [0.0; 4];
+                for (target, &value) in components.iter_mut().zip(values.get(..base.count())?) {
+                    *target = value as f32;
+                }
+                Some(base.color(components))
+            }
+            Space::Lab => first().map(|lightness| {
                 let level = lightness / 100.0;
                 Rgb::new(level, level, level)
             }),
             Space::Indexed(base, table) => {
-                let index = super::lex::whole(f64::from(values.first()?.round()))?;
+                let index = super::lex::whole(f64::from(first()?.round()))?;
                 let start = index.checked_mul(base.count())?;
                 let bytes = table.get(start..start.checked_add(base.count())?)?;
-                let values: Vec<f32> = bytes.iter().map(|&byte| f32::from(byte) / 255.0).collect();
-                Some(base.color(&values))
+                let mut components = [0.0; 4];
+                for (target, &byte) in components.iter_mut().zip(bytes) {
+                    *target = f32::from(byte) / 255.0;
+                }
+                Some(base.color(components))
             }
             Space::Nothing => Some(Rgb::WHITE.with_alpha(0.0)),
-            Space::All => values.first().map(|tint| {
+            Space::All => first().map(|tint| {
                 let level = 1.0 - tint;
                 Rgb::new(level, level, level)
             }),
@@ -96,7 +105,7 @@ impl Space {
     }
 }
 
-fn family(name: &str) -> Option<Space> {
+pub(super) fn family(name: &str) -> Option<Space> {
     Some(weavon_ast::match_name! { name,
         "DeviceGray" | "G" | "CalGray" => Space::Device(Base::Gray),
         "DeviceRGB" | "RGB" | "CalRGB" => Space::Device(Base::Rgb),
@@ -105,26 +114,6 @@ fn family(name: &str) -> Option<Space> {
         "Pattern" => Space::Other,
         _ => return None,
     })
-}
-
-/// Reads the color space that an operator `cs` or `CS` names.
-pub(super) fn read(
-    document: &Document<'_>,
-    sink: &mut Sink<'_>,
-    site: &Site,
-    resources: Option<&Dict>,
-    name: &str,
-) -> Space {
-    if let Some(space) = family(name) {
-        return space;
-    }
-    let Some(object) = resources
-        .and_then(|resources| document.resolve_dict(get(resources, "ColorSpace")))
-        .and_then(|group| get(group, name))
-    else {
-        return Space::Other;
-    };
-    parse(document, sink, site, object)
 }
 
 fn base(document: &Document<'_>, object: &Object) -> Option<Base> {
@@ -144,9 +133,7 @@ fn parse_simple(document: &Document<'_>, object: &Object) -> Option<Space> {
                 "ICCBased" => {
                     let components = item(1)
                         .and_then(Object::dict)
-                        .and_then(|dict| document.value(dict, "N"))
-                        .and_then(Object::number)
-                        .and_then(super::lex::whole);
+                        .and_then(|dict| document.whole(dict, "N"));
                     Some(match components {
                         Some(1) => Space::Device(Base::Gray),
                         Some(3) => Space::Device(Base::Rgb),
@@ -161,7 +148,12 @@ fn parse_simple(document: &Document<'_>, object: &Object) -> Option<Space> {
     }
 }
 
-fn parse(document: &Document<'_>, sink: &mut Sink<'_>, site: &Site, object: &Object) -> Space {
+pub(super) fn parse(
+    document: &Document<'_>,
+    sink: &mut Sink<'_>,
+    site: &Site,
+    object: &Object,
+) -> Space {
     if let Some(space) = parse_simple(document, object) {
         return space;
     }
@@ -175,13 +167,14 @@ fn parse(document: &Document<'_>, sink: &mut Sink<'_>, site: &Site, object: &Obj
                 return Space::Other;
             };
             let table = match item(3) {
-                Some(Object::String(bytes)) => bytes.clone(),
+                Some(Object::String(bytes)) => Rc::from(bytes.as_slice()),
                 Some(stream @ Object::Stream(..)) => {
-                    document.stream_data(sink, stream, site).unwrap_or_default()
+                    let data = document.stream_within(sink, stream, site, MAX_TABLE);
+                    Rc::from(data.as_deref().unwrap_or(&[]))
                 }
                 _ => return Space::Other,
             };
-            Space::Indexed(base, Rc::from(table))
+            Space::Indexed(base, table)
         }
         Some("Separation") => match item(1).and_then(Object::name) {
             Some("None") => Space::Nothing,
