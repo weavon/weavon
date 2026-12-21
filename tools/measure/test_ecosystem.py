@@ -340,6 +340,10 @@ class PreCommitTest(unittest.TestCase):
             self.assertEqual(run("weavon-fmt", bad).returncode, 0)
 
 
+# The digest of rust:VERSION-bookworm for each toolchain that the Dockerfile used. Keep the old rows.
+RUST_IMAGE_DIGESTS = {"1.99.1": "e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c"}
+
+
 class ContainerTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -352,7 +356,11 @@ class ContainerTest(unittest.TestCase):
     def test_versions_match_the_repository(self):
         self.assertEqual(self.arg("WEAVON_VERSION"), TAG)
         toolchain = (ROOT / "rust-toolchain.toml").read_text(encoding="utf-8")
-        self.assertEqual(self.arg("RUST_VERSION"), re.search(r'channel = "([^"]+)"', toolchain)[1])
+        channel = re.search(r'channel = "([^"]+)"', toolchain)[1]
+        self.assertEqual(self.arg("RUST_VERSION"), channel)
+        self.assertIn(channel, RUST_IMAGE_DIGESTS, f"add the digest of rust:{channel}-bookworm to RUST_IMAGE_DIGESTS")
+        self.assertIn(f"-bookworm@sha256:{RUST_IMAGE_DIGESTS[channel]} AS binary-source", self.dockerfile)
+        self.assertEqual(len(set(RUST_IMAGE_DIGESTS.values())), len(RUST_IMAGE_DIGESTS), "each toolchain has its own image")
 
     def test_each_base_image_is_pinned_to_a_digest(self):
         images = re.findall(r"^FROM (?:--platform=\S+ )?(\S+)", self.dockerfile, re.M)
@@ -885,13 +893,15 @@ class LinuxPackageTest(unittest.TestCase):
         publish = next(step["run"] for step in self.release_steps if step.get("name") == "Publish the GitHub Release")
         self.assertIn('gh release create "$GITHUB_REF_NAME" artifacts/*', publish)
 
-    def run_release_step(self, draft: str, published: dict[str, bytes]) -> tuple[int, list[str]]:
+    def run_release_step(self, draft: str, published: dict[str, bytes], view_error: str = "") -> tuple[int, list[str]]:
         publish = next(step["run"] for step in self.release_steps if step.get("name") == "Publish the GitHub Release")
         stub = """
             gh() {
               case "$1 $2 $3" in
                 "release view $GITHUB_REF_NAME")
-                  if [ -z "$4" ]; then [ -n "$DRAFT" ]; elif [ "$5" = isDraft ]; then echo "$DRAFT"; else ls published; fi ;;
+                  if [ -n "$VIEW_ERROR" ]; then echo "$VIEW_ERROR" >&2; return 1; fi
+                  if [ -z "$DRAFT" ]; then echo "release not found" >&2; return 1; fi
+                  if [ "$5" = isDraft ]; then echo "$DRAFT"; else ls published; fi ;;
                 "release download $GITHUB_REF_NAME") cp "published/$5" "$7/" ;;
                 *) echo "gh $*" >> changes ;;
               esac
@@ -906,7 +916,7 @@ class LinuxPackageTest(unittest.TestCase):
             (root / "notes").mkdir()
             (root / "notes/release-notes.md").write_text("notes\n", encoding="utf-8")
             (root / "tmp").mkdir()
-            env = dict(os.environ, DRAFT=draft, GITHUB_REF_NAME=TAG, RUNNER_TEMP=str(root / "tmp"))
+            env = dict(os.environ, DRAFT=draft, VIEW_ERROR=view_error, GITHUB_REF_NAME=TAG, RUNNER_TEMP=str(root / "tmp"))
             result = subprocess.run(["bash", "-e", "-c", textwrap.dedent(stub) + publish], cwd=root, env=env, capture_output=True, text=True)
             changes = (root / "changes").read_text(encoding="utf-8").splitlines() if (root / "changes").exists() else []
         return result.returncode, changes
@@ -920,6 +930,11 @@ class LinuxPackageTest(unittest.TestCase):
         code, changes = self.run_release_step("false", {"a.tar.gz": b"other"})
         self.assertNotEqual(code, 0)
         self.assertEqual(changes, [])
+
+    def test_the_release_step_stops_when_the_release_cannot_be_read(self):
+        code, changes = self.run_release_step("", {}, view_error="HTTP 502: Bad Gateway (https://api.github.com/graphql)")
+        self.assertNotEqual(code, 0)
+        self.assertEqual(changes, [], "a server error must not make a new release")
 
     def test_recipes_name_one_version_that_is_not_newer_than_the_workspace(self):
         found = {}

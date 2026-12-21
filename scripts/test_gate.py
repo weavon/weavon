@@ -417,14 +417,18 @@ class WorkflowAuditTests(GateTestCase):
         self.assertIn("pin the container 'quay.io/pypa/manylinux_2_28_aarch64:", reason)
 
     def test_planted_fault_python_install_without_hashes_fails(self) -> None:
-        pinned = "python -m pip install --require-hashes -r tools/publish/python-build-requirements.txt"
-        reason = self._audit_with(gate.workflow_audit.PUBLISH, lambda t: t.replace(pinned, "python -m pip install --upgrade build twine", 1))
-        self.assertIn("install Python packages with `pip install --require-hashes -r FILE`", reason)
+        pinned = "python -m pip install --require-hashes --only-binary :all: -r tools/publish/python-build-requirements.txt"
+        for unpinned in ("python -m pip install --upgrade build twine", pinned + " && pip install twine"):
+            with self.subTest(unpinned=unpinned):
+                reason = self._audit_with(gate.workflow_audit.PUBLISH, lambda t: t.replace(pinned, unpinned, 1))
+                self.assertIn("install Python packages with `pip install --require-hashes -r FILE`", reason)
 
-    def test_planted_fault_npx_in_a_run_step_fails(self) -> None:
+    def test_planted_fault_npx_or_npm_exec_in_a_run_step_fails(self) -> None:
         local = "../../tools/publish/node_modules/.bin/vsce package"
-        reason = self._audit_with(gate.workflow_audit.PUBLISH, lambda t: t.replace(local, "npx --yes @vscode/vsce@3.6.0 package", 1))
-        self.assertIn("install npm programs with `npm ci` from a lockfile, not with npx", reason)
+        for command in ("npx --yes @vscode/vsce@3.6.0 package", "npm exec --yes @vscode/vsce@3.6.0 package", "npm x @vscode/vsce@3.6.0 package"):
+            with self.subTest(command=command):
+                reason = self._audit_with(gate.workflow_audit.PUBLISH, lambda t: t.replace(local, command, 1))
+                self.assertIn("install npm programs with `npm ci` from a lockfile, not with npx or npm exec", reason)
 
     def test_the_job_that_publishes_to_pypi_runs_no_script(self) -> None:
         data = gate.workflow_audit.workflow_yaml.loads((gate.ROOT / gate.workflow_audit.PUBLISH).read_text(encoding="utf-8"))
@@ -446,14 +450,15 @@ class WorkflowAuditTests(GateTestCase):
         self.assertNotIn("environment", build)
         upload = next(step for step in build["steps"] if str(step.get("uses", "")).startswith("actions/upload-artifact@"))
         self.assertEqual(upload["with"], {"name": "npm-package", "path": "npm-package/*.tgz", "if-no-files-found": "error"})
-        self.assertEqual(publish["permissions"], {"contents": "read", "id-token": "write"})
+        self.assertEqual(publish["permissions"], {"id-token": "write"})
         self.assertEqual(publish["needs"], ["verify-version", "build-npm"])
         self.assertEqual(publish["environment"], "npm")
         self.assertEqual(
             [step.get("uses", "").partition("@")[0] or step["name"] for step in publish["steps"]],
-            ["actions/download-artifact", "actions/setup-node", "Install npm 11", "Publish to npm with provenance"],
+            ["actions/download-artifact", "actions/setup-node", "Publish to npm with provenance"],
         )
         self.assertEqual(publish["steps"][0]["with"]["name"], "npm-package")
+        self.assertEqual(publish["steps"][1]["with"]["node-version"], "24.24.0", "Node 24.24.0 comes with npm 11.21.3 for Trusted Publishing")
 
     def test_planted_fault_token_job_that_builds_or_gets_write_access_fails(self) -> None:
         checkout = (
@@ -468,9 +473,18 @@ class WorkflowAuditTests(GateTestCase):
                 reason = self._audit_with(gate.workflow_audit.PUBLISH, lambda t: t.replace(first, checkout + first, 1))
                 self.assertIn(f"job {job!r} step", reason)
                 self.assertIn("a job with `id-token: write` must not check out or build the repository", reason)
-        token = "    environment: npm\n    permissions:\n      contents: read\n      id-token: write\n"
+        token = "    environment: npm\n    permissions:\n      id-token: write\n"
         reason = self._audit_with(gate.workflow_audit.PUBLISH, lambda t: t.replace(token, token + "      packages: write\n", 1))
         self.assertIn("job 'publish-npm': a job with `id-token: write` must have no other write access", reason)
+        reason = self._audit_with(gate.workflow_audit.PUBLISH, lambda t: t.replace(token, "    environment: npm\n    permissions: write-all\n", 1))
+        self.assertIn("job 'publish-npm': a job with `id-token: write` must have no other write access", reason)
+
+    def test_planted_fault_token_job_that_installs_a_package_fails(self) -> None:
+        first = "          tarballs=(./npm-package/*.tgz)\n"
+        for install in ("npm install --global --ignore-scripts npm@11.21.3", "python -m pip install --require-hashes -r requirements.txt"):
+            with self.subTest(install=install):
+                reason = self._audit_with(gate.workflow_audit.PUBLISH, lambda t: t.replace(first, f"          {install}\n" + first, 1))
+                self.assertIn("job 'publish-npm' step 'Publish to npm with provenance': a job with `id-token: write` must not install packages", reason)
 
     def test_community_guard_runs_the_default_branch_script_with_least_privilege(self) -> None:
         data = gate.workflow_audit.workflow_yaml.loads((gate.ROOT / gate.workflow_audit.GUARD).read_text(encoding="utf-8"))

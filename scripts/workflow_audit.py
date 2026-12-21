@@ -141,7 +141,6 @@ NON_CHECK_STEPS: dict[tuple[str, str, str], str] = {
     (PUBLISH, "build-npm", "Build the WebAssembly module"): "build: the npm gate checks the package",
     (PUBLISH, "build-npm", "Add the licence files to the package"): "package: lists the files of the npm package",
     (PUBLISH, "build-npm", "Pack the checked package"): "package: packs the checked package for the publish job",
-    (PUBLISH, "publish-npm", "Install npm 11"): "setup: Trusted Publishing needs npm 11.5.1 or later",
     (PUBLISH, "publish-npm", "Publish to npm with provenance"): "publish: uploads the checked package",
     (PUBLISH, "publish-crates", "Install the Rust toolchain from rust-toolchain.toml"): _RUST,
     (PUBLISH, "publish-crates", "Publish the crates in dependency order"): "publish: uploads the crates",
@@ -414,6 +413,19 @@ def container_images(job: dict) -> list[str]:
     return [*matrix.get(name[1], []), *(row[name[1]] for row in matrix.get("include", []) if name[1] in row)]
 
 
+PIP_INSTALL = re.compile(r"\bpip3? install\b")
+SHELL_OPERATOR = re.compile(r"&&|\|\||[;|]")
+PACKAGE_INSTALL = re.compile(r"\bnpm\s+(install|i|ci|add)\b|\bpip3? install\b")
+
+
+def job_permissions(job: object) -> dict:
+    """The `permissions:` of a job as a mapping. A `write-all` or `read-all` string gives that access to `id-token` and `contents`."""
+    permissions = job.get("permissions") if isinstance(job, dict) else None
+    if isinstance(permissions, str):
+        return dict.fromkeys(("id-token", "contents"), permissions.removesuffix("-all"))
+    return permissions if isinstance(permissions, dict) else {}
+
+
 def audit_supply_chain(rel: str, data: dict, steps: list[Step], problems: list[str]) -> None:
     permissions = data.get("permissions")
     if not isinstance(permissions, dict) or any(access == "write" for access in permissions.values()):
@@ -441,10 +453,10 @@ def audit_supply_chain(rel: str, data: dict, steps: list[Step], problems: list[s
                 chosen_ref_jobs.add(step.job)
         run = step.data.get("run")
         for command in run_commands(run) if isinstance(run, str) else []:
-            if re.search(r"\bpip3? install\b", command) and "--require-hashes" not in command:
+            if any(PIP_INSTALL.search(part) and "--require-hashes" not in part for part in SHELL_OPERATOR.split(command)):
                 problems.append(f"{step.label}: install Python packages with `pip install --require-hashes -r FILE`")
-            if re.search(r"(^|[\s;&|(])npx\s", command):
-                problems.append(f"{step.label}: install npm programs with `npm ci` from a lockfile, not with npx")
+            if re.search(r"(^|[\s;&|(])(npx|npm\s+(exec|x))\s", command):
+                problems.append(f"{step.label}: install npm programs with `npm ci` from a lockfile, not with npx or npm exec")
         for expression in re.findall(r"\$\{\{\s*(.*?)\s*\}\}", run if isinstance(run, str) else ""):
             if not RUN_EXPRESSION.match(expression):
                 problems.append(f"{step.label}: pass ${{{{ {expression} }}}} through `env:`, not inside `run:`")
@@ -457,17 +469,20 @@ def audit_id_token_jobs(rel: str, data: dict, steps: list[Step], problems: list[
     if rel != PUBLISH:
         return
     for job_id, job in data["jobs"].items():
-        permissions = job.get("permissions") or {}
+        permissions = job_permissions(job)
         if permissions.get("id-token") != "write":
             continue
         if any(access == "write" for scope, access in permissions.items() if scope != "id-token"):
             problems.append(f"{rel} job {job_id!r}: a job with `id-token: write` must have no other write access")
-        for step in steps:
-            if step.job == job_id and (str(step.data.get("uses", "")).startswith("actions/checkout@") or is_gate_step(step)):
+        for step in (step for step in steps if step.job == job_id):
+            if str(step.data.get("uses", "")).startswith("actions/checkout@") or is_gate_step(step):
                 problems.append(
                     f"{step.label}: a job with `id-token: write` must not check out or build the repository; "
                     "download the package that an earlier job checked"
                 )
+            run = step.data.get("run")
+            if isinstance(run, str) and any(PACKAGE_INSTALL.search(command) for command in run_commands(run)):
+                problems.append(f"{step.label}: a job with `id-token: write` must not install packages; use the tools of the runner image")
 
 
 def audit_workflow(root: Path, rel: str, required: dict[str, bool]) -> list[str]:

@@ -324,9 +324,12 @@ jobs:
         run: |
           test -s notes/release-notes.md || { echo "verified release notes missing"; exit 1; }
           # gh release create uploads the files to a draft and then publishes it.
-          draft=""
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)
+          if ! draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>"$RUNNER_TEMP/view-error"); then
+            if ! grep -qE 'release not found|HTTP 404' "$RUNNER_TEMP/view-error"; then
+              cat "$RUNNER_TEMP/view-error" >&2
+              exit 1
+            fi
+            draft=""
           fi
           if [[ "$draft" == true ]]; then
             echo "The release $GITHUB_REF_NAME is a draft. The step makes it again with the checked files."
