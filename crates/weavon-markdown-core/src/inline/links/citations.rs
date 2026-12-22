@@ -192,7 +192,7 @@ impl Inl<'_, '_> {
             self.ix.tables.borrow_mut().cite_misses.insert(miss);
             self.p.failed_cite_budget = self.p.failed_cite_budget.saturating_sub(close - open);
         } else if self.p.open_cite_groups > 0 && !self.p.charge_expansion((close - open) as u64) {
-            // The text of a group in a group is in each group around it.
+            // Each group around this group stores its source text again.
             return None;
         }
         group

@@ -79,12 +79,11 @@ fn find_slot(kind: Find) -> Option<usize> {
     })
 }
 
-/// A longer search is worth an entry in `Searches::long`.
 const SHORT_SEARCH: usize = 64;
 
-/// The results of the searches for one pattern in the text. A search reads
-/// only the part that no earlier search read, except a part of at most
-/// `SHORT_SEARCH` bytes, so that searches in any order stay linear.
+/// The results of the searches for one pattern in the text. A search scans
+/// at most `SHORT_SEARCH` positions that an earlier search scanned. Thus the
+/// number of scanned positions stays linear for searches in any order.
 #[derive(Default)]
 pub(super) struct Searches {
     /// The start and the match of the last search that found one.
@@ -95,7 +94,8 @@ pub(super) struct Searches {
     none_from: Option<usize>,
 }
 
-/// The text that a search must read, and the result when it has no match.
+/// The end of the text that a search must read, and the result when that
+/// text has no match.
 pub(super) struct Gap {
     pub end: usize,
     pub result: Option<usize>,
@@ -175,8 +175,8 @@ pub struct Tables {
     pub(super) finds_extra: FastHashMap<Find, Searches>,
     /// The same for literal patterns.
     pub(super) patterns: FastHashMap<Text, Searches>,
-    /// The same for the CriticMarkup closers, which skip escaped
-    /// characters and code spans.
+    /// The start and the result of the last search for each CriticMarkup
+    /// closer. The search skips escaped characters and code spans.
     pub critic_closers: FastHashMap<&'static str, (usize, Option<usize>)>,
     /// The next closing dollar after the end of each TeX comment or braced group.
     pub(super) math_comments: FastHashMap<usize, Option<MathEnd>>,
@@ -218,8 +218,8 @@ impl Tables {
         &mut self.finds_fast[slot]
     }
 
-    /// Empties the tables for a new buffer. All collections keep their capacity,
-    /// except `code_runs_large` which is reset if it grew past the retained-key cap.
+    /// Empties the tables for a new buffer. `code_runs_large` loses its
+    /// capacity when it grew past the retained-key cap.
     pub(super) fn reset(&mut self) {
         self.dirty = false;
         self.brackets_ready = false;

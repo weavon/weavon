@@ -608,7 +608,7 @@ fn join(out: &mut Vec<Inline>, next: Vec<Inline>, separator: &str) {
     out.extend(next);
 }
 
-/// Reads a date field. Oracle: an empty field is an empty date.
+/// Oracle: an empty field is an empty date.
 fn date_field(record: &Record<'_>, key: &str) -> Option<Text> {
     match record.raw(key)?.trim() {
         "" => Some(Text::default()),

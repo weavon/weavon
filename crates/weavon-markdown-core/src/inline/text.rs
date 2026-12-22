@@ -650,10 +650,10 @@ pub(crate) fn inline_merge_kind(item: &Inline) -> u8 {
 /// formatting wrappers (`Emph`, `Strong`, `Underline`, `Strikeout`,
 /// `Superscript`, `Subscript`) in place.
 pub(super) fn join_in_place(xs: &mut Vec<Inline>) {
+    crate::step(xs.len());
     // Fast scan: if no empty `Str`, no adjacent `Str`s, no adjacent
     // whitespace items, and no adjacent matching formatting wrappers exist,
     // nothing needs merging.
-    crate::step(xs.len());
     let mut needs_work = false;
     let mut prev_kind = 0u8;
     for item in xs.iter() {

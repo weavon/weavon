@@ -537,8 +537,8 @@ pub(crate) mod bibliography {
         Ok(out)
     }
 
-    /// Marks the value of a date variable that is no date as the text of the
-    /// date. The oracle prints `year = {in press}` of a `.bib` file, but not
+    /// Stores the value of a date variable as literal text when the value is
+    /// no date. The oracle prints `year = {in press}` of a `.bib` file, but not
     /// the same value in the `references` metadata.
     fn literal_dates(item: &mut MetaValue) {
         let MetaValue::MetaMap(map) = item else {
