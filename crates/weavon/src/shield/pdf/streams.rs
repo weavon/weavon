@@ -101,7 +101,7 @@ fn read(
     max: u64,
     out: &mut Vec<u8>,
 ) -> Result<DataEnd, CosError> {
-    filter.decode(data, &FilterParms::new(|_| None), &limits(policy, max), out)
+    filter.decode_ending(data, &FilterParms::new(|_| None), &limits(policy, max), out)
 }
 
 fn limits(policy: ParsePolicy, max_decoded_len: u64) -> CosLimits {

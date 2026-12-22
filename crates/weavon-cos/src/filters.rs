@@ -88,11 +88,26 @@ impl Filter {
     /// [`CosError::Limit`] when the output passes
     /// [`CosLimits::max_decoded_len`], and [`CosError::Malformed`] for data
     /// that the filter cannot decode. Flate data that ends early after some
-    /// output is not an error, but gives [`DataEnd::Early`]. With
-    /// [`ParsePolicy::Repair`], damaged Flate data also gives the output
-    /// before the damage and [`DataEnd::Early`], Flate data can start without
+    /// output is not an error. With [`ParsePolicy::Repair`], damaged Flate
+    /// data gives the output before the damage, Flate data can start without
     /// its zlib header, and `RunLengthDecode` data can end inside a run.
     pub fn decode(
+        self,
+        data: &[u8],
+        parms: &FilterParms,
+        limits: &CosLimits,
+        out: &mut Vec<u8>,
+    ) -> Result<()> {
+        self.decode_ending(data, parms, limits, out).map(drop)
+    }
+
+    /// Decodes as [`Filter::decode`] does, and tells if the Flate data ends
+    /// early or is damaged after some output.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Filter::decode`].
+    pub fn decode_ending(
         self,
         data: &[u8],
         parms: &FilterParms,
@@ -214,15 +229,29 @@ fn inflate(input: &mut dyn Read, limits: &CosLimits, out: &mut Vec<u8>) -> Resul
     }
 }
 
-/// Decodes Flate `data` and keeps no byte of the output. Returns the number of
-/// bytes that the data gave, and the result that [`Filter::decode`] gives for
-/// it. The number is at most one more than [`CosLimits::max_decoded_len`].
+/// Counts the bytes that Flate `data` gives, and returns the count with the
+/// result of [`Filter::decode_ending`]. The count is at most one more than
+/// [`CosLimits::max_decoded_len`]. The function also stops at
+/// [`CosLimits::cancel`] and [`CosLimits::deadline`]. With
+/// [`ParsePolicy::Strict`], it does not keep the output in memory.
 pub fn flate_len(data: &[u8], limits: &CosLimits) -> (u64, Result<DataEnd>) {
+    if limits.policy == ParsePolicy::Repair {
+        // The output before the damage depends on the size of each read, so
+        // the count needs the same reads as the decoder.
+        let parms = FilterParms::new(|_| None);
+        let mut out = Vec::new();
+        let input = || Checked::new(data, limits);
+        let end = Filter::Flate.decode_from(input, &parms, limits, &mut out);
+        return (out.len() as u64, end);
+    }
     let cap = limits.max_decoded_len;
     let mut input = ZlibDecoder::new(data).take(cap.saturating_add(1));
     let mut buffer = [0; 16 * 1024];
     let mut len = 0;
     let end = loop {
+        if let Err(stop) = limits.check() {
+            break Err(stop);
+        }
         match input.read(&mut buffer) {
             Ok(0) if len > cap => break Err(CosError::Limit(Limit::DecodedLen)),
             Ok(0) => break Ok(DataEnd::Complete),

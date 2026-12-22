@@ -220,7 +220,7 @@ fn a_filter_tells_that_flate_data_ends_early() {
         };
         let end = |filter: Filter, data: &[u8]| {
             let parms = FilterParms::new(|_| None);
-            filter.decode(data, &parms, &limits, &mut Vec::new())
+            filter.decode_ending(data, &parms, &limits, &mut Vec::new())
         };
         assert_eq!(end(Filter::Flate, &full).unwrap(), DataEnd::Complete);
         let cut = &full[..full.len() - 4];
@@ -240,6 +240,23 @@ fn a_filter_tells_that_flate_data_ends_early() {
         }
         assert_eq!(end(Filter::AsciiHex, b"41").unwrap(), DataEnd::Complete);
     }
+}
+
+#[test]
+fn decode_returns_no_value() {
+    type Decode = fn(Filter, &[u8], &FilterParms, &CosLimits, &mut Vec<u8>) -> Result<(), CosError>;
+    let decode: Decode = Filter::decode;
+    let mut out = Vec::new();
+    let cut = &zlib(b"text")[..10];
+    decode(
+        Filter::Flate,
+        cut,
+        &FilterParms::new(|_| None),
+        &CosLimits::default(),
+        &mut out,
+    )
+    .unwrap();
+    assert_eq!(out, b"text");
 }
 
 #[test]
@@ -267,7 +284,7 @@ fn the_length_of_flate_data_agrees_with_its_decoded_bytes() {
                 };
                 let mut out = Vec::new();
                 let parms = FilterParms::new(|_| None);
-                let decoded = Filter::Flate.decode(data, &parms, &limits, &mut out);
+                let decoded = Filter::Flate.decode_ending(data, &parms, &limits, &mut out);
                 let (len, end) = flate_len(data, &limits);
                 let label = format!("{policy:?} {input} {max_decoded_len}");
                 assert_eq!(format!("{end:?}"), format!("{decoded:?}"), "{label}");
