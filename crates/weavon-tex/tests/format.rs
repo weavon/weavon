@@ -70,6 +70,17 @@ fn a_format_keeps_the_codes_of_the_characters_of_a_font() {
 }
 
 #[test]
+fn a_format_keeps_the_names_of_the_fonts() {
+    let program = r"\catcode`\{=1 \catcode`\}=2 {\font\f=wvtext \global\textfont1=\f}
+        \font\none=absent \dump";
+    let format = saved(program).expect("the run is complete");
+    let names = r"\expandafter\string\the\textfont1\expandafter\string\the\nullfont
+        \the\textfont1:\fontname\font";
+    let text = text_after(&format, Limits::default(), names);
+    assert_eq!(text.as_deref(), Ok(r"\f\none:wvtext"));
+}
+
+#[test]
 fn a_run_that_is_not_complete_has_no_format() {
     for program in [r"\begingroup \end", r"\catcode`\{=1 \setbox1\hbox{"] {
         assert_eq!(saved(program), Err(FormatError::NotComplete), "{program}");
@@ -180,8 +191,8 @@ fn text_after_change(
     text_after(&format, Limits::default(), "")
 }
 
-/// Each case has two programs whose formats differ first in one byte. The
-/// changed value at this place is one that no run can save.
+/// The formats of the programs of a case differ first in one place. The changed
+/// value at this place is one that no run can save.
 #[test]
 fn a_value_that_no_run_saves_is_an_error() {
     const SETUP: &str = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \catcode`\$=3
@@ -225,6 +236,22 @@ fn a_value_that_no_run_saves_is_an_error() {
             damaged,
             "{first}"
         );
+    }
+}
+
+/// The test takes the record of `\nullfont` away. It does not know the length.
+#[test]
+fn a_format_without_a_font_is_an_error() {
+    const RECORD: &[u8] = b"\x01\0\0\0\x08\0\0\0nullfont";
+    let format = saved(r"\let\nullfont\relax \dump").expect("the run is complete");
+    let count = format
+        .windows(RECORD.len())
+        .position(|bytes| bytes == RECORD)
+        .expect("the format has one font");
+    for end in count + RECORD.len()..count + 200 {
+        let file = [&format[..count + 4], &format[end..]].concat();
+        let loaded = text_after_change(file, count, &[0]);
+        assert_eq!(loaded, Err(FormatError::Damaged), "bytes {count} to {end}");
     }
 }
 

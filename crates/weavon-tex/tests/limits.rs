@@ -17,9 +17,10 @@ struct EmptyHost {
 impl Host for EmptyHost {
     fn read_regular_file(&mut self, path: &str, _: Option<usize>) -> io::Result<Vec<u8>> {
         self.reads += 1;
-        match path.ends_with(".tfm") {
-            true => Ok(include_bytes!("cases/wvtext.tfm").into()),
-            false => Err(io::ErrorKind::NotFound.into()),
+        match path {
+            "ex.tfm" => Ok(include_bytes!("cases/wvextend.tfm").into()),
+            path if path.ends_with(".tfm") => Ok(include_bytes!("cases/wvtext.tfm").into()),
+            _ => Err(io::ErrorKind::NotFound.into()),
         }
     }
 
@@ -487,6 +488,112 @@ fn a_command_pays_for_each_node_that_it_reads() {
     }
 }
 
+/// Each program must cost at least `reads` steps for each more item.
+#[test]
+fn a_formula_a_word_and_a_pattern_pay_for_each_item_that_they_read() {
+    let setup = |items: usize| {
+        let [
+            letters,
+            words,
+            exceptions,
+            hyphens,
+            accents,
+            delimiters,
+            choices,
+        ] = [
+            "x",
+            "xxxxxx ",
+            "yyyyyy ",
+            r"\discretionary{}{}{xx}",
+            r"\mathaccent768 y",
+            r"\left\big y\right\big",
+            "x|",
+        ]
+        .map(|text| text.repeat(items));
+        let patterns: String = (0..items)
+            .map(|item| [item / 676 % 26, item / 26 % 26, item % 26])
+            .map(|letters| letters.map(|letter| char::from(b'a' + letter as u8)))
+            .map(|[first, second, third]| format!("{first}1{second}{third} "))
+            .collect();
+        let classes: String = (1..items)
+            .map(|class| format!(r"\marks{class}{{}}"))
+            .collect();
+        format!(
+            r"\catcode`\$=3 \font\f=f \f \fontdimen22\f=0pt \font\e=ex
+            \def\sizes#1#2{{\textfont#1=#2\scriptfont#1=#2\scriptscriptfont#1=#2}}
+            \sizes0\f\sizes1\f\sizes2\f\sizes3\e
+            \hsize=100pt \parindent=0pt \parfillskip=0pt plus1fil \tolerance=10000
+            \pretolerance=-1 \hyphenchar\f=45 \skewchar\f=94 \delimiterfactor=1000
+            \lefthyphenmin=1 \righthyphenmin=1 \output={{\setbox0\box255 }}
+            \patterns{{x1x}}\hyphenation{{yy-yy-yy}}
+            \def\big{{\delimiter768 }}
+            \setbox1\hbox{{{}}}\setbox4\vbox{{{0}}}\setbox5\vbox{{\penalty-10000 {0}}}
+            \setbox6\vbox{{{classes}}}\setbox6\vsplit6 to1pt \setbox7\copy4
+            \count7=1000 \dimen7=999pt \count8=1000 \dimen8=999pt
+            {{\pdfprotrudechars=1 \rpcode\f`x=100 \pretolerance=9999 \hsize=9999pt
+            \setbox9\vbox{{{letters}\par \global\setbox9\lastbox}}}}
+            \def\letters{{{letters}}}\def\others{{{letters}}}\def\words{{{words}}}
+            \def\exceptions{{{exceptions}}}\def\accents{{{accents}}}
+            \def\delimiters{{{delimiters}}}\def\choices{{{choices}}}
+            \def\hyphens{{{hyphens}}}
+            \dimen0={items}pt \dimen0=6\dimen0 \def\rule{{\vrule height\dimen0}}\def\ends#1{letters}!{{}}
+            \toks1={{\patterns{{{patterns}}}}}",
+            r"\penalty10000".repeat(items)
+        )
+    };
+    for (program, reads) in [
+        (r"\setbox3\hbox{$\hbox{\unhcopy1}\over x$}", 4),
+        (r"\setbox3\hbox{$\left.\letters\right.$}", 6),
+        (r"\setbox3\hbox{$\mathchoice{}{\letters}{}{}$}", 6),
+        (r"\setbox3\hbox{$\accents$}", 22),
+        (r"\setbox3\hbox{$\delimiters$}", 41),
+        (r"\setbox3\hbox{$\left\big\rule\right.$}", 4),
+        (r"\setbox3\vbox{\hbox{\unhcopy1\mark{}}}", 3),
+        (r"\setbox3\vbox{\hbox{\vadjust{\unhcopy1}}}", 6),
+        (r"\unvcopy5 ", 3),
+        (r"\setbox6\copy4 \setbox3\vsplit6 to1pt", 4),
+        (r"\setbox3\vsplit3 to1pt", 1),
+        (r"\insert7{}\hbox{}\penalty-10000 ", 2),
+        (r"\insert8{\unvcopy4}\hbox{}\penalty-10000 ", 6),
+        (r"\setbox3\hbox{\unhcopy9}", 3),
+        (r"\setbox3\vbox{\letters\par}", 11),
+        (r"\setbox3\vbox{\words\par}", 323),
+        (r"\setbox3\vbox{\exceptions\par}", 151),
+        (r"\setbox3\vbox{\hyphens\par}", 0),
+        (
+            r"\output={\global\output={\shipout\box255 }\setbox0\box255 \unvcopy4 }\hbox{}\penalty-10000 ",
+            5,
+        ),
+        (r"\advance\language1 \the\toks1 ", 24),
+        (r"\ifx\letters\others\fi", 1),
+        (r"\expandafter\ends\letters!", 2),
+        (r"\immediate\write16{\pdfmatch{(\letters)*}{y}}", 7),
+        (r"\immediate\write16{\pdfmatch{(\letters)}{y}}", 5),
+        (r"\immediate\write16{\pdfmatch{[\letters]}{y}}", 6),
+        (r"\immediate\write16{\pdfmatch{\choices x}{y}}", 34),
+    ] {
+        let extra = steps_for_1_000_items(setup, program).expect("the run ends");
+        eprintln!("{program} {extra}");
+        assert!(
+            extra >= 1_000 * reads,
+            "{program}: {extra} steps for 1,000 more items"
+        );
+    }
+}
+
+#[test]
+fn the_number_of_lines_pays_for_each_box_around_it() {
+    let cost = |boxes: usize| {
+        let steps_of = |count: usize| {
+            let inside = r"\count1=\prevgraf".repeat(count);
+            let (open, close) = (r"\hbox{".repeat(boxes), "}".repeat(boxes));
+            steps(&format!("{open}{inside}{close}")).expect("the run ends")
+        };
+        steps_of(2) - steps_of(1)
+    };
+    assert!(cost(150) - cost(50) >= 100);
+}
+
 #[test]
 fn the_width_of_a_column_pays_for_each_kind_of_span() {
     const COLUMNS: usize = 60;
@@ -532,13 +639,14 @@ fn the_items_of_a_pattern_count_for_the_output() {
     assert_eq!(result(&program(lines), limits), stopped);
 }
 
-/// Each block of the file has 64 bytes.
 #[test]
 fn a_command_pays_for_the_bytes_of_a_file() {
+    const BLOCK: usize = 64;
     let setup = |blocks: usize| {
-        let line = "x".repeat(64 * blocks);
+        let line = "x".repeat(BLOCK * blocks);
         format!(
-            r"\immediate\openout1=x \immediate\write1{{{line}}}\immediate\closeout1
+            r"\def\line{{{line}}}\immediate\openout1=x \immediate\write1{{\line}}\immediate\closeout1
+            \immediate\openout1=\jobname.xcp \immediate\write1{{\line}}
             \immediate\openin1=x "
         )
     };
@@ -546,6 +654,7 @@ fn a_command_pays_for_the_bytes_of_a_file() {
         (r"\immediate\openin2=x ", 1),
         (r"\edef\y{\pdffilesize{x}}", 1),
         (r"\edef\y{\pdfmdfivesum file{x}}", 2),
+        (r"\shipout\hbox{\special{color Red}}", 1),
         (r"\readline1to\y \immediate\openin1=x ", 65),
     ] {
         let extra = steps_for_1_000_items(setup, program).expect("the run ends");

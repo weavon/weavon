@@ -18,6 +18,9 @@ positions. The shim `CJK.sty` gives one height to all these characters. In a
 document with the fonts of xypic, the tool compares only the characters of the
 other fonts, in each order and with a tolerance. The shim `xy.sty` draws lines
 in place of the characters and the rules of xypic.
+
+The tool also compares the problems of both runs. A problem has the name of a
+file and a line.
 """
 
 import math
@@ -37,6 +40,8 @@ from dvi import pages
 # The lines of xypic have a width of 0.4pt.
 THIN = 26_214
 TOLERANCE = 6_554
+# A problem of the example or of `latex -file-line-error`
+PROBLEM = re.compile(r"(?m)^(?:.*/)?([^/:\n]+?)(?:\.tex)?:(\d+): ")
 
 
 def find(name):
@@ -70,25 +75,25 @@ def run_own(folder, *arguments):
 def own_pages(source, folder, kernel):
     result = Path(folder, "own.txt")
     lines = run_own(source.parent, "--load", kernel, "--pages", result, source)
-    return result.read_text(encoding="latin-1"), lines[1:]
+    return result.read_text(encoding="latin-1"), "\n".join(lines[1:])
 
 
 def latex_pages(source, _folder, _kernel):
     inputs = ":".join([".", *folder_of("WEAVON_TEX_STUBS"), ""])
     done = subprocess.run(
-        ["latex", "-interaction=nonstopmode", source.name],
+        ["latex", "-interaction=nonstopmode", "-file-line-error", source.name],
         cwd=source.parent,
         env=dict(os.environ, TEXINPUTS=inputs, max_print_line="10000"),
         stdin=subprocess.DEVNULL,
         capture_output=True,
         check=False,
     )
-    log = done.stdout.decode("latin-1").splitlines()
+    log = done.stdout.decode("latin-1")
     result = source.with_suffix(".dvi")
     if not result.exists():
         return "", log
     text = "".join(pages(result.read_bytes(), lambda name: find(f"{name}.tfm").read_bytes()))
-    return text, [line for line in log if line.startswith("! ")]
+    return text, log
 
 
 def characters(text):
@@ -133,7 +138,8 @@ def compare(source, kernel):
         with tempfile.TemporaryDirectory() as folder:
             shutil.copytree(source.parent, folder, dirs_exist_ok=True)
             texts.append(run(Path(folder, source.name), folder, kernel))
-    (theirs, errors), (own, problems) = texts
+    (theirs, log), (own, problems) = texts
+    places, own_places = PROBLEM.findall(log), PROBLEM.findall(problems)
     is_equal = is_near if re.search(r"(?m)^-?\d+ xy", theirs) else operator.eq
     pairs = list(zip(page_list(theirs), page_list(own)))
     same = sum(is_equal(page, other) for page, other in pairs)
@@ -141,13 +147,14 @@ def compare(source, kernel):
     print(
         f"{source.parent.name}/{source.name}: {'same' if is_same else 'different'}, "
         f"{same} of {len(page_list(theirs))} pages same, {len(page_list(own))} own pages, "
-        f"{len(errors)} errors, {len(problems) - 1} problems, "
-        f"{problems[-1].split(': ')[-1] if problems else ''}",
+        f"{'the same' if places == own_places else 'different'} problems, "
+        f"{len(places)} and {len(own_places)}, "
+        f"{problems.splitlines()[-1].split(': ')[-1] if problems else ''}",
         flush=True,
     )
     out = os.environ.get("WEAVON_TEX_RESULTS")
     if out:
-        for kind, text in (("latex", theirs), ("own", own), ("problems", "\n".join(problems))):
+        for kind, text in (("latex", theirs), ("own", own), ("log", log), ("problems", problems)):
             name = f"{source.parent.name}-{source.stem}.{kind}"
             Path(out, name).write_text(text, encoding="latin-1", errors="replace")
     return is_same

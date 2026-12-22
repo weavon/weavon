@@ -4,6 +4,7 @@
 Each fault removes one gate with one text change. The script applies one
 fault, runs the tests of the crate, and restores the file. The tests must
 fail, or must not end in time. A fault that passes is a gate without a test.
+When the tests do not find a fault of PROVED, the Kani proofs have to find it.
 
 The faults of FAULTS have a name such as T01. The script also makes one fault
 from each line that pays for a loop or checks a value of a format. The name of
@@ -358,7 +359,7 @@ FAULTS = [
 ]
 
 # A line that is a complete statement and only pays or checks.
-GATE = re.compile(r"(?m)^ *(?:\w+\.charge|require)\(.*\)\?;\n")
+GATE = re.compile(r"(?m)^( *)(?:\w+\.charge|require)(\(.*\))\?;\n")
 
 
 def replace_once(file: Path, old: str, new: str):
@@ -388,12 +389,16 @@ def gates() -> list:
                 continue
             line = text.count("\n", 0, match.start()) + 1
             start, end = match.span()
+            # The values stay, because a gate can also have an effect.
+            unused = match.expand(r"\1let _ = \2;\n")
             found.append(
                 (
                     f"{file.name}:{line}",
                     match.group().strip(),
                     file,
-                    lambda text, start=start, end=end: text[:start] + text[end:],
+                    lambda text, start=start, end=end, unused=unused: (
+                        text[:start] + unused + text[end:]
+                    ),
                 )
             )
     return found
@@ -471,7 +476,8 @@ def main() -> int:
             continue
         try:
             file.write_text(faulty, encoding="utf-8")
-            result, detail = run(commands)
+            proof = PROOF if commands is TESTS and name in PROVED else []
+            result, detail = run(commands + proof)
         finally:
             file.write_text(text, encoding="utf-8")
         bad += result != "found"

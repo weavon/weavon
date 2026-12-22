@@ -286,6 +286,10 @@ def write_cases(folder, sources, has_format=False):
 
     with ThreadPoolExecutor(4) as pool:
         written = sum(pool.map(write, sources))
+    # A case can write a file with the ending `.tex`.
+    for path in folder.glob("*.tex"):
+        if path.stem not in sources:
+            path.unlink()
     print(f"wrote {written} cases, and etex stopped early in {len(sources) - written}")
 
 
