@@ -1,0 +1,26 @@
+\input setup.inc
+% The smallest number has no positive counterpart, and only \advance gives it.
+\count2=-2147483647 \advance\count2 by -1
+\dimen0=-16383.99998pt \advance\dimen0 by -16383.99998pt \advance\dimen0 by -2sp
+\skip2=\dimen0 \muskip2=\dimen0 \say{\number\count2,\number\dimen0,\number\skip2,\number\muskip2}
+\skip0=-\dimen0 \say{\the\skip0}
+\skip0=--\dimen0 \say{\the\skip0}
+\skip0=-\skip2 \say{\the\skip0}
+\skip0=-\count2 sp \say{\the\skip0}
+\skip0=\count2 sp \say{\the\skip0}
+\skip0=1pt plus -\dimen0 minus \dimen0 \say{\the\skip0}
+\muskip0=-\dimen0 \say{\the\muskip0}
+\muskip0=-\muskip2 \say{\the\muskip0}
+\dimen1=-\dimen0 \say{\the\dimen1}
+\dimen1=\dimen0 \say{\the\dimen1}
+\dimen1=-\count2 sp \say{\the\dimen1}
+\count1=-\dimen0 \say{\the\count1}
+\count1=-\count2 \say{\the\count1}
+\say{\the\dimexpr-\dimen0\relax,\the\glueexpr-\skip2\relax,\the\numexpr-\count2\relax}
+\count1=\count2 \multiply\count1 by -1 \say{\the\count1}
+\dimen1=\fontdimen\count2\nullfont \say{\the\dimen1}
+\fontdimen\count2\nullfont=1pt
+\parshape 1 1pt 2pt \say{\the\parshapelength\count2,\the\parshapedimen\count2}
+\parshape=\count2 \say{\the\parshape}
+\say{\romannumeral\count2.}
+\end

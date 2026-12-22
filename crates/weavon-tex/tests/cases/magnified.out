@@ -1,0 +1,58 @@
+>>2147483647 true in = 16383.99998pt= 1073741823
+>>1947592309 true in = 16383.99998pt= 1073741823
+>>2147483647.99999 true in = 16383.99998pt= 1073741823
+>>-2147483647 true in = -16383.99998pt= -1073741823
+>>-2147483647.99999 true cc = -16383.99998pt= -1073741823
+>>2147483647 true pt = 16383.99998pt= 1073741823
+>>2147483647 true pc = 16383.99998pt= 1073741823
+>>2147483647 true cm = 16383.99998pt= 1073741823
+>>2147483647 true mm = 16383.99998pt= 1073741823
+>>2147483647 true bp = 16383.99998pt= 1073741823
+>>2147483647 true dd = 16383.99998pt= 1073741823
+>>2147483647 true cc = 16383.99998pt= 1073741823
+>>2147483647 true nd = 16383.99998pt= 1073741823
+>>2147483647 true nc = 16383.99998pt= 1073741823
+>>2147483647 true sp = 16383.99998pt= 1073741823
+>>2147483647 true = 16383.99998pt= 1073741823
+>>1 true sp = 0.01526pt= 1000
+>>1.9 true sp = 0.02898pt= 1899
+>>1073741 true sp = 16383.98743pt= 1073741000
+>>1073742 true sp = 16383.99998pt= 1073741823
+>>16 true pt = 16000.0pt= 1048576000
+>>17 true pt = 16383.99998pt= 1073741823
+>>0.22 true in = 15899.48822pt= 1041988860
+>>0.23 true in = 16383.99998pt= 1073741823
+>>0.00001 true in = 1.10275pt= 72270
+>>2147483647 in = 16383.99998pt= 1073741823
+>>2147483647 cc = 16383.99998pt= 1073741823
+>>2147483647.99999 pt = 16383.99998pt= 1073741823
+>>2147483648 true in = 16383.99998pt= 1073741823
+>>16383.99998pt plus 16383.99998pt minus -16383.99998pt
+! 5: Dimension too large
+! 5: Dimension too large
+! 5: Dimension too large
+! 6: Dimension too large
+! 6: Dimension too large
+! 7: Dimension too large
+! 7: Dimension too large
+! 7: Dimension too large
+! 7: Dimension too large
+! 8: Dimension too large
+! 8: Dimension too large
+! 8: Dimension too large
+! 8: Dimension too large
+! 9: Dimension too large
+! 9: Dimension too large
+! 9: Illegal unit of measure
+! 9: Dimension too large
+! 10: Dimension too large
+! 11: Dimension too large
+! 11: Dimension too large
+! 12: Dimension too large
+! 12: Dimension too large
+! 12: Dimension too large
+! 12: Number too big
+! 12: Dimension too large
+! 13: Dimension too large
+! 13: Dimension too large
+! 13: Dimension too large
