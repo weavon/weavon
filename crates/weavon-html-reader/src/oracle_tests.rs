@@ -734,3 +734,21 @@ fn the_dropped_headings_of_a_note_list_take_identifiers() {
         ),
     ]);
 }
+
+#[test]
+fn a_main_element_after_many_nested_ones_stays() {
+    let levels = 60;
+    let input = format!(
+        "{}{}<main><p>last</p></main>",
+        "<main><p>a</p>".repeat(levels),
+        "</main>".repeat(levels)
+    );
+    let mut options = ReaderOptions::default();
+    options.extensions = FormatSpec::parse("html").extensions().unwrap_or_default();
+    let blocks = crate::read(&Sources::from_text(&input), &options, &mut Context::pure())
+        .map_or_else(
+            |error| error.to_string(),
+            |doc| json::value_to_json(&doc.blocks),
+        );
+    assert!(blocks.contains("last"), "{blocks}");
+}

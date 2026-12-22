@@ -7,9 +7,9 @@ use weavon_ast::Block;
 use weavon_ast::walk::{query_blocks, walk_blocks_mut};
 use weavon_tagsoup::{CompactKind, CompactTokens};
 
-/// The copies of nested main elements hold at most this many times the blocks
-/// of the document.
-const MAX_MAIN_REPEATS: usize = 8;
+/// The limit on the blocks of repeated main elements, for each block of the
+/// document. The outermost main elements always stay.
+const MAX_REPEATED_BLOCKS_PER_BLOCK: usize = 8;
 
 /// Returns the main content of the document. When the tree has `Div`
 /// elements with the role `main`, Pandoc keeps only them: the content of one
@@ -23,12 +23,22 @@ pub fn main_content(mut blocks: Vec<Block>) -> Vec<Block> {
     });
     if count > 1 {
         let mut mains = Vec::new();
-        let mut budget = total.saturating_mul(MAX_MAIN_REPEATS);
+        let mut repeat_budget = total.saturating_mul(MAX_REPEATED_BLOCKS_PER_BLOCK);
+        let mut left_in_outermost = 0usize;
         query_blocks(&blocks, |block| {
-            if is_main(block) && budget > 0 {
-                query_blocks(block, |_| budget = budget.saturating_sub(1));
-                mains.push(block.clone());
+            let is_repeat = left_in_outermost > 0;
+            left_in_outermost = left_in_outermost.saturating_sub(1);
+            if !is_main(block) || is_repeat && repeat_budget == 0 {
+                return;
             }
+            let mut size = 0usize;
+            query_blocks(block, |_| size += 1);
+            if is_repeat {
+                repeat_budget = repeat_budget.saturating_sub(size);
+            } else {
+                left_in_outermost = size.saturating_sub(1);
+            }
+            mains.push(block.clone());
         });
         return mains;
     }
