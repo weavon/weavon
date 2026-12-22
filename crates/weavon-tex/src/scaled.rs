@@ -82,7 +82,8 @@ impl Scaled {
 pub(crate) const INFINITELY_BAD: i32 = 10_000;
 
 /// The badness of a line that needs `excess` and has `available` stretch or
-/// shrink. It is approximately 100 times the cube of the ratio.
+/// shrink. It is approximately 100 times the cube of the ratio. An `excess`
+/// below zero is a difference of two sizes that does not fit in 32 bits.
 pub(crate) fn badness(excess: Scaled, available: Scaled) -> i32 {
     // The limits keep the products below 31 bits, and TeX documents depend on
     // the exact result of the rounding.
@@ -93,7 +94,7 @@ pub(crate) fn badness(excess: Scaled, available: Scaled) -> i32 {
     if excess == 0 {
         return 0;
     }
-    if available <= 0 {
+    if excess < 0 || available <= 0 {
         return INFINITELY_BAD;
     }
     let ratio = if excess <= SMALL_EXCESS {
@@ -415,10 +416,10 @@ mod proofs {
     #[kani::proof]
     fn each_badness_is_in_its_range() {
         let excess: i32 = kani::any();
-        kani::assume(excess >= 0);
         let badness = badness(Scaled(excess), Scaled(kani::any()));
         assert!((0..=INFINITELY_BAD).contains(&badness));
         assert!(excess != 0 || badness == 0);
+        assert!(excess >= 0 || badness == INFINITELY_BAD);
     }
 
     #[kani::proof]

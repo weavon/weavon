@@ -1,6 +1,11 @@
 //! `\shipout`: the walk over a complete page that gives each part its
 //! position.
 
+#![allow(
+    unexpected_cfgs,
+    reason = "the Kani verifier sets the configuration `kani`"
+)]
+
 use std::rc::Rc;
 
 use crate::budget::MeteredVec;
@@ -13,7 +18,7 @@ use crate::node::{
     Whatsit,
 };
 use crate::primitives::{DimenParam, IntParam, PageInt};
-use crate::scaled::{Glue, Scaled};
+use crate::scaled::{Glue, MAX_DIMEN, Scaled, within};
 use crate::store::Scalars;
 
 /// A position on a page. The point (0, 0) is one inch from the left edge and
@@ -156,38 +161,58 @@ struct Shipper {
     height: Scaled,
 }
 
+/// The positions of the copies of leaders. A sum of two sizes can have more
+/// than 32 bits.
 struct Copies {
-    first: Scaled,
-    step: Scaled,
-    end: Scaled,
+    next: i64,
+    step: i64,
+    end: i64,
 }
 
 /// TeX makes the space for leaders larger by this size, because the sizes of
 /// glue are not exact.
-const LEADER_SLACK: Scaled = Scaled(10);
+const LEADER_SLACK: i64 = 10;
 
 impl Copies {
-    fn new(kind: LeaderKind, start: Scaled, space: Scaled, size: Scaled, edge: Scaled) -> Self {
+    /// Returns `None` when TeX puts no copy in the space.
+    fn new(
+        kind: LeaderKind,
+        start: Scaled,
+        space: Scaled,
+        size: Scaled,
+        edge: Scaled,
+    ) -> Option<Self> {
+        if size <= Scaled::ZERO || space <= Scaled::ZERO {
+            return None;
+        }
+        let [start, space, size, edge] = [start, space, size, edge].map(|size| i64::from(size.0));
         let space = space + LEADER_SLACK;
-        let count = space.0 / size.0;
-        let rest = space.0 % size.0;
-        let (first, gap) = match kind {
-            LeaderKind::Aligned => {
-                let first = edge + size.times((start - edge).0 / size.0);
-                let first = if first < start { first + size } else { first };
-                (first, 0)
-            }
-            LeaderKind::Centered => (start + Scaled(rest / 2), 0),
+        let rest = space % size;
+        let (offset, gap) = match kind {
+            LeaderKind::Aligned => ((edge - start).rem_euclid(size), 0),
+            LeaderKind::Centered => (rest / 2, 0),
             LeaderKind::Expanded => {
-                let gap = rest / (count + 1);
-                (start + Scaled((rest - (count - 1) * gap) / 2), gap)
+                let gaps = space / size + 1;
+                (rest / gaps + rest % gaps / 2, rest / gaps)
             }
         };
-        Copies {
-            first,
-            step: size + Scaled(gap),
+        Some(Copies {
+            next: start + offset,
+            step: size + gap,
             end: start + space - size,
-        }
+        })
+    }
+}
+
+impl Iterator for Copies {
+    type Item = Scaled;
+
+    fn next(&mut self) -> Option<Scaled> {
+        let at = self.next;
+        (at <= self.end).then(|| {
+            self.next += self.step;
+            Scaled(at as i32)
+        })
     }
 }
 
@@ -200,13 +225,11 @@ impl Engine<'_> {
         self.page_ints[PageInt::DeadCycles as usize] = 0;
         let h_offset = self.vars.size(DimenParam::HOffset);
         let v_offset = self.vars.size(DimenParam::VOffset);
-        let sizes = [
-            boxed.height,
-            boxed.depth,
-            boxed.height + boxed.depth + v_offset,
-            boxed.width + h_offset,
-        ];
-        if sizes.into_iter().any(|size| size > Scaled::MAX) {
+        let [width, height, depth, right, down] =
+            [boxed.width, boxed.height, boxed.depth, h_offset, v_offset]
+                .map(|size| i64::from(size.0));
+        let sizes = [height, depth, height + depth + down, width, width + right];
+        if sizes.iter().any(|size| within(*size, MAX_DIMEN).is_none()) {
             return self.report(Problem::HugePage, "");
         }
         let magnification = self.fixed_mag()? as i32;
@@ -397,13 +420,9 @@ impl Engine<'_> {
             true => (inner.height + inner.depth, ship.at.y, edge.y),
             false => (inner.width, ship.at.x, edge.x),
         };
-        if size <= Scaled::ZERO || space <= Scaled::ZERO {
-            return Ok(());
-        }
         let copies = Copies::new(leaders.kind, start, space, size, edge_at);
         let outer = std::mem::replace(&mut ship.in_leaders, true);
-        let mut at = copies.first;
-        while at <= copies.end {
+        for at in copies.into_iter().flatten() {
             self.charge(1)?;
             ship.at = match vertical {
                 true => Point {
@@ -416,7 +435,6 @@ impl Engine<'_> {
                 },
             };
             self.ship_box(ship, inner)?;
-            at += copies.step;
         }
         ship.in_leaders = outer;
         Ok(())
@@ -461,5 +479,39 @@ impl Engine<'_> {
         }
         self.fixed_mag = Some(mag);
         Ok(i64::from(mag))
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    fn each_copy_is_in_the_space(kind: LeaderKind) {
+        let [start, space, size, edge]: [i32; 4] = kani::any();
+        let sizes = [start, space, size, edge].map(Scaled);
+        let Some(mut copies) = Copies::new(kind, sizes[0], sizes[1], sizes[2], sizes[3]) else {
+            assert!(space <= 0 || size <= 0);
+            return;
+        };
+        let (first, end) = (copies.next, copies.end);
+        assert!(first >= i64::from(start));
+        assert!(end + i64::from(size) == i64::from(start) + i64::from(space) + LEADER_SLACK);
+        assert!(copies.next().is_some() == (first <= end));
+        assert!(first > end || copies.next >= first + i64::from(size));
+    }
+
+    #[kani::proof]
+    fn each_copy_of_aligned_leaders_is_in_the_space() {
+        each_copy_is_in_the_space(LeaderKind::Aligned);
+    }
+
+    #[kani::proof]
+    fn each_copy_of_centered_leaders_is_in_the_space() {
+        each_copy_is_in_the_space(LeaderKind::Centered);
+    }
+
+    #[kani::proof]
+    fn each_copy_of_expanded_leaders_is_in_the_space() {
+        each_copy_is_in_the_space(LeaderKind::Expanded);
     }
 }
