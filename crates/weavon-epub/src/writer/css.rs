@@ -67,7 +67,7 @@ impl Sheet<'_> {
         {
             return Ok(Some(weavon_data::concat2("../fonts/", &font_file(&name))));
         }
-        if url.starts_with('#') || url.starts_with("data:") {
+        if url.starts_with('#') || has_data_scheme(url) {
             return Ok(None);
         }
         self.resources
@@ -113,6 +113,11 @@ fn relative_to(source: &str, url: &str) -> String {
     }
     let url = url.split(['?', '#']).next().unwrap_or(url);
     path::join(path::parent(source), url)
+}
+
+fn has_data_scheme(url: &str) -> bool {
+    let scheme = url.split_once(':').map(|(scheme, _)| scheme);
+    scheme.is_some_and(|scheme| scheme.eq_ignore_ascii_case("data"))
 }
 
 fn url_function(text: &str) -> Option<(&str, &str)> {
