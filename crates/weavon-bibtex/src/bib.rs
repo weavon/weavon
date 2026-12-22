@@ -229,6 +229,9 @@ fn convert(entry: &syntax::Entry, latex: bool, limits: &Limits) -> Result<MetaVa
     if let Some(lang) = lang {
         string(&mut map, "language", lang);
     }
+    if let Some(ids) = record.entry.fields.get("ids") {
+        string(&mut map, "other-ids", ids.trim());
+    }
     titles(&record, &mut map, kind)?;
     name_fields(&record, &mut map)?;
     plain_fields(&record, &mut map)?;

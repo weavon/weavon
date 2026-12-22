@@ -351,7 +351,7 @@ def probe(step: str, target: str | None, as_json: bool) -> int:
     binary = repo_paths.cargo_target_dir(root=ROOT) / (target or "") / "dist" / "weavon"
     sizes: dict[str, int] = {}
     for variant, without in (("without", step), ("with", None)):
-        env = {**os.environ, **dist_build.build_env(ROOT, triple, os.environ, without=without)}
+        env = dist_build.command_env(ROOT, triple, os.environ, without=without)
         if subprocess.run(dist_build.cargo_command(target), cwd=ROOT, env=env).returncode != 0:
             print(f"error: the dist build {variant} {step} failed", file=sys.stderr)
             return 2
@@ -372,7 +372,7 @@ def attribute(root: Path, folder: Path, target: str | None, features: str) -> tu
         print(f"error: size_breakdown.py reads no linker map of {triple}", file=sys.stderr)
         return None
     folder.mkdir(parents=True, exist_ok=True)
-    env = {**os.environ, **dist_build.build_env(root, triple, os.environ)}
+    env = dist_build.command_env(root, triple, os.environ)
     linker_map = folder.absolute() / "weavon.map"
     command = dist_build.cargo_command(triple, features, linker_map)
     if subprocess.run(command, cwd=root, env=env).returncode != 0:

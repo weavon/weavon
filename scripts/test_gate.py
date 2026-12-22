@@ -2147,11 +2147,13 @@ class MockedCommandPlantedFaultTests(GateTestCase):
             self.assertIn("binary not found", reason)
 
     def _size_repo(self, root: Path, size: int, next_feature: bool, default: tuple[str, ...] = ("lua", "server"),
-                   exception: dict | None = None) -> None:
+                   exception: dict | None = None, recipe: str = "") -> None:
         for rel in ("tools/measure/size_ledger.py", "tools/measure/size_breakdown.py", "tools/measure/dist_build.py",
                     "tools/paths.py", "spec/size-budgets.json"):
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(gate.ROOT / rel, root / rel)
+        with (root / "tools/measure/dist_build.py").open("a", encoding="utf-8") as script:
+            script.write(recipe)
         raw = json.loads((root / "spec/size-budgets.json").read_text(encoding="utf-8"))
         raw.pop("growth_exception", None)
         if exception is not None:
@@ -2167,7 +2169,7 @@ class MockedCommandPlantedFaultTests(GateTestCase):
 
     def _size_check(self, base_size: int, head_size: int, *, features: str = "default", base_next: bool = True,
                     base_default: tuple[str, ...] = ("lua", "server"), head_default: tuple[str, ...] = ("lua", "server"),
-                    exception: dict | None = None):
+                    exception: dict | None = None, base_recipe: str = "", flags: list[str] | None = None):
         real_run = gate.run_cmd
         builds: list[tuple[Path, list[str]]] = []
 
@@ -2177,7 +2179,10 @@ class MockedCommandPlantedFaultTests(GateTestCase):
             if argv[:2] != ["cargo", "build"]:
                 return real_run(argv, ctx, cwd=cwd, env=env, capture=capture)
             builds.append((Path(cwd), argv))
-            out = Path(env["CARGO_TARGET_DIR"]) / "dist" / "weavon"
+            if flags is not None:
+                flags.append(env["RUSTFLAGS"])
+            triple = argv[argv.index("--target") + 1] if "--target" in argv else ""
+            out = Path(env["CARGO_TARGET_DIR"]) / triple / "dist" / "weavon"
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_bytes(b"\0" * int((Path(cwd) / "size.txt").read_text()))
             return 0, ""
@@ -2188,7 +2193,7 @@ class MockedCommandPlantedFaultTests(GateTestCase):
             root.mkdir()
             git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
             subprocess.run([*git, "init", "-q"], cwd=root, check=True)
-            self._size_repo(root, base_size, base_next, base_default, exception)
+            self._size_repo(root, base_size, base_next, base_default, exception, base_recipe)
             subprocess.run([*git, "add", "-A"], cwd=root, check=True)
             subprocess.run([*git, "commit", "-q", "-m", "base"], cwd=root, check=True)
             self._size_repo(root, head_size, True, head_default, exception)
@@ -2216,6 +2221,38 @@ class MockedCommandPlantedFaultTests(GateTestCase):
         result, _, head_bytes, _ = self._size_check(1_000_000, 1_016_000)
         self.assertPasses(result)
         self.assertEqual(head_bytes, 1_016_000)
+
+    def test_the_base_builds_with_its_own_recipe_so_a_recipe_change_counts_as_growth(self) -> None:
+        flags: list[str] = []
+        base_recipe = '\nrustflags = lambda target, without=None: ["-Cbase-recipe"]\n'
+        result, _, _, _ = self._size_check(1_000_000, 1_017_000, base_recipe=base_recipe, flags=flags)
+        self.assertIn("binary size gate failed", self.assertFails(result))
+        self.assertEqual(["-Cbase-recipe" in text.split() for text in flags], [False, True])
+
+    def test_the_flags_of_the_caller_do_not_reach_the_build(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="weavon-dist-env-") as tmp:
+            script, seen = Path(tmp) / "build.py", Path(tmp) / "seen.json"
+            script.write_text(
+                "import json, os, sys\n"
+                "with open(sys.argv[1], 'w', encoding='utf-8') as out:\n"
+                "    json.dump(dict(os.environ), out)\n"
+                "sys.exit(1)\n",
+                encoding="utf-8",
+            )
+            recipe = mock.Mock()
+            recipe.build_env.return_value = {"RUSTFLAGS": "-Crecipe"}
+            recipe.cargo_command.return_value = [sys.executable, "-B", str(script), str(seen)]
+            caller = {"CARGO_TARGET_DIR": tmp, "CARGO_ENCODED_RUSTFLAGS": "-Cdebuginfo=2"}
+            with mock.patch.dict(gate.os.environ, caller), mock.patch.object(gate, "dist_recipe", return_value=recipe):
+                self.assertEqual(gate.build_dist(gate.GateContext(), gate.ROOT, "default"), 1)
+            env = json.loads(seen.read_text(encoding="utf-8"))
+            self.assertEqual(env["RUSTFLAGS"], "-Crecipe")
+            self.assertNotIn("CARGO_ENCODED_RUSTFLAGS", env)
+
+    def test_the_gate_measures_the_build_that_the_release_publishes(self) -> None:
+        _, builds, _, _ = self._size_check(1_000_000, 1_000_100)
+        self.assertEqual([argv[argv.index("--target") + 1] for _, argv in builds if "--target" in argv],
+                         ["aarch64-apple-darwin"] * 2)
 
     def test_the_growth_exception_passes_only_its_change_of_the_default_features(self) -> None:
         full = ("index", "lua", "office-edit", "pdf-edit", "server")
@@ -2373,9 +2410,11 @@ class FakeProgramPlantedFaultTests(GateTestCase):
     @planted_fault("dist-smoke")
     def test_planted_fault_dist_binary_without_the_pandoc_name(self) -> None:
         with tempfile.TemporaryDirectory(prefix="weavon-dist-") as tmp, \
-                mock.patch.dict(gate.os.environ, {"CARGO_TARGET_DIR": tmp}):
-            (Path(tmp) / "dist").mkdir()
-            self._program(Path(tmp) / "dist", "weavon", 'echo "weavon 0.3.0"\n')
+                mock.patch.dict(gate.os.environ, {"CARGO_TARGET_DIR": tmp}), \
+                mock.patch.object(gate.dist_build, "host_triple", return_value="aarch64-apple-darwin"):
+            built = Path(tmp) / "aarch64-apple-darwin/dist"
+            built.mkdir(parents=True)
+            self._program(built, "weavon", 'echo "weavon 0.3.0"\n')
             with mock.patch.object(gate, "run_cmd", return_value=(0, "")):
                 reason = self.assertFails(gate.check_dist_smoke(gate.GateContext(profile="dist")))
         self.assertIn("pandoc --version", reason)
@@ -2397,6 +2436,15 @@ class FakeProgramPlantedFaultTests(GateTestCase):
                 gate.check_ecosystem_tests(gate.GateContext(root=root, profile="ci", binary=binary, log_path=root / "log"))
             )
         self.assertIn("tools/measure/test_ecosystem.py failed", reason)
+
+    def test_a_static_arm64_program_without_large_page_segments_fails_the_release(self) -> None:
+        def run(argv, ctx, *, capture=False):
+            return 0, f"  LOAD  0x000000 0x200000 0x200000 0x15ce44 0x15ce44 R   {alignment}\n" if "-l" in argv else ""
+
+        for alignment, passes in (("0x10000", True), ("0x4000", False)):
+            with self.subTest(alignment=alignment), mock.patch.object(gate, "run_cmd", side_effect=run):
+                result = gate._elf_checks(gate.GateContext(), Path("weavon"), "aarch64-unknown-linux-musl")
+                self.assertPasses(result) if passes else self.assertIn(alignment, self.assertFails(result))
 
     @planted_fault("release-binary")
     def test_planted_fault_release_binary_that_crashes_on_a_lua_error(self) -> None:

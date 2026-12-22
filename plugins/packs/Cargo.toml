@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["weavon-plugin-sdk", "weavon-plugin-kit", "mail", "iwork", "ebooks", "exports", "xml", "legacy-office"]
-exclude = ["iwork/fuzz", "mail/fuzz", "ebooks/fuzz", "legacy-office/fuzz"]
+members = ["weavon-plugin-sdk", "weavon-plugin-kit", "mail", "iwork", "ebooks", "exports", "xml", "legacy-office", "apiref", "xliff"]
+exclude = ["iwork/fuzz", "mail/fuzz", "ebooks/fuzz", "legacy-office/fuzz", "apiref/fuzz", "xliff/fuzz"]
 
 [workspace.package]
 version = "0.1.0"
@@ -18,8 +18,10 @@ weavon-plugin-sdk = { path = "weavon-plugin-sdk" }
 weavon-plugin-kit = { path = "weavon-plugin-kit" }
 weavon-archive = { path = "../../crates/weavon-archive" }
 weavon-ast = { path = "../../crates/weavon-ast" }
+weavon-commonmark = { path = "../../crates/weavon-commonmark" }
 weavon-core = { path = "../../crates/weavon-core" }
 weavon-wasm-filter = { path = "../../crates/weavon-wasm-filter" }
+weavon-yaml = { path = "../../crates/weavon-yaml" }
 flate2 = { version = "=1.1.11", default-features = false, features = ["zlib-rs"] }
 
 [workspace.lints.rust]
@@ -55,4 +57,31 @@ panic = "abort"
 opt-level = 3
 
 [profile.release.package.weavon-plugin-legacy-office]
+opt-level = 3
+
+[profile.release.package.weavon-plugin-apiref]
+opt-level = 3
+
+[profile.release.package.weavon-plugin-xliff]
+opt-level = 3
+
+# The plugins read their input and write their output with these crates. The
+# host stops a plugin that uses more fuel than its limit, so the speed of the
+# crates sets the size of the input that a plugin can read.
+[profile.release.package.weavon-archive]
+opt-level = 3
+
+[profile.release.package.weavon-ast]
+opt-level = 3
+
+[profile.release.package.weavon-ast-core]
+opt-level = 3
+
+[profile.release.package.weavon-plugin-kit]
+opt-level = 3
+
+[profile.release.package.weavon-commonmark]
+opt-level = 3
+
+[profile.release.package.weavon-core]
 opt-level = 3

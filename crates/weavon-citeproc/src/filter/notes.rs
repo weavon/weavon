@@ -162,7 +162,8 @@ fn remove_final_period(mut inlines: Vec<Inline>) -> Vec<Inline> {
 }
 
 /// Moves the punctuation after a footnote citation before the note, and
-/// removes the space before such a citation.
+/// removes the space before such a citation. Of adjacent citations, each
+/// second space stays.
 pub(super) struct MoveNotes {
     pub(super) after_punctuation: bool,
     /// The locale puts a period or a comma inside quotes.
@@ -236,13 +237,27 @@ impl walk::VisitorMut for MoveNotes {
         let mut iter = old.into_iter();
         let mut next_inline = iter.next();
         let mut after_note = false;
+        // Whether the current and the previous inline lost the space before
+        // them. The space after such a citation stays (oracle).
+        let mut lost_space = false;
+        let mut previous_lost_space = false;
         let mut rebuilt_at = None;
         while let Some(inline) = next_inline.take() {
             next_inline = iter.next();
             let follows_moved_note = std::mem::take(&mut after_note);
+            let space_stays =
+                std::mem::replace(&mut previous_lost_space, std::mem::take(&mut lost_space));
             match inline {
-                Inline::Space | Inline::SoftBreak if matches!(&next_inline, Some(Inline::Cite(b)) if starts_with_note(&b.1)) =>
-                    {}
+                Inline::Space | Inline::SoftBreak
+                    if !space_stays
+                        && !matches!(
+                            out.last(),
+                            None | Some(Inline::Space | Inline::SoftBreak)
+                        )
+                        && matches!(&next_inline, Some(Inline::Cite(b)) if starts_with_note(&b.1)) =>
+                {
+                    lost_space = true;
+                }
                 Inline::Cite(b) if self.after_punctuation && ends_with_note(&b.1) => {
                     let (citations, mut content) = *b;
                     let punctuation = match &next_inline {
@@ -259,7 +274,12 @@ impl walk::VisitorMut for MoveNotes {
                         let (punctuation, rest) = text
                             .split_at_checked(punctuation_end)
                             .unwrap_or(("", &text));
-                        if content.len() == 1 && !follows_moved_note {
+                        let follows_space = !previous_lost_space
+                            && matches!(
+                                out.last(),
+                                Some(Inline::Space | Inline::SoftBreak | Inline::LineBreak)
+                            );
+                        if content.len() == 1 && !follows_moved_note && !follows_space {
                             let mut punctuation = weavon_core::shared::text_from(punctuation);
                             // Two notes with no text or space between them can share
                             // the punctuation before the first note.

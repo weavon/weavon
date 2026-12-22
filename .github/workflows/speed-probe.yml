@@ -180,35 +180,17 @@ jobs:
 
       - name: Build the measured Weavon dist binary
         shell: bash
-        env:
-          WEAVON_ZOPFLI: "1"
         run: |
           set -euo pipefail
           if [ "$EXE_EXT" = ".exe" ]; then PY="python"; else PY="python3"; fi
           to_native() { if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
           cd weavon-src
-          flags=""
-          if [[ "$TARGET" == *-unknown-linux-* ]]; then
-            echo "WEAVON_DIST_LINK=1" >> "$GITHUB_ENV"
-            export WEAVON_DIST_LINK=1
-            host="$(rustc -vV | sed -n 's/^host: //p')"
-            gcc_ld="$(rustc --print sysroot)/lib/rustlib/$host/bin/gcc-ld"
-            test -x "$gcc_ld/ld.lld" || { echo "missing bundled lld at $gcc_ld/ld.lld"; exit 1; }
-            flags="-C link-arg=-B$gcc_ld -C link-arg=-fuse-ld=lld"
-          elif [[ "$TARGET" == aarch64-apple-darwin ]]; then
-            echo "MACOSX_DEPLOYMENT_TARGET=12.0" >> "$GITHUB_ENV"
-            export MACOSX_DEPLOYMENT_TARGET=12.0
-            flags="-Cllvm-args=-homogeneous-prolog-epilog -Cllvm-args=-machine-outliner-reruns=1"
-          elif [[ "$TARGET" == *-pc-windows-msvc ]]; then
-            flags="-C link-arg=/OPT:REF -C link-arg=/OPT:ICF=5 -C link-arg=/INCREMENTAL:NO -C link-arg=/DEBUG:NONE"
-          fi
-          flags="$flags --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}/registry/src/= --remap-path-prefix=$(to_native "$(pwd)")=w"
+          build() { "$PY" -B tools/measure/dist_build.py build --target "$TARGET"; }
 
           if [ "$CANDIDATE" = "pgo" ]; then
             pgo_dir="$RUNNER_TEMP/pgo"
             mkdir -p "$pgo_dir"
-            RUSTFLAGS="$flags -Cprofile-generate=$(to_native "$pgo_dir")" \
-              cargo build --locked --profile dist --target "$TARGET" --target-dir "$RUNNER_TEMP/target-pgo-gen" -p weavon-cli --bin weavon
+            RUSTFLAGS="-Cprofile-generate=$(to_native "$pgo_dir")" CARGO_TARGET_DIR="$RUNNER_TEMP/target-pgo-gen" build
             (cd .. && "$PY" -B tools/bench/speed_probe.py train \
               --weavon "$(to_native "$RUNNER_TEMP/target-pgo-gen/$TARGET/dist/weavon${EXE_EXT}")" \
               --pandoc "$(to_native "$RUNNER_TEMP/bench-tools/bin/pandoc${EXE_EXT}")" \
@@ -216,14 +198,14 @@ jobs:
             host="$(rustc -vV | sed -n 's/^host: //p')"
             "$(rustc --print sysroot)/lib/rustlib/$host/bin/llvm-profdata${EXE_EXT}" merge \
               -o "$(to_native "$pgo_dir/merged.profdata")" "$(to_native "$pgo_dir")"
-            flags="$flags -Cprofile-use=$(to_native "$pgo_dir/merged.profdata")"
+            echo "PGO_RUSTFLAGS=-Cprofile-use=$(to_native "$pgo_dir/merged.profdata")" >> "$GITHUB_ENV"
+            export RUSTFLAGS="-Cprofile-use=$(to_native "$pgo_dir/merged.profdata")"
           elif [ "$CANDIDATE" != "base" ]; then
             echo "::error::unknown candidate $CANDIDATE"
             exit 1
           fi
 
-          echo "WEAVON_RUSTFLAGS=$flags" >> "$GITHUB_ENV"
-          RUSTFLAGS="$flags" cargo build --locked --profile dist --target "$TARGET" -p weavon-cli --bin weavon
+          build
           "target/$TARGET/dist/weavon${EXE_EXT}" --version
 
       - name: Run the speed probe
@@ -267,12 +249,12 @@ jobs:
         shell: bash
         working-directory: weavon-src
         env:
-          WEAVON_ZOPFLI: "1"
           CARGO_PROFILE_DIST_DEBUG: "true"
           CARGO_PROFILE_DIST_STRIP: "false"
         run: |
           set -euo pipefail
-          RUSTFLAGS="${WEAVON_RUSTFLAGS//-C link-arg=\/DEBUG:NONE/}" cargo build --locked --profile dist --target "$TARGET" --target-dir "$RUNNER_TEMP/target-symbols" -p weavon-cli --bin weavon
+          if [ "$EXE_EXT" = ".exe" ]; then PY="python"; else PY="python3"; fi
+          RUSTFLAGS="${PGO_RUSTFLAGS:-}" CARGO_TARGET_DIR="$RUNNER_TEMP/target-symbols" "$PY" -B tools/measure/dist_build.py build --target "$TARGET"
 
       - name: Allow perf events for samply on Linux
         if: inputs.profile && inputs.linux_perf_access && runner.os == 'Linux'

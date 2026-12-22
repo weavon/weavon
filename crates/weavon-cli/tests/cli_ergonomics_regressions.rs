@@ -823,6 +823,26 @@ fn merge_ergonomics_dry_run_standalone_strict_dotfile_conflict_and_keep_going() 
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn json_output_to_a_closed_or_read_only_stdout_exits_0() {
+    let work = Work::new("json-stdout");
+    work.write("big.md", &"# Heading\n\n".repeat(4000));
+    let (reader, closed) = std::io::pipe().unwrap();
+    drop(reader);
+    let read_only = std::fs::File::open("/dev/null").unwrap();
+    for stdout in [Stdio::from(closed), Stdio::from(read_only)] {
+        let output = Command::new(WEAVON)
+            .current_dir(&work.0)
+            .args(["big.md", "-t", "json"])
+            .stdout(stdout)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0));
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    }
+}
+
 #[test]
 fn cli_polish_math_svg_sniffing_broken_pipe_diagnostics_completions_doctor_setup_git_diff() {
     let work = Work::new("cli-polish");

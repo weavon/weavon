@@ -1,0 +1,12 @@
+term: Source language
+: plain: *all*
+term: Data type
+: plain: plaintext
+term: Units
+: plain: 1
+th: ID | Language | Text
+td: `yes` | en | yes
+td: `yes` | de | ja
+td: `yes` | fr | oui
+td: `yes` | es | sí
+td: `yes` | ja | はい

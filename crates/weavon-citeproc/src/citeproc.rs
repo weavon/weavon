@@ -16,7 +16,6 @@ use weavon_ast::Inline;
 use crate::abbreviations::Abbreviations;
 use crate::collate::Collator;
 use crate::eval::{self, DisambiguationData, EvalError, ItemContext};
-use crate::lang::Lang;
 use crate::output::{self, Output, RenderOptions, Tag};
 use crate::reference::{self, Reference, Val};
 use crate::sort::{self, SortKeyValue};
@@ -74,8 +73,8 @@ pub struct Input<'a> {
     pub style: &'a Style,
     /// The merged locale of the style.
     pub locale: &'a Locale,
-    /// The language of the document: it decides the sort order.
-    pub lang: Option<&'a Lang>,
+    /// The sort order of the bibliography and of the items in a citation.
+    pub collator: Collator,
     /// The abbreviations for short forms.
     pub abbreviations: Option<&'a Abbreviations>,
     /// The references. Of two references with one identifier, the last wins.
@@ -224,7 +223,7 @@ fn evaluate_with_budget(input: Input, budget: eval::EvalBudget) -> Result<Evalua
         budget,
         style,
         locale: input.locale,
-        collator: Collator::for_lang(input.lang),
+        collator: input.collator,
         abbreviations: input.abbreviations,
         refs,
         index,
@@ -919,7 +918,7 @@ mod tests {
         let input = Input {
             style: &style,
             locale: &locale,
-            lang: None,
+            collator: Collator::root(),
             abbreviations: None,
             references: vec![reference("a", "A"), reference("b", "B")],
             citations: &citations,
@@ -943,7 +942,7 @@ mod tests {
         let input = Input {
             style: &style,
             locale: &locale,
-            lang: None,
+            collator: Collator::root(),
             abbreviations: None,
             references: refs,
             citations,

@@ -14,6 +14,7 @@ members = [
     "crates/weavon-scene",
     "crates/weavon-pages",
     "crates/weavon-cos",
+    "crates/weavon-trust",
     "crates/weavon-understand",
     "crates/weavon-index",
     "crates/weavon-align",
@@ -128,6 +129,7 @@ weavon-core = { path = "crates/weavon-core", version = "0.3.2" }
 weavon-scene = { path = "crates/weavon-scene", version = "0.3.2" }
 weavon-pages = { path = "crates/weavon-pages", version = "0.3.2" }
 weavon-cos = { path = "crates/weavon-cos", version = "0.3.2" }
+weavon-trust = { path = "crates/weavon-trust", version = "0.3.2" }
 weavon-understand = { path = "crates/weavon-understand", version = "0.3.2" }
 weavon-index = { path = "crates/weavon-index", version = "0.3.2" }
 weavon-align = { path = "crates/weavon-align", version = "0.3.2" }
@@ -197,11 +199,14 @@ compact_str = { version = "=0.10.0", default-features = false, features = ["std"
 unicode-bidi = { version = "=0.3.18", default-features = false }
 unicode-linebreak = "=0.1.5"
 getrandom = { version = "0.4.3", default-features = false }
+memchr = { version = "2.8.3", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
 unreachable_pub = "warn"
+# The Kani model checker sets `kani` when it builds the proof harnesses.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
 
 [workspace.lints.clippy]
 allow_attributes_without_reason = "deny"
@@ -245,6 +250,7 @@ opt-level = 3
 # million instructions at `"z"` and 211 million at `"s"` (measured on
 # 2026-12-17). The default build has the crate. A build with
 # `--no-default-features` and no `index` feature leaves it out.
+# `weavon-alloc` uses `"s"` because each allocation of the program calls it.
 # The program crate `weavon-cli` must stay at `"z"`: fat LTO
 # optimizes the merged code with its level. `panic = "abort"` removes the
 # unwind tables and landing pads (about 2.2 MB). The program installs a panic
@@ -313,4 +319,7 @@ opt-level = "s"
 opt-level = 3
 
 [profile.dist.package.weavon-index]
+opt-level = "s"
+
+[profile.dist.package.weavon-alloc]
 opt-level = "s"

@@ -91,10 +91,16 @@ pub use lang::Bcp47Lang;
 pub use nfc::{canonical_decomposition, combining_class, is_nfc_quick, nfc, nfc_with_spans};
 pub use schemes::{is_non_local_url, is_scheme_url, is_uri_scheme};
 pub use text::{
-    normalize_line_endings, parse_a1_range, parse_roman_numeral, read_as_int, stringify,
+    has_byte, normalize_line_endings, parse_a1_range, parse_roman_numeral, read_as_int, stringify,
     stringify_blocks, stringify_meta,
 };
 pub use weavon_ast::json::{show_char, show_string};
+
+/// Converts a string slice to document text through one shared function.
+#[inline(always)]
+pub fn text_from(s: &str) -> weavon_ast::Text {
+    weavon_ast::text_from(s)
+}
 
 /// Converts a string to document text through a shared function.
 /// This keeps one panic location for each input type.
@@ -115,13 +121,6 @@ impl IntoText for String {
     fn into_text(self) -> weavon_ast::Text {
         text_owned(self)
     }
-}
-
-/// Converts a string slice into a [`weavon_ast::Text`] out-of-line so cold call
-/// sites do not inline `CompactString::new` or emit per-site panic locations.
-#[inline(never)]
-pub fn text_from(s: &str) -> weavon_ast::Text {
-    weavon_ast::Text::from(s)
 }
 
 /// Converts an owned `String` into a [`weavon_ast::Text`] out-of-line so cold

@@ -1,0 +1,68 @@
+"""
+The schema of a library.
+"""
+schema {
+  query: Query
+  mutation: Mutation
+}
+
+"Limits the access to a field."
+directive @auth(role: Role = READER) on FIELD_DEFINITION | OBJECT
+
+scalar Date @specifiedBy(url: "https://scalars.example/date")
+
+type Query {
+  "Finds one book."
+  book(id: ID!): Book
+  """
+  Finds books.
+
+  The newest book is **first**.
+  """
+  books(
+    "The largest number of books."
+    first: Int = 10
+    filter: BookFilter
+  ): [Book!]!
+}
+
+type Mutation {
+  addBook(input: BookInput!): Book @auth(role: EDITOR)
+}
+
+"A thing with an identifier."
+interface Node {
+  id: ID!
+}
+
+type Book implements Node & Dated {
+  id: ID!
+  title: String!
+  author: Person
+  published: Date
+  isbn: String @deprecated(reason: "Use `id`.")
+}
+
+interface Dated { published: Date }
+
+type Person { name: String! }
+
+union Result = Book | Person
+
+enum Role {
+  "Can read."
+  READER
+  EDITOR
+  OWNER @deprecated
+}
+
+input BookInput {
+  title: String! = "Untitled"
+  tags: [String!] = ["new", "book"]
+}
+
+input BookFilter { author: String }
+
+extend type Person {
+  books: [Book!]!
+}

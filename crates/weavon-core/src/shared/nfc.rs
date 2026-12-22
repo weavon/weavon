@@ -76,7 +76,7 @@ impl Reader<'_> {
 }
 
 impl Tables {
-    /// Reads the blob of `build.rs`: see `pack_nfc` there.
+    /// Reads the blob of `build.rs`. The documentation of `pack_nfc` there gives the format.
     fn parse(raw: &[u8]) -> Option<Self> {
         let mut reader = Reader(raw);
         let mut tables = Self::default();
@@ -90,23 +90,25 @@ impl Tables {
         let mut prev = 0u32;
         for _ in 0..reader.count()? {
             prev = prev.checked_add(reader.varint()?)?;
-            let start = u32::try_from(tables.parts.len()).ok()?;
-            for _ in 0..reader.byte()? {
+            let c = char::from_u32(prev)?;
+            let len = reader.byte()?;
+            let start = tables.parts.len();
+            for _ in 0..len & 0x7F {
                 tables.parts.push(reader.char()?);
             }
+            if len >= 0x80 {
+                let (&second, before) = tables.parts.get(start..)?.split_last()?;
+                let first = match before {
+                    [first] => *first,
+                    _ => reader.char()?,
+                };
+                tables.compositions.push((first, second, c));
+            }
             let end = u32::try_from(tables.parts.len()).ok()?;
-            tables
-                .decompositions
-                .push((char::from_u32(prev)?, start, end));
+            let start = u32::try_from(start).ok()?;
+            tables.decompositions.push((c, start, end));
         }
-        let mut prev = 0u32;
-        for _ in 0..reader.count()? {
-            prev = prev.checked_add(reader.varint()?)?;
-            let first = char::from_u32(prev)?;
-            tables
-                .compositions
-                .push((first, reader.char()?, reader.char()?));
-        }
+        tables.compositions.sort_cold();
         reader.0.is_empty().then_some(tables)
     }
 
@@ -634,6 +636,21 @@ mod tests {
         let mut out = Vec::new();
         decompose(tables, 'a', &mut out);
         assert_eq!(out, [('a', 0)]);
+    }
+
+    // The fingerprint of the `COMPOSITIONS` table of `data/nfc_tables.rs`.
+    #[test]
+    fn each_composition_is_the_one_of_the_unpacked_table() {
+        let rows: Vec<[String; 3]> = tables()
+            .compositions
+            .iter()
+            .map(|&(first, second, composite)| [first, second, composite].map(String::from))
+            .collect();
+        let fields = rows.iter().flatten().map(String::as_str);
+        assert_eq!(
+            super::super::packed::fingerprint(fields),
+            0xAD01_3B76_5304_A83D
+        );
     }
 
     // A blob with a cut or a trailing byte gives no tables.
