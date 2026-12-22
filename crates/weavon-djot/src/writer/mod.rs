@@ -12,13 +12,13 @@ use weavon_ast::{
     QuoteType, Target,
 };
 use weavon_core::{
-    Context, FormatId, Result, WrapOption, WriterOptions,
+    Context, FormatId, WrapOption, WriterOptions,
     shared::{meta_context::meta_to_context, stringify},
 };
 use weavon_layout::{self as layout, Doc, Parts, Stream};
 use weavon_templates::Val;
 
-use crate::{depth_error, heading_text, identifier, size_error};
+use crate::{CrateResult as Result, depth_error, heading_text, identifier, size_error};
 use attributes::{attributes, block_attr, section_attr};
 use notes::Note;
 
@@ -44,7 +44,7 @@ pub(crate) fn write(
     let references = layout::vcat(std::mem::take(&mut render.references));
     body.push_below(references.above(layout::vsep(notes)));
     let text = body.finish_limited();
-    context.check_deadline()?;
+    crate::check_deadline(context)?;
     let mut text = text.ok_or_else(size_error)?;
     if let Some(template) = &options.template {
         let mut fields = meta_to_context(
@@ -56,12 +56,12 @@ pub(crate) fn write(
                     Render::new(options, context).blocks(blocks, 0)?,
                 ))
             },
-            &mut |inlines| Render::new(options, context).inlines(inlines, 0),
+            &mut |inlines| Ok(Render::new(options, context).inlines(inlines, 0)?),
         )?;
         if fields.get("body").is_none() {
             fields.insert("body", Val::Simple(layout::literal(text)));
         }
-        return context.render_template(template, &fields, None);
+        return Ok(context.render_template(template, &fields, None)?);
     }
     // A trailing hard line break already ends its line.
     if !text.is_empty() && !text.ends_with('\n') {
@@ -140,7 +140,7 @@ impl<'a> Render<'a> {
     }
 
     fn depth(&self, depth: usize) -> Result<()> {
-        self.context.check_deadline()?;
+        crate::check_deadline(self.context)?;
         if depth > self.context.limits.max_nesting_depth {
             return Err(depth_error());
         }
@@ -313,8 +313,8 @@ impl<'a> Render<'a> {
                     Some(self.blocks(&caption.long, next)?)
                 };
                 let class = vec![weavon_core::shared::text_from("caption")];
-                let caption = self.div(&Attr::new("", class, vec![]), caption, inner)
-                    + layout::blankline();
+                let caption =
+                    self.div(&Attr::new("", class, vec![]), caption, inner) + layout::blankline();
                 self.allow_section_div = saved.1;
                 self.in_tight_tail = saved.2;
                 self.div(attr, Some(body.above(caption)), saved.0)

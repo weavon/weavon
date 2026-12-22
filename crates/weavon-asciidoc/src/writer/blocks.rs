@@ -96,7 +96,7 @@ impl Renderer<'_> {
     ) {
         for block in blocks {
             // The caller returns the error of a stop.
-            if self.context.check_deadline().is_err() {
+            if crate::check_deadline(self.context).is_err() {
                 return;
             }
             out.push_below_blank(self.block(block, list, table));

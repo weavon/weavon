@@ -161,11 +161,10 @@ pub(crate) struct Budget {
 
 impl Budget {
     fn check_depth(&self, parents: usize, child: usize) -> Result<usize> {
-        (parents
+        parents
             .checked_add(child)
             .filter(|&depth| depth <= self.depth)
-            .ok_or_else(|| crate::app_err("The RTF nesting limit was exceeded.")))
-        .map_err(Into::into)
+            .ok_or_else(|| crate::app_err("The RTF nesting limit was exceeded."))
     }
 
     fn cells(&mut self, count: usize) -> Result<()> {
@@ -192,9 +191,7 @@ impl Flow {
 
     fn enter(&mut self, level: usize, budget: &mut Budget) -> Result<()> {
         if level > budget.depth {
-            return Err(crate::BoxError::from(crate::app_err(
-                "RTF tables are nested too deeply.",
-            )));
+            return Err(crate::app_err("RTF tables are nested too deeply."));
         }
         while self.tables.last().is_some_and(|table| table.level > level) {
             self.close_table(budget)?;

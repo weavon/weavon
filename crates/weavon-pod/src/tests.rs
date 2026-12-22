@@ -1,4 +1,9 @@
 use super::*;
+use weavon_core::Result;
+
+fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
+    unboxed(super::read(sources, options, context))
+}
 
 fn pod(input: &str, depth: usize) -> Result<Pandoc> {
     let mut context = Context::pure();

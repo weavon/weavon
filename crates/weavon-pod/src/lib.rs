@@ -21,9 +21,7 @@ use weavon_ast::{Attr, Block, Format, Inline, ListAttributes, Pandoc};
 use weavon_core::shared::{
     IdentifierSet, auto_identifier, show_char as quoted_character, stringify,
 };
-use weavon_core::{
-    Context, Error, Extensions, FormatId, Reader, ReaderOptions, Result, Sources, Writer,
-};
+use weavon_core::{Context, Error, Extensions, FormatId, Reader, ReaderOptions, Sources, Writer};
 
 use trace::{Place, Trace};
 
@@ -32,13 +30,35 @@ const POD_SPACE: [char; 3] = [' ', '\t', '\n'];
 
 /// Returns the reader for a supported format.
 pub fn reader(format: &str) -> Option<Reader> {
-    (format == FormatId::Pod).then(|| Reader::Text(Arc::new(read)))
+    (format == FormatId::Pod).then(|| {
+        Reader::Text(Arc::new(
+            |sources: &Sources, options: &ReaderOptions, context: &mut Context| {
+                unboxed(read(sources, options, context))
+            },
+        ))
+    })
 }
 
 /// Returns the writer for a supported format.
 pub fn writer(_format: &str) -> Option<Writer> {
     None
 }
+
+pub(crate) use weavon_core::error::BoxError;
+
+pub(crate) type CrateResult<T> = std::result::Result<T, BoxError>;
+
+#[inline(never)]
+fn unboxed<T>(result: CrateResult<T>) -> weavon_core::Result<T> {
+    result.map_err(Into::into)
+}
+
+#[inline(never)]
+fn check_deadline(context: &weavon_core::Context) -> CrateResult<()> {
+    Ok(context.check_deadline()?)
+}
+
+use CrateResult as Result;
 
 fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
     let mut remaining = context.limits.max_input_size;
@@ -50,9 +70,7 @@ fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Re
         let open = !source.text.is_empty() && !source.text.ends_with('\n');
         let size = source.text.len() as u64 + u64::from(open) + 1;
         remaining = remaining.checked_sub(size).ok_or_else(|| {
-            Error::App(weavon_core::shared::text_from(
-                "the POD document exceeds the input size limit",
-            ))
+            weavon_core::error::app_err("the POD document exceeds the input size limit")
         })?;
         names.push((input.len(), source.name.as_str()));
         for (index, ch) in source.text.char_indices() {
@@ -84,7 +102,7 @@ fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Re
     let (mut blocks, trace) = parser.parse()?;
     resolve_section_links(&mut blocks, context.compat_mode().is_native());
     context.store_spans(trace.map(|trace| trace.recorder), &blocks);
-    context.check_deadline()?;
+    crate::check_deadline(context)?;
     Ok(Pandoc {
         blocks,
         ..Pandoc::default()
@@ -122,10 +140,11 @@ fn class(name: &str) -> Attr {
     Attr::new("", vec![weavon_core::shared::text_from(name)], Vec::new())
 }
 
-fn depth_error() -> Error {
+fn depth_error() -> BoxError {
     Error::App(weavon_core::shared::text_from(
         "the POD document is nested too deeply",
     ))
+    .into()
 }
 
 #[derive(PartialEq)]
@@ -239,7 +258,7 @@ struct Parser<'a> {
 impl<'a> Parser<'a> {
     fn parse(mut self) -> Result<(Vec<Block>, Option<Trace>)> {
         while let Some(&line) = self.lines.get(self.pos) {
-            self.context.check_deadline()?;
+            crate::check_deadline(self.context)?;
             let initial = line.strip_prefix('=').and_then(|tail| tail.chars().next());
             if initial.is_some_and(|ch| ch.is_ascii_alphabetic()) {
                 self.active = true;
@@ -646,7 +665,7 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn unknown_command(&self, command: &str) -> Error {
+    fn unknown_command(&self, command: &str) -> BoxError {
         let commands = [
             "pod", "encoding", "cut", "head1", "head2", "head3", "head4", "head5", "head6", "over",
             "item", "back", "begin", "for", "end",
@@ -663,7 +682,7 @@ impl<'a> Parser<'a> {
         )
     }
 
-    fn unexpected(&self, line: usize, offset: usize, expected: Option<&str>) -> Error {
+    fn unexpected(&self, line: usize, offset: usize, expected: Option<&str>) -> BoxError {
         let text = self.lines.get(line).copied().unwrap_or("");
         let character = weavon_core::shared::str_from(text, floor_char_boundary(text, offset))
             .chars()
@@ -678,7 +697,7 @@ impl<'a> Parser<'a> {
         offset: usize,
         unexpected: &str,
         expected: Option<&str>,
-    ) -> Error {
+    ) -> BoxError {
         let text = self.lines.get(line).copied().unwrap_or("");
         let offset = floor_char_boundary(text, offset);
         let column = weavon_core::shared::str_to(text, offset).chars().count() + 1;
@@ -712,7 +731,7 @@ impl<'a> Parser<'a> {
             message.push_str(expected);
         }
         message.push_str(&format!("\n{text}\n{:>column$}", "^"));
-        Error::Parse(weavon_core::shared::text_owned(message))
+        Error::Parse(weavon_core::shared::text_owned(message)).into()
     }
 }
 

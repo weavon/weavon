@@ -23,16 +23,16 @@ pub(crate) fn read(
         if start == text.len() {
             return Ok(out);
         }
-        return Err(crate::BoxError::from(diagnostic(
+        return Err(diagnostic(
             text,
             start,
             Some("end of input"),
             locations,
             EndOfInput::Actual,
-        )));
+        ));
     }
     for line in body.split_inclusive('\n') {
-        context.check_deadline()?;
+        crate::check_deadline(context)?;
         if !(fields.is_empty() && line.trim().is_empty()) {
             if fields.is_empty() {
                 start = offset;
@@ -49,13 +49,13 @@ pub(crate) fn read(
         offset += line.len();
     }
     if !fields.is_empty() {
-        return Err(crate::BoxError::from(diagnostic(
+        return Err(diagnostic(
             text,
             text.len(),
             None,
             locations,
             EndOfInput::Ris,
-        )));
+        ));
     }
     Ok(out)
 }
@@ -82,22 +82,19 @@ fn tag_value<'a>(
             Some((_, c)) if c.is_ascii_uppercase() || c.is_ascii_digit() => {}
             Some((index, _)) => {
                 let expected = (outside && index == 0).then_some("white space or end of input");
-                return Err(crate::BoxError::from(error(index, expected)));
+                return Err(error(index, expected));
             }
-            None => return Err(crate::BoxError::from(error(line.len(), None))),
+            None => return Err(error(line.len(), None)),
         }
     }
     let tag = weavon_core::shared::str_to(line, 2);
     let rest = weavon_core::shared::str_from(line, 2);
     let spaces = rest.trim_start_matches([' ', '\t']);
     if rest.len() == spaces.len() {
-        return Err(crate::BoxError::from(error(2, None)));
+        return Err(error(2, None));
     }
     let Some(value) = spaces.strip_prefix('-') else {
-        return Err(crate::BoxError::from(error(
-            line.len() - spaces.len(),
-            None,
-        )));
+        return Err(error(line.len() - spaces.len(), None));
     };
     Ok((tag, value.trim()))
 }

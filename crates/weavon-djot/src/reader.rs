@@ -100,7 +100,7 @@ pub(crate) fn read(
         size.saturating_add(source.text.len() as u64)
     });
     if size > context.limits.max_input_size {
-        return Err(crate::BoxError::from(size_error()));
+        return Err(size_error());
     }
     let source = sources.concat();
     let mut expanded = String::with_capacity(source.len());
@@ -116,7 +116,7 @@ pub(crate) fn read(
             &positioned.blocks,
             spans,
         );
-        context.check_deadline()?;
+        crate::check_deadline(context)?;
     }
     Ok(doc)
 }
@@ -209,9 +209,9 @@ impl Frame {
 
 impl<'s> State<'_, 's> {
     fn check_depth(&self, depth: usize) -> Result<()> {
-        self.context.check_deadline()?;
+        crate::check_deadline(self.context)?;
         if depth > self.context.limits.max_nesting_depth {
-            return Err(crate::BoxError::from(depth_error()));
+            return Err(depth_error());
         }
         Ok(())
     }

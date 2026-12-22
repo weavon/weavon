@@ -8,12 +8,10 @@ use crate::limit_error;
 use crate::read::{Read, attr, id, name, plain_caption};
 
 pub(crate) fn check_grid(rows: usize, cols: usize, limit: usize) -> Result<usize> {
-    (rows
-        .max(1)
+    rows.max(1)
         .checked_mul(cols.max(1))
         .filter(|size| *size <= limit)
-        .ok_or_else(|| limit_error("Table cell count", limit)))
-    .map_err(Into::into)
+        .ok_or_else(|| limit_error("Table cell count", limit))
 }
 
 pub(crate) fn alignment(s: &str) -> Alignment {
@@ -225,7 +223,7 @@ pub(crate) fn read_fb2<'a>(
             }
             let end = col.saturating_add(cell_span(cell, "colspan"));
             if end > max_cols {
-                return Err(limit_error("Document table cell count", limit).into());
+                return Err(limit_error("Document table cell count", limit));
             }
             if occupied.len() < end {
                 occupied.resize(end, 0);

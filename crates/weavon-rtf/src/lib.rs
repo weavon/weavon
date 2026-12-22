@@ -18,9 +18,7 @@ pub fn reader(format: &str) -> Option<Reader> {
         Reader::Text(Arc::new(
             |s: &weavon_core::Sources,
              o: &weavon_core::ReaderOptions,
-             c: &mut weavon_core::Context| {
-                reader::read(s, o, c).map_err(Into::into)
-            },
+             c: &mut weavon_core::Context| { unboxed(reader::read(s, o, c)) },
         ))
     })
 }
@@ -32,14 +30,28 @@ pub fn writer(format: &str) -> Option<Writer> {
             |doc: &weavon_ast::Pandoc,
              options: &weavon_core::WriterOptions,
              context: &mut weavon_core::Context| {
-                writer::write(doc, options, context)
-                    .map(weavon_core::shared::text_owned)
-                    .map_err(Into::into)
+                unboxed(writer::write(doc, options, context).map(weavon_core::shared::text_owned))
             },
         )
     })
 }
 
-pub(crate) use weavon_core::error::{BoxError, app_err};
+pub(crate) use weavon_core::error::BoxError;
+
+#[cold]
+#[inline(never)]
+fn app_err(message: &str) -> BoxError {
+    weavon_core::error::app_err(message).into()
+}
 
 pub(crate) type CrateResult<T> = std::result::Result<T, BoxError>;
+
+#[inline(never)]
+fn unboxed<T>(result: CrateResult<T>) -> weavon_core::Result<T> {
+    result.map_err(Into::into)
+}
+
+#[inline(never)]
+fn check_deadline(context: &weavon_core::Context) -> CrateResult<()> {
+    Ok(context.check_deadline()?)
+}

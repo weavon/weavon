@@ -445,7 +445,7 @@ fn cell_entries<'a>(
                     first_columns = first_columns.saturating_add(slots);
                     inferred_extra = inferred_extra.saturating_add(slots - 1);
                     if inferred_extra > generated {
-                        return Err(crate::BoxError::from(limit("table cells")));
+                        return Err(limit("table cells"));
                     }
                 }
                 token = index + ch.len_utf8();
@@ -522,7 +522,7 @@ fn entry<'a>(spec: &'a str, value: &'a str, cap: usize) -> Result<Entry<'a>> {
         col = number(horizontal)?;
         row = number(vertical)?;
         if row.saturating_mul(col) - 1 > cap || row > i64::MAX as usize {
-            return Err(crate::BoxError::from(limit("table cells")));
+            return Err(limit("table cells"));
         }
     } else if let Some((count, _)) = spec.split_once('*') {
         copies = number(count)?;

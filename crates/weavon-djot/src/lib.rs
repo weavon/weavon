@@ -21,9 +21,7 @@ pub fn reader(format: &str) -> Option<Reader> {
         Reader::Text(Arc::new(
             |s: &weavon_core::Sources,
              o: &weavon_core::ReaderOptions,
-             c: &mut weavon_core::Context| {
-                reader::read(s, o, c).map_err(Into::into)
-            },
+             c: &mut weavon_core::Context| { unboxed(reader::read(s, o, c)) },
         ))
     })
 }
@@ -35,7 +33,7 @@ pub fn writer(format: &str) -> Option<Writer> {
             |doc: &weavon_ast::Pandoc,
              options: &weavon_core::WriterOptions,
              context: &mut weavon_core::Context| {
-                writer::write(doc, options, context).map(weavon_core::shared::text_owned)
+                unboxed(writer::write(doc, options, context).map(weavon_core::shared::text_owned))
             },
         )
     })
@@ -76,21 +74,27 @@ fn identifier(text: &str) -> String {
     if id.is_empty() { "sec".into() } else { id }
 }
 
-fn depth_error() -> weavon_core::Error {
-    weavon_core::Error::App(weavon_core::shared::text_from(
-        "Djot exceeds the nesting limit",
-    ))
+fn depth_error() -> BoxError {
+    weavon_core::error::app_err("Djot exceeds the nesting limit").into()
 }
 
-fn size_error() -> weavon_core::Error {
-    weavon_core::Error::App(weavon_core::shared::text_from(
-        "Djot exceeds the conversion size limit",
-    ))
+fn size_error() -> BoxError {
+    weavon_core::error::app_err("Djot exceeds the conversion size limit").into()
 }
 
 pub(crate) use weavon_core::error::BoxError;
 
 pub(crate) type CrateResult<T> = std::result::Result<T, BoxError>;
+
+#[inline(never)]
+fn unboxed<T>(result: CrateResult<T>) -> weavon_core::Result<T> {
+    result.map_err(Into::into)
+}
+
+#[inline(never)]
+fn check_deadline(context: &weavon_core::Context) -> CrateResult<()> {
+    Ok(context.check_deadline()?)
+}
 
 #[cfg(test)]
 mod tests;

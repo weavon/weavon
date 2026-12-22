@@ -13,6 +13,16 @@ pub(crate) use weavon_core::error::BoxError;
 
 pub(crate) type CrateResult<T> = std::result::Result<T, BoxError>;
 
+#[inline(never)]
+fn unboxed<T>(result: CrateResult<T>) -> weavon_core::Result<T> {
+    result.map_err(Into::into)
+}
+
+#[inline(never)]
+fn check_deadline(context: &weavon_core::Context) -> CrateResult<()> {
+    Ok(context.check_deadline()?)
+}
+
 #[cfg(test)]
 mod wave9_tests;
 
@@ -80,14 +90,16 @@ pub fn writer(format: &str) -> Option<Writer> {
     Some(Writer::Text(Arc::new(write::XmlWriter(dialect))))
 }
 
-fn xml_error(error: XmlError) -> Error {
-    Error::Xml {
+fn xml_error(error: XmlError) -> BoxError {
+    let error = Error::Xml {
         file: weavon_ast::Text::default(),
         message: error.format_pandoc(),
-    }
+    };
+    error.into()
 }
 
 // Bound recursive conversion and destruction of the XML and AST trees.
-fn limit_error(kind: &str, limit: usize) -> Error {
-    Error::App(weavon_ast::join_text!(kind, " exceeds the limit of ", limit).into())
+#[cold]
+fn limit_error(kind: &str, limit: usize) -> BoxError {
+    Error::App(weavon_ast::join_text!(kind, " exceeds the limit of ", limit).into()).into()
 }

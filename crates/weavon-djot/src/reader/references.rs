@@ -37,7 +37,7 @@ impl NoteReferences {
         let mut next = depth + 1;
         match node {
             NodeRef::Block(_) | NodeRef::Inline(_) if depth > self.limit => {
-                return Err(crate::BoxError::from(depth_error()));
+                return Err(depth_error());
             }
             NodeRef::Inline(Inline::RawInline(b)) if b.0.0 == inlines::NOTE => {
                 self.items.push((b.1.to_string(), next));

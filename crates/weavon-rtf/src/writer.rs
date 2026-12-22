@@ -127,7 +127,7 @@ pub(crate) fn write(
             fields.insert("table-of-contents", Val::text(toc));
         }
     }
-    (context.render_template_owned(template, fields, None)).map_err(Into::into)
+    Ok(context.render_template_owned(template, fields, None)?)
 }
 
 fn has_metadata_text(value: Option<&MetaValue>) -> bool {
@@ -187,16 +187,12 @@ impl Renderer<'_> {
     }
 
     fn check(&self, out: &str, depth: usize) -> Result<()> {
-        self.context.check_deadline()?;
+        crate::check_deadline(self.context)?;
         if out.len() as u64 > self.context.limits.max_output_size {
-            return Err(crate::BoxError::from(crate::app_err(
-                "The RTF output size limit was exceeded.",
-            )));
+            return Err(crate::app_err("The RTF output size limit was exceeded."));
         }
         if depth >= self.context.limits.max_nesting_depth {
-            return Err(crate::BoxError::from(crate::app_err(
-                "The RTF document is nested too deeply.",
-            )));
+            return Err(crate::app_err("The RTF document is nested too deeply."));
         }
         Ok(())
     }
@@ -727,9 +723,7 @@ impl Renderer<'_> {
             &owned
         };
         if bytes.len() as u64 > max {
-            return Err(crate::BoxError::from(Error::App(
-                weavon_core::shared::text_from("The RTF picture size limit was exceeded."),
-            )));
+            return Err(crate::app_err("The RTF picture size limit was exceeded."));
         }
         let effective_path = mime_src.as_deref().unwrap_or(url);
         if compat_file_uri && weavon_archive::mime::by_path(effective_path).is_none() {

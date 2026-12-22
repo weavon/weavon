@@ -22,7 +22,7 @@ pub(crate) fn read(
         if entry.kind == "xdata" {
             continue;
         }
-        context.check_deadline()?;
+        crate::check_deadline(context)?;
         // Count each use of an inherited field before conversion.
         for value in entry.fields.values() {
             charge(&mut budget, value.len())?;

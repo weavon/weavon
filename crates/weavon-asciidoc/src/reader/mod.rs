@@ -99,7 +99,7 @@ pub(super) fn read(
     state.resolve(&mut document)?;
     let recorder = state.trace.take().map(|trace| trace.recorder);
     context.store_spans(recorder, &document.blocks);
-    context.check_deadline()?;
+    crate::check_deadline(context)?;
     Ok(document)
 }
 
@@ -129,9 +129,9 @@ struct State<'a> {
 
 impl State<'_> {
     fn depth(&self, depth: usize) -> Result<()> {
-        self.context.check_deadline()?;
+        crate::check_deadline(self.context)?;
         if depth > self.context.limits.max_nesting_depth {
-            return Err(crate::BoxError::from(limit("nesting depth")));
+            return Err(limit("nesting depth"));
         }
         Ok(())
     }
@@ -311,7 +311,7 @@ impl State<'_> {
                 if err.kind() == std::io::ErrorKind::FileTooLarge {
                     limit("input size")
                 } else {
-                    weavon_core::error::io_error(display, "withBinaryFile", &err)
+                    weavon_core::error::io_error(display, "withBinaryFile", &err).into()
                 }
             })?;
         self.remaining = self

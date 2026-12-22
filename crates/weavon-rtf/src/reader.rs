@@ -460,9 +460,7 @@ pub(crate) fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) 
         sum.checked_add(source.text.len() as u64)
     });
     if size.is_none_or(|size| size > context.limits.max_input_size) {
-        return Err(crate::BoxError::from(crate::app_err(
-            "The RTF input size limit was exceeded.",
-        )));
+        return Err(crate::app_err("The RTF input size limit was exceeded."));
     }
     let input = sources.concat();
     let mut trace = Trace {
@@ -470,7 +468,7 @@ pub(crate) fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) 
         ..Trace::default()
     };
     let ranges = trace.recorder.is_some().then_some(&mut trace.tokens);
-    context.check_deadline()?;
+    crate::check_deadline(context)?;
     let tokens = lexer::tokenize(&input, context.limits.max_nesting_depth, ranges)?;
     let mut parser = Parser {
         budget: Budget {
@@ -487,7 +485,7 @@ pub(crate) fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) 
     let (blocks, _) = parser.blocks(&tokens, 0, tokens.len(), State::default(), true)?;
     let recorder = parser.budget.trace.recorder.take();
     parser.context.store_spans(recorder, &blocks);
-    parser.context.check_deadline()?;
+    crate::check_deadline(parser.context)?;
     for (path, item) in parser.media {
         parser.context.media.insert(path, item);
     }
@@ -635,7 +633,7 @@ impl Parser<'_> {
         let mut stack = Vec::new();
         let mut skip = 0;
         while index < end {
-            self.context.check_deadline()?;
+            crate::check_deadline(self.context)?;
             let token = tokens.copy_at(index);
             self.budget.trace.at = self.token_span(index);
             index += 1;
@@ -880,9 +878,7 @@ impl Parser<'_> {
                     1
                 };
                 if depth > self.budget.depth {
-                    return Err(crate::BoxError::from(crate::app_err(
-                        "RTF tables are nested too deeply.",
-                    )));
+                    return Err(crate::app_err("RTF tables are nested too deeply."));
                 }
                 if cell {
                     output.flow.cell(depth, &mut self.budget)?;
@@ -920,9 +916,7 @@ impl Parser<'_> {
     fn depth(&self, value: i64) -> Result<usize> {
         let depth = usize::try_from(value).unwrap_or_default();
         if depth > self.budget.depth {
-            return Err(crate::BoxError::from(crate::app_err(
-                "The RTF nesting limit was exceeded.",
-            )));
+            return Err(crate::app_err("The RTF nesting limit was exceeded."));
         }
         Ok(depth)
     }

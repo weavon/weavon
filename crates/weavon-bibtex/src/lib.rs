@@ -20,8 +20,8 @@ use weavon_ast::{Citation, CitationMode, Inline, Meta, MetaValue, Pandoc, Text};
 use weavon_citeproc::filter::BibFormat;
 use weavon_core::shared::ascii_words_to_inlines as words;
 use weavon_core::{
-    Context, Error, FormatId, Limits, Reader, ReaderOptions, Result, Sources, TemplateWriter,
-    Writer, WriterOptions,
+    Context, Error, FormatId, Limits, Reader, ReaderOptions, Sources, TemplateWriter, Writer,
+    WriterOptions,
 };
 use weavon_latex_reader::{FieldOptions, parse_field_inlines};
 
@@ -37,9 +37,7 @@ pub fn reader(format: &str) -> Option<Reader> {
         Some(FormatId::Ris) => BibFormat::Ris,
         Some(FormatId::Endnotexml) => {
             return Some(Reader::Text(Arc::new(
-                |s: &Sources, o: &ReaderOptions, c: &mut Context| {
-                    endnote::read(s, o, c).map_err(Into::into)
-                },
+                |s: &Sources, o: &ReaderOptions, c: &mut Context| unboxed(endnote::read(s, o, c)),
             )));
         }
         _ => return None,
@@ -76,16 +74,16 @@ pub fn writer(format: &str) -> Option<Writer> {
     };
     Some(Writer::Text(Arc::new(TemplateWriter(
         move |doc: &Pandoc, options: &WriterOptions, context: &mut Context| {
-            write::write(doc, options, context, latex).map_err(Into::into)
+            unboxed(write::write(doc, options, context, latex))
         },
     ))))
 }
 
-fn joined(sources: &Sources, context: &Context) -> Result<Text> {
+fn joined(sources: &Sources, context: &Context) -> CrateResult<Text> {
     let text = sources.concat();
     let mut remaining = context.limits.max_input_size;
     charge(&mut remaining, text.len())?;
-    context.check_deadline()?;
+    crate::check_deadline(context)?;
     Ok(text)
 }
 
@@ -97,7 +95,7 @@ pub fn references(
     text: &str,
     file: &str,
     format: BibFormat,
-) -> Result<Vec<MetaValue>> {
+) -> weavon_core::Result<Vec<MetaValue>> {
     let references = read_references(context, text, format, &Locations::Bibliography(file))?;
     Ok(references.into_iter().map(|(_, value)| value).collect())
 }
@@ -107,11 +105,11 @@ fn read_references(
     text: &str,
     format: BibFormat,
     locations: &Locations<'_>,
-) -> Result<Vec<Located>> {
+) -> CrateResult<Vec<Located>> {
     let mut remaining = context.limits.max_input_size;
     charge(&mut remaining, text.len())?;
     match format {
-        BibFormat::Ris => ris::read(text, locations, context).map_err(Into::into),
+        BibFormat::Ris => ris::read(text, locations, context),
         BibFormat::BibTeX | BibFormat::BibLaTeX => {
             let mut limits = context.limits;
             // Field and citation case parsers use the thread stack.
@@ -119,7 +117,7 @@ fn read_references(
                 .max_nesting_depth
                 .min(Limits::default().max_nesting_depth);
             let latex = format == BibFormat::BibLaTeX;
-            bib::read(text, &limits, latex, locations, context).map_err(Into::into)
+            bib::read(text, &limits, latex, locations, context)
         }
     }
 }
@@ -161,18 +159,22 @@ fn document(references: Vec<Located>, context: &mut Context) -> Pandoc {
     }
 }
 
-fn charge(remaining: &mut u64, amount: usize) -> Result<()> {
+fn charge(remaining: &mut u64, amount: usize) -> CrateResult<()> {
     *remaining = remaining
         .checked_sub(amount as u64)
         .ok_or_else(|| crate::app_err("the bibliography exceeds the input size limit"))?;
     Ok(())
 }
 
-fn depth_error() -> Error {
+fn depth_error() -> BoxError {
     crate::app_err("the bibliography is nested too deeply")
 }
 
-fn parse_field(text: &str, options: FieldOptions, limits: &Limits) -> Result<Option<Vec<Inline>>> {
+fn parse_field(
+    text: &str,
+    options: FieldOptions,
+    limits: &Limits,
+) -> CrateResult<Option<Vec<Inline>>> {
     match parse_field_inlines(text, options, limits) {
         Ok(parts) => Ok(Some(parts)),
         Err(Error::Parse(message)) if message == "the document is nested too deeply" => {
@@ -181,10 +183,10 @@ fn parse_field(text: &str, options: FieldOptions, limits: &Limits) -> Result<Opt
         Err(Error::Parse(message))
             if message == "the bibliography field exceeds the input size limit" =>
         {
-            Err(Error::App(message))
+            Err(Error::App(message).into())
         }
         Err(Error::Parse(_)) => Ok(None),
-        Err(error) => Err(error),
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -223,7 +225,7 @@ fn diagnostic(
     expected: Option<&str>,
     locations: &Locations<'_>,
     end: EndOfInput,
-) -> Error {
+) -> BoxError {
     let (start, name) = locations.source(offset);
     let text = weavon_core::shared::str_from(text, start);
     let offset = offset - start;
@@ -267,7 +269,8 @@ fn diagnostic(
         return Error::Bibliography {
             file: weavon_core::shared::text_owned(weavon_data::concat3("'", file, "'")),
             message: weavon_core::shared::text_owned(message),
-        };
+        }
+        .into();
     }
     let location = if name.is_empty() {
         String::new()
@@ -285,6 +288,7 @@ fn diagnostic(
             &(format_args!("{:>column$}", "^")).to_string(),
         ],
     )))
+    .into()
 }
 
 enum EndOfInput {
@@ -293,16 +297,32 @@ enum EndOfInput {
     Ris,
 }
 
-pub(crate) use weavon_core::error::{BoxError, app_err};
+pub(crate) use weavon_core::error::BoxError;
+
+#[cold]
+#[inline(never)]
+fn app_err(message: &str) -> BoxError {
+    weavon_core::error::app_err(message).into()
+}
 
 pub(crate) type CrateResult<T> = std::result::Result<T, BoxError>;
+
+#[inline(never)]
+fn unboxed<T>(result: CrateResult<T>) -> weavon_core::Result<T> {
+    result.map_err(Into::into)
+}
+
+#[inline(never)]
+fn check_deadline(context: &weavon_core::Context) -> CrateResult<()> {
+    Ok(context.check_deadline()?)
+}
 
 #[cfg(test)]
 mod tests {
 
     use super::*;
 
-    fn bib(input: &str, format: BibFormat) -> Result<Vec<MetaValue>> {
+    fn bib(input: &str, format: BibFormat) -> weavon_core::Result<Vec<MetaValue>> {
         references(&mut Context::pure(), input, "test.bib", format)
     }
 

@@ -2,8 +2,8 @@ use crate::CrateResult as Result;
 use weavon_archive::media::sha1_hex;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Inline, MetaValue, Target};
+use weavon_core::MediaItem;
 use weavon_core::shared::IntoText as _;
-use weavon_core::{Error, MediaItem};
 
 use super::{
     Level, Output, Paragraph, Parser, State, Style, Table, destination, format_enabled, format_flag,
@@ -491,9 +491,7 @@ fn field_target(text: &str) -> &str {
 
 fn picture_byte(bytes: &mut Vec<u8>, limit: u64, byte: u8) -> Result<()> {
     if bytes.len() as u64 >= limit {
-        return Err(crate::BoxError::from(Error::App(
-            weavon_core::shared::text_from("The RTF picture size limit was exceeded."),
-        )));
+        return Err(crate::app_err("The RTF picture size limit was exceeded."));
     }
     bytes.push(byte);
     Ok(())

@@ -1,9 +1,9 @@
 use crate::CrateResult as Result;
-use weavon_ast::source::NodeRef;
 use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Text};
 use weavon_citeproc::case_transform::add_text_case;
 use weavon_citeproc::reference::{Date, DateParts, raw_date_edtf};
 use weavon_citeproc::types::TextCase;
+use weavon_core::shared::chunks::inspect_tree;
 use weavon_core::shared::meta_context::meta_to_context;
 use weavon_core::shared::stringify_meta;
 use weavon_core::{Context, Extension, WrapOption, WriterOptions};
@@ -31,10 +31,9 @@ pub(crate) fn write(
         &mut |_| Ok(Doc::default()),
     )?;
     fields.insert("body", Val::text(body.strip_suffix('\n').unwrap_or(&body)));
-    (context
-        .render_template_owned(template, fields, None)
-        .map(Into::into))
-    .map_err(Into::into)
+    Ok(context
+        .render_template_owned(template, fields, None)?
+        .into())
 }
 
 fn entries(
@@ -69,8 +68,11 @@ fn entries(
         else {
             continue;
         };
-        context.check_deadline()?;
-        check_metadata(entry, context.limits.max_nesting_depth)?;
+        crate::check_deadline(context)?;
+        let limit = context.limits.max_nesting_depth.min(128);
+        if inspect_tree(&[], map.values(), limit, |_| {}).is_err() {
+            return Err(depth_error());
+        }
         let mut writer = EntryWriter {
             map,
             options: &options,
@@ -99,52 +101,12 @@ fn entries(
         }
         output.push_str("}\n");
         if output.len() as u64 > context.limits.max_output_size {
-            return Err(crate::app_err("the bibliography exceeds the output size limit").into());
+            return Err(crate::app_err(
+                "the bibliography exceeds the output size limit",
+            ));
         }
     }
     Ok(output)
-}
-
-fn check_metadata(root: &MetaValue, limit: usize) -> Result<()> {
-    let limit = limit.min(128);
-    let mut values = vec![(root, 0)];
-    let mut nodes: Vec<(NodeRef<'_>, usize)> = Vec::new();
-    loop {
-        let depth = if let Some((node, depth)) = nodes.pop() {
-            let next = depth + usize::from(matches!(node, NodeRef::Block(_) | NodeRef::Inline(_)));
-            nodes.extend(node.children().into_iter().map(|node| (node, next)));
-            if let NodeRef::Inline(Inline::Cite(cite)) = node {
-                let parts = cite.0.iter().flat_map(|cite| [&cite.prefix, &cite.suffix]);
-                nodes.extend(parts.flatten().map(|part| (NodeRef::Inline(part), next)));
-            }
-            if let NodeRef::Caption(caption) = node {
-                let short = caption.short.iter().flatten();
-                nodes.extend(short.map(|part| (NodeRef::Inline(part), next)));
-            }
-            depth
-        } else if let Some((value, depth)) = values.pop() {
-            let next = depth + 1;
-            match value {
-                MetaValue::MetaMap(map) => values.extend(map.values().map(|value| (value, next))),
-                MetaValue::MetaList(items) => {
-                    values.extend(items.iter().map(|value| (value, next)));
-                }
-                MetaValue::MetaInlines(parts) => {
-                    nodes.extend(parts.iter().map(|part| (NodeRef::Inline(part), next)));
-                }
-                MetaValue::MetaBlocks(blocks) => {
-                    nodes.extend(blocks.iter().map(|block| (NodeRef::Block(block), next)));
-                }
-                _ => {}
-            }
-            depth
-        } else {
-            return Ok(());
-        };
-        if depth > limit {
-            return Err(crate::BoxError::from(depth_error()));
-        }
-    }
 }
 
 struct EntryWriter<'a> {

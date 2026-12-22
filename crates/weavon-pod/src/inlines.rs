@@ -1,7 +1,8 @@
+use crate::{BoxError, CrateResult as Result};
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Inline, QuoteType, Target};
 use weavon_core::shared::{auto_identifier, named_entity, stringify};
-use weavon_core::{Error, Extensions, Result};
+use weavon_core::{Error, Extensions};
 
 use crate::trace::InlineTrace;
 use crate::{class, depth_error};
@@ -203,7 +204,7 @@ impl Frame {
 pub(super) enum InlineError {
     Unclosed,
     UrlSpace(usize),
-    Parse(Error),
+    Parse(BoxError),
 }
 
 fn check_code(code: u8) -> std::result::Result<(), InlineError> {
@@ -217,11 +218,12 @@ fn check_code(code: u8) -> std::result::Result<(), InlineError> {
     }
 }
 
-fn unknown_code(code: u8) -> Error {
+fn unknown_code(code: u8) -> BoxError {
     Error::Parse(weavon_core::shared::text_owned(weavon_ast::join_text!(
         "unknown Pod formatting code ",
         char::from(code)
     )))
+    .into()
 }
 
 pub(super) fn parse(

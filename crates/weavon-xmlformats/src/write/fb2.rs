@@ -1,7 +1,8 @@
+use crate::CrateResult as Result;
 use weavon_archive::media::{base64_encode, decode_data_uri, mime_from_extension};
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::{Block, ListAttributes, MetaValue, Pandoc, Target, Text};
-use weavon_core::{LogMessage, Result, shared::stringify_meta};
+use weavon_core::{LogMessage, shared::stringify_meta};
 use weavon_layout::{Doc, after_break, cr, hcat, literal};
 
 use super::{Write, compact_tag, empty_tag, limit_error, marker, meta_items, tagged};

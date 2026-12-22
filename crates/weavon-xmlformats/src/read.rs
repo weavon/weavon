@@ -29,7 +29,7 @@ impl TextReader for XmlReader {
         options: &ReaderOptions,
         context: &mut Context,
     ) -> weavon_core::Result<Pandoc> {
-        read_xml_inner(self.0, sources, options, context).map_err(Into::into)
+        crate::unboxed(read_xml_inner(self.0, sources, options, context))
     }
 }
 
@@ -42,17 +42,14 @@ fn read_xml_inner(
     let max_input = usize::try_from(context.limits.max_input_size).unwrap_or(usize::MAX);
     let size = sources.0.iter().map(|source| source.text.len());
     if size.sum::<usize>() > max_input {
-        return Err(crate::BoxError::from(limit_error(
-            "XML input size",
-            max_input,
-        )));
+        return Err(limit_error("XML input size", max_input));
     }
     let source = sources.as_cow();
     let recorder = context.span_recorder();
     let input = source.strip_prefix('\u{feff}').unwrap_or(&source);
     let budget = XmlBudget::for_document(context);
     let mut raw_table_widths: Vec<(usize, f64)> = Vec::new();
-    context.check_deadline()?;
+    crate::check_deadline(context)?;
     let parsed = if dialect == Dialect::Fb2 {
         budget
             .parse(input, XmlOptions::default())
@@ -80,7 +77,7 @@ fn read_xml_inner(
         }
     };
     let nodes = parsed.map_err(|error| match error.native_refusal(dialect.name()) {
-        Some(refusal) => refusal,
+        Some(refusal) => refusal.into(),
         None if dialect == Dialect::Fb2 => fb2_xml_error(error.into(), input),
         None => xml_error(error.into()),
     })?;
@@ -117,7 +114,7 @@ fn read_xml_inner(
     let meta = state.meta;
     let recorder = state.trace.take().map(|trace| trace.recorder);
     state.context.store_spans(recorder, &blocks);
-    state.context.check_deadline()?;
+    crate::check_deadline(state.context)?;
     Ok(Pandoc { blocks, meta })
 }
 
@@ -144,7 +141,7 @@ pub(crate) struct Read<'a, 'c> {
     meta: Meta,
 }
 
-fn fb2_xml_error(error: XmlError, input: &str) -> weavon_core::Error {
+fn fb2_xml_error(error: XmlError, input: &str) -> crate::BoxError {
     let legacy = match &error {
         XmlError::Syntax { detail, .. } if detail == "missing root element" => {
             Some("XML document has no root element")
@@ -165,7 +162,7 @@ fn fb2_xml_error(error: XmlError, input: &str) -> weavon_core::Error {
         _ => None,
     };
     let mut error = xml_error(error);
-    if let (Some(legacy), weavon_core::Error::Xml { message, .. }) = (legacy, &mut error) {
+    if let (Some(legacy), weavon_core::Error::Xml { message, .. }) = (legacy, &mut *error.0) {
         *message = weavon_core::shared::text_from(legacy);
     }
     error
@@ -376,12 +373,9 @@ impl<'a> Read<'a, '_> {
     }
 
     fn check(&mut self, depth: usize) -> Result<()> {
-        self.context.check_deadline()?;
+        crate::check_deadline(self.context)?;
         if depth > self.depth {
-            return Err(crate::BoxError::from(limit_error(
-                "XML conversion depth",
-                self.depth,
-            )));
+            return Err(limit_error("XML conversion depth", self.depth));
         }
         self.work_left = self
             .work_left

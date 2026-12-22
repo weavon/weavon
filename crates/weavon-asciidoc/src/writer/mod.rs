@@ -7,8 +7,9 @@ mod ordered;
 mod tables;
 
 use crate::CrateResult as Result;
-use weavon_ast::source::NodeRef;
-use weavon_ast::{Inline, MetaValue, Pandoc, Text};
+use weavon_ast::walk::query_inlines;
+use weavon_ast::{Inline, Pandoc, Text};
+use weavon_core::shared::chunks::inspect_tree;
 use weavon_core::{Context, LogMessage, WrapOption, WriterOptions};
 use weavon_layout::{Stream, literal};
 use weavon_templates::{Context as TemplateContext, Val};
@@ -28,7 +29,12 @@ pub(super) fn write(
     context: &mut Context,
     dialect: Dialect,
 ) -> Result<Text> {
-    let math = inspect(doc, context.limits.max_nesting_depth)?;
+    let depth = context.limits.max_nesting_depth.saturating_add(1);
+    if inspect_tree(&doc.blocks, doc.meta.0.values(), depth, |_| {}).is_err() {
+        return Err(limit("nesting depth"));
+    }
+    let mut math = false;
+    query_inlines(doc, |inline| math |= matches!(inline, Inline::Math(..)));
     let max = usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX);
     let new_renderer = || Renderer {
         options,
@@ -42,7 +48,7 @@ pub(super) fn write(
     let mut stream = Stream::limited(renderer.width(), max).with_stop(context.layout_stop());
     renderer.blocks_into(&doc.blocks, blocks::ListDepth::default(), 0, &mut stream);
     let body = stream.finish_limited();
-    context.check_deadline()?;
+    crate::check_deadline(context)?;
     let mut body = body.ok_or_else(|| limit("output size"))?;
     if let Some(template) = &options.template {
         let meta_renderer = std::cell::RefCell::new(new_renderer());
@@ -78,7 +84,7 @@ pub(super) fn write(
             body.push('\n');
         }
         if body.len() > max {
-            return Err(crate::BoxError::from(limit("output size")));
+            return Err(limit("output size"));
         }
     }
     for message in renderer.messages {
@@ -101,38 +107,4 @@ impl Renderer<'_> {
         (self.options.wrap_text == WrapOption::WrapAuto && self.options.columns > 0)
             .then_some(self.options.columns as usize)
     }
-}
-
-/// Checks the depth of each node and tells whether the document has a formula.
-fn inspect(doc: &Pandoc, limit_depth: usize) -> Result<bool> {
-    let mut metas: Vec<_> = doc.meta.0.values().map(|value| (0, value)).collect();
-    let mut nodes: Vec<_> = doc.blocks.iter().map(|b| (0, NodeRef::Block(b))).collect();
-    let too_deep = || Err(crate::BoxError::from(limit("nesting depth")));
-    while let Some((depth, meta)) = metas.pop() {
-        if depth > limit_depth {
-            return too_deep();
-        }
-        let next = depth + 1;
-        match meta {
-            MetaValue::MetaBlocks(blocks) => {
-                nodes.extend(blocks.iter().map(|block| (next, NodeRef::Block(block))));
-            }
-            MetaValue::MetaInlines(inlines) => {
-                nodes.extend(inlines.iter().map(|inline| (next, NodeRef::Inline(inline))));
-            }
-            MetaValue::MetaMap(map) => metas.extend(map.values().map(|value| (next, value))),
-            MetaValue::MetaList(list) => metas.extend(list.iter().map(|value| (next, value))),
-            _ => {}
-        }
-    }
-    let mut math = false;
-    while let Some((depth, node)) = nodes.pop() {
-        if depth > limit_depth {
-            return too_deep();
-        }
-        math |= matches!(node, NodeRef::Inline(Inline::Math(..)));
-        let next = depth + usize::from(matches!(node, NodeRef::Block(_) | NodeRef::Inline(_)));
-        nodes.extend(node.children().into_iter().map(|child| (next, child)));
-    }
-    Ok(math)
 }

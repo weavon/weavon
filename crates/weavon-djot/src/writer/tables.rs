@@ -92,7 +92,7 @@ impl<'a> Render<'a> {
         });
         let rows = rendered.len().saturating_add(usize::from(separator));
         if min_row.saturating_mul(rows) > self.budget {
-            return Err(crate::BoxError::from(size_error()));
+            return Err(size_error());
         }
         let pipe = |row: &[String]| {
             let cell_lines: Vec<Vec<&str>> = (0..widths.len())

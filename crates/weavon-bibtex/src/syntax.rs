@@ -95,7 +95,7 @@ pub(crate) fn parse(
         match c {
             '%' => parser.comment(),
             '@' => {
-                context.check_deadline()?;
+                crate::check_deadline(context)?;
                 let start = parser.offset - 1;
                 if let Some((kind, id, fields)) = parser.entry()? {
                     entries.push(Entry {
@@ -148,7 +148,7 @@ impl Parser<'_> {
         }
     }
 
-    fn error(&self, expected: Option<&str>) -> Error {
+    fn error(&self, expected: Option<&str>) -> crate::BoxError {
         diagnostic(
             self.text,
             self.offset,
@@ -171,7 +171,7 @@ impl Parser<'_> {
         if self.eat(c) {
             Ok(())
         } else {
-            Err(crate::BoxError::from(self.error(None)))
+            Err(self.error(None))
         }
     }
 
@@ -184,7 +184,7 @@ impl Parser<'_> {
             self.pop();
         }
         if self.offset == start {
-            return Err(crate::BoxError::from(self.error(None)));
+            return Err(self.error(None));
         }
         Ok(weavon_core::shared::str_range(
             self.text,
@@ -292,7 +292,7 @@ impl Parser<'_> {
         let mut out = String::new();
         loop {
             let Some(c) = self.peek() else {
-                return Err(crate::BoxError::from(self.error(None)));
+                return Err(self.error(None));
             };
             if c == end && depth == 0 {
                 self.pop();
@@ -307,7 +307,7 @@ impl Parser<'_> {
                 '{' => {
                     depth += 1;
                     if depth > self.max_depth {
-                        return Err(crate::BoxError::from(depth_error()));
+                        return Err(depth_error());
                     }
                 }
                 '}' if depth > 0 => depth -= 1,
@@ -381,7 +381,7 @@ fn inherit(entries: &mut [Entry], latex: bool, max_depth: usize, budget: &mut u6
                 if let Some((fields, height)) = completed.at(parent) {
                     current.height = current.height.max(height + 1);
                     if current.height > max_depth {
-                        return Err(crate::BoxError::from(depth_error()));
+                        return Err(depth_error());
                     }
                     current.parents.next();
                     for (key, value) in fields {
@@ -429,7 +429,7 @@ fn inherit(entries: &mut [Entry], latex: bool, max_depth: usize, budget: &mut u6
                     }
                     *active.at_mut(parent) = true;
                     if path.len() >= max_depth {
-                        return Err(crate::BoxError::from(depth_error()));
+                        return Err(depth_error());
                     }
                     path.push(frame(parent, budget)?);
                 }

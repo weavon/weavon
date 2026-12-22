@@ -121,10 +121,7 @@ impl<'a> Read<'a, '_> {
 
     pub(super) fn enter(&mut self) -> Result<()> {
         if self.call_depth == self.depth {
-            return Err(crate::BoxError::from(limit_error(
-                "XML conversion call depth",
-                self.depth,
-            )));
+            return Err(limit_error("XML conversion call depth", self.depth));
         }
         self.call_depth += 1;
         Ok(())

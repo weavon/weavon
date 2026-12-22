@@ -1,4 +1,6 @@
-use weavon_ast::{source::NodeRef, *};
+use weavon_ast::walk::{Visitor, query};
+use weavon_ast::*;
+use weavon_core::shared::chunks::inspect_tree;
 
 use crate::{CrateResult as Result, limit_error, table::check_grid};
 
@@ -8,141 +10,127 @@ pub(crate) fn validate(
     max_input: usize,
     max_cells: usize,
 ) -> Result<()> {
-    let mut nodes: Vec<_> = doc
-        .blocks
-        .iter()
-        .map(|block| (1, NodeRef::Block(block)))
-        .collect();
-    let mut values: Vec<_> = doc.meta.0.values().map(|value| (1, value)).collect();
-    let mut bytes = 0usize;
-    let mut table_cells_left = max_cells;
-    loop {
-        let (depth, size) = if let Some((depth, node)) = nodes.pop() {
-            let child = depth + usize::from(matches!(node, NodeRef::Block(_) | NodeRef::Inline(_)));
-            nodes.extend(node.children().into_iter().map(|node| (child, node)));
-            let size = match node {
-                NodeRef::Block(Block::Table(table)) => {
-                    table_cells_left = table_cells_left
-                        .checked_sub(table_cells(table, max_cells)?)
-                        .ok_or_else(|| limit_error("Document table cell count", max_cells))?;
-                    table_bytes(table)
+    if inspect_tree(&doc.blocks, doc.meta.0.values(), max_depth, |_| {}).is_err() {
+        return Err(limit_error("XML writer nesting depth", max_depth));
+    }
+    let mut size = Size {
+        bytes: 0,
+        max_cells,
+        cells_left: max_cells,
+        tables: Ok(()),
+    };
+    for value in doc.meta.0.values() {
+        size.value(value);
+    }
+    query(doc, &mut size);
+    if size.bytes > max_input {
+        return Err(limit_error("XML writer input size", max_input));
+    }
+    size.tables
+}
+
+struct Size {
+    bytes: usize,
+    max_cells: usize,
+    cells_left: usize,
+    tables: Result<()>,
+}
+
+impl Visitor for Size {
+    fn inline(&mut self, inline: &Inline) {
+        self.bytes += 1;
+        match inline {
+            Inline::Str(text) | Inline::Math(_, text) => self.bytes += text.len(),
+            Inline::RawInline(b) => self.bytes += b.1.len(),
+            Inline::Code(b) => self.text(&b.0, &b.1),
+            Inline::Link(b) | Inline::Image(b) => {
+                self.bytes += b.2.title.len();
+                self.text(&b.0, &b.2.url);
+            }
+            Inline::Span(b) => self.text(&b.0, ""),
+            Inline::Cite(b) => {
+                for citation in &b.0 {
+                    self.bytes += citation.id.len();
                 }
-                NodeRef::Inline(Inline::Cite(cite)) => {
-                    let parts = cite.0.iter().flat_map(|cite| [&cite.prefix, &cite.suffix]);
-                    nodes.extend(parts.flatten().map(|node| (child, NodeRef::Inline(node))));
-                    cite.0.iter().map(|cite| cite.id.len()).sum()
-                }
-                NodeRef::Caption(caption) => {
-                    let short = caption.short.iter().flatten();
-                    nodes.extend(short.map(|node| (child, NodeRef::Inline(node))));
-                    0
-                }
-                node => node_bytes(node),
-            };
-            (depth, size)
-        } else if let Some((depth, value)) = values.pop() {
-            let child = depth + 1;
-            let size = match value {
-                MetaValue::MetaMap(map) => {
-                    values.extend(map.values().map(|value| (child, value)));
-                    map.keys().map(|key| key.len()).sum()
-                }
-                MetaValue::MetaList(items) => {
-                    values.extend(items.iter().map(|value| (child, value)));
-                    0
-                }
-                MetaValue::MetaBool(_) => 0,
-                MetaValue::MetaString(text) => text.len(),
-                MetaValue::MetaBlocks(blocks) => {
-                    nodes.extend(blocks.iter().map(|node| (child, NodeRef::Block(node))));
-                    0
-                }
-                MetaValue::MetaInlines(inlines) => {
-                    nodes.extend(inlines.iter().map(|node| (child, NodeRef::Inline(node))));
-                    0
-                }
-            };
-            (depth, size)
-        } else {
-            return Ok(());
-        };
-        if depth > max_depth {
-            return Err(limit_error("XML writer nesting depth", max_depth).into());
+            }
+            _ => {}
         }
-        bytes = bytes.saturating_add(size).saturating_add(1);
-        if bytes > max_input {
-            return Err(limit_error("XML writer input size", max_input).into());
+    }
+
+    fn block(&mut self, block: &Block) {
+        self.bytes += 1;
+        match block {
+            Block::RawBlock(b) => self.bytes += b.1.len(),
+            Block::CodeBlock(b) => self.text(&b.0, &b.1),
+            Block::Header(b) => self.text(&b.1, ""),
+            Block::Div(b) => self.text(&b.0, ""),
+            Block::Figure(b) => self.text(&b.0, ""),
+            Block::Table(table) if self.tables.is_ok() => self.tables = self.table(table),
+            _ => {}
         }
     }
 }
 
-fn node_bytes(node: NodeRef<'_>) -> usize {
-    let (attr, texts) = match node {
-        NodeRef::Block(Block::Header(b)) => (Some(&b.1), ["", ""]),
-        NodeRef::Block(Block::Div(b)) => (Some(&b.0), ["", ""]),
-        NodeRef::Block(Block::Figure(b)) => (Some(&b.0), ["", ""]),
-        NodeRef::Inline(Inline::Span(b)) => (Some(&b.0), ["", ""]),
-        NodeRef::Block(Block::CodeBlock(b)) | NodeRef::Inline(Inline::Code(b)) => {
-            (Some(&b.0), [&*b.1, ""])
+impl Size {
+    fn value(&mut self, value: &MetaValue) {
+        self.bytes += 1;
+        match value {
+            MetaValue::MetaMap(map) => {
+                for (key, value) in map {
+                    self.bytes += key.len();
+                    self.value(value);
+                }
+            }
+            MetaValue::MetaList(list) => {
+                for value in list {
+                    self.value(value);
+                }
+            }
+            MetaValue::MetaString(text) => self.bytes += text.len(),
+            _ => {}
         }
-        NodeRef::Block(Block::RawBlock(b)) | NodeRef::Inline(Inline::RawInline(b)) => {
-            (None, [&*b.1, ""])
-        }
-        NodeRef::Inline(Inline::Str(text) | Inline::Math(_, text)) => (None, [&**text, ""]),
-        NodeRef::Inline(Inline::Link(b) | Inline::Image(b)) => {
-            (Some(&b.0), [&*b.2.url, &*b.2.title])
-        }
-        _ => (None, ["", ""]),
-    };
-    texts.iter().map(|text| text.len()).sum::<usize>() + attr.map_or(0, attr_bytes)
-}
-
-fn rows(table: &Table) -> impl Iterator<Item = &Row> {
-    let bodies = table.bodies.iter();
-    let body = bodies.flat_map(|body| body.head.iter().chain(&body.body));
-    table.head.rows.iter().chain(body).chain(&table.foot.rows)
-}
-
-fn table_cells(table: &Table, max_cells: usize) -> Result<usize> {
-    let mut count = 0usize;
-    let mut cols = table.col_specs.len();
-    for row in rows(table) {
-        count += 1;
-        let mut span = 0usize;
-        for cell in &row.cells {
-            let row_span = usize::try_from(cell.row_span.max(1)).unwrap_or(usize::MAX);
-            let col_span = usize::try_from(cell.col_span.max(1)).unwrap_or(usize::MAX);
-            check_grid(row_span, col_span, max_cells)?;
-            span = span.saturating_add(col_span);
-        }
-        cols = cols.max(span);
-        check_grid(count, cols, max_cells)?;
     }
-    check_grid(count, cols, max_cells)
-}
 
-fn table_bytes(table: &Table) -> usize {
-    let parts = [&table.attr, &table.head.attr, &table.foot.attr];
-    let parts = parts
-        .into_iter()
-        .chain(table.bodies.iter().map(|body| &body.attr));
-    let cells = |row: &Row| {
-        row.cells
-            .iter()
-            .map(|cell| attr_bytes(&cell.attr))
-            .sum::<usize>()
-    };
-    parts.map(attr_bytes).sum::<usize>()
-        + rows(table)
-            .map(|row| attr_bytes(&row.attr) + cells(row))
-            .sum::<usize>()
-}
+    fn text(&mut self, attr: &Attr, text: &str) {
+        self.bytes += text.len() + attr.id.len();
+        for class in &attr.classes {
+            self.bytes += class.len();
+        }
+        for (key, value) in &attr.attributes {
+            self.bytes += key.len() + value.len();
+        }
+    }
 
-fn attr_bytes(attr: &Attr) -> usize {
-    let classes = attr.classes.iter().map(|class| class.len());
-    let pairs = attr.attributes.iter();
-    attr.id.len()
-        + classes
-            .chain(pairs.map(|(key, value)| key.len() + value.len()))
-            .sum::<usize>()
+    fn table(&mut self, table: &Table) -> Result<()> {
+        let mut groups = vec![&table.head.rows, &table.foot.rows];
+        for attr in [&table.attr, &table.head.attr, &table.foot.attr] {
+            self.text(attr, "");
+        }
+        for body in &table.bodies {
+            groups.push(&body.head);
+            groups.push(&body.body);
+            self.text(&body.attr, "");
+        }
+        let mut cols = table.col_specs.len();
+        let mut count = 0;
+        for rows in groups {
+            count += rows.len();
+            for row in rows {
+                self.text(&row.attr, "");
+                let mut span = 0usize;
+                for cell in &row.cells {
+                    self.text(&cell.attr, "");
+                    let [rows, cols] = [cell.row_span, cell.col_span]
+                        .map(|span| usize::try_from(span.max(1)).unwrap_or(usize::MAX));
+                    check_grid(rows, cols, self.max_cells)?;
+                    span = span.saturating_add(cols);
+                }
+                cols = cols.max(span);
+            }
+        }
+        let grid = check_grid(count, cols, self.max_cells)?;
+        self.cells_left = (self.cells_left.checked_sub(grid))
+            .ok_or_else(|| limit_error("Document table cell count", self.max_cells))?;
+        Ok(())
+    }
 }

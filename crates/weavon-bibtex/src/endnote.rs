@@ -14,7 +14,7 @@ pub(super) fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) 
     let fragment = XmlBudget::for_document(context)
         .parse_fragment(&input, XmlOptions::default())
         .map_err(|error| match error.native_refusal("EndNote XML") {
-            Some(refusal) => refusal,
+            Some(refusal) => refusal.into(),
             None => invalid_xml(xml_message(&XmlError::from(error))),
         })?;
     let mut roots = fragment
@@ -44,7 +44,7 @@ pub(super) fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) 
     while let Some(element) = pop_element(&mut pending) {
         if has_name(&element, "record") {
             if !has_extra_content {
-                context.check_deadline()?;
+                crate::check_deadline(context)?;
                 references.push((0..0, reference(&element)));
             }
             drop_nodes(element.children);
@@ -53,8 +53,8 @@ pub(super) fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) 
         }
     }
     if has_extra_content {
-        return Err(crate::BoxError::from(invalid_xml(
-            weavon_core::shared::text_from("unexpected content after the root XML element"),
+        return Err(invalid_xml(weavon_core::shared::text_from(
+            "unexpected content after the root XML element",
         )));
     }
     // An XML entity can add records that the source text does not show.
@@ -111,11 +111,9 @@ fn drop_nodes(mut nodes: Vec<XmlNode>) {
     }
 }
 
-fn invalid_xml(message: Text) -> Error {
-    Error::Xml {
-        file: weavon_core::shared::text_from("'EndNote references'"),
-        message,
-    }
+fn invalid_xml(message: Text) -> crate::BoxError {
+    let file = weavon_core::shared::text_from("'EndNote references'");
+    Error::Xml { file, message }.into()
 }
 
 fn xml_message(error: &XmlError) -> Text {

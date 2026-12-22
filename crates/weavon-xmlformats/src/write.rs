@@ -17,7 +17,7 @@ use weavon_archive::{
 };
 use weavon_ast::*;
 use weavon_core::{
-    Context, Extension, FormatId, HtmlMathMethod, LogMessage, Result, TextWriter, TopLevelDivision,
+    Context, Extension, FormatId, HtmlMathMethod, LogMessage, TextWriter, TopLevelDivision,
     WrapOption, WriterOptions,
     shared::{
         Quotes, blocks_to_inlines, escape_html,
@@ -30,7 +30,7 @@ use weavon_layout::{Doc, cr, flush, hcat, hsep, literal, nest, nowrap, space, vc
 use weavon_math::{MathMlFlavor, to_inlines, to_mathml_flavor};
 use weavon_templates::Val;
 
-use crate::{Dialect, limit_error, validate::validate, xml_error};
+use crate::{CrateResult as Result, Dialect, limit_error, validate::validate, xml_error};
 
 impl Dialect {
     fn id_attribute(self) -> &'static str {
@@ -58,6 +58,17 @@ impl TextWriter for XmlWriter {
     }
 
     fn write(
+        &self,
+        doc: &Pandoc,
+        opts: &WriterOptions,
+        context: &mut Context,
+    ) -> weavon_core::Result<weavon_ast::Text> {
+        crate::unboxed(self.document(doc, opts, context))
+    }
+}
+
+impl XmlWriter {
+    fn document(
         &self,
         doc: &Pandoc,
         opts: &WriterOptions,
@@ -109,8 +120,8 @@ impl TextWriter for XmlWriter {
             &doc.meta,
             &opts.variables,
             depth,
-            &mut |blocks| state.write_ref().blocks(blocks, 0),
-            &mut |inlines| state.write_ref().inlines_with_breaks(inlines, true),
+            &mut |blocks| Ok(state.write_ref().blocks(blocks, 0)?),
+            &mut |inlines| Ok(state.write_ref().inlines_with_breaks(inlines, true)?),
         )?;
         if self.0.docbook() {
             vars.insert(
@@ -122,25 +133,9 @@ impl TextWriter for XmlWriter {
                 for value in meta_items(author_meta) {
                     let text = stringify_meta(value);
                     let (first, last) = text.rsplit_once(' ').unwrap_or(("", &text));
-                    authors.push(Val::Simple(vcat([
-                        literal("<personname>"),
-                        nest(
-                            2,
-                            vcat([
-                                literal(weavon_data::concat3(
-                                    "<firstname>",
-                                    &(escape(first, false)),
-                                    "</firstname>",
-                                )),
-                                literal(weavon_data::concat3(
-                                    "<surname>",
-                                    &(escape(last, false)),
-                                    "</surname>",
-                                )),
-                            ]),
-                        ),
-                        literal("</personname>"),
-                    ])));
+                    let name = [("firstname", first), ("surname", last)]
+                        .map(|(tag, text)| tagged(tag, "", literal(escape(text, false))));
+                    authors.push(Val::Simple(container("personname", "", vcat(name))));
                 }
             }
             if !authors.is_empty() {
@@ -261,7 +256,7 @@ impl Write<'_> {
     fn render(&self, doc: &Doc) -> Result<weavon_ast::Text> {
         let (limit, stop) = (self.output_limit(), self.context.layout_stop());
         let text = doc.render_limited_with_stop(self.width(), limit, stop);
-        self.context.check_deadline()?;
+        crate::check_deadline(self.context)?;
         self.finish(text.ok_or_else(|| limit_error("XML output size", limit))?)
     }
 
@@ -368,7 +363,7 @@ impl Write<'_> {
     }
 
     fn block(&mut self, block: &Block, level: usize) -> Result<Doc> {
-        self.context.check_deadline()?;
+        crate::check_deadline(self.context)?;
         let docbook = self.dialect.docbook();
         let jats = self.dialect.jats();
         let output = match block {
@@ -564,7 +559,7 @@ impl Write<'_> {
         let level = *level;
         let unnumbered = heading.has_class("unnumbered");
         if self.dialect.jats() {
-            return Ok(self.jats_section(a, unnumbered, title, children, nesting)?);
+            return self.jats_section(a, unnumbered, title, children, nesting);
         }
         let docbook = self.dialect.docbook();
         let division = self.opts.top_level_division;

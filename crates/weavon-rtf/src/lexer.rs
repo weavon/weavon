@@ -31,9 +31,7 @@ pub(crate) fn tokenize<'a>(
         let token = match byte {
             b'{' => {
                 if groups.len() >= max_depth {
-                    return Err(crate::BoxError::from(crate::app_err(
-                        "RTF groups are nested too deeply.",
-                    )));
+                    return Err(crate::app_err("RTF groups are nested too deeply."));
                 }
                 groups.push(tokens.len());
                 Token::Open(0)
@@ -89,12 +87,12 @@ pub(crate) fn tokenize<'a>(
                     let count = number.unwrap_or(0);
                     let count = usize::try_from(count).unwrap_or_default();
                     if count > input.len() - pos {
-                        return Err(crate::BoxError::from(parse_error(input, input.len())));
+                        return Err(parse_error(input, input.len()));
                     }
                     let mut rest = weavon_core::shared::str_from(input, pos).chars();
                     for _ in 0..count {
                         if rest.next().is_none() {
-                            return Err(crate::BoxError::from(parse_error(input, input.len())));
+                            return Err(parse_error(input, input.len()));
                         }
                     }
                     let end = input.len() - rest.as_str().len();
@@ -119,7 +117,7 @@ pub(crate) fn tokenize<'a>(
             }
             b'\\' => {
                 let Some(symbol) = weavon_core::shared::str_from(input, pos).chars().next() else {
-                    return Err(crate::BoxError::from(parse_error(input, pos)));
+                    return Err(parse_error(input, pos));
                 };
                 pos += symbol.len_utf8();
                 if symbol == '\r' && bytes.get(pos) == Some(&b'\n') {
@@ -158,12 +156,13 @@ pub(crate) fn tokenize<'a>(
         }
     }
     if !groups.is_empty() {
-        return Err(crate::BoxError::from(parse_error(input, input.len())));
+        return Err(parse_error(input, input.len()));
     }
     Ok(tokens)
 }
 
-fn parse_error(input: &str, pos: usize) -> Error {
+#[cold]
+fn parse_error(input: &str, pos: usize) -> crate::BoxError {
     let before = weavon_core::shared::str_to(input, pos);
     let line =
         before.bytes().filter(|byte| *byte == b'\n').count() + 1 + usize::from(pos == input.len());
@@ -196,6 +195,7 @@ fn parse_error(input: &str, pos: usize) -> Error {
             "^",
         ],
     )))
+    .into()
 }
 
 #[derive(Clone, Copy, Default)]
