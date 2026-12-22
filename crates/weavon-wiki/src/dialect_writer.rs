@@ -99,21 +99,17 @@ struct Renderer<'a> {
     table_depth: usize,
     output_limit: usize,
     out: Buffer,
-    /// The buffers around a text that [`Task::Hold`] keeps apart.
     outer: Vec<Buffer>,
-    /// The texts that were kept apart. A later task changes and writes them.
     held: Vec<String>,
 }
 
 #[derive(Default)]
 struct Buffer {
     text: String,
-    /// The start of an XWiki list item loses its white space.
-    trim: bool,
+    trim_start: bool,
 }
 
-/// The line breaks that Pandoc puts after a block. The text of the block
-/// starts at `start`.
+/// The line breaks that Pandoc puts after a block.
 #[derive(Clone, Copy, Default)]
 struct Piece {
     start: usize,
@@ -121,8 +117,7 @@ struct Piece {
     final_break: Option<usize>,
 }
 
-/// The tasks run in the order of the output. A task for blocks adds one
-/// [`Piece`], and a task for inlines adds none.
+/// A task for blocks adds one [`Piece`], and a task for inlines adds none.
 enum Task<'a> {
     Blocks(&'a [Block], usize),
     Block(&'a Block, usize),
@@ -130,10 +125,7 @@ enum Task<'a> {
     Inline(&'a Inline, usize),
     Write(Cow<'a, str>),
     Open(usize),
-    /// Writes the line breaks between the last piece and a block that needs
-    /// this number of line breaks before it.
     Gap(usize),
-    /// Makes one piece of the last two.
     Join,
     Pop,
     After(usize),
@@ -158,7 +150,6 @@ enum Task<'a> {
 struct List<'a> {
     items: &'a [Vec<Block>],
     ordered: bool,
-    /// The markers of the lists around this list.
     prefix: Rc<str>,
     after: usize,
 }
@@ -189,9 +180,9 @@ impl Renderer<'_> {
 
     #[inline(never)]
     fn write(&mut self, mut text: &str) -> Result<()> {
-        if self.out.trim {
+        if self.out.trim_start {
             text = text.trim_start();
-            self.out.trim = text.is_empty();
+            self.out.trim_start = text.is_empty();
         }
         self.output_size(self.out.text.len().saturating_add(text.len()))?;
         self.out.text.push_str(text);
@@ -214,10 +205,9 @@ impl Renderer<'_> {
         }
     }
 
-    /// Gives the text, and the number of line breaks that end it.
     fn render(&mut self, task: Task<'_>) -> Result<(String, Option<usize>)> {
         let mut tasks = vec![task];
-        // The first piece is not in the output.
+        // `run` does no task without a last piece, and inlines add none.
         let mut pieces = vec![Piece::default()];
         while let Some(task) = tasks.pop() {
             self.run(task, &mut tasks, &mut pieces)?;
@@ -349,7 +339,7 @@ impl Renderer<'_> {
                 if nested_first {
                     self.write("\n")?;
                 }
-                self.out.trim = x;
+                self.out.trim_start = x;
                 pieces.push(self.piece(0));
             }
             Task::ItemEnd(one_para, complex_end) => {
@@ -357,7 +347,7 @@ impl Renderer<'_> {
                     let text = self.out.text.get(last.start..).unwrap_or_default();
                     let end = last.start + text.trim_end().len();
                     self.out.text.truncate(end);
-                    self.out.trim = false;
+                    self.out.trim_start = false;
                 }
                 let breaks = if complex_end { 2 } else { 1 };
                 last.final_break = Some(breaks);
@@ -393,9 +383,6 @@ impl Renderer<'_> {
         Ok(())
     }
 
-    /// Adds the tasks that write `blocks` to the last piece. `lists` is the
-    /// prefix of the lists in `blocks`, and the number of line breaks after
-    /// them.
     fn push_blocks<'a>(
         &self,
         blocks: &'a [Block],

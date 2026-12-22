@@ -79,8 +79,8 @@ fn two_paragraphs() -> Vec<Block> {
     vec![Block::Para(text("y")), Block::Para(text("z"))]
 }
 
-/// Each line has the markers of its levels, so the output size is not linear in
-/// the depth.
+/// A line can repeat the markers of each outer level, so the output size is not
+/// always linear in the depth.
 #[test]
 fn deep_lists_are_fast() {
     for format in FORMATS {
@@ -98,7 +98,6 @@ fn deep_lists_are_fast() {
     }
 }
 
-/// These lists have no markers of the outer levels.
 #[test]
 fn deep_lists_without_markers_take_linear_time() {
     for (format, list, last) in [

@@ -114,8 +114,6 @@ fn spellings_of_one_path_name_one_file() -> Result<()> {
     Ok(())
 }
 
-/// A drive with a working folder of its own. `C:` names that folder and `C:/`
-/// names the root. A file opens only at its path without links.
 struct Drive;
 
 impl Host for Drive {

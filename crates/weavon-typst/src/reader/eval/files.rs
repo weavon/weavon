@@ -94,9 +94,8 @@ impl<'a> Evaluator<'a, '_> {
         Ok((path, bytes))
     }
 
-    /// The path in the folder of the document, without links in that folder.
-    /// Fails when the file is not in the folder. A host without real files has
-    /// no links.
+    /// Resolves each link in `path` below the folder of the document. A host
+    /// without real files has no links.
     fn real_path(&mut self, path: &str, outside: &str, pos: usize) -> Result<String> {
         let document = self.budget.active.first().map_or("", String::as_str);
         // The folder keeps its separator, because `C:` is not the root `C:/`.

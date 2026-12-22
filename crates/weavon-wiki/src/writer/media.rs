@@ -26,15 +26,19 @@ impl Writer<'_> {
     }
 
     pub(super) fn media(&mut self, blocks: &[Block], depth: usize) -> Result<Doc> {
-        self.depth(depth)?;
         if depth == 0 {
             self.media_marker_bytes = 0;
         }
+        Ok(vcat(self.media_blocks(blocks, depth)?))
+    }
+
+    fn media_blocks(&mut self, blocks: &[Block], depth: usize) -> Result<Vec<Doc>> {
+        self.depth(depth)?;
         let mut docs = Vec::with_capacity(blocks.len());
         for block in blocks {
             docs.push(self.media_block(block, depth)?);
         }
-        Ok(vcat(docs))
+        Ok(docs)
     }
 
     fn media_block(&mut self, block: &Block, depth: usize) -> Result<Doc> {
@@ -123,14 +127,14 @@ impl Writer<'_> {
     fn media_in_list(
         &mut self,
         html: bool,
-        marker: char,
+        marker: &str,
         body: &mut dyn FnMut(&mut Self) -> Result<Doc>,
     ) -> Result<Doc> {
         let outer = (self.media_html, self.media_checked);
         self.media_html = html;
         self.media_checked = true;
         if !self.media_html {
-            self.media_markers.push(marker);
+            self.media_markers.push_str(marker);
         }
         let result = body(self);
         let end = if self.media_html || self.media_markers.len() == 1 {
@@ -145,24 +149,19 @@ impl Writer<'_> {
         Ok(result? + end)
     }
 
-    /// Writes an item of a list without the space at its end. A list of wiki
-    /// markup has no space at its end, and a search for it reads each level below.
+    /// A list of wiki markup has no space at its end, and `chomp` reads each
+    /// level of it.
     fn media_item(&mut self, item: &[Block], depth: usize) -> Result<Doc> {
-        self.depth(depth)?;
-        let mut docs = Vec::with_capacity(item.len());
-        for block in item {
-            docs.push(self.media_block(block, depth)?);
-        }
+        let mut docs = self.media_blocks(item, depth)?;
         for block in item.iter().rev() {
-            let is_list = matches!(
-                block,
-                Block::BulletList(_) | Block::OrderedList(_) | Block::DefinitionList(_)
-            );
             let Some(doc) = docs.pop() else { break };
-            let doc = if is_list && !self.media_html {
-                doc
-            } else {
-                chomp(doc)
+            let doc = match block {
+                Block::BulletList(_) | Block::OrderedList(_) | Block::DefinitionList(_)
+                    if !self.media_html =>
+                {
+                    doc
+                }
+                _ => chomp(doc),
             };
             if !doc.is_empty() {
                 docs.push(doc);
@@ -172,8 +171,8 @@ impl Writer<'_> {
         Ok(vcat(docs))
     }
 
-    /// The markers of the outer lists and `marker`. Each level repeats the outer
-    /// markers, so the size check comes before the page is complete.
+    /// Each level repeats the outer markers, so the size check comes before the
+    /// page is complete.
     fn media_marker(&mut self, marker: &str) -> Result<Doc> {
         let outer = self.media_markers.len().saturating_sub(1);
         let outer = weavon_core::shared::str_to(&self.media_markers, outer);
@@ -190,7 +189,7 @@ impl Writer<'_> {
         depth: usize,
     ) -> Result<Doc> {
         self.depth(depth)?;
-        let marker = if attr.is_some() { '#' } else { '*' };
+        let marker = if attr.is_some() { "#" } else { "*" };
         let html = self.media_html || !self.media_checked && needs_html(attr, items);
         self.media_in_list(html, marker, &mut |writer| {
             let mut docs = Vec::with_capacity(items.len());
@@ -199,7 +198,6 @@ impl Writer<'_> {
                     let body = writer.media_item(item, depth)?;
                     literal_static("<li>") + body + literal_static("</li>")
                 } else {
-                    let marker = if attr.is_some() { "#" } else { "*" };
                     let marker = writer.media_marker(marker)?;
                     marker.spaced(writer.media_item(item, depth)?)
                 });
@@ -219,7 +217,7 @@ impl Writer<'_> {
         self.depth(depth)?;
         let html = self.media_html
             || !self.media_checked && terms.iter().any(|(_, bodies)| needs_html(None, bodies));
-        self.media_in_list(html, ';', &mut |writer| {
+        self.media_in_list(html, ";", &mut |writer| {
             let mut docs = Vec::with_capacity(terms.len());
             for (term, bodies) in terms {
                 writer.media_in_term = true;
@@ -475,7 +473,8 @@ impl Writer<'_> {
         thumb: Option<&str>,
         depth: usize,
     ) -> Result<Doc> {
-        // The page can have no label, so its markers do not count.
+        // An external image drops its label, so the markers in the label do not
+        // count.
         let marker_bytes = self.media_marker_bytes;
         let label = self.media_inlines(alt, depth)?;
         self.media_marker_bytes = marker_bytes;
