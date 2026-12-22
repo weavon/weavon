@@ -1,13 +1,14 @@
 use std::rc::Rc;
 
-use crate::command::MAX_MATH_CHAR;
 use crate::engine::{Cmd, Engine, Meaning, Run, Scanning};
 use crate::error::Problem;
+use crate::list::{BoxUse, Mode};
+use crate::math::MAX_MATH_CHAR;
 use crate::primitives::{
-    Action, Arithmetic, Assign, CodeTable, Command, Definition, DimenParam, IntParam, PageDimen,
-    PageInt, Prefix, Primitive, Registers, Shape, Shorthand,
+    Action, Arithmetic, Assign, BoxSize, CodeTable, Command, Definition, DimenParam, IntParam,
+    PageDimen, PageInt, Prefix, Primitive, Registers, Shape, Shorthand, ToksParam,
 };
-use crate::scaled::{MAX_DIMEN, within};
+use crate::scaled::{MAX_DIMEN, Scaled, within};
 use crate::store::{Glues, Kind, Lists, Scalars, Value, Var};
 use crate::token::{Cat, Name, Prefixes, Shared, Token};
 
@@ -69,18 +70,68 @@ impl Engine<'_> {
             global = global_defs > 0;
         }
         if set_box {
-            return self.start_set_box(global);
+            self.start_set_box(global)?;
+        } else {
+            self.assign(cmd, prefixes, global)?;
         }
-        self.assign(cmd, prefixes, global)?;
         if let Some(token) = self.after_assignment.take() {
             self.back(token)?;
         }
         Ok(())
     }
 
+    fn start_set_box(&mut self, global: bool) -> Run<()> {
+        let register = self.scan_register()?;
+        self.skip_equals()?;
+        if self.set_box_allowed {
+            return self.scan_box(BoxUse::Register { register, global });
+        }
+        self.report(Problem::NotAllowed, "setbox")
+    }
+
+    /// Changes a size of a box. The box can have a second owner, whose size
+    /// does not change.
+    fn assign_box_size(&mut self, size: BoxSize) -> Run<()> {
+        let register = self.scan_register()?;
+        self.skip_equals()?;
+        let value = Scaled(self.scan_dimen()?);
+        let Some(boxed) = self.vars.replace_box(register, None)? else {
+            return Ok(());
+        };
+        let mut boxed = boxed.take();
+        match size {
+            BoxSize::Width => boxed.width = value,
+            BoxSize::Height => boxed.height = value,
+            BoxSize::Depth => boxed.depth = value,
+        }
+        let boxed = self.boxed(boxed)?;
+        self.vars.replace_box(register, Some(boxed)).map(drop)
+    }
+
+    /// Reads the value of `\output`. A text in braces keeps its braces, which
+    /// make the group of the output routine.
+    fn assign_output(&mut self, global: bool) -> Run<()> {
+        let (mut list, has_braces) = self.scan_token_list()?;
+        if has_braces && !list.tokens().is_empty() {
+            let base = self.scratch.len();
+            self.charge(list.tokens().len())?;
+            self.push_scratch(Token::char('{', Cat::BeginGroup))?;
+            for token in list.tokens() {
+                self.push_scratch(*token)?;
+            }
+            self.push_scratch(Token::RIGHT_BRACE)?;
+            list = self.take_scratch(base)?;
+        }
+        self.vars
+            .set(ToksParam::Output.into(), Value::Toks(list), global)
+    }
+
     fn assign(&mut self, cmd: Cmd, prefixes: Prefixes, global: bool) -> Run<()> {
         if let Some(var) = self.scan_variable(cmd)? {
             self.skip_equals()?;
+            if var == ToksParam::Output.into() {
+                return self.assign_output(global);
+            }
             let mut value = self.scan_value(var.kind())?;
             if let Cmd::Primitive(Primitive::CodeTable(table)) = cmd
                 && !table.range().contains(&value.coerced_int())
@@ -121,12 +172,7 @@ impl Engine<'_> {
             Primitive::Shorthand(shorthand) => self.define_shorthand(shorthand, global)?,
             Primitive::Arithmetic(operation) => self.run_arithmetic(operation, global)?,
             Primitive::MathFont(size) => self.assign_math_font(size, global)?,
-            Primitive::BoxSize(size) => {
-                let register = self.scan_register()?;
-                self.skip_equals()?;
-                let value = self.scan_dimen()?;
-                self.vars.set_box_size(size, register, value)?;
-            }
+            Primitive::BoxSize(size) => self.assign_box_size(size)?,
             Primitive::Shape(shape) => self.assign_shape(shape, global)?,
             Primitive::PageInt(name) => {
                 self.skip_equals()?;
@@ -140,31 +186,29 @@ impl Engine<'_> {
                 if !range.contains(&value) {
                     return self.report(Problem::BadCode, value.to_string());
                 }
-                *self.page_int(name) = value;
+                match name {
+                    PageInt::SpaceFactor => self.list.space_factor = value,
+                    PageInt::PrevGraf => match self.nearest_vertical() {
+                        _ if self.list.mode == Mode::Write => {}
+                        Some(index) => self.nest[index].prev_graf = value,
+                        None => self.list.prev_graf = value,
+                    },
+                    _ => self.page_ints[name as usize] = value,
+                }
             }
             Primitive::PageDimen(name) => {
                 self.skip_equals()?;
                 let value = self.scan_dimen()?;
-                *self.page_dimen(name) = value;
+                let value = Scaled(value);
+                match name {
+                    PageDimen::PrevDepth => self.list.prev_depth = value,
+                    _ => self.page.set_size(name, value),
+                }
             }
             Primitive::Assign(assign) => self.run_assign(assign, global)?,
             _ => {}
         }
         Ok(())
-    }
-
-    pub(crate) fn page_int(&mut self, name: PageInt) -> &mut i32 {
-        match name {
-            PageInt::SpaceFactor => &mut self.list.space_factor,
-            _ => &mut self.page_ints[name as usize],
-        }
-    }
-
-    pub(crate) fn page_dimen(&mut self, name: PageDimen) -> &mut i32 {
-        match name {
-            PageDimen::PrevDepth => &mut self.list.prev_depth,
-            _ => &mut self.page_dimens[name as usize],
-        }
     }
 
     fn run_assign(&mut self, assign: Assign, global: bool) -> Run<()> {
@@ -219,7 +263,7 @@ impl Engine<'_> {
         Ok(())
     }
 
-    fn is_space(&self, token: Token) -> bool {
+    pub(crate) fn is_space(&self, token: Token) -> bool {
         matches!(self.cmd(token), Cmd::Char(_, Cat::Space))
     }
 

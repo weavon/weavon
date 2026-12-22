@@ -1,12 +1,12 @@
 macro_rules! family {
-    ($(#[$meta:meta])* $vis:vis enum $family:ident { $($variant:ident $name:literal)* }) => {
+    ($(#[$meta:meta])* pub(crate) enum $family:ident { $($variant:ident $name:literal)* }) => {
         $(#[$meta])*
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
         #[allow(
             clippy::enum_variant_names,
             reason = "a variant has the name of its primitive"
         )]
-        $vis enum $family {
+        pub(crate) enum $family {
             $(#[doc = concat!("`\\", $name, "`.")] $variant,)*
         }
 
@@ -15,7 +15,7 @@ macro_rules! family {
             const ALL: &'static [$family] = &[$($family::$variant,)*];
 
             /// The name of the primitive, with no escape character.
-            $vis fn name(self) -> &'static str {
+            pub(crate) fn name(self) -> &'static str {
                 Self::NAMES.split('\n').nth(self as usize).unwrap_or_default()
             }
         }
@@ -422,9 +422,8 @@ family! {
 }
 
 family! {
-    /// The commands that build boxes, lists and pages. The engine reads the
-    /// operand of the command and gives both to the caller.
-    pub enum Command {
+    /// The commands that build boxes, lists and pages.
+    pub(crate) enum Command {
         SetBox "setbox"
         Box "box"
         Copy "copy"

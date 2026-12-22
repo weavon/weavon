@@ -1,11 +1,11 @@
 use std::rc::Rc;
 
-use crate::command::Operand;
 use crate::engine::{Cmd, Engine, Frame, Run, Scanning};
 use crate::error::{Halt, Limit, Problem};
 use crate::list::Mode;
 use crate::mouth::{Lexed, Origin, Source};
-use crate::primitives::{Command, ToksParam};
+use crate::node::Whatsit;
+use crate::primitives::ToksParam;
 use crate::token::{Cat, Macro, Name, Op, Prefixes, Token, TokenList, Word};
 
 const MAX_STREAM: i32 = 15;
@@ -87,7 +87,7 @@ impl Engine<'_> {
         Ok(None)
     }
 
-    fn read_host_file(&mut self, name: &str) -> Run<Option<Rc<[u8]>>> {
+    pub(crate) fn read_host_file(&mut self, name: &str) -> Run<Option<Rc<[u8]>>> {
         let mut found = self.ask_host(name)?;
         let folders = match name.starts_with('/') {
             true => 0,
@@ -196,18 +196,13 @@ impl Engine<'_> {
         Macro::new(Prefixes::default(), 0, code, &self.meter)
     }
 
-    /// Runs a [`Command::Write`], a [`Command::OpenOut`] or a
-    /// [`Command::CloseOut`] whose time has come. A page builder calls this
-    /// function when it ships the page of the command. `\immediate` calls it
-    /// at once. A different command does nothing.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the run reaches a limit.
-    pub fn run_deferred(&mut self, command: Command, operand: Operand) -> Result<(), Halt> {
-        match (command, operand) {
-            (Command::Write, Operand::Text(stream, text)) => self.write_text(stream, text),
-            (Command::OpenOut, Operand::File(stream, mut name)) => {
+    /// Runs a `\write`, an `\openout` or a `\closeout` when its page is
+    /// shipped, or at once after `\immediate`.
+    pub(crate) fn run_whatsit(&mut self, whatsit: &Whatsit) -> Run<()> {
+        match whatsit {
+            Whatsit::Write(stream, text) => self.write_text(*stream, text.clone()),
+            Whatsit::OpenOut(stream, name) => {
+                let mut name = String::from_utf8_lossy(name.items()).into_owned();
                 if !name
                     .rsplit('/')
                     .next()
@@ -218,28 +213,27 @@ impl Engine<'_> {
                 let name = name.strip_prefix("./").unwrap_or(&name).to_owned();
                 self.add_output(name.len() + size_of::<String>())?;
                 self.written.insert(name.clone(), Vec::new());
-                self.write_streams.insert(stream, name);
+                self.write_streams.insert(*stream, name);
                 Ok(())
             }
-            (Command::CloseOut, Operand::Int(stream)) => {
-                self.write_streams.remove(&stream);
+            Whatsit::CloseOut(stream) => {
+                self.write_streams.remove(stream);
                 Ok(())
             }
-            _ => Ok(()),
+            Whatsit::Special(_) | Whatsit::Language(_) => Ok(()),
         }
     }
 
     /// Expands the text of a `\write` and adds it to the file of the stream,
     /// or to the messages when the stream has no file.
     fn write_text(&mut self, stream: i32, text: TokenList) -> Run<()> {
-        self.back(Token::name(Name::END_WRITE))?;
-        self.back(Token::char('}', Cat::EndGroup))?;
+        self.push_pending(Token::name(Name::END_WRITE))?;
+        self.push_pending(Token::RIGHT_BRACE)?;
         self.push_list(text)?;
-        self.back(Token::char('{', Cat::BeginGroup))?;
-        let outer = self.list;
-        self.list = outer.start(Mode::Write);
+        self.push_pending(Token::char('{', Cat::BeginGroup))?;
+        let mode = std::mem::replace(&mut self.list.mode, Mode::Write);
         let list = self.scan_text(true)?;
-        self.list = outer;
+        self.list.mode = mode;
         let mut balanced = true;
         while let Some(token) = self.fetch()?
             && token != Token::name(Name::END_WRITE)

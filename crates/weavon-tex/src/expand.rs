@@ -4,7 +4,7 @@ use crate::mouth::{Encoding, Origin, TOKENS_LINE_END};
 use crate::primitives::{Action, Expand, IntParam, Primitive};
 use crate::scaled::roman;
 use crate::store::Value;
-use crate::token::{Cat, Spelling, Token};
+use crate::token::{Cat, Name, Spelling, Token};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Place {
@@ -16,7 +16,10 @@ impl Engine<'_> {
     pub(crate) fn is_expandable(&self, token: Token) -> bool {
         matches!(
             self.cmd(token),
-            Cmd::Macro | Cmd::Undefined | Cmd::Primitive(Primitive::Expand(_) | Primitive::Test(_))
+            Cmd::Macro
+                | Cmd::Undefined
+                | Cmd::EndTemplate
+                | Cmd::Primitive(Primitive::Expand(_) | Primitive::Test(_))
         )
     }
 
@@ -41,6 +44,7 @@ impl Engine<'_> {
             Meaning::Cmd(Cmd::Primitive(Primitive::Test(test))) => {
                 self.nested(|engine| engine.run_conditional(test, false))
             }
+            Meaning::Cmd(Cmd::EndTemplate) => self.back(Token::name(Name::END_CELL)),
             Meaning::Cmd(_) => self.report_token(Problem::UndefinedControlSequence, Some(token)),
         }
     }
@@ -163,18 +167,19 @@ impl Engine<'_> {
             Expand::Revision => self.push_string(".6"),
             Expand::PdfTexRevision => self.push_string("29"),
             Expand::Else | Expand::Or | Expand::Fi => self.end_branch(token, code),
-            // The page builder owns the marks. An engine with no page builder
-            // has empty marks.
             Expand::TopMarks
             | Expand::FirstMarks
             | Expand::BotMarks
             | Expand::SplitFirstMarks
-            | Expand::SplitBotMarks => self.scan_register().map(drop),
+            | Expand::SplitBotMarks => {
+                let class = self.scan_register()?;
+                self.push_list(self.mark_text(code, class))
+            }
             Expand::TopMark
             | Expand::FirstMark
             | Expand::BotMark
             | Expand::SplitFirstMark
-            | Expand::SplitBotMark => Ok(()),
+            | Expand::SplitBotMark => self.push_list(self.mark_text(code, 0)),
         }
     }
 

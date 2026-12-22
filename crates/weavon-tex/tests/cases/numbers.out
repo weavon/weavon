@@ -106,10 +106,10 @@
 >>0.0pt
 >>5.0pt,5.0pt,0.0pt
 >>3.0pt,0.0pt
->>20.00003pt,4.30554pt,0,0
->>45,cmr10,\f 
->>\f ,\nullfont ,cmr10
->>cmr10 at 12.0pt,cmr10 at 20.0pt,12.00003pt,6.66667pt
+>>20.0004pt,4.3055pt,0,0
+>>45,wvtext,\f 
+>>\f ,\nullfont ,wvtext
+>>wvtext at 12.0pt,wvtext at 20.0pt,12.00023pt,6.6666pt
 >>5.0pt
 >>0.5pt
 >>0
@@ -156,3 +156,5 @@
 ! 76: Invalid code
 ! 86: Dimension too large
 ! 87: Arithmetic overflow
+page [0, -2147483648, 97, 1, 131072, 0, 0, 0, 0, 0] mag 1000
+455108 wvtext 655360: 61@1236439 5@2102253 121@2331629 49@2973897

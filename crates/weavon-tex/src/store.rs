@@ -1,7 +1,8 @@
 use crate::budget::{Meter, MeteredVec};
 use crate::error::Halt;
-use crate::primitives::{BoxSize, CodeTable, DimenParam, GlueParam, IntParam, ToksParam};
-use crate::scaled::Glue;
+use crate::node::BoxRef;
+use crate::primitives::{CodeTable, DimenParam, GlueParam, IntParam, ToksParam};
+use crate::scaled::{Glue, Scaled};
 use crate::token::{Cat, TokenList};
 
 const PAGE: usize = 256;
@@ -106,9 +107,13 @@ impl<T: Clone> Store<T> {
         Ok(())
     }
 
-    pub(crate) fn overwrite(&mut self, table: usize, index: usize, value: T) -> Result<(), Halt> {
-        self.slot(table, index)?.value = value;
-        Ok(())
+    /// Changes a value and keeps its level, so the end of a group does not
+    /// give the old value back.
+    pub(crate) fn replace(&mut self, table: usize, index: usize, value: T) -> Result<T, Halt> {
+        Ok(std::mem::replace(
+            &mut self.slot(table, index)?.value,
+            value,
+        ))
     }
 
     pub(crate) fn enter(&mut self) {
@@ -142,16 +147,12 @@ pub(crate) enum Scalars {
     DelimiterCode,
     MathFont,
     CurrentFont,
-    BoxKind,
     DimenParam,
     Dimen,
-    BoxWidth,
-    BoxHeight,
-    BoxDepth,
 }
 
 impl Scalars {
-    const COUNT: usize = Scalars::BoxDepth as usize + 1;
+    const COUNT: usize = Scalars::Dimen as usize + 1;
 
     fn is_dimen(self) -> bool {
         self as usize >= Scalars::DimenParam as usize
@@ -247,46 +248,12 @@ pub(crate) enum Value {
     Font(u32),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BoxKind {
-    Void,
-    Horizontal,
-    Vertical,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Boxed {
-    pub(crate) kind: BoxKind,
-    width: i32,
-    height: i32,
-    pub(crate) depth: i32,
-}
-
-impl Boxed {
-    pub(crate) const fn new(kind: BoxKind) -> Self {
-        Boxed {
-            kind,
-            width: 0,
-            height: 0,
-            depth: 0,
-        }
-    }
-
-    fn values(self) -> [(Scalars, i32); 4] {
-        [
-            (Scalars::BoxKind, self.kind as i32),
-            (Scalars::BoxWidth, self.width),
-            (Scalars::BoxHeight, self.height),
-            (Scalars::BoxDepth, self.depth),
-        ]
-    }
-}
-
 #[derive(Debug)]
 pub(crate) struct Vars {
     scalars: Store<i32>,
     glues: Store<Glue>,
     lists: Store<TokenList>,
+    boxes: Store<Option<BoxRef>>,
 }
 
 impl Vars {
@@ -295,6 +262,7 @@ impl Vars {
             scalars: Store::new(Scalars::COUNT, initial_scalar, meters),
             glues: Store::new(3, |_, _| Glue::default(), meters),
             lists: Store::new(2, |_, _| TokenList::default(), meters),
+            boxes: Store::new(1, |_, _| None, meters),
         }
     }
 
@@ -312,6 +280,14 @@ impl Vars {
 
     pub(crate) fn dimen(&self, param: DimenParam) -> i32 {
         self.scalar(Scalars::DimenParam, param as u32)
+    }
+
+    pub(crate) fn size(&self, param: DimenParam) -> Scaled {
+        Scaled(self.dimen(param))
+    }
+
+    pub(crate) fn glue(&self, param: GlueParam) -> Glue {
+        self.glues.get(Glues::Param as usize, param as usize)
     }
 
     pub(crate) fn toks(&self, param: ToksParam) -> TokenList {
@@ -370,79 +346,43 @@ impl Vars {
             .set(table as usize, index as usize, value, global)
     }
 
-    pub(crate) fn box_size(size: BoxSize) -> Scalars {
-        match size {
-            BoxSize::Width => Scalars::BoxWidth,
-            BoxSize::Height => Scalars::BoxHeight,
-            BoxSize::Depth => Scalars::BoxDepth,
-        }
-    }
-
-    /// Sets a size of the box in a register, when it has a box. The size
-    /// belongs to the box, so no group restores it.
-    pub(crate) fn set_box_size(
-        &mut self,
-        size: BoxSize,
-        index: u32,
-        value: i32,
-    ) -> Result<(), Halt> {
-        if self.box_kind(index) == BoxKind::Void {
-            return Ok(());
-        }
-        self.scalars
-            .overwrite(Vars::box_size(size) as usize, index as usize, value)
-    }
-
-    pub(crate) fn box_kind(&self, index: u32) -> BoxKind {
-        match self.scalar(Scalars::BoxKind, index) {
-            0 => BoxKind::Void,
-            1 => BoxKind::Horizontal,
-            _ => BoxKind::Vertical,
-        }
-    }
-
-    pub(crate) fn boxed(&self, register: u32) -> Boxed {
-        Boxed {
-            kind: self.box_kind(register),
-            width: self.scalar(Scalars::BoxWidth, register),
-            height: self.scalar(Scalars::BoxHeight, register),
-            depth: self.scalar(Scalars::BoxDepth, register),
-        }
+    pub(crate) fn boxed(&self, register: u32) -> Option<&BoxRef> {
+        self.boxes.assigned(0, register as usize)?.as_ref()
     }
 
     pub(crate) fn set_box(
         &mut self,
         register: u32,
-        value: Boxed,
+        value: Option<BoxRef>,
         global: bool,
     ) -> Result<(), Halt> {
-        value
-            .values()
-            .into_iter()
-            .try_for_each(|(table, value)| self.set_scalar(table, register, value, global))
+        self.boxes.set(0, register as usize, value, global)
     }
 
-    /// Removes the box of a register. No group restores the box.
-    pub(crate) fn empty_box(&mut self, register: u32) -> Result<(), Halt> {
-        Boxed::new(BoxKind::Void)
-            .values()
-            .into_iter()
-            .try_for_each(|(table, value)| {
-                self.scalars
-                    .overwrite(table as usize, register as usize, value)
-            })
+    /// Changes the box of a register. No group restores the old box.
+    pub(crate) fn replace_box(
+        &mut self,
+        register: u32,
+        value: Option<BoxRef>,
+    ) -> Result<Option<BoxRef>, Halt> {
+        if value.is_none() && self.boxed(register).is_none() {
+            return Ok(None);
+        }
+        self.boxes.replace(0, register as usize, value)
     }
 
     pub(crate) fn enter(&mut self) {
         self.scalars.enter();
         self.glues.enter();
         self.lists.enter();
+        self.boxes.enter();
     }
 
     pub(crate) fn leave(&mut self) {
         self.scalars.leave();
         self.glues.leave();
         self.lists.leave();
+        self.boxes.leave();
     }
 }
 

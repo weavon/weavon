@@ -1,3 +1,9 @@
+use crate::budget::Meter;
+use crate::error::Halt;
+use crate::node::{BoxNode, Field, Fraction, Held, Language, LeaderKind, List, Noad, Node, Nodes};
+use crate::pack::BoxSpec;
+use crate::scaled::Scaled;
+
 /// The mode of the list that a command adds to, from the TeXbook, chapter 13.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -17,150 +23,165 @@ pub enum Mode {
     Write,
 }
 
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct List {
-    pub(crate) mode: Mode,
-    pub(crate) innermost_vertical: Mode,
-    pub(crate) in_alignment: bool,
-    pub(crate) space_factor: i32,
-    pub(crate) prev_depth: i32,
-    pub(crate) accent: bool,
+impl Mode {
+    pub(crate) fn is_vertical(self) -> bool {
+        matches!(self, Mode::Vertical | Mode::InternalVertical)
+    }
+
+    pub(crate) fn is_horizontal(self) -> bool {
+        matches!(self, Mode::Horizontal | Mode::RestrictedHorizontal)
+    }
+
+    pub(crate) fn is_math(self) -> bool {
+        matches!(self, Mode::Math | Mode::DisplayMath)
+    }
 }
 
-impl List {
-    pub(crate) fn main() -> Self {
-        List {
-            mode: Mode::Vertical,
-            innermost_vertical: Mode::Vertical,
-            in_alignment: false,
-            space_factor: 1000,
-            prev_depth: Self::NO_DEPTH,
-            accent: false,
-        }
-    }
+/// The depth that turns off the glue between lines, `-1000pt`.
+pub(crate) const NO_DEPTH: Scaled = Scaled(-65_536_000);
 
-    pub(crate) fn start(&self, mode: Mode) -> Self {
-        let innermost_vertical = match mode {
-            Mode::Vertical | Mode::InternalVertical => mode,
-            _ => self.innermost_vertical,
-        };
-        List {
+/// A list that commands add to, with the values that belong to its mode.
+#[derive(Debug)]
+pub(crate) struct Level {
+    pub(crate) mode: Mode,
+    pub(crate) nodes: Nodes,
+    pub(crate) space_factor: i32,
+    pub(crate) prev_depth: Scaled,
+    pub(crate) prev_graf: i32,
+    /// The language at the start of a paragraph, and of its next character.
+    pub(crate) first_language: Language,
+    pub(crate) language: Language,
+    /// The input line at the start of the list.
+    pub(crate) line: u32,
+    /// A `\over` or a similar command waits for its denominator.
+    pub(crate) fraction: Option<Fraction>,
+    /// The index after the last `\left` or `\middle` of the list.
+    pub(crate) formula_start: usize,
+}
+
+impl Level {
+    pub(crate) fn new(mode: Mode, meter: &Meter) -> Self {
+        Level {
             mode,
-            innermost_vertical,
-            in_alignment: self.in_alignment,
-            ..Self::main()
+            nodes: Nodes::new(meter),
+            space_factor: 1000,
+            prev_depth: NO_DEPTH,
+            prev_graf: 0,
+            first_language: Language::DEFAULT,
+            language: Language::DEFAULT,
+            line: 0,
+            fraction: None,
+            formula_start: 0,
         }
-    }
-
-    /// The depth that turns off the glue between lines, `-1000pt`.
-    const NO_DEPTH: i32 = -65_536_000;
-
-    pub(crate) fn is_vertical(&self) -> bool {
-        matches!(self.mode, Mode::Vertical | Mode::InternalVertical)
-    }
-
-    pub(crate) fn is_horizontal(&self) -> bool {
-        matches!(self.mode, Mode::Horizontal | Mode::RestrictedHorizontal)
-    }
-
-    pub(crate) fn is_math(&self) -> bool {
-        matches!(self.mode, Mode::Math | Mode::DisplayMath)
     }
 
     /// Records a character whose `\sfcode` is `code`, as the TeXbook tells in
     /// chapter 12.
     pub(crate) fn add_character(&mut self, code: i32) {
         self.space_factor = match code {
-            _ if std::mem::take(&mut self.accent) => 1000,
             0 => return,
             1001.. if self.space_factor < 1000 => 1000,
             _ => code,
         };
     }
 
-    pub(crate) fn add_accent(&mut self) {
-        self.space_factor = 1000;
-        self.accent = true;
-    }
-
-    pub(crate) fn add_box(&mut self, depth: i32) {
-        self.space_factor = 1000;
-        self.prev_depth = depth;
-    }
-
-    pub(crate) fn add_rule(&mut self) {
-        self.add_box(Self::NO_DEPTH);
+    /// Changes the last atom of a formula.
+    pub(crate) fn edit_noad(&mut self, change: impl FnOnce(&mut Noad)) -> Result<(), Halt> {
+        if let Some(Node::Noad(mut noad)) = self.nodes.pop() {
+            if let Some(noad) = Held::get_mut(&mut noad) {
+                change(noad);
+            }
+            self.nodes.push(Node::Noad(noad))?;
+        }
+        Ok(())
     }
 }
 
 /// The kind of a group. The number is the value of the e-TeX command
 /// `\currentgrouptype`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GroupKind {
+pub(crate) enum GroupKind {
     /// A group with a left and a right brace.
     Simple = 1,
-    /// `\hbox`.
     HBox = 2,
-    /// `\vbox`.
+    /// An `\hbox` in a vertical list, which moves its inserts out.
+    AdjustedHBox = 3,
     VBox = 4,
-    /// `\vtop`.
     VTop = 5,
-    /// `\halign` or `\valign`.
     Align = 6,
-    /// `\noalign`.
     NoAlign = 7,
+    Output = 8,
     /// A group with braces in a formula.
     Math = 9,
-    /// One of the 3 texts of `\discretionary`.
     Discretionary = 10,
     /// `\insert` or `\vadjust`.
     Insert = 11,
-    /// `\vcenter`.
     VCenter = 12,
-    /// One of the 4 texts of `\mathchoice`.
     MathChoice = 13,
     /// `\begingroup` and `\endgroup`.
     SemiSimple = 14,
-    /// A formula between math shift characters.
     MathShift = 15,
     /// `\left` and `\right`.
     MathLeft = 16,
 }
 
-impl GroupKind {
-    pub(crate) fn has_own_list(self) -> bool {
-        !matches!(self, GroupKind::Simple | GroupKind::SemiSimple)
-    }
+/// What happens to a box when it is complete.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BoxUse {
+    /// The box goes into the current list, with this shift.
+    Append(Scaled),
+    Register {
+        register: u32,
+        global: bool,
+    },
+    ShipOut,
+    Leaders(LeaderKind),
+}
 
-    pub(crate) fn adds_box(self) -> bool {
-        self.has_own_list()
-            && !matches!(
-                self,
-                GroupKind::Insert | GroupKind::NoAlign | GroupKind::Discretionary
-            )
-    }
+/// The part of the last atom that a group in a formula gives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Part {
+    Nucleus,
+    Superscript,
+    Subscript,
+}
 
-    pub(crate) fn has_braces(self) -> bool {
-        !matches!(
-            self,
-            GroupKind::SemiSimple | GroupKind::MathShift | GroupKind::MathLeft
-        )
+impl Noad {
+    pub(crate) fn part_mut(&mut self, part: Part) -> &mut Field {
+        match part {
+            Part::Nucleus => &mut self.nucleus,
+            Part::Superscript => &mut self.sup,
+            Part::Subscript => &mut self.sub,
+        }
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BoxUse {
-    Append,
-    Register { register: u32, global: bool },
-    ShipOut,
-    Leaders,
+/// The values that the end of a group needs.
+#[derive(Debug)]
+pub(crate) enum GroupData {
+    None,
+    Box(BoxUse, BoxSpec),
+    /// The size of an alignment or of a `\vcenter`.
+    Spec(BoxSpec),
+    /// The class of an insert, or `None` for `\vadjust`.
+    Insert(Option<u8>),
+    Part(Part),
+    /// The complete parts of a `\discretionary` or of a `\mathchoice`.
+    Parts(Vec<List>),
+    /// The box of `\eqno` or `\leqno`, and `true` for `\leqno`.
+    EquationNumber(bool),
 }
 
 #[derive(Debug)]
 pub(crate) struct Group {
     pub(crate) kind: GroupKind,
-    pub(crate) outer_list: List,
     pub(crate) after_group_start: usize,
-    pub(crate) box_use: BoxUse,
-    pub(crate) more_texts: u8,
+    pub(crate) data: GroupData,
+}
+
+/// The equation number of a display.
+#[derive(Debug)]
+pub(crate) struct EquationNumber {
+    pub(crate) boxed: BoxNode,
+    pub(crate) on_left: bool,
 }

@@ -4,17 +4,111 @@
 )]
 
 use std::fmt::Write;
+use std::ops::{Add, AddAssign, Neg, Sub, SubAssign};
 
 /// A dimension in scaled points. One point has 65,536 scaled points.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub struct Scaled(pub i32);
+
+/// The sums of sizes wrap at 32 bits, as in TeX.
+impl Add for Scaled {
+    type Output = Scaled;
+
+    fn add(self, other: Scaled) -> Scaled {
+        Scaled(self.0.wrapping_add(other.0))
+    }
+}
+
+impl Sub for Scaled {
+    type Output = Scaled;
+
+    fn sub(self, other: Scaled) -> Scaled {
+        Scaled(self.0.wrapping_sub(other.0))
+    }
+}
+
+impl Neg for Scaled {
+    type Output = Scaled;
+
+    fn neg(self) -> Scaled {
+        Scaled(self.0.wrapping_neg())
+    }
+}
+
+impl AddAssign for Scaled {
+    fn add_assign(&mut self, other: Scaled) {
+        *self = *self + other;
+    }
+}
+
+impl SubAssign for Scaled {
+    fn sub_assign(&mut self, other: Scaled) {
+        *self = *self - other;
+    }
+}
+
+impl Scaled {
+    pub(crate) const ZERO: Scaled = Scaled(0);
+    pub(crate) const MAX: Scaled = Scaled(MAX_DIMEN);
+
+    pub(crate) fn half(self) -> Scaled {
+        // TeX rounds the half of an odd number up.
+        Scaled(if self.0 & 1 == 1 {
+            self.0.wrapping_add(1) / 2
+        } else {
+            self.0 / 2
+        })
+    }
+
+    pub(crate) fn times(self, count: i32) -> Scaled {
+        Scaled(self.0.wrapping_mul(count))
+    }
+
+    /// `self * numerator / denominator`, rounded toward zero.
+    pub(crate) fn ratio(self, numerator: i32, denominator: i32) -> Scaled {
+        let product = i64::from(self.0) * i64::from(numerator);
+        let quotient = product.checked_div(i64::from(denominator)).unwrap_or(0);
+        Scaled(quotient.clamp(-i64::from(i32::MAX), i64::from(i32::MAX)) as i32)
+    }
+}
+
+pub(crate) const INFINITELY_BAD: i32 = 10_000;
+
+/// The badness of a line that needs `excess` and has `available` stretch or
+/// shrink. It is approximately 100 times the cube of the ratio.
+pub(crate) fn badness(excess: Scaled, available: Scaled) -> i32 {
+    // The limits keep the products below 31 bits, and TeX documents depend on
+    // the exact result of the rounding.
+    const SMALL_EXCESS: i32 = 7_230_584;
+    const LARGE_AVAILABLE: i32 = 1_663_497;
+    const LARGEST_RATIO: i32 = 1_290;
+    let (excess, available) = (excess.0, available.0);
+    if excess == 0 {
+        return 0;
+    }
+    if available <= 0 {
+        return INFINITELY_BAD;
+    }
+    let ratio = if excess <= SMALL_EXCESS {
+        excess * 297 / available
+    } else if available >= LARGE_AVAILABLE {
+        excess / (available / 297)
+    } else {
+        excess
+    };
+    if ratio > LARGEST_RATIO {
+        return INFINITELY_BAD;
+    }
+    (ratio * ratio * ratio + (1 << 17)) >> 18
+}
 
 pub(crate) const MAX_DIMEN: i32 = (1 << 30) - 1;
 pub(crate) const UNITY: i64 = 1 << 16;
 
 /// The strength of a stretch or shrink component.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
-pub enum Order {
+#[repr(u8)]
+pub(crate) enum Order {
     /// A length in points or in math units.
     #[default]
     Normal,
@@ -28,7 +122,7 @@ pub enum Order {
 
 /// A space with its stretch and its shrink.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Glue {
+pub(crate) struct Glue {
     /// The natural width.
     pub width: Scaled,
     /// The stretch component.

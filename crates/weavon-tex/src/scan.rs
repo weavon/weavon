@@ -1,11 +1,13 @@
 use crate::engine::{Cmd, Engine, Run, Scanning};
 use crate::error::Problem;
+use crate::fonts::FontDimen;
+use crate::list::Mode;
 use crate::mouth::Encoding;
 use crate::primitives::{
-    Assign, DimenParam, IntParam, PageDimen, PageInt, Primitive, Registers, Shape,
+    Assign, BoxSize, DimenParam, PageDimen, PageInt, Primitive, Registers, Shape,
 };
 use crate::scaled::{Factor, Glue, MAX_DIMEN, Order, Scaled, fraction, within};
-use crate::store::{Glues, Kind, Lists, Scalars, Value, Var, Vars};
+use crate::store::{Glues, Kind, Lists, Scalars, Value, Var};
 use crate::token::{Cat, Token, TokenList};
 
 const POINT: Token = Token::other('.');
@@ -33,7 +35,7 @@ impl Engine<'_> {
     pub(crate) fn next_nonblank(&mut self) -> Run<Option<Token>> {
         loop {
             match self.next_expanded()? {
-                Some(token) if matches!(self.cmd(token), Cmd::Char(_, Cat::Space)) => {}
+                Some(token) if self.is_space(token) => {}
                 token => return Ok(token),
             }
         }
@@ -58,7 +60,7 @@ impl Engine<'_> {
 
     pub(crate) fn skip_space(&mut self) -> Run<()> {
         match self.next_expanded()? {
-            Some(token) if matches!(self.cmd(token), Cmd::Char(_, Cat::Space)) => Ok(()),
+            Some(token) if self.is_space(token) => Ok(()),
             token => self.back_some(token),
         }
     }
@@ -107,7 +109,10 @@ impl Engine<'_> {
             return Ok(());
         }
         self.report_token(Problem::MissingLeftBrace, token)?;
-        self.back_some(token)
+        self.back_some(token)?;
+        // The brace that is not there counts as a brace in an alignment.
+        self.align_state = self.align_state.wrapping_add(1);
+        Ok(())
     }
 
     pub(crate) fn scan_text(&mut self, expand: bool) -> Run<TokenList> {
@@ -189,21 +194,22 @@ impl Engine<'_> {
             self.back_some(next)?;
             return Ok((0, point));
         }
-        let space =
-            matches!(next, Some(token) if matches!(self.cmd(token), Cmd::Char(_, Cat::Space)));
-        if !space {
+        if !next.is_some_and(|token| self.is_space(token)) {
             self.back_some(next)?;
         }
         Ok((value as i32, point))
     }
 
     fn scan_alphabetic(&mut self) -> Run<i32> {
+        let braces = self.align_state;
         let token = self.fetch()?;
         let Some(ch) = token.and_then(|token| self.char_of(token)) else {
             self.report_token(Problem::BadCharacterConstant, token)?;
             self.back_some(token)?;
             return Ok(i32::from(b'0'));
         };
+        // A brace in a constant is not a brace of an alignment.
+        self.align_state = braces;
         self.skip_space()?;
         Ok(ch as i32)
     }
@@ -277,8 +283,7 @@ impl Engine<'_> {
                 Some(digit) if digits.len() < 17 => digits.push(digit as u8),
                 Some(_) => {}
                 None => {
-                    if !matches!(next, Some(token) if matches!(self.cmd(token), Cmd::Char(_, Cat::Space)))
-                    {
+                    if !next.is_some_and(|token| self.is_space(token)) {
                         self.back_some(next)?;
                     }
                     return Ok(fraction(&digits));
@@ -324,10 +329,10 @@ impl Engine<'_> {
             self.skip_space()?;
             return Ok((points, Order::Normal));
         }
-        let font = self.current_font();
+        let font = self.font(self.current_font() as u16);
         for (unit, size) in [
-            ("em", self.font_dimen(font, 6)),
-            ("ex", self.font_dimen(font, 5)),
+            ("em", font.text_dimen(FontDimen::Quad).0),
+            ("ex", font.text_dimen(FontDimen::XHeight).0),
             ("px", self.vars.dimen(DimenParam::PdfPxDimen)),
         ] {
             if self.keyword(unit)? {
@@ -342,20 +347,6 @@ impl Engine<'_> {
         let size = self.scan_fixed_unit(factor)?;
         self.skip_space()?;
         Ok((size, Order::Normal))
-    }
-
-    /// Returns `\mag`. The first use of a `true` unit fixes the value for the
-    /// rest of the run.
-    fn fixed_mag(&mut self) -> Run<i64> {
-        let mut mag = self.vars.int(IntParam::Mag);
-        let fixed = self.fixed_mag.unwrap_or(mag);
-        if mag != fixed || !(1..=32_768).contains(&mag) {
-            self.report(Problem::BadMagnification, mag.to_string())?;
-            mag = if mag == fixed { 1000 } else { fixed };
-            self.vars.set(IntParam::Mag.into(), Value::Int(mag), true)?;
-        }
-        self.fixed_mag = Some(mag);
-        Ok(i64::from(mag))
     }
 
     fn scan_fixed_unit(&mut self, factor: Factor) -> Run<i64> {
@@ -417,7 +408,7 @@ impl Engine<'_> {
             Kind::Dimen => Value::Dimen(self.scan_dimen()?),
             Kind::Glue => Value::Glue(self.scan_glue(false)?),
             Kind::MuGlue => Value::MuGlue(self.scan_glue(true)?),
-            Kind::Toks => self.scan_token_list()?,
+            Kind::Toks => Value::Toks(self.scan_token_list()?.0),
         })
     }
 
@@ -429,16 +420,19 @@ impl Engine<'_> {
         )
     }
 
-    fn scan_token_list(&mut self) -> Run<Value> {
+    /// Reads the value of a token list. The second value is `true` for a list
+    /// in braces, and `false` for a copy of a different list.
+    pub(crate) fn scan_token_list(&mut self) -> Run<(TokenList, bool)> {
         let token = self.next_after_filler()?;
         if let Some(cmd) = token.map(|token| self.cmd(token))
             && Self::names_token_list(cmd)
             && let Some(var) = self.scan_variable(cmd)?
+            && let Value::Toks(list) = self.vars.get(var)
         {
-            return Ok(self.vars.get(var));
+            return Ok((list, false));
         }
         self.back_some(token)?;
-        Ok(Value::Toks(self.scan_text(false)?))
+        Ok((self.scan_text(false)?, true))
     }
 
     pub(crate) fn scan_range(&mut self, max: i32, problem: Problem) -> Run<u32> {
@@ -518,8 +512,8 @@ impl Engine<'_> {
 
     pub(crate) fn is_misplaced(&self, primitive: Primitive) -> bool {
         match primitive {
-            Primitive::PageInt(PageInt::SpaceFactor) => !self.list.is_horizontal(),
-            Primitive::PageDimen(PageDimen::PrevDepth) => !self.list.is_vertical(),
+            Primitive::PageInt(PageInt::SpaceFactor) => !self.list.mode.is_horizontal(),
+            Primitive::PageDimen(PageDimen::PrevDepth) => !self.list.mode.is_vertical(),
             _ => false,
         }
     }
@@ -549,11 +543,22 @@ impl Engine<'_> {
                 self.report_token(Problem::NotAllowed, Some(token))?;
                 Value::Int(0)
             }
-            Primitive::PageInt(name) => Value::Int(*self.page_int(name)),
-            Primitive::PageDimen(name) => Value::Dimen(*self.page_dimen(name)),
+            Primitive::PageInt(name) => Value::Int(match name {
+                PageInt::SpaceFactor => self.list.space_factor,
+                PageInt::PrevGraf => self.previous_lines()?,
+                _ => self.page_ints[name as usize],
+            }),
+            Primitive::PageDimen(name) => Value::Dimen(match name {
+                PageDimen::PrevDepth => self.list.prev_depth.0,
+                _ => self.page.size(name).0,
+            }),
             Primitive::BoxSize(size) => {
                 let register = self.scan_register()?;
-                Value::Dimen(self.vars.scalar(Vars::box_size(size), register))
+                Value::Dimen(self.vars.boxed(register).map_or(0, |boxed| match size {
+                    BoxSize::Width => boxed.width.0,
+                    BoxSize::Height => boxed.height.0,
+                    BoxSize::Depth => boxed.depth.0,
+                }))
             }
             Primitive::Shape(Shape::ParShape) => {
                 Value::Int(self.shape(Shape::ParShape).items().len() as i32 / 2)
@@ -582,8 +587,9 @@ impl Engine<'_> {
                 Assign::FontDimen => {
                     let parameter = self.scan_int()?;
                     let font = self.scan_font()?;
-                    self.check_font_dimen(parameter)?;
-                    Value::Dimen(self.font_dimen(font, parameter))
+                    let index = self.font_dimen_index(parameter, font)?;
+                    let font = &self.fonts[font as usize];
+                    Value::Dimen(index.map_or(0, |index| font.dimens[index].0))
                 }
                 Assign::HyphenChar | Assign::SkewChar => {
                     let font = self.scan_font()? as usize;
@@ -597,6 +603,25 @@ impl Engine<'_> {
             },
             _ => return Ok(None),
         }))
+    }
+
+    /// The value of `\prevgraf`, which belongs to the nearest vertical list.
+    fn previous_lines(&mut self) -> Run<i32> {
+        if self.list.mode == Mode::Write {
+            return Ok(0);
+        }
+        let above = self.nearest_vertical();
+        self.charge(1 + self.nest.len() - above.unwrap_or(self.nest.len()))?;
+        Ok(above.map_or(self.list.prev_graf, |index| self.nest[index].prev_graf))
+    }
+
+    /// The index of the nearest vertical list in [`Engine::nest`]. `None` is
+    /// the current list.
+    pub(crate) fn nearest_vertical(&self) -> Option<usize> {
+        if self.list.mode.is_vertical() {
+            return None;
+        }
+        self.nest.iter().rposition(|level| level.mode.is_vertical())
     }
 
     pub(crate) fn scan_the(&mut self) -> Run<Value> {

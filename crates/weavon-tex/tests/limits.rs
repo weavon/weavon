@@ -8,6 +8,7 @@ use weavon_tex::{Config, Engine, Halt, Limit, Limits};
 
 const CATEGORIES: &str = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 ";
 
+/// A host with no files but the metrics of each font.
 #[derive(Default)]
 struct EmptyHost {
     time: Timestamp,
@@ -15,9 +16,12 @@ struct EmptyHost {
 }
 
 impl Host for EmptyHost {
-    fn read_regular_file(&mut self, _: &str, _: Option<usize>) -> io::Result<Vec<u8>> {
+    fn read_regular_file(&mut self, path: &str, _: Option<usize>) -> io::Result<Vec<u8>> {
         self.reads += 1;
-        Err(io::ErrorKind::NotFound.into())
+        match path.ends_with(".tfm") {
+            true => Ok(include_bytes!("cases/wvtext.tfm").into()),
+            false => Err(io::ErrorKind::NotFound.into()),
+        }
     }
 
     fn current_time(&mut self) -> Timestamp {
@@ -273,9 +277,9 @@ fn each_command_that_saves_a_value_obeys_the_limit() {
     };
     let paragraph = r"\hangindent=1pt \looseness=1 \hangafter=2 \parshape 1 0pt 1pt ";
     for (program, saved) in [
-        (format!("{{{boxes}}}"), 400),
-        (format!("{{{}}}", copies(r"\copy")), 400),
-        (format!("{{{}}}", copies(r"\box")), 400),
+        (format!("{{{boxes}}}"), 100),
+        (format!("{{{}}}", copies(r"\copy")), 100),
+        (format!("{{{}}}", copies(r"\box")), 100),
         (format!(r"{paragraph}{{\par}}"), 4),
         (r"\def\a{\csname\number\count1\endcsname}{\a}".to_owned(), 1),
         (r"{\chardef\x=1 }".to_owned(), 1),

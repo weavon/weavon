@@ -32,10 +32,13 @@ pub struct Limits {
     pub saved_values: usize,
     /// The largest number of open groups and of open conditionals.
     pub open_blocks: usize,
+    /// The largest number of boxes and formulas in each other.
+    pub box_nesting: usize,
     /// The largest number of control sequence names.
     pub names: usize,
     /// The largest size, in bytes, of all macros, token lists, names, open
-    /// files, fonts, registers, code tables and saved values together.
+    /// files, fonts, registers, code tables, saved values, boxes and pages
+    /// together.
     pub live_bytes: usize,
     /// The largest size, in bytes, of one input file.
     pub file_bytes: usize,
@@ -57,6 +60,7 @@ impl Default for Limits {
             pending_tokens: 4_000_000,
             saved_values: 400_000,
             open_blocks: 10_000,
+            box_nesting: 200,
             names: 600_000,
             live_bytes: 256 << 20,
             file_bytes: 32 << 20,
@@ -170,7 +174,7 @@ impl<T> MeteredVec<T> {
         }
     }
 
-    fn reserve(&mut self, len: usize) -> Result<(), Halt> {
+    pub(crate) fn reserve(&mut self, len: usize) -> Result<(), Halt> {
         let capacity = self.items.capacity();
         if len <= capacity {
             return Ok(());
@@ -191,6 +195,30 @@ impl<T> MeteredVec<T> {
 
     pub(crate) fn pop(&mut self) -> Option<T> {
         self.items.pop()
+    }
+
+    pub(crate) fn truncate(&mut self, len: usize) {
+        self.items.truncate(len);
+    }
+
+    pub(crate) fn drain(
+        &mut self,
+        range: impl std::ops::RangeBounds<usize>,
+    ) -> std::vec::Drain<'_, T> {
+        self.items.drain(range)
+    }
+
+    /// Gives back the memory of a vector that does not grow more.
+    pub(crate) fn shrink(&mut self) -> Result<(), Halt> {
+        if self.items.capacity() == self.items.len() {
+            return Ok(());
+        }
+        // The old and the new memory exist at the same time.
+        let bytes = self.items.len() * size_of::<T>();
+        let lease = self.lease.meter.lease(bytes)?;
+        self.items.shrink_to_fit();
+        self.lease = lease;
+        Ok(())
     }
 
     pub(crate) fn grow_to(&mut self, len: usize, new: impl FnMut() -> T) -> Result<(), Halt> {

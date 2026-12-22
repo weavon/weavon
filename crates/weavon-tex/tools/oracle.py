@@ -16,8 +16,10 @@ CORPUS is a folder with the sources of papers from arXiv, as `ID.tar.gz` and
 `ID.tex.gz`. A case has the text of a paper before `\\begin{document}`, with
 the definition commands of `latex.inc`.
 
-A result file has the lines of `\\say` first. Then it has one line for each
-problem, with the line number and the text of the `Problem`.
+A result file has the lines of `\\say` and the boxes of `\\showbox` first. Then
+it has one line for each problem, with the line number and the text of the
+`Problem`. Last, it has the positions of the characters, rules and specials of
+each page.
 
 Three differences stay. The engine accepts character codes above 255. For
 `\\dimen1 287in\\ifdim1pt<2pt \\fi`, `etex` does not report that the dimension
@@ -39,11 +41,16 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from dvi import pages
 from programs import Programs
 
 CASES = Path(__file__).resolve().parent.parent / "tests" / "cases"
 
 PROBLEMS = [
+    ("Improper \\halign inside", "Improper \\halign inside math"),
+    ("Misplaced alignment tab", "Misplaced alignment tab, \\cr or \\span"),
+    ("Misplaced \\cr", "Misplaced alignment tab, \\cr or \\span"),
+    ("Misplaced \\span", "Misplaced alignment tab, \\cr or \\span"),
     ("Undefined control sequence", "Undefined control sequence"),
     ("Use of ", "Use of a macro does not match its definition"),
     ("Argument of ", "Argument of a macro has an extra right brace"),
@@ -86,8 +93,8 @@ PROBLEMS = [
     ("Missing ) inserted for expression", "Missing right parenthesis in an expression"),
     ("Extra \\endgroup", "The end of a group does not match its start"),
     ("Missing \\right", "The end of a group does not match its start"),
-    ("Extra \\right", "The end of a group does not match its start"),
-    ("Extra \\middle", "The end of a group does not match its start"),
+    ("Extra \\right", "Extra \\middle or \\right"),
+    ("Extra \\middle", "Extra \\middle or \\right"),
     ("Extra \\endcsname", "The command is not allowed here"),
     ("Extra \\", "Extra \\else, \\or or \\fi"),
     ("Incomplete \\", "The input ended in a conditional"),
@@ -108,16 +115,25 @@ PROBLEMS = [
     ("Missing $ inserted", "Missing math shift character"),
     ("Display math should end with", "Missing math shift character"),
     ("own ", "\\errmessage"),
+    ("Missing # inserted", "Missing # in alignment preamble"),
+    ("Output loop", "The output routine did not ship a page many times"),
+    ("Incompatible list", "The list of a box does not agree with the current list"),
+    ("You can't \\insert", "\\insert255 is not possible"),
+    ("Math formula deleted", "Math formula deleted because of insufficient fonts"),
+    ("Ambiguous;", "Ambiguous fraction"),
 ]
 
-UNREPORTED_PROBLEMS = (
-    " ==>",
-    "Math formula deleted",
-    "Leaders not followed by proper glue",
-    "Improper discretionary list",
-    "Double superscript",
-    "Double subscript",
-)
+# These start with the text of the `Problem`.
+SAME_PROBLEMS = [
+    "Leaders not followed by proper glue", "Improper discretionary list",
+    "Illegal math \\discretionary", "Discretionary list is too long", "Infinite glue shrinkage",
+    "Improper \\hyphenation", "Bad \\patterns", "Too late for \\patterns", "Duplicate pattern",
+    "Not a letter", "Insertions can only be added to a vbox", "\\vsplit needs a \\vbox",
+    "\\box255 is not void", "Output routine did not use all of \\box255",
+    "Unbalanced output routine", "Huge page cannot be shipped out", "Only one # is allowed per tab",
+    "Interwoven alignment preambles are not allowed", "Extra alignment tab", "Missing \\cr",
+    "Double superscript", "Double subscript", "Limit controls must follow a math operator",
+]
 
 STOPS = (
     "(That makes 100 errors",
@@ -127,6 +143,27 @@ STOPS = (
 )
 
 
+def problem_text(text):
+    """The text of the `Problem` for a message of `etex`."""
+    if text.startswith("Font ") and "Bad metric" in text:
+        return "The metrics of a font are not correct"
+    if re.match(r"\\(text|script|scriptscript)font \d+ is undefined", text):
+        return "A math font family has no font"
+    same = (ours for ours in SAME_PROBLEMS if text.startswith(ours))
+    other = (ours for theirs, ours in PROBLEMS if text.startswith(theirs))
+    return next(same, None) or next(other, text)
+
+
+def page_lines(folder, name):
+    path = Path(folder, name).with_suffix(".dvi")
+    if not path.exists():
+        return []
+    metrics = lambda font: Path(folder, f"{font}.tfm").read_bytes()
+    text = "".join(pages(path.read_bytes(), metrics))
+    path.unlink()
+    return text.splitlines()
+
+
 def etex_result(folder, name):
     program = os.environ.get("WEAVON_ORACLE_ETEX")
     if not program:
@@ -134,6 +171,7 @@ def etex_result(folder, name):
     environment = dict(
         os.environ,
         TEXINPUTS=".",
+        TFMFONTS=".",
         max_print_line="100000",
         error_line="254",
         half_error_line="238",
@@ -153,8 +191,12 @@ def etex_result(folder, name):
     said, problems = [], []
     source = Path(folder, name).read_text(encoding="utf-8")
     pending = None
-    runaway = False
+    runaway = in_box = False
     for line in lines:
+        in_box = line.startswith("> \\box") or (in_box and line != "")
+        if in_box:
+            said.append(line)
+            continue
         # `etex` shows the text of a scan that did not end in the next line.
         skip, runaway = runaway, line.startswith("Runaway ")
         if skip and not line.startswith("! "):
@@ -163,9 +205,8 @@ def etex_result(folder, name):
             said.append(line)
         elif line.startswith("! "):
             text = line[2:]
-            if text.startswith(UNREPORTED_PROBLEMS):
-                continue
-            pending = next((ours for theirs, ours in PROBLEMS if text.startswith(theirs)), text)
+            if not text.startswith((" ==>", "OK")):
+                pending = problem_text(text)
         elif pending and (number := re.match(r"(l\.(\d+) |<\*> )", line)):
             problems.append(f"! {number.group(2) or 0}: {pending}")
             pending = None
@@ -178,13 +219,13 @@ def etex_result(folder, name):
     # of the file.
     if "\\scantokens" in source:
         problems = [re.sub(r"^! \w+", "!", problem) for problem in problems]
-    return said + problems
+    return said + problems + page_lines(folder, name)
 
 
 def with_copy(work):
     with tempfile.TemporaryDirectory() as folder:
         for path in CASES.iterdir():
-            if path.suffix in (".tex", ".inc"):
+            if path.suffix in (".tex", ".inc", ".tfm"):
                 shutil.copy(path, folder)
         return work(folder)
 
@@ -205,7 +246,7 @@ def record(write):
 
 def write_cases(folder, sources):
     folder.mkdir(parents=True, exist_ok=True)
-    for path in CASES.glob("*.inc"):
+    for path in [*CASES.glob("*.inc"), *CASES.glob("*.tfm")]:
         shutil.copy(path, folder)
 
     def write(name):

@@ -23,3 +23,4 @@
 ! 31: A prefix cannot apply to this command
 ! 4: The command is not allowed here
 ! 4: Undefined control sequence
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000

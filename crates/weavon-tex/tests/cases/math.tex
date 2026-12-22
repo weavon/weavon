@@ -1,0 +1,37 @@
+\input fonts.inc
+\rm
+\def\D#1{\S{\hbox{$\displaystyle#1$}}\setbox0\vbox{\copy0\hbox{$#1$}\hbox{$\scriptstyle#1$}\hbox{$\scriptscriptstyle#1$}}\shipout\box0 }
+\D{a+b=c^2_3}
+\D{{a+b\over c-d}}
+\D{\sum_{i=0}^n x_i\int_0^1 f(x)dx}
+\D{\left({a\over b}\right)^2+\left[{x\over{y\over z}}\right.}
+\D{\sqrt{x+1}+\sqrt{{a\over b}}+\sqrt{x^{2^2}}}
+\D{\hat a+\hat{f}^2+\hat{abc}_i+\hat{A}'^{3}_4}
+\D{\overline{x+y}+\underline{x+y}+\overline{x^2}}
+\D{\mathop{lim}\limits_{x\mathrel{:}y}f\mathop{x}\nolimits^2_3\mathop{ab}^c}
+\D{\vcenter{\hbox{abc}\hbox{x}}+x}
+\D{\mathchoice{a}{b}{c}{d}+\mathchoice{a+b}{b}{\mathop{c}}{d}}
+\D{-a,b;-c=-d(+)(a+)+\mathbin{+}+}
+\D{a\mskip3mu b\mkern4mu\nonscript\mskip 5mu\nonscript\mkern 3mu c\kern2pt\hskip 3pt d}
+\D{x\atop y}
+\D{x\above3pt y}
+\D{x\overwithdelims()y}
+\D{x\atopwithdelims[]y}
+\D{x\abovewithdelims(.2pt y}
+\D{\left(a\middle|b+\middle|+c\right)}
+\D{\mathord{}\mathop{}\mathbin{x}\mathinner{y}z}
+\D{x^{a^{b^{c^d}}}_{a_{b_c}}}
+\D{{x}^2{}^2{xy}_2\mathaccent"7016 x}
+\D{\hbox{a}\raise2pt\hbox{b}^2\lower3pt\hbox{c}_{x}\vrule height 40pt \left(x\right)}
+\D{\mathchar"036B\mathchar"0366\mathchar"036C AVf\mathchar"0066 \mathchar"0069 \mathchar"0066\mathchar"0066\mathchar"0069}
+\D{\delimiter"4028300 x\radical"5270 x}
+\D{\left({\hbox{\vrule height 100pt depth 80pt}}\right\}}
+\D{f_a f^a f_a^b\mathop{f}_a^b\mathchar"1352 _a^b}
+\S{\vbox{\noindent\hsize=100pt The formula $a+b=c+d+e+f+g+h+i=j-k-l-m<n<o$ breaks $x$.}}
+\S{\vbox{\mathsurround=3pt\noindent\hsize=100pt The formula $a$ breaks $x$ here and there I hope $x$ really.}}
+\D{\widehat{a}\widehat{ab}\widehat{abcdef}\mathaccent"705E A\mathaccent"705E{\sy A}}
+\D{{\mathchar"0241}\mathchar"0241\mathchar"0241 \mathaccent"705E{\mathchar"0241}^2\mathchar"0242\mathchar"0243}
+\D{\left\delimiter"228300 {\vcenter{\kern30pt}}\right\delimiter"229310 \left|{\vcenter{\kern12pt}}\right|\left[\vcenter{\kern80pt}\right]}
+\D{\sqrt{\vcenter{\kern40pt}}\sqrt{\vcenter{\kern14pt}}}
+\textfont3=\nullfont $x$ \textfont3=\ex $\mathchar"0F41$ $x^a^b_c_d a\over b\over c$ $\mathop{x}\limits\nolimits\limits_2x\limits$
+\end

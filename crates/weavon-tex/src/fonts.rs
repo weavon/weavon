@@ -4,50 +4,105 @@ use crate::budget::{Meter, MeteredVec};
 use crate::engine::{Cmd, Engine, Run};
 use crate::error::Problem;
 use crate::files::BYTES_PER_STEP;
+use crate::node::Glyph;
 use crate::primitives::{Assign, IntParam, MathFont, Primitive};
-use crate::scaled::write_scaled;
+use crate::scaled::{Glue, Scaled, write_scaled};
 use crate::store::Scalars;
+use crate::tfm::{CharInfo, FontSize, MAX_FONT_SIZE, Metrics};
 use crate::token::{Name, Token};
 
 /// The index of `\nullfont` in [`Engine::fonts`].
 pub(crate) const NULL_FONT: u32 = 0;
 
-const ASSUMED_DESIGN_SIZE: i32 = 10 << 16;
-
-/// The parameters 1 to 7 of the font `cmr10` as shares of the font size, in
-/// units of 1/2^20. A font has them until a program sets others.
-const TEXT_DIMENS: [i64; 7] = [0, 349_526, 174_763, 116_509, 451_470, 1_048_579, 116_509];
-
-const MAX_FONT_DIMEN: i32 = 8_000_000;
-
 const MAX_FAMILY: i32 = 15;
 
 const MAX_FONTS: usize = 10_000;
 
+const TEN_POINTS: Scaled = Scaled(10 << 16);
+
+/// The parameters of a text font, from the TeXbook, appendix F.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FontDimen {
+    Slant = 1,
+    Space,
+    SpaceStretch,
+    SpaceShrink,
+    XHeight,
+    Quad,
+    ExtraSpace,
+}
+
+/// A font that the characters of a [`Page`](crate::Page) use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FontInfo<'a> {
+    /// The name of the font metrics file without its extension.
+    pub name: &'a str,
+    /// The size at which the program uses the font.
+    pub size: Scaled,
+    /// The size for which the font is made.
+    pub design_size: Scaled,
+}
+
 #[derive(Debug)]
 pub(crate) struct Font {
-    name: Box<str>,
-    size: i32,
+    pub(crate) name: Box<str>,
     pub(crate) identifier: Token,
     pub(crate) hyphen_char: i32,
     pub(crate) skew_char: i32,
-    dimens: MeteredVec<i32>,
+    pub(crate) dimens: MeteredVec<Scaled>,
+    pub(crate) metrics: Metrics,
 }
 
 impl Font {
-    pub(crate) fn null(meter: &Meter) -> Font {
-        Font {
+    pub(crate) fn null(meter: &Meter) -> Run<Font> {
+        let mut dimens = MeteredVec::new(meter);
+        dimens.grow_to(7, || Scaled::ZERO)?;
+        Ok(Font {
             name: "nullfont".into(),
-            size: 0,
             identifier: Token::name(Name::INACCESSIBLE),
             hyphen_char: i32::from(b'-'),
             skew_char: -1,
-            dimens: MeteredVec::new(meter),
+            dimens,
+            metrics: Metrics::empty(meter),
+        })
+    }
+
+    pub(crate) fn dimen(&self, parameter: usize) -> Scaled {
+        let size = self.dimens.get(parameter.wrapping_sub(1));
+        size.copied().unwrap_or_default()
+    }
+
+    pub(crate) fn text_dimen(&self, parameter: FontDimen) -> Scaled {
+        self.dimen(parameter as usize)
+    }
+
+    /// The glue of a space, from the TeXbook, chapter 12.
+    pub(crate) fn space(&self) -> Glue {
+        Glue {
+            width: self.text_dimen(FontDimen::Space),
+            stretch: self.text_dimen(FontDimen::SpaceStretch),
+            shrink: self.text_dimen(FontDimen::SpaceShrink),
+            ..Glue::default()
         }
     }
 }
 
+/// The index of the font of a family in [`Scalars::MathFont`].
+pub(crate) fn family_index(size: MathFont, family: u32) -> u32 {
+    size as u32 * (MAX_FAMILY as u32 + 1) + family
+}
+
 impl Engine<'_> {
+    /// The font with the number of an [`Item::Glyph`](crate::Item::Glyph).
+    pub fn font_info(&self, font: u16) -> Option<FontInfo<'_>> {
+        let font = self.fonts.get(usize::from(font))?;
+        Some(FontInfo {
+            name: &font.name,
+            size: font.metrics.size,
+            design_size: font.metrics.design_size,
+        })
+    }
+
     pub(crate) fn current_font(&self) -> u32 {
         self.vars.scalar(Scalars::CurrentFont, 0) as u32
     }
@@ -55,9 +110,9 @@ impl Engine<'_> {
     pub(crate) fn write_font_name(&self, out: &mut impl Write, font: u32) -> fmt::Result {
         let font = &self.fonts[font as usize];
         out.write_str(&font.name)?;
-        if font.size != ASSUMED_DESIGN_SIZE && font.size != 0 {
+        if font.metrics.size != font.metrics.design_size {
             let mut size = " at ".to_owned();
-            write_scaled(&mut size, font.size, "pt");
+            write_scaled(&mut size, font.metrics.size.0, "pt");
             out.write_str(&size)?;
         }
         Ok(())
@@ -83,41 +138,44 @@ impl Engine<'_> {
 
     pub(crate) fn scan_family(&mut self, size: MathFont) -> Run<u32> {
         let family = self.scan_range(MAX_FAMILY, Problem::BadCode)?;
-        Ok(size as u32 * (MAX_FAMILY as u32 + 1) + family)
+        Ok(family_index(size, family))
     }
 
-    pub(crate) fn font_dimen(&self, font: u32, parameter: i32) -> i32 {
-        usize::try_from(parameter)
-            .ok()
-            .and_then(|number| self.fonts[font as usize].dimens.get(number.checked_sub(1)?))
-            .copied()
-            .unwrap_or(0)
+    pub(crate) fn font(&self, font: u16) -> &Font {
+        &self.fonts[usize::from(font)]
     }
 
-    pub(crate) fn check_font_dimen(&mut self, parameter: i32) -> Run<bool> {
-        let valid = (1..=MAX_FONT_DIMEN).contains(&parameter);
-        if !valid {
+    pub(crate) fn char_info(&self, glyph: Glyph) -> CharInfo {
+        let info = self.font(glyph.font).metrics.char(glyph.code);
+        info.unwrap_or(CharInfo::NONE)
+    }
+
+    /// Finds the index of a parameter. As in TeX, only the font that loaded
+    /// last can get more parameters.
+    pub(crate) fn font_dimen_index(&mut self, parameter: i32, font: u32) -> Run<Option<usize>> {
+        let font = font as usize;
+        let known = self.fonts[font].dimens.len();
+        let count = usize::try_from(parameter).unwrap_or(0);
+        if count == 0 || count > known && font + 1 < self.fonts.len() {
             self.report(Problem::BadCode, parameter.to_string())?;
+            return Ok(None);
         }
-        Ok(valid)
+        if count > known {
+            self.charge(count - known)?;
+            self.fonts[font].dimens.grow_to(count, || Scaled::ZERO)?;
+        }
+        Ok(Some(count - 1))
     }
 
     pub(crate) fn assign_font_dimen(&mut self) -> Run<()> {
         let parameter = self.scan_int()?;
         let font = self.scan_font()?;
-        let valid = self.check_font_dimen(parameter)?;
+        let index = self.font_dimen_index(parameter, font)?;
         self.skip_equals()?;
         let size = self.scan_dimen()?;
-        if !valid {
-            return Ok(());
+        if let Some(index) = index {
+            self.fonts[font as usize].dimens[index] = Scaled(size);
         }
-        let count = parameter as usize;
-        let known = self.fonts[font as usize].dimens.len();
-        if known < count {
-            self.charge(count - known)?;
-            self.fonts[font as usize].dimens.grow_to(count, || 0)?;
-        }
-        self.fonts[font as usize].dimens[count - 1] = size;
         Ok(())
     }
 
@@ -147,49 +205,80 @@ impl Engine<'_> {
         self.skip_equals()?;
         let file = self.scan_file_name()?;
         let size = if self.keyword("at")? {
-            let size = self.scan_dimen()?;
-            if size <= 0 {
-                self.report(Problem::BadCode, "font size")?;
-                ASSUMED_DESIGN_SIZE
-            } else {
+            let size = Scaled(self.scan_dimen()?);
+            FontSize::At(if (1..MAX_FONT_SIZE).contains(&size.0) {
                 size
-            }
+            } else {
+                self.report(Problem::BadCode, "font size")?;
+                TEN_POINTS
+            })
         } else if self.keyword("scaled")? {
-            let scale = self.scan_range(32_768, Problem::BadCode)?;
-            (i64::from(ASSUMED_DESIGN_SIZE) * i64::from(scale) / 1000) as i32
+            let scale = self.scan_int()?;
+            FontSize::Scaled(if (1..=32_768).contains(&scale) {
+                scale
+            } else {
+                self.report(Problem::BadMagnification, scale.to_string())?;
+                1000
+            })
         } else {
-            ASSUMED_DESIGN_SIZE
+            FontSize::Scaled(1000)
         };
-        if file.is_empty() {
-            return self.report(Problem::FileNotFound, "font");
-        }
         self.charge(self.fonts.len() * (1 + file.len() / BYTES_PER_STEP))?;
-        let known = self
-            .fonts
-            .iter()
-            .position(|font| *font.name == *file && font.size == size);
+        let known = self.fonts.iter().skip(1).position(|font| {
+            *font.name == *file
+                && font.metrics.size
+                    == match size {
+                        FontSize::At(size) => size,
+                        FontSize::Scaled(scale) => font.metrics.design_size.ratio(scale, 1000),
+                    }
+        });
         let font = match known {
-            Some(font) => font,
-            None if self.fonts.len() >= MAX_FONTS => {
-                return self.report(Problem::NotAllowed, "font");
-            }
-            None => {
-                self.meter.keep(file.len())?;
-                let mut dimens = MeteredVec::new(&self.meter);
-                for share in TEXT_DIMENS {
-                    dimens.push(((i64::from(size) * share) >> 20) as i32)?;
-                }
-                self.fonts.push(Font {
-                    name: file.into(),
-                    size,
-                    identifier: Token::name(name),
-                    hyphen_char: self.vars.int(IntParam::DefaultHyphenChar),
-                    skew_char: self.vars.int(IntParam::DefaultSkewChar),
-                    dimens,
-                })?;
-                self.fonts.len() - 1
-            }
+            Some(font) => font + 1,
+            None => self.load_font(&file, size)?,
         };
+        self.fonts[font].identifier = Token::name(name);
         self.define(name, Cmd::Font(font as u32), global)
+    }
+
+    /// Reads the metrics of a font. A font that the engine cannot read is
+    /// `\nullfont`.
+    fn load_font(&mut self, file: &str, size: FontSize) -> Run<usize> {
+        if self.fonts.len() >= MAX_FONTS {
+            self.report(Problem::NotAllowed, "font")?;
+            return Ok(NULL_FONT as usize);
+        }
+        let Some(bytes) = self.read_host_file(&format!("{file}.tfm"))? else {
+            self.report(Problem::FileNotFound, file)?;
+            return Ok(NULL_FONT as usize);
+        };
+        self.charge(bytes.len() / size_of::<Scaled>())?;
+        let Some((metrics, dimens)) = Metrics::read(&bytes, size, &self.meter)? else {
+            self.report(Problem::BadFont, file)?;
+            return Ok(NULL_FONT as usize);
+        };
+        self.meter.keep(file.len())?;
+        self.fonts.push(Font {
+            name: file.into(),
+            identifier: Token::name(Name::INACCESSIBLE),
+            hyphen_char: self.vars.int(IntParam::DefaultHyphenChar),
+            skew_char: self.vars.int(IntParam::DefaultSkewChar),
+            dimens,
+            metrics,
+        })?;
+        Ok(self.fonts.len() - 1)
+    }
+
+    pub(crate) fn report_missing_char(&mut self, font: u16, code: u32) -> Run<()> {
+        if self.vars.int(IntParam::TracingLostChars) <= 0 {
+            return Ok(());
+        }
+        let mut text = self.empty_output();
+        self.write_paid(&mut text, |engine, out| {
+            let ch = char::from_u32(code).unwrap_or('\0');
+            write!(out, "Missing character: There is no {ch} in font ")?;
+            out.write_str(&engine.font(font).name)?;
+            out.write_char('!')
+        })?;
+        self.add_message(text.into_string())
     }
 }

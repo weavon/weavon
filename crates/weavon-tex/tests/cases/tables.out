@@ -1,0 +1,596 @@
+> \box0=
+\vbox(37.64989+0.0)x100.0
+.\hbox(4.3055+0.0)x100.0, glue set 48.02086fil
+..\glue(\tabskip) 0.0
+..\hbox(4.3055+0.0)x16.53395, glue set 9.86696fil
+...\rm a
+...\glue 0.0 plus 1.0fil
+..\glue(\tabskip) 5.0 plus 1.0fil
+..\hbox(4.3055+0.0)x20.44519, glue set 8.4726fil
+...\glue 0.0 plus 1.0fil
+...\rm ^^E (ligature |b)
+...\glue 0.0 plus 1.0fil
+..\glue(\tabskip) 3.0
+..\hbox(4.3055+0.0)x4.0
+...\rule(*+*)x4.0
+..\glue(\tabskip) 3.0
+.\rule(0.4+0.0)x100.0
+.\glue 2.0
+.\hbox(6.9444+0.0)x100.0, glue set 48.02086fil
+..\glue(\tabskip) 0.0
+..\hbox(6.9444+0.0)x16.53395
+...\kern0.7
+...\rm c
+...\rm c
+...\rm c
+...\glue 0.0 plus 1.0fil
+..\glue(\tabskip) 5.0 plus 1.0fil
+..\hbox(6.9444+0.0)x20.44519
+...\glue 0.0 plus 1.0fil
+...\rm ^^D (ligature |d)
+...\rm d
+...\rm d
+...\glue 0.0 plus 1.0fil
+..\glue(\tabskip) 3.0
+.\glue(\baselineskip) 5.0556
+.\hbox(6.9444+0.0)x100.0, glue set 48.02086fil
+..\glue(\tabskip) 0.0
+..\hbox(6.9444+0.0)x16.53395, glue set 26.75914fil
+...\rm e
+...\glue 0.0 plus 1.0fil
+...\glue 0.0 plus 1.0fil
+...\rm f
+...\glue 0.0 plus 1.0fil
+..\glue(\tabskip) 5.0 plus 1.0fil
+..\hbox(0.0+0.0)x20.44519
+..\glue(\tabskip) 3.0
+..\hbox(6.9444+0.0)x4.0
+...\rm x
+..\glue(\tabskip) 3.0
+.\glue(\baselineskip) 7.6945
+.\hbox(4.3055+0.0)x100.0, glue set 48.02086fil
+..\glue(\tabskip) 0.0
+..\hbox(4.3055+0.0)x16.53395, glue set 9.86696fil
+...\rm a
+...\glue 0.0 plus 1.0fil
+..\glue(\tabskip) 5.0 plus 1.0fil
+..\hbox(4.3055+0.0)x20.44519
+..\glue(\tabskip) 3.0
+..\hbox(0.0+0.0)x4.0
+..\glue(\tabskip) 3.0
+> \box0=
+\vbox(54.2499+0.0)x86.0916
+.\hbox(4.3055+0.0)x86.0916, glue set 10.0fil
+..\glue(\tabskip) 0.0
+..\hbox(4.3055+0.0)x6.66699
+...\rm a
+...\glue 0.0 plus 1.0fil
+..\glue(\tabskip) 5.0 plus 1.0fil minus 3.0
+..\hbox(4.3055+0.0)x52.44662, glue set 24.47331fil
+...\glue 0.0 plus 1.0fil
+...\rm ^^E (ligature |b)
+...\glue 0.0 plus 1.0fil
+..\glue(\tabskip) 3.0
+..\hbox(4.3055+0.0)x5.97798
+...\kern0.7
+...\rm c
+..\glue(\tabskip) 3.0
+.\glue(\baselineskip) 5.0556
+.\hbox(6.9444+0.0)x86.0916, glue set 10.0fil
+..\glue(\tabskip) 0.0
+..\hbox(6.9444+0.0)x6.66699
+...\rm a
+...\rm b
+...\rm c
+...\rm ^^D (ligature |d)
+..\glue(\tabskip) 5.0 plus 1.0fil minus 3.0
+..\hbox(0.0+0.0)x52.44662
+..\glue(\tabskip) 3.0
+..\hbox(0.0+0.0)x5.97798
+..\glue(\tabskip) 3.0
+.\glue(\baselineskip) 5.0556
+.\hbox(6.9444+1.9444)x86.0916, glue set 10.0fil
+..\glue(\tabskip) 0.0
+..\hbox(6.9444+1.9444)x6.66699, glue set 3.33333fil
+...\rm l
+...\rm o
+...\rm n
+...\rm g
+...\glue 3.3333 plus 1.6666 minus 1.11108
+...\rm t
+...\rm e
+...\rm x
+...\rm t
+...\kern0.29999
+...\glue 0.0 plus 1.0fil
+...\glue 0.0 plus 1.0fil
+...\rm i
+...\rm ^^F (ligature s|)
+...\glue 0.0 plus 1.0fil
+..\glue(\tabskip) 5.0 plus 1.0fil minus 3.0
+..\hbox(0.0+0.0)x52.44662
+..\glue(\tabskip) 3.0
+.\glue(\baselineskip) 5.7501
+.\hbox(4.3055+0.0)x86.0916, glue set 10.0fil
+..\glue(\tabskip) 0.0
+..\hbox(4.3055+0.0)x6.66699, glue set 2.778fil
+...\rm x
+...\glue 0.0 plus 1.0fil
+..\glue(\tabskip) 5.0 plus 1.0fil minus 3.0
+.\glue(\baselineskip) 7.6945
+.\hbox(4.3055+1.9444)x86.0916, glue set 10.0fil
+..\glue(\tabskip) 0.0
+..\hbox(4.3055+1.9444)x6.66699
+...\rm x
+...\rm y
+...\rm z
+..\glue(\tabskip) 5.0 plus 1.0fil minus 3.0
+..\hbox(0.0+0.0)x52.44662
+..\glue(\tabskip) 3.0
+..\hbox(0.0+0.0)x5.97798
+..\glue(\tabskip) 3.0
+> \box0=
+\vbox(16.3055+0.0)x32.14514
+.\hbox(4.3055+0.0)x32.14514
+..\glue(\tabskip) 0.0
+..\hbox(4.3055+0.0)x6.66699
+...\rm a
+...\glue 0.0 plus 1.0fil
+..\glue(\tabskip) 0.0
+..\hbox(4.3055+0.0)x13.50017, glue set 10.00017fil
+...\rm ^^E (ligature |b)
+...\glue 0.0 plus 1.0fil
+..\glue(\tabskip) 0.0
+..\hbox(4.3055+0.0)x5.97798
+...\kern0.7
+...\rm c
+...\glue 0.0 plus 1.0fil
+..\glue(\tabskip) 0.0
+..\hbox(4.3055+0.0)x6.0
+...\rm ^^D (ligature |d)
+...\glue 0.0 plus 1.0fil
+..\glue(\tabskip) 0.0
+.\glue(\baselineskip) 5.0556
+.\hbox(6.9444+0.0)x32.14514
+..\glue(\tabskip) 0.0
+..\hbox(6.9444+0.0)x6.66699
+...\rm a
+...\glue 0.0 plus 1.0fil
+..\glue(\tabskip) 0.0
+..\hbox(6.9444+0.0)x13.50017
+...\rm ^^E (ligature |b)
+...\rm b
+...\rm b
+...\rm b
+...\glue 0.0 plus 1.0fil
+..\glue(\tabskip) 0.0
+> \box0=
+\vbox(18.9444+0.0)x50.61252
+.\hbox(6.9444+0.0)x50.61252
+..\glue(\tabskip) 0.0
+..\hbox(6.9444+0.0)x6.66699
+...\rm a
+...\glue 0.0 plus 1.0fil
+..\glue(\tabskip) 0.0
+..\hbox(6.9444+0.0)x13.50017, glue set 10.00017fil
+...\glue 0.0 plus 1.0fil
+...\rm ^^E (ligature |b)
+..\glue(\tabskip) 0.0
+..\hbox(6.9444+0.0)x10.00038
+...\rm :
+...\rm c
+..\glue(\tabskip) 0.0
+..\hbox(6.9444+0.0)x6.0
+...\glue 0.0 plus 1.0fil
+...\rm ^^D (ligature |d)
+..\glue(\tabskip) 0.0
+..\hbox(6.9444+0.0)x8.61139
+...\rm :
+...\rm e
+..\glue(\tabskip) 0.0
+..\hbox(6.9444+0.0)x5.83359
+...\glue 0.0 plus 1.0fil
+...\rm f
+..\glue(\tabskip) 0.0
+.\glue(\baselineskip) 5.0556
+.\hbox(6.9444+0.0)x50.61252
+..\glue(\tabskip) 0.0
+..\hbox(6.9444+0.0)x6.66699
+...\rm a
+...\glue 0.0 plus 1.0fil
+..\glue(\tabskip) 0.0
+..\hbox(6.9444+0.0)x13.50017
+...\glue 0.0 plus 1.0fil
+...\rm ^^E (ligature |b)
+...\rm b
+...\rm b
+...\rm b
+..\glue(\tabskip) 0.0
+> \box0=
+\hbox(23.2499+0.0)x30.51218
+.\vbox(23.2499+0.0)x6.66699
+..\glue(\tabskip) 0.0
+..\vbox(16.3055+0.0)x6.66699
+...\hbox(4.3055+0.0)x6.66699
+....\rm a
+..\glue(\tabskip) 0.0
+..\vbox(6.9444+0.0)x6.66699, glue set 2.6389fil
+...\glue 0.0 plus 1.0fil
+...\hbox(4.3055+0.0)x3.5
+....\rm ^^E (ligature |b)
+..\glue(\tabskip) 0.0
+.\vbox(23.2499+0.0)x20.44519
+..\glue(\tabskip) 0.0
+..\vbox(16.3055+0.0)x20.44519
+...\hbox(4.3055+0.0)x16.53395
+....\kern0.7
+....\rm c
+....\rm c
+....\rm c
+...\glue(\baselineskip) 7.6945
+...\hbox(4.3055+0.0)x5.97798
+....\kern0.7
+....\rm c
+..\glue(\tabskip) 0.0
+..\vbox(6.9444+0.0)x20.44519
+...\glue 0.0 plus 1.0fil
+...\hbox(6.9444+0.0)x20.44519
+....\rm ^^D (ligature |d)
+....\rm d
+....\rm d
+..\glue(\tabskip) 0.0
+.\rule(23.2499+0.0)x0.4
+.\vbox(23.2499+0.0)x3.0
+..\glue(\tabskip) 0.0
+..\vbox(16.3055+0.0)x3.0
+...\rule(0.4+0.0)x3.0
+..\glue(\tabskip) 0.0
+> \box0=
+\hbox(50.0+0.0)x240.44519
+.\vbox(50.0+0.0)x20.0, glue set 10.37506fil
+..\glue(\tabskip) 0.0
+..\vbox(16.3055+0.0)x20.0
+...\hbox(4.3055+0.0)x20.0, glue set - 1.0
+....\rm a
+....\rm a
+....\glue 3.3333 plus 1.6666 minus 1.11108
+....\rm a
+....\rm a
+....\glue(\rightskip) 0.0
+...\penalty 301
+...\glue(\baselineskip) 7.6945
+...\hbox(4.3055+0.0)x20.0, glue set 6.66602fil
+....\rm a
+....\rm a
+....\penalty 10000
+....\glue(\parfillskip) 0.0 plus 1.0fil
+....\glue(\rightskip) 0.0
+...\glue 0.0 plus 1.0fil
+..\glue(\tabskip) 3.0 plus 1.0fil
+..\vbox(6.9444+0.0)x20.0, glue set 2.6389fil
+...\glue 0.0 plus 1.0fil
+...\hbox(4.3055+0.0)x3.5
+....\rm ^^E (ligature |b)
+..\glue(\tabskip) 3.0 plus 1.0fil
+.\vbox(50.0+0.0)x20.44519, glue set 10.37506fil
+..\glue(\tabskip) 0.0
+..\vbox(16.3055+0.0)x20.44519
+...\hbox(4.3055+0.0)x16.53395
+....\kern0.7
+....\rm c
+....\rm c
+....\rm c
+...\glue(\baselineskip) 7.6945
+...\hbox(4.3055+0.0)x5.97798
+....\kern0.7
+....\rm c
+...\glue 0.0 plus 1.0fil
+..\glue(\tabskip) 3.0 plus 1.0fil
+..\vbox(6.9444+0.0)x20.44519
+...\glue 0.0 plus 1.0fil
+...\hbox(6.9444+0.0)x20.44519
+....\rm ^^D (ligature |d)
+....\rm d
+....\rm d
+..\glue(\tabskip) 3.0 plus 1.0fil
+.\vbox(50.0+0.0)x200.0, glue set 10.37506fil
+..\glue(\tabskip) 0.0
+..\vbox(16.3055+0.0)x200.0
+...\hbox(4.3055+0.0)x200.0, glue set 173.33301fil
+....\hbox(0.0+0.0)x20.0
+....\rm a
+....\penalty 10000
+....\glue(\parfillskip) 0.0 plus 1.0fil
+....\glue(\rightskip) 0.0
+...\glue(\parskip) 0.0
+...\glue(\baselineskip) 7.6945
+...\hbox(4.3055+0.0)x200.0, glue set 176.5fil
+....\hbox(0.0+0.0)x20.0
+....\rm ^^E (ligature |b)
+....\penalty 10000
+....\glue(\parfillskip) 0.0 plus 1.0fil
+....\glue(\rightskip) 0.0
+..\glue(\tabskip) 3.0 plus 1.0fil
+..\vbox(6.9444+0.0)x0.0
+..\glue(\tabskip) 3.0 plus 1.0fil
+> \box0=
+\vbox(24.58322+0.0)x28.64546
+.\kern 1.0
+.\hbox(7.63882+0.8333)x28.64546
+..\glue(\tabskip) 0.0
+..\hbox(7.63882+0.8333)x22.66748
+...\mathon
+...\mi a
+...\glue(\medmuskip) 2.22223 plus 1.11111 minus 2.22223
+...\rm +
+...\glue(\medmuskip) 2.22223 plus 1.11111 minus 2.22223
+...\mi b
+...\mathoff
+..\glue(\tabskip) 0.0
+..\hbox(7.63882+0.8333)x5.97798
+...\hbox(4.3055+0.0)x5.97798
+....\kern0.7
+....\rm c
+..\glue(\tabskip) 0.0
+.\kern 1.0
+.\penalty 3
+.\glue(\baselineskip) 6.43066
+.\hbox(4.73604+1.9444)x28.64546
+..\glue(\tabskip) 0.0
+..\hbox(4.73604+1.9444)x22.66748
+...\mathon
+...\mi x
+...\mathoff
+..\glue(\tabskip) 0.0
+..\hbox(4.73604+1.9444)x5.97798
+...\hbox(4.3055+1.9444)x5.83359
+....\rm y
+..\glue(\tabskip) 0.0
+.\kern 1.0
+> \box0=
+\vbox(16.3055+0.0)x10.16699
+.\hbox(4.3055+0.0)x10.16699
+..\glue(\tabskip) 0.0
+..\hbox(4.3055+0.0)x6.66699
+...\rm a
+..\glue(\tabskip) 0.0
+..\hbox(4.3055+0.0)x3.5
+...\rm ^^E (ligature |b)
+..\glue(\tabskip) 0.0
+.\glue(\baselineskip) 7.6945
+.\hbox(4.3055+0.0)x10.16699
+..\glue(\tabskip) 0.0
+..\hbox(4.3055+0.0)x6.66699
+...\kern0.7
+...\rm c
+..\glue(\tabskip) 0.0
+> \box0=
+\vbox(16.3055+0.0)x10.16699
+.\hbox(4.3055+0.0)x10.16699
+..\glue(\tabskip) 0.0
+..\hbox(4.3055+0.0)x6.66699
+...\rm a
+..\glue(\tabskip) 0.0
+..\hbox(4.3055+0.0)x3.5
+...\rm ^^E (ligature |b)
+..\glue(\tabskip) 0.0
+.\glue(\baselineskip) 7.6945
+.\hbox(4.3055+0.0)x10.16699
+..\glue(\tabskip) 0.0
+..\hbox(4.3055+0.0)x6.66699
+...\kern0.7
+...\rm c
+..\glue(\tabskip) 0.0
+> \box0=
+\vbox(34.3055+0.0)x6.66699
+.\hbox(4.3055+0.0)x6.66699
+..\glue(\tabskip) 0.0
+..\hbox(4.3055+0.0)x6.66699
+...\rm a
+..\glue(\tabskip) 0.0
+.\mark{x}
+.\kern 3.0
+.\glue(\baselineskip) 7.6945
+.\hbox(4.3055+0.0)x6.66699
+..\glue(\tabskip) 0.0
+..\hbox(4.3055+0.0)x6.66699
+...\rm ^^E (ligature |b)
+..\glue(\tabskip) 0.0
+.\kern 3.0
+.\glue(\baselineskip) 7.6945
+.\hbox(4.3055+0.0)x5.97798
+..\kern0.7
+..\rm c
+> \box0=
+\vbox(32.0+0.0)x6.66699
+.\hbox(8.0+3.0)x4.68898
+..\glue(\tabskip) 0.0
+..\hbox(8.0+3.0)x0.4
+...\rule(5.0+*)x0.4
+..\glue(\tabskip) 0.0
+..\hbox(8.0+3.0)x4.28899
+...\rule(8.0+3.0)x0.0
+...\rm x
+...\glue 0.0 plus 1.0fil
+...\rule(*+*)x0.4
+..\glue(\tabskip) 0.0
+.\glue(\baselineskip) 1.0
+.\hbox(8.0+3.0)x4.68898
+..\glue(\tabskip) 0.0
+..\hbox(8.0+3.0)x0.4
+...\rule(7.0+2.0)x0.4
+..\glue(\tabskip) 0.0
+..\hbox(8.0+3.0)x4.28899, glue set 3.88899fil
+...\rule(8.0+3.0)x0.0
+...\glue 0.0 plus 1.0fil
+...\rule(*+*)x0.4
+..\glue(\tabskip) 0.0
+.\glue(\baselineskip) 4.6945
+.\hbox(4.3055+0.0)x6.66699
+..\glue(\tabskip) 0.0
+..\hbox(4.3055+0.0)x6.66699
+...\rm a
+..\glue(\tabskip) 0.0
+> \box0=
+\vbox(40.3055+0.0)x13.33398
+.\hbox(4.3055+0.0)x13.33398
+..\glue(\tabskip) 0.0
+..\hbox(4.3055+0.0)x6.66699
+...\rm a
+..\glue(\tabskip) 0.0
+..\hbox(4.3055+0.0)x6.66699
+...\rm ^^E (ligature |b)
+..\glue(\tabskip) 0.0
+.\glue(\baselineskip) 7.6945
+.\hbox(4.3055+0.0)x13.33398
+..\glue(\tabskip) 0.0
+..\hbox(4.3055+0.0)x6.66699
+...\rm a
+..\glue(\tabskip) 0.0
+..\hbox(4.3055+0.0)x6.66699
+...\rm ^^E (ligature |b)
+..\glue(\tabskip) 0.0
+.\glue(\baselineskip) 7.6945
+.\hbox(4.3055+0.0)x13.33398
+..\glue(\tabskip) 0.0
+..\hbox(4.3055+0.0)x6.66699
+...\kern0.7
+...\rm c
+..\glue(\tabskip) 0.0
+..\hbox(4.3055+0.0)x6.66699
+...\rm a
+..\glue(\tabskip) 0.0
+.\glue(\baselineskip) 7.6945
+.\hbox(4.3055+0.0)x13.33398
+..\glue(\tabskip) 0.0
+..\hbox(4.3055+0.0)x6.66699
+...\rm ^^E (ligature |b)
+..\glue(\tabskip) 0.0
+> \box0=
+\vbox(28.3055+0.0)x200.0
+.\hbox(4.3055+0.0)x11.97798
+..\glue(\tabskip) 0.0
+..\hbox(4.3055+0.0)x11.97798
+...\rm a
+..\glue(\tabskip) 0.0
+.\glue(\parskip) 0.0
+.\glue(\baselineskip) 7.6945
+.\hbox(4.3055+0.0)x200.0, glue set 176.5fil
+..\hbox(0.0+0.0)x20.0
+..\rm ^^E (ligature |b)
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 7.6945
+.\hbox(4.3055+0.0)x11.97798
+..\glue(\tabskip) 0.0
+..\hbox(4.3055+0.0)x11.97798
+...\kern0.7
+...\rm c
+...\rm ^^D (ligature |d)
+..\glue(\tabskip) 0.0
+> \box0=
+\vbox(8.611+0.0)x10.0
+.\hbox(4.3055+0.0)x10.0
+..\glue(\tabskip) 0.0
+..\hbox(4.3055+0.0)x10.0
+...\hbox(4.3055+0.0)x10.0, glue set 3.33301fil
+....\glue 0.0 plus 1.0fil
+....\rm a
+..\glue(\tabskip) 0.0
+.\glue(\lineskip) 0.0
+.\hbox(4.3055+0.0)x10.0
+..\glue(\tabskip) 0.0
+..\hbox(4.3055+0.0)x10.0, glue set 3.25fil
+...\glue 0.0 plus 1.0fil
+...\rm ^^E (ligature |b)
+...\glue 0.0 plus 1.0fil
+..\glue(\tabskip) 0.0
+> \box0=
+\vbox(40.3055+0.0)x6.66699
+.\hbox(4.3055+0.0)x3.88899
+..\rm x
+.\glue(\baselineskip) 7.6945
+.\hbox(4.3055+0.0)x6.66699
+..\glue(\tabskip) 0.0
+..\hbox(4.3055+0.0)x6.66699
+...\rm a
+..\glue(\tabskip) 0.0
+.\glue(\baselineskip) 7.6945
+.\hbox(4.3055+0.0)x6.66699
+..\glue(\tabskip) 0.0
+..\hbox(4.3055+0.0)x6.66699
+...\rm ^^E (ligature |b)
+..\glue(\tabskip) 0.0
+.\glue(\baselineskip) 7.6945
+.\hbox(4.3055+0.0)x3.88899
+..\rm x
+> \box0=
+\vbox(52.3055+0.0)x200.0
+.\hbox(4.3055+0.0)x3.88899
+..\rm x
+.\glue(\parskip) 0.0
+.\glue(\baselineskip) 5.0556
+.\hbox(6.9444+0.0)x200.0, glue set 178.58804fil
+..\rm t
+..\rm e
+..\rm x
+..\rm t
+..\kern0.29999
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 7.6945
+.\hbox(4.3055+0.0)x6.66699
+..\glue(\tabskip) 0.0
+..\hbox(4.3055+0.0)x6.66699
+...\rm a
+..\glue(\tabskip) 0.0
+.\glue(\baselineskip) 7.6945
+.\hbox(4.3055+0.0)x6.66699
+..\glue(\tabskip) 0.0
+..\hbox(4.3055+0.0)x6.66699
+...\rm ^^E (ligature |b)
+..\glue(\tabskip) 0.0
+.\glue(\baselineskip) 7.6945
+.\hbox(4.3055+0.0)x3.88899
+..\rm x
+> \box0=
+\hbox(4.3055+0.0)x410.55598
+.\rm a
+.\vbox(4.3055+0.0)x200.0
+..\glue(\tabskip) 0.0
+..\vbox(4.3055+0.0)x200.0
+...\hbox(4.3055+0.0)x200.0, glue set 173.33301fil
+....\hbox(0.0+0.0)x20.0
+....\rm a
+....\penalty 10000
+....\glue(\parfillskip) 0.0 plus 1.0fil
+....\glue(\rightskip) 0.0
+..\glue(\tabskip) 0.0
+.\vbox(4.3055+0.0)x200.0
+..\glue(\tabskip) 0.0
+..\vbox(4.3055+0.0)x200.0
+...\hbox(4.3055+0.0)x200.0, glue set 176.5fil
+....\hbox(0.0+0.0)x20.0
+....\rm ^^E (ligature |b)
+....\penalty 10000
+....\glue(\parfillskip) 0.0 plus 1.0fil
+....\glue(\rightskip) 0.0
+..\glue(\tabskip) 0.0
+.\hbox(4.3055+0.0)x3.88899
+..\rm x
+! 12: The end of a group does not match its start
+! 12: Extra alignment tab
+! 12: Missing \cr
+! 12: Misplaced alignment tab, \cr or \span
+! 12: The end of a group does not match its start
+! 13: Extra alignment tab
+! 15: The end of a group does not match its start
+! 15: Missing \cr
+! 15: Misplaced alignment tab, \cr or \span
+! 15: The end of a group does not match its start
+! 16: Extra alignment tab
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
+786432 wvtext 655360: 97@0 5@2194089
+1572864 wvtext 655360: 99@45875 99@391773 99@737671 4@1083569 100@1476785 100@1950125

@@ -77,7 +77,7 @@ FAULTS = [
         "T07",
         "the input stack has no limit",
         "engine.rs",
-        "if self.frames.len() >= self.config.limits.input_depth {",
+        "if self.open_frames() >= self.config.limits.input_depth {",
         "if false {",
     ),
     (
@@ -168,8 +168,8 @@ FAULTS = [
         "T20",
         "a vector does not pay for its growth",
         "budget.rs",
-        "let lease = self.lease.meter.lease(bytes)?;",
-        "let lease = self.lease.meter.lease(bytes.min(8))?;",
+        "size_of::<T>());\n        let lease = self.lease.meter.lease(bytes)?;",
+        "size_of::<T>());\n        let lease = self.lease.meter.lease(bytes.min(8))?;",
     ),
     (
         "T21",

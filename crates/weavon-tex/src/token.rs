@@ -7,7 +7,7 @@ use crate::error::{Halt, Limit};
 /// A category code of the TeXbook, chapter 7.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
-pub enum Cat {
+pub(crate) enum Cat {
     /// Category 0, which starts a control sequence.
     Escape,
     /// Category 1, which starts a group.
@@ -76,6 +76,11 @@ impl Name {
     pub(crate) const PAR: Name = Name(2);
     pub(crate) const FROZEN_FI: Name = Name(3);
     pub(crate) const END_WRITE: Name = Name(4);
+    pub(crate) const END_TEMPLATE: Name = Name(5);
+    pub(crate) const END_CELL: Name = Name(6);
+    pub(crate) const FROZEN_CR: Name = Name(7);
+    pub(crate) const FROZEN_RIGHT: Name = Name(8);
+    pub(crate) const FROZEN_END_GROUP: Name = Name(9);
 
     pub(crate) fn index(self) -> usize {
         self.0 as usize
@@ -91,7 +96,7 @@ const NAME_MASK: u32 = (1 << 29) - 1;
 
 /// One token: a character with its category, or a control sequence.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub struct Token(u32);
+pub(crate) struct Token(u32);
 
 impl Token {
     pub(crate) const SPACE: Token = Token::char(' ', Cat::Space);
@@ -124,7 +129,7 @@ impl Token {
 
     /// Returns the character and its category, or `None` for a control
     /// sequence and an active character.
-    pub fn as_char(self) -> Option<(char, Cat)> {
+    pub(crate) fn as_char(self) -> Option<(char, Cat)> {
         if self.0 & CONTROL != 0 {
             return None;
         }
@@ -185,8 +190,17 @@ impl Names {
         };
         let par: Rc<str> = "par".into();
         names.spellings.push(Spelling::Control(par.clone()));
-        names.spellings.push(Spelling::Control("fi".into()));
-        names.spellings.push(Spelling::Control("endwrite".into()));
+        for text in [
+            "fi",
+            "endwrite",
+            "endtemplate",
+            "endtemplate",
+            "cr",
+            "right",
+            "endgroup",
+        ] {
+            names.spellings.push(Spelling::Control(text.into()));
+        }
         names.controls.insert(par, Name::PAR);
         names
     }
@@ -273,7 +287,7 @@ impl<T> Default for Shared<T> {
 
 /// A shared token list, for example the value of a `\toks` register.
 #[derive(Debug, Clone, Default)]
-pub struct TokenList(Shared<Token>);
+pub(crate) struct TokenList(Shared<Token>);
 
 impl TokenList {
     pub(crate) fn new(tokens: &[Token], meter: &Meter) -> Result<TokenList, Halt> {
@@ -281,7 +295,7 @@ impl TokenList {
     }
 
     /// The tokens of the list.
-    pub fn tokens(&self) -> &[Token] {
+    pub(crate) fn tokens(&self) -> &[Token] {
         self.0.items()
     }
 }

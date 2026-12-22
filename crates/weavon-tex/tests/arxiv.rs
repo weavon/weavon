@@ -105,7 +105,7 @@ fn each_paper_ends_with_no_panic() {
             .push_text(name, text)
             .and_then(|()| engine.push_text("start", start))
             .and_then(|()| {
-                while engine.next_event()?.is_some() {}
+                while engine.next_page()?.is_some() {}
                 engine.finish()
             });
         most = most.max(engine.steps());

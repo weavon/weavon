@@ -52,7 +52,7 @@ impl<W: Write> Write for Printed<'_, W> {
 }
 
 impl Engine<'_> {
-    fn write_command(&self, out: &mut impl Write, name: &str) -> fmt::Result {
+    pub(crate) fn write_command(&self, out: &mut impl Write, name: &str) -> fmt::Result {
         if let Some(escape) = self.char_param(IntParam::EscapeChar) {
             out.write_char(escape)?;
         }
@@ -207,6 +207,20 @@ impl Engine<'_> {
     pub(crate) fn write_meaning(&mut self, out: &mut LimitedText, token: Token) -> Run<()> {
         match self.meaning(token) {
             Meaning::Macro(code) => self.write_macro(out, &code),
+            Meaning::Cmd(Cmd::Primitive(Primitive::Expand(
+                mark @ (Expand::TopMark
+                | Expand::FirstMark
+                | Expand::BotMark
+                | Expand::SplitFirstMark
+                | Expand::SplitBotMark),
+            ))) => {
+                self.write_paid(out, |engine, out| {
+                    engine.write_command(out, mark.name())?;
+                    out.write_char(':')
+                })?;
+                let text = self.mark_text(mark, 0);
+                self.write_tokens(out, text.tokens())
+            }
             Meaning::Cmd(cmd) => self.write_paid(out, |engine, out| engine.write_cmd(out, cmd)),
         }
     }
@@ -230,22 +244,12 @@ impl Engine<'_> {
                 })?;
                 out.write_char(ch)
             }
-            Cmd::Primitive(primitive) => {
-                self.write_command(out, primitive.name())?;
-                // The text of the mark follows the colon, and the engine has
-                // no marks.
-                if let Primitive::Expand(
-                    Expand::TopMark
-                    | Expand::FirstMark
-                    | Expand::BotMark
-                    | Expand::SplitFirstMark
-                    | Expand::SplitBotMark,
-                ) = primitive
-                {
-                    out.write_char(':')?;
-                }
-                Ok(())
+            Cmd::Primitive(primitive) => self.write_command(out, primitive.name()),
+            Cmd::EndTemplate => {
+                self.write_command(out, "outer ")?;
+                out.write_str("endtemplate")
             }
+            Cmd::EndCell => out.write_str("end of alignment template"),
             Cmd::CharDef(ch) => {
                 self.write_command(out, "char")?;
                 write!(out, "\"{:X}", ch as u32)

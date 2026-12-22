@@ -56,7 +56,7 @@
 >>\par
 >>the letter athe character 1begin-group character {end-group character }macro parameter character #superscript character ^undefined
 >>blank space  .
->>\f=select font cmr10
+>>\f=select font wvtext
 >>\nullfont=select font nullfont
 >>/a=/count10
 >>/relax=/relax
@@ -92,3 +92,4 @@
 ! 94: Missing left brace
 ! 98: Illegal parameter number in a macro definition
 ! 100: Missing number, treated as zero
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000

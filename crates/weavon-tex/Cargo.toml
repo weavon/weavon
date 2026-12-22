@@ -1,6 +1,6 @@
 [package]
 name = "weavon-tex"
-description = "Bounded TeX and e-TeX macro expansion engine"
+description = "Bounded TeX and e-TeX engine that builds pages"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
