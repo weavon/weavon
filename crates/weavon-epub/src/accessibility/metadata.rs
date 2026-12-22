@@ -7,6 +7,7 @@ struct Vocabulary {
     property: &'static str,
     values: &'static str,
     exclusive_values: &'static str,
+    exclusive_groups: &'static [&'static str],
 }
 
 const ACCESS_MODE: Vocabulary = Vocabulary {
@@ -14,6 +15,7 @@ const ACCESS_MODE: Vocabulary = Vocabulary {
     values: "auditory chartOnVisual chemOnVisual colorDependent diagramOnVisual mathOnVisual \
              musicOnVisual tactile textOnVisual textual visual",
     exclusive_values: "",
+    exclusive_groups: &[],
 };
 const FEATURE: Vocabulary = Vocabulary {
     property: "schema:accessibilityFeature",
@@ -26,17 +28,24 @@ const FEATURE: Vocabulary = Vocabulary {
              fullRubyAnnotations horizontalWriting rubyAnnotations verticalWriting \
              withAdditionalWordSegmentation withoutAdditionalWordSegmentation",
     exclusive_values: "none unknown",
+    exclusive_groups: &[],
 };
 const HAZARD: Vocabulary = Vocabulary {
     property: "schema:accessibilityHazard",
     values: "flashing motionSimulation sound noFlashingHazard noMotionSimulationHazard \
              noSoundHazard unknownFlashingHazard unknownMotionSimulationHazard unknownSoundHazard",
     exclusive_values: "none unknown",
+    exclusive_groups: &[
+        "flashing noFlashingHazard unknownFlashingHazard",
+        "motionSimulation noMotionSimulationHazard unknownMotionSimulationHazard",
+        "sound noSoundHazard unknownSoundHazard",
+    ],
 };
 const SUFFICIENT: Vocabulary = Vocabulary {
     property: "schema:accessModeSufficient",
     values: "auditory tactile textual visual",
     exclusive_values: "",
+    exclusive_groups: &[],
 };
 
 /// Returns the values of a property of the package. EPUB 2 writes a property
@@ -141,14 +150,16 @@ pub(super) fn not_a_language(place: &str, language: &str) -> String {
 impl Vocabulary {
     fn check(&self, values: &[String], part: &str, report: &mut Report) {
         for value in values {
-            // A value can have a detail, as in `highContrastAudio/noBackground`.
-            let term = value.split('/').next().unwrap_or_default();
-            let problem = if has_word(self.exclusive_values, term) {
+            let known = match value.split_once('/') {
+                Some((term, detail)) => has_word(self.values, term) && can_have(term, detail),
+                None => has_word(self.values, value),
+            };
+            let problem = if has_word(self.exclusive_values, value) {
                 if values.len() == 1 {
                     continue;
                 }
                 "` has another value next to "
-            } else if has_word(self.values, term) {
+            } else if known {
                 continue;
             } else {
                 "` has the unknown value "
@@ -157,7 +168,48 @@ impl Vocabulary {
                 weavon_data::concat4("The `", self.property, problem, &quoted(value)) + "."
             });
         }
+        for group in self.exclusive_groups {
+            let mut found = values.iter().filter(|value| has_word(group, value));
+            if let Some(first) = found.next()
+                && let Some(second) = found.find(|value| *value != first)
+            {
+                report.add(Rule::MetadataValue, part, || {
+                    weavon_data::concat_slices(&[
+                        "The `",
+                        self.property,
+                        "` has the values ",
+                        &quoted(first),
+                        " and ",
+                        &quoted(second),
+                        ", which contradict each other.",
+                    ])
+                });
+            }
+        }
     }
+}
+
+/// The Schema.org Accessibility Properties for Discoverability
+/// Vocabulary of 2022-06-09 defines the details in its section 4.2.
+fn can_have(term: &str, detail: &str) -> bool {
+    let is_name = |text: &str| {
+        !text.is_empty() && text.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+    };
+    match term {
+        "braille" => detail.split('/').all(is_name),
+        "displayTransformability" | "signLanguage" => is_name(detail),
+        "highContrastAudio" => has_word(
+            "noBackground reducedBackground switchableBackground",
+            detail,
+        ),
+        "largePrint" => number(detail).is_some(),
+        _ => false,
+    }
+}
+
+fn number(digits: &str) -> Option<u32> {
+    let has_sign = digits.starts_with('+');
+    digits.parse().ok().filter(|_| !has_sign)
 }
 
 fn conformance(package: &XmlElement, part: &str, report: &mut Report) {
@@ -192,7 +244,7 @@ fn conformance(package: &XmlElement, part: &str, report: &mut Report) {
 fn is_claim(value: &str) -> bool {
     let version = |text: &str| -> Option<(u32, u32)> {
         let (major, minor) = text.split_once('.')?;
-        Some((major.parse().ok()?, minor.parse().ok()?))
+        Some((number(major)?, number(minor)?))
     };
     let parts = value
         .strip_prefix("EPUB Accessibility ")
