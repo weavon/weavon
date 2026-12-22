@@ -244,12 +244,12 @@ pub enum BorderStyle {
     Wave,
     /// Dots and dashes.
     DotDash,
-    /// Two dots and dashes (`dotDotDash`).
-    DotDotDash,
     /// An inset line.
     Inset,
     /// An outset line.
     Outset,
+    /// Two dots and dashes (`dotDotDash`).
+    DotDotDash,
 }
 
 impl BorderStyle {
