@@ -28,16 +28,17 @@ pub(super) fn parse_nodes(
     fragment: bool,
     on_pi: Option<PiCallback<'_>>,
     default_namespaces: &[(&str, &str)],
-) -> Result<Vec<XmlNode>, XmlParseError> {
+) -> (Result<Vec<XmlNode>, XmlParseError>, usize) {
     if let Some((idx, ch)) = first_invalid_xml_char(input) {
-        return Err(syntax_at(input, idx..idx + ch.len_utf8(), "invalid XML 1.0 character").into());
+        let error = syntax_at(input, idx..idx + ch.len_utf8(), "invalid XML 1.0 character");
+        return (Err(error.into()), 0);
     }
     let mut parser = Parser::new(input, budget, options, fragment, on_pi, default_namespaces);
     if let Err(error) = parser.parse_stream(input, 0, None) {
-        return Err(parser.external_reference(error));
+        return (Err(parser.external_reference(error)), parser.entity_bytes);
     }
     budget.commit(parser.dom.used());
-    Ok(parser.nodes)
+    (Ok(parser.nodes), parser.entity_bytes)
 }
 
 struct OpenElement {
