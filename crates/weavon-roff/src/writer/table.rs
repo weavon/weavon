@@ -1,145 +1,116 @@
 use crate::CrateResult as Result;
 use weavon_ast::slicing::SliceExt as _;
-use weavon_ast::{Alignment, Block, ColWidth, Row, Table};
+use weavon_ast::{Alignment, ColWidth, Row, Table};
+use weavon_layout::{Doc, literal};
 
 use crate::escape::charge_cells;
 
-use super::{Format, Lead, Renderer, line};
+use super::{Breaks, Format, Renderer};
 
-impl<'doc> Renderer<'_, 'doc> {
-    pub(super) fn write_table(
-        &mut self,
-        table: &'doc Table,
-        out: &mut String,
-        level: usize,
-    ) -> Result<()> {
-        self.check_depth(level)?;
+impl Renderer<'_> {
+    pub(super) fn write_table(&mut self, table: &Table) -> Result<Doc> {
         self.table = true;
-        let is_ms = self.format == Format::Ms;
-        let head = &table.head.rows;
-        let rows = table
-            .bodies
-            .iter()
-            .flat_map(|body| body.head.iter().chain(&body.body))
-            .chain(&table.foot.rows);
+        let ms = self.format == Format::Ms;
         let widths = table
             .col_specs
             .iter()
             .map(|col| match col.width {
-                ColWidth::ColWidth(width) if width.is_finite() && width > 0.0 => Some(width * 70.0),
-                _ => None,
+                ColWidth::ColWidth(width) if width.is_finite() && width > 0.0 => width * 70.0,
+                _ => 0.0,
             })
             .collect::<Vec<_>>();
-        let fixed = widths.iter().any(Option::is_some);
-        let columns = table
-            .col_specs
+        let fixed = widths.iter().any(|width| *width > 0.0);
+        let mut columns = String::new();
+        for (col, width) in table.col_specs.iter().zip(&widths) {
+            if !columns.is_empty() {
+                columns.push(' ');
+            }
+            columns.push(match col.align {
+                Alignment::AlignCenter => 'c',
+                Alignment::AlignRight => 'r',
+                _ => 'l',
+            });
+            if fixed && (*width > 0.0 || !ms) {
+                columns.push_str(&format!("w({width:.1}n)"));
+            }
+        }
+        columns.push('.');
+        let caption = self.flattened(&table.caption.long)?;
+        let mut out = literal(".PP").above(self.text(&caption, Breaks::Lines)?);
+        if ms {
+            out = out.above(literal(".na"));
+            if fixed {
+                out = out.above(literal(".nr LLold \\n[LL]"));
+            }
+        }
+        out = out
+            .above(literal(if ms {
+                ".TS\ndelim(@@) tab(\t);"
+            } else {
+                ".TS\ntab(@);"
+            }))
+            .above(literal(columns));
+        let bodies = table
+            .bodies
             .iter()
-            .zip(&widths)
-            .map(|(col, width)| {
-                let align = match col.align {
-                    Alignment::AlignCenter => 'c',
-                    Alignment::AlignRight => 'r',
-                    _ => 'l',
-                };
-                width.map_or_else(
-                    || align.to_string(),
-                    |width| format!("{align}w({width:.1}n)"),
-                )
-            })
-            .collect::<Vec<_>>()
-            .join(" ");
-        line(out, ".PP");
-        if !table.caption.long.is_empty() {
-            for block in &table.caption.long {
-                if let Block::Para(text) | Block::Plain(text) = block {
-                    line(
-                        out,
-                        &self.render_inlines_mode(
-                            text,
-                            super::inline::Font::ROMAN,
-                            level,
-                            false,
-                            true,
-                            false,
-                            super::inline::LineBreakMode::Normal,
-                        )?,
-                    );
-                } else {
-                    self.block(block, out, Lead::Bare, level)?;
+            .flat_map(|body| [&body.head, &body.body]);
+        let mut occupancy = vec![0; widths.len()];
+        for (part, rows) in std::iter::once(&table.head.rows)
+            .chain(bodies)
+            .chain([&table.foot.rows])
+            .enumerate()
+        {
+            occupancy.fill(0);
+            for (index, row) in rows.iter().enumerate() {
+                let heading = part == 0 && index == 0;
+                let limits = ms && fixed && !heading;
+                let cells = self.row(row, &widths, limits, &mut occupancy, index)?;
+                if !heading {
+                    out = out.above(cells);
+                } else if row
+                    .cells
+                    .iter()
+                    .take(widths.len())
+                    .any(|cell| !cell.content.is_empty())
+                {
+                    out = out.above(cells).above(literal("_"));
                 }
             }
         }
-        if is_ms {
-            line(out, ".na");
+        out = out.above(literal(".TE"));
+        if ms {
             if fixed {
-                line(out, ".nr LLold \\n[LL]");
+                out = out.above(literal(".nr LL \\n[LLold]"));
             }
+            out = out.above(literal(".ad"));
         }
-        line(out, ".TS");
-        line(
-            out,
-            if is_ms {
-                "delim(@@) tab(\t);"
-            } else {
-                "tab(@);"
-            },
-        );
-        line(out, &weavon_data::concat2(&columns, "."));
-        let mut occupancy = vec![0; widths.len()];
-        for (index, row) in head.iter().chain(rows).enumerate() {
-            self.row(
-                row,
-                &widths,
-                is_ms && fixed && (index > 0 || head.is_empty()),
-                &mut occupancy,
-                index,
-                out,
-                level,
-            )?;
-            if index == 0 && !head.is_empty() {
-                line(out, "_");
-            }
-        }
-        line(out, ".TE");
-        if is_ms {
-            if fixed {
-                line(out, ".nr LL \\n[LLold]");
-            }
-            line(out, ".ad");
-        }
-        Ok(())
+        Ok(out)
     }
 
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the row, the widths, the occupancy and the output are separate inputs"
-    )]
     fn row(
         &mut self,
-        row: &'doc Row,
-        widths: &[Option<f64>],
+        row: &Row,
+        widths: &[f64],
         fixed: bool,
         occupancy: &mut [usize],
         row_index: usize,
-        out: &mut String,
-        level: usize,
-    ) -> Result<()> {
+    ) -> Result<Doc> {
         charge_cells(
             widths.len().saturating_sub(row.cells.len()),
             &mut self.cells,
         )?;
-        let is_ms = self.format == Format::Ms;
-        if !out.ends_with('\n') {
-            out.push('\n');
+        if widths.is_empty() {
+            return Ok(literal("T{\nT}"));
         }
         let mut cells = row.cells.iter();
+        let mut out = Doc::default();
         for (index, width) in widths.iter().enumerate() {
             if index > 0 {
-                out.push(if is_ms { '\t' } else { '@' });
+                out += literal(if self.format == Format::Ms { "\t" } else { "@" });
             }
-            out.push_str("T{\n");
-            if fixed && let Some(width) = width {
-                line(out, &format!(".nr LL {width:.1}n"));
+            let mut cell_doc = literal("T{");
+            if fixed {
+                cell_doc = cell_doc.above(literal(format!(".nr LL {width:.1}n")));
             }
             if occupancy.copy_at(index) <= row_index
                 && let Some(cell) = cells.next()
@@ -151,11 +122,10 @@ impl<'doc> Renderer<'_, 'doc> {
                     .get_mut(index..end)
                     .unwrap_or_default()
                     .fill(row_index.saturating_add(cell.row_span.max(1) as usize));
-                self.blocks(&cell.content, out, Lead::Normal, level)?;
+                cell_doc = cell_doc.above(self.block_doc(&cell.content)?);
             }
-            line(out, "T}");
+            out += cell_doc.above(literal("T}"));
         }
-        out.push('\n');
-        Ok(())
+        Ok(out)
     }
 }
