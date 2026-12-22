@@ -1112,16 +1112,38 @@ mod tests {
         }
     }
 
-    /// The units of `conformance/cases/html-reader` that differ from Pandoc.
-    /// Each one has a row in `docs/ISSUES.md`.
-    const KNOWN_DIFFERENCES: &[&str] = &[
-        "blocks/blocks-037",
-        "extensions/extensions-016",
-        "extensions/math-038",
-        "extensions/math-189",
-        "extensions/tex-100",
-        "inlines/inlines-029",
-    ];
+    /// Expands the tabs of `text` with a tab stop of 4, as the program does
+    /// before it reads.
+    fn expand_tabs(text: &str) -> String {
+        let expand = |line: &str| {
+            let mut out = String::new();
+            for (index, part) in line.split('\t').enumerate() {
+                if index > 0 {
+                    let column = out.chars().count();
+                    out.extend(std::iter::repeat_n(' ', 4 - column % 4));
+                }
+                out.push_str(part);
+            }
+            out
+        };
+        text.split('\n').map(expand).collect::<Vec<_>>().join("\n")
+    }
+
+    /// Removes each line break between two wide characters, as the program
+    /// does after it reads with `east_asian_line_breaks`. The cases have the
+    /// break between two `Str`, and each wide character is a CJK character.
+    fn remove_east_asian_line_breaks(doc: &mut Pandoc) {
+        weavon_ast::walk::walk_blocks_mut(doc, |block| {
+            let Block::Para(inlines) = block else { return };
+            let wide = |c: Option<char>| c.is_some_and(|c| c >= '\u{2E80}');
+            while let Some(index) = inlines.windows(3).position(|three| {
+                matches!(three, [Inline::Str(a), Inline::SoftBreak, Inline::Str(b)]
+                    if wide(a.chars().next_back()) && wide(b.chars().next()))
+            }) {
+                inlines.remove(index + 1);
+            }
+        });
+    }
 
     /// Runs the reader as the program does and returns the standard output,
     /// the standard error output and the exit code.
@@ -1129,8 +1151,15 @@ mod tests {
         let mut options = ReaderOptions::default();
         options.extensions = weavon_core::FormatSpec::parse(format).extensions().unwrap();
         let mut context = Context::pure();
-        match read(&Sources::from_text(input), &options, &mut context) {
-            Ok(doc) => {
+        match read(
+            &Sources::from_text(expand_tabs(input)),
+            &options,
+            &mut context,
+        ) {
+            Ok(mut doc) => {
+                if options.extensions.contains(Extension::EastAsianLineBreaks) {
+                    remove_east_asian_line_breaks(&mut doc);
+                }
                 let warnings: String = context
                     .log()
                     .iter()
@@ -1187,7 +1216,7 @@ mod tests {
             }
         }
         assert!(checked >= 1200, "{checked} cases");
-        assert_eq!(different, KNOWN_DIFFERENCES);
+        assert!(different.is_empty(), "{different:?}");
     }
 
     fn nested(open: &str, close: &str, depth: usize) -> String {
