@@ -38,7 +38,7 @@ use structure::{
     check_balanced_marked_content, check_heading_hierarchy, check_struct_tree_root,
     page_content_bytes, resolve_role, skip_inline_image_data,
 };
-use xmp::{check_pdfa_xmp, check_pdfua_xmp, check_xmp_title, extract_stream_xmp, extract_xmp};
+use xmp::{Packet, check_pdfa_xmp, check_pdfua_xmp, check_xmp_title, extract_stream_xmp, read_xmp};
 
 /// Maximum number of structure-tree nodes traversed during compliance checks.
 const MAX_STRUCT_NODES: usize = 100_000;
@@ -337,11 +337,11 @@ fn run_checks(bytes: &[u8], standard: ComplianceStandard, context: &Context) -> 
 
     doc.part_tokens = doc.tokens_left;
     doc.start_part();
-    let xmp_xml = extract_xmp(&mut doc, &catalog);
+    let xmp = read_xmp(&mut doc, &catalog);
     let font_check = (run_pdfa || run_ua1).then(|| check_fonts(&mut doc, &pages));
 
     if run_pdfa {
-        let (xmp_ok, xmp_msg) = check_pdfa_xmp(xmp_xml.as_deref(), pdfa_level);
+        let (xmp_ok, xmp_msg) = check_pdfa_xmp(&xmp, pdfa_level);
         push_check(
             &mut checks,
             "pdfa.xmp_metadata",
@@ -401,14 +401,8 @@ fn run_checks(bytes: &[u8], standard: ComplianceStandard, context: &Context) -> 
     }
 
     if run_ua1
-        && let Err(err) = run_pdfua_checks(
-            &mut checks,
-            &mut doc,
-            &catalog,
-            &pages,
-            xmp_xml.as_deref(),
-            font_check,
-        )
+        && let Err(err) =
+            run_pdfua_checks(&mut checks, &mut doc, &catalog, &pages, &xmp, font_check)
     {
         push_check(
             &mut checks,
@@ -489,10 +483,10 @@ fn run_pdfua_checks(
     doc: &mut Document<'_>,
     catalog: &Dict,
     pages: &[Page],
-    xmp_xml: Option<&str>,
+    xmp: &Packet,
     font_check: Option<(bool, String, bool, String)>,
 ) -> Result<()> {
-    let (ua_xmp_ok, ua_xmp_msg) = check_pdfua_xmp(xmp_xml);
+    let (ua_xmp_ok, ua_xmp_msg) = check_pdfua_xmp(xmp);
     push_check(
         checks,
         "pdfua.xmp_metadata",
@@ -510,7 +504,7 @@ fn run_pdfua_checks(
     let (lang_ok, lang_msg) = check_catalog_lang(doc, catalog);
     push_check(checks, "pdfua.lang", "pdfua-1", lang_ok, lang_msg);
 
-    let (title_ok, title_msg) = check_xmp_title(xmp_xml);
+    let (title_ok, title_msg) = check_xmp_title(xmp);
     push_check(checks, "pdfua.xmp_title", "pdfua-1", title_ok, title_msg);
 
     if let Some((embed_ok, embed_msg, tounicode_ok, tounicode_msg)) = font_check {
@@ -673,6 +667,7 @@ fn check_trailer_id(doc: &mut Document<'_>) -> (bool, String) {
 mod tests {
     use std::collections::HashMap;
 
+    use super::xmp::parse_xmp;
     use super::*;
     use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Target};
     use weavon_core::Context;
@@ -746,13 +741,14 @@ mod tests {
         let catalog = doc.catalog().unwrap();
         let pages = doc.pages().unwrap();
         let mut checks = Vec::new();
-        let done = run_pdfua_checks(&mut checks, &mut doc, &catalog, &pages, None, None);
+        let xmp = Err(String::new());
+        let done = run_pdfua_checks(&mut checks, &mut doc, &catalog, &pages, &xmp, None);
         assert!(done.is_ok());
         assert!(checks.iter().any(|check| check.id == "pdfua.figure_alt"));
 
         token.cancel();
         checks.clear();
-        let stopped = run_pdfua_checks(&mut checks, &mut doc, &catalog, &pages, None, None);
+        let stopped = run_pdfua_checks(&mut checks, &mut doc, &catalog, &pages, &xmp, None);
         assert!(matches!(stopped, Err(weavon_core::Error::Cancelled)));
         assert!(checks.iter().all(|check| check.id != "pdfua.figure_alt"));
     }
@@ -1411,13 +1407,21 @@ mod tests {
     fn pdfua1_hardening_rejects_unembedded_fonts_h2_first_form_reuse_unreferenced_figure_and_commented_xmp()
      {
         // 1. PDF/UA-1 must check embedded fonts and /ToUnicode even without PdfA2u.
+        let metadata = packet(
+            "",
+            "<pdfuaid:part>1</pdfuaid:part><dc:title><rdf:Alt><rdf:li>T</rdf:li></rdf:Alt></dc:title>",
+        );
+        let metadata = format!(
+            "<< /Type /Metadata /Subtype /XML /Length {} >>\nstream\n{metadata}\nendstream",
+            metadata.len()
+        );
         let unembedded_font_pdf = build_minimal_pdf(
             &[
                 "<< /Type /Catalog /Pages 2 0 R /MarkInfo << /Marked true >> /ViewerPreferences << /DisplayDocTitle true >> /Lang (en) /Metadata 5 0 R /StructTreeRoot 6 0 R >>",
                 "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
                 "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Tabs /S /Resources << /Font << /F1 7 0 R >> >> /Contents 4 0 R >>",
                 "<< /Length 34 >>\nstream\n/P <</MCID 0>> BDC BT /F1 11 Tf (Hi) Tj ET EMC\nendstream",
-                "<< /Type /Metadata /Subtype /XML /Length 137 >>\nstream\n<x:xmpmeta><rdf:RDF><rdf:Description><pdfuaid:part>1</pdfuaid:part><dc:title><rdf:Alt><rdf:li>T</rdf:li></rdf:Alt></dc:title></rdf:Description></rdf:RDF></x:xmpmeta>\nendstream",
+                &metadata,
                 "<< /Type /StructTreeRoot /ParentTree << /Nums [] >> /K [8 0 R] >>",
                 "<< /Type /Font /Subtype /Type1 /BaseFont /CustomUnembedded >>",
                 "<< /Type /StructElem /S /P /P 6 0 R /Pg 3 0 R /K [0] >>",
@@ -1624,57 +1628,70 @@ mod tests {
         );
 
         // 5. XML comments in XMP must not spoof <dc:title> or <pdfuaid:part>.
-        for bogus_xmp in [
-            "<x:xmpmeta><!-- <dc:title>Fake</dc:title> --><pdfuaid:part>1</pdfuaid:part></x:xmpmeta>",
-            "<x:xmpmeta><dc:title><!-- Fake --></dc:title><pdfuaid:part>1</pdfuaid:part></x:xmpmeta>",
-            "<x:xmpmeta><dc:title/><pdfuaid:part>1</pdfuaid:part></x:xmpmeta>",
+        for bogus in [
+            "<!-- <dc:title>Fake</dc:title> -->",
+            "<dc:title><!-- Fake --></dc:title>",
+            "<dc:title/>",
         ] {
-            let (ok, msg) = check_xmp_title(Some(bogus_xmp));
-            assert!(
-                !ok,
-                "commented/empty XMP title must fail: {bogus_xmp} -> {msg}"
-            );
+            let (ok, msg) = check_xmp_title(&parse_xmp(&packet(" pdfuaid:part='1'", bogus)));
+            assert!(!ok, "commented/empty XMP title must fail: {bogus} -> {msg}");
         }
-        let (comment_ua_ok, _) = check_pdfua_xmp(Some(
-            "<x:xmpmeta><!-- <pdfuaid:part>1</pdfuaid:part> --></x:xmpmeta>",
-        ));
+        let commented = packet("", "<!-- <pdfuaid:part>1</pdfuaid:part> -->");
+        let (comment_ua_ok, _) = check_pdfua_xmp(&parse_xmp(&commented));
         assert!(!comment_ua_ok, "commented pdfuaid:part must fail");
 
         // Paired positive: XML comment before real <dc:title> still passes.
-        let (real_ok, _) = check_xmp_title(Some(
-            "<x:xmpmeta><!-- <dc:title>Fake</dc:title> --><dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">Real &amp; Valid</rdf:li></rdf:Alt></dc:title></x:xmpmeta>",
-        ));
+        let real = "<!-- <dc:title>Fake</dc:title> --><dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">Real &amp; Valid</rdf:li></rdf:Alt></dc:title>";
+        let (real_ok, msg) = check_xmp_title(&parse_xmp(&packet("", real)));
         assert!(real_ok, "real dc:title after XML comment must pass");
+        assert!(msg.contains("(Real & Valid)"), "{msg}");
+    }
+
+    /// Returns a packet with these attributes and properties in its
+    /// `rdf:Description`.
+    fn packet(attributes: &str, properties: &str) -> String {
+        format!(
+            "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF \
+             xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\" \
+             xmlns:dc=\"http://purl.org/dc/elements/1.1/\" \
+             xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\" \
+             xmlns:pdfuaid=\"http://www.aiim.org/pdfua/ns/id/\"{attributes}>{properties}</rdf:Description>\
+             </rdf:RDF></x:xmpmeta>"
+        )
     }
 
     #[test]
-    fn xmp_scanner_handles_utf8_bom_and_rejects_plain_text_false_positives() {
-        // UTF-8 BOM prefix must not panic and must recognize real attributes and elements.
-        let bom_pdfa = "\u{feff}<x:xmpmeta><rdf:RDF><rdf:Description pdfaid:part=\"2\" pdfaid:conformance=\"B\"/></rdf:RDF></x:xmpmeta>";
-        let (pdfa_ok, pdfa_msg) = check_pdfa_xmp(Some(bom_pdfa), 'B');
-        assert!(pdfa_ok, "BOM-prefixed PDF/A XMP must pass: {pdfa_msg}");
+    fn xmp_reader_handles_utf8_bom_and_rejects_plain_text_false_positives() {
+        let pdfa = packet(" pdfaid:part=\"2\" pdfaid:conformance=\"B\"", "");
+        let pdfua = packet(" pdfuaid:part='1'", "");
+        let begin = "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>";
+        for start in ["", "\u{feff}", begin, &format!("\u{feff}{begin}")] {
+            let (pdfa_ok, pdfa_msg) = check_pdfa_xmp(&parse_xmp(&format!("{start}{pdfa}")), 'B');
+            assert!(pdfa_ok, "{start:?} PDF/A XMP must pass: {pdfa_msg}");
+            let (pdfua_ok, pdfua_msg) = check_pdfua_xmp(&parse_xmp(&format!("{start}{pdfua}")));
+            assert!(pdfua_ok, "{start:?} PDF/UA XMP must pass: {pdfua_msg}");
+        }
 
-        let bom_pdfua = "\u{feff}<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?><x:xmpmeta><rdf:RDF><rdf:Description pdfuaid:part='1'/></rdf:RDF></x:xmpmeta>";
-        let (pdfua_ok, pdfua_msg) = check_pdfua_xmp(Some(bom_pdfua));
-        assert!(pdfua_ok, "BOM-prefixed PDF/UA XMP must pass: {pdfua_msg}");
-
-        // Non-ASCII text between tags must advance by UTF-8 char length without panicking.
-        let non_ascii_xmp = "\u{feff}caf\u{00e9}<x:xmpmeta><rdf:RDF><rdf:Description pdfuaid:part=\"1\"/></rdf:RDF></x:xmpmeta>";
-        let (non_ascii_ok, _) = check_pdfua_xmp(Some(non_ascii_xmp));
-        assert!(non_ascii_ok);
+        for not_xmp in [
+            format!("caf\u{00e9}{pdfua}"),
+            pdfua.replace(" xmlns:pdfuaid=\"http://www.aiim.org/pdfua/ns/id/\"", ""),
+            pdfua.replace("/pdfua/ns/id/", "/other/ns/id/"),
+        ] {
+            assert!(!check_pdfua_xmp(&parse_xmp(&not_xmp)).0, "{not_xmp}");
+        }
 
         // Plain body text mentioning identification substrings outside XML attributes must fail.
-        let text_only_pdfa = "<x:xmpmeta><rdf:RDF><rdf:Description><dc:description>Example pdfaid:part=\"2\" pdfaid:conformance=\"B\" text</dc:description></rdf:Description></rdf:RDF></x:xmpmeta>";
-        let (text_pdfa_ok, _) = check_pdfa_xmp(Some(text_only_pdfa), 'B');
+        let text = packet(
+            " dc:source=\"pdfuaid:part='1'\"",
+            "<dc:description>Example pdfaid:part=\"2\" pdfaid:conformance=\"B\" pdfuaid:part=\"1\"</dc:description>",
+        );
+        let text = parse_xmp(&text);
         assert!(
-            !text_pdfa_ok,
+            !check_pdfa_xmp(&text, 'B').0,
             "plain text mentioning pdfaid attributes must not satisfy PDF/A check"
         );
-
-        let text_only_pdfua = "<x:xmpmeta><rdf:RDF><rdf:Description dc:title=\"pdfuaid:part='1'\"><dc:description>pdfuaid:part=\"1\"</dc:description></rdf:Description></rdf:RDF></x:xmpmeta>";
-        let (text_pdfua_ok, _) = check_pdfua_xmp(Some(text_only_pdfua));
         assert!(
-            !text_pdfua_ok,
+            !check_pdfua_xmp(&text).0,
             "plain text or another attribute value mentioning pdfuaid:part must not satisfy PDF/UA check"
         );
     }

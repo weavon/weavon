@@ -1,6 +1,6 @@
 use std::io::Write;
 
-use super::xml::Xmp;
+use super::xmp::Xmp;
 use super::{follow, list_of, value_of};
 use crate::doc::CosDoc;
 use crate::error::Result;
@@ -8,7 +8,7 @@ use crate::incremental::IncrementalWriter;
 use crate::object::Indirect;
 
 pub(super) const PDFA_ID: &str = "http://www.aiim.org/pdfa/ns/id/";
-const PDFUA_ID: &str = "http://www.aiim.org/pdfua/ns/id/";
+pub(super) const PDFUA_ID: &str = "http://www.aiim.org/pdfua/ns/id/";
 
 /// The standards that the XMP metadata of a PDF claims.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

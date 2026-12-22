@@ -2,6 +2,7 @@ mod cmap_text;
 mod font_file;
 mod jpeg;
 mod names;
+mod packet;
 mod pattern;
 mod rewrite;
 mod structure;
@@ -218,10 +219,11 @@ pub(crate) fn image_text(codec: &Codec, data: &[u8]) -> Option<Vec<Range<usize>>
 /// its operations. A text target also removes the text from each string, such
 /// as the document information, an outline title or an annotation `/Contents`,
 /// from the XMP metadata, from the application and comment segments of a JPEG
-/// image and from the comments of a character map. It empties the `name` table
-/// of a font file and each other stream that holds the text. A name that
-/// holds the text gets a new name when it names a destination or when its
-/// bytes need an escape. A region target removes each glyph, path, image,
+/// image and from the comments of a character map. A date, a language and an
+/// XMP property with a fixed syntax go as a whole. The redaction empties the
+/// `name` table of a font file and each other stream that holds the text. A
+/// name that holds the text gets a new name when it names a destination or
+/// when its bytes need an escape. A region target removes each glyph, path, image,
 /// shading and annotation that the rectangle overlaps. A page with a removed
 /// area gets a box of [`RedactOptions::fill`], which is an artifact, and the
 /// page thumbnail goes.
@@ -661,6 +663,16 @@ impl Run<'_> {
                 let mut changed = false;
                 let mut clean = Dict::new();
                 for (key, value) in dict.iter() {
+                    if matches!(value, Object::String(_))
+                        && matches!(
+                            key.as_bytes(),
+                            b"CreationDate" | b"ModDate" | b"M" | b"Lang"
+                        )
+                        && self.scrub(value).is_some()
+                    {
+                        changed = true;
+                        continue;
+                    }
                     let names = &mut self.redactor.names;
                     let new_key = names.escaped(key);
                     let new_value = match value {
@@ -739,13 +751,12 @@ impl Run<'_> {
         if !held {
             return Ok(None);
         }
-        self.stats.streams += 1;
         let clean = match metadata {
-            true => pattern::scrub_xml(self.patterns, &data)
-                .filter(|clean| !self.redactor.holds_pattern(clean)),
-            false => None,
+            true => packet::scrub(self.patterns, &data, overlay.limits())?,
+            false => Some(Vec::new()),
         };
-        Ok(Some(Stream::owned(dict, clean.unwrap_or_default())))
+        self.stats.streams += u64::from(clean.is_some());
+        Ok(clean.map(|clean| Stream::owned(dict, clean)))
     }
 
     fn scrub_image(&mut self, mut dict: Dict, data: &[u8], codec: &Codec) -> Option<Stream> {

@@ -1,5 +1,5 @@
 use weavon_core::byte_source::SliceSource;
-use weavon_cos::{CosDoc, Object, merge_documents};
+use weavon_cos::{CosDoc, CosLimits, Object, Xmp, merge_documents};
 
 use crate::common::{Pdf, no_repair};
 
@@ -98,4 +98,17 @@ fn a_merged_file_makes_the_claims_of_each_source() {
             );
         }
     }
+}
+
+#[test]
+fn an_xmp_property_reads_as_one_text_with_a_line_for_each_item() {
+    let packet = "<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\
+        <rdf:Description xmlns:dc=\"http://purl.org/dc/elements/1.1/\" dc:source=\"a &amp; b\">\
+        <dc:creator><rdf:Seq><rdf:li>Ann</rdf:li><rdf:li>Bo</rdf:li></rdf:Seq></dc:creator>\
+        </rdf:Description></rdf:RDF>";
+    let xmp = Xmp::parse(packet, &CosLimits::default()).unwrap();
+    let get = |local| xmp.get("http://purl.org/dc/elements/1.1/", local);
+    assert_eq!(get("source"), Some("a & b"));
+    assert_eq!(get("creator"), Some("Ann\nBo"));
+    assert_eq!(get("title"), None);
 }

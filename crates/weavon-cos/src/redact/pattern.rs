@@ -173,7 +173,7 @@ fn unescaped(data: &[u8]) -> Vec<u8> {
 
 /// The encodings of XMP metadata (ISO 16684-1, 7.1).
 #[derive(Clone, Copy)]
-enum Encoding {
+pub(super) enum Encoding {
     Utf8,
     Utf16Be,
     Utf16Le,
@@ -184,7 +184,7 @@ enum Encoding {
 impl Encoding {
     /// Reads the encoding from a byte order mark or from the zero bytes of
     /// the first character, which is ASCII (XML 1.0, Appendix F).
-    fn of_xml(data: &[u8]) -> Encoding {
+    pub(super) fn of_xml(data: &[u8]) -> Encoding {
         match data {
             [0, 0, 0xFE, 0xFF, ..] | [0, 0, 0, _, ..] => Encoding::Utf32Be,
             [0xFF, 0xFE, 0, 0, ..] | [_, 0, 0, 0, ..] => Encoding::Utf32Le,
@@ -194,7 +194,7 @@ impl Encoding {
         }
     }
 
-    fn decode(self, data: &[u8]) -> String {
+    pub(super) fn decode(self, data: &[u8]) -> String {
         let wide = |unit: fn([u8; 2]) -> u16| {
             let units: Vec<u16> = data.as_chunks().0.iter().map(|&pair| unit(pair)).collect();
             String::from_utf16_lossy(&units)
@@ -218,7 +218,7 @@ impl Encoding {
         }
     }
 
-    fn encode(self, text: &str) -> Vec<u8> {
+    pub(super) fn encode(self, text: &str) -> Vec<u8> {
         let full = |bytes: fn(u32) -> [u8; 4]| text.chars().flat_map(|c| bytes(c.into())).collect();
         match self {
             Encoding::Utf8 => text.as_bytes().to_vec(),
@@ -243,10 +243,9 @@ pub(crate) fn scrub(patterns: &[Pattern], text: &str) -> Option<String> {
     )
 }
 
-pub(crate) fn scrub_xml(patterns: &[Pattern], data: &[u8]) -> Option<Vec<u8>> {
-    let encoding = Encoding::of_xml(data);
-    let clean = scrub_units(patterns, xml_units(&encoding.decode(data)))?;
-    Some(encoding.encode(&clean))
+/// Removes each match from XML text. A reference goes as a whole.
+pub(crate) fn scrub_xml(patterns: &[Pattern], text: &str) -> Option<String> {
+    scrub_units(patterns, xml_units(text))
 }
 
 fn scrub_units<'t>(
@@ -365,8 +364,8 @@ mod tests {
     fn an_xml_scrub_removes_the_whole_reference_of_a_matched_character() {
         let all = patterns(&[("R&D", true), ("<b>", false)]);
         assert_eq!(
-            scrub_xml(&all, b"x R&#38;D &#x52;&amp;d &lt;b&gt; &bogus; &").as_deref(),
-            Some(&b"x    &bogus; &"[..])
+            scrub_xml(&all, "x R&#38;D &#x52;&amp;d &lt;b&gt; &bogus; &").as_deref(),
+            Some("x    &bogus; &")
         );
         assert!(in_bytes(&all[0], b"r&#x26;D"));
         assert!(!in_bytes(&all[0], b"r&#x27;D"));

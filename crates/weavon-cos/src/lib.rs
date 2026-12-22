@@ -112,7 +112,7 @@ pub use {
     parser::parse_object,
     pdfx::{
         CheckFinding, CheckSeverity, FacturXFinding, FacturXReport, FacturXRuleId, PdfAClaim,
-        PdfXFinding, PdfXProfile, PdfXReport, PdfXRuleId, StandardClaims, check_facturx,
+        PdfXFinding, PdfXProfile, PdfXReport, PdfXRuleId, StandardClaims, Xmp, check_facturx,
         check_pdfx, check_pdfx_source, remove_claims, unshared_claims,
     },
     redact::{

@@ -10,6 +10,7 @@ mod report;
 mod rules;
 mod sweep;
 mod xml;
+mod xmp;
 
 use std::fmt;
 
@@ -25,6 +26,8 @@ pub use claims::{PdfAClaim, StandardClaims, remove_claims, unshared_claims};
 pub use facturx::{FacturXFinding, FacturXReport, FacturXRuleId, check_facturx};
 pub use report::{CheckFinding, CheckSeverity};
 pub use rules::PdfXRuleId;
+pub use xmp::Xmp;
+pub(crate) use xmp::{Property, replaced};
 
 use report::{Findings, Place};
 

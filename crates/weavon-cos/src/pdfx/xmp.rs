@@ -1,0 +1,425 @@
+//! The properties of XMP metadata (ISO 16684-1) and their schemas.
+
+use std::ops::Range;
+
+use super::claims::{PDFA_ID, PDFUA_ID};
+use super::follow;
+use super::xml::{Attribute, Event, QName, RDF, XML, XMLNS, decode, read};
+use crate::doc::CosDoc;
+use crate::error::{CosError, Result, skip_damage};
+use crate::limits::CosLimits;
+use crate::object::{Dict, Indirect};
+
+const EXTENSION: &str = "http://www.aiim.org/pdfa/ns/extension/";
+const EXTENSION_SCHEMA: &str = "http://www.aiim.org/pdfa/ns/schema#";
+const EXTENSION_PROPERTY: &str = "http://www.aiim.org/pdfa/ns/property#";
+
+/// The usual prefix, the namespace and the names of each schema that a packet
+/// can use. After the name of a property that PDF/A-2 predefines (ISO
+/// 19005-2, 6.6.2.3) comes its array type (`A`, `S`, `B` or `-`) and its
+/// value type (`t` text, `d` date, `m` MIME type, `b` Boolean, `s` structure
+/// or `o` other). The schemas with `*` are predefined too.
+const SCHEMAS: [(&str, &str, &str); 21] = [
+    ("x", "adobe:ns:meta/", "xmpmeta xapmeta xmptk"),
+    ("xml", XML, "lang space"),
+    (
+        "rdf",
+        RDF,
+        "RDF Description Alt Seq Bag li about parseType resource",
+    ),
+    ("pdfaExtension", EXTENSION, "schemas"),
+    (
+        "pdfaSchema",
+        EXTENSION_SCHEMA,
+        "schema namespaceURI prefix property valueType",
+    ),
+    (
+        "pdfaProperty",
+        EXTENSION_PROPERTY,
+        "name valueType category description",
+    ),
+    ("pdfuaid", PDFUA_ID, "part"),
+    ("pdfaid", PDFA_ID, "part=-o conformance=-o amd=-o corr=-o"),
+    (
+        "dc",
+        "http://purl.org/dc/elements/1.1/",
+        "contributor=Bt coverage=-t creator=St date=Sd description=At format=-m identifier=-t \
+         language=Bo publisher=Bt relation=Bt rights=At source=-t subject=Bt title=At type=Bt",
+    ),
+    (
+        "pdf",
+        "http://ns.adobe.com/pdf/1.3/",
+        "Keywords=-t PDFVersion=-o Producer=-t",
+    ),
+    (
+        "xmp",
+        "http://ns.adobe.com/xap/1.0/",
+        "Advisory=Bo BaseURL=-o CreateDate=-d CreatorTool=-t Identifier=Bt Label=-t \
+         MetadataDate=-d ModifyDate=-d Nickname=-t Rating=-o Thumbnails=As",
+    ),
+    (
+        "xmpRights",
+        "http://ns.adobe.com/xap/1.0/rights/",
+        "Certificate=-o Marked=-b Owner=Bt UsageTerms=At WebStatement=-o",
+    ),
+    (
+        "xmpMM",
+        "http://ns.adobe.com/xap/1.0/mm/",
+        "DerivedFrom=-s DocumentID=-o History=Ss InstanceID=-o LastURL=-o ManageTo=-o \
+         ManageUI=-o ManagedFrom=-s Manager=-o ManagerVariant=-o RenditionClass=-o \
+         RenditionOf=-s RenditionParams=-o SaveID=-o VersionID=-o Versions=Ss",
+    ),
+    ("xmpBJ", "http://ns.adobe.com/xap/1.0/bj/", "*"),
+    ("xmpTPg", "http://ns.adobe.com/xap/1.0/t/pg/", "*"),
+    ("xmpDM", "http://ns.adobe.com/xmp/1.0/DynamicMedia/", "*"),
+    ("photoshop", "http://ns.adobe.com/photoshop/1.0/", "*"),
+    ("crs", "http://ns.adobe.com/camera-raw-settings/1.0/", "*"),
+    ("tiff", "http://ns.adobe.com/tiff/1.0/", "*"),
+    ("exif", "http://ns.adobe.com/exif/1.0/", "*"),
+    ("aux", "http://ns.adobe.com/exif/1.0/aux/", "*"),
+];
+
+/// The words of the XML declaration and of the packet wrapper.
+const WRAPPER: &str =
+    "xml version 1.0 encoding UTF-8 utf-8 xpacket begin id W5M0MpCehiHzreSzNTczkc9d end w r";
+
+fn names_of(namespace: &str) -> &'static str {
+    let mut schemas = SCHEMAS.iter();
+    schemas
+        .find(|schema| schema.1 == namespace)
+        .map_or("", |schema| schema.2)
+}
+
+/// Returns `true` when the name is not part of the syntax of RDF.
+fn is_field(name: &QName) -> bool {
+    ![XMLNS, XML, RDF].contains(&&*name.namespace)
+}
+
+/// The array type and the value type of a name. A known name with no types
+/// gives an empty text.
+fn types_of(name: &QName) -> Option<&'static str> {
+    names_of(&name.namespace)
+        .split_whitespace()
+        .map(|entry| entry.split_once('=').unwrap_or((entry, "")))
+        .find(|(local, _)| *local == name.local)
+        .map(|(_, types)| types)
+}
+
+/// A property of the packet.
+pub(crate) struct Property {
+    name: QName,
+    /// The items of an array are lines.
+    value: String,
+    array: u8,
+    /// The value has fields with names.
+    is_structure: bool,
+    pub(crate) place: Range<usize>,
+}
+
+impl Property {
+    /// Returns `true` when the value can lose characters and stay valid.
+    pub(crate) fn is_free_text(&self) -> bool {
+        types_of(&self.name).is_some_and(|types| types.ends_with('t'))
+    }
+
+    fn fits(&self, types: &str) -> bool {
+        let value = &*self.value;
+        types.as_bytes().first() == Some(&self.array)
+            && match types.as_bytes().last() {
+                Some(b'd') => !value.is_empty() && value.lines().map(str::trim).all(is_date),
+                Some(b'm') => is_mime_type(value),
+                Some(b'b') => matches!(value, "True" | "False"),
+                Some(b's') => self.is_structure,
+                _ => true,
+            }
+    }
+}
+
+/// Returns `true` for a date of XMP (ISO 16684-1, 8.2.1.2), such as
+/// `2026-05-01T10:30:00+02:00`.
+fn is_date(text: &str) -> bool {
+    let digit = |c: char| if c.is_ascii_digit() { '0' } else { c };
+    let shape: String = text.chars().map(digit).collect();
+    let (day, time) = shape.split_once('T').unwrap_or((&shape, ""));
+    if day.len() == shape.len() {
+        return matches!(day, "0000" | "0000-00" | "0000-00-00");
+    }
+    let (time, zone) = time.split_at(time.find(['Z', '+', '-']).unwrap_or(time.len()));
+    let (time, fraction) = time.split_once('.').unwrap_or((time, "0"));
+    day == "0000-00-00"
+        && matches!(time, "00:00" | "00:00:00")
+        && fraction.starts_with('0')
+        && fraction.trim_matches('0').is_empty()
+        && matches!(zone, "" | "Z" | "+00:00" | "-00:00")
+}
+
+fn is_mime_type(text: &str) -> bool {
+    let is_part = |part: &str| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|byte| byte.is_ascii_graphic() && byte != b'/')
+    };
+    text.split_once('/')
+        .is_some_and(|(kind, subtype)| is_part(kind) && is_part(subtype))
+}
+
+/// A text of the packet that is not a word of XMP, such as a value, a
+/// comment or an unknown name.
+pub(crate) struct Text {
+    pub(crate) value: String,
+    /// The place of the markup of the text.
+    pub(crate) place: Range<usize>,
+    /// The packet stays well-formed when the text loses characters.
+    pub(crate) is_value: bool,
+}
+
+/// An XMP packet.
+#[derive(Default)]
+pub struct Xmp {
+    pub(crate) properties: Vec<Property>,
+    pub(crate) texts: Vec<Text>,
+    /// The namespaces and the property names of the extension schemas.
+    declared: Vec<String>,
+}
+
+struct Reader {
+    xmp: Xmp,
+    level: usize,
+    rdf: usize,
+    /// The property that is open.
+    property: Option<Property>,
+    /// The level of an open entry of an extension schema, and the length of
+    /// the property value at its start.
+    entry: Option<(usize, usize)>,
+}
+
+impl Reader {
+    fn event(&mut self, event: Event<'_>) {
+        match event {
+            Event::Open(name, attributes, place) => self.open(name, attributes, place),
+            Event::Text(text, place) => {
+                if let Some(property) = &mut self.property {
+                    property.value.push_str(text);
+                }
+                match self.xmp.texts.last_mut() {
+                    Some(last) if last.is_value && last.place.end == place.start => {
+                        last.value.push_str(text);
+                        last.place.end = place.end;
+                    }
+                    _ => self.text(text, place, true),
+                }
+            }
+            Event::Other(text, place) => {
+                let words = text.split(|c: char| c.is_whitespace() || "=\"'\u{FEFF}".contains(c));
+                let words = words.filter(|word| !WRAPPER.split(' ').any(|known| known == *word));
+                let words: Vec<&str> = words.collect();
+                self.text(&words.join(" "), place, true);
+            }
+            Event::Close(place) => {
+                self.close(place);
+                self.level -= 1;
+            }
+        }
+    }
+
+    fn text(&mut self, value: &str, place: Range<usize>, is_value: bool) {
+        if !value.trim().is_empty() {
+            self.xmp.texts.push(Text {
+                value: value.to_owned(),
+                place,
+                is_value,
+            });
+        }
+    }
+
+    fn open(&mut self, name: &QName, attributes: Vec<Attribute>, place: Range<usize>) {
+        self.level += 1;
+        if types_of(name).is_none() {
+            self.text(&name.local, place.clone(), false);
+        }
+        for attribute in &attributes {
+            let Attribute { name, value, .. } = attribute;
+            let (is_known, is_default) = if *name.namespace == *XMLNS {
+                let mut schemas = SCHEMAS.iter();
+                let is_known = schemas.any(|schema| (schema.0, schema.1) == (&*name.local, value));
+                (is_known, is_known)
+            } else {
+                let is_default = matches!((&*name.local, &**value), ("lang", "x-default"));
+                (types_of(name).is_some(), is_default)
+            };
+            if !is_known {
+                self.text(&name.local, attribute.place.clone(), false);
+            }
+            if !is_default {
+                self.text(value, attribute.value_place(), *name.namespace != *XMLNS);
+            }
+        }
+        if name.is(RDF, "RDF") && self.rdf == 0 {
+            self.rdf = self.level;
+        } else if self.rdf != 0 && self.level == self.rdf + 1 {
+            let properties = attributes
+                .into_iter()
+                .filter(|attribute| is_field(&attribute.name))
+                .map(|attribute| Property {
+                    name: attribute.name,
+                    value: attribute.value,
+                    array: b'-',
+                    is_structure: false,
+                    place: attribute.place,
+                });
+            self.xmp.properties.extend(properties);
+        } else if self.rdf != 0 && self.level == self.rdf + 2 {
+            self.property = Some(Property {
+                name: name.clone(),
+                value: String::new(),
+                array: b'-',
+                is_structure: attributes.iter().any(|attribute| is_field(&attribute.name)),
+                place,
+            });
+        } else if let Some(property) = &mut self.property {
+            property.is_structure |= is_field(name);
+            let is_array = *name.namespace == *RDF && matches!(&*name.local, "Alt" | "Seq" | "Bag");
+            if self.level == self.rdf + 3 && is_array {
+                property.array = name.local.as_bytes()[0];
+            }
+            if property.name.is(EXTENSION, "schemas")
+                && (name.is(EXTENSION_SCHEMA, "namespaceURI")
+                    || name.is(EXTENSION_PROPERTY, "name"))
+            {
+                self.entry = Some((self.level, property.value.len()));
+            }
+        }
+    }
+
+    fn close(&mut self, place: Range<usize>) {
+        let Some(property) = &mut self.property else {
+            return;
+        };
+        if let Some((level, start)) = self.entry
+            && level == self.level
+        {
+            let text = property.value.get(start..).unwrap_or_default();
+            self.xmp.declared.push(text.trim().to_owned());
+            self.entry = None;
+        }
+        if self.level == self.rdf + 4 {
+            property.value.push('\n');
+        } else if self.level == self.rdf + 2
+            && let Some(mut property) = self.property.take()
+        {
+            property.value = property.value.trim().to_owned();
+            property.place.end = place.end;
+            self.xmp.properties.push(property);
+        }
+    }
+}
+
+impl Xmp {
+    /// Reads a packet.
+    ///
+    /// # Errors
+    ///
+    /// [`CosError::Malformed`] when the packet is not well-formed XML with
+    /// namespaces. The other errors are a limit or a stop of the read.
+    pub fn parse(packet: &str, limits: &CosLimits) -> Result<Self> {
+        let mut reader = Reader {
+            xmp: Xmp::default(),
+            level: 0,
+            rdf: 0,
+            property: None,
+            entry: None,
+        };
+        read(packet, limits, &mut |event| reader.event(event))?;
+        Ok(reader.xmp)
+    }
+
+    /// The inner error is the reason why the packet cannot be read.
+    pub(super) fn of(
+        doc: &CosDoc<'_>,
+        catalog: &Dict,
+    ) -> Result<std::result::Result<Self, &'static str>> {
+        let Some((_, found)) = follow(doc, catalog.get(b"Metadata"))? else {
+            return Ok(Ok(Xmp::default()));
+        };
+        let Indirect::Stream(stream) = found else {
+            return Ok(Err("the value is not a stream"));
+        };
+        let Some(bytes) = skip_damage(doc.decode_stream(&stream))? else {
+            return Ok(Err("the stream data is damaged"));
+        };
+        match decode(&bytes).and_then(|packet| Xmp::parse(&packet, doc.limits())) {
+            Ok(xmp) => Ok(Ok(xmp)),
+            Err(CosError::Malformed { reason, .. }) => Ok(Err(reason)),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub(super) fn without(
+        packet: &[u8],
+        namespaces: &[&str],
+        limits: &CosLimits,
+    ) -> Result<String> {
+        let text = decode(packet)?;
+        let xmp = Xmp::parse(&text, limits)?;
+        let cuts = xmp.properties.into_iter();
+        let cuts = cuts.filter(|property| namespaces.contains(&&*property.name.namespace));
+        Ok(replaced(&text, cuts.map(|cut| (cut.place, String::new()))))
+    }
+
+    /// Returns the value of a property. The items of an array are lines.
+    pub fn get(&self, namespace: &str, local: &str) -> Option<&str> {
+        let mut properties = self.properties.iter();
+        properties
+            .find(|property| property.name.is(namespace, local))
+            .map(|property| property.value.as_str())
+    }
+
+    /// Returns the first reason why PDF/A-2 does not permit the packet (ISO
+    /// 19005-2, 6.6.2.3). Each property must occur one time, and belong to a
+    /// predefined schema or to an extension schema of the packet. The check
+    /// reads the array type of each predefined value, and the format of a
+    /// date, a MIME type and a Boolean.
+    pub fn archive_defect(&self) -> Option<String> {
+        let defect = |name: &QName, reason| Some(format!("the property {} {reason}", name.local));
+        let mut names: Vec<&QName> = self.properties.iter().map(|item| &item.name).collect();
+        names.sort_unstable();
+        if let Some(pair) = names.windows(2).find(|pair| pair[0] == pair[1]) {
+            return defect(pair[0], "occurs two times");
+        }
+        self.properties.iter().find_map(|property| {
+            let name = &property.name;
+            let is_declared = |text: &str| self.declared.iter().any(|known| known == text);
+            let reason = match types_of(name) {
+                Some("") if *name.namespace != *PDFUA_ID => return None,
+                Some(types) if !types.is_empty() => {
+                    if property.fits(types) {
+                        return None;
+                    }
+                    "has a value of another type"
+                }
+                _ if is_declared(&name.namespace) && is_declared(&name.local) => return None,
+                _ if names_of(&name.namespace) == "*" => return None,
+                _ => "belongs to no schema",
+            };
+            defect(name, reason)
+        })
+    }
+}
+
+/// Returns `text` with a new text for each place. The places are in order, and
+/// a place inside the place before it has no effect.
+pub(crate) fn replaced(text: &str, cuts: impl Iterator<Item = (Range<usize>, String)>) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for (place, new) in cuts {
+        if place.start < at {
+            continue;
+        }
+        out.push_str(text.get(at..place.start).unwrap_or_default());
+        out.push_str(&new);
+        at = place.end;
+    }
+    out.push_str(text.get(at..).unwrap_or_default());
+    out
+}

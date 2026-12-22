@@ -8,16 +8,14 @@ use weavon_core::shared::xml_scan::{
     predefined_or_char_reference, split_name,
 };
 
-use super::follow;
-use crate::doc::CosDoc;
-use crate::error::{CosError, Result, skip_damage};
+use crate::error::{CosError, Result};
 use crate::limits::{CosLimits, Limit};
-use crate::object::{Dict, Indirect};
 
-const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
-const XML: &str = "http://www.w3.org/XML/1998/namespace";
+pub(super) const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+pub(super) const XML: &str = "http://www.w3.org/XML/1998/namespace";
+pub(super) const XMLNS: &str = "http://www.w3.org/2000/xmlns/";
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct QName {
     pub(super) namespace: Rc<str>,
     pub(super) local: String,
@@ -31,22 +29,34 @@ impl QName {
 
 /// Each range is the place of the markup in the decoded text.
 pub(super) enum Event<'e> {
+    /// The attributes include the namespace declarations.
     Open(&'e QName, Vec<Attribute>, Range<usize>),
-    Text(&'e str),
+    Text(&'e str, Range<usize>),
+    /// A comment, a processing instruction or a declaration.
+    Other(&'e str, Range<usize>),
     Close(Range<usize>),
 }
 
 pub(super) struct Attribute {
-    name: QName,
-    value: String,
-    place: Range<usize>,
+    pub(super) name: QName,
+    pub(super) value: String,
+    pub(super) place: Range<usize>,
+    /// The length of the markup of the value.
+    raw_len: usize,
+}
+
+impl Attribute {
+    pub(super) fn value_place(&self) -> Range<usize> {
+        let end = self.place.end - 1;
+        end - self.raw_len..end
+    }
 }
 
 fn bad(reason: &'static str) -> CosError {
     CosError::malformed(0, reason)
 }
 
-fn decode(bytes: &[u8]) -> Result<Cow<'_, str>> {
+pub(super) fn decode(bytes: &[u8]) -> Result<Cow<'_, str>> {
     let wide = |unit: fn([u8; 2]) -> u16| {
         let units = bytes[2..].as_chunks().0.iter().map(|&pair| unit(pair));
         char::decode_utf16(units)
@@ -102,12 +112,7 @@ struct Element<'t> {
     prefixes: Vec<&'t str>,
 }
 
-pub(super) fn read(
-    bytes: &[u8],
-    limits: &CosLimits,
-    visit: &mut dyn FnMut(Event<'_>),
-) -> Result<()> {
-    let text = decode(bytes)?;
+pub(super) fn read(text: &str, limits: &CosLimits, visit: &mut dyn FnMut(Event<'_>)) -> Result<()> {
     let text = text.trim_end_matches('\0');
     let slice = |range: Range<usize>| text.get(range).unwrap_or_default();
     let mut scanner = Scanner::new(text.as_bytes());
@@ -148,6 +153,7 @@ pub(super) fn read(
                 close_element(&mut open, place, &mut namespaces, visit);
             }
             Kind::Text if open.is_empty() => {
+                let body = body.trim_start_matches('\u{FEFF}');
                 if !body.bytes().all(is_space) {
                     return Err(bad("text occurs outside the root element"));
                 }
@@ -156,13 +162,15 @@ pub(super) fn read(
                 if !body.chars().all(is_valid_xml_char) || body.contains('&') {
                     return Err(bad("text has a character that XML does not permit"));
                 }
-                visit(Event::Text(body));
+                visit(Event::Text(body, place));
             }
             Kind::Reference => {
                 let ch = reference(body)?;
-                visit(Event::Text(ch.encode_utf8(&mut [0; 4])));
+                visit(Event::Text(ch.encode_utf8(&mut [0; 4]), place));
             }
-            Kind::Comment | Kind::Pi | Kind::Declaration | Kind::Doctype => {}
+            Kind::Comment | Kind::Pi | Kind::Declaration | Kind::Doctype => {
+                visit(Event::Other(body, place));
+            }
             Kind::Eof => break,
         }
     }
@@ -214,6 +222,12 @@ fn open_element<'t>(
             return Err(bad("a tag has the same attribute two times"));
         }
         let value = attribute_value(attribute.value)?;
+        let start = at + attribute.at;
+        let quote = body
+            .get(attribute.at..)
+            .and_then(|text| text.find(['"', '\'']));
+        let raw_len = attribute.value.len();
+        let place = start..start + quote.unwrap_or_default() + raw_len + 2;
         let prefix = match attribute.name {
             "xmlns" => Some(""),
             name => name.strip_prefix("xmlns:"),
@@ -223,23 +237,28 @@ fn open_element<'t>(
                 .bindings
                 .entry(prefix.to_owned())
                 .or_default()
-                .push(value.into());
+                .push(value.as_str().into());
             prefixes.push(prefix);
-        } else {
-            let start = at + attribute.at;
-            let quote = body
-                .get(attribute.at..)
-                .and_then(|text| text.find(['"', '\'']));
-            let end = start + quote.unwrap_or_default() + attribute.value.len() + 2;
-            attributes.push((attribute.name, value, start..end));
         }
+        attributes.push((attribute.name, prefix, value, place, raw_len));
     }
     let name = namespaces.qname(tag, false)?;
     let attributes = attributes
         .into_iter()
-        .map(|(name, value, place)| {
-            let name = namespaces.qname(name, true)?;
-            Ok(Attribute { name, value, place })
+        .map(|(name, prefix, value, place, raw_len)| {
+            let name = match prefix {
+                Some(prefix) => QName {
+                    namespace: XMLNS.into(),
+                    local: prefix.to_owned(),
+                },
+                None => namespaces.qname(name, true)?,
+            };
+            Ok(Attribute {
+                name,
+                value,
+                place,
+                raw_len,
+            })
         })
         .collect::<Result<_>>()?;
     visit(Event::Open(&name, attributes, place));
@@ -262,101 +281,4 @@ fn close_element(
         }
     }
     visit(Event::Close(place));
-}
-
-/// The items of an array are one text.
-#[derive(Default)]
-pub(super) struct Xmp {
-    values: HashMap<QName, String>,
-    places: Vec<(Rc<str>, Range<usize>)>,
-}
-
-impl Xmp {
-    /// The inner error is the reason why the packet cannot be read.
-    pub(super) fn of(
-        doc: &CosDoc<'_>,
-        catalog: &Dict,
-    ) -> Result<std::result::Result<Self, &'static str>> {
-        let Some((_, found)) = follow(doc, catalog.get(b"Metadata"))? else {
-            return Ok(Ok(Xmp::default()));
-        };
-        let Indirect::Stream(stream) = found else {
-            return Ok(Err("the value is not a stream"));
-        };
-        let Some(bytes) = skip_damage(doc.decode_stream(&stream))? else {
-            return Ok(Err("the stream data is damaged"));
-        };
-        match Xmp::parse(&bytes, doc.limits()) {
-            Ok(xmp) => Ok(Ok(xmp)),
-            Err(CosError::Malformed { reason, .. }) => Ok(Err(reason)),
-            Err(error) => Err(error),
-        }
-    }
-
-    pub(super) fn without(
-        packet: &[u8],
-        namespaces: &[&str],
-        limits: &CosLimits,
-    ) -> Result<String> {
-        let xmp = Xmp::parse(packet, limits)?;
-        let text = decode(packet)?;
-        let mut kept = String::with_capacity(text.len());
-        let mut at = 0;
-        for (namespace, place) in xmp.places {
-            if namespaces.contains(&&*namespace) {
-                kept.push_str(text.get(at..place.start).unwrap_or_default());
-                at = place.end;
-            }
-        }
-        kept.push_str(text.get(at..).unwrap_or_default());
-        Ok(kept)
-    }
-
-    fn parse(bytes: &[u8], limits: &CosLimits) -> Result<Self> {
-        let mut xmp = Xmp::default();
-        let mut level = 0usize;
-        let mut rdf = None;
-        let mut property: Option<(QName, String, usize)> = None;
-        read(bytes, limits, &mut |event| match event {
-            Event::Open(name, attributes, place) => {
-                level += 1;
-                if name.is(RDF, "RDF") {
-                    rdf = rdf.or(Some(level));
-                } else if rdf == Some(level.wrapping_sub(1)) {
-                    for attribute in attributes {
-                        let namespace = Rc::clone(&attribute.name.namespace);
-                        xmp.places.push((namespace, attribute.place));
-                        xmp.values.entry(attribute.name).or_insert(attribute.value);
-                    }
-                } else if rdf == Some(level.wrapping_sub(2)) {
-                    property = Some((name.clone(), String::new(), place.start));
-                }
-            }
-            Event::Text(text) => {
-                if let Some((_, value, _)) = &mut property {
-                    value.push_str(text);
-                }
-            }
-            Event::Close(place) => {
-                if rdf == Some(level.wrapping_sub(2))
-                    && let Some((name, value, start)) = property.take()
-                {
-                    let namespace = Rc::clone(&name.namespace);
-                    xmp.places.push((namespace, start..place.end));
-                    let value = || value.trim().to_owned();
-                    xmp.values.entry(name).or_insert_with(value);
-                }
-                level -= 1;
-            }
-        })?;
-        Ok(xmp)
-    }
-
-    pub(super) fn get(&self, namespace: &str, local: &str) -> Option<&str> {
-        let key = QName {
-            namespace: namespace.into(),
-            local: local.to_owned(),
-        };
-        self.values.get(&key).map(String::as_str)
-    }
 }
