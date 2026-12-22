@@ -97,7 +97,7 @@ pub fn raw_tex_inline(text: &str) -> Option<RawTex> {
 }
 
 /// Does the work of [`raw_tex_inline`] and calls `can_read` at the start of
-/// each argument group and option, and again after each 64 bytes of it.
+/// each argument group and option, and again while it reads a long one.
 /// Returns `None` when `can_read` returns `false`.
 pub fn raw_tex_inline_until(text: &str, can_read: &mut dyn FnMut() -> bool) -> Option<RawTex> {
     let mut stopped = false;
