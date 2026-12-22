@@ -372,57 +372,55 @@ impl ChartErrorKind {
 /// Why a chart specification cannot make a chart.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
-pub struct ChartError {
+pub struct ChartError(Box<ErrorParts>);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ErrorParts {
     kind: ChartErrorKind,
     message: String,
 }
 
 impl ChartError {
+    fn new(kind: ChartErrorKind, message: String) -> Self {
+        ChartError(Box::new(ErrorParts { kind, message }))
+    }
+
     pub(crate) fn parse(message: impl Into<String>) -> Self {
-        ChartError {
-            kind: ChartErrorKind::Parse,
-            message: message.into(),
-        }
+        ChartError::new(ChartErrorKind::Parse, message.into())
     }
 
     pub(crate) fn invalid(message: impl Into<String>) -> Self {
-        ChartError {
-            kind: ChartErrorKind::InvalidValue,
-            message: message.into(),
-        }
+        ChartError::new(ChartErrorKind::InvalidValue, message.into())
     }
 
     pub(crate) fn limit(message: impl Into<String>) -> Self {
-        ChartError {
-            kind: ChartErrorKind::Limit,
-            message: message.into(),
-        }
+        ChartError::new(ChartErrorKind::Limit, message.into())
     }
 
     /// Returns the kind.
     pub fn kind(&self) -> ChartErrorKind {
-        self.kind
+        self.0.kind
     }
 
     /// Returns the stable code of the kind.
     pub fn code(&self) -> &'static str {
-        self.kind.code()
+        self.0.kind.code()
     }
 
     /// Returns the text for a person.
     pub fn message(&self) -> &str {
-        &self.message
+        &self.0.message
     }
 
     /// Returns the diagnostic of the error.
     pub fn to_diagnostic_entry(&self) -> DiagnosticEntry {
-        DiagnosticEntry::from(Diagnostic::error(self.code(), &self.message))
+        DiagnosticEntry::from(Diagnostic::error(self.code(), &self.0.message))
     }
 }
 
 impl fmt::Display for ChartError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.message)
+        f.write_str(&self.0.message)
     }
 }
 
