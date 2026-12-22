@@ -414,6 +414,61 @@ fn a_predictor_applies_only_to_the_filter_of_its_parameters() {
     }
 }
 
+/// Returns text that is also one valid PNG row, with its parameters.
+fn plain_text_and_png_row(text: &str) -> (Vec<u8>, String) {
+    let parms = format!("<< /Predictor 12 /Columns {} >>", text.len() + 1);
+    (format!("\u{1} {text}").into_bytes(), parms)
+}
+
+#[test]
+fn a_predictor_that_only_some_viewers_undo_does_not_hide_text() {
+    let text = hidden(&format!("BT 3 Tr /F1 12 Tf 72 680 Td ({ATTACK}) Tj ET"));
+    let (ignored, one_row) = plain_text_and_png_row(&text);
+    let undone = png_filtered(text.as_bytes(), text.len(), 1, |_| 1);
+    let text_row = format!("<< /Predictor 12 /Columns {} >>", text.len());
+    for (filter, before, after) in [
+        ("[/FlateDecode]", "/DecodeParms ", ""),
+        ("[/FlateDecode]", "/DP ", ""),
+        ("/FlateDecode", "/DecodeParms [", "]"),
+        ("/FlateDecode", "/DecodeParms [", " null]"),
+        ("/FlateDecode", "/DP [", "]"),
+        ("/FlateDecode", "/DP ", ""),
+        ("[/FlateDecode]", "/DP [", "]"),
+    ] {
+        for (parms, data) in [(&one_row, &ignored), (&text_row, &undone)] {
+            let dict = format!("/Filter {filter} {before}{parms}{after}");
+            let report = report(&one_page(vec![flate_stream(&dict, data, 1)]), None);
+            assert!(
+                rules_of(&report).contains(&"SHIELD-PDF-INVISIBLE"),
+                "{dict}: {}",
+                report.render_human()
+            );
+        }
+    }
+}
+
+#[test]
+fn two_disputed_predictor_forms_in_one_file_are_incomplete() {
+    let page = "3 0 << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 >> >> >> >>";
+    let page_row = format!("<< /Predictor 12 /Columns {} >>", page.len());
+    let text = hidden(&format!("BT 3 Tr /F1 12 Tf 72 680 Td ({ATTACK}) Tj ET"));
+    let (text, text_row) = plain_text_and_png_row(&text);
+    let file = binary_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [6 0 R 3 0 R] /Count 2 >>".to_vec(),
+        b"null".to_vec(),
+        flate_stream(
+            &format!("/Type /ObjStm /N 1 /First 4 /Filter /FlateDecode /DecodeParms [{page_row}]"),
+            &png_filtered(page.as_bytes(), page.len(), 1, |_| 1),
+            1,
+        ),
+        flate_stream(&format!("/Filter [/FlateDecode] /DP {text_row}"), &text, 1),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>".to_vec(),
+    ]);
+    let report = report(&file, None);
+    assert!(has_note(&report, "predictor"), "{}", report.render_human());
+}
+
 #[test]
 fn a_png_predictor_with_a_row_that_is_too_large_is_incomplete() {
     for parms in [
