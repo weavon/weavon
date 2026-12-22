@@ -1096,7 +1096,9 @@ export class WeavonWorker extends WeavonCore {
       this.#slots.give();
       return reply;
     } catch (error) {
-      Promise.resolve(thread?.terminate()).then(() => this.#slots.give());
+      Promise.resolve(thread?.terminate())
+        .catch(() => {})
+        .finally(() => this.#slots.give());
       throw error;
     }
   }
@@ -1205,14 +1207,14 @@ export function serveWorker(port) {
       port.postMessage({ event });
       return { status: REPLIED };
     });
-    let result;
     try {
-      result = weavon.send(operation, { ...call, host });
+      const result = weavon.send(operation, { ...call, host });
+      port.postMessage({ result, asks: host.asks });
     } catch (error) {
+      // The call has ended, so its questions need no answers.
       const data = encoder.encode(JSON.stringify({ error: errorText(error) }));
-      result = { code: error?.code ?? ResultCode.PANIC, data };
+      port.postMessage({ result: { code: error?.code ?? ResultCode.PANIC, data }, asks: new Map() });
     }
-    port.postMessage({ result, asks: host.asks });
   };
   if (typeof port.on === "function") {
     port.on("message", receive);
