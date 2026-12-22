@@ -8,7 +8,7 @@ use std::process::Command;
 
 use weavon::byte_source::SliceSource;
 use weavon_cos::{CosDoc, CosLimits, Dict, IncrementalWriter, Object, parse_object};
-use weavon_pdf::{ComplianceStandard, check_pdf_compliance};
+use weavon_pdf::{ComplianceStandard, check_pdf_compliance, extract_pdf_audit_surface};
 
 const DOCUMENT: &str = "---\ntitle: Contract\nlang: en\n---\n\n\
     # Terms\n\nThe client Ann Lee pays by 1 May. Write to ann@example.org.\n\n\
@@ -187,5 +187,38 @@ fn each_command_that_writes_a_pdf_keeps_both_standards() {
         let out = format!("out-{index}.pdf");
         work.ok(".", &[command, &["-o", &out][..]].concat());
         check(&work.0.join(out), ComplianceStandard::All);
+    }
+}
+
+#[test]
+fn a_pdf_with_no_metadata_after_a_redaction_keeps_the_archive_standard() {
+    let work = Work::new("scrub");
+    std::fs::write(work.0.join("doc.md"), DOCUMENT).unwrap();
+    work.ok(".", &["doc.md", "-o", "a.pdf"]);
+    for (input, out) in [("a.pdf", "pdf.pdf"), ("doc.md", "text.pdf")] {
+        let term = ["redact", input, "--term", "Ann Lee", "--verify", "-o", out];
+        work.ok(".", &term);
+        let path = work.0.join(out);
+        check(&path, ComplianceStandard::PdfA2u);
+        let surface = extract_pdf_audit_surface(&std::fs::read(path).unwrap()).unwrap();
+        assert!(
+            !surface
+                .xmp_metadata
+                .unwrap_or_default()
+                .contains("Contract")
+        );
+    }
+}
+
+#[test]
+fn a_merged_pdf_claims_no_standard_that_one_source_does_not_claim() {
+    let work = Work::new("merge-claims");
+    std::fs::write(work.0.join("doc.md"), DOCUMENT).unwrap();
+    work.ok(".", &["doc.md", "-o", "a.pdf"]);
+    work.ok(".", &["doc.md", "--pdf-standard=none", "-o", "b.pdf"]);
+    work.ok(".", &["pdf", "merge", "a.pdf", "b.pdf", "-o", "out.pdf"]);
+    let pdf = std::fs::read(work.0.join("out.pdf")).unwrap();
+    for standard in [ComplianceStandard::PdfA2u, ComplianceStandard::PdfUa1] {
+        assert!(!check_pdf_compliance(&pdf, standard).passed);
     }
 }

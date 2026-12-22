@@ -11,6 +11,7 @@
 
 mod assemble;
 mod cancel;
+mod claims;
 mod common;
 mod edit;
 mod filters;
