@@ -4,7 +4,7 @@ use std::cell::OnceCell;
 use std::io::ErrorKind;
 use std::path::Path;
 
-use weavon_ast::Text;
+use weavon_core::PathKind;
 
 use super::super::lower::Flow;
 use super::super::parser::{self, Mark};
@@ -84,37 +84,67 @@ impl<'a> Evaluator<'a, '_> {
         let real = self.real_path(&path, &outside, pos)?;
         let bytes = self
             .context
-            .read_file_limited(&path, limit)
+            .read_file_limited(&real, limit)
             .map_err(|err| self.fail(pos, &err.to_string()))?;
-        // A link can change between the first check and the read.
-        if self.real_path(&path, &outside, pos)? != real {
+        // A folder can become a link between the check and the read.
+        if self.real_path(&real, &outside, pos)? != real {
             return Err(crate::BoxError::from(self.fail(pos, &outside)));
         }
         self.spend(bytes.len(), pos)?;
         Ok((path, bytes))
     }
 
-    /// The path without links. Fails when it is not in the folder of the
-    /// document. A host without real files has no links.
-    fn real_path(&mut self, path: &str, outside: &str, pos: usize) -> Result<Text> {
+    /// The path in the folder of the document, without links in that folder.
+    /// Fails when the file is not in the folder. A host without real files has
+    /// no links.
+    fn real_path(&mut self, path: &str, outside: &str, pos: usize) -> Result<String> {
         let document = self.budget.active.first().map_or("", String::as_str);
+        // The folder keeps its separator, because `C:` is not the root `C:/`.
         let folder = match document.rsplit_once(['/', '\\']) {
-            Some(("", _)) => "/",
-            Some((folder, _)) => folder,
-            None => ".",
+            Some((folder, _)) => weavon_data::concat2(folder, "/"),
+            None => String::new(),
         };
         let host = self.context.host();
+        let root = host.canonical_path(if folder.is_empty() { "." } else { &folder });
+        let inside = |real: &str| {
+            let rest = Path::new(real).strip_prefix(root.as_ref().ok()?.as_str());
+            let parts = rest.ok()?.iter().map(|part| part.to_string_lossy());
+            let end = if path.ends_with('/') { "/" } else { "" };
+            Some(weavon_data::concat3(
+                &folder,
+                &parts.collect::<Vec<_>>().join("/"),
+                end,
+            ))
+        };
         let message = match host.canonical_path(path) {
-            Ok(real)
-                if host
-                    .canonical_path(folder)
-                    .is_ok_and(|folder| Path::new(real.as_str()).starts_with(folder.as_str())) =>
-            {
-                return Ok(real);
+            Ok(real) => match inside(&real) {
+                Some(path) => return Ok(path),
+                None => outside.to_owned(),
+            },
+            Err(error) if error.kind() == ErrorKind::Unsupported => return Ok(path.to_owned()),
+            Err(error) => {
+                // The error must not tell whether a file out of the folder
+                // exists.
+                let ends = path.match_indices('/').map(|(end, _)| end);
+                let hidden = ends
+                    .chain([path.len()])
+                    .filter(|end| *end >= folder.len())
+                    .find_map(|end| {
+                        let part = path.get(..end)?;
+                        match host.canonical_path(part) {
+                            Ok(real) => inside(&real).is_none().then_some(true),
+                            Err(_) => Some(matches!(
+                                host.path_kind(part, false),
+                                Ok(PathKind::SymbolicLink)
+                            )),
+                        }
+                    });
+                if hidden == Some(true) {
+                    outside.to_owned()
+                } else {
+                    weavon_ast::join_text!(path, ": ", error)
+                }
             }
-            Ok(_) => outside.to_owned(),
-            Err(error) if error.kind() == ErrorKind::Unsupported => return Ok(path.into()),
-            Err(error) => weavon_ast::join_text!(path, ": ", error),
         };
         Err(crate::BoxError::from(self.fail(pos, &message)))
     }
