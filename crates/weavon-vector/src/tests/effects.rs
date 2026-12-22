@@ -1,7 +1,7 @@
 use super::pdf::effects_pdf;
 use crate::{
-    PdfTextEmitter, PdfXObjectData, Rgba8, SvgLimits, TextItem, emit_pdf_with_effects, parse_svg,
-    parse_svg_with_effects, render,
+    PdfResources, PdfTextEmitter, PdfXObjectData, Rgba8, SvgLimits, TextItem,
+    emit_pdf_with_effects, parse_svg, parse_svg_with_effects, render,
 };
 
 fn svg(body: &str) -> String {
@@ -228,6 +228,81 @@ fn a_filter_becomes_an_image_and_the_source_on_top_keeps_its_text() {
     };
     let shadow = content.find("/X2 Do").unwrap();
     assert!(shadow < content.find("BT ET").unwrap(), "{content}");
+}
+
+const LARGE_REGION: &str = r#"filterUnits="userSpaceOnUse" x="-10000000" y="-10000000" width="20000000" height="20000000""#;
+
+/// The entries of each color image.
+fn color_images(resources: &PdfResources) -> Vec<&str> {
+    let entries = resources.xobjects.iter().map(|x| x.entries.as_str());
+    let is_color = |entries: &&str| entries.ends_with("/ColorSpace /DeviceRGB");
+    entries.filter(is_color).collect()
+}
+
+#[test]
+fn a_filter_result_has_only_the_pixels_of_the_canvas() {
+    let (_, resources) = effects_pdf(&format!(
+        r##"<filter id="f" {LARGE_REGION}><feFlood flood-color="#0000ff"/></filter>
+<rect width="80" height="40" filter="url(#f)"/>"##
+    ));
+    let images = color_images(&resources);
+    assert_eq!(images.len(), 1);
+    assert!(
+        images[0].contains("/Width 250 /Height 125 "),
+        "{}",
+        images[0]
+    );
+}
+
+#[test]
+fn nested_offsets_out_of_the_canvas_draw_nothing() {
+    let body = format!(
+        r##"<filter id="f" {LARGE_REGION}><feOffset dx="10000000" dy="10000000"/></filter>
+<g filter="url(#f)"><g filter="url(#f)"><g filter="url(#f)"><g filter="url(#f)"><rect width="80" height="40"/></g></g></g></g>"##
+    );
+    let (_, resources) = effects_pdf(&body);
+    assert_eq!(color_images(&resources), [""; 0]);
+    assert!(raster(&body).data.iter().all(|value| *value == 0));
+}
+
+#[test]
+fn an_offset_moves_a_far_shape_into_the_canvas() {
+    let image = raster(&format!(
+        r##"<filter id="f" {LARGE_REGION}><feOffset dx="1000000"/></filter>
+<rect x="-999980" y="10" width="40" height="20" fill="#ff0000" filter="url(#f)"/>"##
+    ));
+    let row = [19, 20, 59, 60].map(|x| image.pixel(x, 20));
+    assert_eq!(row, [CLEAR, RED, RED, CLEAR]);
+    let column = [9, 10, 29, 30].map(|y| image.pixel(40, y));
+    assert_eq!(column, [CLEAR, RED, RED, CLEAR]);
+}
+
+#[test]
+fn a_wide_blur_fades_the_shape() {
+    let image = raster(
+        r##"<filter id="f" filterUnits="userSpaceOnUse" x="0" y="0" width="80" height="40"><feGaussianBlur stdDeviation="400 0"/></filter>
+<rect x="30" width="20" height="40" fill="#ff0000" filter="url(#f)"/>"##,
+    );
+    assert!(alpha(&image, 40, 20) <= 6, "{}", alpha(&image, 40, 20));
+}
+
+#[test]
+fn a_filter_value_that_is_no_number_is_the_default() {
+    let filtered = |primitive: &str| {
+        raster(&format!(
+            r##"<filter id="f" x="0" y="0" width="1" height="1">{primitive}</filter>
+<rect width="80" height="40" fill="#ff0000" filter="url(#f)"/>"##
+        ))
+    };
+    let arithmetic = |k: &str| {
+        filtered(&format!(
+            r#"<feComposite in2="SourceGraphic" operator="arithmetic" k1="{k}" k2="1"/>"#
+        ))
+    };
+    assert_eq!(arithmetic("NaN"), arithmetic("0"));
+    assert_eq!(arithmetic("inf"), arithmetic("0"));
+    assert_eq!(arithmetic("1e60").width, 80);
+    assert_eq!(filtered(r#"<feOffset dx="NaN"/>"#), filtered("<feOffset/>"));
 }
 
 #[test]
