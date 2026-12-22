@@ -26,7 +26,9 @@ use serde::de::DeserializeOwned;
 use weavon::document_tools::ExtractError;
 use weavon::formats;
 use weavon_ast::json::JsonWriter;
-use weavon_core::{CompatMode, Context, Error, FormatId, SniffConfidence, templates::Val};
+use weavon_core::{
+    CompatMode, Context, Error, FormatId, SniffConfidence, WriterOptions, templates::Val,
+};
 
 use crate::base64;
 use crate::session::Session;
@@ -37,6 +39,7 @@ mod filters;
 mod inventory;
 mod options;
 mod pipeline;
+mod template;
 
 use filters::FilterStep;
 use options::{
@@ -44,8 +47,7 @@ use options::{
     writer_options,
 };
 use pipeline::{
-    Transform, add_media, check_pdf_request, input_bytes, output_template, run_conversion_pipeline,
-    virtual_files,
+    Transform, add_media, check_pdf_request, input_bytes, run_conversion_pipeline, virtual_files,
 };
 
 /// The call succeeded.
@@ -744,16 +746,12 @@ fn convert_request(
             .insert("title-prefix", Val::text(title_prefix.as_str()));
     }
     if !pdf && standalone {
-        let renders = formats::writer_with_mode(&to_spec.name, mode)
-            .is_some_and(|writer| writer.renders_template());
-        if renders {
-            writer_options.template = output_template(&request, &to_spec.name, mode, &mut context)?;
-            if writer_options.variables.get("pandoc-version").is_none() {
-                writer_options
-                    .variables
-                    .insert("pandoc-version", Val::text(weavon::PANDOC_VERSION));
-            }
-        }
+        let custom = request.template.as_deref().map(|text| template::Custom {
+            name: request.template_name.as_deref(),
+            text,
+        });
+        let writer = to_spec.name.as_str();
+        template::set_standalone(&mut writer_options, writer, custom.as_ref(), &mut context)?;
     }
 
     let previous_shadow = context.preserve_office_shadow();
@@ -797,4 +795,18 @@ fn convert_request(
     }
 
     result.map(|output| (output, context))
+}
+
+/// Sets the default template of the format `writer`, for a host that calls a
+/// writer on its own document tree.
+///
+/// # Errors
+///
+/// Returns [`CODE_CONVERT`] when the template does not compile.
+pub fn set_default_template(
+    options: &mut WriterOptions,
+    writer: &str,
+    context: &mut Context,
+) -> Result<(), WasmOutput> {
+    template::set_standalone(options, writer, None, context).map_err(WasmOutput::from)
 }

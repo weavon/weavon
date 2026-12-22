@@ -215,7 +215,8 @@ impl Session {
     }
 
     /// Makes the context of the operation. `files` are the virtual files that
-    /// the conversion can read.
+    /// the conversion can read. `source_date_epoch` is also the only
+    /// environment variable of the host, because the LaTeX writer reads it there.
     pub fn context(
         &mut self,
         mode: CompatMode,
@@ -224,6 +225,11 @@ impl Session {
     ) -> Context {
         let mut memory = PureHost::sandboxed();
         memory.files = files;
+        if let Some(epoch) = source_date_epoch {
+            memory
+                .environment
+                .insert("SOURCE_DATE_EPOCH".into(), epoch.to_string().into());
+        }
         let host = HookHost {
             memory,
             read_file: self.hooks.read_file.take(),
@@ -259,6 +265,10 @@ struct HookHost {
 impl Host for HookHost {
     fn is_sandboxed(&self) -> bool {
         self.fetch.is_none()
+    }
+
+    fn environment_variable(&mut self, name: &str) -> Option<Text> {
+        self.memory.environment_variable(name)
     }
 
     fn write_file(&mut self, path: &str, contents: &[u8]) -> io::Result<()> {

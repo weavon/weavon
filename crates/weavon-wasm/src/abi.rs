@@ -22,9 +22,9 @@
 //! [`crate::api`].
 
 use std::alloc::{Layout, alloc, dealloc};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ptr;
-use std::sync::{Mutex, PoisonError};
 
 use crate::api::{self, CODE_INVALID_ARG, Operation, WasmOutput};
 
@@ -93,11 +93,14 @@ pub unsafe extern "C" fn weavon_wasm_dealloc(ptr: *mut u8, len: usize) {
     }
 }
 
-/// The binary parts of the next operation. See [`Session::parts`](crate::session::Session::parts).
-static PARTS: Mutex<BTreeMap<String, Vec<u8>>> = Mutex::new(BTreeMap::new());
+thread_local! {
+    /// The binary parts of the next operation. See
+    /// [`Session::parts`](crate::session::Session::parts).
+    static PARTS: RefCell<BTreeMap<String, Vec<u8>>> = const { RefCell::new(BTreeMap::new()) };
+}
 
 fn take_parts() -> BTreeMap<String, Vec<u8>> {
-    std::mem::take(&mut *PARTS.lock().unwrap_or_else(PoisonError::into_inner))
+    PARTS.take()
 }
 
 /// Gives the binary part `name` to the next operation, so the request does
@@ -128,10 +131,7 @@ pub unsafe extern "C" fn weavon_wasm_add_part(
         return;
     }
     let name = String::from_utf8_lossy(&name).into_owned();
-    PARTS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(name, data);
+    PARTS.with_borrow_mut(|parts| parts.insert(name, data));
 }
 
 /// Takes a buffer from the host. A null pointer or a length of 0 is empty.

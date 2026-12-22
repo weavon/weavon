@@ -6,7 +6,6 @@ use weavon::diagrams::{DiagramOptions, DiagramOutput, expand_diagrams};
 use weavon::formats;
 use weavon::include::{IncludeOptions, expand_includes};
 use weavon::rag::{clean_ast_for_llm, resolve_relative_urls};
-use weavon::templates::{CompileError, Template};
 use weavon_ast::walk::{walk_blocks_mut, walk_inlines_mut};
 use weavon_ast::{Block, Inline, MetaValue, Pandoc, Text, drop_deep};
 use weavon_core::shared::normalize_line_endings;
@@ -517,90 +516,6 @@ fn media_type(path: &str) -> &'static str {
         "pdf" => "application/pdf",
         _ => "application/octet-stream",
     }
-}
-
-/// Compiles the template of the request, or the default template of `writer`.
-///
-/// A partial comes from the files of the request or from the `read_file`
-/// callback, and then from the embedded data.
-pub(super) fn output_template(
-    request: &ConvertRequest,
-    writer: &str,
-    mode: CompatMode,
-    context: &mut Context,
-) -> Result<Option<Template>, Failure> {
-    let Some(source) = &request.template else {
-        return default_template(writer, mode, context);
-    };
-    let clean = |text: &str| text.trim_start_matches('\u{feff}').replace('\r', "");
-    let default_name = format!("template.{writer}");
-    let name = request.template_name.as_deref().unwrap_or(&default_name);
-    let max_depth = context.limits.max_nesting_depth;
-    let mut load = |path: &str| -> Result<String, Error> {
-        if context.host().file_exists(path) {
-            let bytes = context
-                .host()
-                .read_file(path)
-                .map_err(|error| Error::App(format!("{path}: {error}").into()))?;
-            return String::from_utf8(bytes)
-                .map(|text| clean(&text))
-                .map_err(|_| Error::App(format!("{path}: the partial is not valid UTF-8").into()));
-        }
-        embedded_partial(path)
-    };
-    compile_template(name, &clean(source), max_depth, &mut load).map(Some)
-}
-
-fn embedded_partial(path: &str) -> Result<String, Error> {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    weavon_data::data_file(&format!("templates/{name}"))
-        .and_then(|bytes| std::str::from_utf8(bytes).ok())
-        .map(str::to_owned)
-        .ok_or_else(|| Error::CouldNotFindDataFile(path.into()))
-}
-
-fn compile_template(
-    name: &str,
-    source: &str,
-    max_depth: usize,
-    load: &mut dyn FnMut(&str) -> Result<String, Error>,
-) -> Result<Template, Failure> {
-    Template::compile(name, source, max_depth, load).map_err(|error| match error {
-        CompileError::Partial(error) => Failure::from(error),
-        other => Failure::Convert(format!("the template '{other}' is not valid.")),
-    })
-}
-
-/// Compiles the default template of a writer from the embedded data.
-fn default_template(
-    writer: &str,
-    mode: CompatMode,
-    context: &Context,
-) -> Result<Option<Template>, Failure> {
-    let Some(source) = weavon_data::default_template(writer) else {
-        return Ok(None);
-    };
-    let owned;
-    let source = if mode.is_native()
-        && matches!(
-            FormatId::from_name(writer),
-            Some(FormatId::Html | FormatId::Html5 | FormatId::Html4)
-        ) {
-        owned = source.replacen(
-            "<meta name=\"generator\" content=\"pandoc $pandoc-version$\" />",
-            &format!(
-                "<meta name=\"generator\" content=\"weavon {}\" />",
-                weavon::WEAVON_VERSION
-            ),
-            1,
-        );
-        owned.as_str()
-    } else {
-        source
-    };
-    let name = format!("templates/default.{writer}");
-    let max_depth = context.limits.max_nesting_depth;
-    compile_template(&name, source, max_depth, &mut embedded_partial).map(Some)
 }
 
 /// Writes PDF 1.7 with the embedded engine. It runs no program.

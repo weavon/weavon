@@ -483,6 +483,12 @@ def large_markdown(parts: int) -> str:
 class NativeRequestTest(unittest.TestCase):
     """The options and the callbacks that need the native extension."""
 
+    def test_standalone_document_output_has_the_metadata_also_without_a_template(self) -> None:
+        document = weavon.Document.parse("---\ntitle: Harbour\n---\n\na\n", "markdown")
+        for to in ("native", "xml", "llm-markdown"):
+            with self.subTest(to=to):
+                self.assertIn("Harbour", document.to_format(to, standalone=True))
+
     def test_filters_run_in_order_with_citeproc(self) -> None:
         def add_block(doc: Document) -> None:
             doc.blocks.append(A.Block("Para", [A.Inline("Str", "added")]))

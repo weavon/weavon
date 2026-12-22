@@ -95,6 +95,13 @@ test("Document.parse -> meta, blockCount, toJson, toFormat, toPdf", () => {
   assert.ok(latin1(pdf).includes("/StructTreeRoot"));
 });
 
+test("a standalone Document output has the metadata also without a template", () => {
+  const doc = Document.parse("---\ntitle: Harbour\n---\n\na\n", { from: "markdown" });
+  for (const to of ["native", "xml", "llm-markdown"]) {
+    assert.match(doc.toFormat(to, { standalone: true }), /Harbour/, to);
+  }
+});
+
 test("Document.parse, convert, convertAsync, diff, chunk, lint accept Buffer, Uint8Array, ArrayBuffer, DataView, and Int8Array", async () => {
   const fromBuf = Document.parse(Buffer.from("# Buf\n\n*ok*"), { from: "markdown" });
   assert.ok(fromBuf.toFormat("html").includes("<em>ok</em>"));

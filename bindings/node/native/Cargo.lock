@@ -1154,7 +1154,6 @@ dependencies = [
  "weavon",
  "weavon-ast",
  "weavon-core",
- "weavon-data",
  "weavon-pdf",
  "weavon-wasm",
 ]

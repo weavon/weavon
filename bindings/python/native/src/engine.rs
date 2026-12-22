@@ -9,16 +9,16 @@ use weavon::lint::{LintOptions, lint_document};
 use weavon::rag::{
     ChunkOptions, DocChunk, chunk_document, clean_ast_for_llm, resolve_relative_urls,
 };
-use weavon::templates::{CompileError, Template};
 use weavon_ast::{Pandoc, drop_deep};
 use weavon_core::{
     CompatMode, Context, Diagnostic, DiagnosticFormat, Error, Extension, HtmlMathMethod, Limits,
     Output, ProgressEvent, Reader, ReaderOptions, Source, SourceMap, Sources, Stage, WriterOptions,
-    render_human, render_sarif, sniff_format, templates::Val,
+    render_human, render_sarif, sniff_format,
 };
 use weavon_pdf::{EmbeddedPdfOptions, PdfPreset, PdfStandard, write_embedded_pdf};
 use weavon_wasm::api::{
-    CODE_CANCELLED, CODE_CONVERT, CODE_INVALID_ARG, CODE_PANIC, CODE_TIMEOUT, CODE_UTF8, WasmOutput,
+    CODE_CANCELLED, CODE_CONVERT, CODE_INVALID_ARG, CODE_PANIC, CODE_TIMEOUT, CODE_UTF8,
+    WasmOutput, set_default_template,
 };
 
 /// Maximum nesting depth safe on default host thread stacks (matching `ast_bridge::MAX_DEPTH`).
@@ -111,46 +111,6 @@ fn decode_utf8(bytes: &[u8], name: &str) -> Result<String, EngineError> {
             }))
         }
     }
-}
-
-/// Compiles the default template of a writer from embedded data.
-fn default_template(
-    writer: &str,
-    mode: CompatMode,
-    context: &Context,
-) -> Result<Option<Template>, EngineError> {
-    let Some(source) = weavon_data::default_template(writer) else {
-        return Ok(None);
-    };
-    let owned;
-    let source = if mode.is_native() && matches!(writer, "html" | "html5" | "html4") {
-        owned = source.replacen(
-            "<meta name=\"generator\" content=\"pandoc $pandoc-version$\" />",
-            &format!(
-                "<meta name=\"generator\" content=\"weavon {}\" />",
-                weavon::WEAVON_VERSION
-            ),
-            1,
-        );
-        owned.as_str()
-    } else {
-        source
-    };
-    let mut load = |path: &str| -> weavon_core::Result<String> {
-        let name = path.rsplit('/').next().unwrap_or(path);
-        weavon_data::data_file(&format!("templates/{name}"))
-            .and_then(|bytes| std::str::from_utf8(bytes).ok())
-            .map(str::to_owned)
-            .ok_or_else(|| Error::CouldNotFindDataFile(path.into()))
-    };
-    let name = format!("templates/default.{writer}");
-    let max_depth = context.limits.max_nesting_depth;
-    Template::compile(&name, source, max_depth, &mut load)
-        .map(Some)
-        .map_err(|error| match error {
-            CompileError::Partial(error) => EngineError::from(error),
-            other => failed(&format!("the template '{other}' is not valid.")),
-        })
 }
 
 /// Options for parsing raw bytes directly into a Rust `Pandoc` AST.
@@ -280,13 +240,8 @@ pub fn render_document(
     writer_options.native_features = compat.is_native();
     writer_options.html_math_method = math;
     writer_options.table_of_contents = toc;
-    if standalone && writer.renders_template() {
-        writer_options.template = default_template(&to_spec.name, compat, context)?;
-        if writer_options.variables.get("pandoc-version").is_none() {
-            writer_options
-                .variables
-                .insert("pandoc-version", Val::text(weavon::PANDOC_VERSION));
-        }
+    if standalone {
+        set_default_template(&mut writer_options, &to_spec.name, context)?;
     }
     let output = writer.write(doc, &writer_options, context)?;
     match &output {

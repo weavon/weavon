@@ -1,4 +1,4 @@
-//! Each format name that the module lists converts.
+//! The outputs of the build with each format.
 
 #![cfg(feature = "all-formats")]
 #![allow(
@@ -16,7 +16,7 @@ use weavon_wasm::session::Session;
 fn convert(input: &[u8], from: &str, to: &str) -> WasmOutput {
     let mut session = Session::wasm();
     session.parts.insert("input".to_owned(), input.to_vec());
-    let request = json!({ "from": from, "to": to, "standalone": true });
+    let request = json!({ "from": from, "to": to, "standalone": true, "source_date_epoch": 5 });
     run(Operation::Convert, request.to_string().as_bytes(), session)
 }
 
@@ -61,4 +61,34 @@ fn wasm_all_formats() {
         };
         assert!(text.contains(expected), "{from} gives no text: {text}");
     }
+}
+
+#[test]
+fn a_standalone_output_has_the_metadata_also_without_a_template() {
+    let input = b"---\ntitle: Harbour\nabstract: Quay\n---\n\na\n";
+    for to in ["native", "xml", "llm-markdown", "hugo-md"] {
+        let output = convert(input, "markdown", to);
+        let text = text_of(&output);
+        assert!(output.is_ok(), "{to}: {text}");
+        assert!(text.contains("harbour"), "{to} has no title: {text}");
+    }
+}
+
+#[test]
+fn a_latex_output_keeps_an_abstract_without_a_title() {
+    let input = b"---\nabstract: Quay\n---\n\na\n";
+    let text = text_of(&convert(input, "markdown", "latex"));
+    assert!(
+        text.contains("\\begin{abstract}\nquay\n\\end{abstract}"),
+        "{text}"
+    );
+}
+
+#[test]
+fn the_source_date_epoch_gives_the_latex_trailer_identifier() {
+    let text = text_of(&convert(b"a", "markdown", "latex"));
+    assert!(
+        text.contains("<dc05382add96eed532988d1ea93f056d>"),
+        "{text}"
+    );
 }

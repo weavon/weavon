@@ -12,15 +12,18 @@ use weavon::lint::{LintOptions, lint_document};
 use weavon::rag::{
     ChunkOptions, DocChunk, chunk_document, clean_ast_for_llm, resolve_relative_urls,
 };
-use weavon::templates::{CompileError, Template};
 use weavon_ast::{Pandoc, drop_deep};
 use weavon_core::{
-    CancelToken, CompatMode, Context, ConversionLimits, Diagnostic, DiagnosticFormat, Error,
-    Extension, HtmlMathMethod, Limits, MediaItem, Output, ProgressEvent, ProgressSink, PureHost,
-    Reader, ReaderOptions, Source, SourceMap, Sources, Stage, WriterOptions, is_safe_media_segment,
-    render_human, render_sarif, sniff_format, templates::Val,
+    CancelToken, CompatMode, Context, Diagnostic, DiagnosticFormat, Error, Extension,
+    HtmlMathMethod, Limits, MediaItem, Output, ProgressEvent, ProgressSink, Reader, ReaderOptions,
+    Source, SourceMap, Sources, Stage, WriterOptions, is_safe_media_segment, render_human,
+    render_sarif, sniff_format,
 };
 use weavon_pdf::{EmbeddedPdfOptions, PdfPreset, PdfStandard, write_embedded_pdf};
+use weavon_wasm::api::{
+    CODE_CANCELLED, CODE_INVALID_ARG, CODE_UTF8, WasmOutput, set_default_template,
+};
+use weavon_wasm::session::Session;
 
 /// Maximum nesting depth safe on default host and libuv worker thread stacks
 /// (matching `ast_bridge::MAX_DEPTH`).
@@ -35,30 +38,21 @@ pub enum EngineError {
     Cancelled(String),
 }
 
+impl From<WasmOutput> for EngineError {
+    fn from(output: WasmOutput) -> Self {
+        let message = output.message();
+        match output.code {
+            CODE_INVALID_ARG => EngineError::InvalidArg(message),
+            CODE_UTF8 => EngineError::Utf8(message),
+            CODE_CANCELLED => EngineError::Cancelled(message),
+            _ => EngineError::Convert(message),
+        }
+    }
+}
+
 impl From<Error> for EngineError {
     fn from(error: Error) -> Self {
-        match error {
-            Error::Utf8Decoding {
-                source,
-                offset,
-                byte,
-            } => {
-                let message = if source.is_empty() {
-                    format!(
-                        "UTF-8 decoding error at byte offset {offset} ({byte:02x}).\n\
-                         The input must be a UTF-8 encoded text."
-                    )
-                } else {
-                    format!(
-                        "UTF-8 decoding error in {source} at byte offset {offset} ({byte:02x}).\n\
-                         The input must be a UTF-8 encoded text."
-                    )
-                };
-                EngineError::Utf8(message)
-            }
-            Error::Cancelled => EngineError::Cancelled(error.to_string()),
-            _ => EngineError::Convert(error.to_string()),
-        }
+        WasmOutput::from(error).into()
     }
 }
 
@@ -73,7 +67,7 @@ impl From<EngineError> for NapiError {
     }
 }
 
-/// Parses compat mode (`"native"` or `"pandoc-3.14"`, with `"pandoc-3.13"` as an alias).
+/// Parses the name of a compat mode.
 pub fn parse_compat(value: Option<&str>) -> Result<CompatMode, EngineError> {
     match value {
         None | Some("native") => Ok(CompatMode::Native),
@@ -109,19 +103,10 @@ pub fn build_context(
     source_date_epoch: Option<i64>,
     media: Option<&BTreeMap<String, Vec<u8>>>,
 ) -> Result<Context, EngineError> {
-    let mut ctx = Context::new(Box::new(PureHost::sandboxed()));
-    ctx.set_conversion_limits(ConversionLimits::restricted());
-    ctx.limits.max_nesting_depth = MAX_NESTING_DEPTH;
-    ctx.set_compat_mode(mode);
-    if let Some(token) = cancel_token {
-        ctx.set_cancel_token(Some(token));
-    }
-    if let Some(sink) = progress {
-        ctx.set_progress_sink(Some(sink));
-    }
-    if let Some(epoch) = source_date_epoch {
-        ctx.set_source_date_epoch(Some(epoch));
-    }
+    let mut session = Session::library(MAX_NESTING_DEPTH);
+    session.cancel_token = cancel_token;
+    session.progress = progress;
+    let mut ctx = session.context(mode, source_date_epoch, BTreeMap::new());
     if let Some(files) = media {
         for (path, contents) in files {
             if path.is_empty() || !path.split('/').all(is_safe_media_segment) {
@@ -187,45 +172,6 @@ fn decode_utf8(bytes: &[u8], name: &str) -> Result<String, EngineError> {
             }))
         }
     }
-}
-
-fn default_template(
-    writer: &str,
-    mode: CompatMode,
-    context: &Context,
-) -> Result<Option<Template>, EngineError> {
-    let Some(source) = weavon_data::default_template(writer) else {
-        return Ok(None);
-    };
-    let owned;
-    let source = if mode.is_native() && matches!(writer, "html" | "html5" | "html4") {
-        owned = source.replacen(
-            "<meta name=\"generator\" content=\"pandoc $pandoc-version$\" />",
-            &format!(
-                "<meta name=\"generator\" content=\"weavon {}\" />",
-                weavon::WEAVON_VERSION
-            ),
-            1,
-        );
-        owned.as_str()
-    } else {
-        source
-    };
-    let mut load = |path: &str| -> weavon_core::Result<String> {
-        let name = path.rsplit('/').next().unwrap_or(path);
-        weavon_data::data_file(&format!("templates/{name}"))
-            .and_then(|bytes| std::str::from_utf8(bytes).ok())
-            .map(str::to_owned)
-            .ok_or_else(|| Error::CouldNotFindDataFile(path.into()))
-    };
-    let name = format!("templates/default.{writer}");
-    let max_depth = context.limits.max_nesting_depth;
-    Template::compile(&name, source, max_depth, &mut load)
-        .map(Some)
-        .map_err(|error| match error {
-            CompileError::Partial(error) => EngineError::from(error),
-            other => EngineError::Convert(format!("the template '{other}' is not valid.")),
-        })
 }
 
 /// Options for parsing input directly into a Rust `Pandoc` AST.
@@ -349,13 +295,8 @@ pub fn render_document(
     writer_options.extensions = to_spec.extensions_with_mode(compat)?;
     writer_options.native_features = compat.is_native();
     writer_options.html_math_method = math;
-    if standalone && writer.renders_template() {
-        writer_options.template = default_template(&to_spec.name, compat, context)?;
-        if writer_options.variables.get("pandoc-version").is_none() {
-            writer_options
-                .variables
-                .insert("pandoc-version", Val::text(weavon::PANDOC_VERSION));
-        }
+    if standalone {
+        set_default_template(&mut writer_options, &to_spec.name, context)?;
     }
     let output = writer.write(doc, &writer_options, context)?;
     Ok(match output {
