@@ -210,6 +210,9 @@ struct Entry {
 pub struct SourceLayout {
     /// The page setup. `None` when the source has none.
     pub page: Option<FirstSectionPage>,
+    /// Each page has the size and the margins of its section, because no
+    /// option and no page rule sets them.
+    pub has_section_pages: bool,
     /// The distance between the default tab stops, in points.
     pub(crate) tab: f64,
     first_para: Option<BlockFormat>,
@@ -348,6 +351,7 @@ impl SourceLayout {
                 .collect(),
             named,
             page: page(scene, &stories),
+            has_section_pages: false,
             tab: Some(points(scene.settings().default_tab))
                 .filter(|tab| *tab > 0.0)
                 .unwrap_or(WORD_TAB),

@@ -258,3 +258,19 @@ fn each_word_section_has_its_own_page_size_and_side_margins() {
     ];
     assert_eq!(places.collect::<Vec<_>>(), expected, "text, footer, lines");
 }
+
+#[test]
+fn an_option_with_the_page_size_of_the_first_word_section_applies_to_each_section() {
+    let pages = |meta: &[(&str, MetaValue)]| {
+        let mut word = Word::new();
+        word.section.page = page_setup([612, 792], [72, 72]);
+        word.body(line_format(), "Portrait");
+        word.end_section();
+        word.section.page = page_setup([792, 612], [72, 72]);
+        word.body(line_format(), "Landscape");
+        page_boxes(&word.pdf_with(meta, &mut Context::pure()))
+    };
+    assert_eq!(pages(&[]), ["0 0 612 792", "0 0 792 612"]);
+    let letter = [("papersize", meta_text("letter"))];
+    assert_eq!(pages(&letter), ["0 0 612 792"; 2]);
+}

@@ -16,10 +16,11 @@ impl<'d> Layout<'d, '_> {
             // Pages ahead of this pass use the names of the previous pass.
             self.s.page_geom(page_index, &self.known_page_names)
         };
-        let Some(first) = &self.s.source.page else {
+        let source = &self.s.source;
+        let Some(first) = source.page.filter(|_| source.has_section_pages) else {
             return geom;
         };
-        let Some(own) = self.s.source.stories.page(self.page_place(page_index)) else {
+        let Some(own) = source.stories.page(self.page_place(page_index)) else {
             return geom;
         };
         let mut page = geom;

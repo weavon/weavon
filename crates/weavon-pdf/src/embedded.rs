@@ -462,10 +462,10 @@ fn render(
     let doc: &Pandoc = &prepared.doc;
     let scene = scene_pages::source_pages(context, doc, &options, &css, lookup);
     let mut sheet = css::parse_sheet(&css);
-    let source = SourceLayout::for_context(context, doc, native);
+    let mut source = SourceLayout::for_context(context, doc, native);
     let word_defaults = source.page.is_some() && preset.is_none();
     if word_defaults {
-        apply_source_page(&mut options, &mut sheet.page.default, &source, lookup);
+        apply_source_page(&mut options, &mut sheet.page.default, &mut source, lookup);
     }
     apply_sheet_options(&mut options, &sheet, lookup, flag);
     if source.page.is_some() {

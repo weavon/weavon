@@ -364,7 +364,7 @@ fn read_style_sheet(path: &str, context: &mut Context) -> Option<Vec<u8>> {
 pub(super) fn apply_source_page(
     options: &mut EmbeddedPdfOptions,
     rule: &mut css::PageRule,
-    source: &SourceLayout,
+    source: &mut SourceLayout,
     lookup: &dyn Fn(&str) -> Vec<String>,
 ) {
     let Some(page) = source.page.filter(FirstSectionPage::fits) else {
@@ -385,6 +385,7 @@ pub(super) fn apply_source_page(
         rule.margin_right = Some(page.right);
         rule.margin_bottom = Some(page.bottom);
         rule.margin_left = Some(page.left);
+        source.has_section_pages = true;
     }
     if options.columns == 1 {
         options.columns = page.columns;
