@@ -15,6 +15,7 @@ mod common;
 mod edit;
 mod filters;
 mod footer;
+mod form_tags;
 mod forms;
 mod incremental;
 mod objstm;

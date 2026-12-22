@@ -98,13 +98,13 @@ fn elements(bytes: &[u8]) -> Vec<Dict> {
         .collect()
 }
 
-fn text_of(element: &Dict, key: &[u8]) -> Option<String> {
+pub(crate) fn text_of(element: &Dict, key: &[u8]) -> Option<String> {
     let text = element.get(key)?.as_string()?;
     Some(String::from_utf8_lossy(&text.bytes).into_owned())
 }
 
 /// The painting operators that are in no marked-content sequence.
-fn untagged_paint(content: &[u8]) -> Vec<String> {
+pub(crate) fn untagged_paint(content: &[u8]) -> Vec<String> {
     let mut depth = 0;
     let mut found = Vec::new();
     for word in String::from_utf8_lossy(content).split_ascii_whitespace() {
