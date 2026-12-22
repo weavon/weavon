@@ -60,11 +60,35 @@ struct State<'a, 's> {
     ids: HashSet<String>,
     suffixes: HashMap<String, usize>,
     headings: HashMap<String, String>,
-    references: Vec<(String, (Attr, String))>,
-    notes: Vec<(String, Vec<Line<'s>>)>,
+    references: Definitions<(Attr, String)>,
+    notes: Definitions<Vec<Line<'s>>>,
     budget: usize,
     table_cells: usize,
     div_fence: Option<usize>,
+}
+
+/// The last definition of a key replaces the earlier definitions.
+struct Definitions<T> {
+    index: HashMap<String, usize>,
+    items: Vec<T>,
+}
+
+impl<T> Definitions<T> {
+    fn new() -> Self {
+        Self {
+            index: HashMap::new(),
+            items: Vec::new(),
+        }
+    }
+
+    fn insert(&mut self, key: &str, item: T) {
+        self.index.insert(key.into(), self.items.len());
+        self.items.push(item);
+    }
+
+    fn get(&self, key: &str) -> Option<&T> {
+        self.items.get(*self.index.get(key)?)
+    }
 }
 
 pub(crate) fn read(
@@ -92,6 +116,7 @@ pub(crate) fn read(
             &positioned.blocks,
             spans,
         );
+        context.check_deadline()?;
     }
     Ok(doc)
 }
@@ -134,8 +159,8 @@ fn parse(
         ids: HashSet::new(),
         suffixes: HashMap::new(),
         headings: HashMap::new(),
-        references: Vec::new(),
-        notes: Vec::new(),
+        references: Definitions::new(),
+        notes: Definitions::new(),
         div_fence: None,
     };
     let mut blocks = state.blocks(&lines, 0)?;
@@ -184,11 +209,11 @@ impl Frame {
 
 impl<'s> State<'_, 's> {
     fn check_depth(&self, depth: usize) -> Result<()> {
+        self.context.check_deadline()?;
         if depth > self.context.limits.max_nesting_depth {
-            Err(crate::BoxError::from(depth_error()))
-        } else {
-            Ok(())
+            return Err(crate::BoxError::from(depth_error()));
         }
+        Ok(())
     }
 
     fn blocks(&mut self, lines: &[Line<'s>], depth: usize) -> Result<Vec<Block>> {
@@ -216,6 +241,7 @@ impl<'s> State<'_, 's> {
                 continue;
             }
             let level_depth = frame.depth + frame.sections.len();
+            self.check_depth(level_depth)?;
             if let Some((width, name)) = fence(trimmed.text, ':') {
                 if name.is_empty()
                     && frame
@@ -261,11 +287,7 @@ impl<'s> State<'_, 's> {
                     while note.last().is_some_and(|line| line.text.trim().is_empty()) {
                         note.pop();
                     }
-                    if let Some((_, slot)) = self.notes.iter_mut().find(|(k, _)| k == key) {
-                        *slot = note;
-                    } else {
-                        self.notes.push((key.into(), note));
-                    }
+                    self.notes.insert(key, note);
                 } else {
                     let mut url = body.split_whitespace().collect::<String>();
                     while let Some(next) = lines.get(cursor).filter(|line| {
@@ -274,12 +296,8 @@ impl<'s> State<'_, 's> {
                         url.push_str(next.text.trim());
                         cursor += 1;
                     }
-                    let val = (std::mem::take(&mut frame.pending), url);
-                    if let Some((_, slot)) = self.references.iter_mut().find(|(k, _)| k == key) {
-                        *slot = val;
-                    } else {
-                        self.references.push((key.into(), val));
-                    }
+                    let attr = std::mem::take(&mut frame.pending);
+                    self.references.insert(key, (attr, url));
                 }
                 continue;
             }
@@ -327,9 +345,7 @@ impl<'s> State<'_, 's> {
             && let Some(parent) = frames.last_mut()
         {
             self.close_sections(&mut frame.sections, &mut frame.blocks, 0)?;
-            if self.sourcepos {
-                set_pos(&mut attr, first, last);
-            }
+            self.set_pos(&mut attr, first, last);
             parent.append(Block::div(attr, frame.blocks), last);
         }
         Ok(())
@@ -377,9 +393,7 @@ impl<'s> State<'_, 's> {
             )?;
             self.headings
                 .insert(section.title, section.attr.id.to_string());
-            if self.sourcepos {
-                set_pos(&mut section.attr, section.first, section.last);
-            }
+            self.set_pos(&mut section.attr, section.first, section.last);
             let block = Block::div(section.attr, section.blocks);
             if let Some(parent) = sections.last_mut() {
                 parent.last = section.last;
@@ -485,7 +499,7 @@ impl<'s> State<'_, 's> {
                 self.check_depth(depth + 2 + chain.len())?;
                 let first = quotes.at(0).trim();
                 let last = quotes.copy_at(quotes.len() - 1);
-                chain.push(self.position(first, last));
+                chain.push(self.position((first.number, first.column), end(last)));
                 for index in 0..quotes.len() {
                     let trimmed = quotes.at(index).trim();
                     if let Some(offset) = quote(trimmed.text) {
@@ -536,9 +550,7 @@ impl<'s> State<'_, 's> {
         } else {
             end(last_line)
         };
-        if self.sourcepos {
-            set_pos(&mut attr, (line.number, line.column), positioned_end);
-        }
+        self.set_pos(&mut attr, (line.number, line.column), positioned_end);
         let block = attrs::block(attr, block);
         Ok((
             Positioned {
@@ -575,12 +587,19 @@ impl<'s> State<'_, 's> {
         }
     }
 
-    fn position(&self, first: Line<'_>, last: Line<'_>) -> Attr {
+    fn position(&self, first: (usize, usize), last: (usize, usize)) -> Attr {
         let mut attr = Attr::default();
-        if self.sourcepos {
-            set_pos(&mut attr, (first.number, first.column), end(last));
-        }
+        self.set_pos(&mut attr, first, last);
         attr
+    }
+
+    fn set_pos(&self, attr: &mut Attr, first: (usize, usize), last: (usize, usize)) {
+        if self.sourcepos {
+            attr.attributes.push((
+                weavon_core::shared::text_from(inlines::position_key(self.exact)),
+                weavon_core::shared::text_owned(inlines::position_text(first, last)),
+            ));
+        }
     }
 
     fn inline_lines(&self, lines: &[Line<'_>], depth: usize) -> Result<Vec<Inline>> {
@@ -647,21 +666,6 @@ fn quote_line(line: Line<'_>, offset: usize) -> Line<'_> {
         quote_end: Some(end(line)),
         ..line.tail(offset)
     }
-}
-
-fn set_pos(attr: &mut Attr, first: (usize, usize), last: (usize, usize)) {
-    attr.attributes.push((
-        weavon_core::shared::text_from("data-pos"),
-        weavon_core::shared::text_owned(weavon_data::concat_slices(&[
-            &weavon_data::usize_str(first.0),
-            ":",
-            &weavon_data::usize_str(first.1),
-            "-",
-            &weavon_data::usize_str(last.0),
-            ":",
-            &weavon_data::usize_str(last.1),
-        ])),
-    ));
 }
 
 fn headline(text: &str) -> Option<(i64, &str)> {
@@ -747,7 +751,10 @@ fn make_plain(blocks: &mut [Block]) {
 fn unposition(node: &Inline) -> &Inline {
     if let Inline::Span(b) = node
         && b.0.get("wrapper") == Some("1")
-        && b.0.get("data-pos").is_some()
+        && b.0
+            .attributes
+            .iter()
+            .any(|(key, _)| inlines::is_position(key))
         && let [inner] = b.1.as_slice()
     {
         inner

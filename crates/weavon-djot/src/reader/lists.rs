@@ -127,7 +127,7 @@ fn take_paragraph(block: &mut Block) -> Option<Vec<Inline>> {
             if b.0
                 .attributes
                 .iter()
-                .all(|(key, _)| matches!(key.as_str(), "wrapper" | "data-pos"))
+                .all(|(key, _)| key == "wrapper" || inlines::is_position(key))
                 && b.0.classes.is_empty()
                 && b.0.get("wrapper").is_some() =>
         {
@@ -297,16 +297,10 @@ impl<'s> State<'_, 's> {
                     *line = line.trim();
                 }
                 let para = self.inline_lines(lines.at(start..stop), depth + chain.len())?;
-                let mut attr = Attr::default();
-                if self.sourcepos {
-                    set_pos(
-                        &mut attr,
-                        (first.number, first.column),
-                        self.line_boundary(
-                            lines.get(stop.saturating_sub(1)).copied().unwrap_or(first),
-                        ),
-                    );
-                }
+                let attr = self.position(
+                    (first.number, first.column),
+                    self.line_boundary(lines.get(stop.saturating_sub(1)).copied().unwrap_or(first)),
+                );
                 leading.push(attrs::block(attr, Block::Para(para)));
                 start = stop;
                 break;
@@ -329,14 +323,7 @@ impl<'s> State<'_, 's> {
             }
             self.check_depth(depth + chain.len() + 1)?;
             let last = lines.last().copied().unwrap_or(first);
-            let mut attr = Attr::default();
-            if self.sourcepos {
-                set_pos(
-                    &mut attr,
-                    (first.number, first.column),
-                    self.line_boundary(last),
-                );
-            }
+            let attr = self.position((first.number, first.column), self.line_boundary(last));
             chain.push((marker, attr));
             *lines.at_mut(start) = first.tail(marker.skip);
             for line in lines.get_mut(start + 1..).unwrap_or_default() {

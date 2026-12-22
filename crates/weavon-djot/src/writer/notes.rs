@@ -19,7 +19,7 @@ impl Render<'_> {
     /// note starts again after the outer note.
     pub(super) fn notes(&mut self) -> Result<Vec<Doc>> {
         self.allow_section_div = false;
-        if self.compat {
+        if self.context.compat_mode().is_compat() {
             self.notes.sort_cold_by(|a, b| {
                 (a.heading.is_none(), &a.heading).cmp(&(b.heading.is_none(), &b.heading))
             });
@@ -35,11 +35,11 @@ impl Render<'_> {
         {
             index += 1;
             let count = self.notes.len();
-            if self.compat {
+            if self.context.compat_mode().is_compat() {
                 self.notes_before = Some(count + 1 - number);
             }
             let body = self.blocks(blocks, depth)?;
-            if self.compat {
+            if self.context.compat_mode().is_compat() {
                 self.notes.truncate_at(count);
             }
             let end = if blocks.is_empty() { "]:" } else { "]: " };

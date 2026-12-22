@@ -182,10 +182,10 @@ fn a_position_attribute_of_the_document_is_not_a_place() {
             "{data-pos=\"1:1-1:2\"}\npara [a]{data-pos=\"9:9-9:9\"} `b`{data-pos=x}\n"
         ),
         [
-            "/0 Div 1:1-2:47 {data-pos=\"1:1-1:2\"}\npara [a]{data-pos=\"9:9-9:9\"} `b`{data-pos=x}",
-            "/0/0 Para 2:1-2:47 para [a]{data-pos=\"9:9-9:9\"} `b`{data-pos=x}",
-            "/0/0/2 Span 2:6-2:30 [a]{data-pos=\"9:9-9:9\"}",
-            "/0/0/4 Code 2:31-2:46 `b`{data-pos=x}",
+            "/0 Div 2:1-2:45 para [a]{data-pos=\"9:9-9:9\"} `b`{data-pos=x}",
+            "/0/0 Para 2:1-2:45 para [a]{data-pos=\"9:9-9:9\"} `b`{data-pos=x}",
+            "/0/0/2 Span 2:6-2:9 [a]",
+            "/0/0/4 Code 2:30-2:33 `b`",
         ]
     );
 }

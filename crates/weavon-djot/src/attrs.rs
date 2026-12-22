@@ -20,91 +20,51 @@ pub(crate) fn block(attr: Attr, block: Block) -> Block {
         return block;
     }
     let mut block = block;
-    match &mut block {
-        Block::CodeBlock(b) => {
-            let (old, _) = &mut **b;
-            let mut attr = attr;
-            merge(&mut attr, std::mem::take(old));
-            *old = attr;
-        }
-        Block::Header(b) => {
-            let (_, old, _) = &mut **b;
-            let mut attr = attr;
-            merge(&mut attr, std::mem::take(old));
-            *old = attr;
-        }
-        Block::Div(b) => {
-            let (old, _) = &mut **b;
-            let mut attr = attr;
-            merge(&mut attr, std::mem::take(old));
-            *old = attr;
-        }
-        Block::Figure(b) => {
-            let (old, _, _) = &mut **b;
-            let mut attr = attr;
-            merge(&mut attr, std::mem::take(old));
-            *old = attr;
-        }
+    let old = match &mut block {
+        Block::CodeBlock(b) => &mut b.0,
+        Block::Header(b) => &mut b.1,
+        Block::Div(b) => &mut b.0,
+        Block::Figure(b) => &mut b.0,
         Block::Table(table) => {
             merge(&mut table.attr, attr);
+            return block;
         }
-        _ => {
-            let mut attr = attr;
-            let position = attr
-                .attributes
-                .iter()
-                .position(|(key, _)| key == "data-pos")
-                .unwrap_or(attr.attributes.len());
-            attr.attributes.insert_at(
-                position,
-                (
-                    weavon_core::shared::text_from("wrapper"),
-                    weavon_core::shared::text_from("1"),
-                ),
-            );
-            block = Block::div(attr, vec![block]);
-        }
-    }
+        _ => return Block::div(wrapper(attr), vec![block]),
+    };
+    let mut attr = attr;
+    merge(&mut attr, std::mem::take(old));
+    *old = attr;
     block
+}
+
+fn wrapper(mut attr: Attr) -> Attr {
+    let position = attr
+        .attributes
+        .iter()
+        .position(|(key, _)| key == "data-pos")
+        .unwrap_or(attr.attributes.len());
+    attr.attributes.insert_at(
+        position,
+        (
+            weavon_core::shared::text_from("wrapper"),
+            weavon_core::shared::text_from("1"),
+        ),
+    );
+    attr
 }
 
 pub(crate) fn inline(attr: Attr, mut inline: Inline) -> Inline {
     if attr.is_empty() {
         return inline;
     }
-    match &mut inline {
-        Inline::Code(b) => {
-            let (old, _) = &mut **b;
-            merge(old, attr);
-            inline
-        }
-        Inline::Image(b) | Inline::Link(b) => {
-            let (old, _, _) = &mut **b;
-            merge(old, attr);
-            inline
-        }
-        Inline::Span(b) => {
-            let (old, _) = &mut **b;
-            merge(old, attr);
-            inline
-        }
-        _ => {
-            let mut attr = attr;
-            let position = attr
-                .attributes
-                .iter()
-                .position(|(key, _)| key == "data-pos")
-                .unwrap_or(attr.attributes.len());
-            attr.attributes.insert_at(
-                position,
-                (
-                    weavon_core::shared::text_from("wrapper"),
-                    weavon_core::shared::text_from("1"),
-                ),
-            );
-            Inline::span(attr, vec![inline])
-        }
-    }
+    let old = match &mut inline {
+        Inline::Code(b) => &mut b.0,
+        Inline::Image(b) | Inline::Link(b) => &mut b.0,
+        Inline::Span(b) => &mut b.0,
+        _ => return Inline::span(wrapper(attr), vec![inline]),
+    };
+    merge(old, attr);
+    inline
 }
 
 pub(crate) fn parse(mut text: &str) -> Option<(Attr, &str)> {

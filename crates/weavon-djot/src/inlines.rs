@@ -6,7 +6,7 @@ use weavon_core::{Result, shared::emoji_from_alias};
 use crate::{attrs, depth_error, heading_text};
 
 mod positions;
-pub(crate) use positions::Positions;
+pub(crate) use positions::{Positions, is_position, position_key, position_text};
 
 pub(crate) const REFERENCE: &str = "\0djot-reference";
 pub(crate) const NOTE: &str = "\0djot-note";
@@ -872,7 +872,7 @@ fn positioned(node: Inline, positions: Option<&Positions<'_>>, start: usize, end
             "",
             vec![],
             vec![(
-                weavon_core::shared::text_from("data-pos"),
+                weavon_core::shared::text_from(position_key(positions.exact)),
                 weavon_core::shared::text_owned(pos),
             )],
         ),

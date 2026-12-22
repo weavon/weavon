@@ -107,7 +107,7 @@ impl Trace<'_> {
     fn span(&self, position: &str, kind: NodeKind) -> Option<SourceSpan> {
         let (start, end) = position.split_once('-')?;
         let start = *self.offsets.get(self.index(start)?)?;
-        let mut end = *self.offsets.get(self.index(end)? + 1)?;
+        let mut end = *self.offsets.get(self.index(end)?.checked_add(1)?)?;
         if !kind.is_inline() {
             end = start + self.source.get(start..end)?.trim_end().len();
         }
@@ -119,7 +119,7 @@ impl Trace<'_> {
         let line = self
             .lines
             .get(line.parse::<usize>().ok()?.checked_sub(1)?)?;
-        (line + column.parse::<usize>().ok()?).checked_sub(1)
+        line.checked_add(column.parse().ok()?)?.checked_sub(1)
     }
 }
 
@@ -163,6 +163,6 @@ fn attr(node: NodeRef<'_>) -> Option<&Attr> {
 fn position(node: NodeRef<'_>) -> Option<&str> {
     let mut attributes = attr(node)?.attributes.iter().rev();
     attributes
-        .find(|(key, _)| key == "data-pos")
+        .find(|(key, _)| key == crate::inlines::position_key(true))
         .map(|(_, value)| value.as_str())
 }

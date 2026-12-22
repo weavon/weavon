@@ -11,7 +11,31 @@ struct Position {
 pub(crate) struct Positions<'a> {
     source: &'a str,
     checkpoints: Vec<Position>,
-    exact: bool,
+    pub(super) exact: bool,
+}
+
+/// The key of the exact places. An attribute key of a document cannot
+/// contain the zero character.
+const EXACT_KEY: &str = "\0data-pos";
+
+pub(crate) const fn position_key(exact: bool) -> &'static str {
+    if exact { EXACT_KEY } else { "data-pos" }
+}
+
+pub(crate) fn is_position(key: &str) -> bool {
+    key == "data-pos" || key == EXACT_KEY
+}
+
+pub(crate) fn position_text(first: (usize, usize), last: (usize, usize)) -> String {
+    weavon_data::concat_slices(&[
+        &weavon_data::usize_str(first.0),
+        ":",
+        &weavon_data::usize_str(first.1),
+        "-",
+        &weavon_data::usize_str(last.0),
+        ":",
+        &weavon_data::usize_str(last.1),
+    ])
 }
 
 impl<'a> Positions<'a> {
@@ -61,17 +85,11 @@ impl<'a> Positions<'a> {
     }
 
     pub(super) fn range(&self, start: usize, end: usize) -> Option<String> {
-        let (start_line, start_column) = self.coordinate(start, false)?;
-        let (line, column) = self.coordinate(end.checked_sub(1)?, true)?;
-        Some(weavon_data::concat_slices(&[
-            &weavon_data::usize_str(start_line),
-            ":",
-            &weavon_data::usize_str(start_column),
-            "-",
-            &weavon_data::usize_str(line),
-            ":",
-            &weavon_data::usize_str(column),
-        ]))
+        let first = self.coordinate(start, false)?;
+        Some(position_text(
+            first,
+            self.coordinate(end.checked_sub(1)?, true)?,
+        ))
     }
 
     fn coordinate(&self, offset: usize, end: bool) -> Option<(usize, usize)> {
