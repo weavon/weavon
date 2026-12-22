@@ -4,15 +4,16 @@
     tools/draw.py FILE.tex...
 
 Each file is a LaTeX document with one page. Each program runs two times,
-because a picture can use a position from the first run. The example `tex` writes the page
-as SVG with the driver `packs/latex/pgfsys-weavon.def`. `pdflatex` uses its own
-driver, and `pdftocairo` changes its page to SVG. The same programs make an
-image of each page, and the result is the part of the image that is different.
+because a picture can use a position from the first run. The example `tex`
+writes the page as SVG with the driver `packs/latex/pgfsys-weavon.def`.
+`pdflatex` uses its own driver, and `pdftocairo` changes its page to SVG. The
+same programs make an image of each page, and the result is the part of the
+image that is different.
 
 The programs `kpsewhich`, `pdflatex`, `pdftocairo`, `rsvg-convert` and
-`pdftoppm` have to be in the PATH, and the example `tex` has to be a release build. Set
-`WEAVON_TEX_EXAMPLE` to its path. `WEAVON_TEX_RESULTS` can name a folder for the
-images.
+`pdftoppm` have to be in the PATH, and the example `tex` has to be a release
+build. Set `WEAVON_TEX_EXAMPLE` to its path. `WEAVON_TEX_RESULTS` can name a
+folder for the images.
 """
 
 import os

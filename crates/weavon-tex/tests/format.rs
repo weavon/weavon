@@ -1,4 +1,5 @@
 //! Saves formats and loads formats that are not correct.
+//! `tools/bench_format.py` measures the time that a format of LaTeX saves.
 
 use std::io;
 use std::path::Path;

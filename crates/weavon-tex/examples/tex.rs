@@ -10,8 +10,8 @@
 //! tree, as the file search of a TeX installation does. `--pages` writes the
 //! positions of each page in the form of `tools/dvi.py`. `--svg` writes the
 //! first page as SVG. `--written` puts the files of `\write` in a directory, so
-//! a second run can read them. `--dump` saves the state after the last file, and `--load`
-//! starts with a saved state.
+//! a second run can read them. `--dump` saves the state after the last file, and
+//! `--load` starts with a saved state.
 
 use std::collections::HashMap;
 use std::io;

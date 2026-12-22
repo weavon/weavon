@@ -5,10 +5,15 @@ Each fault removes one gate with one text change. The script applies one
 fault, runs the tests of the crate, and restores the file. The tests must
 fail, or must not end in time. A fault that passes is a gate without a test.
 
+The faults of FAULTS have a name such as T01. The script also makes one fault
+from each line that pays for a loop or checks a value of a format. The name of
+such a fault is the file and the line, for example `pack.rs:210`.
+
 Usage, from the repository root:
 
     python3 -B crates/weavon-tex/tools/mutate.py            # all faults
     python3 -B crates/weavon-tex/tools/mutate.py T01 T02    # some faults
+    python3 -B crates/weavon-tex/tools/mutate.py --gates    # the faults that the script makes
     python3 -B crates/weavon-tex/tools/mutate.py --proof    # the faults of PROVED against the Kani proofs
     python3 -B crates/weavon-tex/tools/mutate.py --list
 
@@ -16,6 +21,7 @@ The exit status is 1 when a fault passes, does not apply or does not compile.
 """
 
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -25,9 +31,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
 from source_anchor import AnchorMissing, Source  # noqa: E402
 
 SRC = "crates/weavon-tex/src"
-SECONDS = 120
-TESTS = ["cargo", "test", "-q", "-p", "weavon-tex", "--lib", "--tests"]
-PROOF = ["cargo", "kani", "-p", "weavon-tex"]
+SECONDS = 900
+# The tests of the limits come first, because they find most faults.
+FAST = ["cargo", "test", "-q", "-p", "weavon-tex", "--config", "profile.test.opt-level=1"]
+TESTS = [[*FAST, "--test", "limits", "--test", "format"], [*FAST, "--lib", "--tests"]]
+PROOF = [["cargo", "kani", "-p", "weavon-tex"]]
 PROVED = ["T01", "T02", "T14", "T20", "T21", "T22", "T23"]
 
 FAULTS = [
@@ -70,8 +78,14 @@ FAULTS = [
         "T06",
         "a quantity in a quantity does not count as nesting",
         "scan.rs",
-        "self.nested(|engine| engine.scan_quantity_of(token))",
-        "self.scan_quantity_of(token)",
+        "        self.nested(|engine| match engine.cmd(token) {\n"
+        "            Cmd::Primitive(Primitive::Query(query)) => engine.scan_query(query).map(Some),\n"
+        "            cmd => engine.scan_quantity_of(token, cmd),\n"
+        "        })\n",
+        "        match self.cmd(token) {\n"
+        "            Cmd::Primitive(Primitive::Query(query)) => self.scan_query(query).map(Some),\n"
+        "            cmd => self.scan_quantity_of(token, cmd),\n"
+        "        }\n",
     ),
     (
         "T07",
@@ -203,8 +217,9 @@ FAULTS = [
         "T25",
         "a page of a table does not pay",
         "store.rs",
+        "        if pages[number].is_none() {\n"
         "            self.meters.bytes.keep(PAGE * size_of::<Slot<T>>())?;\n",
-        "",
+        "        if pages[number].is_none() {\n",
     ),
     (
         "T26",
@@ -277,10 +292,120 @@ FAULTS = [
         "self.charge(self.fonts.len() * (1 + file.len() / BYTES_PER_STEP))?;",
         "self.charge(self.fonts.len())?;",
     ),
+    (
+        "T36",
+        "a box in a box has no limit",
+        "pack.rs",
+        "if nodes.level() >= self.config.limits.box_nesting {",
+        "if false {",
+    ),
+    (
+        "T37",
+        "a box in a box of a format has no limit",
+        "stored.rs",
+        "input.levels.checked_sub(1)",
+        "Some(input.levels)",
+    ),
+    (
+        "T38",
+        "a format of a different version loads",
+        "format.rs",
+        "if *found != version() {",
+        "if false {",
+    ),
+    (
+        "T39",
+        "the version of a format does not have the names of the primitives",
+        "format.rs",
+        "        names.push_str(name);\n",
+        "        let _ = name;\n",
+    ),
+    (
+        "T40",
+        "a run that did not end saves a format",
+        "format.rs",
+        "!self.ended || ",
+        "",
+    ),
+    (
+        "T41",
+        "a program in a format can read after its end",
+        "stored.rs",
+        "Macro::is_program(&code, replacement_start)",
+        "true",
+    ),
+    (
+        "T42",
+        "the kept problems of boxes have no limit",
+        "pack.rs",
+        "if self.bad_boxes.len() < self.config.limits.problems {",
+        "if true {",
+    ),
+    (
+        "T43",
+        "the step of a pattern can be zero",
+        "canvas.rs",
+        "if dx.min(dy) >= 1.0 => {",
+        "=> {",
+    ),
+    (
+        "T44",
+        "the items of a pattern do not count for the output",
+        "canvas.rs",
+        "self.add_output(size_of::<Tiles>() + items.len() * size_of::<Item>())?;",
+        "self.add_output(size_of::<Tiles>())?;",
+    ),
 ]
 
+# A line that is a complete statement and only pays or checks.
+GATE = re.compile(r"(?m)^ *(?:\w+\.charge|require)\(.*\)\?;\n")
 
-def run(command: list[str]) -> tuple[str, str]:
+
+def replace_once(file: Path, old: str, new: str):
+    def change(text: str) -> str:
+        Source(__file__, file).index(old)
+        if text.count(old) > 1:
+            raise AnchorMissing(__file__, file, "(more than one match)")
+        return text.replace(old, new)
+
+    return change
+
+
+def hand_written() -> list:
+    return [
+        (name, fault, Path(SRC, path), replace_once(Path(SRC, path), old, new))
+        for name, fault, path, old, new in FAULTS
+    ]
+
+
+def gates() -> list:
+    """One fault for each line that matches GATE, which removes the line."""
+    found = []
+    for file in sorted(Path(SRC).glob("*.rs")):
+        text = file.read_text(encoding="utf-8")
+        for match in GATE.finditer(text):
+            line = text.count("\n", 0, match.start()) + 1
+            start, end = match.span()
+            found.append(
+                (
+                    f"{file.name}:{line}",
+                    match.group().strip(),
+                    file,
+                    lambda text, start=start, end=end: text[:start] + text[end:],
+                )
+            )
+    return found
+
+
+def run(commands: list[list[str]]) -> tuple[str, str]:
+    for command in commands:
+        result, detail = run_one(command)
+        if result != "PASSED":
+            break
+    return result, detail
+
+
+def run_one(command: list[str]) -> tuple[str, str]:
     child = subprocess.Popen(
         command,
         stdin=subprocess.DEVNULL,
@@ -310,44 +435,43 @@ def run(command: list[str]) -> tuple[str, str]:
 def main() -> int:
     args = sys.argv[1:]
     if args == ["--list"]:
-        for name, fault, path, *_ in FAULTS:
-            print(f"{name}  {SRC}/{path}  {fault}")
+        for name, fault, file, _ in [*hand_written(), *gates()]:
+            print(f"{name}  {file}  {fault}")
         return 0
-    command = TESTS
+    commands, faults = TESTS, [*hand_written(), *gates()]
     if args == ["--proof"]:
-        command, args = PROOF, PROVED
-    unknown = set(args) - {fault[0] for fault in FAULTS}
+        commands, args = PROOF, PROVED
+    if args == ["--gates"]:
+        faults, args = gates(), []
+    unknown = set(args) - {fault[0] for fault in faults}
     if unknown:
         print(f"unknown faults: {sorted(unknown)}")
         return 1
-    chosen = [fault for fault in FAULTS if not args or fault[0] in args]
+    chosen = [fault for fault in faults if not args or fault[0] in args]
     dirty = subprocess.run(
         ["git", "status", "--porcelain", "--", SRC], capture_output=True, text=True
     ).stdout.strip()
     if dirty:
         print(f"commit these files first:\n{dirty}")
         return 1
-    result, detail = run(command)
+    result, detail = run(commands)
     if result != "PASSED":
         print(f"the check fails with no fault  [{detail}]")
         return 1
     bad = 0
-    for name, fault, path, old, new in chosen:
-        file = Path(SRC, path)
-        source = Source(__file__, file)
+    for name, fault, file, change in chosen:
+        text = file.read_text(encoding="utf-8")
         try:
-            source.index(old)
-            if source.text.count(old) > 1:
-                raise AnchorMissing(__file__, file, "(more than one match)")
+            faulty = change(text)
         except AnchorMissing as error:
             print(f"{name}  NOT APPLIED ({error})  {fault}")
             bad += 1
             continue
         try:
-            file.write_text(source.text.replace(old, new), encoding="utf-8")
-            result, detail = run(command)
+            file.write_text(faulty, encoding="utf-8")
+            result, detail = run(commands)
         finally:
-            file.write_text(source.text, encoding="utf-8")
+            file.write_text(text, encoding="utf-8")
         bad += result != "found"
         print(f"{name}  {result}  {fault}  [{detail}]", flush=True)
     print(f"{len(chosen) - bad} of {len(chosen)} faults found")
