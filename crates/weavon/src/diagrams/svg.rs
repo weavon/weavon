@@ -4,6 +4,7 @@
 //! holds each shape. The numbers have at most one decimal place, so the
 //! output bytes are the same on each platform.
 
+mod area;
 mod text;
 
 use crate::util::{cat3, push_parts, push_u64};
@@ -14,15 +15,13 @@ pub(crate) use text::{
 };
 
 use super::theme::Theme;
+use area::Area;
+pub(crate) use area::MAX_CANVAS;
 
 /// The font size of the text, in pixels.
 pub(crate) const FONT_SIZE: f64 = 14.0;
 /// The height of one line of text, in pixels.
 pub(crate) const LINE_HEIGHT: f64 = 18.0;
-/// The space around the drawing, in pixels.
-const MARGIN: f64 = 16.0;
-/// The largest width and height of a drawing, in pixels.
-const MAX_CANVAS: f64 = 16_384.0;
 /// The font size of a diagram title, in pixels.
 const TITLE_FONT: f64 = 16.0;
 /// The distance from the top of the content to the middle of a diagram
@@ -244,8 +243,7 @@ impl Marker {
 /// An SVG drawing in progress.
 pub(crate) struct Svg {
     body: String,
-    min: (f64, f64),
-    max: (f64, f64),
+    area: Area,
     markers: [bool; Marker::COUNT],
     /// The identifier prefix of the drawing.
     ids: String,
@@ -259,8 +257,7 @@ impl Svg {
     pub(crate) fn new(ids: &str, theme: Theme) -> Svg {
         Svg {
             body: String::new(),
-            min: (f64::INFINITY, f64::INFINITY),
-            max: (f64::NEG_INFINITY, f64::NEG_INFINITY),
+            area: Area::Empty,
             markers: [false; Marker::COUNT],
             ids: ids.to_owned(),
             theme,
@@ -276,20 +273,14 @@ impl Svg {
         cat3("rd-", &self.ids, &cat3("-", marker.name(), ""))
     }
 
-    fn include(&mut self, x: f64, y: f64) {
-        self.min = (self.min.0.min(x), self.min.1.min(y));
-        self.max = (self.max.0.max(x), self.max.1.max(y));
-    }
-
     pub(crate) fn include_box(&mut self, x: f64, y: f64, width: f64, height: f64) {
-        self.include(x, y);
-        self.include(x + width, y + height);
+        self.area.include(x, y);
+        self.area.include(x + width, y + height);
     }
 
     /// Adds free space to the left, the top, the right and the bottom.
-    pub(crate) fn pad(&mut self, [left, top, right, bottom]: [f64; 4]) {
-        self.min = (self.min.0 - left, self.min.1 - top);
-        self.max = (self.max.0 + right, self.max.1 + bottom);
+    pub(crate) fn pad(&mut self, sides: [f64; 4]) {
+        self.area.pad(sides);
     }
 
     /// Adds a rectangle. `dashed` gives a dashed border.
@@ -436,7 +427,7 @@ impl Svg {
     #[inline(never)]
     pub(crate) fn polygon_painted(&mut self, points: &[(f64, f64)], fill: &str, paint: Paint<'_>) {
         for &(x, y) in points {
-            self.include(x, y);
+            self.area.include(x, y);
         }
         self.body.push_str("<polygon points=\"");
         push_point_list(&mut self.body, points);
@@ -510,7 +501,7 @@ impl Svg {
             return;
         }
         for &(x, y) in points {
-            self.include(x, y);
+            self.area.include(x, y);
         }
         let mut data = String::new();
         push_polyline(&mut data, points, corner);
@@ -562,8 +553,8 @@ impl Svg {
         stroke: &str,
         dashed: bool,
     ) {
-        self.include(from.0, from.1);
-        self.include(to.0, to.1);
+        self.area.include(from.0, from.1);
+        self.area.include(to.0, to.1);
         self.body.push_str("<line");
         push_attr_num(&mut self.body, "x1", from.0);
         push_attr_num(&mut self.body, "y1", from.1);
@@ -681,7 +672,8 @@ impl Svg {
                 let (sin, cos) = angle.to_radians().sin_cos();
                 for (x, y) in [(0.0, 0.0), (width, 0.0), (0.0, height), (width, height)] {
                     let (dx, dy) = (left + x - cx, top + y - cy);
-                    self.include(cx + dx * cos - dy * sin, cy + dx * sin + dy * cos);
+                    self.area
+                        .include(cx + dx * cos - dy * sin, cy + dx * sin + dy * cos);
                 }
             }
         }
@@ -730,10 +722,7 @@ impl Svg {
     /// Adds the shapes of another drawing after the shapes of this one.
     pub(crate) fn append(&mut self, other: Svg) {
         self.body.push_str(&other.body);
-        if other.min.0.is_finite() {
-            self.include(other.min.0, other.min.1);
-            self.include(other.max.0, other.max.1);
-        }
+        self.area.include_area(other.area);
         for (used, other) in self.markers.iter_mut().zip(other.markers) {
             *used |= other;
         }
@@ -756,11 +745,7 @@ impl Svg {
 
     /// Draws a title above the drawing.
     pub(crate) fn title(&mut self, title: &str) {
-        let (x, y) = if self.min.0.is_finite() {
-            (f64::midpoint(self.min.0, self.max.0), self.min.1)
-        } else {
-            (0.0, 0.0)
-        };
+        let (x, y) = self.area.top();
         let ink = self.theme.ink;
         self.text_styled(
             x,
@@ -779,18 +764,7 @@ impl Svg {
     /// A drawing that is wider or higher than 16,384 pixels gives an error,
     /// because a browser can run out of memory when it draws it.
     pub(crate) fn finish(self, label: &str) -> crate::StrResult<String> {
-        let (min, max) = if self.min.0.is_finite() {
-            (self.min, self.max)
-        } else {
-            ((0.0, 0.0), (0.0, 0.0))
-        };
-        let x = (min.0 - MARGIN).floor();
-        let y = (min.1 - MARGIN).floor();
-        let width = (max.0 + MARGIN).ceil() - x;
-        let height = (max.1 + MARGIN).ceil() - y;
-        if !(width <= MAX_CANVAS && height <= MAX_CANVAS) {
-            return Err("the drawing is larger than 16384 pixels (the size limit)".into());
-        }
+        let [x, y, width, height] = self.area.view()?;
         let mut out = String::with_capacity(self.body.len() + 1024);
         push_svg_header(&mut out, x, y, width, height, label, Some(self.theme.ink));
         if self.markers.iter().any(|used| *used) {

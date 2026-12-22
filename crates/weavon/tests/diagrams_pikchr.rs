@@ -744,7 +744,7 @@ fn diagrams_pikchr_a_number_that_is_too_large_gives_a_message() {
             "a number is too large",
         ),
         (
-            "dot; x = 1 between (-1e308, 0) and (1e308, 0).x",
+            "box at 1 between (-1e308, 0) and (1e308, 0)",
             "a number is too large",
         ),
         (
@@ -768,6 +768,17 @@ fn diagrams_pikchr_a_number_that_is_too_large_gives_a_message() {
             render_diagram_svg("pikchr", source, &DiagramOptions::default()).expect_err(source);
         assert!(error.contains(message), "{source:?}: {error}");
     }
+}
+
+#[test]
+fn diagrams_pikchr_a_long_gap_leaves_one_dot() {
+    let gap = |source: &str| {
+        let svg = svg(source);
+        let pattern = attribute(tags(&svg, "path")[0], "stroke-dasharray").expect("a pattern");
+        let (_, gap) = pattern.split_once(' ').expect("a dot and a gap");
+        gap.parse::<f64>().expect("a number")
+    };
+    assert!(gap("line dotted 1e308") > gap("line dotted 10"));
 }
 
 #[test]

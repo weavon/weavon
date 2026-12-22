@@ -5,7 +5,9 @@ use super::shape::{Class, Edge, Justify, Metrics, Object, Point, arc_center, bet
 use super::value::color_text;
 use crate::diagrams::chart::push_arc;
 use crate::diagrams::graph::draw_cylinder;
-use crate::diagrams::svg::{Anchor, Paint, Svg, TextPaint, num, push_command, push_polyline};
+use crate::diagrams::svg::{
+    Anchor, MAX_CANVAS, Paint, Svg, TextPaint, num, push_command, push_polyline,
+};
 use crate::diagrams::theme::Theme;
 use weavon_ast::SortCold as _;
 
@@ -93,7 +95,11 @@ impl Canvas {
             stroke,
             width,
             // A viewer does not show a dot of zero pixels.
-            dashes: dashes.map(|dashes| dashes.map(|dash| num(dash.max(0.5))).join(" ")),
+            dashes: dashes.map(|dashes| {
+                dashes
+                    .map(|dash| num(dash.clamp(0.5, MAX_CANVAS)))
+                    .join(" ")
+            }),
         }
     }
 

@@ -66,11 +66,11 @@ impl Parser<'_> {
     /// Reads a number, or a percentage of `base`.
     pub(super) fn length(&mut self, base: f64) -> Parsed<f64> {
         let value = self.number()?;
-        Ok(if self.take_symbol("%") {
-            base * value / 100.0
+        if self.take_symbol("%") {
+            self.finite(base * value / 100.0)
         } else {
-            value
-        })
+            Ok(value)
+        }
     }
 
     /// Reads a length when the next token can start one.
@@ -111,7 +111,7 @@ impl Parser<'_> {
         let Value::Number(part) = value else {
             return Ok(value);
         };
-        self.nested(|parser| {
+        let value = self.nested(|parser| {
             if parser.take_symbol("<") {
                 let from = parser.position()?;
                 parser.expect_symbol(",", "'A<B,C>' must have a comma")?;
@@ -160,7 +160,8 @@ impl Parser<'_> {
             };
             let from = parser.position()?;
             Ok(Value::Position(add(from, offset)))
-        })
+        })?;
+        self.checked(value)
     }
 
     fn sum(&mut self) -> Parsed<Value> {
@@ -173,8 +174,8 @@ impl Parser<'_> {
             } else {
                 return Ok(value);
             };
-            value = match (value, self.product()?) {
-                (Value::Number(a), Value::Number(b)) => Value::Number(self.finite(a + sign * b)?),
+            let sum = match (value, self.product()?) {
+                (Value::Number(a), Value::Number(b)) => Value::Number(a + sign * b),
                 (Value::Position(a), Value::Position(b)) => {
                     Value::Position(add(a, (sign * b.0, sign * b.1)))
                 }
@@ -189,6 +190,7 @@ impl Parser<'_> {
                     return self.fail("a number and a position have no sum");
                 }
             };
+            value = self.checked(sum)?;
         }
     }
 
@@ -219,6 +221,16 @@ impl Parser<'_> {
         }
     }
 
+    fn checked(&self, value: Value) -> Parsed<Value> {
+        let (x, y) = match value {
+            Value::Number(number) => (number, 0.0),
+            Value::Position(point) => point,
+        };
+        self.finite(x)?;
+        self.finite(y)?;
+        Ok(value)
+    }
+
     /// Runs `read` one level deeper.
     fn nested<T>(&mut self, read: impl FnOnce(&mut Self) -> Parsed<T>) -> Parsed<T> {
         if self.depth >= MAX_VALUE_DEPTH {
@@ -235,14 +247,15 @@ impl Parser<'_> {
     }
 
     fn primary(&mut self) -> Parsed<Value> {
-        self.nested(Self::primary_inner)
+        let value = self.nested(Self::primary_inner)?;
+        self.checked(value)
     }
 
     fn primary_inner(&mut self) -> Parsed<Value> {
         match self.peek().clone() {
             Tok::Number(value) => {
                 self.next();
-                Ok(Value::Number(self.finite(value)?))
+                Ok(Value::Number(value))
             }
             Tok::Symbol("-") => {
                 self.next();
@@ -343,7 +356,7 @@ impl Parser<'_> {
             }
         };
         self.expect_symbol(")", "a closing parenthesis is missing")?;
-        Ok(Value::Number(self.finite(value)?))
+        Ok(Value::Number(value))
     }
 
     /// Whether a word starts an object reference or `EDGE of OBJECT`.
