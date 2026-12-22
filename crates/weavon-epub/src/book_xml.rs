@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 
 use weavon_archive::xml::{XmlBudget, XmlElement, XmlError, XmlOptions, XmlParseError, XmlPos};
-use weavon_core::shared::xml_scan::{doctype_subset, predefined_or_char_reference, split_name};
+use weavon_core::shared::xml_scan::{
+    Kind, Scanner, doctype_subset, predefined_or_char_reference, split_name,
+};
 use weavon_core::{Context, XmlMemory};
 
 /// The XML limits of one book. The files that [`BookXml::parse`] and
@@ -35,8 +37,7 @@ impl BookXml {
     /// entities. The XML parser decides, or a scan of the text when the
     /// parser cannot read the chapter, because the HTML reader still can.
     pub(crate) fn check_entities(&mut self, text: &str) -> Result<(), XmlParseError> {
-        let declarations = Declarations::of(text);
-        if declarations.is_empty() {
+        if !text.contains("<!ENTITY") {
             return Ok(());
         }
         let mut limits = self.limits_now();
@@ -53,7 +54,7 @@ impl BookXml {
                 error @ (XmlParseError::ExternalEntity { .. }
                 | XmlParseError::Xml(XmlError::EntityBudget)),
             ) => return Err(error),
-            Err(_) => entity_bytes = entity_bytes.max(declarations.scan_references()?),
+            Err(_) => entity_bytes = entity_bytes.max(Declarations::of(text).scan_references()?),
         }
         if entity_bytes > limits.limits.max_entity_bytes {
             return Err(XmlError::EntityBudget.into());
@@ -106,11 +107,11 @@ impl<'a> Declarations<'a> {
             let rest = text.get(at + keyword.len()..).and_then(after_space);
             let Some(rest) = rest else { continue };
             let (table, rest) = match rest.strip_prefix('%') {
-                Some(rest) => (&mut declarations.parameters, rest.trim_start()),
+                Some(rest) => (&mut declarations.parameters, trim_space(rest)),
                 None => (&mut declarations.general, rest),
             };
             let (name, rest) = split_name(rest);
-            if let Some(value) = entity_value(rest.trim_start(), at) {
+            if let Some(value) = entity_value(trim_space(rest), at) {
                 table.entry(name).or_default().push(value);
             }
         }
@@ -118,10 +119,6 @@ impl<'a> Declarations<'a> {
             .general
             .retain(|name, _| predefined_or_char_reference(name).is_none());
         declarations
-    }
-
-    fn is_empty(&self) -> bool {
-        self.general.is_empty() && self.parameters.is_empty()
     }
 
     /// Returns the bytes of the entities that the text can use. References in
@@ -196,21 +193,29 @@ fn references(text: &str, mark: char) -> impl Iterator<Item = &str> {
         .filter_map(|rest| Some(rest.split_once(';')?.0))
 }
 
-/// Splits the text around the DTD subset that the HTML reader removes.
+/// Splits the text around the DTD subset that the HTML reader removes. The
+/// reader uses the first `<!DOCTYPE`, also in a comment, so each other subset
+/// stays in the text.
 fn around_dtd_subset(text: &str) -> (&str, &str) {
-    let doctype = text
-        .as_bytes()
-        .windows(9)
-        .position(|window| window.eq_ignore_ascii_case(b"<!DOCTYPE"))
-        .map(|start| text.split_at(start));
-    let Some((before, doctype)) = doctype else {
-        return (text, "");
-    };
-    let after = doctype_subset(doctype.as_bytes()).and_then(|subset| doctype.get(subset.end..));
-    match after {
-        Some(after) => (before, after),
-        None => (text, ""),
+    let mut scanner = Scanner::new(text.as_bytes());
+    loop {
+        let (before, rest) = text.split_at(scanner.position());
+        match scanner.read().map(|token| token.kind) {
+            Ok(Kind::Doctype) if !contains_doctype(before) => {
+                let subset = doctype_subset(rest.as_bytes());
+                let after = subset.and_then(|subset| rest.get(subset.end..));
+                return after.map_or((text, ""), |after| (before, after));
+            }
+            Ok(Kind::Declaration | Kind::Comment | Kind::Pi) => {}
+            Ok(Kind::Text) if after_space(rest).is_some_and(|rest| rest.starts_with('<')) => {}
+            _ => return (text, ""),
+        }
     }
+}
+
+fn contains_doctype(text: &str) -> bool {
+    let mut parts = text.as_bytes().windows(9);
+    parts.any(|part| part.eq_ignore_ascii_case(b"<!DOCTYPE"))
 }
 
 fn entity_value(text: &str, at: usize) -> Option<Value<'_>> {
@@ -231,6 +236,10 @@ fn split_quoted(text: &str) -> Option<(&str, &str)> {
 }
 
 fn after_space(text: &str) -> Option<&str> {
-    let rest = text.trim_start();
+    let rest = trim_space(text);
     (rest.len() < text.len()).then_some(rest)
+}
+
+fn trim_space(text: &str) -> &str {
+    text.trim_start_matches([' ', '\t', '\n', '\r'])
 }
