@@ -34,7 +34,7 @@ enum Json {
     String(String),
     Array(Vec<Json>),
     Object(Vec<(String, Json)>),
-    NumberText(String),
+    UnexpandedNumber(String),
 }
 
 /// Runs the function `name` of `pandoc.json`.
@@ -43,15 +43,17 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Vec<Value>> {
     let lua = cx.lua;
     match name {
         "encode" => {
+            let mut tracker = EncodeTracker::default();
             // `pandoc.json.null` is a null light userdata, the value that
             // stands for a missing argument elsewhere.
             let json = match call.arguments.first() {
-                Some(value) => to_json(cx, value, 0, &mut EncodeTracker::default()),
+                Some(value) => to_json(cx, value, 0, &mut tracker),
                 None => Err(no_tojson()),
             }
             .map_err(|error| error.with_argument("object", call.name))?;
-            let mut out = String::new();
-            write(cx, &json, &mut out)?;
+            let out = write(cx, &json, &tracker)?;
+            drop(json);
+            crate::tree::check_can_alloc_peek(cx, out.capacity().saturating_add(out.len()))?;
             Ok(vec![push::text(lua, &out)?])
         }
         "decode" => {
@@ -112,7 +114,8 @@ pub(crate) fn null() -> Value {
 /// Encodes a Lua value as a JSON string, returning a decoding error if the
 /// value cannot be converted to JSON.
 pub(crate) fn encode_to_string(cx: &Cx, value: &Value) -> Peek<String> {
-    let json = to_json(cx, value, 0, &mut EncodeTracker::default()).map_err(|error| {
+    let mut tracker = EncodeTracker::default();
+    let json = to_json(cx, value, 0, &mut tracker).map_err(|error| {
         let message = match error.failure_message() {
             Some(NO_TOJSON) => "invalid JSON value",
             Some(message) => message,
@@ -120,9 +123,7 @@ pub(crate) fn encode_to_string(cx: &Cx, value: &Value) -> Peek<String> {
         };
         PeekError::throw(weavon_ast::join_text!("failed to decode: ", message))
     })?;
-    let mut out = String::new();
-    write(cx, &json, &mut out)?;
-    Ok(out)
+    write(cx, &json, &tracker)
 }
 
 const NO_TOJSON: &str = "Object does not have a `__tojson` metamethod.";
@@ -253,6 +254,50 @@ fn has_call(table: &Table) -> mlua::Result<bool> {
     })
 }
 
+/// The smallest block that the heap gives, also for a text of one byte.
+const SMALLEST_HEAP_BLOCK: usize = 16;
+
+const JSON_VALUE_BYTES: usize = std::mem::size_of::<Json>() + SMALLEST_HEAP_BLOCK;
+
+/// The most bytes that `parse_value` reserves for text with `max_values`
+/// values. It starts with room for as many values as a quarter of the text
+/// length. While its vector grows, the old and the new room are 3 times the
+/// values.
+fn max_tape_bytes(text: &str, max_values: usize) -> usize {
+    const TAPE_VALUE_BYTES: usize = 24;
+    let room = (text.len() / 4).max(max_values.saturating_mul(3));
+    room.saturating_mul(TAPE_VALUE_BYTES)
+}
+
+/// An upper limit of the number of values in JSON text, keys included. A
+/// string with an escape counts as three values, because `parse_value` keeps
+/// one more record for it.
+fn max_json_values(text: &str) -> usize {
+    let mut values = 1;
+    let mut bytes = text.bytes();
+    while let Some(byte) = bytes.next() {
+        match byte {
+            b',' | b':' | b'[' | b'{' => values += 1,
+            b'"' => {
+                let mut escaped = false;
+                while let Some(byte) = bytes.next() {
+                    match byte {
+                        b'"' => break,
+                        b'\\' => {
+                            escaped = true;
+                            bytes.next();
+                        }
+                        _ => {}
+                    }
+                }
+                values += 2 * usize::from(escaped);
+            }
+            _ => {}
+        }
+    }
+    values
+}
+
 fn custom_json(
     cx: &Cx,
     value: &Value,
@@ -279,23 +324,38 @@ fn custom_json(
         };
         PeekError::throw(message)
     })?;
-    let bytes = match &result {
-        Value::String(text) => text.as_bytes().to_vec(),
-        Value::Integer(_) | Value::Number(_) => result.to_string()?.into_bytes(),
+    let number;
+    let bytes;
+    let text = match &result {
+        Value::String(text) => {
+            bytes = text.as_bytes();
+            match std::str::from_utf8(&bytes) {
+                Ok(text) => text,
+                Err(_) => return Ok(None),
+            }
+        }
+        Value::Integer(_) | Value::Number(_) => {
+            number = result.to_string()?;
+            number.as_str()
+        }
         _ => return Ok(None),
     };
-    let Ok(text) = String::from_utf8(bytes) else {
-        return Ok(None);
-    };
     runtime::charge_host_work(cx.lua, text.len() as u64)?;
-    tracker.account(cx, text.len().saturating_mul(4))?;
+    let values = max_json_values(text);
+    tracker.account(
+        cx,
+        values
+            .saturating_mul(JSON_VALUE_BYTES)
+            .saturating_add(text.len()),
+    )?;
+    let tape = max_tape_bytes(text, values);
+    if tape >= 4096 {
+        crate::tree::check_can_alloc_peek(cx, tracker.bytes.saturating_add(tape))?;
+    }
     let limit = json_depth(cx.max_depth);
     let json = crate::bridge::on_enough_stack(cx.max_depth, || {
-        parse_value(&text, limit).map(|tape| {
-            parsed_json(tape.root(), |number| {
-                Json::NumberText(scientific_text(number, false))
-            })
-        })
+        parse_value(text, limit)
+            .map(|tape| parsed_json(tape.root(), |number| Json::UnexpandedNumber(number.into())))
     })?;
     match json {
         Ok(json) => Ok(Some(json)),
@@ -316,13 +376,17 @@ fn table_json(cx: &Cx, table: &Table, depth: usize, tracker: &mut EncodeTracker)
         match list_name.as_deref() {
             Some("Inlines") => {
                 let items: Vec<Inline> = cx.inlines_fuzzy(&value).map_err(PeekError::thrown)?;
-                return element_json(&items, cx.max_depth, cx.max_depth, value_to_json)
-                    .map(|(_, json)| json);
+                let (bytes, json) =
+                    element_json(&items, cx.max_depth, cx.max_depth, value_to_json)?;
+                tracker.account(cx, bytes)?;
+                return Ok(json);
             }
             Some("Blocks") => {
                 let items: Vec<Block> = cx.blocks_fuzzy(&value).map_err(PeekError::thrown)?;
-                return element_json(&items, cx.max_depth, cx.max_depth, value_to_json)
-                    .map(|(_, json)| json);
+                let (bytes, json) =
+                    element_json(&items, cx.max_depth, cx.max_depth, value_to_json)?;
+                tracker.account(cx, bytes)?;
+                return Ok(json);
             }
             _ => {}
         }
@@ -380,53 +444,96 @@ fn table_json(cx: &Cx, table: &Table, depth: usize, tracker: &mut EncodeTracker)
 }
 
 /// Writes JSON text as `aeson` does while keeping output size within memory limits.
-fn write(cx: &Cx, json: &Json, out: &mut String) -> Peek<()> {
-    let mut checks = 0usize;
-    write_inner(cx, json, out, &mut checks)
+fn write(cx: &Cx, json: &Json, tracker: &EncodeTracker) -> Peek<String> {
+    let mut writer = Writer {
+        cx,
+        out: String::new(),
+        json_bytes: tracker.bytes,
+        uncharged_work: 0,
+    };
+    writer.value(json)?;
+    Ok(writer.out)
 }
 
-fn write_inner(cx: &Cx, json: &Json, out: &mut String, checks: &mut usize) -> Peek<()> {
-    *checks = checks.saturating_add(1);
-    if (*checks).is_multiple_of(1024) {
-        crate::runtime::charge_host_work(cx.lua, 1024)?;
-        crate::tree::check_can_alloc_peek(cx, out.capacity())?;
+struct Writer<'a> {
+    cx: &'a Cx<'a>,
+    out: String,
+    json_bytes: usize,
+    uncharged_work: usize,
+}
+
+impl Writer<'_> {
+    /// `value` checks the output after at most 1,024 values, so this function
+    /// checks only a long text.
+    fn check_long_text(&self, bytes: usize) -> Peek<()> {
+        if bytes < 1024 {
+            return Ok(());
+        }
+        self.check_can_grow(bytes)
     }
-    match json {
-        Json::Null => out.push_str("null"),
-        Json::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
-        Json::Number(number) => out.push_str(&double_text(*number)),
-        Json::String(text) => {
-            crate::tree::check_can_alloc_peek(cx, out.len().saturating_add(text.len()))?;
-            write_string(out, text);
-        }
-        Json::NumberText(text) => {
-            crate::tree::check_can_alloc_peek(cx, out.len().saturating_add(text.len()))?;
-            out.push_str(text);
-        }
-        Json::Array(items) => {
-            out.push('[');
-            for (index, item) in items.iter().enumerate() {
-                if index > 0 {
-                    out.push(',');
-                }
-                write_inner(cx, item, out, checks)?;
-            }
-            out.push(']');
-        }
-        Json::Object(entries) => {
-            out.push('{');
-            for (index, (key, item)) in entries.iter().enumerate() {
-                if index > 0 {
-                    out.push(',');
-                }
-                write_string(out, key);
-                out.push(':');
-                write_inner(cx, item, out, checks)?;
-            }
-            out.push('}');
-        }
+
+    fn check_can_grow(&self, bytes: usize) -> Peek<()> {
+        let used = self.json_bytes.saturating_add(self.out.len());
+        crate::tree::check_can_alloc_peek(self.cx, used.saturating_add(bytes))
     }
-    Ok(())
+
+    fn string(&mut self, text: &str) -> Peek<()> {
+        let bytes = text
+            .bytes()
+            .map(|byte| match byte {
+                b'"' | b'\\' | b'\n' | b'\r' | b'\t' => 2,
+                0..0x20 => 6,
+                _ => 1,
+            })
+            .sum::<usize>();
+        self.check_long_text(bytes)?;
+        write_string(&mut self.out, text);
+        Ok(())
+    }
+
+    fn value(&mut self, json: &Json) -> Peek<()> {
+        self.uncharged_work += 1;
+        if self.uncharged_work >= 1024 {
+            runtime::charge_host_work(self.cx.lua, self.uncharged_work as u64)?;
+            self.uncharged_work = 0;
+            self.check_can_grow(self.out.capacity() - self.out.len())?;
+        }
+        match json {
+            Json::Null => self.out.push_str("null"),
+            Json::Bool(flag) => self.out.push_str(if *flag { "true" } else { "false" }),
+            Json::Number(number) => self.out.push_str(&double_text(*number)),
+            Json::String(text) => self.string(text)?,
+            Json::UnexpandedNumber(text) => {
+                let text = scientific_text(text, false);
+                self.uncharged_work += text.len();
+                self.check_long_text(text.len())?;
+                self.out.push_str(&text);
+            }
+            Json::Array(items) => {
+                self.out.push('[');
+                for (index, item) in items.iter().enumerate() {
+                    if index > 0 {
+                        self.out.push(',');
+                    }
+                    self.value(item)?;
+                }
+                self.out.push(']');
+            }
+            Json::Object(entries) => {
+                self.out.push('{');
+                for (index, (key, item)) in entries.iter().enumerate() {
+                    if index > 0 {
+                        self.out.push(',');
+                    }
+                    self.string(key)?;
+                    self.out.push(':');
+                    self.value(item)?;
+                }
+                self.out.push('}');
+            }
+        }
+        Ok(())
+    }
 }
 
 /// The largest power of ten that `aeson` writes with all its zeros.
@@ -556,17 +663,18 @@ fn parsed_json(value: JsonValue, number: fn(&str) -> Json) -> Json {
         JsonKind::Bool(flag) => Json::Bool(flag),
         JsonKind::Number(text) => number(text),
         JsonKind::String(text) => Json::String(text.into()),
-        JsonKind::Array => Json::Array(
-            value
-                .items()
-                .map(|item| parsed_json(item, number))
-                .collect(),
-        ),
+        JsonKind::Array => {
+            let mut items = Vec::with_capacity(value.len());
+            items.extend(value.items().map(|item| parsed_json(item, number)));
+            Json::Array(items)
+        }
         JsonKind::Object => {
-            let mut entries: Vec<(String, Json)> = value
-                .entries()
-                .map(|(key, item)| (key.into(), parsed_json(item, number)))
-                .collect();
+            let mut entries: Vec<(String, Json)> = Vec::with_capacity(value.len());
+            entries.extend(
+                value
+                    .entries()
+                    .map(|(key, item)| (key.into(), parsed_json(item, number))),
+            );
             entries.sort_cold_by(|a, b| a.0.cmp(&b.0));
             entries.dedup_by(|later, earlier| later.0 == earlier.0);
             Json::Object(entries)

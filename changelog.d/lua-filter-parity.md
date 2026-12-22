@@ -12,3 +12,8 @@
 - `pandoc.template.default()` without a format uses the global `FORMAT`.
 - `pandoc.json.encode` checks the result of a `__tojson` metamethod and writes it in the normal form of Pandoc. Its errors tell where the wrong value is.
 - `pandoc.WriterOptions` fills in the default URL when `html_math_method` is `mathjax`, `katex` or `webtex` without a URL.
+- In restricted and sandboxed mode, `pandoc.List` keeps a protected metatable and gives the error of `setmetatable`.
+- In restricted and sandboxed mode, an argument error of a `pandoc.List` function also names the function when `pcall` starts it.
+- The `..` operator of a `pandoc.List` reads the length of each list one time, before it copies the items, as in Pandoc.
+- The `pandoc.List` functions `find`, `find_if` and `includes` accept each start position.
+- `pandoc.json.encode` counts its working memory and the digits that it writes toward the limits of a filter.
