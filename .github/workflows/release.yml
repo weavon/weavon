@@ -101,53 +101,10 @@ jobs:
         run: |
           rustup show
           rustup target add "$TARGET"
-      # The workspace `[profile.dist]` sets the size and speed levels of each crate.
-      # tools/measure/dist_build.py prints the size flags of each target, the
-      # same flags as the dist build that the CI size gate measures.
-      # For macOS 12+ on arm64 and macOS 13+ on x86_64 the linker writes chained
-      # fixups, so dyld starts the program faster.
-      # On arm64 macOS the linker signs each page of the smallest page size.
-      # The step signs the program again with the page size of Apple silicon, so
-      # the signature has a quarter of the hashes.
-      # For Linux musl targets, `musl-gcc` compiles the bundled Lua 5.4.8 and
-      # LPeg 1.1.0 C sources against musl headers and links a static ELF binary.
       - name: Build the stripped binary
         shell: bash
         run: |
-          if [[ "$TARGET" == *-unknown-linux-* ]]; then
-            export WEAVON_DIST_LINK=1
-            host="$(rustc -vV | sed -n 's/^host: //p')"
-            gcc_ld="$(rustc --print sysroot)/lib/rustlib/$host/bin/gcc-ld"
-            test -x "$gcc_ld/ld.lld" || { echo "missing bundled lld at $gcc_ld/ld.lld"; exit 1; }
-            lld_flags="-C link-arg=-B$gcc_ld -C link-arg=-fuse-ld=lld"
-          fi
-          if [[ "$TARGET" == aarch64-apple-darwin ]]; then
-            export MACOSX_DEPLOYMENT_TARGET=12.0
-          elif [[ "$TARGET" == x86_64-apple-darwin ]]; then
-            export MACOSX_DEPLOYMENT_TARGET=13.0
-          elif [[ "$TARGET" == x86_64-unknown-linux-gnu || "$TARGET" == aarch64-unknown-linux-gnu ]]; then
-            export RUSTFLAGS="$lld_flags"
-          elif [[ "$TARGET" == x86_64-unknown-linux-musl ]]; then
-            export CC_x86_64_unknown_linux_musl=musl-gcc
-            export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc
-            export RUSTFLAGS="-C target-feature=+crt-static $lld_flags"
-          elif [[ "$TARGET" == aarch64-unknown-linux-musl ]]; then
-            export CC_aarch64_unknown_linux_musl=musl-gcc
-            export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc
-            # 16 KiB ELF LOAD alignment also allows direct execution on Android arm64-v8a.
-            # Pass --no-dynamic-linker so bundled ld.lld drops the PT_INTERP header
-            # that musl-gcc.specs injects on non-PIE aarch64 static links.
-            export RUSTFLAGS="-C target-feature=+crt-static -C link-arg=-Wl,--no-dynamic-linker -C link-arg=-Wl,-z,max-page-size=16384 $lld_flags"
-          fi
-          RUSTFLAGS="${RUSTFLAGS:-} $(python -B tools/measure/dist_build.py rustflags "$TARGET")"
-          if [[ "$TARGET" == *-pc-windows-msvc ]]; then
-            RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=/OPT:REF -C link-arg=/OPT:ICF=5 -C link-arg=/INCREMENTAL:NO -C link-arg=/DEBUG:NONE"
-          fi
-          export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}/registry/src/= --remap-path-prefix=${GITHUB_WORKSPACE:-$(pwd)}=w"
-          cargo build --locked --profile dist --target "$TARGET" -p weavon-cli --bin weavon
-          if [[ "$TARGET" == aarch64-apple-darwin ]]; then
-            bash tools/measure/sign_arm64.sh "$TARGET/dist/weavon"
-          fi
+          python -B tools/measure/dist_build.py build --target "$TARGET"
       - name: Build the C ABI shared library
         if: "!endsWith(matrix.target, '-unknown-linux-musl')"
         shell: bash

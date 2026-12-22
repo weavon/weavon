@@ -8,7 +8,7 @@
 mod citations;
 mod notes;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use weavon_ast::join_text;
 
 use crate::loader::bibliography::{
@@ -29,11 +29,12 @@ use weavon_core::shared::{stringify, stringify_meta};
 use weavon_core::{Context, Error, LogMessage, Result};
 
 use crate::citeproc::{Citation, CitationItem, Input, citeproc_until};
+use crate::collate::Collator;
 use crate::error::CoreResult;
 use crate::eval::EvalError;
 use crate::lang::{Lang, parse_lang};
 use crate::output::RenderOptions;
-use crate::reference::Reference;
+use crate::reference::{Reference, Val, Variable};
 use crate::types::{ItemType, Locale, Style, TextCase};
 
 /// Converts a CSL YAML bibliography (the text and the file name) to the
@@ -213,6 +214,7 @@ fn process_citations_inner(
         .into_iter()
         .filter(|r| all || cited.contains(r.id.as_str()))
         .collect();
+    resolve_aliases(&references, &mut citations);
     let show_bibliography =
         style.bibliography.is_some() && !meta_flag(doc, "suppress-bibliography").unwrap_or(false);
     let options = RenderOptions {
@@ -223,7 +225,7 @@ fn process_citations_inner(
     let input = Input {
         style: &style,
         locale: &locale,
-        lang: lang.as_ref(),
+        collator: Collator::for_lang(lang.as_ref(), context.compat_mode()),
         abbreviations: abbreviations.as_ref(),
         references,
         citations: &citations,
@@ -295,6 +297,30 @@ fn process_citations_inner(
         }
     }
     Ok(())
+}
+
+/// Replaces each alias from the variable `other-ids` in the citations by the
+/// identifier of its reference. The first reference with an alias wins, and
+/// an alias wins over an equal identifier (oracle).
+fn resolve_aliases(references: &[Reference<Vec<Inline>>], citations: &mut [Citation]) {
+    let key = Variable::new("other-ids");
+    let mut aliases: HashMap<String, usize> = HashMap::new();
+    for (index, reference) in references.iter().enumerate().rev() {
+        let text = match reference.variables.get(&key) {
+            Some(Val::Text(text)) => text.clone(),
+            Some(Val::Fancy(inlines)) => stringify(inlines).into_string(),
+            Some(Val::Num(number)) => number.to_string(),
+            _ => continue,
+        };
+        for alias in crate::style::haskell_words(&text) {
+            aliases.insert(alias.to_owned(), index);
+        }
+    }
+    for item in citations.iter_mut().flat_map(|c| &mut c.items) {
+        if let Some(reference) = aliases.get(&item.id).and_then(|&i| references.get(i)) {
+            item.id.clone_from(&reference.id);
+        }
+    }
 }
 
 /// Puts the bibliography into the div `refs`, or at the end of the

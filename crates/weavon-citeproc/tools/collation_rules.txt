@@ -1,0 +1,85 @@
+# The collation tailorings of weavon-citeproc: language tags, a tab, rules.
+#
+# The rules come from common/collation of CLDR 38.1 (Unicode License v3, see
+# NOTICE.md), without the script order, the upper case forms and the
+# settings other than `[backwards 2]`. They differ from CLDR where Pandoc sorts
+# in a different order. Those rules come from sorts of synthetic bibliographies
+# with the pandoc program.
+# `tools/collation_tailorings.py` describes the syntax and compiles this file.
+ar	&ت<<ة<<<ﺔ<<<ﺓ &ي<<ى<<<ﯨ<<<ﯩ<<<ﻰ<<<ﻯ<<<ﲐ<<<ﱝ
+as	&ঔ<ং<ঁ<ঃ &ণ<ৎ=ত্‍ &হ<ক্ষ
+az	&c<ç &g<ğ &[before 1]i<ı &k<q &o<ö &s<ş &u<ü &h<x &z<w
+be	&е<ё &у<ў
+bn	&ঔ<ং<ঃ<ঁ
+ca	&c<ch &l<ll<<<l·l
+cs	&c<č &h<ch &r<ř &s<š &z<ž
+cu	[backwards 2]&̀<<̑<<҃ &̆<<̈<<ꙶ<<ⸯ<<ꙿ<<̓<<̔<<̂ &̈=̏ &е<<<є &ѕ<з=ꙁ &и<і &ԋ<ѻ<<<о<<<ѡ<<<ꙍ<<<ѽ<ѿ &ћ<ѹ<<<ꙋ<<<у &э<ѣ &ю<ѫ &ꙕ<я<ꙗ<<<ѧ
+cy	&c<ch &d<dd &f<ff &g<ng &l<ll &p<ph &r<rh &t<th
+da	&d<<đ<<ð &[before 3]th<<<þ &y<<ü<<ű &[before 1]ǀ<æ<<ä<<ę<ø<<ö<<ő<<œ<å<<<aa
+de-AT-u-co-phonebk	&a<ä &o<ö &u<ü &ss<ß
+de-u-co-phonebk	&ǣ<<ä &œ<<ö &ue<<ü
+dsb	&c<č<ć &e<ě &h<ch &[before 1]l<ł &n<ń &r<ŕ &s<š<ś &z<ž<ź
+ee	&̊=̂ &d<dz &g<gb &h<x &k<kp &n<ny &t<ts
+eo	&c<ĉ &g<ĝ &h<ĥ &j<ĵ &s<ŝ &u<ŭ
+es	&n<ñ
+es-u-co-trad	&n<ñ &c<ch &l<ll
+et	&[before 1]t<š<z<ž &[before 1]x<õ<ä<ö<ü
+fa	&ِ=ٌ &ࣤ=ِ &ࣥ=ً &ࣾ=ٍ &ࢬ<آ &ا<<ٱ<ء<<أ<<ٲ<<إ<<ٳ<<ؤ<<یٔ<<<ىٔ<<<ئ &ک<<*ڪګكڬڭڮ &ۏ<ه<<ە<<ہ<<ة<<ۃ<<ۀ<<ھ &ی<<*ىےيېۑۍێ
+fi	&d̵=d̵ &d<<đ &g<<ǥ &n<<ŋ &t<<ŧ &v<<w &y<<ü &z<<ʒ &[before 1]ǀ<å<ä<<æ<ö<<ø
+fi-u-co-phonebk	&d̵=d̵ &d<<đ &g<<ǥ &n<<ŋ &t<<ŧ &y<<ü &z<<ʒ &[before 1]ǀ<å<ä<<æ<ö<<ø
+fil	&n<ñ<ng
+fo	&d<<đ<<ð &t<<<þ/h &y<<ü<<ű &[before 1]ǀ<æ<<ä<<ę<ø<<ö<<ő<<œ<å<<<aa
+gu	&ૐ<ં<<ઁ<ઃ
+ha	&s<sh &t<ts &ƴ<<<ʼy
+haw	&a<e<i<o<u &w<ʻ
+he	&[before 2]'<<׳ &[before 2]"<<״
+hi	&ॐ<ं<<ँ<ः
+hr	&c<č<ć &d<dž<<<ǆ<đ &l<lj<<<ǉ &n<nj<<<ǌ &s<š &z<ž
+hu	&c<cs &d<dz &dz<dzs &g<gy &l<ly &n<ny &s<sz &t<ty &z<zs &o<ö<<ő &u<ü<<ű &cs<<<ccs/cs &dz<<<ddz/dz &dzs<<<ddzs/dzs &gy<<<ggy/gy &ly<<<lly/ly &ny<<<nny/ny &sz<<<ssz/sz &ty<<<tty/ty &zs<<<zzs/zs
+ig	&b<ch &g<gb<gh<gw &i<ị &k<kp<kw &n<ṅ<nw<ny &o<ọ &s<sh &u<ụ
+is	&[before 1]b<á &d<<đ<ð &[before 1]f<é &[before 1]j<í &[before 1]p<ó &[before 1]v<ú &[before 1]z<ý &[before 1]ǀ<æ<<ä<ö<<ø<å
+kk	&е<ё &ұ<ү &[before 1]ь<і &ї<<<ꙶ
+kl	&d<<đ<<ð &q<<ĸ &t<<<þ/h &y<<ü<<ű &[before 1]ǀ<æ<<ä<<ę<ø<<ö<<ő<<œ<å
+kn	&ಔ<ಂ<ಃ<ೱ<ೲ
+kok	&ॐ<ं<<ँ<ः &ह<ळ<क्ष
+lkt	&c<č &g<ǧ &h<ȟ &s<š &z<ž
+ln	&e<ɛ &o<<ɔ<<<ᵓ
+lt	&̀=̇̀ &́=̇́ &̃=̇̃ &a<<ą &c<č &e<<ę<<ė &i<<į<<y &s<š &u<<ų<<ū &z<ž
+lv	&[before 1]d<č &[before 1]h<ģ &[before 1]l<ķ &[before 1]m<ļ &[before 1]o<ņ &[before 1]s<ŗ &[before 1]t<š &[before 1]ʒ<ž
+mk	&ҙ=ѓ &ћ<ќ
+ml	&ഃ<<ഽ &[before 2]ൌ<<ൗ &ക്<<ക്‍<<<ൿ &ണ്<<ണ്‍<<<ൺ &ന്<<ന്‍<<<ൻ &ര്<<ര്‍<<<ർ &ല്<<ല്‍<<<ൽ &ള്<<ള്‍<<<ൾ &മ്<<ം &ന്<<<ൻ്
+mr sa	&ॐ<ं<<ँ<ः &ह<ळ<क्ष<ज्ञ
+mt	&[before 1]c<ċ &[before 1]g<ġ &[before 1]h<għ &[before 1]i<ħ &[before 1]z<ż
+nb nn	&d<<đ<<ð &t<<<þ/h &y<<ü<<ű &[before 1]ǀ<æ<<ä<<ę<ø<<ö<<ő<<œ<å<<aa
+nso tn	&e<ê &o<ô &s<š
+om	&z<ch<dh<kh &ᴢ=ny &ƶ=ph<sh
+or	&ଔ<ଁ<ଂ<ଃ &ହ<କ୍ଷ &ଯ<<ୟ
+pa	&ং=ੱ &ঃ=ੰ &ᳳ<<ਂ<<ਁ<<਼ &ੜ<੍
+pl	&a<ą &c<ć &e<ę &l<ł &n<ń &o<ó &s<ś &z<ź<ż
+ro	&a<ă<â &i<î &s<ş=ș &t<ţ=ț
+se	&[before 1]b<á &[before 1]d<č<ʒ<ǯ &[before 1]e<đ<<ð &ɢ<ǧ<ǥ &[before 1]l<ǩ &ŋ<<ń<<ñ &[before 1]t<š &ŧ<<þ &y<<ü<<ű &ʢ<ž<ø<<œ<æ &[before 1]ǀ<å<<ȧ<ä<<ã<ö<<ő<<õ<<ô<<ǫ
+si	&ඖ<ං<ඃ &ඥ<ඤ
+si-u-co-dict	&ඖ<ං<ඃ &ජ්ඤ<<ඥ
+sk	&a<ä &c<č &h<ch &o<ô &r<ř &s<š &z<ž
+sl	&c<č &s<š &z<ž
+sq	&[before 1]d<ç &[before 1]e<dh &[before 1]f<ë &[before 1]h<gj &[before 1]m<ll &[before 1]o<nj &[before 1]s<rr &[before 1]t<sh &[before 1]u<th &[before 1]y<xh &[before 1]ʒ<zh
+sv	&d<<đ<<ð &t<<<þ/h &v<<w &y<<ü<<ű &[before 1]ǀ<å<ä<<æ<<ę<ö<<ø<<ő<<œ<<ô
+sv-u-co-reformed	&d<<đ<<ð &t<<<þ/h &y<<ü<<ű &[before 1]ǀ<å<ä<<æ<<ę<ö<<ø<<ő<<œ<<ô
+ta	&ஔ<ஂ<ஃ &ஹ<க்ஷ்<க்ஷ &ஃ<க் &க<ங் &ங<ச் &ச<ஞ் &ஞ<ட் &ட<ண் &ண<த் &த<ந் &ந<ப் &ப<ம் &ம<ய் &ய<ர் &ர<ல் &ல<வ் &வ<ழ் &ழ<ள் &ள<ற் &ற<ன் &ன<ஜ் &ஜ<ஶ் &ஶ<ஷ் &ஷ<ஸ் &ஸ<ஹ்
+te	&ఔ<ఁ<ం<ః
+th	&[before 1]๚<ฯ &๛<ๆ &๎<<์ &[before 1]ะ<ํ &า<<<ๅ &าํ<<<ํา<<<ำ &ํๅ<<<ๅํ &ไ<ฺ
+to	&n<ng<<<ŋ &z<ʻ<<<ʽ &a<<á<<ā &e<<é<<ē &i<<í<<ī &o<<ó<<ō &u<<ú<<ū
+tr	&c<ç &g<ğ &[before 1]i<ı &o<ö &s<ş &u<ü
+uk	&г<ґ &ꙇ<ї<<<ꙶ
+ur	&ِ=ٌ &َ=ِ &ࣩ=َ &ُ=ٗ &ࣤ=ُ &ࣴ=ٰ &ࣵ=ٖ &ࣥ=ً &ࣾ=ٍ &ࣦ=ٔ &ّ=٘ &ࣶ=ّ &ْ=ٓ &ࣲ=ْ &ا<<أ<آ<ب<بھ<پ<پھ<ت<تھ<ٹ<ٹھ<ث<ج<جھ<چ<چھ<ح<خ<د<دھ<ڈ<ڈھ<ذ<ر<رھ<ڑ<ڑھ<ز<ژ<س<ش<ص<ض<ط<ظ<ع<غ<ف<ق<ک<کھ<گ<گھ<ل<لھ<م<مھ<ن<نھ<ں<ںھ<و<<ؤ<وھ<ہ<<ۂ<ھ<ۃ<ء<ی<<ئ<یھ<ے<<ۓ
+vi	&̀<<̉<<̃<<́<<̣ &a<ă<â &d<đ &e<ê &o<ô<ơ &u<ư
+vo	&a<ä &o<ö &u<ü
+wae	&á=aa &ã=ää &é=ee &í=ii &ó=oo &õ=öö &č=ch &š=sch &ú=uu &ũ=üü
+wo	&a<à &e<é<ë &n<ñ &o<ó
+yo	&e<ẹ &g<gb &o<ọ &s<ṣ
+zh	&[before 2]a<<ā<<á<<ǎ<<à &[before 2]e<<ē<<é<<ě<<è &e<<ê̄<<ế<<ê̌<<ề<<ê &[before 2]i<<ī<<í<<ǐ<<ì &[before 2]m<<m̄<<ḿ<<m̌<<m̀ &[before 2]n<<n̄<<ń<<ň<<ǹ &[before 2]o<<ō<<ó<<ǒ<<ò &[before 2]u<<ū<<ú<<ǔ<<ù &u<<ǖ<<ǘ<<ǚ<<ǜ<<ü
+zh-u-co-big5han	&[before 2]a<<ā<<á<<ǎ<<à &[before 2]e<<ē<<é<<ě<<è &e<<ê̄<<ế<<ê̌<<ề<<ê &[before 2]i<<ī<<í<<ǐ<<ì &[before 2]m<<m̄<<ḿ<<m̌<<m̀ &[before 2]n<<n̄<<ń<<ň<<ǹ &[before 2]o<<ō<<ó<<ǒ<<ò &[before 2]u<<ū<<ú<<ǔ<<ù &u<<ǖ<<ǘ<<ǚ<<ǜ<<ü
+zh-u-co-gb2312	&[before 2]a<<ā<<á<<ǎ<<à &[before 2]e<<ē<<é<<ě<<è &e<<ê̄<<ế<<ê̌<<ề<<ê &[before 2]i<<ī<<í<<ǐ<<ì &[before 2]m<<m̄<<ḿ<<m̌<<m̀ &[before 2]n<<n̄<<ń<<ň<<ǹ &[before 2]o<<ō<<ó<<ǒ<<ò &[before 2]u<<ū<<ú<<ǔ<<ù &u<<ǖ<<ǘ<<ǚ<<ǜ<<ü
+zh-u-co-pinyin	&[before 2]a<<ā<<á<<ǎ<<à &[before 2]e<<ē<<é<<ě<<è &e<<ê̄<<ế<<ê̌<<ề<<ê &[before 2]i<<ī<<í<<ǐ<<ì &[before 2]m<<m̄<<ḿ<<m̌<<m̀ &[before 2]n<<n̄<<ń<<ň<<ǹ &[before 2]o<<ō<<ó<<ǒ<<ò &[before 2]u<<ū<<ú<<ǔ<<ù &u<<ǖ<<ǘ<<ǚ<<ǜ<<ü
+zh-u-co-stroke	&[before 2]a<<ā<<á<<ǎ<<à &[before 2]e<<ē<<é<<ě<<è &e<<ê̄<<ế<<ê̌<<ề<<ê &[before 2]i<<ī<<í<<ǐ<<ì &[before 2]m<<m̄<<ḿ<<m̌<<m̀ &[before 2]n<<n̄<<ń<<ň<<ǹ &[before 2]o<<ō<<ó<<ǒ<<ò &[before 2]u<<ū<<ú<<ǔ<<ù &u<<ǖ<<ǘ<<ǚ<<ǜ<<ü
+zh-u-co-zhuyin	&[before 2]a<<ā<<á<<ǎ<<à &[before 2]e<<ē<<é<<ě<<è &e<<ê̄<<ế<<ê̌<<ề<<ê &[before 2]i<<ī<<í<<ǐ<<ì &[before 2]m<<m̄<<ḿ<<m̌<<m̀ &[before 2]n<<n̄<<ń<<ň<<ǹ &[before 2]o<<ō<<ó<<ǒ<<ò &[before 2]u<<ū<<ú<<ǔ<<ù &u<<ǖ<<ǘ<<ǚ<<ǜ<<ü &ং<<ˉ &[before 1]ː<ˊ<ˇ<ˋ

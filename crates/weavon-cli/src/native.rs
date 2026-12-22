@@ -270,27 +270,30 @@ pub fn run_step<T>(
     }
 }
 
+/// Each conversion in native mode reads these rows, so they are not in the
+/// compressed cold tables.
+static NATIVE_OPTIONS: &str = include_str!("native/options.tsv");
+
 /// The native options of a conversion. Compat mode does not know them.
 pub fn native_options() -> &'static [NativeDef] {
     static OPTIONS: std::sync::OnceLock<Vec<NativeDef>> = std::sync::OnceLock::new();
     OPTIONS.get_or_init(|| {
-        let mut opts: Vec<NativeDef> =
-            weavon_data::cold::get(weavon_data::cold::CLI_NATIVE_OPTIONS)
-                .lines()
-                .filter_map(|line| {
-                    let mut parts = line.split('\t');
-                    let long = parts.next()?;
-                    let short = parts.next()?.chars().next();
-                    let value = parts.next().filter(|s| !s.is_empty());
-                    let optional = parts.next()? == "1";
-                    Some(NativeDef {
-                        long,
-                        short,
-                        value,
-                        optional,
-                    })
+        let mut opts: Vec<NativeDef> = NATIVE_OPTIONS
+            .lines()
+            .filter_map(|line| {
+                let mut parts = line.split('\t');
+                let long = parts.next()?;
+                let short = parts.next()?.chars().next();
+                let value = parts.next().filter(|s| !s.is_empty());
+                let optional = parts.next()? == "1";
+                Some(NativeDef {
+                    long,
+                    short,
+                    value,
+                    optional,
                 })
-                .collect();
+            })
+            .collect();
         opts.push(NativeDef {
             long: "clean-markup",
             short: None,

@@ -1,0 +1,13 @@
+h1: Tables
+h2#table-dbo.Order-Details: dbo.Order Details
+th: Column | Type | Required | Key | Default | Description
+td: `OrderID` | `int` | yes | primary |  | Option `IDENTITY(1,1)`.
+td: `Price` | `money` | yes |  | `((0))` |
+td: `Total` |  |  |  |  | Option `AS ([Price]*(2)) PERSISTED`.
+th: Constraint | Name | Columns
+td: Primary key | `PK_Order_Details` | `OrderID`
+th: Index | Columns
+td: `Price` | `Price`
+h1: Views
+h2#view-dbo.Totals: dbo.Totals
+code: SELECT [Total] FROM [dbo].[Order Details]

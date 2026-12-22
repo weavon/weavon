@@ -636,6 +636,28 @@ mod tests {
     }
 
     #[test]
+    fn ids_are_aliases_that_only_bibtex_inherits() {
+        let source = "@book{p,ids={ old,older },title={P}} @inbook{c,crossref={p}}
+            @book{e,ids={},title={E}}";
+        let aliases = |format| -> Vec<Option<MetaValue>> {
+            let items = bib(source, format).unwrap();
+            items
+                .iter()
+                .map(|item| map(item).get("other-ids").cloned())
+                .collect()
+        };
+        let text = |text: &str| Some(MetaValue::MetaString(text.into()));
+        assert_eq!(
+            aliases(BibFormat::BibLaTeX),
+            [text("old,older"), None, text("")]
+        );
+        assert_eq!(
+            aliases(BibFormat::BibTeX),
+            [text("old,older"), text("old,older"), text("")]
+        );
+    }
+
+    #[test]
     fn writer_uses_publisher_and_writes_only_thesis_types() {
         for (kind, genre, bibtex, biblatex, field_type) in [
             ("report", "Inspection report", "techreport", "report", None),

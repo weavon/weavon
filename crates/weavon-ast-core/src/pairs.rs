@@ -1,7 +1,7 @@
 //! Short codes for common pairs of ASCII bytes in fixed names and messages.
 //! Only the encoder needs the reverse index. It runs at compile time.
 
-pub(crate) const PAIRS: &[u8; 256] = b"\
+pub const PAIRS: &[u8; 256] = b"\
     \x20' / f i, ---s: CoInPDTha abacad\
     alamanarataubabjbobubycacechcick\
     coctd dadedidoe eaecedelemeneres\
@@ -21,7 +21,7 @@ const CODES: [u8; 128 * 128] = {
     table
 };
 
-pub(crate) const fn encode(bytes: &[u8], dest: &mut [u8]) -> usize {
+pub const fn encode(bytes: &[u8], dest: &mut [u8]) -> usize {
     let mut src = 0;
     let mut len = 0;
     while src < bytes.len() {

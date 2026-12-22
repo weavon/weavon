@@ -980,9 +980,17 @@ fn lua_interpreter(program: &str, arguments: &[String]) -> Result<()> {
 pub fn write_stdout(bytes: &[u8]) -> Result<()> {
     memory::end_watch_before_output();
     let mut stdout = std::io::stdout().lock();
-    match stdout.write_all(bytes).and_then(|()| stdout.flush()) {
+    stdout_result(stdout.write_all(bytes).and_then(|()| stdout.flush()))
+}
+
+/// A closed pipe is not an error. `EBADF` is not an error either, because `Stdout`
+/// ignores it and `stdout_stream` does not write through `Stdout` on Unix.
+fn stdout_result(written: std::io::Result<()>) -> Result<()> {
+    match written {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+        #[cfg(unix)]
+        Err(error) if error.raw_os_error() == Some(nix::errno::Errno::EBADF as i32) => Ok(()),
         Err(error) => Err(Error::Io(
             weavon::ast::join_text!("<stdout>: ", error).into_text(),
         )),

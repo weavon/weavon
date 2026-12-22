@@ -100,8 +100,9 @@ impl<'a> Face<'a> {
         out
     }
 
-    /// Decodes the best record of a `name` ID.
-    fn name_string(&self, id: u16) -> Option<String> {
+    /// Returns the text of a `name` ID, for example the name of an axis or of
+    /// a named instance. An English record has priority.
+    pub fn name_string(&self, id: u16) -> Option<String> {
         let name = self.opt_table(self.idx.name);
         let count = usize::from(u16_at(name, 2)?);
         let storage = usize::from(u16_at(name, 4)?);

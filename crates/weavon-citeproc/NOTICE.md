@@ -32,6 +32,11 @@ licence. The rest of the crate has the licence `MIT OR Apache-2.0`.
   the canonical decompositions and combining classes of the Unicode
   Character Database 13.0.0 (Unicode License v3), written from the
   unicode.org files by `tools/collation_tables.py`.
+- `tools/collation_rules.txt`, `src/collate/tailorings.tsv` and
+  `src/collate/han/`: sort orders of single languages from the files of
+  `common/collation` in CLDR 38.1 (Unicode License v3), written by
+  `tools/collation_tailorings.py` and `tools/collation_han.py`. Where Pandoc
+  3.14 sorts in a different order, the rule comes from black-box probes.
 - `src/filter.rs` (the `--citeproc` filter) has no upstream code: its rules
   come from the Pandoc manual and from black-box probes.
 - `src/unicode_class.rs`: ranges of general categories, derived from the
@@ -106,7 +111,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-## Unicode Character Database (`src/unicode_class.rs`)
+## Unicode Character Database and CLDR (`src/unicode_class.rs`, `src/collate/`)
 
 ```text
 UNICODE LICENSE V3

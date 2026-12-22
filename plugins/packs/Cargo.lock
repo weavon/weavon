@@ -170,6 +170,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
+name = "memchr"
+version = "2.8.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+
+[[package]]
 name = "nix"
 version = "0.31.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -358,12 +364,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "weavon-commonmark"
+version = "0.3.2"
+dependencies = [
+ "weavon-ast",
+ "weavon-commonmark-cold",
+ "weavon-core",
+]
+
+[[package]]
+name = "weavon-commonmark-cold"
+version = "0.3.2"
+dependencies = [
+ "weavon-ast",
+ "weavon-core",
+ "weavon-yaml",
+]
+
+[[package]]
 name = "weavon-core"
 version = "0.3.2"
 dependencies = [
  "cpu-time",
  "exacl",
  "getrandom",
+ "memchr",
  "nix",
  "rustix",
  "weavon-ast",
@@ -392,6 +417,20 @@ dependencies = [
 [[package]]
 name = "weavon-layout-core"
 version = "0.3.2"
+
+[[package]]
+name = "weavon-plugin-apiref"
+version = "0.1.0"
+dependencies = [
+ "weavon-archive",
+ "weavon-ast",
+ "weavon-commonmark",
+ "weavon-core",
+ "weavon-plugin-kit",
+ "weavon-plugin-sdk",
+ "weavon-wasm-filter",
+ "weavon-yaml",
+]
 
 [[package]]
 name = "weavon-plugin-ebooks"
@@ -468,6 +507,18 @@ name = "weavon-plugin-sdk"
 version = "0.1.0"
 
 [[package]]
+name = "weavon-plugin-xliff"
+version = "0.1.0"
+dependencies = [
+ "weavon-archive",
+ "weavon-ast",
+ "weavon-core",
+ "weavon-plugin-kit",
+ "weavon-plugin-sdk",
+ "weavon-wasm-filter",
+]
+
+[[package]]
 name = "weavon-plugin-xml"
 version = "0.1.0"
 dependencies = [
@@ -499,6 +550,10 @@ dependencies = [
  "weavon-ast",
  "weavon-core",
 ]
+
+[[package]]
+name = "weavon-yaml"
+version = "0.3.2"
 
 [[package]]
 name = "winapi"

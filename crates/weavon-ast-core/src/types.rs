@@ -8,6 +8,13 @@ pub use compact_str::CompactString;
 /// 24 bytes on 64-bit targets) are stored inline without a heap allocation.
 pub type Text = CompactString;
 
+/// Converts a string slice to a [`Text`] through one shared function, so that a
+/// cold call site does not inline `CompactString::new`.
+#[inline(never)]
+pub fn text_from(s: &str) -> Text {
+    Text::new(s)
+}
+
 /// The version of the document model, as `pandoc -t json` writes it.
 pub const API_VERSION: [i64; 4] = [1, 23, 1, 2];
 
