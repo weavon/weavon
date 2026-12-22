@@ -1,5 +1,3 @@
-//! In its roots, a [`PolicyHost`] gives the results of its native host.
-
 use std::fmt::Debug;
 use std::os::unix::fs::PermissionsExt;
 
@@ -14,7 +12,6 @@ fn show<T: Debug>(result: io::Result<T>) -> String {
 
 const FILE_TIME: std::time::Duration = std::time::Duration::new(1_700_000_000, 123_000_000);
 
-/// The time of a file. The times of a folder differ from run to run.
 fn file_time(times: PathTimes) -> Option<Timestamp> {
     let is_file = times.modified.unix_seconds == FILE_TIME.as_secs().cast_signed();
     is_file.then_some(times.modified)
@@ -184,7 +181,6 @@ const CALLS: &[(&str, Call)] = &[
     }),
 ];
 
-/// Makes the files and returns the canonical path of their folder.
 fn files(name: &str) -> PathBuf {
     let root = scratch(name);
     for folder in ["sub", "empty", "tree/deep/er"] {
@@ -221,7 +217,6 @@ fn files(name: &str) -> PathBuf {
     root
 }
 
-/// Each path below `folder` with its mode, and its bytes or link target.
 fn tree(root: &Path, folder: &Path, all: &mut Vec<String>) {
     for entry in std::fs::read_dir(folder).unwrap() {
         let path = entry.unwrap().path();
@@ -272,4 +267,25 @@ fn a_native_host_gives_the_same_results_with_and_without_a_policy() {
         failures.extend(lines.map(|(native, policy)| format!("{name}\n  {native}\n  {policy}")));
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn a_permitted_file_answers_to_each_name_that_the_file_system_accepts() {
+    let folder = scratch("letter-case");
+    for (name, other_name) in [("a.md", "A.md"), ("É.md", "é.md"), ("ü.md", "u\u{308}.md")] {
+        let file = folder.join(name);
+        std::fs::write(&file, name).unwrap();
+        let policy = CapabilityPolicy::deny_all().allow_read_file(text(&file));
+        let mut host = PolicyHost::new(NativeHost, policy);
+        for path in [file, folder.join(other_name)] {
+            if !path.exists() {
+                continue;
+            }
+            let path = text(&path);
+            assert!(host.is_regular_file(&path).unwrap(), "{path}");
+            assert_eq!(host.path_kind(&path, false).unwrap(), PathKind::File);
+            assert_eq!(host.read_file(&path).unwrap(), name.as_bytes());
+        }
+    }
+    std::fs::remove_dir_all(&folder).unwrap();
 }

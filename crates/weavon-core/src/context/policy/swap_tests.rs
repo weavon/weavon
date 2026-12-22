@@ -1,12 +1,8 @@
-//! Each access of a [`PolicyHost`] while a different folder has the place of
-//! the folder above its root.
-
 use super::tests::{during_swaps, exchange, scratch, text};
 use super::*;
 
 const ROUNDS: usize = 300;
 
-/// What an access touched.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Side {
     Inside,
@@ -16,8 +12,6 @@ enum Side {
 
 type Attempt = fn(&mut PolicyHost<NativeHost>, &Path) -> Side;
 
-/// The files of a root. Only their first byte and the name of `*.txt` differ
-/// between the root and the folder that takes its place.
 struct Folders {
     dir: PathBuf,
 }
@@ -53,7 +47,6 @@ impl Folders {
         PolicyHost::new(NativeHost, policy)
     }
 
-    /// Each entry of the outside folder, with the text of each file.
     fn outside(&self) -> Vec<(PathBuf, String)> {
         fn walk(folder: &Path, all: &mut Vec<(PathBuf, String)>) {
             for entry in std::fs::read_dir(folder).unwrap() {
@@ -87,7 +80,6 @@ fn wrote<T>(result: io::Result<T>) -> Side {
     }
 }
 
-/// The side of an access that finds `name` with the side as its start.
 fn found(mut access: impl FnMut(&str) -> bool) -> Side {
     if access("outside") {
         Side::Outside
@@ -98,7 +90,6 @@ fn found(mut access: impl FnMut(&str) -> bool) -> Side {
     }
 }
 
-/// An access that reads. Its result names the side.
 const READS: &[(&str, Attempt)] = &[
     ("list_directory", |host, root| {
         let names = host.list_directory(&text(root)).unwrap_or_default();
@@ -162,7 +153,6 @@ const READS: &[(&str, Attempt)] = &[
     }),
 ];
 
-/// An access that writes. The files of the outside folder show the side.
 const WRITES: &[(&str, Attempt)] = &[
     ("write_file", |host, root| {
         wrote(host.write_file(&text(&root.join("new.md")), b"n"))

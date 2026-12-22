@@ -1,5 +1,3 @@
-//! A folder that stays open, and the files in it.
-
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io;
@@ -49,8 +47,6 @@ impl OpenFolder {
         super::files::read_open_file(self.open_file(name)?, Some(max_bytes))
     }
 
-    /// Copies `input` to a new file, then gives the file the name `name`. A
-    /// failed copy leaves the entry `name` as it was.
     pub(super) fn copy_file(&self, input: File, name: &OsStr) -> io::Result<()> {
         if input.metadata()?.is_dir() {
             return Err(io::Error::from(io::ErrorKind::IsADirectory));
@@ -123,7 +119,6 @@ mod unix {
 
     const FOLDER: OFlag = SEARCH.union(OFlag::O_DIRECTORY).union(OFlag::O_CLOEXEC);
 
-    /// The facts of an entry of a folder. The facts of a link are its own.
     #[derive(Debug, Clone, Copy)]
     pub(in crate::context) struct Entry(FileStat);
 
@@ -154,12 +149,10 @@ mod unix {
             Self::open(Path::new("/"))
         }
 
-        /// Opens the folder at `path`, also through links.
         pub(in crate::context) fn open(path: &Path) -> io::Result<Self> {
             Self::open_with(path, OFlag::empty())
         }
 
-        /// Opens the folder at `path`, but not when `path` is a link.
         pub(in crate::context) fn open_nofollow(path: &Path) -> io::Result<Self> {
             Self::open_with(path, OFlag::O_NOFOLLOW)
         }
@@ -180,7 +173,6 @@ mod unix {
             })
         }
 
-        /// The device and the inode number of the folder.
         pub(in crate::context) fn identity(&self) -> io::Result<[u64; 2]> {
             let meta = self.folder.metadata()?;
             Ok([meta.dev(), meta.ino()])
@@ -213,7 +205,6 @@ mod unix {
             Ok(Entry(nix::sys::stat::fstat(&self.folder)?))
         }
 
-        /// The facts of the entry `name`, or `None` when it does not exist.
         pub(in crate::context) fn entry(&self, name: &OsStr) -> io::Result<Option<Entry>> {
             let name = single_name(name)?;
             match fstatat(&self.folder, name, AtFlags::AT_SYMLINK_NOFOLLOW) {
@@ -257,7 +248,6 @@ mod unix {
             Ok(openat(&self.folder, single_name(name)?, flags, bits(mode))?.into())
         }
 
-        /// Replaces the contents of the regular file `name`, or makes it.
         pub(in crate::context) fn write_file(
             &self,
             name: &OsStr,
@@ -270,8 +260,6 @@ mod unix {
                 |nonblock| Ok(openat(&self.folder, name, flags | nonblock, bits(0o666))?.into()),
                 || matches!(self.entry(name), Ok(Some(entry)) if entry.is_regular_file()),
             )?;
-            // The check comes before the change of the length, so another
-            // process cannot make this call empty a device.
             let mut file = require_regular(file, &self.path.join(name))?;
             file.set_len(0)?;
             file.write_all(contents)
@@ -345,7 +333,6 @@ mod unix {
             Ok(mkdirat(&self.folder, single_name(name)?, bits(mode))?)
         }
 
-        /// Opens the folder `name`, and makes it when it does not exist.
         pub(in crate::context) fn open_or_create_folder(
             &self,
             name: &OsStr,
@@ -392,11 +379,12 @@ mod other {
             })
         }
 
-        /// Opens the folder at `path`. `None` when it is not in the folder with
-        /// the canonical path `root`.
-        pub(in crate::context) fn open_in(root: &Path, path: &Path) -> io::Result<Option<Self>> {
+        pub(in crate::context) fn open_in(
+            canonical_root: &Path,
+            path: &Path,
+        ) -> io::Result<Option<Self>> {
             let path = std::fs::canonicalize(path)?;
-            if path.starts_with(root) {
+            if path.starts_with(canonical_root) {
                 Self::open(&path).map(Some)
             } else {
                 Ok(None)

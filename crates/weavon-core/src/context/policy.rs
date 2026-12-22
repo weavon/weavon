@@ -149,9 +149,9 @@ impl CapabilityPolicy {
 /// uses the open folder and not a path. So no access reads, lists or changes
 /// an entry outside the roots. A method that acts on a link itself, such as
 /// [`Host::remove_file`], needs the link and its target in a root.
-/// [`Host::entry_access`] is the exception. The system gives an access
-/// control list only by path, and the host compares the owner, the group, the
-/// kind and the mode with the open folder.
+/// [`Host::entry_access`] is the exception. The host reads the access control
+/// list by path, and compares the owner, the group, the kind and the mode with
+/// the entry of the open folder.
 ///
 /// On Windows, a read refuses a link that takes the place of the file. The
 /// host cannot prevent this race for another access on Windows, on other
@@ -195,7 +195,7 @@ impl PinnedRoot {
     ///
     /// The path does not name a folder, or a folder of the path does not open.
     pub fn new(root: &Path) -> io::Result<Self> {
-        let path = super::files::host_canonical_path(root)?;
+        let path = super::files::verbatim_canonical_path(root)?;
         #[cfg(unix)]
         let folder = pinned_folder::PinnedFolder::nearest_existing(&path)?;
         #[cfg(unix)]
@@ -246,8 +246,8 @@ impl PinnedRoot {
     ///
     /// # Errors
     ///
-    /// The root is not in its place, `path` is not in the root, or a part of
-    /// `path` is a link or does not open.
+    /// The root is not in its place, `path` is not in the root, or a folder of
+    /// `path` does not open. On Unix, a link in `path` does not open.
     pub fn open_folder(&self, path: &Path) -> io::Result<OpenFolder> {
         let outside = || denied(&path.to_string_lossy(), "access");
         #[cfg(unix)]
@@ -269,7 +269,7 @@ impl PinnedRoot {
     ///
     /// # Errors
     ///
-    /// A link or a different folder is at that path or above it.
+    /// A link is at that path or above it. On Unix, also a different folder.
     pub fn check_place(&self, folder: &OpenFolder) -> io::Result<()> {
         let changed = || changed(&folder.path().to_string_lossy());
         let now = self
@@ -289,7 +289,7 @@ impl PinnedRoot {
         #[cfg(unix)]
         return self.folder.open().is_ok();
         #[cfg(not(unix))]
-        super::files::host_canonical_path(&self.path).is_ok_and(|path| path == self.path)
+        super::files::verbatim_canonical_path(&self.path).is_ok_and(|path| path == self.path)
     }
 }
 
@@ -491,8 +491,6 @@ impl<H: Host> PolicyHost<H> {
     }
 }
 
-/// Tells whether `H` is a native host. A host that wraps another one can
-/// record or replace the bytes, so each access must go through it.
 fn uses_real_files<H>() -> bool {
     use std::any::type_name;
     [
@@ -771,8 +769,6 @@ fn url_host(url: &str) -> Option<String> {
     (!host.is_empty()).then(|| host.to_ascii_lowercase())
 }
 
-/// With a native host on Unix, ends the method with the result of the same
-/// method of [`RealFiles`](real_files::RealFiles).
 macro_rules! return_from_real_files {
     ($host:ident.$method:ident($($argument:expr),*)) => {
         #[cfg(unix)]
@@ -825,8 +821,8 @@ impl<H: Host> Host for PolicyHost<H> {
             .is_ok_and(|canonical| self.inner.file_exists(&canonical))
     }
 
-    /// Writes through the canonical path of the check. The parent of the
-    /// path is in a write root, and a symbolic link at the path is refused.
+    /// Refuses a symbolic link to a path outside the write roots, and a path
+    /// that is not a regular file.
     fn write_file(&mut self, path: &str, contents: &[u8]) -> io::Result<()> {
         return_from_real_files!(self.write_file(path, contents));
         let canonical = self.permitted(path, Access::Write)?;

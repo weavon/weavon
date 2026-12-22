@@ -197,7 +197,6 @@ pub fn write_real_media_file(root_dir: &str, rel_path: &str, contents: &[u8]) ->
     }
 }
 
-/// Writes a new file in the place of the regular file `name`.
 #[cfg(unix)]
 pub(super) fn replace_media_file(
     folder: &OpenFolder,
@@ -602,8 +601,7 @@ pub(super) fn copy_real_file(from: &str, to: &str) -> io::Result<()> {
     OpenFolder::open(folder)?.copy_file(std::fs::File::open(from)?, name)
 }
 
-/// Clears the read-only flag of a temporary copy, which has the permissions
-/// of its source. Windows refuses to remove a read-only file.
+/// Windows refuses to remove a read-only file.
 #[cfg(windows)]
 pub(super) fn make_writable(path: &Path) {
     if let Ok(metadata) = std::fs::metadata(path) {
@@ -632,13 +630,10 @@ pub(super) fn name_text(name: std::ffi::OsString) -> io::Result<Text> {
     })
 }
 
-/// The canonical path in the form that [`Host::canonical_path`] of a native
-/// host gives.
-pub(super) fn host_canonical_path(path: &Path) -> io::Result<std::path::PathBuf> {
+pub(super) fn verbatim_canonical_path(path: &Path) -> io::Result<std::path::PathBuf> {
     std::fs::canonicalize(path)
 }
 
-/// New names for the temporary file of a copy. Other users cannot guess them.
 pub(super) fn copy_file_names() -> impl Iterator<Item = String> {
     use std::hash::{BuildHasher, RandomState};
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -652,8 +647,6 @@ pub(super) fn copy_file_names() -> impl Iterator<Item = String> {
     })
 }
 
-/// New names that start with `template`, for the temporary folder that a
-/// program makes.
 pub(super) fn temporary_folder_names(template: &str) -> impl Iterator<Item = String> {
     use std::hash::{BuildHasher, RandomState};
     let seed = RandomState::new();

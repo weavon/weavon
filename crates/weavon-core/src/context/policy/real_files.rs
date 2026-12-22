@@ -1,7 +1,3 @@
-//! The file access of a [`PolicyHost`](super::PolicyHost) with a native host.
-//! Each access opens the pinned folder of its rule and then uses only
-//! folders that are open.
-
 use std::ffi::OsString;
 use std::fs::File;
 use std::io;
@@ -24,7 +20,6 @@ pub(super) struct RealFiles<'a> {
     pub(super) write_rules: &'a [Rule],
 }
 
-/// The place of a permitted path.
 enum Place {
     Root(OpenFolder),
     In(OpenFolder, OsString),
@@ -94,10 +89,8 @@ impl RealFiles<'_> {
         })
     }
 
-    /// The path of the entry `path` itself, where a final link stays a link.
-    /// `None` for a path with no final name, such as `a/..`, and for a path
-    /// that names the target of a final link, such as `a/`.
-    fn own_path(&mut self, path: &str) -> Option<PathBuf> {
+    /// `None` for a path that names the target of a final link, such as `a/`.
+    fn unfollowed_path(&mut self, path: &str) -> Option<PathBuf> {
         if path.ends_with('/') || path.ends_with("/.") {
             return None;
         }
@@ -108,18 +101,23 @@ impl RealFiles<'_> {
         Some(resolve(self.inner, parent)?.join(name))
     }
 
-    /// The place of the entry `path` itself. The policy must permit the entry
-    /// and also the target of a link.
     fn own_place(&mut self, path: &str, access: Access) -> io::Result<Place> {
         let canonical = self.permitted(path, access)?;
-        let own = self.own_path(path).unwrap_or_else(|| canonical.clone());
+        let own = self
+            .unfollowed_path(path)
+            .unwrap_or_else(|| canonical.clone());
         if self.permits(&own, access) {
             return self.place(&own, access);
         }
-        // A file system can ignore the case of a permitted file name.
-        let is_same_name = own.as_os_str().eq_ignore_ascii_case(canonical.as_os_str());
-        if access == Access::Read && is_same_name {
-            return self.place(&canonical, access);
+        // A file system can accept more than one spelling of a permitted file
+        // name, such as `A.md` for `a.md`.
+        if access == Access::Read
+            && own.parent() == canonical.parent()
+            && let Some(name) = own.file_name()
+            && let Place::In(folder, permitted_name) = self.place(&canonical, access)?
+            && folder.kind(name)? == PathKind::File
+        {
+            return Ok(Place::In(folder, permitted_name));
         }
         Err(denied(path, access.name()))
     }
@@ -193,8 +191,6 @@ impl RealFiles<'_> {
         folder.names()?.into_iter().map(name_text).collect()
     }
 
-    /// The system reads an access control list only by path, so this method
-    /// compares the other facts with the entry of the open folder.
     pub(super) fn entry_access(&mut self, paths: &[&str]) -> io::Result<Vec<EntryAccess>> {
         let mut found = Vec::with_capacity(paths.len());
         for path in paths {
@@ -228,10 +224,8 @@ impl RealFiles<'_> {
         let root_dir = media_root(root_dir)?;
         let full = Path::new(root_dir).join(rel_path);
         self.permitted(full.to_str().unwrap_or(root_dir), Access::Write)?;
-        // The place has the name of the folder `root_dir` and not the target
-        // of a link, so a link there does not open.
         let root = self
-            .own_path(root_dir)
+            .unfollowed_path(root_dir)
             .or_else(|| resolve(self.inner, root_dir))
             .ok_or_else(|| denied(root_dir, Access::Write.name()))?;
         let target = root.join(rel_path);
@@ -335,8 +329,6 @@ impl RealFiles<'_> {
         folder.copy_file(input, &name)
     }
 
-    /// The place of an entry below a write root, so that no call removes or
-    /// renames a write root.
     fn removable(&mut self, path: &str) -> io::Result<(OpenFolder, OsString)> {
         let refused = || denied(path, "removal or rename");
         let is_below = |path: &Path| {
@@ -344,7 +336,9 @@ impl RealFiles<'_> {
             rules.any(|rule| path != rule.path && rule.permits(path))
         };
         let canonical = self.permitted(path, Access::Write).map_err(|_| refused())?;
-        let own = self.own_path(path).unwrap_or_else(|| canonical.clone());
+        let own = self
+            .unfollowed_path(path)
+            .unwrap_or_else(|| canonical.clone());
         if !is_below(&canonical) || !is_below(&own) {
             return Err(refused());
         }
@@ -355,8 +349,6 @@ impl RealFiles<'_> {
     }
 }
 
-/// The entry of a place. A folder above the entry that does not exist gives
-/// `None`, as the entry itself does.
 fn existing(place: io::Result<Place>) -> io::Result<Option<Entry>> {
     match place.and_then(|place| place.entry()) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -364,7 +356,6 @@ fn existing(place: io::Result<Place>) -> io::Result<Option<Entry>> {
     }
 }
 
-/// Refuses a place that is not a regular file and not free for a new file.
 fn writable(place: Place) -> io::Result<(OpenFolder, OsString)> {
     match (place.entry()?, place) {
         (Some(entry), _) if entry.kind() == PathKind::Directory => {

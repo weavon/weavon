@@ -34,7 +34,6 @@ impl PinnedFolder {
         })
     }
 
-    /// Opens the folder. Fails when a different folder is at its path.
     pub(super) fn open(&self) -> io::Result<OpenFolder> {
         // `O_NOFOLLOW` checks only the last part of a path, so the walk opens
         // each folder in the folder before it.
@@ -47,7 +46,6 @@ impl PinnedFolder {
     }
 }
 
-/// Opens the folder `below` of `folder`, and no folder through a link.
 pub(super) fn open_folders(folder: OpenFolder, below: &Path) -> io::Result<OpenFolder> {
     names(below).try_fold(folder, |folder, name| folder.open_folder(name))
 }
