@@ -6,6 +6,7 @@ use crate::object::{Dict, Name, Object};
 use crate::overlay::{Node, Overlay};
 use crate::redact::pattern::{self, Pattern};
 use crate::sort::insert_all;
+use crate::syntax::is_one_of;
 use crate::text;
 
 /// The usual names of the PDF syntax with three characters or more (ISO
@@ -175,9 +176,7 @@ impl<'p> Names<'p> {
 
     fn is_syntax(&self, name: &Name) -> bool {
         let bytes = name.as_bytes();
-        bytes.len() < 3
-            || self.fixed.contains(name)
-            || SYNTAX.split(' ').any(|word| word.as_bytes() == bytes)
+        bytes.len() < 3 || self.fixed.contains(name) || is_one_of(bytes, SYNTAX)
     }
 
     fn escaped(&mut self, name: &Name) -> Option<Name> {

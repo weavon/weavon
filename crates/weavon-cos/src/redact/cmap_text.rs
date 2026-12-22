@@ -1,58 +1,17 @@
 use crate::redact::pattern::{self, Pattern};
-use crate::syntax::{hex_digit, is_number_start, is_regular, is_whitespace};
+use crate::syntax::{hex_digit, is_number_start, is_one_of, is_regular, is_whitespace};
 
 /// The words of a CMap file (Adobe Technical Note #5014 and ISO 32000-1,
 /// 9.7.5.4 and 9.10.3). A redaction that takes a word of this list for text
 /// breaks the font that uses the CMap.
-const SYNTAX: [&[u8]; 47] = [
-    b"Adobe",
-    b"Adobe-Identity-UCS",
-    b"CIDInit",
-    b"CIDSystemInfo",
-    b"CMap",
-    b"CMapName",
-    b"CMapType",
-    b"CMapVersion",
-    b"Identity",
-    b"Identity-H",
-    b"Identity-V",
-    b"Ordering",
-    b"ProcSet",
-    b"Registry",
-    b"Supplement",
-    b"UCS",
-    b"UIDOffset",
-    b"WMode",
-    b"XUID",
-    b"begin",
-    b"beginbfchar",
-    b"beginbfrange",
-    b"begincidchar",
-    b"begincidrange",
-    b"begincmap",
-    b"begincodespacerange",
-    b"beginnotdefchar",
-    b"beginnotdefrange",
-    b"currentdict",
-    b"def",
-    b"defineresource",
-    b"dict",
-    b"dup",
-    b"end",
-    b"endbfchar",
-    b"endbfrange",
-    b"endcidchar",
-    b"endcidrange",
-    b"endcmap",
-    b"endcodespacerange",
-    b"endnotdefchar",
-    b"endnotdefrange",
-    b"exch",
-    b"findresource",
-    b"pop",
-    b"put",
-    b"usecmap",
-];
+const SYNTAX: &str = "\
+    Adobe Adobe-Identity-UCS CIDInit CIDSystemInfo CMap CMapName CMapType \
+    CMapVersion Identity Identity-H Identity-V Ordering ProcSet Registry \
+    Supplement UCS UIDOffset WMode XUID begin beginbfchar beginbfrange \
+    begincidchar begincidrange begincmap begincodespacerange beginnotdefchar \
+    beginnotdefrange currentdict def defineresource dict dup end endbfchar \
+    endbfrange endcidchar endcidrange endcmap endcodespacerange endnotdefchar \
+    endnotdefrange exch findresource pop put usecmap";
 
 /// A longer number can be an account number and not a count or a version.
 const MAX_NUMBER_LEN: usize = 4;
@@ -148,7 +107,7 @@ fn parts(data: &[u8]) -> impl Iterator<Item = (Part<'_>, &[u8])> {
 fn word<'d>(raw: &'d [u8], other: fn(&'d [u8]) -> Part<'d>) -> Part<'d> {
     let name = raw.strip_prefix(b"/").unwrap_or(raw);
     let number = raw.len() <= MAX_NUMBER_LEN && raw.iter().all(|&byte| is_number_start(byte));
-    match number || SYNTAX.binary_search(&name).is_ok() {
+    match number || is_one_of(name, SYNTAX) {
         true => Part::Syntax,
         false => other(raw),
     }
@@ -196,11 +155,6 @@ fn hexadecimal<'d>(rest: &mut &'d [u8]) -> (Part<'d>, &'d [u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_syntax_words_are_in_the_order_of_the_search() {
-        assert!(SYNTAX.is_sorted());
-    }
 
     #[test]
     fn a_scrub_keeps_the_syntax_and_the_other_mappings() {

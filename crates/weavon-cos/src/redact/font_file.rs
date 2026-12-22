@@ -9,12 +9,13 @@ const RECORD_LEN: usize = 16;
 const NO_NAMES: [u8; 6] = [0, 0, 0, 0, 0, 6];
 
 /// The tables that ISO/IEC 14496-22 names.
-const TAGS: [&[u8; 4]; 50] = [
-    b"BASE", b"CBDT", b"CBLC", b"CFF ", b"CFF2", b"COLR", b"CPAL", b"DSIG", b"EBDT", b"EBLC",
-    b"EBSC", b"GDEF", b"GPOS", b"GSUB", b"HVAR", b"JSTF", b"LTSH", b"MATH", b"MERG", b"MVAR",
-    b"OS/2", b"PCLT", b"STAT", b"SVG ", b"VDMX", b"VORG", b"VVAR", b"avar", b"cmap", b"cvar",
-    b"cvt ", b"fpgm", b"fvar", b"gasp", b"glyf", b"gvar", b"hdmx", b"head", b"hhea", b"hmtx",
-    b"kern", b"loca", b"maxp", b"meta", b"name", b"post", b"prep", b"sbix", b"vhea", b"vmtx",
+const TAGS: [[u8; 4]; 50] = [
+    *b"BASE", *b"CBDT", *b"CBLC", *b"CFF ", *b"CFF2", *b"COLR", *b"CPAL", *b"DSIG", *b"EBDT",
+    *b"EBLC", *b"EBSC", *b"GDEF", *b"GPOS", *b"GSUB", *b"HVAR", *b"JSTF", *b"LTSH", *b"MATH",
+    *b"MERG", *b"MVAR", *b"OS/2", *b"PCLT", *b"STAT", *b"SVG ", *b"VDMX", *b"VORG", *b"VVAR",
+    *b"avar", *b"cmap", *b"cvar", *b"cvt ", *b"fpgm", *b"fvar", *b"gasp", *b"glyf", *b"gvar",
+    *b"hdmx", *b"head", *b"hhea", *b"hmtx", *b"kern", *b"loca", *b"maxp", *b"meta", *b"name",
+    *b"post", *b"prep", *b"sbix", *b"vhea", *b"vmtx",
 ];
 
 struct Table {
@@ -28,7 +29,7 @@ struct Table {
 /// starts after it.
 pub(crate) fn searchable(program: &[u8]) -> &[u8] {
     match tables(program) {
-        Some(tables) if tables.iter().all(|table| TAGS.contains(&&table.tag)) => {
+        Some(tables) if tables.iter().all(|table| TAGS.contains(&table.tag)) => {
             &program[directory_len(tables.len())..]
         }
         _ => program,
@@ -53,18 +54,24 @@ pub(crate) fn without_names(program: &[u8]) -> Option<Vec<u8>> {
         return None;
     }
     let mut out = program.to_vec();
-    let data = &mut out[names.data.clone()];
+    let data = out.get_mut(names.data.clone())?;
     data.fill(0);
-    data[..NO_NAMES.len()].copy_from_slice(&NO_NAMES);
+    put(data, 0, &NO_NAMES);
     let sum = checksum(data);
-    out[names.record + 4..names.record + 8].copy_from_slice(&sum.to_be_bytes());
+    put(&mut out, names.record + 4, &sum.to_be_bytes());
     if let Some(head) = find(b"head").filter(|head| head.data.len() >= 12) {
-        let adjustment = head.data.start + 8..head.data.start + 12;
-        out[adjustment.clone()].fill(0);
+        let adjustment = head.data.start + 8;
+        put(&mut out, adjustment, &[0; 4]);
         let sum = 0xB1B0_AFBA_u32.wrapping_sub(checksum(&out));
-        out[adjustment].copy_from_slice(&sum.to_be_bytes());
+        put(&mut out, adjustment, &sum.to_be_bytes());
     }
     Some(out)
+}
+
+fn put(out: &mut [u8], at: usize, bytes: &[u8]) {
+    if let Some(place) = out.get_mut(at..at + bytes.len()) {
+        place.copy_from_slice(bytes);
+    }
 }
 
 fn directory_len(tables: usize) -> usize {

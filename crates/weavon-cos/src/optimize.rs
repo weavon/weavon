@@ -9,12 +9,13 @@ use crate::doc::CosDoc;
 use crate::error::{CosError, Result, skip_damage};
 use crate::filters::flate_encode;
 use crate::forms::{FieldTree, has_signature, strip_signatures};
-use crate::object::{Dict, Name, ObjRef, Object};
+use crate::object::{Dict, ObjRef, Object};
 use crate::output::Layout;
 use crate::overlay::{Data, Node, Overlay, Rewrite, Stream, collect_refs};
 use crate::page_edit::{content_refs, join_content};
 use crate::serialize::write_object;
 use crate::sort::insert_all;
+use crate::syntax::is_one_of;
 use crate::xref::XrefEntry;
 
 /// What [`optimize_pdf`] removes beyond the objects that the catalog does
@@ -53,41 +54,21 @@ pub struct OptimizeStats {
     pub compressed_streams: u64,
 }
 
-const NEVER_MERGED_TYPES: [&[u8]; 13] = [
-    b"Catalog",
-    b"Pages",
-    b"Page",
-    b"Annot",
-    b"StructTreeRoot",
-    b"StructElem",
-    b"OBJR",
-    b"MCR",
-    b"Outlines",
-    b"OCG",
-    b"Sig",
-    b"Thread",
-    b"Bead",
-];
+const NEVER_MERGED_TYPES: &str = "\
+    Catalog Pages Page Annot StructTreeRoot StructElem OBJR MCR Outlines OCG \
+    Sig Thread Bead";
 
 const NEVER_MERGED_KEYS: [&[u8]; 4] = [b"Parent", b"Kids", b"P", b"FT"];
 
 /// The color spaces that a page uses with no name in its content (ISO
 /// 32000-1, 8.6.5.6).
-const DEFAULT_COLOR_SPACES: [&[u8]; 3] = [b"DefaultGray", b"DefaultRGB", b"DefaultCMYK"];
+const DEFAULT_COLOR_SPACES: &str = "DefaultGray DefaultRGB DefaultCMYK";
 
 const CHUNK: usize = 1 << 20;
 
 /// The resource categories that a content stream names (ISO 32000-1,
 /// Table 33).
-const CATEGORIES: [&[u8]; 7] = [
-    b"Font",
-    b"XObject",
-    b"ExtGState",
-    b"ColorSpace",
-    b"Pattern",
-    b"Shading",
-    b"Properties",
-];
+const CATEGORIES: &str = "Font XObject ExtGState ColorSpace Pattern Shading Properties";
 
 /// Writes a new file with the objects of `doc` that the catalog reaches,
 /// and returns the counts. The new file has one revision, so it keeps no
@@ -235,22 +216,22 @@ fn remove_unused_resources(overlay: &mut Overlay<'_, '_>) -> Result<()> {
             continue;
         };
         let mut pruned = resources.clone();
-        for category in CATEGORIES {
-            let Some(named) = overlay.dict(resources.get(category))? else {
+        for category in CATEGORIES.split(' ') {
+            let Some(named) = overlay.dict(resources.get(category.as_bytes()))? else {
                 continue;
             };
             let mut kept = Dict::new();
             for (name, value) in named.iter() {
                 let implicit =
-                    category == b"ColorSpace" && DEFAULT_COLOR_SPACES.contains(&name.as_bytes());
-                if implicit || used.contains(&(category.to_vec(), name.as_bytes().to_vec())) {
+                    category == "ColorSpace" && is_one_of(name.as_bytes(), DEFAULT_COLOR_SPACES);
+                if implicit || used.contains(&(category.into(), name.as_bytes().to_vec())) {
                     kept.insert(name.clone(), value.clone());
                 }
             }
             if kept.is_empty() {
-                pruned.remove(category);
+                pruned.remove(category.as_bytes());
             } else if kept.len() < named.len() {
-                pruned.insert(Name::new(category), Object::Dict(kept));
+                pruned.insert(category, Object::Dict(kept));
             }
         }
         if pruned == resources {
@@ -416,9 +397,8 @@ fn split_by_children(
 }
 
 fn never_merged(dict: &Dict) -> bool {
-    NEVER_MERGED_TYPES
-        .iter()
-        .any(|kind| dict.has_name(b"Type", kind))
+    dict.get_name(b"Type")
+        .is_some_and(|kind| is_one_of(kind.as_bytes(), NEVER_MERGED_TYPES))
         || NEVER_MERGED_KEYS.iter().any(|key| dict.get(key).is_some())
         || (dict.get(b"Rect").is_some() && dict.get(b"Subtype").is_some())
 }

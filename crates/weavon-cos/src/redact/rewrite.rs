@@ -15,6 +15,7 @@ use crate::redact::walk::{Fonts, Glyph, Mark, reading_order, walk};
 use crate::redact::{RedactStats, image_text, inline_image};
 use crate::serialize::write_dict;
 use crate::sort::insert_all;
+use crate::syntax::is_one_of;
 use crate::text;
 
 pub(crate) struct Outcome {
@@ -98,10 +99,7 @@ pub(crate) struct Redactor<'p> {
 
 /// The operators that build, clip or paint a path (ISO 32000-1, Table 59
 /// and Table 60).
-const PATH_OPERATORS: [&[u8]; 19] = [
-    b"m", b"l", b"c", b"v", b"y", b"h", b"re", b"W", b"W*", b"S", b"s", b"f", b"F", b"f*", b"B",
-    b"B*", b"b", b"b*", b"n",
-];
+const PATH_OPERATORS: &str = "m l c v y h re W W* S s f F f* B B* b b* n";
 
 impl<'p> Redactor<'p> {
     pub(crate) fn new(patterns: &'p [Pattern]) -> Self {
@@ -555,7 +553,7 @@ pub(crate) fn encoded(mut dict: Dict, items: &[Item]) -> Result<Stream> {
 }
 
 fn is_path_op(item: &Item) -> bool {
-    matches!(item, Item::Op { operator, .. } if PATH_OPERATORS.contains(&operator.as_slice()))
+    matches!(item, Item::Op { operator, .. } if is_one_of(operator, PATH_OPERATORS))
 }
 
 fn fresh_name(overlay: &Overlay<'_, '_>, resources: &Dict, name: &Name) -> Result<Name> {

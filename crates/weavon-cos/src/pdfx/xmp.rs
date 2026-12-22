@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use super::claims::{PDFA_ID, PDFUA_ID};
+use super::claims::PDFUA_ID;
 use super::follow;
 use super::xml::{Attribute, Event, QName, RDF, XML, XMLNS, decode, read};
 use crate::doc::CosDoc;
@@ -16,77 +16,59 @@ const EXTENSION: &str = "http://www.aiim.org/pdfa/ns/extension/";
 const EXTENSION_SCHEMA: &str = "http://www.aiim.org/pdfa/ns/schema#";
 const EXTENSION_PROPERTY: &str = "http://www.aiim.org/pdfa/ns/property#";
 
-/// The usual prefix, the namespace and the names of each schema that a packet
-/// can use. After the name of a property that PDF/A-2 predefines (ISO
+/// One line for each schema that a packet can use, with the usual prefix, the
+/// namespace and the names. After the name of a property that PDF/A-2 predefines (ISO
 /// 19005-2, 6.6.2.3) comes its array type (`A`, `S`, `B` or `-`) and its
 /// value type (`t` text, `d` date, `m` MIME type, `b` Boolean, `s` structure
 /// or `o` other). The schemas with `*` are predefined too.
-const SCHEMAS: [(&str, &str, &str); 21] = [
-    ("x", "adobe:ns:meta/", "xmpmeta xapmeta xmptk"),
-    ("xml", XML, "lang space"),
-    (
-        "rdf",
-        RDF,
-        "RDF Description Alt Seq Bag li about parseType resource",
-    ),
-    ("pdfaExtension", EXTENSION, "schemas"),
-    (
-        "pdfaSchema",
-        EXTENSION_SCHEMA,
-        "schema namespaceURI prefix property valueType",
-    ),
-    (
-        "pdfaProperty",
-        EXTENSION_PROPERTY,
-        "name valueType category description",
-    ),
-    ("pdfuaid", PDFUA_ID, "part"),
-    ("pdfaid", PDFA_ID, "part=-o conformance=-o amd=-o corr=-o"),
-    (
-        "dc",
-        "http://purl.org/dc/elements/1.1/",
-        "contributor=Bt coverage=-t creator=St date=Sd description=At format=-m identifier=-t \
-         language=Bo publisher=Bt relation=Bt rights=At source=-t subject=Bt title=At type=Bt",
-    ),
-    (
-        "pdf",
-        "http://ns.adobe.com/pdf/1.3/",
-        "Keywords=-t PDFVersion=-o Producer=-t",
-    ),
-    (
-        "xmp",
-        "http://ns.adobe.com/xap/1.0/",
-        "Advisory=Bo BaseURL=-o CreateDate=-d CreatorTool=-t Identifier=Bt Label=-t \
-         MetadataDate=-d ModifyDate=-d Nickname=-t Rating=-o Thumbnails=As",
-    ),
-    (
-        "xmpRights",
-        "http://ns.adobe.com/xap/1.0/rights/",
-        "Certificate=-o Marked=-b Owner=Bt UsageTerms=At WebStatement=-o",
-    ),
-    (
-        "xmpMM",
-        "http://ns.adobe.com/xap/1.0/mm/",
-        "DerivedFrom=-s DocumentID=-o History=Ss InstanceID=-o LastURL=-o ManageTo=-o \
-         ManageUI=-o ManagedFrom=-s Manager=-o ManagerVariant=-o RenditionClass=-o \
-         RenditionOf=-s RenditionParams=-o SaveID=-o VersionID=-o Versions=Ss",
-    ),
-    ("xmpBJ", "http://ns.adobe.com/xap/1.0/bj/", "*"),
-    ("xmpTPg", "http://ns.adobe.com/xap/1.0/t/pg/", "*"),
-    ("xmpDM", "http://ns.adobe.com/xmp/1.0/DynamicMedia/", "*"),
-    ("photoshop", "http://ns.adobe.com/photoshop/1.0/", "*"),
-    ("crs", "http://ns.adobe.com/camera-raw-settings/1.0/", "*"),
-    ("tiff", "http://ns.adobe.com/tiff/1.0/", "*"),
-    ("exif", "http://ns.adobe.com/exif/1.0/", "*"),
-    ("aux", "http://ns.adobe.com/exif/1.0/aux/", "*"),
-];
+const SCHEMAS: &str = "\
+    x adobe:ns:meta/ xmpmeta xapmeta xmptk\n\
+    xml http://www.w3.org/XML/1998/namespace lang space\n\
+    rdf http://www.w3.org/1999/02/22-rdf-syntax-ns# RDF Description Alt Seq Bag \
+        li about parseType resource\n\
+    pdfaExtension http://www.aiim.org/pdfa/ns/extension/ schemas\n\
+    pdfaSchema http://www.aiim.org/pdfa/ns/schema# schema namespaceURI prefix \
+        property valueType\n\
+    pdfaProperty http://www.aiim.org/pdfa/ns/property# name valueType category \
+        description\n\
+    pdfuaid http://www.aiim.org/pdfua/ns/id/ part\n\
+    pdfaid http://www.aiim.org/pdfa/ns/id/ part=-o conformance=-o amd=-o corr=-o\n\
+    dc http://purl.org/dc/elements/1.1/ contributor=Bt coverage=-t creator=St \
+        date=Sd description=At format=-m identifier=-t language=Bo publisher=Bt \
+        relation=Bt rights=At source=-t subject=Bt title=At type=Bt\n\
+    pdf http://ns.adobe.com/pdf/1.3/ Keywords=-t PDFVersion=-o Producer=-t\n\
+    xmp http://ns.adobe.com/xap/1.0/ Advisory=Bo BaseURL=-o CreateDate=-d \
+        CreatorTool=-t Identifier=Bt Label=-t MetadataDate=-d ModifyDate=-d \
+        Nickname=-t Rating=-o Thumbnails=As\n\
+    xmpRights http://ns.adobe.com/xap/1.0/rights/ Certificate=-o Marked=-b \
+        Owner=Bt UsageTerms=At WebStatement=-o\n\
+    xmpMM http://ns.adobe.com/xap/1.0/mm/ DerivedFrom=-s DocumentID=-o \
+        History=Ss InstanceID=-o LastURL=-o ManageTo=-o ManageUI=-o \
+        ManagedFrom=-s Manager=-o ManagerVariant=-o RenditionClass=-o \
+        RenditionOf=-s RenditionParams=-o SaveID=-o VersionID=-o Versions=Ss\n\
+    xmpBJ http://ns.adobe.com/xap/1.0/bj/ *\n\
+    xmpTPg http://ns.adobe.com/xap/1.0/t/pg/ *\n\
+    xmpDM http://ns.adobe.com/xmp/1.0/DynamicMedia/ *\n\
+    photoshop http://ns.adobe.com/photoshop/1.0/ *\n\
+    crs http://ns.adobe.com/camera-raw-settings/1.0/ *\n\
+    tiff http://ns.adobe.com/tiff/1.0/ *\n\
+    exif http://ns.adobe.com/exif/1.0/ *\n\
+    aux http://ns.adobe.com/exif/1.0/aux/ *";
 
 const WRAPPER: &str =
     "xml version 1.0 encoding UTF-8 utf-8 xpacket begin id W5M0MpCehiHzreSzNTczkc9d end w r";
 
+/// Returns the prefix, the namespace and the names of each schema.
+fn schemas() -> impl Iterator<Item = (&'static str, &'static str, &'static str)> {
+    SCHEMAS.lines().filter_map(|line| {
+        let (prefix, rest) = line.split_once(' ')?;
+        let (namespace, names) = rest.split_once(' ')?;
+        Some((prefix, namespace, names))
+    })
+}
+
 fn names_of(namespace: &str) -> &'static str {
-    let mut schemas = SCHEMAS.iter();
-    schemas
+    schemas()
         .find(|schema| schema.1 == namespace)
         .map_or("", |schema| schema.2)
 }
@@ -237,8 +219,8 @@ impl Reader {
         for attribute in &attributes {
             let Attribute { name, value, .. } = attribute;
             let (is_known, is_default) = if *name.namespace == *XMLNS {
-                let mut schemas = SCHEMAS.iter();
-                let is_known = schemas.any(|schema| (schema.0, schema.1) == (&*name.local, value));
+                let known = (&*name.local, &**value);
+                let is_known = schemas().any(|schema| (schema.0, schema.1) == known);
                 (is_known, is_known)
             } else {
                 let is_default = matches!((&*name.local, &**value), ("lang", "x-default"));

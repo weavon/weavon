@@ -74,6 +74,12 @@ pub(crate) fn is_number_start(byte: u8) -> bool {
     matches!(byte, b'+' | b'-' | b'.' | b'0'..=b'9')
 }
 
+/// Returns `true` when `bytes` is a word of `words`, a list with one space
+/// between two words.
+pub(crate) fn is_one_of(bytes: &[u8], words: &str) -> bool {
+    words.split(' ').any(|word| word.as_bytes() == bytes)
+}
+
 pub(crate) fn hex_digit(byte: u8) -> Option<u8> {
     match byte {
         b'0'..=b'9' => Some(byte - b'0'),
