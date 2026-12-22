@@ -38,6 +38,7 @@ i { content: 'a\'b\\'; background: url(my\ \(1\).png) }
 .a\"b { background: url('my \28 1\29.png') }
 u { mask: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>') }
 s { mask: url( #a ) }
+h1 { mask: url('DATA:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>') }
 q { background: url(\0 .png) }"#,
             ),
         ] {
@@ -303,6 +304,7 @@ i { content: 'a\'b\\'; background: url("../media/file1.png") }
 .a\"b { background: url("../media/file1.png") }
 u { mask: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>') }
 s { mask: url( #a ) }
+h1 { mask: url('DATA:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>') }
 q { background: url("../media/file2.png") }"#
     );
     assert!(source.warnings().is_empty());

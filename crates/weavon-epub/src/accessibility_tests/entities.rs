@@ -34,6 +34,12 @@ fn with_entities(count: usize, levels: usize, html: &str) -> Files {
         .edit(PACKAGE, "</spine>", &(spine + "</spine>"))
 }
 
+fn entity_bytes() -> u64 {
+    let references = 10 * "&lol0;".len() as u64;
+    let text = "lol".len() as u64;
+    (1 + 10 + 100 + 1_000) * references + 10_000 * text
+}
+
 fn check_within(book: &Files, max_input_size: u64) -> weavon_core::Result<Vec<Finding>> {
     let mut context = Context::pure();
     context.limits.max_input_size = max_input_size;
@@ -61,9 +67,7 @@ fn epub_a11y_stops_at_the_entity_limit_of_a_book() {
 
 #[test]
 fn epub_a11y_counts_the_entities_of_each_file() {
-    let references = 10 * "&lol0;".len() as u64;
-    let text = "lol".len() as u64;
-    let entity = (1 + 10 + 100 + 1_000) * references + 10_000 * text;
+    let entity = entity_bytes();
     let page = with_entities(
         2,
         4,
@@ -120,4 +124,137 @@ fn epub_a11y_refuses_an_external_entity_in_native_mode() {
     let mut native = Context::pure().with_compat(CompatMode::Native);
     let error = check(&book.zip(), &mut native).unwrap_err();
     assert!(error.to_string().contains("external entity &x;"), "{error}");
+}
+
+#[test]
+fn epub_a11y_counts_no_entity_after_an_xml_error() {
+    let mut book = with_entities(3, 4, "<p>&lol4;</p>");
+    for (index, html) in [
+        "<p><br></p>&lol4;",
+        "<p>&none;&lol4;</p>",
+        "<p>&lol4;</p><br></p>&lol4;",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        book = book.edit(PAGES[index], "<p>&lol4;</p>", html);
+    }
+    let entity = entity_bytes();
+    assert_eq!(check_within(&book, entity).unwrap().len(), 3);
+    assert!(check_within(&book, entity - 1).is_err());
+}
+
+fn read(book: &Files, mode: CompatMode, max_input_size: u64) -> weavon_core::Result<Pandoc> {
+    let Some(weavon_core::Reader::Binary(reader)) = crate::reader("epub") else {
+        panic!("EPUB reader missing");
+    };
+    let mut context = Context::pure().with_compat(mode);
+    context.limits.max_input_size = max_input_size;
+    reader.read(
+        &book.zip(),
+        &weavon_core::ReaderOptions::default(),
+        &mut context,
+    )
+}
+
+#[test]
+fn native_epub_stops_at_the_entity_limit_of_a_book() {
+    for (book, limit, chapter) in [
+        (with_entities(5, 8, "<p>&lol8;</p>"), 512 << 10, PAGES[0]),
+        (with_entities(5, 8, "<p>&lol8;</p>"), 40 << 20, PAGES[0]),
+        (with_entities(5, 6, "<p>&lol6;</p>"), 40 << 20, PAGES[4]),
+        (
+            with_entities(5, 4, "<br><p>&nbsp;<br>&lol4;"),
+            5 * entity_bytes() - 1,
+            PAGES[4],
+        ),
+    ] {
+        let error = read(&book, CompatMode::Native, limit).unwrap_err();
+        assert!(error.to_string().contains(chapter), "{error}");
+        assert!(error.to_string().contains("entity expansion"), "{error}");
+        assert!(read(&book, CompatMode::Pandoc3_14, limit).is_ok());
+    }
+    let book = with_entities(5, 4, "<br><p>&nbsp;<br>&lol4;");
+    assert!(read(&book, CompatMode::Native, 5 * entity_bytes()).is_ok());
+}
+
+#[test]
+fn native_epub_refuses_each_use_of_an_external_entity() {
+    let subset = "[<!ENTITY x SYSTEM \"x.txt\"><!ENTITY in '<b>&x;</b>'>]";
+    let doctype = format!("<!DOCTYPE html {subset}>");
+    let public = "<!DOCTYPE html [<!ENTITY x PUBLIC '-//X' 'x.txt'><!ENTITY x 'y'>]>";
+    let parameter = "<!DOCTYPE html [<!ENTITY % x SYSTEM 'x.txt'> %x; ]>";
+    let many_breaks = "<br>".repeat(300) + "&x;";
+    for (prologue, html, name) in [
+        (&*doctype, "<p>&x;</p>", "&x;"),
+        (
+            &*format!("<!-- <!DOCTYPE --> {doctype}"),
+            "<p>&x;</p>",
+            "&x;",
+        ),
+        (
+            &*format!("<!-- <!DOCTYPE html [] --><?a <!DOCTYPE ?>{doctype}"),
+            "<p>&x;</p>",
+            "&x;",
+        ),
+        (&*format!("<!doctype html {subset}>"), "<p>&x;</p>", "&x;"),
+        (&*doctype, "<p>&nbsp;&none;&x;</p>", "&x;"),
+        (&*doctype, "<p>one<br>&x;", "&x;"),
+        (&*doctype, &*many_breaks, "&x;"),
+        (&*doctype, "<p title=\"&x;\">x</p>", "&x;"),
+        (&*doctype, "<p>&in;</p>", "&x;"),
+        (public, "<p>&x;</p>", "&x;"),
+        (parameter, "<p>x</p>", "%x;"),
+    ] {
+        let book = epub3()
+            .page(html)
+            .edit(PAGE, "<html", &format!("{prologue}<html"));
+        let error = read(&book, CompatMode::Native, 1 << 20).map(|_| (prologue, html));
+        let error = error.unwrap_err().to_string();
+        let expected = format!("external entity {name} (system identifier \"x.txt\")");
+        assert!(error.contains(&expected), "{prologue} {html}: {error}");
+        assert!(read(&book, CompatMode::Pandoc3_14, 1 << 20).is_ok());
+    }
+}
+
+#[test]
+fn native_epub_reads_a_chapter_that_uses_no_external_entity() {
+    let declared = "<!DOCTYPE html [<!ENTITY x SYSTEM \"x.txt\"><!ENTITY % y SYSTEM \"y.txt\">]>";
+    let breaks = "<p>one<br>&nbsp;two<p>three".to_owned() + &"<br>".repeat(300);
+    for (prologue, html) in [
+        ("<!DOCTYPE html [<!ENTITY a \"A\">]>", &*breaks),
+        (declared, &*breaks),
+        (
+            declared,
+            "<p>one<!-- &x; --><![CDATA[&x;]]> 5 %y; &amp;x;</p>",
+        ),
+        (
+            "<!DOCTYPE html [<!ENTITY x 'y'><!ENTITY x SYSTEM 'x.txt'>]>",
+            "<p>one&x;</p>",
+        ),
+        (
+            "<!DOCTYPE html [<!ENTITY x SYSTEMX 'x.txt'>]>",
+            "<p>one&x;</p>",
+        ),
+        (
+            "<!-- <!DOCTYPE html [<!ENTITY x SYSTEM 'x.txt'>]> -->",
+            "<p>one&x;</p>",
+        ),
+    ] {
+        let book = epub3()
+            .page(html)
+            .edit(PAGE, "<html", &format!("{prologue}<html"));
+        let doc =
+            read(&book, CompatMode::Native, 1 << 20).map_err(|error| format!("{html}: {error}"));
+        assert!(
+            format!("{:?}", doc.unwrap().blocks).contains("one"),
+            "{html}"
+        );
+    }
+    let deep = "<blockquote>".repeat(300) + "x" + &"</blockquote>".repeat(300);
+    let book = epub3()
+        .page(&deep)
+        .edit(PAGE, "<html", &format!("{declared}<html"));
+    let error = read(&book, CompatMode::Native, 1 << 20).unwrap_err();
+    assert!(error.to_string().contains("nested too deeply"), "{error}");
 }

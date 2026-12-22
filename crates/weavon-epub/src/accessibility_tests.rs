@@ -652,6 +652,10 @@ fn epub_a11y_reads_the_level_of_a_heading() {
             "<h1 role=\"heading\" aria-level=\"0\">One</h1><h3>Three</h3>",
             vec![skipped("Three", 3, 1)],
         ),
+        (
+            "<h1 role=\"heading\" aria-level=\"+3\">One</h1><h3>Three</h3>",
+            vec![skipped("Three", 3, 1)],
+        ),
         ("<h6 aria-level=\"2\">Two</h6><h3>Three</h3>", vec![]),
         (
             "<h6 role=\"heading\" aria-level=\"2\">Two</h6><h3>Three</h3>",
@@ -740,6 +744,47 @@ fn epub_a11y_reads_the_text_that_a_label_names() {
         ),
     ] {
         assert_eq!(epub3().page(&html).messages(), messages, "{html}");
+    }
+}
+
+#[test]
+fn epub_a11y_reads_the_words_of_a_label() {
+    let click_here = ["The text of a link is only \"Click here\"."];
+    let no_text = ["The link to \"x.xhtml\" has no text."];
+    for (label, messages) in [
+        ("<p>Click</p><p>here</p>", &click_here[..]),
+        ("Click<div>here</div>", &click_here),
+        ("<ul><li>Click</li><li>here</li></ul>", &click_here),
+        ("Click<br/>here", &click_here),
+        ("<h2>Click</h2>here", &click_here),
+        (
+            "<img src=\"1.png\" alt=\"Click\"/><img src=\"2.png\" alt=\"here\"/>",
+            &click_here,
+        ),
+        ("Cl<b>ick</b> he<i>re</i>", &click_here),
+        ("<style>p{color:red}</style><script>x=1</script>", &no_text),
+        ("<template><p>x</p></template>", &no_text),
+        (
+            "<b hidden=\"hidden\">x</b><b aria-hidden=\"true\">x</b>",
+            &no_text,
+        ),
+        ("<style>x</style>Click <script>x</script>here", &click_here),
+    ] {
+        let html = format!(
+            "<div id=\"lbl\">{label}</div><p><a href=\"x.xhtml\" aria-labelledby=\"lbl\"></a></p>"
+        );
+        assert_eq!(epub3().page(&html).messages(), messages, "{html}");
+    }
+    let named = |name: &str| {
+        format!(
+            "<div><svg xmlns=\"http://www.w3.org/2000/svg\"><desc id=\"desc\">A map</desc></svg>\
+             <b hidden=\"hidden\" id=\"hidden\">The map</b>\
+             <b hidden=\"hidden\" id=\"both\" aria-label=\"The map\">here</b></div>\
+             <p><a href=\"x.xhtml\" aria-labelledby=\"{name}\"></a></p>"
+        )
+    };
+    for name in ["desc", "hidden", "both"] {
+        assert_eq!(epub3().page(&named(name)).findings(), [], "{name}");
     }
 }
 
