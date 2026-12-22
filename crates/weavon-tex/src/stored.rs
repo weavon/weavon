@@ -153,8 +153,9 @@ macro_rules! integers {
 
 integers! { u8 u16 u32 u64 i32 }
 
-/// A run makes the ratio of a [`GlueSet`] from two sizes with 32 bits.
-const LARGEST_RATIO: f64 = -(i32::MIN as f64);
+/// The largest quotient of two sizes with 32 bits. The ratio of a [`GlueSet`]
+/// is such a quotient.
+const LARGEST_QUOTIENT: f64 = -(i32::MIN as f64);
 
 macro_rules! converted {
     ($($type:ty as $form:ty: |$value:ident| $save:expr, |$saved:ident, $context:pat_param| $load:expr;)*) => {$(
@@ -177,7 +178,7 @@ converted! {
     bool as u8: |value| u8::from(*value), |saved, _| (saved < 2).then_some(saved == 1);
     usize as u32: |value| u32::try_from(*value).unwrap_or(u32::MAX), |saved, _| Some(saved as usize);
     char as u32: |value| u32::from(*value), |saved, _| char::from_u32(saved);
-    f64 as u64: |value| value.to_bits(), |saved, _| Some(f64::from_bits(saved)).filter(|ratio| ratio.abs() <= LARGEST_RATIO);
+    f64 as u64: |value| value.to_bits(), |saved, _| Some(f64::from_bits(saved)).filter(|ratio| ratio.abs() <= LARGEST_QUOTIENT);
     Scaled as i32: |value| value.0, |saved, _| Some(Scaled(saved));
     Cat as u8: |value| *value as u8, |saved, _| Cat::of_token(saved);
     Name as Token: |value| Token::name(*value), |saved, _| saved.as_name();
@@ -194,6 +195,7 @@ impl Stored for Rc<str> {
 
     fn load(input: &mut Reader<'_>) -> Formatted<Self> {
         let text = input.text()?;
+        // The owner of the copy pays for it, but only after the copy.
         let _room = input.meter.lease(text.len())?;
         Ok(text.into())
     }

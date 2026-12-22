@@ -4,7 +4,8 @@
 //! A file has a magic number, a digest of the version, a digest of the
 //! contents, and the contents. [`Stored`] writes and reads each value of the
 //! contents, and [`Reader`] knows all that a value can refer to. So a value
-//! that the engine cannot use is an error of the load.
+//! that the engine cannot use is an error of the load. A size can be each number
+//! with 32 bits, because the sums of the sizes in a run wrap as in TeX.
 
 #![allow(
     unexpected_cfgs,
@@ -303,6 +304,23 @@ impl<'h> Engine<'h> {
         input.finish()?;
         engine.set_clock()?;
         Ok(engine)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    use super::*;
+
+    #[test]
+    fn a_text_of_a_format_needs_room_for_its_copy() {
+        let load = |live_bytes| {
+            let meter = Meter::new(live_bytes, Limit::LiveBytes);
+            Rc::<str>::load(&mut Reader::new(b"\x04\0\0\0text", &meter, 0))
+        };
+        assert_eq!(load(4), Ok("text".into()));
+        assert_eq!(load(3), Err(Halt::Limit(Limit::LiveBytes).into()));
     }
 }
 

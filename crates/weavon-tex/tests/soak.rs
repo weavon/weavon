@@ -392,3 +392,108 @@ fn a_random_drawing_does_not_stop_the_process() -> Tested<()> {
     assert!(complete > 0, "some drawings are complete");
     Ok(())
 }
+
+/// A size `S`, a number `N`, a horizontal list `H` and a vertical list `V`
+/// stand for a random choice.
+const HORIZONTAL: [&str; 18] = [
+    "a",
+    "office ",
+    "\\kern S",
+    "\\hskip S plus S minus S",
+    "\\hskip S plus S minus Sfil",
+    "\\vrule width S height S depth S",
+    "\\hbox to S{H}",
+    "\\hbox spread S{H}",
+    "\\raise S\\hbox{H}",
+    "\\vbox to S{V}",
+    "\\vtop{V}",
+    "\\leaders\\hbox{H}\\hskip S plus S",
+    "\\cleaders\\hbox{H}\\hskip S plus S",
+    "\\xleaders\\hbox{H}\\hskip S plus S",
+    "\\setbox1\\hbox{H}\\wd1=S\\ht1=S\\dp1=S\\copy1",
+    "$\\left(H\\over V\\right)^{\\mkern S}$",
+    "\\discretionary{H}{}{H}",
+    "\\accent94 a",
+];
+const VERTICAL: [&str; 17] = [
+    "\\kern S",
+    "\\vskip S plus S minus S",
+    "\\hrule width S height S depth S",
+    "\\hbox to S{H}",
+    "\\moveright S\\vbox to S{V}",
+    "\\vbox spread S{V}",
+    "\\xleaders\\vbox{V}\\vskip S plus S",
+    "\\cleaders\\vbox{V}\\vskip S plus S",
+    "\\hsize=S \\parindent=S\\hangindent=S\\noindent H\\par",
+    "\\parshape 1 S S\\rightskip=S plus S H\\par",
+    "\\tabskip=S plus S\\halign to S{\\hbox{#}&#\\cr H&H\\cr\\multispan2 H\\cr}",
+    "\\insert9{V}\\count9=N \\dimen9=S\\skip9=S plus S",
+    "\\setbox1\\vbox{V}\\splitmaxdepth=S\\splittopskip=S\\vsplit1 to S\\box1",
+    "\\penalty N ",
+    "\\parskip=S\\baselineskip=S plus S\\lineskiplimit=S\\maxdepth=S",
+    "\\hoffset=S\\voffset=S",
+    "\\setbox1\\vbox{V}\\ht1=S\\dp1=S\\box1",
+];
+const SIZES: [&str; 14] = [
+    "0sp",
+    "1sp",
+    "2sp",
+    "-1sp",
+    "10pt",
+    "1073741823sp",
+    "1073741823sp",
+    "-1073741823sp",
+    "-1073741823sp",
+    "500000000sp",
+    "-500000000sp",
+    "147483642sp",
+    "\\dimen1 ",
+    "\\dimen2 ",
+];
+
+/// Writes `text` with a random choice for each letter that stands for one.
+fn fill(text: &str, depth: usize, random: &mut Random, out: &mut String) {
+    for ch in text.chars() {
+        match ch {
+            'S' => *out += random.one_of(&SIZES),
+            'N' => *out += random.one_of(&["0", "1000", "-10000", "2147483647", "-1"]),
+            'H' | 'V' => {
+                let count = if depth == 0 { 0 } else { random.below(4) };
+                for _ in 0..count {
+                    let part = match ch {
+                        'H' => random.one_of(&HORIZONTAL),
+                        _ => random.one_of(&VERTICAL),
+                    };
+                    fill(part, depth - 1, random, out);
+                }
+            }
+            ch => out.push(ch),
+        }
+    }
+}
+
+#[test]
+fn a_page_with_random_large_sizes_does_not_stop_the_process() -> Tested<()> {
+    let format = saved("fonts.inc")?;
+    let mut complete = 0;
+    each_input(|random| {
+        let mut text = String::from(
+            "\\dimen1=-1073741823sp \\advance\\dimen1 by\\dimen1 \\advance\\dimen1 by-2sp
+            \\dimen2=1073741823sp \\advance\\dimen2 by\\dimen2 \\advance\\dimen2 by1sp ",
+        );
+        for _ in 0..=random.below(3) {
+            let page = [
+                "\\shipout\\vbox{V}",
+                "\\shipout\\hbox{H}",
+                "\\vsize=S V\\eject ",
+            ];
+            fill(random.one_of(&page), 4, random, &mut text);
+        }
+        text += "\\end";
+        let result = run_after(&format, text.as_bytes());
+        complete += u32::from(result == Some(Ok(())));
+    });
+    println!("{complete} runs complete");
+    assert!(complete > 0, "some programs are complete");
+    Ok(())
+}

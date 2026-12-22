@@ -201,6 +201,7 @@
 >>93907732768119304611
 >>4.5pt/42/1.0pt/3/wvtext at 20.0pt/\sy /\rm 
 >>2/60.0pt/5/-9/1000
+>>-2147483648/2147483646/2147483646
 >>0/8.39954pt/-1/
 >>\bigger=select font wvtext at 20.0pt
 >>wvtext at 9.0pt/wvtext+50ls/-1->/11->b
@@ -373,7 +374,7 @@
 ..\hbox(7.5+2.5)x3.33339
 ...\rm )
 .\mathoff
-! 13: Too late for \patterns
+! 14: Too late for \patterns
 page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
 455550 special 0 sp
 197515 wvtext 458752: 97@155101
