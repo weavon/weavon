@@ -7,7 +7,7 @@
 use super::*;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{
-    Attr, Block, Citation, CitationMode, Format, Inline, MathType, QuoteType, Target, Text,
+    Attr, Block, Citation, CitationMode, Format, Inline, MathType, QuoteType, Target, Text, ucd,
 };
 use weavon_core::Extension;
 use weavon_core::FormatId;
@@ -672,38 +672,35 @@ pub(crate) fn strip_comments(xs: Vec<Inline>) -> Vec<Inline> {
 
 /// Returns the length of the part of a bare URI after `scheme:` in `text`.
 /// Oracle: that part does not start with `*`, `_` or `]`. A mark is a run of
-/// commas, other punctuation or a bracket. It belongs to the URI when a
-/// character that is no mark comes next, or when it closes a bracket around
-/// such characters only.
+/// commas, one of the ASCII signs below, or a character past ASCII that is no
+/// letter and no number. It belongs to the URI when a character that is no
+/// mark comes next, or when it closes an ASCII bracket around such characters
+/// only.
 fn uri_len(text: &str) -> usize {
     if text.starts_with(['*', '_', ']']) {
         return 0;
     }
-    let bytes = text.as_bytes();
-    let is_mark = |b: &u8| b".,;:!?\"'()[]{}*^`|~".contains(b);
+    let is_mark = |c: char| {
+        if c.is_ascii() {
+            ".,;:!?\"'()[]{}*^`|~".contains(c)
+        } else {
+            !ucd::general_category_15_1(c).is_alphanumeric()
+        }
+    };
     let mut last_mark = None;
-    let mut at = 0;
-    while let Some(b) = bytes.get(at) {
-        let start = at;
-        at += 1;
-        if !is_mark(b) {
+    let mut chars = text.char_indices().peekable();
+    while let Some((start, c)) = chars.next() {
+        if !is_mark(c) {
             continue;
         }
-        while *b == b',' && bytes.get(at) == Some(b) {
-            at += 1;
-        }
-        let closes = last_mark.is_some_and(|last| {
-            let pair = (bytes.get(last), b);
-            let brackets = matches!(
-                pair,
-                (Some(b'('), b')') | (Some(b'['), b']') | (Some(b'{'), b'}')
-            );
-            brackets && start > last + 1
+        while c == ',' && chars.next_if(|&(_, next)| next == c).is_some() {}
+        let closes = last_mark.is_some_and(|(at, open)| {
+            matches!((open, c), ('(', ')') | ('[', ']') | ('{', '}')) && start > at + 1
         });
-        if !closes && bytes.get(at).is_none_or(is_mark) {
+        if !closes && chars.peek().is_none_or(|&(_, next)| is_mark(next)) {
             return start;
         }
-        last_mark = Some(start);
+        last_mark = Some((start, c));
     }
-    at
+    text.len()
 }
