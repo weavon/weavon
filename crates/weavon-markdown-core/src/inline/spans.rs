@@ -439,6 +439,7 @@ impl<'s> Inl<'_, 's> {
             text.push_str(key_str);
             text.push(']');
             self.i = close + 1;
+            self.word_end = (self.i, false);
             self.p.note_number += 1;
             out.push(Inline::Str(text));
             return NoteBracket::Read;

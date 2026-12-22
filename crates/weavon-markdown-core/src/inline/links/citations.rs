@@ -254,9 +254,10 @@ impl Inl<'_, '_> {
                     if self.s.byte(at) == Some(b'@')
                         && let Some((key, end)) = self.cite_key(at)
                     {
-                        // Oracle: `[[x]@a]` is no citation group, `[[x](u)@a]`
-                        // and `[\]@a]` are.
+                        // Oracle: `[[x]@a]` is no citation group, `[[x](u)@a]`,
+                        // `[[^1]@a]` and `[\]@a]` are.
                         if self.prev() == Some(']')
+                            && self.word_end.0 != start
                             && !self.escaped(start - 1)
                             && matches!(out.last(), Some(Inline::Str(_)))
                         {
