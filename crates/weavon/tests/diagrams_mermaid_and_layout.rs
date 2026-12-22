@@ -721,6 +721,69 @@ fn diagrams_mermaid_and_layout_small_values_have_a_full_axis() {
 }
 
 #[test]
+fn diagrams_mermaid_and_layout_the_labels_of_a_small_range_are_beside_the_plot() {
+    let cases: [(&str, &str, &[&str]); 4] = [
+        (
+            "x-axis 1e-314 --> 1.1e-314",
+            "x-axis 1 --> 1.1",
+            &["1e-314", "1.1e-314"],
+        ),
+        (
+            "x-axis 1.1e-314 --> 1e-314",
+            "x-axis 1.1 --> 1",
+            &["1e-314", "1.1e-314"],
+        ),
+        (
+            "y-axis 1e-314 --> 1.1e-314",
+            "y-axis 1 --> 1.1",
+            &["1e-314", "1.1e-314"],
+        ),
+        (
+            "x-axis 1e-310 --> 3e-310",
+            "x-axis 1 --> 3",
+            &["1e-310", "3e-310"],
+        ),
+    ];
+    let places = |source: &str, labels: &[&str]| {
+        ["xychart", "xychart horizontal"].map(|head| {
+            let source = format!("{head}\n  {source}\n  line [1, 2]\n");
+            let svg = draw(&source, "mermaid", &source);
+            assert_has_texts(&source, &svg, labels);
+            let places: Vec<_> = svg
+                .split("<text ")
+                .skip(1)
+                .map(|tag| (checks::number(tag, "x"), checks::number(tag, "y")))
+                .collect();
+            places
+        })
+    };
+    for (small, ordinary, labels) in cases {
+        assert_eq!(places(small, labels), places(ordinary, &[]), "{small}");
+    }
+    for head in ["xychart", "xychart horizontal"] {
+        let source = format!("{head}\n  x-axis 1e-314 --> 1.000001e-314\n  line [1, 2]\n");
+        assert!(!draw(&source, "mermaid", &source).contains(">0</text>"));
+    }
+}
+
+#[test]
+fn diagrams_mermaid_and_layout_a_rounded_label_stays_at_the_end_of_its_axis() {
+    let place = |head: &str, axis: &str| {
+        let source = format!("{head}\n  {axis}\n  line [1, 2]\n");
+        let svg = draw(&source, "mermaid", &source);
+        let (before, _) = svg.split_once(">7.5</text>").expect(&source);
+        let tag = before.rsplit('<').next().unwrap_or_default();
+        (checks::number(tag, "x"), checks::number(tag, "y"))
+    };
+    for head in ["xychart", "xychart horizontal"] {
+        assert_eq!(
+            place(head, "x-axis 7.5 --> 7.500000000000001"),
+            place(head, "x-axis 7.5 --> 8"),
+        );
+    }
+}
+
+#[test]
 fn diagrams_mermaid_and_layout_values_nearer_than_an_axis_step_have_one_place() {
     for source in ["line [0, 5e-324]", "line [1, 1.0000000000000002]"] {
         for points in along_the_values(source, &[], "<circle", ["cy", "cx"]) {
