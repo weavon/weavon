@@ -143,10 +143,7 @@ fn open_worksheet<'a>(
     }))
 }
 
-pub(super) fn lookup_shared_string<'a>(
-    value: &str,
-    strings: &'a [SharedText],
-) -> Option<&'a SharedText> {
+pub(super) fn lookup_shared_string<'a, T>(value: &str, strings: &'a [T]) -> Option<&'a T> {
     let (negative, digits) = number_lexeme(value);
     let (digits, radix) = radix_prefix(digits);
     integer_digits(digits, radix)
