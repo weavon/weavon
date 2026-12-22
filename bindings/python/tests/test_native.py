@@ -480,6 +480,13 @@ def large_markdown(parts: int) -> str:
 
 @unittest.skipUnless(weavon.backend() == "native", "requires native extension")
 class NativeRequestTest(unittest.TestCase):
+    def test_the_engine_thread_has_room_for_a_deep_document(self) -> None:
+        for source, from_format in (("<div>" * 250 + "ok" + "</div>" * 250, "html"), ("> " * 250 + "ok\n", "markdown")):
+            for to in ("html", "latex", "docx", "pdf"):
+                with self.subTest(source=from_format, to=to):
+                    output = weavon.convert_bytes(source, to, from_format, timeout_ms=60_000)
+                    self.assertGreater(len(output), 0)
+
     def test_standalone_document_output_has_the_metadata_also_without_a_template(self) -> None:
         document = weavon.Document.parse("---\ntitle: Harbour\n---\n\na\n", "markdown")
         for to in ("native", "xml", "llm-markdown"):

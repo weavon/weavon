@@ -557,6 +557,18 @@ for (const [name, run] of coreChecks(getDefaultCore(), { ResultCode, lua: backen
   test(`each backend: ${name}`, run);
 }
 
+test("the engine thread has room for a deep document", async () => {
+  for (const [input, from] of [
+    [`${"<div>".repeat(250)}ok${"</div>".repeat(250)}`, "html"],
+    [`${"> ".repeat(250)}ok\n`, "markdown"],
+  ]) {
+    for (const to of ["html", "latex", "docx", "pdf"]) {
+      const output = await convertAsync(input, { from, to, timeoutMs: 60_000 });
+      assert.ok(output.length > 0, `${from} to ${to}`);
+    }
+  }
+});
+
 test("callbacks of many async calls can read files and start more calls", async () => {
   const quote = async (document) => {
     const inner = await convertAsync("*in*", { from: "markdown", to: "html" });
