@@ -157,8 +157,8 @@ impl<'a, 'c> Parser<'a, 'c> {
                 }
                 out.push(Inline::LineBreak);
             }
-            '(' => out.push(self.math_until(Kind::Symbol(')'), MathType::InlineMath)?),
-            '[' => out.push(self.math_until(Kind::Symbol(']'), MathType::DisplayMath)?),
+            '(' => out.push(self.math_until(Kind::Symbol(')'), MathType::InlineMath, None)?),
+            '[' => out.push(self.math_until(Kind::Symbol(']'), MathType::DisplayMath, None)?),
             '^' | '~'
                 if self.code_text > 0
                     && self
@@ -189,64 +189,99 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     pub(super) fn dollar_math(&mut self, out: &mut Inlines) -> R<()> {
-        if self
-            .peek_raw()
-            .is_some_and(|tok| tok.tag() == KindTag::Dollar)
-        {
-            self.bump();
-            if !self.dollar_ahead() {
-                out.push(Inline::Math(MathType::InlineMath, Text::default()));
-                return Ok(());
-            }
-            let math = self.math_until(Kind::Dollar, MathType::DisplayMath)?;
-            if !self
-                .peek_raw()
-                .is_some_and(|tok| tok.tag() == KindTag::Dollar)
-            {
-                return Err(self.unexpected());
-            }
-            self.bump();
-            out.push(math);
-        } else {
-            out.push(self.math_until(Kind::Dollar, MathType::InlineMath)?);
+        if self.body.is_some_and(|body| self.depth <= body.depth) {
+            self.commit_body();
         }
+        let previous = self.math_mode.replace(true);
+        let result = self.dollar_math_in_mode();
+        self.math_mode = previous;
+        self.math_failed = matches!(result, Err(Stop::Unexpected(_)));
+        out.push(result?);
         Ok(())
     }
 
-    /// False when no `$` ends the math that starts at the next token.
-    /// Pandoc then reads the `$$` before it as empty math. The braces of the
-    /// math must be in pairs. True for a macro, because its text can hold a
-    /// `$` or a brace.
-    fn dollar_ahead(&self) -> bool {
-        let mut groups = 0usize;
-        for tok in self.scan() {
-            match tok.literal_kind() {
-                Kind::Dollar if groups == 0 => return true,
-                Kind::Open => groups += 1,
-                Kind::Close if groups == 0 => return false,
-                Kind::Close => groups -= 1,
-                Kind::Word
-                    if self
-                        .tok_word(tok)
-                        .is_some_and(|word| self.macros.contains_key(word)) =>
-                {
-                    return true;
-                }
-                _ => {}
-            }
+    fn dollar_math_in_mode(&mut self) -> R<Inline> {
+        let start = self.peek_raw().map(|tok| self.tok_origin(tok));
+        if !self.take_dollar()? {
+            return self.math_until(Kind::Dollar, MathType::InlineMath, start);
         }
-        false
+        let ends = match self.dollar_ahead() {
+            Some(ends) => ends,
+            None => (self.cold.math_ends_in_expansion)(self)?,
+        };
+        // Pandoc reads two dollars without an end as empty math.
+        if !ends {
+            return Ok(Inline::Math(MathType::InlineMath, Text::default()));
+        }
+        let start = self.peek_raw().map(|tok| self.tok_origin(tok));
+        let math = self.math_until(Kind::Dollar, MathType::DisplayMath, start)?;
+        if !self.take_dollar()? {
+            return Err(self.unexpected_word());
+        }
+        Ok(math)
     }
 
-    /// The math up to a closing token, which it consumes.
-    fn math_until(&mut self, close: Kind, math: MathType) -> R<Inline> {
+    fn take_dollar(&mut self) -> R<bool> {
+        self.expand()?;
+        let dollar = self
+            .peek_raw()
+            .is_some_and(|tok| tok.tag() == KindTag::Dollar);
+        if dollar {
+            self.bump();
+        }
+        Ok(dollar)
+    }
+
+    /// True when a `$` outside each group ends the math that starts at the
+    /// next token, and false when the group around the math or the input ends
+    /// first. `None` when a token before that can expand.
+    fn dollar_ahead(&self) -> Option<bool> {
+        let mut place = self.next_place();
+        let mut groups = 0usize;
+        while let Some(tok) = self.tok_at(place) {
+            let read_groups = self.count_math_scan();
+            match tok.literal_kind() {
+                Kind::Dollar if groups == 0 => return Some(true),
+                Kind::Close if groups == 0 => return Some(false),
+                Kind::Close => groups -= 1,
+                Kind::Open if read_groups => groups += 1,
+                Kind::Open => match self.group_close(place) {
+                    Some(close) => place = close,
+                    None => return Some(false),
+                },
+                _ if self.can_expand(tok) => return None,
+                _ => {}
+            }
+            place = self.place_after(place);
+        }
+        Some(false)
+    }
+
+    /// Counts one token of a lookahead for the end of math. False when all
+    /// these lookaheads used their budget. Then they pass over a whole group
+    /// in one step, and do not see a conditional in it that has a brace of
+    /// the group in one branch only.
+    pub fn count_math_scan(&self) -> bool {
+        self.scanned.set(self.scanned.get() + 1);
+        let scans = self.math_scans.get() + 1;
+        self.math_scans.set(scans);
+        let tokens = self.input_tokens + self.expanded;
+        plain_scans() || scans <= MATH_SCANS_PER_TOKEN * tokens + BASE_MATH_SCANS
+    }
+
+    /// The math up to a closing token, which it consumes. `start` is the
+    /// origin of dollar math, where Pandoc reports a `}` without a `{`.
+    fn math_until(&mut self, close: Kind, math: MathType, start: Option<Origin>) -> R<Inline> {
         let previous = self.math_mode.replace(true);
-        let result = self.math_tokens_until(close, math);
+        let result = self.math_tokens_until(close, start);
         self.math_mode = previous;
         Ok(Inline::Math(math, result?))
     }
 
-    fn math_tokens_until(&mut self, close: Kind, math: MathType) -> R<Text> {
+    fn math_tokens_until(&mut self, close: Kind, start: Option<Origin>) -> R<Text> {
+        self.expand()?;
+        let first = self.peek_raw().copied();
+        let second = self.ahead().nth(1).copied();
         let mut text = Text::default();
         let mut previous_word = false;
         let mut escaped_space_end = 0;
@@ -259,13 +294,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 if self.field.is_some() {
                     return Err(self.unexpected());
                 }
-                // Pandoc reads `$$` without its end again as empty math, and
-                // stops at the group that is open.
-                self.ends_inside(if groups > 0 && math == MathType::DisplayMath {
-                    "unexpected ()"
-                } else {
-                    "unexpected end of input"
-                })?;
+                self.ends_inside("unexpected end of input")?;
                 break;
             };
             if groups == 0 && tok.kind() == close {
@@ -273,8 +302,15 @@ impl<'a, 'c> Parser<'a, 'c> {
             }
             match tok.literal_kind() {
                 // Only the braces of `$` math must be in pairs.
-                Kind::Open if close == Kind::Dollar => groups += 1,
-                Kind::Close => groups = groups.saturating_sub(1),
+                Kind::Open if start.is_some() => groups += 1,
+                Kind::Close if groups > 0 => groups -= 1,
+                Kind::Close if !self.native_features => {
+                    if let (Some(start), Some(first)) = (start, first) {
+                        let spelling = self.diagnostic_spelling(&first, second.as_ref());
+                        let message = weavon_ast::join_text!("unexpected ", spelling);
+                        return Err(self.error_at_origin(start, &message));
+                    }
+                }
                 _ => {}
             }
             if previous_word && tok.kind() == Kind::Letters {

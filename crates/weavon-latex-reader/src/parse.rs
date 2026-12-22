@@ -255,6 +255,7 @@ pub(crate) static COLD_HOOKS: ColdHooks = ColdHooks {
     color_holds_block: |p| ColdRef(p).color_holds_block(),
     raw_inline_suffix: |p| Cold(p).raw_inline_suffix(),
     expands_raw_token: |p, tok| ColdRef(p).expands_raw_token(tok),
+    math_ends_in_expansion: |p| Cold(p).math_ends_in_expansion(),
     is_inline_environment,
     is_latex_block_only,
     block_command: |p, name, blocks| Cold(p).block_command(name, blocks),

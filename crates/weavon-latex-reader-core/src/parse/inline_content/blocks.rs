@@ -199,6 +199,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                         parser.last_origin = None;
                         parser.expansion_call = None;
                         parser.truncate_pending_tables(0);
+                        parser.math_failed = false;
                         parser.quote_kinds.truncate(saved_quotes);
                         parser.sections = saved_sections;
                         parser.skip_raw_environment(&environment)?;
@@ -269,6 +270,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                             parser.last_origin = None;
                             parser.expansion_call = None;
                             parser.truncate_pending_tables(0);
+                            parser.math_failed = false;
                             parser.quote_kinds.truncate(saved_quotes);
                             parser.sections = saved_sections;
                             parser.skip_raw_environment(&environment)

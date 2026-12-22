@@ -52,6 +52,10 @@ pub const BASE_COPIES: usize = 50_000;
 pub const EXPANSION_SCANS_PER_TOKEN: usize = 16;
 /// Base budget for the scans of [`Parser::group_close_in_expansion`].
 pub const BASE_EXPANSION_SCANS: usize = 1 << 20;
+/// Budget per token for the scans that [`Parser::count_math_scan`] counts.
+pub const MATH_SCANS_PER_TOKEN: usize = 4;
+/// Base budget for the scans that [`Parser::count_math_scan`] counts.
+pub const BASE_MATH_SCANS: usize = 1 << 16;
 
 /// Why the parser stopped before the end of the input.
 #[derive(Debug, Clone, PartialEq)]
@@ -483,6 +487,7 @@ pub struct ColdHooks {
     pub color_holds_block: for<'a, 'c> fn(&Parser<'a, 'c>) -> bool,
     pub raw_inline_suffix: for<'a, 'c> fn(&mut Parser<'a, 'c>) -> R<()>,
     pub expands_raw_token: for<'a, 'c> fn(&Parser<'a, 'c>, &Tok) -> bool,
+    pub math_ends_in_expansion: for<'a, 'c> fn(&mut Parser<'a, 'c>) -> R<bool>,
     pub is_inline_environment: fn(&str) -> bool,
     pub is_latex_block_only: fn(&str) -> bool,
     pub block_command: for<'a, 'c> fn(&mut Parser<'a, 'c>, &str, &mut Vec<Block>) -> R<bool>,
@@ -634,6 +639,10 @@ pub struct Parser<'a, 'c> {
     pub scanned: std::cell::Cell<usize>,
     /// The tokens that [`Parser::group_close_in_expansion`] read so far.
     pub expansion_scans: std::cell::Cell<usize>,
+    /// The tokens that [`Parser::count_math_scan`] counted so far.
+    pub math_scans: std::cell::Cell<usize>,
+    /// True while the parse error of `$` math has no handler yet.
+    pub math_failed: bool,
 }
 
 impl<'a, 'c> Parser<'a, 'c> {
@@ -750,6 +759,8 @@ impl<'a, 'c> Parser<'a, 'c> {
             file_contents: HashMap::new(),
             scanned: std::cell::Cell::new(0),
             expansion_scans: std::cell::Cell::new(0),
+            math_scans: std::cell::Cell::new(0),
+            math_failed: false,
             quote_kinds: Vec::new(),
             titlecase_exclusions: HashSet::new(),
             case_depth: 0,
@@ -929,33 +940,31 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.word_bytes_cannot_expand(tok.text(self.input, &self.pool).as_bytes())
     }
 
+    /// False when `tok` as the next token cannot expand.
     #[inline]
-    pub fn expand(&mut self) -> R<()> {
-        let Some(tok) = self.peek_raw() else {
-            return Ok(());
-        };
+    pub fn can_expand(&self, tok: &Tok) -> bool {
         if tok.frozen {
-            return Ok(());
+            return false;
         }
         match tok.tag() {
-            KindTag::Word => {
-                if self.word_cannot_expand(tok) {
-                    return Ok(());
-                }
-                (self.cold.expand_slow)(self)
-            }
+            KindTag::Word => !self.word_cannot_expand(tok),
             KindTag::Symbol
                 if !self.macros.is_empty() && self.extensions.contains(Extension::LatexMacros) =>
             {
                 let p = tok.raw_payload();
                 let b = if p < 128 { p as u8 } else { 127 };
-                if self.macros.may_contain_byte(b) {
-                    (self.cold.expand_slow)(self)
-                } else {
-                    Ok(())
-                }
+                self.macros.may_contain_byte(b)
             }
-            _ => Ok(()),
+            _ => false,
+        }
+    }
+
+    #[inline]
+    pub fn expand(&mut self) -> R<()> {
+        if self.peek_raw().is_some_and(|tok| self.can_expand(tok)) {
+            (self.cold.expand_slow)(self)
+        } else {
+            Ok(())
         }
     }
 }

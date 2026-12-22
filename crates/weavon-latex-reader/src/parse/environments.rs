@@ -242,10 +242,56 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         self.last_origin = snapshot.last_origin;
         self.expansion_call = None;
         self.truncate_pending_tables(0);
+        self.math_failed = false;
         self.forget_conditionals_since(snapshot.bumps);
         self.recorders.truncate(snapshot.recorders);
         self.quote_kinds.truncate(snapshot.quote_kinds);
         self.sections = snapshot.sections;
+    }
+
+    /// True when a `$` outside each group ends the math that starts at the
+    /// next token after the expansion of its macros. The input stays as it
+    /// is.
+    pub(super) fn math_ends_in_expansion(&mut self) -> R<bool> {
+        let Some(snapshot) = self.snapshot() else {
+            return Ok(true);
+        };
+        let expanded = self.expanded;
+        let source_end = self.source_end;
+        self.context.hold_messages();
+        let ends = self.scope(|parser| Cold(parser).expanded_math_ends());
+        self.context.release_messages();
+        self.restore(snapshot);
+        self.expanded = expanded;
+        self.source_end = source_end;
+        match ends {
+            Err(Stop::Unexpected(_)) => Ok(false),
+            ends => ends,
+        }
+    }
+
+    fn expanded_math_ends(&mut self) -> R<bool> {
+        let mut groups = 0usize;
+        loop {
+            self.expand()?;
+            let read_groups = self.count_math_scan();
+            match self.peek_raw().map(|tok| tok.literal_kind()) {
+                None => return Ok(false),
+                Some(Kind::Dollar) if groups == 0 => return Ok(true),
+                Some(Kind::Close) if groups == 0 => return Ok(false),
+                Some(Kind::Close) => groups -= 1,
+                Some(Kind::Open) if read_groups => groups += 1,
+                Some(Kind::Open) => {
+                    let Some(close) = self.group_close(self.next_place()) else {
+                        return Ok(false);
+                    };
+                    self.pass_over(close);
+                    continue;
+                }
+                Some(_) => {}
+            }
+            self.bump();
+        }
     }
 
     pub(super) fn classify_environment(&self, name: &str) -> Environment {
