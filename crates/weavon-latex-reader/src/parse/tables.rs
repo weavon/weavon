@@ -214,7 +214,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         ..Cell::default()
                     });
                 } else {
-                    cells.push(self.cell(tokens)?);
+                    cells.push(self.unrecorded(|parser| Cold(parser).cell(tokens))?);
                 }
             }
             if is_longtable && is_caption_row && cells.at(0).content.is_empty() {

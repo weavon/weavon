@@ -202,6 +202,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             }
             Kind::Close | Kind::Par => None,
             Kind::Letters if self.tok_text(&next).chars().nth(1).is_some() => {
+                let recorded = self.recorders.mark();
                 let tok = self.bump()?;
                 let text = self.tok_text(&tok);
                 let mut letters: Vec<Tok> = text
@@ -216,6 +217,9 @@ impl<'a, 'c> Parser<'a, 'c> {
                     })
                     .collect();
                 let first = letters.remove_at(0);
+                self.recorders.truncate(recorded);
+                self.recorders
+                    .push_token(first.text(self.input, &self.pool));
                 self.pending.extend(letters.into_iter().rev());
                 Some(vec![first])
             }
@@ -321,8 +325,9 @@ impl<'a, 'c> Parser<'a, 'c> {
             }
             Kind::Close | Kind::Par => {}
             Kind::Letters if self.tok_text(&next).chars().nth(1).is_some() => {
+                let recorded = self.recorders.mark();
                 let Some(tok) = self.bump() else { return };
-                let text = self.tok_text(&tok);
+                let text = tok.text(self.input, &self.pool);
                 let mut chars = text.chars();
                 if let Some(first_ch) = chars.next() {
                     let first_len = first_ch.len_utf8();
@@ -333,6 +338,9 @@ impl<'a, 'c> Parser<'a, 'c> {
                             tok.depth,
                             tok.frozen,
                         );
+                        self.recorders.truncate(recorded);
+                        self.recorders
+                            .push_token(text.get(..first_len).unwrap_or_default());
                         self.pending.push(rest);
                     }
                 }
@@ -497,7 +505,9 @@ impl<'a, 'c> Parser<'a, 'c> {
             }
             return Ok(out);
         }
-        let tokens = self.argument_tokens().unwrap_or_default();
+        let tokens = self
+            .unrecorded(|parser| parser.argument_tokens())
+            .unwrap_or_default();
         if tokens.first().is_some_and(|tok| tok.tag() == KindTag::Word) {
             self.skip_word_spaces();
         }

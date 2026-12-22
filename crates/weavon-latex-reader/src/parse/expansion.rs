@@ -345,7 +345,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 _ => {}
             }
             if let Some(value) = self.condition_value(name_str, macros) {
-                if !self.conditional(name_str, value, depth)? {
+                let read =
+                    self.unrecorded(|parser| Cold(parser).conditional(name_str, value, depth))?;
+                if !read {
                     return Ok(());
                 }
                 expanded_any = true;

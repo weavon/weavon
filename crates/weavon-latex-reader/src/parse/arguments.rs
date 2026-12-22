@@ -26,7 +26,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.close_group()?;
             return Ok(blocks);
         }
-        let tokens = self.argument_tokens().unwrap_or_default();
+        let tokens = self
+            .unrecorded(|parser| parser.argument_tokens())
+            .unwrap_or_default();
         self.blocks_of(tokens)
     }
 }

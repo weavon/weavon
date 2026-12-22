@@ -308,7 +308,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             .peek_raw()
             .is_some_and(|tok| tok.tag() == KindTag::Open);
         let tokens = self.argument_tokens().unwrap_or_default();
-        let tokens = (self.cold.expand_tokens)(self, tokens)?;
+        let tokens = self.unrecorded(|parser| (parser.cold.expand_tokens)(parser, tokens))?;
         let ends = match_groups(&tokens);
         let mut from = 0;
         let mut to = tokens.len();
@@ -328,7 +328,8 @@ impl<'a, 'c> Parser<'a, 'c> {
                 )
             })
         {
-            out.append(Inlines(self.inlines_of(tokens)?));
+            let inlines = self.unrecorded(|parser| parser.inlines_of(tokens))?;
+            out.append(Inlines(inlines));
             return Ok(());
         }
         let markup = |tok: &Tok| {
@@ -340,7 +341,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         if grouped && tokens.len() > 1 && tokens.iter().any(markup) {
             // The argument is read as inlines, and the accent
             // goes on the first character of a leading `Str` only.
-            let mut inlines = self.inlines_of(tokens)?;
+            let mut inlines = self.unrecorded(|parser| parser.inlines_of(tokens))?;
             if let Some(Inline::Str(text)) = inlines.first_mut() {
                 let mut chars = text.chars();
                 if let Some(base) = chars.next() {
