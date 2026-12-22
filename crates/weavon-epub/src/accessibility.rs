@@ -259,3 +259,12 @@ fn quoted(text: &str) -> String {
     out.push('"');
     out
 }
+
+fn descendants(element: &XmlElement) -> impl Iterator<Item = &XmlElement> {
+    let mut stack = vec![element];
+    std::iter::from_fn(move || {
+        let element = stack.pop()?;
+        stack.extend(element.elements());
+        Some(element)
+    })
+}

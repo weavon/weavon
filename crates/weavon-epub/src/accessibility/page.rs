@@ -1,7 +1,10 @@
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+
 use weavon_archive::xml::{XmlElement, XmlNode};
 
 use super::metadata::not_a_language;
-use super::{OPS, Report, Rule, XML, has_word, quoted};
+use super::{MAX_QUOTED_CHARS, OPS, Report, Rule, XML, descendants, has_word, quoted};
 use crate::writer::language_tag;
 
 const STRUCTURES_WITH_ROLE: &str = "abstract acknowledgments afterword appendix bibliography biblioref chapter \
@@ -51,6 +54,7 @@ struct Walk<'a> {
     pages: &'a mut Pages,
     path: &'a str,
     report: &'a mut Report,
+    labels: Labels<'a>,
     text: String,
     last_level: u32,
     tables: Vec<Table>,
@@ -82,6 +86,7 @@ impl Pages {
             pages: self,
             path,
             report,
+            labels: Labels::of(html),
             text: String::new(),
             last_level: 0,
             tables: Vec::new(),
@@ -89,7 +94,7 @@ impl Pages {
         let mut stack = vec![walk.enter(body, false)];
         while let Some(open) = stack.last_mut() {
             match open.children.next() {
-                Some(XmlNode::Text(text)) if !open.hidden => walk.read(text),
+                Some(XmlNode::Text(text)) if !open.hidden => push_words(&mut walk.text, text),
                 Some(XmlNode::Text(_)) => {}
                 Some(XmlNode::Element(child)) => {
                     let hidden = open.hidden;
@@ -136,10 +141,81 @@ fn filled<'a>(element: &'a XmlElement, name: &str) -> Option<&'a str> {
         .filter(|value| !value.is_empty())
 }
 
-fn label_or_reference(element: &XmlElement) -> Option<&str> {
-    ["aria-label", "aria-labelledby"]
-        .into_iter()
-        .find_map(|name| filled(element, name))
+#[derive(Default)]
+struct Labels<'a> {
+    text: String,
+    ranges: HashMap<&'a str, Range<usize>>,
+}
+
+impl<'a> Labels<'a> {
+    fn of(html: &'a XmlElement) -> Self {
+        let named: HashSet<&str> = descendants(html)
+            .filter_map(|element| element.attr_unqualified("aria-labelledby"))
+            .flat_map(str::split_whitespace)
+            .collect();
+        let mut labels = Self::default();
+        if named.is_empty() {
+            return labels;
+        }
+        // The content of an element with a name is not in the text around it.
+        let mut separate = vec![html];
+        while let Some(root) = separate.pop() {
+            let mut stack = vec![(root, root.children.iter(), labels.text.len())];
+            while let Some((element, children, start)) = stack.last_mut() {
+                match children.next() {
+                    Some(XmlNode::Text(text)) => push_words(&mut labels.text, text),
+                    Some(XmlNode::Element(child)) => {
+                        let start = labels.text.len();
+                        let name = filled(child, "aria-label").or_else(|| filled(child, "alt"));
+                        let mut content = child.children.iter();
+                        if let Some(name) = name {
+                            push_words(&mut labels.text, name);
+                            separate.push(child);
+                            content = [].iter();
+                        }
+                        stack.push((child, content, start));
+                    }
+                    None => {
+                        let id = element.attr_unqualified("id").unwrap_or_default();
+                        if named.contains(id) {
+                            let range = *start..labels.text.len();
+                            labels.ranges.entry(id).or_insert(range);
+                        }
+                        stack.pop();
+                    }
+                }
+            }
+        }
+        labels
+    }
+
+    fn get(&self, id: &str) -> Option<&str> {
+        self.text.get(self.ranges.get(id)?.clone())
+    }
+}
+
+fn cut_for_finding(name: &str) -> &str {
+    let end = name.char_indices().nth(MAX_QUOTED_CHARS + 1);
+    end.and_then(|(end, _)| name.get(..end)).unwrap_or(name)
+}
+
+fn push_words(out: &mut String, text: &str) {
+    if text.starts_with(char::is_whitespace) {
+        end_word(out);
+    }
+    for word in text.split_whitespace() {
+        out.push_str(word);
+        out.push(' ');
+    }
+    if !text.ends_with(char::is_whitespace) && out.ends_with(' ') {
+        out.pop();
+    }
+}
+
+fn end_word(out: &mut String) {
+    if !out.is_empty() && !out.ends_with(' ') {
+        out.push(' ');
+    }
 }
 
 fn role(element: &XmlElement) -> &str {
@@ -149,38 +225,34 @@ fn role(element: &XmlElement) -> &str {
 }
 
 fn level(element: &XmlElement) -> Option<u32> {
-    match role(element) {
-        "heading" => Some(
-            filled(element, "aria-level")
-                .and_then(|level| level.parse().ok())
-                .unwrap_or(2),
-        ),
-        "" => match element.name.local.as_bytes() {
-            [b'h', level @ b'1'..=b'6'] => Some(u32::from(level - b'0')),
-            _ => None,
-        },
+    let native = match element.name.local.as_bytes() {
+        [b'h', level @ b'1'..=b'6'] => Some(u32::from(level - b'0')),
         _ => None,
-    }
+    };
+    let is_heading = match role(element) {
+        "heading" => true,
+        "" => native.is_some(),
+        _ => false,
+    };
+    let given = filled(element, "aria-level")
+        .and_then(|level| level.parse().ok())
+        .filter(|level| *level > 0);
+    is_heading.then(|| given.or(native).unwrap_or(2))
 }
 
 impl Walk<'_> {
-    fn read(&mut self, text: &str) {
-        if text.starts_with(char::is_whitespace) {
-            self.space();
+    fn label(&self, element: &XmlElement) -> Option<String> {
+        let mut text = String::new();
+        let ids = filled(element, "aria-labelledby").unwrap_or_default();
+        for label in ids.split_whitespace().filter_map(|id| self.labels.get(id)) {
+            if text.len() <= MAX_QUOTED_CHARS {
+                end_word(&mut text);
+                push_words(&mut text, cut_for_finding(label));
+            }
         }
-        for word in text.split_whitespace() {
-            self.text.push_str(word);
-            self.text.push(' ');
-        }
-        if !text.ends_with(char::is_whitespace) && self.text.ends_with(' ') {
-            self.text.pop();
-        }
-    }
-
-    fn space(&mut self) {
-        if !self.text.is_empty() && !self.text.ends_with(' ') {
-            self.text.push(' ');
-        }
+        Some(text)
+            .filter(|text| !text.trim().is_empty())
+            .or_else(|| filled(element, "aria-label").map(Into::into))
     }
 
     fn enter<'a>(&mut self, element: &'a XmlElement, hidden: bool) -> Open<'a> {
@@ -188,11 +260,10 @@ impl Walk<'_> {
         let hidden = hidden
             || element.attr_unqualified("aria-hidden") == Some("true")
             || element.attr_unqualified("hidden").is_some()
-            || matches!(name, "script" | "style" | "template");
+            || matches!(name, "script" | "style" | "template" | "desc" | "metadata");
         let text_start = self.text.len();
         if !hidden {
             self.language(element);
-            self.image(element, name);
             self.structure(element, name);
             self.table(element, name);
         }
@@ -220,38 +291,39 @@ impl Walk<'_> {
         }
     }
 
-    fn image(&mut self, element: &XmlElement, name: &str) {
+    /// Puts the name of an image in place of the text of its content.
+    fn image(&mut self, element: &XmlElement, name: &str, start: usize) {
         let role = role(element);
         let drawing = matches!(role, "img" | "graphics-document" | "graphics-symbol");
         let has_alt = match name {
             "img" => true,
             "area" if element.attr_unqualified("href").is_some() => true,
             "input" if element.attr_unqualified("type") == Some("image") => true,
-            _ if drawing => false,
+            _ if drawing || name == "svg" => false,
             _ => return,
         };
-        let title = if name == "svg" {
-            element.child_local("title").map(XmlElement::all_text)
-        } else {
-            filled(element, "title").map(Into::into)
-        };
-        let title = title.as_deref().map(str::trim).unwrap_or_default();
         let alt = element.attr_unqualified("alt").filter(|_| has_alt);
-        let text = label_or_reference(element)
-            .or(alt.map(str::trim))
-            .filter(|text| !text.is_empty())
-            .unwrap_or(title);
-        if !text.is_empty() {
-            if name != "svg" {
-                self.space();
-                self.read(text);
-                self.space();
-            }
+        let text = self
+            .label(element)
+            .or_else(|| alt.map(Into::into))
+            .filter(|text| !text.trim().is_empty())
+            .or_else(|| match name {
+                "svg" => element
+                    .child_local("title")
+                    .map(|title| title.all_text().into()),
+                _ => filled(element, "title").map(Into::into),
+            })
+            .filter(|text| !text.trim().is_empty());
+        if let Some(text) = text {
+            self.text.truncate(start);
+            end_word(&mut self.text);
+            push_words(&mut self.text, cut_for_finding(text.trim_start()));
+            end_word(&mut self.text);
             return;
         }
         let decorative =
             alt == Some("") && name == "img" || matches!(role, "presentation" | "none");
-        if !decorative {
+        if !decorative && (drawing || name != "svg") {
             self.add(Rule::ImageAlt, || {
                 let source = ["src", "href", "id"]
                     .into_iter()
@@ -302,16 +374,18 @@ impl Walk<'_> {
             }
             "th" | "td" => {
                 let scope = element.attr_unqualified("scope");
+                let known = scope.is_some_and(|scope| {
+                    matches!(
+                        &*scope.to_ascii_lowercase(),
+                        "row" | "col" | "rowgroup" | "colgroup"
+                    )
+                });
                 if let Some(table) = self.tables.last_mut() {
                     table.cells += 1;
                     table.columns = table.columns.max(table.cells);
-                    table.needs_header &= name != "th" && scope.is_none();
+                    table.needs_header &= name != "th" && (self.pages.modern || !known);
                 }
                 let Some(scope) = scope else { return };
-                let known = matches!(
-                    &*scope.to_ascii_lowercase(),
-                    "row" | "col" | "rowgroup" | "colgroup"
-                );
                 if !known {
                     self.add(Rule::HeaderScope, || {
                         weavon_data::concat3("The `scope` ", &quoted(scope), " is not correct.")
@@ -336,6 +410,7 @@ impl Walk<'_> {
             return;
         }
         let name = element.name.local.as_str();
+        self.image(element, name, start);
         if let Some(level) = level(element) {
             self.heading(element, level, start);
         }
@@ -359,7 +434,7 @@ impl Walk<'_> {
             });
         }
         if matches!(name, "br" | "dd" | "div" | "dt" | "li" | "p" | "td" | "th") {
-            self.space();
+            end_word(&mut self.text);
         }
     }
 
@@ -368,13 +443,13 @@ impl Walk<'_> {
     }
 
     fn heading(&mut self, element: &XmlElement, level: u32, start: usize) {
-        if self.since(start).is_empty() && label_or_reference(element).is_none() {
+        if self.since(start).is_empty() && self.label(element).is_none() {
             self.add(Rule::EmptyHeading, || {
                 weavon_data::concat3("A heading of level ", &level.to_string(), " has no text.")
             });
         }
         let last = std::mem::replace(&mut self.last_level, level);
-        if last != 0 && level > last + 1 {
+        if last != 0 && level > last.saturating_add(1) {
             let text = quoted(self.since(start));
             self.add(Rule::HeadingOrder, || {
                 weavon_data::concat_slices(&[
@@ -391,7 +466,8 @@ impl Walk<'_> {
     }
 
     fn link(&mut self, element: &XmlElement, start: usize) {
-        let text = label_or_reference(element).unwrap_or_else(|| self.since(start));
+        let label = self.label(element);
+        let text = label.as_deref().unwrap_or_else(|| self.since(start));
         let text = if text.is_empty() {
             filled(element, "title").unwrap_or_default()
         } else {
@@ -407,8 +483,7 @@ impl Walk<'_> {
         let words = text
             .trim_end_matches(['.', ':', '>', '\u{2026}', '\u{bb}'])
             .trim();
-        let generic = element.attr_unqualified("aria-labelledby").is_none()
-            && words.len() <= 12
+        let generic = words.len() <= 12
             && matches!(
                 &*words.to_ascii_lowercase(),
                 "click here"
@@ -432,10 +507,10 @@ impl Walk<'_> {
 
     fn page_break(&mut self, element: &XmlElement, start: usize) {
         let id = filled(element, "id").unwrap_or_default();
-        let text = label_or_reference(element)
-            .or(filled(element, "title"))
-            .unwrap_or_else(|| self.since(start))
-            .to_owned();
+        let text = self
+            .label(element)
+            .or_else(|| filled(element, "title").map(Into::into))
+            .unwrap_or_else(|| self.since(start).to_owned());
         if text.is_empty() {
             self.add(Rule::PageBreakLabel, || {
                 weavon_data::concat3("The page break ", &quoted(id), " has no page number.")

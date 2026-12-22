@@ -163,8 +163,6 @@ const PAGES: [&str; 5] = [
     "OPS/p4.xhtml",
 ];
 
-/// The declarations of `lol0` to `lolLEVELS`. Each entity after `lol0` has ten
-/// references to the entity before it.
 fn nested_entities(levels: usize) -> String {
     let mut subset = "<!DOCTYPE html [<!ENTITY lol0 \"lol\">".to_owned();
     for level in 1..=levels {
@@ -174,8 +172,6 @@ fn nested_entities(levels: usize) -> String {
     subset + "]>"
 }
 
-/// A book of `count` pages. Each page declares [`nested_entities`] and has
-/// `html` in its body.
 fn with_entities(count: usize, levels: usize, html: &str) -> Files {
     let mut items = String::new();
     let mut spine = String::new();
@@ -727,9 +723,9 @@ fn epub_a11y_stops_at_the_entity_limit_of_a_book() {
 
 #[test]
 fn epub_a11y_counts_the_entities_of_each_file() {
-    // `lol4` is 60 bytes of references. Its ten `lol3`, hundred `lol2` and
-    // thousand `lol1` have the same size, and its ten thousand `lol0` have 3.
-    let entity = 60 + 600 + 6_000 + 60_000 + 30_000;
+    let references = 10 * "&lol0;".len() as u64;
+    let text = "lol".len() as u64;
+    let entity = (1 + 10 + 100 + 1_000) * references + 10_000 * text;
     let page = with_entities(
         2,
         4,
@@ -830,6 +826,7 @@ fn epub_a11y_reads_the_text_that_a_label_names() {
         format!(
             "<p id=\"here\">Full description</p><p id=\"d1\">Here</p><p id=\"none\"><b/></p>\
              <p id=\"pic\"><img src=\"b.png\" alt=\"The map\"/></p>\
+             <p id=\"own\" aria-label=\"The map\"><b id=\"d2\"><i id=\"d3\">Here</i></b></p>\
              <p><a href=\"x.xhtml\" {label}>{content}</a></p>"
         )
     };
@@ -848,7 +845,10 @@ fn epub_a11y_reads_the_text_that_a_label_names() {
         (image("here"), vec![]),
         (image("pic"), vec![]),
         (image("none here"), vec![]),
+        (image("own"), vec![]),
         (image("d1"), vec![generic.clone()]),
+        (image("d2"), vec![generic.clone()]),
+        (image("d3"), vec![generic.clone()]),
         (image("gone"), no_name.map(Into::into).to_vec()),
         (image("none"), no_name.map(Into::into).to_vec()),
         (link("aria-labelledby=\"here\"", "more"), vec![]),
@@ -878,10 +878,10 @@ fn epub_a11y_reads_navigation_inside_navigation() {
         "</ol></nav></nav><nav",
     );
     assert_eq!(plain_inside.findings(), []);
-    // The links of the inner lists are not links of the outer element.
-    let no_toc = outer("epub:type=\"toc\"").edit(NAV, toc, "<nav epub:type=\"loi\">");
+    let links_in_inner_nav =
+        outer("epub:type=\"toc\" role=\"doc-toc\"").edit(NAV, toc, "<nav epub:type=\"loi\">");
     assert_eq!(
-        no_toc.messages(),
+        links_in_inner_nav.messages(),
         ["The book has no table of contents with links."]
     );
 }
@@ -901,6 +901,8 @@ fn epub_a11y_finds_metadata_values_with_an_unknown_detail() {
             "tableOfContents",
             "highContrastAudio/fake",
         ),
+        ("accessibilityFeature", "tableOfContents", "largePrint/+18"),
+        ("accessibilityFeature", "tableOfContents", "braille/"),
         ("accessibilityHazard", "none", "none/bogus"),
     ] {
         let start = format!("\"schema:{property}\">");
@@ -908,10 +910,16 @@ fn epub_a11y_finds_metadata_values_with_an_unknown_detail() {
         let message = format!("The `schema:{property}` has the unknown value \"{new}\".");
         assert_eq!(book.messages(), [message]);
     }
-    for detail in ["noBackground", "reducedBackground", "switchableBackground"] {
-        let value = format!(">highContrastAudio/{detail}<");
-        let book = epub3().edit(PACKAGE, ">tableOfContents<", &value);
-        assert_eq!(book.findings(), [], "{detail}");
+    for value in [
+        "highContrastAudio/noBackground",
+        "highContrastAudio/switchableBackground",
+        "largePrint/18",
+        "braille/math/grade2",
+        "displayTransformability/font-size",
+        "signLanguage/sgn-en-us",
+    ] {
+        let book = epub3().edit(PACKAGE, ">tableOfContents<", &format!(">{value}<"));
+        assert_eq!(book.findings(), [], "{value}");
     }
 }
 

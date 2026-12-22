@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use weavon_archive::xml::XmlElement;
 
 use super::page::PageBreak;
-use super::{OPS, Report, Rule, has_word, metadata, quoted};
+use super::{OPS, Report, Rule, descendants, has_word, metadata, quoted};
 use crate::path;
 
 #[derive(Default)]
@@ -16,27 +16,24 @@ pub(super) struct Navigation {
 
 impl Navigation {
     pub(super) fn read_page(&mut self, page: &XmlElement, path: &str) {
-        let mut stack = vec![page];
-        while let Some(element) = stack.pop() {
-            if element.name.local != "nav" {
-                stack.extend(element.elements());
-                continue;
+        let mut stack = vec![(page, "")];
+        while let Some((element, list)) = stack.pop() {
+            let kind = element.attr(OPS, "type");
+            let list = match element.name.local.as_str() {
+                "nav" => kind.unwrap_or(list),
+                _ => list,
+            };
+            if element.name.local == "a"
+                && let Some(link) = element.attr_unqualified("href")
+            {
+                self.toc |= has_word(list, "toc");
+                self.landmarks |= has_word(list, "landmarks");
+                if has_word(list, "page-list") {
+                    self.page_list = true;
+                    self.page_links.extend(target(link, path));
+                }
             }
-            let kind = element.attr(OPS, "type").unwrap_or_default();
-            let links: Vec<&str> = descendants(element)
-                .filter(|element| element.name.local == "a")
-                .filter_map(|link| link.attr_unqualified("href"))
-                .collect();
-            if links.is_empty() {
-                continue;
-            }
-            self.toc |= has_word(kind, "toc");
-            self.landmarks |= has_word(kind, "landmarks");
-            if has_word(kind, "page-list") {
-                self.page_list = true;
-                self.page_links
-                    .extend(links.iter().filter_map(|link| target(link, path)));
-            }
+            stack.extend(element.elements().map(|child| (child, list)));
         }
     }
 
@@ -119,13 +116,4 @@ fn target(link: &str, page: &str) -> Option<String> {
         path::resolve(path::parent(page), &path::decode(file))?
     };
     Some(weavon_data::concat3(&file, "#", &path::decode(fragment)))
-}
-
-fn descendants(element: &XmlElement) -> impl Iterator<Item = &XmlElement> {
-    let mut stack = vec![element];
-    std::iter::from_fn(move || {
-        let element = stack.pop()?;
-        stack.extend(element.elements());
-        Some(element)
-    })
 }
