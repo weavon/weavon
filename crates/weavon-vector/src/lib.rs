@@ -1,9 +1,10 @@
 //! Pure-Rust vector graphics IR, SVG subset parser, PDF vector emitter,
-//! signed-area anti-aliased rasterizer, and PNG encoder for Weavon.
+//! signed-area anti-aliased rasterizer, PNG encoder, and barcode encoders for Weavon.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
+pub mod barcode;
 pub mod font_bridge;
 pub mod pdf;
 pub mod png;

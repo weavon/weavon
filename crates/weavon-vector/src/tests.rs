@@ -9,6 +9,7 @@ use crate::{
     emit_pdf_with_resources, encode_png, parse_svg, render, svg_to_png, svg_to_png_with_outliner,
 };
 
+mod barcode;
 mod pattern;
 
 fn decode_and_verify_png(png: &[u8]) -> (u32, u32, Vec<u8>) {
