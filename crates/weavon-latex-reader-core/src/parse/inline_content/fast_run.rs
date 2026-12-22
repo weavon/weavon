@@ -15,7 +15,8 @@ pub(super) struct FastRun<'r> {
     pub(super) can_inline_cmd: bool,
     pub(super) can_fast_label: bool,
     pub(super) below_max_depth: bool,
-    pub(super) is_bracket: bool,
+    /// The character of [`Until::Delimiter`], or [`NO_DELIMITER`].
+    pub(super) delimiter: u32,
     pub(super) is_quote: bool,
     pub(super) trim_leading: bool,
     pub(super) lc: (usize, u32, usize),
@@ -67,7 +68,7 @@ impl FastRun<'_> {
                                     mid.raw_payload(),
                                     tokens,
                                     pos + 1,
-                                    false,
+                                    NO_DELIMITER,
                                     false,
                                     self.code_text,
                                 )
@@ -126,7 +127,7 @@ impl FastRun<'_> {
                             tok.raw_payload(),
                             tokens,
                             pos,
-                            self.is_bracket,
+                            self.delimiter,
                             self.is_quote,
                             self.code_text,
                         ) =>
@@ -437,7 +438,7 @@ impl FastRun<'_> {
             self.tokens,
             self.pos + 1,
             tok_end,
-            self.is_bracket,
+            self.delimiter,
             self.is_quote,
             self.code_text,
         );

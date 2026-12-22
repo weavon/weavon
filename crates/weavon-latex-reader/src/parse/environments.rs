@@ -13,6 +13,7 @@ const MAX_SNAPSHOT_PENDING: usize = 4096;
 #[derive(Clone)]
 pub(super) struct Snapshot {
     pub(super) position: usize,
+    bumps: usize,
     pub(super) pending: Vec<Tok>,
     pub(super) pending_origins: Vec<(usize, Origin)>,
     pub(super) last_origin: Option<Origin>,
@@ -220,6 +221,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
         Some(Snapshot {
             position: self.position,
+            bumps: self.bumps,
             pending: self.pending.clone(),
             pending_origins: self.pending_origins.clone(),
             last_origin: self.last_origin,
@@ -240,6 +242,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         self.last_origin = snapshot.last_origin;
         self.expansion_call = None;
         self.truncate_pending_tables(0);
+        self.forget_conditionals_since(snapshot.bumps);
         self.recorders.truncate(snapshot.recorders);
         self.quote_kinds.truncate(snapshot.quote_kinds);
         self.sections = snapshot.sections;
@@ -336,7 +339,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 if self.raw_tex() {
                     return Err(self.unexpected_word());
                 }
-                return self.div_body(name, blocks);
+                return self.unknown_environment(name, blocks);
             }
             EnvironmentKind::Verbatim => {
                 if let Some(block) = self.verbatim(name) {
@@ -379,7 +382,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 // document.
                 match self.peek_raw().map(|tok| tok.kind()) {
                     Some(Kind::Open) => {}
-                    Some(Kind::Other('[')) => {
+                    Some(Kind::Other('[')) if self.option_is_closed() == Some(true) => {
                         self.skip_options()?;
                         self.commit_body();
                         self.skip_blank();
@@ -391,7 +394,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         }
                     }
                     _ if self.raw_tex() => return Err(self.unexpected()),
-                    _ => return self.div_body(name, blocks),
+                    _ => return self.unknown_environment(name, blocks),
                 }
                 let language = babel_language(&self.argument_text()?, self.native_features);
                 let content = self.blocks(End::Environment(name))?;
@@ -473,6 +476,16 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         self.bump();
         self.skip_argument_tokens();
         self.div_body(name, blocks)
+    }
+
+    /// An environment of a known name that Pandoc reads as one that it does
+    /// not know. A failure in its body then does not stop the document.
+    fn unknown_environment(&mut self, name: &str, blocks: &mut Vec<Block>) -> R<()> {
+        let result = self.div_body(name, blocks);
+        if let Some(body) = &mut self.body {
+            body.committed = false;
+        }
+        result
     }
 
     pub(super) fn div_body(&mut self, name: &str, blocks: &mut Vec<Block>) -> R<()> {

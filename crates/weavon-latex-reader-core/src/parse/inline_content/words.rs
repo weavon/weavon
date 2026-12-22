@@ -29,7 +29,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// `name`, as LaTeX does. Pandoc stops with an error there.
     pub(super) fn native_group_ends_at(&self, name: &str, until: Until) -> bool {
         self.native_features
-            && matches!(until, Until::Close | Until::Argument | Until::Bracket)
+            && matches!(until, Until::Close | Until::Argument | Until::Delimiter(_))
             && (name == "end"
                 || name == "begin" && self.block_environment_ahead()
                 || until != Until::Close && self.fast_is_latex_block_only(name))
@@ -44,7 +44,8 @@ impl<'a, 'c> Parser<'a, 'c> {
         out: &mut Inlines,
         until: Until,
     ) -> R<()> {
-        if matches!(until, Until::Argument | Until::Bracket) && self.fast_is_latex_block_only(name)
+        if matches!(until, Until::Argument | Until::Delimiter(_))
+            && self.fast_is_latex_block_only(name)
         {
             return Err(self.block_in_argument());
         }
@@ -53,7 +54,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
         self.check_argument(name, 1)?;
         if name == "begin"
-            && matches!(until, Until::Close | Until::Argument | Until::Bracket)
+            && matches!(until, Until::Close | Until::Argument | Until::Delimiter(_))
             && self.block_environment_ahead()
         {
             return Err(self.error_at(&tok, "unexpected \\begin"));
@@ -219,11 +220,13 @@ impl<'a, 'c> Parser<'a, 'c> {
                     self.group(Self::argument_inlines_buf)?
                 } else {
                     self.group(|parser| {
-                        parser.inlines(if until == Until::Argument {
-                            Until::Argument
-                        } else {
-                            Until::Close
-                        })
+                        parser.inlines(
+                            if matches!(until, Until::Argument | Until::Delimiter(')')) {
+                                Until::Argument
+                            } else {
+                                Until::Close
+                            },
+                        )
                     })?
                 };
                 if let Err(err) = self.close_group() {

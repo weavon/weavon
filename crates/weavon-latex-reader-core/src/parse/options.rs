@@ -1,10 +1,7 @@
 //! The `[...]` options of commands: where an option ends, its tokens and
 //! its inlines.
 
-use std::num::NonZeroU32;
-
 use super::*;
-use weavon_ast::slicing::SliceExt as _;
 
 impl<'a, 'c> Parser<'a, 'c> {
     /// The number of tokens before the `[` of an optional argument, and
@@ -131,38 +128,17 @@ impl<'a, 'c> Parser<'a, 'c> {
         if plain_scans() {
             return option_end(tokens.clone());
         }
-        if self.option_ends.get().is_none()
+        if self.input_closes.borrow().is_empty()
             && let Ok(end) = first_option_end(tokens.clone().take(MAX_OPTION_TOKENS))
         {
             return Some(end);
         }
-        let rest = match tokens.size_hint() {
-            (low, Some(high)) if low == high => low,
-            _ => tokens.clone().count(),
+        let Some(place) = self.place_of(tokens.clone().next()?) else {
+            return option_end(tokens.clone());
         };
-        self.far_option_end(rest)
-    }
-
-    fn far_option_end(&self, rest: usize) -> Option<usize> {
-        let input = self.option_ends.get_or_init(|| {
-            let mut ends = vec![OptionEnd::default()];
-            for tok in self.tokens.iter().rev() {
-                ends.push(OptionEnd::new(tok, ends.len(), |at| ends.copy_at(at)));
-            }
-            ends
-        });
-        let rest_of_input = self.tokens.len().saturating_sub(self.raw_position());
-        let input = input.get(..=rest_of_input).unwrap_or_default();
-        let mut pending = self.pending_option_ends.borrow_mut();
-        for tok in self.pending.get(pending.len()..).unwrap_or_default() {
-            self.scanned.set(self.scanned.get() + 1);
-            let end = OptionEnd::new(tok, input.len() + pending.len(), |at| {
-                OptionEnd::find(input, &pending, at)
-            });
-            pending.push(end);
-        }
-        let bracket = OptionEnd::find(input, &pending, rest).bracket_from_end?;
-        Some(rest - bracket.get() as usize)
+        let start = self.closes_at(place);
+        let bracket = self.closes_at(start.bracket?.get() as usize);
+        Some((start.live - bracket.live) as usize)
     }
 
     /// The inlines of a `[...]` option, as Pandoc reads most options. Only
@@ -196,7 +172,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         if self.open_option().is_none() {
             return Ok(None);
         }
-        let inlines = self.nested(|parser| parser.inlines(Until::Bracket))?;
+        let inlines = self.nested(|parser| parser.inlines(Until::Delimiter(']')))?;
         if self
             .peek_raw()
             .is_some_and(|tok| tok.kind() == Kind::Other(']'))
@@ -256,38 +232,4 @@ fn first_option_end<'t>(tokens: impl Iterator<Item = &'t Tok>) -> Result<usize, 
         }
     }
     Err(depth)
-}
-
-#[derive(Clone, Copy, Default)]
-pub struct OptionEnd {
-    bracket_from_end: Option<NonZeroU32>,
-    brace_from_end: Option<NonZeroU32>,
-}
-
-impl OptionEnd {
-    fn new(tok: &Tok, at: usize, find: impl Fn(usize) -> Self) -> Self {
-        let next = find(at - 1);
-        let at = NonZeroU32::new(at as u32);
-        match tok.literal_kind() {
-            Kind::Other(']') => Self {
-                bracket_from_end: at,
-                ..next
-            },
-            Kind::Close => Self {
-                brace_from_end: at,
-                ..next
-            },
-            Kind::Open => next
-                .brace_from_end
-                .map_or(next, |brace| find(brace.get() as usize - 1)),
-            _ => next,
-        }
-    }
-
-    fn find(input: &[Self], pending: &[Self], at: usize) -> Self {
-        let entry = at
-            .checked_sub(input.len())
-            .map_or_else(|| input.get(at), |above| pending.get(above));
-        entry.copied().unwrap_or_default()
-    }
 }

@@ -24,3 +24,18 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         Ok(Some(self.finish_inlines(inlines)))
     }
 }
+
+impl<'a, 'c> ColdRef<'_, 'a, 'c> {
+    /// True when a `[` that no `]` ends comes after the next token on its
+    /// line. Pandoc does not expand a macro with an optional argument there.
+    pub(super) fn open_option_after_word(&self) -> bool {
+        let mut tokens = self.scan().skip(1).peekable();
+        let (_, line_end) = skip_option_gap(&mut tokens, usize::MAX);
+        !self.native_features
+            && !line_end
+            && tokens
+                .next_if(|tok| tok.kind() == Kind::Other('['))
+                .is_some()
+            && self.option_end_of(&tokens).is_none()
+    }
+}

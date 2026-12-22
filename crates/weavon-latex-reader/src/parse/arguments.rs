@@ -108,23 +108,13 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
         } else {
             while tokens.next_if(blank).is_some() {}
         }
-        if grammar.options == ArgumentOptions::MultiCitation {
-            for _ in 0..2 {
-                if tokens
-                    .next_if(|tok| tok.kind() == Kind::Other('('))
-                    .is_none()
-                {
-                    break;
-                }
-                if !tokens
-                    .by_ref()
-                    .take(MAX_OPTION_TOKENS)
-                    .any(|tok| tok.kind() == Kind::Other(')'))
-                {
-                    return self.ends_inside("unexpected ()");
-                }
-                while tokens.next_if(blank).is_some() {}
-            }
+        if grammar.options == ArgumentOptions::MultiCitation
+            && tokens
+                .peek()
+                .is_some_and(|tok| tok.kind() == Kind::Other('('))
+        {
+            // The rule of the command checks the arguments after its notes.
+            return Ok(());
         }
         let mut options = 0;
         if grammar.options != ArgumentOptions::None {

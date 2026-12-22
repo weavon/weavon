@@ -4,6 +4,7 @@ pub mod arguments;
 pub mod inline_content;
 pub mod known_words;
 pub mod options;
+pub mod places;
 pub mod raw_fast;
 pub mod sections;
 pub mod stream;
@@ -15,7 +16,7 @@ pub use inline_content::{
     URL_ESCAPES, is_declaration, letter_symbol, push_extracting_spaces_from, unescape,
 };
 pub use known_words::is_maybe_known_word;
-pub use options::OptionEnd;
+pub use places::{Closes, Skip};
 pub use raw_fast::{code_inlines_into, is_option_space};
 pub use sections::{FloatKey, FloatKind, SectionCounter, SectionUnit, Sectioning};
 pub use stream::{GroupDepths, Rounds, after_document, match_environments, match_groups};
@@ -126,8 +127,8 @@ pub enum Until {
     Paragraph,
     /// At the closing quotation mark.
     Quote(QuoteType),
-    /// At the `]` of an optional argument.
-    Bracket,
+    /// At the character that closes an optional argument.
+    Delimiter(char),
 }
 
 /// The text of the tokens read since each open recording started. The
@@ -583,7 +584,8 @@ pub struct Parser<'a, 'c> {
     pub unread: usize,
     pub rounds: usize,
     pub input_tokens: usize,
-    pub has_text_runs: bool,
+    /// No token from this index on is a run of text.
+    pub text_runs_end: usize,
     pub source_name: Text,
     pub copies: usize,
     pub copied: usize,
@@ -592,14 +594,20 @@ pub struct Parser<'a, 'c> {
     pub group_ends: std::cell::OnceCell<HashMap<usize, usize>>,
     /// The [`GroupDepths`] of the input tokens.
     pub group_depths: std::cell::OnceCell<GroupDepths>,
-    pub option_ends: std::cell::OnceCell<Vec<OptionEnd>>,
-    pub pending_option_ends: std::cell::RefCell<Vec<OptionEnd>>,
+    /// The [`Closes`] of the places of the input, from the end on.
+    pub input_closes: std::cell::RefCell<Vec<Closes>>,
+    /// The [`Closes`] of the places of `pending`.
+    pub pending_closes: std::cell::RefCell<Vec<Closes>>,
     /// For each input token, the index of the next token that starts a block.
     pub next_block_tokens: std::cell::OnceCell<Vec<u32>>,
     pub failed_arguments: Option<(usize, usize, usize)>,
-    pub failed_delimiters: HashMap<(usize, bool), (usize, usize)>,
+    /// For the delimiters of a macro, two places. The input before the first
+    /// place and from the second place on has no match for the macro.
+    pub failed_delimiters: HashMap<usize, (usize, usize)>,
     pub next_delimiter_id: usize,
     pub restricted_inlines: bool,
+    /// The value of `copies` in a `(...)` note of `\cites`.
+    pub note_copies: Option<usize>,
     pub field: Option<FieldOptions>,
     pub cell_copies: usize,
     pub top_depth: usize,
@@ -611,7 +619,9 @@ pub struct Parser<'a, 'c> {
     pub flags: Scoped<bool>,
     pub toggles: Scoped<bool>,
     pub conditionals: std::cell::OnceCell<HashMap<usize, (Option<CondMark>, CondMark)>>,
-    pub skips: HashMap<usize, usize>,
+    /// The jumps over the tokens that no conditional chooses, by the index
+    /// of the first of them.
+    pub skips: BTreeMap<usize, Skip>,
     /// The chosen branches of the conditionals of the input, by the index of
     /// their first token. See [`Parser::next_depth`].
     pub branches: std::collections::BTreeMap<usize, Branch>,
@@ -658,7 +668,11 @@ impl<'a, 'c> Parser<'a, 'c> {
             spans: context.span_recorder(),
             source_end: 0,
             input_tokens: tokenized.logical_tokens,
-            has_text_runs: tokenized.has_text_runs,
+            text_runs_end: if tokenized.has_text_runs {
+                usize::MAX
+            } else {
+                0
+            },
             tokens,
             position: 0,
             pending: Vec::new(),
@@ -720,13 +734,14 @@ impl<'a, 'c> Parser<'a, 'c> {
             closed_begins: std::cell::OnceCell::new(),
             group_ends: std::cell::OnceCell::new(),
             group_depths: std::cell::OnceCell::new(),
-            option_ends: std::cell::OnceCell::new(),
-            pending_option_ends: std::cell::RefCell::default(),
+            input_closes: std::cell::RefCell::default(),
+            pending_closes: std::cell::RefCell::default(),
             next_block_tokens: std::cell::OnceCell::new(),
             failed_arguments: None,
             failed_delimiters: HashMap::new(),
             next_delimiter_id: 0,
             restricted_inlines: false,
+            note_copies: None,
             field: None,
             cell_copies: 0,
             top_depth: 0,
@@ -741,7 +756,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             translation_tables: TranslationTables::new(),
             flags: Scoped::default(),
             toggles: Scoped::default(),
-            skips: HashMap::new(),
+            skips: BTreeMap::new(),
             branches: std::collections::BTreeMap::new(),
             body: None,
             conditionals: std::cell::OnceCell::new(),

@@ -1,5 +1,5 @@
 use super::*;
-use weavon_ast::slicing::SliceExt as _;
+use weavon_ast::slicing::{EditExt as _, SliceExt as _};
 
 /// The state of the guard of one parser loop: the consumed count at the
 /// start of its last round.
@@ -185,7 +185,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     #[inline]
     pub fn truncate_pending_tables(&mut self, len: usize) {
         self.fi_profile.truncate(len);
-        self.pending_option_ends.get_mut().truncate(len);
+        self.pending_closes.get_mut().truncate(len);
     }
 
     #[inline]
@@ -255,83 +255,71 @@ impl<'a, 'c> Parser<'a, 'c> {
         Tok::from_raw(KindTag::Letters, 0, tok.span.slice(0, end))
     }
 
-    /// Expands all remaining `KindTag::TextRun` tokens in `self.tokens` into
+    /// Expands each `KindTag::TextRun` token from the next position on into
     /// individual `Letters` and `Space` tokens. Called lazily only before
     /// lookahead-heavy macro features (`delimited_arguments`, `xparse`, `\verb`).
+    /// The tokens before the position stay in place, so that a position that
+    /// the parser saved is still correct.
+    #[inline]
+    pub fn split_text_runs(&mut self) {
+        if self.position < self.text_runs_end {
+            self.split_text_runs_slow();
+        }
+    }
+
     #[cold]
     #[inline(never)]
-    pub fn materialize_all_text_runs(&mut self) {
-        if !self.has_text_runs {
-            return;
-        }
-        self.has_text_runs = false;
-        let old_tokens = std::mem::take(&mut self.tokens);
-        let old_len = old_tokens.len();
-        let mut expanded = Vec::with_capacity(self.input_tokens.max(old_len));
-        let mut index_map = if self.skips.is_empty() {
-            Vec::new()
-        } else {
-            Vec::with_capacity(old_tokens.len() + 1)
-        };
-        let mut new_pos = 0usize;
-        let old_pos = self.position;
-        for (idx, tok) in old_tokens.into_iter().enumerate() {
-            if idx == old_pos {
-                new_pos = expanded.len();
+    fn split_text_runs_slow(&mut self) {
+        let from = self.position;
+        self.text_runs_end = from;
+        let rest = self.tokens.split_from(from.min(self.tokens.len()));
+        let moves = !self.skips.is_empty() || !self.branches.is_empty();
+        let mut indexes = Vec::new();
+        for tok in rest {
+            if moves {
+                indexes.push(self.tokens.len());
             }
-            if !self.skips.is_empty() {
-                index_map.push(expanded.len());
+            if tok.tag() != KindTag::TextRun {
+                self.tokens.push(tok);
+                continue;
             }
-            if tok.tag() == KindTag::TextRun {
-                let bytes = tok.text(self.input, &self.pool).as_bytes();
-                let mut start = 0usize;
-                for (i, &b) in bytes.iter().enumerate() {
-                    if b == b' ' {
-                        expanded.push(Tok::from_raw(
-                            KindTag::Letters,
-                            0,
-                            tok.span.slice(start, i - start),
-                        ));
-                        expanded.push(Tok::from_raw(KindTag::Space, 0, tok.span.slice(i, 1)));
-                        start = i + 1;
-                    }
+            let bytes = tok.text(self.input, &self.pool).as_bytes();
+            let mut start = 0usize;
+            for (i, &b) in bytes.iter().enumerate() {
+                if b == b' ' {
+                    self.tokens.push(Tok::from_raw(
+                        KindTag::Letters,
+                        0,
+                        tok.span.slice(start, i - start),
+                    ));
+                    self.tokens
+                        .push(Tok::from_raw(KindTag::Space, 0, tok.span.slice(i, 1)));
+                    start = i + 1;
                 }
-                expanded.push(Tok::from_raw(
-                    KindTag::Letters,
-                    0,
-                    tok.span.slice(start, bytes.len() - start),
-                ));
-            } else {
-                expanded.push(tok);
             }
+            self.tokens.push(Tok::from_raw(
+                KindTag::Letters,
+                0,
+                tok.span.slice(start, bytes.len() - start),
+            ));
         }
-        if old_pos >= old_len {
-            new_pos = expanded.len();
+        let end = self.tokens.len();
+        let moved = |index: usize| match index.checked_sub(from) {
+            Some(offset) => indexes.get(offset).copied().unwrap_or(end),
+            None => index,
+        };
+        for (index, skip) in std::mem::take(&mut self.skips) {
+            let to = moved(skip.to);
+            self.skips.insert(moved(index), Skip { to, ..skip });
         }
-        if !self.skips.is_empty() {
-            index_map.push(expanded.len());
-            let old_skips = std::mem::take(&mut self.skips);
-            for (from, to) in old_skips {
-                let new_from = index_map.get(from).copied().unwrap_or(expanded.len());
-                let new_to = index_map.get(to).copied().unwrap_or(expanded.len());
-                self.skips.insert(new_from, new_to);
-            }
-            new_pos = index_map.get(old_pos).copied().unwrap_or(expanded.len());
+        for (start, mut branch) in std::mem::take(&mut self.branches) {
+            branch.parent = branch.parent.map(moved);
+            branch.end = moved(branch.end);
+            self.branches.insert(moved(start), branch);
         }
-        if !self.branches.is_empty() {
-            index_map.push(expanded.len());
-            let at = |i: usize| index_map.get(i).copied().unwrap_or(expanded.len());
-            for (start, mut branch) in std::mem::take(&mut self.branches) {
-                branch.parent = branch.parent.map(at);
-                branch.end = at(branch.end);
-                self.branches.insert(at(start), branch);
-            }
-        }
-        self.tokens = expanded;
-        self.position = new_pos;
         self.group_ends = std::cell::OnceCell::new();
         self.group_depths = std::cell::OnceCell::new();
-        self.option_ends = std::cell::OnceCell::new();
+        self.input_closes.get_mut().clear();
         self.truncate_pending_tables(0);
         self.next_block_tokens = std::cell::OnceCell::new();
         self.closed_begins = std::cell::OnceCell::new();
@@ -390,8 +378,18 @@ impl<'a, 'c> Parser<'a, 'c> {
 
     /// The tokens from the next one on, without macro expansion.
     pub fn ahead(&self) -> impl Iterator<Item = &Tok> + Clone + '_ {
-        let rest = self.tokens.get(self.raw_position()..).unwrap_or_default();
-        self.pending.iter().rev().chain(rest)
+        let run = |from: usize| {
+            let from = self.live_position(from);
+            let next_skip = self.skips.range(from..).next();
+            from..next_skip.map_or(self.tokens.len(), |(&index, _)| index)
+        };
+        let runs = std::iter::successors(Some(run(self.position)), move |last| {
+            (last.end < self.tokens.len()).then(|| run(last.end))
+        });
+        self.pending
+            .iter()
+            .rev()
+            .chain(runs.flat_map(|run| self.tokens.get(run).unwrap_or_default()))
     }
 
     /// Marks the body of the innermost environment as committed when a
@@ -451,11 +449,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         if self.skips.is_empty() {
             return self.position;
         }
-        let mut position = self.position;
-        while let Some(&to) = self.skips.get(&position) {
-            position = to;
-        }
-        position
+        self.live_position(self.position)
     }
 
     /// The tokens from the next one on, counted as the work of a lookahead rule.
@@ -523,7 +517,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     fn with_copy<T>(&mut self, tokens: Vec<Tok>, run: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         self.nested(|parser| {
             let saved_tokens = std::mem::replace(&mut parser.tokens, tokens);
-            let saved_has_text_runs = std::mem::replace(&mut parser.has_text_runs, false);
+            let saved_text_runs_end = std::mem::take(&mut parser.text_runs_end);
             let saved_position = std::mem::replace(&mut parser.position, 0);
             let saved_pending = std::mem::take(&mut parser.pending);
             let saved_origins = std::mem::take(&mut parser.pending_origins);
@@ -537,8 +531,8 @@ impl<'a, 'c> Parser<'a, 'c> {
             let saved_begins = std::mem::take(&mut parser.closed_begins);
             let saved_groups = std::mem::take(&mut parser.group_ends);
             let saved_depths = std::mem::take(&mut parser.group_depths);
-            let saved_option_ends = std::mem::take(&mut parser.option_ends);
-            let saved_pending_ends = std::mem::take(&mut parser.pending_option_ends);
+            let saved_input_closes = std::mem::take(&mut parser.input_closes);
+            let saved_pending_closes = std::mem::take(&mut parser.pending_closes);
             let saved_block_tokens = std::mem::take(&mut parser.next_block_tokens);
             let saved_failed = parser.failed_arguments.take();
             let saved_delimiters = std::mem::take(&mut parser.failed_delimiters);
@@ -551,13 +545,13 @@ impl<'a, 'c> Parser<'a, 'c> {
             parser.closed_begins = saved_begins;
             parser.group_ends = saved_groups;
             parser.group_depths = saved_depths;
-            parser.option_ends = saved_option_ends;
-            parser.pending_option_ends = saved_pending_ends;
+            parser.input_closes = saved_input_closes;
+            parser.pending_closes = saved_pending_closes;
             parser.next_block_tokens = saved_block_tokens;
             parser.failed_arguments = saved_failed;
             parser.failed_delimiters = saved_delimiters;
             parser.tokens = saved_tokens;
-            parser.has_text_runs = saved_has_text_runs;
+            parser.text_runs_end = saved_text_runs_end;
             parser.position = saved_position;
             parser.pending = saved_pending;
             parser.pending_origins = saved_origins;

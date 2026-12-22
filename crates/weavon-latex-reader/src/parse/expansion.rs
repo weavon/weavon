@@ -430,7 +430,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             let required = definition
                 .parameters
                 .saturating_sub(usize::from(definition.default.is_some()));
-            if !self.arguments_ahead(required) {
+            if !self.arguments_ahead(required)
+                || definition.default.is_some() && self.as_ref().open_option_after_word()
+            {
                 return Ok(());
             }
             let recorded = self.recorders.mark();

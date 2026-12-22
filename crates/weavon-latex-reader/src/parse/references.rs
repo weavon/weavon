@@ -280,6 +280,15 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             Some(_) => self.paren_inlines()?,
             None => None,
         };
+        if first.is_some() {
+            let star = self
+                .peek_raw()
+                .is_some_and(|tok| tok.kind() == Kind::Other('*'));
+            if star && !self.native_features {
+                return Err(self.unexpected_word());
+            }
+            self.as_ref().check_argument_slow("cite", 0)?;
+        }
         let (global_prefix, global_suffix) = match (first, second) {
             (Some(prefix), Some(suffix)) => (Some(prefix), Some(suffix)),
             (Some(suffix), None) => (None, Some(suffix)),
@@ -470,17 +479,16 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             return Ok(None);
         }
         self.bump();
-        let mut tokens = Vec::new();
-        while let Some(tok) = self.bump() {
-            if tok.kind() == Kind::Other(')') {
-                break;
+        let inlines = self.nested(|parser| parser.inlines(Until::Delimiter(')')))?;
+        match self.peek_raw().map(|tok| tok.kind()) {
+            Some(Kind::Other(')')) => {
+                self.bump();
             }
-            tokens.push(tok);
+            Some(_) if self.native_features => {}
+            Some(_) => return Err(self.unexpected_word()),
+            None => self.ends_inside("unexpected ()")?,
         }
-        let recorders = std::mem::take(&mut self.recorders);
-        let inlines = self.inlines_of(tokens);
-        self.recorders = recorders;
-        Ok(Some(inlines?))
+        Ok(Some(self.finish_inlines(inlines)))
     }
 
     fn key_group_ahead(&self) -> bool {

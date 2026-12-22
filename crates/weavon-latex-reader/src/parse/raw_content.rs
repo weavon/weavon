@@ -130,9 +130,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     pub(super) fn expanded_verb(&mut self, out: &mut Inlines) -> R<bool> {
-        if self.has_text_runs {
-            self.materialize_all_text_runs();
-        }
+        self.split_text_runs();
         let mut tokens = self.scan();
         let Some(Kind::Other(delimiter)) = tokens.next().map(|tok| tok.kind()) else {
             return Ok(false);

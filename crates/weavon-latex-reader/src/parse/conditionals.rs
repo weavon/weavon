@@ -192,7 +192,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     },
                 );
             }
-            self.skips.insert(stop, after_fi);
+            self.skip_input(stop, after_fi);
             self.skip_word_spaces();
         } else {
             for _ in 0..rest {
@@ -211,7 +211,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                             },
                         );
                     }
-                    self.skips.insert(fi_at, after_fi);
+                    self.skip_input(fi_at, after_fi);
                 }
                 None => self.position = after_fi,
             }
@@ -231,9 +231,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let mut at = from;
         let mut scanned = 0usize;
         let found = loop {
-            while let Some(&to) = self.skips.get(&at) {
-                at = to;
-            }
+            at = self.live_position(at);
             let Some(tok) = self.tokens.get(at) else {
                 break None;
             };
@@ -309,7 +307,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             (true, _) => {
                 let stop_at = else_mark.unwrap_or(fi_mark);
                 branch(at + 1, stop_at.index);
-                self.skips.insert(stop_at.index, after_fi);
+                self.skip_input(stop_at.index, after_fi);
             }
             (false, Some(else_mark)) => {
                 branch(else_mark.index + 1, fi_mark.index);
@@ -317,7 +315,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 if let Some(tail_off) = else_mark.verb_tail {
                     self.push_verb_tail(else_mark.index, tail_off)?;
                 }
-                self.skips.insert(fi_mark.index, after_fi);
+                self.skip_input(fi_mark.index, after_fi);
             }
             (false, None) => {
                 self.position = after_fi;
