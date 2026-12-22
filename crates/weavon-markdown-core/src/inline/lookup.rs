@@ -81,10 +81,10 @@ fn find_slot(kind: Find) -> Option<usize> {
 /// The text is searched in blocks of this many bytes.
 const BLOCK: usize = 64;
 
-/// The results of the searches for one pattern in the text. Each block is
-/// searched at most once as a whole. Another search in it reads only from a
-/// position in the block to its end, so the time stays linear for searches in
-/// any order.
+/// The results of the searches for one pattern in the text. A search reads
+/// the rest of the block where it starts. It reads a later block only when
+/// the first match from that block is not known. Thus the time stays linear
+/// for searches in any order.
 #[derive(Default)]
 pub(super) struct Searches {
     /// The start and the result of the last search.
