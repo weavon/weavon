@@ -722,6 +722,7 @@ fn a_paragraph_with_no_text_does_not_hide_the_format_of_the_others() -> TestResu
                 r#"<w:r><w:drawing><wp:inline><wp:extent cx="9" cy="9"/>{}</wp:inline></w:drawing></w:r>"#,
                 picture("rId3")
             )),
+            para("<w:r><w:t>\u{a0}</w:t></w:r>"),
             para("<w:r><w:t>two</w:t></w:r>"),
         ]
         .concat()
@@ -741,6 +742,9 @@ fn a_paragraph_with_no_text_does_not_hide_the_format_of_the_others() -> TestResu
         .flat_map(|attach| scene.attach_paras(attach))
         .map(|para| page_text(&scene, para))
         .collect();
-    assert_eq!(sources, ["one", "", "two", "one", "", "two"]);
+    assert_eq!(
+        sources,
+        ["one", "", "\u{a0}", "two", "one", "", "\u{a0}", "two"]
+    );
     Ok(())
 }

@@ -432,8 +432,7 @@ impl SceneFill {
         };
         self.inlines(ns, p, &base, &mut runs, 0);
         let count = u32::try_from(runs.runs.len()).ok()?;
-        let has_text =
-            |run: &Run| matches!(&run.kind, RunKind::Text { text } if !text.trim().is_empty());
+        let has_text = |run: &Run| matches!(&run.kind, RunKind::Text { text } if text.bytes().any(|b| !b.is_ascii_whitespace()));
         let has_content = runs.has_drawing || runs.runs.iter().any(has_text);
         let mut para = Paragraph::new(format, mark);
         para.runs = runs.runs;
