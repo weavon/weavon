@@ -2,6 +2,8 @@ use std::borrow::Cow;
 
 use weavon_plugin_sdk::Failure;
 
+use crate::grow;
+
 use super::schema::{self, Columns};
 use super::{
     FILE_HEADER_LEN, INDEX_INTERIOR, INDEX_LEAF, MAGIC, TABLE_INTERIOR, TABLE_LEAF, local_len,
@@ -326,14 +328,14 @@ impl<'a> Walk<'_, 'a> {
     }
 
     fn overflow(&mut self, start: &[u8], first: u32, len: usize) -> Result<Vec<u8>> {
-        let mut payload = Vec::with_capacity(len);
-        payload.extend_from_slice(start);
+        let mut payload = start.to_vec();
         let mut next = first;
         while payload.len() < len {
             let page = self.open_page(next)?;
             next = u32_at(page, 0)?;
             let content = page.get(4..).unwrap_or_default();
             let count = content.len().min(len - payload.len());
+            grow(&mut payload, count, len)?;
             payload.extend_from_slice(content.get(..count).unwrap_or_default());
         }
         Ok(payload)

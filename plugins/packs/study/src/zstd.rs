@@ -4,6 +4,8 @@
 
 use weavon_plugin_sdk::Failure;
 
+use crate::grow;
+
 type Result<T> = std::result::Result<T, Failure>;
 
 const MAGIC: u32 = 0xFD2F_B528;
@@ -11,6 +13,11 @@ const MAGIC: u32 = 0xFD2F_B528;
 const SKIPPABLE: u32 = 0x184D_2A50;
 const MAX_BLOCK: usize = 128 << 10;
 const MAX_HUFFMAN_BITS: u32 = 11;
+/// The last of the 256 byte values has no weight in the data.
+const MAX_WEIGHTS: usize = 255;
+/// A frame gets the memory for its size at once when the size is not more
+/// than this number of times the compressed data. A larger size can be false.
+const TRUSTED_RATIO: usize = 16;
 
 const LITERAL_LENGTHS: Code = Code {
     max_accuracy: 9,
@@ -287,7 +294,7 @@ impl Huffman {
             }
             'weights: loop {
                 for turn in [0, 1] {
-                    if weights.len() > 254 {
+                    if weights.len() == MAX_WEIGHTS {
                         return Err(Failure::Malformed);
                     }
                     let state = table.state(states[turn]);
@@ -305,10 +312,8 @@ impl Huffman {
 
     /// Makes the table from the weights of all symbols but the last.
     fn new(mut weights: Vec<u8>) -> Result<Self> {
-        if weights
-            .iter()
-            .any(|&weight| u32::from(weight) > MAX_HUFFMAN_BITS)
-        {
+        let is_large = |&weight: &u8| u32::from(weight) > MAX_HUFFMAN_BITS;
+        if weights.len() > MAX_WEIGHTS || weights.iter().any(is_large) {
             return Err(Failure::Malformed);
         }
         let sizes = weights.iter().filter(|&&weight| weight > 0);
@@ -346,6 +351,53 @@ impl Huffman {
     }
 }
 
+/// The decompressed bytes. They grow only to `cap`.
+struct Content {
+    bytes: Vec<u8>,
+    cap: usize,
+    /// The length after the current frame, if the frame tells it.
+    expected: usize,
+}
+
+impl Content {
+    fn len(&self) -> usize {
+        self.bytes.len()
+    }
+
+    fn reserve(&mut self, len: usize) -> Result<()> {
+        if len > self.cap - self.len() {
+            return Err(Failure::Limit);
+        }
+        grow(&mut self.bytes, len, self.expected)
+    }
+
+    fn extend(&mut self, bytes: &[u8]) -> Result<()> {
+        self.reserve(bytes.len())?;
+        self.bytes.extend_from_slice(bytes);
+        Ok(())
+    }
+
+    fn repeat(&mut self, byte: u8, len: usize) -> Result<()> {
+        self.reserve(len)?;
+        self.bytes.resize(self.len() + len, byte);
+        Ok(())
+    }
+
+    /// Copies `len` bytes from the distance `offset`. The copy can read
+    /// bytes that it wrote.
+    fn copy_match(&mut self, offset: usize, len: usize) -> Result<()> {
+        self.reserve(len)?;
+        let start = self.len() - offset;
+        let mut left = len;
+        while left > 0 {
+            let count = left.min(self.len() - start);
+            self.bytes.extend_from_within(start..start + count);
+            left -= count;
+        }
+        Ok(())
+    }
+}
+
 struct Frame {
     /// The output before the frame, which its matches cannot use.
     start: usize,
@@ -357,22 +409,26 @@ struct Frame {
 
 pub(crate) fn decompress(bytes: &[u8], cap: usize) -> Result<Vec<u8>> {
     let mut bytes = Bytes(bytes);
-    let mut out = Vec::new();
+    let mut out = Content {
+        bytes: Vec::new(),
+        cap,
+        expected: cap,
+    };
     while !bytes.0.is_empty() {
         let magic = bytes.number(4)? as u32;
         if magic & !15 == SKIPPABLE {
             let len = bytes.number(4)?;
             bytes.take(usize::try_from(len).map_err(|_| Failure::Malformed)?)?;
         } else if magic == MAGIC {
-            frame(&mut bytes, &mut out, cap)?;
+            frame(&mut bytes, &mut out)?;
         } else {
             return Err(Failure::Malformed);
         }
     }
-    Ok(out)
+    Ok(out.bytes)
 }
 
-fn frame(bytes: &mut Bytes<'_>, out: &mut Vec<u8>, cap: usize) -> Result<()> {
+fn frame(bytes: &mut Bytes<'_>, out: &mut Content) -> Result<()> {
     let descriptor = bytes.byte()?;
     let is_single = descriptor & 0x20 != 0;
     if descriptor & 8 != 0 {
@@ -392,12 +448,15 @@ fn frame(bytes: &mut Bytes<'_>, out: &mut Vec<u8>, cap: usize) -> Result<()> {
         (2, _) => Some(bytes.number(4)?),
         _ => Some(bytes.number(8)?),
     };
-    let left = cap - out.len();
-    if size.is_some_and(|size| size > left as u64) {
-        return Err(Failure::Limit);
-    }
-    out.try_reserve_exact(size.unwrap_or(0) as usize)
-        .map_err(|_| Failure::Limit)?;
+    let left = out.cap - out.len();
+    let size = match size.map(usize::try_from) {
+        Some(Ok(size)) if size <= left => Some(size),
+        Some(_) => return Err(Failure::Limit),
+        None => None,
+    };
+    out.expected = out.len() + size.unwrap_or(left);
+    let trusted = bytes.0.len().saturating_mul(TRUSTED_RATIO);
+    grow(&mut out.bytes, size.unwrap_or(0).min(trusted), 0)?;
     let mut frame = Frame {
         start: out.len(),
         huffman: None,
@@ -412,19 +471,16 @@ fn frame(bytes: &mut Bytes<'_>, out: &mut Vec<u8>, cap: usize) -> Result<()> {
             return Err(Failure::Malformed);
         }
         match head >> 1 & 3 {
-            0 => out.extend_from_slice(bytes.take(len)?),
-            1 => out.resize(out.len() + len, bytes.byte()?),
+            0 => out.extend(bytes.take(len)?)?,
+            1 => out.repeat(bytes.byte()?, len)?,
             2 => frame.block(Bytes(bytes.take(len)?), out)?,
             _ => return Err(Failure::Malformed),
-        }
-        if out.len() > cap {
-            return Err(Failure::Limit);
         }
         if head & 1 != 0 {
             break;
         }
     }
-    if size.is_some_and(|size| size != (out.len() - frame.start) as u64) {
+    if size.is_some_and(|size| size != out.len() - frame.start) {
         return Err(Failure::Malformed);
     }
     if descriptor & 4 != 0 {
@@ -434,7 +490,7 @@ fn frame(bytes: &mut Bytes<'_>, out: &mut Vec<u8>, cap: usize) -> Result<()> {
 }
 
 impl Frame {
-    fn block(&mut self, mut bytes: Bytes<'_>, out: &mut Vec<u8>) -> Result<()> {
+    fn block(&mut self, mut bytes: Bytes<'_>, out: &mut Content) -> Result<()> {
         self.read_literals(&mut bytes)?;
         let count = match usize::from(bytes.byte()?) {
             few @ 0..128 => few,
@@ -442,8 +498,7 @@ impl Frame {
             high => (high - 128) << 8 | usize::from(bytes.byte()?),
         };
         if count == 0 {
-            out.extend_from_slice(&self.literals);
-            return Ok(());
+            return out.extend(&self.literals);
         }
         let modes = bytes.byte()?;
         let [lengths, offsets, matches] = &mut self.tables;
@@ -475,18 +530,24 @@ impl Frame {
             if bits.left < 0 {
                 return Err(Failure::Malformed);
             }
-            out.extend_from_slice(literals.take(literal_len)?);
+            out.extend(literals.take(literal_len)?)?;
             let offset = next_offset(&mut self.offsets, offset, literal_len)?;
             if offset > out.len() - self.start || out.len() - block_start > MAX_BLOCK {
                 return Err(Failure::Malformed);
             }
-            copy_match(out, offset, match_len);
+            out.copy_match(offset, match_len)?;
         }
         if bits.left != 0 {
             return Err(Failure::Malformed);
         }
-        out.extend_from_slice(literals.0);
-        Ok(())
+        out.extend(literals.0)
+    }
+
+    fn reserve_literals(&mut self, len: usize) -> Result<()> {
+        if len > MAX_BLOCK {
+            return Err(Failure::Malformed);
+        }
+        grow(&mut self.literals, len, len)
     }
 
     fn read_literals(&mut self, bytes: &mut Bytes<'_>) -> Result<()> {
@@ -497,9 +558,7 @@ impl Frame {
         if kind < 2 {
             let (head, shift) = [(1, 3), (2, 4), (1, 3), (3, 4)][form];
             let len = bytes.number(head)? as usize >> shift;
-            if len > MAX_BLOCK {
-                return Err(Failure::Malformed);
-            }
+            self.reserve_literals(len)?;
             if kind == 0 {
                 self.literals.extend_from_slice(bytes.take(len)?);
             } else {
@@ -512,9 +571,7 @@ impl Frame {
         let mask = (1 << width) - 1;
         let len = (sizes & mask) as usize;
         let mut body = Bytes(bytes.take((sizes >> width & mask) as usize)?);
-        if len > MAX_BLOCK {
-            return Err(Failure::Malformed);
-        }
+        self.reserve_literals(len)?;
         if kind == 2 {
             self.huffman = Some(Huffman::read(&mut body)?);
         }
@@ -594,16 +651,4 @@ fn next_offset(last: &mut [usize; 3], value: u64, literal_len: usize) -> Result<
         [offset, first, second]
     };
     Ok(offset)
-}
-
-/// Copies `len` bytes from the distance `offset`. The copy can read bytes
-/// that it wrote.
-fn copy_match(out: &mut Vec<u8>, offset: usize, len: usize) {
-    let mut left = len;
-    while left > 0 {
-        let start = out.len() - offset;
-        let count = left.min(offset);
-        out.extend_from_within(start..start + count);
-        left -= count;
-    }
 }

@@ -1,7 +1,11 @@
+use std::borrow::Cow;
+
 use weavon_plugin_sdk::Failure;
 use weavon_yaml::{Kind, Limits, Node, parse};
 
-use super::{Choices, MAX_CHOICES, MAX_QUESTIONS, Points, Question, Quiz, Section, letter};
+use super::{
+    Choices, MAX_CHOICES, MAX_COPIED_BYTES, MAX_QUESTIONS, Points, Question, Quiz, Section, letter,
+};
 
 type Result<T> = std::result::Result<T, Failure>;
 
@@ -24,22 +28,27 @@ const QUIZ_KEYS: [&str; 8] = [
 const SECTION_KEYS: [&str; 4] = ["title", "choices", "points", "questions"];
 const QUESTION_KEYS: [&str; 5] = ["question", "choices", "answer", "points", "explanation"];
 
-#[derive(Clone)]
-struct Defaults {
-    choices: Option<Vec<String>>,
+struct Defaults<'a> {
+    choices: Option<Cow<'a, [String]>>,
     points: Points,
 }
 
-impl Defaults {
-    fn read(node: &Node, outer: &Defaults) -> Result<Defaults> {
+impl Defaults<'_> {
+    fn read<'a>(node: &Node, outer: &'a Defaults<'_>) -> Result<Defaults<'a>> {
         Ok(Defaults {
             choices: match node.get("choices") {
-                Some(node) => Some(choices(node)?),
-                None => outer.choices.clone(),
+                Some(node) => Some(choices(node)?.into()),
+                None => outer.choices.as_deref().map(Cow::Borrowed),
             },
             points: node.get("points").map_or(Ok(outer.points), points)?,
         })
     }
+}
+
+/// The questions and the bytes of copied choices that a quiz can still have.
+struct Budget {
+    questions: usize,
+    copied_bytes: usize,
 }
 
 pub(super) fn quiz(text: &str) -> Result<Quiz> {
@@ -53,11 +62,15 @@ pub(super) fn quiz(text: &str) -> Result<Quiz> {
         points: Points::ONE,
     };
     let defaults = Defaults::read(&node, &defaults)?;
+    let mut budget = Budget {
+        questions: MAX_QUESTIONS,
+        copied_bytes: MAX_COPIED_BYTES,
+    };
     let mut sections = Vec::new();
     if let Some(node) = node.get("questions") {
         sections.push(Section {
             title: None,
-            questions: questions(node, &defaults)?,
+            questions: questions(node, &defaults, &mut budget)?,
         });
     }
     for node in node.get("sections").map_or(Ok(&[][..]), sequence)? {
@@ -65,10 +78,17 @@ pub(super) fn quiz(text: &str) -> Result<Quiz> {
         let defaults = Defaults::read(node, &defaults)?;
         sections.push(Section {
             title: optional_text(node, "title")?,
-            questions: questions(node.get("questions").ok_or(Failure::Malformed)?, &defaults)?,
+            questions: questions(
+                node.get("questions").ok_or(Failure::Malformed)?,
+                &defaults,
+                &mut budget,
+            )?,
         });
     }
-    let quiz = Quiz {
+    if budget.questions == MAX_QUESTIONS {
+        return Err(Failure::Malformed);
+    }
+    Ok(Quiz {
         title: optional_text(&node, "title")?,
         instructions: optional_text(&node, "instructions")?,
         student: match node.get("student") {
@@ -81,12 +101,7 @@ pub(super) fn quiz(text: &str) -> Result<Quiz> {
             Some("false") => false,
             Some(_) => return Err(Failure::Malformed),
         },
-    };
-    match quiz.questions().count() {
-        0 => Err(Failure::Malformed),
-        1..=MAX_QUESTIONS => Ok(quiz),
-        _ => Err(Failure::Limit),
-    }
+    })
 }
 
 fn has_only(node: &Node, keys: &[&str]) -> Result<()> {
@@ -153,22 +168,34 @@ fn points(node: &Node) -> Result<Points> {
     Ok(Points(hundredths))
 }
 
-fn questions(node: &Node, defaults: &Defaults) -> Result<Vec<Question>> {
+fn questions(node: &Node, defaults: &Defaults<'_>, budget: &mut Budget) -> Result<Vec<Question>> {
     let nodes = sequence(node)?;
-    nodes.iter().map(|node| question(node, defaults)).collect()
+    budget.questions = budget
+        .questions
+        .checked_sub(nodes.len())
+        .ok_or(Failure::Limit)?;
+    let questions = nodes.iter().map(|node| question(node, defaults, budget));
+    questions.collect()
 }
 
-fn question(node: &Node, defaults: &Defaults) -> Result<Question> {
+fn question(node: &Node, defaults: &Defaults<'_>, budget: &mut Budget) -> Result<Question> {
     has_only(node, &QUESTION_KEYS)?;
     let Defaults { choices, points } = Defaults::read(node, defaults)?;
     let choices = choices.ok_or(Failure::Malformed)?;
+    if let Cow::Borrowed(choices) = choices {
+        let bytes = choices.iter().map(String::len).sum();
+        budget.copied_bytes = budget
+            .copied_bytes
+            .checked_sub(bytes)
+            .ok_or(Failure::Limit)?;
+    }
     Ok(Question {
         text: optional_text(node, "question")?,
         answer: node
             .get("answer")
             .map(|node| answer(node, &choices))
             .transpose()?,
-        choices,
+        choices: choices.into_owned(),
         points,
         explanation: optional_text(node, "explanation")?,
     })

@@ -11,7 +11,7 @@ cargo build --manifest-path plugins/packs/Cargo.toml --target wasm32-unknown-unk
 cargo test --manifest-path plugins/packs/Cargo.toml -p weavon-plugin-study
 ```
 
-The module is `plugins/packs/target/wasm32-unknown-unknown/release/study.wasm`. The tests in `tests/wasm.rs` build the release module and run it in `weavon_wasm_filter` with `PluginLimits::restricted()`. The tests in `src/tests.rs` run the plugin on the host. `tests/fixtures/make_packages.py` writes the test packages with the `sqlite3` module of Python and the `zstd` program.
+The module is `plugins/packs/target/wasm32-unknown-unknown/release/study.wasm`. The tests in `tests/wasm.rs` build the release module and run it in `weavon_wasm_filter` with `PluginLimits::restricted()`. The damaged files also run with `PluginLimits::default()`. The tests in `src/tests.rs` run the plugin on the host. `tests/fixtures/make_packages.py` writes the test packages with the `sqlite3` module of Python and the `zstd` program.
 
 The fuzz target `study_read` runs with `scripts/fuzz.sh plugins/packs/study study_read`. This command writes its seeds.
 
@@ -132,17 +132,19 @@ An input that passes a cap ends with the failure `Limit`.
 | --- | --- |
 | Entries of a package | `MAX_ENTRIES` in `src/lib.rs` |
 | The collection, before and after decompression | `MAX_COLLECTION_BYTES` in `src/lib.rs` |
+| Compression ratio of the collection | `ratio` of `LIMITS` in `src/anki/mod.rs` |
 | Notes of a collection. The cap of the cards is 8 times this number. | `MAX_NOTES` in `src/lib.rs` |
 | Inlines and blocks of one field | `MAX_NODES` in `weavon-plugin-kit/src/markup.rs` |
 | Size of a quiz file | `MAX_QUIZ_BYTES` in `src/quiz/mod.rs` |
 | Questions of a quiz | `MAX_QUESTIONS` in `src/quiz/mod.rs` |
 | Choices of a question | `MAX_CHOICES` in `src/quiz/mod.rs` |
+| Choices that questions take from the quiz or from their section. They count for each question. | `MAX_COPIED_BYTES` in `src/quiz/mod.rs` |
 
 The content of an HTML element in more elements than `MAX_DEPTH` in `src/anki/field.rs` belongs to the element around it.
 
 ## Fuel
 
-The host stops a plugin that uses more fuel than its limit, and the result is `PluginError::OutOfFuel`.
+The host stops a plugin that uses more fuel than its limit, and the result is `PluginError::OutOfFuel`. A collection that needs more memory than the limit of the host ends with `Limit` when the plugin decompresses it.
 
 | Content | Fuel | Restricted limit, 25 million | Default limit, 50 million |
 | --- | --- | --- | --- |

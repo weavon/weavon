@@ -49,5 +49,17 @@ pub fn run(input: &Input, output: &mut Output) -> Result<(), Failure> {
     quiz::write(input, output)
 }
 
+/// Makes place for `len` more bytes. The memory doubles, so that many small
+/// calls copy the bytes only a few times, but it does not pass `expected`.
+fn grow(bytes: &mut Vec<u8>, len: usize, expected: usize) -> Result<(), Failure> {
+    const SMALLEST: usize = 64 << 10;
+    if bytes.capacity() - bytes.len() >= len {
+        return Ok(());
+    }
+    let left = expected.saturating_sub(bytes.len());
+    let len = len.max(left.min(bytes.len().max(SMALLEST)));
+    bytes.try_reserve_exact(len).map_err(|_| Failure::Limit)
+}
+
 #[cfg(test)]
 mod tests;

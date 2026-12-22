@@ -5,7 +5,7 @@ mod collection;
 pub(crate) mod field;
 mod page;
 
-use weavon_plugin_kit::zip::{Archive, Limits};
+use weavon_plugin_kit::zip::{Archive, Limits, RATIO_MIN_BYTES};
 use weavon_plugin_sdk::{Failure, Input, Output};
 
 use crate::sqlite::Database;
@@ -39,7 +39,9 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
     let mut bytes = archive.read(entry, LIMITS.entry_bytes)?;
     drop(archive);
     if is_zstd {
-        bytes = zstd::decompress(&bytes, MAX_COLLECTION_BYTES)?;
+        let cap = input.len().saturating_mul(LIMITS.ratio);
+        let cap = cap.clamp(RATIO_MIN_BYTES, LIMITS.entry_bytes);
+        bytes = zstd::decompress(&bytes, cap as usize)?;
     }
     let collection = Collection::read(&Database::open(&bytes)?)?;
     drop(bytes);

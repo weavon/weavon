@@ -22,6 +22,10 @@ pub const MAX_QUESTIONS: usize = 2_000;
 /// The largest number of choices of one question. Each choice has a letter.
 pub const MAX_CHOICES: usize = 26;
 
+/// The largest sum in bytes of the choices that questions take from the quiz
+/// or from their section. The choices count for each question.
+pub const MAX_COPIED_BYTES: usize = 256 << 10;
+
 /// A quiz.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Quiz {
