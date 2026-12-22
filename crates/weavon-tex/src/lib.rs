@@ -52,6 +52,8 @@ mod primitives;
 mod scaled;
 mod scan;
 mod store;
+#[cfg(test)]
+mod termination;
 mod text;
 mod token;
 
