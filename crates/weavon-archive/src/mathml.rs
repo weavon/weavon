@@ -48,11 +48,19 @@ pub fn mathml_content_to_tex(el: &XmlElement, max_depth: usize) -> Option<String
 
 /// Returns the child that `maction` shows, or `None` when it has no child at
 /// the position of its `selection` attribute. A position that is no positive
-/// integer is the first one.
+/// integer is the first one. A position wraps at 64 bits, as in Pandoc.
 pub fn action_child(el: &XmlElement) -> Option<&XmlElement> {
     let selection = el.attr_local("selection").unwrap_or_default().trim();
-    let selection = selection.parse::<usize>().unwrap_or_default().max(1);
-    el.elements().nth(selection - 1)
+    let mut position = 0i64;
+    if selection.bytes().all(|byte| byte.is_ascii_digit()) {
+        for digit in selection.bytes() {
+            position = position
+                .wrapping_mul(10)
+                .wrapping_add(i64::from(digit - b'0'));
+        }
+    }
+    let index = position.wrapping_sub(1).max(0);
+    el.elements().nth(usize::try_from(index).ok()?)
 }
 
 fn only_row(el: &XmlElement) -> Option<&XmlElement> {
