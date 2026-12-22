@@ -35,6 +35,14 @@ mod unit_bash_8;
 mod unit_c_1;
 #[path = "clean_languages/unit_c_2.rs"]
 mod unit_c_2;
+#[path = "clean_languages/unit_c_family_1.rs"]
+mod unit_c_family_1;
+#[path = "clean_languages/unit_c_family_2.rs"]
+mod unit_c_family_2;
+#[path = "clean_languages/unit_c_family_3.rs"]
+mod unit_c_family_3;
+#[path = "clean_languages/unit_css.rs"]
+mod unit_css;
 #[path = "clean_languages/unit_d_1.rs"]
 mod unit_d_1;
 #[path = "clean_languages/unit_d_2.rs"]
@@ -47,6 +55,8 @@ mod unit_fg_1;
 mod unit_fg_2;
 #[path = "clean_languages/unit_lua.rs"]
 mod unit_lua;
+#[path = "clean_languages/unit_python.rs"]
+mod unit_python;
 #[path = "clean_languages/unit_yaml_1.rs"]
 mod unit_yaml_1;
 #[path = "clean_languages/unit_yaml_2.rs"]
@@ -262,7 +272,16 @@ fn probe_inputs() {
 #[test]
 fn the_corpus_languages_give_the_exact_tokens_of_the_oracle() {
     assert_cases(
-        &[unit_lua::CASES, unit_yaml_1::CASES, unit_yaml_2::CASES],
+        &[
+            unit_lua::CASES,
+            unit_yaml_1::CASES,
+            unit_yaml_2::CASES,
+            unit_c_family_1::CASES,
+            unit_c_family_2::CASES,
+            unit_c_family_3::CASES,
+            unit_css::CASES,
+            unit_python::CASES,
+        ],
         Comparison::Exact,
     );
 }

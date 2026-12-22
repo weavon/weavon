@@ -4,8 +4,11 @@
 //! `C++` (with the Qt words) and `ISO C++` (without them); both include
 //! `GCCExtensions`, the words of the GNU compilers.
 
-use super::c::{CONTROL_FLOW, ESCAPE, FORMAT, OPERATORS, code, define, suffixes};
-use super::{Lang, M, Switch::*};
+use super::c::{
+    CONTROL_FLOW, DEFINE, FORMAT, HEADER, OPERATORS, attribute, code, directive_comments,
+    shared_contexts, string, suffix_end,
+};
+use super::{Ctx, Lang, M, Switch::*, opts};
 use crate::syntax::Syntax;
 use crate::token::TokenType::*;
 
@@ -19,7 +22,8 @@ pub(crate) fn iso_cpp() -> Syntax {
     family(Lang::new(super::ISO_CPP), false)
 }
 
-/// The words of the GNU compilers. `__attribute__((...))` is one token.
+/// The words of the GNU compilers. An attribute is one token to `))` that
+/// does not close a single parenthesis.
 #[cold]
 pub(crate) fn gcc_extensions() -> Syntax {
     Lang::new(super::GCC)
@@ -28,26 +32,25 @@ pub(crate) fn gcc_extensions() -> Syntax {
         .list("gcc types", GCC_TYPES)
         .list("gcc macros", GCC_MACROS)
         .context("Normal", Normal, |c| {
-            c.rule(M::Re(r"__attribute__\s*\(\("), Extension, Push("Attribute"))
-                .rule(M::Re(r"\b__builtin_\w+"), Function, Stay)
+            c.include("Words").rule(M::Re(r"\w+"), Normal, Stay)
+        })
+        .context("Words", Normal, |c| {
+            c.rule(M::Re(r"__attribute__\b"), Extension, Push("Attribute"))
+                .rule(M::Re(r"__builtin_\w*"), Function, Stay)
                 .rule(M::Kw("gcc extensions"), Extension, Stay)
                 .rule(M::Kw("gcc functions"), Function, Stay)
                 .rule(M::Kw("gcc types"), DataType, Stay)
                 .rule(M::Kw("gcc macros"), Other, Stay)
         })
         .context("Attribute", Extension, |c| {
-            c.rule(M::Str("))"), Extension, Pop(1)).rule(
-                M::Char('('),
-                Extension,
-                Push("Parentheses"),
-            )
+            c.rule(M::Str("))"), Extension, Pop(1))
+                .rule(M::Str("(("), Extension, Stay)
+                .rule(M::Char('('), Extension, Push("Parentheses"))
+                .line_end(Pop(1))
         })
         .context("Parentheses", Extension, |c| {
-            c.rule(M::Char(')'), Extension, Pop(1)).rule(
-                M::Char('('),
-                Extension,
-                Push("Parentheses"),
-            )
+            c.rule(M::Char(')'), Extension, Pop(1))
+                .rule(M::Re(r#""[^"]*"?"#), String, Stay)
         })
         .build()
 }
@@ -56,6 +59,7 @@ pub(crate) fn gcc_extensions() -> Syntax {
 #[cold]
 fn family(lang: Lang, qt: bool) -> Syntax {
     let lang = lang
+        .additional_delims("\"#")
         .list("attributes", ATTRIBUTES)
         .list("control flow", CONTROL_FLOW)
         .list("cpp control flow", CPP_CONTROL_FLOW)
@@ -64,73 +68,151 @@ fn family(lang: Lang, qt: bool) -> Syntax {
         .list("types", TYPES)
         .list("qt", if qt { QT_WORDS } else { &[] })
         .list("qt functions", if qt { QT_FUNCTIONS } else { &[] })
-        .context("Normal", Normal, |c| {
-            c.rule(
-                M::Re(r#"(?:u8|[uUL])?R"([^(\s]{0,16})\("#),
-                String,
-                Push("Raw String"),
+        .context("Normal", Normal, |c| directives(c).include("Code"))
+        .context("Code", Normal, |c| {
+            code(
+                c.rule(
+                    M::Re(r#"(?:u8|[uUL])?R"([^(\s]{0,16})\("#),
+                    String,
+                    Push("Raw String"),
+                )
+                .rule(
+                    M::Re(r#"(?:u8|[uUL])?"(?=(?:[^"\\]|\\.)*"(?:sv?\b|_))"#),
+                    String,
+                    Push("Suffixed String"),
+                )
+                .rule(M::Re("0'[0-7](?:'?[0-7])*"), BaseN, Push("Int Suffix")),
             )
             .rule(M::Str("[["), Operator, Push("Attribute"))
             .rule(M::Re(r"std::"), BuiltIn, Stay)
-            .rule(M::Re(r"[0-9]+'[0-9']*"), DecVal, Stay)
-            .include("Code")
-        })
-        .context("Code", Normal, |c| {
-            code(c)
-                .include("##GCCExtensions")
-                .rule(M::Kw("qt"), Extension, Stay)
-                .rule(M::Kw("qt functions"), Function, Stay)
-                .rule(M::Kw("control flow"), ControlFlow, Stay)
-                .rule(M::Kw("cpp control flow"), ControlFlow, Stay)
-                .rule(M::Kw("keywords"), Keyword, Stay)
-                .rule(M::Kw("types"), DataType, Stay)
-                .rule(M::Kw("attributes"), Attribute, Stay)
-                .rule(M::Kw("macros"), Other, Stay)
-                .rule(M::Re(r"[A-Za-z_]\w*"), Normal, Stay)
-                .rule(M::AnyOf(OPERATORS), Operator, Stay)
-        })
-        .context("Attribute", Attribute, |c| {
-            c.rule(M::Str("]]"), Operator, Pop(1))
-                .rule(M::AnyOf("(),:"), Operator, Stay)
+            .include("Words##GCCExtensions")
+            .rule(M::Kw("qt"), Extension, Stay)
+            .rule(M::Kw("qt functions"), Function, Stay)
+            .rule(M::Kw("control flow"), ControlFlow, Stay)
+            .rule(M::Kw("cpp control flow"), ControlFlow, Stay)
+            .rule(M::Kw("keywords"), Keyword, Stay)
+            .rule(M::Kw("types"), DataType, Stay)
+            .rule(M::Kw("attributes"), Attribute, Stay)
+            .rule(M::Kw("macros"), Other, Stay)
+            .rule(M::Re(r"[A-Za-z]\w*_t(?:ype)?\b"), DataType, Stay)
+            .rule(
+                M::Re(r"(?:[gms]_\w*|[a-z](?:\w*[^\W_])?_)(?!\w)"),
+                Variable,
+                Stay,
+            )
+            .rule(M::Re(r"[A-Za-z_]\w*"), Normal, Stay)
+            .rule(M::AnyOf(OPERATORS), Operator, Stay)
+            .rule(M::AnyOf("$@`"), Error, Stay)
+            .rule(M::Re("#.*"), Error, Stay)
         })
         .context("Raw String", VerbatimString, |c| {
-            c.rule_with(M::Str(")%1\""), String, Pop(1), super::opts().dynamic())
+            c.rule_with(M::Str(")%1\""), String, Pop(1), opts().dynamic())
+                .rule(M::Re(FORMAT), SpecialChar, Stay)
+                .rule(M::Re(FIELD), SpecialChar, Stay)
+        })
+        .context("Attribute", Attribute, |c| {
+            attribute(c)
+                .rule(M::Str("//"), Comment, Push("Line Comment"))
+                .rule(M::Str("/*"), Comment, Push("Block Comment"))
+                .rule(M::Char('"'), String, Push("Suffixed String"))
+                .rule(M::Re(r"[A-Z][A-Z0-9_]{2,}\b"), Normal, Stay)
+                .rule(M::Re(r"using\b"), Keyword, Stay)
+                .rule(M::Re(r"\w+"), Attribute, Stay)
+                .rule(M::AnyOf("!#%&()*+,-./:<=>?[]^{|}~"), Operator, Stay)
+        })
+        .context("Suffixed String", String, |c| {
+            string(
+                c.rule(M::Char('"'), String, PopPush(1, "String Suffix"))
+                    .rule(M::Re(FIELD), SpecialChar, Stay),
+            )
+        })
+        .context("String Suffix", BuiltIn, |c| {
+            c.rule(M::Re(r"sv?\b"), BuiltIn, Pop(1))
+                .rule(M::Re(r"_\w*"), Operator, Pop(1))
+                .fallthrough(Pop(1))
         })
         .context("Include", Preprocessor, |c| {
-            c.rule(M::Re(r#"<[^>]*>?|"[^"]*"?"#), Import, Stay)
+            directive_comments(c.rule(M::Re(HEADER), Import, PopPush(1, "Directive End")))
+        })
+        // Text after a complete directive is an error.
+        .context("Directive End", Preprocessor, |c| {
+            directive_comments(c.rule(M::Spaces, Preprocessor, Stay))
+                .fallthrough(PopPush(1, "Unknown Directive"))
+        })
+        .context("Embed", Preprocessor, |c| {
+            directive_comments(c.rule(M::Re(HEADER), Import, Stay))
+        })
+        .context("Define", Preprocessor, |c| {
+            c.rule(M::LineContinue('\\'), Operator, Stay)
+                .rule(M::Spaces, Preprocessor, Stay)
+                .rule(M::Re("##?"), Operator, Stay)
+                .include("Code")
+                .rule(M::Char('\\'), Error, Stay)
                 .line_end(Pop(1))
         })
-        .context("Define", Preprocessor, define)
-        .context("Preprocessor", Preprocessor, |c| {
-            c.rule(M::LineContinue('\\'), Preprocessor, Stay)
-                .rule(M::Str("/*"), Comment, Push("Block Comment"))
-                .rule(M::Str("//"), Comment, Push("Line Comment"))
-                .line_end(Pop(1))
+        .context("Int Suffix", Error, |c| {
+            suffix_end(
+                c.rule(
+                    M::Re(r"(?:[uU](?:ll|LL|[lLzZ])?|(?:ll|LL|[lLzZ])[uU]?)\b"),
+                    BuiltIn,
+                    Stay,
+                )
+                .include("Literal Suffix"),
+            )
         })
-        .context("Unknown Directive", Error, |c| c.line_end(Pop(1)))
+        .context("Float Suffix", Error, |c| {
+            suffix_end(
+                c.include("Literal Suffix")
+                    .rule(M::AnyOf("fFlL"), BuiltIn, Stay),
+            )
+        })
+        .context("Literal Suffix", Error, |c| {
+            c.rule(M::Re(r"(?:h|min|s|ms|us|ns|d|y|i|il|if)\b"), BuiltIn, Stay)
+                .rule(M::Re(r"_\w*"), Operator, Pop(1))
+        });
+    shared_contexts(lang)
         .context("Line Comment", Comment, |c| {
             c.rule(M::Spaces, Comment, Stay)
+                .rule(M::LineContinue('\\'), Error, Stay)
                 .include("##Comments")
                 .line_end(Pop(1))
-        })
-        .context("Block Comment", Comment, |c| {
-            c.rule(M::Spaces, Comment, Stay)
-                .rule(M::Str("*/"), Comment, Pop(1))
-                .include("##Comments")
         })
         .context("String", String, |c| {
-            c.rule(M::LineContinue('\\'), SpecialChar, Stay)
-                .rule(M::Re(ESCAPE), SpecialChar, Stay)
-                .rule(M::Re(FORMAT), SpecialChar, Stay)
-                .rule(M::Char('"'), String, Pop(1))
-                .line_end(Pop(1))
+            string(c.rule(M::Re(FIELD), SpecialChar, Stay))
         })
-        .context("Char", Char, |c| {
-            c.rule(M::Re(ESCAPE), SpecialChar, Stay)
-                .rule(M::Char('\''), Char, Pop(1))
-                .line_end(Pop(1))
-        });
-    suffixes(lang).build()
+        .build()
+}
+
+/// A replacement field of `std::format`, or a brace pair.
+const FIELD: &str = r#"\{\{|\}\}|\{[0-9]*(?::(?:[^{}%"\\]|\{[0-9]{0,3}\})*)?\}"#;
+
+/// The preprocessor lines of C++. A directive without its argument is an
+/// error.
+#[cold]
+fn directives(c: Ctx) -> Ctx {
+    let line = |c: Ctx, re, context| {
+        c.rule_with(
+            M::Re(re),
+            Preprocessor,
+            Push(context),
+            opts().first_non_space(),
+        )
+    };
+    let c = line(c, r"#\s*include(?:_next)?\b\s*", "Include");
+    let c = line(c, r"#\s*embed\b\s*", "Embed");
+    let c = line(c, DEFINE, "Define");
+    let c = line(c, r"#\s*undef\b(?:\s+[A-Za-z_]\w*)?", "Define");
+    let c = line(c, r"#\s*(?:else|endif)\b", "Directive End");
+    let c = line(
+        c,
+        concat!(
+            r"#\s*(?:(?:if|ifdef|ifndef|elif|elifdef|elifndef)\b(?!\s*$)",
+            r"|(?:line|error|warning|pragma)\b|[0-9])"
+        ),
+        "Preprocessor",
+    )
+    .rule_with(M::Re(r"#(?=\s*$)"), Error, Stay, opts().first_non_space());
+    line(c, r"#\s*", "Unknown Directive")
 }
 
 const ATTRIBUTES: &[&str] = &[
@@ -214,6 +296,9 @@ const MACROS: &[&str] = &[
     "__TIME__",
     "__func__",
     "__has_include",
+    "__unix__",
+    "assert",
+    "linux",
 ];
 
 const TYPES: &[&str] = &[
