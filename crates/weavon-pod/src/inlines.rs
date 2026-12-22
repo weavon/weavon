@@ -3,6 +3,7 @@ use weavon_ast::{Attr, Inline, QuoteType, Target};
 use weavon_core::shared::{auto_identifier, named_entity, stringify};
 use weavon_core::{Error, Extensions, Result};
 
+use crate::trace::InlineTrace;
 use crate::{class, depth_error};
 
 #[derive(Clone, Copy)]
@@ -146,6 +147,7 @@ impl Parts {
 
 struct Frame {
     code: u8,
+    start: usize,
     span: Span,
     parts: Parts,
     label: Option<Parts>,
@@ -156,9 +158,10 @@ struct Frame {
 }
 
 impl Frame {
-    fn new(code: u8, span: Span) -> Self {
+    fn new(code: u8, start: usize, span: Span) -> Self {
         Self {
             code,
+            start,
             span,
             parts: Parts::default(),
             label: None,
@@ -225,10 +228,12 @@ pub(super) fn parse(
     text: &str,
     limit: usize,
     extensions: Extensions,
+    mut trace: Option<InlineTrace<'_>>,
 ) -> std::result::Result<Vec<Inline>, InlineError> {
     let spans = delimiters(text);
     let mut spans = spans.into_iter().peekable();
     let mut frames = vec![Frame::new(
+        0,
         0,
         Span {
             body: 0,
@@ -251,6 +256,9 @@ pub(super) fn parse(
                 return Err(InlineError::UrlSpace(space));
             }
             pos = frame.span.end;
+            if let Some(trace) = &mut trace {
+                trace.close(frame.code, (frame.start, pos));
+            }
             let output = build(frame, extensions).map_err(InlineError::Parse)?;
             parent.output().append(output);
             continue;
@@ -284,7 +292,10 @@ pub(super) fn parse(
                     span.close = span.body + start.trim_end_matches([' ', '\t']).len();
                 }
             }
-            let mut child = Frame::new(code, span);
+            let mut child = Frame::new(code, start, span);
+            if let Some(trace) = &mut trace {
+                trace.open();
+            }
             if code == b'L' && span.body == pos + 2 {
                 child.target_start = Some(span.body);
             }

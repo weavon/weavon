@@ -7,11 +7,15 @@ use weavon_ast::slicing::EditExt as _;
 use weavon_core::shared::IntoText as _;
 
 mod inlines;
+#[cfg(test)]
+mod tests;
+mod trace;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use weavon_ast::slicing::SliceExt as _;
 
+use weavon_ast::source::NodeKind;
 use weavon_ast::walk::{query_blocks, walk_inlines_mut};
 use weavon_ast::{Attr, Block, Format, Inline, ListAttributes, Pandoc};
 use weavon_core::shared::{
@@ -20,6 +24,8 @@ use weavon_core::shared::{
 use weavon_core::{
     Context, Error, Extensions, FormatId, Reader, ReaderOptions, Result, Sources, Writer,
 };
+
+use trace::{Place, Trace};
 
 const HORIZONTAL_SPACE: [char; 2] = [' ', '\t'];
 const POD_SPACE: [char; 3] = [' ', '\t', '\n'];
@@ -38,6 +44,7 @@ fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Re
     let mut remaining = context.limits.max_input_size;
     let mut input = String::new();
     let mut names = Vec::new();
+    let mut trace = context.span_recorder().map(Trace::new);
     for source in &sources.0 {
         let size = source.text.len() as u64 + u64::from(!source.text.ends_with('\n')) + 1;
         remaining = remaining.checked_sub(size).ok_or_else(|| {
@@ -46,8 +53,15 @@ fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Re
             ))
         })?;
         names.push((input.len(), source.name.as_str()));
-        let text = source.text.strip_prefix('\u{feff}').unwrap_or(&source.text);
-        input.extend(text.chars().filter(|&ch| ch != '\r'));
+        for (index, ch) in source.text.char_indices() {
+            if ch == '\r' || (index == 0 && ch == '\u{feff}') {
+                if let Some(trace) = &mut trace {
+                    trace.removed(input.len(), ch.len_utf8());
+                }
+            } else {
+                input.push(ch);
+            }
+        }
         if !input.ends_with('\n') {
             input.push('\n');
         }
@@ -59,13 +73,15 @@ fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Re
         lines: input.lines().collect(),
         pos: 0,
         active: false,
-        frames: vec![Frame::new(Region::Document)],
+        frames: vec![Frame::new(Region::Document, 0)],
         limit: context.limits.max_nesting_depth,
         extensions: options.extensions,
         heading_ids: context.compat_mode().is_native().then(IdentifierSet::new),
+        trace,
     };
-    let mut blocks = parser.parse()?;
+    let (mut blocks, trace) = parser.parse()?;
     resolve_section_links(&mut blocks, context.compat_mode().is_native());
+    context.store_spans(trace.map(|trace| trace.recorder), &blocks);
     Ok(Pandoc {
         blocks,
         ..Pandoc::default()
@@ -120,6 +136,8 @@ struct Item {
     term: Vec<Inline>,
     marker: Marker,
     blocks: Vec<Block>,
+    place: Place,
+    term_place: Place,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -133,14 +151,16 @@ enum Marker {
 
 struct Frame<'a> {
     region: Region<'a>,
+    start: usize,
     blocks: Vec<Block>,
     items: Vec<Item>,
 }
 
 impl<'a> Frame<'a> {
-    fn new(region: Region<'a>) -> Self {
+    fn new(region: Region<'a>, start: usize) -> Self {
         Self {
             region,
+            start,
             blocks: Vec::new(),
             items: Vec::new(),
         }
@@ -210,10 +230,11 @@ struct Parser<'a> {
     limit: usize,
     extensions: Extensions,
     heading_ids: Option<IdentifierSet>,
+    trace: Option<Trace>,
 }
 
 impl<'a> Parser<'a> {
-    fn parse(mut self) -> Result<Vec<Block>> {
+    fn parse(mut self) -> Result<(Vec<Block>, Option<Trace>)> {
         while let Some(&line) = self.lines.get(self.pos) {
             let initial = line.strip_prefix('=').and_then(|tail| tail.chars().next());
             if initial.is_some_and(|ch| ch.is_ascii_alphabetic()) {
@@ -224,47 +245,89 @@ impl<'a> Parser<'a> {
             } else if !self.active || blank(line) {
                 self.pos += 1;
             } else if line.starts_with([' ', '\t']) {
-                let block = self.verbatim();
-                self.block(block);
+                let start = self.start(self.pos);
+                let (block, end) = self.verbatim();
+                self.block(block, (start, end));
             } else {
                 let start = self.pos;
                 let text = self.paragraph();
-                let mut parts = self.inline(text.trim_end_matches(POD_SPACE), false, start, 0)?;
+                let text = text.trim_end_matches(POD_SPACE);
+                let place = self.place(start, text.len());
+                let mut parts = self.inline(text, false, start, 0)?;
                 if matches!(parts.last(), Some(Inline::Space)) {
                     parts.pop();
                 }
                 if matches!(parts.first(), Some(Inline::Space)) {
                     parts.remove(0);
                 }
-                self.block(Block::Para(parts));
+                self.block(Block::Para(parts), place);
             }
         }
         if self.frames.len() > 1 {
             return Err(self.diagnostic(self.pos, 0, "end of input", Some("Pod paragraph")));
         }
-        Ok(self
+        let blocks = self
             .frames
             .pop()
-            .map_or_else(Vec::new, |frame| frame.blocks))
+            .map_or_else(Vec::new, |frame| frame.blocks);
+        Ok((blocks, self.trace))
     }
 
-    fn block(&mut self, block: Block) {
+    fn block(&mut self, block: Block, place: Place) {
+        if let Some(trace) = &mut self.trace {
+            trace.record(NodeKind::of_block(&block), place);
+        }
+        self.push(block, place);
+    }
+
+    fn push(&mut self, block: Block, place: Place) {
         if let Some(frame) = self.frames.last_mut() {
+            if let Some(item) = frame.items.last_mut() {
+                item.place.1 = place.1;
+                if item.marker == Marker::Empty && item.blocks.is_empty() {
+                    // An item without a marker can take its first paragraph as the term.
+                    item.term_place = item.place;
+                }
+            }
             frame.blocks().push(block);
         }
     }
 
-    fn enter(&mut self, region: Region<'a>) -> Result<()> {
+    /// The offset of a line in the input.
+    fn start(&self, row: usize) -> usize {
+        self.lines.get(row).map_or(self.input.len(), |line| {
+            line.as_ptr().addr() - self.input.as_ptr().addr()
+        })
+    }
+
+    /// The first `length` bytes from the start of a line.
+    fn place(&self, row: usize, length: usize) -> Place {
+        let start = self.start(row);
+        (start, start + length)
+    }
+
+    fn enter(&mut self, region: Region<'a>, start: usize) -> Result<()> {
         if self.frames.len() > self.limit {
             return Err(depth_error());
         }
-        self.frames.push(Frame::new(region));
+        self.frames.push(Frame::new(region, start));
         Ok(())
     }
 
-    fn leave(&mut self) {
+    /// Closes the last frame at the command line `line`.
+    fn leave(&mut self, row: usize, line: &str) {
         if let Some(frame) = self.frames.pop() {
-            self.block(frame.into_block());
+            let place = (frame.start, self.start(row) + line.trim_end().len());
+            let items: Vec<_> = frame
+                .items
+                .iter()
+                .map(|item| (item.place, item.term_place))
+                .collect();
+            let block = frame.into_block();
+            if let Some(trace) = &mut self.trace {
+                trace.record_list(&block, place, &items);
+            }
+            self.push(block, place);
         }
     }
 
@@ -279,28 +342,31 @@ impl<'a> Parser<'a> {
             .join("\n")
     }
 
-    fn verbatim(&mut self) -> Block {
+    /// Reads a verbatim block. Also returns the offset of its end.
+    fn verbatim(&mut self) -> (Block, usize) {
         let mut text = String::new();
-        loop {
+        let end = loop {
             while let Some(&line) = self.lines.get(self.pos).filter(|line| !blank(line)) {
                 text.push_str(line);
                 text.push('\n');
                 self.pos += 1;
             }
             let start = self.pos;
+            let end = self.start(start) - 1;
             self.skip_blank();
             if !self
                 .lines
                 .get(self.pos)
                 .is_some_and(|line| line.starts_with([' ', '\t']))
             {
-                break;
+                break end;
             }
             for _ in start..self.pos {
                 text.push('\n');
             }
-        }
-        Block::code_block(Attr::default(), weavon_core::shared::text_owned(text))
+        };
+        let block = Block::code_block(Attr::default(), weavon_core::shared::text_owned(text));
+        (block, end)
     }
 
     fn skip_blank(&mut self) {
@@ -319,6 +385,7 @@ impl<'a> Parser<'a> {
                 self.paragraph();
             },
             "head1" | "head2" | "head3" | "head4" | "head5" | "head6" => {
+                let first = self.pos;
                 let level = i64::from(command.as_bytes().get(4).copied().unwrap_or(0) - b'0');
                 let tail = tail.trim_start_matches(HORIZONTAL_SPACE);
                 let (text, row, offset, leading_space) = if tail.is_empty() {
@@ -340,7 +407,14 @@ impl<'a> Parser<'a> {
                         false,
                     )
                 };
-                let mut parts = self.inline(text.trim_end_matches('\n'), false, row, offset)?;
+                let text = text.trim_end_matches('\n');
+                let place = if text.is_empty() {
+                    self.place(first, line.trim_end().len())
+                } else {
+                    let end = self.start(row) + offset + text.trim_end().len();
+                    (self.start(first), end)
+                };
+                let mut parts = self.inline(text, false, row, offset)?;
                 if (leading_space || text.is_empty())
                     && !matches!(parts.first(), Some(Inline::Space))
                 {
@@ -353,11 +427,12 @@ impl<'a> Parser<'a> {
                         attr.id = ids.unique(&id);
                     }
                 }
-                self.block(Block::header(level, attr, parts));
+                self.block(Block::header(level, attr, parts), place);
             },
             "over" => {
+                let start = self.start(self.pos);
                 self.end_command_line()?;
-                self.enter(Region::List)?;
+                self.enter(Region::List, start)?;
             },
             "item" => self.item(line, tail)?,
             "back" => {
@@ -367,8 +442,9 @@ impl<'a> Parser<'a> {
                 ) {
                     return Err(self.diagnostic(self.pos, 5, "\"back\"", Some("Pod paragraph")));
                 }
+                let row = self.pos;
                 self.end_command_line()?;
-                self.leave();
+                self.leave(row, line);
             },
             "begin" => self.begin(line, tail)?,
             "for" => self.for_block(line, tail)?,
@@ -379,8 +455,9 @@ impl<'a> Parser<'a> {
                 }) = self.frames.last()
                 {
                     self.check_end_format(line, tail, format)?;
+                    let row = self.pos;
                     self.end_command_line()?;
-                    self.leave();
+                    self.leave(row, line);
                 } else {
                     return Err(self.diagnostic(self.pos, 4, "\"end\"", Some("Pod paragraph")));
                 }
@@ -425,11 +502,14 @@ impl<'a> Parser<'a> {
             _ => Marker::Term,
         };
         let term = self.inline(raw, true, start, offset)?;
+        let place = self.place(start, offset + raw.len());
         if let Some(frame) = self.frames.last_mut() {
             frame.items.push(Item {
                 term,
                 marker,
                 blocks: Vec::new(),
+                place,
+                term_place: (place.0 + offset, place.1),
             });
         }
         Ok(())
@@ -437,10 +517,11 @@ impl<'a> Parser<'a> {
 
     fn begin(&mut self, line: &str, tail: &'a str) -> Result<()> {
         let format = self.read_format(line, tail)?;
+        let first = self.start(self.pos);
         self.end_command_line()?;
         self.skip_blank();
         if format.starts_with(':') {
-            return self.enter(Region::Div(format));
+            return self.enter(Region::Div(format), first);
         }
         let start = self.pos;
         while let Some(&line) = self.lines.get(self.pos) {
@@ -457,11 +538,10 @@ impl<'a> Parser<'a> {
                 if start < self.pos {
                     raw.push('\n');
                 }
+                let end = self.start(self.pos) + line.trim_end().len();
                 self.end_command_line()?;
-                self.block(Block::raw_block(
-                    Format::new(format),
-                    weavon_core::shared::text_owned(raw),
-                ));
+                let raw = weavon_core::shared::text_owned(raw);
+                self.block(Block::raw_block(Format::new(format), raw), (first, end));
                 return Ok(());
             }
             self.pos += 1;
@@ -475,6 +555,7 @@ impl<'a> Parser<'a> {
         let column = line.len() - tail.trim_start_matches(HORIZONTAL_SPACE).len() + format.len();
         let paragraph = self.paragraph();
         let raw = weavon_core::shared::str_from(&paragraph, column);
+        let place = self.place(start, paragraph.trim_end().len());
         if let Some(name) = format.strip_prefix(':') {
             let text = raw.trim_start_matches(POD_SPACE);
             let offset = paragraph.len() - text.len();
@@ -486,12 +567,13 @@ impl<'a> Parser<'a> {
                 return Err(depth_error());
             }
             let parts = self.inline(text, true, start, offset)?;
-            self.block(Block::div(class(name), vec![Block::Para(parts)]));
+            if let Some(trace) = &mut self.trace {
+                trace.record(NodeKind::Para, (place.0 + offset, place.1));
+            }
+            self.block(Block::div(class(name), vec![Block::Para(parts)]), place);
         } else {
-            self.block(Block::raw_block(
-                Format::new(format),
-                weavon_core::shared::text_owned(weavon_ast::join_text!(raw, "\n")),
-            ));
+            let raw = weavon_core::shared::text_owned(weavon_ast::join_text!(raw, "\n"));
+            self.block(Block::raw_block(Format::new(format), raw), place);
         }
         Ok(())
     }
@@ -524,7 +606,7 @@ impl<'a> Parser<'a> {
     }
 
     fn inline(
-        &self,
+        &mut self,
         text: &str,
         extra_depth: bool,
         row: usize,
@@ -533,7 +615,9 @@ impl<'a> Parser<'a> {
         let limit = self
             .limit
             .saturating_sub(self.frames.len() - 1 + usize::from(extra_depth));
-        inlines::parse(text, limit, self.extensions).map_err(|error| match error {
+        let start = self.start(row) + offset;
+        let trace = self.trace.as_mut().map(|trace| trace.inlines(start));
+        inlines::parse(text, limit, self.extensions, trace).map_err(|error| match error {
             inlines::InlineError::Unclosed => {
                 self.diagnostic(self.pos + 1, 0, "'\\n'", Some("Pod paragraph"))
             }
@@ -649,285 +733,4 @@ fn common_prefix_length(left: &str, right: &str) -> usize {
 
 fn blank(line: &str) -> bool {
     line.bytes().all(|byte| matches!(byte, b' ' | b'\t'))
-}
-
-#[cfg(test)]
-mod tests {
-
-    use super::*;
-
-    fn pod(input: &str, depth: usize) -> Result<Pandoc> {
-        let mut context = Context::pure();
-        context.limits.max_nesting_depth = depth;
-        read(
-            &Sources::from_text(input),
-            &ReaderOptions::default(),
-            &mut context,
-        )
-    }
-
-    #[test]
-    fn native_heading_ids_match_section_links() -> Result<()> {
-        let input = Sources::from_text(
-            "=pod\n\nL<gauge instructions|/Using the C<dial>>\n\n=head1 Using the C<dial>\n\n=head1 Using the C<dial>\n",
-        );
-        let mut context = Context::pure();
-        context.set_compat_mode(weavon_core::CompatMode::Native);
-        let doc = read(&input, &ReaderOptions::default(), &mut context)?;
-        let [
-            Block::Para(inlines),
-            Block::Header(first),
-            Block::Header(second),
-        ] = doc.blocks.as_slice()
-        else {
-            panic!("Expected a link followed by two headings");
-        };
-        assert!(matches!(inlines.as_slice(), [Inline::Link(link)]
-            if link.2.url == "#using-the-dial"));
-        assert_eq!(first.1.id, "using-the-dial");
-        assert_eq!(second.1.id, "using-the-dial-1");
-        Ok(())
-    }
-
-    #[test]
-    fn section_links_find_the_heading_with_the_same_text() -> Result<()> {
-        let input = Sources::from_text(
-            "=pod\n\nL</Setup?> and L<text|/\"Setup!\">\n\n=head1 Setup!\n\n=head1 Setup?\n",
-        );
-        let links = |doc: &Pandoc| -> Vec<(String, usize)> {
-            let Some(Block::Para(inlines)) = doc.blocks.first() else {
-                panic!("Missing the paragraph with the links");
-            };
-            inlines
-                .iter()
-                .filter_map(|inline| match inline {
-                    Inline::Link(link) => Some((link.2.url.to_string(), link.0.attributes.len())),
-                    _ => None,
-                })
-                .collect()
-        };
-        let mut context = Context::pure();
-        context.set_compat_mode(weavon_core::CompatMode::Native);
-        let doc = read(&input, &ReaderOptions::default(), &mut context)?;
-        let [_, Block::Header(first), Block::Header(second)] = doc.blocks.as_slice() else {
-            panic!("Expected a paragraph followed by two headings");
-        };
-        assert_eq!(
-            (first.1.id.as_str(), second.1.id.as_str()),
-            ("setup", "setup-1")
-        );
-        assert_eq!(
-            links(&doc),
-            [("#setup-1".to_owned(), 0), ("#setup".to_owned(), 0)]
-        );
-        let doc = read(&input, &ReaderOptions::default(), &mut Context::pure())?;
-        assert_eq!(
-            links(&doc),
-            [("#setup".to_owned(), 0), ("#setup".to_owned(), 0)]
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn keeps_nested_codes_and_literal_angles() {
-        let doc = pod("=pod\n\nB<< I<word> and <x> >>", 2).unwrap();
-        assert_eq!(
-            doc.blocks,
-            vec![Block::Para(vec![Inline::Strong(vec![
-                Inline::Emph(vec![Inline::Str("word".into())]),
-                Inline::Space,
-                Inline::Str("and".into()),
-                Inline::Space,
-                Inline::Str("<x>".into()),
-            ])])]
-        );
-    }
-
-    #[test]
-    fn treats_equals_without_a_letter_as_text() {
-        let doc = pod(
-            "=pod\n\n= foo\n\n=1x\n\n=\n\n=_x\n\n=cut\n\n= not pod\n\n==x\n\n=1x\n\n=\n\n=_x\n",
-            128,
-        )
-        .unwrap();
-        assert_eq!(
-            doc.blocks,
-            vec![
-                Block::Para(vec![
-                    Inline::Str("=".into()),
-                    Inline::Space,
-                    Inline::Str("foo".into())
-                ]),
-                Block::Para(vec![Inline::Str("=1x".into())]),
-                Block::Para(vec![Inline::Str("=".into())]),
-                Block::Para(vec![Inline::Str("=_x".into())]),
-            ]
-        );
-    }
-
-    #[test]
-    fn classifies_item_markers_without_converting_numbers() {
-        for marker in ["+2", "7..", "2\u{a0}"] {
-            let input = format!("=over\n\n=item 1\n\nx\n\n=item {marker}\n\ny\n\n=back\n");
-            let doc = pod(&input, 128).unwrap();
-            assert!(
-                matches!(&doc.blocks[..], [Block::DefinitionList(_)]),
-                "{marker}: {:?}",
-                doc.blocks
-            );
-        }
-        for marker in ["99999999999999999999", "02", "2."] {
-            let input = format!("=over\n\n=item 1\n\nx\n\n=item {marker}\n\ny\n\n=back\n");
-            let doc = pod(&input, 128).unwrap();
-            assert!(
-                matches!(&doc.blocks[..], [Block::OrderedList(_)]),
-                "{marker}: {:?}",
-                doc.blocks
-            );
-        }
-    }
-
-    #[test]
-    fn resolves_entities_from_parsed_content() {
-        for (input, expected) in [
-            ("E< lt >", "<"),
-            ("E<I<lt>>", "<"),
-            ("E<< foo >>", "E<foo>"),
-            ("E<foo  bar>", "E<foo bar>"),
-            ("E<B<x>>", "E<x>"),
-            ("E<lt >", "E<lt >"),
-            ("E<0>", "\u{fffd}"),
-            ("E<00>", "\u{fffd}"),
-            ("E<0x0>", "\u{fffd}"),
-            ("E<0x00>", "\u{fffd}"),
-        ] {
-            let doc = pod(&format!("=pod\n\n{input}\n"), 128).unwrap();
-            assert_eq!(
-                doc.blocks,
-                vec![Block::Para(vec![Inline::Str(expected.into())])],
-                "{input}"
-            );
-        }
-    }
-
-    #[test]
-    fn reports_unknown_codes_before_unclosed_delimiters() {
-        for input in ["Y<bar", "B<Y<bar", "Y<Q<bar>>"] {
-            assert_parse_error(
-                &format!("=pod\n\n{input}\n"),
-                "unknown Pod formatting code Y",
-            );
-        }
-    }
-
-    #[test]
-    fn reports_bare_end_in_raw_block() {
-        assert_parse_error(
-            "=begin html\n\nx\n\n=end\n",
-            "Error at (line 5, column 5):\nunexpected '\\n'\n=end\n    ^",
-        );
-    }
-
-    #[test]
-    fn reports_the_first_mismatched_character_in_end_format() {
-        assert_parse_error(
-            "=begin :note\n\nx\n\n=end :other\n",
-            "Error at (line 5, column 7):\nunexpected 'o'\n=end :other\n      ^",
-        );
-        assert_parse_error(
-            "=begin :note\n\nx\n\n=end :note extra\n",
-            "Error at (line 5, column 12):\nunexpected 'e'\n=end :note extra\n           ^",
-        );
-    }
-
-    #[test]
-    fn preserves_non_ascii_whitespace_and_escapes_error_characters() {
-        let doc = pod("=pod\n\nx\u{a0}\u{3000}\n", 128).unwrap();
-        assert_eq!(
-            doc.blocks,
-            vec![Block::Para(vec![Inline::Str("x\u{a0}\u{3000}".into())])]
-        );
-        let doc = pod("=head1 \u{a0}Title\n\n=for html\u{a0} x\n", 128).unwrap();
-        assert_eq!(
-            doc.blocks,
-            vec![
-                Block::header(1, Attr::default(), vec![Inline::Str("\u{a0}Title".into())]),
-                Block::raw_block(Format::new("html"), "\u{a0} x\n".into()),
-            ]
-        );
-        assert_parse_error(
-            "=head1\u{a0}Title\n",
-            "Error at (line 1, column 7):\nunexpected '\\160'\n=head1\u{a0}Title\n      ^",
-        );
-        assert_parse_error(
-            "=pod\n\n=éx\n",
-            "Error at (line 3, column 2):\nunexpected '\\233'\nexpecting Pod command\n=éx\n ^",
-        );
-    }
-
-    fn assert_parse_error(input: &str, expected: &str) {
-        let error = pod(input, 128).unwrap_err();
-        assert_eq!(error.exit_code(), 64);
-        assert_eq!(error.to_string(), expected);
-    }
-
-    #[test]
-    fn rejects_spaces_in_url_targets() {
-        for (link, column) in [
-            ("L<https://example.org/a b>", 24),
-            ("L<text|https://example.org/a b>", 29),
-        ] {
-            assert_parse_error(
-                &format!("=pod\n\n{link}\n\n=cut\n"),
-                &format!(
-                    "Error at (line 3, column {column}):\nunexpected ' '\nexpecting Pod paragraph\n{link}\n{:>column$}",
-                    "^",
-                ),
-            );
-        }
-    }
-
-    #[test]
-    fn rejects_unclosed_openers_in_one_scan() {
-        let input = format!("=pod\n\n{}text", "B<< ".repeat(30_000));
-        let error = pod(&input, 128).unwrap_err();
-        assert_eq!(error.exit_code(), 64);
-        assert_eq!(
-            error.to_string(),
-            "Error at (line 5, column 1):\nunexpected '\\n'\nexpecting Pod paragraph\n\n^"
-        );
-    }
-
-    #[test]
-    fn limits_input_size() {
-        let mut context = Context::pure();
-        context.limits.max_input_size = 32;
-        let input = Sources::from_text(format!("=head1 {}", "x".repeat(32)));
-        assert!(matches!(
-            read(&input, &ReaderOptions::default(), &mut context),
-            Err(Error::App(_))
-        ));
-    }
-
-    #[test]
-    fn nested_blocks_and_inlines_fit_on_a_two_mebibyte_stack() {
-        std::thread::Builder::new()
-            .stack_size(2 * 1024 * 1024)
-            .spawn(|| {
-                let input = format!(
-                    "{}{}word{}\n\n{}",
-                    "=over\n\n".repeat(160),
-                    "B<".repeat(160),
-                    ">".repeat(160),
-                    "=back\n\n".repeat(160),
-                );
-                assert!(pod(&input, 320).is_ok());
-                assert!(matches!(pod(&input, 319), Err(Error::App(_))));
-                let invalid = format!("{input}=over\n\n");
-                assert!(matches!(pod(&invalid, 320), Err(Error::Parse(_))));
-            })
-            .unwrap()
-            .join()
-            .unwrap();
-    }
 }
