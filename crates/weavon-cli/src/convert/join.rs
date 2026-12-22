@@ -7,7 +7,8 @@ use std::path::Path;
 use weavon::ast::walk::{Visitor, VisitorMut, query, walk_inlines_mut, walk_mut};
 use weavon::ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Target, Text};
 use weavon::shared::{IntoText, is_scheme_url, percent_decode};
-use weavon::{Context, FormatId, FormatSpec, MediaBag, ReaderOptions, Result, formats};
+use weavon::{Context, FormatId, FormatSpec, MediaBag, MediaItem, ReaderOptions, Result, formats};
+use weavon_archive::media::image_size_and_mime;
 
 use super::input::{self, InputReader, RawInput};
 use super::{native_steps, plugin, remove_east_asian_line_breaks};
@@ -118,13 +119,32 @@ impl JoinReader {
         context: &mut Context,
     ) -> Result<Pandoc> {
         let format = format.into_text();
-        let file_scope = settings
-            .file_scope
-            .then(|| input::file_scope_paths(raw.iter().map(|input| input.name.as_str())));
+        let reads_images = self.given.is_none();
+        let is_image = |name: &str| reads_images && image_document(name, "").is_some();
+        let file_scope = settings.file_scope.then(|| {
+            let names = raw.iter().map(|input| input.name.as_str());
+            input::file_scope_paths(names.filter(|name| !is_image(name)))
+        });
         let mut parts = Vec::new();
+        let mut images = Vec::new();
         let mut image_files = HashSet::new();
-        for (index, input) in raw.into_iter().enumerate() {
+        for input in raw {
             let name = input.name.clone();
+            let path = media_name(&name);
+            if reads_images && let Some(doc) = image_document(&name, path) {
+                let (_, mime) = image_size_and_mime(&input.bytes, Some(path));
+                let item = MediaItem {
+                    mime_type: mime.unwrap_or("application/octet-stream").into(),
+                    contents: input.bytes,
+                };
+                image_files.insert(path.into_text());
+                images.push((path.into_text(), item));
+                parts.push(Part {
+                    doc,
+                    media: MediaBag::default(),
+                });
+                continue;
+            }
             let own_format = match &file_scope {
                 Some(_) => self.format_of(&input, &format)?,
                 None => format.clone(),
@@ -140,19 +160,23 @@ impl JoinReader {
             };
             let media = std::mem::replace(&mut context.media, earlier_media);
             if let Some(paths) = &file_scope
-                && let Some((_, prefix)) = paths.get(index)
+                && let Some((_, prefix)) = paths.iter().find(|(path, _)| *path == name)
             {
                 input::scope_file(&mut doc, &own_format, prefix, paths);
             }
             let mut part = Part { doc, media };
-            resolve_image_paths(&mut part, &name, &mut image_files);
+            resolve_image_paths(&mut part, &name, &mut image_files, context);
             parts.push(part);
         }
         // The spans and the source package belong to one input, not to the
         // joined document.
         *context.span_table_mut() = weavon::SpanTable::default();
         context.office_shadow = None;
-        Ok(join_parts(parts, &image_files, &mut context.media))
+        let joined = join_parts(parts, &image_files, &mut context.media);
+        for (path, item) in images {
+            context.media.insert(path, item);
+        }
+        Ok(joined)
     }
 
     fn read_in_own_format(
@@ -163,13 +187,6 @@ impl JoinReader {
         context: &mut Context,
     ) -> Result<Pandoc> {
         let names = [input.name.clone()];
-        let url = match input.name.rsplit_once('/') {
-            Some((_, name)) if !super::is_http_url(&input.name) => name,
-            _ => input.name.as_str(),
-        };
-        if let Some(image) = image_document(&input.name, url) {
-            return Ok(image);
-        }
         if formats::native_extension_format(&input.name).is_none()
             && plugin::are_local_files(&names)
             && let Some(plugin) = plugin::plugin_for_inputs(&names, context)?
@@ -214,31 +231,45 @@ struct Part {
     media: MediaBag,
 }
 
-/// Makes the image paths relative to the working folder, and adds them to
-/// `files`.
-fn resolve_image_paths(part: &mut Part, input: &str, files: &mut HashSet<Text>) {
+fn media_name(path: &str) -> &str {
+    path.strip_prefix("./").unwrap_or(path)
+}
+
+fn resolve_image_paths(
+    part: &mut Part,
+    input: &str,
+    files: &mut HashSet<Text>,
+    context: &mut Context,
+) {
     let folder = Path::new(input)
         .parent()
         .and_then(Path::to_str)
         .filter(|folder| !folder.is_empty() && !super::is_http_url(input));
+    let host = context.host();
     let Part { doc, media } = part;
     walk_inlines_mut(doc, |inline| {
         let Inline::Image(b) = inline else {
             return;
         };
         let url = &mut b.2.url;
-        if media.get(url).is_some() || is_scheme_url(url) {
+        let path = media_name(url);
+        let is_file = !matches!(path.chars().next(), None | Some('#' | '?'));
+        let is_in_media = media.get(url).is_some() || media.get(path).is_some();
+        if !is_file || is_in_media || is_scheme_url(url) {
             return;
         }
         if let Some(folder) = folder
             && Path::new(url.as_str()).is_relative()
-            && Path::new(folder)
-                .join(percent_decode(url).as_str())
-                .is_file()
         {
-            *url = weavon::ast::join_text!(folder, "/", url).into_text();
+            let in_folder = |path: &str| weavon::ast::join_text!(folder, "/", path).into_text();
+            let is_in_folder = host.file_exists(&in_folder(path))
+                || host.file_exists(&in_folder(&percent_decode(path)));
+            let is_hidden_by_sandbox = host.is_sandboxed() && !host.file_exists(url);
+            if is_in_folder || is_hidden_by_sandbox {
+                *url = in_folder(path);
+            }
         }
-        files.insert(url.clone());
+        files.insert(media_name(url).into_text());
     });
 }
 
@@ -252,7 +283,8 @@ fn join_parts(parts: Vec<Part>, image_files: &HashSet<Text>, all_media: &mut Med
         let mut renames = Renames::default();
         for (path, item) in media.iter() {
             let is_used = |path: &str| {
-                all_media.get(path).is_some_and(|other| other != item) || image_files.contains(path)
+                all_media.get(path).is_some_and(|other| other != item)
+                    || image_files.contains(media_name(path))
             };
             let unique = if is_used(path) {
                 let (stem, extension) = path.split_at(path.rfind('.').unwrap_or(path.len()));
@@ -365,7 +397,8 @@ impl Renames {
     }
 
     fn url(&self, url: &mut Text) {
-        if let Some(new) = self.media.get(url) {
+        let new = self.media.get(url);
+        if let Some(new) = new.or_else(|| self.media.get(media_name(url))) {
             *url = new.clone();
         }
     }
