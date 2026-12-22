@@ -344,7 +344,7 @@ pub(crate) mod bibliography {
     use crate::filter::{BibFormat, Hooks};
     use crate::markup::Markup;
     use crate::output;
-    use crate::reference::{Reference, Val};
+    use crate::reference::{Reference, Val, raw_date_edtf};
     use crate::types::Locale;
 
     /// Reads bibliography files and inline reference metadata without a citation style.
@@ -517,7 +517,11 @@ pub(crate) mod bibliography {
                             .bib_references
                             .as_mut()
                             .ok_or_else(|| unsupported_bibliography(file))?;
-                        read(context, text, file, kind)?
+                        let mut items = read(context, text, file, kind)?;
+                        if kind != BibFormat::Ris {
+                            items.iter_mut().for_each(literal_year);
+                        }
+                        items
                     }
                     _ => return Err(unknown_format(file).into()),
                 };
@@ -531,6 +535,20 @@ pub(crate) mod bibliography {
             }
         }
         Ok(out)
+    }
+
+    /// Marks an `issued` value that is no date as the text of the date. The
+    /// oracle prints `year = {in press}` of a `.bib` file, but not the same
+    /// value in the `references` metadata.
+    fn literal_year(item: &mut MetaValue) {
+        if let MetaValue::MetaMap(map) = item
+            && let Some(issued) = map.get_mut("issued")
+            && let MetaValue::MetaString(year) = &*issued
+            && raw_date_edtf(year).is_none()
+        {
+            let literal = MetaValue::MetaString(year.clone());
+            *issued = MetaValue::MetaMap([("literal".into(), literal)].into());
+        }
     }
 
     /// Returns the error for a bibliography format that has no reader.
