@@ -19,6 +19,7 @@ impl Source {
         let mut host = PureHost::default();
         for (name, bytes) in [
             ("pic.png", &b"\x89PNG\r\n\x1a\n"[..]),
+            ("my (1).png", b"\x89PNG\r\n\x1a\n"),
             ("film.mp4", b"\0\0\0\x18ftypmp42"),
             ("scan.bmp", b"BM"),
             ("face.ttf", b"\0\x01\0\0"),
@@ -28,6 +29,14 @@ impl Source {
                 "book.css",
                 b"@import 'base.css' print;\n@font-face { src: url(\"../fonts/2 Face.otf\") }\n\
                   p { background: url(pic.png) } q { background: url(gone.png) }\n/* url(x) */",
+            ),
+            (
+                "quotes.css",
+                br#"b { content: "a\"b"; background: url(pic.png); font-family: "Serif"; }
+i { content: 'a\'b\\'; background: url(my\ \(1\).png) }
+.a\"b { background: url('my \28 1\29.png') }
+u { mask: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>') }
+s { mask: url( #a ) }"#,
             ),
         ] {
             host.files.insert(name.into(), bytes.to_vec());
@@ -136,6 +145,12 @@ fn raw_html_becomes_xhtml() {
              xlink:href=\"#p\" /><path id=\"p\" /></svg>",
         ),
         (
+            "<svg viewBox='0 0 9 9'><svg viewBox='0 0 5 5'><rect/></svg><linearGradient ID='g'/></svg>\
+             </svg><P ID=p>x</P>",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 9 9\"><svg viewBox=\"0 0 5 5\"><rect />\
+             </svg><linearGradient ID=\"g\"></linearGradient></svg><p id=\"p\">x</p>",
+        ),
+        (
             "<iframe src='https://example.com/v' title=Clip></iframe>",
             "<a href=\"https://example.com/v\">Clip</a>",
         ),
@@ -166,6 +181,15 @@ fn epub2_has_only_xhtml_1_1() {
         (
             "<ol start=3 type=i><li>c<li>d</ol>",
             "<ol style=\"list-style-type: none\"><li>iii. c</li><li>iv. d</li></ol>",
+        ),
+        (
+            "<ol start=5><li><img src=pic.png alt=ok></li></ol><p>After</p>",
+            "<ol style=\"list-style-type: none\"><li>5. <img alt=\"ok\" src=\"../media/file0.png\" /></li></ol>\
+             <p>After</p>",
+        ),
+        (
+            "<ol start=5><li></li></ol><p>After</p>",
+            "<ol style=\"list-style-type: none\"><li></li></ol><p>After</p>",
         ),
         (
             "<blockquote>q</blockquote>",
@@ -236,6 +260,38 @@ fn links_go_to_places_that_the_book_has() {
         source.warnings(),
         ["text/other.html", "text/ch001.xhtml#nowhere"]
     );
+}
+
+#[test]
+fn a_link_to_another_folder_has_a_relative_path() {
+    let html = raw("<p><a href='#toc'>Back</a> <a href='#one'>up</a></p>");
+    let mut source = Source::new(vec![heading("one", "One"), html]);
+    let page = source.write("epub3").part("text/ch001.xhtml");
+    assert!(
+        page.contains("<p><a href=\"../nav.xhtml#toc\">Back</a> <a href=\"#one\">up</a></p>"),
+        "{page}"
+    );
+}
+
+#[test]
+fn a_stylesheet_keeps_its_strings() {
+    let mut source = Source::new(vec![heading("one", "One")]);
+    source
+        .doc
+        .meta
+        .insert("css", MetaValue::MetaString("quotes.css".into()));
+    let book = source.write("epub3");
+    let mut zip = Archive::open(&book.zip, ArchiveLimits::default()).unwrap();
+    let css = zip.read("EPUB/styles/stylesheet1.css").unwrap().unwrap();
+    assert_eq!(
+        String::from_utf8(css).unwrap(),
+        r#"b { content: "a\"b"; background: url("../media/file0.png"); font-family: "Serif"; }
+i { content: 'a\'b\\'; background: url("../media/file1.png") }
+.a\"b { background: url("../media/file1.png") }
+u { mask: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>') }
+s { mask: url( #a ) }"#
+    );
+    assert!(source.warnings().is_empty());
 }
 
 #[test]

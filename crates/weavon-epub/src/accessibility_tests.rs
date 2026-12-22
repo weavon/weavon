@@ -33,6 +33,10 @@ impl Files {
         check(&self.zip(), &mut Context::pure()).unwrap()
     }
 
+    fn messages(&self) -> Vec<String> {
+        self.findings().into_iter().map(|f| f.message).collect()
+    }
+
     fn ids(&self) -> Vec<&'static str> {
         let mut ids: Vec<_> = self.findings().iter().map(|f| f.rule.id()).collect();
         ids.dedup();
@@ -149,6 +153,50 @@ fn with_pages(book: Files) -> Files {
         "</metadata>",
         "<meta property=\"pageBreakSource\">urn:isbn:9780000000002</meta></metadata>",
     )
+}
+
+const PAGES: [&str; 5] = [
+    "OPS/p0.xhtml",
+    "OPS/p1.xhtml",
+    "OPS/p2.xhtml",
+    "OPS/p3.xhtml",
+    "OPS/p4.xhtml",
+];
+
+/// The declarations of `lol0` to `lolLEVELS`. Each entity after `lol0` has ten
+/// references to the entity before it.
+fn nested_entities(levels: usize) -> String {
+    let mut subset = "<!DOCTYPE html [<!ENTITY lol0 \"lol\">".to_owned();
+    for level in 1..=levels {
+        let references = format!("&lol{};", level - 1).repeat(10);
+        subset += &format!("<!ENTITY lol{level} \"{references}\">");
+    }
+    subset + "]>"
+}
+
+/// A book of `count` pages. Each page declares [`nested_entities`] and has
+/// `html` in its body.
+fn with_entities(count: usize, levels: usize, html: &str) -> Files {
+    let mut items = String::new();
+    let mut spine = String::new();
+    let mut book = epub3();
+    for name in &PAGES[..count] {
+        let id = &name[4..6];
+        items += &format!(
+            "<item id=\"{id}\" href=\"{id}.xhtml\" media-type=\"application/xhtml+xml\"/>"
+        );
+        spine += &format!("<itemref idref=\"{id}\"/>");
+        let text = page("").replace("<p>Text.</p>", html);
+        book.0.push((name, nested_entities(levels) + &text));
+    }
+    book.edit(PACKAGE, "</manifest>", &(items + "</manifest>"))
+        .edit(PACKAGE, "</spine>", &(spine + "</spine>"))
+}
+
+fn check_within(book: &Files, max_input_size: u64) -> weavon_core::Result<Vec<Finding>> {
+    let mut context = Context::pure();
+    context.limits.max_input_size = max_input_size;
+    check(&book.zip(), &mut context)
 }
 
 fn native(format: &str, doc: &Pandoc) -> Vec<Finding> {
@@ -555,7 +603,8 @@ fn epub_a11y_check_has_bounds() {
     let limit = context.limits.max_nesting_depth;
     assert_eq!(epub3().page(&deep(limit - 10)).findings(), []);
     let too_deep = epub3().page(&deep(limit + 10));
-    assert_eq!(too_deep.ids(), ["epub-a11y-unreadable-file"]);
+    let error = check(&too_deep.zip(), &mut context).unwrap_err();
+    assert!(error.to_string().contains("nesting"), "{error}");
 
     let twice = epub3().edit(PACKAGE, "<spine>", "<spine><itemref idref=\"one\"/>");
     assert_eq!(twice.page("<h3>x</h3>").ids(), ["epub-a11y-heading-order"]);
@@ -621,4 +670,294 @@ fn epub_a11y_metadata_describes_the_content() {
         assert!(lines.contains(line), "{lines}");
     }
     assert!(!lines.contains(">textual<"), "{lines}");
+}
+
+#[test]
+fn epub_a11y_reads_the_level_of_a_heading() {
+    let skipped = |text: &str, level: u32, last: u32| {
+        format!("The heading \"{text}\" has the level {level} after a heading of the level {last}.")
+    };
+    for (html, messages) in [
+        (
+            "<div role=\"heading\" aria-level=\"4294967295\">Big</div><h2>Next</h2>",
+            vec![skipped("Big", u32::MAX, 1)],
+        ),
+        (
+            "<div role=\"heading\" aria-level=\"0\">Zero</div><h6>Six</h6>",
+            vec![skipped("Six", 6, 2)],
+        ),
+        (
+            "<h1 role=\"heading\">One</h1><h3>Three</h3>",
+            vec![skipped("Three", 3, 1)],
+        ),
+        (
+            "<h1 role=\"heading\" aria-level=\"0\">One</h1><h3>Three</h3>",
+            vec![skipped("Three", 3, 1)],
+        ),
+        ("<h6 aria-level=\"2\">Two</h6><h3>Three</h3>", vec![]),
+        (
+            "<h6 role=\"heading\" aria-level=\"2\">Two</h6><h3>Three</h3>",
+            vec![],
+        ),
+        ("<h6 role=\"presentation\">x</h6><h2>Two</h2>", vec![]),
+        ("<div role=\"heading\">Two</div><h3>Three</h3>", vec![]),
+    ] {
+        assert_eq!(epub3().page(html).messages(), messages, "{html}");
+    }
+}
+
+#[test]
+fn epub_a11y_stops_at_the_entity_limit_of_a_page() {
+    let error = check_within(&with_entities(5, 7, "<p>&lol7;</p>"), 512 << 10).unwrap_err();
+    assert!(error.to_string().contains("OPS/p0.xhtml"), "{error}");
+    assert!(error.to_string().contains("entity expansion"), "{error}");
+}
+
+#[test]
+fn epub_a11y_stops_at_the_entity_limit_of_a_book() {
+    let html = "<p>&lol6;</p>";
+    assert_eq!(
+        check_within(&with_entities(1, 6, html), 40 << 20),
+        Ok(vec![])
+    );
+    let error = check_within(&with_entities(5, 6, html), 40 << 20).unwrap_err();
+    assert!(error.to_string().contains("OPS/p4.xhtml"), "{error}");
+    assert!(error.to_string().contains("entity expansion"), "{error}");
+}
+
+#[test]
+fn epub_a11y_counts_the_entities_of_each_file() {
+    // `lol4` is 60 bytes of references. Its ten `lol3`, hundred `lol2` and
+    // thousand `lol1` have the same size, and its ten thousand `lol0` have 3.
+    let entity = 60 + 600 + 6_000 + 60_000 + 30_000;
+    let page = with_entities(
+        2,
+        4,
+        "<p title=\"&lol4;\">&lol4;<b title='x'/><!-- &lol4; --><![CDATA[&lol4;]]> &amp;&#65;&eacute;</p>",
+    );
+    assert_eq!(check_within(&page, 4 * entity), Ok(vec![]));
+    assert!(check_within(&page, 4 * entity - 1).is_err());
+
+    let markup = with_entities(1, 4, "&row;").edit(
+        PAGES[0],
+        "]>",
+        "<!-- <!ENTITY row \"\"> --><!ENTITY % row \"\">\
+         <!ENTITY row '<p title=\"&lol4;\">&lol4;</p>'><!ENTITY row \"\">]>",
+    );
+    let row = "<p title=\"&lol4;\">&lol4;</p>".len() as u64;
+    assert_eq!(check_within(&markup, 2 * entity + row), Ok(vec![]));
+    assert!(check_within(&markup, 2 * entity + row - 1).is_err());
+
+    let mut package = with_entities(1, 4, "<p>&lol4;</p>").edit(PACKAGE, ">Book<", ">&lol4;<");
+    package.0[1].1.insert_str(0, &nested_entities(4));
+    assert_eq!(check_within(&package, 2 * entity), Ok(vec![]));
+    assert!(check_within(&package, 2 * entity - 1).is_err());
+}
+
+#[test]
+fn epub_a11y_refuses_an_external_entity_in_native_mode() {
+    let book = epub3().page("<p>&x;</p>").edit(
+        PAGE,
+        "<html",
+        "<!DOCTYPE html [<!ENTITY x SYSTEM \"x.txt\">]><html",
+    );
+    assert_eq!(book.ids(), ["epub-a11y-unreadable-file"]);
+    let mut native = Context::pure().with_compat(CompatMode::Native);
+    let error = check(&book.zip(), &mut native).unwrap_err();
+    assert!(error.to_string().contains("external entity &x;"), "{error}");
+}
+
+#[test]
+fn epub_a11y_reads_the_name_of_a_drawing() {
+    let svg = |attributes: &str, content: &str| {
+        format!("<svg xmlns=\"http://www.w3.org/2000/svg\" {attributes}>{content}</svg>")
+    };
+    let link = |content: &str| format!("<p><a href=\"x.xhtml\">{content}</a></p>");
+    let empty = "The link to \"x.xhtml\" has no text.".to_owned();
+    let generic = "The text of a link is only \"here\".".to_owned();
+    let path = "<path d=\"M0 0\"/>";
+    for (html, messages) in [
+        (link(&svg("role=\"img\" aria-label=\"Home\"", path)), vec![]),
+        (link(&svg("aria-label=\"Home\"", path)), vec![]),
+        (link(&svg("role=\"img\"", "<title>Home</title>")), vec![]),
+        (link(&svg("", "<title>Home</title>")), vec![]),
+        (
+            format!(
+                "<h1>{}</h1>",
+                svg("role=\"img\" aria-label=\"Title\"", path)
+            ),
+            vec![],
+        ),
+        (link(&svg("", path)), vec![empty.clone()]),
+        (link(&svg("", "<desc>A house</desc>")), vec![empty]),
+        (
+            link(&svg("role=\"img\" aria-label=\"here\"", "<text>12</text>")),
+            vec![generic.clone()],
+        ),
+        (
+            link(&svg("role=\"img\"", "<title>here</title><text>12</text>")),
+            vec![generic],
+        ),
+    ] {
+        assert_eq!(epub3().page(&html).messages(), messages, "{html}");
+    }
+}
+
+#[test]
+fn epub_a11y_reads_the_text_that_a_label_names() {
+    let link = |label: &str, content: &str| {
+        format!(
+            "<p id=\"here\">Full description</p><p id=\"d1\">Here</p><p id=\"none\"><b/></p>\
+             <p id=\"pic\"><img src=\"b.png\" alt=\"The map\"/></p>\
+             <p><a href=\"x.xhtml\" {label}>{content}</a></p>"
+        )
+    };
+    let image = |label: &str| {
+        link(
+            "",
+            &format!("<img src=\"a.png\" aria-labelledby=\"{label}\"/>"),
+        )
+    };
+    let generic = "The text of a link is only \"Here\".".to_owned();
+    let no_name = [
+        "The image \"a.png\" has no text alternative.",
+        "The link to \"x.xhtml\" has no text.",
+    ];
+    for (html, messages) in [
+        (image("here"), vec![]),
+        (image("pic"), vec![]),
+        (image("none here"), vec![]),
+        (image("d1"), vec![generic.clone()]),
+        (image("gone"), no_name.map(Into::into).to_vec()),
+        (image("none"), no_name.map(Into::into).to_vec()),
+        (link("aria-labelledby=\"here\"", "more"), vec![]),
+        (link("aria-labelledby=\"d1\"", "The guide"), vec![generic]),
+        (link("aria-labelledby=\"gone\"", "The guide"), vec![]),
+        (
+            link("aria-labelledby=\"d1 here\" aria-label=\"more\"", "x"),
+            vec![],
+        ),
+    ] {
+        assert_eq!(epub3().page(&html).messages(), messages, "{html}");
+    }
+}
+
+#[test]
+fn epub_a11y_reads_navigation_inside_navigation() {
+    let toc = "<nav epub:type=\"toc\" role=\"doc-toc\">";
+    let outer = |attributes: &str| {
+        with_pages(epub3())
+            .edit(NAV, "<body>", &format!("<body><nav {attributes}>"))
+            .edit(NAV, "</body>", "</nav></body>")
+    };
+    assert_eq!(outer("aria-label=\"Navigation\"").findings(), []);
+    let plain_inside = epub3().edit(NAV, toc, &format!("{toc}<nav>")).edit(
+        NAV,
+        "</ol></nav><nav",
+        "</ol></nav></nav><nav",
+    );
+    assert_eq!(plain_inside.findings(), []);
+    // The links of the inner lists are not links of the outer element.
+    let no_toc = outer("epub:type=\"toc\"").edit(NAV, toc, "<nav epub:type=\"loi\">");
+    assert_eq!(
+        no_toc.messages(),
+        ["The book has no table of contents with links."]
+    );
+}
+
+#[test]
+fn epub_a11y_finds_metadata_values_with_an_unknown_detail() {
+    for (property, old, new) in [
+        ("accessMode", "textual", "textual/totally-invalid"),
+        ("accessModeSufficient", "textual", "textual/bogus"),
+        (
+            "accessibilityFeature",
+            "tableOfContents",
+            "tableOfContents/fake",
+        ),
+        (
+            "accessibilityFeature",
+            "tableOfContents",
+            "highContrastAudio/fake",
+        ),
+        ("accessibilityHazard", "none", "none/bogus"),
+    ] {
+        let start = format!("\"schema:{property}\">");
+        let book = epub3().edit(PACKAGE, &(start.clone() + old), &(start + new));
+        let message = format!("The `schema:{property}` has the unknown value \"{new}\".");
+        assert_eq!(book.messages(), [message]);
+    }
+    for detail in ["noBackground", "reducedBackground", "switchableBackground"] {
+        let value = format!(">highContrastAudio/{detail}<");
+        let book = epub3().edit(PACKAGE, ">tableOfContents<", &value);
+        assert_eq!(book.findings(), [], "{detail}");
+    }
+}
+
+#[test]
+fn epub_a11y_finds_hazards_that_contradict() {
+    let hazards = |values: &[&str]| {
+        let meta =
+            |value: &str| format!("<meta property=\"schema:accessibilityHazard\">{value}</meta>");
+        let all: String = values.iter().map(|value| meta(value)).collect();
+        epub3().edit(PACKAGE, &meta("none"), &all).messages()
+    };
+    for (first, second) in [
+        ("flashing", "noFlashingHazard"),
+        ("noMotionSimulationHazard", "motionSimulation"),
+        ("sound", "noSoundHazard"),
+        ("unknownSoundHazard", "sound"),
+        ("noFlashingHazard", "unknownFlashingHazard"),
+    ] {
+        assert_eq!(
+            hazards(&[first, second]),
+            [format!(
+                "The `schema:accessibilityHazard` has the values \"{first}\" and \"{second}\", which contradict each other."
+            )]
+        );
+    }
+    for alone in ["none", "unknown"] {
+        assert_eq!(
+            hazards(&["flashing", alone]),
+            [format!(
+                "The `schema:accessibilityHazard` has another value next to \"{alone}\"."
+            )]
+        );
+    }
+    let empty: [String; 0] = [];
+    assert_eq!(
+        hazards(&["flashing", "noSoundHazard", "unknownMotionSimulationHazard"]),
+        empty
+    );
+}
+
+#[test]
+fn epub_a11y_reads_only_digits_in_the_versions_of_a_claim() {
+    let claim = "EPUB Accessibility 1.1 - WCAG 2.2 Level AA";
+    for value in [
+        "EPUB Accessibility +1.+1 - WCAG +2.+0 Level AA",
+        "EPUB Accessibility 1.1 - WCAG 2.+2 Level AA",
+        "EPUB Accessibility 1. - WCAG 2.2 Level AA",
+    ] {
+        assert_eq!(
+            epub3().edit(PACKAGE, claim, value).ids(),
+            ["epub-a11y-conformance-claim"],
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn epub_a11y_takes_a_scope_only_on_a_header_cell() {
+    let table = |scope: &str| {
+        format!(
+            "<table><tr><td scope=\"{scope}\">A</td><td>1</td></tr>\
+             <tr><td>B</td><td>2</td></tr></table>"
+        )
+    };
+    let both = ["epub-a11y-header-scope", "epub-a11y-table-header"];
+    assert_eq!(epub3().page(&table("bogus")).ids(), both);
+    assert_eq!(epub3().page(&table("row")).ids(), both);
+    assert_eq!(epub2().page(&table("bogus")).ids(), both);
+    assert_eq!(epub2().page(&table("ROW")).findings(), []);
 }
