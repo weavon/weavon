@@ -8,14 +8,13 @@ use weavon_ast::slicing::SliceExt as _;
 
 use super::{Args, Fail, McpServer, ProtocolVersion, binary_input, handlers, too_large};
 use crate::rpc::{INVALID_PARAMS, quote as q};
-use schema::Output;
 
 mod schema;
 
 struct Listed {
     tool: Tool,
     title: &'static str,
-    output: Output,
+    output: &'static [schema::Field],
 }
 
 pub(super) struct Tool {
@@ -52,7 +51,7 @@ enum InputKind {
 enum Effect {
     ReadOnly,
     AdditiveIdempotent,
-    DestructiveIdempotent,
+    Destructive,
 }
 
 pub(super) enum Out {
@@ -237,7 +236,7 @@ const TOOLS: &[Listed] = &[
                 boolean("dry_run"),
             ],
             schema: "weavon.mcp.edit",
-            effect: Effect::DestructiveIdempotent,
+            effect: Effect::Destructive,
             open_world: false,
             run: McpServer::edit,
         },
@@ -395,16 +394,20 @@ impl Listed {
             .filter(|param| param.required)
             .map(|param| format!(r#""{}""#, param.name))
             .collect();
+        let required = if required.is_empty() {
+            String::new()
+        } else {
+            format!(r#""required":[{}],"#, required.join(","))
+        };
         let mut json = format!(
-            r#"{{"name":"{}","description":{},"inputSchema":{{"type":"object","properties":{{{}}},"required":[{}],"additionalProperties":false}}"#,
+            r#"{{"name":"{}","description":{},"inputSchema":{{"type":"object","properties":{{{}}},{required}"additionalProperties":false}}"#,
             tool.name,
             q(tool.description()),
             properties.join(","),
-            required.join(",")
         );
         if version >= ProtocolVersion::V2025_06_18 {
             json.push_str(r#","outputSchema":"#);
-            self.output.push_json(&mut json);
+            json.push_str(&schema::json(self.output));
         }
         if version >= ProtocolVersion::V2025_03_26 {
             json.push_str(r#","annotations":"#);
@@ -433,13 +436,18 @@ impl Tool {
     }
 
     fn annotations(&self, title: &str) -> String {
-        let (read_only, destructive) = match self.effect {
-            Effect::ReadOnly => (true, false),
-            Effect::AdditiveIdempotent => (false, false),
-            Effect::DestructiveIdempotent => (false, true),
+        // MCP gives the other two hints a meaning only when a tool writes.
+        let hints = match self.effect {
+            Effect::ReadOnly => r#""readOnlyHint":true"#,
+            Effect::AdditiveIdempotent => {
+                r#""readOnlyHint":false,"destructiveHint":false,"idempotentHint":true"#
+            }
+            Effect::Destructive => {
+                r#""readOnlyHint":false,"destructiveHint":true,"idempotentHint":false"#
+            }
         };
         format!(
-            r#"{{"title":{},"readOnlyHint":{read_only},"destructiveHint":{destructive},"idempotentHint":true,"openWorldHint":{}}}"#,
+            r#"{{"title":{},{hints},"openWorldHint":{}}}"#,
             q(title),
             self.open_world
         )
@@ -529,7 +537,7 @@ impl Tool {
             Ok(out) => {
                 let names_documents = matches!(self.name, "find" | "edit");
                 let links = if names_documents && version >= ProtocolVersion::V2025_06_18 {
-                    server.resource_links(&out)
+                    server.resource_links(&out, cx)
                 } else {
                     Vec::new()
                 };

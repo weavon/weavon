@@ -351,18 +351,18 @@ impl McpServer {
                 }
                 "ping" => Ok("{}".to_owned()),
                 "tools/list" => Ok(tools::list(version)),
-                "resources/list" => Ok(r#"{"resources":[]}"#.to_owned()),
-                "resources/templates/list" => Ok(self.resource_templates().to_owned()),
-                "tools/call" | "resources/read" => match session {
-                    None => Err((
-                        INVALID_REQUEST,
-                        weavon_data::concat2("send initialize before ", call.method),
-                    )),
-                    Some(_) if call.method == "resources/read" => {
-                        self.read_resource(call, deadline)
+                "tools/call" | "resources/list" | "resources/templates/list" | "resources/read" => {
+                    match session {
+                        None => Err((
+                            INVALID_REQUEST,
+                            weavon_data::concat2("send initialize before ", call.method),
+                        )),
+                        Some(version) if call.method == "tools/call" => {
+                            self.tools_call(call.params, deadline, message_len, version)
+                        }
+                        Some(_) => self.resources(call, deadline),
                     }
-                    Some(version) => self.tools_call(call.params, deadline, message_len, version),
-                },
+                }
                 method => Err((
                     METHOD_NOT_FOUND,
                     weavon_data::concat2("unknown method ", method),
