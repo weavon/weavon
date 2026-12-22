@@ -57,7 +57,7 @@ fn numeric_math_space(width: &str) -> f64 {
 pub(super) fn command_needs_space(previous: &str, next: &str) -> bool {
     next.starts_with(char::is_alphanumeric)
         && previous.rsplit_once('\\').is_some_and(|(_, suffix)| {
-            matches!(suffix, "{" | "}" | "_" | "&" | "#" | "$" | "%")
+            matches!(suffix, "{" | "}" | "|" | "_" | "&" | "#" | "$" | "%")
                 || !suffix.is_empty() && suffix.chars().all(|ch| ch.is_ascii_alphabetic())
         })
 }

@@ -1,11 +1,13 @@
 //! Converts presentation MathML to TeX.
 
+mod fences;
 mod symbols;
 
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::Limits;
 
 use crate::xml::{self, XmlElement, XmlLimits, XmlNode, XmlOptions};
+use fences::{fence, has_middle, plain_fence, resolve_fences, stretched_fence};
 use symbols::{
     command_needs_space, escape_tex_text, math_chars, math_space, mathvariant_cmd, operator,
     over_accent_cmd, plain_math_letter, styled_unicode_ident, under_accent_cmd,
@@ -34,6 +36,7 @@ pub fn mathml_to_tex(el: &XmlElement, max_depth: usize) -> Option<String> {
 pub fn mathml_content_to_tex(el: &XmlElement, max_depth: usize) -> Option<String> {
     let mut ctx = MmlCtx {
         max_depth,
+        in_script: false,
         unsupported: false,
     };
     // The content of an only row is the content of the formula.
@@ -118,8 +121,17 @@ enum Tok {
     Open(String),
     /// Closing delimiter (`)`, `]`, `\}`).
     Close(String),
+    /// The delimiter `|` or `\|`, which its place in the row makes an
+    /// opening, a closing or a dividing delimiter.
+    Bar(&'static str),
+    /// A fence with its content.
+    Fence(String),
+    /// The script of the delimiter before it, with its `^` or `_`.
+    Script(String),
     /// Function (`\sin`, `\cos`, `\lim`).
     Func(String),
+    /// Text of an `mtext` element.
+    Text(String),
     /// Explicit MathML spacing.
     Space(String),
     Raw(String),
@@ -139,11 +151,37 @@ impl Tok {
             | Self::Op(s)
             | Self::Open(s)
             | Self::Close(s)
+            | Self::Fence(s)
+            | Self::Script(s)
             | Self::Func(s)
+            | Self::Text(s)
             | Self::Space(s)
             | Self::Raw(s)
             | Self::Compound(s) => s,
+            Self::Bar(s) => s,
             Self::Empty => "{}",
+        }
+    }
+
+    /// Tells whether the token has a place in its row. The MathML
+    /// specification ignores space-like elements for the form of an operator.
+    fn has_place(&self) -> bool {
+        !matches!(
+            self,
+            Self::Space(_) | Self::Text(_) | Self::Empty | Self::Script(_)
+        )
+    }
+
+    fn is_fence(&self) -> bool {
+        matches!(self, Self::Open(_) | Self::Close(_) | Self::Fence(_))
+    }
+
+    /// Makes a symbol of a delimiter and of a fence, for an outer row.
+    fn into_symbol(self) -> Self {
+        match self {
+            Self::Open(tex) | Self::Close(tex) | Self::Fence(tex) => Self::Raw(tex),
+            Self::Bar(tex) => Self::Ident(tex.to_owned()),
+            token => token,
         }
     }
 
@@ -154,6 +192,8 @@ impl Tok {
 
 struct MmlCtx {
     max_depth: usize,
+    /// The content is in a script, where a fence does not stretch.
+    in_script: bool,
     unsupported: bool,
 }
 
@@ -173,7 +213,7 @@ impl MmlCtx {
             },
             "math" => out.extend(self.parse_children(el, depth + 1)),
             "maction" => match action_child(el) {
-                Some(child) => self.parse_node(child, depth + 1, out),
+                Some(child) => self.parse_symbol(child, depth + 1, out),
                 None => self.unsupported = true,
             },
             "mi" => self.parse_mi(el, out),
@@ -200,12 +240,18 @@ impl MmlCtx {
         }
     }
 
+    /// Reads an element whose delimiter makes no fence in the row of `out`.
+    fn parse_symbol(&mut self, el: &XmlElement, depth: usize, out: &mut Vec<Tok>) {
+        let tokens = self.parse_single(el, depth);
+        out.extend(tokens.into_iter().map(Tok::into_symbol));
+    }
+
     fn parse_semantics(&mut self, el: &XmlElement, depth: usize, out: &mut Vec<Tok>) {
         // Only convert the first presentation child; ignore `<annotation>` / `<annotation-xml>`.
         if let Some(first) = el.elements().next()
             && !matches!(first.name.local.as_str(), "annotation" | "annotation-xml")
         {
-            self.parse_node(first, depth + 1, out);
+            self.parse_symbol(first, depth + 1, out);
         }
     }
 
@@ -230,7 +276,7 @@ impl MmlCtx {
     fn parse_mtext(&self, el: &XmlElement, out: &mut Vec<Tok>) {
         let text = token_text(el);
         out.push(match text.as_str() {
-            "" => Tok::Raw(String::new()),
+            "" => Tok::Text(String::new()),
             "\u{a0}" => Tok::Space("\\ ".to_owned()),
             "\u{2003}" => Tok::Space("\\quad".to_owned()),
             text => {
@@ -239,7 +285,7 @@ impl MmlCtx {
                     Some("italic") => "textit",
                     _ => "text",
                 };
-                Tok::Raw(format!("\\{command}{{{}}}", escape_tex_text(text)))
+                Tok::Text(format!("\\{command}{{{}}}", escape_tex_text(text)))
             }
         });
     }
@@ -260,30 +306,39 @@ impl MmlCtx {
     fn parse_msup(&mut self, el: &XmlElement, depth: usize, out: &mut Vec<Tok>) {
         let elems: Vec<&XmlElement> = el.elements().collect();
         if elems.len() >= 2 {
-            let base = self.render_script_base(elems.copy_at(0), depth + 1);
-            let sup = self.render_argument(elems.copy_at(1), depth + 1);
-            out.push(Tok::Compound(weavon_ast::join_text!(
-                base,
-                superscript(sup)
-            )));
+            let sup = superscript(self.render_script(elems.copy_at(1), depth + 1));
+            self.push_script(elems.copy_at(0), sup, depth + 1, out);
         }
     }
 
     fn parse_msub(&mut self, el: &XmlElement, depth: usize, out: &mut Vec<Tok>) {
         let elems: Vec<&XmlElement> = el.elements().collect();
         if elems.len() >= 2 {
-            let base = self.render_script_base(elems.copy_at(0), depth + 1);
-            let sub = self.render_argument(elems.copy_at(1), depth + 1);
-            out.push(Tok::Compound(format!("{base}_{{{sub}}}")));
+            let sub = self.render_script(elems.copy_at(1), depth + 1);
+            self.push_script(elems.copy_at(0), format!("_{{{sub}}}"), depth + 1, out);
+        }
+    }
+
+    fn push_script(&mut self, base: &XmlElement, script: String, depth: usize, out: &mut Vec<Tok>) {
+        let base = self.parse_single(base, depth);
+        let is_delimiter = matches!(
+            base.as_slice(),
+            [Tok::Open(_) | Tok::Close(_) | Tok::Bar(_)]
+        );
+        if is_delimiter && !self.in_script {
+            out.extend(base);
+            out.push(Tok::Script(script));
+        } else {
+            out.push(Tok::Compound(render_script_base(&base) + &script));
         }
     }
 
     fn parse_msubsup(&mut self, el: &XmlElement, depth: usize, out: &mut Vec<Tok>) {
         let elems: Vec<&XmlElement> = el.elements().collect();
         if elems.len() >= 3 {
-            let base = self.render_script_base(elems.copy_at(0), depth + 1);
-            let sub = self.render_argument(elems.copy_at(1), depth + 1);
-            let sup = superscript(self.render_argument(elems.copy_at(2), depth + 1));
+            let base = render_script_base(&self.parse_single(elems.copy_at(0), depth + 1));
+            let sub = self.render_script(elems.copy_at(1), depth + 1);
+            let sup = superscript(self.render_script(elems.copy_at(2), depth + 1));
             out.push(Tok::Compound(format!("{base}_{{{sub}}}{sup}")));
         }
     }
@@ -304,7 +359,7 @@ impl MmlCtx {
             [] => content.push(Tok::Empty),
             [base] => content.extend(self.parse_single(base, depth)),
             [base, after @ ..] => {
-                let base = self.render_script_base(base, depth);
+                let base = render_script_base(&self.parse_single(base, depth));
                 content.push(Tok::Compound(self.render_scripts(&base, after, depth)));
             }
         }
@@ -324,15 +379,6 @@ impl MmlCtx {
             tex.push_str(&superscript(sup));
         }
         tex
-    }
-
-    fn render_script_base(&mut self, el: &XmlElement, depth: usize) -> String {
-        match self.parse_single(el, depth).as_slice() {
-            // The operator keeps the space before it.
-            [Tok::Bin(base) | Tok::Rel(base)] => format!(" {base}"),
-            [base] if !matches!(base, Tok::Compound(_)) => base.text().to_owned(),
-            tokens => format!("{{{}}}", render_content(tokens)),
-        }
     }
 
     fn parse_mfrac(&mut self, el: &XmlElement, depth: usize, out: &mut Vec<Tok>) {
@@ -368,7 +414,7 @@ impl MmlCtx {
                 let base = render_content(&base_toks);
                 out.push(Tok::Compound(format!("{cmd}{{{base}}}")));
             } else {
-                let over = self.render_argument(elems.copy_at(1), depth + 1);
+                let over = self.render_script(elems.copy_at(1), depth + 1);
                 let tex = if matches!(base_toks.as_slice(), [Tok::Op(_) | Tok::Func(_)]) {
                     format!("{}\\limits^{{{over}}}", render_tokens(&base_toks))
                 } else {
@@ -390,7 +436,7 @@ impl MmlCtx {
             {
                 out.push(Tok::Compound(format!("{cmd}{{{base}}}")));
             } else {
-                let under = self.render_argument(elems.copy_at(1), depth + 1);
+                let under = self.render_script(elems.copy_at(1), depth + 1);
                 let tex = if matches!(base_toks.as_slice(), [Tok::Op(_) | Tok::Func(_)]) {
                     format!("{base}\\limits_{{{under}}}")
                 } else {
@@ -406,8 +452,8 @@ impl MmlCtx {
         if elems.len() >= 3 {
             let base_toks = self.parse_single(elems.copy_at(0), depth + 1);
             let base = render_content(&base_toks);
-            let under = self.render_argument(elems.copy_at(1), depth + 1);
-            let over = self.render_argument(elems.copy_at(2), depth + 1);
+            let under = self.render_script(elems.copy_at(1), depth + 1);
+            let over = self.render_script(elems.copy_at(2), depth + 1);
             if matches!(base_toks.as_slice(), [Tok::Op(_) | Tok::Func(_)]) {
                 out.push(Tok::Compound(format!(
                     "{base}\\limits_{{{under}}}^{{{over}}}"
@@ -436,7 +482,7 @@ impl MmlCtx {
             }
             self.parse_node(child, depth + 1, &mut parts);
         }
-        resolve_row_fence(&mut parts);
+        let mut parts = self.resolve_fences(parts);
         if open.is_empty() && close.is_empty() {
             push_row(parts, out);
             return;
@@ -444,11 +490,18 @@ impl MmlCtx {
         if el.elements().next().is_none() {
             parts.push(Tok::Empty);
         }
-        drop_empty_rows(&mut parts);
-        let left = tex_delim(open);
-        let right = tex_delim(close);
-        let tex = format_fence(left, right, &parts, parts.len() > 1);
-        out.push(Tok::Raw(tex));
+        if self.in_script || !has_middle(&parts) {
+            drop_empty_rows(&mut parts);
+            if parts.len() > 1 {
+                parts = vec![Tok::Raw(format!("{{{}}}", render_tokens(&parts)))];
+            }
+        }
+        let (left, right) = (tex_delim(open), tex_delim(close));
+        out.push(Tok::Raw(if self.in_script {
+            format!("{{{}}}", plain_fence(left, right, parts))
+        } else {
+            fence(left, right, parts)
+        }));
     }
 
     fn parse_mtable(&mut self, el: &XmlElement, depth: usize, out: &mut Vec<Tok>) {
@@ -545,6 +598,13 @@ impl MmlCtx {
         tex
     }
 
+    fn render_script(&mut self, el: &XmlElement, depth: usize) -> String {
+        let outer = std::mem::replace(&mut self.in_script, true);
+        let tex = self.render_argument(el, depth);
+        self.in_script = outer;
+        tex
+    }
+
     fn render_argument(&mut self, el: &XmlElement, depth: usize) -> String {
         render_content(&self.parse_single(el, depth))
     }
@@ -554,8 +614,19 @@ impl MmlCtx {
         for child in parent.elements() {
             self.parse_node(child, depth, &mut out);
         }
-        resolve_row_fence(&mut out);
-        out
+        let row = self.resolve_fences(out);
+        if has_middle(&row) && !self.in_script {
+            return vec![Tok::Fence(stretched_fence(".", ".", row))];
+        }
+        row
+    }
+
+    fn resolve_fences(&self, tokens: Vec<Tok>) -> Vec<Tok> {
+        if self.in_script {
+            tokens
+        } else {
+            resolve_fences(tokens)
+        }
     }
 
     fn parse_single(&mut self, el: &XmlElement, depth: usize) -> Vec<Tok> {
@@ -564,7 +635,12 @@ impl MmlCtx {
         }
         let mut out = Vec::new();
         self.parse_node(el, depth, &mut out);
-        out
+        // A delimiter with a script is a row of its own here.
+        match out.as_slice() {
+            [Tok::Open(_), Tok::Script(_)] => self.resolve_fences(out),
+            [_, Tok::Script(_)] => vec![Tok::Compound(render_tokens(&out))],
+            _ => out,
+        }
     }
 
     fn parse_mi(&self, el: &XmlElement, out: &mut Vec<Tok>) {
@@ -604,6 +680,18 @@ impl MmlCtx {
             out.push(Tok::Func("\\operatorname{}".to_owned()));
             return;
         }
+        let is_stretchy = el.attr_local("stretchy") != Some("false");
+        if matches!(trimmed, "|" | "‖") {
+            let tex = if trimmed == "|" { "|" } else { "\\|" };
+            out.push(match el.attr_local("form") {
+                _ if !is_stretchy && tex == "|" => Tok::Ident(tex.to_owned()),
+                _ if !is_stretchy => Tok::Raw(tex.to_owned()),
+                Some("prefix") => Tok::Open(tex.to_owned()),
+                Some("postfix") => Tok::Close(tex.to_owned()),
+                _ => Tok::Bar(tex),
+            });
+            return;
+        }
         if let Some((class, tex)) = operator(trimmed) {
             let tex = tex.to_owned();
             out.push(match class {
@@ -621,19 +709,18 @@ impl MmlCtx {
                 let s = if trimmed == "\u{2212}" { "-" } else { trimmed };
                 out.push(Tok::Bin(s.to_owned()));
             },
-            "(" | "[" | "{" | "⟨" | "〈" | ")" | "]" | "}" | "⟩" | "〉" => {
+            "(" | "[" | "{" | "⟨" | "〈" | "⌊" | "⌈" | "⌋" | "⌉" | ")" | "]" | "}" | "⟩" | "〉" => {
                 let tex = tex_delim(trimmed).to_owned();
-                if el.attr_local("stretchy") == Some("false") {
+                if !is_stretchy {
                     out.push(Tok::Raw(tex));
-                } else if weavon_ast::is_name!(trimmed, "(" | "[" | "{" | "⟨" | "〈") {
+                } else if weavon_ast::is_name!(trimmed, "(" | "[" | "{" | "⟨" | "〈" | "⌊" | "⌈") {
                     out.push(Tok::Open(tex));
                 } else {
                     out.push(Tok::Close(tex));
                 }
             },
-            "⌊" | "⌋" | "⌈" | "⌉" => out.push(Tok::Ident(tex_delim(trimmed).to_owned())),
             "\u{2061}" | "\u{2062}" | "\u{2063}" | "\u{2064}" => {
-                // Invisible FunctionApplication / InvisibleTimes / InvisibleSeparator / InvisiblePlus.
+                out.push(Tok::Ident(String::new()));
             },
             other => {
                 if is_known_func(other) {
@@ -649,74 +736,11 @@ impl MmlCtx {
     }
 }
 
-fn resolve_row_fence(tokens: &mut Vec<Tok>) {
-    let [Tok::Open(left), rest @ ..] = tokens.as_slice() else {
-        return;
-    };
-    // A fence without content is no fence.
-    if matches!(rest, [] | [Tok::Close(_)]) {
-        return;
-    }
-    let mut depth = 1usize;
-    for (index, token) in rest.iter().enumerate() {
-        match token {
-            Tok::Open(_) => depth += 1,
-            Tok::Close(right) => {
-                depth -= 1;
-                if depth == 0 {
-                    if index + 1 == rest.len() {
-                        let tex = format_fence(left, right, rest.at(..index), false);
-                        *tokens = vec![Tok::Raw(tex)];
-                    }
-                    return;
-                }
-            }
-            _ => {}
-        }
-    }
-    let tex = format_fence(left, ".", rest, false);
-    *tokens = vec![Tok::Raw(tex)];
-}
-
-fn format_fence(left: &str, right: &str, body: &[Tok], group: bool) -> String {
-    let stretch = group
-        || matches!(left, "." | "\\{")
-        || matches!(right, "." | "\\}")
-        || body.iter().any(|token| {
-            matches!(
-                token,
-                Tok::Raw(_) | Tok::Compound(_) | Tok::Func(_) | Tok::Empty
-            )
-        });
-    if stretch {
-        let tex = render_tokens(body);
-        let tex = tex.strip_prefix(' ').unwrap_or(&tex);
-        if group {
-            format!("\\left{left} {{{tex}}} \\right{right}")
-        } else if tex.is_empty() {
-            format!("\\left{left} \\right{right}")
-        } else {
-            format!("\\left{left} {tex} \\right{right}")
-        }
-    } else {
-        let tex = match body {
-            [Tok::Bin(operator) | Tok::Rel(operator)] => format!(" {operator} "),
-            _ => render_tokens(body),
-        };
-        let space = if command_needs_space(left, &tex) {
-            " "
-        } else {
-            ""
-        };
-        format!("{left}{space}{tex}{right}")
-    }
-}
-
 fn push_row(mut tokens: Vec<Tok>, out: &mut Vec<Tok>) {
     drop_empty_rows(&mut tokens);
     match tokens.len() {
         0 => out.push(Tok::Empty),
-        1 => out.append(&mut tokens),
+        1 => out.extend(tokens.pop().map(Tok::into_symbol)),
         _ => out.push(Tok::Raw(format!("{{{}}}", render_content(&tokens)))),
     }
 }
@@ -737,6 +761,15 @@ fn render_ungrouped(tokens: &[Tok]) -> String {
         [Tok::Bin(operator) | Tok::Rel(operator)] => format!(" {operator} "),
         [] | [_] => render_tokens(tokens),
         _ => format!("{{{}}}", render_content(tokens)),
+    }
+}
+
+fn render_script_base(base: &[Tok]) -> String {
+    match base {
+        // The operator keeps the space before it.
+        [Tok::Bin(base) | Tok::Rel(base)] => format!(" {base}"),
+        [base] if !matches!(base, Tok::Compound(_)) => base.text().to_owned(),
+        tokens => format!("{{{}}}", render_content(tokens)),
     }
 }
 
@@ -788,12 +821,13 @@ fn render_tokens(tokens: &[Tok]) -> String {
         let need_space = match (p, tok) {
             (Tok::Bin(_) | Tok::Rel(_), _) => true,
             (_, Tok::Bin(_) | Tok::Rel(_)) => true,
-            (Tok::Space(_), _) => text.starts_with(char::is_alphanumeric),
-            (_, _) if weavon_ast::is_name!(p.text(), "\\{" | "\\_" | "\\parallel") => true,
-            (_, _) if text == "\\parallel" => true,
+            (_, _) if p.text() == "\\parallel" || text == "\\parallel" => true,
+            (Tok::Space(space), _) => {
+                !space.ends_with(' ') && text.starts_with(char::is_alphanumeric)
+            }
             _ => command_needs_space(p.text(), text),
         };
-        if need_space && !out.ends_with(' ') {
+        if need_space && (!out.ends_with(' ') || matches!(p, Tok::Space(_))) {
             out.push(' ');
         }
         push_after_space(&mut out, text);
@@ -833,6 +867,21 @@ fn strip_outer_braces(tex: String) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_row_of_open_delimiters_keeps_each_delimiter() {
+        let limits = XmlLimits::default();
+        let count = 5_000;
+        let row = "<mo>(</mo>".repeat(count) + "<mi>x</mi>" + &"<mo>)</mo>".repeat(count);
+        let tex = mathml_str_to_tex(&format!("<math>{row}</math>"), &limits, false).unwrap();
+        assert_eq!(tex.matches('(').count(), count);
+        assert_eq!(tex.matches(')').count(), count);
+        assert_eq!(
+            tex.matches("\\left").count(),
+            tex.matches("\\right").count()
+        );
+        assert!(tex.len() < 20 * count);
+    }
 
     #[test]
     fn mathml_string_accepts_local_names_and_optional_html_entities() {
