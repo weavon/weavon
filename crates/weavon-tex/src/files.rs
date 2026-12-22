@@ -14,7 +14,7 @@ const MAX_STREAM: i32 = 15;
 /// This engine starts no program.
 const SHELL_STREAM: i32 = 18;
 
-const BYTES_PER_STEP: usize = 64;
+pub(crate) const BYTES_PER_STEP: usize = 64;
 
 pub(crate) type ReadStream = Box<Source>;
 

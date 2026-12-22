@@ -3,6 +3,7 @@ use std::fmt::{self, Write};
 use crate::budget::{Meter, MeteredVec};
 use crate::engine::{Cmd, Engine, Run};
 use crate::error::Problem;
+use crate::files::BYTES_PER_STEP;
 use crate::primitives::{Assign, IntParam, MathFont, Primitive};
 use crate::scaled::write_scaled;
 use crate::store::Scalars;
@@ -162,11 +163,11 @@ impl Engine<'_> {
         if file.is_empty() {
             return self.report(Problem::FileNotFound, "font");
         }
+        self.charge(self.fonts.len() * (1 + file.len() / BYTES_PER_STEP))?;
         let known = self
             .fonts
             .iter()
             .position(|font| *font.name == *file && font.size == size);
-        self.charge(self.fonts.len())?;
         let font = match known {
             Some(font) => font,
             None if self.fonts.len() >= MAX_FONTS => {

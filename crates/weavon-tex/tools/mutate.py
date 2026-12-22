@@ -270,6 +270,13 @@ FAULTS = [
         "                size if number == i32::MIN && size == -MAX_DIMEN => size,\n",
         "",
     ),
+    (
+        "T35",
+        "a search for a font does not pay for long names",
+        "fonts.rs",
+        "self.charge(self.fonts.len() * (1 + file.len() / BYTES_PER_STEP))?;",
+        "self.charge(self.fonts.len())?;",
+    ),
 ]
 
 
