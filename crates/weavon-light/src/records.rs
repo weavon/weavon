@@ -4,20 +4,48 @@
 use std::borrow::Cow;
 
 use weavon_ast::{Attr, Block, Inline, Target};
-use weavon_core::Extensions;
 use weavon_core::shared::{IdentifierSet, auto_identifier, text_from, words_to_inlines};
+use weavon_core::{Context, Extensions, Result};
 
 use crate::lines::Lines;
 
 /// Returns the next content line. A line that starts with a space or a tab
-/// continues the line before it.
-pub(crate) fn unfolded<'a>(lines: &mut Lines<'a>) -> Option<Cow<'a, str>> {
-    let mut line = Cow::Borrowed(lines.next()?);
-    while let Some(more) = lines.peek().and_then(|next| next.strip_prefix([' ', '\t'])) {
-        line.to_mut().push_str(more);
-        lines.next();
+/// continues the line before it. In a quoted-printable value of vCard 2.1, a
+/// `=` at the end of a line continues the value with the whole next line.
+pub(crate) fn unfolded<'a>(
+    lines: &mut Lines<'a>,
+    context: &Context,
+) -> Result<Option<Cow<'a, str>>> {
+    context.check_deadline()?;
+    let Some(first) = lines.next() else {
+        return Ok(None);
+    };
+    let mut line = Cow::Borrowed(first);
+    let mut part = first;
+    let mut is_colon = unquoted(':');
+    let mut is_quoted_printable = None;
+    loop {
+        if is_quoted_printable.is_none() && part.contains(&mut is_colon) {
+            let parsed = ContentLine::parse(&line);
+            is_quoted_printable = Some(parsed.is_some_and(|line| line.is_quoted_printable()));
+        }
+        let kept = part.trim_end_matches([' ', '\t']).strip_suffix('=');
+        if is_quoted_printable == Some(true)
+            && let Some(kept) = kept
+            && let Some(more) = lines.next()
+        {
+            let length = line.len() - (part.len() - kept.len());
+            line.to_mut().truncate(length);
+            part = more;
+        } else if let Some(more) = (lines.peek()).and_then(|next| next.strip_prefix([' ', '\t'])) {
+            lines.next();
+            part = more;
+        } else {
+            return Ok(Some(line));
+        }
+        context.check_deadline()?;
+        line.to_mut().push_str(part);
     }
-    Some(line)
 }
 
 /// One `NAME;PARAMETER=VALUE:VALUE` line.
@@ -29,7 +57,7 @@ pub(crate) struct ContentLine<'a> {
 
 impl<'a> ContentLine<'a> {
     pub(crate) fn parse(line: &'a str) -> Option<Self> {
-        let (head, value) = split_unquoted(line, ':')?;
+        let (head, value) = line.split_once(unquoted(':'))?;
         let (name, parameters) = head.split_once(';').unwrap_or((head, ""));
         // A vCard property can have a group, as in `item1.EMAIL`.
         let name = name.rsplit_once('.').map_or(name, |(_, name)| name);
@@ -53,10 +81,15 @@ impl<'a> ContentLine<'a> {
             if rest.is_empty() {
                 return None;
             }
-            let (parameter, after) = split_unquoted(rest, ';').unwrap_or((rest, ""));
+            let (parameter, after) = rest.split_once(unquoted(';')).unwrap_or((rest, ""));
             rest = after;
             Some(parameter.split_once('=').unwrap_or(("", parameter)))
         })
+    }
+
+    pub(crate) fn is_quoted_printable(&self) -> bool {
+        self.parameters()
+            .any(|(_, value)| value.eq_ignore_ascii_case("QUOTED-PRINTABLE"))
     }
 
     /// Returns the value of a parameter with the escapes of RFC 6868 decoded.
@@ -84,12 +117,12 @@ impl<'a> ContentLine<'a> {
     }
 }
 
-fn split_unquoted(text: &str, separator: char) -> Option<(&str, &str)> {
-    let mut quoted = false;
-    text.split_once(|c: char| {
-        quoted ^= c == '"';
-        !quoted && c == separator
-    })
+fn unquoted(separator: char) -> impl FnMut(char) -> bool {
+    let mut is_quoted = false;
+    move |c| {
+        is_quoted ^= c == '"';
+        !is_quoted && c == separator
+    }
 }
 
 pub(crate) fn components(value: &str, separator: char) -> Vec<String> {

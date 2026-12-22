@@ -3,7 +3,7 @@
 use weavon_core::shared::text_from;
 use weavon_core::{Context, LogMessage, Result, SourcePos};
 
-const MAX_REPORTS: u32 = 20;
+pub(crate) const MAX_REPORTS: u32 = 20;
 const PREVIEW: usize = 60;
 
 /// The most cue tags or calendar components that are open at one time. An end

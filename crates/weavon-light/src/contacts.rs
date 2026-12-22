@@ -1,5 +1,7 @@
 //! The vCard reader (RFC 6350, RFC 2426 and vCard 2.1).
 
+use std::borrow::Cow;
+
 use weavon_ast::{Inline, Pandoc};
 use weavon_core::shared::{IdentifierSet, percent_decode};
 use weavon_core::{Context, Error, Result, Source, Sources};
@@ -59,7 +61,7 @@ fn read_source(
     // A vCard 2.1 `AGENT` holds a card in the card.
     let mut depth = 0usize;
     let mut card = Record::default();
-    while let Some(line) = unfolded(&mut lines) {
+    while let Some(line) = unfolded(&mut lines, context)? {
         if line.trim().is_empty() {
             continue;
         }
@@ -68,7 +70,6 @@ fn read_source(
             continue;
         };
         if line.is("BEGIN", "VCARD") {
-            context.check_deadline()?;
             depth += 1;
             check_open(depth, context.limits.max_nesting_depth)?;
             if depth == 1 {
@@ -84,11 +85,8 @@ fn read_source(
             if depth == 0 {
                 std::mem::take(&mut card).into_blocks(ids, &mut doc.blocks);
             }
-        } else {
-            let value = decoded(&line, &mut lines);
-            if depth == 1 {
-                property(&line, value.as_deref().unwrap_or(line.value), &mut card);
-            }
+        } else if depth == 1 {
+            property(&line, &decoded(&line), &mut card);
         }
     }
     if depth > 0 {
@@ -100,22 +98,21 @@ fn read_source(
     Ok(())
 }
 
-/// Decodes the quoted-printable value of a vCard 2.1 property. A `=` at the
-/// end of a line continues the value on the next line.
-fn decoded(line: &ContentLine<'_>, lines: &mut Lines<'_>) -> Option<String> {
-    let is_quoted_printable =
-        |(_, value): (&str, &str)| value.eq_ignore_ascii_case("QUOTED-PRINTABLE");
-    if !line.parameters().any(is_quoted_printable) {
-        return None;
+/// Decodes a quoted-printable value (RFC 2045). A `=` without two hexadecimal
+/// digits after it is text.
+fn decoded<'a>(line: &ContentLine<'a>) -> Cow<'a, str> {
+    if !line.is_quoted_printable() {
+        return Cow::Borrowed(line.value);
     }
-    let mut value = line.value.to_owned();
-    while value.ends_with('=')
-        && let Some(more) = lines.next()
-    {
-        value.pop();
-        value.push_str(more);
+    let mut parts = line.value.split('=');
+    let mut escaped = parts.next().unwrap_or_default().replace('%', "%25");
+    for part in parts {
+        let is_byte = (part.as_bytes().get(..2))
+            .is_some_and(|digits| digits.iter().all(u8::is_ascii_hexdigit));
+        escaped.push(if is_byte { '%' } else { '=' });
+        escaped.push_str(&part.replace('%', "%25"));
     }
-    Some(percent_decode(&value.replace('%', "%25").replace('=', "%")))
+    Cow::Owned(percent_decode(&escaped))
 }
 
 fn property(line: &ContentLine<'_>, value: &str, card: &mut Record) {

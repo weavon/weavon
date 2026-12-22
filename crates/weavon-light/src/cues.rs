@@ -5,9 +5,9 @@
 
 use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Text};
 use weavon_core::shared::{named_entity, numeric_entity, text_from, text_owned, words_to_inlines};
-use weavon_core::{Context, Error, Result, Source, Sources};
+use weavon_core::{Context, Diagnostic, Error, Result, Source, Sources};
 
-use crate::lines::{Lines, Skipped, check_open};
+use crate::lines::{Lines, MAX_REPORTS, Skipped, check_open};
 
 mod write;
 pub(crate) use write::write;
@@ -46,16 +46,21 @@ fn read_source(
     let mut lines = Lines::new(&source.text);
     let mut skipped = Skipped::new(&source.name);
     if syntax == Syntax::WebVtt {
-        read_header(&mut lines, &mut doc.meta)?;
+        read_header(&mut lines, &mut doc.meta, context)?;
     }
+    let mut inverted = 0;
     let mut cue: Option<Cue<'_>> = None;
     let mut outside: Vec<(&str, u32)> = Vec::new();
     while let Some(line) = lines.next() {
+        context.check_deadline()?;
         let has_bad_times = syntax == Syntax::SubRip
             && line.contains("-->")
             && cue.as_ref().is_some_and(Cue::ends_in_index);
         if let Some((start, end, settings)) = timing(line) {
-            context.check_deadline()?;
+            if end < start && inverted < MAX_REPORTS {
+                inverted += 1;
+                warn_inverted(&source.name, lines.number, context);
+            }
             let mut id = outside.pop().map_or("", |(line, _)| line);
             if let Some(mut done) = cue.take() {
                 if syntax == Syntax::SubRip && done.ends_in_index() {
@@ -99,7 +104,17 @@ fn read_source(
     Ok(())
 }
 
-fn read_header(lines: &mut Lines<'_>, meta: &mut Meta) -> Result<()> {
+fn warn_inverted(source: &str, number: u32, context: &mut Context) {
+    let mut message = String::new();
+    weavon_data::push_wrap_u64(&mut message, "The cue at line ", number.into(), "");
+    if !source.is_empty() {
+        weavon_data::push2(&mut message, " of ", source);
+    }
+    message.push_str(" ends before it starts.");
+    context.emit_diagnostic(Diagnostic::warning("W_CUE_TIMES", message));
+}
+
+fn read_header(lines: &mut Lines<'_>, meta: &mut Meta, context: &Context) -> Result<()> {
     let title = lines
         .next()
         .and_then(|line| line.strip_prefix("WEBVTT"))
@@ -109,6 +124,7 @@ fn read_header(lines: &mut Lines<'_>, meta: &mut Meta) -> Result<()> {
     set_meta_if_absent(meta, "title", title.strip_prefix("- ").unwrap_or(title));
     // A timing line after the signature starts a cue, so the header ends there.
     while lines.peek().is_some_and(|line| timing(line).is_none()) {
+        context.check_deadline()?;
         let Some(line) = lines.next().filter(|line| !line.is_empty()) else {
             break;
         };

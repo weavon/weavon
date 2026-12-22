@@ -70,7 +70,7 @@ fn read_source(
     let mut is_calendar = source.text.trim().is_empty();
     let mut open: Vec<String> = Vec::new();
     let mut record: Option<(usize, Record)> = None;
-    while let Some(line) = unfolded(&mut lines) {
+    while let Some(line) = unfolded(&mut lines, context)? {
         if line.trim().is_empty() {
             continue;
         }
@@ -80,7 +80,6 @@ fn read_source(
         };
         let component = line.value.trim();
         if line.name.eq_ignore_ascii_case("BEGIN") {
-            context.check_deadline()?;
             check_open(open.len() + 1, context.limits.max_nesting_depth)?;
             open.push(component.to_ascii_uppercase());
             is_calendar |= line.is("BEGIN", "VCALENDAR");
@@ -98,6 +97,9 @@ fn read_source(
                 finish(done, ids, doc);
             }
         } else if let Some((_, record)) = record.as_mut().filter(|(at, _)| *at == open.len()) {
+            if line.name.eq_ignore_ascii_case("ATTACH") && has_embedded_data(&line) {
+                skipped.report("ATTACH", lines.number, context);
+            }
             property(&line, record);
         } else if open.len() == 1 {
             let is_any = |names: [&str; 2]| {
@@ -197,10 +199,24 @@ fn value(line: &ContentLine<'_>, kind: Kind) -> Vec<Inline> {
         Kind::Duration => {
             duration(line.value.trim()).unwrap_or_else(|| line.value.trim().to_owned())
         }
+        Kind::Link if has_embedded_data(line) => ["FILENAME", "X-FILENAME", "FMTTYPE"]
+            .iter()
+            .filter_map(|name| line.parameter(name))
+            .find(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| "Embedded file".to_owned()),
         Kind::Link => return link(line.value),
         Kind::Person => return person(line),
     };
     lines_to_inlines(&text)
+}
+
+fn has_embedded_data(line: &ContentLine<'_>) -> bool {
+    let is = |name: &str, value: &str| {
+        line.parameter(name)
+            .is_some_and(|text| text.eq_ignore_ascii_case(value))
+    };
+    let scheme = line.value.trim_start().get(..5).unwrap_or_default();
+    is("ENCODING", "BASE64") || is("VALUE", "BINARY") || scheme.eq_ignore_ascii_case("data:")
 }
 
 fn person(line: &ContentLine<'_>) -> Vec<Inline> {

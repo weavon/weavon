@@ -14,6 +14,10 @@ const CHARS_PER_SECOND: u64 = 15;
 const MIN_MILLIS: u64 = 1000;
 const MAX_MILLIS: u64 = 7000;
 
+/// The words that start another block of a WebVTT file. Some programs drop a
+/// cue when its identifier starts with one of them.
+const NOT_CUES: [&str; 4] = ["NOTE", "STYLE", "REGION", "WEBVTT"];
+
 pub(crate) fn write(syntax: Syntax, doc: &Pandoc, context: &mut Context) -> Result<Text> {
     crate::document_budget(doc, context)?;
     let mut writer = Writer {
@@ -30,6 +34,7 @@ pub(crate) fn write(syntax: Syntax, doc: &Pandoc, context: &mut Context) -> Resu
         if !title.is_empty() {
             weavon_data::push2(&mut writer.out, " - ", &title);
         }
+        writer.check_size()?;
     }
     writer.blocks(&doc.blocks)?;
     Ok(text_owned(writer.out))
@@ -151,6 +156,9 @@ impl Writer<'_> {
         if is_webvtt {
             let id = one_line(attr.get("cue-id").unwrap_or_default());
             if !id.is_empty() {
+                if NOT_CUES.iter().any(|name| id.starts_with(name)) {
+                    self.out.push('_');
+                }
                 weavon_data::push2(&mut self.out, &id, "\n");
             }
         } else {
@@ -168,9 +176,14 @@ impl Writer<'_> {
             }
         }
         // A blank line ends a cue, so the text cannot have one.
-        for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        let lines = text.split(['\n', '\r']).map(str::trim);
+        for line in lines.filter(|line| !line.is_empty()) {
             weavon_data::push2(&mut self.out, "\n", line);
         }
+        self.check_size()
+    }
+
+    fn check_size(&self) -> Result<()> {
         if self.out.len() as u64 > self.context.limits.max_output_size {
             return Err(crate::output_limit());
         }
@@ -180,11 +193,7 @@ impl Writer<'_> {
     fn payload(&mut self, inlines: &[Inline]) -> String {
         let mut out = String::new();
         self.inlines(inlines, &mut out);
-        if self.syntax == Syntax::SubRip {
-            // SubRip has no escape, and an arrow can start a new cue.
-            out = out.replace("-->", "->");
-        }
-        out
+        without_arrows(&out)
     }
 
     fn inlines(&mut self, inlines: &[Inline], out: &mut String) {
@@ -290,7 +299,22 @@ fn times(attr: &Attr) -> Option<(u64, u64)> {
 
 fn one_line(text: &str) -> String {
     let words: Vec<&str> = text.split_whitespace().collect();
-    words.join(" ").replace("-->", "->")
+    without_arrows(&words.join(" "))
+}
+
+/// Writes each arrow with one dash. A line with `-->` can start a new cue in
+/// each syntax, also when the dashes end the text or the tag before a `>`.
+fn without_arrows(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for part in text.split_inclusive('>') {
+        match part.strip_suffix("-->") {
+            Some(before) => {
+                weavon_data::push2(&mut out, before.trim_end_matches('-'), "->");
+            }
+            None => out.push_str(part),
+        }
+    }
+    out
 }
 
 fn raw(constructor: &str, format: &str, text: &str) -> Text {
