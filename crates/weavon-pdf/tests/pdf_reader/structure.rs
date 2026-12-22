@@ -626,3 +626,77 @@ fn a_visible_widget_shows_its_appearance_or_its_value_once() {
     let order = ["Client form", "Beforeone", "Kyoto"].map(|part| text.find(part));
     assert!(order.windows(2).all(|pair| pair[0] < pair[1]), "{text:?}");
 }
+
+/// Returns a file whose newest section has no page objects, so the reader
+/// needs the rows of the older section `older`.
+fn updated_pdf(older: &dyn Fn(&[usize]) -> Vec<u8>) -> Vec<u8> {
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    let mut add = |out: &mut Vec<u8>, body: &[u8]| {
+        offsets.push(out.len());
+        out.extend(format!("{} 0 obj\n", offsets.len()).bytes());
+        out.extend_from_slice(body);
+        out.extend_from_slice(b"\nendobj\n");
+    };
+    add(&mut out, b"<< /Type /Catalog /Pages 2 0 R >>");
+    add(&mut out, b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+    add(&mut out, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>");
+    add(
+        &mut out,
+        &stream("", b"BT /F1 12 Tf 72 700 Td (Older text) Tj ET"),
+    );
+    add(
+        &mut out,
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    );
+    let prev = out.len();
+    out.extend(older(&offsets));
+    let update = out.len();
+    out.extend(
+        format!(
+            "\n6 0 obj\n<< /Dummy 1 >>\nendobj\nxref\n6 1\n{:010} 00000 n \ntrailer\n<< /Size 7 /Root 1 0 R /Prev {prev} >>\nstartxref\n{}\n%%EOF\n",
+            update + 1,
+            update + 31,
+        )
+        .bytes(),
+    );
+    out
+}
+
+#[test]
+fn an_older_table_that_declares_too_many_rows_still_gives_its_rows() {
+    let file = |count: usize| {
+        updated_pdf(&|offsets| {
+            let mut table = format!("xref\n0 1\n0000000000 65535 f \n1 {count:010}\n");
+            for offset in offsets {
+                table.push_str(&format!("{offset:010} 00000 n \n"));
+            }
+            table.push_str("trailer\n<< /Size 6 /Root 1 0 R >>");
+            table.into_bytes()
+        })
+    };
+    let file = file(file(0).len() / 6);
+    let (doc, _) = read(&file);
+    assert_eq!(doc.blocks, vec![Block::Para(words("Older text"))]);
+}
+
+#[test]
+fn a_stream_row_past_the_last_object_number_does_not_end_the_section() {
+    let file = updated_pdf(&|offsets| {
+        let mut rows = [0u8; 14].to_vec();
+        for offset in offsets {
+            rows.push(1);
+            rows.extend((*offset as u32).to_be_bytes());
+            rows.extend([0, 0]);
+        }
+        let mut out = b"7 0 obj\n".to_vec();
+        out.extend(stream(
+            "/Type /XRef /Root 1 0 R /Size 8 /W [1 4 2] /Index [4294967295 4 1 5]",
+            &rows,
+        ));
+        out.extend_from_slice(b"\nendobj");
+        out
+    });
+    let (doc, _) = read(&file);
+    assert_eq!(doc.blocks, vec![Block::Para(words("Older text"))]);
+}

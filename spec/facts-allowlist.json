@@ -2695,7 +2695,7 @@
       "reason": "Rust code comment describing algorithm, limit, offset, or unit test (12 percent)"
     },
     {
-      "path": "crates/weavon-pdf/src/reader/document/xref.rs",
+      "path": "crates/weavon-pdf/src/reader/document/sections.rs",
       "text": "// Each entry has at least six bytes.",
       "class": "not-a-fact",
       "reason": "Rust code comment describing algorithm, limit, offset, or unit test (six bytes)"
