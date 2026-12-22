@@ -14,10 +14,42 @@ pub(crate) fn inlines_any(
     inline_test: Test<'_, Inline>,
     block_test: Test<'_, Block>,
 ) -> bool {
+    search_inlines(inlines, depth, false, inline_test, block_test)
+}
+
+/// Returns `true` when an element of the blocks passes a test, down to
+/// `depth` levels.
+pub(crate) fn blocks_any(
+    blocks: &[Block],
+    depth: usize,
+    inline_test: Test<'_, Inline>,
+    block_test: Test<'_, Block>,
+) -> bool {
+    search_blocks(blocks, depth, false, inline_test, block_test)
+}
+
+/// Returns `true` when the inlines have more than `depth` levels.
+pub(crate) fn inlines_deeper(inlines: &[Inline], depth: usize) -> bool {
+    search_inlines(inlines, depth, true, &|_| false, &|_| false)
+}
+
+/// Returns `true` when the blocks have more than `depth` levels.
+pub(crate) fn blocks_deeper(blocks: &[Block], depth: usize) -> bool {
+    search_blocks(blocks, depth, true, &|_| false, &|_| false)
+}
+
+/// Searches inlines. Gives `below` for an element below the last level.
+fn search_inlines(
+    inlines: &[Inline],
+    depth: usize,
+    below: bool,
+    inline_test: Test<'_, Inline>,
+    block_test: Test<'_, Block>,
+) -> bool {
     let Some(depth) = depth.checked_sub(1) else {
-        return false;
+        return below && !inlines.is_empty();
     };
-    let any = |items: &[Inline]| inlines_any(items, depth, inline_test, block_test);
+    let any = |items: &[Inline]| search_inlines(items, depth, below, inline_test, block_test);
     inlines.iter().any(|inline| {
         inline_test(inline)
             || match inline {
@@ -44,25 +76,27 @@ pub(crate) fn inlines_any(
                             .iter()
                             .any(|citation| any(&citation.prefix) || any(&citation.suffix))
                 }
-                Inline::Note(blocks) => blocks_any(blocks, depth, inline_test, block_test),
+                Inline::Note(blocks) => {
+                    search_blocks(blocks, depth, below, inline_test, block_test)
+                }
                 _ => false,
             }
     })
 }
 
-/// Returns `true` when an element of the blocks passes a test, down to
-/// `depth` levels.
-pub(crate) fn blocks_any(
+/// Searches blocks. Gives `below` for an element below the last level.
+fn search_blocks(
     blocks: &[Block],
     depth: usize,
+    below: bool,
     inline_test: Test<'_, Inline>,
     block_test: Test<'_, Block>,
 ) -> bool {
     let Some(depth) = depth.checked_sub(1) else {
-        return false;
+        return below && !blocks.is_empty();
     };
-    let inlines = |items: &[Inline]| inlines_any(items, depth, inline_test, block_test);
-    let any = |items: &[Block]| blocks_any(items, depth, inline_test, block_test);
+    let inlines = |items: &[Inline]| search_inlines(items, depth, below, inline_test, block_test);
+    let any = |items: &[Block]| search_blocks(items, depth, below, inline_test, block_test);
     let caption =
         |caption: &Caption| caption.short.as_deref().is_some_and(inlines) || any(&caption.long);
     let rows = |rows: &[Row]| {

@@ -387,11 +387,12 @@ impl LatexWriter<'_> {
         for (name, value) in new {
             fields.0.entry(name.to_owned()).or_insert(value);
         }
-        // The Babel names follow the final `lang`.
-        let main = fields
-            .get("lang")
-            .map(val_text)
-            .and_then(|tag| crate::lang::babel_name(&tag));
+        // The Babel names follow the final `lang`, without LaTeX escapes.
+        let main = match doc.meta.get("lang") {
+            Some(value) if self.options.variables.get("lang").is_none() => language_tag(value),
+            _ => fields.get("lang").map(val_text),
+        }
+        .and_then(|tag| crate::lang::babel_name(&tag));
         if let Some(name) = main {
             fields
                 .0
@@ -528,6 +529,23 @@ fn bibliography_title(blocks: &[Block]) -> Option<&[Inline]> {
             let (_, _, inlines) = &**b;
             Some(inlines)
         }
+        _ => None,
+    }
+}
+
+/// The language tag in the metadata. Only one plain text is a tag.
+fn language_tag(value: &MetaValue) -> Option<String> {
+    let inlines = match value {
+        MetaValue::MetaString(text) => return Some(text.to_string()),
+        MetaValue::MetaInlines(inlines) => inlines,
+        MetaValue::MetaBlocks(blocks) => match blocks.as_slice() {
+            [Block::Plain(inlines) | Block::Para(inlines)] => inlines,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    match inlines.as_slice() {
+        [Inline::Str(text)] => Some(text.to_string()),
         _ => None,
     }
 }
@@ -991,6 +1009,7 @@ mod tests {
             ("zh", "chinese", "provide=*"),
             ("zh-Hans", "chinese-hans", "provide=*"),
             ("zh-Hant", "chinese-hant", "provide=*"),
+            ("zh-Hant-HK", "chinese-hant-hk", "provide=*"),
             ("ko", "korean", "provide=*"),
             ("ar", "arabic", "provide=*"),
             ("he", "hebrew", "provide=*"),
@@ -1000,6 +1019,7 @@ mod tests {
             ("de", "ngerman", ""),
             ("fr", "french", ""),
             ("en", "english", ""),
+            ("en_GB", "british", ""),
         ] {
             let json = format!(
                 r#"{{"pandoc-api-version":[1,23,1,2],"meta":{{"lang":{{"t":"MetaInlines","c":[{{"t":"Str","c":"{lang}"}}]}}}},"blocks":[]}}"#

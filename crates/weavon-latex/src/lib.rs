@@ -25,7 +25,7 @@ mod table;
 #[cfg(test)]
 mod wave9_tests;
 
-use std::collections::HashSet;
+use std::cell::OnceCell;
 use std::sync::Arc;
 
 use weavon_ast::{Block, Inline, Pandoc, Text};
@@ -35,6 +35,7 @@ use weavon_core::{
 };
 use weavon_layout::Tape;
 
+use crate::inlines::LocatorLabels;
 use crate::sink::LatexSink;
 
 use weavon_latex_core::escape;
@@ -244,20 +245,20 @@ pub(crate) struct LatexWriter<'a> {
     pub(crate) highlight_ascii: bool,
     /// Single-class cache for embedded syntax lookups (`class -> syntax`).
     pub(crate) last_embedded_syntax: Option<(Text, Option<&'static weavon_highlight::Syntax>)>,
-    /// The language of the BibLaTeX page labels.
+    /// The language of the BibLaTeX locator labels.
     citation_lang: Option<String>,
+    /// The BibLaTeX locator labels, from the first citation that needs them.
+    locator_labels: OnceCell<LocatorLabels>,
     pub(crate) max_depth: usize,
     pub(crate) depth: usize,
-    /// `true` when the writer skips notes, images and spans with an
-    /// identifier, for the text of a PDF bookmark.
-    pub(crate) skip_invalid: bool,
     /// `true` when the writer skips notes, for a short caption.
     pub(crate) skip_notes: bool,
-    /// Set when the writer meets code, which makes a Beamer frame fragile.
-    pub(crate) saw_code: bool,
     pub(crate) pending_notes: Vec<(usize, Tape)>,
     /// `true` inside a footnote.
     pub(crate) in_note: bool,
+    /// `true` in a footnote until the end of a footnote in it. Code needs the
+    /// environment of `fancyvrb` there.
+    pub(crate) verbatim_note: bool,
     /// `true` inside a table or a minipage, where footnotes become marks.
     pub(crate) in_minipage: bool,
     /// `true` in the blocks of a figure, where a figure has no float.
@@ -268,9 +269,6 @@ pub(crate) struct LatexWriter<'a> {
     /// a box of lines.
     pub(crate) box_lines: bool,
     pub(crate) links_as_spans: bool,
-    /// `true` while the head of a table is written a second time, where a
-    /// note is an empty group.
-    pub(crate) notes_as_groups: bool,
     /// `true` inside a `minipage` environment of a table cell.
     pub(crate) in_minipage_env: bool,
     /// `true` inside a table cell, where display math is inline math.
@@ -305,11 +303,6 @@ pub(crate) struct LatexWriter<'a> {
     pub(crate) incremental: bool,
     /// Counter for unique `\pandocfootnotemark{n}` / `\pandocfootnotetext{n}` IDs.
     pub(crate) next_note_id: usize,
-    /// The addresses of the emphasis commands that the writer searched for
-    /// notes that split them.
-    pub(crate) emphasis_seen: HashSet<usize>,
-    /// The addresses of the emphasis commands that such a note splits.
-    pub(crate) emphasis_split: HashSet<usize>,
     /// The syntax definitions when the options add files to the embedded
     /// definitions.
     pub(crate) registry: Option<weavon_highlight::Registry>,
@@ -343,19 +336,18 @@ impl<'a> LatexWriter<'a> {
             highlight_ascii: false,
             last_embedded_syntax: None,
             citation_lang: None,
+            locator_labels: OnceCell::new(),
             max_depth,
             depth: 0,
-            skip_invalid: false,
             skip_notes: false,
-            saw_code: false,
             pending_notes: Vec::new(),
             in_note: false,
+            verbatim_note: false,
             in_minipage: false,
             in_figure_body: false,
             in_references: false,
             box_lines: false,
             links_as_spans: false,
-            notes_as_groups: false,
             in_minipage_env: false,
             in_cell: false,
             in_soul: false,
@@ -372,8 +364,6 @@ impl<'a> LatexWriter<'a> {
             enum_level: 0,
             incremental: options.incremental,
             next_note_id: 0,
-            emphasis_seen: HashSet::new(),
-            emphasis_split: HashSet::new(),
             registry: weavon_highlight::load_registry(options)?,
             highlight_session: None,
             usage: standalone::Usage::default(),

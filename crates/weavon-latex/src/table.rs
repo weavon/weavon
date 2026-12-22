@@ -1,9 +1,12 @@
 //! Tables as `longtable` or floating `tabular` environments.
 
-use weavon_ast::{Alignment, Block, Cell, ColWidth, Inline, Row, Table};
+use weavon_ast::walk::{VisitorMut, Walkable as _, walk_inlines_mut};
+use weavon_ast::{Alignment, Attr, Block, Cell, ColWidth, Inline, Row, Table};
 use weavon_core::{CaptionPosition, Result};
 
 use crate::LatexWriter;
+use crate::inlines::SplitEmphasis;
+use crate::shared::{blocks_any, blocks_deeper};
 
 /// The nesting levels that one table counts.
 const TABLE_LEVELS: usize = 3;
@@ -20,7 +23,7 @@ impl LatexWriter<'_> {
     pub(crate) fn write_table(&mut self, table: &Table) -> Result<()> {
         // One table level uses the stack of several block levels.
         self.enter_levels(TABLE_LEVELS)?;
-        let columns = columns(table, self.box_lines);
+        let columns = columns(table);
         let result = self.with_note_marks(|writer| writer.write_table_body(table, &columns));
         self.leave_levels(TABLE_LEVELS);
         result?;
@@ -33,22 +36,28 @@ impl LatexWriter<'_> {
         let unnumbered = table.attr.has_class("unnumbered");
         let floating = table.attr.has_class("float");
         let repeat_caption = table.attr.has_class("repeat-caption");
-        // A long caption with no inlines gives no caption, also with a short caption.
-        let long_has_inlines = match table.caption.long.as_slice() {
-            [] => false,
-            [Block::Plain(inlines) | Block::Para(inlines)] => !inlines.is_empty(),
-            _ => true,
-        };
-        let has_caption = long_has_inlines || (!table.attr.id.is_empty() && !unnumbered);
+        // The caption comes first, for the numbers of the notes. A long caption
+        // with no text gives no caption, also with a short caption, unless the
+        // table has an identifier.
+        let was_in_caption = self.in_caption;
+        let long = self.record_caption_text(&table.caption)?;
+        let empty = table.caption.long.is_empty() && table.caption.short.is_none();
+        let has_caption = !long.is_empty() || (!table.attr.id.is_empty() && !(unnumbered && empty));
         let caption_above = self.options.table_caption_position == CaptionPosition::CaptionAbove;
         let uncaptioned = !has_caption || unnumbered;
-        let has_head = table.head.rows.iter().any(|row| !row.cells.is_empty());
-        // Record the caption first when it renders below so footnotes stay in
-        // Pandoc's caption -> head -> body/foot order.
-        let deferred_caption = if has_caption && !caption_above {
-            Some(self.record(|w| w.write_caption(&table.caption, &table.attr.id))?)
+        let has_head = !table.head.rows.is_empty() && !table.col_specs.is_empty();
+        let mut caption = None;
+        if has_caption {
+            let id = &table.attr.id;
+            caption = Some(self.record(|w| w.write_caption(&table.caption, &long, id))?);
         } else {
-            None
+            self.in_caption = was_in_caption && empty;
+        }
+        self.out.recycle(long);
+        let (caption, deferred_caption) = if caption_above {
+            (caption, None)
+        } else {
+            (None, caption)
         };
         self.usage.tables = true;
         if uncaptioned {
@@ -61,15 +70,15 @@ impl LatexWriter<'_> {
             self.out.text_parts(&["\\begin{table}[", placement, "]"]);
             self.out.cr();
             self.out.text("\\centering");
-            if has_caption && caption_above {
+            if let Some(caption) = caption {
                 self.out.cr();
-                self.write_caption(&table.caption, &table.attr.id)?;
+                self.emit(caption);
                 self.out.text("\\tabularnewline");
             }
             self.out.cr();
             self.out.text_parts(&["\\begin{tabular}", &spec]);
             self.out.cr();
-            self.write_table_head(table, columns, has_head)?;
+            self.write_table_head(&table.head.rows, columns, has_head)?;
             // Keep the note order the same as the order of the rows.
             self.out.cr();
             self.write_table_body_rows(table, columns)?;
@@ -91,12 +100,12 @@ impl LatexWriter<'_> {
             return Ok(());
         }
         self.out.text_parts(&["\\begin{longtable}[]", &spec]);
-        if has_caption && caption_above {
+        if let Some(caption) = caption {
             self.out.cr();
-            self.write_caption(&table.caption, &table.attr.id)?;
+            self.emit(caption);
             self.out.ascii("\\tabularnewline");
             self.out.cr();
-            self.write_table_head(table, columns, has_head)?;
+            self.write_table_head(&table.head.rows, columns, has_head)?;
             self.out.cr();
             self.out.ascii("\\endfirsthead");
             if repeat_caption {
@@ -106,17 +115,17 @@ impl LatexWriter<'_> {
             }
             if has_head || repeat_caption {
                 // The repeated head gives no second note mark.
-                let was_repeating = std::mem::replace(&mut self.notes_as_groups, true);
                 self.out.cr();
-                let res = self.write_table_head(table, columns, has_head);
-                self.notes_as_groups = was_repeating;
-                res?;
+                match self.rows_without_notes(&table.head.rows) {
+                    Some(rows) => self.write_table_head(&rows, columns, has_head)?,
+                    None => self.write_table_head(&table.head.rows, columns, has_head)?,
+                }
             }
             self.out.cr();
             self.out.ascii("\\endhead");
         } else {
             self.out.cr();
-            self.write_table_head(table, columns, has_head)?;
+            self.write_table_head(&table.head.rows, columns, has_head)?;
             self.out.cr();
             self.out.ascii("\\endhead");
         }
@@ -169,16 +178,35 @@ impl LatexWriter<'_> {
         Ok(())
     }
 
-    fn write_table_head(
-        &mut self,
-        table: &Table,
-        columns: &[Column],
-        has_head: bool,
-    ) -> Result<()> {
+    /// A copy of rows with an empty span for each note and with split emphasis.
+    /// Returns `None` for rows with no notes or with cells that are too deep.
+    fn rows_without_notes(&self, rows: &[Row]) -> Option<Vec<Row>> {
+        let note = |inline: &Inline| matches!(inline, Inline::Note(_));
+        let mut cells = rows.iter().flat_map(|row| &row.cells);
+        if !cells.any(|cell| blocks_any(&cell.content, self.max_depth, &note, &|_| false))
+            || cells_deeper(rows, self.max_depth)
+        {
+            return None;
+        }
+        let mut rows = rows.to_vec();
+        for cell in rows.iter_mut().flat_map(|row| &mut row.cells) {
+            if !self.beamer {
+                cell.content.walk_mut(&mut SplitEmphasis);
+            }
+            walk_inlines_mut(&mut cell.content, |inline| {
+                if note(inline) {
+                    *inline = Inline::span(Attr::default(), Vec::new());
+                }
+            });
+        }
+        Some(rows)
+    }
+
+    fn write_table_head(&mut self, rows: &[Row], columns: &[Column], has_head: bool) -> Result<()> {
         self.out.ascii("\\toprule\\noalign{}");
         if has_head {
             self.out.cr();
-            self.write_rows(&table.head.rows, columns, true)?;
+            self.write_rows(rows, columns, true)?;
             self.out.cr();
             self.out.ascii("\\midrule\\noalign{}");
         }
@@ -228,7 +256,6 @@ impl LatexWriter<'_> {
                 .options
                 .extensions
                 .contains(weavon_core::Extension::EmptyParagraphs)
-            && !self.skip_invalid
             && !self.in_soul
             && !self.in_caption
             && !self.links_as_spans
@@ -252,9 +279,6 @@ impl LatexWriter<'_> {
             ) {
                 if res.saw_non_empty {
                     self.empty_line = false;
-                }
-                if res.saw_code {
-                    self.saw_code = true;
                 }
                 if res.saw_url {
                     self.usage.url = true;
@@ -280,25 +304,23 @@ impl LatexWriter<'_> {
                         self.out.text("&");
                         wrote_part = true;
                     }
-                    if let Some(cell) = row.cells.get(index) {
-                        let slot = Slot {
-                            cell,
-                            column: index,
-                            span: 1,
-                            row_span: 1,
-                        };
-                        if !wrote_part {
-                            let mark = self.out.mark();
-                            self.write_cell(&slot, columns, header)?;
-                            if self.out.wrote_since(mark) {
-                                wrote_part = true;
-                            }
-                        } else {
-                            let sep = self.out.defer_space();
-                            let res = self.write_cell(&slot, columns, header);
-                            self.out.end_deferred_sep(sep);
-                            res?;
+                    let slot = Slot {
+                        cell: row.cells.get(index).unwrap_or(&EMPTY_CELL),
+                        column: index,
+                        span: 1,
+                        row_span: 1,
+                    };
+                    if !wrote_part {
+                        let mark = self.out.mark();
+                        self.write_cell(&slot, columns, header)?;
+                        if self.out.wrote_since(mark) {
+                            wrote_part = true;
                         }
+                    } else {
+                        let sep = self.out.defer_space();
+                        let res = self.write_cell(&slot, columns, header);
+                        self.out.end_deferred_sep(sep);
+                        res?;
                     }
                 }
                 self.out.text(" \\\\");
@@ -341,10 +363,24 @@ impl LatexWriter<'_> {
     /// Renders the blocks of a cell. A line break in a table with no widths
     /// gives a box of lines.
     fn write_cell_contents(&mut self, cell: &Cell, explicit_widths: bool) -> Result<()> {
-        let boxing = self.box_lines || !explicit_widths;
-        let was_boxing = std::mem::replace(&mut self.box_lines, boxing);
-        let result = self.write_blocks(&cell.content);
-        self.box_lines = was_boxing;
+        if self.box_lines || explicit_widths {
+            return self.write_blocks(&cell.content);
+        }
+        self.box_lines = true;
+        // `write_blocks` returns the error for a cell that is too deep.
+        let result = if blocks_have_line_break(&cell.content, MAX_SCAN_DEPTH)
+            && !blocks_deeper(&cell.content, self.max_depth)
+        {
+            let mut content = cell.content.clone();
+            if !self.beamer {
+                content.walk_mut(&mut SplitEmphasis);
+            }
+            content.walk_mut(&mut BoxLines);
+            self.write_blocks(&content)
+        } else {
+            self.write_blocks(&cell.content)
+        };
+        self.box_lines = false;
         result
     }
 
@@ -366,9 +402,8 @@ impl LatexWriter<'_> {
             .content
             .iter()
             .all(|block| matches!(block, Block::Plain(_) | Block::Para(_)));
-        let unboxed_line_break =
-            !self.box_lines && blocks_have_line_break(&cell.content, MAX_SCAN_DEPTH);
-        let minipage = !header && sized && (!simple || unboxed_line_break) && span == 1;
+        let has_line_break = blocks_have_line_break(&cell.content, MAX_SCAN_DEPTH);
+        let minipage = !header && sized && (!simple || has_line_break) && span == 1;
         let header_minipage = header && sized && span == 1;
         let in_minipage_env = minipage || header_minipage;
         if span > 1 {
@@ -426,12 +461,13 @@ impl LatexWriter<'_> {
         // around it writes inline math also in a minipage.
         let inline_math = !in_minipage_env || self.box_lines;
         let was_in_cell = std::mem::replace(&mut self.in_cell, inline_math);
-        let was_in_env = std::mem::replace(&mut self.in_minipage_env, in_minipage_env);
+        let was_in_env = self.in_minipage_env;
+        self.in_minipage_env |= in_minipage_env;
         let result = self.write_cell_contents(cell, first.is_some_and(|c| c.explicit));
         self.in_cell = was_in_cell;
         self.in_minipage_env = was_in_env;
         result?;
-        if unboxed_line_break && in_minipage_env {
+        if has_line_break && in_minipage_env {
             self.out.text("\\strut");
         }
         if minipage {
@@ -452,13 +488,13 @@ impl LatexWriter<'_> {
     }
 }
 
-fn columns(table: &Table, boxing: bool) -> Vec<Column> {
+fn columns(table: &Table) -> Vec<Column> {
     let count = table.col_specs.len();
     let explicit = table
         .col_specs
         .iter()
         .any(|spec| matches!(spec.width, ColWidth::ColWidth(_)));
-    let all_simple = explicit || all_cells_simple(table, boxing);
+    let all_simple = explicit || all_cells_simple(table);
     table
         .col_specs
         .iter()
@@ -476,6 +512,33 @@ fn columns(table: &Table, boxing: bool) -> Vec<Column> {
             }
         })
         .collect()
+}
+
+/// Makes each line of the inlines a box, because a cell of a column with no
+/// width cannot break lines. A line break at the end gives no line.
+struct BoxLines;
+
+impl VisitorMut for BoxLines {
+    fn inlines(&mut self, inlines: &mut Vec<Inline>) {
+        let is_break = |inline: &Inline| matches!(inline, Inline::LineBreak);
+        while inlines.last().is_some_and(is_break) {
+            inlines.pop();
+        }
+        if !inlines.iter().any(is_break) {
+            return;
+        }
+        let tex = |text: &str| Inline::raw_inline(weavon_ast::Format::new("latex"), text.into());
+        let mut boxed = vec![tex("\\vtop{")];
+        for (index, line) in inlines.split(is_break).enumerate() {
+            if index == 0 || !line.is_empty() {
+                boxed.push(tex("\\hbox{\\strut "));
+                boxed.extend_from_slice(line);
+                boxed.push(tex("}"));
+            }
+        }
+        boxed.push(tex("}"));
+        *inlines = boxed;
+    }
 }
 
 /// The nesting depth that the search for a line break looks into.
@@ -627,10 +690,9 @@ fn blocks_have_line_break(blocks: &[Block], depth: usize) -> bool {
     false
 }
 
-fn all_cells_simple(table: &Table, boxing: bool) -> bool {
+fn all_cells_simple(table: &Table) -> bool {
     let simple = |cell: &Cell| match cell.content.as_slice() {
         [] => true,
-        [Block::Plain(_) | Block::Para(_)] if boxing => true,
         [Block::Plain(inlines) | Block::Para(inlines)] => {
             for inline in inlines {
                 match inline {
@@ -678,6 +740,24 @@ fn all_cells_simple(table: &Table, boxing: bool) -> bool {
             .all(|body| check_rows(&body.head) && check_rows(&body.body))
 }
 
+static EMPTY_CELL: Cell = Cell {
+    attr: Attr {
+        id: weavon_ast::Text::const_new(""),
+        classes: Vec::new(),
+        attributes: Vec::new(),
+    },
+    align: Alignment::AlignDefault,
+    row_span: 1,
+    col_span: 1,
+    content: Vec::new(),
+};
+
+fn cells_deeper(rows: &[Row], depth: usize) -> bool {
+    rows.iter()
+        .flat_map(|row| &row.cells)
+        .any(|cell| blocks_deeper(&cell.content, depth))
+}
+
 /// A cell at its place in the grid of the table.
 #[derive(Clone, Copy)]
 struct Slot<'t> {
@@ -689,8 +769,8 @@ struct Slot<'t> {
 
 /// Places the cells of rows on a grid of `count` columns, as Pandoc
 /// normalizes a table. Each row gives one entry for each cell start, and
-/// `None` for a place that a row span covers or that has no cell. Cells
-/// after the last column are dropped.
+/// `None` for a place that a row span covers. A place with no cell gets an
+/// empty cell. Cells after the last column are dropped.
 fn layout(rows: &[Row], count: usize) -> Vec<Vec<Option<Slot<'_>>>> {
     let mut covered: Vec<i64> = vec![0; count];
     let mut out = Vec::with_capacity(rows.len());
@@ -708,11 +788,7 @@ fn layout(rows: &[Row], count: usize) -> Vec<Vec<Option<Slot<'_>>>> {
                 column += 1;
                 continue;
             }
-            let Some(cell) = source.next() else {
-                slots.push(None);
-                column += 1;
-                continue;
-            };
+            let cell = source.next().unwrap_or(&EMPTY_CELL);
             let row_span = cell.row_span.min(remaining);
             let span = usize::try_from(cell.col_span.max(1))
                 .unwrap_or(1)

@@ -23,8 +23,8 @@ pub(super) enum HighlightOutcome {
 
 impl LatexWriter<'_> {
     /// Formats highlighted code into `self.highlight_buf`. Returns `None` when
-    /// options and classes do not select highlighting. Reports tokenizer errors
-    /// before falling back to plain LaTeX code.
+    /// the options select `listings` or the classes do not select highlighting.
+    /// Reports tokenizer errors before falling back to plain LaTeX code.
     pub(super) fn highlight_into(
         &mut self,
         attr: &Attr,
@@ -34,7 +34,6 @@ impl LatexWriter<'_> {
         if self.options.listings {
             return None;
         }
-        self.options.highlight_style.as_ref()?;
         let embedded_syntax = if self.registry.is_none() {
             match attr.classes.as_slice() {
                 [] => None,
