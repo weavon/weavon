@@ -362,7 +362,7 @@ impl W<'_> {
                 }
             }
             Inline::Emph(content) => {
-                let mark = match (plain, self.has(Extension::Gutenberg) && !self.in_math) {
+                let mark = match (plain, self.has(Extension::Gutenberg)) {
                     (false, _) => "*",
                     (true, true) => "_",
                     (true, false) => "",
@@ -610,7 +610,7 @@ impl W<'_> {
     fn math_fallback(&mut self, kind: MathType, tex: &str) -> Result<Doc> {
         let display = kind == MathType::DisplayMath;
         let remaining = self.max_depth.saturating_sub(self.depth);
-        let inlines = match weavon_math::to_inlines(kind, tex, remaining) {
+        let mut inlines = match weavon_math::to_inlines(kind, tex, remaining) {
             Ok(inlines) => inlines,
             Err(error) => {
                 self.messages.push(LogMessage::CouldNotConvertTexMath(
@@ -623,10 +623,17 @@ impl W<'_> {
                 )]
             }
         };
-        let outer_math = std::mem::replace(&mut self.in_math, !display);
+        if self.plain() && !display {
+            // Pandoc writes inline math of `plain` with a `Span` for each
+            // `Emph`.
+            weavon_ast::walk::walk_inlines_mut(&mut inlines, |inline| {
+                if let Inline::Emph(content) = inline {
+                    *inline = Inline::span(Attr::default(), std::mem::take(content));
+                }
+            });
+        }
         let outer_upper = std::mem::replace(&mut self.upper, false);
         let body = self.inline_list(&inlines, false);
-        self.in_math = outer_math;
         self.upper = outer_upper;
         let body = body?;
         Ok(if display { cr() + body + cr() } else { body })
