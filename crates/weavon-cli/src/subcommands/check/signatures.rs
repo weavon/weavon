@@ -25,7 +25,7 @@ pub(super) fn check(
 ) -> Result<Detail> {
     let time = super::current_time()?;
     let anchors = trusted
-        .map(super::x509::certificates)
+        .map(super::x509::read_certificates)
         .transpose()?
         .map(TrustAnchors::new);
     let options = CheckOptions {

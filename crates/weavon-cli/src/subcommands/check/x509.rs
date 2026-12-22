@@ -90,9 +90,20 @@ pub(in crate::subcommands) fn blocks(file: &[u8]) -> Option<Vec<Block<'_>>> {
         let (label, found) = found.split_once("-----")?;
         let (body, found) = found.split_once(&weavon_data::concat3("-----END ", label, "-----"))?;
         rest = found;
-        let der = match label.starts_with("ENCRYPTED") || body.contains("ENCRYPTED") {
+        // Only the header lines of RFC 1421 (4.4) have a colon, and a blank
+        // line ends them.
+        let (headers, data) = match body.contains(':') {
+            true => body
+                .split_once("\n\n")
+                .or_else(|| body.split_once("\n\r\n"))?,
+            false => ("", body),
+        };
+        let has_password = label.starts_with("ENCRYPTED")
+            || headers.contains("4,ENCRYPTED")
+            || headers.contains("DEK-Info:");
+        let der = match has_password {
             true => None,
-            false => Some(Secret(base64_decode(body)?)),
+            false => Some(Secret(base64_decode(data)?)),
         };
         blocks.push(Block {
             label: Some(label),
@@ -102,26 +113,35 @@ pub(in crate::subcommands) fn blocks(file: &[u8]) -> Option<Vec<Block<'_>>> {
     Some(blocks)
 }
 
+/// Returns the certificates of `blocks`, or the problem of the file that has
+/// the blocks. A file with one bad certificate gives no certificate.
+pub(in crate::subcommands) fn certificates(
+    blocks: Option<Vec<Block<'_>>>,
+) -> std::result::Result<Vec<Certificate>, String> {
+    let mut found = Vec::new();
+    for block in blocks.ok_or("has a damaged PEM block")? {
+        if matches!(block.label, None | Some("CERTIFICATE")) {
+            let der = block.der.ok_or("has a certificate with a password")?;
+            let certificate = Certificate::from_der(&der.0)
+                .map_err(|error| format!("has a damaged certificate, because {error}"))?;
+            found.push(certificate);
+        }
+    }
+    match found.is_empty() {
+        true => Err("has no certificate".to_owned()),
+        false => Ok(found),
+    }
+}
+
 /// Reads the certificates of a PEM or a DER file.
-pub(super) fn certificates(path: &str) -> Result<Vec<Certificate>> {
+pub(super) fn read_certificates(path: &str) -> Result<Vec<Certificate>> {
     let file = weavon::read_regular_nofollow_file(Path::new(path), Some(MAX_FILE))
         .map_err(|error| crate::native::hints::native_io_error(path, &error))?;
-    let failed = |problem: &str| {
+    certificates(blocks(&file)).map_err(|problem| {
         crate::opt_err_fmt(format_args!(
             "weavon check: {path} {problem}. Give a PEM or DER file with certificates."
         ))
-    };
-    let found: Vec<Certificate> = blocks(&file)
-        .unwrap_or_default()
-        .iter()
-        .filter(|block| matches!(block.label, None | Some("CERTIFICATE")))
-        .filter_map(|block| Some(Certificate::from_der(&block.der.as_ref()?.0)))
-        .collect::<std::result::Result<_, _>>()
-        .map_err(|_| failed("has a damaged certificate"))?;
-    if found.is_empty() {
-        return Err(failed("has no certificate"));
-    }
-    Ok(found)
+    })
 }
 
 pub(super) fn name_text(der: &[u8]) -> String {

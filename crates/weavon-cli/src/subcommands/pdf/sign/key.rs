@@ -5,12 +5,12 @@ use std::path::Path;
 
 use weavon::Result;
 use weavon::pack::SigningKey;
-use weavon_trust::{Certificate, HashAlgorithm, KeyBackend, PublicKey, SignatureAlgorithm};
+use weavon_trust::{HashAlgorithm, KeyBackend, PublicKey, SignatureAlgorithm};
 
 use super::super::edit::failed;
 use super::ecdsa::{P256, P384, PrivateKey};
 use crate::subcommands::check::x509::{
-    Block, INTEGER, MAX_FILE, OCTET_STRING, OID, SEQUENCE, Secret, blocks, element, only,
+    self, Block, INTEGER, MAX_FILE, OCTET_STRING, OID, SEQUENCE, Secret, blocks, element, only,
 };
 use crate::subcommands::publish::read;
 
@@ -102,45 +102,44 @@ impl Signer {
         let own = Key::from_der(&der.0).ok_or_else(|| no_key(key))?;
         let place = certificates.unwrap_or(key);
         let file;
-        if let Some(path) = certificates {
-            file = read(Path::new(path), MAX_FILE)?;
-            found = blocks(&file).unwrap_or_default();
-        }
-        found.retain(|block| match block.label {
-            Some(label) => label == "CERTIFICATE",
-            None => certificates.is_some(),
-        });
-        let ders = found.iter().filter_map(|block| block.der.as_ref());
-        let mut all: Vec<Vec<u8>> = ders.map(|der| der.0.clone()).collect();
-        if all.is_empty() {
-            return Err(failed(format_args!(
-                "the file {place} has no certificate. Give the certificate of the key with --cert"
-            )));
-        }
-        let public_key = own.public_key();
-        let mut first = None;
-        for (at, der) in all.iter().enumerate() {
-            let certificate = Certificate::from_der(der).map_err(|error| {
-                failed(format_args!(
-                    "a certificate in {place} is damaged because {error}"
-                ))
-            })?;
-            let is_own = match certificate.public_key() {
-                PublicKey::Ed25519(bytes) => bytes[..] == public_key,
-                PublicKey::Ecdsa { point, .. } => *point == public_key,
-                _ => false,
-            };
-            if is_own && first.is_none() {
-                first = Some((at, certificate.validity()));
+        let found = match certificates {
+            Some(path) => {
+                file = read(Path::new(path), MAX_FILE)?;
+                blocks(&file)
             }
-        }
-        let (at, validity) = first
-            .ok_or_else(|| failed(format_args!("no certificate in {place} belongs to the key")))?;
-        all[..=at].rotate_right(1);
+            None => {
+                found.retain(|block| block.label.is_some());
+                Some(found)
+            }
+        };
+        let mut found = x509::certificates(found).map_err(|problem| {
+            failed(format_args!(
+                "the file {place} {problem}. Give the certificate of the key with --cert"
+            ))
+        })?;
+        let public_key = own.public_key();
+        let Some(at) = found.iter().position(|one| match one.public_key() {
+            PublicKey::Ed25519(bytes) => bytes[..] == public_key,
+            PublicKey::Ecdsa { point, .. } => *point == public_key,
+            _ => false,
+        }) else {
+            // SEC 1 (2.3.3) starts each form of a point with one byte and x.
+            let x = &public_key[1..=public_key.len() / 2];
+            let is_compressed = found.iter().any(|one| {
+                matches!(one.public_key(), PublicKey::Ecdsa { point, .. } if point.get(1..) == Some(x))
+            });
+            return Err(match is_compressed {
+                true => failed(format_args!(
+                    "the certificate in {place} has the compressed form of the public key. Weavon needs a certificate with the uncompressed form"
+                )),
+                false => failed(format_args!("no certificate in {place} belongs to the key")),
+            });
+        };
+        found[..=at].rotate_right(1);
         Ok(Signer {
             key: own,
-            certificates: all,
-            validity,
+            validity: found[0].validity(),
+            certificates: found.iter().map(|one| one.der().to_vec()).collect(),
         })
     }
 
