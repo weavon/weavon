@@ -1,5 +1,4 @@
 use super::*;
-use std::collections::BTreeMap;
 use weavon_ast::slicing::CellExt as _;
 
 /// Shared lookup tables with a dirty flag so untouched parses reset in O(1).
@@ -79,74 +78,63 @@ fn find_slot(kind: Find) -> Option<usize> {
     })
 }
 
-const SHORT_SEARCH: usize = 64;
+/// The text is searched in blocks of this many bytes.
+const BLOCK: usize = 64;
 
-/// The results of the searches for one pattern in the text. A search scans
-/// at most `SHORT_SEARCH` positions that an earlier search scanned. Thus the
-/// number of scanned positions stays linear for searches in any order.
+/// The results of the searches for one pattern in the text. Each block is
+/// searched at most once as a whole. Another search in it reads only from a
+/// position in the block to its end, so the time stays linear for searches in
+/// any order.
 #[derive(Default)]
 pub(super) struct Searches {
-    /// The start and the match of the last search that found one.
-    last: Option<(usize, usize)>,
-    /// The start of each long search, by its match.
-    long: BTreeMap<usize, usize>,
-    /// No match is at or after this position.
-    none_from: Option<usize>,
-}
-
-/// The end of the text that a search must read, and the result when that
-/// text has no match.
-pub(super) struct Gap {
-    pub end: usize,
-    pub result: Option<usize>,
-}
-
-impl Gap {
-    pub(super) const ALL: Self = Self {
-        end: usize::MAX,
-        result: None,
-    };
+    /// The start and the result of the last search.
+    last: Option<(usize, Option<usize>)>,
+    /// The first match at or after the start of each block, when it is known.
+    blocks: Vec<Option<Option<usize>>>,
 }
 
 impl Searches {
-    /// Returns the first match at or after `from`, or the text to read for it.
-    pub(super) fn get(&self, from: usize) -> Result<Option<usize>, Gap> {
-        let mut gap = Gap::ALL;
-        if let Some(none_from) = self.none_from {
-            if from >= none_from {
-                return Ok(None);
-            }
-            gap.end = none_from;
-        }
-        let long = self.long.range(from..).next();
-        for (start, at) in self
-            .last
-            .into_iter()
-            .chain(long.map(|(&at, &start)| (start, at)))
-        {
-            if at >= from && start <= from {
-                return Ok(Some(at));
-            }
-            if at >= from && start < gap.end {
-                gap = Gap {
-                    end: start,
-                    result: Some(at),
-                };
-            }
-        }
-        Err(gap)
+    /// Returns the result of the last search when it is the result for `from`
+    /// too.
+    pub(super) fn last(&self, from: usize) -> Option<Option<usize>> {
+        self.last
+            .filter(|&(start, result)| from >= start && result.is_none_or(|at| at >= from))
+            .map(|(_, result)| result)
     }
 
-    /// Keeps the result of a search that started at `from`.
-    pub(super) fn keep(&mut self, from: usize, result: Option<usize>) {
-        let Some(at) = result else {
-            self.none_from = Some(from);
-            return;
+    /// Returns the first match at or after `from` in a text of `len` bytes.
+    /// `scan` gives the first match between two positions. `boundary` moves a
+    /// position to the next start of a character.
+    pub(super) fn find(
+        &mut self,
+        from: usize,
+        len: usize,
+        boundary: &dyn Fn(usize) -> usize,
+        scan: &mut dyn FnMut(usize, usize) -> Option<usize>,
+    ) -> Option<usize> {
+        let first = from / BLOCK + 1;
+        let mut block = first;
+        let mut at = from;
+        let result = loop {
+            let end = boundary(block * BLOCK).min(len);
+            let found = scan(at, end);
+            if found.is_some() || end == len {
+                break found;
+            }
+            if let Some(&Some(known)) = self.blocks.get(block) {
+                break known;
+            }
+            at = end;
+            block += 1;
         };
-        self.last = Some((from, at));
-        if at - from > SHORT_SEARCH {
-            self.long.insert(at, from);
+        if block > first {
+            self.blocks.resize(self.blocks.len().max(block), None);
+            if let Some(read) = self.blocks.get_mut(first..block) {
+                read.fill(Some(result));
+            }
         }
+        self.last = Some((from, result));
+        result
     }
 }
 
@@ -375,13 +363,11 @@ mod tests {
             let mut read = 0;
             for _ in 0..LEN {
                 let from = random(LEN);
-                let result = searches.get(from).unwrap_or_else(|gap| {
-                    let end = gap.end.min(LEN);
-                    let found = first(from, end);
-                    read += found.unwrap_or(end).saturating_sub(from + SHORT_SEARCH);
-                    let result = found.or(gap.result);
-                    searches.keep(from, result);
-                    result
+                let result = searches.last(from).unwrap_or_else(|| {
+                    searches.find(from, LEN, &|at| at, &mut |at, end| {
+                        read += if at == from { 0 } else { end - at };
+                        first(at, end)
+                    })
                 });
                 assert_eq!(result, first(from, LEN), "{matches} matches from {from}");
             }

@@ -1,3 +1,4 @@
+use super::lookup::Searches;
 use super::*;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::text_from;
@@ -30,17 +31,30 @@ impl<'s> Inl<'_, 's> {
     }
 
     pub fn find_in_buffer(&mut self, kind: Find, from: usize) -> Option<usize> {
-        let gap = match self.ix.tables.borrow_mut().searches(kind).get(from) {
-            Ok(result) => return result,
-            Err(gap) => gap,
+        let tables = Rc::clone(&self.ix.tables);
+        let mut searches = {
+            let mut tables = tables.borrow_mut();
+            let searches = tables.searches(kind);
+            if let Some(result) = searches.last(from) {
+                return result;
+            }
+            std::mem::take(searches)
         };
-        let result = self.scan_find(kind, from, gap.end).or(gap.result);
-        self.ix
-            .tables
-            .borrow_mut()
-            .searches(kind)
-            .keep(from, result);
+        let result = self.search(&mut searches, from, &mut |from, end| {
+            self.scan_find(kind, from, end)
+        });
+        *tables.borrow_mut().searches(kind) = searches;
         result
+    }
+
+    fn search(
+        &self,
+        searches: &mut Searches,
+        from: usize,
+        scan: &mut dyn FnMut(usize, usize) -> Option<usize>,
+    ) -> Option<usize> {
+        let boundary = |at| self.s.ceil_char_boundary(at);
+        searches.find(from, self.s.hi, &boundary, scan)
     }
 
     pub(super) fn scan_find(&self, kind: Find, from: usize, limit: usize) -> Option<usize> {
@@ -210,33 +224,31 @@ impl<'s> Inl<'_, 's> {
 
     pub fn find_pattern_in_buffer(&mut self, pat: &str, from: usize) -> Option<usize> {
         let tables = Rc::clone(&self.ix.tables);
-        let known = tables
-            .borrow()
-            .patterns
-            .get(pat)
-            .map_or(Err(Gap::ALL), |searches| searches.get(from));
-        let gap = match known {
-            Ok(result) => return result,
-            Err(gap) => gap,
+        let mut searches = match tables.borrow_mut().patterns.get_mut(pat) {
+            Some(searches) => {
+                if let Some(result) = searches.last(from) {
+                    return result;
+                }
+                std::mem::take(searches)
+            }
+            None => Searches::default(),
         };
-        let limit = self
-            .s
-            .ceil_char_boundary(gap.end.saturating_add(pat.len().saturating_sub(1)));
-        let result = self
-            .s
-            .all
-            .get(from..limit)
-            .and_then(|haystack| haystack.find(pat))
-            .map(|rel| from + rel);
-        let scanned = result.map_or(limit.saturating_sub(from), |at| at - from + 1);
-        crate::step(scanned);
-        let result = result.or(gap.result);
+        let result = self.search(&mut searches, from, &mut |from, end| {
+            // A match can start before the end and go past it.
+            let limit = self.s.ceil_char_boundary(end + pat.len().saturating_sub(1));
+            let found = self
+                .s
+                .all
+                .get(from..limit)
+                .and_then(|haystack| haystack.find(pat))
+                .map(|rel| from + rel);
+            crate::step(found.map_or(end.saturating_sub(from), |at| at - from + 1));
+            found
+        });
         tables
             .borrow_mut()
             .patterns
-            .entry(text_from(pat))
-            .or_default()
-            .keep(from, result);
+            .insert(text_from(pat), searches);
         result
     }
 }
