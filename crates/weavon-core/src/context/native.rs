@@ -17,7 +17,7 @@ use crate::logging::LogMessage;
 
 use super::files::{
     copy_real_file, is_plain_file_name, list_real_directory, map_windows_open_error,
-    read_real_file_limited, real_path_kind, write_real_media_file,
+    read_real_file_limited, real_path_kind, temporary_folder_names, write_real_media_file,
 };
 use super::net::{NetworkGuard, http_error, native_fetch, native_fetch_stream};
 use super::{
@@ -482,7 +482,6 @@ impl Host for NativeHost {
     }
 
     fn create_temporary_directory(&mut self, parent: &str, template: &str) -> io::Result<Text> {
-        use std::hash::{BuildHasher, RandomState};
         if !is_plain_file_name(template) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -493,11 +492,9 @@ impl Host for NativeHost {
         let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        let seed = RandomState::new();
         let mut last_error = None;
-        for attempt in 0..100_u32 {
-            let suffix = seed.hash_one(attempt);
-            let path = std::path::Path::new(parent).join(format!("{template}-{suffix:016x}"));
+        for name in temporary_folder_names(template) {
+            let path = std::path::Path::new(parent).join(name);
             match builder.create(&path) {
                 Ok(()) => return path_text(&path),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {

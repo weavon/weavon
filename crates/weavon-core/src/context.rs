@@ -9,6 +9,7 @@ mod lent;
 mod limits;
 mod native;
 mod net;
+mod open_folder;
 #[cfg(any(unix, windows))]
 mod pack_store;
 mod policy;
@@ -59,6 +60,7 @@ pub use net::{
     follow_redirects, invalid_scheme_message, local_resource, resolve_redirect,
     resolve_resource_url,
 };
+pub use open_folder::OpenFolder;
 #[cfg(any(unix, windows))]
 pub use pack_store::FsPackStore;
 pub use policy::{CapabilityPolicy, PinnedRoot, PolicyHost};

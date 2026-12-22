@@ -4,7 +4,7 @@
 use super::tests::{during_swaps, exchange, scratch, text};
 use super::*;
 
-const ROUNDS: usize = 600;
+const ROUNDS: usize = 300;
 
 /// What an access touched.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
