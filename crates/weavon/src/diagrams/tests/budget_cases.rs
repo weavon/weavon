@@ -25,7 +25,7 @@ fn a_deadline_that_has_not_passed_keeps_the_output() {
     );
     let budget = budget::ending_at(deadline);
     let error =
-        render_diagram_svg_until("mermaid", "mindmap\n root", &options, &budget).unwrap_err();
+        render_diagram_svg_until("mermaid", "journey\n title x", &options, &budget).unwrap_err();
     assert!(matches!(error, RenderError::Unsupported(_)), "{error:?}");
 }
 

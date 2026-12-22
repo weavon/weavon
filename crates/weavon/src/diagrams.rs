@@ -7,11 +7,11 @@
 //!
 //! | Class               | Diagram                                                              |
 //! |---------------------|----------------------------------------------------------------------|
-//! | `mermaid`           | `flowchart`, `graph`, `sequenceDiagram`, `erDiagram`, `classDiagram`, `stateDiagram`, `stateDiagram-v2`, `gantt` |
+//! | `mermaid`           | `flowchart`, `graph`, `sequenceDiagram`, `erDiagram`, `classDiagram`, `stateDiagram`, `stateDiagram-v2`, `gantt`, `pie`, `mindmap`, `gitGraph`, `timeline`, `quadrantChart`, `xychart`, `sankey`, and the C4 diagrams |
 //! | `dot`, `graphviz`   | `graph` and `digraph`                                                |
 //! | `d2`                | nodes, connections, labels and containers                            |
 //!
-//! Another diagram type (for example a Mermaid `mindmap` chart, or the class
+//! Another diagram type (for example a Mermaid `journey` chart, or the class
 //! `pikchr`) and text that the parser cannot read give the warning
 //! `W_DIAGRAM_UNSUPPORTED`. The code block then stays as it is.
 //!
@@ -25,6 +25,8 @@ use weavon_core::shared::IntoText;
 pub(crate) use weavon_core::shared::words_to_inlines as words;
 
 mod budget;
+mod c4;
+mod chart;
 mod class;
 mod config;
 mod d2;
@@ -32,8 +34,13 @@ mod dot;
 mod er;
 mod error;
 mod gantt;
+mod git_graph;
 mod graph;
 mod mermaid;
+mod mindmap;
+mod pie;
+mod quadrant;
+mod sankey;
 mod sequence;
 mod source;
 mod state;
@@ -44,6 +51,8 @@ mod tests;
 #[cfg(test)]
 mod tests_group;
 mod theme;
+mod timeline;
+mod xychart;
 
 use std::collections::HashMap;
 
@@ -222,7 +231,7 @@ fn render_diagram_svg_until(
     }
 }
 
-/// Renders a Mermaid diagram: flowchart, sequence, ER, class, state, or Gantt.
+/// Renders a Mermaid diagram. The first word of the source names its type.
 fn render_mermaid(
     source: &str,
     limits: graph::Limits,
@@ -230,16 +239,24 @@ fn render_mermaid(
     default_theme: &theme::Theme,
     budget: &Budget,
 ) -> crate::StrResult<String> {
-    let source = source::MermaidSource::parse(source)?;
+    let text = source;
+    let source = source::MermaidSource::parse(text)?;
     // The `theme` setting of the source wins over the theme of the language.
     let theme = source
         .config
         .text("theme")
         .and_then(theme::Theme::mermaid)
         .unwrap_or(*default_theme);
+    let chart = chart::Chart {
+        source: &source,
+        limits,
+        ids,
+        theme,
+        budget,
+    };
     let keyword = source
         .header
-        .split(|c: char| c.is_whitespace() || c == ';')
+        .split(|c: char| c.is_whitespace() || c == ';' || c == ':')
         .next()
         .unwrap_or_default();
     weavon_ast::match_name! { keyword,
@@ -264,6 +281,16 @@ fn render_mermaid(
             state::render_state(&source.body, limits, ids, &theme, budget)
         },
         "gantt" => gantt::render_gantt(&source.body, limits, ids, &theme, budget),
+        "C4Context" | "C4Container" | "C4Component" | "C4Dynamic" | "C4Deployment" => {
+            c4::render_c4(&chart)
+        },
+        "gitGraph" => git_graph::render_git_graph(&chart),
+        "mindmap" => mindmap::render_mindmap(&chart, text),
+        "sankey" | "sankey-beta" => sankey::render_sankey(&chart),
+        "pie" => pie::render_pie(&chart),
+        "quadrantChart" => quadrant::render_quadrant(&chart),
+        "timeline" => timeline::render_timeline(&chart),
+        "xychart" | "xychart-beta" => xychart::render_xychart(&chart),
         _ => {
             Err(
                 weavon_ast::join_text!("the Mermaid diagram type '", keyword, "' is not supported")

@@ -122,13 +122,13 @@
     },
     {
       "file": "unsupported-type.mmd",
-      "ids": "86c3cca2",
+      "ids": "2f963971",
       "persistent": [
-        "51622963c86087d30f435e05bc1e84052653f4ce98c4bae6dc3d4ad43738340b",
-        "f89b403723ba9f72b6485799964510e37959b3e0cd8083a2615a9510beeee4be",
-        "6d607ef5f73a3205a48911bdfc41d5249a999d56bc632190a8b2eee7ff33e137"
+        "7bee1339c0039e59b75ad1a9e11065cf806e43e1d9c016993585af87e6bbdf4b",
+        "ef18ea38bb7501fadef1db206f5c2954f8ca3461184eddd953887bef2ad38d4b",
+        "0cec7e05ee3e3150029cf111dba9a3e49d82fc6024f97836f9e8b2996bcc5a87"
       ],
-      "result": "the Mermaid diagram type 'mindmap' is not supported"
+      "result": "the Mermaid diagram type 'journey' is not supported"
     },
     {
       "file": "flowchart-crossing.mmd",

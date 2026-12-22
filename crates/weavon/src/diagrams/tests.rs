@@ -723,11 +723,11 @@ fn the_output_is_deterministic() {
 
 #[test]
 fn unsupported_diagrams_warn_and_keep_the_code_block() {
-    let mindmap = code_block("mermaid", "mindmap\n  root((Plan))\n    Child");
+    let journey = code_block("mermaid", "journey\n  title Plan\n  Make tea: 5: Me");
     let pikchr = code_block("pikchr", "box \"x\"");
     let mut doc = Pandoc {
         meta: Default::default(),
-        blocks: vec![mindmap.clone(), pikchr.clone()],
+        blocks: vec![journey.clone(), pikchr.clone()],
     };
     let mut context = Context::pure();
     let stats = expand_diagrams(&mut doc, &DiagramOptions::default(), &mut context).unwrap();
@@ -739,14 +739,14 @@ fn unsupported_diagrams_warn_and_keep_the_code_block() {
             unsupported: 2
         }
     );
-    assert_eq!(doc.blocks, vec![mindmap, pikchr]);
+    assert_eq!(doc.blocks, vec![journey, pikchr]);
     let codes: Vec<&str> = context
         .diagnostics()
         .iter()
         .map(|d| d.code.as_str())
         .collect();
     assert_eq!(codes, ["W_DIAGRAM_UNSUPPORTED", "W_DIAGRAM_UNSUPPORTED"]);
-    assert!(context.diagnostics()[0].message.contains("'mindmap'"));
+    assert!(context.diagnostics()[0].message.contains("'journey'"));
 }
 
 #[test]

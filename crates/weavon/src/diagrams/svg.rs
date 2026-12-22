@@ -26,7 +26,7 @@ const MAX_CANVAS: f64 = 16_384.0;
 const TITLE_FONT: f64 = 16.0;
 /// The distance from the top of the content to the middle of a diagram
 /// title, in pixels.
-const TITLE_GAP: f64 = 12.0;
+const TITLE_GAP: f64 = 18.0;
 /// The size of a round corner of a line, in pixels.
 const CORNER: f64 = 10.0;
 
@@ -704,9 +704,8 @@ impl Svg {
         }
     }
 
-    /// Returns the SVG document, with `title` drawn above the content when
-    /// it is given. `title` is also the accessible name; `label` is used
-    /// when there is no title.
+    /// Ends the drawing with a title above it, when there is one. The title
+    /// is also the accessible name.
     pub(crate) fn finish_titled(
         mut self,
         label: &str,
@@ -716,23 +715,28 @@ impl Svg {
             return self.finish(label);
         };
         let title: String = title.split_whitespace().collect::<Vec<_>>().join(" ");
-        let (min, max) = if self.min.0.is_finite() {
-            (self.min, self.max)
+        self.title(&title);
+        self.finish(&title)
+    }
+
+    /// Draws a title above the drawing.
+    pub(crate) fn title(&mut self, title: &str) {
+        let (x, y) = if self.min.0.is_finite() {
+            (f64::midpoint(self.min.0, self.max.0), self.min.1)
         } else {
-            ((0.0, 0.0), (0.0, 0.0))
+            (0.0, 0.0)
         };
         let ink = self.theme.ink;
         self.text_styled(
-            (min.0 + max.0) / 2.0,
-            min.1 - TITLE_GAP,
-            &title,
+            x,
+            y - TITLE_GAP,
+            title,
             Anchor::Middle,
             TITLE_FONT,
             ink,
             true,
             false,
         );
-        self.finish(&title)
     }
 
     /// Returns the SVG document. `label` is the accessible name.

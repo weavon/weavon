@@ -1,7 +1,9 @@
-//! The DOT and D2 layout benchmark: ten graphs, with limits on the edge
-//! crossings, the edges that run through a node and the node overlaps.
+//! The Mermaid chart types, and the DOT and D2 layout benchmark: ten graphs
+//! with limits on the edge crossings, the edges that run through a node and
+//! the node overlaps.
 //!
-//! Run with `--nocapture` to see one line for each graph.
+//! Run with `--nocapture` to see one line for each graph. Set
+//! `WEAVON_DIAGRAM_OUT` to a folder to get each drawing as a file.
 
 #![allow(
     clippy::expect_used,
@@ -9,10 +11,391 @@
     reason = "a test fails through a panic"
 )]
 
+#[path = "diagrams_checks.rs"]
+mod checks;
 mod support;
+
+use checks::{Rng, assert_has_texts, assert_texts_apart, draw, fuzz};
 
 use support::metrics::{self, Geometry, Rect};
 use weavon::diagrams::{DiagramOptions, render_diagram_svg};
+
+/// A Mermaid source with the texts that its drawing must have.
+struct Chart {
+    name: &'static str,
+    source: &'static str,
+    texts: &'static [&'static str],
+}
+
+/// Two or more sources for each chart type.
+const CHARTS: &[Chart] = &[
+    Chart {
+        name: "pie-build-time",
+        source: r##"pie showData
+  title Where the build time goes
+  "Compile" : 42.96
+  "Test" : 50.05
+  "Lint" : 10.01
+  "Docs" : 5
+  "Sign" : 2
+  "Upload" : 1.2
+"##,
+        texts: &["Where the build time goes", "Compile [42.96]", "45%", "1%"],
+    },
+    Chart {
+        name: "pie-one-slice",
+        source: r##"pie title One
+  "All" : 3
+  "None" : 0
+"##,
+        texts: &["100%", "None"],
+    },
+    Chart {
+        name: "quadrant-campaigns",
+        source: r##"quadrantChart
+  title Reach and engagement of campaigns
+  x-axis Low Reach --> High Reach
+  y-axis Low Engagement --> High Engagement
+  quadrant-1 We should expand
+  quadrant-2 Need to promote
+  quadrant-3 Re-evaluate
+  quadrant-4 May be improved
+  Campaign A: [0.3, 0.6]
+  Campaign B: [0.45, 0.23]
+  Campaign C: [0.57, 0.69] radius: 12, color: #ff3300, stroke-color: #000000, stroke-width: 2px
+  Campaign D:::hot: [0.78, 0.34]
+  Campaign E: [0.40, 0.34]
+  Campaign F: [0.42, 0.36]
+  Edge: [0.98, 0.98]
+  classDef hot color: #109060, radius: 9
+"##,
+        texts: &[
+            "Low Reach",
+            "High Engagement",
+            "Need to promote",
+            "Campaign C",
+            "Edge",
+        ],
+    },
+    Chart {
+        name: "quadrant-names",
+        source: r##"quadrantChart
+  x-axis Urgent
+  quadrant-1 Do
+  quadrant-2 Plan
+  quadrant-3 Drop
+  quadrant-4 Delegate
+"##,
+        texts: &["Urgent", "Delegate"],
+    },
+    Chart {
+        name: "xychart-sales",
+        source: r##"xychart-beta
+  title "Sales revenue"
+  x-axis [jan, feb, mar, apr, may, jun, jul, aug, sep, oct, nov, dec]
+  y-axis "Revenue (in $)" 4000 --> 11000
+  bar [5000, 6000, 7500, 8200, 9500, 10500, 11000, 10200, 9200, 8500, 7000, 6000]
+  line [5000, 6000, 7500, 8200, 9500, 10500, 11000, 10200, 9200, 8500, 7000, 6000]
+"##,
+        texts: &["Sales revenue", "Revenue (in $)", "jan", "dec", "10000"],
+    },
+    Chart {
+        name: "xychart-two-teams",
+        source: r##"xychart
+  title "Two teams"
+  x-axis "Quarter" ["Q1 of the year", "Q2", Q3, Q4]
+  y-axis "Change"
+  bar "North" [12, -5, 8.5, 20]
+  bar "South" [7, 11, -3, 15]
+  line "Target" [10, 10, 12, 14]
+"##,
+        texts: &["North", "Target", "Q1 of the year", "-5", "Quarter"],
+    },
+    Chart {
+        name: "xychart-horizontal",
+        source: r##"---
+config:
+  xyChart:
+    showDataLabel: true
+---
+xychart-beta horizontal
+  title "Languages"
+  x-axis "Language" [Rust, Haskell, "Type Script", C]
+  y-axis "Files" 0 --> 100
+  bar [90, 45, 70, 12]
+"##,
+        texts: &["Type Script", "Files", "90"],
+    },
+    Chart {
+        name: "xychart-number-axis",
+        source: r##"xychart-beta
+  x-axis "Time (s)" 0 --> 10
+  y-axis "Signal"
+  line [0.1, 0.35, 0.2, 0.8, 0.65, 0.9, 1.2, 1.1]
+"##,
+        texts: &["Time (s)", "Signal", "10", "0.5"],
+    },
+    Chart {
+        name: "timeline-social",
+        source: r##"timeline
+  title History of Social Media Platform
+  2002 : LinkedIn
+  2004 : Facebook : Google
+  2005 : YouTube
+  2006 : Twitter
+       : A long event text that needs more than one line in its card
+"##,
+        texts: &["2004", "Facebook", "Google", "more than one"],
+    },
+    Chart {
+        name: "timeline-sections",
+        source: r##"timeline
+  title Industrial Revolution
+  section 17th-20th century
+    Industry 1.0 : Machinery, Water power, Steam <br>power
+    Industry 2.0 : Electricity, Internal combustion engine, Mass production
+    Industry 3.0 : Electronics, Computers, Automation
+  section 21st century
+    Industry 4.0 : Internet, Robotics, Internet of Things : 10:30 start
+    Industry 5.0 : Artificial intelligence, Big data, 3D printing
+"##,
+        texts: &[
+            "17th-20th century",
+            "Industry 4.0",
+            "10:30 start",
+            "3D printing",
+        ],
+    },
+    Chart {
+        name: "c4-context",
+        source: r##"C4Context
+  title System Context diagram for Internet Banking System
+  Enterprise_Boundary(b0, "BankBoundary0") {
+    Person(customerA, "Banking Customer A", "A customer of the bank, with personal bank accounts.")
+    Person_Ext(customerC, "Banking Customer C", "desc")
+    System(SystemAA, "Internet Banking System", "Allows customers to view information about their bank accounts, and make payments.")
+    Enterprise_Boundary(b1, "BankBoundary") {
+      SystemDb_Ext(SystemE, "Mainframe Banking System", "Stores all of the core banking information about customers, accounts, transactions, etc.")
+      SystemQueue(SystemF, "Banking System F Queue", "A system of the bank.")
+    }
+  }
+  System_Ext(SystemC, "E-mail system", "The internal Microsoft Exchange e-mail system.")
+  BiRel(customerA, SystemAA, "Uses")
+  Rel(customerC, SystemAA, "Uses")
+  BiRel(SystemAA, SystemE, "Uses")
+  Rel(SystemAA, SystemC, "Sends e-mails", "SMTP")
+  Rel(SystemC, customerA, "Sends e-mails to")
+  Rel(SystemAA, SystemF, "Queues")
+  UpdateElementStyle(customerA, $fontColor="yellow", $bgColor="#803030", $borderColor="red")
+  UpdateLayoutConfig($c4ShapeInRow="3", $c4BoundaryInRow="1")
+"##,
+        texts: &[
+            "Banking Customer A",
+            "[External System]",
+            "BankBoundary0 [Enterprise]",
+            "Sends e-mails",
+            "[SMTP]",
+        ],
+    },
+    Chart {
+        name: "c4-container",
+        source: r##"C4Container
+  title Container diagram for the shop
+  Person(user, "Shopper", "Buys goods")
+  System_Boundary(shop, "Shop") {
+    Container(web, "Web App", "TypeScript, React", "Shows the catalog")
+    Container(api, "API", "Rust, Axum", "Serves JSON over HTTP")
+    ContainerDb(db, "Database", "PostgreSQL", "Stores orders")
+    ContainerQueue(bus, "Events", "Kafka", "Order events")
+  }
+  Rel(user, web, "Uses", "HTTPS")
+  Rel(web, api, "Calls", "JSON")
+  Rel(api, db, "Reads and writes", "SQL")
+  Rel(api, bus, "Publishes")
+"##,
+        texts: &["[Container: PostgreSQL]", "Shop [System]", "Publishes"],
+    },
+    Chart {
+        name: "c4-deployment",
+        source: r##"C4Deployment
+  title Deployment
+  Deployment_Node(mob, "Customer's device", "iOS or Android") {
+    Container(mobile, "Mobile App", "Kotlin", "Limited functions")
+  }
+  Deployment_Node(dc, "Data center", "Ubuntu") {
+    Deployment_Node(t, "Tomcat", "Tomcat 9") {
+      Container(api, "API Application", "Java", "Serves the bank")
+    }
+  }
+  Component(x, "Signin Controller", "MVC", "Signs in")
+  Rel_U(api, mobile, "Pushes", "TLS")
+  Rel(api, x, "Has")
+"##,
+        texts: &["Data center [Ubuntu]", "[Component: MVC]", "Pushes"],
+    },
+    Chart {
+        name: "git-graph",
+        source: r##"gitGraph
+  commit id: "init"
+  commit
+  branch develop
+  checkout develop
+  commit id: "feature work" tag: "rc.1"
+  commit type: HIGHLIGHT id: "big"
+  checkout main
+  commit type: REVERSE id: "revert"
+  merge develop tag: "v1.0.0" id: "release"
+  branch hotfix order: 3
+  commit id: "patch"
+  checkout develop
+  cherry-pick id: "patch"
+  commit id: "a longer commit message that wraps"
+  checkout main
+  merge hotfix
+"##,
+        texts: &[
+            "main",
+            "hotfix",
+            "feature work",
+            "v1.0.0",
+            "cherry-pick:patch",
+        ],
+    },
+    Chart {
+        name: "git-graph-top-down",
+        source: r##"gitGraph TB:
+  commit id: "init"
+  commit
+  branch develop
+  checkout develop
+  commit id: "feature work" tag: "rc.1"
+  commit type: HIGHLIGHT id: "big"
+  checkout main
+  commit type: REVERSE id: "revert"
+  merge develop tag: "v1.0.0" id: "release"
+  branch hotfix order: 3
+  commit id: "patch"
+  checkout develop
+  cherry-pick id: "patch"
+  commit id: "a longer commit message that wraps"
+  checkout main
+  merge hotfix
+"##,
+        texts: &["develop", "release"],
+    },
+    Chart {
+        name: "git-graph-bottom-up",
+        source: r##"gitGraph BT:
+  commit id: "init"
+  commit
+  branch develop
+  checkout develop
+  commit id: "feature work" tag: "rc.1"
+  commit type: HIGHLIGHT id: "big"
+  checkout main
+  commit type: REVERSE id: "revert"
+  merge develop tag: "v1.0.0" id: "release"
+  branch hotfix order: 3
+  commit id: "patch"
+  checkout develop
+  cherry-pick id: "patch"
+  commit id: "a longer commit message that wraps"
+  checkout main
+  merge hotfix
+"##,
+        texts: &["develop", "release"],
+    },
+    Chart {
+        name: "mindmap-shapes",
+        source: r##"mindmap
+  root((mindmap))
+    Origins
+      Long history
+      ::icon(fa fa-book)
+      Popularisation
+        British popular psychology author Tony Buzan
+    Research
+      On effectiveness<br/>and features
+      On Automatic creation
+        Uses
+            Creative techniques
+            Strategic planning
+            Argument mapping
+    Tools
+      id1[Pen and paper]
+      id2{{Mermaid}}
+      id3)Cloud(
+      id4))Bang((
+"##,
+        texts: &[
+            "mindmap",
+            "Origins",
+            "Argument mapping",
+            "Pen and paper",
+            "Cloud",
+        ],
+    },
+    Chart {
+        name: "mindmap-root",
+        source: r##"mindmap
+Only root
+"##,
+        texts: &["Only root"],
+    },
+    Chart {
+        name: "sankey-energy",
+        source: r##"sankey-beta
+
+%% source,target,value
+Agricultural 'waste',Bio-conversion,124.729
+Bio-conversion,Liquid,0.597
+Bio-conversion,Losses,26.862
+Bio-conversion,Solid,280.322
+Bio-conversion,Gas,81.144
+Biofuel imports,Liquid,35
+Biomass imports,Solid,35
+Coal imports,Coal,11.606
+Coal reserves,Coal,63.965
+Coal,Solid,75.571
+District heating,Industry,10.639
+District heating,"Heating and cooling, commercial",22.505
+District heating,"Heating and cooling, homes",46.184
+Solid,District heating,79.328
+Solid,Industry,46.477
+Gas,Losses,1.401
+Gas,Industry,48.58
+Liquid,Industry,35.6
+"##,
+        texts: &[
+            "Bio-conversion",
+            "388.925",
+            "Heating and cooling,",
+            "Losses",
+        ],
+    },
+    Chart {
+        name: "sankey-costs",
+        source: r##"sankey
+Revenue,Costs,60
+Revenue,Profit,40
+Costs,Staff,45
+Costs,Rent,15
+"##,
+        texts: &["Revenue", "Rent", "15"],
+    },
+    Chart {
+        name: "sankey-small-flows",
+        source: r##"sankey-beta
+A long source name here,T1,1000
+A long source name here,A very small target number one,1
+A long source name here,A very small target number two,1
+A long source name here,A very small target number three,1
+A long source name here,A very small target number four,1
+A long source name here,A very small target number five with text,1
+"##,
+        texts: &["T1", "number five"],
+    },
+];
 
 struct Case {
     name: &'static str,
@@ -167,4 +550,202 @@ fn diagrams_mermaid_and_layout_ten_graph_benchmark() {
         total < CROSSINGS_BEFORE,
         "{total} crossings, and the layout with one start order had {CROSSINGS_BEFORE}"
     );
+}
+
+#[test]
+fn diagrams_mermaid_and_layout_draws_each_chart_type() {
+    for chart in CHARTS {
+        let svg = draw(chart.name, "mermaid", chart.source);
+        assert_has_texts(chart.name, &svg, chart.texts);
+        assert_texts_apart(chart.name, &svg);
+    }
+}
+
+/// The number of elements with a name.
+fn count(svg: &str, element: &str) -> usize {
+    svg.matches(&format!("<{element} ")).count()
+}
+
+#[test]
+fn diagrams_mermaid_and_layout_draws_one_mark_for_each_value() {
+    let pie = draw(
+        "pie-marks",
+        "mermaid",
+        "pie\n  \"a\" : 1\n  \"b\" : 2\n  \"c\" : 3\n",
+    );
+    assert_eq!(count(&pie, "path"), 3, "{pie}");
+    let flows = "sankey\nA,B,2\nA,C,1\nB,D,2\n";
+    let sankey = draw("sankey-marks", "mermaid", flows);
+    assert_eq!((count(&sankey, "path"), count(&sankey, "rect")), (3, 4));
+    let bars = "xychart\n  bar [1, 2, 3]\n  line [3, 2, 1]\n";
+    let xychart = draw("xychart-marks", "mermaid", bars);
+    assert_eq!((count(&xychart, "rect"), count(&xychart, "circle")), (3, 3));
+    let points = "quadrantChart\n  A: [0.1, 0.9]\n  B: [0.5, 0.5]\n";
+    let quadrant = draw("quadrant-marks", "mermaid", points);
+    assert_eq!(count(&quadrant, "ellipse"), 2);
+    let commits = "gitGraph\n  commit\n  branch b\n  commit\n  commit\n";
+    let git = draw("git-marks", "mermaid", commits);
+    assert_eq!((count(&git, "ellipse"), count(&git, "path")), (3, 2));
+}
+
+#[test]
+fn diagrams_mermaid_and_layout_bars_have_the_height_of_their_values() {
+    let svg = draw("xychart-height", "mermaid", "xychart\n  bar [10, 20, 40]\n");
+    let heights: Vec<f64> = svg
+        .split("<rect")
+        .skip(1)
+        .filter_map(|tag| checks::number(tag, "height"))
+        .collect();
+    assert!((heights[1] / heights[0] - 2.0).abs() < 0.02, "{heights:?}");
+    assert!((heights[2] / heights[0] - 4.0).abs() < 0.02, "{heights:?}");
+}
+
+#[test]
+fn diagrams_mermaid_and_layout_a_wrong_chart_gives_a_message_with_its_line() {
+    let cases = [
+        ("pie\n  \"a\" : x", "line 2: the value of a pie slice"),
+        ("pie\n  \"a\" : 0", "no slice with a value"),
+        (
+            "mindmap\n  a\n  b",
+            "line 3: the mindmap has more than one root",
+        ),
+        ("mindmap", "no topic"),
+        ("gitGraph\n  checkout x", "line 2: there is no branch 'x'"),
+        ("gitGraph\n  commit\n  merge main", "cannot be merged"),
+        (
+            "gitGraph\n  cherry-pick id: \"q\"",
+            "there is no commit 'q'",
+        ),
+        ("timeline\n  : event", "line 2: an event has no time period"),
+        ("quadrantChart\n  A: [2, 0.5]", "two numbers from 0 to 1"),
+        (
+            "xychart\n  bar [1, b]",
+            "a value of a series is not a number",
+        ),
+        ("xychart\n  x-axis [a]", "no 'bar' and no 'line'"),
+        ("sankey\nA,B,1\nB,A,1", "go in a circle"),
+        ("sankey\nA,B", "a source, a target and a value"),
+        ("C4Context\n  Rel(a, b, \"x\")", "there is no element 'a'"),
+        (
+            "C4Context\n  Person(a, \"A\")\n  Boundary(b, \"B\") {",
+            "no closing '}'",
+        ),
+        ("C4Context\n  Rocket(a, \"A\")", "'Rocket' is not supported"),
+    ];
+    for (source, message) in cases {
+        let error = render_diagram_svg("mermaid", source, &DiagramOptions::default())
+            .expect_err("the source is wrong");
+        assert!(error.contains(message), "{source:?}: {error}");
+    }
+}
+
+#[test]
+fn diagrams_mermaid_and_layout_stops_at_the_size_limits() {
+    let options = DiagramOptions {
+        max_nodes: 8,
+        max_edges: 8,
+        ..DiagramOptions::default()
+    };
+    let lines = |head: &str, line: &dyn Fn(usize) -> String| {
+        let body: Vec<String> = (0..9).map(line).collect();
+        format!("{head}\n{}", body.join("\n"))
+    };
+    let sources = [
+        lines("pie", &|i| format!("\"{i}\" : 1")),
+        lines("mindmap\n r", &|i| format!("  t{i}")),
+        lines("gitGraph", &|_| "commit".to_owned()),
+        lines("timeline", &|i| format!("{i} : e")),
+        lines("quadrantChart", &|i| format!("p{i}: [0.5, 0.5]")),
+        lines("xychart", &|_| "bar [1]".to_owned()),
+        lines("sankey", &|i| format!("a{i},b,1")),
+        lines("C4Context", &|i| format!("Person(p{i}, \"P\")")),
+    ];
+    for source in &sources {
+        let error = render_diagram_svg("mermaid", source, &options).expect_err("over the limit");
+        assert!(error.contains("limit"), "{source}: {error}");
+        assert!(render_diagram_svg("mermaid", source, &DiagramOptions::default()).is_ok());
+    }
+}
+
+/// Words and signs that reach different parts of the parsers.
+const TOKENS: &[&str] = &[
+    "\n",
+    " ",
+    ":",
+    ",",
+    "\"",
+    "[",
+    "]",
+    "(",
+    ")",
+    "{",
+    "}",
+    "-->",
+    "->",
+    "title ",
+    "section ",
+    "commit",
+    "branch ",
+    "merge ",
+    "checkout ",
+    "x-axis ",
+    "line ",
+    "bar ",
+    "0",
+    "-1",
+    "1e9",
+    "1e-9",
+    "0.0001",
+    "99999999",
+    "Rel(",
+    "Boundary(",
+    ":::",
+    "%%",
+    "<br>",
+    "subgraph ",
+    "end",
+    "rank=same",
+    "a",
+    "main",
+];
+
+#[test]
+fn diagrams_mermaid_and_layout_changed_sources_give_a_drawing_or_a_message() {
+    let sources: Vec<(&str, &str)> = CHARTS
+        .iter()
+        .map(|chart| ("mermaid", chart.source))
+        .chain(CASES.iter().map(|case| (case.kind, case.source)))
+        .collect();
+    fuzz(&sources, TOKENS, 6000);
+}
+
+#[test]
+fn diagrams_mermaid_and_layout_random_graphs_have_no_covered_node() {
+    let mut rng = Rng(11);
+    for round in 0..150 {
+        let nodes = 2 + rng.below(24);
+        let mut source = String::from("digraph {\n");
+        if round % 2 == 1 {
+            source.push_str("rankdir=LR;\n");
+        }
+        if round % 3 == 0 {
+            for group in 0..3 {
+                let members = (0..nodes).filter(|node| node % 4 == group);
+                let list: Vec<String> = members.map(|node| format!("n{node};")).collect();
+                let list = list.join(" ");
+                source.push_str(&format!(
+                    "subgraph cluster_{group} {{ label=g{group}; {list} }}\n"
+                ));
+            }
+        }
+        for _ in 0..nodes + rng.below(nodes * 2) {
+            let (from, to) = (rng.below(nodes), rng.below(nodes));
+            source.push_str(&format!("n{from} -> n{to};\n"));
+        }
+        source.push('}');
+        let svg = render_diagram_svg("dot", &source, &DiagramOptions::default())
+            .unwrap_or_else(|error| panic!("{source}: {error}"));
+        checks::check_svg("random graph", &svg);
+        assert_eq!(metrics::of(&svg).box_overlaps, 0, "{source}");
+    }
 }
