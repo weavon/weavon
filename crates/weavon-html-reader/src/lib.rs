@@ -192,24 +192,29 @@ fn read_document(
         &position,
         &mut logs,
     );
-    let mut missing_notes = MissingNotes::default();
+    let mut missing_notes = Vec::new();
     // Without a note reference, the walks of `resolve_notes` change nothing.
     if parser.note_refs > 0 {
         resolve_notes_fast(
             &mut blocks,
             notes,
-            &parser.note_ref_counts,
+            &parser.note_ref_uses,
             &parser.note_ref_blocks,
             parser.note_refs,
-            &position,
             &mut missing_notes,
         );
     }
     logs.sort_cold_by_key(|(index, _)| *index);
-    let messages = logs
-        .into_iter()
-        .map(|(_, message)| message)
-        .chain(missing_notes.messages);
+    let messages =
+        logs.into_iter()
+            .map(|(_, message)| message)
+            .chain(missing_notes.into_iter().map(|id| {
+                let first = parser
+                    .note_ref_uses
+                    .get(&id)
+                    .map_or(0, |uses| uses.first_token);
+                LogMessage::ReferenceNotFound(id, position(first))
+            }));
     let mut blocks = if parser.has_main_div {
         main_content(blocks)
     } else {
@@ -249,35 +254,13 @@ use weavon_html_reader_cold::post::{canonicalize_compact, main_content};
 /// notes that contain no nested note references, moves single-use notes instead
 /// of deep-cloning them, and stops walking once all references have been
 /// resolved. Uses randomized `HashMap` because note IDs come from untrusted HTML.
-#[derive(Default)]
-struct MissingNotes {
-    messages: Vec<LogMessage>,
-    first_positions: std::collections::HashMap<Text, SourcePos>,
-}
-
-impl MissingNotes {
-    /// Pandoc reports each reference to a missing note at the position of the
-    /// first reference to that note.
-    fn report(&mut self, id: &str, position: impl FnOnce() -> SourcePos) {
-        let id = text_from(id);
-        let position = self
-            .first_positions
-            .entry(id.clone())
-            .or_insert_with(position)
-            .clone();
-        self.messages
-            .push(LogMessage::ReferenceNotFound(id, position));
-    }
-}
-
 fn resolve_notes_fast(
     blocks: &mut [Block],
     notes: Vec<parse::Note>,
-    ref_counts: &std::collections::HashMap<Text, u32>,
+    uses: &std::collections::HashMap<Text, parse::NoteRefUses>,
     note_ref_blocks: &[usize],
     total_refs: usize,
-    position: &dyn Fn(usize) -> SourcePos,
-    missing: &mut MissingNotes,
+    missing: &mut Vec<Text>,
 ) {
     let mut table: std::collections::HashMap<Text, (Vec<Block>, bool)> =
         std::collections::HashMap::with_capacity(notes.len());
@@ -295,13 +278,10 @@ fn resolve_notes_fast(
                     && b.0.0 == parse::NOTE_REF_FORMAT
                 {
                     b.0 = weavon_ast::Format::new("noteref");
-                    if let Some((id, _)) = b.1.split_once('\u{0}') {
-                        b.1 = Text::new(id);
-                    }
                 }
             });
         }
-        let single_use = ref_counts.get(id.as_str()).copied().unwrap_or(0) <= 1;
+        let single_use = uses.get(id.as_str()).is_none_or(|uses| uses.count <= 1);
         // The last note with an identifier wins.
         table.insert(id, (content, single_use));
     }
@@ -315,7 +295,6 @@ fn resolve_notes_fast(
                 std::slice::from_mut(block),
                 &mut table,
                 &mut remaining,
-                position,
                 missing,
             );
         }
@@ -326,8 +305,7 @@ fn replace_note_refs_in_blocks(
     blocks: &mut [Block],
     table: &mut std::collections::HashMap<Text, (Vec<Block>, bool)>,
     remaining: &mut usize,
-    position: &dyn Fn(usize) -> SourcePos,
-    missing: &mut MissingNotes,
+    missing: &mut Vec<Text>,
 ) {
     for block in blocks {
         if *remaining == 0 {
@@ -335,60 +313,48 @@ fn replace_note_refs_in_blocks(
         }
         match block {
             Block::Plain(inlines) | Block::Para(inlines) => {
-                replace_note_refs_in_inlines(inlines, table, remaining, position, missing);
+                replace_note_refs_in_inlines(inlines, table, remaining, missing);
             }
             Block::LineBlock(lines) => {
                 for line in lines {
-                    replace_note_refs_in_inlines(line, table, remaining, position, missing);
+                    replace_note_refs_in_inlines(line, table, remaining, missing);
                 }
             }
             Block::Header(b) => {
-                replace_note_refs_in_inlines(&mut b.2, table, remaining, position, missing);
+                replace_note_refs_in_inlines(&mut b.2, table, remaining, missing);
             }
             Block::BlockQuote(inner) => {
-                replace_note_refs_in_blocks(inner, table, remaining, position, missing);
+                replace_note_refs_in_blocks(inner, table, remaining, missing);
             }
             Block::Div(b) => {
-                replace_note_refs_in_blocks(&mut b.1, table, remaining, position, missing);
+                replace_note_refs_in_blocks(&mut b.1, table, remaining, missing);
             }
             Block::BulletList(items) => {
                 for item in items {
-                    replace_note_refs_in_blocks(item, table, remaining, position, missing);
+                    replace_note_refs_in_blocks(item, table, remaining, missing);
                 }
             }
             Block::OrderedList(b) => {
                 for item in &mut b.1 {
-                    replace_note_refs_in_blocks(item, table, remaining, position, missing);
+                    replace_note_refs_in_blocks(item, table, remaining, missing);
                 }
             }
             Block::DefinitionList(items) => {
                 for (term, defs) in items {
-                    replace_note_refs_in_inlines(term, table, remaining, position, missing);
+                    replace_note_refs_in_inlines(term, table, remaining, missing);
                     for def in defs {
-                        replace_note_refs_in_blocks(def, table, remaining, position, missing);
+                        replace_note_refs_in_blocks(def, table, remaining, missing);
                     }
                 }
             }
             Block::Table(t) => {
                 if let Some(short) = &mut t.caption.short {
-                    replace_note_refs_in_inlines(short, table, remaining, position, missing);
+                    replace_note_refs_in_inlines(short, table, remaining, missing);
                 }
-                replace_note_refs_in_blocks(
-                    &mut t.caption.long,
-                    table,
-                    remaining,
-                    position,
-                    missing,
-                );
+                replace_note_refs_in_blocks(&mut t.caption.long, table, remaining, missing);
                 for row in &mut t.head.rows {
                     for cell in &mut row.cells {
-                        replace_note_refs_in_blocks(
-                            &mut cell.content,
-                            table,
-                            remaining,
-                            position,
-                            missing,
-                        );
+                        replace_note_refs_in_blocks(&mut cell.content, table, remaining, missing);
                     }
                 }
                 for body in &mut t.bodies {
@@ -398,7 +364,6 @@ fn replace_note_refs_in_blocks(
                                 &mut cell.content,
                                 table,
                                 remaining,
-                                position,
                                 missing,
                             );
                         }
@@ -406,22 +371,16 @@ fn replace_note_refs_in_blocks(
                 }
                 for row in &mut t.foot.rows {
                     for cell in &mut row.cells {
-                        replace_note_refs_in_blocks(
-                            &mut cell.content,
-                            table,
-                            remaining,
-                            position,
-                            missing,
-                        );
+                        replace_note_refs_in_blocks(&mut cell.content, table, remaining, missing);
                     }
                 }
             }
             Block::Figure(b) => {
                 if let Some(short) = &mut b.1.short {
-                    replace_note_refs_in_inlines(short, table, remaining, position, missing);
+                    replace_note_refs_in_inlines(short, table, remaining, missing);
                 }
-                replace_note_refs_in_blocks(&mut b.1.long, table, remaining, position, missing);
-                replace_note_refs_in_blocks(&mut b.2, table, remaining, position, missing);
+                replace_note_refs_in_blocks(&mut b.1.long, table, remaining, missing);
+                replace_note_refs_in_blocks(&mut b.2, table, remaining, missing);
             }
             Block::CodeBlock(..) | Block::RawBlock(..) | Block::HorizontalRule => {}
         }
@@ -432,8 +391,7 @@ fn replace_note_refs_in_inlines(
     inlines: &mut [Inline],
     table: &mut std::collections::HashMap<Text, (Vec<Block>, bool)>,
     remaining: &mut usize,
-    position: &dyn Fn(usize) -> SourcePos,
-    missing: &mut MissingNotes,
+    missing: &mut Vec<Text>,
 ) {
     for inline in inlines {
         if *remaining == 0 {
@@ -448,15 +406,11 @@ fn replace_note_refs_in_inlines(
             | Inline::Math(..) => {}
             Inline::RawInline(b) if b.0.0 == parse::NOTE_REF_FORMAT => {
                 *remaining -= 1;
-                let reference = &b.1;
-                let (id, index) = reference
-                    .rsplit_once('\u{0}')
-                    .unwrap_or((reference.as_str(), ""));
-                let content = match table.get_mut(id) {
+                let content = match table.get_mut(&b.1) {
                     Some((blocks, single_use)) if *single_use => std::mem::take(blocks),
                     Some((blocks, _)) => blocks.clone(),
                     None => {
-                        missing.report(id, || position(index.parse::<usize>().unwrap_or(0)));
+                        missing.push(b.1.clone());
                         Vec::new()
                     }
                 };
@@ -471,35 +425,23 @@ fn replace_note_refs_in_inlines(
             | Inline::Subscript(inner)
             | Inline::SmallCaps(inner)
             | Inline::Quoted(_, inner) => {
-                replace_note_refs_in_inlines(inner, table, remaining, position, missing);
+                replace_note_refs_in_inlines(inner, table, remaining, missing);
             }
             Inline::Span(b) => {
-                replace_note_refs_in_inlines(&mut b.1, table, remaining, position, missing);
+                replace_note_refs_in_inlines(&mut b.1, table, remaining, missing);
             }
             Inline::Link(b) | Inline::Image(b) => {
-                replace_note_refs_in_inlines(&mut b.1, table, remaining, position, missing);
+                replace_note_refs_in_inlines(&mut b.1, table, remaining, missing);
             }
             Inline::Cite(b) => {
                 for c in &mut b.0 {
-                    replace_note_refs_in_inlines(
-                        &mut c.prefix,
-                        table,
-                        remaining,
-                        position,
-                        missing,
-                    );
-                    replace_note_refs_in_inlines(
-                        &mut c.suffix,
-                        table,
-                        remaining,
-                        position,
-                        missing,
-                    );
+                    replace_note_refs_in_inlines(&mut c.prefix, table, remaining, missing);
+                    replace_note_refs_in_inlines(&mut c.suffix, table, remaining, missing);
                 }
-                replace_note_refs_in_inlines(&mut b.1, table, remaining, position, missing);
+                replace_note_refs_in_inlines(&mut b.1, table, remaining, missing);
             }
             Inline::Note(inner) => {
-                replace_note_refs_in_blocks(inner, table, remaining, position, missing);
+                replace_note_refs_in_blocks(inner, table, remaining, missing);
             }
         }
     }

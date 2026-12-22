@@ -5,7 +5,10 @@ impl<'a> Parser<'a> {
     /// A `div` with the class `line-block`: lines that `br` elements separate.
     pub(super) fn line_block(&mut self, out: &mut Vec<Block>) -> Parse<()> {
         let mut content = self.inlines_in("div")?;
-        if !self.follows_close_tag("div") {
+        if !matches!(
+            self.view_at(self.pos.wrapping_sub(1)),
+            Some(CompactTokenView::Close("div"))
+        ) {
             return Err(Stop::Fail);
         }
         let mut lines: Vec<Vec<Inline>> = Vec::new();

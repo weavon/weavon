@@ -425,16 +425,16 @@ impl<'a> Parser<'a> {
                 return Err(self.fail_at_end());
             };
             self.pos = close + 1;
-            use std::fmt::Write as _;
-            let mut reference = Text::default();
-            let _ = write!(reference, "{id}\u{0}{start}");
             self.note_refs += 1;
-            if let Some(cnt) = self.note_ref_counts.get_mut(id) {
-                *cnt = cnt.saturating_add(1);
-            } else {
-                self.note_ref_counts.insert(text_from(id), 1);
-            }
-            out.push(Inline::raw_inline(Format::new(NOTE_REF_FORMAT), reference));
+            let id = text_from(id);
+            self.note_ref_uses
+                .entry(id.clone())
+                .and_modify(|uses| uses.count = uses.count.saturating_add(1))
+                .or_insert(NoteRefUses {
+                    count: 1,
+                    first_token: start,
+                });
+            out.push(Inline::raw_inline(Format::new(NOTE_REF_FORMAT), id));
             return Ok(());
         }
         let is_dropped = self.in_endnotes && role == Some("doc-backlink");

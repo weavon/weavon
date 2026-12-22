@@ -79,6 +79,13 @@ pub(crate) struct Note {
     pub(crate) has_refs: bool,
 }
 
+pub(crate) struct NoteRefUses {
+    /// Not less than the references of the document. A failed rule does not
+    /// give back its references.
+    pub(crate) count: u32,
+    pub(crate) first_token: usize,
+}
+
 pub(crate) enum HeadingId {
     Explicit(Text),
     AutomaticBase(Text),
@@ -433,9 +440,7 @@ pub(crate) struct Parser<'a> {
     /// The note references that the parse made, with the ones of failed
     /// attempts. With none, no inline of the result is a note reference.
     pub(crate) note_refs: usize,
-    /// Conservative upper-bound reference count per note id (may overcount if
-    /// a speculative rule rolled back, never undercounts).
-    pub(crate) note_ref_counts: std::collections::HashMap<Text, u32>,
+    pub(crate) note_ref_uses: std::collections::HashMap<Text, NoteRefUses>,
     /// Top-level block indices produced by `document()` that may contain note references.
     pub(crate) note_ref_blocks: Vec<usize>,
     /// The metadata of the `head` element, in source order.
@@ -516,7 +521,7 @@ impl<'a> Parser<'a> {
             logs: Vec::new(),
             notes: Vec::new(),
             note_refs: 0,
-            note_ref_counts: std::collections::HashMap::new(),
+            note_ref_uses: std::collections::HashMap::new(),
             note_ref_blocks: Vec::new(),
             meta: Vec::new(),
             base: None,
@@ -802,13 +807,6 @@ impl<'a> Parser<'a> {
     pub(crate) fn fail_at_end(&mut self) -> Stop {
         self.furthest_failure = self.tokens.tokens.len();
         Stop::Fail
-    }
-
-    fn follows_close_tag(&self, tag: &str) -> bool {
-        matches!(
-            self.view_at(self.pos.wrapping_sub(1)),
-            Some(CompactTokenView::Close(name)) if name == tag
-        )
     }
 
     /// Returns true when the element `tag` ends at the current token. The

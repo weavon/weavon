@@ -363,7 +363,6 @@ impl<'a> Parser<'a> {
             _ => to_heading_attr(&self.clean_attrs(attr_range)),
         };
         let exact = self.inlines_in_trimmed_exact(name)?;
-        let end = self.pos - usize::from(self.follows_close_tag(name));
         let id = std::mem::take(&mut attr.id);
         let id = if !id.is_empty() {
             HeadingId::Explicit(id)
@@ -375,7 +374,7 @@ impl<'a> Parser<'a> {
         let _ = write!(attr.id, "{}", self.headings.len());
         self.headings.push(Heading {
             id,
-            end_token: end,
+            end_token: self.pos.saturating_sub(1),
             leading_div_id: Text::default(),
         });
         if self.depth > 0 {
