@@ -12,69 +12,96 @@ use weavon::ast::walk::{query_blocks, walk_mut};
 use weavon::ast::{Block, Inline, Pandoc, Text};
 use weavon::shared::stringify;
 use weavon::{
-    BlockHash, CompatMode, Error, OfficeShadow, Reader, ReaderOptions, Result, SourcePackage,
-    TrackChanges, formats, hash_block,
+    BlockHash, CompatMode, Context, Error, Extensions, OfficeShadow, Reader, ReaderOptions, Result,
+    SourcePackage, TrackChanges, default_extensions, formats, hash_block,
 };
 use weavon_archive::media::sha1_hex;
 use weavon_archive::ooxml::{Dialect, RunPiece, extract_run_text};
 use weavon_archive::zip::ArchiveLimits;
 use weavon_docx::edit::{
-    Attribution, DocxParagraph, EditTarget, TextEdit, edit_docx_text, index_docx,
+    Attribution, CommentAnchor, DocxComment, DocxEditError, DocxEditOutput, DocxIndex,
+    DocxParagraph, EditTarget, TextEdit, comment_docx, edit_docx_text, index_docx,
 };
 
 use super::super::super::diff::{MediaNames, NameMedia};
+use super::comments::{self, Comments, Marker};
 use super::{change_attr, closed_context, docx_extensions};
 
 /// Each edit reads and checks the full file, so a merge has few edits.
 const MAX_EDITS: usize = 200;
 const SOURCE: &str = "merge.docx";
+const COMMENTS_PART: &str = "word/comments.xml";
+const EXTENDED_COMMENTS: &str = "word/commentsExtended.xml";
+
+/// The name of the comments in a message of the merge.
+pub(super) const COMMENTS: &str = "the comments";
 
 pub(super) struct Side {
     pub(super) bytes: Vec<u8>,
     pub(super) doc: Pandoc,
+    pub(super) comments: Comments,
     source: OfficeShadow,
 }
 
 impl Side {
     pub(super) fn read(bytes: Vec<u8>, names: &mut MediaNames) -> Result<Self> {
-        let mut options = ReaderOptions::default();
-        options.extensions = docx_extensions();
-        options.native_features = true;
-        options.track_changes = TrackChanges::AllChanges;
         let mut context = closed_context();
         context.set_preserve_office_shadow(true);
-        let mut doc = match formats::reader_with_mode("docx", CompatMode::Native) {
-            Some(Reader::Binary(reader)) => reader.read(&bytes, &options, &mut context)?,
-            _ => return Err(Error::UnknownReader("docx".into())),
-        };
-        let mut source = context
+        let doc = read_docx(&bytes, docx_extensions(), &mut context)?;
+        let source = context
             .office_shadow
             .take()
             .ok_or_else(|| Error::UnknownReader("docx".into()))?;
-        let old_hashes: Vec<_> = doc.blocks.iter().map(hash_block).collect();
-        let from = &context.media;
-        walk_mut(&mut doc, &mut NameMedia { from, names });
-        // A new image name changes the hash of its block.
-        let mut old_blocks = std::mem::take(&mut source.blocks);
-        for (old, block) in old_hashes.iter().zip(&doc.blocks) {
+        let mut side = Self {
+            bytes,
+            doc,
+            comments: Comments::new(),
+            source,
+        };
+        side.change(|doc, comments| {
+            let from = &context.media;
+            walk_mut(doc, &mut NameMedia { from, names });
+            *comments = comments::take(doc);
+        });
+        // The reader drops the text of a comment when it keeps the styles.
+        if side
+            .comments
+            .values()
+            .any(|comment| comment.text.is_empty())
+        {
+            let extensions = default_extensions("docx");
+            let mut doc = read_docx(&side.bytes, extensions, &mut closed_context())?;
+            side.comments.extend(comments::take(&mut doc));
+        }
+        Ok(side)
+    }
+
+    /// Changes the document. A block then has another hash, and its XML stays.
+    pub(super) fn change(&mut self, change: impl FnOnce(&mut Pandoc, &mut Comments)) {
+        let old_hashes: Vec<_> = self.doc.blocks.iter().map(hash_block).collect();
+        change(&mut self.doc, &mut self.comments);
+        let mut old_blocks = std::mem::take(&mut self.source.blocks);
+        for (old, block) in old_hashes.iter().zip(&self.doc.blocks) {
             if let Some(xml) = old_blocks.remove(old) {
-                let sources = source.blocks.entry(hash_block(block));
+                let sources = self.source.blocks.entry(hash_block(block));
                 sources.or_default().extend(xml);
             }
         }
         for (hash, xml) in old_blocks {
-            source.blocks.entry(hash).or_insert(xml);
+            self.source.blocks.entry(hash).or_insert(xml);
         }
-        Ok(Self { bytes, doc, source })
     }
 
+    /// Writes the texts of `merged` into the file, and its comments when
+    /// `comments` has them.
     pub(super) fn with_texts(
         self,
         merged: &Pandoc,
+        comments: Option<&Comments>,
         by: &Attribution,
         names: &mut MediaNames,
     ) -> Result<Self> {
-        match put_texts(&self, merged, by) {
+        match put_texts(&self, merged, comments, by) {
             Some(bytes) => Self::read(bytes, names),
             None => Ok(self),
         }
@@ -96,6 +123,18 @@ impl Side {
                 let breaks = ["<w:sectPr", "w:type=\"page\"", "w:type=\"column\""];
                 unseen.drawings = drawings.iter().map(count).sum();
                 unseen.breaks = breaks.iter().map(count).sum();
+            } else if path == COMMENTS_PART {
+                let xml = String::from_utf8_lossy(bytes);
+                let comments = xml.split("<w:comment ").skip(1);
+                let unseen_comments = comments.filter(|xml| {
+                    let id = attributes(xml, "w:id").next().unwrap_or_default();
+                    !self.comments.contains_key(id)
+                });
+                unseen.comments = unseen_comments.map(run_text).collect();
+            } else if path == EXTENDED_COMMENTS {
+                let xml = String::from_utf8_lossy(bytes);
+                let states = ["w15:done=\"1\"", "w15:paraIdParent="];
+                unseen.comment_states = states.map(|state| xml.matches(state).count());
             } else if path.starts_with("word/header") || path.starts_with("word/footer") {
                 unseen.headers.insert(header_text(bytes));
             } else if [
@@ -131,6 +170,17 @@ impl Side {
     }
 }
 
+fn read_docx(bytes: &[u8], extensions: Extensions, context: &mut Context) -> Result<Pandoc> {
+    let mut options = ReaderOptions::default();
+    options.extensions = extensions;
+    options.native_features = true;
+    options.track_changes = TrackChanges::AllChanges;
+    match formats::reader_with_mode("docx", CompatMode::Native) {
+        Some(Reader::Binary(reader)) => reader.read(bytes, &options, context),
+        _ => Err(Error::UnknownReader("docx".into())),
+    }
+}
+
 struct SourceBlock<'a> {
     hash: BlockHash,
     xml: &'a Arc<str>,
@@ -144,6 +194,11 @@ pub(super) struct Unseen {
     objects: BTreeSet<String>,
     drawings: usize,
     breaks: usize,
+    /// The texts of the comments with no marker in the document, for example a
+    /// comment on a place and not on words.
+    comments: BTreeSet<String>,
+    /// The number of resolved comments and of replies.
+    comment_states: [usize; 2],
 }
 
 impl Unseen {
@@ -165,6 +220,12 @@ impl Unseen {
         if has_other_count(|file| file.breaks) {
             missing.push("the sections and the page breaks");
         }
+        if has_change(|file| &file.comments)
+            || has_other_count(|file| file.comment_states[0])
+            || has_other_count(|file| file.comment_states[1])
+        {
+            missing.push(COMMENTS);
+        }
         missing
     }
 }
@@ -183,11 +244,19 @@ fn header_text(xml: &[u8]) -> String {
         .collect()
 }
 
+fn run_text(xml: &str) -> String {
+    let runs = xml.split("<w:t").skip(1);
+    let texts = runs.filter_map(|run| run.split_once('>')?.1.split('<').next());
+    texts.collect()
+}
+
 /// Returns the package of ours with the XML of each merged block, and the
 /// place of each merged block that has no XML. Refuses a file of ours with a
 /// block that has no source, because the merged file would lose a part of ours.
+/// `merged` gets its comments again.
 pub(super) fn of_merge(
-    merged: &Pandoc,
+    merged: &mut Pandoc,
+    comments: &Comments,
     ours: &Side,
     theirs: Side,
     by: &Attribution,
@@ -209,7 +278,7 @@ pub(super) fn of_merge(
             add_sources(&mut blocks, &their_blocks, copy_to_other_file);
         }
         if blocks.iter().any(|(_, xml)| xml.is_none()) {
-            let theirs = theirs.with_texts(merged, by, names)?;
+            let theirs = theirs.with_texts(merged, None, by, names)?;
             if let Some(their_blocks) = theirs.blocks() {
                 add_sources(&mut blocks, &their_blocks, copy_to_other_file);
             }
@@ -219,6 +288,21 @@ pub(super) fn of_merge(
     for block in &ours.doc.blocks {
         source.blocks.remove(&hash_block(block));
     }
+    let mut deleted: HashSet<_> = ours.comments.keys().map(Text::to_string).collect();
+    for (id, _) in comments::listed(merged, comments) {
+        deleted.remove(id.as_str());
+    }
+    if !deleted.is_empty() {
+        source.archive = None;
+        delete_comments(Arc::make_mut(&mut source.package), &deleted);
+    }
+    // The writer writes the text of a comment only when it writes the block.
+    for (block, (_, xml)) in merged.blocks.iter().zip(&mut blocks) {
+        if comments::has_change(block, comments, &ours.comments) {
+            *xml = None;
+        }
+    }
+    comments::put(merged, comments);
     let mut missing = Vec::new();
     for (at, (block, (_, xml))) in merged.blocks.iter().zip(blocks).enumerate() {
         match xml {
@@ -227,6 +311,51 @@ pub(super) fn of_merge(
         }
     }
     Ok((source, missing))
+}
+
+fn delete_comments(package: &mut SourcePackage, ids: &HashSet<String>) {
+    let comment = ["w:comment", "w:id", "</w:comment>"];
+    let paragraphs = delete_elements(package, COMMENTS_PART, comment, ids);
+    let state = ["w15:commentEx", "w15:paraId", "/>"];
+    delete_elements(package, EXTENDED_COMMENTS, state, &paragraphs);
+}
+
+/// Deletes the elements with these identifiers and returns the identifier of
+/// each paragraph in them.
+fn delete_elements(
+    package: &mut SourcePackage,
+    path: &str,
+    [tag, id, end]: [&str; 3],
+    ids: &HashSet<String>,
+) -> HashSet<String> {
+    let mut paragraphs = HashSet::new();
+    let Some(bytes) = package.entries.get_mut(path) else {
+        return paragraphs;
+    };
+    let xml = String::from_utf8_lossy(bytes).into_owned();
+    let start = format!("<{tag} ");
+    let mut parts = xml.split(&start);
+    let mut kept = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        if attributes(part, id)
+            .next()
+            .is_some_and(|id| ids.contains(id))
+        {
+            let (element, rest) = part.split_once(end).unwrap_or((part, ""));
+            paragraphs.extend(attributes(element, "w14:paraId").map(str::to_owned));
+            kept.push_str(rest);
+        } else {
+            kept.push_str(&start);
+            kept.push_str(part);
+        }
+    }
+    *bytes = kept.into_bytes();
+    paragraphs
+}
+
+fn attributes<'a>(xml: &'a str, name: &'a str) -> impl Iterator<Item = &'a str> {
+    let values = xml.split(name).skip(1);
+    values.filter_map(|rest| Some(rest.strip_prefix("=\"")?.split_once('"')?.0))
 }
 
 /// Gives the XML of `side` to each block that has no XML. The place of a block
@@ -301,6 +430,9 @@ fn same_format(ours: &SourcePackage, theirs: &SourcePackage) -> bool {
 struct Paragraph {
     text: String,
     conflicts: Vec<TextConflict>,
+    /// The identifier and the words of each comment. A comment that ends in
+    /// another paragraph has no words.
+    comments: Vec<(Text, Range<usize>)>,
 }
 
 #[derive(PartialEq)]
@@ -314,9 +446,25 @@ impl Paragraph {
         let [deletion, insertion] =
             [DELETION_CLASS, INSERTION_CLASS].map(|class| change_attr(class, by));
         let mut paragraph = Self::default();
+        let mut open = HashMap::new();
         for inline in inlines {
-            let text = stringify(std::slice::from_ref(inline));
             let start = paragraph.text.len();
+            match comments::marker(inline) {
+                Some((Marker::Start, id)) => {
+                    open.insert(id.clone(), paragraph.comments.len());
+                    paragraph.comments.push((id, start..start));
+                    continue;
+                }
+                Some((Marker::End, id)) => {
+                    let place = open.get(&id);
+                    if let Some((_, words)) = place.and_then(|at| paragraph.comments.get_mut(*at)) {
+                        words.end = start;
+                    }
+                    continue;
+                }
+                None => {}
+            }
+            let text = stringify(std::slice::from_ref(inline));
             match inline {
                 Inline::Span(span) if span.0 == insertion => match paragraph.conflicts.last_mut() {
                     Some(conflict) if conflict.ours.end == start && conflict.theirs.is_empty() => {
@@ -355,7 +503,12 @@ fn paragraphs(doc: &Pandoc, by: &Attribution) -> Vec<Paragraph> {
 
 /// Leaves a paragraph as it is when its place is not sure or an edit fails.
 /// The merge then writes the block again or stops.
-fn put_texts(side: &Side, merged: &Pandoc, by: &Attribution) -> Option<Vec<u8>> {
+fn put_texts(
+    side: &Side,
+    merged: &Pandoc,
+    comments: Option<&Comments>,
+    by: &Attribution,
+) -> Option<Vec<u8>> {
     let index = index_docx(&side.bytes, SOURCE, ArchiveLimits::default()).ok()?;
     let body = &index.paragraphs.first()?.part_path;
     let body_xml = side.package().get(body)?;
@@ -378,8 +531,11 @@ fn put_texts(side: &Side, merged: &Pandoc, by: &Attribution) -> Option<Vec<u8>> 
         .iter()
         .map(|paragraph| places.get_mut(paragraph.text.as_str())?.pop_front())
         .collect();
-    let mut bytes = None;
-    let mut left = MAX_EDITS;
+    let mut package = EditedPackage {
+        source: &side.bytes,
+        edited: None,
+        left: MAX_EDITS,
+    };
     for (removed, added) in changed_ranges(&old, &new)? {
         if removed.len() != added.len() {
             continue;
@@ -391,19 +547,104 @@ fn put_texts(side: &Side, merged: &Pandoc, by: &Attribution) -> Option<Vec<u8>> 
             let Some(edits) = edits(place, body_xml, paragraph, by) else {
                 continue;
             };
-            let Some(rest) = left.checked_sub(edits.len()) else {
-                continue;
-            };
-            left = rest;
-            let start = bytes.as_ref().unwrap_or(&side.bytes).clone();
-            let edited = edits.iter().try_fold(start, |bytes, edit| {
-                let output = edit_docx_text(&bytes, SOURCE, edit, ArchiveLimits::default());
-                output.ok().map(|output| output.bytes)
-            });
-            bytes = edited.or(bytes);
+            package.edit_all(&edits, edit_docx_text);
+            let old = old.get(at).map_or(&[][..], |old| &old.comments);
+            let comments = comments.map(|comments| new_comments(old, paragraph, comments, place));
+            for comment in comments.unwrap_or_default() {
+                package.edit_all(&[comment], comment_docx);
+            }
         }
     }
-    bytes
+    if let (Some(comments), Some(part)) = (comments, comments_part(&index)) {
+        for (old, new) in comments::changed_texts(merged, comments, &side.comments) {
+            if let (Some(old), Some(new)) = (plain_text(old), plain_text(new)) {
+                let edit = TextEdit::new(EditTarget::Part(part.to_owned()), old, new);
+                package.edit_all(&[edit], edit_docx_text);
+            }
+        }
+    }
+    package.edited
+}
+
+struct EditedPackage<'a> {
+    source: &'a [u8],
+    edited: Option<Vec<u8>>,
+    /// The number of edits that the merge can still make.
+    left: usize,
+}
+
+impl EditedPackage<'_> {
+    /// Makes all edits, or none when one of them fails.
+    fn edit_all<E>(
+        &mut self,
+        edits: &[E],
+        edit: fn(
+            &[u8],
+            &str,
+            &E,
+            ArchiveLimits,
+        ) -> std::result::Result<DocxEditOutput, DocxEditError>,
+    ) {
+        let Some(left) = self.left.checked_sub(edits.len()) else {
+            return;
+        };
+        self.left = left;
+        let mut bytes = None;
+        for one in edits {
+            let old = bytes.as_ref().or(self.edited.as_ref());
+            let old = old.map_or(self.source, Vec::as_slice);
+            match edit(old, SOURCE, one, ArchiveLimits::default()) {
+                Ok(output) => bytes = Some(output.bytes),
+                Err(_) => return,
+            }
+        }
+        self.edited = bytes.or(self.edited.take());
+    }
+}
+
+fn comments_part(index: &DocxIndex) -> Option<&str> {
+    let mut parts = index
+        .paragraphs
+        .iter()
+        .map(|paragraph| &*paragraph.part_path);
+    parts.find(|part| part.starts_with("word/comments"))
+}
+
+/// Returns `None` for a text with a format, because an edit writes only text.
+fn plain_text(inlines: &[Inline]) -> Option<String> {
+    let mut text = String::new();
+    for inline in inlines {
+        match inline {
+            Inline::Str(part) => text.push_str(part),
+            Inline::Space | Inline::SoftBreak => text.push(' '),
+            _ => return None,
+        }
+    }
+    Some(text)
+}
+
+fn new_comments(
+    old: &[(Text, Range<usize>)],
+    new: &Paragraph,
+    comments: &Comments,
+    place: &DocxParagraph,
+) -> Vec<DocxComment> {
+    let old: HashSet<_> = old.iter().map(|(id, _)| id).collect();
+    let added = new.comments.iter().filter(|(id, _)| !old.contains(id));
+    let comments = added.filter_map(|(id, words)| {
+        let comment = comments.get(id)?;
+        let words = new
+            .text
+            .get(words.clone())
+            .filter(|words| !words.is_empty())?;
+        let by = Attribution::new(comment.field("author")?, comment.field("date")?).ok()?;
+        let anchor = CommentAnchor::Text {
+            target: EditTarget::Block(place.block_number),
+            find: words.to_owned(),
+        };
+        Some(DocxComment::new(anchor, plain_text(&comment.text)?, by))
+    });
+    comments.collect()
 }
 
 fn edits(

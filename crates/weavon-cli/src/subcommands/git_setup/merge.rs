@@ -1,7 +1,7 @@
 //! `weavon git-setup --merge`, the command that Git runs to merge a Word file
 //! that both branches changed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt::Display;
 
 use weavon::ast::diff::{DELETION_CLASS, INSERTION_CLASS};
@@ -18,8 +18,10 @@ use weavon_docx::edit::Attribution;
 use super::super::diff::MediaNames;
 use super::super::document::{native_context, note, read_bytes, write_regular_output};
 use super::super::excerpt;
+use comments::Settled;
 use source::{Side, Unseen};
 
+mod comments;
 mod source;
 
 const LISTED: usize = 20;
@@ -44,15 +46,18 @@ fn merge_files(base: &str, ours: &str, theirs: &str, path: &str) -> Result<i32> 
     let base = read(base)?;
     let mut media = MediaNames::new(false);
     let mut file = Side::read(read(ours)?, &mut media)?;
-    let their_side = Side::read(read(theirs)?, &mut media)?;
+    let mut their_side = Side::read(read(theirs)?, &mut media)?;
     // Git gives an empty base when both branches add the file.
-    let base_side = if base.is_empty() {
+    let mut base_side = if base.is_empty() {
         None
     } else {
         Some(Side::read(base, &mut media)?)
     };
     let unseen = [base_side.as_ref().unwrap_or(&file), &file, &their_side].map(Side::unseen);
-    let base = base_side.map(|side| side.doc).unwrap_or_default();
+    let both_changed_comment = comments::align(base_side.as_mut(), &file, &mut their_side);
+    let (base, base_comments) =
+        base_side.map_or_else(Default::default, |side| (side.doc, side.comments));
+    let mut comments = comments::merge(&base_comments, &file.comments, &their_side.comments);
     let options = MergeOptions {
         limits: (&native_context().limits).into(),
     };
@@ -62,29 +67,47 @@ fn merge_files(base: &str, ours: &str, theirs: &str, path: &str) -> Result<i32> 
     let mut written_again = Vec::new();
     let mut right_numbers = true;
     let mut kept_value = false;
-    if merged.document != file.doc {
+    if merged.document != file.doc
+        || comments::has_change(&merged.document, &comments, &file.comments)
+    {
         let by = Attribution::at_unix_time("theirs", archive_timestamp(&mut native_context()))
             .map_err(|e| error(&e))?;
         kept_value = keep_ours(&mut merged.document.meta.0);
-        walk_mut(&mut merged.document, &mut TrackConflicts(&by));
-        file = file.with_texts(&merged.document, &by, &mut media)?;
-        if file.doc != merged.document {
-            let (source, missing) =
-                source::of_merge(&merged.document, &file, their_side, &by, &mut media)?;
+        let mut track = TrackConflicts::new(&by);
+        walk_mut(&mut merged.document, &mut track);
+        let settled = track.settled;
+        let is_open = |conflict: &Conflict| !settled.contains(&conflict.number.to_string());
+        merged.conflicts.retain(is_open);
+        comments::separate(&mut merged.document, &mut comments);
+        let our_comments: HashSet<_> = file.comments.keys().cloned().collect();
+        file = file.with_texts(&merged.document, Some(&comments), &by, &mut media)?;
+        comments::follow(&mut merged.document, &mut comments, &our_comments, &file);
+        if file.doc != merged.document
+            || comments::has_change(&merged.document, &comments, &file.comments)
+        {
             // A title paragraph becomes metadata, so it has no source.
             let fields = merged.document.meta.0.iter();
             let paragraphs = fields.filter(|(key, _)| key.as_str() != "references");
             written_again.extend(paragraphs.map(|(_, value)| stringify_meta(value)));
-            let blocks = &merged.document.blocks;
-            let blocks = missing.iter().filter_map(|at| blocks.get(*at));
-            written_again.extend(blocks.map(|block| stringify_blocks(std::slice::from_ref(block))));
+            let blocks = merged.document.blocks.iter();
+            let texts: Vec<_> = blocks
+                .map(|b| stringify_blocks(std::slice::from_ref(b)))
+                .collect();
+            let doc = &mut merged.document;
+            let (source, missing) =
+                source::of_merge(doc, &comments, &file, their_side, &by, &mut media)?;
+            written_again.extend(missing.iter().filter_map(|at| texts.get(*at).cloned()));
             let bytes = write_docx(&mut merged.document, source, &missing, media.bag)?;
             file = Side::read(bytes, &mut MediaNames::new(false))?;
             right_numbers = list_numbers(&file.doc) == list_numbers(&merged.document);
         }
         write_regular_output(Some(ours), &file.bytes, "weavon git-setup: --merge needs")?;
     }
-    let missing = Unseen::missing(&unseen, &file.unseen());
+    let mut missing = Unseen::missing(&unseen, &file.unseen());
+    if !missing.contains(&source::COMMENTS) && !comments::are_in(&merged.document, &comments, &file)
+    {
+        missing.push(source::COMMENTS);
+    }
     let mut message = if merged.is_clean() {
         "merged. A change of theirs that changes only a format, for example a color, is not in the file.".to_owned()
     } else {
@@ -96,6 +119,9 @@ fn merge_files(base: &str, ours: &str, theirs: &str, path: &str) -> Result<i32> 
     let mut checks = Vec::new();
     if !written_again.is_empty() || !right_numbers {
         checks.push("Check the format and the list numbers of the file.".to_owned());
+    }
+    if both_changed_comment {
+        checks.push("Both sides changed a comment. The file has both texts.".to_owned());
     }
     for part in missing {
         checks.push(format!("Compare {part} with the file of theirs."));
@@ -227,9 +253,18 @@ fn keep_ours(fields: &mut BTreeMap<Text, MetaValue>) -> bool {
     kept
 }
 
-struct TrackConflicts<'a>(&'a Attribution);
+struct TrackConflicts<'a> {
+    by: &'a Attribution,
+    /// The number of each conflict of a comment only.
+    settled: HashSet<String>,
+}
 
-impl TrackConflicts<'_> {
+impl<'a> TrackConflicts<'a> {
+    fn new(by: &'a Attribution) -> Self {
+        let settled = HashSet::new();
+        Self { by, settled }
+    }
+
     fn change(&self, side: &Attr) -> Option<Attr> {
         let class = if side.has_class("ours") {
             DELETION_CLASS
@@ -238,7 +273,7 @@ impl TrackConflicts<'_> {
         } else {
             return None;
         };
-        Some(change_attr(class, self.0))
+        Some(change_attr(class, self.by))
     }
 
     fn row(&self, row: &mut Row) {
@@ -269,15 +304,29 @@ impl VisitorMut for TrackConflicts<'_> {
         }
         for inline in std::mem::take(inlines) {
             match inline {
-                Inline::Span(marker) if marker.0.has_class("conflict") => {
-                    for side in marker.1 {
-                        if let Inline::Span(side) = side
-                            && let Some(change) = self.change(&side.0)
-                            && !side.1.is_empty()
-                        {
-                            inlines.push(Inline::span(change, side.1));
+                Inline::Span(conflict) if conflict.0.has_class("conflict") => {
+                    let mut texts = conflict.1.into_iter().map(|side| match side {
+                        Inline::Span(side) => side.1,
+                        _ => Vec::new(),
+                    });
+                    let [mut ours, mut base, mut theirs] =
+                        std::array::from_fn(|_| texts.next().unwrap_or_default());
+                    let [starts, ends] = match comments::settle(&mut ours, &mut base, &mut theirs) {
+                        Settled::Text(text) => {
+                            self.settled
+                                .extend(conflict.0.get("conflict").map(str::to_owned));
+                            inlines.extend(text);
+                            continue;
+                        }
+                        Settled::Conflict(markers) => markers,
+                    };
+                    inlines.extend(starts);
+                    for (class, text) in [(DELETION_CLASS, ours), (INSERTION_CLASS, theirs)] {
+                        if !text.is_empty() {
+                            inlines.push(Inline::span(change_attr(class, self.by), text));
                         }
                     }
+                    inlines.extend(ends);
                 }
                 inline => inlines.push(inline),
             }
