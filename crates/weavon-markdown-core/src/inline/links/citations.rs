@@ -248,19 +248,21 @@ impl Inl<'_, '_> {
                     self.i += 1;
                     return Some((out, PartEnd::Separator));
                 }
-                first @ (b'@' | b'-') if keys && !self.after_word() => {
+                first @ (b'@' | b'-') => {
                     let suppress = first == b'-';
                     let at = start + usize::from(suppress);
-                    if self.s.byte(at) == Some(b'@')
+                    // Oracle: `[[x]@a]` is no citation group, `[[x](u)@a]`,
+                    // `[[^1]@a]` and `[\]@a]` are.
+                    let after_bracket = self.prev() == Some(']')
+                        && self.word_end.0 != start
+                        && !self.escaped(start - 1)
+                        && matches!(out.last(), Some(Inline::Str(_) | Inline::Cite(_)));
+                    if (keys || after_bracket)
+                        && self.s.byte(at) == Some(b'@')
+                        && !self.after_word()
                         && let Some((key, end)) = self.cite_key(at)
                     {
-                        // Oracle: `[[x]@a]` is no citation group, `[[x](u)@a]`,
-                        // `[[^1]@a]` and `[\]@a]` are.
-                        if self.prev() == Some(']')
-                            && self.word_end.0 != start
-                            && !self.escaped(start - 1)
-                            && matches!(out.last(), Some(Inline::Str(_)))
-                        {
+                        if after_bracket {
                             return None;
                         }
                         self.i = end;

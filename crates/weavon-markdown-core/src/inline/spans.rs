@@ -372,6 +372,7 @@ impl<'s> Inl<'_, 's> {
         {
             let fallback = raw_content(self.slice(open, close + 1));
             self.i = close + 1;
+            self.word_end = (self.i, false);
             out.push(Inline::cite(group.cites, fallback));
             return true;
         }

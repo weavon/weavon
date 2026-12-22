@@ -189,7 +189,11 @@ impl<'a, 's> ColdInl<'_, 'a, 's> {
             raw.push_str(self.slice(open, self.i));
         }
         self.p.note_number = note_num;
-        self.word_end = (self.i, false);
+        // Oracle: a key after the locator of `@a [p. 3]` ends a group, a key
+        // after `@a` or `@a [@b]` does not.
+        if self.i == end || !more.is_empty() {
+            self.word_end = (self.i, false);
+        }
         let mut all = Vec::with_capacity(1 + more.len());
         all.push(Citation {
             id: key,
@@ -318,16 +322,27 @@ impl<'a, 's> ColdInl<'_, 'a, 's> {
         let Some(url_part) = rest.get(..end) else {
             return false;
         };
-        let mut trimmed = url_part.trim_end_matches(['.', ',', ';', ':', '!', '?', '"', '\'']);
-        // Trimming removes no `(`, so one count of each serves each step.
-        let opens = trimmed.matches('(').count();
-        let mut closes = trimmed.matches(')').count();
-        while trimmed.ends_with(')') && closes > opens {
-            closes -= 1;
-            trimmed = trimmed.get(..trimmed.len() - 1).unwrap_or("");
-            trimmed = trimmed.trim_end_matches(['.', ',', ';', ':', '!', '?', '"', '\'']);
+        // Oracle: the URI ends before punctuation, an opening bracket and a
+        // closing bracket with no partner or with no text before it.
+        let mut openers = Vec::new();
+        end = 0;
+        for (at, c) in url_part.char_indices() {
+            match c {
+                '.' | ',' | ';' | ':' | '!' | '?' | '"' | '\'' => {}
+                '(' | '[' => openers.push((c, at + 1)),
+                ')' | ']' => {
+                    let opener = if c == ')' { '(' } else { '[' };
+                    if openers
+                        .last()
+                        .is_some_and(|&(open, from)| open == opener && end > from)
+                    {
+                        openers.pop();
+                        end = at + 1;
+                    }
+                }
+                _ => end = at + c.len_utf8(),
+            }
         }
-        end = trimmed.len();
         if end <= scheme_len + 1 {
             return false;
         }
