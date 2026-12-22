@@ -1,5 +1,3 @@
-"""The Pandoc command-line options that ``weavon.compat`` accepts."""
-
 from __future__ import annotations
 
 import re
@@ -33,7 +31,6 @@ _ALIASES = {
     "--syntax-highlighting": "--highlight-style",
 }
 
-# The options with no value, and the conversion option that each one sets.
 _FLAGS: Dict[str, Tuple[str, Any]] = {
     "--standalone": ("standalone", True),
     "--toc": ("toc", True),
@@ -63,7 +60,6 @@ def _numbers(value: str) -> List[int]:
     return [int(number) for number in value.split(",")]
 
 
-# The options with one value, and how to read the value.
 _VALUES: Dict[str, Tuple[str, Callable[[str], Any]]] = {
     "--toc-depth": ("toc_depth", int),
     "--number-offset": ("number_offset", _numbers),
@@ -91,7 +87,6 @@ _VARIABLES = {
     "--include-before-body": "include-before",
     "--include-after-body": "include-after",
 }
-# The metadata keys that name a file.
 _METADATA_FILES = ("bibliography", "csl", "citation-abbreviations")
 _FILES = (
     "--reference-doc", "--template", "--bibliography", "--csl", "--citation-abbreviations", "--lua-filter",
@@ -151,8 +146,6 @@ def _key_value(text: str) -> Tuple[str, Union[str, bool]]:
 
 
 class PandocArgs:
-    """The conversion options and the folders that ``extra_args`` and ``filters`` give."""
-
     def __init__(self, extra_args: Sequence[str], filters: Union[str, Iterable[Any], None], to: str) -> None:
         if isinstance(extra_args, (str, bytes)) or not all(isinstance(arg, str) for arg in extra_args):
             raise CompatError("extra_args must be a list of strings, for example ['--standalone'].")

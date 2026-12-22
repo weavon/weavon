@@ -1,11 +1,3 @@
-"""Builds the native extension from the Rust sources of the repository.
-
-The build adds ``weavon._native`` when the package folder has no C library, so
-``pip install ./bindings/python`` gives a complete package. The environment
-variable ``WEAVON_PYTHON_NATIVE`` overrides this choice with ``1`` or ``0``.
-A source distribution has no Rust sources, so it gives the ctypes backend.
-"""
-
 from __future__ import annotations
 
 import json

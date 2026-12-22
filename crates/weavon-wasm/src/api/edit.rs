@@ -14,7 +14,6 @@ use super::{Failure, format_name, invalid};
 use crate::base64;
 use crate::session::Session;
 
-/// The author and the date of a tracked change.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(
@@ -26,7 +25,6 @@ struct TrackedChange {
     date: String,
 }
 
-/// The request of the `edit` operation.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct EditRequest {
@@ -43,13 +41,6 @@ pub(super) struct EditRequest {
     track_changes: Option<TrackedChange>,
 }
 
-/// Replaces the text `old` with `new` in a text document or a DOCX package,
-/// and returns `{"output" or "output_base64", "receipt"}` as JSON.
-///
-/// `old` must occur one time, or the request sets `replace_all`. `address`
-/// limits the edit of a text document to one block. `expect_sha256` refuses
-/// an input with other bytes. `track_changes` makes the edit of a DOCX
-/// package a tracked change.
 pub(super) fn edit(request: EditRequest, session: &mut Session) -> Result<Vec<u8>, Failure> {
     let input = input_bytes(
         request.input.clone(),
@@ -162,7 +153,7 @@ fn edit_text(
         .ok_or_else(|| invalid("edit changes UTF-8 text documents and DOCX files only."))?;
     let before = read(request, input, context)?;
     let range = match &request.address {
-        Some(address) => block_range(&before, address, text)?,
+        Some(address) => source_range(&before, address, text)?,
         None => 0..text.len(),
     };
     let place = request.address.as_deref().unwrap_or("the document");
@@ -209,10 +200,7 @@ fn read(
     Ok(read(format_name(request.from.as_deref()))?)
 }
 
-/// Returns the bytes of the block at `address` in the source text. The
-/// ranges of a document count neither a byte order mark nor the `\r` of a
-/// `\r\n` line end.
-fn block_range(
+fn source_range(
     document: &AddressedDocument,
     address: &str,
     text: &str,
@@ -235,8 +223,6 @@ fn block_range(
     Ok(raw)
 }
 
-/// Compares the blocks of the two revisions. The blocks before the first
-/// change and after the last change keep their text.
 fn receipt(before: &AddressedDocument, after: &AddressedDocument) -> Receipt {
     type Block = (Option<Locator>, Sha256Digest);
     let blocks = |document: &AddressedDocument| -> Vec<Block> {

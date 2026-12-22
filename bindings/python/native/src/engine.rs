@@ -1,5 +1,3 @@
-//! Parsing, rendering, chunking and linting of the in-memory `Document`.
-
 use pyo3::prelude::*;
 
 use weavon::crossref::{CrossrefOptions, chapters_from_meta, resolve_crossrefs};
@@ -24,7 +22,6 @@ use weavon_wasm::api::{
 /// Maximum nesting depth safe on default host thread stacks (matching `ast_bridge::MAX_DEPTH`).
 pub const MAX_NESTING_DEPTH: usize = 256;
 
-/// The error of an engine call: a result code of `weavon_wasm::api` and a message.
 pub type EngineError = WasmOutput;
 
 fn invalid(message: &str) -> EngineError {
@@ -35,7 +32,6 @@ fn failed(message: &str) -> EngineError {
     WasmOutput::error(CODE_CONVERT, message)
 }
 
-/// Makes the exception of `weavon._errors` for an error.
 pub fn to_py_err(py: Python<'_>, error: &EngineError) -> PyErr {
     let class = match error.code {
         CODE_INVALID_ARG => "WeavonInvalidArgError",
@@ -51,7 +47,6 @@ pub fn to_py_err(py: Python<'_>, error: &EngineError) -> PyErr {
         .map_or_else(|error| error, PyErr::from_value)
 }
 
-/// Parses the name of a compat mode.
 pub fn parse_compat(name: &str) -> Result<CompatMode, EngineError> {
     match name {
         "native" => Ok(CompatMode::Native),

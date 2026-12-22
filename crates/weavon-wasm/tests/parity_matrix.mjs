@@ -1,7 +1,3 @@
-// Runs the cases of parity_matrix.py with the Node.js package.
-//
-// Each line of the input is a case, and each line of the output is its result.
-
 import { readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
@@ -48,7 +44,6 @@ function optionsOf({ options, sources }) {
   return given;
 }
 
-/** Returns the times in ms from a cancel to the end of the call. */
 async function cancelTimes(call, runs) {
   await call({});
   const started = performance.now();

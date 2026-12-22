@@ -1,6 +1,3 @@
-// The `Document` class. On the Node-API addon, it holds the document tree in
-// Rust. On the WebAssembly module, it holds the Pandoc JSON tree.
-
 import { ResultCode, WeavonError } from "../core.mjs";
 import { stringify, walk } from "../ast.mjs";
 import { addon, getDefaultCore } from "./backend.mjs";
@@ -33,7 +30,6 @@ function callNative(run) {
   }
 }
 
-/** Returns binary data as a `Uint8Array`, which the addon accepts. */
 function nativeInput(input) {
   if (input instanceof ArrayBuffer) {
     return new Uint8Array(input);
@@ -59,7 +55,6 @@ function nativeOptions(options) {
   return { ...options, media: Object.fromEntries(files) };
 }
 
-/** Stops a cancelled call and reports the stage of a call on the module. */
 function enterStage(options, stage) {
   if (options?.cancelToken?.isCancelled) {
     throw new WeavonError("The conversion was cancelled.", ResultCode.CANCELLED);
@@ -153,10 +148,6 @@ function walkJson(astDoc, callbacks) {
   });
 }
 
-/**
- * In-memory Weavon document. On the native backend, holds the Rust `Pandoc` AST
- * directly (`Arc<Mutex<Option<Pandoc>>>`) with zero-copy selective-conversion `walk()`.
- */
 export class Document {
   #native;
   #ast;
@@ -186,7 +177,6 @@ export class Document {
     return new Document(null, JSON.parse(getDefaultCore().convert({ ...request, input, to: "json" })));
   }
 
-  /** Runs a method of the core on the JSON tree. */
   #run(method, stage, options, tree = this.#ast) {
     this.#assertNotBusy();
     enterStage(options, stage);

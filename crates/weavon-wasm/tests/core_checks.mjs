@@ -1,7 +1,3 @@
-// The checks that each backend of `WeavonCore` must pass. `smoke.mjs` runs
-// them on the WebAssembly module, and the tests of the Node.js package run
-// them on the native addon.
-
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
@@ -54,10 +50,6 @@ function largeMarkdown(bytes) {
   return part.repeat(Math.ceil(bytes / part.length));
 }
 
-/**
- * Returns the checks as `[name, run]`. `lua` tells that the backend runs Lua
- * filters.
- */
 export function coreChecks(core, { ResultCode, lua }) {
   const { features } = core.version();
   const has = (feature) => features.includes(feature) || features.includes("all-formats");

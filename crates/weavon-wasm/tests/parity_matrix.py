@@ -1,16 +1,5 @@
 #!/usr/bin/env python3
-"""Compares the Python package, the Node.js package, the WebAssembly module and the program.
-
-Each case runs in each of them. The outputs and the errors must be equal, and
-each call must end less than MAX_CANCEL_MS after a cancel.
-
-The Python package without its extension uses the C library through ctypes.
-The table shows that fallback too, but it does not change the exit code.
-
-    crates/weavon-wasm/tests/parity_matrix.py --program target/release/weavon \\
-        --python-extension target/release/lib_native.dylib --node-addon weavon.node \\
-        --module weavon_wasm.wasm --c-library target/release/libweavon_c.dylib
-"""
+"""Compares the Python package, the Node.js package, the WebAssembly module and the program."""
 
 from __future__ import annotations
 
@@ -35,10 +24,8 @@ PARITY = ROOT / "crates/weavon-c/tests/parity"
 SAMPLES = json.loads((ROOT / "crates/weavon-wasm/tests/formats/samples.json").read_text("utf-8"))
 COMPAT = json.loads((ROOT / "spec/inventory/oracle.json").read_text("utf-8"))["version"].replace(" ", "-")
 EPOCH = 1_700_000_000
-# The outputs with a date. Only the option source_date_epoch makes them repeatable.
 DATED = {"beamer", "chunkedhtml", "docx", "epub", "epub2", "epub3", "fodt", "latex", "odt", "pdf", "pptx", "xlsx"}
 FALLBACK = "Python ctypes"
-# The error of the WebAssembly module, which has no Lua.
 NO_LUA = "a Lua filter needs the native package"
 MAX_CANCEL_MS = 50
 CANCEL_RUNS = 25
@@ -85,7 +72,6 @@ print("hi")
 
 > q
 """
-# The options of the program. Each name in {} is a file of the case folder.
 OPTION_CASES = [
     ("html", args.split())
     for args in (
@@ -109,10 +95,6 @@ OPTION_CASES = [
     ("rst", ["--list-tables"]), ("revealjs", ["-s", "--slide-level=1"]), ("revealjs", ["-s", "-i"]),
     ("beamer", ["-s", "--slide-level=2"]), ("docx", ["--reference-doc={reference}", "-N"]), ("epub", ["--toc"]),
 ]
-
-
-# ---------------------------------------------------------------------------
-# The Python runner
 
 
 def dated(to: str) -> dict:
@@ -214,10 +196,6 @@ def serve_python() -> None:
         except weavon.WeavonError as error:
             result.update(code=error.status, message=str(error))
         print(json.dumps({**result, "backend": weavon.backend()}), flush=True)
-
-
-# ---------------------------------------------------------------------------
-# The cases
 
 
 class Cases:
@@ -387,13 +365,7 @@ def cancel_cases(cases: Cases, run: Callable[[dict], dict]) -> Iterator[dict]:
         yield cases.case("cancel", f"{source_format} to {to}", "cancel", source, **options)
 
 
-# ---------------------------------------------------------------------------
-# The comparison
-
-
 class Runner:
-    """A process that reads a case from each line and writes its result."""
-
     def __init__(self, command: list[str], backend: str, **environment: str) -> None:
         environment = {**os.environ, "SOURCE_DATE_EPOCH": str(EPOCH), "PYTHONDONTWRITEBYTECODE": "1", **environment}
         self.backend = backend
@@ -414,7 +386,6 @@ class Runner:
 
 
 def run_program(program: str, case: dict) -> dict | None:
-    """Runs a conversion that the program has an equal command for."""
     options = case["options"]
     if case["operation"] != "convert" or case["family"].startswith(("callbacks", "errors")):
         return None
@@ -431,7 +402,6 @@ def run_program(program: str, case: dict) -> dict | None:
 
 
 def comparable(result: dict) -> dict:
-    """Replaces an output file with its size and its hash."""
     if "file" not in result:
         return result
     data = Path(result["file"]).read_bytes()

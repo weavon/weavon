@@ -17,9 +17,6 @@
 //! `wasm32-unknown-unknown`, the Rust standard library aborts on a panic.
 //! Then the module gives the panic message to the host and stops with a
 //! trap, and the host must make a new instance.
-//!
-//! Only this module and its part `host` have `unsafe` code. The work is in
-//! [`crate::api`].
 
 use std::alloc::{Layout, alloc, dealloc};
 use std::cell::RefCell;
@@ -94,8 +91,6 @@ pub unsafe extern "C" fn weavon_wasm_dealloc(ptr: *mut u8, len: usize) {
 }
 
 thread_local! {
-    /// The binary parts of the next operation. See
-    /// [`Session::parts`](crate::session::Session::parts).
     static PARTS: RefCell<BTreeMap<String, Vec<u8>>> = const { RefCell::new(BTreeMap::new()) };
 }
 
@@ -473,7 +468,6 @@ unsafe fn call(ptr: *const u8, len: usize, operation: Operation) -> *mut WasmRes
 #[cfg(target_arch = "wasm32")]
 use host::with_session;
 
-/// Runs an operation of a native test build, which has no JavaScript host.
 #[cfg(not(target_arch = "wasm32"))]
 fn with_session(operation: impl FnOnce(crate::session::Session) -> WasmOutput) -> WasmOutput {
     operation(crate::session::Session::wasm())

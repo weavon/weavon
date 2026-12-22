@@ -1,7 +1,3 @@
-// The two backends of the package. `WeavonNative` sends each request to the
-// Node-API addon, and `NodeWasm` sends the same request to the WebAssembly
-// module.
-
 import {
   CancelToken as WasmCancelToken,
   ResultCode,
@@ -21,10 +17,15 @@ function invalid(message, options) {
   return new WeavonError(message, ResultCode.INVALID_ARG, options);
 }
 
-// ---------------------------------------------------------------------------
-// The Node-API addon
-
 const isAddon = (loaded) => typeof loaded?.Document === "function" && typeof loaded.requestAsync === "function";
+
+function requireOrNull(require, path) {
+  try {
+    return require(path);
+  } catch {
+    return null;
+  }
+}
 
 function loadAddon(require) {
   const { env, platform, arch } = globalThis.process;
@@ -42,25 +43,18 @@ function loadAddon(require) {
     return loaded;
   }
   for (const candidate of ["../weavon.node", `../weavon.${platform}-${arch}.node`]) {
-    try {
-      const loaded = require(candidate);
-      if (isAddon(loaded)) {
-        return loaded;
-      }
-    } catch {
-      // The package has no addon for this platform.
+    const loaded = requireOrNull(require, candidate);
+    if (isAddon(loaded)) {
+      return loaded;
     }
   }
   return null;
 }
 
-/** The loaded addon, or `null`. */
 export const addon = isNode ? loadAddon(nodeModule.createRequire(import.meta.url)) : null;
 
-/** Stops the calls that get it as `cancelToken`. */
 export const CancelToken = addon?.CancelToken ?? WasmCancelToken;
 
-/** The operations on the Node-API addon. */
 class WeavonNative extends WeavonCore {
   #request(operation, { body, parts = new Map(), host = null }) {
     return {
@@ -82,14 +76,13 @@ class WeavonNative extends WeavonCore {
     const token = this.#token(host);
     return addon.request(this.#request(operation, call), token, (hook, argument, payload) => {
       const reply = host.call(hook, argument, payload);
-      if (host.poll() !== 0) {
+      if (host.stopCode() !== 0) {
         token.cancel();
       }
       return reply;
     });
   }
 
-  /** Runs one operation in a thread of the addon. A stop does not wait for that thread. */
   async sendAsync(operation, call) {
     const { host } = call;
     const token = this.#token(host);
@@ -103,16 +96,13 @@ class WeavonNative extends WeavonCore {
       return await Promise.race([promise, stopped]);
     } catch (error) {
       token.cancel();
-      host.finish({ code: ResultCode.OK });
+      host.unwrap({ code: ResultCode.OK });
       throw error;
     } finally {
       clear();
     }
   }
 }
-
-// ---------------------------------------------------------------------------
-// The WebAssembly module
 
 const WASM_PATHS = [
   "../weavon_wasm.wasm",
@@ -138,7 +128,6 @@ function defaultWasmPath() {
   return found;
 }
 
-/** The operations on the module. A call that can stop runs in a worker thread. */
 class NodeWasm extends WeavonCore {
   #thread;
   #worker;
@@ -161,7 +150,6 @@ class NodeWasm extends WeavonCore {
   }
 }
 
-/** Loads the module from a source of `createWeavon` in `core.mjs`. */
 export async function loadModule(source) {
   const core = await createWeavon(source);
   return workerThreads ? new NodeWasm(core) : core;
@@ -169,7 +157,6 @@ export async function loadModule(source) {
 
 let defaultCore = null;
 
-/** Returns the addon, or the module that is next to the package. */
 export function getDefaultCore() {
   if (defaultCore !== null) {
     return defaultCore;
@@ -183,7 +170,6 @@ export function getDefaultCore() {
   return defaultCore;
 }
 
-/** Reads the module at a path, by default the module that is next to the package. */
 export function readWasm(path = defaultWasmPath()) {
   if (!fs) {
     throw invalid("only Node.js reads the module from a file. In a browser, use createWeavon(fetch(url)).");

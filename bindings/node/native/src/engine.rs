@@ -67,7 +67,6 @@ impl From<EngineError> for NapiError {
     }
 }
 
-/// Parses the name of a compat mode.
 pub fn parse_compat(value: Option<&str>) -> Result<CompatMode, EngineError> {
     match value {
         None | Some("native") => Ok(CompatMode::Native),

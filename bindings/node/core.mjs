@@ -6,10 +6,6 @@
 //   import { createWeavon } from "./weavon.mjs";
 //   const weavon = await createWeavon(fetch("weavon_wasm.wasm"));
 //   const html = weavon.convert({ input: "*hi*", to: "html" });
-//
-// `WeavonCore` makes the requests and reads the results. `WeavonWasm` sends
-// the requests to the module. The Node.js package sends the same requests to
-// its native addon.
 
 /** The result codes of the module. */
 export const ResultCode = Object.freeze({
@@ -129,7 +125,6 @@ const FIELD_NAMES = Object.freeze(
   }),
 );
 
-// Mutually exclusive request fields that map to the same underlying option.
 const EXCLUSIVE_FIELDS = Object.freeze([
   ["compat", "compat_mode"],
   ["math", "html_math_method"],
@@ -138,7 +133,6 @@ const EXCLUSIVE_FIELDS = Object.freeze([
   ["id_prefix", "identifier_prefix"],
 ]);
 
-// The options that stay in this process.
 const HOST_OPTIONS = new Set(["readFile", "fetch", "progress", "cancelToken", "signal", "timeoutMs"]);
 
 // The diff formats with binary output.
@@ -158,7 +152,6 @@ function errorText(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** Returns `true` for binary data: an `ArrayBuffer` or a typed array. */
 function isBinary(value) {
   return value instanceof ArrayBuffer || ArrayBuffer.isView(value);
 }
@@ -180,7 +173,6 @@ function toBytes(input, name) {
   throw invalid(`${name} must be a string, an ArrayBuffer or a typed array.`);
 }
 
-/** Decodes standard base64 text into a `Uint8Array`. */
 function decodeBase64(text) {
   if (typeof globalThis.Buffer === "function") {
     const buf = globalThis.Buffer.from(text, "base64");
@@ -188,9 +180,6 @@ function decodeBase64(text) {
   }
   return Uint8Array.from(atob(text), (character) => character.charCodeAt(0));
 }
-
-// ---------------------------------------------------------------------------
-// The callbacks of one call
 
 const READ_FILE = 1;
 const FETCH = 2;
@@ -202,11 +191,6 @@ const REPLIED = 0;
 const FAILED = 1;
 const NOT_FOUND = 2;
 
-/**
- * The callbacks and the stop conditions of one call. A backend asks for a
- * callback with `call` or `callAsync`. The reply has a `status`, and it has
- * `body` and `info` as text or bytes.
- */
 export class HostCalls {
   #options;
   #filters;
@@ -229,7 +213,6 @@ export class HostCalls {
     this.#deadline = timeoutMs === undefined ? Infinity : performance.now() + timeoutMs;
   }
 
-  /** The callbacks that this call has, as a bit for each number. */
   get hooks() {
     const { readFile, fetch, progress } = this.#options;
     return (
@@ -241,7 +224,6 @@ export class HostCalls {
     );
   }
 
-  /** Whether the caller can stop this call. */
   get canStop() {
     const { cancelToken, signal, timeoutMs } = this.#options;
     return cancelToken !== undefined || signal !== undefined || timeoutMs !== undefined;
@@ -251,13 +233,11 @@ export class HostCalls {
     return this.#options.cancelToken;
   }
 
-  /** The rest of the time limit in milliseconds, or `undefined` with no limit. */
   get remainingMs() {
     return this.#deadline === Infinity ? undefined : Math.max(0, this.#deadline - performance.now());
   }
 
-  /** Returns 0, or the result code of the reason to stop. */
-  poll() {
+  stopCode() {
     const { cancelToken, signal } = this.#options;
     if (performance.now() >= this.#deadline || (signal?.aborted && signal.reason?.name === "TimeoutError")) {
       return ResultCode.TIMEOUT;
@@ -265,9 +245,8 @@ export class HostCalls {
     return cancelToken?.isCancelled || signal?.aborted ? ResultCode.CANCELLED : 0;
   }
 
-  /** Throws when the call must stop. */
   throwIfStopped() {
-    const code = this.poll();
+    const code = this.stopCode();
     if (code !== 0) {
       throw this.#stopError(code);
     }
@@ -278,10 +257,6 @@ export class HostCalls {
     return new WeavonError(text, code, { cause: this.#options.signal?.reason });
   }
 
-  /**
-   * Returns the promise `stopped`, which rejects when the call must stop, and
-   * the function `clear`, which ends the watch.
-   */
   watch() {
     const { cancelToken, signal } = this.#options;
     let stop;
@@ -289,7 +264,7 @@ export class HostCalls {
       stop = (code) => reject(this.#stopError(code));
     });
     stopped.catch(() => {});
-    const look = () => this.poll() !== 0 && stop(this.poll());
+    const look = () => this.stopCode() !== 0 && stop(this.stopCode());
     const timer =
       this.#deadline === Infinity
         ? undefined
@@ -369,8 +344,7 @@ export class HostCalls {
     return { status: FAILED, info: errorText(error) };
   }
 
-  /** Returns the data of a result, or throws its error. */
-  finish({ code, data }) {
+  unwrap({ code, data }) {
     if (this.#progressFailed) {
       throw new WeavonError(`progress callback failed: ${errorText(this.#error)}`, ResultCode.CONVERT, {
         cause: this.#error,
@@ -380,7 +354,7 @@ export class HostCalls {
       return data;
     }
     if (code === ResultCode.CANCELLED || code === ResultCode.TIMEOUT) {
-      throw this.#stopError(this.poll() || code);
+      throw this.#stopError(this.stopCode() || code);
     }
     throw new WeavonError(errorMessage(data), code, this.#error === null ? undefined : { cause: this.#error });
   }
@@ -388,21 +362,19 @@ export class HostCalls {
 
 /**
  * The callbacks of one run of an operation that runs again after its callbacks
- * have results, because the module cannot wait for a promise. `call` gives the
- * replies of the earlier runs, and it collects the other requests in `asks`.
- * `report` gets the progress events after the first `reported` ones.
+ * have results, because the module cannot wait for a promise.
  */
 class Replay {
   hooks;
-  poll;
+  stopCode;
   asks = new Map();
   #replies;
   #reported;
   #report;
 
-  constructor(hooks, poll, { replies, reported }, report) {
+  constructor(hooks, stopCode, { replies, reported }, report) {
     this.hooks = hooks;
-    this.poll = poll;
+    this.stopCode = stopCode;
     this.#replies = replies;
     this.#reported = reported;
     this.#report = report;
@@ -423,10 +395,6 @@ class Replay {
   }
 }
 
-/**
- * Runs an operation until each callback has its result. `run` gets the replies
- * and the number of reported events, and it gives `{ asks, result }`.
- */
 async function replay(host, stopped, run) {
   const past = { replies: new Map(), reported: 0 };
   for (;;) {
@@ -447,7 +415,6 @@ function isResponse(value) {
   return typeof Response !== "undefined" && value instanceof Response;
 }
 
-/** Waits for a value and reads the body of a `Response`. */
 async function settle(promise) {
   const value = await promise;
   if (!isResponse(value)) {
@@ -468,9 +435,6 @@ function errorMessage(data) {
   }
 }
 
-// ---------------------------------------------------------------------------
-// The request of one call
-
 function filesByPath(name, value) {
   if (value === null || typeof value !== "object" || Array.isArray(value) || isBinary(value)) {
     throw invalid(`the ${name} option must be an object that maps paths to files.`);
@@ -478,11 +442,6 @@ function filesByPath(name, value) {
   return Object.entries(value);
 }
 
-/**
- * Splits the options of an operation into the JSON request `body`, the binary
- * `parts` and the `host` callbacks. Two options for one request field, such
- * as `maxTokens` and `max_tokens`, are an error.
- */
 function prepareCall(options, documents) {
   if (options === null || typeof options !== "object" || Array.isArray(options)) {
     throw invalid("the options must be an object.");
@@ -543,7 +502,6 @@ function prepareCall(options, documents) {
   return { fields, body, parts, host: new HostCalls(hostOptions, filters) };
 }
 
-/** Returns the request field of one entry of `filters`. */
 function filterStep(filter, index, to, parts, filters) {
   if (typeof filter === "function") {
     filters.set(index, { filter, to });
@@ -562,9 +520,6 @@ function filterStep(filter, index, to, parts, filters) {
   throw invalid('each filter must be a function, "citeproc", { wasm: bytes } or { lua: source }.');
 }
 
-// ---------------------------------------------------------------------------
-// The operations
-
 const json = (data) => JSON.parse(textDecoder.decode(data));
 
 function decodeText(data, { to }) {
@@ -579,7 +534,6 @@ function decodeOutput({ output, output_base64: encoded, ...rest }) {
   return { output: encoded === undefined ? output : decodeBase64(encoded), ...rest };
 }
 
-// The operation and the decoder of each method.
 const METHODS = Object.freeze({
   formats: ["formats", json],
   convert: ["convert", decodeText],
@@ -592,7 +546,7 @@ const METHODS = Object.freeze({
       return { ...result, output: toBytes(result.output, "output") };
     },
   ],
-  diff: ["diff", (data, { to }) => (BINARY_DIFF_FORMATS.has(to) ? data : textDecoder.decode(data))],
+  diff: ["diff", (data, { to }) => (BINARY_DIFF_FORMATS.has(to) ? data : textDecoder.decode(data)), ["old", "new"]],
   chunk: [
     "chunk",
     (data) =>
@@ -609,29 +563,19 @@ const METHODS = Object.freeze({
   edit: ["edit", (data) => decodeOutput(json(data))],
 });
 
-// The options that hold a document. In `edit`, `old` and `new` are the texts.
-const DOCUMENTS = ["input"];
-const DIFF_DOCUMENTS = ["old", "new"];
-
-/**
- * The operations of Weavon on one backend. A backend has `send(operation,
- * call)` or `sendAsync(operation, call)`. Each one gives `{ code, data }`.
- */
 export class WeavonCore {
-  /** Runs the method `name` in this thread. */
   call(name, options) {
-    const [operation, decode] = METHODS[name];
-    const call = prepareCall(options, name === "diff" ? DIFF_DOCUMENTS : DOCUMENTS);
+    const [operation, decode, documents = ["input"]] = METHODS[name];
+    const call = prepareCall(options, documents);
     call.host.throwIfStopped();
-    return decode(call.host.finish(this.send(operation, call)), options);
+    return decode(call.host.unwrap(this.send(operation, call)), options);
   }
 
-  /** Runs the method `name`. The callbacks can return promises. */
   async callAsync(name, options) {
-    const [operation, decode] = METHODS[name];
-    const call = prepareCall(options, name === "diff" ? DIFF_DOCUMENTS : DOCUMENTS);
+    const [operation, decode, documents = ["input"]] = METHODS[name];
+    const call = prepareCall(options, documents);
     call.host.throwIfStopped();
-    return decode(call.host.finish(await this.sendAsync(operation, call)), options);
+    return decode(call.host.unwrap(await this.sendAsync(operation, call)), options);
   }
 
   /** Returns the version, the Pandoc version and the Cargo features. */
@@ -731,7 +675,6 @@ export class WeavonCore {
   }
 }
 
-// Each operation on a document also has a method whose name ends in Async.
 for (const name of [...Object.keys(METHODS).filter((key) => key !== "formats"), "read"]) {
   const method = name === "read" ? "extract" : name;
   Object.defineProperty(WeavonCore.prototype, `${name}Async`, {
@@ -741,10 +684,6 @@ for (const name of [...Object.keys(METHODS).filter((key) => key !== "formats"), 
   });
 }
 
-// ---------------------------------------------------------------------------
-// The WebAssembly backend
-
-/** One instance of the module and the callbacks of its running call. */
 class Runtime {
   exports = null;
   host = null;
@@ -764,32 +703,21 @@ class Runtime {
     return runtime;
   }
 
-  // The Rust dependency graph links some `wasm-bindgen` symbols that the
-  // operations never call. Each one gets a function that throws, so the module
-  // instantiates without the `wasm-bindgen` glue code.
   #imports(module) {
     const host = {
       hooks: () => this.host?.hooks ?? 0,
-      poll: () => this.host.poll(),
+      poll: () => this.host.stopCode(),
       call: (hook, argument, pointer, length, reply) => this.#call(hook, argument >>> 0, pointer, length, reply >>> 0),
       panicked: (pointer, length) => {
         this.#panic = textDecoder.decode(this.view(pointer, length));
       },
     };
-    const imports = { weavon_host: host };
     for (const { module: name, name: field, kind } of WebAssembly.Module.imports(module)) {
-      if (kind === "function" && name === "weavon_host" && Object.hasOwn(host, field)) {
-        continue;
-      }
-      if (kind !== "function" || !name.startsWith("__wbindgen")) {
+      if (kind !== "function" || name !== "weavon_host" || !Object.hasOwn(host, field)) {
         throw invalid(`the module needs the import ${name}.${field}, and weavon.mjs does not have it.`);
       }
-      imports[name] ??= {};
-      imports[name][field] = () => {
-        throw new WeavonError(`the module called ${name}.${field}, which is not available.`, ResultCode.PANIC);
-      };
     }
-    return imports;
+    return { weavon_host: host };
   }
 
   /**
@@ -800,10 +728,6 @@ class Runtime {
     return new Uint8Array(this.exports.memory.buffer, pointer >>> 0, length >>> 0);
   }
 
-  /**
-   * Copies bytes into a new buffer of the module and returns its pointer. No
-   * bytes give a null pointer.
-   */
   copyIn(bytes) {
     if (bytes.length === 0) {
       return 0;
@@ -819,7 +743,6 @@ class Runtime {
     return pointer;
   }
 
-  /** Gives a binary part of the next request to the module, which frees it. */
   addPart(name, bytes) {
     const nameBytes = encoder.encode(name);
     const pointer = this.copyIn(bytes);
@@ -849,25 +772,26 @@ class Runtime {
     try {
       return call();
     } catch (error) {
-      if (this.failure === null) {
-        this.failure =
-          error instanceof WeavonError
-            ? error
-            : new WeavonError(`Weavon stopped on an internal error: ${this.#panic ?? errorText(error)}`, ResultCode.PANIC, {
-                cause: error,
-              });
-      }
-      throw this.failure;
+      throw this.#fail(error);
     }
   }
 
-  /** Runs one cleanup call when the instance has not failed. */
+  #fail(error) {
+    this.failure ??=
+      error instanceof WeavonError
+        ? error
+        : new WeavonError(`Weavon stopped on an internal error: ${this.#panic ?? errorText(error)}`, ResultCode.PANIC, {
+            cause: error,
+          });
+    return this.failure;
+  }
+
   cleanup(call) {
     if (this.failure === null) {
       try {
-        this.guard(call);
-      } catch {
-        // The error of the operation stays the error that the caller gets.
+        call();
+      } catch (error) {
+        this.#fail(error);
       }
     }
   }
@@ -933,10 +857,6 @@ export class WeavonWasm extends WeavonCore {
     return this.#runtime;
   }
 
-  /**
-   * Runs one operation. It copies the request into linear memory, calls the
-   * export, copies the result out and frees both buffers.
-   */
   send(operation, call) {
     const runtime = this.#ready();
     const { exports } = runtime;
@@ -972,10 +892,6 @@ export class WeavonWasm extends WeavonCore {
     }
   }
 
-  /**
-   * Runs one operation in this thread. The callbacks can return promises. The
-   * method waits for them and runs the operation again with their results.
-   */
   async sendAsync(operation, call) {
     const { host } = call;
     const { stopped, clear } = host.watch();
@@ -984,7 +900,7 @@ export class WeavonWasm extends WeavonCore {
         if (this.#runtime.failure !== null) {
           await this.restart();
         }
-        const run = new Replay(host.hooks, () => host.poll(), past, (event) => {
+        const run = new Replay(host.hooks, () => host.stopCode(), past, (event) => {
           past.reported += 1;
           return host.call(PROGRESS, 0, event);
         });
@@ -996,9 +912,6 @@ export class WeavonWasm extends WeavonCore {
   }
 }
 
-// ---------------------------------------------------------------------------
-// The WebAssembly backend in worker threads
-
 const MAX_WORKERS = 4;
 
 function deferred() {
@@ -1007,7 +920,6 @@ function deferred() {
   return parts;
 }
 
-/** One worker thread of the browser or of Node.js. */
 class Thread {
   #worker;
   #reply = null;
@@ -1043,7 +955,6 @@ class Thread {
     this.#reply?.reject(this.#failure);
   }
 
-  /** Sends a message and returns the reply. An idle thread does not keep Node.js alive. */
   async ask(message, onEvent) {
     if (this.#failure !== null) {
       throw this.#failure;
@@ -1059,13 +970,12 @@ class Thread {
     }
   }
 
-  /** Ends the thread. The promise of Node.js resolves when the thread has ended. */
+  /** The promise of Node.js resolves when the thread has ended. */
   async terminate() {
     await this.#worker.terminate();
   }
 }
 
-/** Limits the number of calls that run at the same time. */
 class Slots {
   #free;
   #waiting = [];
@@ -1074,10 +984,6 @@ class Slots {
     this.#free = count;
   }
 
-  /**
-   * Waits for a slot. `stopped` ends the wait when it rejects. With `first`,
-   * a call that comes back from its callbacks goes before the new calls.
-   */
   async take(stopped, first = false) {
     if (this.#free > 0) {
       this.#free -= 1;
@@ -1114,7 +1020,6 @@ export class WeavonWorker extends WeavonCore {
   #idle = [];
   #slots = new Slots(MAX_WORKERS);
 
-  /** `spawn` returns a new worker that runs `serveWorker`. */
   constructor(module, spawn) {
     super();
     this.#module = module;
@@ -1134,7 +1039,7 @@ export class WeavonWorker extends WeavonCore {
         return this.#run({ ...request, past }, stopped, (event) => {
           past.reported += 1;
           host.call(PROGRESS, 0, event);
-          host.finish({ code: ResultCode.OK });
+          host.unwrap({ code: ResultCode.OK });
         });
       });
     } finally {
@@ -1142,7 +1047,6 @@ export class WeavonWorker extends WeavonCore {
     }
   }
 
-  /** Runs a message in a thread. An error or a stop ends the thread, and then the slot is free. */
   async #run(message, stopped, onEvent) {
     let thread;
     try {
@@ -1213,7 +1117,6 @@ export class WeavonOnDemand extends WeavonCore {
     return known ? this.#small : this.load();
   }
 
-  /** Returns each format that the request names, and the format of the input when it names none. */
   async #formats({ from, to, old_format: oldFormat, new_format: newFormat, input_base64: encoded }, parts) {
     const names = [to];
     const documents = [
@@ -1234,7 +1137,6 @@ export class WeavonOnDemand extends WeavonCore {
     return json(data).format;
   }
 
-  /** Whether the small module has the format of a name such as `html` or `markdown-smart`. */
   #has(name) {
     return this.#names.has(name) || [...this.#names].some((known) => name.startsWith(`${known}+`) || name.startsWith(`${known}-`));
   }

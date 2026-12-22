@@ -1,9 +1,7 @@
 //! The threads of the asynchronous calls.
 //!
 //! The threads of libuv cannot run them, because a call waits for its
-//! callbacks, and a callback can need a thread of libuv to read a file. A
-//! call that waits gives its place to the next one, so a callback can also
-//! start more calls.
+//! callbacks, and a callback can need a thread of libuv to read a file.
 
 use std::collections::VecDeque;
 use std::io;
@@ -11,7 +9,6 @@ use std::num::NonZero;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
 
-/// The stack of a thread, which is as large as the stack of the main thread.
 const STACK_BYTES: usize = 8 << 20;
 
 pub(crate) type Job = Box<dyn FnOnce() + Send>;
@@ -30,23 +27,19 @@ fn pool() -> MutexGuard<'static, Pool> {
     POOL.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Runs `job` in a thread, at once or when a thread is free.
 pub(crate) fn spawn(job: Job) -> io::Result<()> {
     pool().waiting.push_back(job);
     start_thread()
 }
 
-/// Waits for `wait` in a thread of the pool while another call can run.
 pub(crate) fn block<T>(wait: impl FnOnce() -> T) -> T {
     pool().running -= 1;
-    // Without a new thread, the next call waits for a thread that ends.
     let _ = start_thread();
     let result = wait();
     pool().running += 1;
     result
 }
 
-/// Starts a thread when a job waits and the limit permits it.
 fn start_thread() -> io::Result<()> {
     let limit = thread::available_parallelism().map_or(1, NonZero::get);
     let mut pool = pool();

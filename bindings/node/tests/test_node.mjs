@@ -294,8 +294,6 @@ test("the package imports only its own files and works from a copy", async () =>
       assert.ok(pkg.files.includes(target) || pkg.files.includes(published), `${file} imports ${specifier}, which is not a published file`);
     }
   }
-  // Copy the published files and the module under test as weavon_wasm.wasm, as `npm install`
-  // does, and verify `loadWeavon()` works with no path variable set.
   const dir = mkdtempSync(join(tmpdir(), "weavon-node-"));
   const { WEAVON_WASM_PATH, WEAVON_NATIVE_PATH } = process.env;
   try {

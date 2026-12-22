@@ -1,6 +1,3 @@
-//! The functions `request` and `requestAsync`, which run the operations of
-//! `weavon_wasm::api`. `WeavonNative` in `index.mjs` calls them.
-
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::{self, ThreadId};
@@ -20,14 +17,11 @@ use weavon_wasm::session::{CallHost, Callback, Reply, Session};
 use crate::engine::MAX_NESTING_DEPTH;
 use crate::pool;
 
-/// How often a call that waits for a callback reads its cancel token.
-const CANCEL_INTERVAL: Duration = Duration::from_millis(5);
+const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
-/// The number of the callback, its argument and its payload.
 type AskArgs = FnArgs<(u32, u32, String)>;
 type Bytes = Either<String, Uint8Array>;
 
-/// The reply of `HostCalls` in `core.mjs`.
 #[napi(object)]
 pub struct HostReply {
     pub status: i32,
@@ -46,7 +40,6 @@ impl From<HostReply> for Reply {
     }
 }
 
-/// The result code and the bytes of an operation.
 #[napi(object, object_from_js = false)]
 pub struct RequestOutput {
     pub code: i32,
@@ -62,8 +55,6 @@ impl From<WasmOutput> for RequestOutput {
     }
 }
 
-/// The input of an operation. `names` and `values` are the binary parts, and
-/// `hooks` has a bit for each callback of the host.
 #[napi(object, object_to_js = false)]
 pub struct Request {
     pub operation: String,
@@ -111,7 +102,6 @@ impl Prepared {
     }
 }
 
-/// A function that only the thread of `env` can call.
 struct SameThread {
     thread: ThreadId,
     env: sys::napi_env,
@@ -137,8 +127,6 @@ impl SameThread {
     }
 }
 
-/// Runs an operation in the thread of JavaScript. `ask` runs a callback and
-/// returns its reply.
 #[napi]
 pub fn request(
     env: Env,
@@ -157,8 +145,6 @@ pub fn request(
     Ok(prepared.run(&call).into())
 }
 
-/// Runs an operation in a thread of the pool and returns `{ promise, reply }`.
-/// `ask` starts a callback, and JavaScript gives its reply to `reply`.
 #[napi(ts_return_type = "{ promise: Promise<RequestOutput>, reply: (reply: HostReply) => void }")]
 pub fn request_async<'env>(
     env: &'env Env,
@@ -197,7 +183,6 @@ pub fn request_async<'env>(
 
 fn reply_function(env: &Env, sender: Sender<Reply>) -> Result<Function<'_, HostReply, ()>> {
     env.create_function_from_closure("reply", move |context| {
-        // The operation can stop before its callback has a result.
         let _ = sender.send(context.get::<HostReply>(0)?.into());
         Ok(())
     })
@@ -205,7 +190,7 @@ fn reply_function(env: &Env, sender: Sender<Reply>) -> Result<Function<'_, HostR
 
 fn wait(replies: &Receiver<Reply>, cancel: &CancelToken) -> Reply {
     loop {
-        match replies.recv_timeout(CANCEL_INTERVAL) {
+        match replies.recv_timeout(CANCEL_POLL_INTERVAL) {
             Ok(reply) => return reply,
             Err(RecvTimeoutError::Timeout) if !cancel.is_cancelled() => {}
             Err(_) => return Reply::Failed("the call stopped".to_owned()),

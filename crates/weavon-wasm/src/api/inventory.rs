@@ -12,8 +12,6 @@ pub(super) struct FormatsRequest {
     compat: Option<String>,
 }
 
-/// Returns `{"input": [...], "output": [...]}` with the sorted names of the
-/// formats that this build reads and writes.
 pub(super) fn formats(request: FormatsRequest) -> Result<Vec<u8>, Failure> {
     let mode = compat_mode(request.compat.as_deref())?;
     let input = names(mode, formats::native_reader_names(), |name| {

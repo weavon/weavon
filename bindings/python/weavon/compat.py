@@ -288,8 +288,6 @@ def _inline_local_images(
 
 
 def _local_file_reader(search_dirs: Sequence[Path]) -> Callable[[str], Optional[bytes]]:
-    """Gives the regular files under ``search_dirs`` that a document names."""
-
     def read_file(name: str) -> Optional[bytes]:
         path = _resolve_local_image(name, search_dirs)
         if path is None or path.stat().st_size > MAX_FILE_BYTES:

@@ -204,12 +204,10 @@ impl Session {
         }
     }
 
-    /// The largest input in bytes.
     pub(crate) fn max_input_bytes(&self) -> usize {
         usize::try_from(self.limits.limits.max_input_size).unwrap_or(usize::MAX)
     }
 
-    /// The largest output in bytes.
     pub(crate) fn max_output_bytes(&self) -> usize {
         usize::try_from(self.limits.limits.max_output_size).unwrap_or(usize::MAX)
     }
@@ -235,7 +233,7 @@ impl Session {
             read_file: self.hooks.read_file.take(),
             fetch: self.hooks.fetch.take(),
             max_bytes: usize::try_from(self.limits.limits.max_resource_size).unwrap_or(usize::MAX),
-            probed: None,
+            read_ahead: None,
         };
         let mut context = Context::new(Box::new(host));
         context.set_conversion_limits(self.limits);
@@ -250,16 +248,12 @@ impl Session {
     }
 }
 
-/// A sandboxed host that asks the callbacks for the files and the URLs that
-/// are not in memory.
 struct HookHost {
     memory: PureHost,
     read_file: Option<ReadFile>,
     fetch: Option<Fetch>,
     max_bytes: usize,
-    /// The last file that [`Host::file_exists`] found, so that a test before
-    /// a read calls the callback one time.
-    probed: Option<(String, Vec<u8>)>,
+    read_ahead: Option<(String, Vec<u8>)>,
 }
 
 impl Host for HookHost {
@@ -281,8 +275,8 @@ impl Host for HookHost {
 
     fn read_file_limited(&mut self, path: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
         let limit = max_bytes.min(self.max_bytes);
-        let bytes = match (self.probed.take(), &mut self.read_file) {
-            (Some((probed, bytes)), _) if probed == path => bytes,
+        let bytes = match (self.read_ahead.take(), &mut self.read_file) {
+            (Some((found, bytes)), _) if found == path => bytes,
             (_, Some(read)) if !self.memory.file_exists(path) => read(path, limit)?,
             _ => return self.memory.read_file_limited(path, max_bytes),
         };
@@ -302,10 +296,10 @@ impl Host for HookHost {
         let Some(read) = &mut self.read_file else {
             return false;
         };
-        self.probed = read(path, self.max_bytes)
+        self.read_ahead = read(path, self.max_bytes)
             .ok()
             .map(|bytes| (path.to_owned(), bytes));
-        self.probed.is_some()
+        self.read_ahead.is_some()
     }
 
     fn path_kind(&mut self, path: &str, follow_links: bool) -> io::Result<PathKind> {

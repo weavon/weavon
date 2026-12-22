@@ -191,7 +191,6 @@ def cancel_latency(call: Callable[[Any], Any], delay: float) -> float:
 
 
 def conversions() -> dict:
-    """The conversions of the latency test."""
     small = markdown_sections(200_000)
     html = weavon.convert(LARGE, "html", "markdown")
     docx = weavon.convert_bytes(small, "docx", "markdown")

@@ -220,8 +220,6 @@ class ConvertTextTest(CompatTestCase):
 
 @unittest.skipUnless(weavon.backend() == "native", "requires native extension")
 class NativeOptionsTest(CompatTestCase):
-    """The Pandoc options that need the native extension."""
-
     def convert(self, source: str, *args: str, to: str = "html") -> str:
         return pypandoc.convert_text(source, to, format="markdown", extra_args=list(args))
 

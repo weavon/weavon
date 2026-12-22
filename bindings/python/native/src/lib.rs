@@ -1,8 +1,3 @@
-//! The PyO3 native extension of the `weavon` Python package (`weavon._native`).
-//!
-//! The Python modules check the arguments, so the functions here take plain
-//! values and are private to the package.
-
 mod ast_bridge;
 mod engine;
 mod host;
@@ -26,7 +21,7 @@ use crate::engine::{
     EngineError, LintOutput, ParseOpts, chunk_doc, lint_doc, parse_compat, parse_document,
     parse_math, render_document, render_pdf, to_py_err,
 };
-use crate::host::Call;
+use crate::host::HostCalls;
 
 const DOC_BUSY_MSG: &str = "Document is busy (active operation or walk in progress)";
 
@@ -34,12 +29,10 @@ fn convert_error(message: &str) -> EngineError {
     WasmOutput::error(CODE_CONVERT, message)
 }
 
-/// Runs `work` with the GIL and returns a panic in it as an exception.
 fn catch_py_panic<T>(py: Python<'_>, work: impl FnOnce() -> PyResult<T>) -> PyResult<T> {
     catch_panic(|| Ok(work())).unwrap_or_else(|error| Err(to_py_err(py, &error)))
 }
 
-/// A document tree that does not use recursion to free its nodes.
 struct Tree(Pandoc);
 
 impl Drop for Tree {
@@ -53,9 +46,6 @@ struct Slot {
     busy: bool,
 }
 
-/// Keeps a document busy during one call. No lock is held during the call. A
-/// thread that a stopped call leaves has its own reference to the tree, so the
-/// next call can start.
 struct Checkout<'a> {
     slot: &'a Mutex<Slot>,
     tree: Arc<Tree>,
@@ -116,7 +106,6 @@ impl CancelToken {
     }
 }
 
-/// A document in memory. Its tree stays in Rust.
 #[pyclass]
 pub struct Document {
     slot: Mutex<Slot>,
@@ -147,7 +136,6 @@ fn lint_output_to_py(py: Python<'_>, out: LintOutput) -> PyResult<Py<PyAny>> {
 
 #[pymethods]
 impl Document {
-    /// Parses text or binary data into an in-memory Rust `Pandoc` AST.
     #[staticmethod]
     #[allow(
         clippy::too_many_arguments,
@@ -162,7 +150,7 @@ impl Document {
         main_content: bool,
         clean: bool,
         base_url: Option<String>,
-        call: Call,
+        call: HostCalls,
     ) -> PyResult<Self> {
         let mode = parse_compat(compat).map_err(|error| to_py_err(py, &error))?;
         let input = data.to_vec();
@@ -187,7 +175,6 @@ impl Document {
         })
     }
 
-    /// Renders this document into the format `to` as `str` or `bytes`.
     #[allow(
         clippy::too_many_arguments,
         reason = "each argument is one keyword of `Document.to_format`"
@@ -200,7 +187,7 @@ impl Document {
         standalone: bool,
         math: Option<&str>,
         toc: bool,
-        call: Call,
+        call: HostCalls,
     ) -> PyResult<Py<PyAny>> {
         let settings = parse_compat(compat).and_then(|mode| Ok((mode, parse_math(math, mode)?)));
         let (mode, math) = settings.map_err(|error| to_py_err(py, &error))?;
@@ -210,14 +197,13 @@ impl Document {
         output_to_py(py, output)
     }
 
-    /// Renders this document to PDF bytes with the embedded PDF engine.
     fn to_pdf<'py>(
         &self,
         py: Python<'py>,
         preset: Option<String>,
         standards: Option<Vec<String>>,
         css: Option<String>,
-        call: Call,
+        call: HostCalls,
     ) -> PyResult<Bound<'py, PyBytes>> {
         let bytes = self.with_doc(py, call, CompatMode::Native, move |doc, context| {
             render_pdf(doc, preset.as_deref(), standards.as_deref(), css, context)
@@ -263,14 +249,13 @@ impl Document {
         })
     }
 
-    /// Splits this document into chunks for retrieval.
     fn chunks<'py>(
         &self,
         py: Python<'py>,
         max_tokens: usize,
         overlap: usize,
         clean: bool,
-        call: Call,
+        call: HostCalls,
     ) -> PyResult<Bound<'py, PyList>> {
         let chunks = self.with_doc(py, call, CompatMode::Native, move |doc, context| {
             chunk_doc(doc, max_tokens, overlap, clean, context)
@@ -278,8 +263,7 @@ impl Document {
         chunks_to_py(py, &chunks)
     }
 
-    /// Lints this document.
-    fn lint(&self, py: Python<'_>, format: String, call: Call) -> PyResult<Py<PyAny>> {
+    fn lint(&self, py: Python<'_>, format: String, call: HostCalls) -> PyResult<Py<PyAny>> {
         let output = self.with_doc(py, call, CompatMode::Native, move |doc, context| {
             lint_doc(doc, &format, context)
         })?;
@@ -292,11 +276,10 @@ impl Document {
         Checkout::acquire(&self.slot).map_err(|error| to_py_err(py, &error))
     }
 
-    /// Runs `work` on the document without the GIL.
     fn with_doc<T: Send + 'static>(
         &self,
         py: Python<'_>,
-        call: Call,
+        call: HostCalls,
         mode: CompatMode,
         work: impl FnOnce(&Pandoc, &mut Context) -> Result<T, EngineError> + Send + 'static,
     ) -> PyResult<T> {

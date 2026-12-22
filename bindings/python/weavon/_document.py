@@ -1,5 +1,3 @@
-"""The in-memory ``Document`` of each backend. ``Document.parse`` makes them."""
-
 from __future__ import annotations
 
 import copy
@@ -121,11 +119,7 @@ def _apply_selective_walk(doc: Document, callbacks: Dict[str, Callable[[Dict[str
 
 
 class _NativeDocument(Document):
-    """Zero-copy ``Document`` backed directly by a Rust ``Arc<Mutex<Pandoc>>``."""
-
     def __init__(self, inner: Any) -> None:
-        # Intentionally do not invoke ast.Document.__init__ so no JSON parsing occurs
-        # and ``self.meta`` resolves to the ``meta()`` method below.
         self._inner = inner
 
     def to_format(
@@ -170,7 +164,6 @@ class _NativeDocument(Document):
         return self._inner.to_json()
 
     def to_dict(self) -> Dict[str, Any]:
-        """Returns the Pandoc JSON AST of this document as a Python ``dict``."""
         return json.loads(self.to_json())
 
     def blocks_len(self) -> int:
@@ -210,10 +203,7 @@ class _NativeDocument(Document):
 
 
 class _CtypesDocument(Document):
-    """Fallback ``Document`` implementing the managed document API over ``ctypes``."""
-
     def __init__(self, doc: Document) -> None:
-        # Store the underlying ast.Document without overwriting ``meta()`` method.
         self._doc = doc
         self._busy = False
 
@@ -303,7 +293,6 @@ class _CtypesDocument(Document):
         return self._doc.to_json()
 
     def to_dict(self) -> Dict[str, Any]:
-        """Returns the Pandoc JSON AST of this document as a Python ``dict``."""
         self._check_not_busy()
         return self._doc.to_dict()
 

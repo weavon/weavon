@@ -1,6 +1,3 @@
-//! The function `request`, which runs the operations of `weavon_wasm::api`.
-//! `run_native` in `_request.py` calls it.
-
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
@@ -8,17 +5,15 @@ use weavon_core::Limits;
 use weavon_wasm::api::{self, CODE_INVALID_ARG, Operation, WasmOutput};
 
 use crate::engine::to_py_err;
-use crate::host::{Call, run};
+use crate::host::{HostCalls, run};
 
-/// Runs an operation on the JSON request `body` and returns its output.
-/// `parts` has the binary inputs by name.
 #[pyfunction]
 pub fn request<'py>(
     py: Python<'py>,
     operation: &str,
     body: &[u8],
     parts: Vec<(String, Bound<'py, PyBytes>)>,
-    call: Call,
+    call: HostCalls,
 ) -> PyResult<Bound<'py, PyBytes>> {
     let invalid = |message: &str| to_py_err(py, &WasmOutput::error(CODE_INVALID_ARG, message));
     let operation = Operation::from_name(operation)

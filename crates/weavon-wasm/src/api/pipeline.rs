@@ -21,7 +21,6 @@ use super::{
 use crate::base64;
 use crate::session::{DocumentFilter, Session};
 
-/// The changes to the document between the reader and the writer.
 pub(super) struct Transform<'a> {
     pub(super) metadata: Vec<(String, MetaValue)>,
     pub(super) steps: Vec<Step>,
@@ -371,8 +370,6 @@ pub(super) fn input_bytes(
     named_input("input", input, input_base64, session)
 }
 
-/// Returns the bytes of the document in the field `name`, in the field
-/// `name_base64` or in the binary part `name` of the session.
 pub(super) fn named_input(
     name: &str,
     text: Option<String>,
@@ -394,9 +391,6 @@ pub(super) fn named_input(
     Ok(bytes)
 }
 
-/// Returns the binary part `name` of the session or the decoded `encoded`
-/// text, and takes its size from `budget`. `None` means that the request has
-/// neither.
 pub(super) fn part_or_base64(
     name: &str,
     encoded: Option<&str>,
@@ -421,8 +415,6 @@ pub(super) fn part_or_base64(
     Ok(Some(bytes))
 }
 
-/// Returns the paths under `prefix` in the request and in the binary parts
-/// of the session.
 fn file_paths(prefix: &str, fields: &BTreeMap<String, String>, session: &Session) -> Vec<String> {
     let parts = session
         .parts
@@ -439,7 +431,6 @@ fn file_paths(prefix: &str, fields: &BTreeMap<String, String>, session: &Session
     paths
 }
 
-/// Returns the files that the conversion can read from memory.
 pub(super) fn virtual_files(
     request: &ConvertRequest,
     session: &mut Session,
@@ -465,8 +456,6 @@ pub(super) fn virtual_files(
     Ok(files)
 }
 
-/// Decodes the media files and adds them to the media of `context`. Each
-/// path is relative, and each part of it is a safe file name.
 pub(super) fn add_media(
     media: &BTreeMap<String, String>,
     session: &mut Session,

@@ -1,5 +1,3 @@
-//! The template of a standalone output.
-
 use std::borrow::Cow;
 
 use weavon::formats;
@@ -9,18 +7,12 @@ use weavon_core::{Context, Error, FormatId, WriterOptions};
 
 use super::Failure;
 
-/// The template text of a request.
 pub(super) struct Custom<'a> {
-    /// The name in the messages. `None` gives `template.WRITER`.
     pub(super) name: Option<&'a str>,
     pub(super) text: &'a str,
 }
 
-/// Sets the options of a standalone output with the format `writer`.
-///
 /// Pandoc ignores the template text of a format that has no default template.
-/// The writer of such a format takes the presence of a template as the
-/// standalone flag, so it gets an empty template.
 pub(super) fn set_standalone(
     options: &mut WriterOptions,
     writer: &str,
@@ -44,10 +36,6 @@ pub(super) fn set_standalone(
     Ok(())
 }
 
-/// Compiles the template of a request.
-///
-/// A partial comes from the files of the request or from the `read_file`
-/// callback, and then from the embedded data.
 fn custom_template(
     custom: &Custom<'_>,
     writer: &str,
@@ -92,8 +80,6 @@ fn compile(
     })
 }
 
-/// Compiles the default template of a writer from the embedded data. A format
-/// that has no default template, for example `json`, gives an empty template.
 fn default_template(writer: &str, context: &Context) -> Result<Template, Failure> {
     let format = FormatId::from_name(writer);
     let data_name = match format {
@@ -120,9 +106,6 @@ fn default_template(writer: &str, context: &Context) -> Result<Template, Failure
     compile(&name, &source, max_depth, &mut embedded_partial)
 }
 
-/// Makes the same changes to a default template as the program in native mode.
-/// HTML names Weavon as its generator, and LaTeX shows an abstract also
-/// without a title.
 fn native_source(format: Option<FormatId>, source: &str) -> Cow<'_, str> {
     match format {
         Some(FormatId::Html | FormatId::Html5 | FormatId::Html4) => Cow::Owned(source.replacen(

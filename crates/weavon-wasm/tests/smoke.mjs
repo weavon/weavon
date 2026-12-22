@@ -66,7 +66,6 @@ function includes(bytes, text) {
   return Buffer.from(bytes).includes(Buffer.from(text, "latin1"));
 }
 
-/** Instantiates the module directly, with no callback and throwing placeholder imports. */
 async function rawInstance() {
   const module = await WebAssembly.compile(wasmBytes);
   const imports = { weavon_host: { hooks: () => 0 } };
@@ -458,11 +457,7 @@ for (const [name, run] of coreChecks(weavon, { ResultCode, lua: false })) {
   await check(name, run);
 }
 
-/**
- * Uses the stack until the module has no room to work, so the call stops with
- * a trap. Returns the error of the trap.
- */
-function trap(instance) {
+function exhaustStack(instance) {
   const depth = (left) => {
     try {
       return depth(left);
@@ -490,16 +485,16 @@ function trap(instance) {
 await check("a call after a trap starts a new instance", async () => {
   const instance = await createWeavon(wasmBytes);
   for (let round = 0; round < 3; round += 1) {
-    assert.match(trap(instance).message, /internal error/);
+    assert.match(exhaustStack(instance).message, /internal error/);
     assert.equal(instance.convert({ input: "*ok*", to: "html" }), "<p><em>ok</em></p>\n");
-    trap(instance);
+    exhaustStack(instance);
     assert.equal(await instance.convertAsync({ input: "*ok*", to: "html" }), "<p><em>ok</em></p>\n");
   }
 });
 
 await check("a thread that refuses a synchronous start can restart the module", async () => {
   const instance = createWeavonSync(new WebAssembly.Module(wasmBytes));
-  trap(instance);
+  exhaustStack(instance);
   const { Instance } = WebAssembly;
   WebAssembly.Instance = class {
     constructor() {

@@ -1,12 +1,3 @@
-// Measures how long a conversion works after its host asks it to stop.
-//
-//   node crates/weavon-wasm/tests/cancel_latency.mjs <path to weavon_wasm.wasm>
-//
-// The host asks at each part in `SHARES` of the full time of a conversion.
-// `thread` stops a call in the same thread, where the module asks its host
-// while it allocates memory. `worker` stops a worker thread. The script exits
-// with code 1 when a stop of a worker takes `LIMIT_MS` or more.
-
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
@@ -17,7 +8,12 @@ const LIMIT_MS = 50;
 const RUNS = 5;
 const SHARES = [0.1, 0.3, 0.5, 0.7, 0.9];
 
-const bytes = await readFile(process.argv[2]);
+const [, script, modulePath] = process.argv;
+if (modulePath === undefined) {
+  console.error(`Usage: node ${script} PATH_TO_WEAVON_WASM`);
+  process.exit(2);
+}
+const bytes = await readFile(modulePath);
 const weavon = await createWeavon(bytes);
 const worker = await nodeWorker(bytes);
 let slow = 0;
@@ -42,7 +38,6 @@ async function stopWorker(options, delay) {
   return latency(() => worker.convertBytesAsync({ ...options, cancelToken }), () => stop);
 }
 
-/** Returns the time from the stop to the error, or `null` when the call finished first. */
 async function latency(run, stop) {
   try {
     await run();

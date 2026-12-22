@@ -99,7 +99,6 @@ __all__ = [
     "walk",
 ]
 
-# The options of a conversion that the C library has.
 _C_LIBRARY_OPTIONS = frozenset({
     "mode", "compat", "standalone", "math", "toc", "main_content", "clean", "base_url",
     "timeout_ms", "cancel_token", "progress", "reference_doc",

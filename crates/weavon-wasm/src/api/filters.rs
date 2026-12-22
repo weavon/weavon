@@ -1,5 +1,3 @@
-//! The steps between the reader and the writer that a request asks for.
-
 use serde::Deserialize;
 use weavon_ast::{MetaValue, Pandoc, Text};
 #[cfg(feature = "lua")]
@@ -11,27 +9,23 @@ use super::pipeline::part_or_base64;
 use super::{ConvertRequest, Failure, invalid};
 use crate::session::{DocumentFilter, Session};
 
-/// One entry of the `filters` field of a request.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
 pub(super) enum FilterStep {
-    /// The citation step.
     Citeproc,
-    /// A WebAssembly module that reads and writes the Pandoc JSON format.
     Wasm {
         name: Option<String>,
         module_base64: Option<String>,
     },
-    /// The text of a Lua filter.
     Lua {
         name: Option<String>,
         source: String,
     },
-    /// The callback of the host.
-    Host { name: Option<String> },
+    Host {
+        name: Option<String>,
+    },
 }
 
-/// A checked step, with its module bytes.
 pub(super) enum Step {
     Citeproc,
     Wasm { name: Text, module: Vec<u8> },
@@ -50,7 +44,6 @@ impl Step {
     }
 }
 
-/// Checks the steps of a request before the reader runs.
 pub(super) fn prepare(
     request: &ConvertRequest,
     session: &mut Session,
@@ -104,8 +97,6 @@ pub(super) fn prepare(
     Ok(steps)
 }
 
-/// Returns the metadata that the citation step reads for the `bibliography`,
-/// `csl` and `citation_abbreviations` fields.
 pub(super) fn citation_metadata(request: &ConvertRequest) -> Vec<(String, MetaValue)> {
     let text = |value: &str| MetaValue::MetaString(value.into());
     let mut fields = Vec::new();
@@ -124,7 +115,6 @@ pub(super) fn citation_metadata(request: &ConvertRequest) -> Vec<(String, MetaVa
     fields
 }
 
-/// The facts of the conversion that a filter sees.
 pub(super) struct FilterScope<'a> {
     pub(super) to: &'a Text,
     pub(super) reader_options: &'a ReaderOptions,
@@ -132,7 +122,6 @@ pub(super) struct FilterScope<'a> {
     pub(super) writer_options: &'a WriterOptions,
 }
 
-/// Runs the steps in order.
 pub(super) fn run(
     steps: &[Step],
     hook: Option<&mut DocumentFilter>,
@@ -221,8 +210,6 @@ fn run_citeproc(
     Ok(())
 }
 
-/// Reads the `references` of a CSL YAML bibliography, with its texts as
-/// Markdown.
 #[cfg(any(feature = "academic", feature = "all-formats"))]
 fn yaml_references(
     text: &str,
@@ -265,8 +252,6 @@ fn lua_available() -> Result<(), Failure> {
     ))
 }
 
-/// Runs a Lua filter with the libraries and the limits of the sandbox. It
-/// reads files only through the callbacks of the host.
 #[cfg(feature = "lua")]
 fn run_lua(
     name: &Text,

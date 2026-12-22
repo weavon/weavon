@@ -1,5 +1,3 @@
-//! The callbacks and the stop conditions of one call from Python.
-
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
@@ -14,22 +12,18 @@ use weavon_wasm::session::{CallHost, Callback, Reply, Session};
 
 use crate::engine::{MAX_NESTING_DEPTH, to_py_err};
 
-/// How often a waiting call reads its cancel token.
-const CANCEL_INTERVAL: Duration = Duration::from_millis(5);
+const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
-/// The stack of a thread, which is as large as the stack of the main thread.
 const STACK_BYTES: usize = 8 << 20;
 
-/// The attributes of `HostCalls` in `_host.py`.
 #[derive(FromPyObject)]
-pub struct Call {
+pub struct HostCalls {
     hooks: u32,
     ask: Py<PyAny>,
     cancel_token: Option<Py<crate::CancelToken>>,
     timeout_ms: u64,
 }
 
-/// What stops a call before its result.
 #[derive(Clone)]
 struct Stop {
     token: Option<CancelToken>,
@@ -47,15 +41,15 @@ impl Stop {
     }
 
     fn wait(&self) -> Duration {
-        self.deadline.map_or(CANCEL_INTERVAL, |deadline| {
+        self.deadline.map_or(CANCEL_POLL_INTERVAL, |deadline| {
             deadline
                 .saturating_duration_since(Instant::now())
-                .min(CANCEL_INTERVAL)
+                .min(CANCEL_POLL_INTERVAL)
         })
     }
 }
 
-impl Call {
+impl HostCalls {
     fn stop(&self, py: Python<'_>) -> Result<Stop, WasmOutput> {
         let deadline = match self.timeout_ms {
             0 => None,
@@ -77,18 +71,13 @@ impl Call {
     }
 }
 
-/// Runs `work` without the GIL and gives it the session of `call`.
-///
-/// With a cancel token or a time limit, `work` runs in its own thread, so this
-/// function returns when the call must stop. The thread ends at its next check
-/// of the token. Each callback runs in the thread of the caller.
 pub fn run<T: Send + 'static>(
     py: Python<'_>,
-    call: Call,
+    call: HostCalls,
     work: impl FnOnce(Session) -> Result<T, WasmOutput> + Send + 'static,
 ) -> PyResult<T> {
     let result = call.stop(py).and_then(|stop| {
-        let Call { hooks, ask, .. } = call;
+        let HostCalls { hooks, ask, .. } = call;
         py.detach(move || {
             let host: CallHost = Arc::new(move |callback, argument, payload| {
                 ask_python(&ask, callback, argument, payload)
@@ -103,7 +92,7 @@ pub fn run<T: Send + 'static>(
             if stop.token.is_none() && stop.deadline.is_none() {
                 work(&host)
             } else {
-                run_in_thread(&stop, &host, work)
+                run_until_stopped(&stop, &host, work)
             }
         })
     });
@@ -135,7 +124,7 @@ enum Event<T> {
     Done(Result<T, WasmOutput>),
 }
 
-fn run_in_thread<T: Send + 'static>(
+fn run_until_stopped<T: Send + 'static>(
     stop: &Stop,
     host: &CallHost,
     work: impl FnOnce(&CallHost) -> Result<T, WasmOutput> + Send + 'static,
@@ -153,7 +142,6 @@ fn run_in_thread<T: Send + 'static>(
     });
     let failed = |message: &str| WasmOutput::error(CODE_CONVERT, message);
     let start = move || {
-        // The caller does not wait for the result of a stopped call.
         let _ = sender.send(Event::Done(work(&forward)));
     };
     if let Some(stopped) = stop.reached() {

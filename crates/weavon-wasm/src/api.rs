@@ -75,7 +75,6 @@ pub const MAX_REQUEST_BYTES: usize = MAX_INPUT_BYTES * 2;
 pub const MAX_OUTPUT_BYTES: usize = 32 << 20;
 /// The maximum nesting depth accepted by WebAssembly calls (matching the C ABI).
 pub const MAX_NESTING_DEPTH: usize = 512;
-/// The path of the reference document in the virtual files.
 const REFERENCE_DOC: &str = "\u{0}reference";
 /// The largest number of media files in one request.
 pub const MAX_MEDIA_FILES: usize = 256;
@@ -204,8 +203,6 @@ fn invalid(message: impl Into<String>) -> Failure {
     Failure::InvalidArg(message.into())
 }
 
-/// Makes the result of an operation. An output larger than `max_bytes` is a
-/// conversion error.
 fn finish(result: Result<Vec<u8>, Failure>, max_bytes: usize) -> WasmOutput {
     match result {
         Ok(bytes) if bytes.len() > max_bytes => WasmOutput::error(
@@ -235,7 +232,6 @@ fn parse<T: DeserializeOwned>(request: &[u8]) -> Result<T, Failure> {
     })
 }
 
-/// Rejects an input that is larger than `max_bytes`.
 fn check_input(name: &str, input: &[u8], max_bytes: usize) -> Result<(), Failure> {
     if input.len() > max_bytes {
         return Err(invalid(format!(
@@ -321,7 +317,6 @@ pub fn catch_panic<T>(work: impl FnOnce() -> Result<T, WasmOutput>) -> Result<T,
     })
 }
 
-/// Returns the message of a panic.
 pub(crate) fn panic_detail(payload: &(dyn Any + Send)) -> &str {
     payload
         .downcast_ref::<&str>()
@@ -332,6 +327,7 @@ pub(crate) fn panic_detail(payload: &(dyn Any + Send)) -> &str {
 
 fn run_operation(operation: Operation, request: &[u8], mut session: Session) -> WasmOutput {
     let max_bytes = session.max_output_bytes();
+    let max_base64_json_bytes = max_bytes.saturating_mul(2);
     let session = &mut session;
     let result = match operation {
         Operation::Version => return version(),
@@ -340,11 +336,10 @@ fn run_operation(operation: Operation, request: &[u8], mut session: Session) -> 
         Operation::Convert => parse(request)
             .and_then(|request| convert_request(request, session))
             .map(|(output, _)| output.into_bytes()),
-        // The JSON frame and the base64 text are larger than the output.
         Operation::ConvertWithLog => {
             let result =
                 parse(request).and_then(|request| convert_with_log_request(request, session));
-            return finish(result, max_bytes.saturating_mul(2));
+            return finish(result, max_base64_json_bytes);
         }
         Operation::Diff => parse(request).and_then(|request| document::diff(request, session)),
         Operation::Chunk => parse(request).and_then(|request| document::chunk(request, session)),
@@ -358,7 +353,7 @@ fn run_operation(operation: Operation, request: &[u8], mut session: Session) -> 
         Operation::Check => parse(request).and_then(|request| document::check(request, session)),
         Operation::Edit => {
             let result = parse(request).and_then(|request| edit::edit(request, session));
-            return finish(result, max_bytes.saturating_mul(2));
+            return finish(result, max_base64_json_bytes);
         }
     };
     finish(result, max_bytes)
@@ -418,9 +413,6 @@ fn sniff_request(bytes: &[u8], session: &Session) -> Result<Vec<u8>, Failure> {
             .into_bytes()
     })
 }
-
-// ---------------------------------------------------------------------------
-// The operations on documents
 
 /// Compares two documents in native mode.
 ///

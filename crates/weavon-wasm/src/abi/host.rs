@@ -1,17 +1,10 @@
-//! The calls from the module into its JavaScript host.
-//!
-//! The host gives the imports of the module `weavon_host`. `hooks` returns
-//! the callbacks that the host has for the current call. `poll` returns 0,
-//! [`CODE_CANCELLED`] or [`CODE_TIMEOUT`]. `call` runs a callback, and
-//! `panicked` gets the message of a panic before the trap.
-//!
 //! WebAssembly has no signals and no second thread, so the module must ask
 //! its host for a cancel. The global allocator counts the allocations and
-//! asks after each [`POLL_INTERVAL`] of them, because each reader and writer
+//! asks after each [`ALLOCATIONS_PER_POLL`] of them, because each reader and writer
 //! allocates memory while it works.
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, Once, PoisonError};
 
 use weavon_core::CancelToken;
@@ -20,14 +13,10 @@ use super::owned_buffer;
 use crate::api::{CODE_CANCELLED, CODE_TIMEOUT, WasmOutput, panic_detail};
 use crate::session::{CallHost, Callback, Reply, Session};
 
-/// The bit of `poll` in the result of `hooks`, after the bits of [`Callback`].
-const POLL: u32 = 1 << 5;
+const POLL_HOOK: u32 = 1 << 5;
 
-/// The number of allocations between two calls of `poll`.
-const POLL_INTERVAL: u32 = 1024;
+const ALLOCATIONS_PER_POLL: u32 = 1024;
 
-/// The buffers of a reply. The host gets each one from `weavon_wasm_alloc`,
-/// and the module frees it.
 #[repr(C)]
 struct RawReply {
     body: *mut u8,
@@ -62,10 +51,12 @@ struct PollingAllocator;
 static ALLOCATOR: PollingAllocator = PollingAllocator;
 
 static ALLOCATIONS: AtomicU32 = AtomicU32::new(0);
-/// The code that `poll` returned for the current operation, or 0.
-static STOPPED: AtomicI32 = AtomicI32::new(0);
-/// The token of the current operation. `None` turns the polls off.
-static ACTIVE: Mutex<Option<CancelToken>> = Mutex::new(None);
+static ACTIVE: Mutex<Option<ActiveCall>> = Mutex::new(None);
+
+struct ActiveCall {
+    token: CancelToken,
+    stop_code: i32,
+}
 
 #[allow(
     unsafe_code,
@@ -101,27 +92,25 @@ unsafe impl GlobalAlloc for PollingAllocator {
 fn count() {
     let count = ALLOCATIONS.load(Ordering::Relaxed).wrapping_add(1);
     ALLOCATIONS.store(count, Ordering::Relaxed);
-    if count.is_multiple_of(POLL_INTERVAL) {
+    if count.is_multiple_of(ALLOCATIONS_PER_POLL) {
         ask_for_stop();
     }
 }
 
 #[cold]
 fn ask_for_stop() {
-    let Ok(active) = ACTIVE.try_lock() else {
+    let Ok(mut active) = ACTIVE.try_lock() else {
         return;
     };
-    let Some(token) = active.as_ref().filter(|token| !token.is_cancelled()) else {
+    let Some(call) = active.as_mut().filter(|call| !call.token.is_cancelled()) else {
         return;
     };
-    let code = poll();
-    if code != 0 {
-        STOPPED.store(code, Ordering::Relaxed);
-        token.cancel();
+    call.stop_code = poll();
+    if call.stop_code != 0 {
+        call.token.cancel();
     }
 }
 
-/// Runs an operation with the callbacks of the host.
 pub(super) fn with_session(operation: impl FnOnce(Session) -> WasmOutput) -> WasmOutput {
     static PANIC_HOOK: Once = Once::new();
     PANIC_HOOK.call_once(|| {
@@ -129,24 +118,25 @@ pub(super) fn with_session(operation: impl FnOnce(Session) -> WasmOutput) -> Was
     });
     let offered = hooks();
     let mut session = Session::wasm();
-    let active = (offered & POLL != 0).then(CancelToken::new);
-    session.cancel_token.clone_from(&active);
+    let token = (offered & POLL_HOOK != 0).then(CancelToken::new);
+    session.cancel_token.clone_from(&token);
     session.set_host(offered, &(Arc::new(call_host) as CallHost));
-    // A callback can start one more operation, so keep the state of this one.
-    let outer = set_active(active);
-    let outer_stop = STOPPED.swap(0, Ordering::Relaxed);
+    let outer_call = replace_active(token.map(|token| ActiveCall {
+        token,
+        stop_code: 0,
+    }));
     let output = operation(session);
-    let stop = STOPPED.swap(outer_stop, Ordering::Relaxed);
-    set_active(outer);
-    if output.code == CODE_CANCELLED && stop == CODE_TIMEOUT {
+    let call = replace_active(outer_call);
+    let timed_out = call.is_some_and(|call| call.stop_code == CODE_TIMEOUT);
+    if output.code == CODE_CANCELLED && timed_out {
         return WasmOutput::timeout();
     }
     output
 }
 
-fn set_active(token: Option<CancelToken>) -> Option<CancelToken> {
+fn replace_active(call: Option<ActiveCall>) -> Option<ActiveCall> {
     let mut active = ACTIVE.lock().unwrap_or_else(PoisonError::into_inner);
-    std::mem::replace(&mut *active, token)
+    std::mem::replace(&mut *active, call)
 }
 
 #[allow(

@@ -1,5 +1,3 @@
-"""The callbacks and the stop conditions of one call to the native extension."""
-
 from __future__ import annotations
 
 import json
@@ -9,7 +7,6 @@ from typing import Any, Callable, Dict, Iterator, Optional, Tuple
 from ._errors import WeavonConvertError, WeavonError
 from .ast import Document
 
-# `Callback` in crates/weavon-wasm/src/session.rs has the same numbers.
 _READ_FILE = 1
 _FETCH = 2
 _FILTER = 3
@@ -34,8 +31,6 @@ def _limited_bytes(name: str, value: Any, limit: int) -> bytes:
 
 
 class HostCalls:
-    """The native extension reads ``hooks``, ``cancel_token`` and ``timeout_ms``, and it calls ``ask``."""
-
     def __init__(
         self,
         *,
@@ -62,12 +57,10 @@ class HostCalls:
 
     @property
     def hooks(self) -> int:
-        """The callbacks that this call has, as a bit for each number."""
         numbers = [*self._callbacks, *([_FILTER] if self.filters else [])]
         return sum(1 << number for number in numbers)
 
     def ask(self, callback: int, argument: int, payload: str) -> Reply:
-        """Runs a callback. The argument is the largest size or the index of the filter."""
         try:
             if callback == _FILTER:
                 return _DATA, self._filter(argument, payload), None
@@ -85,8 +78,8 @@ class HostCalls:
             if callback != _PROGRESS:
                 return _FAILED, None, str(error)
             self._progress_failed = True
-            # The engine cancels the token after a failure, and the caller can use its token again.
-            return (_FAILED if self.cancel_token is None else _DATA), None, str(error)
+            engine_owns_token = self.cancel_token is None
+            return (_FAILED if engine_owns_token else _DATA), None, str(error)
 
     def _reply(self, name: str, value: Any, limit: int) -> Reply:
         content_type = None
@@ -109,7 +102,6 @@ class HostCalls:
 
     @contextmanager
     def errors(self) -> Iterator[None]:
-        """Gives the error of a callback as the cause of the error of the call."""
         failure: Optional[WeavonError] = None
         try:
             yield

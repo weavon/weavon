@@ -2,7 +2,6 @@ import { Worker } from "node:worker_threads";
 
 import { createWeavonWorker } from "../js/weavon.mjs";
 
-/** Returns a `WeavonWorker` that uses the worker threads of Node.js. */
 export function nodeWorker(source) {
   const script = `
     import { parentPort } from "node:worker_threads";
@@ -12,7 +11,6 @@ export function nodeWorker(source) {
   return createWeavonWorker(source, { spawn: () => new Worker(url) });
 }
 
-/** Returns the conversions of the latency tests as `[name, options]`. */
 export function latencyInputs(core) {
   const { features } = core.version();
   const has = (feature) => features.includes(feature) || features.includes("all-formats");

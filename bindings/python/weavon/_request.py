@@ -1,5 +1,3 @@
-"""The requests of the native extension and the options of a conversion."""
-
 from __future__ import annotations
 
 import json
@@ -40,7 +38,6 @@ class ConvertOptions(TypedDict, total=False):
     cancel_token: Any
     progress: Callable[[Dict[str, Any]], None]
 
-    # Files. A mapping has the content of each file by path.
     read_file: Callable[[str], Union[bytes, str, None]]
     fetch: Callable[[str], Union[bytes, str, Tuple[bytes, str], Mapping[str, Any]]]
     files: Mapping[str, Union[bytes, str]]
@@ -50,7 +47,6 @@ class ConvertOptions(TypedDict, total=False):
     template: str
     template_name: str
 
-    # Filters and citations. They run in the order of ``filters``, and ``citeproc`` runs last.
     filters: Sequence[Filter]
     citeproc: bool
     bibliography: Union[str, Sequence[str]]
@@ -58,7 +54,6 @@ class ConvertOptions(TypedDict, total=False):
     citation_abbreviations: str
     cite_method: str
 
-    # The document.
     metadata: Mapping[str, Any]
     variables: Mapping[str, Any]
     title_prefix: str
@@ -73,7 +68,6 @@ class ConvertOptions(TypedDict, total=False):
     id_prefix: str
     source_date_epoch: int
 
-    # The input text.
     tab_stop: int
     preserve_tabs: bool
     strip_comments: bool
@@ -81,7 +75,6 @@ class ConvertOptions(TypedDict, total=False):
     default_image_extension: str
     indented_code_classes: Sequence[str]
 
-    # The output text.
     wrap: str
     columns: int
     ascii: bool
@@ -112,7 +105,6 @@ def check_not_cancelled(cancel_token: Any) -> None:
 
 
 def given_options(function: str, options: Mapping[str, Any]) -> Dict[str, Any]:
-    """Returns the options that are not ``None``."""
     for name in options:
         if name not in _OPTION_NAMES:
             raise TypeError(f"{function}() got an unexpected keyword argument {name!r}")
@@ -144,7 +136,6 @@ def _filter_step(index: int, step: Filter, parts: List[Tuple[str, bytes]], host:
 
 
 def run_native(operation: str, sources: Mapping[str, Source], options: Mapping[str, Any]) -> bytes:
-    """Runs an operation of the engine. ``sources`` has the documents by field name."""
     options = {name: _checked(name, value) for name, value in options.items() if value is not None}
     host = HostCalls(
         timeout_ms=_timeout_ms(options.pop("timeout_ms", 0)),

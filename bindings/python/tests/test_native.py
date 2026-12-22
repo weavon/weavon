@@ -467,8 +467,7 @@ PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 )
 BIBLIOGRAPHY = b"@book{doe99, author={Doe, Jane}, title={A Book}, year={1999}, publisher={Pub}}"
-# A module that changes the first `~` of the document JSON to `*`.
-WASM_FILTER = base64.b64decode(
+TILDE_TO_STAR_FILTER = base64.b64decode(
     "AGFzbQEAAAABDAJgAX8Bf2ACf38BfgMDAgABBQMBAEAHNAMGbWVtb3J5AgATd2Vhdm9uX2ZpbHRlcl9hbGxvYwAAEXdlYXZvbl9m"
     "aWx0ZXJfcnVuAAEKRQIFAEGACAs9AQF/AkADQCACIAFPDQEgACACai0AAEH+AEYEQCAAIAJqQSo6AAALIAJBAWohAgwACwsgAK1C"
     "IIYgAa2ECw=="
@@ -481,8 +480,6 @@ def large_markdown(parts: int) -> str:
 
 @unittest.skipUnless(weavon.backend() == "native", "requires native extension")
 class NativeRequestTest(unittest.TestCase):
-    """The options and the callbacks that need the native extension."""
-
     def test_standalone_document_output_has_the_metadata_also_without_a_template(self) -> None:
         document = weavon.Document.parse("---\ntitle: Harbour\n---\n\na\n", "markdown")
         for to in ("native", "xml", "llm-markdown"):
@@ -508,7 +505,7 @@ class NativeRequestTest(unittest.TestCase):
 
     def test_wasm_and_lua_filters(self) -> None:
         self.assertEqual(
-            weavon.convert("a \\~ b", "html", "markdown", filters=[{"wasm": WASM_FILTER}]), "<p>a * b</p>\n"
+            weavon.convert("a \\~ b", "html", "markdown", filters=[{"wasm": TILDE_TO_STAR_FILTER}]), "<p>a * b</p>\n"
         )
         strong = {"lua": "function Emph(e) return pandoc.Strong(e.content) end"}
         self.assertEqual(weavon.convert("*a*", "html", "markdown", filters=[strong]), "<p><strong>a</strong></p>\n")

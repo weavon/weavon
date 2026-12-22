@@ -1,5 +1,3 @@
-"""Each format name that ``weavon.formats`` lists converts."""
-
 from __future__ import annotations
 
 import json
