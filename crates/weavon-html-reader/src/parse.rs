@@ -22,6 +22,8 @@ use weavon_core::{ConversionLimits, Extension, Extensions, LogMessage, SourcePos
 mod blocks;
 mod containers;
 mod inlines;
+#[cfg(test)]
+mod limit_tests;
 mod uri;
 
 pub(crate) use containers::fix_plains;
