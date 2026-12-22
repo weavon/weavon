@@ -224,7 +224,8 @@ fn a_short_run_reads_the_deadline() {
     let mut engine = engine(&mut host, limits).expect("the primitives fit");
     assert_eq!(run(&mut engine, "x"), Ok("x ".to_owned()));
     std::thread::sleep(Duration::from_secs(2));
-    assert_eq!(run(&mut engine, "x"), expired);
+    let next_job = engine.start_job("next", "x");
+    assert_eq!(next_job.and_then(|()| engine.run_text()), expired);
 }
 
 #[test]

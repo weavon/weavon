@@ -72,13 +72,13 @@ impl Engine<'_> {
         }
         names.push(name.to_owned());
         for name in names {
-            self.charge(1)?;
             let short = name.strip_prefix("./").unwrap_or(&name);
             let written = self.written.get(short).map(|bytes| Rc::from(&bytes[..]));
-            let bytes: Rc<[u8]> = match written.or_else(|| self.read_host_file(&name)) {
-                Some(bytes) => bytes,
-                None => continue,
+            let bytes = match written {
+                Some(bytes) => Some(bytes),
+                None => self.read_host_file(&name)?,
             };
+            let Some(bytes) = bytes else { continue };
             self.charge(bytes.len() / BYTES_PER_STEP)?;
             return self
                 .source(&name, Origin::File, bytes, self.config.encoding)
@@ -87,19 +87,27 @@ impl Engine<'_> {
         Ok(None)
     }
 
-    fn read_host_file(&mut self, name: &str) -> Option<Rc<[u8]>> {
+    fn read_host_file(&mut self, name: &str) -> Run<Option<Rc<[u8]>>> {
+        let mut found = self.ask_host(name)?;
+        let folders = match name.starts_with('/') {
+            true => 0,
+            false => self.config.search_path.len(),
+        };
+        for folder in 0..folders {
+            if found.is_some() {
+                break;
+            }
+            let path = format!("{}/{name}", self.config.search_path[folder]);
+            found = self.ask_host(&path)?;
+        }
+        Ok(found)
+    }
+
+    fn ask_host(&mut self, path: &str) -> Run<Option<Rc<[u8]>>> {
+        self.charge(1 + path.len() / BYTES_PER_STEP)?;
         let limit = Some(self.config.limits.file_bytes);
-        if let Ok(bytes) = self.host.read_regular_file(name, limit) {
-            return Some(bytes.into());
-        }
-        if name.starts_with('/') {
-            return None;
-        }
-        self.config.search_path.iter().find_map(|directory| {
-            let path = format!("{directory}/{name}");
-            let bytes = self.host.read_regular_file(&path, limit).ok()?;
-            Some(bytes.into())
-        })
+        let bytes = self.host.read_regular_file(path, limit);
+        Ok(bytes.ok().map(Rc::from))
     }
 
     pub(crate) fn run_input(&mut self) -> Run<()> {

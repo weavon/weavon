@@ -129,6 +129,8 @@ pub struct Engine<'h> {
     pub(crate) config: Config,
     start: Timestamp,
     pub(crate) budget: Budget,
+    /// The engine reads the clock when the budget is not more than this value.
+    deadline_check: u64,
     pub(crate) meter: Meter,
     saved_values: Meter,
     pub(crate) names: Names,
@@ -183,11 +185,14 @@ impl<'h> Engine<'h> {
         };
         let mut fonts = MeteredVec::new(&meter);
         fonts.push(Font::null(&meter))?;
+        let mut start = host.current_time();
+        start.utc_offset_minutes = start.utc_offset_minutes.clamp(-LAST_MINUTE, LAST_MINUTE);
         let mut engine = Engine {
-            start: host.current_time(),
+            start,
             host,
             config,
             budget: Budget::new(limits.steps),
+            deadline_check: u64::MAX,
             names: Names::new(limits.names, meter.clone()),
             meter,
             saved_values,
@@ -276,6 +281,7 @@ impl<'h> Engine<'h> {
     pub fn push_text(&mut self, name: &str, text: impl AsRef<[u8]>) -> Result<(), Halt> {
         let text = text.as_ref().into();
         let source = self.source(name, Origin::File, text, self.config.encoding)?;
+        self.deadline_check = u64::MAX;
         self.push_frame(Frame::Source(Box::new(source)))
     }
 
@@ -318,11 +324,12 @@ impl<'h> Engine<'h> {
         self.budget.spend(cost)?;
         let after = self.budget.left();
         debug_assert!(after < before, "each step makes the budget smaller");
-        const DEADLINE_INTERVAL: u64 = 1 << 16;
-        if before / DEADLINE_INTERVAL != after / DEADLINE_INTERVAL
-            && Context::check_deadline_at(self.config.limits.deadline).is_err()
-        {
-            return Err(Halt::Limit(Limit::Deadline));
+        if after <= self.deadline_check {
+            const DEADLINE_INTERVAL: u64 = 1 << 16;
+            self.deadline_check = after.saturating_sub(DEADLINE_INTERVAL);
+            if Context::check_deadline_at(self.config.limits.deadline).is_err() {
+                return Err(Halt::Limit(Limit::Deadline));
+            }
         }
         Ok(())
     }
@@ -697,8 +704,12 @@ impl<'h> Engine<'h> {
     }
 }
 
+/// The largest offset of a time zone in minutes. It is less than one day.
+const LAST_MINUTE: i32 = 24 * 60 - 1;
+
 fn local_time(time: Timestamp) -> ((i64, u8, u8), i64) {
     const DAY: i64 = 86_400;
-    let seconds = time.unix_seconds + i64::from(time.utc_offset_minutes) * 60;
+    let offset = i64::from(time.utc_offset_minutes) * 60;
+    let seconds = time.unix_seconds.saturating_add(offset);
     (civil_date(seconds.div_euclid(DAY)), seconds.rem_euclid(DAY))
 }
