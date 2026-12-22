@@ -9,15 +9,17 @@ use weavon_tagsoup::{CompactTokenView, CompactTokens};
 
 use crate::parse::Parse;
 
-/// Returns the TeX of the `math` element of the tokens in `range`, or `None`
-/// when Pandoc does not read it. `on_node` gets the token of each node of the
-/// element tree and the bytes of the node.
+pub(crate) struct NodeCost {
+    pub(crate) token: usize,
+    pub(crate) bytes: usize,
+}
+
 pub(crate) fn math_element_to_tex(
     input: &str,
     tokens: &CompactTokens,
     range: Range<usize>,
     max_depth: usize,
-    on_node: impl FnMut(usize, usize) -> Parse<()>,
+    on_node: impl FnMut(NodeCost) -> Parse<()>,
 ) -> Parse<Option<Text>> {
     Ok(element_tree(input, tokens, range, max_depth, on_node)?
         .filter(|math| math.elements().all(is_supported))
@@ -32,7 +34,7 @@ fn element_tree(
     tokens: &CompactTokens,
     range: Range<usize>,
     max_depth: usize,
-    mut on_node: impl FnMut(usize, usize) -> Parse<()>,
+    mut on_node: impl FnMut(NodeCost) -> Parse<()>,
 ) -> Parse<Option<XmlElement>> {
     let mut open: Vec<XmlElement> = Vec::new();
     let mut open_names: HashMap<&str, usize> = HashMap::new();
@@ -52,7 +54,10 @@ fn element_tree(
                     .clone()
                     .map(|(key, value)| size_of::<(QName, Text)>() + key.len() + value.len())
                     .sum();
-                on_node(index, size_of::<XmlNode>() + name.len() + attribute_bytes)?;
+                on_node(NodeCost {
+                    token: index,
+                    bytes: size_of::<XmlNode>() + name.len() + attribute_bytes,
+                })?;
                 open.push(XmlElement {
                     name: local_name(name),
                     attrs: attributes
@@ -87,7 +92,10 @@ fn element_tree(
             Some(CompactTokenView::Comment(_)) => continue,
             None => break,
         };
-        on_node(index, size_of::<XmlNode>() + text.len())?;
+        on_node(NodeCost {
+            token: index,
+            bytes: size_of::<XmlNode>() + text.len(),
+        })?;
         if let Some(parent) = open.last_mut() {
             parent.children.push(XmlNode::Text(text));
         }

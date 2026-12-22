@@ -1,5 +1,3 @@
-//! The deadline, the memory limit and the nesting limit.
-
 use std::time::Instant;
 
 use weavon_core::{CancelToken, Context, Error, ReaderOptions, Result};
@@ -53,8 +51,8 @@ fn a_long_element_stops_in_its_own_loop() {
             &ConversionLimits::default(),
         );
         parser.deadline = Some(Instant::now());
-        // The steps check the deadline again only after `DEADLINE_STEPS`.
-        parser.steps = 1;
+        let after_the_first_check = 1;
+        parser.steps = after_the_first_check;
         assert_eq!(parser.document(), Err(Stop::Timeout));
         assert!(parser.pos <= 256);
     }
@@ -83,10 +81,8 @@ fn the_trees_of_all_math_elements_share_the_memory_limit() {
         context.set_conversion_limits(context.conversion_limits().with_max_xml_memory(100_000));
         (0..reads).try_for_each(|_| read(input, &mut context).map(|_| ()))
     };
-    // One element needs more than half of the limit.
     let one = math(300);
     assert!(read(&one, 1).is_ok());
-    // The reader reads the content of a failed element again.
     assert!(read(&format!("<p><b><i>{one}</p>"), 1).is_ok());
     for (input, reads) in [(one.repeat(2), 1), (math(600), 1), (one, 2)] {
         let error = read(&input, reads).unwrap_err();
@@ -110,7 +106,6 @@ fn nested_mathml_is_never_dropped() {
             "</mrow>".repeat(rows)
         );
         let blocks = read(&input, &mut context).unwrap();
-        // The `math` and `mi` elements are two levels.
         let expected = if rows + 2 <= 128 {
             Inline::Math(MathType::InlineMath, "x".into())
         } else {

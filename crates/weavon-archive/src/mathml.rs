@@ -55,7 +55,6 @@ pub fn action_child(el: &XmlElement) -> Option<&XmlElement> {
     el.elements().nth(selection - 1)
 }
 
-/// Returns the only child element of `el` when it is a row.
 fn only_row(el: &XmlElement) -> Option<&XmlElement> {
     let mut children = el.elements();
     let child = match el.name.local.as_str() {
@@ -67,7 +66,6 @@ fn only_row(el: &XmlElement) -> Option<&XmlElement> {
     child.filter(|child| is_row(child))
 }
 
-/// Tells whether `el` groups its content and draws nothing.
 fn is_row(el: &XmlElement) -> bool {
     match el.name.local.as_str() {
         "mrow" | "mstyle" | "mpadded" | "mmultiscripts" | "semantics" | "maction" => true,
@@ -116,11 +114,9 @@ enum Tok {
     Func(String),
     /// Explicit MathML spacing.
     Space(String),
-    /// Pre-formatted TeX expression (`\frac{a}{b}`, `{...}`).
     Raw(String),
     /// An expression that needs braces as the base of a script (`c^{2}`, `\sqrt{a}`).
     Compound(String),
-    /// A row without content. A row drops it when it has other content.
     Empty,
 }
 
@@ -143,15 +139,11 @@ impl Tok {
         }
     }
 
-    /// Tells whether the token takes part in the spacing, as a space without
-    /// a width does.
-    fn is_visible(&self) -> bool {
+    fn affects_spacing(&self) -> bool {
         matches!(self, Self::Space(_)) || !self.text().is_empty()
     }
 }
 
-/// Each `depth` of a method is the nesting level of its first argument, and
-/// for `parse_children` the level of the children.
 struct MmlCtx {
     max_depth: usize,
     unsupported: bool,
@@ -209,17 +201,16 @@ impl MmlCtx {
         }
     }
 
-    /// Returns the content of a row with its empty rows.
-    fn parse_row_content(&mut self, el: &XmlElement, depth: usize) -> Vec<Tok> {
+    fn parse_row_content(&mut self, el: &XmlElement, child_depth: usize) -> Vec<Tok> {
         if el.name.local == "mrow"
-            && let Some(table) = self.fenced_matrix(el, depth)
+            && let Some(table) = self.fenced_matrix(el, child_depth)
         {
             vec![Tok::Raw(table)]
         } else {
             match el.name.local.as_str() {
-                "mmultiscripts" => self.parse_mmultiscripts(el, depth),
-                "semantics" | "maction" => self.parse_single(el, depth - 1),
-                _ => self.parse_children(el, depth),
+                "mmultiscripts" => self.parse_mmultiscripts(el, child_depth),
+                "semantics" | "maction" => self.parse_single(el, child_depth - 1),
+                _ => self.parse_children(el, child_depth),
             }
         }
     }
@@ -289,8 +280,6 @@ impl MmlCtx {
         }
     }
 
-    /// Returns the scripts before the base, or an empty row without them, and
-    /// then the base with its other scripts.
     fn parse_mmultiscripts(&mut self, el: &XmlElement, depth: usize) -> Vec<Tok> {
         let children: Vec<&XmlElement> = el.elements().collect();
         let mut lists = children.split(|child| child.name.local == "mprescripts");
@@ -314,7 +303,6 @@ impl MmlCtx {
         content
     }
 
-    /// Joins the subscripts and the superscripts, which `scripts` holds in turn.
     fn render_scripts(&mut self, base: &str, scripts: &[&XmlElement], depth: usize) -> String {
         let mut lists = [Vec::new(), Vec::new()];
         for pair in scripts.chunks(2) {
@@ -357,7 +345,7 @@ impl MmlCtx {
         let elems: Vec<&XmlElement> = el.elements().collect();
         if elems.len() >= 2 {
             let body = self.render_argument(elems.copy_at(0), depth + 1);
-            let deg = render_alone(&self.parse_single(elems.copy_at(1), depth + 1));
+            let deg = render_ungrouped(&self.parse_single(elems.copy_at(1), depth + 1));
             out.push(Tok::Compound(format!("\\sqrt[{deg}]{{{body}}}")));
         }
     }
@@ -517,7 +505,7 @@ impl MmlCtx {
                     .map(|cell| {
                         let mut tokens = self.parse_children(cell, depth + 3);
                         tokens.retain(|token| !matches!(token, Tok::Empty));
-                        render_alone(&tokens)
+                        render_ungrouped(&tokens)
                     })
                     .collect()
             })
@@ -716,7 +704,6 @@ fn format_fence(left: &str, right: &str, body: &[Tok], group: bool) -> String {
     }
 }
 
-/// Adds a row with the content `tokens` to `out`.
 fn push_row(mut tokens: Vec<Tok>, out: &mut Vec<Tok>) {
     drop_empty_rows(&mut tokens);
     match tokens.len() {
@@ -726,21 +713,18 @@ fn push_row(mut tokens: Vec<Tok>, out: &mut Vec<Tok>) {
     }
 }
 
-/// Drops the empty rows next to other content.
 fn drop_empty_rows(tokens: &mut Vec<Tok>) {
     if tokens.len() > 1 {
         tokens.retain(|token| !matches!(token, Tok::Empty));
     }
 }
 
-/// Renders the content of a TeX group.
 fn render_group(mut tokens: Vec<Tok>) -> String {
     drop_empty_rows(&mut tokens);
     render_content(&tokens)
 }
 
-/// Renders tokens at a place that has no group of its own.
-fn render_alone(tokens: &[Tok]) -> String {
+fn render_ungrouped(tokens: &[Tok]) -> String {
     match tokens {
         [Tok::Bin(operator) | Tok::Rel(operator)] => format!(" {operator} "),
         [] | [_] => render_tokens(tokens),
@@ -748,7 +732,6 @@ fn render_alone(tokens: &[Tok]) -> String {
     }
 }
 
-/// Adds `part` to `tex` without a second space between them.
 fn push_after_space(tex: &mut String, part: &str) {
     let part = part
         .strip_prefix(' ')
@@ -765,10 +748,14 @@ fn superscript(tex: String) -> String {
     }
 }
 
-/// Renders the content of braces, which replace the braces of an only token.
 fn render_content(tokens: &[Tok]) -> String {
     let tex = render_tokens(tokens);
-    if tokens.iter().filter(|token| token.is_visible()).count() > 1 {
+    if tokens
+        .iter()
+        .filter(|token| token.affects_spacing())
+        .count()
+        > 1
+    {
         return tex;
     }
     strip_outer_braces(tex)
@@ -777,7 +764,7 @@ fn render_content(tokens: &[Tok]) -> String {
 fn render_tokens(tokens: &[Tok]) -> String {
     let mut out = String::new();
     let mut previous: Option<&Tok> = None;
-    for tok in tokens.iter().filter(|token| token.is_visible()) {
+    for tok in tokens.iter().filter(|token| token.affects_spacing()) {
         let text = tok.text();
         // A space without a width does not end the space after an operator.
         if text.is_empty() && matches!(previous, Some(Tok::Bin(_) | Tok::Rel(_))) {

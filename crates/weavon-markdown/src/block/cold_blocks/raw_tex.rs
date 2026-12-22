@@ -361,36 +361,29 @@ fn argument_groups(line: &str) -> bool {
     }
 }
 
-/// Finds the raw TeX in an inline text that Pandoc reads as a block. The
-/// lookups of the text are made at their first use.
+const MAX_LONG_COMMANDS: usize = 16;
+
 pub(in super::super) struct TexBlocks<'t> {
     text: &'t str,
-    /// The last position of each `\end{name}`.
-    ends: Option<HashMap<&'t str, usize>>,
-    /// The environments, for the ones whose content `checks_nesting` checks.
+    last_ends: Option<HashMap<&'t str, usize>>,
     environments: Option<TexText>,
-    /// The commands that can still read more than `RAW_TEX_WINDOW` bytes. A
-    /// command whose group does not close reads the whole text, so this
-    /// limit keeps the work of many such commands linear.
-    long_commands: usize,
-    /// No block can follow the text.
-    of_line: bool,
+    long_commands_left: usize,
+    no_block_follows: bool,
 }
 
 impl<'t> TexBlocks<'t> {
     pub(in super::super) fn new(text: &'t str) -> Self {
         Self {
             text,
-            ends: None,
+            last_ends: None,
             environments: None,
-            long_commands: 16,
-            of_line: false,
+            long_commands_left: MAX_LONG_COMMANDS,
+            no_block_follows: false,
         }
     }
 
-    /// The text is a line that no block can follow, where `\par` is a block.
-    pub(in super::super) fn of_line(mut self) -> Self {
-        self.of_line = true;
+    pub(in super::super) fn with_no_block_after(mut self) -> Self {
+        self.no_block_follows = true;
         self
     }
 
@@ -407,11 +400,14 @@ impl<'t> TexBlocks<'t> {
             return self.environment_starts_at(i, rest);
         }
         if weavon_latex_reader::command_class(name) != CommandClass::Block {
-            return self.of_line && crate::raw_tex::is_par(rest);
+            return self.no_block_follows && crate::raw_tex::is_par(rest);
         }
         let mut raw = crate::raw_tex::inline_command(rest);
-        if raw.is_none() && rest.len() > crate::inline::RAW_TEX_WINDOW && self.long_commands > 0 {
-            self.long_commands -= 1;
+        if raw.is_none()
+            && rest.len() > crate::inline::RAW_TEX_WINDOW
+            && self.long_commands_left > 0
+        {
+            self.long_commands_left -= 1;
             crate::step(rest.len());
             raw = crate::raw_tex::parse_command(rest);
         }
@@ -430,7 +426,7 @@ impl<'t> TexBlocks<'t> {
             return false;
         }
         let text = self.text;
-        let ends = self.ends.get_or_insert_with(|| {
+        let last_ends = self.last_ends.get_or_insert_with(|| {
             crate::step(text.len());
             let mut ends = HashMap::new();
             for (k, _) in text.match_indices("\\end{") {
@@ -451,8 +447,7 @@ impl<'t> TexBlocks<'t> {
         {
             return false;
         }
-        // The kind of an environment depends on its name alone.
-        ends.get(env).is_some_and(|end| *end > i)
+        last_ends.get(env).is_some_and(|end| *end > i)
             && weavon_latex_reader::raw_tex_inline(&format!("\\begin{{{env}}}\\end{{{env}}}"))
                 .is_some_and(|raw| raw.kind == RawKind::Environment { math: false })
     }
@@ -598,8 +593,6 @@ impl Cold<'_> {
         }
     }
 
-    /// Keeps the raw TeX blocks at the start of `text`, the text that a cut
-    /// drops, as `keep_graphicspath` does. They end at the first other text.
     pub(crate) fn keep_dropped_graphicspath(&mut self, text: &str) {
         if !text.contains("graphicspath") {
             return;

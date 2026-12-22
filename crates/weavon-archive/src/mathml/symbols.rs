@@ -1,5 +1,3 @@
-//! The TeX of characters, names and widths.
-
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -167,7 +165,6 @@ pub fn is_known_func(s: &str) -> bool {
     )
 }
 
-/// Replaces each character that has a TeX command in math.
 pub(super) fn math_chars(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut previous = "";
@@ -276,7 +273,6 @@ pub(super) fn escape_tex_text(s: &str) -> String {
     out
 }
 
-/// Returns the class of an operator, from 1 to 6, and its TeX.
 pub(super) fn operator(name: &str) -> Option<(u8, &'static str)> {
     static TABLE: Table = OnceLock::new();
     let value = lookup(&TABLE, crate::cold_tables::MATHML_MO, name)?;
@@ -290,8 +286,6 @@ fn tex_symbol(ch: &str) -> Option<&'static str> {
 
 type Table = OnceLock<HashMap<&'static str, &'static str>>;
 
-/// Returns the value of `key` in the cold table `id`, a list of keys and
-/// values in turn.
 fn lookup(table: &'static Table, id: usize, key: &str) -> Option<&'static str> {
     let table = table.get_or_init(|| {
         let mut fields = crate::cold_tables::get(id).split('\0');

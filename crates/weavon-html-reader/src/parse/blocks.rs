@@ -229,7 +229,6 @@ impl<'a> Parser<'a> {
             self.skip_iframe(start, end);
         }
         self.pos = (end + 1).min(self.tokens.tokens.len());
-        // A frame that the deadline stopped gives only a message.
         self.check_deadline()
     }
 
@@ -561,7 +560,7 @@ impl<'a> Parser<'a> {
     fn head(&mut self) -> Parse<()> {
         self.pos += 1;
         while let Some(kind) = self.peek() {
-            self.check_deadline_at(self.pos)?;
+            self.check_deadline_at_token(self.pos)?;
             match kind {
                 CompactTokenView::Close("head") => {
                     self.pos += 1;
@@ -580,7 +579,7 @@ impl<'a> Parser<'a> {
                             let logs = self.logs.len();
                             let mut failed = false;
                             loop {
-                                self.check_deadline_at(self.pos)?;
+                                self.check_deadline_at_token(self.pos)?;
                                 match self.peek() {
                                     Some(CompactTokenView::Text(text)) => {
                                         self.pos += 1;

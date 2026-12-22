@@ -60,11 +60,8 @@ pub(crate) enum Stop {
     Budget,
     /// The tables need more generated cells than `Limits::max_table_cells`.
     TooLarge,
-    /// The MathML needs more memory than `ConversionLimits::max_xml_memory`.
     MathMemory,
-    /// The deadline of the conversion passed.
     Timeout,
-    /// The conversion was cancelled.
     Cancelled,
     /// Pandoc stops with an error at the token with this index.
     Fatal(usize),
@@ -124,8 +121,7 @@ pub(crate) const NOTE_REF_FORMAT: &str = "\u{0}weavon-noteref";
 /// The steps that the parser can use for each token before it stops.
 const STEPS_PER_TOKEN: u64 = 64;
 
-/// The number of steps between two checks of the deadline.
-const DEADLINE_STEPS: u64 = 256;
+const STEPS_PER_DEADLINE_CHECK: u64 = 256;
 
 const FAILED_IN_PARA: u8 = 1;
 const FAILED_IN_PLAIN: u8 = 2;
@@ -435,8 +431,6 @@ pub(crate) struct Parser<'a> {
     /// The cells that the tables of the document made without input text
     /// for them. A failed rule gives them back.
     pub(crate) cell_budget: CellBudget,
-    /// The memory of the element trees of all `math` elements. A failed rule
-    /// gives it back.
     pub(crate) math_memory: DomCharge,
     pub(crate) deadline: Option<Instant>,
     pub(crate) cancel: Option<CancelToken>,
@@ -667,16 +661,15 @@ impl<'a> Parser<'a> {
         if self.steps > self.max_steps {
             return Err(Stop::Budget);
         }
-        if self.steps % DEADLINE_STEPS == 1 {
+        if self.steps % STEPS_PER_DEADLINE_CHECK == 1 {
             self.check_deadline()?;
         }
         Ok(())
     }
 
-    /// Checks the deadline in a loop that takes no step for its tokens.
     #[inline]
-    fn check_deadline_at(&self, token: usize) -> Parse<()> {
-        if (token as u64).is_multiple_of(DEADLINE_STEPS) {
+    fn check_deadline_at_token(&self, token: usize) -> Parse<()> {
+        if (token as u64).is_multiple_of(STEPS_PER_DEADLINE_CHECK) {
             self.check_deadline()?;
         }
         Ok(())

@@ -268,11 +268,8 @@ pub(super) fn markdown_attribute(tag: &str) -> Option<bool> {
         .map(|(_, value)| value != "0")
 }
 
-/// An open bracket of an inline text.
 enum Bracket {
-    /// A bracket of the text, with the cut before it.
-    Text(Option<usize>),
-    /// A bracket of a link destination, which holds no inline text.
+    Text { cut_before: Option<usize> },
     Destination,
 }
 
@@ -347,9 +344,9 @@ impl Cold<'_> {
             let here = (j, i - offsets.copy_at(j));
             let absolute = |(line, byte): (usize, usize)| offsets.copy_at(line) + byte;
             if b == b']'
-                && let Some(Bracket::Text(before)) = brackets.pop()
+                && let Some(Bracket::Text { cut_before }) = brackets.pop()
             {
-                cut = before;
+                cut = cut_before;
             }
             if let Some(end) = tokens.end(view, here, self.token_rules(true)) {
                 let end = absolute(end);
@@ -362,8 +359,8 @@ impl Cold<'_> {
                             Some(b'\\') => i += 1,
                             Some(b'[') => brackets.push(Bracket::Destination),
                             Some(b']') => {
-                                if let Some(Bracket::Text(before)) = brackets.pop() {
-                                    cut = before;
+                                if let Some(Bracket::Text { cut_before }) = brackets.pop() {
+                                    cut = cut_before;
                                 }
                             }
                             _ => {}
@@ -388,7 +385,7 @@ impl Cold<'_> {
                         .map_or(2, |raw| raw.len);
                 }
                 b'[' => {
-                    brackets.push(Bracket::Text(cut));
+                    brackets.push(Bracket::Text { cut_before: cut });
                     i += 1;
                 }
                 b'<' => {
@@ -407,7 +404,7 @@ impl Cold<'_> {
     /// block can follow it. Pandoc reads the raw TeX blocks there before it
     /// drops the rest of the text, so their `\graphicspath` folders stay.
     pub(crate) fn line_cut(&mut self, text: &str) -> Option<usize> {
-        let end = self.find_cut(text, 0, TexBlocks::new(text).of_line())?;
+        let end = self.find_cut(text, 0, TexBlocks::new(text).with_no_block_after())?;
         self.keep_dropped_graphicspath(text.get(end..)?);
         Some(end)
     }

@@ -98,9 +98,6 @@ pub(super) fn block_commands(text: &str) -> Option<(usize, usize)> {
     Some((end, raw.len()))
 }
 
-/// Reads the raw TeX at the start of `text` when it can continue a raw block.
-/// A command that is no block continues it only without a group (oracle:
-/// `\section{q} \foo \newpage` is one block, `\section{q} \foo{q}` is not).
 pub(super) fn block_part(text: &str) -> Option<RawTex> {
     let raw = if text.starts_with("\\begin") {
         weavon_latex_reader::raw_tex_inline(text)?

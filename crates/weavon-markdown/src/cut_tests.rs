@@ -5,8 +5,6 @@ use std::time::Instant;
 
 use weavon_core::{Context, Error, ReaderOptions, default_extensions};
 
-/// One text for each construct that drops the text after a cut. The text
-/// `@` is the inline text of the construct.
 fn constructs(inline: &str) -> Vec<(&'static str, String)> {
     let dashes = "-".repeat(70);
     let table_row = format!("{inline:<66} b");
@@ -71,8 +69,6 @@ fn a_cut_keeps_the_folders_of_the_raw_tex_blocks_at_the_cut() {
     }
 }
 
-/// Reads the cut of `text` with a deadline that has expired. Returns the
-/// cut, the error of the read, and the work count.
 fn line_cut_after_the_deadline(text: &str) -> (Option<usize>, Option<Error>, u64) {
     let mut options = ReaderOptions::default();
     options.extensions = default_extensions("markdown");
@@ -97,7 +93,6 @@ fn the_scan_for_a_cut_stops_at_the_deadline() {
             assert!(matches!(error, Some(Error::Timeout)), "{unit}: {error:?}");
             steps
         };
-        // The scan can read the line one time to find its tokens.
         let line = |n: usize| (unit.len() * n) as u64;
         assert!(work(20_000) < line(20_000) + 1_000, "{unit}");
     }

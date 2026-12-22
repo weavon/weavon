@@ -238,18 +238,12 @@ impl<'a> Parser<'a> {
             Some(tex) => tex,
             None => {
                 let (input, tokens, max_depth) = (self.input, self.tokens, self.max_depth);
-                let tex = math_element_to_tex(
-                    input,
-                    tokens,
-                    range.clone(),
-                    max_depth,
-                    |index, bytes| {
-                        self.check_deadline_at(index)?;
-                        self.math_memory
-                            .charge_nodes(1, bytes)
-                            .map_err(|_| Stop::MathMemory)
-                    },
-                )?;
+                let tex = math_element_to_tex(input, tokens, range.clone(), max_depth, |node| {
+                    self.check_deadline_at_token(node.token)?;
+                    self.math_memory
+                        .charge_nodes(1, node.bytes)
+                        .map_err(|_| Stop::MathMemory)
+                })?;
                 match tex {
                     Some(tex) if tex.is_empty() => return Ok(None),
                     Some(tex) => tex,
