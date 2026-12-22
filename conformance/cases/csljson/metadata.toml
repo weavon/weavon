@@ -1506,3 +1506,139 @@ input = "Pandoc (Meta {unMeta = fromList [(\"references\",MetaList [MetaMap (fro
 [[case]]
 id = "season-3-x-9"
 input = "Pandoc (Meta {unMeta = fromList [(\"references\",MetaList [MetaMap (fromList [(\"id\",MetaString \"a\"),(\"issued\",MetaMap (fromList [(\"day\",MetaString \"9\"),(\"month\",MetaString \"3\"),(\"season\",MetaString \"x\"),(\"year\",MetaString \"2001\")]))])])]}) []\n"
+
+[[case]]
+id = "date-map-year"
+input = "Pandoc (Meta {unMeta = fromList [(\"references\",MetaList [MetaMap (fromList [(\"id\",MetaString \"a\"),(\"issued\",MetaMap (fromList [(\"date-parts\",MetaList [MetaList [MetaString \"2001\",MetaString \"2\"]]),(\"year\",MetaString \"1999\")]))])])]}) []\n"
+
+[[case]]
+id = "date-map-year-month-day"
+input = "Pandoc (Meta {unMeta = fromList [(\"references\",MetaList [MetaMap (fromList [(\"id\",MetaString \"a\"),(\"issued\",MetaMap (fromList [(\"date-parts\",MetaList [MetaList [MetaString \"2001\",MetaString \"2\"]]),(\"day\",MetaString \"7\"),(\"month\",MetaString \"3\"),(\"year\",MetaString \"1999\")]))])])]}) []\n"
+
+[[case]]
+id = "date-map-year-season"
+input = "Pandoc (Meta {unMeta = fromList [(\"references\",MetaList [MetaMap (fromList [(\"id\",MetaString \"a\"),(\"issued\",MetaMap (fromList [(\"date-parts\",MetaList [MetaList [MetaString \"2001\"]]),(\"season\",MetaString \"2\"),(\"year\",MetaString \"1999\")]))])])]}) []\n"
+
+[[case]]
+id = "date-map-year-literal"
+input = "Pandoc (Meta {unMeta = fromList [(\"references\",MetaList [MetaMap (fromList [(\"id\",MetaString \"a\"),(\"issued\",MetaMap (fromList [(\"date-parts\",MetaList [MetaList [MetaString \"2001\"]]),(\"literal\",MetaString \"lit\"),(\"year\",MetaString \"1999\")]))])])]}) []\n"
+
+[[case]]
+id = "date-map-year-raw"
+input = "Pandoc (Meta {unMeta = fromList [(\"references\",MetaList [MetaMap (fromList [(\"id\",MetaString \"a\"),(\"issued\",MetaMap (fromList [(\"date-parts\",MetaList [MetaList [MetaString \"2001\"]]),(\"raw\",MetaString \"1998-05\"),(\"year\",MetaString \"1999\")]))])])]}) []\n"
+
+[[case]]
+id = "date-map-year-bad-parts"
+input = "Pandoc (Meta {unMeta = fromList [(\"references\",MetaList [MetaMap (fromList [(\"id\",MetaString \"a\"),(\"issued\",MetaMap (fromList [(\"date-parts\",MetaList [MetaList [MetaString \"x\"]]),(\"year\",MetaString \"1999\")]))])])]}) []\n"
+
+[[case]]
+id = "date-map-year-no-parts"
+input = "Pandoc (Meta {unMeta = fromList [(\"references\",MetaList [MetaMap (fromList [(\"id\",MetaString \"a\"),(\"issued\",MetaMap (fromList [(\"date-parts\",MetaList []),(\"year\",MetaString \"1999\")]))])])]}) []\n"
+
+[[case]]
+id = "date-map-fraction-0"
+input = "Pandoc (Meta {unMeta = fromList [(\"references\",MetaList [MetaMap (fromList [(\"id\",MetaString \"a\"),(\"issued\",MetaMap (fromList [(\"date-parts\",MetaList [MetaList [MetaString \"2001.5\"]])]))])])]}) []\n"
+
+[[case]]
+id = "date-map-fraction-month-0"
+input = "Pandoc (Meta {unMeta = fromList [(\"references\",MetaList [MetaMap (fromList [(\"id\",MetaString \"a\"),(\"issued\",MetaMap (fromList [(\"date-parts\",MetaList [MetaList [MetaString \"2001\",MetaString \"2001.5\"]])]))])])]}) []\n"
+
+[[case]]
+id = "date-map-fraction-year-0"
+input = "Pandoc (Meta {unMeta = fromList [(\"references\",MetaList [MetaMap (fromList [(\"id\",MetaString \"a\"),(\"issued\",MetaMap (fromList [(\"year\",MetaString \"2001.5\")]))])])]}) []\n"
+
+[[case]]
+id = "date-map-fraction-1"
+input = "Pandoc (Meta {unMeta = fromList [(\"references\",MetaList [MetaMap (fromList [(\"id\",MetaString \"a\"),(\"issued\",MetaMap (fromList [(\"date-parts\",MetaList [MetaList [MetaString \"2001.25\"]])]))])])]}) []\n"
+
+[[case]]
+id = "date-map-fraction-month-1"
+input = "Pandoc (Meta {unMeta = fromList [(\"references\",MetaList [MetaMap (fromList [(\"id\",MetaString \"a\"),(\"issued\",MetaMap (fromList [(\"date-parts\",MetaList [MetaList [MetaString \"2001\",MetaString \"2001.25\"]])]))])])]}) []\n"
+
+[[case]]
+id = "date-map-fraction-year-1"
+input = "Pandoc (Meta {unMeta = fromList [(\"references\",MetaList [MetaMap (fromList [(\"id\",MetaString \"a\"),(\"issued\",MetaMap (fromList [(\"year\",MetaString \"2001.25\")]))])])]}) []\n"
+
+[[case]]
+id = "date-map-fraction-2"
+input = "Pandoc (Meta {unMeta = fromList [(\"references\",MetaList [MetaMap (fromList [(\"id\",MetaString \"a\"),(\"issued\",MetaMap (fromList [(\"date-parts\",MetaList [MetaList [MetaString \"0.5\"]])]))])])]}) []\n"
+
+[[case]]
+id = "date-map-fraction-month-2"
+input = "Pandoc (Meta {unMeta = fromList [(\"references\",MetaList [MetaMap (fromList [(\"id\",MetaString \"a\"),(\"issued\",MetaMap (fromList [(\"date-parts\",MetaList [MetaList [MetaString \"2001\",MetaString \"0.5\"]])]))])])]}) []\n"
+
+[[case]]
+id = "date-map-fraction-year-2"
+input = "Pandoc (Meta {unMeta = fromList [(\"references\",MetaList [MetaMap (fromList [(\"id\",MetaString \"a\"),(\"issued\",MetaMap (fromList [(\"year\",MetaString \"0.5\")]))])])]}) []\n"
+
+[[case]]
+id = "date-map-fraction-3"
+input = "Pandoc (Meta {unMeta = fromList [(\"references\",MetaList [MetaMap (fromList [(\"id\",MetaString \"a\"),(\"issued\",MetaMap (fromList [(\"date-parts\",MetaList [MetaList [MetaString \"1.5\"]])]))])])]}) []\n"
+
+[[case]]
+id = "date-map-fraction-month-3"
+input = "Pandoc (Meta {unMeta = fromList [(\"references\",MetaList [MetaMap (fromList [(\"id\",MetaString \"a\"),(\"issued\",MetaMap (fromList [(\"date-parts\",MetaList [MetaList [MetaString \"2001\",MetaString \"1.5\"]])]))])])]}) []\n"
+
+[[case]]
+id = "date-map-fraction-year-3"
+input = "Pandoc (Meta {unMeta = fromList [(\"references\",MetaList [MetaMap (fromList [(\"id\",MetaString \"a\"),(\"issued\",MetaMap (fromList [(\"year\",MetaString \"1.5\")]))])])]}) []\n"
+
+[[case]]
+id = "date-map-fraction-4"
+input = "Pandoc (Meta {unMeta = fromList [(\"references\",MetaList [MetaMap (fromList [(\"id\",MetaString \"a\"),(\"issued\",MetaMap (fromList [(\"date-parts\",MetaList [MetaList [MetaString \"2.5\"]])]))])])]}) []\n"
+
+[[case]]
+id = "date-map-fraction-month-4"
+input = "Pandoc (Meta {unMeta = fromList [(\"references\",MetaList [MetaMap (fromList [(\"id\",MetaString \"a\"),(\"issued\",MetaMap (fromList [(\"date-parts\",MetaList [MetaList [MetaString \"2001\",MetaString \"2.5\"]])]))])])]}) []\n"
+
+[[case]]
+id = "date-map-fraction-year-4"
+input = "Pandoc (Meta {unMeta = fromList [(\"references\",MetaList [MetaMap (fromList [(\"id\",MetaString \"a\"),(\"issued\",MetaMap (fromList [(\"year\",MetaString \"2.5\")]))])])]}) []\n"
+
+[[case]]
+id = "date-map-fraction-5"
+input = "Pandoc (Meta {unMeta = fromList [(\"references\",MetaList [MetaMap (fromList [(\"id\",MetaString \"a\"),(\"issued\",MetaMap (fromList [(\"date-parts\",MetaList [MetaList [MetaString \"-1.5\"]])]))])])]}) []\n"
+
+[[case]]
+id = "date-map-fraction-month-5"
+input = "Pandoc (Meta {unMeta = fromList [(\"references\",MetaList [MetaMap (fromList [(\"id\",MetaString \"a\"),(\"issued\",MetaMap (fromList [(\"date-parts\",MetaList [MetaList [MetaString \"2001\",MetaString \"-1.5\"]])]))])])]}) []\n"
+
+[[case]]
+id = "date-map-fraction-year-5"
+input = "Pandoc (Meta {unMeta = fromList [(\"references\",MetaList [MetaMap (fromList [(\"id\",MetaString \"a\"),(\"issued\",MetaMap (fromList [(\"year\",MetaString \"-1.5\")]))])])]}) []\n"
+
+[[case]]
+id = "date-map-fraction-6"
+input = "Pandoc (Meta {unMeta = fromList [(\"references\",MetaList [MetaMap (fromList [(\"id\",MetaString \"a\"),(\"issued\",MetaMap (fromList [(\"date-parts\",MetaList [MetaList [MetaString \"1e-1\"]])]))])])]}) []\n"
+
+[[case]]
+id = "date-map-fraction-month-6"
+input = "Pandoc (Meta {unMeta = fromList [(\"references\",MetaList [MetaMap (fromList [(\"id\",MetaString \"a\"),(\"issued\",MetaMap (fromList [(\"date-parts\",MetaList [MetaList [MetaString \"2001\",MetaString \"1e-1\"]])]))])])]}) []\n"
+
+[[case]]
+id = "date-map-fraction-year-6"
+input = "Pandoc (Meta {unMeta = fromList [(\"references\",MetaList [MetaMap (fromList [(\"id\",MetaString \"a\"),(\"issued\",MetaMap (fromList [(\"year\",MetaString \"1e-1\")]))])])]}) []\n"
+
+[[case]]
+id = "date-map-fraction-7"
+input = "Pandoc (Meta {unMeta = fromList [(\"references\",MetaList [MetaMap (fromList [(\"id\",MetaString \"a\"),(\"issued\",MetaMap (fromList [(\"date-parts\",MetaList [MetaList [MetaString \"2001.\"]])]))])])]}) []\n"
+
+[[case]]
+id = "date-map-fraction-month-7"
+input = "Pandoc (Meta {unMeta = fromList [(\"references\",MetaList [MetaMap (fromList [(\"id\",MetaString \"a\"),(\"issued\",MetaMap (fromList [(\"date-parts\",MetaList [MetaList [MetaString \"2001\",MetaString \"2001.\"]])]))])])]}) []\n"
+
+[[case]]
+id = "date-map-fraction-year-7"
+input = "Pandoc (Meta {unMeta = fromList [(\"references\",MetaList [MetaMap (fromList [(\"id\",MetaString \"a\"),(\"issued\",MetaMap (fromList [(\"year\",MetaString \"2001.\")]))])])]}) []\n"
+
+[[case]]
+id = "date-map-fraction-8"
+input = "Pandoc (Meta {unMeta = fromList [(\"references\",MetaList [MetaMap (fromList [(\"id\",MetaString \"a\"),(\"issued\",MetaMap (fromList [(\"date-parts\",MetaList [MetaList [MetaString \".5\"]])]))])])]}) []\n"
+
+[[case]]
+id = "date-map-fraction-month-8"
+input = "Pandoc (Meta {unMeta = fromList [(\"references\",MetaList [MetaMap (fromList [(\"id\",MetaString \"a\"),(\"issued\",MetaMap (fromList [(\"date-parts\",MetaList [MetaList [MetaString \"2001\",MetaString \".5\"]])]))])])]}) []\n"
+
+[[case]]
+id = "date-map-fraction-year-8"
+input = "Pandoc (Meta {unMeta = fromList [(\"references\",MetaList [MetaMap (fromList [(\"id\",MetaString \"a\"),(\"issued\",MetaMap (fromList [(\"year\",MetaString \".5\")]))])])]}) []\n"

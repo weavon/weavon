@@ -348,6 +348,23 @@ def meta_cases():
                 fields.sort()
                 case_id = f"season-{month or 'none'}-{season}-{day or 'none'}"
                 cases.append((case_id, native_doc("MetaList [" + ref(("id", S("a")), ("issued", ref(*fields))) + "]")))
+    # `date-parts` with the other fields of a date, and parts with a fraction.
+    parts = lambda *texts: ("date-parts", "MetaList [MetaList [" + ",".join(map(S, texts)) + "]]")
+    forms = {
+        "year": [parts("2001", "2"), ("year", S("1999"))],
+        "year-month-day": [parts("2001", "2"), ("day", S("7")), ("month", S("3")), ("year", S("1999"))],
+        "year-season": [parts("2001"), ("season", S("2")), ("year", S("1999"))],
+        "year-literal": [parts("2001"), ("literal", S("lit")), ("year", S("1999"))],
+        "year-raw": [parts("2001"), ("raw", S("1998-05")), ("year", S("1999"))],
+        "year-bad-parts": [parts("x"), ("year", S("1999"))],
+        "year-no-parts": [("date-parts", "MetaList []"), ("year", S("1999"))],
+    }
+    for n, text in enumerate(["2001.5", "2001.25", "0.5", "1.5", "2.5", "-1.5", "1e-1", "2001.", ".5"]):
+        forms[f"fraction-{n}"] = [parts(text)]
+        forms[f"fraction-month-{n}"] = [parts("2001", text)]
+        forms[f"fraction-year-{n}"] = [("year", S(text))]
+    for name, fields in forms.items():
+        cases.append((f"date-map-{name}", native_doc("MetaList [" + ref(("id", S("a")), ("issued", ref(*fields))) + "]")))
     return cases
 
 
