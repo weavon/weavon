@@ -10,16 +10,18 @@ mod data_uri;
 mod fetch;
 mod svg;
 
-use weavon_core::{Context, Host, Result, Text};
+use weavon_core::{Context, Host, Text};
 use weavon_tagsoup::{PANDOC, TokenKind, render, tokenize};
 
 use crate::css::Base;
 use crate::data_uri::{data_uri, to_text};
 use crate::fetch::{Fetched, Fetcher, Resource};
 
+type Result<T> = std::result::Result<T, weavon_core::error::BoxError>;
+
 /// Embeds supported resource references in HTML and reports unsuccessful fetches.
-pub fn embed_resources(html: &str, context: &mut Context) -> Result<String> {
-    embed(html, Fetcher::new(context, None))
+pub fn embed_resources(html: &str, context: &mut Context) -> weavon_core::Result<String> {
+    Ok(embed(html, Fetcher::new(context, None))?)
 }
 
 /// Embeds HTML resources using a separate host for file and network access.
@@ -27,8 +29,8 @@ pub fn embed_resources_with_host(
     html: &str,
     context: &mut Context,
     host: &mut dyn Host,
-) -> Result<String> {
-    embed(html, Fetcher::new(context, Some(host)))
+) -> weavon_core::Result<String> {
+    Ok(embed(html, Fetcher::new(context, Some(host)))?)
 }
 
 fn embed(html: &str, mut fetcher: Fetcher<'_>) -> Result<String> {
