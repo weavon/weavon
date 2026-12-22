@@ -187,6 +187,7 @@ impl Renderer<'_> {
                 Inline::Link(b) => out += self.link(b)?,
                 Inline::Image(b) => out += self.image(b)?,
                 Inline::Note(blocks) => {
+                    self.check_nesting(blocks)?;
                     let notes = if man {
                         &mut self.notes
                     } else {

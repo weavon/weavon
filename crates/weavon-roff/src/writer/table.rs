@@ -7,6 +7,8 @@ use crate::escape::charge_cells;
 
 use super::{Breaks, Format, Renderer};
 
+const MAX_WIDTH_IN_LINES: f64 = 1e6;
+
 impl Renderer<'_> {
     pub(super) fn write_table(&mut self, table: &Table) -> Result<Doc> {
         self.table = true;
@@ -15,7 +17,9 @@ impl Renderer<'_> {
             .col_specs
             .iter()
             .map(|col| match col.width {
-                ColWidth::ColWidth(width) if width.is_finite() && width > 0.0 => width * 70.0,
+                ColWidth::ColWidth(width) if width.is_finite() && width > 0.0 => {
+                    width.min(MAX_WIDTH_IN_LINES) * 70.0
+                }
                 _ => 0.0,
             })
             .collect::<Vec<_>>();

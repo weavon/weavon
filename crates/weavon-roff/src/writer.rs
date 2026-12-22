@@ -1,5 +1,6 @@
 use weavon_core::shared::IntoText as _;
 
+mod depth;
 mod highlight;
 mod inline;
 mod table;
@@ -10,8 +11,9 @@ use inline::{Breaks, Font};
 use weavon_ast::{
     Attr, Block, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MetaValue, Pandoc,
 };
+use weavon_core::shared::meta_context::check_variable_depth;
 use weavon_core::shared::{blocks_to_inlines, stringify, stringify_meta};
-use weavon_core::{Context, Error, WrapOption, WriterOptions};
+use weavon_core::{Context, WrapOption, WriterOptions};
 use weavon_layout::{Doc, Parts, Stream, chomp, literal, nowrap};
 use weavon_templates::{Context as Vars, Val};
 
@@ -70,20 +72,20 @@ pub(crate) fn write(
     // The notes of the title are the first notes, also without a template.
     let title_doc = chomp(renderer.text(title, Breaks::Lines)?);
     let Some(template) = &options.template else {
-        let mut out = Stream::new(width);
+        let max = usize::try_from(renderer.ctx.limits.max_output_size).unwrap_or(usize::MAX);
+        let mut out = Stream::limited(width, max).with_stop(renderer.ctx.layout_stop());
         renderer.document(&doc.blocks, &mut out)?;
-        return Ok(out.finish());
+        let text = out.finish_limited();
+        renderer.ctx.check_deadline()?;
+        return text
+            .ok_or_else(|| crate::app_err("The roff document exceeds the output limit.").into());
     };
     let mut vars = renderer.metadata(doc, title, title_doc)?;
     let mut body = Doc::default();
     renderer.document(&doc.blocks, &mut body)?;
     renderer.add_body(&mut vars, body);
-    let max = usize::try_from(renderer.ctx.limits.max_input_size).unwrap_or(usize::MAX);
-    let output =
-        renderer
-            .ctx
-            .render_template_limited(template, &vars, width, max.saturating_mul(4), max)?;
-    (output.ok_or_else(|| crate::app_err("The roff template exceeds the output limit.")))
+    (renderer.ctx)
+        .render_template_owned(template, vars, width)
         .map_err(Into::into)
 }
 
@@ -125,23 +127,20 @@ impl Renderer<'_> {
     }
 
     fn enter(&mut self) -> Result<()> {
+        self.ctx.check_deadline()?;
         self.level += 1;
         if self.level > self.limit.saturating_add(1) {
-            return Err(crate::BoxError::from(Error::App(
-                weavon_core::shared::text_from("The roff nesting depth exceeds the writer limit."),
-            )));
+            return Err(too_deep());
         }
         Ok(())
     }
 
     fn blocks(&mut self, blocks: &[Block], out: &mut dyn Parts) -> Result<()> {
-        self.enter()?;
         let mut after_header = false;
         for block in blocks {
             out.push_below(self.block(block, after_header)?);
             after_header = matches!(block, Block::Header(_));
         }
-        self.level -= 1;
         Ok(())
     }
 
@@ -159,8 +158,9 @@ impl Renderer<'_> {
     }
 
     fn block(&mut self, block: &Block, after_header: bool) -> Result<Doc> {
+        self.enter()?;
         let man = self.format == Format::Man;
-        Ok(match block {
+        let doc = match block {
             Block::Plain(text) => self.text(text, Breaks::Sentences)?,
             Block::Para(text) => {
                 let request = if std::mem::replace(&mut self.first_para, false) && !man {
@@ -269,13 +269,14 @@ impl Renderer<'_> {
                 self.first_para = true;
                 table
             }
-        })
+        };
+        self.level -= 1;
+        Ok(doc)
     }
 
     fn flattened(&self, blocks: &[Block]) -> Result<Vec<Inline>> {
-        blocks_to_inlines(blocks, self.limit.saturating_add(1)).ok_or_else(|| {
-            crate::app_err("The roff nesting depth exceeds the writer limit.").into()
-        })
+        self.check_nesting(blocks)?;
+        blocks_to_inlines(blocks, self.limit.saturating_add(1)).ok_or_else(too_deep)
     }
 
     fn csl_entry(&mut self, blocks: &[Block]) -> Result<Doc> {
@@ -388,12 +389,10 @@ impl Renderer<'_> {
         let Some((first, rest)) = item.split_first() else {
             return Ok(Doc::default());
         };
-        self.enter()?;
         let indent_text = weavon_data::usize_str(indent);
         let paragraph = tag.is_some() || matches!(first, Block::Para(_) | Block::Plain(_));
         let head = self.bare_block(first)?;
         let tail = self.block_doc(rest)?;
-        self.level -= 1;
         if !paragraph {
             let start = weavon_data::concat2("\\(bu .RS ", &indent_text);
             return Ok(enclosed(literal(start), head.above(tail), ".RE"));
@@ -422,15 +421,10 @@ impl Renderer<'_> {
     }
 
     fn metadata(&mut self, doc: &Pandoc, title: &[Inline], title_doc: Doc) -> Result<Vars> {
+        check_variable_depth(&self.options.variables, self.limit)?;
         let mut vars = Vars::new();
-        let mut meta = doc.meta.clone();
-        for (key, value) in &mut meta.0 {
-            if key != "title" || !matches!(value, MetaValue::MetaString(_)) {
-                words_in_strings(value);
-            }
-        }
-        if self.format == Format::Man {
-            meta.0.remove("title");
+        let man = self.format == Format::Man;
+        if man {
             man_title(&title_doc.render(None), &mut vars);
         } else {
             let author = doc
@@ -449,10 +443,12 @@ impl Renderer<'_> {
             vars.insert("hyphenate", Val::Bool(true));
             vars.insert("toc", Val::Bool(self.options.table_of_contents));
         }
-        for (key, value) in &meta.0 {
-            vars.insert(key.as_str(), self.meta(value)?);
+        for (key, value) in &doc.meta.0 {
+            if !man || key != "title" {
+                vars.insert(key.as_str(), self.meta(value)?);
+            }
         }
-        if self.format == Format::Ms {
+        if !man {
             vars.insert("title", Val::Simple(title_doc));
         }
         Ok(vars)
@@ -477,7 +473,9 @@ impl Renderer<'_> {
         self.enter()?;
         let value = match value {
             MetaValue::MetaBool(value) => Val::Bool(*value),
-            MetaValue::MetaString(value) => Val::Simple(self.string(value)),
+            MetaValue::MetaString(value) => {
+                Val::Simple(chomp(self.text(&words(value), Breaks::Lines)?))
+            }
             MetaValue::MetaInlines(value) => Val::Simple(chomp(self.text(value, Breaks::Lines)?)),
             MetaValue::MetaBlocks(value) => Val::Simple(self.block_doc(value)?),
             MetaValue::MetaList(value) => {
@@ -515,37 +513,26 @@ fn man_title(title: &str, vars: &mut Vars) {
     vars.insert("header", Val::text(parts.collect::<String>().trim()));
 }
 
-fn words_in_strings(value: &mut MetaValue) {
-    match value {
-        MetaValue::MetaString(text) => {
-            let is_space = |ch: char| matches!(ch, ' ' | '\t' | '\n' | '\r');
-            let mut words = Vec::new();
-            let mut rest = text.as_str();
-            while let Some(first) = rest.chars().next() {
-                let space = is_space(first);
-                let end = rest.find(|ch| is_space(ch) != space).unwrap_or(rest.len());
-                let (run, tail) = rest.split_at(end);
-                words.push(match (space, run.contains('\n')) {
-                    (false, _) => Inline::Str(run.into_text()),
-                    (true, true) => Inline::SoftBreak,
-                    (true, false) => Inline::Space,
-                });
-                rest = tail;
-            }
-            *value = MetaValue::MetaInlines(words);
-        }
-        MetaValue::MetaList(items) => {
-            for item in items {
-                words_in_strings(item);
-            }
-        }
-        MetaValue::MetaMap(items) => {
-            for item in items.values_mut() {
-                words_in_strings(item);
-            }
-        }
-        _ => {}
+fn words(text: &str) -> Vec<Inline> {
+    let is_space = |ch: char| matches!(ch, ' ' | '\t' | '\n' | '\r');
+    let mut words = Vec::new();
+    let mut rest = text;
+    while let Some(first) = rest.chars().next() {
+        let space = is_space(first);
+        let end = rest.find(|ch| is_space(ch) != space).unwrap_or(rest.len());
+        let (run, tail) = rest.split_at(end);
+        words.push(match (space, run.contains('\n')) {
+            (false, _) => Inline::Str(run.into_text()),
+            (true, true) => Inline::SoftBreak,
+            (true, false) => Inline::Space,
+        });
+        rest = tail;
     }
+    words
+}
+
+fn too_deep() -> crate::BoxError {
+    crate::app_err("The roff nesting depth exceeds the writer limit.").into()
 }
 
 fn enclosed(start: Doc, body: Doc, end: &'static str) -> Doc {
