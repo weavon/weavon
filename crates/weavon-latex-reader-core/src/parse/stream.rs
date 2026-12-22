@@ -255,9 +255,6 @@ impl<'a, 'c> Parser<'a, 'c> {
         Tok::from_raw(KindTag::Letters, 0, tok.span.slice(0, end))
     }
 
-    /// Expands each `KindTag::TextRun` token from the next position on into
-    /// individual `Letters` and `Space` tokens. Called lazily only before
-    /// lookahead-heavy macro features (`delimited_arguments`, `xparse`, `\verb`).
     /// The tokens before the position stay in place, so that a position that
     /// the parser saved is still correct.
     #[inline]

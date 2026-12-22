@@ -13,8 +13,8 @@
 //! (offset and captures) a preferred state has, and equal states have the
 //! same futures. The size limit of the set search keeps the preferred
 //! states; the matcher stops with [`Bail`] before it tries more states than
-//! that limit can drop. On [`Bail`] the caller runs the set search, so the
-//! result never differs from it.
+//! that limit can drop. On [`Bail`] the caller runs another matcher that
+//! follows the set search, so the result never differs from it.
 
 use super::characters::CharPred;
 use super::{Direction, Limit, Regex};
@@ -86,7 +86,6 @@ impl Pred {
         }
     }
 
-    /// The end of the characters from `pos` on that match, one step for each.
     #[inline(always)]
     fn run_end(
         &self,
@@ -226,8 +225,8 @@ impl Fast {
         }
     }
 
-    /// Matches at byte 0 of `input`: the length of the match, with the
-    /// captures in `slots`, and the work in steps. `limit` bounds the work.
+    /// Matches at byte 0 of `input`. Returns the length of the match and the
+    /// work in steps, and writes the captures to `slots`.
     pub fn run(
         &self,
         input: &str,

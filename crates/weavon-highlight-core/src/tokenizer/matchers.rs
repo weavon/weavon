@@ -189,8 +189,8 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
             let Some(sub) = self.dynamic_pattern(re, &compiled.expression)? else {
                 return Ok(None);
             };
-            // A pattern that lives for this call only gets its own memory: the
-            // memory of the line holds addresses of compiled patterns.
+            // A pattern that lives for this call only gets its own memory,
+            // because the memory of the line holds addresses of patterns.
             let mut memory = regex::LineMemory {
                 deadline: self.memory.deadline,
                 ..regex::LineMemory::default()

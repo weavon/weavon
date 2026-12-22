@@ -1,3 +1,5 @@
+use std::ops::RangeInclusive;
+
 use super::*;
 
 pub(super) struct DelimitedMatch {
@@ -8,9 +10,9 @@ pub(super) struct DelimitedMatch {
 
 enum DelimiterMiss {
     Mismatch,
-    /// No delimiter up to a place. The option is the first place after which
-    /// this is also true for each other call of the macro.
-    End(usize, Option<usize>),
+    /// The places where each other call of the macro has no match too. `None`
+    /// when a group holds the delimiter.
+    End(Option<RangeInclusive<usize>>),
     Paragraph,
 }
 
@@ -26,19 +28,17 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     ) -> R<Option<DelimitedMatch>> {
         self.split_text_runs();
         let place = self.next_place();
-        if let Some(&(end, from)) = self.failed_delimiters.get(&delimiters.id)
-            && end < place
-            && place <= from
-            && !plain_scans()
-        {
+        let failed = self.failed_delimiters.get(&delimiters.id);
+        if failed.is_some_and(|places| places.contains(&place)) && !plain_scans() {
             return Ok(None);
         }
         match self.match_delimited(&delimiters.chunks) {
             Ok(found) => Ok(Some(found)),
-            Err(DelimiterMiss::End(end, from)) => {
-                if let Some(from) = from {
-                    let from = from.min(self.tokens.len());
-                    self.failed_delimiters.insert(delimiters.id, (end, from));
+            Err(DelimiterMiss::End(places)) => {
+                if let Some(places) = places {
+                    let last = self.tokens.len().min(*places.end());
+                    self.failed_delimiters
+                        .insert(delimiters.id, *places.start()..=last);
                 }
                 Ok(None)
             }
@@ -52,7 +52,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
     }
 
-    /// The plain match of `delimited_arguments`.
     fn match_delimited(&self, delimiters: &[Delimiter]) -> Result<DelimitedMatch, DelimiterMiss> {
         let mut tokens = self.scan().skip(1).peekable();
         let mut used = 0usize;
@@ -141,8 +140,12 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 let mut matched = 0;
                 loop {
                     used += 1;
+                    let failed = |end: usize| {
+                        let from = from.filter(|_| !in_group);
+                        DelimiterMiss::End(from.map(|from| end + 1..=from))
+                    };
                     let Some(tok) = tokens.next() else {
-                        return Err(DelimiterMiss::End(0, from.filter(|_| !in_group)));
+                        return Err(failed(0));
                     };
                     paragraph |= tok.tag() == KindTag::Par;
                     matched = delimiter.advance(matched, tok.literal_kind(), self.tok_text(tok));
@@ -152,7 +155,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         matched = 0;
                     } else if !found && nesting == 0 && self.ends_note(tok) {
                         let end = self.place_of(tok).ok_or(DelimiterMiss::Mismatch)?;
-                        return Err(DelimiterMiss::End(end, from.filter(|_| !in_group)));
+                        return Err(failed(end));
                     }
                     match tok.literal_kind() {
                         Kind::Open => nesting += 1,
@@ -196,7 +199,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         })
     }
 
-    /// True for the `)` that ends the note of `\cites` around the macro.
     fn ends_note(&self, tok: &Tok) -> bool {
         self.note_copies == Some(self.copies) && tok.kind() == Kind::Other(')')
     }

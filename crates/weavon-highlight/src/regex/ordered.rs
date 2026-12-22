@@ -23,11 +23,10 @@ const PROGRAM_SLOTS: usize = 256;
 
 const GENERAL_PASS: u64 = u64::MAX;
 
-/// The core crate owns `Compiled`, so the number of the program is an entry
-/// of its groups.
+/// The core crate owns `Compiled`, so the number of the pattern is an entry of
+/// its groups.
 const PROGRAM_KEY: usize = usize::MAX;
 
-/// The number of a pattern, and its program when the pattern has one.
 type Slot = Option<(usize, Option<Rc<Program>>)>;
 
 thread_local! {
@@ -353,8 +352,8 @@ impl Node {
         }
     }
 
-    /// The characters before a state that its future can read. Adds each
-    /// group that a back-reference reads to `reads`.
+    /// The most characters before a position that the rest of the pattern can
+    /// read. Adds each group that a back-reference reads to `reads`.
     fn lookback(&self, reads: &mut Vec<usize>) -> usize {
         let mut widest =
             |nodes: &[Node]| nodes.iter().fold(0, |most, n| most.max(n.lookback(reads)));
@@ -449,8 +448,8 @@ impl Kind {
     }
 }
 
-/// The most nodes that the builds of one program make. A build of an
-/// alternation or an assertion can make its nodes twice.
+/// The most nodes of one plan. An alternation or an assertion can build its
+/// body two times, so the nodes of nested ones can double at each level.
 const MAX_PLAN_NODES: usize = 1 << 14;
 
 #[derive(Default)]

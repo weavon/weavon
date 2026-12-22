@@ -173,8 +173,6 @@ impl<'a, 'c> Parser<'a, 'c> {
         Ok(())
     }
 
-    /// Skips spaces, and a blank line with the spaces after it. True when
-    /// there was a blank line.
     fn skip_blank_line(&mut self) -> bool {
         self.skip_spaces();
         let blank = self.peek_raw().is_some_and(|tok| {
@@ -257,10 +255,9 @@ impl<'a, 'c> Parser<'a, 'c> {
         Some(false)
     }
 
-    /// Counts one token of a lookahead for the end of math. False when all
-    /// these lookaheads used their budget. Then they pass over a whole group
-    /// in one step, and do not see a conditional in it that has a brace of
-    /// the group in one branch only.
+    /// False when the lookaheads for the end of math used their budget. They
+    /// then pass over a whole group in one step, and do not see a conditional
+    /// in it that has a brace of the group in one branch only.
     pub fn count_math_scan(&self) -> bool {
         self.scanned.set(self.scanned.get() + 1);
         let scans = self.math_scans.get() + 1;
@@ -269,8 +266,8 @@ impl<'a, 'c> Parser<'a, 'c> {
         plain_scans() || scans <= MATH_SCANS_PER_TOKEN * tokens + BASE_MATH_SCANS
     }
 
-    /// The math up to a closing token, which it consumes. `start` is the
-    /// origin of dollar math, where Pandoc reports a `}` without a `{`.
+    /// `start` is the position of the first token after the opening `$` or
+    /// `$$`. Pandoc reports a `}` without a `{` there.
     fn math_until(&mut self, close: Kind, math: MathType, start: Option<Origin>) -> R<Inline> {
         let previous = self.math_mode.replace(true);
         let result = self.math_tokens_until(close, start);

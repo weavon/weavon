@@ -350,7 +350,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         closed.contains(&self.raw_position())
     }
 
-    /// One cell. A parse error inside ends the cell: the cell keeps the
+    /// A parse error inside a cell ends the cell, and the cell keeps the
     /// blocks before the error, as in Pandoc. An error of `$` math fails the
     /// table instead.
     pub(super) fn cell(&mut self, tokens: Vec<Tok>) -> R<Cell> {

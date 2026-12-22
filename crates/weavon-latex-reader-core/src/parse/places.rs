@@ -1,10 +1,7 @@
-//! Places in the rest of the input, the jumps over the branches that a
-//! conditional does not choose, and the `]` and `}` that come next.
-//!
 //! A place counts tokens from the end of the input, so it stays valid while
 //! the parser consumes tokens. The end of the input is place 0, the input
 //! token at `index` is `tokens.len() - index`, and the tokens of `pending`
-//! have the places above the first input token.
+//! have the places above `tokens.len()`.
 
 use std::num::NonZeroU32;
 
@@ -51,15 +48,14 @@ impl Closes {
 }
 
 impl<'a, 'c> Parser<'a, 'c> {
-    /// Passes over the input tokens from `from` up to `to`.
     pub fn skip_input(&mut self, from: usize, to: usize) {
         let bumps = self.bumps;
         self.skips.insert(from, Skip { to, bumps });
         self.forget_closes_before(from);
     }
 
-    /// Removes the jumps and the branches of the conditionals after the next
-    /// token that the parser read after it consumed `bumps` tokens.
+    /// Removes the conditionals that the parser read after [`Parser::bumps`]
+    /// had the value `bumps`. The jump of an earlier conditional stays.
     pub fn forget_conditionals_since(&mut self, bumps: usize) {
         let later: Vec<usize> = self
             .skips
@@ -82,7 +78,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.pending_closes.get_mut().clear();
     }
 
-    /// The position of the input token at `position` after the jumps.
+    /// The position after the jumps that start at `position`.
     #[inline]
     pub fn live_position(&self, mut position: usize) -> usize {
         while let Some(skip) = self.skips.get(&position) {
@@ -91,7 +87,6 @@ impl<'a, 'c> Parser<'a, 'c> {
         position
     }
 
-    /// The place of the next token.
     pub fn next_place(&self) -> usize {
         match self.pending.len() {
             0 => self.input_place(self.raw_position()),
@@ -119,7 +114,8 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
     }
 
-    /// The place of a token of the input or of `pending`.
+    /// The place of `tok`, which must be a reference into `tokens` or
+    /// `pending`, because its address gives the place.
     pub fn place_of(&self, tok: &Tok) -> Option<usize> {
         let index_in = |tokens: &[Tok]| {
             let bytes = std::ptr::from_ref(tok)
@@ -133,13 +129,13 @@ impl<'a, 'c> Parser<'a, 'c> {
             .or_else(|| index_in(&self.tokens).map(|index| inputs - index))
     }
 
-    /// The place of the `}` that closes the `{` at `open`.
     pub fn group_close(&self, open: usize) -> Option<usize> {
         let closes = self.closes_at(self.place_after(open));
         closes.brace.map(|place| place.get() as usize)
     }
 
-    /// Consumes the next token and all tokens up to the token at `last`.
+    /// Moves to the token after `last`. It does not count or record the tokens
+    /// that it passes.
     pub fn pass_over(&mut self, last: usize) {
         let after = self.place_after(last);
         let inputs = self.tokens.len();

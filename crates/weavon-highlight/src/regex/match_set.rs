@@ -65,7 +65,6 @@ pub(crate) fn match_budgeted(
     (found, steps + stats.steps)
 }
 
-/// The set search alone, the reference for the other matchers.
 #[cfg(test)]
 pub(crate) fn set_search(
     groups: &HashMap<usize, Regex>,

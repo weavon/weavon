@@ -23,6 +23,7 @@ pub use stream::{GroupDepths, Rounds, after_document, match_environments, match_
 use weavon_ast::slicing::SliceExt as _;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use weavon_ast::{Attr, Block, Format, Inline, MathType, Meta, QuoteType, Text};
@@ -52,9 +53,7 @@ pub const BASE_COPIES: usize = 50_000;
 pub const EXPANSION_SCANS_PER_TOKEN: usize = 16;
 /// Base budget for the scans of [`Parser::group_close_in_expansion`].
 pub const BASE_EXPANSION_SCANS: usize = 1 << 20;
-/// Budget per token for the scans that [`Parser::count_math_scan`] counts.
 pub const MATH_SCANS_PER_TOKEN: usize = 4;
-/// Base budget for the scans that [`Parser::count_math_scan`] counts.
 pub const BASE_MATH_SCANS: usize = 1 << 16;
 
 /// Why the parser stopped before the end of the input.
@@ -606,9 +605,8 @@ pub struct Parser<'a, 'c> {
     /// For each input token, the index of the next token that starts a block.
     pub next_block_tokens: std::cell::OnceCell<Vec<u32>>,
     pub failed_arguments: Option<(usize, usize, usize)>,
-    /// For the delimiters of a macro, two places. The input before the first
-    /// place and from the second place on has no match for the macro.
-    pub failed_delimiters: HashMap<usize, (usize, usize)>,
+    /// By [`Delimiters::id`], the places where the macro has no match.
+    pub failed_delimiters: HashMap<usize, RangeInclusive<usize>>,
     pub next_delimiter_id: usize,
     pub restricted_inlines: bool,
     /// The value of `copies` in a `(...)` note of `\cites`.
@@ -624,8 +622,7 @@ pub struct Parser<'a, 'c> {
     pub flags: Scoped<bool>,
     pub toggles: Scoped<bool>,
     pub conditionals: std::cell::OnceCell<HashMap<usize, (Option<CondMark>, CondMark)>>,
-    /// The jumps over the tokens that no conditional chooses, by the index
-    /// of the first of them.
+    /// The jumps, by the index of the first token that each one passes over.
     pub skips: BTreeMap<usize, Skip>,
     /// The chosen branches of the conditionals of the input, by the index of
     /// their first token. See [`Parser::next_depth`].
@@ -639,7 +636,6 @@ pub struct Parser<'a, 'c> {
     pub scanned: std::cell::Cell<usize>,
     /// The tokens that [`Parser::group_close_in_expansion`] read so far.
     pub expansion_scans: std::cell::Cell<usize>,
-    /// The tokens that [`Parser::count_math_scan`] counted so far.
     pub math_scans: std::cell::Cell<usize>,
     /// True while the parse error of `$` math has no handler yet.
     pub math_failed: bool,

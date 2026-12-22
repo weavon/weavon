@@ -250,8 +250,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     /// True when a `$` outside each group ends the math that starts at the
-    /// next token after the expansion of its macros. The input stays as it
-    /// is.
+    /// next token, with its macros expanded. Also true when the expansion that
+    /// comes next is too long for a snapshot. Restores the input.
     pub(super) fn math_ends_in_expansion(&mut self) -> R<bool> {
         let Some(snapshot) = self.snapshot() else {
             return Ok(true);

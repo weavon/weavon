@@ -452,8 +452,8 @@ pub type SetSearch = fn(
     usize,
 ) -> (Option<regex::RegexMatch>, usize);
 
-/// Runs the set search alone too for each call of a static pattern, and
-/// counts the calls where the two results differ.
+/// Compares each call of a static pattern with the set search. `diffs` counts
+/// the calls with different results.
 #[cfg(any(test, feature = "test-hooks"))]
 pub struct EngineCheck {
     pub set_search: SetSearch,

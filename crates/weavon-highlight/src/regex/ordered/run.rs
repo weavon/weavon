@@ -66,12 +66,13 @@ impl Program {
     }
 }
 
-/// The reason that the caller runs the set search.
+/// The reason that the search gives no answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in super::super) enum Bail {
-    /// There is a match, and the set search can give a different one or none.
+    /// The pattern or a part of it matches, but the set search can give a
+    /// different match or none.
     Unsure,
-    /// The search took too much work.
+    /// A limit stopped the search, or a loop pass can end in two states.
     Stopped,
 }
 
@@ -176,8 +177,8 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// Counts `states` more states at `boundary`. False when the set search
-    /// drops the first of them. The count can hold a state twice.
+    /// False when the set search can drop the first of the states. The count
+    /// can hold a state twice, so it is an upper limit.
     fn arrive(&mut self, boundary: usize, states: usize) -> bool {
         let Some(arrived) = self.arrivals.get_mut(boundary) else {
             return false;
@@ -203,8 +204,9 @@ impl Run<'_> {
         since
     }
 
-    /// The number of the group texts that the rest of the pattern reads, when
-    /// a failure after `pos` is also one for each later start of the search.
+    /// The index in [`LineMemory::contexts`] of the group texts that the rest
+    /// of the pattern reads. `None` when a failure at `pos` is possibly not
+    /// one for a later start of the search, or when a limit is reached.
     fn context_of_failure(&mut self, pos: usize, k: &Cont<'_, '_>) -> Option<usize> {
         if pos < self.after_lookback || !k.ends_the_pattern(self.reads) {
             return None;
@@ -265,10 +267,9 @@ impl Run<'_> {
         found
     }
 
-    /// The number of ends that a repetition tries, and the value of `dropped`
-    /// to restore after it. The set search can give the states in a different
-    /// order when `any_order` is true, so it can drop each of them when there
-    /// are too many.
+    /// The number of ends to try, and the value of `dropped` to restore. With
+    /// `any_order`, the set search can give the states in a different order, so
+    /// it can drop each of them when there are too many.
     fn enter(&mut self, any_order: bool, ends: usize) -> (usize, bool) {
         let dropped = self.dropped;
         if !any_order {

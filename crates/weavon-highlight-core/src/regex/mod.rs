@@ -400,8 +400,9 @@ pub struct Search<'a> {
     pub base: usize,
 }
 
-/// The matcher with a memory reads the rest of the line after a call of the
-/// fast matcher that reads much more than it matches.
+/// The most steps of a call of the fast matcher before its pattern moves to
+/// the matcher with a memory for the rest of the line. A long match permits
+/// 8 steps for each byte.
 const MAX_WASTED_STEPS: usize = 512;
 
 /// The deepest pattern tree that [`first_chars`] looks into.
@@ -491,10 +492,10 @@ fn is_past(deadline: Option<Instant>) -> bool {
 /// The most sequence boundaries of one pattern that [`Arrivals`] tells apart.
 pub const BOUNDARIES: usize = 8;
 
-/// The states that arrived at each sequence boundary of a pattern.
+/// The number of states that arrived at each sequence boundary of a pattern.
 pub type Arrivals = [u16; BOUNDARIES];
 
-/// What the matchers learned about the current line.
+/// The state that the matchers keep between the calls on one line.
 #[derive(Debug, Default)]
 pub struct LineMemory {
     pub deadline: Option<Instant>,
@@ -516,8 +517,8 @@ pub struct LongRun {
     pub end: usize,
 }
 
-/// The rest of the pattern fails after each end of the repetition in
-/// `after..up_to`.
+/// The rest of the pattern fails at each end of the repetition after `after`,
+/// up to and including `up_to`. Both are byte offsets in the line.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FailedRun {
     pub repeat_id: usize,
@@ -534,8 +535,8 @@ pub struct LoopPass {
     pub end: usize,
 }
 
-/// The rest of the pattern fails after each of `ends` passes of a loop. The
-/// furthest of them ends at `up_to`.
+/// The rest of the pattern fails after each of `ends` passes of a loop. A lazy
+/// loop continues at `up_to`, the end of the last of them.
 #[derive(Clone, Copy, Debug)]
 pub struct FailedEnds {
     pub ends: usize,

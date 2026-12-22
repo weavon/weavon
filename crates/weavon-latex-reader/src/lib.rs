@@ -1286,8 +1286,6 @@ mod tests {
             .expect("no stack overflow");
     }
 
-    /// Nested groups that hold two dollars without an end: four times the
-    /// depth and the text takes at most five times the steps.
     #[test]
     fn open_math_in_nested_groups_takes_linear_steps() {
         std::thread::Builder::new()

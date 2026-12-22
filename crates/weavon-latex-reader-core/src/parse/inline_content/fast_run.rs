@@ -15,7 +15,6 @@ pub(super) struct FastRun<'r> {
     pub(super) can_inline_cmd: bool,
     pub(super) can_fast_label: bool,
     pub(super) below_max_depth: bool,
-    /// The character of [`Until::Delimiter`], or [`NO_DELIMITER`].
     pub(super) delimiter: u32,
     pub(super) is_quote: bool,
     pub(super) trim_leading: bool,
