@@ -452,6 +452,25 @@ impl Attached<'_> {
         Ok(pdf)
     }
 
+    /// Returns the name of the first file that cannot be read or does not
+    /// pass `test`.
+    fn first_without(
+        &self,
+        test: &dyn Fn(&CosDoc<'_>) -> std::result::Result<bool, CosError>,
+        limits: &CosLimits,
+    ) -> Option<String> {
+        for (kind, files) in [("prepended", self.before), ("appended", self.after)] {
+            for (index, file) in files.iter().enumerate() {
+                let file = SliceSource(&file[..]);
+                let passed = CosDoc::open(&file, limits.clone()).and_then(|file| test(&file));
+                if !passed.unwrap_or(false) {
+                    return Some(join_text!(kind, " PDF #", index + 1));
+                }
+            }
+        }
+        None
+    }
+
     /// Removes the PDF/A claim of `pdf` when a file does not make it.
     fn settle_archive(
         &self,
@@ -472,26 +491,16 @@ impl Attached<'_> {
             "",
             level.conformance.to_ascii_lowercase()
         );
-        let files = [("prepended", self.before), ("appended", self.after)];
-        let files = files.into_iter().flat_map(|(kind, files)| {
-            let numbered = files.iter().enumerate();
-            numbered.map(move |(index, file)| (join_text!(kind, " PDF #", index + 1), file))
-        });
-        for (name, file) in files {
-            let file = SliceSource(&file[..]);
-            let unshared =
-                CosDoc::open(&file, limits.clone()).and_then(|file| unshared_claims(&main, &file));
-            context.check_deadline()?;
-            let is_shared = unshared.is_ok_and(|unshared| unshared.pdfa.is_none());
-            if !is_shared {
-                let reason = join_text!(name, " does not claim ", standard);
-                refuse(&standard, NOT_ARCHIVE, is_asked, &reason, context)?;
-                let mut settled = Vec::with_capacity(pdf.len());
-                remove_claims(&main, &claims, &mut settled).map_err(cos_err)?;
-                return Ok(settled);
-            }
-        }
-        Ok(pdf)
+        let shares = |file: &CosDoc<'_>| Ok(unshared_claims(&main, file)?.pdfa.is_none());
+        let Some(name) = self.first_without(&shares, limits) else {
+            return Ok(pdf);
+        };
+        context.check_deadline()?;
+        let reason = join_text!(name, " does not claim ", standard);
+        refuse(&standard, NOT_ARCHIVE, is_asked, &reason, context)?;
+        let mut settled = Vec::with_capacity(pdf.len());
+        remove_claims(&main, &claims, &mut settled).map_err(cos_err)?;
+        Ok(settled)
     }
 
     fn merge(
@@ -515,9 +524,10 @@ impl Attached<'_> {
             let mut out = Vec::with_capacity(pdf.len());
             merge_tags(&main, &sources, limits, &mut out).map(|()| out)
         };
+        let claims_ua = |file: &CosDoc<'_>| Ok(StandardClaims::of(file)?.is_pdfua1());
         let gap = if claim == UaClaim::Refused {
             None
-        } else if let Some(file) = unclaimed(&before, &after)? {
+        } else if let Some(file) = self.first_without(&claims_ua, limits) {
             Some(Gap::Files(join_text!(file, " does not claim PDF/UA-1")))
         } else {
             let packet = ua_packet(&main)?;
@@ -552,20 +562,6 @@ fn open<'s>(
         .iter()
         .map(|file| CosDoc::open(file, limits.clone()))
         .collect()
-}
-
-fn unclaimed(
-    before: &[CosDoc<'_>],
-    after: &[CosDoc<'_>],
-) -> std::result::Result<Option<String>, CosError> {
-    for (kind, files) in [("prepended", before), ("appended", after)] {
-        for (index, file) in files.iter().enumerate() {
-            if !StandardClaims::of(file)?.is_pdfua1() {
-                return Ok(Some(join_text!(kind, " PDF #", index + 1)));
-            }
-        }
-    }
-    Ok(None)
 }
 
 /// Returns the XMP packet of the engine with the PDF/UA-1 claim. PDF/A-2
