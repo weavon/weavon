@@ -1,7 +1,10 @@
+use std::io::Write;
+
 use super::xml::Xmp;
 use super::{follow, list_of, value_of};
 use crate::doc::CosDoc;
 use crate::error::Result;
+use crate::incremental::IncrementalWriter;
 use crate::object::Indirect;
 
 pub(super) const PDFA_ID: &str = "http://www.aiim.org/pdfa/ns/id/";
@@ -83,6 +86,28 @@ pub fn pdfa_packet(doc: &CosDoc<'_>) -> Result<Option<String>> {
              </rdf:Description></rdf:RDF></x:xmpmeta>\n<?xpacket end=\"w\"?>"
         )
     }))
+}
+
+/// Writes `doc` to `out` with an incremental update that removes the PDF/UA
+/// claim from its XMP metadata. The other properties stay.
+///
+/// # Errors
+///
+/// [`CosError::Malformed`](crate::CosError::Malformed) when the metadata is
+/// not an XMP packet, and the errors of [`IncrementalWriter::new`] and
+/// [`IncrementalWriter::write_to`].
+pub fn remove_pdfua_claim(doc: &CosDoc<'_>, out: &mut dyn Write) -> Result<()> {
+    let mut writer = IncrementalWriter::new(doc)?;
+    let catalog = doc.catalog()?;
+    if let Some((Some(r), Indirect::Stream(packet))) = follow(doc, catalog.get(b"Metadata"))? {
+        let text = Xmp::without(&doc.decode_stream(&packet)?, &[PDFUA_ID], doc.limits())?;
+        let mut dict = packet.dict;
+        for key in ["Filter", "DecodeParms"] {
+            dict.remove(key.as_bytes());
+        }
+        writer.set_stream(r, dict, text.into_bytes());
+    }
+    writer.write_to(out)
 }
 
 /// Returns the XMP packet of `doc` without each claim that a file of

@@ -284,11 +284,14 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
     let mut bytes = Vec::new();
     let explain = |error| with_damage(&job.op, &sources[0], error);
     write(&job.op, &docs, &mut bytes).map_err(explain)?;
+    let broken = super::claims::settle(&job.op, &sources, &mut bytes)?;
+    let revisions = 1 + usize::from(broken.is_some());
     let input = Path::new(job.files[0]);
     let undo = WORDING.publish(input, &sources[0].0, bytes.into(), &job.dest, &|saved| {
         let result = SliceSource(saved);
         let output = CosDoc::open(&result, limits(false)).map_err(|e| explain(failed(e)))?;
-        super::verify::verify(&job.op, &docs, &output, &sources, &result.0).map_err(explain)?;
+        super::verify::verify(&job.op, &docs, &output, &sources, &result.0, revisions)
+            .map_err(explain)?;
         for (file, source) in job.files.iter().zip(&sources) {
             if read(Path::new(file), source.0.len())? != source.0 {
                 return Err(failed("An input file changed during the edit."));
@@ -296,6 +299,10 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
         }
         Ok(())
     })?;
+    if let Some(broken) = broken {
+        let note = weavon::ast::join_text!("The new PDF does not claim PDF/UA-1. ", broken, "\n");
+        let _ = crate::stderr::text(&note);
+    }
     if let (Some(undo), Edit::Redact(_)) = (undo, &job.op) {
         let note = weavon::ast::join_text!(
             "The undo copy ",

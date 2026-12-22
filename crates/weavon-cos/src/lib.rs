@@ -113,7 +113,7 @@ pub use {
     pdfx::{
         CheckFinding, CheckSeverity, FacturXFinding, FacturXReport, FacturXRuleId, PdfXFinding,
         PdfXProfile, PdfXReport, PdfXRuleId, check_facturx, check_pdfx, check_pdfx_source,
-        claims_pdfua1, pdfa_packet,
+        claims_pdfua1, pdfa_packet, remove_pdfua_claim,
     },
     redact::{
         LeakPlace, RedactOptions, RedactStats, RedactTarget, RedactionLeak, RedactionReport,
