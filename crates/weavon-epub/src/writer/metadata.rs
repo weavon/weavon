@@ -1,15 +1,43 @@
 use weavon_archive::xml::{self, XmlElement, XmlLimits, XmlNode, XmlOptions};
-use weavon_ast::{Inline, Meta, MetaValue, sort::SortCold};
+use weavon_ast::{Inline, Meta, MetaValue};
 use weavon_core::shared::IntoText;
 use weavon_core::{
-    Context, Error, Result, WriterOptions,
+    Context, Error, LogMessage, Result, WriterOptions,
     shared::{civil_date, meta_context::normalize_date, stringify, stringify_meta},
 };
 
-use super::escape_package as escape;
+use super::conform::Content;
+use super::{accessibility, escape_package as escape, fill};
 
-pub(super) const DC: &str = "http://purl.org/dc/elements/1.1/";
-pub(super) const OPF: &str = "http://www.idpf.org/2007/opf";
+#[derive(Clone, Copy)]
+pub(super) struct Form {
+    pub modern: bool,
+    pub native: bool,
+}
+
+impl Form {
+    /// Writes one property of the package, or of the element that the
+    /// attribute `refines` names. EPUB 2 has no element to refine another
+    /// element, so a native EPUB 2 book leaves such a property out.
+    pub(super) fn property(
+        self,
+        xml: &mut String,
+        refines: &str,
+        key: &str,
+        attribute: &str,
+        value: &str,
+    ) {
+        let (key, value) = (&escape(key), &escape(value));
+        let name = if self.modern { "property" } else { "name" };
+        if self.modern || !self.native {
+            let template = "    <meta{} {}=\"{}\"{}>{}</meta>\n";
+            fill(xml, template, &[refines, name, key, attribute, value]);
+        } else if refines.is_empty() {
+            let template = "    <meta name=\"{}\" content=\"{}\" />\n";
+            fill(xml, template, &[key, value]);
+        }
+    }
+}
 
 pub(super) struct Metadata {
     pub title: String,
@@ -26,52 +54,46 @@ impl Metadata {
         meta: &Meta,
         options: &WriterOptions,
         context: &mut Context,
-        modern: bool,
+        form: Form,
     ) -> Result<Self> {
-        let native = context.compat_mode().is_native();
+        let Form { modern, native } = form;
         let fixed = context.source_date_epoch();
         let timestamp = fixed.unwrap_or_else(|| compat_timestamp(context));
         let extra = extra_metadata(options, context)?;
-        let extra = |key: &str| {
-            let start = extra.partition_point(|element| element.name.local.as_str() < key);
-            let end = extra.partition_point(|element| element.name.local.as_str() <= key);
-            extra.get(start..end).into_iter().flatten()
-        };
         let entries = |key, fields: &[&'static str]| {
             let mut entries = Vec::new();
-            for element in extra(key) {
+            for element in named(&extra, key) {
                 entries.push(Entry::from_xml(element, fields));
             }
-            if let Some(mv) = meta.get(key) {
-                for value in values(mv) {
-                    entries.push(Entry::from_meta(value, fields));
-                }
+            for value in values(meta.get(key)) {
+                entries.push(Entry::from_meta(value, fields));
+            }
+            if native {
+                remove_empty(&mut entries);
             }
             entries
         };
-        let mut title_inlines = match meta
-            .get("title")
-            .into_iter()
-            .flat_map(values)
-            .next()
-            .map(plain_value)
-        {
-            Some(MetaValue::MetaInlines(inlines)) => inlines.clone(),
-            Some(value) => vec![Inline::Str(stringify_meta(value))],
-            None => Vec::new(),
-        };
+        let mut title_inlines = Vec::new();
+        let title = meta.get("title");
+        if let Some(value) = title {
+            // Pandoc joins all titles. A native book uses the main title.
+            let main = values(title)
+                .iter()
+                .find(|value| native && is_main_title(value));
+            push_title(main.unwrap_or(value), &mut title_inlines);
+        }
         let mut titles = entries("title", &["file-as", "title-type"]);
-        let document_title = meta.get("title").map(title_text);
+        let document_title = title.map(|_| stringify(&title_inlines).into_string());
         let title = if native {
             native_title(document_title.as_deref(), &titles, options, context)
         } else {
             document_title
                 .clone()
-                .or_else(|| extra("title").next().map(element_text))
+                .filter(|title| !title.is_empty())
+                .or_else(|| titles.first().map(|entry| entry.text.clone()))
                 .unwrap_or_else(|| "UNTITLED".into())
         };
         if native {
-            titles.retain(|entry| !entry.text.trim().is_empty());
             if titles.is_empty() {
                 titles.push(Entry {
                     text: title.clone(),
@@ -82,8 +104,12 @@ impl Metadata {
                 title_inlines = vec![Inline::Str(title.as_str().into_text())];
             }
         }
-        let (language, languages) =
-            publication_languages(meta, extra("language").next().map(element_text), context);
+        let (language, languages) = publication_languages(
+            meta,
+            named(&extra, "language").next().map(element_text),
+            options,
+            context,
+        );
         let mut ids = entries("identifier", &["identifier-type"]);
         if ids.is_empty() {
             ids.push(Entry {
@@ -99,21 +125,14 @@ impl Metadata {
             .map_or_else(String::new, |entry| entry.text.clone());
 
         let mut xml = String::new();
-        write_entries(&mut xml, "identifier", "epub-id", ids, modern);
-        write_entries(&mut xml, "title", "epub-title", titles, modern);
+        write_entries(&mut xml, "identifier", "epub-id", &ids, modern);
+        write_entries(&mut xml, "title", "epub-title", &titles, modern);
 
-        let mut dates: Vec<Entry> = entries("date", &["event"])
-            .into_iter()
-            .filter_map(|mut date| {
-                let normalized = epub_date(&date.text);
-                if normalized.is_empty() {
-                    None
-                } else {
-                    date.text = normalized;
-                    Some(date)
-                }
-            })
-            .collect();
+        let mut dates = entries("date", &["event"]);
+        for date in &mut dates {
+            date.text = epub_date(&date.text);
+        }
+        remove_empty(&mut dates);
         if dates.is_empty() {
             dates.push(Entry {
                 text: iso_time(timestamp),
@@ -125,68 +144,65 @@ impl Metadata {
                 dc(&mut xml, "date", "epub-date", &date.text, &[], true);
             }
         } else {
-            write_entries(&mut xml, "date", "epub-date", dates, false);
+            write_entries(&mut xml, "date", "epub-date", &dates, false);
         }
         dc(&mut xml, "language", "", &language, &[], modern);
-        for value in languages.iter().skip(1) {
-            dc(
-                &mut xml,
-                "language",
-                "",
-                &stringify_meta(value),
-                &[],
-                modern,
-            );
+        for value in languages.get(1..).unwrap_or_default() {
+            let value = scalar(value);
+            if native && !language_tag(&value) {
+                context.report(LogMessage::InvalidLang(value.into()));
+                continue;
+            }
+            dc(&mut xml, "language", "", &value, &[], modern);
+        }
+        if let Some(MetaValue::MetaMap(settings)) = meta.get("ibooks") {
+            for (key, value) in settings {
+                if native && !super::conform::is_xml_name(key) {
+                    continue;
+                }
+                let key = weavon_data::concat2("ibooks:", key);
+                form.property(&mut xml, "", &key, "", &scalar(value));
+            }
         }
 
         let people_fields = ["file-as", "role"];
-        let creators = meta
-            .get("author")
-            .into_iter()
-            .flat_map(values)
-            .map(|value| {
-                let mut entry = Entry::from_meta(value, &people_fields);
-                if field(value, "role").is_none() {
-                    entry.fields.push(("role", "aut".into()));
-                }
-                entry
-            })
-            .chain(entries("creator", &people_fields));
-        write_entries(&mut xml, "creator", "epub-creator", creators, modern);
+        let mut creators = Vec::new();
+        for value in values(meta.get("author")) {
+            // Pandoc takes an author only from text.
+            if !native && !matches!(value, MetaValue::MetaInlines(_) | MetaValue::MetaString(_)) {
+                continue;
+            }
+            let mut entry = Entry::from_meta(value, &people_fields);
+            if native && entry.text.is_empty() {
+                entry.text = field(value, "name").unwrap_or_default();
+            }
+            if field(value, "role").is_none() {
+                entry.fields.push(("role", "aut".into()));
+            }
+            creators.push(entry);
+        }
+        if native {
+            remove_empty(&mut creators);
+        }
+        creators.append(&mut entries("creator", &people_fields));
+        write_entries(&mut xml, "creator", "epub-creator", &creators, modern);
+        let contributors = entries("contributor", &people_fields);
         write_entries(
             &mut xml,
             "contributor",
             "epub-contributor",
-            entries("contributor", &people_fields),
+            &contributors,
             modern,
         );
-        write_entries(
-            &mut xml,
-            "subject",
-            "subject",
-            entries("subject", &[]),
-            modern,
-        );
-        for key in [
-            "description",
-            "type",
-            "format",
-            "publisher",
-            "source",
-            "relation",
-            "coverage",
-            "rights",
-        ] {
-            let value = extra(key).next().map(element_text).or_else(|| {
-                meta.get(key).map(|value| {
-                    if matches!(value, MetaValue::MetaList(_)) {
-                        String::new()
-                    } else {
-                        stringify_meta(plain_value(value)).into_string()
-                    }
-                })
+        let subjects = entries("subject", if modern { &["authority", "term"] } else { &[] });
+        write_entries(&mut xml, "subject", "subject", &subjects, modern);
+        let keys = "description type format publisher source relation coverage rights";
+        for key in keys.split(' ') {
+            let value = named(&extra, key).next().map(element_text).or_else(|| {
+                meta.get(key)
+                    .map(|value| scalar(if native { plain_value(value) } else { value }))
             });
-            if let Some(value) = value {
+            if let Some(value) = value.filter(|value| !native || !value.trim().is_empty()) {
                 dc(&mut xml, key, "", &value, &[], modern);
             }
         }
@@ -206,85 +222,54 @@ impl Metadata {
         &mut self,
         meta: &Meta,
         cover_id: Option<&str>,
-        modern: bool,
+        form: Form,
+        content: Option<&Content>,
     ) {
+        let Form { modern, native } = form;
         let xml = &mut self.xml;
         if let Some(id) = cover_id {
             weavon_data::push3(xml, "    <meta name=\"cover\" content=\"", id, "\" />\n");
         }
         if modern {
             let modified = iso_time(self.timestamp);
-            weavon_data::push3(
-                xml,
-                "    <meta property=\"dcterms:modified\">",
-                &modified,
-                "</meta>\n",
-            );
-            for (key, value) in [
-                ("accessMode", "textual"),
-                ("accessModeSufficient", "textual"),
-                ("accessibilityFeature", "alternativeText"),
-                ("accessibilityFeature", "readingOrder"),
-                ("accessibilityFeature", "structuralNavigation"),
-                ("accessibilityFeature", "tableOfContents"),
-                ("accessibilityHazard", "none"),
-            ] {
-                weavon_data::push_slices(
-                    xml,
-                    &[
-                        "    <meta property=\"schema:",
-                        key,
-                        "\">",
-                        value,
-                        "</meta>\n",
-                    ],
-                );
+            form.property(xml, "", "dcterms:modified", "", &modified);
+        }
+        // Pandoc writes one collection of the type `series`. A native book has
+        // each collection of the list, with its own type and position.
+        let collection = meta.get("belongs-to-collection");
+        let collections = match collection {
+            Some(collection) if !native => std::slice::from_ref(collection),
+            _ => values(collection),
+        };
+        let detail = |value, key| field(value, key).or_else(|| text(meta, key));
+        let refines =
+            |index: &str| weavon_data::concat3(" refines=\"#epub-collection-", index, "\"");
+        for (index, value) in collections.iter().enumerate() {
+            let index = weavon_data::usize_str(index + 1);
+            let id = weavon_data::concat3(" id=\"epub-collection-", &index, "\"");
+            let name = scalar(if native { plain_value(value) } else { value });
+            form.property(xml, "", "belongs-to-collection", &id, &name);
+            let kind = if native {
+                detail(value, "collection-type")
+            } else {
+                Some("series".into())
+            };
+            let refines = refines(&index);
+            if let Some(kind) = kind {
+                form.property(xml, &refines, "collection-type", "", &kind);
             }
-            if let Some(collection) = meta.get("belongs-to-collection") {
-                for (index, value) in values(collection).enumerate() {
-                    let id = weavon_data::prefix_u64("epub-collection-", (index + 1) as u64);
-                    weavon_data::push_slices(
-                        xml,
-                        &[
-                            "    <meta property=\"belongs-to-collection\" id=\"",
-                            &id,
-                            "\">",
-                            &escape(&stringify_meta(plain_value(value))),
-                            "</meta>\n",
-                        ],
-                    );
-                    for key in ["collection-type", "group-position"] {
-                        if let Some(value) = field(value, key).or_else(|| text(meta, key)) {
-                            weavon_data::push_slices(
-                                xml,
-                                &[
-                                    "    <meta refines=\"#",
-                                    &id,
-                                    "\" property=\"",
-                                    key,
-                                    "\">",
-                                    &escape(&value),
-                                    "</meta>\n",
-                                ],
-                            );
-                        }
-                    }
-                }
+            if native && let Some(position) = detail(value, "group-position") {
+                form.property(xml, &refines, "group-position", "", &position);
             }
-            if let Some(MetaValue::MetaMap(settings)) = meta.get("ibooks") {
-                for (key, value) in settings {
-                    weavon_data::push_slices(
-                        xml,
-                        &[
-                            "    <meta property=\"ibooks:",
-                            &escape(key),
-                            "\">",
-                            &escape(&stringify_meta(value)),
-                            "</meta>\n",
-                        ],
-                    );
-                }
-            }
+        }
+        if !native && let Some(position) = meta.get("group-position") {
+            let position = scalar(position);
+            form.property(xml, &refines("1"), "group-position", "", &position);
+        }
+        match content {
+            Some(content) => accessibility::append(xml, meta, form, content),
+            None if modern => accessibility::append_compat(xml, meta, form),
+            None => {}
         }
     }
 }
@@ -332,6 +317,7 @@ fn locale_language(locale: Option<&str>) -> String {
 fn publication_languages<'a>(
     meta: &'a Meta,
     extra_language: Option<String>,
+    options: &WriterOptions,
     context: &mut Context,
 ) -> (String, &'a [MetaValue]) {
     let native = context.compat_mode().is_native();
@@ -343,11 +329,17 @@ fn publication_languages<'a>(
     };
     let language = extra_language
         .or_else(|| {
-            languages
-                .first()
-                .or(lang)
-                .or(language)
-                .map(|value| stringify_meta(value).into_string())
+            [languages.first(), lang, language]
+                .into_iter()
+                .flatten()
+                .map(scalar)
+                .find(|value| !value.is_empty())
+        })
+        .or_else(|| {
+            options
+                .variables
+                .get("lang")
+                .and_then(super::resources::value_text)
         })
         .unwrap_or_else(|| {
             let lang = context.host().environment_variable("LANG");
@@ -360,15 +352,34 @@ fn publication_languages<'a>(
                 )
             }
         });
+    if !native || language_tag(&language) {
+        return (language, languages);
+    }
+    let corrected = locale_language(Some(&language));
+    context.report(LogMessage::InvalidLang(language.into()));
+    let known = language_tag(&corrected);
+    let language = if known { corrected } else { "und".into() };
     (language, languages)
 }
 
-fn values(value: &MetaValue) -> impl Iterator<Item = &MetaValue> {
+/// Returns the items of a list, or the value itself.
+pub(super) fn values(value: Option<&MetaValue>) -> &[MetaValue] {
     match value {
-        MetaValue::MetaList(values) => values.as_slice(),
-        other => std::slice::from_ref(other),
+        Some(MetaValue::MetaList(values)) => values.as_slice(),
+        Some(other) => std::slice::from_ref(other),
+        None => &[],
     }
-    .iter()
+}
+
+fn named<'a>(elements: &'a [XmlElement], key: &'a str) -> impl Iterator<Item = &'a XmlElement> {
+    elements
+        .iter()
+        .filter(move |element| element.name.local.as_str() == key)
+}
+
+/// EPUB permits no empty element.
+fn remove_empty(entries: &mut Vec<Entry>) {
+    entries.retain(|entry| !entry.text.trim().is_empty());
 }
 
 fn field(value: &MetaValue, key: &str) -> Option<String> {
@@ -377,6 +388,38 @@ fn field(value: &MetaValue, key: &str) -> Option<String> {
             .get(key)
             .map(|value| stringify_meta(value).into_string()),
         _ => None,
+    }
+}
+
+/// Returns the text of a value. Pandoc reads a list or a map as empty text.
+pub(super) fn scalar(value: &MetaValue) -> String {
+    match value {
+        MetaValue::MetaList(_) | MetaValue::MetaMap(_) => String::new(),
+        _ => stringify_meta(value).into_string(),
+    }
+}
+
+fn is_main_title(value: &MetaValue) -> bool {
+    field(value, "type").as_deref() == Some("main")
+}
+
+/// Appends the text of a title. Pandoc takes text and a map of the type
+/// `main`.
+fn push_title(value: &MetaValue, out: &mut Vec<Inline>) {
+    match value {
+        MetaValue::MetaInlines(inlines) => out.extend_from_slice(inlines),
+        MetaValue::MetaString(text) => out.push(Inline::Str(text.clone())),
+        MetaValue::MetaList(values) => {
+            for value in values {
+                push_title(value, out);
+            }
+        }
+        MetaValue::MetaMap(map) if is_main_title(value) => {
+            if let Some(text) = map.get("text") {
+                push_title(text, out);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -398,24 +441,15 @@ impl Entry {
         let mut out = Vec::new();
         for &name in fields {
             if let Some(val) = field(value, input_field(name)) {
-                let val = if name == "role" {
-                    weavon_ast::match_name! { val.as_str(),
-                        "author" => "aut".into(),
-                        "editor" => "edt".into(),
-                        "translator" => "trl".into(),
-                        "illustrator" => "ill".into(),
-                        "contributor" => "ctb".into(),
-                        "compiler" => "com".into(),
-                        _ => val,
-                    }
-                } else {
-                    val
-                };
-                out.push((name, val));
+                if name != "role" {
+                    out.push((name, val));
+                } else if let Some(code) = relator(&val) {
+                    out.push((name, code.into()));
+                }
             }
         }
         Self {
-            text: stringify_meta(plain_value(value)).into_string(),
+            text: scalar(plain_value(value)),
             fields: out,
         }
     }
@@ -451,10 +485,30 @@ fn element_text(element: &XmlElement) -> String {
     element.text().into_string()
 }
 
-fn title_text(value: &MetaValue) -> String {
-    values(value)
-        .map(|value| stringify_meta(plain_value(value)))
-        .collect()
+/// The codes of the MARC relator list, <https://www.loc.gov/marc/relators/>,
+/// that Pandoc knows. Each code has three letters.
+const RELATORS: &str = "abracpactadiadpaftanlanmannantapeaplappaqtarcardarrartasgasnatoattaucaudauiausautbddbjdbkdbkpblwbndbpdbrdbrlbslcasccpchrclicllclrcltcmmcmpcmtcndcngcnscoecolcomconcorcoscotcoucovcpccpecphcplcptcrecrpcrrcrtcslcspcstctbctectgctrctscttcurcwtdbpdfddfedftdggdisdlndncdnrdpcdptdrmdrtdsrdstdtcdtedtmdtodubedcedmedtegrelgeltengenjetrevpexpfacfdsfldflmfmdfmkfmofmpfndfpyfrggishishnrhstilliluinsinvisbitriveivrjudjuglbrlbtldrledleelellenletlgdlielillitlsalselsoltglyrmcpmdcmfpmfrmodmonmrbmrkmsdmtemusnrtopnorgormospothownpanpatpbdpblpdrpfrphtpltpmapmnpopppmpptpraprcprdpreprfprgprmprnproprpprsprtprvptapteptfpthpttpuprbrrcdrcercprddredrenresrevrpcrpsrptrpyrsersgrsprsrrstrthrtmsadscesclscrsdssecsgdsgnshtsllsngspkspnspysrvstdstgstlstmstnstrtcdtchthstldtlptrctrltydtyguvpvdgwacwalwamwatwdcwdewit";
+
+fn relator(role: &str) -> Option<&str> {
+    let known = RELATORS
+        .as_bytes()
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .any(|code| code == role.as_bytes());
+    if known {
+        return Some(role);
+    }
+    let name = role.to_lowercase();
+    weavon_ast::match_name! { name.as_str(),
+        "author" => Some("aut"),
+        "editor" => Some("edt"),
+        "translator" => Some("trl"),
+        "illustrator" => Some("ill"),
+        "contributor" => Some("ctb"),
+        "compiler" => Some("com"),
+        _ => None,
+    }
 }
 
 fn epub_date(value: &str) -> String {
@@ -475,34 +529,10 @@ fn epub_date(value: &str) -> String {
     normalize_date(value).unwrap_or_default()
 }
 
-fn write_entries(
-    xml: &mut String,
-    key: &str,
-    id: &str,
-    entries: impl IntoIterator<Item = Entry>,
-    modern: bool,
-) {
-    let mut iter = entries.into_iter();
-    write_entries_dyn(xml, key, id, &mut iter, modern);
-}
-
-#[inline(never)]
-fn write_entries_dyn(
-    xml: &mut String,
-    key: &str,
-    id: &str,
-    entries: &mut dyn Iterator<Item = Entry>,
-    modern: bool,
-) {
-    for (index, entry) in entries.enumerate() {
-        dc(
-            xml,
-            key,
-            &weavon_data::concat3(id, "-", &weavon_data::usize_str(index + 1)),
-            &entry.text,
-            &entry.fields,
-            modern,
-        );
+fn write_entries(xml: &mut String, key: &str, id: &str, entries: &[Entry], modern: bool) {
+    for (index, entry) in entries.iter().enumerate() {
+        let id = weavon_data::concat3(id, "-", &weavon_data::usize_str(index + 1));
+        dc(xml, key, &id, &entry.text, &entry.fields, modern);
     }
 }
 
@@ -526,39 +556,46 @@ fn dc(
                 field
             };
             if field != "title-type" {
-                weavon_data::push_slices(output, &[" opf:", field, "=\"", &escape(value), "\""]);
+                fill(output, " opf:{}=\"{}\"", &[field, &escape(value)]);
             }
         }
     }
-    weavon_data::push_slices(output, &[">", &escape(value), "</dc:", key, ">\n"]);
+    fill(output, ">{}</dc:{}>\n", &[&escape(value), key]);
     if modern {
         for (field, value) in fields.iter().filter(|(_, value)| !value.is_empty()) {
             let (value, scheme) = match (*field, value.as_str()) {
                 ("role", role) => (role, " scheme=\"marc:relators\""),
-                ("identifier-type", kind) => match kind {
-                    "ISBN-13" => ("15", " scheme=\"onix:codelist5\""),
-                    "ISBN-10" => ("02", " scheme=\"onix:codelist5\""),
-                    "DOI" => ("06", " scheme=\"onix:codelist5\""),
-                    "URN" => ("22", " scheme=\"onix:codelist5\""),
-                    other => (other, ""),
-                },
+                ("identifier-type", kind) => (onix_code(kind), " scheme=\"onix:codelist5\""),
                 (_, text) => (text, ""),
             };
-            weavon_data::push_slices(
+            fill(
                 output,
-                &[
-                    "    <meta refines=\"#",
-                    id,
-                    "\" property=\"",
-                    field,
-                    "\"",
-                    scheme,
-                    ">",
-                    &escape(value),
-                    "</meta>\n",
-                ],
+                "    <meta refines=\"#{}\" property=\"{}\"{}>{}</meta>\n",
+                &[id, field, scheme, &escape(value)],
             );
         }
+    }
+}
+
+/// Returns the code of an identifier type in ONIX code list 5. The code `01`
+/// is for each type that the list does not name.
+fn onix_code(kind: &str) -> &'static str {
+    weavon_ast::match_name! { kind,
+        "ISBN-10" => "02",
+        "GTIN-13" => "03",
+        "UPC" => "04",
+        "ISMN-10" => "05",
+        "DOI" => "06",
+        "LCCN" => "13",
+        "GTIN-14" => "14",
+        "ISBN-13" => "15",
+        "Legal deposit number" => "17",
+        "URN" => "22",
+        "ISMN-13" => "25",
+        "ISBN-A" => "26",
+        "JP e-code" => "27",
+        "OLCC number" => "28",
+        _ => "01",
     }
 }
 
@@ -586,7 +623,6 @@ fn extra_metadata(options: &WriterOptions, context: &Context) -> Result<Vec<XmlE
             entries.push(element);
         }
     }
-    entries.sort_cold_by(|a, b| a.name.local.cmp(&b.name.local));
     Ok(entries)
 }
 
@@ -598,7 +634,7 @@ fn compat_timestamp(context: &mut Context) -> i64 {
         context
             .host()
             .environment_variable("SOURCE_DATE_EPOCH")
-            .and_then(|value| value.parse().ok())
+            .and_then(|value| weavon_data::parse_i64(&value))
     } else {
         None
     };
@@ -607,11 +643,11 @@ fn compat_timestamp(context: &mut Context) -> i64 {
 
 /// Returns a random version 4 UUID.
 fn uuid(context: &mut Context) -> String {
-    let mut bytes = [0u8; 16];
-    for (out, value) in bytes.iter_mut().zip(context.host().random_bytes(16)) {
-        *out = value;
+    let mut digits = String::new();
+    for byte in context.host().random_bytes(16) {
+        weavon_data::push_hex(&mut digits, u64::from(byte), 2, false);
     }
-    uuid_text(bytes, 0x40)
+    uuid_text(&digits, '4')
 }
 
 /// Returns a version 5 style UUID from the SHA-1 digest of the fixed time
@@ -623,29 +659,25 @@ fn stable_uuid(seconds: i64, meta: &Meta) -> String {
         meta: meta.clone(),
         blocks: Vec::new(),
     }));
-    let digest = weavon_archive::media::sha1_hex(payload.as_bytes());
-    let mut bytes = [0u8; 16];
-    for (index, out) in bytes.iter_mut().enumerate() {
-        *out = u8::from_str_radix(
-            weavon_core::shared::str_range(&digest, index * 2, index * 2 + 2),
-            16,
-        )
-        .unwrap_or(0);
-    }
-    uuid_text(bytes, 0x50)
+    uuid_text(&weavon_archive::media::sha1_hex(payload.as_bytes()), '5')
 }
 
 /// Writes 16 bytes as a `urn:uuid:` with the version bits and the RFC 9562
-/// variant bits.
-fn uuid_text(mut bytes: [u8; 16], version: u8) -> String {
-    bytes[6] = version | (bytes[6] & 0x0f);
-    bytes[8] = 0x80 | (bytes[8] & 0x3f);
+/// variant bits. `digits` has two hexadecimal digits for each byte.
+fn uuid_text(digits: &str, version: char) -> String {
     let mut id = String::from("urn:uuid:");
-    for (index, byte) in bytes.iter().enumerate() {
-        if matches!(index, 4 | 6 | 8 | 10) {
+    for (index, digit) in digits.chars().take(32).enumerate() {
+        if matches!(index, 8 | 12 | 16 | 20) {
             id.push('-');
         }
-        weavon_data::push_hex(&mut id, u64::from(*byte), 2, false);
+        id.push(match (index, digit) {
+            (12, _) => version,
+            (16, '0' | '4' | '8' | 'c') => '8',
+            (16, '1' | '5' | '9' | 'd') => '9',
+            (16, '2' | '6' | 'a' | 'e') => 'a',
+            (16, _) => 'b',
+            _ => digit,
+        });
     }
     id
 }
@@ -654,4 +686,49 @@ fn iso_time(unix_seconds: i64) -> String {
     let (year, month, day) = civil_date(unix_seconds.div_euclid(86_400));
     let seconds = unix_seconds.rem_euclid(86_400) as u64;
     weavon_data::iso_datetime(year, month, day, seconds)
+}
+
+/// Tells whether the text is a well-formed language tag of BCP 47, for
+/// example `zh-Hant-TW`.
+pub(crate) fn language_tag(tag: &str) -> bool {
+    // BCP 47 sets the order of the subtags.
+    const EXTENDED_LANGUAGE: u8 = 4;
+    const SCRIPT: u8 = 5;
+    const REGION: u8 = 6;
+    const VARIANT: u8 = 7;
+    const EXTENSION: u8 = 8;
+    const PRIVATE: u8 = 9;
+    let mut last = 0;
+    let mut needs_subtag = false;
+    for part in tag.split('-') {
+        let digits = part.bytes().filter(u8::is_ascii_digit).count();
+        let letters = part.bytes().filter(u8::is_ascii_alphabetic).count();
+        let length = part.len();
+        if digits + letters != length || !(1..=8).contains(&length) {
+            return false;
+        }
+        let place = match length {
+            _ if last == PRIVATE => PRIVATE,
+            1 if needs_subtag => return false,
+            1 if part.eq_ignore_ascii_case("x") => PRIVATE,
+            2 | 3 if last == 0 && digits == 0 => 1,
+            4.. if last == 0 && digits == 0 => EXTENDED_LANGUAGE,
+            _ if last == 0 => return false,
+            1 => EXTENSION,
+            _ if last == EXTENSION => EXTENSION,
+            3 if digits == 0 && last < EXTENDED_LANGUAGE => last + 1,
+            4 if digits == 0 => SCRIPT,
+            2 if digits == 0 => REGION,
+            3 if letters == 0 => REGION,
+            5.. => VARIANT,
+            4 if part.starts_with(|c: char| c.is_ascii_digit()) => VARIANT,
+            _ => return false,
+        };
+        if place < last || (place == last && place < VARIANT) {
+            return false;
+        }
+        needs_subtag = length == 1 && last != PRIVATE;
+        last = place;
+    }
+    !needs_subtag
 }

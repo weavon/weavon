@@ -198,12 +198,34 @@ impl XmlBudget {
         options: XmlOptions,
         default_namespaces: &[(&str, &str)],
     ) -> Result<XmlDoc, XmlParseError> {
+        self.parse_document(input, options, default_namespaces).0
+    }
+
+    /// Parses an XML document string as [`XmlBudget::parse`] does. Also
+    /// returns the bytes that the parse counts against
+    /// [`XmlLimits::max_entity_bytes`], up to the error when it fails.
+    pub fn parse_with_entity_bytes(
+        &self,
+        input: &str,
+        options: XmlOptions,
+    ) -> (Result<XmlDoc, XmlParseError>, usize) {
+        self.parse_document(input, options, &[])
+    }
+
+    fn parse_document(
+        &self,
+        input: &str,
+        options: XmlOptions,
+        default_namespaces: &[(&str, &str)],
+    ) -> (Result<XmlDoc, XmlParseError>, usize) {
         let input = input.strip_prefix('\u{FEFF}').unwrap_or(input);
-        let mut nodes = parse_nodes(input, self, options, false, None, default_namespaces)?;
-        match nodes.pop() {
+        let (nodes, entity_bytes) =
+            parse_nodes(input, self, options, false, None, default_namespaces);
+        let doc = nodes.and_then(|mut nodes| match nodes.pop() {
             Some(XmlNode::Element(root)) => Ok(XmlDoc { root }),
             _ => Err(syntax_at(input, input.len()..input.len(), "missing root element").into()),
-        }
+        });
+        (doc, entity_bytes)
     }
 
     /// Parses zero or more top-level text and element nodes within the budget.
@@ -212,7 +234,8 @@ impl XmlBudget {
         input: &str,
         options: XmlOptions,
     ) -> Result<XmlFragment, XmlParseError> {
-        parse_nodes(input, self, options, true, None, &[]).map(|nodes| XmlFragment { nodes })
+        let (nodes, _) = parse_nodes(input, self, options, true, None, &[]);
+        nodes.map(|nodes| XmlFragment { nodes })
     }
 
     /// Parses zero or more top-level text and element nodes within the
@@ -231,8 +254,8 @@ impl XmlBudget {
     where
         F: FnMut(Option<usize>, &str, &str),
     {
-        parse_nodes(input, self, options, true, Some(&mut on_pi), &[])
-            .map(|nodes| XmlFragment { nodes })
+        let (nodes, _) = parse_nodes(input, self, options, true, Some(&mut on_pi), &[]);
+        nodes.map(|nodes| XmlFragment { nodes })
     }
 }
 
@@ -700,12 +723,72 @@ fn count_unquoted_eq(bytes: &[u8]) -> usize {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use super::*;
 
     fn native() -> XmlBudget {
         XmlBudget {
             external_entities: ExternalEntities::Refuse,
             ..XmlBudget::default()
+        }
+    }
+
+    #[test]
+    fn a_parse_returns_the_entity_bytes_that_it_adds() {
+        let subset = r#"<!DOCTYPE r [<!ENTITY a "1234"><!ENTITY b "&a;&a;">]>"#;
+        for (body, bytes) in [
+            ("<r/>", 0),
+            ("<r>&a;&amp;&#65;</r>", 4),
+            (r#"<r t="&b;">&b;</r>"#, 28),
+            ("<r>&a;</p>&b;", 4),
+            (r#"<r s="&a;" t="&none;" u="&b;"/>"#, 4),
+            (r#"<r s="&a;" bad u="&b;"/>"#, 4),
+            (r#"<r s="&a;" s="2" u="&b;"/>"#, 4),
+        ] {
+            let input = format!("{subset}{body}");
+            let (doc, added) =
+                XmlBudget::default().parse_with_entity_bytes(&input, XmlOptions::default());
+            assert_eq!(added, bytes, "{body}");
+            assert_eq!(
+                doc,
+                XmlBudget::default().parse(&input, XmlOptions::default())
+            );
+        }
+    }
+
+    #[test]
+    fn parameter_references_are_checked_in_linear_time() {
+        let parse = |references: &str| {
+            let input = format!(
+                "<!DOCTYPE r [<!ENTITY % x SYSTEM 'x.txt'><!ENTITY a '1'>{references}]><r>&a;</r>"
+            );
+            native().parse(&input, XmlOptions::default())
+        };
+        for references in ["%x;", "%%x;", "%a%none;%x;", "%x%x;"] {
+            assert!(
+                matches!(
+                    parse(references),
+                    Err(XmlParseError::ExternalEntity { ref name, .. }) if &**name == "%x"
+                ),
+                "{references}"
+            );
+        }
+        for end in ["", ";"] {
+            let run = |count| {
+                let references = "%".repeat(count) + end;
+                let start = Instant::now();
+                assert!(parse(&references).is_ok());
+                start.elapsed()
+            };
+            let small = run(8_000);
+            let large = run(128_000);
+            if std::env::var_os("WEAVON_TIMING").is_some() {
+                assert!(
+                    large < small * 32 + Duration::from_millis(150),
+                    "{end:?}: {small:?} for the small input, {large:?} for the large input"
+                );
+            }
         }
     }
 
