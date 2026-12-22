@@ -204,6 +204,19 @@ pub(crate) fn read_capped(input: &mut dyn Read, limits: &CosLimits) -> Result<Ve
     Ok(out)
 }
 
+struct Steps<'a> {
+    output: &'a mut dyn Read,
+    limits: &'a CosLimits,
+}
+
+impl Read for Steps<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.limits.check()?;
+        let len = buf.len().min(CHUNK);
+        self.output.read(&mut buf[..len])
+    }
+}
+
 const FIRST_READ: usize = 8 * 1024;
 
 fn pump(input: &mut dyn Read, limits: &CosLimits, out: &mut Vec<u8>) -> io::Result<()> {
@@ -213,7 +226,11 @@ fn pump(input: &mut dyn Read, limits: &CosLimits, out: &mut Vec<u8>) -> io::Resu
     if limits.policy == ParsePolicy::Strict {
         out.reserve(FIRST_READ);
     }
-    let result = input.take(cap.saturating_add(1)).read_to_end(out);
+    let steps = Steps {
+        output: input,
+        limits,
+    };
+    let result = steps.take(cap.saturating_add(1)).read_to_end(out);
     if out.len() as u64 > cap {
         return Err(CosError::Limit(Limit::DecodedLen).into());
     }
@@ -245,6 +262,7 @@ pub fn flate_len(data: &[u8], limits: &CosLimits) -> (u64, Result<DataEnd>) {
         return (out.len() as u64, end);
     }
     let cap = limits.max_decoded_len;
+    let data = Checked::new(data, limits);
     let mut input = ZlibDecoder::new(data).take(cap.saturating_add(1));
     let mut buffer = [0; 16 * 1024];
     let mut len = 0;
