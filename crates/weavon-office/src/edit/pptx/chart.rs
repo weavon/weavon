@@ -137,7 +137,7 @@ fn embed(
         before,
         after,
     });
-    session.finish(read_deck, bytes, |output, limits| {
+    session.finish(read_deck, bytes, &|output, limits| {
         check(output, limits, &slide.path, &rel_id, &chart, &embedding)
     })
 }

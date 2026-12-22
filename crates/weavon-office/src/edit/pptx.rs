@@ -206,7 +206,7 @@ fn apply(bytes: &[u8], edit: &PptxEdit, options: &EditOptions) -> EditResult<Edi
         PptxEdit::DuplicateSlide { slide, to } => {
             let page = slide_page(slide)?;
             let order = slides::duplicate(&mut session, &deck, page, *to)?;
-            session.finish(read_deck, bytes, |output, limits| {
+            session.finish(read_deck, bytes, &|output, limits| {
                 slides::check(output, limits, &order)
             })
         }
@@ -220,20 +220,20 @@ fn apply(bytes: &[u8], edit: &PptxEdit, options: &EditOptions) -> EditResult<Edi
                 page: *to,
                 expected,
             };
-            session.finish(read_deck, bytes, |output, limits| {
+            session.finish(read_deck, bytes, &|output, limits| {
                 slides::check(output, limits, &order)?;
-                text::check(output, limits, &[change])
+                text::check(output, limits, std::slice::from_ref(&change))
             })
         }
         PptxEdit::DeleteSlide { slide } => {
             let order = slides::delete(&mut session, &deck, slide_page(slide)?)?;
-            session.finish(read_deck, bytes, |output, limits| {
+            session.finish(read_deck, bytes, &|output, limits| {
                 slides::check(output, limits, &order)
             })
         }
         PptxEdit::MoveSlide { slide, to } => {
             let order = slides::move_slide(&mut session, &deck, slide_page(slide)?, *to)?;
-            session.finish(read_deck, bytes, |output, limits| {
+            session.finish(read_deck, bytes, &|output, limits| {
                 slides::check(output, limits, &order)
             })
         }
@@ -285,7 +285,7 @@ fn finish_text(
     bytes: &[u8],
     changes: Vec<SlideChange>,
 ) -> EditResult<EditOutcome> {
-    session.finish(read_deck, bytes, |output, limits| {
+    session.finish(read_deck, bytes, &|output, limits| {
         text::check(output, limits, &changes)
     })
 }
