@@ -28,12 +28,12 @@ static void check_callable(lua_State *L, int arg) {
   }
 }
 
-static lua_Integer start_index(lua_State *L, int arg, lua_Integer len) {
+static lua_Unsigned start_index(lua_State *L, int arg, lua_Integer len) {
   lua_Integer pos = luaL_optinteger(L, arg, 1);
   if (pos >= 0) {
-    return pos;
+    return (lua_Unsigned)pos;
   }
-  return len <= 0 || pos < -len ? 0 : len + pos + 1;
+  return len <= 0 || pos < -len ? 0 : (lua_Unsigned)(len + pos + 1);
 }
 
 static void set_checked_metatable(lua_State *L) {
@@ -49,20 +49,25 @@ static void copy_metatable(lua_State *L, int from) {
   }
 }
 
-static void append(lua_State *L, int to, lua_Integer len, int from) {
-  lua_Integer i, count = luaL_len(L, from);
+/* A counter of this type passes LUA_MAXINTEGER without an overflow. */
+static lua_Unsigned item_count(lua_Integer len) {
+  return len > 0 ? (lua_Unsigned)len : 0;
+}
+
+static void append(lua_State *L, int to, lua_Integer len, int from, lua_Unsigned count) {
+  lua_Unsigned i;
   for (i = 1; i <= count; i++) {
     WEAVON_POLL(L);
-    lua_geti(L, from, i);
-    lua_seti(L, to, (lua_Integer)((lua_Unsigned)len + (lua_Unsigned)i));
+    lua_geti(L, from, (lua_Integer)i);
+    lua_seti(L, to, (lua_Integer)((lua_Unsigned)len + i));
   }
 }
 
-static void call_with_item(lua_State *L, lua_Integer i) {
+static void call_with_item(lua_State *L, lua_Unsigned i) {
   WEAVON_POLL(L);
   lua_pushvalue(L, 2);
-  lua_geti(L, 1, i);
-  lua_pushinteger(L, i);
+  lua_geti(L, 1, (lua_Integer)i);
+  lua_pushinteger(L, (lua_Integer)i);
   lua_call(L, 2, 1);
 }
 
@@ -74,7 +79,7 @@ static int list_new(lua_State *L) {
   if (lua_isnil(L, 2)) {
     lua_newtable(L);
   } else if (lua_isfunction(L, 2)) {
-    lua_Integer i;
+    lua_Unsigned i;
     lua_newtable(L);
     for (i = 1;; i++) {
       WEAVON_POLL(L);
@@ -87,7 +92,7 @@ static int list_new(lua_State *L) {
         break;
       }
       lua_copy(L, -1, 4);
-      lua_rawseti(L, 5, i);
+      lua_rawseti(L, 5, (lua_Integer)i);
     }
   } else {
     check_table(L, 2);
@@ -121,23 +126,28 @@ static int list_clone(lua_State *L) {
   check_table(L, 1);
   lua_newtable(L);
   copy_metatable(L, 1);
-  append(L, 2, 0, 1);
+  append(L, 2, 0, 1, item_count(luaL_len(L, 1)));
   return 1;
 }
 
 static int list_concat(lua_State *L) {
+  lua_Integer len;
+  lua_Unsigned count;
   lua_settop(L, 2);
   check_table(L, 1);
   check_table(L, 2);
   lua_newtable(L);
   copy_metatable(L, 1);
-  append(L, 3, 0, 1);
-  append(L, 3, luaL_len(L, 1), 2);
+  len = luaL_len(L, 1);
+  count = item_count(luaL_len(L, 2));
+  append(L, 3, 0, 1, item_count(len));
+  append(L, 3, len, 2, count);
   return 1;
 }
 
 static int list_eq(lua_State *L) {
-  lua_Integer i, len;
+  lua_Integer len;
+  lua_Unsigned i, count;
   int equal;
   lua_settop(L, 2);
   if (!lua_getmetatable(L, 1) || !lua_getmetatable(L, 2) || !lua_rawequal(L, 3, 4)) {
@@ -146,10 +156,11 @@ static int list_eq(lua_State *L) {
   }
   len = luaL_len(L, 1);
   equal = len == luaL_len(L, 2);
-  for (i = 1; equal && i <= len; i++) {
+  count = item_count(len);
+  for (i = 1; equal && i <= count; i++) {
     WEAVON_POLL(L);
-    lua_geti(L, 1, i);
-    lua_geti(L, 2, i);
+    lua_geti(L, 1, (lua_Integer)i);
+    lua_geti(L, 2, (lua_Integer)i);
     equal = lua_compare(L, -2, -1, LUA_OPEQ);
     lua_pop(L, 2);
   }
@@ -158,30 +169,33 @@ static int list_eq(lua_State *L) {
 }
 
 static int list_extend(lua_State *L) {
+  lua_Integer len;
   lua_settop(L, 2);
   check_table(L, 1);
   check_table(L, 2);
-  append(L, 1, luaL_len(L, 1), 2);
+  len = luaL_len(L, 1);
+  append(L, 1, len, 2, item_count(luaL_len(L, 2)));
   lua_settop(L, 1);
   return 1;
 }
 
 static int list_filter(lua_State *L) {
-  lua_Integer i, len, count = 0;
+  lua_Integer kept = 0;
+  lua_Unsigned i, count;
   lua_settop(L, 2);
   check_table(L, 1);
   check_callable(L, 2);
-  len = luaL_len(L, 1);
+  count = item_count(luaL_len(L, 1));
   lua_newtable(L);
   if (!lua_getmetatable(L, 1)) {
     lua_rawgetp(L, LUA_REGISTRYINDEX, &weavon_list_key);
   }
   set_checked_metatable(L);
-  for (i = 1; i <= len; i++) {
+  for (i = 1; i <= count; i++) {
     call_with_item(L, i);
     if (lua_toboolean(L, -1)) {
-      lua_geti(L, 1, i);
-      lua_seti(L, 3, ++count);
+      lua_geti(L, 1, (lua_Integer)i);
+      lua_seti(L, 3, ++kept);
     }
     lua_pop(L, 1);
   }
@@ -189,15 +203,16 @@ static int list_filter(lua_State *L) {
 }
 
 static int list_find(lua_State *L) {
-  lua_Integer i, len;
+  lua_Integer len;
+  lua_Unsigned i;
   lua_settop(L, 3);
   check_table(L, 1);
   len = luaL_len(L, 1);
-  for (i = start_index(L, 3, len); i <= len; i++) {
+  for (i = start_index(L, 3, len); len >= 0 && i <= (lua_Unsigned)len; i++) {
     WEAVON_POLL(L);
-    lua_geti(L, 1, i);
+    lua_geti(L, 1, (lua_Integer)i);
     if (lua_compare(L, 2, -1, LUA_OPEQ)) {
-      lua_pushinteger(L, i);
+      lua_pushinteger(L, (lua_Integer)i);
       return 2;
     }
     lua_pop(L, 1);
@@ -207,16 +222,17 @@ static int list_find(lua_State *L) {
 }
 
 static int list_find_if(lua_State *L) {
-  lua_Integer i, len;
+  lua_Integer len;
+  lua_Unsigned i;
   lua_settop(L, 3);
   check_table(L, 1);
   check_callable(L, 2);
   len = luaL_len(L, 1);
-  for (i = start_index(L, 3, len); i <= len; i++) {
+  for (i = start_index(L, 3, len); len >= 0 && i <= (lua_Unsigned)len; i++) {
     call_with_item(L, i);
     if (lua_toboolean(L, -1)) {
-      lua_geti(L, 1, i);
-      lua_pushinteger(L, i);
+      lua_geti(L, 1, (lua_Integer)i);
+      lua_pushinteger(L, (lua_Integer)i);
       return 2;
     }
     lua_pop(L, 1);
@@ -262,26 +278,26 @@ static int list_iter(lua_State *L) {
 }
 
 static int list_map(lua_State *L) {
-  lua_Integer i, len;
+  lua_Unsigned i, count;
   lua_settop(L, 2);
   check_table(L, 1);
   check_callable(L, 2);
-  len = luaL_len(L, 1);
+  count = item_count(luaL_len(L, 1));
   lua_newtable(L);
   lua_rawgetp(L, LUA_REGISTRYINDEX, &weavon_list_key);
   set_checked_metatable(L);
-  for (i = 1; i <= len; i++) {
+  for (i = 1; i <= count; i++) {
     call_with_item(L, i);
-    lua_seti(L, 3, i);
+    lua_seti(L, 3, (lua_Integer)i);
   }
   return 1;
 }
 
 static int list_tostring(lua_State *L) {
-  lua_Integer i, len;
+  lua_Unsigned i, count;
   luaL_Buffer text;
   lua_settop(L, 1);
-  len = luaL_len(L, 1);
+  count = item_count(luaL_len(L, 1));
   luaL_buffinit(L, &text);
   if (luaL_getmetafield(L, 1, "__name") != LUA_TNIL) {
     luaL_tolstring(L, -1, NULL);
@@ -290,12 +306,12 @@ static int list_tostring(lua_State *L) {
     luaL_addchar(&text, ' ');
   }
   luaL_addchar(&text, '{');
-  for (i = 1; i <= len; i++) {
+  for (i = 1; i <= count; i++) {
     WEAVON_POLL(L);
     if (i > 1) {
       luaL_addstring(&text, ", ");
     }
-    lua_geti(L, 1, i);
+    lua_geti(L, 1, (lua_Integer)i);
     luaL_tolstring(L, -1, NULL);
     lua_remove(L, -2);
     luaL_addvalue(&text);
