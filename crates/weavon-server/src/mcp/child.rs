@@ -223,6 +223,43 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_child_reads_no_file_in_a_folder_that_replaced_the_root_of_the_server() {
+        let dir = crate::mcp::temp_root("child-root");
+        for (folder, text) in [("above", "Inside."), ("other", "Outside.")] {
+            std::fs::create_dir_all(dir.join(folder).join("root")).unwrap();
+            std::fs::write(dir.join(folder).join("root/a.md"), text).unwrap();
+        }
+        let above = dir.join("above");
+        let server = McpServer::new(McpConfig {
+            root: Some(above.join("root")),
+            ..McpConfig::default()
+        })
+        .unwrap();
+        let read = || {
+            let settings = ChildJob::settings(&server.config, server.root.as_deref());
+            let mut job = ChildJob::new(&settings, crate::mcp::scan_injection).unwrap();
+            let params = r#"{"name":"read","arguments":{"path":"a.md"}}"#;
+            let head = ChildJob::job_head(Duration::from_secs(30), ProtocolVersion::LATEST, params);
+            let reply = job.run(&[head, params.into()].concat());
+            ChildJob::reply([reply.payload, reply.body].concat())
+                .unwrap()
+                .unwrap()
+        };
+        assert!(read().contains("Inside."));
+        std::fs::rename(&above, dir.join("kept")).unwrap();
+        std::os::unix::fs::symlink("other", &above).unwrap();
+        let through_link = read();
+        std::fs::remove_file(&above).unwrap();
+        std::fs::rename(dir.join("other"), &above).unwrap();
+        for text in [through_link, read()] {
+            assert!(!text.contains("Outside."), "{text}");
+            assert!(text.contains("E_IO"), "{text}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_failed_child_does_not_send_its_standard_error_to_the_caller() {
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("weavon-mcp-stderr-{}", std::process::id()));

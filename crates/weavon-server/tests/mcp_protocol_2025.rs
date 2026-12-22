@@ -858,3 +858,58 @@ fn a_resource_read_during_a_link_swap_gives_no_text_outside_the_root() {
     assert!(count("Inside.") > 0);
     assert_eq!(count(SECRET), 0);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_folder_that_replaces_a_folder_above_the_root_between_two_calls_gives_no_access() {
+    let work = Workspace::new("replaced");
+    let above = work.dir.join("above");
+    let other = work.dir.join("other");
+    let kept = work.dir.join("kept");
+    let root = above.join("root");
+    for (folder, text) in [(&above, "Inside."), (&other, SECRET)] {
+        std::fs::create_dir_all(folder.join("root")).unwrap();
+        std::fs::write(folder.join("root/a.md"), format!("{text}\n")).unwrap();
+    }
+    std::fs::write(other.join("root/hidden.md"), SECRET).unwrap();
+    let server = McpServer::new(McpConfig {
+        root: Some(root),
+        allow_write: true,
+        ..McpConfig::default()
+    })
+    .unwrap();
+    let init = request("initialize", json!({"protocolVersion": LATEST}));
+    let requests = [
+        init,
+        request("resources/read", json!({"uri": "weavon://doc/a.md"})),
+        call("read", json!({"path": "a.md"})),
+        call("find", json!({"path": ".", "query": "OUTSIDE"})),
+        call("edit", json!({"path": "a.md", "old": SECRET, "new": "x"})),
+        call("read", json!({"input": "Inline."})),
+    ];
+    let input: String = requests.iter().map(|m| format!("{m}\n")).collect();
+    let replies = || {
+        let mut output = Vec::new();
+        serve_stream(&server, &mut input.as_bytes(), &mut output).unwrap();
+        String::from_utf8(output).unwrap()
+    };
+    assert!(replies().contains("Inside."));
+    let check = |change: &str| {
+        let text = replies();
+        assert!(!text.contains(SECRET), "{change}: {text}");
+        assert!(!text.contains("hidden"), "{change}: {text}");
+        assert!(text.contains("Inline."), "{change}: {text}");
+        let names = std::fs::read_dir(other.join("root")).map(Iterator::count);
+        assert_eq!(names.unwrap(), 2, "{change}");
+    };
+    std::fs::rename(&above, &kept).unwrap();
+    std::os::unix::fs::symlink("other", &above).unwrap();
+    check("link");
+    std::fs::remove_file(&above).unwrap();
+    std::fs::rename(&other, &above).unwrap();
+    std::os::unix::fs::symlink("above", &other).unwrap();
+    check("folder");
+    std::fs::rename(&above, work.dir.join("moved")).unwrap();
+    std::fs::rename(&kept, &above).unwrap();
+    assert!(replies().contains("Inside."));
+}
