@@ -1443,13 +1443,13 @@ class CargoSemverChecksTests(GateTestCase):
         self.assertEqual(run.call_count, 2)
         return result, run.call_args_list[1].args[0]
 
-    def test_one_run_checks_the_four_crates_against_their_release(self) -> None:
+    def test_one_run_checks_each_crate_against_its_release(self) -> None:
         result, argv = self._run(0)
         self.assertPasses(result)
         self.assertEqual(argv[:3], ["cargo", "semver-checks", "check-release"])
         packages = [argv[i + 1] for i, arg in enumerate(argv) if arg == "--package"]
-        self.assertEqual(packages, ["weavon", "weavon-ast", "weavon-core", "weavon-c"])
-        self.assertEqual(argv[argv.index("--baseline-version") + 1], "0.3.1")
+        self.assertEqual(packages, ["weavon", "weavon-ast", "weavon-ast-core", "weavon-core", "weavon-templates", "weavon-c"])
+        self.assertEqual(argv[argv.index("--baseline-version") + 1], "0.3.2")
         self.assertEqual(argv[argv.index("--release-type") + 1], "minor")
 
     def test_baseline_is_a_published_release_of_the_current_release_line(self) -> None:
@@ -1482,6 +1482,28 @@ class CargoSemverChecksTests(GateTestCase):
                     self.assertIn("did not run", self.assertFails(gate.evaluate(self.CHECK, ctx)))
         with mock.patch.object(shutil, "which", return_value=None), mock.patch.dict(gate.os.environ, {"CI": "true"}):
             self.assertFails(gate.evaluate(self.CHECK, gate.GateContext(root=gate.ROOT, profile="local")))
+
+
+class ApiBreaksTests(GateTestCase):
+    def _run(self, *exit_codes: int) -> tuple[gate.Result, list[list[str]]]:
+        with mock.patch.object(gate, "run_cmd", side_effect=[(code, "") for code in exit_codes]) as run:
+            result = gate.evaluate(gate.CHECKS_BY_NAME["api-breaks"], gate.GateContext(root=gate.ROOT, profile="semver"))
+        self.assertEqual(run.call_count, len(exit_codes))
+        return result, [call.args[0] for call in run.call_args_list]
+
+    def test_the_comparison_and_the_downstream_crate_use_the_baseline(self) -> None:
+        result, (compare, consumer) = self._run(0, 0)
+        self.assertPasses(result)
+        self.assertEqual(compare[2:], ["tools/same_behaviour/part_api.py", "--baseline", gate.SEMVER_BASELINE, *gate.SEMVER_CRATES])
+        self.assertTrue((gate.ROOT / f"crates/weavon/tests/{consumer[-1]}.rs").is_file())
+        approvals = tomllib.loads((gate.ROOT / "spec/api-breaks.toml").read_text(encoding="utf-8"))
+        self.assertEqual(approvals["baseline"], gate.SEMVER_BASELINE)
+
+    @planted_fault("api-breaks")
+    def test_a_break_an_unfinished_run_and_a_downstream_error_fail(self) -> None:
+        self.assertIn("does not approve", self.assertFails(self._run(1)[0]))
+        self.assertIn("did not complete (exit 2)", self.assertFails(self._run(2)[0]))
+        self.assertIn("does not compile", self.assertFails(self._run(0, 101)[0]))
 
 
 class SiteAssetsAndSizeLedgerTests(GateTestCase):

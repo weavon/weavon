@@ -34,6 +34,8 @@ At the end the kit prints the space that each folder uses. Run `scripts/same-beh
 | `size` | The sum of the section sizes that `tools/measure/size_ledger.py` reads from the headers of the `dist` program. The size of the file is not enough, because the segments are padded to the page size. A growth above `TOLERANCE_BYTES` in `part_size.py` is a difference. A smaller program is not. When the ledger gives no section, the part uses the `stripped_bytes` of the ledger. | `dist` |
 | `speed` | The verdict of `tools/bench/run.py` after 2 warm-up rounds and 10 paired rounds. A `slower`, `lost-support` or `error` verdict is a difference. An `inconclusive` verdict is not. | `dist` |
 
+The gate check `api-breaks` also uses the `api` part. It compares the published crates with their last release. It refuses each breaking change that `spec/api-breaks.toml` does not approve. `api_breaks.py` has the rules.
+
 `--crates` limits `tests` and `api`. A `tests` run without `--crates` is a full workspace run, so take the full-run lock first.
 
 ## Native cases

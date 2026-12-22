@@ -1,0 +1,7 @@
+# docs/CONTRIBUTING.md has the rules of this file.
+baseline = "0.3.2"
+release = "0.4.0"
+
+# [[break]]
+# change = "CRATE: changed PATH [DIGEST]"
+# reason = "Why the release needs the change."

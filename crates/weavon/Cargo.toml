@@ -57,6 +57,7 @@ weavon-buildutil.workspace = true
 
 [dev-dependencies]
 serde_json = { workspace = true }
+weavon-templates = { workspace = true }
 
 [features]
 default = ["all-formats"]

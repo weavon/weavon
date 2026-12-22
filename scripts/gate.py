@@ -142,8 +142,8 @@ PINNED_TOOLS = {"cargo-deny": "0.22.1", "cargo-audit": "0.23.0", "cargo-semver-c
 PLUGIN_PACKS = "plugins/packs/Cargo.toml"
 # The Asciidoctor gem that ci.yml installs for the asciidoc-grid check.
 ASCIIDOCTOR_VERSION = "2.0.26"
-SEMVER_BASELINE = "0.3.1"
-SEMVER_CRATES = ("weavon", "weavon-ast", "weavon-core", "weavon-c")
+SEMVER_BASELINE = "0.3.2"
+SEMVER_CRATES = ("weavon", "weavon-ast", "weavon-ast-core", "weavon-core", "weavon-templates", "weavon-c")
 SEMVER_CHECKS = [
     "cargo",
     "semver-checks",
@@ -155,6 +155,7 @@ SEMVER_CHECKS = [
     "minor",
 ]
 SEMVER_BREAKING_EXIT = 100
+SEMVER_CONSUMER = "model_v032_api"
 
 PY_VERSION_RE = re.compile(r'^__version__\s*=\s*"([^"]+)"', re.MULTILINE)
 RELEASE_MANIFESTS = {
@@ -739,6 +740,19 @@ def check_cargo_semver_checks(ctx: GateContext) -> Result:
     if code == SEMVER_BREAKING_EXIT:
         return failed(f"cargo semver-checks found breaking API changes in {crates} against their {SEMVER_BASELINE} release")
     return failed(f"cargo semver-checks did not complete (exit {code}); its output names the build, rustdoc or crates.io error")
+
+
+def check_api_breaks(ctx: GateContext) -> Result:
+    argv = [PYTHON, "-B", "tools/same_behaviour/part_api.py", "--baseline", SEMVER_BASELINE, *SEMVER_CRATES]
+    code, _ = run_cmd(argv, ctx)
+    if code == 1:
+        return failed(f"the public API has a breaking change since {SEMVER_BASELINE} that spec/api-breaks.toml does not approve")
+    if code != 0:
+        return failed(f"tools/same_behaviour/part_api.py did not complete (exit {code})")
+    code, _ = run_cmd(["cargo", "check", "--package", "weavon", "--test", SEMVER_CONSUMER], ctx)
+    if code != 0:
+        return failed(f"a crate written against the {SEMVER_BASELINE} API does not compile (crates/weavon/tests/{SEMVER_CONSUMER}.rs)")
+    return PASSED
 
 
 def check_release_manifests(ctx: GateContext) -> Result:
@@ -2476,6 +2490,7 @@ CHECKS: list[Check] = [
     Check("cargo-deny", check_cargo_deny, ("local", "ci", "release", "publish", "security", "measure"), "Dependency advisories, licences, bans, and sources"),
     Check("cargo-audit", check_cargo_audit, ("local", "ci", "release", "publish", "security", "measure"), "RustSec advisory audit"),
     Check("cargo-semver-checks", check_cargo_semver_checks, ("local", "release", "publish", "semver"), f"No breaking API change in {', '.join(SEMVER_CRATES)} against their {SEMVER_BASELINE} release"),
+    Check("api-breaks", check_api_breaks, ("local", "release", "publish", "semver"), f"No breaking API change since {SEMVER_BASELINE} that spec/api-breaks.toml does not approve"),
     Check("repo-hygiene", cmd_check([PYTHON, "-B", "tools/check_repo_hygiene.py"]), ("local", "quick", "ci", "platform", "release", "publish", "measure", "precheck"), "Ratcheted repository hygiene: stale Pandoc versions, old names, local paths"),
     Check("adr-records", cmd_check([PYTHON, "-B", "tools/check_adrs.py"]), ("local", "quick", "ci", "platform", "release", "publish", "measure", "precheck"), "docs/adr/ index, record status and required record sections"),
     Check("adr-crates", cmd_check([PYTHON, "-B", "tools/adr/check_crates.py"]), ("local", "quick", "ci", "platform", "release", "publish", "measure", "precheck"), "Crate rows, layers and plane arrows of docs/adr/0006 and 0005 match cargo metadata"),
