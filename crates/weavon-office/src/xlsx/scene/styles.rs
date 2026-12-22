@@ -534,6 +534,10 @@ impl Styles {
         b.run_format(run)
     }
 
+    pub(super) fn color(&self, element: &XmlElement) -> ColorRef {
+        self.colors.read(element)
+    }
+
     /// The colour of a header code, `RRGGBB` or a theme colour with its tint
     /// such as `04-025`.
     pub(super) fn header_color(&self, code: &str) -> Option<ColorRef> {

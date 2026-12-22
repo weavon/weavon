@@ -16,9 +16,9 @@ use weavon_core::{CompatMode, Context, Reader, ReaderOptions};
 use weavon_scene::tree::{NodeRef, PandocCell};
 use weavon_scene::{
     Attach, Baseline, Border, BorderStyle, CellHAlign, CellPos, CellRange, CellRotation, CellText,
-    CellVAlign, CellValue, ColIx, Color, ColorRef, ColumnWidth, FieldKind, Fill, GridIndex, Length,
-    Orientation, RowHeight, RowIx, RunKind, SceneDoc, SheetCell, SheetScaling, SheetSection,
-    SheetStyle, SignedLength, Span, StoryId, Strike,
+    CellVAlign, CellValue, ColIx, Color, ColorRef, ColumnWidth, FieldKind, Fill, Fraction,
+    GridIndex, Length, Orientation, RowHeight, RowIx, RunKind, SceneDoc, SheetCell, SheetScaling,
+    SheetSection, SheetStyle, SignedLength, Span, StoryId, Strike,
 };
 
 const S: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
@@ -487,6 +487,122 @@ fn cells_have_their_value_type_and_their_rich_text() {
     assert!(second.bold);
     assert_eq!(second.baseline, Baseline::Super);
     assert_eq!(second.size.get(), Length::points(8));
+}
+
+fn with_rules(rules: &str) -> Arc<SceneDoc> {
+    let sheet = format!(
+        r#"<sheetData><row r="1"><c r="A1"><v>10</v></c><c r="B1"><v>20</v></c><c r="C1"><v>30</v></c><c r="D1" t="str"><v>Overdue</v></c><c r="E1"/></row></sheetData>{rules}"#
+    );
+    let sheets = [sheet.as_str()];
+    let book = Book {
+        styles: STYLES,
+        sheets: &sheets,
+        ..Book::default()
+    };
+    book.read().1
+}
+
+/// The letters of the cells that one rule with the first format changes.
+fn hits(rule: &str) -> String {
+    let scene = with_rules(&format!(
+        r#"<conditionalFormatting sqref="A1:E1"><cfRule dxfId="0" priority="1" {rule}</cfRule></conditionalFormatting>"#
+    ));
+    ('A'..='E')
+        .filter(|letter| final_style(&scene, cell(&scene, *letter, 1)).fill == solid(0xFFC7CE))
+        .collect()
+}
+
+#[test]
+fn a_rule_with_fixed_values_changes_the_cells_that_match() {
+    for (rule, letters) in [
+        (
+            r#"type="cellIs" operator="greaterThan"><formula>10</formula>"#,
+            "BCD",
+        ),
+        (
+            r#"type="cellIs" operator="between"><formula>25</formula><formula>$A$1</formula>"#,
+            "AB",
+        ),
+        (
+            r#"type="cellIs" operator="equal"><formula>"overdue"</formula>"#,
+            "D",
+        ),
+        (
+            r#"type="cellIs" operator="equal"><formula>A1</formula>"#,
+            "",
+        ),
+        (r#"type="containsText" text="DUE">"#, "D"),
+        (r#"type="beginsWith" text="2">"#, "B"),
+        (r#"type="containsBlanks">"#, "E"),
+        (r#"type="top10" rank="2">"#, "BC"),
+        (r#"type="top10" rank="1" bottom="1">"#, "A"),
+        (r#"type="aboveAverage" aboveAverage="0">"#, "A"),
+        (r#"type="uniqueValues">"#, "ABCD"),
+        (r#"type="duplicateValues">"#, ""),
+        (r#"type="expression"><formula>TRUE</formula>"#, ""),
+    ] {
+        assert_eq!(hits(rule), letters, "{rule}");
+    }
+}
+
+#[test]
+fn the_first_rule_gives_each_property() {
+    let scene = with_rules(
+        r#"<conditionalFormatting sqref="A1:C1"><cfRule type="cellIs" dxfId="1" priority="2" operator="greaterThan"><formula>0</formula></cfRule>
+<cfRule type="cellIs" dxfId="0" priority="1" operator="greaterThan"><formula>15</formula></cfRule></conditionalFormatting>
+<conditionalFormatting sqref="C1"><cfRule type="cellIs" stopIfTrue="1" priority="0" operator="equal"><formula>30</formula></cfRule></conditionalFormatting>"#,
+    );
+    let fill = |letter| final_style(&scene, cell(&scene, letter, 1)).fill.clone();
+    assert_eq!(fill('A'), solid(0x00FF00));
+    assert_eq!(fill('B'), solid(0xFFC7CE));
+    assert_eq!(fill('C'), None);
+    assert_eq!(plain(cell(&scene, 'B', 1)), "20.00");
+    assert_eq!(plain(cell(&scene, 'C', 1)), "30");
+    let font = scene.run_format(final_style(&scene, cell(&scene, 'B', 1)).font);
+    assert!(font.bold);
+    assert_eq!(font.color, rgb(0x9C0006));
+}
+
+#[test]
+fn scales_bars_and_icons_follow_the_values() {
+    let scene = with_rules(
+        r#"<conditionalFormatting sqref="A1:E1"><cfRule type="colorScale" priority="1"><colorScale><cfvo type="min"/><cfvo type="max"/><color rgb="FF000000"/><color rgb="FFFFFFFF"/></colorScale></cfRule>
+<cfRule type="dataBar" priority="2"><dataBar showValue="0"><cfvo type="min"/><cfvo type="max"/><color rgb="FF638EC6"/></dataBar></cfRule>
+<cfRule type="iconSet" priority="3"><iconSet iconSet="3Arrows"><cfvo type="percent" val="0"/><cfvo type="percent" val="33"/><cfvo type="percent" val="67"/></iconSet></cfRule></conditionalFormatting>"#,
+    );
+    let mut got = Vec::new();
+    for letter in ['A', 'B', 'C'] {
+        let cell = cell(&scene, letter, 1);
+        let format = cell.conditional.as_ref().unwrap();
+        let (bar, icon) = (format.bar.unwrap(), format.icon.clone().unwrap());
+        assert!(format.hide_text);
+        assert_eq!(icon.set.as_str(), "3Arrows");
+        got.push((final_style(&scene, cell).fill.clone(), bar.end, icon.index));
+    }
+    let end = |n| Fraction::new(n).unwrap();
+    assert_eq!(
+        got,
+        [
+            (solid(0x000000), end(10_000), 0),
+            (solid(0x808080), end(50_000), 1),
+            (solid(0xFFFFFF), end(90_000), 2),
+        ]
+    );
+    assert_eq!(cell(&scene, 'D', 1).conditional, None);
+}
+
+#[test]
+fn a_fill_of_a_stronger_rule_covers_a_colour_scale() {
+    let fills = |scale: u32, format: u32| {
+        let scene = with_rules(&format!(
+            r#"<conditionalFormatting sqref="A1:C1"><cfRule type="colorScale" priority="{scale}"><colorScale><cfvo type="min"/><cfvo type="max"/><color rgb="FF000000"/><color rgb="FFFFFFFF"/></colorScale></cfRule>
+<cfRule type="cellIs" dxfId="0" priority="{format}" operator="equal"><formula>30</formula></cfRule></conditionalFormatting>"#
+        ));
+        let cell = cell(&scene, 'C', 1);
+        final_style(&scene, cell).fill.clone()
+    };
+    assert_eq!(fills(2, 1), solid(0xFFC7CE));
+    assert_eq!(fills(1, 2), solid(0xFFFFFF));
 }
 
 const MERGED: &str = r#"<sheetData><row r="3"><c r="B3" t="str"><v>Wide</v></c><c r="C3"/><c r="D3" t="str"><v>Side</v></c></row>

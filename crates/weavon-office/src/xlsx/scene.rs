@@ -15,6 +15,7 @@ use styles::{Change, Styles};
 
 mod number;
 mod page;
+mod rules;
 mod styles;
 
 type Result<T> = std::result::Result<T, SceneError>;
@@ -55,15 +56,25 @@ pub(super) struct SceneFill {
 const LAST_ROW: u32 = 1_048_575;
 const LAST_COL: u32 = 16_383;
 
+/// The work of the conditional formats of a workbook, as cells and as bytes
+/// of their text.
+const MAX_TESTS: usize = 1 << 28;
+
 struct Budget {
     left: u64,
     max: u64,
+    tests: usize,
 }
 
 impl Budget {
     fn take(&mut self, count: usize, size: usize) -> Result<()> {
         let bytes = (count as u64).saturating_mul(size as u64);
         self.left = self.left.checked_sub(bytes).ok_or(self.used_up())?;
+        Ok(())
+    }
+
+    fn test(&mut self, count: usize) -> Result<()> {
+        self.tests = self.tests.checked_sub(count).ok_or(self.used_up())?;
         Ok(())
     }
 
@@ -84,11 +95,21 @@ struct DefinedName {
 /// cell.
 type Runs = Vec<(weavon_ast::Text, Option<RunFormatId>)>;
 
+/// A cell before the conditional formats.
 struct Source {
     pos: CellPos,
     value: CellValue,
     runs: Runs,
     style: usize,
+}
+
+impl Source {
+    fn text(&self) -> String {
+        match self.value {
+            CellValue::Number { value } => number::number(None, value, false).text,
+            _ => self.runs.iter().map(|(text, _)| text.as_str()).collect(),
+        }
+    }
 }
 
 impl SceneFill {
@@ -98,6 +119,7 @@ impl SceneFill {
         let mut budget = Budget {
             left: max_bytes,
             max: max_bytes,
+            tests: MAX_TESTS,
         };
         let styles = Styles::new(&mut b, &mut budget, parts.styles, parts.theme, ns)?;
         b.defaults(ParaFormat::default(), styles.base_font().clone())?;
@@ -251,10 +273,11 @@ impl SceneFill {
                 }
             }
         }
+        let changes = rules::changes(root, &self.ns, &sources, &self.styles, &mut self.budget)?;
         self.budget.take(sources.len(), size_of::<SheetCell>())?;
         let mut cells = Vec::with_capacity(sources.len());
-        for source in sources {
-            cells.push(self.cell(source, None)?);
+        for (source, change) in sources.into_iter().zip(changes) {
+            cells.push(self.cell(source, change)?);
         }
         let mut merges = Vec::new();
         for merge in items(Some(root), &self.ns, "mergeCells", "mergeCell") {
