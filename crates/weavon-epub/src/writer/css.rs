@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use weavon_core::{Context, LogMessage};
 
 use super::resources::{Resources, fetch, font_file};
@@ -31,20 +33,19 @@ impl Sheet<'_> {
     fn rewrite(&mut self, css: &str, source: &str, depth: usize) -> Result<String> {
         let mut out = String::with_capacity(css.len());
         let mut rest = css;
-        while let Some(at) = rest.find(['/', '"', '\'', '@', 'u', 'U']) {
+        while let Some(at) = rest.find(['/', '\\', '"', '\'', '@', 'u', 'U']) {
             let (before, tail) = rest.split_at(at);
             out.push_str(before);
             let after_name = out.ends_with(|c: char| c.is_alphanumeric() || c == '-' || c == '_');
             if !after_name && let Some((url, end)) = url_function(tail) {
-                let url = self.url(url, source)?;
-                if url.is_empty() {
-                    out.push_str("none");
-                } else {
-                    weavon_data::push3(&mut out, "url(\"", &url, "\")");
+                match self.url(&unescape(url), source)? {
+                    None => out.push_str(tail.strip_suffix(end).unwrap_or(tail)),
+                    Some(url) if url.is_empty() => out.push_str("none"),
+                    Some(url) => weavon_data::push3(&mut out, "url(\"", &url, "\")"),
                 }
                 rest = end;
             } else if let Some((url, media, end)) = import(tail) {
-                self.import(url, media, source, depth, &mut out)?;
+                self.import(&unescape(url), media, source, depth, &mut out)?;
                 rest = end;
             } else {
                 let length = skip_length(tail);
@@ -57,18 +58,21 @@ impl Sheet<'_> {
         Ok(out)
     }
 
-    fn url(&mut self, url: &str, source: &str) -> Result<String> {
+    /// Returns `None` when the `url()` names no file, and an empty path when
+    /// the file is missing.
+    fn url(&mut self, url: &str, source: &str) -> Result<Option<String>> {
         let font = url.strip_prefix("../fonts/").map(path::decode);
         if let Some(name) = font
             && self.fonts.iter().any(|font| path::basename(font) == name)
         {
-            return Ok(weavon_data::concat2("../fonts/", &font_file(&name)));
+            return Ok(Some(weavon_data::concat2("../fonts/", &font_file(&name))));
         }
         if url.starts_with('#') || url.starts_with("data:") {
-            return Ok(url.to_owned());
+            return Ok(None);
         }
         self.resources
             .package(&relative_to(source, url), self.context)
+            .map(Some)
     }
 
     fn import(
@@ -116,10 +120,10 @@ fn url_function(text: &str) -> Option<(&str, &str)> {
     if !start.eq_ignore_ascii_case("url(") {
         return None;
     }
-    let (url, end) = text.get(4..)?.split_once(')')?;
-    match quoted(text.get(4..)?.trim_start()) {
+    let argument = text.get(4..)?.trim_start();
+    match quoted(argument) {
         Some((url, end)) => Some((url, end.trim_start().strip_prefix(')')?)),
-        None => Some((url.trim(), end)),
+        None => split_at_unescaped(argument, ')').map(|(url, end)| (url.trim_end(), end)),
     }
 }
 
@@ -135,7 +139,46 @@ fn import(text: &str) -> Option<(&str, &str, &str)> {
 
 fn quoted(text: &str) -> Option<(&str, &str)> {
     let quote = text.chars().next().filter(|c| matches!(c, '"' | '\''))?;
-    text.get(1..)?.split_once(quote)
+    split_at_unescaped(text.get(1..)?, quote)
+}
+
+fn split_at_unescaped(text: &str, end: char) -> Option<(&str, &str)> {
+    let mut chars = text.char_indices();
+    while let Some((at, c)) = chars.next() {
+        if c == '\\' {
+            chars.next();
+        } else if c == end {
+            return Some((text.get(..at)?, chars.as_str()));
+        }
+    }
+    None
+}
+
+/// CSS Syntax Module Level 3, section 4.3.7, defines the escapes.
+fn unescape(text: &str) -> Cow<'_, str> {
+    let Some((before, mut rest)) = text.split_once('\\') else {
+        return Cow::Borrowed(text);
+    };
+    let mut out = before.to_owned();
+    loop {
+        let digits = rest.bytes().take(6).take_while(u8::is_ascii_hexdigit);
+        let (number, after) = rest.split_at(digits.count());
+        let mut chars = after.chars();
+        if let Ok(number) = u32::from_str_radix(number, 16) {
+            let c = char::from_u32(number).filter(|c| *c != '\0');
+            out.push(c.unwrap_or(char::REPLACEMENT_CHARACTER));
+            rest = after.strip_prefix(char::is_whitespace).unwrap_or(after);
+        } else {
+            out.extend(chars.next().filter(|c| *c != '\n'));
+            rest = chars.as_str();
+        }
+        let Some((before, next)) = rest.split_once('\\') else {
+            out.push_str(rest);
+            return Cow::Owned(out);
+        };
+        out.push_str(before);
+        rest = next;
+    }
 }
 
 fn skip_length(text: &str) -> usize {
@@ -144,7 +187,11 @@ fn skip_length(text: &str) -> usize {
     } else if let Some((_, rest)) = quoted(text) {
         rest
     } else {
-        text.get(1..).unwrap_or_default()
+        let mut chars = text.chars();
+        if chars.next() == Some('\\') {
+            chars.next();
+        }
+        chars.as_str()
     };
     text.len() - rest.len()
 }

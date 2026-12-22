@@ -20,6 +20,7 @@ impl Source {
         for (name, bytes) in [
             ("pic.png", &b"\x89PNG\r\n\x1a\n"[..]),
             ("my (1).png", b"\x89PNG\r\n\x1a\n"),
+            ("\u{fffd}.png", b"\x89PNG\r\n\x1a\n"),
             ("film.mp4", b"\0\0\0\x18ftypmp42"),
             ("scan.bmp", b"BM"),
             ("face.ttf", b"\0\x01\0\0"),
@@ -36,7 +37,8 @@ impl Source {
 i { content: 'a\'b\\'; background: url(my\ \(1\).png) }
 .a\"b { background: url('my \28 1\29.png') }
 u { mask: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>') }
-s { mask: url( #a ) }"#,
+s { mask: url( #a ) }
+q { background: url(\0 .png) }"#,
             ),
         ] {
             host.files.insert(name.into(), bytes.to_vec());
@@ -289,7 +291,8 @@ fn a_stylesheet_keeps_its_strings() {
 i { content: 'a\'b\\'; background: url("../media/file1.png") }
 .a\"b { background: url("../media/file1.png") }
 u { mask: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>') }
-s { mask: url( #a ) }"#
+s { mask: url( #a ) }
+q { background: url("../media/file2.png") }"#
     );
     assert!(source.warnings().is_empty());
 }
