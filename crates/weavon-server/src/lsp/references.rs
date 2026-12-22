@@ -70,8 +70,8 @@ pub(super) fn outline(text: &str, format: Option<FormatId>) -> Vec<Heading> {
             }
         }
         let first = trimmed.bytes().next().unwrap_or_default();
-        let run = trimmed.bytes().take_while(|byte| *byte == first).count();
-        let rest = trimmed.at(run..);
+        let rest = trimmed.trim_start_matches(char::from(first));
+        let run = trimmed.len() - rest.len();
         let indent = line.len() - line.trim_start().len();
         let mut found = None;
         if first == marker {
