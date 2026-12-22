@@ -10,5 +10,6 @@
 
 ### Fixed
 
-- `weavon mcp --root DIR` refuses a symbolic link that takes the place of a file during a read. On Linux and macOS, it also refuses a symbolic link that takes the place of a folder.
+- `weavon mcp --root DIR` refuses a symbolic link that takes the place of a file during a read. On Linux and macOS, it also refuses a symbolic link or a different folder that takes the place of a folder during a call of `find`, `read` or `edit`.
+- On Linux and macOS, the tool `edit` makes its temporary file, its undo copy and its lock in the folder that it opened at the start of the edit. When that folder is no longer at its path, `edit` refuses the edit.
 - On Linux and macOS, `weavon mcp --root DIR` gives access only to the folder that was the root when the server started. When a different folder takes its place, or the place of a folder above it, the tools refuse each file path until the first folder is back in its place or you start the server again. The server also refuses to start when `DIR` is not a folder.

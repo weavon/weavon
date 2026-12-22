@@ -287,18 +287,13 @@ impl McpServer {
         let Some(root) = &config.root else {
             return Ok(Self::with_root(config, None, scan));
         };
-        let root = std::fs::canonicalize(root)?;
-        let pinned = PinnedRoot::new(&root)?;
-        let root = root.to_string_lossy().into_owned();
-        Ok(Self::with_root(config, Some((root, pinned)), scan))
+        let root = PinnedRoot::new(root)?;
+        Ok(Self::with_root(config, Some(root), scan))
     }
 
-    fn with_root(
-        config: McpConfig,
-        root: Option<(String, PinnedRoot)>,
-        scan: InjectionScan,
-    ) -> Self {
-        let (root, pinned_root) = root.unzip();
+    fn with_root(config: McpConfig, pinned_root: Option<PinnedRoot>, scan: InjectionScan) -> Self {
+        let root = pinned_root.as_ref();
+        let root = root.map(|root| root.path().to_string_lossy().into_owned());
         McpServer {
             config,
             root,

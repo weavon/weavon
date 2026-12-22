@@ -1,5 +1,5 @@
 use std::io;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
@@ -113,36 +113,36 @@ const RESULT_HEAD: usize = 2 * size_of::<u64>();
 impl ChildJob {
     pub(crate) fn new(settings: &[u8], scan: super::InjectionScan) -> io::Result<Self> {
         let mut settings = Decoder(settings);
-        let root = if settings.flag()? {
-            let root = settings.str()?.to_owned();
-            let path = settings.str()?.into();
+        let root = if flag(&mut settings)? {
+            let path = PathBuf::from(settings.str()?);
             let identity = [settings.u64()?, settings.u64()?];
-            Some((root, PinnedRoot::from_parts(path, identity)))
+            Some(pinned_root(path, identity)?)
         } else {
             None
         };
         let config = McpConfig {
-            root: root.as_ref().map(|(root, _)| root.into()),
-            allow_write: settings.flag()?,
-            allow_network: settings.flag()?,
+            root: root.as_ref().map(|root| root.path().to_path_buf()),
+            allow_write: flag(&mut settings)?,
+            allow_network: flag(&mut settings)?,
             token: None,
             timeout: Duration::from_millis(settings.u64()?),
             max_input: settings.u64()?,
             max_memory: None,
             isolation: Isolation::InProcess,
         };
+        if !settings.0.is_empty() {
+            return Err(io::Error::other("the settings have too many bytes"));
+        }
         Ok(Self(McpServer::with_root(config, root, scan)))
     }
 
     fn settings(server: &McpServer) -> Vec<u8> {
         let config = &server.config;
-        let root = server.root.as_deref().zip(server.pinned_root.as_ref());
         let mut settings = Encoder::default();
-        settings.flag(root.is_some());
-        if let Some((root, pinned)) = root {
-            settings.str(root);
-            settings.str(&pinned.path().to_string_lossy());
-            for number in pinned.identity() {
+        settings.flag(server.pinned_root.is_some());
+        if let Some(root) = &server.pinned_root {
+            settings.str(&root.path().to_string_lossy());
+            for number in root.identity() {
                 settings.u64(number);
             }
         }
@@ -175,6 +175,25 @@ impl ChildJob {
             .map(Ok)
             .map_err(|_| io::Error::other("a reply that is not UTF-8"))
     }
+}
+
+fn flag(settings: &mut Decoder<'_>) -> io::Result<bool> {
+    match settings.u64()? {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(io::Error::other("a flag of the settings is not 0 or 1")),
+    }
+}
+
+fn pinned_root(path: PathBuf, identity: [u64; 2]) -> io::Result<PinnedRoot> {
+    let has_parent_part = path.components().any(|part| part == Component::ParentDir);
+    if !path.is_absolute() || has_parent_part {
+        return Err(io::Error::other("the root is not a canonical path"));
+    }
+    if cfg!(unix) && identity[1] == 0 {
+        return Err(io::Error::other("the root has no identity"));
+    }
+    Ok(PinnedRoot::from_parts(path, identity))
 }
 
 impl crate::worker::Job for ChildJob {
@@ -239,10 +258,9 @@ mod tests {
         let dir = crate::mcp::temp_root("child-settings");
         let root = PinnedRoot::new(&dir).unwrap();
         let path = root.path().to_string_lossy().into_owned();
-        let settings = |flags: [u64; 3], root: &str, path: &str, id: [u64; 2], end: &[u8]| {
+        let settings = |flags: [u64; 3], path: &str, id: [u64; 2], end: &[u8]| {
             let mut settings = Encoder::default();
             settings.u64(flags[0]);
-            settings.str(root);
             settings.str(path);
             for number in [id[0], id[1], flags[1], flags[2], 1000, 1000] {
                 settings.u64(number);
@@ -252,7 +270,7 @@ mod tests {
         };
         let id = root.identity();
         let new = |settings: &[u8]| ChildJob::new(settings, crate::mcp::scan_injection).is_ok();
-        assert!(new(&settings([1, 0, 1], &path, &path, id, b"")));
+        assert!(new(&settings([1, 0, 1], &path, id, b"")));
         let sandbox: Vec<u8> = [0u64, 1, 1, 1000, 1000]
             .iter()
             .flat_map(|n| n.to_le_bytes())
@@ -261,19 +279,15 @@ mod tests {
         let relative = path.trim_start_matches(std::path::is_separator);
         let parent = format!("{path}/..");
         let mut refused = vec![
-            ("root flag", settings([2, 0, 1], &path, &path, id, b"")),
-            ("write flag", settings([1, 2, 1], &path, &path, id, b"")),
-            ("network flag", settings([1, 0, 255], &path, &path, id, b"")),
-            ("last byte", settings([1, 0, 1], &path, &path, id, b"\0")),
-            ("root", settings([1, 0, 1], "/other", &path, id, b"")),
-            (
-                "parent part",
-                settings([1, 0, 1], &parent, &parent, id, b""),
-            ),
+            ("root flag", settings([2, 0, 1], &path, id, b"")),
+            ("write flag", settings([1, 2, 1], &path, id, b"")),
+            ("network flag", settings([1, 0, 255], &path, id, b"")),
+            ("last byte", settings([1, 0, 1], &path, id, b"\0")),
+            ("parent part", settings([1, 0, 1], &parent, id, b"")),
         ];
         if cfg!(unix) {
-            refused.push(("path", settings([1, 0, 1], relative, relative, id, b"")));
-            refused.push(("identity", settings([1, 0, 1], &path, &path, [0; 2], b"")));
+            refused.push(("path", settings([1, 0, 1], relative, id, b"")));
+            refused.push(("identity", settings([1, 0, 1], &path, [0; 2], b"")));
         }
         for (part, settings) in refused {
             assert!(!new(&settings), "{part}");

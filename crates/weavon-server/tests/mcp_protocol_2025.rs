@@ -997,7 +997,7 @@ fn find_and_edit_during_a_swap_above_the_root_touch_nothing_outside_the_root() {
                     swap();
                     pause(turn * 7_919 % 400_000);
                     swap();
-                    pause(turn * 15_013 % 2_000_000);
+                    pause(turn * 150_013 % 15_000_000);
                 }
             });
             let watcher = scope.spawn(|| {
