@@ -968,6 +968,87 @@ fn a_script_cannot_change_the_metatable_of_a_file() {
 }
 
 #[test]
+fn a_list_does_not_replace_a_protected_metatable() {
+    for (table, state) in [
+        ("io.stdout", "io.type(t)"),
+        (
+            "io.open('/srv/in/a.txt')",
+            "io.type(t) .. ' ' .. t:read('l')",
+        ),
+        (
+            "setmetatable({}, { __metatable = 'locked' })",
+            "getmetatable(t)",
+        ),
+        (
+            "setmetatable({}, { __metatable = false })",
+            "tostring(getmetatable(t))",
+        ),
+    ] {
+        let before = run(&format!("local t = {table} return {state}"));
+        for call in [
+            "pandoc.List(t)",
+            "pandoc.List.new(nil, t)",
+            "pandoc.List.new({}, t)",
+        ] {
+            assert_eq!(
+                run(&format!(
+                    "local t = {table} \
+                     local ok, message = pcall(function() return {call} end) \
+                     return tostring(ok) .. ' ' .. tostring(message) .. ' ' .. {state}"
+                )),
+                format!("false sandbox.lua:2: cannot change a protected metatable {before}"),
+                "{call} of {table}"
+            );
+        }
+    }
+    let error = filtered_with(
+        Mode::Restricted,
+        "return pandoc.List(setmetatable({}, { __metatable = 'locked' }))",
+        &mut sandbox_context(),
+        RuntimeLimits::for_mode(Mode::Restricted),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        error.contains("cannot change a protected metatable"),
+        "{error}"
+    );
+    assert_eq!(
+        run("local t = setmetatable({ 1 }, {}) \
+             return tostring(rawequal(pandoc.List(t), t)) .. ' ' .. tostring(t)"),
+        "true List {1}"
+    );
+}
+
+#[test]
+fn an_argument_error_from_a_protected_call_names_the_list_function() {
+    for mode in [Mode::Restricted, Mode::Sandboxed] {
+        for (call, message) in [
+            (
+                "pandoc.List.includes, 123, 1",
+                "bad argument #1 to 'pandoc.List.find' (table expected, got number)",
+            ),
+            (
+                "pandoc.List.map, {}, 1",
+                "bad argument #2 to 'pandoc.List.map' (function expected, got number)",
+            ),
+        ] {
+            assert_eq!(
+                filtered_with(
+                    mode,
+                    &format!("return select(2, pcall({call}))"),
+                    &mut sandbox_context(),
+                    RuntimeLimits::for_mode(mode),
+                )
+                .unwrap(),
+                message,
+                "{mode:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn the_finalizer_of_a_file_writes_the_bytes_of_the_file() {
     let mut context = sandbox_context();
     let result = sandboxed_with(
