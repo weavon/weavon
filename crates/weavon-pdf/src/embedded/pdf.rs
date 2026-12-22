@@ -25,7 +25,8 @@ use weavon_core::{Context, Diagnostic};
 use crate::{PdfResult as Result, pdf_err};
 use weavon_data::fonts::srgb_v2_icc;
 use weavon_font::{
-    CidSystemInfo, FaceData, FontError, GidMap, GlyphId, SubsetFormat, subset, to_unicode_cmap,
+    CidSystemInfo, Direction, FaceData, FontError, GidMap, GlyphId, SubsetFormat, subset,
+    to_unicode_cmap,
 };
 
 use super::DocInfo;
@@ -34,17 +35,18 @@ use super::font::{Face, Fonts};
 use super::image::{Filter, Form, Image, deflate};
 use super::layout::{Action, Outline, Rendered};
 use super::page_import::{ImportedDocument, ImportedPage};
-use super::tags::AnnotRef;
-pub(crate) use weavon_data::push_u64;
+use super::text::{push_num, push_parts};
+use weavon_data::push_u64;
 use weavon_vector::PdfResources;
 
 mod content;
 mod fonts;
 mod metadata;
+mod struct_tree;
 mod syntax;
 mod xobjects;
 
-pub(super) use content::{PAGE_CANVAS, content_stream};
+pub(super) use content::PAGE_CANVAS;
 use content::{push_font_name, subset_content};
 #[cfg(test)]
 use fonts::cid_system_info;
@@ -53,11 +55,9 @@ pub(super) use fonts::{remap_glyphs, unusable_face};
 #[cfg(test)]
 use metadata::xml_escape;
 use metadata::{Real, language_tag, write_outlines, xmp};
+use struct_tree::{AnnotRef, tree_objects};
 pub(super) use syntax::{Num, pdf_date, push_literal, text_string};
-pub(crate) use syntax::{
-    cat_u, cat_u2, cat_us, cat2, cat3, concat_parts, push_i64, push_num, push_parts, push_rect,
-};
-use syntax::{date_parts, uri_string};
+use syntax::{date_parts, push_i64, push_rect, uri_string};
 use xobjects::{rect_text, write_form, write_image, write_imported_documents};
 
 /// External PDF documents to prepend before and append after the body pages.
@@ -352,11 +352,11 @@ pub(super) fn assemble(
 
     context.check_deadline()?;
     let page_objects: Vec<u32> = page_ids.iter().map(|(id, _)| *id).collect();
-    let tree = rendered.tree.objects(
+    let tree = tree_objects(
+        &rendered.tree,
         &mut || file.alloc(),
         &page_objects,
         &annot_refs,
-        &text_string,
     );
     for (id, body) in &tree.objects {
         file.object(*id, body)?;

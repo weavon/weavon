@@ -54,23 +54,18 @@ impl<'d> Layout<'d, '_> {
             let elem = self.tags.create("Formula", parent);
             self.tags.set_alt(elem, &formula.tex);
             let dx = self.col_dx;
-            self.tags.set_attributes(elem, {
-                let mut s = cat3(
-                    "/O /Layout /Placement /",
-                    if formula.display { "Block" } else { "Inline" },
-                    " /BBox ",
-                );
-                push_rect(
-                    &mut s,
-                    [
+            self.tags.set_attributes(
+                elem,
+                Attributes::Placement {
+                    block: formula.display,
+                    bbox: [
                         x + dx,
                         baseline - piece.descent,
                         x + dx + piece.width,
                         baseline + piece.ascent,
                     ],
-                );
-                s
-            });
+                },
+            );
             Mark::Elem(elem)
         };
         let artifact = self.tags.is_artifact();
@@ -109,11 +104,13 @@ impl<'d> Layout<'d, '_> {
                 self.tags.set_alt(figure, alt);
             }
             let dx = self.col_dx;
-            self.tags.set_attributes(figure, {
-                let mut s = String::from("/O /Layout /Placement /Block /BBox ");
-                push_rect(&mut s, [x1 + dx, y1, x2 + dx, y2]);
-                s
-            });
+            self.tags.set_attributes(
+                figure,
+                Attributes::Placement {
+                    block: true,
+                    bbox: [x1 + dx, y1, x2 + dx, y2],
+                },
+            );
             Mark::Elem(figure)
         } else {
             Mark::Artifact

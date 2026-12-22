@@ -861,7 +861,23 @@ fn symbol(name: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::embedded::pdf::{PAGE_CANVAS, content_stream};
+    use crate::embedded::display::{Point, TEST_CANVAS};
+
+    fn actual_texts(list: &DisplayList) -> Vec<&str> {
+        let mut found = Vec::new();
+        for op in list.ops() {
+            match op {
+                DrawOp::BeginActual(text) => found.push(text.as_str()),
+                DrawOp::Symbol(symbol) => found.extend(symbol.actual),
+                DrawOp::Text(text) => {
+                    found.extend(text.actual.as_deref());
+                    found.extend(text.runs.iter().filter_map(|run| run.actual.as_deref()));
+                }
+                _ => {}
+            }
+        }
+        found
+    }
 
     #[test]
     fn lays_out_with_the_embedded_fonts_and_draws_vector_operators() {
@@ -869,7 +885,7 @@ mod tests {
         let list =
             weavon_math::layout_tex(r"\frac{a}{\sqrt{b}}", true, 64, &FaceMetrics(&fonts)).unwrap();
         assert!(list.width > 0.0);
-        let mut out = DisplayList::new(PAGE_CANVAS);
+        let mut out = DisplayList::new(TEST_CANVAS);
         draw(
             &list,
             &mut fonts,
@@ -879,10 +895,21 @@ mod tests {
             [0.0; 3],
             false,
         );
-        let out = content_stream(&out);
-        assert!(out.contains(" re f"), "{out}");
-        assert!(out.contains(" Tj") || out.contains(" TJ"), "{out}");
-        assert!(out.contains(" m ") && out.contains(" l "), "{out}");
+        let has = |test: fn(&DrawOp) -> bool| out.ops().iter().any(test);
+        assert!(has(|op| matches!(op, DrawOp::Text(_))));
+        assert!(has(|op| matches!(
+            op,
+            DrawOp::Path(Path {
+                shape: Shape::Rect(_),
+                paint: PaintOp::Fill,
+                ..
+            })
+        )));
+        assert!(has(|op| matches!(
+            op,
+            DrawOp::Path(Path { shape: Shape::Segments(segments), .. })
+                if matches!(segments[..], [Segment::Move(_), Segment::Line(_), ..])
+        )));
         assert_eq!(plain_letter('\u{211D}'), Some('R'));
         assert_eq!(plain_letter('\u{1D44E}'), Some('a'));
     }
@@ -920,7 +947,7 @@ mod tests {
             r"a \mid b \parallel c \setminus d \ast e \star f \circ g \bullet h",
             r"\sum \prod \int \partial \infty \cap \neg",
         ];
-        let mut out = DisplayList::new(PAGE_CANVAS);
+        let mut out = DisplayList::new(TEST_CANVAS);
         for tex in formulas {
             let list = weavon_math::layout_tex(tex, false, 64, &FaceMetrics(&fonts))
                 .unwrap_or_else(|e| panic!("failed to layout {tex}: {e:?}"));
@@ -935,7 +962,6 @@ mod tests {
                 false,
             );
         }
-        let out = content_stream(&out);
         let mut context = weavon_core::Context::pure();
         fonts.report(&mut context);
         assert!(
@@ -943,14 +969,10 @@ mod tests {
             "expected no missing glyph diagnostics, got: {:?}",
             context.diagnostics()
         );
-        // `\cdot` preserves U+22C5 in `/ActualText` while drawing U+00B7 (`·`).
-        assert!(
-            out.contains("/Span << /ActualText <FEFF22C5> >> BDC "),
-            "{out}"
-        );
-        // Artifact mode omits `/Span << /ActualText ... >> BDC`.
+        // `\cdot` keeps U+22C5 as its actual text while drawing U+00B7 (`·`).
+        assert!(actual_texts(&out).contains(&"\u{22C5}"), "{out:?}");
         let list = weavon_math::layout_tex(r"a \cdot b", false, 64, &FaceMetrics(&fonts)).unwrap();
-        let mut artifact_out = DisplayList::new(PAGE_CANVAS);
+        let mut artifact_out = DisplayList::new(TEST_CANVAS);
         draw(
             &list,
             &mut fonts,
@@ -960,8 +982,7 @@ mod tests {
             [0.0; 3],
             true,
         );
-        let artifact_out = content_stream(&artifact_out);
-        assert!(!artifact_out.contains("/ActualText"), "{artifact_out}");
+        assert!(actual_texts(&artifact_out).is_empty(), "{artifact_out:?}");
     }
 
     #[test]
@@ -982,7 +1003,7 @@ mod tests {
             r"u \oplus v \otimes w \perp n",
             r"x \mapsto f(x)",
         ];
-        let mut out = DisplayList::new(PAGE_CANVAS);
+        let mut out = DisplayList::new(TEST_CANVAS);
         for tex in formulas {
             let list = layout_tex(tex, false, 64, &fonts)
                 .unwrap_or_else(|e| panic!("failed to layout {tex}: {e:?}"));
@@ -997,7 +1018,6 @@ mod tests {
                 false,
             );
         }
-        let out = content_stream(&out);
         let mut ctx = weavon_core::Context::pure();
         fonts.report(&mut ctx);
         assert!(
@@ -1005,17 +1025,9 @@ mod tests {
             "expected no missing-glyph warnings, got: {:?}",
             ctx.diagnostics()
         );
-        for hex in [
-            "<FEFF2208>",
-            "<FEFF2207>",
-            "<FEFF2205>",
-            "<FEFF2200>",
-            "<FEFF2203>",
-        ] {
-            assert!(
-                out.contains(&format!("/Span << /ActualText {hex} >> BDC ")),
-                "missing ActualText {hex} in {out}"
-            );
+        let actual = actual_texts(&out);
+        for symbol in ["\u{2208}", "\u{2207}", "\u{2205}", "\u{2200}", "\u{2203}"] {
+            assert!(actual.contains(&symbol), "missing {symbol} in {actual:?}");
         }
 
         // `\mathbf{A}` renders in upright bold roman (`MathFont::Bold`), not bold-italic.
@@ -1055,8 +1067,8 @@ mod tests {
     }
 
     #[test]
-    fn vector_nabla_at_4_1pt_matches_exact_decimal_rounding() {
-        let mut out = DisplayList::new(PAGE_CANVAS);
+    fn vector_nabla_at_4_1pt_keeps_its_place_in_hundredths_of_a_point() {
+        let mut out = DisplayList::new(TEST_CANVAS);
         assert!(draw_vector_symbol(
             &mut out,
             '\u{2207}',
@@ -1065,10 +1077,22 @@ mod tests {
             [0.0; 3],
             true,
         ));
-        let out = content_stream(&out);
-        assert!(
-            out.contains("0.33 2.62 m 2.54 2.62 l 1.43 0.16 l h S "),
-            "unexpected nabla path at 4.1pt: {out}"
-        );
+        let [DrawOp::Symbol(symbol)] = out.ops() else {
+            panic!("{out:?}");
+        };
+        let Shape::Segments(segments) = &symbol.paths[0].shape else {
+            panic!("{symbol:?}");
+        };
+        let at = |point: &Point| {
+            [point.inline, point.block_from_end].map(|v| (v * 100.0).round() as i32)
+        };
+        let points: Vec<_> = segments
+            .iter()
+            .filter_map(|segment| match segment {
+                Segment::Move(point) | Segment::Line(point) => Some(at(point)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(points, [[33, 262], [254, 262], [143, 16]]);
     }
 }

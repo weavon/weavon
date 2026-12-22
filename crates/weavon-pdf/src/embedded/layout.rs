@@ -57,10 +57,11 @@ use super::knuth_plass::{self, BreakConfig};
 use super::latex_boundary::{self, Macros, Tex};
 use super::math::{self, tex_to_text};
 use super::parse_points;
-use super::pdf::{cat_u, cat_u2, cat_us, cat2, cat3, concat_parts, push_num, push_rect, push_u64};
 use super::source::{BlockFormat, Edge, Pad, SourceLayout};
-use super::tags::{Mark, StructTree, Tagger};
+use super::tags::{Attributes, HeaderScope, Mark, StructTree, Tagger};
+use super::text::{cat_u, cat_u2, cat_us, cat2, cat3, concat_parts, push_num};
 use super::{DocInfo, MAX_EMBEDDED_MAX_PAGES};
+use weavon_data::push_u64;
 
 mod bidi;
 mod blocks;
@@ -534,13 +535,6 @@ struct CellFlow {
     valign: f64,
     pieces: Vec<Piece>,
     paras: Vec<table::WordPara>,
-}
-
-/// What a table header cell heads.
-#[derive(Clone, Copy)]
-enum HeaderScope {
-    Column,
-    Row,
 }
 
 /// The cells of a table row that are header cells.

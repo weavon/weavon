@@ -231,6 +231,15 @@ pub(super) struct Canvas {
     pub(super) write: fn(&mut String, &DrawOp, WritingMode),
 }
 
+/// A canvas that writes the debug form of each operation.
+#[cfg(test)]
+pub(super) const TEST_CANVAS: Canvas = Canvas {
+    mode: WritingMode::HorizontalTb,
+    write: |out, op, _| {
+        let _ = std::fmt::Write::write_fmt(out, format_args!("{op:?}\n"));
+    },
+};
+
 #[derive(Clone, Debug)]
 pub(super) struct DisplayList {
     canvas: Canvas,
@@ -250,12 +259,20 @@ impl DisplayList {
         }
     }
 
-    pub(super) fn mode(&self) -> WritingMode {
-        self.canvas.mode
-    }
-
+    #[cfg(test)]
     pub(super) fn ops(&self) -> &[DrawOp] {
         &self.ops
+    }
+
+    /// Returns the output of the operations, in the form that the canvas gives
+    /// to each one.
+    pub(super) fn output(&self) -> String {
+        let mut out = String::with_capacity(self.bytes);
+        for op in &self.ops {
+            (self.canvas.write)(&mut out, op, self.canvas.mode);
+        }
+        debug_assert_eq!(out.len(), self.bytes);
+        out
     }
 
     pub(super) fn byte_len(&self) -> usize {
@@ -285,7 +302,6 @@ impl DisplayList {
 mod tests {
     use super::*;
     use crate::embedded::graphics::NoGraphics;
-    use crate::embedded::pdf::{PAGE_CANVAS, content_stream};
     use crate::embedded::{Context, DocInfo, EmbeddedPdfOptions, Fonts, css, layout, settings};
     use weavon_ast::{Block, Inline, Pandoc};
 
@@ -439,8 +455,16 @@ mod tests {
         list
     }
 
+    fn written(list: &DisplayList) -> String {
+        let mut out = String::new();
+        for op in &list.ops {
+            (list.canvas.write)(&mut out, op, list.canvas.mode);
+        }
+        out
+    }
+
     fn is_exact(list: &DisplayList) -> bool {
-        content_stream(list).len() == list.byte_len()
+        written(list).len() == list.byte_len()
     }
 
     #[test]
@@ -449,7 +473,7 @@ mod tests {
         for mode in MODES {
             let canvas = Canvas {
                 mode,
-                ..PAGE_CANVAS
+                ..TEST_CANVAS
             };
             let mut all = DisplayList::new(canvas);
             for round in 0..200 {
@@ -466,7 +490,7 @@ mod tests {
 
     #[test]
     fn a_lost_operation_makes_the_count_wrong() {
-        let list = list_of(PAGE_CANVAS, operations(&mut numbers()));
+        let list = list_of(TEST_CANVAS, operations(&mut numbers()));
         assert!(is_exact(&list));
         for index in 0..list.ops.len() {
             let mut faulty = list.clone();
@@ -504,7 +528,7 @@ mod tests {
             &DocInfo::default(),
             &settings(&options, &css::PageRule::default())?,
             Fonts::core()?,
-            PAGE_CANVAS,
+            TEST_CANVAS,
             &mut NoGraphics,
             &mut context,
         )?;
@@ -516,7 +540,7 @@ mod tests {
         let pages = layout(1 << 20).unwrap();
         assert!(pages.len() > 1);
         assert!(pages.iter().all(is_exact));
-        let total = pages.iter().map(|page| content_stream(page).len()).sum();
+        let total = pages.iter().map(|page| written(page).len()).sum();
         assert!(layout(total).is_ok());
         assert_eq!(
             layout(total - 1).err(),

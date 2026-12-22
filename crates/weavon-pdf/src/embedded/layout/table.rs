@@ -302,26 +302,15 @@ impl<'d> Layout<'d, '_> {
                 let elem = self
                     .tags
                     .create(if cell.header.is_some() { "TH" } else { "TD" }, row_elem);
-                let mut attributes = String::from("/O /Table");
-                match cell.header {
-                    Some(HeaderScope::Column) => attributes.push_str(" /Scope /Column"),
-                    Some(HeaderScope::Row) => attributes.push_str(" /Scope /Row"),
-                    None => {}
-                }
-                if local_span > 1 {
-                    {
-                        attributes.push_str(" /ColSpan ");
-                        push_u64(&mut attributes, local_span as u64);
-                    }
-                }
-                if cell.row_span > 1 {
-                    {
-                        attributes.push_str(" /RowSpan ");
-                        push_u64(&mut attributes, cell.row_span as u64);
-                    }
-                }
                 if cell.header.is_some() || local_span > 1 || cell.row_span > 1 {
-                    self.tags.set_attributes(elem, attributes);
+                    self.tags.set_attributes(
+                        elem,
+                        Attributes::Cell {
+                            scope: cell.header,
+                            columns: local_span,
+                            rows: cell.row_span,
+                        },
+                    );
                 }
                 let (cell_lines, boxes) = self.wrap_cell(cell, (width - pad.x()).max(1.0), size);
                 cell_layouts.push(CellLayout {

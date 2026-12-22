@@ -38,6 +38,7 @@ mod source;
 mod svg;
 mod system_fonts;
 mod tags;
+mod text;
 
 use weavon_ast::{Block, Inline, Meta, MetaValue, Pandoc};
 use weavon_core::shared::{stringify, stringify_blocks, stringify_meta};

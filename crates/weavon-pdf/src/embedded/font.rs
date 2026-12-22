@@ -520,7 +520,16 @@ fn core_faces() -> Result<&'static [Arc<FaceData>; 3]> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::embedded::pdf::{PAGE_CANVAS, content_stream};
+    use crate::embedded::display::TEST_CANVAS;
+
+    fn text_objects(list: &DisplayList) -> Vec<&TextObject> {
+        (list.ops().iter())
+            .map(|op| match op {
+                DrawOp::Text(text) => text,
+                _ => panic!("{op:?} is not text"),
+            })
+            .collect()
+    }
 
     #[test]
     fn measures_the_core_faces_like_helvetica_and_courier() {
@@ -533,7 +542,7 @@ mod tests {
     #[test]
     fn names_the_core_resources_and_records_glyphs() {
         let mut fonts = Fonts::core().unwrap();
-        let mut out = DisplayList::new(PAGE_CANVAS);
+        let mut out = DisplayList::new(TEST_CANVAS);
         fonts.show(
             &mut out,
             "Ab",
@@ -544,9 +553,11 @@ mod tests {
             Direction::Ltr,
             1.0,
         );
-        let first = content_stream(&out);
-        assert!(first.contains("/F3 10 Tf"), "{first}");
-        assert!(first.contains("Tm"), "{first}");
+        let [text] = text_objects(&out)[..] else {
+            panic!("{out:?}");
+        };
+        assert!(text.origin.is_some_and(|origin| origin.skew > 0.0));
+        assert_eq!((text.runs[0].font, text.runs[0].size), (FontId(3), 10.0));
         fonts.show(
             &mut out,
             "x",
@@ -557,8 +568,11 @@ mod tests {
             Direction::Ltr,
             1.0,
         );
-        let out = content_stream(&out);
-        assert!(out.contains("/F6 10 Tf") && out.contains("2 Tr"), "{out}");
+        let [_, text] = text_objects(&out)[..] else {
+            panic!("{out:?}");
+        };
+        assert_eq!((text.runs[0].font, text.runs[0].size), (FontId(6), 10.0));
+        assert!(text.runs[0].bold && text.bold_width.is_some());
         assert_eq!(fonts.faces[0].used.len(), 2);
     }
 
@@ -571,7 +585,7 @@ mod tests {
             fraction.is_some() && fraction == division,
             "Arimo shares the glyph"
         );
-        let mut out = DisplayList::new(PAGE_CANVAS);
+        let mut out = DisplayList::new(TEST_CANVAS);
         fonts.show(
             &mut out,
             "1\u{2044}2 1\u{2215}2",
@@ -582,20 +596,26 @@ mod tests {
             Direction::Ltr,
             1.0,
         );
-        let out = content_stream(&out);
-        assert_eq!(out.matches(" BDC ").count(), 1, "{out}");
-        assert_eq!(out.matches("EMC ").count(), 1, "{out}");
-        assert!(
-            out.contains("/Span << /ActualText <FEFF2215> >> BDC "),
-            "{out}"
-        );
+        let actual = |list: &DisplayList| -> Vec<String> {
+            text_objects(list)
+                .iter()
+                .flat_map(|text| {
+                    (text.runs.iter())
+                        .map(|run| &run.actual)
+                        .chain([&text.actual])
+                })
+                .flatten()
+                .cloned()
+                .collect()
+        };
+        assert_eq!(actual(&out), ["\u{2215}"]);
         let glyph = fraction.unwrap().0;
         assert_eq!(
             fonts.faces[0].used.get(&GlyphId(glyph)),
             Some(&vec!['\u{2044}'])
         );
         // The same character again needs no `/ActualText`.
-        let mut again = DisplayList::new(PAGE_CANVAS);
+        let mut again = DisplayList::new(TEST_CANVAS);
         fonts.show(
             &mut again,
             "\u{2044}",
@@ -606,8 +626,7 @@ mod tests {
             Direction::Ltr,
             1.0,
         );
-        let again = content_stream(&again);
-        assert!(!again.contains("BDC"), "{again}");
+        assert!(actual(&again).is_empty());
     }
 
     /// Only the file of the selected `mainfont` gives the bold face of

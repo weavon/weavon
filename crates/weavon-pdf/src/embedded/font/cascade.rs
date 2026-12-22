@@ -256,7 +256,7 @@ impl Fonts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::embedded::pdf::{PAGE_CANVAS, content_stream};
+    use crate::embedded::display::TEST_CANVAS;
 
     fn literal(name: &str) -> FamilyName {
         FamilyName::Literal(name.into())
@@ -287,7 +287,7 @@ mod tests {
     #[test]
     fn a_discarded_pass_leaves_no_glyph_use() {
         let mut fonts = Fonts::core().unwrap();
-        let mut out = DisplayList::new(PAGE_CANVAS);
+        let mut out = DisplayList::new(TEST_CANVAS);
         let at = (0.0, 0.0);
         let dir = Direction::Ltr;
         fonts.show(
@@ -304,9 +304,11 @@ mod tests {
         fonts.clear_pass_usage();
         assert!(fonts.variants.is_empty() && fonts.missing.is_empty());
         assert!(fonts.faces.iter().all(|face| face.used.is_empty()));
-        let mut out = DisplayList::new(PAGE_CANVAS);
+        let mut out = DisplayList::new(TEST_CANVAS);
         fonts.show(&mut out, "A", Font::REGULAR, 10.0, [0.0; 3], at, dir, 1.0);
-        let out = content_stream(&out);
-        assert!(out.contains("/F1 "), "{out}");
+        assert!(
+            matches!(out.ops(), [DrawOp::Text(text)] if text.runs[0].font == FontId(1)),
+            "{out:?}"
+        );
     }
 }

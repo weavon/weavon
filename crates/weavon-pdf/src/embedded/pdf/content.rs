@@ -10,18 +10,8 @@ pub(in super::super) const PAGE_CANVAS: Canvas = Canvas {
     write: write_op,
 };
 
-pub(in super::super) fn content_stream(list: &DisplayList) -> String {
-    let mut out = String::with_capacity(list.byte_len());
-    for op in list.ops() {
-        write_op(&mut out, op, list.mode());
-    }
-    out
-}
-
 pub(super) fn subset_content(list: &DisplayList, maps: &GlyphMaps) -> String {
-    let content = content_stream(list);
-    debug_assert_eq!(content.len(), list.byte_len());
-    remap_glyphs(&content, maps)
+    remap_glyphs(&list.output(), maps)
 }
 
 fn write_op(out: &mut String, op: &DrawOp, mode: WritingMode) {
@@ -363,7 +353,7 @@ mod tests {
             ..PAGE_CANVAS
         });
         list.push(op);
-        content_stream(&list)
+        list.output()
     }
 
     fn text(origin: Origin, gaps: Vec<Gap>) -> DrawOp {

@@ -13,7 +13,7 @@ use super::display::DisplayList;
 use super::font::{Font, Fonts, Rgb};
 use super::image::{Form, Image};
 use super::layout::{draw_text_with_checkboxes, measure_text_with_checkboxes_dir};
-use super::pdf::{PAGE_CANVAS, content_stream};
+use super::pdf::PAGE_CANVAS;
 
 /// What the PDF shows for an SVG image that is too large, in a unit square.
 const PLACEHOLDER: &str =
@@ -172,7 +172,7 @@ impl PdfTextEmitter for SvgText<'_> {
             false,
             base_dir,
         );
-        out.push_str(&content_stream(&list));
+        out.push_str(&list.output());
         true
     }
 
@@ -216,7 +216,7 @@ impl PdfTextEmitter for SvgText<'_> {
             }
             pen_x += width;
         }
-        out.push_str(&content_stream(&list));
+        out.push_str(&list.output());
         true
     }
 }

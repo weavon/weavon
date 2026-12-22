@@ -1,40 +1,77 @@
-//! The tagged structure of the embedded engine (PDF/UA).
+//! The structure tree of the pages.
 //!
-//! The layout opens a structure element for each block, for example `/P`
-//! for a paragraph. Each piece of page content goes into a marked-content
-//! sequence: `/Tag <</MCID n>> BDC ... EMC` for document content, and
-//! `/Artifact BMC ... EMC` for decoration such as rules, fills and page
-//! numbers. The sequences never nest, so each `BDC` and `BMC` has exactly
-//! one `EMC`, also across page breaks.
+//! The layout opens a structure element for each block, for example `P` for a
+//! paragraph. Each piece of page content goes into a marked-content sequence.
+//! [`DrawOp::BeginTagged`] opens a sequence of document content, and
+//! [`DrawOp::BeginArtifact`] opens a sequence of decoration such as rules,
+//! fills and page numbers. The sequences never nest, so each sequence has
+//! exactly one [`DrawOp::End`], also across page breaks.
 
-use std::fmt::Write as _;
-
-use weavon_ast::SortCold as _;
+use weavon_font::Direction;
 
 use super::display::{Artifact, DisplayList, DrawOp, Saved};
 
 /// A child of a structure element.
-#[derive(Clone, Copy, Debug)]
-enum Kid {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Kid {
+    /// A structure element, by its index in [`StructTree::elems`].
     Elem(usize),
     /// A marked-content sequence on a page.
     Mcid {
+        /// The page index.
         page: usize,
+        /// The identifier of the sequence on its page.
         mcid: usize,
     },
     /// A link annotation, by its index in the annotation list.
     Annot(usize),
 }
 
+/// What a table header cell heads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum HeaderScope {
+    /// The cells of its column.
+    Column,
+    /// The cells of its row.
+    Row,
+}
+
+/// The attributes of a structure element.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Attributes {
+    /// The inline direction of the text.
+    Direction(Direction),
+    /// The place of a figure or a formula.
+    Placement {
+        /// `true` on its own line, and `false` inside a line of text.
+        block: bool,
+        /// The left, bottom, right and top edges in points.
+        bbox: [f64; 4],
+    },
+    /// The place of a table cell.
+    Cell {
+        /// `None` for a data cell.
+        scope: Option<HeaderScope>,
+        /// The number of columns that the cell spans.
+        columns: usize,
+        /// The number of rows that the cell spans.
+        rows: usize,
+    },
+}
+
 /// One structure element.
 #[derive(Debug)]
-struct Elem {
-    tag: &'static str,
-    parent: usize,
-    kids: Vec<Kid>,
-    alt: Option<String>,
-    /// Extra attribute entries, for example `/O /Table /Scope /Column`.
-    attributes: Option<String>,
+pub(super) struct Elem {
+    /// The structure type, for example `P` or `TD`.
+    pub(super) tag: &'static str,
+    /// The index of the parent in [`StructTree::elems`].
+    pub(super) parent: usize,
+    /// The children in reading order.
+    pub(super) kids: Vec<Kid>,
+    /// The alternate text of a figure or a formula.
+    pub(super) alt: Option<String>,
+    /// The attributes that are not the default.
+    pub(super) attributes: Option<Attributes>,
 }
 
 /// The kind of the open marked-content sequence.
@@ -74,7 +111,7 @@ pub(super) struct Tagger {
     shifted: bool,
 }
 
-/// The identifier of the document element.
+/// The index of the document element.
 pub(super) const DOCUMENT: usize = 0;
 
 impl Default for Tagger {
@@ -165,26 +202,17 @@ impl Tagger {
         }
     }
 
-    pub(super) fn set_attributes(&mut self, id: usize, attributes: String) {
+    pub(super) fn set_attributes(&mut self, id: usize, attributes: Attributes) {
         if let Some(elem) = self.elems.get_mut(id) {
             elem.attributes = Some(attributes);
         }
     }
 
-    /// Records the PDF/UA standard Layout `/WritingMode` (`/RlTb` or `/LrTb`) on
-    /// `id` when no custom structure attributes have been set yet.
-    pub(super) fn set_writing_mode(&mut self, id: usize, rtl: bool) {
-        if let Some(elem) = self.elems.get_mut(id)
-            && elem.attributes.is_none()
-        {
-            elem.attributes = Some(
-                if rtl {
-                    "/O /Layout /WritingMode /RlTb"
-                } else {
-                    "/O /Layout /WritingMode /LrTb"
-                }
-                .to_owned(),
-            );
+    /// Records the inline direction of an element that has no attributes.
+    pub(super) fn set_direction(&mut self, id: usize, direction: Direction) {
+        if let Some(elem) = self.elems.get_mut(id) {
+            elem.attributes
+                .get_or_insert(Attributes::Direction(direction));
         }
     }
 
@@ -283,264 +311,48 @@ impl Tagger {
 /// The finished structure tree.
 #[derive(Debug)]
 pub(super) struct StructTree {
-    elems: Vec<Elem>,
-    parents: Vec<Vec<usize>>,
-}
-
-/// A link annotation in the PDF file.
-pub(super) struct AnnotRef {
-    /// The object number.
-    pub(super) obj: u32,
-    pub(super) page: usize,
-    /// The key of the annotation in the parent tree.
-    pub(super) key: usize,
-}
-
-/// The PDF objects of a structure tree.
-pub(super) struct TreeObjects {
-    /// The object number of the structure tree root.
-    pub(super) root: u32,
-    pub(super) objects: Vec<(u32, String)>,
-}
-
-impl StructTree {
-    /// Returns the PDF objects of the tree. `alloc` gives new object
-    /// numbers, `page_ids` has the object number of each page, and
-    /// `annots` has an entry for each annotation of the layout. Elements
-    /// without content do not go into the file.
-    pub(super) fn objects(
-        &self,
-        alloc: &mut dyn FnMut() -> u32,
-        page_ids: &[u32],
-        annots: &[Option<AnnotRef>],
-        text_string: &dyn Fn(&str) -> String,
-    ) -> TreeObjects {
-        let count = self.elems.len();
-        let mut owners: Vec<Option<usize>> = vec![None; annots.len()];
-        for (id, elem) in self.elems.iter().enumerate() {
-            for kid in &elem.kids {
-                if let Kid::Annot(index) = kid
-                    && let Some(owner) = owners.get_mut(*index)
-                {
-                    *owner = Some(id);
-                }
-            }
-        }
-        // Children come after their parents, so one reverse pass marks each
-        // element that has content.
-        let mut kept = vec![false; count];
-        if let Some(doc) = kept.get_mut(DOCUMENT) {
-            *doc = true;
-        }
-        for id in (1..count).rev() {
-            let Some(elem) = self.elems.get(id) else {
-                continue;
-            };
-            let content = elem.kids.iter().any(|kid| match kid {
-                Kid::Elem(child) => kept.get(*child).copied().unwrap_or(false),
-                Kid::Mcid { .. } => true,
-                Kid::Annot(index) => annots.get(*index).is_some_and(Option::is_some),
-            });
-            if content && let Some(slot) = kept.get_mut(id) {
-                *slot = true;
-            }
-        }
-        let root = alloc();
-        let parent_tree = alloc();
-        let mut ids = vec![0u32; count];
-        for (&is_kept, slot) in kept.iter().zip(&mut ids) {
-            if is_kept {
-                *slot = alloc();
-            }
-        }
-        let id_at = |slice: &[u32], i: usize| slice.get(i).copied().unwrap_or(0);
-
-        let mut objects = Vec::new();
-        let mut note_ids = Vec::new();
-        for (id, ((elem, &is_kept), &elem_id)) in self.elems.iter().zip(&kept).zip(&ids).enumerate()
-        {
-            if !is_kept {
-                continue;
-            }
-            let first_page = elem.kids.iter().find_map(|kid| match kid {
-                Kid::Mcid { page, .. } => Some(*page),
-                _ => None,
-            });
-            let parent = if id == DOCUMENT {
-                root
-            } else {
-                id_at(&ids, elem.parent)
-            };
-            let mut body = format!("<< /Type /StructElem /S /{} /P {parent} 0 R", elem.tag);
-            if elem.tag == "Note" {
-                let note_id = weavon_ast::join_text!("note-", note_ids.len() + 1);
-                let _ = write!(body, " /ID ({note_id})");
-                note_ids.push((note_id, elem_id));
-            }
-            if let Some(page) = first_page {
-                let _ = write!(body, " /Pg {} 0 R", id_at(page_ids, page));
-            }
-            let mut kids = Vec::new();
-            for kid in &elem.kids {
-                match *kid {
-                    Kid::Elem(child) if kept.get(child).copied().unwrap_or(false) => {
-                        kids.push(weavon_ast::join_text!(id_at(&ids, child), " 0 R"));
-                    }
-                    Kid::Elem(_) => {}
-                    Kid::Mcid { page, mcid } if Some(page) == first_page => {
-                        kids.push(mcid.to_string());
-                    }
-                    Kid::Mcid { page, mcid } => kids.push(format!(
-                        "<< /Type /MCR /Pg {} 0 R /MCID {mcid} >>",
-                        id_at(page_ids, page)
-                    )),
-                    Kid::Annot(index) => {
-                        if let Some(Some(annot)) = annots.get(index) {
-                            kids.push(weavon_ast::join_text!(
-                                "<< /Type /OBJR /Pg ",
-                                id_at(page_ids, annot.page),
-                                " 0 R /Obj ",
-                                annot.obj,
-                                " 0 R >>"
-                            ));
-                        }
-                    }
-                }
-            }
-            let _ = write!(body, " /K [{}]", kids.join(" "));
-            if let Some(alt) = &elem.alt {
-                let _ = write!(body, " /Alt {}", text_string(alt));
-            }
-            if let Some(attributes) = &elem.attributes {
-                let _ = write!(body, " /A << {attributes} >>");
-            }
-            body.push_str(" >>");
-            objects.push((elem_id, body));
-        }
-
-        let mut nums = String::new();
-        for (page, mcids) in self.parents.iter().enumerate() {
-            let refs: Vec<String> = mcids
-                .iter()
-                .map(|id| weavon_ast::join_text!(id_at(&ids, *id), " 0 R"))
-                .collect();
-            let _ = write!(nums, " {page} [{}]", refs.join(" "));
-        }
-        let mut next_key = self.parents.len();
-        for (annot, owner) in annots.iter().zip(&owners) {
-            if let (Some(annot), Some(owner)) = (annot, owner) {
-                let _ = write!(nums, " {} {} 0 R", annot.key, id_at(&ids, *owner));
-                next_key = next_key.max(annot.key + 1);
-            }
-        }
-        objects.push((
-            parent_tree,
-            weavon_ast::join_text!("<< /Nums [", nums, " ] >>"),
-        ));
-        note_ids.sort_cold();
-        let id_tree = if note_ids.is_empty() {
-            String::new()
-        } else {
-            let names: Vec<String> = note_ids
-                .iter()
-                .map(|(note_id, elem_id)| {
-                    weavon_ast::join_text!("(", note_id, ") ", elem_id, " 0 R")
-                })
-                .collect();
-            weavon_ast::join_text!(" /IDTree << /Names [", names.join(" "), "] >>")
-        };
-        objects.push((
-            root,
-            format!(
-                "<< /Type /StructTreeRoot /K {} 0 R /ParentTree {parent_tree} 0 R /ParentTreeNextKey {next_key}{id_tree} >>",
-                id_at(&ids, DOCUMENT)
-            ),
-        ));
-        TreeObjects { root, objects }
-    }
+    /// The elements. A child comes after its parent, and [`DOCUMENT`] is the
+    /// first element. An element can have no content.
+    pub(super) elems: Vec<Elem>,
+    /// For each page, the element of each marked-content identifier.
+    pub(super) parents: Vec<Vec<usize>>,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::embedded::pdf::{PAGE_CANVAS, content_stream};
+    use crate::embedded::display::TEST_CANVAS;
 
     #[test]
-    fn balances_marked_content_and_prunes_empty_elements() {
+    fn balances_marked_content_and_keeps_its_identifiers() {
         let mut tagger = Tagger::default();
-        let mut out = DisplayList::new(PAGE_CANVAS);
+        let mut out = DisplayList::new(TEST_CANVAS);
         let para = tagger.begin("P");
         tagger.mark(&mut out, 0, Mark::Content);
         tagger.mark(&mut out, 0, Mark::Content);
         tagger.mark(&mut out, 0, Mark::Artifact);
         tagger.mark(&mut out, 0, Mark::Elem(para));
         tagger.end();
-        tagger.begin("Div");
-        tagger.end();
         tagger.close(&mut out);
+        assert!(matches!(
+            out.ops(),
+            [
+                DrawOp::BeginTagged { tag: "P", mcid: 0 },
+                DrawOp::End,
+                DrawOp::BeginArtifact(Artifact::Layout),
+                DrawOp::End,
+                DrawOp::BeginTagged { tag: "P", mcid: 1 },
+                DrawOp::End,
+            ]
+        ));
+        let tree = tagger.finish(2);
+        assert_eq!(tree.parents, [vec![para, para], vec![]]);
         assert_eq!(
-            content_stream(&out),
-            "/P <</MCID 0>> BDC\nEMC\n/Artifact BMC\nEMC\n/P <</MCID 1>> BDC\nEMC\n"
-        );
-        let tree = tagger.finish(1);
-        let mut next = 10;
-        let mut alloc = || {
-            next += 1;
-            next
-        };
-        let objects = tree.objects(&mut alloc, &[5], &[], &|text| format!("({text})"));
-        let bodies: Vec<&str> = objects
-            .objects
-            .iter()
-            .map(|(_, body)| body.as_str())
-            .collect();
-        assert!(
-            bodies
-                .iter()
-                .any(|body| body.contains("/S /P ") && body.contains("/K [0 1]"))
-        );
-        assert!(!bodies.iter().any(|body| body.contains("/S /Div")));
-        assert!(bodies.iter().any(|body| body.contains("/Nums [ 0 [")));
-    }
-
-    fn tree_bodies(tagger: Tagger) -> Vec<(u32, String)> {
-        let mut next = 10;
-        let mut alloc = || {
-            next += 1;
-            next
-        };
-        tagger
-            .finish(1)
-            .objects(&mut alloc, &[5], &[], &|text| format!("({text})"))
-            .objects
-    }
-
-    #[test]
-    fn gives_each_note_an_id_in_a_sorted_id_tree() {
-        let mut tagger = Tagger::default();
-        let mut out = DisplayList::new(PAGE_CANVAS);
-        for _ in 0..11 {
-            tagger.begin("Note");
-            tagger.mark(&mut out, 0, Mark::Content);
-            tagger.end();
-        }
-        tagger.close(&mut out);
-        let bodies = tree_bodies(tagger);
-        let note = |n: usize| {
-            bodies
-                .iter()
-                .find(|(_, body)| body.contains(&format!("/ID (note-{n})")))
-                .map(|(id, _)| *id)
-                .unwrap()
-        };
-        let root = &bodies.last().unwrap().1;
-        let names: Vec<String> = ["1", "10", "11", "2", "3", "4", "5", "6", "7", "8", "9"]
-            .iter()
-            .map(|n| format!("(note-{n}) {} 0 R", note(n.parse().unwrap())))
-            .collect();
-        assert!(
-            root.contains(&format!("/IDTree << /Names [{}] >>", names.join(" "))),
-            "{root}"
+            tree.elems[para].kids,
+            [
+                Kid::Mcid { page: 0, mcid: 0 },
+                Kid::Mcid { page: 0, mcid: 1 }
+            ]
         );
     }
 
@@ -567,15 +379,22 @@ mod tests {
     }
 
     #[test]
-    fn a_tree_without_notes_has_no_ids() {
+    fn a_direction_does_not_replace_other_attributes() {
         let mut tagger = Tagger::default();
-        let mut out = DisplayList::new(PAGE_CANVAS);
-        tagger.begin("P");
-        tagger.mark(&mut out, 0, Mark::Content);
-        tagger.end();
-        tagger.close(&mut out);
-        for (_, body) in tree_bodies(tagger) {
-            assert!(!body.contains("/ID") && !body.contains("/IDTree"), "{body}");
-        }
+        let cell = tagger.begin("TD");
+        tagger.set_direction(cell, Direction::Rtl);
+        tagger.set_direction(cell, Direction::Ltr);
+        let span = Attributes::Cell {
+            scope: None,
+            columns: 2,
+            rows: 1,
+        };
+        assert_eq!(
+            tagger.elems[cell].attributes,
+            Some(Attributes::Direction(Direction::Rtl))
+        );
+        tagger.set_attributes(cell, span);
+        tagger.set_direction(cell, Direction::Rtl);
+        assert_eq!(tagger.elems[cell].attributes, Some(span));
     }
 }
