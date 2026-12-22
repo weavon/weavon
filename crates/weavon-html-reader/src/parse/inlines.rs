@@ -1,4 +1,5 @@
 use super::*;
+use crate::mathml::math_element_to_tex;
 use weavon_core::shared::{PushCold as _, text_from};
 
 impl<'a> Parser<'a> {
@@ -199,30 +200,21 @@ impl<'a> Parser<'a> {
             {
                 self.checkbox(attr_range, out)
             }
-            "style" | "math" => {
-                let close = if name == "math" {
-                    self.next_close("math")
-                } else {
-                    self.next_close("style")
+            "math" => {
+                let Some(close) = self.next_close("math") else {
+                    return Err(self.fail_at_end());
                 };
-                let Some(close) = close else {
-                    return Err(if name == "math" {
-                        self.fail_at_end()
-                    } else {
-                        Stop::Fail
-                    });
-                };
-                let end = close + 1;
-                if name == "math"
-                    && let Some(math) = self
-                        .math(attr_range, end)
-                        .or_else(|| self.long_division_fallback(attr_range, end))
-                {
-                    self.pos = end;
+                if let Some(math) = self.math(attr_range, self.pos..close + 1) {
                     out.push(math);
-                    return Ok(());
                 }
-                if let Some(raw) = self.skip_raw(end) {
+                self.pos = close + 1;
+                Ok(())
+            }
+            "style" => {
+                let Some(close) = self.next_close("style") else {
+                    return Err(Stop::Fail);
+                };
+                if let Some(raw) = self.skip_raw(close + 1) {
                     out.push(Inline::raw_inline(Format::new("html"), raw));
                 }
                 Ok(())
@@ -235,19 +227,24 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Uses the TeX annotation when present. Otherwise converts the MathML.
-    fn math(&self, attr_range: AttrRange, end: usize) -> Option<Inline> {
-        let tex = self.tex_annotation(end).or_else(|| {
-            let first = self.tokens.tokens.get(self.pos)?.start_byte();
-            let last = self.tokens.tokens.get(end.checked_sub(1)?)?.end_byte();
-            let source = self.input.get(first..last)?;
-            let options = XmlOptions {
-                html_entities: true,
-                ..XmlOptions::default()
-            };
-            let doc = self.xml_budget.parse(source, options).ok()?;
-            mathml_to_tex(&doc.root, self.xml_budget.limits.max_depth).map(|s| text_from(&s))
-        })?;
+    /// Reads the `math` element of the tokens in `range`: the TeX annotation
+    /// when it has one, else the TeX of the MathML. MathML that Pandoc does
+    /// not read becomes its text in a `Span`. An element that shows nothing
+    /// gives no inline.
+    fn math(&self, attr_range: AttrRange, range: std::ops::Range<usize>) -> Option<Inline> {
+        let annotation = self.tex_annotation(range.end);
+        let tex = match annotation {
+            Some(tex) => tex,
+            None => {
+                let tex =
+                    math_element_to_tex(self.input, self.tokens, range.clone(), self.max_depth);
+                match tex {
+                    Some(tex) if tex.is_empty() => return None,
+                    Some(tex) => tex,
+                    None => return Some(self.math_text(attr_range, range)),
+                }
+            }
+        };
         let kind = if self.raw_attr(attr_range, "display") == Some("block") {
             MathType::DisplayMath
         } else {
@@ -256,32 +253,24 @@ impl<'a> Parser<'a> {
         Some(Inline::Math(kind, tex))
     }
 
-    /// Keeps the text of unsupported MathML stacks and long division.
-    fn long_division_fallback(&self, attr_range: AttrRange, end: usize) -> Option<Inline> {
-        let tokens = self.tokens.tokens.get(self.pos + 1..end)?;
-        if !tokens.iter().any(|token| {
-            token.kind() == CompactKind::Open
-                && matches!(
-                    self.tokens.resolve(self.input, token.text),
-                    "mlongdiv" | "mstack"
-                )
-        }) {
-            return None;
-        }
+    /// The text of a `math` element in a `Span` with its attributes.
+    fn math_text(&self, attr_range: AttrRange, range: std::ops::Range<usize>) -> Inline {
         let mut content = Inlines::new();
-        for token in tokens {
+        for token in self.tokens.tokens.get(range).unwrap_or_default() {
             if token.kind() == CompactKind::Text {
-                self.text(self.tokens.resolve(self.input, token.text), &mut content);
+                let text = self.tokens.resolve(self.input, token.text);
+                text_inlines(text, TextMode::Normal, Extensions::empty(), &mut content);
             }
         }
-        let owned_attrs = self
-            .raw_attrs_iter(attr_range)
-            .map(|(k, v)| (text_from(k), text_from(v)))
+        let attributes = self
+            .clean_attrs(attr_range)
+            .iter()
+            .map(|(key, value)| (text_from(key), text_from(value)))
             .collect();
-        Some(Inline::span(
-            Attr::new("", vec![Text::new("math")], owned_attrs),
+        Inline::span(
+            Attr::new("", vec![Text::new("math")], attributes),
             content.into_exact(),
-        ))
+        )
     }
 
     /// The TeX of the first `annotation` with the encoding

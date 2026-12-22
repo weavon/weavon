@@ -12,8 +12,6 @@ use std::collections::hash_map::Entry;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::text_from;
 
-use weavon_archive::mathml::mathml_to_tex;
-use weavon_archive::xml::{XmlBudget, XmlLimits, XmlOptions};
 use weavon_ast::{
     Attr, Block, Caption, Format, Inline, ListAttributes, ListNumberDelim, ListNumberStyle,
     MathType, MetaValue, QuoteType, Target, Text,
@@ -359,7 +357,6 @@ pub(crate) struct Parser<'a> {
     input: &'a str,
     line_index: std::cell::OnceCell<weavon_tagsoup::LineIndex>,
     tokens: &'a CompactTokens,
-    xml_budget: XmlBudget,
     pos: usize,
     extensions: Extensions,
     source: Text,
@@ -456,7 +453,6 @@ impl<'a> Parser<'a> {
             input,
             line_index: std::cell::OnceCell::new(),
             tokens,
-            xml_budget: XmlBudget::new(XmlLimits::from_conversion_limits(limits)),
             pos: 0,
             extensions,
             source,

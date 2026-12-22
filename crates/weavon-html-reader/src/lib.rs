@@ -13,6 +13,7 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::text_from;
 mod gdocs;
 mod iframe;
+mod mathml;
 #[cfg(test)]
 mod oracle_tests;
 mod parse;
