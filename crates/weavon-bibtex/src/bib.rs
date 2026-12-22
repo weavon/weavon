@@ -47,11 +47,13 @@ impl<'a> Record<'a> {
         })
     }
 
+    fn raw(&self, key: &str) -> Option<&'a str> {
+        self.entry.fields.get(key).map(|value| &**value)
+    }
+
     fn get(&self, key: &str) -> Option<&'a str> {
-        self.entry
-            .fields
-            .get(key)
-            .map(|value| value.trim())
+        self.raw(key)
+            .map(str::trim)
             .filter(|value| !value.is_empty())
     }
 
@@ -442,13 +444,9 @@ fn identifier_fields(record: &Record<'_>, map: &mut Fields, kind: &str) {
 }
 
 fn date_fields(record: &Record<'_>, map: &mut Fields) {
-    if let Some(date) = record
-        .get("date")
-        .and_then(date_string)
-        .or_else(|| year_month_day(record))
-    {
+    if let Some(date) = date_field(record, "date").or_else(|| year_month_day(record)) {
         string(map, "issued", date);
-    } else if let Some(year) = record.entry.fields.get("year").map(|year| &**year) {
+    } else if let Some(year) = record.raw("year") {
         string(map, "issued", year);
         if year == "forthcoming" {
             insert(
@@ -463,13 +461,14 @@ fn date_fields(record: &Record<'_>, map: &mut Fields) {
         ("urldate", "accessed"),
         ("eventdate", "event-date"),
     ] {
-        if let Some(date) = record.get(key).and_then(date_string) {
+        if let Some(date) = date_field(record, key) {
             string(map, target, date);
         }
     }
     if !map.contains_key("original-date")
-        && let Some(date) = record.get("origyear").and_then(date_string)
+        && let Some(year) = record.raw("origyear")
     {
+        let date = date_string(year.trim()).unwrap_or_else(|| year.into());
         string(map, "original-date", date);
     }
     if let Some(value) = record.get("pubstate") {
@@ -606,6 +605,14 @@ fn join(out: &mut Vec<Inline>, next: Vec<Inline>, separator: &str) {
         out.push(Inline::Space);
     }
     out.extend(next);
+}
+
+/// Reads a date field. Oracle: an empty field is an empty date.
+fn date_field(record: &Record<'_>, key: &str) -> Option<Text> {
+    match record.raw(key)?.trim() {
+        "" => Some(Text::default()),
+        date => date_string(date),
+    }
 }
 
 fn date_string(value: &str) -> Option<Text> {

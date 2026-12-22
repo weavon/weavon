@@ -519,7 +519,7 @@ pub(crate) mod bibliography {
                             .ok_or_else(|| unsupported_bibliography(file))?;
                         let mut items = read(context, text, file, kind)?;
                         if kind != BibFormat::Ris {
-                            items.iter_mut().for_each(literal_year);
+                            items.iter_mut().for_each(literal_dates);
                         }
                         items
                     }
@@ -537,17 +537,21 @@ pub(crate) mod bibliography {
         Ok(out)
     }
 
-    /// Marks an `issued` value that is no date as the text of the date. The
-    /// oracle prints `year = {in press}` of a `.bib` file, but not the same
-    /// value in the `references` metadata.
-    fn literal_year(item: &mut MetaValue) {
-        if let MetaValue::MetaMap(map) = item
-            && let Some(issued) = map.get_mut("issued")
-            && let MetaValue::MetaString(year) = &*issued
-            && (year.trim().is_empty() || raw_date_edtf(year).is_none())
-        {
-            let literal = MetaValue::MetaString(year.clone());
-            *issued = MetaValue::MetaMap([("literal".into(), literal)].into());
+    /// Marks the value of a date variable that is no date as the text of the
+    /// date. The oracle prints `year = {in press}` of a `.bib` file, but not
+    /// the same value in the `references` metadata.
+    fn literal_dates(item: &mut MetaValue) {
+        let MetaValue::MetaMap(map) = item else {
+            return;
+        };
+        for name in ["issued", "original-date", "accessed", "event-date"] {
+            if let Some(date) = map.get_mut(name)
+                && let MetaValue::MetaString(text) = &*date
+                && (text.trim().is_empty() || raw_date_edtf(text).is_none())
+            {
+                let literal = MetaValue::MetaString(text.clone());
+                *date = MetaValue::MetaMap([("literal".into(), literal)].into());
+            }
         }
     }
 
