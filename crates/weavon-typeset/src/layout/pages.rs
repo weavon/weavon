@@ -1,15 +1,61 @@
 use super::*;
+use crate::source::{PagePlace, has_stories};
 use weavon_ast::slicing::SliceExt as _;
+
+/// The name of the running string with the [`PagePlace`] of the pages where a
+/// section of the source starts.
+const SECTIONS: &str = "-weavon-sections";
 
 impl<'d> Layout<'d, '_> {
     // Geometry.
 
     pub(super) fn page_geom(&self, page_index: usize) -> PageGeom {
-        if page_index <= self.page {
+        let mut geom = if page_index <= self.page {
             self.s.page_geom(page_index, &self.page_names)
         } else {
             // Pages ahead of this pass use the names of the previous pass.
             self.s.page_geom(page_index, &self.known_page_names)
+        };
+        // The first page of the source gives the margins of the page rule.
+        if let Some(page) = &self.s.source.page
+            && has_stories(&self.s.sheet.page.default.boxes)
+            && geom.top == page.top
+            && geom.bottom == page.bottom
+            && let place = self.page_place(page_index)
+            && let Some([top, bottom]) = self.s.source.stories.margins(place)
+            && geom.height - top - bottom >= 72.0
+        {
+            (geom.top, geom.bottom) = (top, bottom);
+        }
+        geom
+    }
+
+    /// The place of a page in the sections of the source.
+    pub(super) fn page_place(&self, page_index: usize) -> PagePlace {
+        let strings = self.page_strings.iter().find(|(name, _)| name == SECTIONS);
+        let starts = strings.map_or(&[][..], |(_, starts)| starts);
+        let after = starts.partition_point(|(page, _)| *page <= page_index);
+        starts
+            .get(..after)
+            .and_then(<[_]>::last)
+            .and_then(|(page, text)| Some(PagePlace::from_text(text)?.after(page_index - page)))
+            .unwrap_or_else(|| self.s.source.stories.first_page().after(page_index))
+    }
+
+    /// Starts a section of the source at the current position. A section that
+    /// starts in a page takes effect on the next page.
+    pub(super) fn start_section(&mut self, section: usize) {
+        let at_top = self.at_physical_page_top();
+        let old_top = self.top();
+        let page = self.page + usize::from(!at_top);
+        let number = self.page_place(page).number;
+        let place = self.s.source.stories.start(section, number, at_top);
+        self.record_string_set(SECTIONS, page, &place.to_text());
+        if at_top {
+            let dy = self.top() - old_top;
+            self.y += dy;
+            self.col_top += dy;
+            self.page_top += dy;
         }
     }
 

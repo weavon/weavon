@@ -2,6 +2,7 @@
 
 - `--pdf-check` tests that the rows of each table span the same number of columns. A PDF that fails the test does not claim PDF/UA-1.
 - The foot rows of a table repeat at the bottom of each page of the table, as the head rows repeat at the top.
+- A PDF from a Word document shows the full headers and footers of each section, with their tables, pictures, text boxes and page numbers. It selects the header of the first page and of the even pages as the source tells.
 
 ### Fixed
 

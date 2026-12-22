@@ -8,20 +8,27 @@ use weavon_scene::tree::{NodeRef, Slot, TreeNode};
 use weavon_scene::{
     Align as SourceAlign, Attach, Border, BreakKind, ColorRef, Columns, Content, FieldKind,
     HeaderSet, Indent, LabelSuffix, Length, LineSpacing, NodeIx, ParaFormat, ParaId, Paragraph,
-    PtabAlign, Run, RunKind, SceneDoc, SectionId, SectionKind, SectionStart, SignedLength, Space,
-    StoryId, WordSection,
+    Run, RunKind, SceneDoc, SectionId, SectionKind, SectionStart, SignedLength, Space, StoryId,
+    WordSection,
 };
 
 use weavon_core::{Context, Diagnostic};
 
-use super::css::{ContentItem, CounterStyle, MarginBoxRule, Size};
+use super::css::MarginBoxRule;
 use super::font::Rgb;
 use super::hyphen::Hyphens;
 use super::layout::{Align, Settings};
 
+mod running;
 mod table;
 
+pub(crate) use running::{
+    Float, FloatContent, PagePlace, Running, Span, SpanStyle, Story, StoryBlock, StoryCell,
+    StoryPara, StoryTable, has_stories,
+};
 pub(crate) use table::{Pad, RowRule, SourceTable};
+
+use table::pad;
 
 const HALF_EMU_PER_POINT: f64 = 25_400.0;
 
@@ -161,6 +168,13 @@ impl BlockFormat {
             LineRule::Exact(height) => height,
         }
     }
+
+    /// The height of a line whose largest text has the font size `size`.
+    pub(crate) fn line_height_at(&self, size: f64) -> f64 {
+        let exact = matches!(self.line, LineRule::Exact(_));
+        let factor = if exact { 1.0 } else { size / self.size };
+        self.line_height() * factor.max(1.0)
+    }
 }
 
 /// The start and the width of the text in a column that is `w` wide, for the
@@ -208,6 +222,8 @@ struct Entry {
     /// The reader leaves them out of the tree.
     lead: f64,
     break_before: bool,
+    /// The index of the section that starts with the block.
+    section: Option<usize>,
     source: Source,
     label: Option<Label>,
 }
@@ -221,8 +237,9 @@ pub struct SourceLayout {
     pub(crate) tab: f64,
     first_para: Option<BlockFormat>,
     entries: HashMap<usize, Entry>,
-    /// The page margin boxes with the text of the Word header and footer.
+    /// The page margin boxes that select the Word headers and footers.
     pub running: [Option<MarginBoxRule>; 6],
+    pub(crate) stories: Running,
 }
 
 impl SourceLayout {
@@ -254,6 +271,10 @@ impl SourceLayout {
         let mut entries = HashMap::new();
         let mut walk = StoryWalk::default();
         let mut first_para = None;
+        let sections: HashMap<_, _> = (0..scene.sections().len())
+            .filter_map(|index| Some((scene.section_id(index)?, index)))
+            .collect();
+        let mut shown = Some(scene.first_section());
         let nodes = linked.nodes();
         let node_source = |index: usize| {
             let placed = linked.placed(TreeIx::new(u32::try_from(index).ok()?))?;
@@ -308,23 +329,28 @@ impl SourceLayout {
                     }),
             };
             if let Some(source) = source {
+                let section = walk.section.filter(|at| Some(*at) != shown);
+                shown = walk.section;
                 let entry = Entry {
                     lead,
                     break_before,
+                    section: section.and_then(|at| sections.get(&at).copied()),
                     source,
                     label,
                 };
                 entries.insert(key(block), entry);
             }
         }
+        let stories = Running::new(scene);
         Self {
-            page: page(scene),
+            page: page(scene, &stories),
             tab: Some(points(scene.settings().default_tab))
                 .filter(|tab| *tab > 0.0)
                 .unwrap_or(WORD_TAB),
             first_para,
             entries,
-            running: running(scene),
+            running: stories.boxes(),
+            stories,
         }
     }
 
@@ -352,6 +378,11 @@ impl SourceLayout {
         self.entries
             .get(&key(block))
             .map_or(0.0, |entry| entry.lead)
+    }
+
+    /// The section that starts with `block`, by its index.
+    pub(crate) fn section_start(&self, block: &Block) -> Option<usize> {
+        self.entries.get(&key(block))?.section
     }
 
     pub(crate) fn break_before(&self, block: &Block) -> bool {
@@ -556,128 +587,26 @@ pub fn column_losses(context: &Context, columns: usize) -> Vec<Diagnostic> {
         .collect()
 }
 
-fn page(scene: &SceneDoc) -> Option<FirstSectionPage> {
+fn page(scene: &SceneDoc, running: &Running) -> Option<FirstSectionPage> {
     let section = word_section(scene, scene.first_section())?;
     let setup = &section.page;
     let size = setup.size();
     let margins = setup.margins();
     let columns = column_count(section);
     let stories = [section.headers, section.footers];
+    let [top, bottom] = running.margins(running.first_page())?;
     Some(FirstSectionPage {
         width: points(size.width.get()),
         height: points(size.height.get()),
-        top: signed_points(margins.top).abs(),
+        top,
         right: points(margins.right),
-        bottom: signed_points(margins.bottom).abs(),
+        bottom,
         left: points(margins.left) + points(margins.gutter),
         columns: columns.clamp(1, 2),
         has_page_field: stories
             .iter()
             .any(|set| stories_have_page_field(scene, set)),
     })
-}
-
-/// The margin boxes of the default header and the default footer of the
-/// first section. Each one has the text of the first paragraph with text in
-/// its story.
-fn running(scene: &SceneDoc) -> [Option<MarginBoxRule>; 6] {
-    let mut boxes: [Option<MarginBoxRule>; 6] = Default::default();
-    let Some(section) = word_section(scene, scene.first_section()) else {
-        return boxes;
-    };
-    for (story, row) in [(section.headers.default, 0), (section.footers.default, 3)] {
-        let Some(para) = story.and_then(|story| text_para(scene, story)) else {
-            continue;
-        };
-        let format = para
-            .runs
-            .iter()
-            .find(|run| matches!(run.kind, RunKind::Text { .. }))
-            .map_or(para.mark, |run| run.format);
-        let format = scene.run_format(format);
-        let parts = running_parts(scene, para);
-        for (slot, items) in boxes.iter_mut().skip(row).zip(parts) {
-            *slot = (!items.is_empty()).then(|| MarginBoxRule {
-                content: Some(Some(items)),
-                font_size: Some(Size::Points(points(format.size.get()))),
-                color: Some(rgb(format.color).unwrap_or_default()),
-                bold: Some(format.bold),
-                italic: Some(format.italic),
-                ..MarginBoxRule::default()
-            });
-        }
-    }
-    boxes
-}
-
-/// The first paragraph of the story `story` with text or a page field.
-fn text_para(scene: &SceneDoc, story: StoryId) -> Option<&Paragraph> {
-    scene.story(story).items().iter().find_map(|item| {
-        let Content::Para { para } = item else {
-            return None;
-        };
-        let para = scene.para(*para);
-        para.runs
-            .iter()
-            .any(|run| match &run.kind {
-                RunKind::Text { text } => !text.trim().is_empty(),
-                RunKind::FieldBegin { kind, .. } => counter(*kind).is_some(),
-                _ => false,
-            })
-            .then_some(para)
-    })
-}
-
-/// The text of a header or footer paragraph at the left, the centre and
-/// the right of the page. The alignment of the paragraph gives the first
-/// place, and each tab moves the text to the next place.
-fn running_parts(scene: &SceneDoc, para: &Paragraph) -> [Vec<ContentItem>; 3] {
-    let mut parts: [Vec<ContentItem>; 3] = Default::default();
-    let mut slot = match align(scene.para_format(para.format)) {
-        Align::Center => 1,
-        Align::End => 2,
-        _ => 0,
-    };
-    let mut counter_fields = Vec::new();
-    for run in &para.runs {
-        let replaced = counter_fields.contains(&true);
-        match &run.kind {
-            RunKind::FieldBegin { kind, .. } => {
-                let item = counter(*kind);
-                counter_fields.push(item.is_some());
-                if let (Some(item), Some(part), false) = (item, parts.get_mut(slot), replaced) {
-                    part.push(item);
-                }
-            }
-            RunKind::FieldEnd => {
-                counter_fields.pop();
-            }
-            _ if replaced => {}
-            RunKind::Text { text } => {
-                if let Some(part) = parts.get_mut(slot) {
-                    part.push(ContentItem::Text(text.to_string()));
-                }
-            }
-            RunKind::Tab => slot = (slot + 1).min(2),
-            RunKind::PositionalTab { align, .. } => {
-                slot = match align {
-                    PtabAlign::Center => 1,
-                    PtabAlign::Right => 2,
-                    _ => 0,
-                };
-            }
-            _ => {}
-        }
-    }
-    parts
-}
-
-fn counter(kind: FieldKind) -> Option<ContentItem> {
-    match kind {
-        FieldKind::Page => Some(ContentItem::CounterPage(CounterStyle::Decimal)),
-        FieldKind::NumPages => Some(ContentItem::CounterPages),
-        _ => None,
-    }
 }
 
 fn stories_have_page_field(scene: &SceneDoc, set: &HeaderSet) -> bool {
@@ -787,7 +716,7 @@ fn points(length: Length) -> f64 {
     length.half_emu() as f64 / HALF_EMU_PER_POINT
 }
 
-fn signed_points(length: SignedLength) -> f64 {
+pub(crate) fn signed_points(length: SignedLength) -> f64 {
     length.half_emu() as f64 / HALF_EMU_PER_POINT
 }
 

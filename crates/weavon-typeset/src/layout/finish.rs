@@ -1,5 +1,6 @@
 use super::super::display::{Artifact, Saved};
 use super::*;
+use crate::source::has_stories;
 
 impl<'d> Layout<'d, '_> {
     /// Draws the end section with the notes from index `first` on.
@@ -178,7 +179,8 @@ impl<'d> Layout<'d, '_> {
             })
         });
 
-        let default_page_num = (self.s.page_numbers && !css_places_page_counter)
+        let stories = has_stories(&page_rule.boxes);
+        let default_page_num = (self.s.page_numbers && !css_places_page_counter && !stories)
             .then(|| page_text.format_page(CounterStyle::Decimal));
         let suppress_first_header = index == 0 && self.has_title_on_page_1;
         let rows = [
@@ -464,9 +466,20 @@ impl<'d> Layout<'d, '_> {
             }
             family_faces.push((family, css, mono));
         }
+        let mut layers = Vec::new();
+        for index in 0..count {
+            let group = self.page_names.group(index);
+            let rule = self.s.sheet.page.resolve(index, group);
+            layers.push(if has_stories(&rule.boxes) {
+                self.story_layer(index, count)?
+            } else {
+                DisplayList::new(self.canvas)
+            });
+        }
         let mut pages = Vec::with_capacity(count);
         let mut total_bytes = 0usize;
-        for (index, mut page) in std::mem::take(&mut self.pages).into_iter().enumerate() {
+        let bodies = std::mem::take(&mut self.pages);
+        for (index, (mut page, mut layer)) in bodies.into_iter().zip(layers).enumerate() {
             self.ctx.check_deadline()?;
             page.bg.sort_cold_by_key(|(z, _, _)| *z);
             let mut content = DisplayList::new(self.canvas);
@@ -488,6 +501,8 @@ impl<'d> Layout<'d, '_> {
             if !content.is_empty() {
                 content.push(DrawOp::End);
             }
+            layer.append(content);
+            let mut content = layer;
             content.append(page.fg);
             content.append(self.decorations(index, count, &counters, &family_faces));
             total_bytes = total_bytes.saturating_add(content.byte_len());

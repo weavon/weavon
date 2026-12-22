@@ -3,10 +3,12 @@ use std::sync::Arc;
 use weavon_pdf::{ComplianceStandard, check_pdf_compliance};
 use weavon_scene::tree::{PandocCell, Slot, TreePath};
 use weavon_scene::{
-    self as scene, Attach, DocSettings, Family, Indent, Length, LevelDef, LineSpacing, ListDef,
-    ListInstance, ListLevel, ListMark, ListRef, NonEmpty, ParaFormat, ParaId, ParaPiece, Paragraph,
-    PositiveLength, RowHeight, Run, RunFormat, RunKind, SceneBuilder, Section, SectionKind,
-    SignedLength, Space, StoryId, WordSection,
+    self as scene, Attach, Color, ColorRef, DocSettings, Drawing, DrawingContent, DrawingPlacement,
+    Extent, Family, FieldKind, Floating, HPos, HRef, Indent, Length, LevelDef, LineSpacing,
+    ListDef, ListInstance, ListLevel, ListMark, ListRef, NonEmpty, ParaFormat, ParaId, ParaPiece,
+    Paragraph, PositiveLength, PtabAlign, PtabBase, RowHeight, Run, RunFormat, RunKind,
+    SceneBuilder, Section, SectionKind, SignedLength, Space, StoryId, TabLeader, VPos, VRef,
+    WordSection,
 };
 
 use super::*;
@@ -382,6 +384,18 @@ impl Word {
         Block::BulletList(items.collect())
     }
 
+    /// Adds a header or a footer with one paragraph.
+    fn story(&mut self, header: bool, kinds: Vec<RunKind>) -> Option<StoryId> {
+        let story = if header {
+            self.b.header()
+        } else {
+            self.b.footer()
+        };
+        let story = story.unwrap();
+        self.add(story, line_format(), kinds);
+        Some(story)
+    }
+
     fn end_section(&mut self) {
         let section = Box::new(self.section.clone());
         let section = Section::new(SectionKind::Word { section });
@@ -671,4 +685,214 @@ fn the_foot_of_a_table_repeats_on_each_page() {
     }
     let read = extracted_text(&pdf);
     assert_eq!(read.matches("Foot").count(), 1, "one foot in the structure");
+}
+
+fn field(kind: FieldKind, instruction: &str) -> [RunKind; 4] {
+    let instruction = instruction.into();
+    [
+        RunKind::FieldBegin { instruction, kind },
+        RunKind::FieldSeparate,
+        run_text("cached"),
+        RunKind::FieldEnd,
+    ]
+}
+
+#[test]
+fn each_page_shows_the_word_header_of_its_section_and_parity() {
+    let mut settings = DocSettings::default();
+    settings.even_and_odd_headers = true;
+    let mut word = Word::with(settings);
+    let page_break = || {
+        let mut format = line_format();
+        format.page_break_before = true;
+        format
+    };
+    word.section.headers.default = word.story(true, vec![run_text("Odd")]);
+    word.section.headers.even = word.story(true, vec![run_text("Even")]);
+    word.section.headers.first = word.story(true, vec![run_text("First")]);
+    word.section.title_page = true;
+    let mut footer = field(FieldKind::Page, "PAGE").to_vec();
+    footer.push(run_text("of"));
+    footer.extend(field(FieldKind::NumPages, "NUMPAGES"));
+    word.section.footers.default = word.story(false, footer.clone());
+    word.section.footers.even = word.section.footers.default;
+    word.body(line_format(), "A");
+    word.body(page_break(), "B");
+    word.body(page_break(), "C");
+    word.end_section();
+    word.section.headers.default = word.story(true, vec![run_text("Second")]);
+    word.section.title_page = false;
+    word.section.numbering.start = Some(7);
+    word.body(line_format(), "D");
+    let pages = word.pages();
+    let headers = ["First", "Even", "Odd", "Second"];
+    assert_eq!(pages.len(), headers.len());
+    for (page, header) in pages.iter().zip(headers) {
+        let shown: Vec<&str> = headers
+            .into_iter()
+            .filter(|text| page.contains(&format!("({text}) Tj")))
+            .collect();
+        assert_eq!(shown, [header]);
+        assert!(y_of(page, header) > 720.0, "above the body");
+        assert!(page.contains("/Artifact <</Type /Pagination /Subtype /Header>>"));
+    }
+    assert!(!pages[0].contains("of4) Tj"), "a first page with no footer");
+    assert!(pages[1].contains("(2of4) Tj") && pages[2].contains("(3of4) Tj"));
+    assert!(
+        pages[3].contains("(7of4) Tj"),
+        "the section sets its number"
+    );
+}
+
+fn picture_of(src: &str) -> DrawingContent {
+    DrawingContent::Picture { src: src.into() }
+}
+
+fn size(width: u16, height: u16) -> Extent {
+    Extent::new(Length::points(width), Length::points(height))
+}
+
+/// A drawing at a place on the page.
+fn floating(left: i16, top: i16) -> DrawingPlacement {
+    let mut floating = Floating::default();
+    floating.position.h = HPos::Offset {
+        from: HRef::Page,
+        by: SignedLength::points(left),
+    };
+    floating.position.v = VPos::Offset {
+        from: VRef::Page,
+        by: SignedLength::points(top),
+    };
+    DrawingPlacement::Floating { floating }
+}
+
+/// The places of the pictures of `page`.
+fn pictures(page: &str) -> Vec<&str> {
+    let lines = page.lines().filter_map(|line| line.strip_prefix("q "));
+    let places = lines.filter_map(|line| line.split_once(" cm /"));
+    places.map(|(place, _)| place).collect()
+}
+
+#[test]
+fn a_tab_to_a_place_before_the_text_of_a_word_footer_starts_a_new_line() {
+    let tab = |align| RunKind::PositionalTab {
+        align,
+        relative_to: PtabBase::Margin,
+        leader: TabLeader::None,
+    };
+    let mut word = Word::new();
+    let kinds = vec![
+        run_text("Start"),
+        tab(PtabAlign::Right),
+        run_text("End"),
+        tab(PtabAlign::Left),
+        run_text("Below"),
+    ];
+    word.section.footers.default = word.story(false, kinds);
+    word.body(line_format(), "Body");
+    let page = &word.pages()[0];
+    let xy = |text: &str| text_xy(page, &format!("({text}) Tj")).unwrap();
+    let (x, y) = xy("Start");
+    assert!(xy("End").0 > 500.0 && xy("End").1 == y);
+    assert_eq!(xy("Below"), (x, y - 20.0));
+}
+
+/// Adds a table with one row to `story`, with a text in each cell.
+fn story_table(word: &mut Word, story: StoryId, grid: &[u16], border: Option<scene::Border>) {
+    let grid = grid.iter().map(|width| Length::points(*width)).collect();
+    let mut cells = vec![scene::Cell::new(0, 0), scene::Cell::new(0, 1)];
+    cells[0].format.borders.bottom = border;
+    let format = scene::TableFormat::default();
+    let table = scene::Table::new(grid, vec![row_of(|_| ())], cells, format).unwrap();
+    let (_, stories) = word.b.table(story, table).unwrap();
+    for (story, text) in stories.into_iter().zip(["Left", "Right"]) {
+        word.add(story, line_format(), vec![run_text(text)]);
+    }
+}
+
+#[test]
+fn a_word_header_draws_its_tables_and_pictures() {
+    let mut word = Word::new();
+    let story = word.b.header().unwrap();
+    let mut line = scene::Border::default();
+    line.width = Length::points(1);
+    line.color = ColorRef::Rgb {
+        color: Color::rgb(255, 0, 0),
+    };
+    story_table(&mut word, story, &[100, 200], Some(line));
+    let places = [DrawingPlacement::Inline, floating(500, 10)];
+    let kinds = places.map(|place| {
+        let picture = Drawing::new(place, size(40, 60), picture_of("logo.png"));
+        let (drawing, _) = word.b.drawing(story, picture).unwrap();
+        RunKind::Drawing { drawing }
+    });
+    word.add(story, ParaFormat::default(), kinds.to_vec());
+    word.section.headers.default = Some(story);
+    word.body(line_format(), "Body");
+    let logo = png(1, 1, 8, 2, &[0, 0, 0, 255], &[]);
+    let pdf = word.pdf(&mut media_context(&[("logo.png", &logo)]));
+    assert_eq!(image_objects(&pdf).len(), 1, "one image for both pictures");
+    let page = &content_streams(&pdf)[0];
+    let (left, y) = text_xy(page, "(Left) Tj").unwrap();
+    let (right, right_y) = text_xy(page, "(Right) Tj").unwrap();
+    assert_eq!((right - left, right_y), (100.0, y), "the grid of the table");
+    assert!(page.contains("1 0 0 RG 1 w "), "the border of the cell");
+    let pictures = pictures(page);
+    assert_eq!(pictures.len(), 2);
+    assert!(pictures.contains(&"40 0 0 60 500 722"), "{pictures:?}");
+    let header = 36.0 + 20.0 + 60.0;
+    assert!(y_of(page, "Body") < 792.0 - header, "the body is below");
+}
+
+#[test]
+fn a_word_header_group_and_a_watermark_take_no_space_from_the_body() {
+    let mut word = Word::new();
+    let story = word.b.header().unwrap();
+    let group = Drawing::new(floating(100, 50), size(200, 100), DrawingContent::Group);
+    let (group, _) = word.b.drawing(story, group).unwrap();
+    let part = |left, top| DrawingPlacement::InGroup {
+        group,
+        offset: size(left, top),
+    };
+    let text_box = DrawingContent::TextBox {
+        format: scene::TextBoxFormat::default(),
+    };
+    let mut add = |place, extent, content| {
+        let drawing = Drawing::new(place, extent, content);
+        word.b.drawing(story, drawing).unwrap()
+    };
+    let (logo, _) = add(part(10, 5), size(40, 30), picture_of("logo.png"));
+    let (label, text) = add(part(60, 5), size(90, 30), text_box);
+    let watermark = picture_of("logo.png");
+    let (watermark, _) = add(DrawingPlacement::Inline, size(300, 400), watermark);
+    word.add(text.unwrap(), line_format(), vec![run_text("Label")]);
+    let kinds = [group, logo, label, watermark].map(|drawing| RunKind::Drawing { drawing });
+    word.add(story, line_format(), kinds.to_vec());
+    word.section.headers.default = Some(story);
+    word.body(line_format(), "Body");
+    let logo = png(1, 1, 8, 2, &[0, 0, 0, 255], &[]);
+    let pdf = word.pdf(&mut media_context(&[("logo.png", &logo)]));
+    let page = &content_streams(&pdf)[0];
+    assert_eq!(page.matches("(Label) Tj").count(), 1);
+    assert_eq!(text_xy(page, "(Label) Tj").unwrap().0, 160.0);
+    let centre = "300 0 0 400 156 196";
+    assert_eq!(pictures(page), ["40 0 0 30 110 707", centre]);
+    let mut plain = Word::new();
+    plain.body(line_format(), "Body");
+    assert_eq!(y_of(page, "Body"), y_of(&plain.pages()[0], "Body"));
+}
+
+#[test]
+fn a_word_header_table_with_no_grid_shares_the_width() {
+    let mut word = Word::new();
+    let story = word.b.header().unwrap();
+    story_table(&mut word, story, &[0, 0], None);
+    word.section.headers.default = Some(story);
+    word.body(line_format(), "Body");
+    let page = &word.pages()[0];
+    let left = |needle| text_xy(page, needle).unwrap().0;
+    assert_eq!(
+        left("(Right) Tj") - left("(Left) Tj"),
+        (612.0 - 144.0) / 2.0
+    );
 }
