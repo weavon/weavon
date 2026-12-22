@@ -9,4 +9,4 @@
 - Write DokuWiki figure captions, line breaks in cells and `<WRAP>` items as Pandoc writes them.
 - Read centered, colored and commented TikiWiki text, `~hs~` and character codes such as `~65~` as Pandoc reads them.
 - Read the attributes of a TikiWiki `{img}` tag as Pandoc reads them.
-- Write nested DokuWiki and MediaWiki lists in less time, and check the size of DokuWiki output at each list item.
+- Write nested DokuWiki, MediaWiki, XWiki and ZimWiki lists in less time, and check the size of the output while Weavon writes each list.
