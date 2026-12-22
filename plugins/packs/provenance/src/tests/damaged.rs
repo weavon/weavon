@@ -1,7 +1,9 @@
 use weavon_plugin_kit::testing::canonical_outline;
 use weavon_plugin_sdk::run_on_bytes;
 
+use super::fixtures::tampered::{self, FORGED, Tampered};
 use super::fixtures::{complete_files, damage};
+use super::{convert, findings};
 
 #[test]
 fn damaged_files_end_with_their_status() {
@@ -10,6 +12,23 @@ fn damaged_files_end_with_their_status() {
         assert_eq!(run.status, status, "{name}");
         if status == 0 {
             canonical_outline(&run.output);
+        }
+    }
+}
+
+#[test]
+fn tampered_files_have_a_finding_and_no_good_result() {
+    for Tampered {
+        name,
+        file,
+        finding,
+    } in tampered::cases()
+    {
+        let outline = convert(&file);
+        let found = findings(&outline);
+        assert!(found.lines().any(|line| line == finding), "{name}: {found}");
+        for text in ["The bag is valid", "have no error", FORGED] {
+            assert!(!outline.contains(text), "{name}: {outline}");
         }
     }
 }

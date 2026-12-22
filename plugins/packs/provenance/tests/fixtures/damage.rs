@@ -1,7 +1,9 @@
 use provenance::digest::Algorithm;
-use weavon_archive::zip::ArchiveWriter;
 use weavon_plugin_sdk::Failure;
 
+use super::archive::{FILE, GLOBAL_PAX, PAX, gzip, pax, tar, tar_entry, zip};
+use super::credential::superbox;
+use super::tampered::{bag_files, bag_tar, borrowed};
 use super::{BAG_TAR, DAT, METS, complete_files, jpeg, sidecar};
 
 const SUCCESS: i32 = 0;
@@ -10,29 +12,6 @@ const MALFORMED: i32 = Failure::Malformed.status();
 const LIMIT: i32 = Failure::Limit.status();
 
 pub(crate) type Case = (&'static str, Vec<u8>, i32);
-
-fn zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
-    let mut archive = ArchiveWriter::new();
-    for (name, bytes) in entries {
-        archive.write_deflated(name, bytes).expect("the entry fits");
-    }
-    archive.finish().expect("the archive ends")
-}
-
-fn superbox(kind: &[u8; 4], label: &str, content: &[u8]) -> Vec<u8> {
-    let sized = |name: &[u8; 4], bytes: &[u8]| {
-        let len = bytes.len() as u32 + 8;
-        [&len.to_be_bytes()[..], name, bytes].concat()
-    };
-    let suffix = [
-        0x00, 0x11, 0x00, 0x10, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71,
-    ];
-    let description = [&kind[..], &suffix, &[3], label.as_bytes(), &[0]].concat();
-    sized(
-        b"jumb",
-        &[sized(b"jumd", &description), content.to_vec()].concat(),
-    )
-}
 
 fn claim(content: &[u8]) -> Vec<u8> {
     let len = content.len() as u32 + 8;
@@ -113,6 +92,12 @@ fn text_cases() -> Vec<Case> {
 fn bag_cases() -> Vec<Case> {
     const DECLARATION: &[u8] = b"BagIt-Version: 1.0\nTag-File-Character-Encoding: UTF-8\n";
     let bag = |name: &str, bytes: &[u8]| zip(&[("bagit.txt", DECLARATION), (name, bytes)]);
+    let mut files = bag_files();
+    files.retain(|(path, _)| !matches!(path.as_str(), "bag/bag-info.txt" | "bag/data/a.txt"));
+    let long_file = [
+        pax(PAX, "size=4294967300"),
+        tar_entry(FILE, "bag/data/a.txt", 4, b"note"),
+    ];
     vec![
         ("an archive with no bag", zip(&[("a.txt", b"")]), UNKNOWN),
         (
@@ -143,6 +128,21 @@ fn bag_cases() -> Vec<Case> {
         (
             "a compressed archive that ends too early",
             BAG_TAR[..400].to_vec(),
+            MALFORMED,
+        ),
+        (
+            "a tar archive that ends before its last file",
+            bag_tar(&[tar_entry(FILE, "bag/note.txt", 1 << 20, b"note")]),
+            MALFORMED,
+        ),
+        (
+            "a compressed tar archive with a file longer than 32 bits",
+            gzip(&tar(&borrowed(&files), &long_file)),
+            MALFORMED,
+        ),
+        (
+            "a tar archive with one path for all files",
+            bag_tar(&[pax(GLOBAL_PAX, "path=data/b"), long_file[1].clone()]),
             MALFORMED,
         ),
     ]

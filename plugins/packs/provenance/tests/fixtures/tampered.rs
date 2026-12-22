@@ -1,0 +1,353 @@
+//! Files that a person changed after a program made them, and the finding
+//! that each one must have.
+
+use provenance::bagit::{BagBuilder, Payload};
+use provenance::c2pa::cbor::Value;
+use provenance::digest::Algorithm;
+
+use super::archive::{FILE, PAX, pax, tar, tar_entry, zip};
+use super::credential::{Draft, actions, data_hash, embedded, range, store};
+use super::{LABEL, covered, insert, jpeg, pdf, pdf_object, png, signer, with_store};
+
+/// The name of the action that a person added. The output must not show it.
+pub(crate) const FORGED: &str = "c2pa.forgery";
+pub(crate) const LATER_LABEL: &str = "urn:c2pa:5d1f7f0a-8b0c-4c7c-9a52-6a6f5b1f0e77";
+const ACTIONS: &str = "c2pa.actions.v2";
+const HASH: &str = "c2pa.hash.data";
+
+pub(crate) struct Tampered {
+    pub(crate) name: &'static str,
+    pub(crate) file: Vec<u8>,
+    pub(crate) finding: &'static str,
+}
+
+pub(crate) fn cases() -> Vec<Tampered> {
+    let mut cases = bags();
+    cases.extend(credentials());
+    cases.extend(removals());
+    cases
+}
+
+/// The files of a valid bag with the file `data/a.txt`, in the folder `bag/`.
+pub(crate) fn bag_files() -> Vec<(String, Vec<u8>)> {
+    let payload = Payload {
+        path: "a.txt",
+        bytes: b"note",
+    };
+    let bag = BagBuilder {
+        name: "bag",
+        info: Vec::new(),
+        algorithms: vec![Algorithm::Sha256],
+        payload: vec![payload],
+    };
+    let mut files = bag.files().expect("the bag builds");
+    files.remove("tagmanifest-sha256.txt");
+    let files = files.into_iter();
+    files
+        .map(|(path, bytes)| (format!("bag/{path}"), bytes))
+        .collect()
+}
+
+pub(crate) fn borrowed(files: &[(String, Vec<u8>)]) -> Vec<(&str, &[u8])> {
+    let files = files.iter();
+    files
+        .map(|(path, bytes)| (path.as_str(), bytes.as_slice()))
+        .collect()
+}
+
+/// A bag with one more file. The ZIP writer refuses a path that is not safe,
+/// so it gets a different path of the same length first.
+fn bag_zip(path: &str) -> Vec<u8> {
+    let files = bag_files();
+    let mut files = borrowed(&files);
+    let safe = "#".repeat(path.len());
+    files.push((&safe, b"more"));
+    let mut archive = zip(&files);
+    for at in 0..archive.len() - path.len() {
+        if archive[at..].starts_with(safe.as_bytes()) {
+            archive[at..at + path.len()].copy_from_slice(path.as_bytes());
+        }
+    }
+    archive
+}
+
+pub(crate) fn bag_tar(more: &[Vec<u8>]) -> Vec<u8> {
+    tar(&borrowed(&bag_files()), more)
+}
+
+fn bags() -> Vec<Tampered> {
+    let link = |kind, path| bag_tar(&[tar_entry(kind, path, 0, b"")]);
+    let mut shadowed = bag_files();
+    shadowed.insert(0, ("bag/data/a.txt".into(), b"fake".to_vec()));
+    let mut wrong_size = bag_files();
+    wrong_size.push((
+        "bag/fetch.txt".into(),
+        b"https://example.org/a 4 data/a.txt\n".to_vec(),
+    ));
+    for (path, bytes) in &mut wrong_size {
+        if path == "bag/bag-info.txt" {
+            *bytes = b"Payload-Oxum: 9.9\n".to_vec();
+        }
+    }
+    let zero = [
+        pax(PAX, "path=bag/data/b\0.txt"),
+        tar_entry(FILE, "b", 4, b"more"),
+    ];
+    vec![
+        Tampered {
+            name: "a file above the folder of the archive",
+            file: bag_zip("../b.txt"),
+            finding: "Error | ../b.txt | The path goes out of the bag.",
+        },
+        Tampered {
+            name: "a file with an absolute path",
+            file: bag_tar(&[tar_entry(FILE, "/etc/b.txt", 4, b"more")]),
+            finding: "Error | /etc/b.txt | The path goes out of the bag.",
+        },
+        Tampered {
+            name: "a folder above the folder of the archive",
+            file: bag_tar(&[tar_entry(b'5', "bag/../../b/", 0, b"")]),
+            finding: "Error | ../../b/ | The path goes out of the bag.",
+        },
+        Tampered {
+            name: "a path with a backslash",
+            file: bag_zip("other\\b.txt"),
+            finding: "Error | other\\b.txt | The path has a backslash.",
+        },
+        Tampered {
+            name: "a path with a zero byte",
+            file: bag_tar(&zero),
+            finding: "Error | data/b\0.txt | The path has a zero byte.",
+        },
+        Tampered {
+            name: "a symbolic link in the payload",
+            file: link(b'2', "bag/data/b.txt"),
+            finding: "Error | data/b.txt | A bag cannot have a link.",
+        },
+        Tampered {
+            name: "a hard link that is not in the folder of the bag",
+            file: link(b'1', "b.txt"),
+            finding: "Error | b.txt | A bag cannot have a link.",
+        },
+        Tampered {
+            name: "a device in the payload",
+            file: link(b'3', "bag/data/b"),
+            finding: "Error | data/b | The entry is not a file or a folder.",
+        },
+        Tampered {
+            name: "a pipe in the payload",
+            file: link(b'6', "bag/data/b"),
+            finding: "Error | data/b | The entry is not a file or a folder.",
+        },
+        Tampered {
+            name: "a file that replaces an earlier file",
+            file: tar(&borrowed(&shadowed), &[]),
+            finding: "Error | data/a.txt | The archive has more than one entry with this path.",
+        },
+        Tampered {
+            name: "a file with a different spelling of its path",
+            file: bag_zip("bag/./data//a.txt"),
+            finding: "Error | ./data//a.txt | The archive has more than one entry with this path.",
+        },
+        Tampered {
+            name: "a wrong payload size and a list of files that are in the bag",
+            file: zip(&borrowed(&wrong_size)),
+            finding: "Error | Payload-Oxum | The value is 9.9, and the payload has 4.1.",
+        },
+    ]
+}
+
+/// A PNG file with the manifests that `drafts` gives for the digest of the
+/// file.
+fn image<'b>(drafts: impl Fn(Value) -> Vec<Draft<'b>>) -> Vec<u8> {
+    embedded(png, |file, place| {
+        let exclusions = Value::Array(vec![range(place.start, place.len)]);
+        store(&drafts(data_hash(&covered(file, &[place]), exclusions)))
+    })
+}
+
+fn draft(hash: Value) -> Draft<'static> {
+    Draft {
+        label: LABEL,
+        named: vec![(ACTIONS, actions("c2pa.created")), (HASH, hash)],
+        other: Vec::new(),
+        removed: Vec::new(),
+        claim: Vec::new(),
+    }
+}
+
+fn with_field(hash: Value, name: &str, value: Value) -> Value {
+    let Value::Map(mut entries) = hash else {
+        return hash;
+    };
+    entries.retain(|(key, _)| key.as_text() != Some(name));
+    entries.push((name.into(), value));
+    Value::Map(entries)
+}
+
+fn credentials() -> Vec<Tampered> {
+    let forged = |label| vec![(label, actions(FORGED))];
+    let mut changed = with_store(&signer(), png);
+    let action = b"c2pa.created";
+    let at = changed
+        .windows(action.len())
+        .position(|part| part == action);
+    let at = at.expect("the file has the action");
+    changed[at..at + action.len()].copy_from_slice(FORGED.as_bytes());
+    let longer = |embed: fn(&[u8]) -> (Vec<u8>, _)| {
+        with_store(&signer(), move |store| {
+            let (mut file, mut place): (Vec<u8>, provenance::c2pa::Exclusion) = embed(store);
+            let end = (place.start + place.len) as usize;
+            file.splice(end..end, *b"%more");
+            place.len += 5;
+            (file, place)
+        })
+    };
+    let two_ranges = embedded(png, |file, place| {
+        let last = provenance::c2pa::Exclusion {
+            start: file.len() as u64 - 4,
+            len: 4,
+        };
+        let exclusions = [place, last].map(|place| range(place.start, place.len));
+        let hash = data_hash(
+            &covered(file, &[place, last]),
+            Value::Array(exclusions.to_vec()),
+        );
+        store(&[draft(hash)])
+    });
+    vec![
+        Tampered {
+            name: "a second assertion with the label of the first one",
+            file: image(|hash| {
+                vec![Draft {
+                    other: forged(ACTIONS),
+                    ..draft(hash)
+                }]
+            }),
+            finding: "Error | c2pa.actions.v2 | The manifest has more than one assertion with this label.",
+        },
+        Tampered {
+            name: "an assertion that the claim does not name",
+            file: image(|hash| {
+                vec![Draft {
+                    other: forged("c2pa.actions"),
+                    ..draft(hash)
+                }]
+            }),
+            finding: "Error | c2pa.actions | The claim does not name the assertion.",
+        },
+        Tampered {
+            name: "an assertion with a changed action",
+            file: changed,
+            finding: "Error | c2pa.actions.v2 | The digest does not match the assertion.",
+        },
+        Tampered {
+            name: "a digest that does not cover the end of the image",
+            file: two_ranges,
+            finding: "Error | c2pa.hash.data | The digest does not cover 4 bytes that are not the manifest store.",
+        },
+        Tampered {
+            name: "a digest that does not cover the bytes after a segment",
+            file: longer(|store| jpeg(store, 400)),
+            finding: "Error | c2pa.hash.data | The digest does not cover 5 bytes that are not the manifest store.",
+        },
+        Tampered {
+            name: "a digest that does not cover the bytes after an object",
+            file: longer(pdf),
+            finding: "Error | c2pa.hash.data | The digest does not cover 5 bytes that are not the manifest store.",
+        },
+        Tampered {
+            name: "exclusions that are a text",
+            file: image(|hash| vec![draft(with_field(hash, "exclusions", "NOT_AN_ARRAY".into()))]),
+            finding: "Error | c2pa.hash.data | The exclusions are not valid.",
+        },
+        Tampered {
+            name: "a digest of the file with an unknown algorithm",
+            file: image(|hash| vec![draft(with_field(hash, "alg", "sha9".into()))]),
+            finding: "Not checked | c2pa.hash.data | The plugin does not know the algorithm of the digest.",
+        },
+        Tampered {
+            name: "digests of the assertions with an unknown algorithm",
+            file: image(|hash| {
+                vec![Draft {
+                    claim: vec![("alg", "sha9".into())],
+                    ..draft(hash)
+                }]
+            }),
+            finding: "Not checked | c2pa.actions.v2 | The plugin does not know the algorithm sha9.",
+        },
+        Tampered {
+            name: "two manifests with the same label",
+            file: image(|hash| vec![draft(hash.clone()), draft(hash)]),
+            finding: "Error | urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20 | The store has more than one manifest with this label.",
+        },
+    ]
+}
+
+fn address(label: &str, assertion: &str) -> Value {
+    Value::Text(format!(
+        "self#jumbf=/c2pa/{label}/c2pa.assertions/{assertion}"
+    ))
+}
+
+/// Two manifests. One of them does not have its assertion `missing`, and
+/// `remover` gives the number of the manifest that removes it.
+pub(crate) fn removal(owner: usize, missing: &'static str, remover: usize) -> Vec<u8> {
+    let labels = [LABEL, LATER_LABEL];
+    image(|hash| {
+        let drafts = labels.into_iter().enumerate().map(|(number, label)| {
+            let mut draft = draft(hash.clone());
+            draft.label = label;
+            let note = Value::map([("note", "text".into())]);
+            draft.named.push(("org.example.note", note));
+            if number == owner {
+                draft.removed = vec![missing];
+            }
+            if number == remover {
+                let removed = Value::Array(vec![address(labels[owner], missing)]);
+                draft.claim = vec![("redacted_assertions", removed)];
+            }
+            draft
+        });
+        drafts.collect()
+    })
+}
+
+fn removals() -> Vec<Tampered> {
+    vec![
+        Tampered {
+            name: "a manifest that removes its own assertion",
+            file: removal(1, "org.example.note", 1),
+            finding: "Error | org.example.note | The manifest does not have the assertion.",
+        },
+        Tampered {
+            name: "a manifest that removes an assertion of a later manifest",
+            file: removal(1, "org.example.note", 0),
+            finding: "Error | org.example.note | The manifest does not have the assertion.",
+        },
+        Tampered {
+            name: "a manifest that removes the actions of an earlier manifest",
+            file: removal(0, ACTIONS, 1),
+            finding: "Error | c2pa.actions.v2 | The manifest does not have the assertion.",
+        },
+        Tampered {
+            name: "a claim that removes an assertion that it cannot remove",
+            file: removal(0, HASH, 1),
+            finding: "Error | self#jumbf=/c2pa/urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20/c2pa.assertions/c2pa.hash.data | The claim cannot remove this assertion.",
+        },
+    ]
+}
+
+/// A PDF file with a manifest store in each of its two revisions. The digest
+/// of the second store covers the first store.
+pub(crate) fn revised_pdf() -> Vec<u8> {
+    let first = with_store(&signer(), pdf);
+    embedded(
+        |store| insert(&first, first.len(), &pdf_object(store)),
+        |file, place| {
+            let mut builder = super::builder(file, vec![place]);
+            builder.label = LATER_LABEL;
+            builder.build(&signer()).expect("the store builds")
+        },
+    )
+}

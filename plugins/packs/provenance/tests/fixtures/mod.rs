@@ -1,7 +1,14 @@
 #![allow(dead_code, reason = "each test crate uses a part of the builders")]
 #![allow(clippy::expect_used, reason = "a failed step stops the test")]
+#![allow(
+    clippy::cast_possible_truncation,
+    reason = "a fixture is smaller than each field of its format"
+)]
 
+pub(crate) mod archive;
+pub(crate) mod credential;
 pub(crate) mod damage;
+pub(crate) mod tampered;
 
 use provenance::audit::{Entry, Event, to_ndjson};
 use provenance::c2pa::{Action, DataHash, Exclusion, ManifestBuilder, Signer, SigningAlgorithm};
@@ -24,14 +31,20 @@ pub(crate) const CERTIFICATE: &[u8] = include_bytes!("signer.der");
 
 pub(crate) const LABEL: &str = "urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20";
 
-pub(crate) fn builder(asset: &[u8], exclusions: Vec<Exclusion>) -> ManifestBuilder<'static> {
+/// The bytes of `asset` that are not in `exclusions`.
+pub(crate) fn covered(asset: &[u8], exclusions: &[Exclusion]) -> Vec<u8> {
     let mut covered = Vec::new();
     let mut at = 0;
-    for range in &exclusions {
+    for range in exclusions {
         covered.extend(&asset[at..range.start as usize]);
         at = (range.start + range.len) as usize;
     }
     covered.extend(&asset[at..]);
+    covered
+}
+
+pub(crate) fn builder(asset: &[u8], exclusions: Vec<Exclusion>) -> ManifestBuilder<'static> {
+    let digest = Algorithm::Sha256.digest(&covered(asset, &exclusions));
     ManifestBuilder {
         label: LABEL,
         title: "Harbour photo",
@@ -51,7 +64,7 @@ pub(crate) fn builder(asset: &[u8], exclusions: Vec<Exclusion>) -> ManifestBuild
         data_hash: DataHash {
             exclusions,
             algorithm: Algorithm::Sha256,
-            digest: Algorithm::Sha256.digest(&covered),
+            digest,
         },
     }
 }
@@ -70,27 +83,28 @@ pub(crate) fn sidecar() -> Vec<u8> {
     builder.build(&signer()).expect("the store builds")
 }
 
-/// Puts the manifest store in `asset` with `embed`, which gives the file and
-/// the range of the store. The length of the store must be known before its
-/// digest, so the function builds the store until the length stays the same.
+/// Puts a store of the builder in a file with `embed`, which gives the file
+/// and the range of the store.
 pub(crate) fn with_store(
     signer: &Signer<'_>,
     embed: impl Fn(&[u8]) -> (Vec<u8>, Exclusion),
 ) -> Vec<u8> {
-    let mut store = vec![0; 1_000];
-    loop {
-        let (file, range) = embed(&store);
-        let next = builder(&file, vec![range])
-            .build(signer)
-            .expect("the store builds");
-        if next.len() == store.len() {
-            return embed(&next).0;
-        }
-        store = next;
-    }
+    credential::embedded(embed, |file, range| {
+        let builder = builder(file, vec![range]);
+        builder.build(signer).expect("the store builds")
+    })
 }
 
-fn insert(asset: &[u8], at: usize, bytes: &[u8]) -> (Vec<u8>, Exclusion) {
+/// Gives the first superbox in `file` the length zero, so the box continues
+/// to the end of the data around it.
+pub(crate) fn open_ended(mut file: Vec<u8>) -> Vec<u8> {
+    let at = file.windows(4).position(|name| name == b"jumb");
+    let at = at.expect("the file has a superbox");
+    file[at - 4..at].fill(0);
+    file
+}
+
+pub(crate) fn insert(asset: &[u8], at: usize, bytes: &[u8]) -> (Vec<u8>, Exclusion) {
     let range = Exclusion {
         start: at as u64,
         len: bytes.len() as u64,
@@ -126,16 +140,25 @@ pub(crate) fn png(store: &[u8]) -> (Vec<u8>, Exclusion) {
     insert(PNG, 33, &chunk)
 }
 
-pub(crate) fn pdf(store: &[u8]) -> (Vec<u8>, Exclusion) {
+/// Puts `store` in a chunk `C2PA` before the last chunk.
+pub(crate) fn riff(store: &[u8]) -> (Vec<u8>, Exclusion) {
+    let mut chunk = [b"C2PA", &(store.len() as u32).to_le_bytes()[..], store].concat();
+    chunk.resize(chunk.len().next_multiple_of(2), 0);
+    let len = (4 + chunk.len() + 12) as u32;
+    let file = [b"RIFF", &len.to_le_bytes()[..], b"WEBPVP8 \x04\0\0\0data"].concat();
+    insert(&file, 12, &chunk)
+}
+
+pub(crate) fn pdf_object(store: &[u8]) -> Vec<u8> {
     let head = format!(
         "1 0 obj\n<</Type/EmbeddedFile/Length {}>>\nstream\n",
         store.len()
     );
-    insert(
-        PDF,
-        9,
-        &[head.as_bytes(), store, b"\nendstream\nendobj\n"].concat(),
-    )
+    [head.as_bytes(), store, b"\nendstream\nendobj\n"].concat()
+}
+
+pub(crate) fn pdf(store: &[u8]) -> (Vec<u8>, Exclusion) {
+    insert(PDF, 9, &pdf_object(store))
 }
 
 pub(crate) fn signed_jpeg() -> Vec<u8> {
@@ -171,6 +194,7 @@ pub(crate) fn complete_files() -> Vec<(&'static str, Vec<u8>)> {
         ("production.xml", EDRM.to_vec()),
         ("bag.zip", BAG.to_vec()),
         ("bag.tar.gz", BAG_TAR.to_vec()),
+        ("bag-zip64.zip", archive::zip64(BAG)),
         ("premis.xml", PREMIS.to_vec()),
         ("mets.xml", METS.to_vec()),
         ("trail.json", TRAIL.to_vec()),
@@ -179,5 +203,10 @@ pub(crate) fn complete_files() -> Vec<(&'static str, Vec<u8>)> {
         ("signed.jpg", signed_jpeg()),
         ("signed.png", with_store(&signer(), png)),
         ("signed.pdf", with_store(&signer(), pdf)),
+        ("signed.webp", with_store(&signer(), riff)),
+        ("open-ended.png", open_ended(with_store(&signer(), png))),
+        ("open-ended.pdf", open_ended(with_store(&signer(), pdf))),
+        ("open-ended.webp", open_ended(with_store(&signer(), riff))),
+        ("revised.pdf", tampered::revised_pdf()),
     ]
 }

@@ -1,6 +1,7 @@
 use weavon_archive::zip::ArchiveWriter;
 use weavon_plugin_sdk::{Failure, Input, Output, run_on_bytes};
 
+use super::fixtures::archive::{tar, tar_entry, zip64};
 use super::fixtures::{BAG, BAG_TAR};
 use super::{convert, fact, findings};
 use crate::bagit::{BagBuilder, Check, Payload, Report, Summary, verify};
@@ -89,6 +90,7 @@ td: `data/report.txt` | 480 | SHA-512 matches, SHA-256 matches
     assert!(outline.contains(files), "{outline}");
     assert_eq!(fact(&outline, "Payload"), Some("2 files, 488 bytes"));
     assert_eq!(convert(BAG_TAR), outline);
+    assert_eq!(convert(&zip64(BAG)), outline);
 }
 
 #[test]
@@ -181,6 +183,46 @@ fn file_to_fetch_is_not_an_error() {
     );
     let row = "td: `data/a/note 100%.txt` | 4 | `https://example.org/note`";
     assert!(outline.ends_with(row), "{outline}");
+}
+
+#[test]
+fn payload_size_waits_only_for_a_file_that_the_bag_does_not_have() {
+    const NOTE: &str = "data/a/note 100%.txt";
+    let fetch = b"https://example.org/note 4 data/a/note 100%25.txt\n";
+    let outline = changed(|files| {
+        files.insert("fetch.txt".into(), fetch.to_vec());
+    });
+    assert!(outline.contains("The bag is valid."), "{outline}");
+    let outline = changed(|files| {
+        files.insert("fetch.txt".into(), fetch.to_vec());
+        files.remove(NOTE);
+    });
+    assert_eq!(
+        findings(&outline),
+        "Not checked | data/a/note 100%.txt | The file is in fetch.txt and not in the bag.\n\
+         Not checked | Payload-Oxum | The bag does not have each payload file."
+    );
+}
+
+#[test]
+fn archive_can_have_folders_and_files_that_are_not_in_the_bag() {
+    let bag = builder(vec![note()]).files().expect("the bag builds");
+    let files: Vec<(String, Vec<u8>)> = bag
+        .into_iter()
+        .map(|(path, bytes)| (format!("bag/{path}"), bytes))
+        .collect();
+    let files: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(path, bytes)| (path.as_str(), bytes.as_slice()))
+        .collect();
+    let folder = tar_entry(b'5', "bag/data/", 0, b"");
+    let other = tar_entry(b'0', "other/a.txt", 4, b"more");
+    let outline = convert(&tar(&files, &[folder.clone(), folder, other]));
+    assert!(outline.contains("The bag is valid."), "{outline}");
+    assert_eq!(
+        findings(&outline),
+        "Warning | bag/ | The archive has 1 file that is not in the folder of the bag."
+    );
 }
 
 #[test]

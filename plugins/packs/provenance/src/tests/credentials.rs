@@ -1,7 +1,9 @@
 use weavon_plugin_sdk::Failure;
 
+use super::fixtures::tampered::{self, LATER_LABEL, removal, revised_pdf};
 use super::fixtures::{
-    JPEG, LABEL, PNG, builder, jpeg, pdf, png, sidecar, signed_jpeg, signer, with_store,
+    JPEG, LABEL, PNG, builder, jpeg, open_ended, pdf, png, riff, sidecar, signed_jpeg, signer,
+    with_store,
 };
 use super::{convert, fact, findings};
 use crate::c2pa::cbor::{self, Value};
@@ -59,6 +61,7 @@ fn store_in_each_file_type_matches_its_file() {
         ("JPEG", with_store(&signer(), |store| jpeg(store, 300))),
         ("PNG", with_store(&signer(), png)),
         ("PDF", with_store(&signer(), pdf)),
+        ("RIFF", with_store(&signer(), riff)),
     ];
     for (name, file) in files {
         let outline = convert(&file);
@@ -110,7 +113,7 @@ fn claim_and_assertions_must_name_each_other() {
 }
 
 #[test]
-fn digest_that_does_not_cover_the_file_has_a_warning() {
+fn digest_that_does_not_cover_the_file_is_an_error() {
     let long = [&[0u8; 9_000][..], b"end"].concat();
     let file = with_store(&signer(), |store| {
         let (mut file, mut range) = png(store);
@@ -121,7 +124,7 @@ fn digest_that_does_not_cover_the_file_has_a_warning() {
     });
     let found = findings(&convert(&file));
     assert!(
-        found.starts_with("Warning | c2pa.hash.data | The digest does not cover 9015 bytes that are not the manifest store."),
+        found.starts_with("Error | c2pa.hash.data | The digest does not cover 9003 bytes that are not the manifest store."),
         "{found}"
     );
 }
@@ -264,8 +267,59 @@ fn exclusion_after_the_end_of_the_file_does_not_match() {
     for start in [0, u64::MAX] {
         let found = findings(&convert(&png(&store(start)).0));
         assert!(
-            found.starts_with("Error | c2pa.hash.data | The digest does not match the file."),
+            found.contains("Error | c2pa.hash.data | The digest does not match the file."),
             "{found}"
         );
     }
+}
+
+#[test]
+fn box_with_no_length_continues_to_the_end_of_its_place() {
+    for embed in [png, riff, pdf] {
+        let file = with_store(&signer(), embed);
+        assert_eq!(convert(&open_ended(file.clone())), convert(&file));
+    }
+}
+
+#[test]
+fn last_revision_of_a_file_has_the_active_store() {
+    let outline = convert(&revised_pdf());
+    let label = format!("`{LATER_LABEL}`");
+    assert_eq!(fact(&outline, "Label"), Some(label.as_str()));
+    assert!(!outline.contains(LABEL), "{outline}");
+    let warning =
+        "Warning | Manifest store | The file has 2 manifest stores. The plugin reads the last one.";
+    assert_eq!(
+        findings(&outline),
+        format!("{warning}\nNot checked | {LATER_LABEL} | {NOT_VERIFIED}")
+    );
+}
+
+#[test]
+fn later_manifest_can_remove_an_assertion() {
+    let found = findings(&convert(&removal(0, "org.example.note", 1)));
+    let warning = "Warning | org.example.note | A later manifest removed the assertion.\n";
+    assert!(
+        found.starts_with(warning) && !found.contains("Error"),
+        "{found}"
+    );
+}
+
+#[test]
+fn result_is_not_complete_without_each_digest_check() {
+    let outline = convert(&sidecar());
+    let text = "para: The Content Credentials have no known error, and the plugin did not check each digest.";
+    assert!(outline.contains(text), "{outline}");
+}
+
+#[test]
+fn assertion_with_no_check_says_so() {
+    let mut cases = tampered::cases().into_iter();
+    let name = "digests of the assertions with an unknown algorithm";
+    let case = cases.find(|case| case.name == name).expect("the case");
+    let outline = convert(&case.file);
+    assert!(
+        outline.contains("td: `c2pa.created` | not checked\n"),
+        "{outline}"
+    );
 }

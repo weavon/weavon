@@ -260,3 +260,9 @@ fn copy_with_no_fingerprint_or_too_few_spaces_gives_no_recipient() {
     assert_eq!(trace(&recipients, short, LINES, MAX_PROBABILITY), None);
     assert_eq!(trace(&[], &copy, LINES, MAX_PROBABILITY), None);
 }
+
+#[test]
+fn trace_of_a_copy_with_no_line_has_no_result() {
+    let recipient = Fingerprint::new(&[7; 32], "Ada");
+    assert_eq!(trace(&[recipient], &[], u32::MAX, 1.0), None);
+}
