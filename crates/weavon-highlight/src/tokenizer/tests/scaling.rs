@@ -538,6 +538,25 @@ fn lines_without_an_end_are_linear() {
     }
 }
 
+#[test]
+fn long_ordinary_lines_keep_their_steps_per_byte() {
+    for (lang, unit) in [
+        ("asciidoc", "a "),
+        ("asciidoc", "The method reads each word. "),
+        ("csv", "<a href=\"b\">c</a> "),
+        ("logfile", "a.b.c(d)->e::f "),
+        ("logfile", "\u{e9} mot \u{4e2d}\u{6587} "),
+    ] {
+        let steps = |bytes: usize| {
+            regex_steps_of(lang, &unit.repeat(bytes / unit.len())).map(|(steps, _)| steps)
+        };
+        let (Some(small), Some(large)) = (steps(20_000), steps(320_000)) else {
+            unreachable!("{lang} tokenizes");
+        };
+        assert!(large <= small * 17, "{lang} {unit:?}: {small} {large}");
+    }
+}
+
 /// The regular expression work of an AsciiDoc paragraph line grows
 /// linearly with the line, and stays far below the line budget.
 #[test]
