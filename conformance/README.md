@@ -41,7 +41,7 @@ The harness makes these units from a case with `from` and `to`:
 
 | Unit | Command | Passes when |
 | --- | --- | --- |
-| `CASE#read` | `pandoc -f FROM -t json` | The document tree is equal to the tree from the oracle. |
+| `CASE#read` | `pandoc -f FROM -t json` | The document tree is equal to the tree from the oracle, with the same order of the metadata keys. |
 | `CASE#write:TO` | `pandoc -f json -t TO`, with the tree from the oracle as input | The output is equal. |
 | `CASE#e2e:TO` | `pandoc -f FROM -t TO` | The output is equal. |
 

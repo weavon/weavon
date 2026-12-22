@@ -10,6 +10,7 @@ mod exec;
 mod files;
 mod matrix;
 mod oracle;
+mod ordered_json;
 #[cfg(test)]
 mod records;
 mod run;
