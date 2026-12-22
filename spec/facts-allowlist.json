@@ -2665,7 +2665,7 @@
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-typeset/src/knuth_plass.rs",
+      "path": "crates/weavon-typeset/src/knuth_plass/tests.rs",
       "text": "// within 2% expansion tolerance, so a solver that allowed shrinking on",
       "class": "not-a-fact",
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
