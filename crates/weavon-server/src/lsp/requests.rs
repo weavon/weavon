@@ -258,10 +258,9 @@ pub(super) fn include(text: &str, at: usize) -> Option<&str> {
 /// Returns the heading outline as nested document symbols.
 fn symbols(heads: &[Heading], lines: &Lines<'_>, text_end: usize) -> String {
     let mut out = String::from("[");
-    // The levels of the symbols whose `children` list has no end yet.
-    let mut open: Vec<usize> = Vec::new();
+    let mut open_levels: Vec<usize> = Vec::new();
     for (index, head) in heads.iter().enumerate() {
-        while open.pop_if(|level| *level >= head.level).is_some() {
+        while open_levels.pop_if(|level| *level >= head.level).is_some() {
             out.push_str("]}");
         }
         if out.ends_with('}') {
@@ -280,9 +279,9 @@ fn symbols(heads: &[Heading], lines: &Lines<'_>, text_end: usize) -> String {
             lines.range(head.start, end.max(head.end)),
             lines.range(head.start, head.end),
         ));
-        open.push(head.level);
+        open_levels.push(head.level);
     }
-    out.push_str(&"]}".repeat(open.len()));
+    out.push_str(&"]}".repeat(open_levels.len()));
     out.push(']');
     out
 }

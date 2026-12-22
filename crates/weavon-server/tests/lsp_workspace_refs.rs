@@ -493,8 +493,9 @@ fn lsp_workspace_refs_without_a_root_use_the_folder_of_the_document() {
 #[test]
 fn lsp_workspace_refs_reads_a_folder_of_more_than_one_root_once() {
     let work = workspace("refs-roots");
-    // More than a third and less than all of the files that the index permits.
-    for number in 0..3400 {
+    // Three times this number is more than the limit of the index.
+    const LINKING: usize = 3400;
+    for number in 0..LINKING {
         let name = format!("deep/{}/{number}.md", number % 10);
         work.folder.write(&name, "[a](../../guide.md#set-up)\n");
     }
@@ -516,11 +517,10 @@ fn lsp_workspace_refs_reads_a_folder_of_more_than_one_root_once() {
     client.open(&work.guide, "markdown", GUIDE);
     let response = client.rename(&work.guide, &position(GUIDE, "Set up"), "install");
     let changes = response["result"]["changes"].as_object();
-    // The other files are `guide.md`, `intro.md`, `deep/notes.md` and
-    // `.hidden/x.md`, which only its own root has.
+    let others = ["guide.md", "intro.md", "deep/notes.md", ".hidden/x.md"];
     assert_eq!(
         changes.map(serde_json::Map::len),
-        Some(3404),
+        Some(LINKING + others.len()),
         "{}",
         response["error"]
     );
@@ -568,7 +568,6 @@ fn lsp_workspace_refs_a_watch_event_can_name_a_different_path_of_a_file() {
             found.map(|symbol| symbol["name"].clone()).collect()
         };
         assert_eq!(names(), ["Old", "old"]);
-        // The length and the change time stay the same.
         write("# New {#new}\n");
         assert_eq!(names(), ["Old", "old"]);
         let event = uri(&event.join("guide é.md"));

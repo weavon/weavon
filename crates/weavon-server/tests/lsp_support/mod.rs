@@ -18,7 +18,6 @@ pub(crate) struct Client {
 }
 
 impl Client {
-    /// Starts a server with one workspace folder.
     pub(crate) fn start(root: Option<&Path>, capabilities: Value) -> Self {
         let folders = root.map(|root| json!([{"uri": uri(root), "name": "w"}]));
         Self::start_with(json!({"capabilities": capabilities, "workspaceFolders": folders}))

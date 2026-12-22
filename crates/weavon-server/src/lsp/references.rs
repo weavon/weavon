@@ -132,8 +132,7 @@ pub(crate) fn bib_entries(text: &str) -> Vec<BibEntry> {
     BibReader { text, at: 0 }.collect()
 }
 
-/// Reads the entries of BibTeX text one after the other. Each step moves
-/// `at` forward, so the full read takes linear time. An entry without its
+/// Reads the entries of BibTeX text one after the other. An entry without its
 /// closing delimiter ends before the next line that starts an entry.
 pub(super) struct BibReader<'t> {
     pub(super) text: &'t str,
@@ -166,7 +165,6 @@ impl<'t> BibReader<'t> {
         Some(kind)
     }
 
-    /// Returns `true` at an `@` that starts an entry.
     fn at_header(&self) -> bool {
         let mut ahead = BibReader { ..*self };
         self.peek() == Some(b'@') && ahead.header().is_some()
@@ -195,7 +193,7 @@ impl<'t> BibReader<'t> {
     }
 
     /// Reads a value in braces or quotation marks, or a value that ends at a
-    /// comma, a line end or `close`.
+    /// comma, a line end, `}` or `close`.
     fn value(&mut self, close: u8) -> &'t str {
         let open = self.peek().filter(|byte| matches!(byte, b'{' | b'"'));
         self.at += usize::from(open.is_some());

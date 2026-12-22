@@ -501,7 +501,7 @@ impl Lsp<'_> {
             ));
         };
         let new_name = new_name.trim_start_matches(['@', '#']);
-        // An attribute list does not permit each character of a citation key.
+        // An attribute list permits fewer characters than a citation key.
         let attribute = found.iter().any(|(doc, mark)| {
             matches!(mark.kind, Kind::Heading | Kind::Label)
                 && doc.format() == Some(FormatId::Markdown)

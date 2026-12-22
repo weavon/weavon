@@ -147,8 +147,7 @@ fn lsp_capabilities_random_incremental_edits_equal_a_full_sync() {
             }
             let text = String::from_utf16(&units).unwrap();
             incremental.change(URI, json!(changes));
-            // Each token is in the text of its line.
-            tokens(&mut incremental, URI, &text);
+            assert_tokens_in_lines(&mut incremental, URI, &text);
             full.change(URI, json!([{"text": text}]));
             assert_eq!(
                 state(&mut incremental, URI),
@@ -198,7 +197,7 @@ fn lsp_capabilities_utf8_columns_after_the_client_asks_for_them() {
     assert_eq!(symbols[0]["name"], "😀c");
 }
 
-/// Returns `(depth, name, first line, last line)` of each symbol in text order.
+/// Returns `(depth, name, start line, end line)` of each symbol in text order.
 fn outline(client: &mut Client, uri: &str) -> Vec<(usize, String, u64, u64)> {
     let symbols = document(client, "textDocument/documentSymbol", uri);
     let mut out = Vec::new();
@@ -359,6 +358,12 @@ fn tokens(client: &mut Client, uri: &str, text: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+fn assert_tokens_in_lines(client: &mut Client, uri: &str, text: &str) {
+    for (kind, word) in tokens(client, uri, text) {
+        assert!(!word.is_empty(), "{kind}: {text:?}");
+    }
+}
+
 #[test]
 fn lsp_capabilities_semantic_tokens_name_each_part() {
     let mut client = client();
@@ -400,7 +405,6 @@ fn lsp_capabilities_semantic_tokens_stay_in_their_lines() {
                 0, 2, 5, 2, 0, 1, 0, 4, 2, 0, 0, 4, 2, 3, 0, 1, 0, 2, 3, 0, 0, 2, 4, 2, 0,
             ],
         ),
-        // Both lines of a heading, and a formula with an empty end line.
         (
             "One 😀\n===\n\n$$\nx\n$$\n",
             &[
@@ -484,7 +488,6 @@ fn lsp_capabilities_bibliography_entries_of_each_form() {
             "@Book{a, AUTHOR = {Ann {de} Vos}, Title = \"The {B}ig\n  One\", year = 2020}\n",
             &[("a", "Ann de Vos (2020) The Big One")],
         ),
-        // Two entries in one line, and an entry in parentheses.
         (
             "@book{a, year=1, title={A}} @misc(b, title = {B) b}, year = \"2\")@misc{c,year=3}",
             &[("a", " (1) A"), ("b", " (2) B) b"), ("c", " (3) ")],
@@ -499,7 +502,6 @@ fn lsp_capabilities_bibliography_entries_of_each_form() {
             "@book{a, title = \"A {\"}b{\"} c\", author = \"X\" # \" title = \" # y, year = 3}",
             &[("a", "X (3) A \"b\" c")],
         ),
-        // Without a closing brace, an entry ends at the next entry.
         (
             "@book{a, title={A\n  @book{b, title={B}, year={2\n@book{c,\n@book{d, year=\n@book{e}\n@book{\n@book{f, title=\"F",
             &[
@@ -510,7 +512,6 @@ fn lsp_capabilities_bibliography_entries_of_each_form() {
                 ("f", " () F"),
             ],
         ),
-        // An address or a decorator at the start of a line is not an entry.
         (
             "@book{a, abstract={x\n@home y\n  @b.c (d)}, year={4}}\nann@example.org {x, year=1}",
             &[("a", " (4) ")],
@@ -605,12 +606,10 @@ fn lsp_capabilities_rename_adds_an_identifier_to_the_attributes_of_a_heading() {
             "# Intro {#new .a k=v l=\"b } #d\"}",
         ),
         ("# Intro {k='a\"}' .a}", "# Intro {#new k='a\"}' .a}"),
-        // The heading has an identifier.
         ("# Intro {.a #old k=v}", "# Intro {.a #new k=v}"),
         ("# Intro {.a\t#old}", "# Intro {.a\t#new}"),
         ("# Intro {k=\"}\" #old}", "# Intro {k=\"}\" #new}"),
         ("# Intro {#a #old}", "# Intro {#a #new}"),
-        // The braces are text, or they belong to a part of the title.
         ("# Intro", "# Intro {#new}"),
         ("# Intro {two words}", "# Intro {two words} {#new}"),
         ("# Intro {.a} ##", "# Intro {.a} ## {#new}"),
@@ -633,7 +632,6 @@ fn lsp_capabilities_rename_adds_an_identifier_to_the_attributes_of_a_heading() {
             let edits = &response["result"]["changes"][URI];
             assert!(edits.is_array(), "{heading}: {response}");
             assert_eq!(apply(&text, edits), renamed);
-            // The reader finds the new identifier and the same title.
             let linked = format!("{renamed}\n[a](#new)\n");
             client.open(URI, "markdown", &linked);
             let link = position(&linked, "#new)");
