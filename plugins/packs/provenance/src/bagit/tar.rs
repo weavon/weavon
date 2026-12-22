@@ -3,7 +3,7 @@
 
 use weavon_plugin_sdk::Failure;
 
-use super::source::{Bytes, Item, MAX_ITEMS};
+use super::source::{Bytes, Item, Kind, MAX_ITEMS};
 
 const BLOCK: u64 = 512;
 const MAX_META_BYTES: u64 = 64 << 10;
@@ -65,11 +65,24 @@ struct Next {
     size: Option<u64>,
 }
 
+impl Kind {
+    fn of(kind: u8) -> Kind {
+        match kind {
+            // A program that does not know contiguous files reads them as
+            // files.
+            b'0' | b'7' | 0 => Kind::File,
+            b'1' | b'2' => Kind::Link,
+            b'5' => Kind::Folder,
+            _ => Kind::Other,
+        }
+    }
+}
+
 pub(super) fn items(bytes: &Bytes<'_>) -> Result<Vec<Item>, Failure> {
     let mut items = Vec::new();
     let mut next = Next::default();
     let mut offset = 0u64;
-    while offset.saturating_add(BLOCK) <= bytes.len() {
+    while offset < bytes.len() {
         let block = bytes.read(offset, BLOCK)?;
         let header: &[u8; 512] = block.first_chunk().ok_or(Failure::Malformed)?;
         if header.iter().all(|&byte| byte == 0) {
@@ -89,28 +102,35 @@ pub(super) fn items(bytes: &Bytes<'_>) -> Result<Vec<Item>, Failure> {
         match header[156] {
             b'L' => next.path = Some(field(&meta()?)),
             b'x' => pax(&meta()?, &mut next).ok_or(Failure::Malformed)?,
-            b'g' | b'K' => {}
+            b'g' => {
+                // A path or a size for all files would hide files.
+                let mut all = Next::default();
+                pax(&meta()?, &mut all).ok_or(Failure::Malformed)?;
+                if all.path.is_some() || all.size.is_some() {
+                    return Err(Failure::Malformed);
+                }
+            }
+            b'K' => {}
             kind => {
                 let Next {
                     path,
                     size: pax_size,
                 } = std::mem::take(&mut next);
                 size = pax_size.unwrap_or(size);
-                if matches!(kind, b'0' | 0) {
-                    if items.len() == MAX_ITEMS {
-                        return Err(Failure::Limit);
-                    }
-                    items.push(Item {
-                        path: path.unwrap_or_else(|| header_path(header)),
-                        len: size,
-                        at: offset,
-                    });
+                if items.len() == MAX_ITEMS {
+                    return Err(Failure::Limit);
                 }
+                items.push(Item {
+                    path: path.unwrap_or_else(|| header_path(header)),
+                    kind: Kind::of(kind),
+                    len: size,
+                    at: offset,
+                });
             }
         }
-        let padded = size.checked_next_multiple_of(BLOCK);
-        offset = padded
-            .and_then(|size| offset.checked_add(size))
+        let end = offset.checked_add(size).filter(|&end| end <= bytes.len());
+        offset = end
+            .and_then(|end| end.checked_next_multiple_of(BLOCK))
             .ok_or(Failure::Malformed)?;
     }
     Ok(items)

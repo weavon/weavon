@@ -1,9 +1,9 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use weavon_plugin_sdk::{Failure, Input};
 
 use super::manifest::{self, Entry, Fetch};
-use super::source::Source;
+use super::source::{Source, path_problem};
 use crate::digest::{Algorithm, Budget};
 use crate::finding::{Findings, Level};
 use crate::page::count;
@@ -94,12 +94,6 @@ const PAYLOAD: &str = "data/";
 /// without the digest.
 const FUEL_PER_ITEM: u64 = 23_000;
 
-fn is_safe(path: &str) -> bool {
-    !path.starts_with(['/', '\\', '~'])
-        && !path.split(['/', '\\']).any(|part| part == "..")
-        && path.as_bytes().get(1) != Some(&b':')
-}
-
 struct Manifest {
     algorithm: Algorithm,
     is_payload: bool,
@@ -146,8 +140,8 @@ impl Files {
 /// [`Failure::Limit`] for an archive that passes a cap.
 pub fn verify(input: &Input, budget: &mut Budget) -> Result<Report, Failure> {
     let head = weavon_plugin_kit::read(input, 0, input.len().min(512), 512)?;
-    let mut source = Source::open(input, &head)?;
     let mut report = Report::default();
+    let mut source = Source::open(input, &head, &mut report.findings)?;
     declaration(&mut source, &mut report)?;
     if let Some(text) = source.text("bag-info.txt")? {
         report.info = manifest::parse_tags(&text)?;
@@ -265,10 +259,13 @@ fn manifests(
 
 fn check_names(manifests: &[Manifest], files: &[FileReport], report: &mut Report) {
     let findings = &mut report.findings;
-    let paths = files.iter().map(|file| &file.path);
-    for path in paths.chain(report.fetch.iter().map(|fetch| &fetch.path)) {
-        if !is_safe(path) {
-            findings.error(path, "The path goes out of the bag.");
+    // `Source::open` checks the path of each file that the bag has.
+    let missing = files.iter().filter(|file| file.len.is_none());
+    let mut paths: BTreeSet<&str> = missing.map(|file| file.path.as_str()).collect();
+    paths.extend(report.fetch.iter().map(|fetch| fetch.path.as_str()));
+    for path in paths {
+        if let Some(problem) = path_problem(path) {
+            findings.error(path, problem);
         }
     }
     let mut named = Vec::new();
@@ -302,6 +299,11 @@ fn check_names(manifests: &[Manifest], files: &[FileReport], report: &mut Report
     }
 }
 
+/// The files that the receiver must get.
+fn fetched(fetch: &[Fetch]) -> HashSet<&str> {
+    fetch.iter().map(|fetch| fetch.path.as_str()).collect()
+}
+
 fn digests(
     source: &mut Source<'_>,
     manifests: &[Manifest],
@@ -309,11 +311,7 @@ fn digests(
     report: &mut Report,
     budget: &mut Budget,
 ) -> Result<(), Failure> {
-    let fetched: HashSet<&str> = report
-        .fetch
-        .iter()
-        .map(|fetch| fetch.path.as_str())
-        .collect();
+    let fetched = fetched(&report.fetch);
     let mut unchecked = 0;
     for manifest in manifests {
         let algorithm = manifest.algorithm;
@@ -374,11 +372,17 @@ fn oxum(report: &mut Report) {
     };
     let (count, bytes) = report.payload_size();
     let actual = format!("{bytes}.{count}");
+    let fetched = fetched(&report.fetch);
+    let mut missing = report.payload.iter().filter(|file| file.len.is_none());
+    let is_waiting = missing.any(|file| fetched.contains(file.path.as_str()));
     if *value == actual {
         report
             .findings
             .add(Level::Passed, LABEL, "The size matches.");
-    } else if report.fetch.is_empty() {
+    } else if is_waiting {
+        let text = "The bag does not have each payload file.";
+        report.findings.add(Level::NotChecked, LABEL, text);
+    } else {
         let text = format!("The value is {value}, and the payload has {actual}.");
         report.findings.error(LABEL, text);
     }

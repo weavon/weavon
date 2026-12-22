@@ -11,7 +11,7 @@ cargo build --manifest-path plugins/packs/Cargo.toml --target wasm32-unknown-unk
 cargo test --manifest-path plugins/packs/Cargo.toml -p weavon-plugin-provenance
 ```
 
-The module is `plugins/packs/target/wasm32-unknown-unknown/release/provenance.wasm`. The tests in `tests/wasm.rs` build the release module and run it in `weavon_wasm_filter` with `PluginLimits::restricted()`. The tests in `src/tests/` run the plugin on the host. `tests/fixtures/make_bag.py` writes the test bags with `bagit.py`, the reference program of BagIt.
+The module is `plugins/packs/target/wasm32-unknown-unknown/release/provenance.wasm`. The tests in `tests/wasm.rs` build the release module and run it in `weavon_wasm_filter` with `PluginLimits::restricted()`. The damaged files also run with `PluginLimits::default()`. The tests in `src/tests/` run the plugin on the host. `tests/fixtures/make_bag.py` writes the test bags with `bagit.py`, the reference program of BagIt.
 
 The fuzz target `provenance_read` runs with `scripts/fuzz.sh plugins/packs/provenance provenance_read`. This command writes its seeds.
 
@@ -66,7 +66,15 @@ The checks find Bates numbers that a file does not have or has two times, wrong 
 
 ## BagIt
 
-The plugin reads bags of RFC 8493 and of the earlier versions, in a ZIP archive, a tar archive, or a tar archive with gzip compression. It compares the MD5, SHA-1, SHA-256, SHA-384, and SHA-512 digests of the payload files and of the tag files with the bytes of the files. It also checks `Payload-Oxum`, and files that no manifest names.
+The plugin reads bags of RFC 8493 and of the earlier versions, in a ZIP archive, a tar archive, or a tar archive with gzip compression. It compares the MD5, SHA-1, SHA-256, SHA-384, and SHA-512 digests of the payload files and of the tag files with the bytes of the files. It also checks `Payload-Oxum`, and files that no manifest names. When `fetch.txt` names a payload file that the bag does not have, `Payload-Oxum` gets the result `not checked`.
+
+A program that writes the archive to a disk must get the same files that the plugin checked. So each of these entries is an error.
+
+- A path that goes out of the bag, or that has a backslash or a zero byte.
+- A link, a device, or a pipe in a tar archive. The plugin does not find a link in a ZIP archive.
+- A path that the archive has more than one time. The paths `data/a` and `data//a` are the same path.
+
+Files that are not in the folder of the bag give a warning.
 
 The fuel of one run is not sufficient for the digests of a large bag. The plugin then checks the strongest algorithm first, gives the result `not checked` for the other digests, and does not call the bag valid. A Rust program can call `provenance::bagit::verify` with `Budget::unlimited()`.
 
@@ -76,7 +84,12 @@ PREMIS gives tables of the objects, events, and agents. METS gives its agents, i
 
 ## C2PA
 
-C2PA Content Credentials are statements about the origin of a file, with a signature. The plugin gives each manifest with its claim generator, actions, ingredients, assertions, signature algorithm, certificate names, and time stamp. It checks the digest of each assertion, of each ingredient manifest, and of the file (`c2pa.hash.data`).
+C2PA Content Credentials are statements about the origin of a file, with a signature. The plugin gives each manifest with its claim generator, actions, ingredients, assertions, signature algorithm, certificate names, and time stamp. It checks the digest of each assertion, of each ingredient manifest, and of the file (`c2pa.hash.data`). When the plugin did not do one of these checks, the first paragraph of the output says so.
+
+- The claim must name each assertion one time, and two assertions of a manifest cannot have the same label. The output does not show the content of an assertion that fails.
+- The digest of the file must cover each byte that is not a part of the manifest store or of the headers around the store.
+- Only a later manifest can remove an assertion. It cannot remove the actions or a digest of the file.
+- When a file has more than one manifest store, for example a PDF file with two revisions, the plugin reads the last one and gives a warning. In a TIFF, MP4, HEIC, or AVIF file, the plugin reads the first one.
 
 The plugin does not verify the value of the signature, and does not decide if the signer is trusted. The output says so in each document.
 
@@ -138,7 +151,7 @@ An input that passes a cap ends with the failure `Limit`.
 | Size and depth of an XML file | `MAX_XML_BYTES` and `MAX_DEPTH` in `weavon-plugin-kit/src/xml.rs` |
 | Fields of a Concordance file | `MAX_FIELDS` in `src/discovery/concordance.rs` |
 | Files of a bag, and size of a manifest and of a compressed tar archive | the constants in `src/bagit/source.rs` |
-| Size of a manifest store | `MAX_STORE_BYTES` in `src/c2pa/container.rs` |
+| Size of a manifest store, and segments and chunks of an image | the constants in `src/c2pa/container.rs` |
 | Number and depth of JUMBF boxes | `MAX_BOXES` and `MAX_DEPTH` in `src/c2pa/jumbf.rs` |
 | Number and depth of CBOR values | `MAX_VALUES` and `MAX_DEPTH` in `src/c2pa/cbor.rs` |
 | JSON values of an audit trail | `MAX_VALUES` in `src/audit/mod.rs` |
@@ -159,6 +172,7 @@ The host stops a plugin that uses more fuel than its limit, and the result is `P
 | File of a bag with one manifest, without the digest | approximately 45,000 | 500 | 1,050 |
 | One byte of a SHA-512 or SHA-384 digest | approximately 100 | 150,000 | the same |
 | One byte of a SHA-256 digest | approximately 140 | 105,000 | the same |
+| One byte of a PDF, TIFF, MP4, HEIC, or AVIF file, to find the manifest store | approximately 3 | 8,000,000 | 16,000,000 |
 
 The plugin cannot read the fuel limit of the host. So the digests have a fixed budget (`Budget::plugin` in `src/digest.rs`), which fits the restricted limit.
 

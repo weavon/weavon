@@ -8,6 +8,8 @@ use weavon_plugin_kit::{read, read_all};
 use weavon_plugin_sdk::{Failure, Input};
 
 use super::tar;
+use crate::finding::Findings;
+use crate::page::count;
 
 pub(super) const MAX_ITEMS: usize = 1 << 14;
 const MAX_TAG_FILE_BYTES: u64 = 2 << 20;
@@ -41,16 +43,30 @@ impl Bytes<'_> {
             Bytes::Input(input) => read(input, offset, len, ZIP.entry_bytes),
             Bytes::Memory(bytes) => {
                 let end = offset.checked_add(len).ok_or(Failure::Malformed)?;
-                let bytes = bytes.get(offset as usize..end as usize);
+                let start = usize::try_from(offset).map_err(|_| Failure::Malformed)?;
+                let end = usize::try_from(end).map_err(|_| Failure::Malformed)?;
+                let bytes = bytes.get(start..end);
                 bytes.map(<[u8]>::to_vec).ok_or(Failure::Malformed)
             }
         }
     }
 }
 
+/// The kind of an entry of an archive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Kind {
+    File,
+    Folder,
+    /// A symbolic link or a hard link.
+    Link,
+    /// For example a device or a pipe.
+    Other,
+}
+
 pub(super) struct Item {
     /// The path in the archive, and then from the folder of the bag.
     pub(super) path: String,
+    pub(super) kind: Kind,
     pub(super) len: u64,
     /// The index of a ZIP entry, or the offset of a file in a tar archive.
     pub(super) at: u64,
@@ -84,54 +100,33 @@ fn gunzip(input: &Input) -> Result<Vec<u8>, Failure> {
     Ok(bytes)
 }
 
-/// The length of each entry of a ZIP archive after decompression, in the order
-/// of the central directory. [`Archive`] checks the directory first, and it
-/// does not give the lengths. An entry with a ZIP64 length gets the length
-/// `0xFFFF_FFFF`.
-fn zip_sizes(input: &Input) -> Result<Vec<u64>, Failure> {
-    const END: &[u8; 4] = b"PK\x05\x06";
-    const CENTRAL: &[u8; 4] = b"PK\x01\x02";
-    const HEADER_LEN: usize = 46;
-    let u16_at = |bytes: &[u8], at: usize| {
-        let bytes = bytes.get(at..)?.first_chunk()?;
-        Some(u16::from_le_bytes(*bytes))
-    };
-    let u32_at = |bytes: &[u8], at: usize| {
-        let bytes = bytes.get(at..)?.first_chunk()?;
-        Some(u32::from_le_bytes(*bytes))
-    };
-    let tail_len = input.len().min(22 + 0xFFFF);
-    let tail_start = input.len() - tail_len;
-    let tail = read(input, tail_start, tail_len, tail_len)?;
-    let end = (0..tail.len())
-        .rev()
-        .find(|&at| {
-            let record = tail.get(at..).unwrap_or_default();
-            let comment = u16_at(record, 20).map(|len| usize::from(len) + 22);
-            record.starts_with(END) && comment == Some(record.len())
-        })
-        .ok_or(Failure::Malformed)?;
-    let end = tail.get(end..).unwrap_or_default();
-    let size = u32_at(end, 12).ok_or(Failure::Malformed)?;
-    let offset = u32_at(end, 16).ok_or(Failure::Malformed)?;
-    let directory = read(input, offset.into(), size.into(), ZIP.directory_bytes)?;
-    let mut sizes = Vec::new();
-    let mut rest = directory.as_slice();
-    while rest.starts_with(CENTRAL) {
-        let len_at = |at| u16_at(rest, at).map(usize::from);
-        let lens = [len_at(28), len_at(30), len_at(32)];
-        let lens: Option<usize> = lens.into_iter().sum();
-        let next = lens.ok_or(Failure::Malformed)? + HEADER_LEN;
-        sizes.push(u32_at(rest, 24).ok_or(Failure::Malformed)?.into());
-        rest = rest.get(next..).unwrap_or_default();
+/// The reason why a program must not write a file with this path.
+pub(super) fn path_problem(path: &str) -> Option<&'static str> {
+    if path.contains('\0') {
+        Some("The path has a zero byte.")
+    } else if path.starts_with(['/', '\\', '~'])
+        || path.split(['/', '\\']).any(|part| part == "..")
+        || path.as_bytes().get(1) == Some(&b':')
+    {
+        Some("The path goes out of the bag.")
+    } else if path.contains('\\') {
+        Some("The path has a backslash.")
+    } else {
+        None
     }
-    Ok(sizes)
+}
+
+/// The parts that select a file on a disk. The paths `a//b` and `./a/b` select
+/// the same file.
+fn parts(path: &str) -> impl Iterator<Item = &str> {
+    path.split('/').filter(|part| !matches!(*part, "" | "."))
 }
 
 /// The folder of the bag, which is the folder of the `bagit.txt` that is
 /// nearest to the top.
 fn base(items: &[Item]) -> Option<String> {
-    let folders = items.iter().filter_map(|item| {
+    let files = items.iter().filter(|item| item.kind == Kind::File);
+    let folders = files.filter_map(|item| {
         let folder = item.path.strip_suffix("bagit.txt")?;
         (folder.is_empty() || folder.ends_with('/')).then_some(folder)
     });
@@ -140,24 +135,72 @@ fn base(items: &[Item]) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Adds a finding for each entry that a bag cannot have. `items` has the full
+/// path of each entry of the archive, in the order of the archive.
+fn check_entries(items: &mut [Item], base: &str, findings: &mut Findings) {
+    // At the start of the folder, `~` is a part of a name and not a home folder.
+    let base_problem = path_problem(base.trim_start_matches('~'));
+    items.sort_by(|a, b| parts(&a.path).cmp(parts(&b.path)));
+    let mut others = 0;
+    let mut previous: Option<&Item> = None;
+    for item in &*items {
+        let inside = item.path.strip_prefix(base);
+        let path = inside.unwrap_or(&item.path);
+        let is_same = |previous: &Item| {
+            let is_folder = previous.kind == Kind::Folder && item.kind == Kind::Folder;
+            !is_folder && parts(&previous.path).eq(parts(&item.path))
+        };
+        let problems = [
+            path_problem(path).or(inside.and(base_problem)),
+            match item.kind {
+                Kind::File | Kind::Folder => None,
+                Kind::Link => Some("A bag cannot have a link."),
+                Kind::Other => Some("The entry is not a file or a folder."),
+            },
+            previous
+                .is_some_and(is_same)
+                .then_some("The archive has more than one entry with this path."),
+        ];
+        for problem in problems.into_iter().flatten() {
+            findings.error(path, problem);
+        }
+        others += usize::from(inside.is_none() && item.kind == Kind::File);
+        previous = Some(item);
+    }
+    if others > 0 {
+        let files = count(others, "file that is", "files that are");
+        let text = format!("The archive has {files} not in the folder of the bag.");
+        findings.warning(base, text);
+    }
+}
+
 impl<'i> Source<'i> {
-    /// Reads the names of the files of `input`.
+    /// Reads the names of the files of `input`, and adds a finding for each
+    /// entry that a bag cannot have.
     ///
     /// # Errors
     ///
     /// [`Failure::UnknownFormat`] for an archive with no `bagit.txt`, and the
     /// failures of a damaged archive.
-    pub(super) fn open(input: &'i Input, head: &[u8]) -> Result<Self, Failure> {
+    pub(super) fn open(
+        input: &'i Input,
+        head: &[u8],
+        findings: &mut Findings,
+    ) -> Result<Self, Failure> {
         let (container, mut items) = if head.starts_with(zip::LOCAL) {
             let archive = Archive::open(input, ZIP)?;
-            let sizes = zip_sizes(input)?;
-            let items = archive.entries().iter().zip(sizes).enumerate();
-            let items = items.map(|(index, (entry, len))| Item {
+            let items = archive.entries().iter().enumerate();
+            let items = items.map(|(index, entry)| Item {
                 path: entry.name.clone(),
-                len,
+                kind: if entry.name.ends_with('/') {
+                    Kind::Folder
+                } else {
+                    Kind::File
+                },
+                len: entry.size(),
                 at: index as u64,
             });
-            let items = items.filter(|item| !item.path.ends_with('/')).collect();
+            let items = items.collect();
             (Container::Zip(archive), items)
         } else {
             let bytes = if is_gzip(head) {
@@ -174,7 +217,8 @@ impl<'i> Source<'i> {
             }
         }
         let base = base(&items).ok_or(Failure::UnknownFormat)?;
-        items.retain(|item| item.path.starts_with(&base));
+        check_entries(&mut items, &base, findings);
+        items.retain(|item| item.kind == Kind::File && item.path.starts_with(&base));
         for item in &mut items {
             item.path.drain(..base.len());
         }
@@ -209,7 +253,10 @@ impl<'i> Source<'i> {
     pub(super) fn read(&mut self, index: usize) -> Result<Vec<u8>, Failure> {
         let item = self.files.get(index).ok_or(Failure::Malformed)?;
         match &mut self.container {
-            Container::Zip(archive) => archive.read(item.at as usize, ZIP.entry_bytes),
+            Container::Zip(archive) => {
+                let index = usize::try_from(item.at).map_err(|_| Failure::Malformed)?;
+                archive.read(index, ZIP.entry_bytes)
+            }
             Container::Tar(bytes) => bytes.read(item.at, item.len),
         }
     }

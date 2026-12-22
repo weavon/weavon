@@ -230,6 +230,11 @@ impl Entry {
     pub fn is_encrypted(&self) -> bool {
         self.location.flags & ENCRYPTED != 0
     }
+
+    /// The size in bytes after decompression, from the central directory.
+    pub fn size(&self) -> u64 {
+        self.location.size
+    }
 }
 
 /// Decodes the name of an entry. An Info-ZIP Unicode Path field counts only

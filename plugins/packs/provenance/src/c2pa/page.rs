@@ -7,10 +7,10 @@ use weavon_plugin_sdk::{Failure, Input, Output};
 use super::cbor::Value;
 use super::container::{self, Container};
 use super::jumbf::{self, Superbox};
-use super::store::{Assertion, Content, Manifest, STORE, Store};
+use super::store::{Assertion, Asset, Check, Content, Manifest, STORE, Store, ingredient_manifest};
 use crate::digest::Budget;
 use crate::finding::Level;
-use crate::page::{Page, code, code_cell, count};
+use crate::page::{Cell, Page, code, code_cell, count};
 
 /// The deepest list of the data of an assertion. A deeper value shows only
 /// its number of values.
@@ -19,8 +19,9 @@ const MAX_LIST_DEPTH: usize = 8;
 const MAX_SHOWN_BYTES: usize = 64;
 
 pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
-    let (container, bytes) = container::open(input)?;
-    let Some(bytes) = bytes else {
+    let mut budget = Budget::plugin();
+    let (container, found) = container::open(input, &mut budget)?;
+    let Some(found) = found else {
         let mut page = Page::start(output, "Content Credentials")?;
         page.para(&format!(
             "The plugin found no Content Credentials in this {} file.",
@@ -28,21 +29,33 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
         ))?;
         return page.finish();
     };
-    let boxes = jumbf::parse(&bytes)?;
-    if !boxes.iter().any(|found| found.kind == STORE) {
+    let boxes = jumbf::parse(&found.bytes)?;
+    let mut stores = boxes.iter().filter(|found| found.kind == STORE).count();
+    if stores == 0 {
         return write_boxes(&boxes, output);
     }
     let store = Store::parse(&boxes)?;
-    let asset = (container != Container::Jumbf).then_some(input);
-    let mut budget = Budget::plugin();
-    let mut findings = store.check(&mut budget);
-    store.check_asset(asset, bytes.len(), &mut budget, &mut findings)?;
+    let mut asset = None;
+    if container != Container::Jumbf {
+        stores = found.count;
+        asset = Some(Asset {
+            file: input,
+            places: &found.places,
+        });
+    }
+    let mut report = store.check(asset, &mut budget)?;
+    if stores > 1 {
+        let text = format!("The file has {stores} manifest stores. The plugin reads the last one.");
+        report.findings.warning("Manifest store", text);
+    }
 
     let title = store.active().map(|active| active.text("dc:title"));
     let title = title.filter(|title| !title.is_empty());
     let mut page = Page::start(output, title.unwrap_or("Content Credentials"))?;
-    page.para(if findings.count(Level::Error) > 0 {
+    page.para(if report.findings.count(Level::Error) > 0 {
         "The Content Credentials have an error. Do not rely on them."
+    } else if report.has_unchecked_digest {
+        "The Content Credentials have no known error, and the plugin did not check each digest. The plugin does not verify the value of a signature."
     } else {
         "The digests of the Content Credentials have no error. The plugin does not verify the value of a signature."
     })?;
@@ -51,11 +64,12 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
         ("Manifests", words(&store.manifests.len().to_string())),
         (
             "Manifest store",
-            words(&count(bytes.len(), "byte", "bytes")),
+            words(&count(found.bytes.len(), "byte", "bytes")),
         ),
     ])?;
-    page.findings(&findings)?;
-    for (index, manifest) in store.manifests.iter().rev().enumerate() {
+    page.findings(&report.findings)?;
+    let manifests = store.manifests.iter().zip(&report.assertions);
+    for (index, (manifest, checks)) in manifests.rev().enumerate() {
         page.heading(
             1,
             if index == 0 {
@@ -64,12 +78,18 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
                 "Earlier manifest"
             },
         )?;
-        write_manifest(manifest, &mut page)?;
+        write_manifest(manifest, checks, &mut page)?;
     }
     page.finish()
 }
 
-fn write_manifest(manifest: &Manifest<'_>, page: &mut Page<'_>) -> Result<(), Failure> {
+/// Writes a manifest. It does not write the content of an assertion that is not
+/// a part of the claim.
+fn write_manifest(
+    manifest: &Manifest<'_>,
+    checks: &[Check],
+    page: &mut Page<'_>,
+) -> Result<(), Failure> {
     let mut facts = vec![
         ("Label", code(manifest.label)),
         ("Title", words(manifest.text("dc:title"))),
@@ -97,27 +117,33 @@ fn write_manifest(manifest: &Manifest<'_>, page: &mut Page<'_>) -> Result<(), Fa
     }
     page.facts(facts)?;
 
+    let assertions = || manifest.assertions.iter().zip(checks.iter().copied());
+    let known = || assertions().filter(|(_, check)| *check != Check::Failed);
     let data = |name: &'static str| {
-        let assertions = manifest.assertions.iter();
-        assertions.filter_map(move |assertion| match &assertion.content {
-            Content::Data(data) if assertion.is(name) => Some(data),
+        known().filter_map(move |(assertion, check)| match &assertion.content {
+            Content::Data(data) if assertion.is(name) => Some((data, check)),
             _ => None,
         })
     };
     let actions: Vec<_> = data("c2pa.actions")
-        .filter_map(|data| data.get("actions"))
-        .flat_map(Value::items)
-        .map(action_row)
+        .filter_map(|(data, check)| Some((data.get("actions")?.items(), check)))
+        .flat_map(|(actions, check)| actions.iter().map(move |action| action_row(action, check)))
         .collect();
     if !actions.is_empty() {
         page.heading(2, "Actions")?;
-        page.table(&["Action", "Time", "Program", "Source type"], actions)?;
+        page.table(
+            &["Action", "Time", "Program", "Source type", "Check"],
+            actions,
+        )?;
     }
-    let ingredients: Vec<_> = data("c2pa.ingredient").map(ingredient_row).collect();
+    let ingredients = data("c2pa.ingredient");
+    let ingredients: Vec<_> = ingredients
+        .map(|(ingredient, check)| ingredient_row(ingredient, check))
+        .collect();
     if !ingredients.is_empty() {
         page.heading(2, "Ingredients")?;
         page.table(
-            &["Title", "Format", "Relationship", "Manifest"],
+            &["Title", "Format", "Relationship", "Manifest", "Check"],
             ingredients,
         )?;
     }
@@ -125,18 +151,23 @@ fn write_manifest(manifest: &Manifest<'_>, page: &mut Page<'_>) -> Result<(), Fa
         return Ok(());
     }
     page.heading(2, "Assertions")?;
-    let rows = manifest.assertions.iter().map(|assertion| {
+    let rows = assertions().map(|(assertion, check)| {
         let content = match &assertion.content {
+            _ if check == Check::Failed => String::new(),
             Content::Data(_) => "Data".to_owned(),
             Content::File { media_type, len } => {
                 format!("{media_type}, {}", count(*len, "byte", "bytes"))
             }
             Content::Other => "Other".to_owned(),
         };
-        vec![code_cell(assertion.label), text_cell(&content)]
+        vec![
+            code_cell(assertion.label),
+            text_cell(&content),
+            check_cell(check),
+        ]
     });
-    page.table(&["Assertion", "Content"], rows.collect())?;
-    for assertion in &manifest.assertions {
+    page.table(&["Assertion", "Content", "Check"], rows.collect())?;
+    for (assertion, _) in known() {
         write_data(assertion, page)?;
     }
     Ok(())
@@ -147,7 +178,16 @@ fn field<'v>(value: &'v Value, name: &str) -> &'v str {
     field.unwrap_or_default()
 }
 
-fn action_row(action: &Value) -> Vec<Vec<Block>> {
+/// A table with no text in this column does not show the column.
+fn check_cell(check: Check) -> Cell {
+    text_cell(match check {
+        Check::Match => "",
+        Check::Failed => "failed",
+        Check::NotChecked => "not checked",
+    })
+}
+
+fn action_row(action: &Value, check: Check) -> Vec<Cell> {
     // The agent is a text, or from version 2 a map with a name and a version.
     let program = match action.get("softwareAgent") {
         Some(agent @ Value::Map(_)) => {
@@ -162,20 +202,19 @@ fn action_row(action: &Value) -> Vec<Vec<Block>> {
         text_cell(field(action, "when")),
         text_cell(&program),
         text_cell(source.rsplit('/').next().unwrap_or(source)),
+        check_cell(check),
     ]
 }
 
-fn ingredient_row(ingredient: &Value) -> Vec<Vec<Block>> {
-    let manifest = ingredient
-        .get("activeManifest")
-        .or(ingredient.get("c2pa_manifest"));
-    let label = manifest.map(|manifest| field(manifest, "url"));
+fn ingredient_row(ingredient: &Value, check: Check) -> Vec<Cell> {
+    let label = ingredient_manifest(ingredient).map(|manifest| field(manifest, "url"));
     let label = label.and_then(|url| url.rsplit('/').next());
     vec![
         text_cell(field(ingredient, "dc:title")),
         text_cell(field(ingredient, "dc:format")),
         text_cell(field(ingredient, "relationship")),
         code_cell(label.unwrap_or_default()),
+        check_cell(check),
     ]
 }
 

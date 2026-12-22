@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use weavon_ast::json::{JsonKind, JsonTape, JsonValue};
@@ -84,6 +84,46 @@ pub struct Exclusion {
     pub len: u64,
 }
 
+/// The file of a manifest store.
+#[derive(Debug, Clone, Copy)]
+pub struct Asset<'a> {
+    /// The file.
+    pub file: &'a Input,
+    /// The ranges of the file that hold the store and the headers around it.
+    pub places: &'a [Range<u64>],
+}
+
+/// The result of the check of an assertion against its claim.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Check {
+    /// The claim names the assertion, and the digest matches.
+    Match,
+    /// The digest does not match, or the claim does not name the assertion one
+    /// time. The assertion is not a part of the claim.
+    Failed,
+    /// The plugin did not compare the digest.
+    NotChecked,
+}
+
+/// The results of the checks of a [`Store`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Report {
+    /// The results.
+    pub findings: Findings,
+    /// Tells whether the plugin did not compare a digest.
+    pub has_unchecked_digest: bool,
+    /// The result for each assertion, in the order of [`Store::manifests`] and
+    /// of [`Manifest::assertions`].
+    pub assertions: Vec<Vec<Check>>,
+}
+
+impl Report {
+    fn unchecked_digest(&mut self, item: &str, text: impl Into<String>) {
+        self.has_unchecked_digest = true;
+        self.findings.add(Level::NotChecked, item, text);
+    }
+}
+
 fn data(json: JsonValue<'_>) -> Value {
     match json.kind() {
         JsonKind::String(text) => Value::Text(text.to_owned()),
@@ -156,6 +196,18 @@ impl<'b> Manifest<'b> {
             signature: None,
             bytes: found.bytes,
         };
+        for kind in [CLAIM, SIGNATURE, ASSERTIONS] {
+            // A second box would hide its content from the checks.
+            if found
+                .children
+                .iter()
+                .filter(|child| child.kind == kind)
+                .count()
+                > 1
+            {
+                return Err(Failure::Malformed);
+            }
+        }
         for child in &found.children {
             match child.kind {
                 CLAIM => {
@@ -256,7 +308,7 @@ fn compare(algorithm: &str, expected: &Value, bytes: &[u8], budget: &mut Budget)
 }
 
 impl<'b> Store<'b> {
-    /// Reads the boxes of a manifest store.
+    /// Reads the last manifest store in `boxes`.
     ///
     /// # Errors
     ///
@@ -264,7 +316,7 @@ impl<'b> Store<'b> {
     /// [`Failure::Malformed`] for damaged boxes or damaged data, and
     /// [`Failure::Limit`] for data that passes a cap.
     pub fn parse(boxes: &[Superbox<'b>]) -> Result<Store<'b>, Failure> {
-        let store = boxes.iter().find(|found| found.kind == STORE);
+        let store = boxes.iter().rfind(|found| found.kind == STORE);
         let manifests = store.ok_or(Failure::UnknownFormat)?.children.iter();
         let manifests = manifests
             .filter(|found| [MANIFEST, UPDATE_MANIFEST, COMPRESSED_MANIFEST].contains(&found.kind));
@@ -279,269 +331,362 @@ impl<'b> Store<'b> {
     }
 
     /// Checks the claims, the digests of the assertions and of the ingredient
-    /// manifests, and the dates of the signatures. The checks do not include the value of a signature.
-    pub fn check(&self, budget: &mut Budget) -> Findings {
-        let mut findings = Findings::default();
+    /// manifests, the dates of the signatures, and the digest of the file in
+    /// the active manifest. The checks do not include the value of a
+    /// signature.
+    ///
+    /// `asset` is `None` for a store in a file of its own.
+    ///
+    /// # Errors
+    ///
+    /// [`Failure::Input`] when the host refuses a read.
+    pub fn check(&self, asset: Option<Asset<'_>>, budget: &mut Budget) -> Result<Report, Failure> {
+        let mut report = Report::default();
         if self.manifests.is_empty() {
-            findings.error("Manifest store", "The store has no manifest.");
+            let text = "The store has no manifest.";
+            report.findings.error("Manifest store", text);
         }
-        let redacted: HashSet<&str> = self
-            .manifests
-            .iter()
-            .filter_map(|manifest| manifest.claim.get("redacted_assertions"))
-            .flat_map(Value::items)
-            .filter_map(Value::as_text)
-            .map(path)
-            .collect();
-        for manifest in &self.manifests {
+        let mut numbers = HashMap::new();
+        for (number, manifest) in self.manifests.iter().enumerate() {
+            if numbers.insert(manifest.label, number).is_some() {
+                let text = "The store has more than one manifest with this label.";
+                report.findings.error(manifest.label, text);
+            }
+        }
+        let removed = self.removed(&numbers, &mut report.findings);
+        for (number, manifest) in self.manifests.iter().enumerate() {
             if manifest.is_compressed {
                 let text = "The plugin does not read a manifest with compression.";
-                findings.add(Level::NotChecked, manifest.label, text);
+                report.unchecked_digest(manifest.label, text);
+                let checks = vec![Check::NotChecked; manifest.assertions.len()];
+                report.assertions.push(checks);
                 continue;
             }
-            self.check_assertions(manifest, &redacted, budget, &mut findings);
-            self.check_ingredients(manifest, budget, &mut findings);
-            check_signature(manifest, &mut findings);
+            let is_removed = |label: &str| removed.contains(&(number, label));
+            let checks = check_assertions(manifest, is_removed, budget, &mut report);
+            report.assertions.push(checks);
+            self.check_ingredients(manifest, &numbers, budget, &mut report);
+            check_signature(manifest, &mut report.findings);
         }
-        findings
+        if let Some(active) = self.active().filter(|active| !active.is_compressed) {
+            check_asset(active, asset, budget, &mut report)?;
+        }
+        Ok(report)
     }
 
-    fn check_assertions(
+    /// The assertions that a later manifest removed. Each one is the number of
+    /// its manifest and its label. `numbers` has the number of each manifest.
+    fn removed(
         &self,
-        manifest: &Manifest<'_>,
-        redacted: &HashSet<&str>,
-        budget: &mut Budget,
+        numbers: &HashMap<&str, usize>,
         findings: &mut Findings,
-    ) {
-        if manifest.claim == Value::Null {
-            findings.error(manifest.label, "The manifest has no claim.");
-            return;
-        }
-        let mut named = HashSet::new();
-        for reference in manifest.references() {
-            let url = reference.get("url").and_then(Value::as_text);
-            let url = url.unwrap_or_default();
-            let label = assertion_label(url)
-                .filter(|(owner, _)| owner.is_none_or(|owner| owner == manifest.label));
-            let Some((_, label)) = label else {
-                findings.error(url, "The claim has an address that is not an assertion.");
-                continue;
-            };
-            named.insert(label);
-            let mut assertions = manifest.assertions.iter();
-            let Some(assertion) = assertions.find(|known| known.label == label) else {
-                let full = format!("/c2pa/{}/c2pa.assertions/{label}", manifest.label);
-                if redacted.contains(full.as_str()) {
-                    findings.warning(label, "A later manifest removed the assertion.");
-                } else {
-                    findings.error(label, "The manifest does not have the assertion.");
+    ) -> HashSet<(usize, &str)> {
+        const FIELD: &str = "redacted_assertions";
+        const NEEDED: [&str; 2] = ["c2pa.actions", "c2pa.hash"];
+        let mut removed = HashSet::new();
+        for (remover, manifest) in self.manifests.iter().enumerate() {
+            let list = match manifest.claim.get(FIELD) {
+                None => continue,
+                Some(Value::Array(list)) => list,
+                Some(_) => {
+                    findings.error(manifest.label, format!("The field {FIELD} is not a list."));
+                    continue;
                 }
-                continue;
             };
-            let hash = reference.get("hash").unwrap_or(&Value::Null);
-            match compare(manifest.algorithm(reference), hash, assertion.bytes, budget) {
-                Match::Yes => findings.add(Level::Passed, label, "The digest matches."),
-                Match::No => findings.error(label, "The digest does not match the assertion."),
-                Match::NotChecked(text) => findings.add(Level::NotChecked, label, text),
+            for address in list {
+                let address = address.as_text().unwrap_or_default();
+                let target = assertion_label(address).and_then(|(owner, label)| {
+                    let owner = *numbers.get(owner?)?;
+                    let is_needed = NEEDED.iter().any(|name| is_version_of(label, name));
+                    (owner < remover && !is_needed).then_some((owner, label))
+                });
+                match target {
+                    Some(target) => {
+                        removed.insert(target);
+                    }
+                    None => findings.error(address, "The claim cannot remove this assertion."),
+                }
             }
         }
-        for assertion in &manifest.assertions {
-            if !named.contains(assertion.label) {
-                findings.error(assertion.label, "The claim does not name the assertion.");
-            }
-        }
+        removed
     }
 
     fn check_ingredients(
         &self,
         manifest: &Manifest<'_>,
+        numbers: &HashMap<&str, usize>,
         budget: &mut Budget,
-        findings: &mut Findings,
+        report: &mut Report,
     ) {
         for assertion in &manifest.assertions {
             let Content::Data(data) = &assertion.content else {
                 continue;
             };
-            let reference = data.get("c2pa_manifest").or(data.get("activeManifest"));
-            let Some(reference) = reference.filter(|_| assertion.is("c2pa.ingredient")) else {
+            if !assertion.is("c2pa.ingredient") {
+                continue;
+            }
+            let Some(reference) = ingredient_manifest(data) else {
                 continue;
             };
             let url = reference.get("url").and_then(Value::as_text);
             let label = path(url.unwrap_or_default());
             let label = label.strip_prefix("/c2pa/").unwrap_or(label);
-            let mut manifests = self.manifests.iter();
-            let Some(source) = manifests.find(|known| known.label == label) else {
+            let source = numbers.get(label);
+            let Some(source) = source.and_then(|number| self.manifests.get(*number)) else {
                 let text = format!("The store does not have the manifest {label}.");
-                findings.error(assertion.label, text);
+                report.findings.error(assertion.label, text);
                 continue;
             };
             let hash = reference.get("hash").unwrap_or(&Value::Null);
             let algorithm = manifest.algorithm(reference);
             match compare(algorithm, hash, source.bytes, budget) {
-                Match::Yes => {
-                    findings.add(
-                        Level::Passed,
-                        assertion.label,
-                        "The digest of the ingredient manifest matches.",
-                    );
-                }
-                Match::No => findings.error(
+                Match::Yes => report.findings.add(
+                    Level::Passed,
+                    assertion.label,
+                    "The digest of the ingredient manifest matches.",
+                ),
+                Match::No => report.findings.error(
                     assertion.label,
                     "The digest does not match the ingredient manifest.",
                 ),
-                Match::NotChecked(text) => {
-                    findings.add(Level::NotChecked, assertion.label, text);
-                }
+                Match::NotChecked(text) => report.unchecked_digest(assertion.label, text),
             }
         }
     }
-
-    /// Checks the digest of the file in the active manifest. `asset` is `None`
-    /// for a store in a file of its own, and `store_len` is the length of the
-    /// store in bytes.
-    ///
-    /// # Errors
-    ///
-    /// [`Failure::Input`] when the host refuses a read.
-    pub fn check_asset(
-        &self,
-        asset: Option<&Input>,
-        store_len: usize,
-        budget: &mut Budget,
-        findings: &mut Findings,
-    ) -> Result<(), Failure> {
-        const NAME: &str = "c2pa.hash.";
-        let Some(active) = self.active().filter(|active| !active.is_compressed) else {
-            return Ok(());
-        };
-        let digests = active.assertions.iter().filter_map(|assertion| {
-            let Content::Data(data) = &assertion.content else {
-                return None;
-            };
-            let is_digest = assertion.label.starts_with(NAME);
-            is_digest.then_some((assertion, data))
-        });
-        let mut has_digest = false;
-        for (assertion, data) in digests {
-            has_digest = true;
-            let (level, text) = match asset {
-                None => (
-                    Level::NotChecked,
-                    "The manifest store is not in a file, so there is no file to check.",
-                ),
-                Some(asset) if assertion.is("c2pa.hash.data") => {
-                    let excluded = exclusions(data);
-                    check_exclusions(excluded.as_deref(), store_len, findings);
-                    let covered = covered(asset.len(), &excluded.unwrap_or_default());
-                    match Algorithm::from_name(active.algorithm(data)) {
-                        Some(algorithm) => check_data(asset, data, &covered, algorithm, budget)?,
-                        None => (
-                            Level::NotChecked,
-                            "The plugin does not know the algorithm of the digest.",
-                        ),
-                    }
-                }
-                Some(_) => (
-                    Level::NotChecked,
-                    "The plugin does not check this type of file digest.",
-                ),
-            };
-            findings.add(level, assertion.label, text);
-        }
-        if active.is_update {
-            let text = "The active manifest is an update manifest. The digest of the file is in an earlier manifest, and the plugin did not check it.";
-            findings.add(Level::NotChecked, active.label, text);
-        } else if !has_digest {
-            findings.error(active.label, "The manifest has no digest of the file.");
-        }
-        Ok(())
-    }
 }
 
-/// The bytes other than the store that a digest can exclude with no warning. A
-/// JPEG file has headers in the store, and a PDF file has an object around it.
-const MAX_UNCOVERED_BYTES: u64 = 4_096;
-
-/// A person can change an excluded part of the file, and the digest still
-/// matches. The check compares only the lengths.
-fn check_exclusions(excluded: Option<&[Exclusion]>, store_len: usize, findings: &mut Findings) {
-    let Some(excluded) = excluded else {
-        findings.error("c2pa.hash.data", "The exclusions are not valid.");
-        return;
-    };
-    let other = excluded_len(excluded).saturating_sub(store_len as u64);
-    if other > MAX_UNCOVERED_BYTES {
-        let text =
-            format!("The digest does not cover {other} bytes that are not the manifest store.");
-        findings.warning("c2pa.hash.data", text);
-    }
+/// The reference of an ingredient to its manifest. The name of the field is
+/// different in each version.
+pub(super) fn ingredient_manifest(ingredient: &Value) -> Option<&Value> {
+    let manifest = ingredient.get("activeManifest");
+    manifest.or_else(|| ingredient.get("c2pa_manifest"))
 }
 
-fn excluded_len(excluded: &[Exclusion]) -> u64 {
-    let lens = excluded.iter().map(|range| range.len);
-    lens.fold(0, u64::saturating_add)
-}
-
-/// The ranges of a file of `len` bytes that are not in `excluded`.
-fn covered(len: u64, excluded: &[Exclusion]) -> Vec<Range<u64>> {
-    let mut covered = Vec::new();
-    let mut offset = 0;
-    for range in excluded {
-        if range.start > offset {
-            covered.push(offset..range.start.min(len));
-        }
-        offset = offset.max(range.start.saturating_add(range.len)).min(len);
-    }
-    covered.push(offset..len);
-    covered
-}
-
-fn check_data(
-    asset: &Input,
-    data: &Value,
-    covered: &[Range<u64>],
-    algorithm: Algorithm,
+/// Compares each assertion of `manifest` with the claim, and gives the result
+/// for each assertion. `is_removed` tells whether a later manifest removed the
+/// assertion with a label.
+fn check_assertions(
+    manifest: &Manifest<'_>,
+    is_removed: impl Fn(&str) -> bool,
     budget: &mut Budget,
-) -> Result<(Level, &'static str), Failure> {
-    let len = covered.iter().map(|range| range.end - range.start).sum();
-    if !budget.take(algorithm, len) {
+    report: &mut Report,
+) -> Vec<Check> {
+    if manifest.claim == Value::Null {
+        let text = "The manifest has no claim.";
+        report.findings.error(manifest.label, text);
+        return vec![Check::Failed; manifest.assertions.len()];
+    }
+    // `None` is an assertion that the claim does not name.
+    let mut checks = vec![None; manifest.assertions.len()];
+    let mut numbers = HashMap::new();
+    for (number, assertion) in manifest.assertions.iter().enumerate() {
+        if let Some(earlier) = numbers.insert(assertion.label, number) {
+            // The label does not tell which assertion the claim names.
+            checks[earlier] = Some(Check::Failed);
+            checks[number] = Some(Check::Failed);
+            let text = "The manifest has more than one assertion with this label.";
+            report.findings.error(assertion.label, text);
+        }
+    }
+    let mut named = HashSet::new();
+    for reference in manifest.references() {
+        let url = reference.get("url").and_then(Value::as_text);
+        let url = url.unwrap_or_default();
+        let label = assertion_label(url)
+            .filter(|(owner, _)| owner.is_none_or(|owner| owner == manifest.label));
+        let Some((_, label)) = label else {
+            let text = "The claim has an address that is not an assertion.";
+            report.findings.error(url, text);
+            continue;
+        };
+        let number = numbers.get(label).copied();
+        if !named.insert(label) {
+            let text = "The claim names the assertion more than one time.";
+            report.findings.error(label, text);
+            if let Some(number) = number {
+                checks[number] = Some(Check::Failed);
+            }
+            continue;
+        }
+        let Some(number) = number else {
+            if is_removed(label) {
+                let text = "A later manifest removed the assertion.";
+                report.findings.warning(label, text);
+            } else {
+                let text = "The manifest does not have the assertion.";
+                report.findings.error(label, text);
+            }
+            continue;
+        };
+        if checks[number].is_some() {
+            continue;
+        }
+        let hash = reference.get("hash").unwrap_or(&Value::Null);
+        let bytes = manifest.assertions[number].bytes;
+        let algorithm = manifest.algorithm(reference);
+        checks[number] = Some(match compare(algorithm, hash, bytes, budget) {
+            Match::Yes => {
+                let findings = &mut report.findings;
+                findings.add(Level::Passed, label, "The digest matches.");
+                Check::Match
+            }
+            Match::No => {
+                let text = "The digest does not match the assertion.";
+                report.findings.error(label, text);
+                Check::Failed
+            }
+            Match::NotChecked(text) => {
+                report.unchecked_digest(label, text);
+                Check::NotChecked
+            }
+        });
+    }
+    let checks = checks.into_iter().zip(&manifest.assertions);
+    let checks = checks.map(|(check, assertion)| {
+        check.unwrap_or_else(|| {
+            let text = "The claim does not name the assertion.";
+            report.findings.error(assertion.label, text);
+            Check::Failed
+        })
+    });
+    checks.collect()
+}
+
+/// Checks the digest of the file in the manifest `active`.
+fn check_asset(
+    active: &Manifest<'_>,
+    asset: Option<Asset<'_>>,
+    budget: &mut Budget,
+    report: &mut Report,
+) -> Result<(), Failure> {
+    let digests = active.assertions.iter().filter_map(|assertion| {
+        let Content::Data(data) = &assertion.content else {
+            return None;
+        };
+        let is_digest = assertion.label.starts_with("c2pa.hash.");
+        is_digest.then_some((assertion, data))
+    });
+    let mut has_digest = false;
+    for (assertion, data) in digests {
+        has_digest = true;
+        let Some(asset) = asset else {
+            let text = "The manifest store is not in a file, so there is no file to check.";
+            report.unchecked_digest(assertion.label, text);
+            continue;
+        };
+        if !assertion.is("c2pa.hash.data") {
+            let text = "The plugin does not check this type of file digest.";
+            report.unchecked_digest(assertion.label, text);
+            continue;
+        }
+        let algorithm = active.algorithm(data);
+        check_data(asset, assertion.label, data, algorithm, budget, report)?;
+    }
+    if active.is_update {
+        let text = "The active manifest is an update manifest. The digest of the file is in an earlier manifest, and the plugin did not check it.";
+        report.unchecked_digest(active.label, text);
+    } else if !has_digest {
+        let text = "The manifest has no digest of the file.";
+        report.findings.error(active.label, text);
+    }
+    Ok(())
+}
+
+/// Sorts and joins `ranges`, and cuts them at `len`.
+fn merge(ranges: impl IntoIterator<Item = Range<u64>>, len: u64) -> Vec<Range<u64>> {
+    let ranges = ranges.into_iter();
+    let ranges = ranges.map(|range| range.start.min(len)..range.end.min(len));
+    let mut ranges: Vec<_> = ranges.filter(|range| !range.is_empty()).collect();
+    ranges.sort_unstable_by_key(|range| range.start);
+    ranges.dedup_by(|next, last| {
+        let is_joined = next.start <= last.end;
+        if is_joined {
+            last.end = last.end.max(next.end);
+        }
+        is_joined
+    });
+    ranges
+}
+
+fn total(ranges: &[Range<u64>]) -> u64 {
+    ranges.iter().map(|range| range.end - range.start).sum()
+}
+
+/// Compares the digest `data` with the file. A person can change a part of the
+/// file that the digest does not cover, so the digest must cover all bytes
+/// that do not hold the store.
+fn check_data(
+    Asset { file, places }: Asset<'_>,
+    label: &str,
+    data: &Value,
+    algorithm: &str,
+    budget: &mut Budget,
+    report: &mut Report,
+) -> Result<(), Failure> {
+    let Some(excluded) = exclusions(data) else {
+        report
+            .findings
+            .error(label, "The exclusions are not valid.");
+        return Ok(());
+    };
+    let excluded = merge(excluded, file.len());
+    let all = excluded.iter().chain(places).cloned();
+    let other = total(&merge(all, file.len())) - total(&merge(places.iter().cloned(), file.len()));
+    if other > 0 {
+        let bytes = if other == 1 { "byte" } else { "bytes" };
+        let text =
+            format!("The digest does not cover {other} {bytes} that are not the manifest store.");
+        report.findings.error(label, text);
+    }
+    let Some(algorithm) = Algorithm::from_name(algorithm) else {
+        let text = "The plugin does not know the algorithm of the digest.";
+        report.unchecked_digest(label, text);
+        return Ok(());
+    };
+    if !budget.take(algorithm, file.len() - total(&excluded)) {
         let text =
             "The file is above the limit of one run, so the plugin did not check its digest.";
-        return Ok((Level::NotChecked, text));
+        report.unchecked_digest(label, text);
+        return Ok(());
     }
     let mut hasher = algorithm.hasher();
     let mut buffer = vec![0; MAX_READ];
-    for range in covered {
-        let mut offset = range.start;
-        while offset < range.end {
-            let len = (range.end - offset).min(MAX_READ as u64) as usize;
-            let part = buffer.get_mut(..len).unwrap_or_default();
-            asset.read_exact_at(offset, part).map_err(read_failure)?;
+    let mut offset = 0;
+    let end = file.len()..file.len();
+    for excluded in excluded.iter().chain([&end]) {
+        while offset < excluded.start {
+            let len = (excluded.start - offset).min(MAX_READ as u64);
+            let part = buffer.get_mut(..len as usize).unwrap_or_default();
+            file.read_exact_at(offset, part).map_err(read_failure)?;
             hasher.update(part);
-            offset += len as u64;
+            offset += len;
         }
+        offset = excluded.end;
     }
-    let is_match = data.get("hash").and_then(Value::as_bytes) == Some(&hasher.finish().0);
-    Ok(if is_match {
-        (Level::Passed, "The digest matches the file.")
+    if data.get("hash").and_then(Value::as_bytes) == Some(&hasher.finish().0) {
+        let text = "The digest matches the file.";
+        report.findings.add(Level::Passed, label, text);
     } else {
-        (Level::Error, "The digest does not match the file.")
-    })
+        let text = "The digest does not match the file.";
+        report.findings.error(label, text);
+    }
+    Ok(())
 }
 
-fn exclusions(data: &Value) -> Option<Vec<Exclusion>> {
-    let Some(list) = data.get("exclusions") else {
-        return Some(Vec::new());
+/// The ranges that the digest `data` does not cover, or `None` for data that
+/// is not a list of ranges.
+fn exclusions(data: &Value) -> Option<Vec<Range<u64>>> {
+    let list = match data.get("exclusions") {
+        None => &[],
+        Some(Value::Array(list)) => list.as_slice(),
+        Some(_) => return None,
     };
-    let list = list.items().iter().map(|range| {
-        Some(Exclusion {
-            start: range.get("start")?.as_u64()?,
-            len: range.get("length")?.as_u64()?,
-        })
+    let list = list.iter().map(|range| {
+        let start = range.get("start")?.as_u64()?;
+        let len = range.get("length")?.as_u64()?;
+        Some(start..start.saturating_add(len))
     });
-    let mut list: Vec<Exclusion> = list.collect::<Option<_>>()?;
-    list.sort_unstable_by_key(|range| range.start);
-    Some(list)
+    list.collect()
 }
 
 fn check_signature(manifest: &Manifest<'_>, findings: &mut Findings) {

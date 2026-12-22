@@ -130,13 +130,16 @@ pub fn trace(
     document_lines: u32,
     max_probability: f64,
 ) -> Option<Trace> {
-    let starts = document_lines.saturating_sub(lines.len() as u32) + 1;
-    let ln_comparisons = (recipients.len() as f64 * f64::from(starts)).ln();
+    if lines.is_empty() {
+        return None;
+    }
+    let last_start = document_lines.saturating_sub(u32::try_from(lines.len()).ok()?);
+    let ln_comparisons = (recipients.len() as f64 * (f64::from(last_start) + 1.0)).ln();
     let all = recipients
         .iter()
         .enumerate()
         .flat_map(|(recipient, fingerprint)| {
-            (0..starts).map(move |first_line| {
+            (0..=last_start).map(move |first_line| {
                 let score = fingerprint.compare(first_line, lines);
                 Trace {
                     recipient,
