@@ -30,9 +30,6 @@ impl Host for FolderHost {
     }
 }
 
-/// Writes the positions of a page as `tools/dvi.py` does. A line has the
-/// characters of one font that follow each other on one baseline. The text has
-/// no colors and no drawings.
 pub(crate) fn page_text(engine: &Engine, page: &Page) -> String {
     let mut text = format!("page {:?} mag {}\n", page.counts, page.magnification);
     let mut line = None;
@@ -89,7 +86,6 @@ pub(crate) fn page_text(engine: &Engine, page: &Page) -> String {
     text
 }
 
-/// The lines of `\say` and the texts of `\showbox`.
 fn said_text(message: &str) -> String {
     let is_box = message.contains("> \\box");
     message

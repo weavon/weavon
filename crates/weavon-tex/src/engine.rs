@@ -67,8 +67,6 @@ pub(crate) enum Cmd {
     Var(Var),
     Font(u32),
     Macro,
-    /// The end of the template of an alignment cell. It expands to
-    /// [`Cmd::EndCell`].
     EndTemplate,
     EndCell,
 }
@@ -97,7 +95,6 @@ pub(crate) enum Scanning {
     Defining(Token),
     Matching(Token, Paragraph),
     Absorbing,
-    /// The preamble of the alignment command of the token.
     Aligning(Token),
 }
 
@@ -126,7 +123,6 @@ pub(crate) enum Frame {
         arguments: TokenList,
         ends: [u32; 9],
     },
-    /// The part of the template of an alignment entry before its text.
     Template {
         list: TokenList,
         at: usize,
@@ -170,11 +166,9 @@ pub struct Engine<'h> {
     pub(crate) in_csname: usize,
     pub(crate) conds: Vec<Cond>,
     pub(crate) groups: Vec<Group>,
-    /// The list that commands add to, and the lists around it.
     pub(crate) list: Level,
     pub(crate) nest: Vec<Level>,
-    /// An expanded token that the main loop runs next.
-    pub(crate) again: Option<Token>,
+    pub(crate) next_expanded: Option<Token>,
     pub(crate) after_assignment: Option<Token>,
     pub(crate) after_group: Vec<Token>,
     pub(crate) set_box_allowed: bool,
@@ -190,15 +184,10 @@ pub struct Engine<'h> {
     /// The place of the last `\pdfsavepos`, from the lower left corner of the
     /// page.
     pub(crate) last_position: Point,
-    /// The value of `\badness`.
     pub(crate) last_badness: i32,
-    /// The first input line of the paragraph or the alignment that the engine
-    /// packs.
-    pub(crate) pack_line: Option<u32>,
-    /// The last line of the last paragraph.
+    pub(crate) pack_start_line: Option<u32>,
     pub(crate) last_line: Option<BoxRef>,
     pub(crate) bad_boxes: Vec<BadBox>,
-    /// The characters that commands add, for [`Engine::run_text`].
     pub(crate) transcript: Option<String>,
     pub(crate) read_streams: BTreeMap<i32, ReadStream>,
     pub(crate) write_streams: BTreeMap<i32, String>,
@@ -262,7 +251,7 @@ impl<'h> Engine<'h> {
             conds: Vec::new(),
             groups: Vec::new(),
             nest: Vec::new(),
-            again: None,
+            next_expanded: None,
             after_assignment: None,
             after_group: Vec::new(),
             set_box_allowed: true,
@@ -270,7 +259,7 @@ impl<'h> Engine<'h> {
             alignments: Vec::new(),
             shipped: VecDeque::new(),
             last_badness: 0,
-            pack_line: None,
+            pack_start_line: None,
             last_line: None,
             bad_boxes: Vec::new(),
             transcript: None,
@@ -454,9 +443,7 @@ impl<'h> Engine<'h> {
         })
     }
 
-    /// Forgets the frames at the top that have no more tokens, and returns the
-    /// number of frames that stay.
-    pub(crate) fn open_frames(&mut self) -> usize {
+    pub(crate) fn drop_ended_frames(&mut self) -> usize {
         while let Some(top) = self.frames.last()
             && match top {
                 Frame::Pending { count } => *count == 0,
@@ -471,7 +458,7 @@ impl<'h> Engine<'h> {
     }
 
     pub(crate) fn push_frame(&mut self, frame: Frame) -> Run<()> {
-        if self.open_frames() >= self.config.limits.input_depth {
+        if self.drop_ended_frames() >= self.config.limits.input_depth {
             return Err(Halt::Limit(Limit::InputDepth));
         }
         self.frames.push(frame);
@@ -481,13 +468,13 @@ impl<'h> Engine<'h> {
     /// Forgets the template before the text of an entry when it has no more
     /// tokens. The braces of the entry count from here on.
     pub(crate) fn end_template(&mut self) {
-        self.open_frames();
+        self.drop_ended_frames();
         while let Some(Frame::Template { list, at }) = self.frames.last()
             && *at == list.tokens().len()
         {
             self.frames.pop();
             self.align_state = 0;
-            self.open_frames();
+            self.drop_ended_frames();
         }
     }
 
@@ -499,7 +486,6 @@ impl<'h> Engine<'h> {
         self.push_pending(token.plain())
     }
 
-    /// Adds a token to the input that no command read before.
     pub(crate) fn push_pending(&mut self, token: Token) -> Run<()> {
         if let Some(Frame::Pending { count }) = self.frames.last_mut() {
             *count += 1;
@@ -805,7 +791,6 @@ impl<'h> Engine<'h> {
         Ok(Some(group))
     }
 
-    /// Starts a new list in the current list.
     pub(crate) fn push_level(&mut self, mode: Mode) -> Run<()> {
         if self.nest.len() >= self.config.limits.open_blocks {
             return Err(Halt::Limit(Limit::OpenBlocks));
@@ -816,7 +801,6 @@ impl<'h> Engine<'h> {
         Ok(())
     }
 
-    /// Ends the current list and returns its nodes.
     pub(crate) fn pop_level(&mut self) -> Nodes {
         let around = self
             .nest
@@ -829,7 +813,6 @@ impl<'h> Engine<'h> {
         Ok(self.top_source()?.map_or(0, |source| source.number))
     }
 
-    /// Records a character for [`Engine::run_text`].
     pub(crate) fn record_text(&mut self, ch: char) -> Run<()> {
         if self.transcript.is_some() {
             self.add_output(ch.len_utf8())?;

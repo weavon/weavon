@@ -126,7 +126,6 @@ def text_font():
         font.char(code, width, 0.69444, 0.0, 0.07778 if code == 11 else 0.0)
     for code, width in ((2, 0.4), (3, 0.45), (4, 0.6), (5, 0.35), (6, 0.52)):
         font.char(code, width, 0.43055)
-    # An accent and the sign that a ligature of two hyphens makes.
     font.char(94, 0.5, 0.69444)
     font.char(123, 0.5, 0.43055)
     font.char(124, 1.0, 0.43055)
@@ -142,7 +141,6 @@ def text_font():
     pair("V", ("A", "KRN", -0.11111), ("a", "KRN", -0.08333), ("o", "KRN", -0.08333))
     pair("o", ("w", "KRN", -0.02778), ("x", "KRN", 0.02778), (1, "KRN", 0.01))
     pair("a", ("w", "KRN", -0.02778), ("j", "KRN", 0.05555), ("^", "KRN", 0.02778))
-    # One pair for each command, and the two boundaries of a word.
     pair(
         "q", ("a", "LIG", 2), ("b", "LIG/", 2), ("c", "/LIG", 2), ("d", "/LIG/", 2), ("e", "LIG/>", 2),
         ("f", "/LIG>", 2), ("g", "/LIG/>", 2), ("h", "/LIG/>>", 2),
@@ -167,7 +165,6 @@ def symbol_font():
     for code in range(0x62, 0x70):
         font.char(code, 0.44445, 0.75, 0.25)
     font.char(0x70, 0.83334, 0.04, 0.96)
-    # The skew of the accent over a letter.
     font.programs[ord("A")] = [(48, "KRN", 0.19445)]
     font.programs[ord("B")] = [(48, "KRN", 0.03), (ord("C"), "KRN", 0.1)]
     font.larger[0x28] = 0x29
@@ -197,14 +194,12 @@ def extension_font():
             16: (0, 0, 0, repeated),
             24: (top, 0, 0, repeated),
         }[start]
-    # Two operators with a size for a display.
     font.char(0x50, 1.05556, 0.0, 1.00001)
     font.char(0x52, 0.47222, 0.0, 1.11111, 0.19445)
     font.char(0x58, 1.44445, 0.1, 1.5)
     font.char(0x5A, 0.55556, 0.0, 2.22222, 0.44445)
     font.larger[0x50] = 0x58
     font.larger[0x52] = 0x5A
-    # An accent that grows with its letters.
     for code, width in ((0x62, 0.55556), (0x63, 1.00001), (0x64, 1.44445)):
         font.char(code, width, 0.75)
     font.larger[0x62] = 0x63

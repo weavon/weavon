@@ -203,7 +203,6 @@ impl<T> MeteredVec<T> {
         Ok(())
     }
 
-    /// Gives the items to a caller that does not count its memory.
     pub(crate) fn into_vec(self) -> Vec<T> {
         self.items
     }
@@ -223,7 +222,6 @@ impl<T> MeteredVec<T> {
         self.items.drain(range)
     }
 
-    /// Gives back the memory of a vector that does not grow more.
     pub(crate) fn shrink(&mut self) -> Result<(), Halt> {
         if self.items.capacity() == self.items.len() {
             return Ok(());

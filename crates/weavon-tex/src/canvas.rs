@@ -54,12 +54,10 @@ impl TextColor {
     }
 }
 
-/// The values that `q` saves and `Q` restores.
 #[derive(Debug, Clone)]
 struct State {
-    /// Whether the scope has an [`Item::Save`], which only a scope with a
-    /// transformation or a clip needs.
-    is_saved: bool,
+    /// Only a scope with a transformation or a clip needs an [`Item::Save`].
+    has_save: bool,
     stroke: Option<Color>,
     fill: Option<Filling>,
     stroke_opacity: f32,
@@ -82,7 +80,7 @@ impl State {
         /// 0.4pt
         const WIDTH: Scaled = Scaled(26_214);
         State {
-            is_saved: false,
+            has_save: false,
             stroke: None,
             fill: None,
             stroke_opacity: 1.0,
@@ -99,11 +97,9 @@ impl State {
     }
 }
 
-/// The parts of a page and the state of its drawings.
 #[derive(Debug)]
 pub(crate) struct Canvas {
     pub(crate) items: MeteredVec<Item>,
-    /// The ink of the last [`Item::Ink`].
     ink: Ink,
     state: State,
     outer: MeteredVec<State>,
@@ -123,7 +119,6 @@ impl Canvas {
         }
     }
 
-    /// Adds a glyph or a rule.
     pub(crate) fn add_text(&mut self, item: Item, color: Color) -> Run<()> {
         let ink = Ink {
             color,
@@ -136,18 +131,17 @@ impl Canvas {
         self.items.push(item)
     }
 
-    /// Adds a transformation or a clip, which ends with the scope.
     fn add_scoped(&mut self, item: Item) -> Run<()> {
-        if !self.outer.is_empty() && !self.state.is_saved {
+        if !self.outer.is_empty() && !self.state.has_save {
             self.items.push(Item::Save)?;
-            self.state.is_saved = true;
+            self.state.has_save = true;
         }
         self.items.push(item)
     }
 
     fn save(&mut self) -> Run<()> {
         let inner = State {
-            is_saved: false,
+            has_save: false,
             ..self.state.clone()
         };
         self.outer.push(std::mem::replace(&mut self.state, inner))
@@ -157,14 +151,13 @@ impl Canvas {
         let Some(outer) = self.outer.pop() else {
             return Ok(false);
         };
-        if self.state.is_saved {
+        if self.state.has_save {
             self.items.push(Item::Restore)?;
         }
         self.state = outer;
         Ok(true)
     }
 
-    /// Continues the path. Only a [`Segment::Move`] can start one.
     fn extend(&mut self, segment: Segment) -> Run<bool> {
         if self.path.is_empty() && !matches!(segment, Segment::Move(_)) {
             return Ok(false);
@@ -203,7 +196,6 @@ impl Canvas {
     }
 }
 
-/// A tile that is not complete, and the canvas around it.
 struct Tile {
     outer: Canvas,
     corners: [Point; 2],
@@ -211,13 +203,11 @@ struct Tile {
     matrix: Matrix,
 }
 
-/// Returns the nearest length to `value`.
 fn length(value: f64) -> Scaled {
     let max = f64::from(Scaled::MAX.0);
     Scaled(value.clamp(-max, max) as i32)
 }
 
-/// Reads a code point and a size.
 fn character_of(text: &str) -> Option<(char, Scaled)> {
     let (code, size) = text.split_once(' ')?;
     let character = char::from_u32(code.parse().ok()?)?;
@@ -317,7 +307,6 @@ impl Engine<'_> {
         Ok(())
     }
 
-    /// Reports each scope that is open at the end of a page, and closes it.
     pub(crate) fn finish_canvas(&mut self, canvas: &mut Canvas) -> Run<()> {
         while canvas.restore()? {
             self.report(Problem::BadSpecial, "q")?;
@@ -325,7 +314,6 @@ impl Engine<'_> {
         Ok(())
     }
 
-    /// Starts a tile or ends the open tile. A tile has no tile in it.
     fn draw_tile(
         &mut self,
         canvas: &mut Canvas,
@@ -365,7 +353,6 @@ impl Engine<'_> {
         }
     }
 
-    /// Runs one operation. Returns `false` when it is not correct.
     fn draw_operation(
         &mut self,
         canvas: &mut Canvas,
@@ -460,7 +447,6 @@ impl Engine<'_> {
         Ok(true)
     }
 
-    /// Paints the path, uses it for a clip that waits, and removes it.
     fn paint(&mut self, canvas: &mut Canvas, fill: Option<FillRule>, stroke: bool) -> Run<()> {
         let clip = canvas.clip.take();
         if canvas.path.is_empty() {

@@ -110,7 +110,6 @@ impl Font {
         self.dimens.iter().try_for_each(|size| size.save(out))
     }
 
-    /// Reads the font with this number of a format.
     pub(crate) fn load(input: &mut Reader<'_>, number: usize) -> Formatted<Font> {
         let meter = input.meter.clone();
         let name = Rc::<str>::load(input)?;
@@ -162,13 +161,10 @@ impl Font {
     }
 }
 
-/// The index of the font of a family in [`Scalars::MathFont`].
 pub(crate) fn family_index(size: MathFont, family: u32) -> u32 {
     size as u32 * (MAX_FAMILY as u32 + 1) + family
 }
 
-/// The index of a character of a font in the tables of
-/// [`FontTable`](crate::primitives::FontTable).
 pub(crate) fn font_code(font: u32, code: u32) -> u32 {
     (font << 8) + code
 }

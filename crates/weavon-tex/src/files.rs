@@ -196,8 +196,6 @@ impl Engine<'_> {
         Macro::new(Prefixes::default(), 0, code, &self.meter)
     }
 
-    /// Runs a `\write`, an `\openout` or a `\closeout` when its page is
-    /// shipped, or at once after `\immediate`.
     pub(crate) fn run_whatsit(&mut self, whatsit: &Whatsit) -> Run<()> {
         match whatsit {
             Whatsit::Write(stream, text) => self.write_text(*stream, text.clone()),

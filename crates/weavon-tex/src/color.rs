@@ -75,17 +75,14 @@ const NAMES: [(&str, [u8; 4]); 68] = [
     ("YellowOrange", [0, 42, 100, 0]),
 ];
 
-/// Reads a number that is not infinite.
 pub(crate) fn number(text: &str) -> Option<f64> {
     text.parse().ok().filter(|value: &f64| value.is_finite())
 }
 
-/// Returns the nearest number to `value` from 0 to 1.
 pub(crate) fn part(value: f64) -> f32 {
     value.clamp(0.0, 1.0) as f32
 }
 
-/// Returns the color of one, three or four numbers.
 pub(crate) fn color_of(numbers: &[f64]) -> Option<Color> {
     match *numbers {
         [gray] => Some(Color::Gray(part(gray))),
@@ -95,7 +92,6 @@ pub(crate) fn color_of(numbers: &[f64]) -> Option<Color> {
     }
 }
 
-/// Changes a hue, a saturation and a brightness to red, green and blue.
 fn from_hsb(numbers: &[f64]) -> Option<Color> {
     let [hue, saturation, brightness] = *<&[f64; 3]>::try_from(numbers).ok()?;
     let channel = |offset: f64| {
@@ -106,7 +102,6 @@ fn from_hsb(numbers: &[f64]) -> Option<Color> {
     Some(Color::Rgb([5.0, 3.0, 1.0].map(channel)))
 }
 
-/// Reads a color in the form of dvips, such as `rgb 1 0 0` or `ForestGreen`.
 pub(crate) fn color_named(text: &str) -> Option<Color> {
     let text = text.trim_ascii();
     let Some((model, rest)) = text.split_once(' ') else {

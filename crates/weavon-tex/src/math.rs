@@ -65,7 +65,6 @@ impl Engine<'_> {
         Ok(None)
     }
 
-    /// Adds a character of the input to a formula.
     pub(crate) fn append_text_character(&mut self, ch: char) -> Run<()> {
         if let Some(code) = self.math_code_of(ch)? {
             self.record_text(ch)?;
@@ -74,14 +73,11 @@ impl Engine<'_> {
         Ok(())
     }
 
-    /// Starts a list of a formula in a new group.
     pub(crate) fn push_formula(&mut self, mode: Mode, kind: GroupKind, data: GroupData) -> Run<()> {
         self.push_level(mode)?;
         self.enter_group(kind, data)
     }
 
-    /// Reads the nucleus or a script of the last atom of the formula. A part
-    /// in braces starts a group, and the end of the group completes the atom.
     pub(crate) fn scan_field(&mut self, part: Part) -> Run<()> {
         let code = loop {
             let next = self.next_after_filler()?;
@@ -115,7 +111,6 @@ impl Engine<'_> {
         self.scan_field(Part::Nucleus)
     }
 
-    /// Runs a superscript or a subscript character.
     pub(crate) fn append_script(&mut self, part: Part) -> Run<()> {
         let is_free = match self.list.nodes.last() {
             Some(Node::Noad(noad)) => match noad.atom {
@@ -232,8 +227,6 @@ impl Engine<'_> {
         }
     }
 
-    /// Starts the group of a formula between math shift characters, or of an
-    /// equation number.
     pub(crate) fn begin_formula(&mut self, mode: Mode, data: GroupData) -> Run<()> {
         self.push_formula(mode, GroupKind::MathShift, data)?;
         self.vars.set(IntParam::Fam.into(), Value::Int(-1), false)
@@ -281,7 +274,6 @@ impl Engine<'_> {
         Ok(())
     }
 
-    /// Takes the nodes after the last `\left` or `\middle`.
     fn take_formula_end(&mut self) -> Run<List> {
         let start = self.list.formula_start;
         if start == 0 {
@@ -303,7 +295,6 @@ impl Engine<'_> {
         Ok(())
     }
 
-    /// Ends the list of a formula and returns it.
     pub(crate) fn pop_formula(&mut self) -> Run<List> {
         self.complete_fraction()?;
         let nodes = self.pop_level();
@@ -315,7 +306,6 @@ impl Engine<'_> {
         self.list.fraction = None;
     }
 
-    /// Runs `\left`, `\middle` or `\right`.
     fn run_fence(&mut self, token: Token, command: Command) -> Run<()> {
         if command == Command::Left {
             let delimiter = self.scan_delimiter(false)?;
@@ -349,7 +339,6 @@ impl Engine<'_> {
         self.append_noad(noad)
     }
 
-    /// Ends a group in braces and puts its formula into the last atom.
     pub(crate) fn finish_math_group(&mut self) -> Run<()> {
         let Some(GroupData::Part(part)) = self.leave_group()?.map(|group| group.data) else {
             return Ok(());
@@ -375,7 +364,6 @@ impl Engine<'_> {
         self.list.edit_noad(|noad| *noad.part_mut(part) = field)
     }
 
-    /// Starts one of the four formulas of `\mathchoice`.
     fn begin_choice(&mut self, parts: Vec<List>) -> Run<()> {
         self.push_formula(Mode::Math, GroupKind::MathChoice, GroupData::Parts(parts))?;
         self.scan_left_brace()

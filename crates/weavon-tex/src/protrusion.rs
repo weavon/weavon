@@ -8,13 +8,10 @@ use crate::node::{BoxKind, GlueKind, Glyph, KernKind, Margin, Node, Nodes};
 use crate::primitives::{Expand, FontTable, GlueParam};
 use crate::scaled::{Glue, Scaled, write_scaled};
 
-/// What a walk from an edge of a line finds first.
 #[derive(Debug, Clone, Copy)]
 enum Edge {
     Glyph(Glyph),
-    /// A node with a size.
     Other,
-    /// Only nodes with no size.
     Nothing,
 }
 
@@ -74,8 +71,6 @@ impl Engine<'_> {
         Ok((read, Edge::Nothing))
     }
 
-    /// Returns how far the first character at the edge of a list goes into the
-    /// margin, and the number of nodes before that character.
     pub(crate) fn protrusion<'n>(
         &mut self,
         nodes: impl DoubleEndedIterator<Item = &'n Node>,
@@ -95,8 +90,6 @@ impl Engine<'_> {
         Ok((read, size))
     }
 
-    /// Adds the kerns that move the two edges of a line into the margins. The
-    /// text of the line has the indexes from `start` to `end`.
     pub(crate) fn add_margin_kerns(
         &mut self,
         line: &mut Nodes,
@@ -112,7 +105,6 @@ impl Engine<'_> {
         Ok(())
     }
 
-    /// Removes the kerns of the margins from the list of a line.
     pub(crate) fn remove_margin_kerns(&mut self, nodes: &mut Nodes) -> Run<()> {
         let is_margin = |node: &Node| matches!(node, Node::Kern(_, KernKind::Margin(_)));
         if !nodes.iter().any(is_margin) {
@@ -125,7 +117,6 @@ impl Engine<'_> {
         Ok(())
     }
 
-    /// Runs `\leftmarginkern` and `\rightmarginkern`.
     pub(crate) fn write_margin_kern(&mut self, code: Expand, register: u32) -> Run<()> {
         let (margin, side) = match code {
             Expand::LeftMarginKern => (Margin::Left, GlueParam::LeftSkip),

@@ -12,15 +12,11 @@ use crate::scaled::{
 };
 use crate::token::{Shared, Token};
 
-/// The penalty that never permits a break.
 pub(crate) const NO_BREAK: i32 = 10_000;
-/// The penalty that makes a break.
 pub(crate) const FORCED_BREAK: i32 = -10_000;
 
-/// Demerits that no break of a paragraph has.
 pub(crate) const AWFUL: i32 = (1 << 30) - 1;
 
-/// The sums of the sizes of nodes. The array has the stretch of each order.
 #[derive(Debug, Clone, Copy, Default)]
 struct Sums {
     width: Scaled,
@@ -64,7 +60,6 @@ enum Fit {
 
 const FITS: [Fit; 4] = [Fit::VeryLoose, Fit::Loose, Fit::Decent, Fit::Tight];
 
-/// A break at which a line of the paragraph can start.
 #[derive(Debug, Clone, Copy)]
 struct Active {
     fit: Fit,
@@ -80,12 +75,10 @@ struct Active {
     glue: Scaled,
 }
 
-/// The start of a line, after its discardable nodes.
 #[derive(Debug, Clone, Copy)]
 struct LineStart {
     sums: Sums,
     node: usize,
-    /// How far the first character goes into the margin.
     protrusion: Scaled,
 }
 
@@ -113,19 +106,15 @@ const NO_CANDIDATE: Candidate = Candidate {
     glue: Scaled::ZERO,
 };
 
-/// The widths and the indents of the lines, from `\parshape` or from
-/// `\hangindent`.
 #[derive(Debug, Clone)]
 pub(crate) struct LineShape {
     first: (Scaled, Scaled),
     rest: (Scaled, Scaled),
-    /// The lines after this one have the shape `rest`.
     last_special: i32,
     lines: Shared<i32>,
 }
 
 impl LineShape {
-    /// Returns the width and the indent of a line.
     pub(crate) fn line(&self, number: i32) -> (Scaled, Scaled) {
         if number > self.last_special {
             return self.rest;
@@ -150,10 +139,8 @@ struct Breaker {
     double_hyphen: i32,
     final_hyphen: i32,
     adjacent: i32,
-    /// The value of `\lastlinefit`, or 0.
     last_line_fit: i32,
     fill: [Scaled; 4],
-    /// Tells if the search counts the characters in the margins.
     protrudes: bool,
     active: MeteredVec<Active>,
     next_active: MeteredVec<Active>,
@@ -171,11 +158,9 @@ struct Place {
     pre_width: Scaled,
 }
 
-/// The parts of the paragraph that the choice of its breaks gives.
 pub(crate) struct Broken {
     pub(crate) breaks: Vec<Option<usize>>,
     pub(crate) last_line: i32,
-    /// The change of `\parfillskip` for `\lastlinefit`.
     pub(crate) fill: Option<Scaled>,
 }
 
@@ -259,8 +244,6 @@ impl Engine<'_> {
         Ok(true)
     }
 
-    /// Breaks the paragraph of the current level into lines, and adds them to
-    /// the vertical list around it.
     pub(crate) fn break_paragraph(&mut self, before_display: bool) -> Run<()> {
         let first_line = self.list.line;
         let mut language = self.list.first_language;
@@ -374,7 +357,6 @@ impl Engine<'_> {
         self.list.prev_graf.min(i32::MAX / 2) + 1
     }
 
-    /// The width of a node that can be a part of a discretionary.
     pub(crate) fn width_of(&self, node: &Node) -> Scaled {
         match node {
             Node::Char(glyph) => self.char_info(*glyph).width,
@@ -392,8 +374,6 @@ impl Engine<'_> {
             .fold(Scaled::ZERO, |sum, node| sum + self.width_of(node))
     }
 
-    /// Looks for the best breaks of a paragraph. Returns `None` when no choice
-    /// obeys the threshold.
     fn find_breaks(&mut self, nodes: &[Node], breaker: &mut Breaker) -> Run<Option<Broken>> {
         let hyphen_penalty = self.vars.int(IntParam::HyphenPenalty);
         let ex_hyphen_penalty = self.vars.int(IntParam::ExHyphenPenalty);
@@ -502,8 +482,6 @@ impl Engine<'_> {
         Ok(self.choose_end(breaker))
     }
 
-    /// Selects one of the breaks at the end of the paragraph. `\looseness`
-    /// changes the number of lines.
     fn choose_end(&self, breaker: &Breaker) -> Option<Broken> {
         let looseness = self.vars.int(IntParam::Looseness);
         let mut best = breaker.active.first()?;
@@ -547,7 +525,6 @@ impl Engine<'_> {
         })
     }
 
-    /// Compares the lines from each active break to a legal breakpoint.
     fn try_break(&mut self, nodes: &[Node], breaker: &mut Breaker, place: Place) -> Run<()> {
         if place.penalty >= NO_BREAK {
             return Ok(());
@@ -685,8 +662,6 @@ impl Engine<'_> {
         }
     }
 
-    /// Returns the last character of a line that ends with a break at `place`,
-    /// and how far it goes into the margin.
     fn line_end(
         &mut self,
         nodes: &[Node],
@@ -704,8 +679,6 @@ impl Engine<'_> {
         Ok((end.saturating_sub(after + 1), size))
     }
 
-    /// Finds the start of a line after a break at `place`. The line has no
-    /// discardable nodes at its start.
     fn line_start(&mut self, nodes: &[Node], breaker: &Breaker, place: Place) -> Run<LineStart> {
         let mut start = place.sums;
         start.width -= place.pre_width;
@@ -744,8 +717,6 @@ impl Engine<'_> {
 }
 
 impl Breaker {
-    /// Returns the badness of a line, its class, and the two values that
-    /// `\lastlinefit` needs.
     fn judge(
         &self,
         line: &Sums,

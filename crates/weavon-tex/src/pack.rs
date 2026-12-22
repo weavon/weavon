@@ -6,15 +6,11 @@ use crate::node::{
 use crate::primitives::{DimenParam, IntParam};
 use crate::scaled::{Glue, INFINITELY_BAD, Order, Scaled, badness};
 
-/// The size that a box command asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum BoxSpec {
-    /// The natural size.
     #[default]
     Natural,
-    /// `to`: this size.
     To(Scaled),
-    /// `spread`: the natural size and this size together.
     Spread(Scaled),
 }
 
@@ -46,7 +42,6 @@ pub enum BoxFault {
 /// The value of `\badness` after an overfull box.
 const OVERFULL: i32 = 1_000_000;
 
-/// The sum of the glue of a list, with one component for each [`Order`].
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Totals {
     pub(crate) stretch: [Scaled; 4],
@@ -59,7 +54,6 @@ impl Totals {
         self.shrink[glue.shrink_order as usize] += glue.shrink;
     }
 
-    /// The sum of the glue of a list.
     pub(crate) fn of(nodes: &[Node]) -> Totals {
         let mut totals = Totals::default();
         for glue in nodes.iter().filter_map(Node::glue) {
@@ -68,7 +62,6 @@ impl Totals {
         totals
     }
 
-    /// The strongest component that is not zero.
     pub(crate) fn strongest(sizes: [Scaled; 4]) -> (Scaled, Order) {
         [Order::Filll, Order::Fill, Order::Fil]
             .into_iter()
@@ -93,8 +86,6 @@ impl Natural {
     }
 }
 
-/// The width, the height, the depth and the shift of a node that has a size in
-/// each direction.
 fn outer_size(node: &Node) -> Option<(Rule, Scaled)> {
     Some(match node {
         Node::Rule(rule) => (*rule, Scaled::ZERO),
@@ -187,20 +178,16 @@ impl Engine<'_> {
         sum
     }
 
-    /// The height and the depth of an `\hbox` with these nodes.
     pub(crate) fn height_and_depth(&self, nodes: &[Node]) -> (Scaled, Scaled) {
         let natural = self.measure_horizontal(nodes);
         (natural.height, natural.depth)
     }
 
-    /// Makes an `\hbox`.
     pub(crate) fn hpack(&mut self, nodes: Nodes, spec: BoxSpec) -> Run<BoxNode> {
         let rule = self.vars.size(DimenParam::OverfullRule);
         self.hpack_with_rule(nodes, spec, rule)
     }
 
-    /// Makes an `\hbox`. An overfull box gets a rule of the width
-    /// `overfull_rule`.
     pub(crate) fn hpack_with_rule(
         &mut self,
         mut nodes: Nodes,
@@ -239,9 +226,7 @@ impl Engine<'_> {
         })
     }
 
-    /// Makes an `\hbox` and moves its inserts, its marks and the material of
-    /// `\vadjust` to `moved`.
-    pub(crate) fn hpack_line(
+    pub(crate) fn hpack_start_line(
         &mut self,
         nodes: Nodes,
         spec: BoxSpec,
@@ -267,7 +252,6 @@ impl Engine<'_> {
         self.hpack(rest, spec)
     }
 
-    /// Makes a `\vbox` whose depth is not larger than `max_depth`.
     pub(crate) fn vpack(&mut self, nodes: Nodes, spec: BoxSpec, max_depth: Scaled) -> Run<BoxNode> {
         self.charge(nodes.len())?;
         let mut natural = Natural::default();
@@ -377,7 +361,7 @@ impl Engine<'_> {
             self.bad_boxes.push(BadBox {
                 vertical,
                 fault,
-                lines: (self.pack_line.unwrap_or(line), line),
+                lines: (self.pack_start_line.unwrap_or(line), line),
             });
         }
         Ok(())

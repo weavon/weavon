@@ -19,8 +19,6 @@ struct LinePenalties {
 }
 
 impl LinePenalties {
-    /// The penalty after the line `number` of a paragraph. The last line has
-    /// the number `count - 1`.
     fn after(&self, number: i32, first: i32, count: i32, breaks_at_hyphen: bool) -> i32 {
         // The last number of a list applies to each line after it.
         let listed = |list: &Shared<i32>, position: i32| {
@@ -54,7 +52,6 @@ fn ends_with_fill(line: &Nodes) -> bool {
 }
 
 impl Engine<'_> {
-    /// Builds the lines of a paragraph.
     pub(crate) fn build_lines(
         &mut self,
         nodes: Nodes,
@@ -71,7 +68,7 @@ impl Engine<'_> {
             glue.stretch = Scaled::ZERO;
         }
         self.charge(nodes.len())?;
-        self.pack_line = Some(first_line);
+        self.pack_start_line = Some(first_line);
         let penalties = self.line_penalties(before_display);
         let first = self.first_line_number();
         let count = broken.last_line;
@@ -134,7 +131,7 @@ impl Engine<'_> {
             line.push(right.clone())?;
             let (width, indent) = shape.line(number);
             let mut moved = self.nodes();
-            let mut boxed = self.hpack_line(line, BoxSpec::To(width), &mut moved)?;
+            let mut boxed = self.hpack_start_line(line, BoxSpec::To(width), &mut moved)?;
             boxed.shift = indent;
             let boxed = self.boxed(boxed)?;
             self.last_line = Some(boxed.clone());
@@ -146,7 +143,7 @@ impl Engine<'_> {
             }
         }
         self.list.prev_graf = count - 1;
-        self.pack_line = None;
+        self.pack_start_line = None;
         Ok(())
     }
 

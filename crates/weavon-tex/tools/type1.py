@@ -13,7 +13,6 @@ def decrypt(data, key, skip):
 
 
 def parts(data):
-    """Splits a file in the PFB form into its segments."""
     at, found = 0, []
     while data[at + 1] != 3:
         size = int.from_bytes(data[at + 2 : at + 6], "little")
@@ -44,7 +43,6 @@ class Font:
                 self.glyphs[found[2].decode()] = code
 
     def path(self, code):
-        """Returns the outline of the character `code` in units of the font."""
         pen = Pen(self)
         pen.run(self.glyphs.get(self.encoding.get(code, ".notdef"), b""))
         return "".join(pen.path)
@@ -90,7 +88,6 @@ class Pen:
         self.sent = values if kind != 2 else []
 
     def run(self, code):
-        """Runs a charstring. Returns whether the glyph is complete."""
         at, stack = 0, self.stack
         while at < len(code):
             byte = code[at]

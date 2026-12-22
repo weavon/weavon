@@ -362,7 +362,6 @@ impl Engine<'_> {
         }
     }
 
-    /// Stops a call at a `\par`. The open braces of the argument are lost.
     fn end_call(&mut self, name: Token, open_braces: i32) -> Run<bool> {
         self.align_state = self.align_state.wrapping_sub(open_braces);
         if self.scanning != Scanning::Matching(name, Paragraph::Inserted) {

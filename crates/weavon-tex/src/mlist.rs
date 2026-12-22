@@ -16,7 +16,6 @@ use crate::primitives::{DimenParam, GlueParam, IntParam};
 use crate::scaled::{Glue, MAX_DIMEN, Order, Scaled, UNITY, within};
 use crate::tfm::Pair;
 
-/// The class of an atom, which gives the space around it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Class {
     Ord,
@@ -112,7 +111,6 @@ impl Input {
     }
 }
 
-/// An element of a formula after the first pass.
 enum Part {
     /// An atom that gives this number of nodes to [`Pass::nodes`].
     Atom(Class, usize),
@@ -121,14 +119,12 @@ enum Part {
     Node(Node),
 }
 
-/// The first pass over a formula.
 struct Pass {
     input: Input,
     style: Style,
     nodes: Nodes,
     parts: MeteredVec<Part>,
     last: Class,
-    /// The index of the last atom, when it is a binary operator.
     binary: Option<usize>,
     height: Scaled,
     depth: Scaled,
@@ -169,7 +165,6 @@ impl Pass {
     }
 }
 
-/// `size` in units of `mu`, which is the size of `1mu`.
 fn in_mu(size: Scaled, mu: Scaled) -> Scaled {
     let (whole, part) = (i64::from(mu.0) / UNITY, i64::from(mu.0) % UNITY);
     let (whole, part) = match part {
@@ -233,7 +228,6 @@ impl Engine<'_> {
         self.space_formula(pass, style, penalties)
     }
 
-    /// Converts a node that is not an atom. Its math units become points.
     fn convert_node(&mut self, pass: &mut Pass, node: Node) -> Run<()> {
         let is_script = matches!(pass.style.size, StyleSize::Script | StyleSize::ScriptScript);
         let node = match node {

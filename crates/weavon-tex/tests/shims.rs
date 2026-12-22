@@ -14,7 +14,6 @@ use weavon_tex::{
 
 type Tested<T> = Result<T, Box<dyn Error>>;
 
-/// Has the test fonts, the packages and one more font with the name `script`.
 struct PackHost {
     script: &'static str,
 }
@@ -73,7 +72,6 @@ fn points(size: Scaled) -> f64 {
     f64::from(size.0) / 65_536.0
 }
 
-/// Runs the text of one page. The first line of the text has the place 0, 0.
 fn show_with(script: &'static str, packages: &str, text: &str) -> Tested<Shown> {
     let mut host = PackHost { script };
     let config = Config {
@@ -141,7 +139,6 @@ fn a_unit_has_its_space_and_its_font() -> Tested<()> {
     let shown = show(r"\usepackage[loose]{units}", r"\unit[3]{M}")?;
     assert_near(&[shown.place('M')?.0], &[6.945 + 3.333]);
     let shown = show(r"\usepackage{units}", r"$\unit{M}$")?;
-    // The letter has the font of the text and not the font of the formula.
     assert_near(&[shown.letters[0].size], &[10.0]);
     Ok(())
 }
@@ -154,7 +151,6 @@ fn a_fraction_has_a_high_numerator_or_the_size_of_the_text() -> Tested<()> {
         let shown = show(package, r"\nicefrac{1}{2}")?;
         assert_eq!(shown.text(), "1/2");
         assert_near(&sizes(&shown), &[7.0, 10.0, 7.0]);
-        // The top of a letter of 7pt is at the top of a letter of 10pt.
         assert_near(&heights(&shown), &[6.944 - 4.861, 0.0, 0.0]);
     }
     let shown = show(r"\usepackage[ugly]{units}", r"\unitfrac[4]{1}{2}")?;
@@ -192,14 +188,12 @@ fn a_script_letter_has_the_script_font_of_the_installation() -> Tested<()> {
     Ok(())
 }
 
-/// Returns the start of each character in a line.
 fn starts(shown: &Shown) -> Vec<f64> {
     shown.letters.iter().map(|letter| letter.x).collect()
 }
 
 #[test]
 fn a_chinese_character_has_a_square_and_a_latin_character_has_its_font() -> Tested<()> {
-    // The mark after the Q is not Chinese, and the document defines it.
     let quote = r"\def”{)}";
     for package in ["CJK", "CJKutf8"] {
         let shown = show(
@@ -215,7 +209,6 @@ fn a_chinese_character_has_a_square_and_a_latin_character_has_its_font() -> Test
         r"\usepackage{CJKutf8}",
         r"\begin{CJK*}{UTF8}{gbsn}A中 文\bfseries 中\end{CJK*}",
     )?;
-    // The starred form ignores the space, and three copies make the bold form.
     assert_eq!(shown.text(), "A中文中中中");
     assert_near(
         &starts(&shown),
@@ -260,7 +253,6 @@ fn an_encoding_that_is_not_utf_8_is_a_problem() -> Tested<()> {
     Ok(())
 }
 
-/// A straight line of a diagram with its ends in points.
 #[derive(Debug)]
 struct Line {
     ends: [f64; 4],
@@ -271,7 +263,6 @@ fn end(point: Point) -> [f64; 2] {
     [points(point.x), -points(point.y)]
 }
 
-/// Returns the straight lines and the first points of the curves.
 fn lines(shown: &Shown) -> (Vec<Line>, Vec<[f64; 2]>) {
     let (mut lines, mut curves) = (Vec::new(), Vec::new());
     for item in &shown.items {
@@ -295,19 +286,16 @@ fn lines(shown: &Shown) -> (Vec<Line>, Vec<[f64; 2]>) {
     (lines, curves)
 }
 
-/// Returns the lines of a diagram of the package xy.
 fn diagram(text: &str) -> Tested<(Shown, Vec<Line>, Vec<[f64; 2]>)> {
     let shown = show(r"\usepackage[all]{xy}", text)?;
     let (lines, curves) = lines(&shown);
     Ok((shown, lines, curves))
 }
 
-// The sizes of the letters in a formula with the test fonts.
 const A: f64 = 8.556;
 const B: f64 = 4.889;
 const C: f64 = 7.028;
 const HEIGHT: f64 = 7.639;
-/// The height of the axis of a formula.
 const AXIS: f64 = 2.5;
 
 #[test]
@@ -365,7 +353,6 @@ fn an_arrow_goes_from_edge_to_edge() -> Tested<()> {
     };
     assert_near(&line.ends, &[left, AXIS, right, AXIS]);
     assert_eq!(line.dashes, 0);
-    // The tip has two curves from the end of the line.
     assert_near(tips.as_flattened(), &[right, AXIS, right, AXIS]);
 
     let (_, lines, tips) = diagram(r"$\xymatrix{A \ar@<4pt>[r] & B}$")?;
@@ -379,7 +366,6 @@ fn a_label_has_its_distance_to_the_arrow() -> Tested<()> {
     let (shown, lines, _) = diagram(r"$\xymatrix{A \ar[r]^X_Y|{I} & B}$")?;
     let (x, y) = (shown.place('X')?, shown.place('Y')?);
     assert_near(&[x.1, y.1], &[AXIS + 3.0, AXIS - 3.0 - 4.861]);
-    // The label I is on the arrow, so the arrow has two parts.
     let i = shown.place('I')?.0;
     let [first, second] = &lines[..] else {
         return Err(format!("not two lines: {lines:?}").into());
@@ -396,10 +382,8 @@ fn the_style_of_an_arrow_selects_its_lines() -> Tested<()> {
         ("{.>}", 1, 2, 2),
         ("{=}", 2, 0, 0),
         ("{=>}", 2, 0, 1),
-        // The tip of a triple line has one more line in its middle.
         ("3{->}", 4, 0, 1),
         ("{}", 0, 0, 0),
-        // The bar of the tail is a line.
         ("{|->}", 2, 0, 2),
         ("{->>}", 1, 0, 4),
         ("{^{(}->}", 1, 0, 3),
@@ -420,15 +404,12 @@ fn a_picture_has_objects_at_its_places() -> Tested<()> {
            "a"+(0,40)*{C}; (30,40)**{}?(.5)*{X}\endxy"#,
     )?;
     let (a, b, c) = (shown.place('A')?, shown.place('B')?, shown.place('C')?);
-    // An object has its center at its place.
     let [across, up] = [b.0 + B / 2.0 - a.0 - A / 2.0, b.1 - a.1];
     assert_near(&[across, up], &[60.0, 20.0]);
     assert_near(&[c.0 + C / 2.0 - a.0 - A / 2.0, c.1 - a.1], &[0.0, 40.0]);
-    // The X is in the middle between the C and the place 30, 40.
     let x = shown.place('X')?;
     assert_near(&[x.1 - c.1], &[0.0]);
     assert!(x.0 > c.0 + 10.0 && x.0 < c.0 + 20.0);
-    // The line ends at the frame of the B.
     let [line] = &lines[..] else {
         return Err(format!("not one line: {lines:?}").into());
     };
@@ -476,7 +457,6 @@ fn a_part_that_is_not_available_gives_a_warning() -> Tested<()> {
     Ok(())
 }
 
-/// Has the files of a TeX installation after the packages of this repository.
 #[derive(Default)]
 struct TreeHost(BTreeMap<String, PathBuf>);
 

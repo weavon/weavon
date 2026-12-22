@@ -152,7 +152,6 @@ macro_rules! integers {
 
 integers! { u8 u16 u32 u64 i32 }
 
-/// A value that has a different type in the file.
 macro_rules! converted {
     ($($type:ty as $form:ty: |$value:ident| $save:expr, |$saved:ident, $context:pat_param| $load:expr;)*) => {$(
         impl Stored for $type {

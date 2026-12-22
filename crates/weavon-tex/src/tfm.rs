@@ -5,7 +5,6 @@ use crate::budget::{Meter, MeteredVec};
 use crate::error::Halt;
 use crate::scaled::Scaled;
 
-/// The size at which a program loads a font.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FontSize {
     At(Scaled),
@@ -16,11 +15,8 @@ pub(crate) enum FontSize {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Tag {
     None,
-    /// The first command of the ligature and kern program.
     Program(u8),
-    /// The next larger character.
     Larger(u8),
-    /// The recipe of a character that can grow.
     Extensible(u8),
 }
 
@@ -50,7 +46,6 @@ pub(crate) struct Recipe {
     pub(crate) repeated: u8,
 }
 
-/// The result of a ligature and kern command for a pair of characters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Pair {
     Kern(Scaled),
@@ -155,7 +150,6 @@ impl CharInfo {
 }
 
 impl Metrics {
-    /// The metrics of `\nullfont`, which has no characters.
     pub(crate) fn empty(meter: &Meter) -> Metrics {
         Metrics {
             first: 0,
@@ -175,7 +169,6 @@ impl Metrics {
         }
     }
 
-    /// Removes the ligatures and the kerns of the font.
     pub(crate) fn remove_ligatures(&mut self) {
         for row in self.chars.iter_mut() {
             if matches!(row.tag, Tag::Program(_)) {
@@ -186,7 +179,6 @@ impl Metrics {
         self.left_program = None;
     }
 
-    /// Makes each character wider.
     pub(crate) fn widen(&mut self, size: Scaled) {
         // The width 0 belongs to the characters that the font does not have.
         self.widths
@@ -195,8 +187,6 @@ impl Metrics {
             .for_each(|width| *width += size);
     }
 
-    /// Reads the metrics and the parameters of a font. Returns `None` for a
-    /// file that is not a correct TFM file.
     pub(crate) fn read(
         bytes: &[u8],
         size: FontSize,
@@ -208,7 +198,6 @@ impl Metrics {
         Ok(complete.map(|()| (metrics, dimens)))
     }
 
-    /// Returns `None` for an incorrect file.
     fn fill(
         &mut self,
         bytes: &[u8],
@@ -412,8 +401,6 @@ impl Metrics {
         self.recipes.get(usize::from(index)).copied()
     }
 
-    /// The first command for a character, or for the left boundary of a word
-    /// when `left` is `None`.
     pub(crate) fn program_of(&self, left: Option<u8>) -> Option<usize> {
         let Some(left) = left else {
             return self.left_program;

@@ -15,7 +15,6 @@ use crate::token::{Cat, Name, Token, TokenList};
 /// The width of an entry that covers more than one column.
 #[derive(Debug, Clone, Copy)]
 struct Span {
-    /// The number of columns after the first one.
     more: usize,
     width: Scaled,
 }
@@ -47,7 +46,6 @@ impl Column {
     }
 }
 
-/// The command that ended an entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CellEnd {
     Tab,
@@ -55,24 +53,18 @@ enum CellEnd {
     Row,
 }
 
-/// An alignment that is not complete.
 #[derive(Debug)]
 pub(crate) struct Alignment {
     horizontal: bool,
     columns: MeteredVec<Column>,
-    /// The `\tabskip` glue before each column and after the last one.
     skips: MeteredVec<Glue>,
-    /// The next column that the preamble repeats.
     repeat: Option<usize>,
     column: usize,
-    /// The first column of the current entry.
     span_start: usize,
     omits: bool,
     end: CellEnd,
-    /// The inserts and marks of the current row.
     moved: Nodes,
     outer_state: i32,
-    /// The input line of the command.
     line: u32,
 }
 
@@ -86,8 +78,6 @@ fn cell_end(cmd: Cmd) -> Option<CellEnd> {
 }
 
 impl Engine<'_> {
-    /// Ends the text of an entry when `token` is a tab or the end of a row.
-    /// The template after the entry then comes next.
     pub(crate) fn ends_cell(&mut self, token: Token) -> Run<bool> {
         let Some(end) = cell_end(self.cmd(token)) else {
             return Ok(false);
@@ -258,7 +248,6 @@ impl Engine<'_> {
         }
     }
 
-    /// Starts a new row, a `\noalign` group or the end of the alignment.
     pub(crate) fn start_row_or_end(&mut self) -> Run<()> {
         loop {
             self.align_state = NO_CELL;
@@ -304,7 +293,6 @@ impl Engine<'_> {
         self.start_entry(0)
     }
 
-    /// Starts the list of an entry whose first column is `column`.
     fn start_entry(&mut self, column: usize) -> Run<()> {
         let mode = self.list.mode;
         self.push_level(mode)?;
@@ -339,7 +327,6 @@ impl Engine<'_> {
         })
     }
 
-    /// Runs the end of the template of an entry.
     pub(crate) fn end_cell(&mut self, token: Token) -> Run<()> {
         if self.innermost() != Some(GroupKind::Align) {
             return self.close_other_group(token);
@@ -393,13 +380,12 @@ impl Engine<'_> {
         self.start_cell(token)
     }
 
-    /// Adds an entry to its row.
     fn finish_entry(&mut self, alignment: &mut Alignment) -> Run<()> {
         let nodes = self.pop_level();
         self.charge(nodes.len())?;
         let totals = Totals::of(&nodes);
         let (boxed, size) = if alignment.horizontal {
-            let boxed = self.hpack_line(nodes, BoxSpec::Natural, &mut alignment.moved)?;
+            let boxed = self.hpack_start_line(nodes, BoxSpec::Natural, &mut alignment.moved)?;
             let size = boxed.width;
             (boxed, size)
         } else {
@@ -521,12 +507,12 @@ impl Engine<'_> {
             }
             preamble.push(Node::param(*skip, GlueParam::TabSkip))?;
         }
-        self.pack_line = Some(alignment.line);
+        self.pack_start_line = Some(alignment.line);
         let model = match alignment.horizontal {
             true => self.hpack_with_rule(preamble, spec, Scaled::ZERO)?,
             false => self.vpack(preamble, spec, Scaled::MAX)?,
         };
-        self.pack_line = None;
+        self.pack_start_line = None;
         let prev_depth = self.list.prev_depth;
         let space_factor = self.list.space_factor;
         let mut rows = self.pop_level();
@@ -574,7 +560,6 @@ impl Engine<'_> {
         self.build_page_after_list()
     }
 
-    /// Gives a row and its entries their final sizes.
     fn set_row(
         &mut self,
         row: Unset,
@@ -656,7 +641,6 @@ impl Engine<'_> {
         })
     }
 
-    /// Reports a tab or the end of a row outside an entry.
     pub(crate) fn report_misplaced_tab(&mut self, token: Token) -> Run<()> {
         if self.align_state.unsigned_abs() > 2 {
             return self.report_token(Problem::MisplacedTab, Some(token));
@@ -674,7 +658,6 @@ impl Engine<'_> {
     }
 }
 
-/// The glue of an entry whose natural size is `natural`, in the space `size`.
 fn cell_glue(cell: &Unset, natural: Scaled, size: Scaled) -> GlueSet {
     let excess = size - natural;
     let ratio = |total: Scaled| match total {

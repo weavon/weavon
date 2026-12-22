@@ -27,7 +27,7 @@ mod case;
 mod svg;
 
 /// The width and the height of US letter paper in points.
-const PAPER: (f64, f64) = (614.295, 794.97);
+const US_LETTER: (f64, f64) = (614.295, 794.97);
 
 struct TreeHost {
     native: NativeHost,
@@ -126,7 +126,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Ok(Some(page)) => {
                     pages.push_str(&case::page_text(&engine, &page));
                     if let Some(file) = svg_file.take() {
-                        std::fs::write(file, svg::page_svg(&engine, &page, PAPER.0, PAPER.1))?;
+                        std::fs::write(
+                            file,
+                            svg::page_svg(&engine, &page, US_LETTER.0, US_LETTER.1),
+                        )?;
                     }
                 }
                 Ok(None) => break engine.finish(),

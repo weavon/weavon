@@ -14,7 +14,6 @@ fn points(size: Scaled) -> f64 {
     f64::from(size.0) / POINT
 }
 
-/// Returns the map that applies `inner` first.
 fn product(outer: [f64; 6], inner: [f64; 6]) -> [f64; 6] {
     let [a, b, c, d, e, f] = outer;
     let column = |x: f64, y: f64| [a * x + c * y, b * x + d * y];
@@ -33,7 +32,6 @@ fn inverse([a, b, c, d, e, f]: [f64; 6]) -> [f64; 6] {
     [turned[0], turned[1], turned[2], turned[3], e, f]
 }
 
-/// Changes the numbers `e` and `f` to points.
 fn in_points(Matrix { values }: &Matrix) -> [f64; 6] {
     let [a, b, c, d, e, f] = *values;
     [a, b, c, d, e / POINT, f / POINT]
@@ -80,14 +78,19 @@ fn rule_name(rule: FillRule) -> &'static str {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Scope {
+    to_page: [f64; 6],
+    open_elements: usize,
+}
+
 struct Svg<'a, 'h> {
     engine: &'a Engine<'h>,
     text: String,
     ink: Ink,
     ids: usize,
-    /// The map to the page, and the number of open elements of the scope.
-    scope: ([f64; 6], usize),
-    outer: Vec<([f64; 6], usize)>,
+    scope: Scope,
+    outer: Vec<Scope>,
 }
 
 impl Svg<'_, '_> {
@@ -97,7 +100,8 @@ impl Svg<'_, '_> {
     }
 
     fn close(&mut self) {
-        self.text.push_str(&"</g>\n".repeat(self.scope.1));
+        self.text
+            .push_str(&"</g>\n".repeat(self.scope.open_elements));
     }
 
     fn items(&mut self, items: &[Item]) -> Result {
@@ -142,7 +146,7 @@ impl Svg<'_, '_> {
             }
             Item::Save => {
                 self.outer.push(self.scope);
-                self.scope.1 = 0;
+                self.scope.open_elements = 0;
                 Ok(())
             }
             Item::Restore => {
@@ -152,12 +156,13 @@ impl Svg<'_, '_> {
             }
             Item::Transform(map) => {
                 let map = in_points(map);
-                self.scope = (product(self.scope.0, map), self.scope.1 + 1);
+                self.scope.to_page = product(self.scope.to_page, map);
+                self.scope.open_elements += 1;
                 writeln!(self.text, "<g transform=\"{}\">", matrix(map))
             }
             Item::Clip { path, rule } => {
                 let (id, path, rule) = (self.new_id(), data(path), rule_name(*rule));
-                self.scope.1 += 1;
+                self.scope.open_elements += 1;
                 writeln!(
                     self.text,
                     "<clipPath id=\"i{id}\"><path d=\"{path}\" clip-rule=\"{rule}\"/></clipPath>\
@@ -240,7 +245,7 @@ impl Svg<'_, '_> {
              patternTransform=\"{}\">",
             step[0],
             step[1],
-            matrix(product(inverse(self.scope.0), map)),
+            matrix(product(inverse(self.scope.to_page), map)),
         )?;
         let count = |index: usize| ((last[index] - first[index]) / step[index]).ceil() as i32;
         for (row, column) in
@@ -248,7 +253,13 @@ impl Svg<'_, '_> {
         {
             let x = f64::from(column) * step[0] - first[0];
             let y = f64::from(row) * step[1] - first[1];
-            let outer = std::mem::replace(&mut self.scope, ([1.0, 0.0, 0.0, 1.0, x, y], 1));
+            let outer = std::mem::replace(
+                &mut self.scope,
+                Scope {
+                    to_page: [1.0, 0.0, 0.0, 1.0, x, y],
+                    open_elements: 1,
+                },
+            );
             let ink = self.ink;
             writeln!(self.text, "<g transform=\"translate({x} {y})\">")?;
             self.items(&tiles.items)?;
@@ -297,7 +308,6 @@ impl Svg<'_, '_> {
     }
 }
 
-/// Writes a page on a paper of the size `width` and `height` in points.
 pub(crate) fn page_svg(engine: &Engine, page: &Page, width: f64, height: f64) -> String {
     let black = Ink {
         color: Color::Gray(0.0),
@@ -308,7 +318,10 @@ pub(crate) fn page_svg(engine: &Engine, page: &Page, width: f64, height: f64) ->
         text: String::new(),
         ink: black,
         ids: 0,
-        scope: ([1.0, 0.0, 0.0, 1.0, 0.0, 0.0], 0),
+        scope: Scope {
+            to_page: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+            open_elements: 0,
+        },
         outer: Vec::new(),
     };
     if svg.items(page.items()).is_ok() {

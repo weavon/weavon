@@ -31,7 +31,7 @@ from type1 import Font
 PACKS = Path(__file__).resolve().parents[3] / "packs" / "latex"
 # A difference of one color channel below this number comes from the rounding
 # of an edge. The largest number of a channel is 255.
-CLEAR = 96
+CHANNEL_TOLERANCE = 96
 ALLOWED = 0.001
 # PGF does not define where the first tile of a pattern is. So the images of
 # this document only have to have the same amount of each color.
@@ -40,7 +40,6 @@ ALLOWED_AMOUNT = 0.02
 
 
 def with_outlines(svg):
-    """Adds the outline of each glyph that the page uses."""
     fonts, outlines = {}, []
     for name, code in sorted(set(re.findall(r'"#(\S+)-(\d+)"', svg))):
         if name not in fonts:
@@ -84,7 +83,6 @@ def latex_pdf(source, _kernel):
 
 
 def image(pdf):
-    """Returns the numbers of the color channels of the first page."""
     done = subprocess.run(
         ["pdftoppm", "-r", "300", "-singlefile", pdf], capture_output=True, check=True
     )
@@ -116,7 +114,7 @@ def compare(source, kernel):
         result = f"{largest:.4f} of the amount of a color"
     else:
         marked = sum(1 for number in theirs if number != 255) or 1
-        different = sum(1 for one, two in zip(theirs, own) if abs(one - two) > CLEAR)
+        different = sum(1 for one, two in zip(theirs, own) if abs(one - two) > CHANNEL_TOLERANCE)
         is_same = len(theirs) == len(own) and different <= ALLOWED * marked
         result = f"{different} of {marked} numbers of the drawing"
     print(f"{source.name}: {'same' if is_same else 'different'}, {result}", flush=True)

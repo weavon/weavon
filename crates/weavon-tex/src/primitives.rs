@@ -463,7 +463,6 @@ family! {
 }
 
 family! {
-    /// The commands that build boxes, lists and pages.
     pub(crate) enum Command {
         SetBox "setbox"
         Box "box"
@@ -588,7 +587,6 @@ macro_rules! primitives {
                 match self { $(Primitive::$family(code) => code.name(),)* }
             }
 
-            /// The number of the primitive in a format.
             pub(crate) fn number(self) -> u16 {
                 let mut before = 0;
                 $(

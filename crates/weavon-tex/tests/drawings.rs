@@ -14,8 +14,6 @@ use weavon_tex::{
 
 type Tested<T> = Result<T, Box<dyn Error>>;
 
-/// The commands of the protocol, of points and of xcolor that the driver uses,
-/// as their manuals describe them. All names of a color give one color.
 const PGF: &str = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \catcode`\@=11
     \catcode`\%=14 \def\space{ }
     \def\pgfsysprotocol@literal#1{\edef\text{#1}%
@@ -119,7 +117,6 @@ fn dot() -> [Segment; 2] {
     [Segment::Move(at(0.0, 0.0)), Segment::Line(at(1.0, 0.0))]
 }
 
-/// Returns the line of a short path after `commands`.
 fn stroke_after(commands: &str) -> Tested<Stroke> {
     let items = items(&format!(r"{commands}{DOT}\pgfsys@stroke"))?;
     match &items[..] {
@@ -192,7 +189,6 @@ fn a_path_has_a_line_a_fill_or_a_clip() -> Tested<()> {
             vec![drawing(&path, fill(odd), None), clip(odd)],
         ),
     ] {
-        // Each command removes the path and the clip.
         let commands = format!(r"{DOT}{before}\pgfsys@{command}\pgfsys@stroke\pgfsys@fill");
         assert_eq!(items(&commands)?, expected, "{before} {command}");
     }
@@ -292,7 +288,6 @@ fn a_scope_restores_the_lines_the_colors_and_the_maps() -> Tested<()> {
     };
     let path = dot();
     let rule = FillRule::NonZero;
-    // The map moves the point (10, 0) to (13, -4) and turns to the left.
     let values = [0.0, -1.0, 1.0, 0.0, 13.0 * 65_536.0, 6.0 * 65_536.0];
     let clip = Item::Clip {
         path: path.into(),
@@ -355,7 +350,6 @@ fn each_color_model_sets_the_color_of_the_line_and_the_fill() -> Tested<()> {
     Ok(())
 }
 
-/// Returns the color of each character of the program with its page.
 fn text_colors(program: &str) -> Tested<Vec<(usize, char, Ink)>> {
     let (pages, problems) = run(program)?;
     assert_eq!(problems, []);
@@ -515,7 +509,6 @@ fn a_shading_is_a_box_with_the_size_of_its_colors() -> Tested<()> {
             },
         ),
     ] {
-        // The size of the box is a rule after the shading.
         let drawn = items(&format!(
             r"{command}\setbox3\hbox{{\csname @pgfshadings!\endcsname}}%
               \copy3\vrule width\wd3 height\ht3 depth\dp3"

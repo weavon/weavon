@@ -133,7 +133,6 @@ PROBLEMS = [
     ("Patterns can be loaded only by INITEX", "Too late for \\patterns"),
 ]
 
-# These start with the text of the `Problem`.
 SAME_PROBLEMS = [
     "Leaders not followed by proper glue", "Improper discretionary list",
     "Illegal math \\discretionary", "Discretionary list is too long", "Infinite glue shrinkage",
@@ -154,7 +153,6 @@ STOPS = (
 
 
 def problem_text(text):
-    """The text of the `Problem` for a message of `etex`."""
     if text.startswith("Font ") and "not loadable" in text:
         is_bad = "Bad metric" in text
         return "The metrics of a font are not correct" if is_bad else "File not found"

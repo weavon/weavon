@@ -153,11 +153,9 @@ struct Shipper {
     canvas: Canvas,
     at: Point,
     in_leaders: bool,
-    /// The height of the page for `\pdfsavepos`.
     height: Scaled,
 }
 
-/// The place of the copies of a box in leaders.
 struct Copies {
     first: Scaled,
     step: Scaled,
@@ -169,8 +167,6 @@ struct Copies {
 const LEADER_SLACK: Scaled = Scaled(10);
 
 impl Copies {
-    /// `start` and `space` are the place of the leaders in a box whose edge is
-    /// at `edge`.
     fn new(kind: LeaderKind, start: Scaled, space: Scaled, size: Scaled, edge: Scaled) -> Self {
         let space = space + LEADER_SLACK;
         let count = space.0 / size.0;
@@ -239,7 +235,6 @@ impl Engine<'_> {
         Ok(())
     }
 
-    /// The reference point of the box is the current point.
     fn ship_box(&mut self, ship: &mut Shipper, boxed: &BoxNode) -> Run<()> {
         match boxed.kind {
             BoxKind::Horizontal => self.ship_hbox(ship, boxed),
@@ -389,8 +384,6 @@ impl Engine<'_> {
         Ok(())
     }
 
-    /// Ships the copies of the box of leaders. `edge` is the start of the box
-    /// around them.
     fn ship_leaders(
         &mut self,
         ship: &mut Shipper,

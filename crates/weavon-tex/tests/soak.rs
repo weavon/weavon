@@ -38,7 +38,6 @@ impl Host for CaseHost {
     }
 }
 
-/// The generator `splitmix64`.
 struct Random(u64);
 
 impl Random {
@@ -59,7 +58,6 @@ impl Random {
     }
 }
 
-/// Names the input of a run that panics.
 struct Input(u64);
 
 impl Drop for Input {
@@ -109,7 +107,6 @@ fn run(engine: &mut Engine, program: &[u8]) -> Result<(), Halt> {
     engine.finish()
 }
 
-/// Checks what the documents of [`Item`] and [`Segment`] promise.
 fn check_items(items: &[Item]) {
     let check_path = |path: &[Segment]| {
         assert!(matches!(path.first(), Some(Segment::Move(_))));
@@ -156,8 +153,6 @@ fn check_items(items: &[Item]) {
     assert_eq!(open, 0);
 }
 
-/// Runs a program after a format. Returns `None` for a format that is not
-/// correct.
 fn run_after(format: &[u8], program: &[u8]) -> Option<Result<(), Halt>> {
     let mut host = CaseHost;
     let mut engine = match Engine::load_format(&mut host, config(), format) {
@@ -217,7 +212,6 @@ fn a_format_with_random_changes_does_not_stop_the_process() -> Tested<()> {
     Ok(())
 }
 
-/// Divides a program into control sequences, numbers and characters.
 fn tokens(text: &str) -> Vec<&str> {
     let mut tokens = Vec::new();
     let mut rest = text;
@@ -316,7 +310,6 @@ fn a_program_with_random_changes_does_not_stop_the_process() -> Tested<()> {
 
 #[test]
 fn a_random_drawing_does_not_stop_the_process() -> Tested<()> {
-    /// Each operation of a drawing with its count of numbers.
     const OPERATIONS: [(&str, usize); 34] = [
         ("m", 2),
         ("l", 2),
@@ -377,7 +370,6 @@ fn a_random_drawing_does_not_stop_the_process() -> Tested<()> {
                 let (name, count) = OPERATIONS[random.below(OPERATIONS.len())];
                 let wrong = usize::from(random.below(20) == 0);
                 for _ in 0..count + wrong {
-                    // Most numbers are small, so most operations are correct.
                     let end = [6, NUMBERS.len()][usize::from(random.below(10) == 0)];
                     text += random.one_of(&NUMBERS[..end]);
                     text += " ";

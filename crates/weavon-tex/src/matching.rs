@@ -13,7 +13,6 @@ const DEFAULT_SUBCOUNT: usize = 10;
 /// part of a pattern is correct at each place.
 #[derive(Debug, Clone, Copy)]
 enum Op {
-    /// One character of the ranges `from..to`, or one that is not in them.
     Set {
         from: usize,
         to: usize,
@@ -21,12 +20,9 @@ enum Op {
     },
     Start,
     End,
-    /// Keeps the current place as the start or as the end of a group.
     Keep(usize),
-    /// Removes the places from this number to that number.
     Forget(usize, usize),
     Jump(isize),
-    /// Continues after this operation and at the jump.
     Split(isize),
     Match,
 }
@@ -136,11 +132,8 @@ fn class(name: &str) -> Option<&'static [(char, char)]> {
     })
 }
 
-/// The place of a group with no match.
 const NOWHERE: usize = usize::MAX;
 
-/// The operations that a match has reached, with the places of the groups for
-/// each one.
 struct Reached {
     ops: MeteredVec<usize>,
     /// The start of group 0 is `NOWHERE` for an operation that no match has
@@ -186,7 +179,6 @@ fn is_better(places: &[usize], old: &[usize]) -> bool {
     false
 }
 
-/// The last match of `\pdfmatch`.
 pub(crate) struct LastMatch {
     text: MeteredVec<char>,
     places: MeteredVec<usize>,
@@ -256,7 +248,6 @@ impl Engine<'_> {
         self.push_string(if is_found { "1" } else { "0" })
     }
 
-    /// Runs `\pdflastmatch`.
     pub(crate) fn write_last_match(&mut self, number: i32) -> Run<()> {
         let number = match usize::try_from(number) {
             Ok(number) => number,
@@ -277,8 +268,6 @@ impl Engine<'_> {
         self.push_string(&text)
     }
 
-    /// Reads the choices of a group. Returns `false` for a pattern that is not
-    /// correct.
     fn read_group(&mut self, pattern: &mut Pattern) -> Run<bool> {
         let group = pattern.groups;
         pattern.groups += 1;
@@ -320,7 +309,6 @@ impl Engine<'_> {
         Ok(ops)
     }
 
-    /// Reads a character, a set or a group, with its repetition.
     fn read_piece(&mut self, pattern: &mut Pattern) -> Run<bool> {
         self.charge(1)?;
         let start = pattern.ops.len();
@@ -369,8 +357,6 @@ impl Engine<'_> {
         }
     }
 
-    /// Repeats the operations from `start`. Each turn removes the matches of
-    /// its groups, which have the numbers from `group`.
     fn repeat(
         &mut self,
         pattern: &mut Pattern,
@@ -400,7 +386,6 @@ impl Engine<'_> {
         Ok(())
     }
 
-    /// Reads a set after its `[`.
     fn read_set(&mut self, pattern: &mut Pattern) -> Run<bool> {
         let start = pattern.at;
         loop {
@@ -502,7 +487,6 @@ impl Engine<'_> {
         Ok(best)
     }
 
-    /// Adds an operation and all operations that follow with no character.
     fn reach(
         &mut self,
         pattern: &Pattern,

@@ -19,8 +19,6 @@
 \def\weavon@point#1#2{\weavon@sp{#1}\weavon@sp{#2}}
 \let\weavon@end\relax
 
-% Pictures and scopes
-
 \def\pgfsys@beginpicture{\pgfsys@invoke{q }}
 \def\pgfsys@endpicture{\pgfsys@invoke{Q }}
 \def\pgfsys@beginscope{\pgfsysprotocol@literal{q\space}}
@@ -33,8 +31,6 @@
   \ht#1=0pt
   \dp#1=0pt
   \box#1\relax}
-
-% Paths
 
 \def\pgfsys@moveto#1#2{\pgfsysprotocol@literal{\weavon@point{#1}{#2}m\space}}
 \def\pgfsys@lineto#1#2{\pgfsysprotocol@literal{\weavon@point{#1}{#2}l\space}}
@@ -50,8 +46,6 @@
 \def\pgfsys@closestroke{\pgfsysprotocol@literal{h S\space}}
 \def\pgfsys@fill{\pgfsysprotocol@literal{f\weavon@rule}}
 \def\pgfsys@fillstroke{\pgfsysprotocol@literal{B\weavon@rule}}
-
-% Lines
 
 \def\pgfsys@setlinewidth#1{\pgfsysprotocol@literal{\weavon@sp{#1}w\space}}
 \def\pgfsys@buttcap{\pgfsysprotocol@literal{0 J\space}}
@@ -76,8 +70,6 @@
     \ifx\weavon@end#2\weavon@sp{#1}\else\weavon@sp{#2}\fi
     \weavon@dashes#3\weavon@end,;%
   \fi}
-
-% Colors
 
 \def\pgfsys@color@gray@stroke#1{\pgfsysprotocol@literal{#1 G\space}}
 \def\pgfsys@color@gray@fill#1{\pgfsysprotocol@literal{#1 g\space}}

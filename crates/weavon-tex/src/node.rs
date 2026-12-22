@@ -7,7 +7,6 @@ use crate::primitives::GlueParam;
 use crate::scaled::{Glue, Order, Scaled};
 use crate::token::{Shared, TokenList};
 
-/// A shared value that counts for [`Limits::live_bytes`](crate::Limits).
 #[derive(Debug)]
 pub(crate) struct Held<T>(Rc<Owned<T>>);
 
@@ -28,7 +27,6 @@ impl<T> Held<T> {
         })))
     }
 
-    /// Returns `None` for a value with a second owner.
     pub(crate) fn get_mut(held: &mut Self) -> Option<&mut T> {
         Rc::get_mut(&mut held.0).map(|owned| &mut owned.value)
     }
@@ -155,8 +153,6 @@ impl List {
         self.0.as_ref().map_or(0, |nodes| nodes.level)
     }
 
-    /// Gives a list that can grow. Only a list with a second owner needs a
-    /// copy of its nodes.
     pub(crate) fn thaw(self, meter: &Meter) -> Result<Nodes, Halt> {
         let Some(held) = self.0 else {
             return Ok(Nodes::new(meter));
@@ -187,9 +183,7 @@ pub(crate) enum KernKind {
     Font,
     Explicit,
     Accent,
-    /// `\mkern`.
     Mu,
-    /// The kern that moves an edge of a line into its margin.
     Margin(Margin),
 }
 
@@ -203,9 +197,7 @@ pub(crate) enum Margin {
 pub(crate) enum GlueKind {
     Normal,
     Param(GlueParam),
-    /// `\nonscript`.
     NonScript,
-    /// `\mskip`.
     Mu,
 }
 
@@ -229,7 +221,6 @@ pub(crate) enum LeaderItem {
     Rule(Rule),
 }
 
-/// A size of a rule that the box around it gives.
 pub(crate) const RUNNING: Scaled = Scaled(-(1 << 30));
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -239,7 +230,6 @@ pub(crate) struct Rule {
     pub(crate) depth: Scaled,
 }
 
-/// A ligature with the characters that it replaces.
 #[derive(Debug, Clone)]
 pub(crate) struct Ligature {
     pub(crate) glyph: Glyph,
@@ -280,7 +270,6 @@ pub(crate) struct BoxNode {
     /// The move down in a horizontal list, or to the right in a vertical list.
     pub(crate) shift: Scaled,
     pub(crate) glue: GlueSet,
-    /// The box is a line of a display.
     pub(crate) is_display: bool,
     pub(crate) list: List,
 }
@@ -302,7 +291,6 @@ impl BoxNode {
 
 pub(crate) type BoxRef = Held<BoxNode>;
 
-/// A cell or a row of an alignment whose size is not final.
 #[derive(Debug, Clone)]
 pub(crate) struct Unset {
     pub(crate) width: Scaled,
@@ -353,7 +341,6 @@ pub(crate) enum Whatsit {
     OpenOut(i32, Shared<u8>),
     CloseOut(i32),
     Language(Language),
-    /// `\pdfsavepos`.
     SavePosition,
 }
 
@@ -392,7 +379,6 @@ impl Style {
         }
     }
 
-    /// The style of a superscript.
     pub(crate) fn superscript(self) -> Self {
         let size = match self.size {
             StyleSize::Display | StyleSize::Text => StyleSize::Script,
@@ -597,7 +583,6 @@ impl Node {
         }
     }
 
-    /// The glue of a glue node or of leaders.
     pub(crate) fn glue(&self) -> Option<Glue> {
         match self {
             Node::Glue(glue, _) => Some(*glue),

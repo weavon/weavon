@@ -117,7 +117,6 @@ impl<T: Clone> Store<T> {
         ))
     }
 
-    /// Writes the pages of each table, as they are outside each group.
     pub(crate) fn save(&self, out: &mut Writer) -> Formatted<()>
     where
         T: Stored,
@@ -134,8 +133,6 @@ impl<T: Clone> Store<T> {
         Ok(())
     }
 
-    /// Replaces all values by those of a format. `is_correct` checks a value
-    /// of a table.
     pub(crate) fn load(
         &mut self,
         input: &mut Reader<'_>,
@@ -369,7 +366,6 @@ impl Vars {
         self.glues.get(Glues::Param as usize, param as usize)
     }
 
-    /// Changes a parameter. No group restores the old glue.
     pub(crate) fn replace_glue(&mut self, param: GlueParam, glue: Glue) -> Result<(), Halt> {
         self.glues
             .replace(Glues::Param as usize, param as usize, glue)
@@ -445,7 +441,6 @@ impl Vars {
         self.boxes.set(0, register as usize, value, global)
     }
 
-    /// Changes the box of a register. No group restores the old box.
     pub(crate) fn replace_box(
         &mut self,
         register: u32,

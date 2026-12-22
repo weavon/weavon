@@ -25,8 +25,6 @@ const ETEX_VERSION: i32 = 2;
 /// kernel reads it to select its engine code.
 const PDFTEX_VERSION: i32 = 140;
 
-/// Returns the part of `glue` that `query` asks for, or the glue with the
-/// other unit.
 fn glue_part(query: Query, glue: Glue) -> Value {
     match query {
         Query::GlueStretch => Value::Dimen(glue.stretch.0),
@@ -116,7 +114,6 @@ impl Engine<'_> {
         }
     }
 
-    /// Reads a font and a character code, and finds the metrics.
     pub(crate) fn scan_font_char(&mut self) -> Run<Option<CharInfo>> {
         let font = self.scan_font()?;
         let code = u8::try_from(self.scan_char_code()? as u32).ok();

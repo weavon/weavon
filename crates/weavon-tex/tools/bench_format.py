@@ -34,7 +34,6 @@ DOCUMENT = r"""\documentclass{article}
 
 
 def run(folder, trees, *arguments):
-    """Returns the pages, the messages and the two times in milliseconds."""
     pages = Path(folder, "pages.txt")
     command = [os.environ["WEAVON_TEX_EXAMPLE"], "--quiet", *trees, "--pages", pages, *arguments]
     start = time.perf_counter()

@@ -92,7 +92,6 @@ def latex_pages(source, _folder, _kernel):
 
 
 def characters(text):
-    """Returns the places of each character and of each thick rule of a page."""
     places = defaultdict(list)
     for line in text.splitlines():
         words = line.split()
@@ -107,7 +106,6 @@ def characters(text):
 
 
 def is_near(theirs, own):
-    """Compares two pages, where the places of a character have no order."""
     theirs, own = (characters(text.partition("\n")[2]) for text in (theirs, own))
     if theirs.keys() != own.keys():
         return False

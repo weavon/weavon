@@ -17,7 +17,6 @@ use crate::scaled::{Glue, Order, Scaled};
 const MAX_REPLACED: usize = 255;
 
 impl Engine<'_> {
-    /// Reads a box, as the TeXbook defines it in chapter 24.
     pub(crate) fn scan_box(&mut self, box_use: BoxUse) -> Run<()> {
         use Command::*;
         let token = self.next_after_filler()?;
@@ -106,7 +105,6 @@ impl Engine<'_> {
         })
     }
 
-    /// Completes the box of a group that ends.
     pub(crate) fn finish_box_group(&mut self, kind: GroupKind) -> Run<()> {
         let max_depth = self.vars.size(DimenParam::BoxMaxDepth);
         let Some(group) = self.leave_group()? else {
@@ -118,7 +116,7 @@ impl Engine<'_> {
         let nodes = self.pop_level();
         let mut moved = self.nodes();
         let mut boxed = match kind {
-            GroupKind::AdjustedHBox => self.hpack_line(nodes, spec, &mut moved)?,
+            GroupKind::AdjustedHBox => self.hpack_start_line(nodes, spec, &mut moved)?,
             GroupKind::HBox => self.hpack(nodes, spec)?,
             _ => self.vpack(nodes, spec, max_depth)?,
         };
@@ -144,7 +142,6 @@ impl Engine<'_> {
         Ok(())
     }
 
-    /// Uses a complete box as the command before it told.
     pub(crate) fn end_box(&mut self, box_use: BoxUse, boxed: Option<BoxRef>) -> Run<()> {
         match (box_use, boxed) {
             (BoxUse::Register { register, global }, boxed) => {
@@ -193,7 +190,6 @@ impl Engine<'_> {
         self.list.nodes.push(Node::Box(boxed))
     }
 
-    /// Adds a box to a vertical list, with the glue between lines before it.
     pub(crate) fn append_line(&mut self, boxed: BoxRef) -> Run<()> {
         let (height, depth) = (boxed.height, boxed.depth);
         self.append_line_node(Node::Box(boxed), height, depth)
@@ -236,7 +232,6 @@ impl Engine<'_> {
         self.list.nodes.push(Node::Leaders(leaders))
     }
 
-    /// Reads the operand of a glue command for a list of one direction.
     pub(crate) fn scan_direct_glue(
         &mut self,
         command: Command,
@@ -325,7 +320,6 @@ impl Engine<'_> {
         }
     }
 
-    /// Runs `\unpenalty`, `\unkern` or `\unskip`.
     pub(crate) fn remove_last(&mut self, command: Command) -> Run<()> {
         if self.list.mode == Mode::Vertical && self.list.nodes.is_empty() {
             if command != Command::UnSkip || matches!(self.page.last, LastNode::Glue(_)) {
@@ -345,7 +339,6 @@ impl Engine<'_> {
         Ok(())
     }
 
-    /// Runs a command that adds the contents of a box to the current list.
     pub(crate) fn unbox(&mut self, command: Command) -> Run<()> {
         let list = match command {
             Command::PageDiscards => self.take_discards(true)?,
@@ -441,7 +434,6 @@ impl Engine<'_> {
         self.push_level(Mode::RestrictedHorizontal)
     }
 
-    /// Runs `\-`.
     pub(crate) fn append_hyphen(&mut self) -> Run<()> {
         let font = self.current_font() as u16;
         let mut pre = self.nodes();
@@ -509,8 +501,6 @@ impl Engine<'_> {
         self.append_noad(noad)
     }
 
-    /// Runs `\indent` in a list that is not vertical, and makes the box at the
-    /// start of a paragraph.
     pub(crate) fn append_indent(&mut self) -> Run<()> {
         let mut node = BoxNode::empty(BoxKind::Horizontal);
         node.width = self.vars.size(DimenParam::ParIndent);

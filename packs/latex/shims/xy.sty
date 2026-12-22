@@ -41,8 +41,6 @@
   \ifx\wxy@name\wxy@text\wxy@cmtrue\else
     \expandafter\wxy@option\expandafter{\wxy@name}\fi}
 
-% ---------------------------------------------------------------- numbers
-
 \newdimen\wxy@X \newdimen\wxy@Y \newdimen\wxy@L \newdimen\wxy@R
 \newdimen\wxy@D \newdimen\wxy@U
 \newdimen\wxy@dx \newdimen\wxy@dy \newdimen\wxy@len
@@ -102,8 +100,6 @@
 % Turns the direction to the left.
 \def\wxy@turn{\wxy@s\wxy@dx \wxy@dx-\wxy@dy \wxy@dy\wxy@s}
 
-% ----------------------------------------------------------------- objects
-
 % A place of a picture has a point, the distances to the four sides of its
 % object, and the form of the edge: 0 a point, 1 a rectangle, 2 a circle.
 \def\wxy@open#1{\expandafter\wxy@set#1}
@@ -149,8 +145,6 @@
   \fi
   \ifwxy@hidden\else\wxy@cover\fi
   \wxy@close\wxy@c}
-
-% -------------------------------------------------------------- pictures
 
 \def\xy{\wxy@begin\wxy@pos{}}
 \def\wxy@begin{%
@@ -212,8 +206,6 @@
 \def\restore{\wxy@in\restore{\wxy@saved\ignorespaces}}
 \newcommand\drop{\wxy@in\drop{\wxy@object{\wxy@place\wxy@pos{}}}}
 \newcommand\connect{\wxy@in\connect{\wxy@connect{\wxy@pos{}}}}
-
-% ------------------------------------------------------------- positions
 
 % Reads a position and then runs #1. The position ends at the first token that
 % does not continue it.
@@ -321,8 +313,6 @@
 \def\wxy@global#1#2{\expandafter\global\expandafter\let\csname wxy@id@#1\endcsname#2}
 \def\wxy@savebase"#1"{%
   \expandafter\xdef\csname wxy@id@#1\endcsname{\relax{\wxy@base}}\wxy@operator}
-
-% ------------------------------------------------------------ coordinates
 
 % Reads a coordinate into the registers and then runs #1.
 \def\wxy@coord#1{\def\wxy@after{#1}\wxy@peek\wxy@coord@}
@@ -465,8 +455,6 @@
     \ifdim\wxy@r<\wxy@s\wxy@s\wxy@r\fi
   \fi}
 
-% ------------------------------------------------------------- directions
-
 % Reads a direction and then runs #1. An empty direction is the last one.
 \def\wxy@directed#1{%
   \def\wxy@afterdirection{#1}\let\wxy@letters\@empty
@@ -505,8 +493,6 @@
   \wxy@dy\dimexpr\wxy@times\wxy@x\wxy@dy+\wxy@times\wxy@y\wxy@dx\relax
   \wxy@dx\wxy@m
   \wxy@peek\wxy@directed@}
-
-% ----------------------------------------------------- objects with content
 
 % The margins of an object and of a label are \jot until the document sets them.
 \newdimen\wxy@objectmargin \newdimen\wxy@labelmargin
@@ -783,8 +769,6 @@
 \def\wxy@nextrow#1\fi{\fi\let\wxy@skipspaces\ignorespaces\wxy@txtrow{#1}}
 \def\wxy@lastrow{\wxy@txtrow}
 
-% ------------------------------------------------------------ directionals
-
 % Reads a variant and a name, and runs #1 with both.
 \def\wxy@directional#1{%
   \def\wxy@afterdir{#1}\def\wxy@variant{}\wxy@peek\wxy@directional@}
@@ -928,8 +912,6 @@
 \def\wxy@newdir#1#{\wxy@newdir@{#1}}
 \def\wxy@newdir@#1#2#3{%
   \expandafter\def\csname wxy@new@\detokenize{#1}@\detokenize{#2}\endcsname{#3}}
-
-% ------------------------------------------- commands that have no effect here
 
 \@for\wxy@name:=xyquiet,xyverbose,xytracing,CompileMatrices,NoCompileMatrices,%
   SilentMatrices,CompileAllDiagrams,NoCompileAllDiagrams,NoComputerModernTips,%

@@ -146,7 +146,6 @@ fn a_changed_format_is_an_error() {
     let format = saved(TINY).expect("the run is complete");
     let load = |file: &[u8]| text_after(file, Limits::default(), "");
     assert_eq!(load(&format), Ok(String::new()));
-    // The header and some of the contents.
     let places = || (0..80).chain((80..format.len()).step_by(61));
     for len in places() {
         let expected = match len {

@@ -167,7 +167,6 @@ impl Engine<'_> {
         }
     }
 
-    /// Reads a token that can be an outer macro or the end of a file.
     fn fetch_any(&mut self) -> Run<Option<Token>> {
         let outer = std::mem::replace(&mut self.scanning, Scanning::Normal);
         let next = self.fetch()?;

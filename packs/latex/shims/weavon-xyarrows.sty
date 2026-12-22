@@ -7,8 +7,6 @@
 
 \ProvidesPackage{weavon-xyarrows}[2026/12/22 Arrows for xy.sty]
 
-% ------------------------------------------------------------ connections
-
 % The point of the last connection at t has the first coordinate
 % \wxy@pi+t(\wxy@pii+t(\wxy@piii+t\wxy@piv)), and q gives the second one.
 \newdimen\wxy@pi \newdimen\wxy@pii \newdimen\wxy@piii \newdimen\wxy@piv
@@ -243,8 +241,6 @@
     \advance\wxy@j\m@ne
   \repeat}
 
-% ---------------------------------------------- places on the last connection
-
 % Reads a place, sets the direction and c, and then runs #1. The place - is
 % available for a label only.
 \def\wxy@pick#1{%
@@ -301,8 +297,6 @@
   \wxy@at\wxy@t
   \wxy@point\wxy@X\wxy@Y \wxy@close\wxy@c
   \wxy@afterpick}
-
-% ------------------------------------------------------------------ frames
 
 % \wxy@frameobject{FORM}{RADIUS} adds a frame to the object. FORM starts with
 % F and can have a color after a colon.
@@ -457,8 +451,6 @@
   \setbox\wxy@box\hbox{\wxy@r\wxy@R\wxy@special{\wxy@circle S}}%
   \wxy@changes
   \wxy@afterobject}
-
-% ------------------------------------------------------------------ arrows
 
 \def\wxy@shapecolor#1{%
   \@ifundefined{\string\color @#1}{\wxy@warn{form [#1]}}{\color{#1}}}

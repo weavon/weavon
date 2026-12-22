@@ -40,7 +40,6 @@ impl Mode {
 /// The depth that turns off the glue between lines, `-1000pt`.
 pub(crate) const NO_DEPTH: Scaled = Scaled(-65_536_000);
 
-/// A list that commands add to, with the values that belong to its mode.
 #[derive(Debug)]
 pub(crate) struct Level {
     pub(crate) mode: Mode,
@@ -48,14 +47,10 @@ pub(crate) struct Level {
     pub(crate) space_factor: i32,
     pub(crate) prev_depth: Scaled,
     pub(crate) prev_graf: i32,
-    /// The language at the start of a paragraph, and of its next character.
     pub(crate) first_language: Language,
     pub(crate) language: Language,
-    /// The input line at the start of the list.
     pub(crate) line: u32,
-    /// A `\over` or a similar command waits for its denominator.
     pub(crate) fraction: Option<Fraction>,
-    /// The index after the last `\left` or `\middle` of the list.
     pub(crate) formula_start: usize,
 }
 
@@ -85,7 +80,6 @@ impl Level {
         };
     }
 
-    /// Changes the last atom of a formula.
     pub(crate) fn edit_noad(&mut self, change: impl FnOnce(&mut Noad)) -> Result<(), Halt> {
         if let Some(Node::Noad(mut noad)) = self.nodes.pop() {
             if let Some(noad) = Held::get_mut(&mut noad) {
@@ -125,20 +119,14 @@ pub(crate) enum GroupKind {
     MathLeft = 16,
 }
 
-/// What happens to a box when it is complete.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BoxUse {
-    /// The box goes into the current list, with this shift.
     Append(Scaled),
-    Register {
-        register: u32,
-        global: bool,
-    },
+    Register { register: u32, global: bool },
     ShipOut,
     Leaders(LeaderKind),
 }
 
-/// The part of the last atom that a group in a formula gives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Part {
     Nucleus,
@@ -156,17 +144,14 @@ impl Noad {
     }
 }
 
-/// The values that the end of a group needs.
 #[derive(Debug)]
 pub(crate) enum GroupData {
     None,
     Box(BoxUse, BoxSpec),
-    /// The size of an alignment or of a `\vcenter`.
     Spec(BoxSpec),
     /// The class of an insert, or `None` for `\vadjust`.
     Insert(Option<u8>),
     Part(Part),
-    /// The complete parts of a `\discretionary` or of a `\mathchoice`.
     Parts(Vec<List>),
     /// The box of `\eqno` or `\leqno`, and `true` for `\leqno`.
     EquationNumber(bool),
@@ -179,7 +164,6 @@ pub(crate) struct Group {
     pub(crate) data: GroupData,
 }
 
-/// The equation number of a display.
 #[derive(Debug)]
 pub(crate) struct EquationNumber {
     pub(crate) boxed: BoxNode,

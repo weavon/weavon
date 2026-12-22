@@ -91,7 +91,7 @@ FAULTS = [
         "T07",
         "the input stack has no limit",
         "engine.rs",
-        "if self.open_frames() >= self.config.limits.input_depth {",
+        "if self.drop_ended_frames() >= self.config.limits.input_depth {",
         "if false {",
     ),
     (
@@ -379,7 +379,6 @@ def hand_written() -> list:
 
 
 def gates() -> list:
-    """One fault for each line that matches GATE, which removes the line."""
     found = []
     for file in sorted(Path(SRC).glob("*.rs")):
         text = file.read_text(encoding="utf-8")

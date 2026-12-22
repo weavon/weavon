@@ -8,7 +8,6 @@ use weavon_tex::{Config, Engine, Halt, Limit, Limits};
 
 const CATEGORIES: &str = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 ";
 
-/// A host with no files but the metrics of each font.
 #[derive(Default)]
 struct EmptyHost {
     time: Timestamp,

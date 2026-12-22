@@ -14,7 +14,6 @@ use crate::scaled::{Glue, INFINITELY_BAD, MAX_DIMEN, Order, Scaled, badness};
 use crate::store::{Glues, Scalars, Value, Var};
 use crate::token::{Token, TokenList};
 
-/// The box register of a complete page.
 pub(crate) const PAGE_BOX: u32 = 255;
 
 /// The cost of a page that needs too much stretch.
@@ -38,7 +37,6 @@ pub(crate) struct Marks {
     split_last: Option<TokenList>,
 }
 
-/// The inserts of one class on the current page.
 #[derive(Debug)]
 struct PageInsert {
     class: u8,
@@ -50,7 +48,6 @@ struct PageInsert {
     split: Option<Split>,
 }
 
-/// The insert that the page cannot have in full.
 #[derive(Debug, Clone, Copy)]
 struct Split {
     number: usize,
@@ -58,7 +55,6 @@ struct Split {
     at: Option<usize>,
 }
 
-/// The last node that went to the page, for `\lastskip` and its family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum LastNode {
     #[default]
@@ -99,11 +95,9 @@ impl LastNode {
 pub(crate) struct PageBuilder {
     nodes: Nodes,
     contents: Contents,
-    /// The values of `\pagetotal` and its family, by [`PageDimen`].
     sizes: [Scaled; 9],
     max_depth: Scaled,
     least_cost: i32,
-    /// The number of nodes before the best break.
     best_break: usize,
     best_size: Scaled,
     inserts: Vec<PageInsert>,
@@ -111,12 +105,9 @@ pub(crate) struct PageBuilder {
     pub(crate) discards: Nodes,
     pub(crate) split_discards: Nodes,
     pub(crate) marks: BTreeMap<u32, Marks>,
-    /// The number of open input frames below the text of `\output`, while it
-    /// runs.
     output: Option<usize>,
 }
 
-/// The heights and the glue of the nodes before a break.
 #[derive(Debug, Clone, Copy, Default)]
 struct Heights {
     height: Scaled,
@@ -242,7 +233,6 @@ impl PageBuilder {
 }
 
 impl Engine<'_> {
-    /// The main vertical list, which has the nodes that wait for the page.
     fn contributions(&mut self) -> &mut Nodes {
         match self.nest.first_mut() {
             Some(level) => &mut level.nodes,
@@ -250,8 +240,6 @@ impl Engine<'_> {
         }
     }
 
-    /// Moves the nodes of the main vertical list to the current page. When the
-    /// page is full, it starts the output routine.
     pub(crate) fn build_page(&mut self) -> Run<()> {
         if self.page.output.is_some() || self.contributions().is_empty() {
             return Ok(());
@@ -328,7 +316,7 @@ impl Engine<'_> {
         };
         if let Some(penalty) = penalty
             && penalty < NO_BREAK
-            && self.is_page_complete(penalty)
+            && self.record_break(penalty)
         {
             self.fire_up(waiting)?;
             return Ok(self.page.output.is_none());
@@ -356,8 +344,6 @@ impl Engine<'_> {
         Ok(true)
     }
 
-    /// Returns a node with finite shrink in place of a node with infinite
-    /// shrink.
     fn with_finite_page_shrink(&mut self, node: &Node, place: &str) -> Run<Option<Node>> {
         match node.glue() {
             Some(mut glue) if glue.shrink_order != Order::Normal && glue.shrink.0 != 0 => {
@@ -386,9 +372,8 @@ impl Engine<'_> {
         Node::param(glue, param)
     }
 
-    /// Compares a break before the next node with the best break. Returns
-    /// `true` when the page has to end.
-    fn is_page_complete(&mut self, penalty: i32) -> bool {
+    /// Returns `true` when the page has to end.
+    fn record_break(&mut self, penalty: i32) -> bool {
         let inserts = self.page_ints[PageInt::InsertPenalties as usize];
         let goal = self.page.sizes[PageDimen::Goal as usize];
         let badness = self.page.heights().badness(goal);
@@ -407,7 +392,6 @@ impl Engine<'_> {
         cost == AWFUL || penalty <= FORCED_BREAK
     }
 
-    /// The part of the page height that `size` of an insert takes.
     fn insert_room(&self, class: u8, size: Scaled) -> Scaled {
         match self.vars.scalar(Scalars::Count, u32::from(class)) {
             1000 => size,
@@ -610,7 +594,6 @@ impl Engine<'_> {
         Ok(out)
     }
 
-    /// Runs `\vsplit`.
     pub(crate) fn split_box(&mut self, register: u32, height: Scaled) -> Run<Option<BoxRef>> {
         self.page.split_discards = self.nodes();
         for marks in self.page.marks.values_mut() {
@@ -633,7 +616,6 @@ impl Engine<'_> {
         self.charge(boxed.list.nodes().len())?;
         for (index, node) in boxed.list.nodes().iter().enumerate() {
             let node = match node.glue() {
-                // The search reported the glue that it made finite.
                 Some(mut glue) if index < end && glue.shrink_order != Order::Normal => {
                     glue.shrink_order = Order::Normal;
                     self.with_glue(node, glue)?
@@ -676,7 +658,6 @@ impl Engine<'_> {
         }
     }
 
-    /// The text of `\topmark` or of a similar command.
     pub(crate) fn mark_text(&self, command: Expand, class: u32) -> TokenList {
         let Some(marks) = self.page.marks.get(&class) else {
             return TokenList::default();
@@ -747,8 +728,6 @@ impl Engine<'_> {
         Ok(boxed)
     }
 
-    /// Moves the inserts of a page to their boxes. Returns the page without
-    /// them, and the inserts that wait for the next page.
     fn take_inserts(&mut self, mut nodes: Nodes) -> Run<(Nodes, Nodes)> {
         let holds = self.vars.int(IntParam::HoldingInserts) > 0;
         let mut page = self.nodes();
@@ -835,7 +814,7 @@ impl Engine<'_> {
             if cycles < self.vars.int(IntParam::MaxDeadCycles) {
                 self.page_ints[PageInt::DeadCycles as usize] += 1;
                 self.push_level(Mode::InternalVertical)?;
-                self.page.output = Some(self.open_frames());
+                self.page.output = Some(self.drop_ended_frames());
                 self.push_list(output)?;
                 self.enter_group(GroupKind::Output, GroupData::None)?;
                 self.reset_paragraph()?;
@@ -853,12 +832,11 @@ impl Engine<'_> {
         Ok(())
     }
 
-    /// Runs the page builder again after the end of the output routine.
     pub(crate) fn finish_output_group(&mut self) -> Run<()> {
         let below = self.page.output.take().unwrap_or(0);
-        if self.open_frames() != below {
+        if self.drop_ended_frames() != below {
             self.report(Problem::UnbalancedOutput, "")?;
-            while self.open_frames() > below && self.fetch()?.is_some() {}
+            while self.drop_ended_frames() > below && self.fetch()?.is_some() {}
         }
         self.leave_group()?;
         self.page_ints[PageInt::InsertPenalties as usize] = 0;
@@ -906,7 +884,6 @@ impl Engine<'_> {
         self.build_page()
     }
 
-    /// Takes the nodes that `\pagediscards` or `\splitdiscards` gives.
     pub(crate) fn take_discards(&mut self, of_page: bool) -> Run<List> {
         let new = self.nodes();
         let nodes = match of_page {

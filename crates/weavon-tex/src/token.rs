@@ -72,7 +72,6 @@ impl Cat {
         CATS[(code & 15) as usize]
     }
 
-    /// Returns `None` for a category that no character token has.
     pub(crate) fn of_token(code: u8) -> Option<Cat> {
         CATS.get(usize::from(code)).copied().filter(|cat| {
             !matches!(
@@ -207,7 +206,6 @@ pub(crate) struct Names {
     spellings: Vec<Spelling>,
     controls: HashMap<Rc<str>, Name>,
     actives: HashMap<char, Name>,
-    /// The control sequence at the end of a paragraph, from `\partokenname`.
     pub(crate) par: Name,
     limit: usize,
     meter: Meter,
@@ -289,8 +287,6 @@ impl Names {
         self.spellings.iter().try_for_each(|name| name.save(out))
     }
 
-    /// Adds the names of a format to the names of a new engine. Returns the
-    /// number of names.
     pub(crate) fn load(&mut self, input: &mut Reader<'_>) -> Formatted<usize> {
         let count = input.count()?;
         let par = input.count()?;

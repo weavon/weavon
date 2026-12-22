@@ -262,8 +262,6 @@ fn the_default_nesting_is_safe_on_the_stack_of_a_thread() {
     });
 }
 
-/// Builds a box or a formula of `levels` lists in each other, shows it and
-/// ships it.
 fn nested_boxes(body: &str, levels: usize) -> String {
     format!(
         r"\input fonts.inc \def\x{{#}}\def\a{{\setbox0{body}\advance\count1 1

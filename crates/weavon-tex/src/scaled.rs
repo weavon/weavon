@@ -72,7 +72,6 @@ impl Scaled {
         Scaled(size.clamp(-i64::from(i32::MAX), i64::from(i32::MAX)) as i32)
     }
 
-    /// `self * numerator / denominator`, rounded toward zero.
     pub(crate) fn ratio(self, numerator: i32, denominator: i32) -> Scaled {
         let product = i64::from(self.0) * i64::from(numerator);
         let quotient = product.checked_div(i64::from(denominator)).unwrap_or(0);

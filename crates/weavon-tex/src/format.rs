@@ -75,7 +75,6 @@ pub(crate) fn require(correct: bool) -> Formatted<()> {
     }
 }
 
-/// A value of a format.
 pub(crate) trait Stored: Sized {
     fn save(&self, out: &mut Writer) -> Formatted<()>;
 
@@ -93,7 +92,6 @@ fn version() -> [u8; DIGEST] {
     sha256_parts(&[&[REVISION], names.as_bytes()])
 }
 
-/// Returns the contents of a file of this version.
 fn unseal(file: &[u8]) -> Formatted<&[u8]> {
     let rest = file.strip_prefix(&MAGIC).ok_or(FormatError::WrongVersion)?;
     let (found, rest) = rest
@@ -109,7 +107,6 @@ fn unseal(file: &[u8]) -> Formatted<&[u8]> {
     Ok(contents)
 }
 
-/// A file that the engine writes. All numbers are little-endian.
 #[derive(Debug)]
 pub(crate) struct Writer(MeteredVec<u8>);
 
@@ -133,7 +130,6 @@ impl Writer {
         Ok(self.0.extend_from_slice(bytes)?)
     }
 
-    /// Writes the number of the next items.
     pub(crate) fn count(&mut self, count: usize) -> Formatted<()> {
         match u32::try_from(count) {
             Ok(count) => count.save(self),
@@ -147,14 +143,11 @@ impl Writer {
     }
 }
 
-/// The contents that the load did not read yet.
 #[derive(Debug)]
 pub(crate) struct Reader<'a> {
     rest: &'a [u8],
     pub(crate) meter: Meter,
-    /// The number of names that a token can have.
     pub(crate) names: usize,
-    /// The number of fonts that a character can have.
     pub(crate) fonts: usize,
     /// The number of lists that the next list can have in each other.
     pub(crate) levels: usize,

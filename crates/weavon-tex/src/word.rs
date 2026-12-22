@@ -12,7 +12,6 @@ use crate::store::Scalars;
 use crate::tfm::{LigatureOp, Pair};
 use crate::token::{Cat, Shared, Token};
 
-/// A character that waits at the right of the cursor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Waiting {
     Input(u8),
@@ -25,22 +24,16 @@ enum Waiting {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
-    /// Read the next character.
     Look,
-    /// Apply the font program to the characters at the cursor.
     Join(Option<u8>),
-    /// Move the cursor over the character that waits.
     Move,
-    /// The character that waits is the last part of a ligature.
     Absorb,
 }
 
 #[derive(Debug)]
 struct Word {
     font: u16,
-    /// The character at the left of the cursor. `None` is the left boundary.
     left: Option<u8>,
-    /// The index of the first node that belongs to `left`.
     start: usize,
     is_ligature: bool,
     left_hit: bool,
@@ -51,9 +44,6 @@ struct Word {
 }
 
 impl Engine<'_> {
-    /// Runs a command that adds a character, or `\noboundary`, in a horizontal
-    /// list. Then it reads the characters after it, up to the first token that
-    /// is not a character.
     pub(crate) fn run_word(&mut self, token: Token) -> Run<()> {
         let mut token = token;
         let mut has_left_boundary = true;
@@ -62,7 +52,7 @@ impl Engine<'_> {
                 return Ok(());
             };
             if !self.starts_character(next) {
-                self.again = Some(next);
+                self.next_expanded = Some(next);
                 return Ok(());
             }
             token = next;
@@ -112,7 +102,7 @@ impl Engine<'_> {
                             if command == Some(Cmd::Primitive(no_boundary)) {
                                 word.boundary = None;
                             }
-                            self.again = next;
+                            self.next_expanded = next;
                             Step::Join(word.boundary)
                         }
                     }
@@ -159,7 +149,6 @@ impl Engine<'_> {
         }
     }
 
-    /// Applies one command of the font program to the pair at the cursor.
     fn join(&mut self, word: &mut Word, right: Option<u8>) -> Run<Step> {
         let Some(right) = right else {
             self.finish_character(word, word.right_hit)?;
@@ -239,7 +228,6 @@ impl Engine<'_> {
         Ok(Step::Move)
     }
 
-    /// Completes the character at the left of the cursor.
     fn finish_character(&mut self, word: &mut Word, right_hit: bool) -> Run<()> {
         let Some(left) = word.left else {
             return Ok(());
@@ -310,8 +298,6 @@ impl Engine<'_> {
         )
     }
 
-    /// Reads the character of a token for which
-    /// [`starts_character`](Self::starts_character) is `true`.
     fn read_character(&mut self, token: Token) -> Run<Option<char>> {
         let ch = match self.cmd(token) {
             Cmd::Char(ch, _) | Cmd::CharDef(ch) => ch,
@@ -343,8 +329,6 @@ impl Engine<'_> {
         }
     }
 
-    /// Adds a note for the hyphenation when `\language` changed in the
-    /// paragraph.
     fn fix_language(&mut self) -> Run<()> {
         let language = self.language_with(self.vars.int(IntParam::Language));
         if language.number == self.list.language.number {
@@ -354,7 +338,6 @@ impl Engine<'_> {
         self.append_whatsit(Whatsit::Language(language))
     }
 
-    /// Adds the glue of a space. With `adjusts`, the space factor changes it.
     pub(crate) fn append_space(&mut self, adjusts: bool) -> Run<()> {
         self.record_text(' ')?;
         let factor = match self.list.mode.is_horizontal() && adjusts {

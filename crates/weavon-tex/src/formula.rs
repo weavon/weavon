@@ -14,7 +14,6 @@ use crate::scaled::{Glue, Order, Scaled, UNITY};
 use crate::store::Scalars;
 use crate::tfm::{CharInfo, Pair, Tag};
 
-/// The parameters of a font for symbols.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Symbol {
     XHeight = 5,
@@ -36,7 +35,6 @@ pub(crate) enum Symbol {
     Axis,
 }
 
-/// The parameters of a font for large characters.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Extension {
     RuleThickness = 8,
@@ -50,7 +48,6 @@ pub(crate) enum Extension {
 pub(crate) const SYMBOL_FAMILY: u8 = 2;
 pub(crate) const EXTENSION_FAMILY: u8 = 3;
 
-/// A character of a math font.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Found {
     pub(crate) font: u16,
@@ -126,7 +123,6 @@ impl Engine<'_> {
         Ok(None)
     }
 
-    /// Makes a box of a field with no shift.
     pub(crate) fn clean_box(&mut self, field: Field, style: Style) -> Run<BoxNode> {
         let nodes = match field {
             Field::Empty => return Ok(BoxNode::empty(BoxKind::Horizontal)),
@@ -159,7 +155,6 @@ impl Engine<'_> {
         Ok(boxed)
     }
 
-    /// Centers the contents of a box in a width.
     fn rebox(&mut self, mut boxed: BoxNode, width: Scaled) -> Run<BoxNode> {
         if boxed.width == width || boxed.list.is_empty() {
             boxed.width = width;
@@ -204,7 +199,6 @@ impl Engine<'_> {
         self.vpack(nodes, BoxSpec::Natural, Scaled::MAX)
     }
 
-    /// Adds a rule above a box, with the space `gap` between them.
     pub(crate) fn with_rule_above(
         &mut self,
         boxed: BoxNode,
@@ -662,7 +656,6 @@ impl Engine<'_> {
         Ok(boxed)
     }
 
-    /// Builds a character from the parts of its recipe.
     fn extended(&mut self, found: Found, recipe: u8, size: Scaled) -> Run<BoxNode> {
         let font = found.font;
         let Some(recipe) = self.font(font).metrics.recipe(recipe) else {

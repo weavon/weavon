@@ -14,10 +14,8 @@ use crate::text::LimitedText;
 /// The largest ratio of a glue set that TeX writes.
 const LARGEST_RATIO: f64 = 20_000.0;
 
-/// The state of one `\showbox`.
 struct Shown {
     out: LimitedText,
-    /// One character for each list around the node.
     prefix: String,
     depth: usize,
     breadth: usize,
@@ -231,7 +229,6 @@ impl Engine<'_> {
         }
     }
 
-    /// Writes a node without the lists and the tokens in it.
     fn write_node(&self, out: &mut LimitedText, node: &Node) -> fmt::Result {
         match node {
             Node::Char(glyph) => self.write_glyph(out, *glyph),

@@ -20,7 +20,6 @@ const SYMBOL_DIMENS: usize = 22;
 const EXTENSION_DIMENS: usize = 13;
 
 impl Engine<'_> {
-    /// Runs a math shift character.
     pub(crate) fn run_math_shift(&mut self, token: Token) -> Run<()> {
         if self.list.mode.is_vertical() {
             return self.start_paragraph(Some(token), true);
@@ -140,7 +139,6 @@ impl Engine<'_> {
         Ok(true)
     }
 
-    /// Reads the second math shift character at the end of a display.
     fn scan_second_shift(&mut self) -> Run<()> {
         let next = self.next_expanded()?;
         if !self.is_math_shift(next) {
@@ -193,8 +191,6 @@ impl Engine<'_> {
         self.append_line(boxed)
     }
 
-    /// Adds a display to the vertical list, with its equation number, as the
-    /// TeXbook tells in chapter 19.
     fn finish_display(
         &mut self,
         list: List,
@@ -203,7 +199,7 @@ impl Engine<'_> {
     ) -> Run<()> {
         let nodes = self.convert_formula(list, Style::new(StyleSize::Display), false)?;
         let mut moved = self.nodes();
-        let mut boxed = self.hpack_line(nodes, BoxSpec::Natural, &mut moved)?;
+        let mut boxed = self.hpack_start_line(nodes, BoxSpec::Natural, &mut moved)?;
         let starts_with_glue = boxed
             .list
             .nodes()
@@ -305,7 +301,6 @@ impl Engine<'_> {
         self.list.nodes.push(glue)
     }
 
-    /// Ends the group of a display and starts the rest of the paragraph.
     fn resume_paragraph(&mut self) -> Run<()> {
         self.leave_group()?;
         let lines = self.list.prev_graf.saturating_add(3);
@@ -319,7 +314,6 @@ impl Engine<'_> {
         Ok(())
     }
 
-    /// Adds the rows of an alignment that is a display.
     pub(crate) fn finish_display_alignment(
         &mut self,
         mut nodes: Nodes,

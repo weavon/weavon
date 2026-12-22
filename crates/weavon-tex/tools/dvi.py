@@ -30,7 +30,6 @@ def widths(data, size):
 
 
 def pages(data, metrics):
-    """Gives the text of each page. `metrics` gives the TFM file of a name."""
     at = 0
     fonts, cached = {}, {}
     font = None

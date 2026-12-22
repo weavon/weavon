@@ -265,7 +265,6 @@ class Layouts:
         )
 
     def margins(self):
-        """Gives the characters of two fonts a place in the margins."""
         codes = "".join(
             f"\\{self.pick('lpcode', 'rpcode')}\\{self.pick('rm', 'it')}`{character}="
             f"{self.random.randint(-300, 1000)} "

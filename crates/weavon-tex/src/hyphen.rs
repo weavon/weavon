@@ -16,18 +16,14 @@ use crate::token::{Cat, Shared};
 /// pattern.
 const MAX_LETTERS: usize = 63;
 
-/// The code of the start or the end of a word in a pattern.
 const EDGE: u8 = 0;
 
-/// A place after a number of letters of a pattern, with its hyphen level.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Level {
     pub(crate) letters: u8,
     pub(crate) level: u8,
 }
 
-/// A node of the tree of all patterns. The first letter of each path is the
-/// number of the language.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct PatternNode {
     pub(crate) letter: u8,
@@ -156,16 +152,12 @@ impl Hyphenation {
     }
 }
 
-/// A word that hyphenation can change. The nodes `before..end` of the list
-/// make it, and `before` can be a node with a character before the word.
 struct Found {
     font: u16,
     first: usize,
     end: usize,
     letters: Vec<u8>,
-    /// The same letters with their `\lccode` values.
     codes: Vec<u8>,
-    /// The character at the right of the word.
     right: Option<u8>,
     hyphen: u8,
 }
@@ -180,7 +172,6 @@ struct Letters {
     start: Start,
 }
 
-/// The nodes before the first letter that belong to the word.
 #[derive(Default)]
 struct Start {
     original: Vec<u8>,
@@ -189,16 +180,12 @@ struct Start {
 }
 
 struct Rebuilt {
-    /// The index of the last letter in the nodes.
     end: usize,
     nodes: Vec<Node>,
-    /// The first place at which a hyphen changes a ligature or a kern.
     passed: Option<usize>,
 }
 
 impl Engine<'_> {
-    /// Adds a discretionary to each place at which a word of the paragraph can
-    /// have a hyphen.
     pub(crate) fn hyphenate_paragraph(
         &mut self,
         nodes: Nodes,
@@ -370,8 +357,6 @@ impl Engine<'_> {
         }
     }
 
-    /// Finds the places for hyphens. The index of a place is the number of
-    /// letters before it.
     fn find_hyphens(&mut self, word: &Found, language: Language) -> Run<Option<Vec<bool>>> {
         let count = word.codes.len();
         let mut levels = vec![0_u8; count + 2];
@@ -415,8 +400,6 @@ impl Engine<'_> {
         Ok(hyphens.contains(&true).then_some(hyphens))
     }
 
-    /// Builds the nodes of a word again, with its discretionaries, and adds
-    /// them to `out` after the nodes from `start` to the word.
     fn hyphenate_word(
         &mut self,
         nodes: &[Node],
@@ -501,9 +484,6 @@ impl Engine<'_> {
         Ok(())
     }
 
-    /// Adds a discretionary for the hyphen after `passed` letters. The nodes
-    /// `major` have the letters from `line` to before `index` without a
-    /// hyphen. Returns the index of the next letter.
     #[allow(
         clippy::too_many_arguments,
         reason = "each value is a part of one state"
@@ -586,9 +566,6 @@ impl Engine<'_> {
         }
     }
 
-    /// Makes the nodes for the letters from `index`, up to a place at which no
-    /// ligature and no kern joins two letters. `hyphen` is the character that
-    /// a break can put after a letter.
     fn rebuild(
         &mut self,
         letters: &Letters,
@@ -629,7 +606,6 @@ impl Engine<'_> {
         let mut right = next_letter(at, boundary);
         let mut right_hyphen = hyphen_at(at, hyphen);
         loop {
-            // The program of the font runs until the cursor moves.
             let mut kern = None;
             loop {
                 let metrics = &self.fonts[usize::from(font)].metrics;
@@ -787,7 +763,6 @@ impl Engine<'_> {
         Ok(())
     }
 
-    /// Runs `\hyphenation`.
     pub(crate) fn add_hyphenation(&mut self) -> Run<()> {
         self.scan_left_brace()?;
         let language = self.language_with(self.vars.int(IntParam::Language));
@@ -832,7 +807,6 @@ impl Engine<'_> {
         }
     }
 
-    /// Runs `\patterns`.
     pub(crate) fn add_patterns(&mut self) -> Run<()> {
         if self.hyphenation.is_used {
             self.report(Problem::LatePatterns, "")?;

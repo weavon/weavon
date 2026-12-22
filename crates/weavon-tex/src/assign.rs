@@ -25,7 +25,6 @@ impl CodeTable {
 }
 
 impl FontTable {
-    /// A value that is not in the range changes to the nearest one.
     pub(crate) fn range(self) -> std::ops::RangeInclusive<i32> {
         match self {
             FontTable::Expansion => 0..=1000,

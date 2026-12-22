@@ -27,7 +27,7 @@ impl Engine<'_> {
             if self.ended {
                 return Ok(None);
             }
-            let next = match self.again.take() {
+            let next = match self.next_expanded.take() {
                 None => self.next_expanded()?,
                 again => again,
             };
@@ -77,7 +77,7 @@ impl Engine<'_> {
         self.conds.clear();
         self.frames.clear();
         self.pending.clear();
-        self.again = None;
+        self.next_expanded = None;
         Ok(())
     }
 
@@ -146,7 +146,6 @@ impl Engine<'_> {
         }
     }
 
-    /// Runs a right brace, which completes the group that is open.
     fn end_braces(&mut self, token: Token) -> Run<()> {
         let Some(kind) = self.innermost() else {
             return self.report_token(Problem::ExtraGroupEnd, Some(token));

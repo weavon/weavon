@@ -201,7 +201,6 @@ impl Engine<'_> {
         self.list.nodes.push(Node::Mark(mark))
     }
 
-    /// Reads the operand of a command that acts when a page is shipped.
     pub(crate) fn scan_whatsit(&mut self, command: Command) -> Run<Whatsit> {
         Ok(match command {
             Command::Special => Whatsit::Special(self.scan_text(true)?),
@@ -225,7 +224,6 @@ impl Engine<'_> {
         self.list.nodes.push(Node::Whatsit(whatsit))
     }
 
-    /// Runs `\immediate`.
     pub(crate) fn run_immediate(&mut self) -> Run<()> {
         let next = self.next_expanded()?;
         match next.map(|next| self.cmd(next)) {
@@ -239,7 +237,6 @@ impl Engine<'_> {
         }
     }
 
-    /// Reads the token that `$` in the wrong place needs before it.
     pub(crate) fn start_missing_formula(&mut self, token: Token) -> Run<bool> {
         if self.list.mode.is_math() {
             return Ok(false);
