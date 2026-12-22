@@ -1,8 +1,8 @@
 use std::collections::VecDeque;
 use std::ops::Range;
 
-use crate::lexer::hex_digit;
 use crate::object::Name;
+use crate::syntax::hex_digit;
 use crate::text;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

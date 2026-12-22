@@ -1,13 +1,22 @@
+//! The single-byte font encodings and the glyph names (ISO 32000-1,
+//! annex D).
+
+/// A named single-byte encoding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BaseEncoding {
+pub enum BaseEncoding {
+    /// `StandardEncoding`
     Standard,
+    /// `WinAnsiEncoding`
     WinAnsi,
+    /// `MacRomanEncoding`. `MacExpertEncoding` also gives this value.
     MacRoman,
+    /// `PDFDocEncoding`
     PdfDoc,
 }
 
 impl BaseEncoding {
-    pub(crate) fn from_name(name: &[u8]) -> Option<Self> {
+    /// Returns the encoding with this PDF name.
+    pub fn from_name(name: &[u8]) -> Option<Self> {
         match name {
             b"StandardEncoding" => Some(Self::Standard),
             b"WinAnsiEncoding" => Some(Self::WinAnsi),
@@ -17,7 +26,8 @@ impl BaseEncoding {
         }
     }
 
-    pub(crate) fn decode(self, code: u8) -> Option<char> {
+    /// Returns the character of `code`.
+    pub fn decode(self, code: u8) -> Option<char> {
         match self {
             Self::Standard => standard(code),
             Self::WinAnsi => win_ansi(code),
@@ -26,7 +36,8 @@ impl BaseEncoding {
         }
     }
 
-    pub(crate) fn encode(self, c: char) -> Option<u8> {
+    /// Returns the lowest code of `c`.
+    pub fn encode(self, c: char) -> Option<u8> {
         (0..=255u8).find(|&code| self.decode(code) == Some(c))
     }
 }
@@ -89,7 +100,10 @@ fn glyph_name(span: Span) -> &'static str {
         .unwrap_or_default()
 }
 
-pub(crate) fn glyph_text(name: &str) -> Option<String> {
+/// Returns the text of a glyph name, or `None` for an unknown name. The
+/// table has the names of the four encodings, the common ligatures and the
+/// Greek letters. The `uniXXXX` and `uXXXX` forms give their characters.
+pub fn glyph_text(name: &str) -> Option<String> {
     let base = name.split('.').next().unwrap_or(name);
     if let Some(&(_, text)) = LIGATURES
         .iter()
@@ -100,6 +114,8 @@ pub(crate) fn glyph_text(name: &str) -> Option<String> {
     if let Ok(index) = GLYPHS.binary_search_by(|&(glyph, _)| glyph_name(glyph).cmp(base)) {
         return Some(GLYPHS[index].1.to_string());
     }
+    // The Adobe Glyph List specification splits a name at each underscore
+    // before it reads the `uni` and `u` forms of each component.
     if base.contains('_') {
         return base.split('_').map(glyph_text).collect();
     }
@@ -505,12 +521,31 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_glyph_table_is_sorted() {
+    fn the_glyph_tables_are_sorted_and_keep_their_values() {
+        fn mix(hash: u64, bytes: &[u8]) -> u64 {
+            let bytes = bytes.iter().chain(&[0xFF]);
+            bytes.fold(hash, |hash, &byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+            })
+        }
+        const EMPTY: u64 = 0xcbf2_9ce4_8422_2325;
         assert!(
             GLYPHS
                 .windows(2)
                 .all(|pair| glyph_name(pair[0].0) < glyph_name(pair[1].0))
         );
+        let glyphs = GLYPHS.iter().fold(EMPTY, |hash, &(span, c)| {
+            let name = glyph_name(span);
+            assert_eq!(glyph_text(name), Some(c.to_string()));
+            mix(mix(hash, name.as_bytes()), &u32::from(c).to_le_bytes())
+        });
+        assert_eq!(glyphs, 0xb7c8_e3ad_3334_c0e9);
+        let ligatures = LIGATURES.iter().fold(EMPTY, |hash, &(name, text)| {
+            let (name, text) = (glyph_name(name), glyph_name(text));
+            assert_eq!(glyph_text(name).as_deref(), Some(text));
+            mix(mix(hash, name.as_bytes()), text.as_bytes())
+        });
+        assert_eq!(ligatures, 0xac7f_8c18_ab20_8686);
     }
 
     #[test]
@@ -520,11 +555,23 @@ mod tests {
         assert_eq!(glyph_text("uni03B1").as_deref(), Some("\u{3B1}"));
         assert_eq!(glyph_text("Eacute").as_deref(), Some("\u{C9}"));
         assert_eq!(glyph_text("a.sc").as_deref(), Some("a"));
+        assert_eq!(glyph_text("u1F600").as_deref(), Some("\u{1F600}"));
+        assert_eq!(glyph_text("T_h").as_deref(), Some("Th"));
+        assert_eq!(glyph_text("uni0066_uni0069").as_deref(), Some("fi"));
+        assert_eq!(
+            glyph_text("uni0915_uni094D_uni0937.alt").as_deref(),
+            Some("\u{915}\u{94D}\u{937}")
+        );
+        assert_eq!(
+            glyph_text("u1F44D_u1F3FB").as_deref(),
+            Some("\u{1F44D}\u{1F3FB}")
+        );
         assert_eq!(glyph_text("g123"), None);
         assert_eq!(BaseEncoding::WinAnsi.decode(0x93), Some('\u{201C}'));
         assert_eq!(BaseEncoding::WinAnsi.encode('\u{201C}'), Some(0x93));
         assert_eq!(BaseEncoding::MacRoman.decode(0x8E), Some('\u{E9}'));
         assert_eq!(BaseEncoding::Standard.decode(0x27), Some('\u{2019}'));
+        assert_eq!(BaseEncoding::Standard.decode(0xD0), Some('\u{2014}'));
         assert_eq!(pdf_doc(0xA0), Some('\u{20AC}'));
     }
 }

@@ -1,8 +1,8 @@
 use weavon_core::CancelToken;
 use weavon_core::byte_source::SliceSource;
 use weavon_cos::{
-    CosDoc, CosError, CosLimits, Indirect, Limit, ObjRef, Object, PdfString, Version, XrefEntry,
-    XrefKind,
+    CosDoc, CosError, CosLimits, Indirect, Limit, ObjRef, Object, ParsePolicy, PdfString, Version,
+    XrefEntry, XrefKind,
 };
 
 use crate::common::{CATALOG, Counting, PAGES, Pdf, no_repair, position, zlib};
@@ -449,4 +449,129 @@ fn the_endstream_scan_reads_each_byte_of_the_stream_about_once() {
         "read {} bytes of {len}",
         source.bytes_read()
     );
+}
+
+fn replaced(bytes: &[u8], from: &str, to: &str) -> Vec<u8> {
+    let at = position(bytes, from.as_bytes()) as usize;
+    let mut bytes = bytes.to_vec();
+    bytes.splice(at..at + from.len(), to.bytes());
+    bytes
+}
+
+#[test]
+fn only_the_repair_policy_reads_damaged_cross_reference_data() {
+    let mut pdf = Pdf::with_catalog();
+    let xref = pdf.xref_table("/Root 1 0 R");
+    let good = pdf.bytes;
+    let catalog = position(&good, b"1 0 obj");
+    let overlap = format!("1 1\n{catalog:010} 00000 n\r\ntrailer");
+    let cases = [
+        ("no version", replaced(&good, "%PDF-1.7", "%PDF-1,7")),
+        ("shared number", replaced(&good, "trailer", &overlap)),
+        ("wide generation", replaced(&good, "00000 n", "99999 n")),
+        (
+            "cycle",
+            replaced(&good, "/Size", &format!("/Prev {xref} /Size")),
+        ),
+        (
+            "one closing bracket",
+            replaced(&good, "R>>\nstartxref", "R>\nstartxref"),
+        ),
+        (
+            "rows past /Size",
+            xref_stream_file("/Size 1 /Index [0 2]", &[(0, 0), (1, 1)]),
+        ),
+        ("damaged catalog", replaced(&good, "1 0 obj", "7 0 obj")),
+    ];
+    for (case, bytes) in cases {
+        let source = SliceSource(bytes);
+        let error = CosDoc::open(&source, no_repair()).unwrap_err();
+        assert!(
+            matches!(error, CosError::Malformed { .. }),
+            "{case} gave {error:?}"
+        );
+        let repair = CosLimits {
+            policy: ParsePolicy::Repair,
+            ..no_repair()
+        };
+        let doc = CosDoc::open(&source, repair).unwrap();
+        assert_eq!(doc.version(), Version { major: 1, minor: 7 }, "{case}");
+        assert_eq!(doc.root(), Some(ObjRef::new(1, 0)), "{case}");
+        assert!(
+            matches!(doc.xref_entry(1), Some(XrefEntry::InUse { offset, .. }) if offset == catalog),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn the_policy_chooses_between_the_two_entries_of_a_hybrid_section() {
+    let mut pdf = Pdf::with_catalog();
+    pdf.object(3, "(table)");
+    let stream = pdf.len();
+    let mut rows = row(1, stream as u32, 0);
+    rows.extend(row(2, 8, 0));
+    pdf.object_bytes(
+        9,
+        0,
+        &[
+            b"<</Type /XRef /Size 10 /W [1 4 2] /Index [9 1 3 1] /Length 14>>\nstream\n",
+            rows.as_slice(),
+            b"\nendstream",
+        ]
+        .concat(),
+    );
+    pdf.xref_table(&format!("/Root 1 0 R /XRefStm {stream}"));
+    let source = SliceSource(pdf.bytes);
+    let entry = |policy| {
+        let limits = CosLimits {
+            policy,
+            ..no_repair()
+        };
+        CosDoc::open(&source, limits)
+            .unwrap()
+            .xref_entry(3)
+            .unwrap()
+    };
+    assert!(matches!(
+        entry(ParsePolicy::Strict),
+        XrefEntry::InUse { .. }
+    ));
+    assert_eq!(
+        entry(ParsePolicy::Repair),
+        XrefEntry::Compressed {
+            stream: 8,
+            index: 0
+        }
+    );
+}
+
+#[test]
+fn a_prev_that_names_the_stream_of_a_hybrid_section_comes_back() {
+    let mut pdf = Pdf::with_catalog();
+    let stream = pdf.len();
+    pdf.object_bytes(
+        9,
+        0,
+        &[
+            b"<</Type /XRef /Size 10 /W [1 4 2] /Index [9 1] /Length 7>>\nstream\n",
+            row(1, stream as u32, 0).as_slice(),
+            b"\nendstream",
+        ]
+        .concat(),
+    );
+    pdf.xref_table(&format!("/Root 1 0 R /XRefStm {stream} /Prev {stream}"));
+    let source = SliceSource(pdf.bytes);
+    let strict = CosDoc::open(&source, no_repair());
+    assert!(
+        matches!(strict, Err(CosError::Malformed { .. })),
+        "{strict:?}"
+    );
+    let repair = CosLimits {
+        policy: ParsePolicy::Repair,
+        ..no_repair()
+    };
+    let doc = CosDoc::open(&source, repair).unwrap();
+    assert_eq!(doc.revisions().len(), 1);
+    assert_eq!(doc.decoded_len(), 7);
 }

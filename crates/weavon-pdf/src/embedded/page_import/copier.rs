@@ -155,7 +155,7 @@ impl<'s, 'a> Copier<'s, 'a> {
 
     pub(super) fn drain(&mut self) -> IResult<()> {
         while let Some(number) = self.queue.pop_front() {
-            if !self.source.index.contains_key(&number) {
+            if !self.source.contains(number) {
                 // Per ISO 32000-1 §7.3.10, a reference to an absent/free object evaluates to null.
                 self.objects.push(Copied {
                     value: Obj::Null,

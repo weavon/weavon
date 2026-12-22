@@ -97,7 +97,7 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
             XrefKind::Stream { offset } => (XrefStyle::Stream, offset),
             XrefKind::Repaired => return Err(CosError::DamagedXref),
         };
-        if !xref::read_footer(doc.source(), doc.limits())?.ends_with_eof {
+        if !xref::ends_with_marker(doc.source(), doc.limits())? {
             return Err(CosError::DamagedXref);
         }
         let highest = doc

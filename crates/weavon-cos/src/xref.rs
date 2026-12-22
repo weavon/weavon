@@ -8,14 +8,16 @@ use weavon_core::byte_source::ByteSource;
 
 use crate::cursor::{Cursor, read_range};
 use crate::error::{CosError, Result};
-use crate::lexer::{Keyword, Token, is_whitespace, next_token};
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Object};
 use crate::parser::{Parsed, Parser, parse_indirect};
 use crate::sort::sorted_by;
 use crate::stream;
+use crate::syntax::{ParsePolicy, Token, is_regular};
 
+pub(crate) const STARTXREF: &[u8] = b"startxref";
 const STARTXREF_SEARCH_LEN: usize = 1024;
+const FALLBACK_VERSION: Version = Version { major: 1, minor: 7 };
 const OBJECT_NUMBERS: u64 = 1 << 32;
 
 /// One entry of the cross-reference index.
@@ -73,6 +75,28 @@ pub enum XrefKind {
     Repaired,
 }
 
+impl XrefKind {
+    pub(crate) fn offset(self) -> Option<u64> {
+        match self {
+            XrefKind::Table { offset }
+            | XrefKind::Hybrid { offset, .. }
+            | XrefKind::Stream { offset } => Some(offset),
+            XrefKind::Repaired => None,
+        }
+    }
+
+    pub(crate) fn stream_offset(self) -> Option<u64> {
+        match self {
+            XrefKind::Stream { offset }
+            | XrefKind::Hybrid {
+                stream_offset: offset,
+                ..
+            } => Some(offset),
+            XrefKind::Table { .. } | XrefKind::Repaired => None,
+        }
+    }
+}
+
 /// One revision of the file, which is an original body or an incremental
 /// update.
 #[derive(Debug, Clone, PartialEq)]
@@ -89,57 +113,87 @@ pub(crate) struct Chain {
     pub(crate) index: HashMap<u32, XrefEntry>,
 }
 
-pub(crate) fn find_header(src: &dyn ByteSource) -> Result<Version> {
+pub(crate) fn find_header(src: &dyn ByteSource, policy: ParsePolicy) -> Result<Version> {
     let head = read_range(src, 0, HEADER_SEARCH_LEN)?;
+    let marked = || head.windows(5).any(|window| window == b"%PDF-");
     Version::from_header(&head)
+        .or_else(|| (policy == ParsePolicy::Repair && marked()).then_some(FALLBACK_VERSION))
         .ok_or_else(|| CosError::malformed(0, "the first 1024 bytes have no %PDF-x.y header"))
 }
 
 pub(crate) struct Footer {
+    keyword: u64,
     pub(crate) offset: u64,
-    pub(crate) ends_with_eof: bool,
+    value_end: u64,
+    pub(crate) marker_end: Option<u64>,
 }
 
-pub(crate) fn read_footer(src: &dyn ByteSource, limits: &CosLimits) -> Result<Footer> {
-    let start = src.len().saturating_sub(STARTXREF_SEARCH_LEN as u64);
-    let tail = read_range(src, start, STARTXREF_SEARCH_LEN)?;
-    let Some(at) = tail.windows(9).rposition(|window| window == b"startxref") else {
-        return Err(CosError::malformed(
-            start,
-            "the last 1024 bytes have no startxref keyword",
-        ));
-    };
-    let mut cur = Cursor::new(src, start + at as u64 + 9, limits);
-    let offset = match next_token(&mut cur)? {
-        Some(Token::Int(offset)) if (0..src.len() as i64).contains(&offset) => offset as u64,
-        _ => {
+impl Footer {
+    pub(crate) fn read(cur: &mut Cursor<'_>, keyword: u64) -> Result<Option<Self>> {
+        let Some(Token::Int(offset)) = cur.next_token()? else {
+            return Ok(None);
+        };
+        let Ok(offset) = u64::try_from(offset) else {
+            return Ok(None);
+        };
+        let value_end = cur.pos();
+        cur.skip_white()?;
+        let marked = cur.eat(b"%%EOF")? && !cur.peek()?.is_some_and(is_regular);
+        Ok(Some(Footer {
+            keyword,
+            offset,
+            value_end,
+            marker_end: marked.then(|| cur.pos()),
+        }))
+    }
+
+    pub(crate) fn last(src: &dyn ByteSource, limits: &CosLimits) -> Result<Self> {
+        let start = src.len().saturating_sub(STARTXREF_SEARCH_LEN as u64);
+        let tail = read_range(src, start, STARTXREF_SEARCH_LEN)?;
+        let Some(at) = tail
+            .windows(STARTXREF.len())
+            .rposition(|window| window == STARTXREF)
+        else {
             return Err(CosError::malformed(
-                start + at as u64,
-                "the startxref value is not an offset in the file",
+                start,
+                "the last 1024 bytes have no startxref keyword",
             ));
-        }
+        };
+        let keyword = start + at as u64;
+        let mut cur = Cursor::new(src, keyword + STARTXREF.len() as u64, limits);
+        Footer::read(&mut cur, keyword)?.ok_or_else(|| not_an_offset(keyword))
+    }
+
+    pub(crate) fn end(&self) -> u64 {
+        self.marker_end.unwrap_or(self.value_end)
+    }
+}
+
+fn not_an_offset(keyword: u64) -> CosError {
+    CosError::malformed(keyword, "the startxref value is not an offset in the file")
+}
+
+pub(crate) fn ends_with_marker(src: &dyn ByteSource, limits: &CosLimits) -> Result<bool> {
+    let Some(end) = Footer::last(src, limits)?.marker_end else {
+        return Ok(false);
     };
-    let rest = usize::try_from(cur.pos() - start)
-        .ok()
-        .and_then(|end| tail.get(end..))
-        .unwrap_or_default();
-    let marker = rest
-        .iter()
-        .position(|&byte| !is_whitespace(byte))
-        .map_or(&[][..], |first| &rest[first..]);
-    let ends_with_eof = marker
-        .strip_prefix(b"%%EOF")
-        .is_some_and(|after| after.iter().all(|&byte| is_whitespace(byte)));
-    Ok(Footer {
-        offset,
-        ends_with_eof,
-    })
+    let mut cur = Cursor::new(src, end, limits);
+    cur.skip_white()?;
+    Ok(cur.peek()?.is_none())
 }
 
 /// Reads each cross-reference section from the last `startxref` along the
 /// `/Prev` chain. A newer section hides the entries of an older one.
-pub(crate) fn read_chain(src: &dyn ByteSource, limits: &CosLimits) -> Result<Chain> {
-    let mut offset = read_footer(src, limits)?.offset;
+pub(crate) fn read_chain(
+    src: &dyn ByteSource,
+    limits: &CosLimits,
+    decoded: &mut u64,
+) -> Result<Chain> {
+    let footer = Footer::last(src, limits)?;
+    if footer.offset >= src.len() {
+        return Err(not_an_offset(footer.keyword));
+    }
+    let mut offset = footer.offset;
     let mut chain = Chain {
         revisions: Vec::new(),
         index: HashMap::new(),
@@ -148,6 +202,9 @@ pub(crate) fn read_chain(src: &dyn ByteSource, limits: &CosLimits) -> Result<Cha
     loop {
         limits.check()?;
         if !seen.insert(offset) {
+            if limits.policy == ParsePolicy::Repair {
+                return Ok(chain);
+            }
             return Err(CosError::malformed(
                 offset,
                 "the /Prev chain comes back to a section that it read before",
@@ -156,8 +213,9 @@ pub(crate) fn read_chain(src: &dyn ByteSource, limits: &CosLimits) -> Result<Cha
         if chain.revisions.len() == limits.max_revisions {
             return Err(CosError::Limit(Limit::Revisions));
         }
-        let (revision, entries) = read_section(src, offset, limits)?;
-        for (num, entry) in entries {
+        let (revision, section) = Section::read(src, offset, limits, decoded)?;
+        seen.extend(revision.xref.stream_offset());
+        for (num, entry) in section.entries(limits.policy) {
             if chain.index.len() >= limits.max_objects as usize && !chain.index.contains_key(&num) {
                 return Err(CosError::Limit(Limit::Objects));
             }
@@ -178,68 +236,85 @@ pub(crate) fn read_chain(src: &dyn ByteSource, limits: &CosLimits) -> Result<Cha
     }
 }
 
-pub(crate) fn entries_of(
-    src: &dyn ByteSource,
-    revision: &Revision,
-    limits: &CosLimits,
-) -> Result<Vec<(u32, XrefEntry)>> {
-    match revision.xref {
-        XrefKind::Table { offset }
-        | XrefKind::Hybrid { offset, .. }
-        | XrefKind::Stream { offset } => Ok(read_section(src, offset, limits)?.1),
-        XrefKind::Repaired => Ok(Vec::new()),
+type Row = (u32, XrefEntry);
+
+pub(crate) struct Section {
+    table: Vec<Row>,
+    stream: Vec<Row>,
+}
+
+impl Section {
+    pub(crate) fn of(
+        src: &dyn ByteSource,
+        revision: &Revision,
+        limits: &CosLimits,
+    ) -> Result<Option<Self>> {
+        let read = |offset| Ok(Section::read(src, offset, limits, &mut 0)?.1);
+        revision.xref.offset().map(read).transpose()
+    }
+
+    fn read(
+        src: &dyn ByteSource,
+        offset: u64,
+        limits: &CosLimits,
+        decoded: &mut u64,
+    ) -> Result<(Revision, Self)> {
+        let mut cur = Cursor::new(src, offset, limits);
+        if cur.next_token()? != Some(Token::Keyword(b"xref")) {
+            let (trailer, stream) = read_stream_section(src, offset, limits, decoded)?;
+            let xref = XrefKind::Stream { offset };
+            let table = Vec::new();
+            return Ok((Revision { xref, trailer }, Section { table, stream }));
+        }
+        let (trailer, table) = read_table(&mut cur, offset)?;
+        let (xref, stream) = match trailer.get_int(b"XRefStm") {
+            None => (XrefKind::Table { offset }, Vec::new()),
+            Some(stream_offset) => {
+                let stream_offset = u64::try_from(stream_offset).map_err(|_| {
+                    CosError::malformed(offset, "the /XRefStm value is not an offset")
+                })?;
+                let (_, stream) = read_stream_section(src, stream_offset, limits, decoded)?;
+                let xref = XrefKind::Hybrid {
+                    offset,
+                    stream_offset,
+                };
+                (xref, stream)
+            }
+        };
+        Ok((Revision { xref, trailer }, Section { table, stream }))
+    }
+
+    /// The first row for a number applies. The stream of a hybrid section
+    /// fills the numbers that the table leaves free (ISO 32000-1, 7.5.8.4).
+    pub(crate) fn entries(self, policy: ParsePolicy) -> Vec<Row> {
+        match policy {
+            ParsePolicy::Strict => {
+                let (free, used): (Vec<_>, Vec<_>) = self
+                    .table
+                    .into_iter()
+                    .partition(|(_, entry)| matches!(entry, XrefEntry::Free { .. }));
+                used.into_iter().chain(self.stream).chain(free).collect()
+            }
+            ParsePolicy::Repair => self.stream.into_iter().chain(self.table).collect(),
+        }
+    }
+
+    pub(crate) fn conflicts(&self) -> Vec<Row> {
+        let used: HashMap<u32, XrefEntry> = self
+            .table
+            .iter()
+            .filter(|(_, entry)| !matches!(entry, XrefEntry::Free { .. }))
+            .copied()
+            .collect();
+        let differs = |(num, row): &&Row| used.get(num).is_some_and(|entry| entry != row);
+        self.stream.iter().filter(differs).copied().collect()
     }
 }
 
-/// Reads the section at `offset`. In a hybrid section, an entry of the
-/// table comes first, then the stream fills the numbers that the table
-/// leaves free (ISO 32000-1, 7.5.8.4).
-fn read_section(
-    src: &dyn ByteSource,
+pub(crate) fn read_table(
+    cur: &mut Cursor<'_>,
     offset: u64,
-    limits: &CosLimits,
-) -> Result<(Revision, Vec<(u32, XrefEntry)>)> {
-    let mut cur = Cursor::new(src, offset, limits);
-    if next_token(&mut cur)? != Some(Token::Keyword(Keyword::Xref)) {
-        let (trailer, entries) = read_stream_section(src, offset, limits)?;
-        return Ok((
-            Revision {
-                xref: XrefKind::Stream { offset },
-                trailer,
-            },
-            entries,
-        ));
-    }
-    let (trailer, table) = read_table(&mut cur, offset)?;
-    let Some(stream_offset) = trailer.get_int(b"XRefStm") else {
-        return Ok((
-            Revision {
-                xref: XrefKind::Table { offset },
-                trailer,
-            },
-            table,
-        ));
-    };
-    let stream_offset = u64::try_from(stream_offset)
-        .map_err(|_| CosError::malformed(offset, "the /XRefStm value is not an offset"))?;
-    let (_, from_stream) = read_stream_section(src, stream_offset, limits)?;
-    let (free, used): (Vec<_>, Vec<_>) = table
-        .into_iter()
-        .partition(|(_, entry)| matches!(entry, XrefEntry::Free { .. }));
-    let entries = used.into_iter().chain(from_stream).chain(free).collect();
-    Ok((
-        Revision {
-            xref: XrefKind::Hybrid {
-                offset,
-                stream_offset,
-            },
-            trailer,
-        },
-        entries,
-    ))
-}
-
-fn read_table(cur: &mut Cursor<'_>, offset: u64) -> Result<(Dict, Vec<(u32, XrefEntry)>)> {
+) -> Result<(Dict, Vec<(u32, XrefEntry)>)> {
     let limits = cur.limits();
     let mut entries = Vec::new();
     let mut subsections = Vec::new();
@@ -251,12 +326,12 @@ fn read_table(cur: &mut Cursor<'_>, offset: u64) -> Result<(Dict, Vec<(u32, Xref
                 "a cross-reference table has a line that is not a subsection",
             )
         };
-        let first = match next_token(cur)? {
-            Some(Token::Keyword(Keyword::Trailer)) => break,
+        let first = match cur.next_token()? {
+            Some(Token::Keyword(b"trailer")) => break,
             Some(Token::Int(first)) => first,
             _ => return Err(not_subsection()),
         };
-        let Some(Token::Int(count)) = next_token(cur)? else {
+        let Some(Token::Int(count)) = cur.next_token()? else {
             return Err(not_subsection());
         };
         let subsection = Subsection::new(first, count).ok_or_else(|| {
@@ -270,12 +345,12 @@ fn read_table(cur: &mut Cursor<'_>, offset: u64) -> Result<(Dict, Vec<(u32, Xref
         }
         for num in subsection.nums() {
             let at = cur.pos();
-            let entry = match (next_token(cur)?, next_token(cur)?, next_token(cur)?) {
+            let entry = match (cur.next_token()?, cur.next_token()?, cur.next_token()?) {
                 (
                     Some(Token::Int(field)),
                     Some(Token::Int(generation)),
                     Some(Token::Keyword(kind)),
-                ) => table_entry(field, generation, kind),
+                ) => table_entry(field, generation, kind, limits.policy),
                 _ => None,
             };
             let Some(entry) = entry else {
@@ -288,7 +363,7 @@ fn read_table(cur: &mut Cursor<'_>, offset: u64) -> Result<(Dict, Vec<(u32, Xref
         }
         subsections.push(subsection);
     }
-    check_disjoint(subsections, offset)?;
+    check_disjoint(subsections, limits.policy, offset)?;
     let at = cur.pos();
     match Parser::new(cur).object(0)? {
         Object::Dict(trailer) => Ok((trailer, entries)),
@@ -320,10 +395,11 @@ impl Subsection {
     }
 }
 
-fn check_disjoint(subsections: Vec<Subsection>, offset: u64) -> Result<()> {
-    if sorted_by(subsections, |a, b| a.first.cmp(&b.first))
-        .windows(2)
-        .any(|pair| u64::from(pair[1].first) < pair[0].end())
+fn check_disjoint(subsections: Vec<Subsection>, policy: ParsePolicy, offset: u64) -> Result<()> {
+    if policy == ParsePolicy::Strict
+        && sorted_by(subsections, |a, b| a.first.cmp(&b.first))
+            .windows(2)
+            .any(|pair| u64::from(pair[1].first) < pair[0].end())
     {
         return Err(CosError::malformed(
             offset,
@@ -333,14 +409,14 @@ fn check_disjoint(subsections: Vec<Subsection>, offset: u64) -> Result<()> {
     Ok(())
 }
 
-fn table_entry(field: i64, generation: i64, kind: Keyword) -> Option<XrefEntry> {
-    let generation = u16::try_from(generation).ok()?;
+fn table_entry(field: i64, generation: i64, kind: &[u8], policy: ParsePolicy) -> Option<XrefEntry> {
+    let generation = policy.generation(generation)?;
     match kind {
-        Keyword::InUse => Some(XrefEntry::InUse {
+        b"n" => Some(XrefEntry::InUse {
             offset: u64::try_from(field).ok()?,
             generation,
         }),
-        Keyword::Free => Some(XrefEntry::Free {
+        b"f" => Some(XrefEntry::Free {
             next: u32::try_from(field).ok()?,
             generation,
         }),
@@ -352,6 +428,7 @@ fn read_stream_section(
     src: &dyn ByteSource,
     offset: u64,
     limits: &CosLimits,
+    decoded: &mut u64,
 ) -> Result<(Dict, Vec<(u32, XrefEntry)>)> {
     let mut cur = Cursor::new(src, offset, limits);
     let (_, parsed) = parse_indirect(&mut cur)?;
@@ -367,7 +444,7 @@ fn read_stream_section(
             "the cross-reference stream has no /Type /XRef",
         ));
     }
-    let layout = RowLayout::read(&dict, offset)?;
+    let layout = RowLayout::read(&dict, limits.policy, offset)?;
     if layout.rows() > u64::from(limits.max_objects) {
         return Err(CosError::Limit(Limit::Objects));
     }
@@ -380,8 +457,11 @@ fn read_stream_section(
         other => Ok(other.clone()),
     };
     let chain = stream::filter_chain(&dict, data_offset, &mut direct)?;
-    let data = stream::decode_data(src, data_offset, data_len, &chain, limits)?;
-    let entries = layout.entries(&data, offset)?;
+    let data = limits.decode_after(*decoded, |limits| {
+        stream::decode_data(src, data_offset, data_len, &chain, limits)
+    })?;
+    *decoded += data.len() as u64;
+    let entries = layout.entries(&data, limits.policy, offset)?;
     Ok((dict, entries))
 }
 
@@ -391,7 +471,7 @@ struct RowLayout {
 }
 
 impl RowLayout {
-    fn read(dict: &Dict, offset: u64) -> Result<Self> {
+    fn read(dict: &Dict, policy: ParsePolicy, offset: u64) -> Result<Self> {
         let malformed = || {
             CosError::malformed(
                 offset,
@@ -432,11 +512,12 @@ impl RowLayout {
             .0
             .iter()
             .map(|&[first, count]| {
-                Subsection::new(first, count).filter(|subsection| subsection.end() <= size)
+                Subsection::new(first, count)
+                    .filter(|subsection| subsection.end() <= size || policy == ParsePolicy::Repair)
             })
             .collect::<Option<_>>()
             .ok_or_else(malformed)?;
-        check_disjoint(subsections.clone(), offset)?;
+        check_disjoint(subsections.clone(), policy, offset)?;
         Ok(RowLayout {
             widths,
             subsections,
@@ -450,7 +531,12 @@ impl RowLayout {
             .sum()
     }
 
-    fn entries(&self, data: &[u8], offset: u64) -> Result<Vec<(u32, XrefEntry)>> {
+    fn entries(
+        &self,
+        data: &[u8],
+        policy: ParsePolicy,
+        offset: u64,
+    ) -> Result<Vec<(u32, XrefEntry)>> {
         let row_len: usize = self.widths.iter().sum();
         let needed = usize::try_from(self.rows())
             .ok()
@@ -470,7 +556,7 @@ impl RowLayout {
                 let (kind, rest) = row.split_at(self.widths[0]);
                 let (second, third) = rest.split_at(self.widths[1]);
                 let kind = if self.widths[0] == 0 { 1 } else { be(kind) };
-                let entry = row_entry(kind, be(second), be(third)).ok_or_else(|| {
+                let entry = row_entry(kind, be(second), be(third), policy).ok_or_else(|| {
                     CosError::malformed(
                         offset,
                         "a field of a cross-reference stream row is out of range",
@@ -488,15 +574,15 @@ fn be(bytes: &[u8]) -> u64 {
         .fold(0, |value, &byte| value << 8 | u64::from(byte))
 }
 
-fn row_entry(kind: u64, second: u64, third: u64) -> Option<XrefEntry> {
+fn row_entry(kind: u64, second: u64, third: u64, policy: ParsePolicy) -> Option<XrefEntry> {
     Some(match kind {
         0 => XrefEntry::Free {
             next: u32::try_from(second).ok()?,
-            generation: u16::try_from(third).ok()?,
+            generation: policy.generation(third)?,
         },
         1 => XrefEntry::InUse {
             offset: second,
-            generation: u16::try_from(third).ok()?,
+            generation: policy.generation(third)?,
         },
         2 => XrefEntry::Compressed {
             stream: u32::try_from(second).ok()?,

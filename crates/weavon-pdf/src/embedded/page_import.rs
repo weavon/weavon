@@ -61,8 +61,12 @@ use content_scan::{
     strip_bare_pagination_footer,
 };
 use copier::{Copier, CopyMode};
-use source::Source;
-use syntax::{Parser, serialize_dict_with_length, unescape_name, write_obj};
+use source::{Source, file_of};
+use syntax::{
+    eat_prefix, lexer, next_token, parse_object, serialize_dict_with_length, skip_word, write_obj,
+};
+use weavon_core::byte_source::SliceSource;
+use weavon_cos::{CosDoc, CosError, CosLimits, Lexer, Limit, ParsePolicy, Token, XrefEntry};
 
 use crate::reader::budget::{MAX_CMAP_TEXT, Steps};
 use crate::reader::cmap::{CMap, parse_cmap};
@@ -408,7 +412,8 @@ pub(super) fn import_first_page(
     max_objects: usize,
     max_bytes: usize,
 ) -> Result<ImportedPage, String> {
-    let mut source = Source::open(data, max_bytes)?;
+    let file = file_of(data)?;
+    let mut source = Source::open(&file, max_bytes)?;
     let root = source.root.clone();
     let root = source.resolve(&root)?;
     let pages = root
@@ -484,7 +489,8 @@ pub(super) fn import_all_pages(
         rotate: Option<i64>,
     }
 
-    let mut source = Source::open(data, max_bytes)?;
+    let file = file_of(data)?;
+    let mut source = Source::open(&file, max_bytes)?;
     let root = source.root.clone();
     let root = source.resolve(&root)?;
     let pages_root = root
@@ -827,6 +833,30 @@ mod tests {
     }
 
     #[test]
+    fn reads_a_cross_reference_stream_with_an_ascii_filter() {
+        let pdf = object_stream_pdf();
+        let expected = import_first_page(&pdf, 100, 1 << 20).unwrap().content;
+        let xref = find(&pdf, b"7 0 obj", 0).unwrap();
+        let start = find(&pdf, b"stream\n", xref).unwrap() + 7;
+        let end = find(&pdf, b"\nendstream", start).unwrap();
+        let mut hex = String::new();
+        for byte in &pdf[start..end] {
+            let _ = write!(hex, "{byte:02x}");
+        }
+        let mut filtered = pdf[..xref].to_vec();
+        filtered.extend(
+            format!(
+                "7 0 obj\n<< /Type /XRef /Root 1 0 R /Size 8 /W [1 4 1] /Filter /ASCIIHexDecode /Length {} >>\nstream\n{hex}",
+                hex.len()
+            )
+            .bytes(),
+        );
+        filtered.extend(&pdf[end..]);
+        let page = import_first_page(&filtered, 100, 1 << 20).unwrap();
+        assert_eq!(page.content, expected);
+    }
+
+    #[test]
     fn object_headers_and_root_inside_a_stream_do_not_count() {
         // The content stream holds text that looks like a catalog and a
         // trailer; only the cross-reference table finds objects.
@@ -884,8 +914,8 @@ mod tests {
         let looped = text.replace(" /Root 1 0 R", &format!(" /Root 1 0 R /Prev {xref}"));
         for (name, pdf, expected) in [
             ("no startxref", no_startxref, "startxref"),
-            ("wrong offset", wrong_offset, "cross-reference"),
-            ("bad entry", bad_entry, "cross-reference table is damaged"),
+            ("wrong offset", wrong_offset, "N G obj"),
+            ("bad entry", bad_entry, "cross-reference table entry"),
             ("shifted offset", shifted, "object header"),
             ("no root", no_root, "/Root"),
             ("encrypted", encrypted, "encrypted"),

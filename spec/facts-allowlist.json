@@ -2689,12 +2689,6 @@
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-pdf/src/embedded/page_import/source.rs",
-      "text": "// Each entry has at least 18 bytes.",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
       "path": "crates/weavon-pdf/src/reader.rs",
       "text": "/// Returns `true` when `run` sits inside the top or bottom 12 percent margin band.",
       "class": "not-a-fact",
@@ -2708,21 +2702,9 @@
     },
     {
       "path": "crates/weavon-pdf/src/reader/filters.rs",
-      "text": "// Each code has fewer than 4096 bytes, as each table entry adds one.",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
-      "path": "crates/weavon-pdf/src/reader/filters.rs",
       "text": "// The first filter inflates 4,000 bytes. The second filter fails",
       "class": "not-a-fact",
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
-      "path": "crates/weavon-pdf/src/reader/filters.rs",
-      "text": "// Two rows of three bytes, the second with the Up filter.",
-      "class": "not-a-fact",
-      "reason": "Rust code comment describing algorithm, limit, offset, or unit test (three bytes)"
     },
     {
       "path": "crates/weavon-pdf/src/reader/filters.rs",

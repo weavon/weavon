@@ -14,9 +14,9 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_core::pack::{sha384, sha512};
 use weavon_core::shared::{md5_parts, sha256, sha256_parts};
 use weavon_core::{Context, Password};
+use weavon_cos::BaseEncoding;
 
 use self::crypto::{Aes, Decryption, Rc4};
-use super::encoding::pdf_doc;
 use super::parser::{Dict, Object, parse_error};
 use crate::{BoxError, PdfResult as Result};
 
@@ -516,7 +516,7 @@ impl ShaCheck<'_> {
 fn pdf_doc_password(given: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     for c in std::str::from_utf8(given).ok()?.chars().take(32) {
-        out.push((0..=u8::MAX).find(|&code| pdf_doc(code) == Some(c))?);
+        out.push(BaseEncoding::PdfDoc.encode(c)?);
     }
     Some(out)
 }

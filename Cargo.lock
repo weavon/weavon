@@ -1245,6 +1245,7 @@ dependencies = [
  "weavon-ast",
  "weavon-buildutil",
  "weavon-core",
+ "weavon-cos",
  "weavon-data",
  "weavon-embed",
  "weavon-font",

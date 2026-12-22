@@ -5,9 +5,9 @@ use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Inline};
 use weavon_core::shared::IntoText;
+use weavon_cos::BaseEncoding;
 
 use super::content::TextRun;
-use super::encoding::pdf_doc;
 
 /// Decodes a PDF text string: UTF-16BE or UTF-8 with a byte order mark,
 /// or `PDFDocEncoding`.
@@ -25,7 +25,11 @@ pub(crate) fn text_string(bytes: &[u8]) -> String {
     }
     bytes
         .iter()
-        .map(|&byte| pdf_doc(byte).unwrap_or(char::REPLACEMENT_CHARACTER))
+        .map(|&byte| {
+            BaseEncoding::PdfDoc
+                .decode(byte)
+                .unwrap_or(char::REPLACEMENT_CHARACTER)
+        })
         .collect()
 }
 

@@ -13,7 +13,6 @@ mod font_names;
 const PATTERNS: &str = "src/embedded/hyphen_data/patterns.bin";
 const COVERAGE: &str = "data/pack_coverage.tsv";
 const VP8_SRC: &str = "src/embedded/image_decode/vp8_tables_src.rs";
-const ENC_SRC: &str = "src/reader/encoding_tables_src.rs";
 
 const COLD_TEXTS: &[(&str, &str)] = &[
     (
@@ -64,38 +63,6 @@ xmlns:pdfaProperty=\"http://www.aiim.org/pdfa/ns/property#\">\n\
         "amsmath amssymb amsfonts amsthm mathtools hyperref graphicx xcolor color booktabs fontenc inputenc geometry lmodern iftex unicode-math fontspec bookmark xurl url upquote microtype parskip longtable array calc babel polyglossia csquotes textcomp",
     ),
 ];
-
-mod enc_src {
-    include!("src/reader/encoding_tables_src.rs");
-
-    pub(crate) fn serialize() -> Vec<u8> {
-        let mut raw = Vec::with_capacity(4096);
-        for slice in [
-            CP1252_HIGH.as_slice(),
-            MAC_ROMAN_HIGH.as_slice(),
-            STANDARD_HIGH.as_slice(),
-            PDF_DOC_LOW.as_slice(),
-            PDF_DOC_HIGH.as_slice(),
-        ] {
-            for &v in slice {
-                raw.extend_from_slice(&v.to_le_bytes());
-            }
-        }
-        for &(a, b) in &LIGATURES {
-            raw.extend_from_slice(&a.0.to_le_bytes());
-            raw.extend_from_slice(&a.1.to_le_bytes());
-            raw.extend_from_slice(&b.0.to_le_bytes());
-            raw.extend_from_slice(&b.1.to_le_bytes());
-        }
-        for &((s, e), ch) in &GLYPHS {
-            raw.extend_from_slice(&s.to_le_bytes());
-            raw.extend_from_slice(&e.to_le_bytes());
-            raw.extend_from_slice(&(ch as u16).to_le_bytes());
-        }
-        raw.extend_from_slice(GLYPH_TEXT.as_bytes());
-        raw
-    }
-}
 
 mod vp8_src {
     include!("src/embedded/image_decode/vp8_tables_src.rs");
@@ -246,7 +213,6 @@ fn pack_coverage(input: &str) -> io::Result<(Vec<u8>, String)> {
         push_slice(name, &group)?;
     }
     push_slice("VP8_TABLES", &vp8_src::serialize())?;
-    push_slice("ENC_TABLES", &enc_src::serialize())?;
     for &(name, text) in COLD_TEXTS {
         push_slice(name, text.as_bytes())?;
     }
@@ -276,7 +242,6 @@ fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed={PATTERNS}");
     println!("cargo:rerun-if-changed={COVERAGE}");
     println!("cargo:rerun-if-changed={VP8_SRC}");
-    println!("cargo:rerun-if-changed={ENC_SRC}");
     let out =
         PathBuf::from(env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("Missing OUT_DIR"))?);
     fs::write(
