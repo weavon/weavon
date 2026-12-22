@@ -1,3 +1,5 @@
+mod remaining;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
@@ -24,6 +26,8 @@ use crate::repair;
 use crate::stream::Codec;
 use crate::text;
 use crate::xref::XrefEntry;
+
+pub use remaining::{RemainingText, remaining_text};
 
 /// The result of [`verify_redaction`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -158,17 +162,7 @@ pub fn verify_redaction(
         patterns: &compiled,
         texts,
         areas,
-        leaks: BTreeSet::new(),
-        unchecked: BTreeSet::new(),
-        reachable: None,
-        glyph_data: GlyphData::default(),
-        fonts: Fonts::default(),
-        page: 0,
-        earlier: false,
-        newest: BTreeMap::new(),
-        walked: BTreeSet::new(),
-        work: FormWork::default(),
-        forms: HashMap::new(),
+        ..Check::default()
     };
     let doc = CosDoc::open(source, limits)?;
     check.pages(&doc)?;
@@ -248,8 +242,11 @@ struct Shown {
     painted: Vec<Bounds>,
 }
 
+#[derive(Default)]
 struct Check<'p> {
     patterns: &'p [Pattern],
+    /// Takes the text in place of a comparison with the targets.
+    reader: Option<remaining::Reader<'p>>,
     texts: Vec<usize>,
     areas: BTreeMap<usize, Vec<(usize, Bounds)>>,
     leaks: BTreeSet<RedactionLeak>,
@@ -315,6 +312,9 @@ impl Check<'_> {
     }
 
     fn object(&mut self, r: ObjRef, object: &Object) {
+        if let Some(reader) = &mut self.reader {
+            return reader.object(object);
+        }
         for (index, pattern) in self.patterns.iter().enumerate() {
             if holds_text(pattern, object) {
                 self.leak(index, LeakPlace::Object(r));
@@ -620,6 +620,9 @@ impl Check<'_> {
     }
 
     fn page_text(&mut self, glyphs: &[Glyph], owners: &[ObjRef]) {
+        if let Some(reader) = &mut self.reader {
+            reader.glyphs(glyphs);
+        }
         let place = self.shown_at(owners);
         let order = reading_order(glyphs);
         for (index, pattern) in self.patterns.iter().enumerate() {
@@ -723,6 +726,9 @@ impl Check<'_> {
     }
 
     fn marked_content(&mut self, items: &[Item], owners: &[ObjRef]) {
+        if let Some(reader) = &mut self.reader {
+            return reader.content(items);
+        }
         for item in items {
             let Item::Op { operator, operands } = item else {
                 continue;

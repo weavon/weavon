@@ -13,7 +13,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::ops::Range;
 
-pub use verify::{LeakPlace, RedactionLeak, RedactionReport, verify_redaction};
+pub use verify::{
+    LeakPlace, RedactionLeak, RedactionReport, RemainingText, remaining_text, verify_redaction,
+};
 
 use weavon_core::byte_source::SliceSource;
 
@@ -605,8 +607,8 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// Redacts the text that a page shows through a tiling pattern, a soft
-    /// mask or another stream that no `Do` operator draws.
+    /// Redacts the content of a tiling pattern, a soft mask or another stream
+    /// that no `Do` operator draws.
     fn redact_indirect_content(&mut self, overlay: &mut Overlay<'_, '_>) -> Result<()> {
         for r in overlay.reachable()? {
             if self.redactor.walked.contains(&r) || self.redactor.redacted.contains(&r) {
@@ -616,7 +618,8 @@ impl Run<'_> {
                 && stream.dict.get(b"Resources").is_some()
                 && let Some((data, codec)) = skip_damage(overlay.decode_to_codec(&stream))?
                 && codec.is_empty()
-                && content::shows_text(&data, overlay.limits())?
+                && (self.redactor.holds_pattern(&data)
+                    || content::shows_text(&data, overlay.limits())?)
             {
                 match skip_damage(content::parse(&data, overlay.limits()))? {
                     Some(_) => {

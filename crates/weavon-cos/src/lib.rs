@@ -117,7 +117,7 @@ pub use {
     },
     redact::{
         LeakPlace, RedactOptions, RedactStats, RedactTarget, RedactionLeak, RedactionReport,
-        redact_pdf, verify_redaction,
+        RemainingText, redact_pdf, remaining_text, verify_redaction,
     },
     revision::{Anomaly, AnomalyKind},
     serialize::write_object,

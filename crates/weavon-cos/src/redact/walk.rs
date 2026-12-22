@@ -561,6 +561,28 @@ impl Walker<'_, '_, '_, '_> {
     }
 }
 
+/// The text of `glyphs` in the order of the content. A gap gives a space, and
+/// a new line or a wide gap gives a line end.
+pub(crate) fn joined(glyphs: &[Glyph]) -> String {
+    let mut text = String::new();
+    let mut before: Option<&Glyph> = None;
+    for glyph in glyphs {
+        if let Some(before) = before {
+            let height = before.height.max(glyph.height).max(1.0);
+            let gap = glyph.origin.0 - before.bounds.x1;
+            let is_new_line = (glyph.origin.1 - before.origin.1).abs() > 0.35 * height;
+            if is_new_line || gap.abs() > height {
+                text.push('\n');
+            } else if gap > 0.18 * height {
+                text.push(' ');
+            }
+        }
+        text.push_str(&glyph.text);
+        before = Some(glyph);
+    }
+    text
+}
+
 pub(crate) fn reading_order(glyphs: &[Glyph]) -> Vec<usize> {
     let line = |glyph: &Glyph| {
         let step = (glyph.height / 2.0).max(1.0);

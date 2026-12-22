@@ -1,10 +1,12 @@
 use std::path::Path;
 
+use weavon::ast::{Block, Inline, Pandoc};
 use weavon::byte_source::{ByteSource, SliceSource};
-use weavon::{Error, Result};
+use weavon::redact::{RedactOptions as Rule, RedactOutcome, redact_document_with_tokens};
+use weavon::{Error, MediaBag, Result};
 use weavon_cos::{
     CosDoc, CosError, Dict, IncrementalWriter, LeakPlace, ObjRef, Object, Rect, RedactOptions,
-    RedactTarget, RedactionReport, StandardClaims, redact_pdf, verify_redaction,
+    RedactTarget, RedactionReport, StandardClaims, redact_pdf, remaining_text, verify_redaction,
 };
 
 use super::edit::{failed, limits};
@@ -62,11 +64,45 @@ fn damaged(error: CosError) -> Error {
     }
 }
 
+fn text_targets(terms: &[String], ignore_case: bool) -> Vec<RedactTarget> {
+    let terms = terms.iter().filter(|term| !term.trim().is_empty());
+    terms
+        .map(|text| RedactTarget::Text {
+            text: text.clone(),
+            ignore_case,
+        })
+        .collect()
+}
+
+/// Adds the matches of `rule` in the text that the PDF reader does not read,
+/// such as the value of a form field or the text of an annotation.
+pub(crate) fn add_hidden_matches(
+    input: &[u8],
+    rule: &Rule,
+    outcome: &mut RedactOutcome,
+) -> Result<()> {
+    let source = SliceSource(input);
+    let doc = CosDoc::open(&source, limits(false)).map_err(damaged)?;
+    let known = text_targets(&outcome.redacted_tokens, rule.case_insensitive);
+    let texts = remaining_text(&doc, &known).map_err(failed)?.texts;
+    let block = |text: String| Block::Plain(vec![Inline::Str(text.into())]);
+    let mut hidden = Pandoc {
+        blocks: texts.into_iter().map(block).collect(),
+        ..Pandoc::default()
+    };
+    let found = redact_document_with_tokens(&mut hidden, &mut MediaBag::default(), rule)?;
+    outcome.redacted_tokens.extend(found.redacted_tokens);
+    for (name, count) in found.report.counts {
+        *outcome.report.counts.entry(name).or_default() += count;
+    }
+    Ok(())
+}
+
 /// Removes each term from the pages and the strings of a PDF and keeps the
 /// layout, the images and the form fields. With `scrub_metadata`, the
 /// document information and the XMP metadata of the catalog go too, except
 /// the PDF/A claim. Returns the new file and the message of
-/// [`claims::settle`].
+/// [`claims::settle`], or an error when a term remains in the new file.
 pub(crate) fn redact_in_place(
     input: Vec<u8>,
     terms: &[String],
@@ -81,14 +117,7 @@ pub(crate) fn redact_in_place(
     }
     let source = scrubbed.as_ref().unwrap_or(&input[0]);
     let doc = CosDoc::open(source, limits(false)).map_err(damaged)?;
-    let targets: Vec<RedactTarget> = terms
-        .iter()
-        .filter(|term| !term.trim().is_empty())
-        .map(|term| RedactTarget::Text {
-            text: term.clone(),
-            ignore_case,
-        })
-        .collect();
+    let targets = text_targets(terms, ignore_case);
     let mut out = Vec::new();
     let stats = redact_pdf(&doc, &targets, &RedactOptions::default(), &mut out).map_err(failed)?;
     if stats.unchecked != 0 {
@@ -97,6 +126,15 @@ pub(crate) fn redact_in_place(
         ));
     }
     let messages = claims::settle(&mut out)?;
+    let source = [SliceSource(out)];
+    let new = CosDoc::open(&source[0], limits(false)).map_err(failed)?;
+    let rest = remaining_text(&new, &targets).map_err(failed)?;
+    if rest.holds_target || !rest.unchecked.is_empty() {
+        return Err(failed(
+            "A match remains in the PDF after the redaction. Nothing was written.",
+        ));
+    }
+    let [SliceSource(out)] = source;
     Ok((out, messages))
 }
 

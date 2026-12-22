@@ -152,6 +152,21 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     }
     load_images(&mut doc, &input, &mut context);
     let mut outcome = redact_document_with_tokens(&mut doc, &mut context.media, &rule)?;
+    let format = to
+        .as_deref()
+        .or_else(|| {
+            output
+                .as_deref()
+                .and_then(crate::convert::format_from_extension)
+        })
+        .unwrap_or("markdown");
+    let spec = FormatSpec::parse(format);
+    let is_pdf_edit =
+        spec.name == FormatId::Pdf && weavon_cos::Version::from_header(&input_bytes).is_some();
+    #[cfg(feature = "pdf-edit")]
+    if is_pdf_edit {
+        super::pdf::redact::add_hidden_matches(&input_bytes, &rule, &mut outcome)?;
+    }
     outcome.redacted_tokens.extend(extra_tokens);
     outcome.removed_metadata_values.extend(extra_metadata);
     if let Some(parts) = &omitted {
@@ -179,15 +194,6 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         crate::write_stdout(text.as_bytes())?;
         return Ok(0);
     }
-    let format = to
-        .as_deref()
-        .or_else(|| {
-            output
-                .as_deref()
-                .and_then(crate::convert::format_from_extension)
-        })
-        .unwrap_or("markdown");
-    let spec = FormatSpec::parse(format);
     let scrubs_metadata =
         rule.scrub_metadata || matches!(rule.profile, RedactProfile::Metadata | RedactProfile::All);
     let mut reads = CapabilityPolicy::deny_all();
@@ -197,17 +203,16 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let host = CachedHost::new(ScopedNativeHost::new(), BatchCache::new()).with_read_policy(reads);
     context.replace_host(Box::new(host));
     let noted = context.diagnostics().len();
-    let bytes =
-        if spec.name == FormatId::Pdf && weavon_cos::Version::from_header(&input_bytes).is_some() {
-            let tokens = &outcome.redacted_tokens;
-            let (bytes, messages) = pdf_in_place(input_bytes, &rule, tokens, scrubs_metadata)?;
-            if let Some(messages) = messages.filter(|_| !json_on_stderr) {
-                note(&messages);
-            }
-            bytes
-        } else {
-            redacted_bytes(&mut doc, &spec, scrubs_metadata, &mut context)?
-        };
+    let bytes = if is_pdf_edit {
+        let tokens = &outcome.redacted_tokens;
+        let (bytes, messages) = pdf_in_place(input_bytes, &rule, tokens, scrubs_metadata)?;
+        if let Some(messages) = messages.filter(|_| !json_on_stderr) {
+            note(&messages);
+        }
+        bytes
+    } else {
+        redacted_bytes(&mut doc, &spec, scrubs_metadata, &mut context)?
+    };
     if !json_on_stderr {
         note_diagnostics_from(&context, noted);
     }
