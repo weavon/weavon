@@ -634,6 +634,7 @@ mod tests {
                     Some("1999"),
                 ),
                 ("origyear={}", "original-date", Some("")),
+                ("origyear={ }", "original-date", Some(" ")),
                 ("origyear={x}", "original-date", Some("x")),
                 ("urldate={}", "accessed", Some("")),
                 ("urldate={x}", "accessed", None),
