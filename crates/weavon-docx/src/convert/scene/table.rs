@@ -1,11 +1,11 @@
 use std::num::NonZeroU32;
 
 use weavon_scene::{
-    Border, BorderStyle, Cell, CellAlign, CellFormat, ColorRef, Fiftieths, Length, Row, Shading,
-    Table, TableFormat, Width,
+    Border, BorderStyle, Cell, CellAlign, CellFormat, ColorRef, Fiftieths, Insets, Length, Row,
+    RowHeight, Shading, SignedLength, Table, TableFormat, Width,
 };
 
-use super::props::{color, length, on, twips};
+use super::props::{color, length, on, signed_length, twips};
 use crate::convert::tables::collect_table_children;
 use crate::ns::DocxNs;
 use crate::xml::ElemRef;
@@ -51,8 +51,12 @@ fn side(local: &str) -> Option<usize> {
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct TableProps {
     borders: Sides,
-    margins: [Option<Length>; 4],
+    margins: Margins,
+    indent: Option<SignedLength>,
 }
+
+/// The margins of `w:tblCellMar` or `w:tcMar`, in the order of [`side`].
+type Margins = [Option<Length>; 4];
 
 impl TableProps {
     pub(super) fn read(ns: &DocxNs, tbl_pr: ElemRef<'_>) -> Self {
@@ -61,23 +65,45 @@ impl TableProps {
             props.borders = sides(ns, borders);
         }
         if let Some(mar) = ns.w_child(tbl_pr, "tblCellMar") {
-            for child in mar.elements().filter(|c| ns.in_w(*c)) {
-                if let Some(slot) = side(child.local()).and_then(|i| props.margins.get_mut(i)) {
-                    *slot = child.attr_w(ns.w_uri, "w").and_then(twips).map(length);
-                }
-            }
+            props.margins = margins(ns, mar);
         }
+        props.indent = ns
+            .w_child(tbl_pr, "tblInd")
+            .filter(|ind| ns.w_attr(*ind, "type").is_none_or(|unit| unit == "dxa"))
+            .and_then(|ind| ns.w_attr(ind, "w").and_then(twips))
+            .map(signed_length);
         props
     }
 
     pub(super) fn over(&mut self, top: &Self) {
         over_sides(&mut self.borders, &top.borders);
-        for (slot, value) in self.margins.iter_mut().zip(top.margins) {
-            if value.is_some() {
-                *slot = value;
-            }
+        over_margins(&mut self.margins, &top.margins);
+        self.indent = top.indent.or(self.indent);
+    }
+}
+
+fn over_margins(margins: &mut Margins, top: &Margins) {
+    for (slot, value) in margins.iter_mut().zip(top) {
+        *slot = value.or(*slot);
+    }
+}
+
+fn margins(ns: &DocxNs, el: ElemRef<'_>) -> Margins {
+    let mut out = Margins::default();
+    for child in el.elements().filter(|c| ns.in_w(*c)) {
+        if let Some(slot) = side(child.local()).and_then(|i| out.get_mut(i)) {
+            *slot = child.attr_w(ns.w_uri, "w").and_then(twips).map(length);
         }
     }
+    out
+}
+
+fn insets(margins: &Margins) -> Insets {
+    let margin = |side: usize| margins[side].unwrap_or(CELL_MARGINS[side]);
+    let mut out = Insets::default();
+    (out.top, out.start) = (margin(TOP), margin(START));
+    (out.bottom, out.end) = (margin(BOTTOM), margin(END));
+    out
 }
 
 /// Reads a `w:tbl` over the properties `props` of its table style. Each side
@@ -115,8 +141,11 @@ pub(super) fn read(
         let r = u32::try_from(r).ok()?;
         let tr_pr = ns.w_child(tr, "trPr");
         let row_prop = |name| tr_pr.and_then(|pr| ns.w_child(pr, name));
+        let is_on = |name| row_prop(name).is_some_and(|el| on(ns, el));
         let mut row = Row::default();
-        row.header = row_prop("tblHeader").is_some_and(|h| on(ns, h));
+        (row.header, row.cant_split, row.hidden) =
+            (is_on("tblHeader"), is_on("cantSplit"), is_on("hidden"));
+        row.height = row_prop("trHeight").map_or(RowHeight::Auto, |el| row_height(ns, el));
         rows.push(row);
         let mut col = number(row_prop("gridBefore")).unwrap_or(0);
         for tc in collect_table_children(tr, ns, "tc") {
@@ -147,6 +176,11 @@ pub(super) fn read(
                 let mut cell = Cell::new(r, col);
                 cell.cols = cols;
                 cell.format = cell_format(ns, tc_pr);
+                cell.format.margins = prop("tcMar").map(|mar| {
+                    let mut sides = props.margins;
+                    over_margins(&mut sides, &margins(ns, mar));
+                    insets(&sides)
+                });
                 direct.push(prop("tcBorders").map_or_else(Sides::default, |b| sides(ns, b)));
                 if let Some(top) = top_cell_by_column.get_mut(col as usize) {
                     *top = Some(cells.len());
@@ -190,13 +224,23 @@ pub(super) fn read(
     (borders.top, borders.start) = (edges[TOP].flatten(), edges[START].flatten());
     (borders.bottom, borders.end) = (edges[BOTTOM].flatten(), edges[END].flatten());
     (borders.inside_h, borders.inside_v) = (edges[INSIDE_H].flatten(), edges[INSIDE_V].flatten());
-    let margin = |side: usize| props.margins[side].unwrap_or(CELL_MARGINS[side]);
-    let margins = &mut format.cell_margins;
-    (margins.top, margins.start) = (margin(TOP), margin(START));
-    (margins.bottom, margins.end) = (margin(BOTTOM), margin(END));
+    format.cell_margins = insets(&props.margins);
+    format.indent = props.indent.unwrap_or_default();
     format.style = style.map(Into::into);
     let table = Table::new(grid, rows, cells, format).ok()?;
     Some((table, owners))
+}
+
+/// Reads a `w:trHeight`. With no rule, the row is at least that high.
+fn row_height(ns: &DocxNs, el: ElemRef<'_>) -> RowHeight {
+    let Some(length) = ns.w_attr_val(el).and_then(twips).map(length) else {
+        return RowHeight::Auto;
+    };
+    match ns.w_attr(el, "hRule") {
+        Some("auto") => RowHeight::Auto,
+        Some("exact") => RowHeight::Exact { length },
+        _ => RowHeight::AtLeast { length },
+    }
 }
 
 fn cell_format(ns: &DocxNs, tc_pr: Option<ElemRef<'_>>) -> CellFormat {

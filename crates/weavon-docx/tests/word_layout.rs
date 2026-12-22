@@ -9,8 +9,8 @@ use weavon_ast::{Block, Inline, Pandoc};
 use weavon_core::{CompatMode, Context, Reader, ReaderOptions};
 use weavon_scene::{
     Attach, BreakKind, Content, DrawingContent, DrawingPlacement, FieldKind, HAlign, HPos, HRef,
-    HeaderSet, Insets, Length, ParaFormat, ParaId, PtabAlign, RowHeight, RunFormat, RunKind,
-    SceneDoc, SectionKind, SignedLength, Space, StoryId, TabAlign, TabLeader, Table, VPos, VRef,
+    Insets, Length, ParaFormat, ParaId, PtabAlign, RowHeight, RunFormat, RunKind, SceneDoc,
+    SectionKind, SignedLength, Space, StoryId, TabAlign, TabLeader, Table, VPos, VRef, WordSection,
 };
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -215,10 +215,10 @@ fn story_text(scene: &SceneDoc, story: StoryId) -> String {
         .collect()
 }
 
-fn first_headers(scene: &SceneDoc) -> HeaderSet {
+fn first_section(scene: &SceneDoc) -> TestResult<&WordSection> {
     match &scene.sections()[0].kind {
-        SectionKind::Word { section } => section.headers,
-        other => panic!("not a Word section: {other:?}"),
+        SectionKind::Word { section } => Ok(section),
+        other => Err(format!("not a Word section: {other:?}").into()),
     }
 }
 
@@ -376,7 +376,7 @@ fn letterhead() -> Docx {
             anchor("", &format!("<a:graphic><a:graphicData><wps:wsp><wps:txbx>{}</wps:txbx></wps:wsp></a:graphicData></a:graphic>", text_box("Confidential"))),
             text_box("Confidential"),
         ),
-        format!(r#"<w:p><w:r><w:pict><v:shape style="width:72pt;height:0.5in"><v:imagedata r:id="rId1"/></v:shape></w:pict></w:r></w:p>"#),
+        r#"<w:p><w:r><w:pict><v:shape style="width:72pt;height:0.5in"><v:imagedata r:id="rId1"/></v:shape></w:pict></w:r></w:p>"#.to_owned(),
     ];
     let mut docx = Docx::body(
         r#"<w:p><w:r><w:t>Body</w:t></w:r></w:p><w:sectPr><w:headerReference w:type="default" r:id="rId10"/><w:footerReference w:type="default" r:id="rId11"/></w:sectPr>"#,
@@ -393,7 +393,7 @@ fn a_header_keeps_its_tables_pictures_and_text_boxes() -> TestResult {
     let logo = context.media.get("media/logo.png").ok_or("no logo")?;
     assert_eq!(logo.contents, PNG);
     let scene = context.scene.ok_or("no scene")?;
-    let header = first_headers(&scene).default.ok_or("no header")?;
+    let header = first_section(&scene)?.headers.default.ok_or("no header")?;
     assert_eq!(
         story_text(&scene, header),
         "{Acme;#;};Logo[media/logo.png];;[Confidential;];[media/logo.png];"
@@ -424,10 +424,7 @@ fn a_header_keeps_its_tables_pictures_and_text_boxes() -> TestResult {
 #[test]
 fn a_footer_keeps_its_positional_tabs() -> TestResult {
     let scene = letterhead().scene()?;
-    let SectionKind::Word { section } = &scene.sections()[0].kind else {
-        return Err("not a Word section".into());
-    };
-    let footer = section.footers.default.ok_or("no footer")?;
+    let footer = first_section(&scene)?.footers.default.ok_or("no footer")?;
     assert_eq!(story_text(&scene, footer), "Printed=Draft>#1;");
     Ok(())
 }
