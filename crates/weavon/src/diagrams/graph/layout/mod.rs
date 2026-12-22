@@ -48,10 +48,11 @@ pub(super) fn group_title_extent(title: &str) -> f64 {
     }
 }
 
-/// One item of a rank: a node or a virtual point of an edge.
+/// One item of a rank: a node, a virtual point of an edge, or an empty item
+/// that holds a rank open for a group.
 #[derive(Debug, Clone, Copy)]
 struct Item {
-    /// The node, or `None` for a virtual point.
+    /// The node, or `None` for another item.
     node: Option<usize>,
     /// The size along the rank and across the rank.
     along: f64,
@@ -103,7 +104,7 @@ pub(crate) struct BoxLayout {
     pub(crate) bounds: Rect,
 }
 
-/// Runs the 5-step layered layout over pre-measured node boxes, edges, and
+/// Runs the layered layout over pre-measured node boxes, edges, and
 /// groups. Shared by flowcharts, DOT, D2, ER, Class, and State diagrams.
 pub(crate) fn compute_layout(
     direction: Direction,

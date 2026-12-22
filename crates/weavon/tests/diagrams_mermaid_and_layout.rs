@@ -405,7 +405,6 @@ struct Case {
     crossings: usize,
 }
 
-/// The crossings of the ten graphs in the layout that tried one start order.
 const CROSSINGS_BEFORE: usize = 9;
 
 const CASES: &[Case] = &[
@@ -586,6 +585,49 @@ fn diagrams_mermaid_and_layout_draws_one_mark_for_each_value() {
     let commits = "gitGraph\n  commit\n  branch b\n  commit\n  commit\n";
     let git = draw("git-marks", "mermaid", commits);
     assert_eq!((count(&git, "ellipse"), count(&git, "path")), (3, 2));
+}
+
+#[test]
+fn diagrams_mermaid_and_layout_git_lanes_have_the_order_of_the_source() {
+    let source =
+        "gitGraph\n  commit\n  branch late order: 2\n  branch early order: 1\n  branch plain\n";
+    let lanes = |source: &str| {
+        let svg = draw("git-lanes", "mermaid", source);
+        let mut names: Vec<_> = checks::texts(&svg)
+            .into_iter()
+            .filter(|text| ["main", "late", "early", "plain"].contains(&text.content.as_str()))
+            .collect();
+        names.sort_by(|a, b| a.top.total_cmp(&b.top));
+        names
+            .into_iter()
+            .map(|text| text.content)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(lanes(source), ["main", "plain", "early", "late"]);
+    let config = "---\nconfig:\n  gitGraph:\n    mainBranchOrder: 3\n---\n";
+    let moved = lanes(&format!("{config}{source}"));
+    assert_eq!(moved, ["plain", "early", "late", "main"]);
+}
+
+#[test]
+fn diagrams_mermaid_and_layout_a_cherry_pick_line_leaves_the_source_lane() {
+    let source = "gitGraph\n  commit\n  branch release\n  commit\n  checkout main\n  commit id: \"fix\"\n  commit\n  commit\n  checkout release\n  cherry-pick id: \"fix\"\n";
+    let svg = draw("git-cherry-pick", "mermaid", source);
+    let line = svg
+        .lines()
+        .find(|line| line.starts_with("<path") && line.contains("stroke-dasharray"))
+        .expect("the line of the cherry-pick");
+    let numbers: Vec<f64> = checks::attribute(line, "d")
+        .expect("the path data")
+        .split(|c: char| c == ' ' || c.is_ascii_alphabetic())
+        .filter_map(|part| part.parse().ok())
+        .collect();
+    let in_source_lane = numbers
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .filter(|at| at[1] == numbers[1]);
+    assert_eq!(in_source_lane.count(), 1, "{line}");
 }
 
 #[test]

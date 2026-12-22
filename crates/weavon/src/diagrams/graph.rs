@@ -361,7 +361,6 @@ pub(crate) fn render(
     }
 }
 
-/// The place of a node in the drawing.
 #[derive(Clone, Copy)]
 pub(crate) struct NodeBox {
     pub(crate) index: usize,
@@ -505,7 +504,6 @@ pub(crate) fn render_with(
     Ok(svg)
 }
 
-/// The title of a group box.
 struct GroupTitle {
     text: String,
     area: layout::Rect,

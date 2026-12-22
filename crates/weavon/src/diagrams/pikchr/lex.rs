@@ -14,7 +14,6 @@ use crate::diagrams::error::ParseError;
 
 /// The largest number of tokens that the expansion reads or writes.
 const MAX_TOKENS: usize = 1 << 17;
-/// The largest number of macro calls inside each other.
 const MAX_MACRO_DEPTH: usize = 16;
 
 pub(super) type Parsed<T> = Result<T, ParseError>;

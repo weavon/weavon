@@ -449,7 +449,6 @@ impl Object {
         self.radius.clamp(0.0, (self.height / 4.0).max(0.0))
     }
 
-    /// The center of the texts.
     pub(super) fn text_anchor(&self) -> Point {
         let down = if self.class == Class::Cylinder {
             0.75 * self.rim()

@@ -8,7 +8,6 @@ use crate::diagrams::graph::draw_cylinder;
 use crate::diagrams::svg::{Anchor, Paint, Svg, TextPaint, num, push_command, push_polyline};
 use crate::diagrams::theme::Theme;
 
-/// The settings that apply to the full drawing.
 struct Canvas {
     svg: Svg,
     metrics: Metrics,
@@ -92,12 +91,11 @@ impl Canvas {
             },
             stroke,
             width,
-            // A dash of zero pixels gives an endless pattern in some viewers.
+            // A viewer does not show a dot of zero pixels.
             dashes: dashes.map(|dashes| dashes.map(|dash| num(dash.max(0.5))).join(" ")),
         }
     }
 
-    /// Draws a block object.
     fn block(&mut self, object: &Object, ink: &Ink) {
         let pixels = self.metrics.pixels;
         let (width, height) = (object.width * pixels, object.height * pixels);
@@ -150,8 +148,8 @@ impl Canvas {
                 push_polyline(&mut crease, &[corner[0], inner, corner[1]], 0.0);
                 svg.raw_path(&crease, "none", paint, (left, top, width, height));
             }
-            // A text object has no outline.
-            _ => {}
+            Class::Text | Class::Block | Class::Place => {}
+            Class::Arc | Class::Arrow | Class::Line | Class::Move | Class::Spline => {}
         }
     }
 
@@ -211,8 +209,6 @@ impl Canvas {
         self.heads(&heads, ink);
     }
 
-    /// Draws an arc. The SVG command always turns clockwise on the screen,
-    /// so an arc in the other direction starts at its end.
     fn arc(&mut self, object: &Object, ink: &Ink, paint: Paint<'_>) {
         let [from, to] = object.path[..] else {
             return;
@@ -224,7 +220,7 @@ impl Canvas {
         let (radius, center) = (radius * pixels, self.point(center));
         let turn = if object.clockwise { 1.0 } else { -1.0 };
         let (mut from, mut to) = (self.point(from), self.point(to));
-        // The point that is `length` pixels before `at` on the circle.
+        // The point that is `length` pixels clockwise from `at`.
         let along = |at: Point, length: f64| {
             let (sin, cos) = (length / radius).sin_cos();
             let (x, y) = sub(at, center);
@@ -240,14 +236,9 @@ impl Canvas {
             heads.push(self.arrowhead(along(from, turn * length), &mut from.clone()));
             from = along(from, turn * length / 2.0);
         }
-        let ends = if object.clockwise {
-            (from, to)
-        } else {
-            (to, from)
-        };
         let mut data = String::new();
-        push_command(&mut data, 'M', &[ends.0]);
-        push_arc(&mut data, radius, false, ends.1);
+        push_command(&mut data, 'M', &[from]);
+        push_arc(&mut data, radius, (false, object.clockwise), to);
         let (width, height) = (object.width * pixels, object.height * pixels);
         let (x, y) = self.point(object.center);
         let area = (x - width / 2.0, y - height / 2.0, width, height);

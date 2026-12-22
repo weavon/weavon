@@ -19,7 +19,6 @@ struct Slice {
     value: f64,
 }
 
-/// Draws a `pie` chart.
 pub(super) fn render_pie(chart: &Chart<'_>) -> crate::StrResult<String> {
     let mut statements = chart.statements()?;
     let mut show_data = false;
@@ -94,7 +93,7 @@ fn draw(
             let mut data = String::new();
             push_command(&mut data, 'M', &[(0.0, 0.0)]);
             push_command(&mut data, 'L', &[point(start, RADIUS)]);
-            push_arc(&mut data, RADIUS, part > 0.5, point(end, RADIUS));
+            push_arc(&mut data, RADIUS, (part > 0.5, true), point(end, RADIUS));
             data.push_str(" Z");
             svg.raw_path(&data, fill, border, bounds);
         }

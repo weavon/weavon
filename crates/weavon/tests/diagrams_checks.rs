@@ -23,7 +23,6 @@ pub(crate) struct Text {
 }
 
 impl Text {
-    /// Whether two texts cover each other.
     pub(crate) fn overlaps(&self, other: &Text) -> bool {
         self.left < other.right - 1.0
             && other.left < self.right - 1.0
@@ -59,12 +58,12 @@ pub(crate) fn draw(name: &str, kind: &str, source: &str) -> String {
         .unwrap_or_else(|error| panic!("{name}: {error}"));
     check_svg(name, &svg);
     if let Ok(folder) = std::env::var("WEAVON_DIAGRAM_OUT") {
-        std::fs::write(format!("{folder}/{name}.svg"), &svg).expect("write the SVG");
+        std::fs::write(format!("{folder}/{}.svg", name.replace('/', "-")), &svg)
+            .expect("write the SVG");
     }
     svg
 }
 
-/// The value of an attribute of a tag.
 pub(crate) fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
     let start = tag.find(&format!(" {name}=\""))? + name.len() + 3;
     tag[start..].split('"').next()
@@ -194,7 +193,6 @@ pub(crate) fn texts(svg: &str) -> Vec<Text> {
     out
 }
 
-/// Checks that no two texts cover each other.
 pub(crate) fn assert_texts_apart(name: &str, svg: &str) {
     let texts = texts(svg);
     for (index, a) in texts.iter().enumerate() {
@@ -204,7 +202,6 @@ pub(crate) fn assert_texts_apart(name: &str, svg: &str) {
     }
 }
 
-/// Checks that each word is in a text of the drawing.
 pub(crate) fn assert_has_texts(name: &str, svg: &str, words: &[&str]) {
     let all = texts(svg);
     for word in words {

@@ -24,7 +24,6 @@ use lex::{Parsed, Tok, Token};
 use shape::{Class, Direction, Metrics, Object, Point, add, sub};
 use value::{DEFAULT_INK, Value};
 
-/// The largest number of blocks inside each other.
 const MAX_BLOCK_DEPTH: usize = 16;
 /// The largest number of points in all paths.
 const MAX_POINTS: usize = 1 << 16;
@@ -83,7 +82,6 @@ const CHAR_HEIGHT: f64 = 0.14;
 /// The default of the variable `charwid`.
 const CHAR_WIDTH: f64 = 0.08;
 
-/// Draws a Pikchr source.
 pub(super) fn render_pikchr(
     source: &str,
     limits: Limits,
@@ -465,7 +463,6 @@ impl Parser<'_> {
         Ok(block)
     }
 
-    /// The box around some objects.
     fn bounds(&self, objects: &[usize]) -> (Point, Point) {
         let mut bounds: Option<(Point, Point)> = None;
         for &index in objects {

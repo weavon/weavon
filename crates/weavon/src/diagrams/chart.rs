@@ -7,11 +7,9 @@ use super::source::{MermaidSource, strip_comment};
 use super::svg::{Anchor, FONT_SIZE, LINE_HEIGHT, Paint, Svg, label_lines, push_num, text_width};
 use super::theme::Theme;
 
-/// The largest size of a number in a chart.
 const MAX_NUMBER: f64 = 1e12;
 /// The size of the color box of a legend entry.
 const SWATCH: f64 = 12.0;
-/// The space between two legend entries.
 pub(super) const LEGEND_ROW: f64 = 22.0;
 
 /// The fill colors of the series, in the order of their use. The order keeps
@@ -49,7 +47,6 @@ impl<'a> Chart<'a> {
         Svg::new(self.ids, self.theme)
     }
 
-    /// Reads the statements of the source.
     pub(super) fn statements(&self) -> crate::StrResult<Statements<'a>> {
         let head = strip_comment(self.source.header).trim();
         let mut out = Statements {
@@ -139,7 +136,6 @@ pub(super) fn value_text(value: f64) -> String {
     (rounded + 0.0).to_string()
 }
 
-/// The fill color of a series.
 pub(super) fn series_color(theme: &Theme, index: usize) -> &'static str {
     let colors = if luminance(theme.background) < 0.4 {
         &SERIES_DARK
@@ -249,7 +245,6 @@ pub(super) fn ticks(low: f64, high: f64, step: f64) -> Vec<f64> {
         .collect()
 }
 
-/// The paint of a shape without a border.
 pub(super) const NO_BORDER: Paint<'static> = Paint {
     stroke: Some("none"),
     stroke_width: None,
@@ -282,13 +277,20 @@ pub(super) fn draw_legend<'a>(
     }
 }
 
-/// Adds the arc of a circle to path data.
-pub(super) fn push_arc(out: &mut String, radius: f64, large: bool, end: (f64, f64)) {
+/// Adds the arc of a circle to path data. `clockwise` is the direction on
+/// the screen.
+pub(super) fn push_arc(
+    out: &mut String,
+    radius: f64,
+    (large, clockwise): (bool, bool),
+    end: (f64, f64),
+) {
     out.push_str(" A");
     push_num(out, radius);
     out.push(' ');
     push_num(out, radius);
-    out.push_str(if large { " 0 1 1 " } else { " 0 0 1 " });
+    out.push_str(if large { " 0 1" } else { " 0 0" });
+    out.push_str(if clockwise { " 1 " } else { " 0 " });
     push_num(out, end.0);
     out.push(' ');
     push_num(out, end.1);

@@ -198,8 +198,7 @@ impl<'a> Bounds<'a> {
         }
     }
 
-    /// Packs the items at the start of their ranks. Each limit only moves
-    /// an item toward the end, so the loop reaches a place for each item.
+    /// Packs the items at the start of their ranks.
     pub(super) fn start(&mut self, orders: &[Vec<usize>], along: &mut [Vec<f64>], budget: &Budget) {
         self.orders = orders.to_vec();
         self.runs = orders
@@ -458,7 +457,6 @@ impl<'a> Bounds<'a> {
         items.chain(groups).fold(f64::INFINITY, f64::min)
     }
 
-    /// Moves each group box along the ranks.
     pub(super) fn shift(&mut self, by: f64) {
         for reach in self.reach.iter_mut().flatten() {
             reach[0] += by;

@@ -9,8 +9,9 @@ mod text;
 use crate::util::{cat3, push_parts, push_u64};
 use weavon_ast::slicing::SliceExt as _;
 
-use text::BOLD_WIDTH_SCALE;
-pub(crate) use text::{bold_text_width, label_lines, label_size, mono_text_width, text_width};
+pub(crate) use text::{
+    BOLD_WIDTH_SCALE, bold_text_width, label_lines, label_size, mono_text_width, text_width,
+};
 
 use super::theme::Theme;
 
@@ -684,11 +685,7 @@ impl Svg {
                 }
             }
         }
-        let first = if size.1 == LINE_HEIGHT {
-            y
-        } else {
-            y - height / 2.0 + LINE_HEIGHT * scale / 2.0
-        };
+        let first = y - (height - LINE_HEIGHT * scale) / 2.0;
         let anchor = match anchor {
             Anchor::Start => "start",
             Anchor::Middle => "middle",

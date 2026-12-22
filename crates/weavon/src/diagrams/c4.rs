@@ -4,7 +4,7 @@
 use super::chart::{Chart, plain_text, split_list, text_size, wrap};
 use super::graph::{Direction, Edge, Endpoint, Graph, NodeBox, render_with};
 use super::style::{Property, Style};
-use super::svg::{Anchor, Marker, Paint, Stroke, Svg, TextPaint, push_command};
+use super::svg::{Anchor, BOLD_WIDTH_SCALE, Marker, Paint, Stroke, Svg, TextPaint, push_command};
 
 const TEXT_WIDTH: f64 = 190.0;
 const PAD: f64 = 16.0;
@@ -57,7 +57,6 @@ impl Arguments<'_> {
     }
 }
 
-/// Draws a C4 diagram.
 pub(super) fn render_c4(chart: &Chart<'_>) -> crate::StrResult<String> {
     let statements = chart.statements()?;
     let mut graph = Graph::new(chart.limits);
@@ -184,7 +183,6 @@ fn boundary(name: &str) -> Option<(&'static str, bool)> {
     })
 }
 
-/// How a relationship is drawn.
 struct Relation {
     /// The number of arguments before the two ends.
     skip: usize,
@@ -299,7 +297,11 @@ fn element(name: &str, arguments: &Arguments<'_>) -> crate::StrResult<Option<Ele
         form: if kind == "Person" { Form::Person } else { form },
         kind,
         colors: if external { external_colors } else { colors },
-        name: wrap(&arguments.text("label", 1)?, TEXT_WIDTH / 1.06, NAME_FONT),
+        name: wrap(
+            &arguments.text("label", 1)?,
+            TEXT_WIDTH / BOLD_WIDTH_SCALE,
+            NAME_FONT,
+        ),
         role: wrap(&role, TEXT_WIDTH, SMALL_FONT),
         description,
         style: Style::EMPTY,
@@ -320,12 +322,14 @@ fn element_style(arguments: &Arguments<'_>) -> Style {
     Style::parse(&css)
 }
 
-/// The size of the text of an element and the space around it.
 fn measure(element: &Element) -> (f64, f64) {
     let name = text_size(&element.name, NAME_FONT);
     let role = text_size(&element.role, SMALL_FONT);
     let description = text_size(&element.description, TEXT_FONT);
-    let width = (name.0 * 1.06).max(role.0).max(description.0).max(110.0);
+    let width = (name.0 * BOLD_WIDTH_SCALE)
+        .max(role.0)
+        .max(description.0)
+        .max(110.0);
     let mut height = name.1 + role.1 + 2.0 * PAD;
     if !element.description.is_empty() {
         height += description.1 + 8.0;

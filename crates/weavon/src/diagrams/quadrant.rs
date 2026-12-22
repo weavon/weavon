@@ -30,7 +30,6 @@ impl Point {
 
 type Rect = (f64, f64, f64, f64);
 
-/// Draws a `quadrantChart` diagram.
 pub(super) fn render_quadrant(chart: &Chart<'_>) -> crate::StrResult<String> {
     let statements = chart.statements()?;
     let mut x_axis = (String::new(), String::new());
@@ -206,7 +205,6 @@ fn point(text: &str, line: usize) -> crate::StrResult<Point> {
     })
 }
 
-/// The `radius` setting of a point style.
 fn radius(style: &str) -> Option<f64> {
     style.split(',').find_map(|setting| {
         let (name, value) = setting.split_once(':')?;
@@ -234,8 +232,8 @@ fn point_style(style: &str) -> Style {
     Style::parse(&css)
 }
 
-/// The box of the label of a point, at a side of the point where it covers
-/// no point and no other label.
+/// The box of the label of a point, at the side where it covers
+/// the fewest other labels and points.
 fn label_place(point: &Point, taken: &[Rect]) -> Rect {
     let width = text_width(&point.label) * POINT_FONT / 14.0;
     let (x, y) = point.at;
@@ -251,13 +249,12 @@ fn label_place(point: &Point, taken: &[Rect]) -> Rect {
         place(x - gap - width, y + 13.0),
         place(x - gap - width, y - 13.0),
     ];
-    let free = |rect: &&Rect| {
-        rect.0 >= 0.0
-            && rect.2 <= SIDE
-            && rect.3 <= SIDE
-            && !taken
-                .iter()
-                .any(|t| rect.0 < t.2 && t.0 < rect.2 && rect.1 < t.3 && t.1 < rect.3)
+    let covered = |rect: &Rect| {
+        let outside = rect.0 < 0.0 || rect.2 > SIDE || rect.3 > SIDE;
+        let others = taken
+            .iter()
+            .filter(|t| rect.0 < t.2 && t.0 < rect.2 && rect.1 < t.3 && t.1 < rect.3);
+        others.count() + usize::from(outside)
     };
-    *choices.iter().find(free).unwrap_or(&choices[2])
+    choices.into_iter().min_by_key(covered).unwrap_or_default()
 }

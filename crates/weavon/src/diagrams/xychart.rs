@@ -41,7 +41,6 @@ struct AxisSpec {
     scale: Scale,
 }
 
-/// Draws an `xychart` diagram.
 pub(super) fn render_xychart(chart: &Chart<'_>) -> crate::StrResult<String> {
     let statements = chart.statements()?;
     let mut x_axis = AxisSpec::default();

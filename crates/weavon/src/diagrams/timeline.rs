@@ -18,7 +18,6 @@ struct Period {
     section: Option<usize>,
 }
 
-/// Draws a `timeline` diagram.
 pub(super) fn render_timeline(chart: &Chart<'_>) -> crate::StrResult<String> {
     let statements = chart.statements()?;
     let mut sections: Vec<String> = Vec::new();

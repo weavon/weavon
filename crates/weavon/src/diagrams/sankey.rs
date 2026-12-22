@@ -47,7 +47,6 @@ struct Link {
     value: f64,
 }
 
-/// Draws a `sankey` diagram.
 pub(super) fn render_sankey(chart: &Chart<'_>) -> crate::StrResult<String> {
     let (mut nodes, links) = parse(chart)?;
     if links.is_empty() {

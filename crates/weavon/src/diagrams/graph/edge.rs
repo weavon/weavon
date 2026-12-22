@@ -34,7 +34,7 @@ fn self_loop(center: Point, (width, height): Point, shape: Shape, number: usize)
     vec![(start, top), (right, top), (right, bottom), (start, bottom)]
 }
 
-/// Draws an edge label centered at `(x, y)` inside a rounded white pill.
+/// Draws an edge label centered at `(x, y)`.
 pub(crate) fn draw_edge_label(svg: &mut Svg, x: f64, y: f64, label: &str) {
     let theme = svg.theme();
     let lines = label_lines(label);
@@ -61,7 +61,6 @@ pub(crate) struct End {
 }
 
 impl BoxLayout {
-    /// The end of an edge at a node box.
     pub(crate) fn node_end(&self, index: usize, sizes: &[Point], shape: Shape) -> Option<End> {
         Some(End {
             center: *self.node_center.get(index)?,
@@ -71,7 +70,6 @@ impl BoxLayout {
         })
     }
 
-    /// The end of an edge at a group box.
     pub(crate) fn group_end(&self, group: usize) -> Option<End> {
         let (x0, y0, x1, y1) = self.group_boxes.get(group).copied().flatten()?;
         Some(End {
@@ -334,8 +332,7 @@ const LABEL_ACROSS_STEPS: i32 = 8;
 /// boxes overlap and no label box covers a box in `obstacles` (the nodes).
 ///
 /// A label first slides along its edge, then moves across it, so it stays as
-/// close to the middle of the edge as the other boxes allow. Labels are
-/// placed in order, so the result is deterministic.
+/// close to the middle of the edge as the other boxes allow.
 pub(crate) fn place_edge_labels(
     labels: Vec<EdgeLabel>,
     obstacles: &[Rect],
@@ -362,7 +359,6 @@ pub(crate) fn place_edge_labels(
     placed
 }
 
-/// Whether two boxes overlap.
 fn boxes_overlap(a: &Rect, b: &Rect) -> bool {
     a.2.min(b.2) > a.0.max(b.0) && a.3.min(b.3) > a.1.max(b.1)
 }

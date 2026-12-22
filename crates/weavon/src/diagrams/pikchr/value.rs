@@ -7,7 +7,6 @@ use super::Parser;
 use super::lex::{Parsed, Tok};
 use super::shape::{Class, Edge, Object, Point, add, between, heading, sub};
 
-/// The largest number of values inside each other.
 const MAX_VALUE_DEPTH: usize = 64;
 
 /// The color of a text or a border when the source sets no color.
@@ -27,7 +26,6 @@ pub(super) enum Value {
     Position(Point),
 }
 
-/// The number of a color name.
 fn color_number(name: &str) -> Option<f64> {
     let name = name.to_ascii_lowercase();
     if name == "none" || name == "off" {

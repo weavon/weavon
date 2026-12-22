@@ -51,7 +51,6 @@ struct Settings {
     order: Option<f64>,
 }
 
-/// Draws a `gitGraph` diagram.
 pub(super) fn render_git_graph(chart: &Chart<'_>) -> crate::StrResult<String> {
     let statements = chart.statements()?;
     let word = statements.head.trim_end_matches(':').trim();
@@ -74,7 +73,11 @@ fn parse(chart: &Chart<'_>, statements: &Statements<'_>) -> crate::StrResult<His
     let mut history = History {
         branches: vec![Branch {
             name: main.to_owned(),
-            order: Some(0.0),
+            order: chart
+                .source
+                .config
+                .text("gitGraph.mainBranchOrder")
+                .and_then(super::chart::number),
             head: None,
         }],
         commits: Vec::new(),
@@ -190,12 +193,12 @@ impl History {
     /// branches without one, as in Mermaid, and the main branch is first.
     fn lanes(&self) -> Vec<usize> {
         let mut order: Vec<usize> = (0..self.branches.len()).collect();
-        let key = |index: usize| match self.branches[index].order {
-            Some(order) => order,
-            None => index as f64 / 1e6,
-        };
+        let key = |index: usize| self.branches[index].order;
         weavon_ast::SortCold::sort_cold_by(order.as_mut_slice(), |&a, &b| {
-            key(a).total_cmp(&key(b)).then(a.cmp(&b))
+            let (first, second) = (key(a), key(b));
+            let orders = first.unwrap_or(0.0).total_cmp(&second.unwrap_or(0.0));
+            let marks = first.is_some().cmp(&second.is_some());
+            marks.then(orders).then(a.cmp(&b))
         });
         let mut lanes = vec![0; order.len()];
         for (lane, branch) in order.into_iter().enumerate() {
@@ -256,7 +259,6 @@ fn settings(mut rest: &str, line: usize) -> crate::StrResult<Settings> {
     }
 }
 
-/// The places of the commits and of the lanes.
 struct Frame {
     horizontal: bool,
     /// The place of each commit along the lanes.
@@ -267,11 +269,28 @@ struct Frame {
 
 impl Frame {
     fn point(&self, along: f64, branch: usize) -> (f64, f64) {
+        self.place(along, self.across[branch])
+    }
+
+    fn place(&self, along: f64, across: f64) -> (f64, f64) {
         if self.horizontal {
-            (along, self.across[branch])
+            (along, across)
         } else {
-            (self.across[branch], along)
+            (across, along)
         }
+    }
+
+    /// The middle between the lane of `branch` and the next lane in the
+    /// direction of `other`.
+    fn beside(&self, branch: usize, other: usize) -> f64 {
+        let (at, end) = (self.across[branch], self.across[other]);
+        let next = self
+            .across
+            .iter()
+            .copied()
+            .filter(|&lane| (lane - at) * (end - at) > 0.0)
+            .min_by(|a, b| (a - at).abs().total_cmp(&(b - at).abs()));
+        f64::midpoint(at, next.unwrap_or(end))
     }
 }
 
@@ -298,7 +317,6 @@ fn draw(
         })
         .collect();
     let lanes = history.lanes();
-    // The space that the texts of a commit take beside its dot.
     let text_width = |index: usize| {
         let tags = history.commits[index].tags.iter();
         tags.map(|tag| text_size(std::slice::from_ref(tag), FONT).0 + 20.0)
@@ -408,8 +426,6 @@ fn draw_branch_name(
     svg.text_styled(x, y, &branch.name, Anchor::Middle, 12.0, ink, true, false);
 }
 
-/// Draws the lines between the commits. A line changes its lane beside a
-/// commit, so it goes through no other commit.
 fn draw_edges(
     chart: &Chart<'_>,
     history: &History,
@@ -428,7 +444,14 @@ fn draw_edges(
             let source = &history.commits[from];
             let start = frame.point(frame.along[from], source.branch);
             let mut points = vec![start];
-            if source.branch != commit.branch {
+            let later = history.commits.get(from + 1..index).unwrap_or_default();
+            if second && later.iter().any(|other| other.branch == source.branch) {
+                // The lane of the source has other commits, so the line goes
+                // beside the lane of the target.
+                let side = frame.beside(commit.branch, source.branch);
+                points.push(frame.place(frame.along[from], side));
+                points.push(frame.place(at, side));
+            } else if source.branch != commit.branch {
                 points.push(if second {
                     frame.point(at, source.branch)
                 } else {

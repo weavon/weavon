@@ -9,7 +9,6 @@ use super::shape::{
 
 /// The largest number of texts of one object.
 const MAX_TEXTS: usize = 5;
-/// The largest thickness of a line.
 const MAX_THICKNESS: f64 = 10.0;
 /// The number of points that give the box of an arc.
 const ARC_POINTS: u32 = 16;
@@ -32,7 +31,6 @@ pub(super) struct Path {
     /// Whether the last clause is a direction, so the next direction belongs
     /// to the same segment.
     open: bool,
-    /// The direction of the last step.
     direction: Option<Direction>,
     chop: bool,
 }
@@ -302,7 +300,7 @@ impl Parser<'_> {
         }
     }
 
-    /// The lowest layer of an object and its children.
+    /// The lowest layer of the children, or the own layer without children.
     fn layer(&self, index: usize) -> i64 {
         let object = &self.objects[index];
         let children = object.children.iter().map(|&child| self.layer(child));

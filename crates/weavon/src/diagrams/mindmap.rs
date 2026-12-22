@@ -3,14 +3,13 @@
 use super::chart::{Chart, after_word, text_size, wrap};
 use super::graph::check_label;
 use super::source::strip_comment;
-use super::svg::{Anchor, Paint, Svg, TextPaint, push_command};
+use super::svg::{Anchor, BOLD_WIDTH_SCALE, Paint, Svg, TextPaint, push_command};
 
 /// The space between two levels.
 const LEVEL_GAP: f64 = 56.0;
 /// The space between two branches.
 const BRANCH_GAP: f64 = 14.0;
 const TEXT_WIDTH: f64 = 180.0;
-/// The largest nesting depth.
 const MAX_DEPTH: usize = 64;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -173,7 +172,11 @@ fn font(depth: usize) -> f64 {
 fn outline(lines: &[String], shape: Shape, depth: usize) -> (f64, f64) {
     let (width, height) = text_size(lines, font(depth));
     // The text of the first two levels is bold.
-    let width = if depth < 2 { width * 1.06 } else { width };
+    let width = if depth < 2 {
+        width * BOLD_WIDTH_SCALE
+    } else {
+        width
+    };
     let (width, height) = (width + 24.0, height + 14.0);
     match shape {
         Shape::Circle => {
