@@ -1054,21 +1054,28 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A read of this size takes longer than two swaps.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     const RACE_BYTES: usize = 1 << 20;
 
-    /// Reads `path` 2,000 times while a second thread runs `swap`. Returns
-    /// the number of good reads and of reads of a file outside the root.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    fn race<H: Host>(host: &mut PolicyHost<H>, path: &Path, swap: impl Fn() + Sync) -> [usize; 2] {
+    #[derive(Debug, Default)]
+    struct Reads {
+        inside: usize,
+        outside: usize,
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn read_during_swaps<H: Host>(
+        host: &mut PolicyHost<H>,
+        path: &Path,
+        swap: impl Fn() + Sync,
+    ) -> Reads {
         use std::sync::atomic::{AtomicBool, Ordering};
         let path = text(path);
         let is_done = AtomicBool::new(false);
-        let mut counts = [0, 0];
+        let mut reads = Reads::default();
         std::thread::scope(|scope| {
             scope.spawn(|| {
-                // Different pauses let the swaps hit each step of a read.
                 let pause = |nanos| {
                     let start = std::time::Instant::now();
                     while start.elapsed().as_nanos() < nanos {
@@ -1099,12 +1106,15 @@ mod tests {
                 };
                 if let Ok(bytes) = bytes {
                     assert_eq!(bytes.len(), RACE_BYTES);
-                    counts[usize::from(bytes[0] == b'o')] += 1;
+                    match bytes[0] {
+                        b'i' => reads.inside += 1,
+                        _ => reads.outside += 1,
+                    }
                 }
             }
             is_done.store(true, Ordering::Relaxed);
         });
-        counts
+        reads
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -1130,19 +1140,26 @@ mod tests {
         let policy = || CapabilityPolicy::deny_all().allow_read_root(text(&root));
         let mut native = PolicyHost::new(NativeHost, policy());
         let mut scoped = PolicyHost::new(ScopedNativeHost::default(), policy());
+        let in_folder = folder.join("a.md");
+        let one_file = CapabilityPolicy::deny_all().allow_read_file(text(&in_folder));
+        let mut one_file = PolicyHost::new(NativeHost, one_file);
         let results = [
-            race(&mut native, &file, swap_file),
-            race(&mut native, &folder.join("a.md"), swap_folder),
-            race(&mut scoped, &file, swap_file),
-            race(&mut scoped, &folder.join("a.md"), swap_folder),
+            read_during_swaps(&mut native, &file, swap_file),
+            read_during_swaps(&mut native, &in_folder, swap_folder),
+            read_during_swaps(&mut scoped, &file, swap_file),
+            read_during_swaps(&mut scoped, &in_folder, swap_folder),
+            read_during_swaps(&mut one_file, &in_folder, swap_folder),
         ];
-        println!("[inside, outside] of 2000 reads: {results:?}");
-        assert!(results.iter().all(|counts| counts[0] > 0), "{results:?}");
-        assert!(results.iter().all(|counts| counts[1] == 0), "{results:?}");
+        println!("2000 reads each: {results:?}");
+        assert!(results.iter().all(|reads| reads.inside > 0), "{results:?}");
+        assert!(
+            results.iter().all(|reads| reads.outside == 0),
+            "{results:?}"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    #[cfg(unix)]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn a_read_passes_a_folder_that_only_permits_a_search() {
         use std::os::unix::fs::PermissionsExt;
