@@ -1,0 +1,14 @@
+\input setup.inc
+% TeX drops the sign of a product that is too large, and then it applies the
+% signs before the factor.
+\count2=-2147483647 \advance\count2 by -1
+\count3=-3 \dimen1=-1sp \dimen2=1sp \dimen3=-16000pt \skip1=-1sp
+\def\t#1{\skip0=#1\relax\dimen0=#1\relax\say{#1 = \the\skip0,\the\dimen0}}
+\t{\count2\dimen1}\t{-\count2\dimen1}\t{--\count2\dimen1}
+\t{\count2\dimen2}\t{-\count2\dimen2}\t{--\count2\dimen2}
+\t{\count2\dimen3}\t{-\count2\dimen3}\t{-\count2\skip1}
+\t{2\dimen3}\t{-2\dimen3}\t{\count3\dimen3}\t{-\count3\dimen3}
+\t{2147483647\dimen1}\t{-2147483647\dimen1}
+\def\t#1{\skip0=0pt plus #1\relax\say{plus #1 = \the\skip0}}
+\t{\count2\dimen1}\t{-\count2\dimen1}\t{\count2\dimen2}\t{-\count2\dimen2}
+\end

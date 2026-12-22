@@ -143,6 +143,88 @@ fn the_text_of_a_macro_pays_for_each_byte() {
 }
 
 #[test]
+fn an_error_message_pays_only_for_the_text_of_its_detail() {
+    let name = "a".repeat(5_000);
+    let steps_with = |count: usize| {
+        let names = format!(r"\{name}").repeat(count);
+        steps(&format!(r"\let\{name}\relax\errmessage{{{names}}}")).expect("the run ends")
+            - (name.len() * count) as u64
+    };
+    let extra = steps_with(510) - steps_with(10);
+    assert!(extra < 500 * 10, "{extra} steps for 500 more names");
+}
+
+#[test]
+fn a_control_character_pays_for_its_three_bytes() {
+    let steps_with = |ch: &str| {
+        let text = ch.repeat(10_000);
+        steps(&format!(r"\catcode1=12 \message{{{text}}}")).expect("the run ends")
+    };
+    let (letters, controls) = (steps_with("a"), steps_with("\u{1}"));
+    assert!(controls - letters >= 2 * 10_000, "{letters} {controls}");
+}
+
+#[test]
+fn the_name_of_a_font_pays_for_each_byte() {
+    let shows_font = |length: usize| {
+        let name = "f".repeat(length);
+        let shows = r"\y".repeat(100);
+        steps(&format!(r"\font\f={name} \def\y{{\show\f}}{shows}")).expect("the run ends")
+            - length as u64
+    };
+    let extra = shows_font(5_000) - shows_font(5);
+    assert!(extra >= 100 * 4_990, "{extra} steps for 499,500 more bytes");
+}
+
+#[test]
+fn the_name_of_an_output_file_pays_for_each_write() {
+    let name = "f".repeat(64_000);
+    let steps_with = |count: usize| {
+        let writes = r"\immediate\write1{}".repeat(count);
+        steps(&format!(r"\immediate\openout1={name} {writes}")).expect("the run ends")
+    };
+    let extra = steps_with(200) - steps_with(100);
+    assert!(extra >= 100 * 1_000, "{extra} steps for 100 more writes");
+}
+
+#[test]
+fn a_text_stops_at_the_limit_of_the_output() {
+    let name = "a".repeat(5_000);
+    let names = format!(r"\{name}").repeat(100);
+    for (setup, show) in [
+        ("", format!(r"\message{{{names}}}")),
+        ("", format!(r"\immediate\write16{{{names}}}")),
+        (
+            r"\immediate\openout1=x ",
+            format!(r"\immediate\write1{{{names}}}"),
+        ),
+        ("", format!(r"\showtokens{{{names}}}")),
+        (&format!(r"\def\x{{{names}}}"), r"\show\x".to_owned()),
+        ("", format!(r"\show\{name}")),
+        (&format!(r"\font\f={name} "), r"\show\f".to_owned()),
+    ] {
+        let mut host = EmptyHost::default();
+        let limits = Limits {
+            output_bytes: 100,
+            ..Limits::default()
+        };
+        let mut engine = engine(&mut host, limits).expect("the primitives fit");
+        run(&mut engine, &format!(r"\let\{name}\relax{setup}")).expect("the setup ends");
+        let before = engine.steps() + show.len() as u64;
+        let result = engine
+            .start_job("test", &show)
+            .and_then(|()| engine.run_text());
+        assert_eq!(
+            result,
+            Err(Halt::Limit(Limit::OutputBytes)),
+            "{setup:.9}{show:.20}"
+        );
+        let extra = engine.steps() - before;
+        assert!(extra < 1_000, "{show:.20}: {extra} steps after the input");
+    }
+}
+
+#[test]
 fn each_command_that_saves_a_value_obeys_the_limit() {
     let with_saved = |saved_values| Limits {
         saved_values,
@@ -228,39 +310,49 @@ fn a_short_run_reads_the_deadline() {
     assert_eq!(next_job.and_then(|()| engine.run_text()), expired);
 }
 
+fn creation_date(unix_seconds: i64, utc_offset_minutes: i32) -> Result<String, Halt> {
+    let mut host = EmptyHost {
+        time: Timestamp {
+            unix_seconds,
+            utc_offset_minutes,
+            ..Timestamp::default()
+        },
+        reads: 0,
+    };
+    run(
+        &mut engine(&mut host, Limits::default())?,
+        r"\pdfcreationdate\par\number\year/\number\day/%",
+    )
+}
+
 #[test]
 fn the_creation_date_has_the_offset_of_a_real_time_zone() {
     for (utc_offset_minutes, date) in [
-        (0, "D:19700102000000Z"),
-        (330, "D:19700102053000+05'30'"),
-        (-150, "D:19700101213000-02'30'"),
-        (1_439, "D:19700102235900+23'59'"),
-        (i32::MIN, "D:19700101000100-23'59'"),
-        (i32::MAX, "D:19700102235900+23'59'"),
+        (0, "D:19700102000000Z1970/2/"),
+        (330, "D:19700102053000+05'30'1970/2/"),
+        (-150, "D:19700101213000-02'30'1970/1/"),
+        (1_439, "D:19700102235900+23'59'1970/2/"),
+        (i32::MIN, "D:19700101000100-23'59'1970/1/"),
+        (i32::MAX, "D:19700102235900+23'59'1970/2/"),
     ] {
-        let mut host = EmptyHost {
-            time: Timestamp {
-                unix_seconds: 86_400,
-                utc_offset_minutes,
-                ..Timestamp::default()
-            },
-            reads: 0,
-        };
-        let mut engine = engine(&mut host, Limits::default()).expect("the primitives fit");
-        let text = run(&mut engine, r"\pdfcreationdate\par\number\day").expect("the run ends");
-        assert_eq!(text, format!("{date}{}", &date[9..10]));
+        let found = creation_date(86_400, utc_offset_minutes);
+        assert_eq!(found.as_deref(), Ok(date));
     }
-    for unix_seconds in [i64::MIN, i64::MAX] {
-        for utc_offset_minutes in [i32::MIN, i32::MAX] {
-            let mut host = EmptyHost {
-                time: Timestamp {
-                    unix_seconds,
-                    utc_offset_minutes,
-                    ..Timestamp::default()
-                },
-                reads: 0,
-            };
-            engine(&mut host, Limits::default()).expect("the primitives fit");
-        }
+}
+
+#[test]
+fn the_creation_date_has_a_year_of_four_digits() {
+    for (unix_seconds, utc_offset_minutes, date) in [
+        (-62_167_219_200, 0, "D:00000101000000Z0/1/"),
+        (-62_167_219_200, -150, "D:00001231213000-02'30'0/31/"),
+        (253_402_300_799, 0, "D:99991231235959Z9999/31/"),
+        (253_402_300_799, 330, "D:99990101052959+05'30'9999/1/"),
+        (i64::MIN, 0, "D:00000127082952Z0/27/"),
+        (i64::MIN, i32::MIN, "D:00000127082952-23'59'0/27/"),
+        (i64::MAX, 0, "D:99991204153007Z9999/4/"),
+        (i64::MAX, i32::MAX, "D:99991204153007+23'59'9999/4/"),
+    ] {
+        let found = creation_date(unix_seconds, utc_offset_minutes);
+        assert_eq!(found.as_deref(), Ok(date));
     }
 }
