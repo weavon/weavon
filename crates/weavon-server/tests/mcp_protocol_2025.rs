@@ -618,6 +618,11 @@ fn a_uri_that_is_too_long_or_not_well_formed_has_invalid_params() {
         uri("ok.md%2"),
         uri("ok%zz.md"),
         uri("ok.md#b%+1"),
+        uri("%00"),
+        uri("a%00.md"),
+        uri("a\0.md"),
+        uri("ok.md#%00"),
+        uri("ok.md#b1%00"),
         filled("#", 1 << 20),
         filled("\u{1}", 1 << 20),
         filled("a", 4097),
@@ -630,6 +635,8 @@ fn a_uri_that_is_too_long_or_not_well_formed_has_invalid_params() {
     for (uri, reply) in invalid.iter().zip(work.session(LATEST, &requests)) {
         assert_eq!(reply["error"]["code"], -32602, "{uri:.99}: {reply:.300}");
         assert!(reply.to_string().len() < 300, "{uri:.99}: {reply:.300}");
+        let message = reply["error"]["message"].as_str().unwrap();
+        assert!(!message.contains('\0'), "{uri:.99}: {reply:.300}");
     }
     let longest = work.read_uri(&filled("a", 4096));
     assert_eq!(longest["error"]["code"], -32002, "{longest:.300}");
