@@ -1384,6 +1384,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "weavon-tex"
+version = "0.3.2"
+dependencies = [
+ "weavon-core",
+]
+
+[[package]]
 name = "weavon-typst"
 version = "0.3.2"
 dependencies = [

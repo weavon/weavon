@@ -21,8 +21,9 @@ Each crate of this table has a plane of [0005](0005-four-planes.md). A crate of 
 | `weavon-understand` | From P3 to P1 | Positioned pages (P3) | The document tree (P1) | `weavon-ast`, `weavon-core`, `weavon-pages` |
 | `weavon-align` | P1 and P2 | The document tree (P1) and the typed layers (P2) | The links between the tree and each layer, for example the draw order of `link` | `weavon-ast`, `weavon-core`, `weavon-scene` |
 | `weavon-trust` | P6 | PDF objects | Signatures of PDF objects | `weavon-core`, `weavon-cos` |
+| `weavon-tex` | P3, as its producer | TeX files, which it reads through `Host` | Characters and box, list and page commands. A page builder, which is not built yet, makes positioned pages (P3) from them | `weavon-core` |
 
-`weavon-typeset` does not fetch a resource. An image or a file that a document names is in the media bag of `Context` before the tree reaches `weavon-typeset`. It can still read the size of an image with `weavon-archive`. The table of disallowed methods below makes Clippy enforce this rule.
+`weavon-typeset` does not fetch a resource. An image or a file that a document names is in the media bag of `Context` before the tree reaches `weavon-typeset`. It can still read the size of an image with `weavon-archive`. `weavon-tex` does not fetch a resource. A TeX file names files only. The table of disallowed methods below makes Clippy enforce this rule.
 
 ### Layers
 
@@ -77,6 +78,7 @@ This table has one row for each crate, and the check reads it. In each table tha
 | `weavon-tagsoup` | 1 |  |
 | `weavon-tagsoup-core` | 1 |  |
 | `weavon-templates` | 1 |  |
+| `weavon-tex` | 1 |  |
 | `weavon-trust` | 1 |  |
 | `weavon-typeset` | 1 |  |
 | `weavon-understand` | 1 |  |
@@ -143,6 +145,8 @@ When the folder of a crate in this table exists, its `clippy.toml` has a `disall
 | `weavon-typeset` | `weavon_core::Host::fetch` | A typesetter that fetches a URL waits on the network in the middle of a page, and it cannot run in the WebAssembly module. |
 | `weavon-typeset` | `weavon_core::Host::fetch_url` | The same reason as `weavon_core::Host::fetch`. |
 | `weavon-typeset` | `weavon_archive::fetch::fetch_resource` | It reads a file or a URL that a document names. Such a resource is in the media bag before the tree reaches `weavon-typeset`. |
+| `weavon-tex` | `weavon_core::Host::fetch` | The input of a TeX run is files. A fetch of a URL would let a document choose a network address. |
+| `weavon-tex` | `weavon_core::Host::fetch_url` | The same reason as `weavon_core::Host::fetch`. |
 
 ## Reasons
 
