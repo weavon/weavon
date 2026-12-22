@@ -3,7 +3,7 @@ use std::ops::Range;
 
 use weavon_archive::xml::{XmlElement, XmlNode};
 
-use super::metadata::not_a_language;
+use super::metadata::{not_a_language, number};
 use super::{MAX_QUOTED_CHARS, OPS, Report, Rule, XML, descendants, has_word, quoted};
 use crate::writer::language_tag;
 
@@ -147,6 +147,12 @@ struct Labels<'a> {
     ranges: HashMap<&'a str, Range<usize>>,
 }
 
+struct OpenLabel<'a> {
+    element: &'a XmlElement,
+    children: std::slice::Iter<'a, XmlNode>,
+    text_start: usize,
+}
+
 impl<'a> Labels<'a> {
     fn of(html: &'a XmlElement) -> Self {
         let named: HashSet<&str> = descendants(html)
@@ -157,29 +163,25 @@ impl<'a> Labels<'a> {
         if named.is_empty() {
             return labels;
         }
-        // The content of an element with a name is not in the text around it.
         let mut separate = vec![html];
         while let Some(root) = separate.pop() {
-            let mut stack = vec![(root, root.children.iter(), labels.text.len())];
-            while let Some((element, children, start)) = stack.last_mut() {
-                match children.next() {
+            let mut stack = vec![labels.open(root, &mut separate)];
+            while let Some(open) = stack.last_mut() {
+                match open.children.next() {
                     Some(XmlNode::Text(text)) => push_words(&mut labels.text, text),
+                    Some(XmlNode::Element(child)) if is_code(child) => {}
+                    Some(XmlNode::Element(child)) if is_hidden(child) => separate.push(child),
                     Some(XmlNode::Element(child)) => {
-                        let start = labels.text.len();
-                        let name = filled(child, "aria-label").or_else(|| filled(child, "alt"));
-                        let mut content = child.children.iter();
-                        if let Some(name) = name {
-                            push_words(&mut labels.text, name);
-                            separate.push(child);
-                            content = [].iter();
-                        }
-                        stack.push((child, content, start));
+                        stack.push(labels.open(child, &mut separate));
                     }
                     None => {
-                        let id = element.attr_unqualified("id").unwrap_or_default();
+                        let id = open.element.attr_unqualified("id").unwrap_or_default();
                         if named.contains(id) {
-                            let range = *start..labels.text.len();
+                            let range = open.text_start..labels.text.len();
                             labels.ranges.entry(id).or_insert(range);
+                        }
+                        if is_separate_word(open.element) {
+                            end_word(&mut labels.text);
                         }
                         stack.pop();
                     }
@@ -189,9 +191,95 @@ impl<'a> Labels<'a> {
         labels
     }
 
+    /// An `aria-label` or an `alt` replaces the content of its element. The
+    /// child elements then go to `separate`, because a label can name them.
+    fn open(
+        &mut self,
+        element: &'a XmlElement,
+        separate: &mut Vec<&'a XmlElement>,
+    ) -> OpenLabel<'a> {
+        if is_separate_word(element) {
+            end_word(&mut self.text);
+        }
+        let text_start = self.text.len();
+        let mut children = element.children.iter();
+        if let Some(name) = text_name(element) {
+            push_words(&mut self.text, name);
+            separate.extend(element.elements());
+            children = [].iter();
+        }
+        OpenLabel {
+            element,
+            children,
+            text_start,
+        }
+    }
+
     fn get(&self, id: &str) -> Option<&str> {
         self.text.get(self.ranges.get(id)?.clone())
     }
+}
+
+fn text_name(element: &XmlElement) -> Option<&str> {
+    filled(element, "aria-label").or_else(|| filled(element, "alt"))
+}
+
+fn is_code(element: &XmlElement) -> bool {
+    matches!(element.name.local.as_str(), "script" | "style" | "template")
+}
+
+fn is_hidden(element: &XmlElement) -> bool {
+    element.attr_unqualified("aria-hidden") == Some("true")
+        || element.attr_unqualified("hidden").is_some()
+        || matches!(element.name.local.as_str(), "desc" | "metadata")
+}
+
+fn is_separate_word(element: &XmlElement) -> bool {
+    text_name(element).is_some() || is_block(element)
+}
+
+fn is_block(element: &XmlElement) -> bool {
+    matches!(
+        element.name.local.as_str(),
+        "address"
+            | "article"
+            | "aside"
+            | "blockquote"
+            | "br"
+            | "caption"
+            | "dd"
+            | "details"
+            | "div"
+            | "dl"
+            | "dt"
+            | "fieldset"
+            | "figcaption"
+            | "figure"
+            | "footer"
+            | "form"
+            | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+            | "header"
+            | "hr"
+            | "legend"
+            | "li"
+            | "main"
+            | "nav"
+            | "ol"
+            | "p"
+            | "pre"
+            | "section"
+            | "summary"
+            | "table"
+            | "td"
+            | "th"
+            | "tr"
+            | "ul"
+    )
 }
 
 fn cut_for_finding(name: &str) -> &str {
@@ -235,7 +323,7 @@ fn level(element: &XmlElement) -> Option<u32> {
         _ => false,
     };
     let given = filled(element, "aria-level")
-        .and_then(|level| level.parse().ok())
+        .and_then(number)
         .filter(|level| *level > 0);
     is_heading.then(|| given.or(native).unwrap_or(2))
 }
@@ -257,10 +345,10 @@ impl Walk<'_> {
 
     fn enter<'a>(&mut self, element: &'a XmlElement, hidden: bool) -> Open<'a> {
         let name = element.name.local.as_str();
-        let hidden = hidden
-            || element.attr_unqualified("aria-hidden") == Some("true")
-            || element.attr_unqualified("hidden").is_some()
-            || matches!(name, "script" | "style" | "template" | "desc" | "metadata");
+        let hidden = hidden || is_code(element) || is_hidden(element);
+        if is_block(element) {
+            end_word(&mut self.text);
+        }
         let text_start = self.text.len();
         if !hidden {
             self.language(element);
@@ -433,7 +521,7 @@ impl Walk<'_> {
                 weavon_data::concat3("The table that starts with ", &text, " has no header cell.")
             });
         }
-        if matches!(name, "br" | "dd" | "div" | "dt" | "li" | "p" | "td" | "th") {
+        if is_block(element) {
             end_word(&mut self.text);
         }
     }

@@ -207,7 +207,7 @@ fn can_have(term: &str, detail: &str) -> bool {
     }
 }
 
-fn number(digits: &str) -> Option<u32> {
+pub(super) fn number(digits: &str) -> Option<u32> {
     let has_sign = digits.starts_with('+');
     digits.parse().ok().filter(|_| !has_sign)
 }
