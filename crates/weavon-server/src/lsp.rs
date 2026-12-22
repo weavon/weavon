@@ -729,6 +729,29 @@ mod tests {
     }
 
     #[test]
+    fn a_notification_for_a_document_that_is_not_open_writes_nothing() {
+        let silent = session(&[]);
+        assert_eq!(silent.matches("Content-Length").count(), 1);
+        let uri = "file:///tmp/a.md";
+        let notify = |method: &str| {
+            format!(
+                r#"{{"jsonrpc":"2.0","method":"{method}","params":{{"textDocument":{{"uri":"{uri}"}},"contentChanges":[{{"text":"a"}}]}}}}"#
+            )
+        };
+        let change = notify("textDocument/didChange");
+        let save = notify("textDocument/didSave");
+        assert_eq!(session(&[change.clone(), save.clone()]), silent);
+        let closed = session(&[open(uri, "markdown", "a"), notify("textDocument/didClose")]);
+        let after = session(&[
+            open(uri, "markdown", "a"),
+            notify("textDocument/didClose"),
+            change,
+            save,
+        ]);
+        assert_eq!(after, closed);
+    }
+
+    #[test]
     fn the_outline_and_definitions_of_latex_come_from_source_spans() {
         let uri = "untitled:doc.tex";
         let text = "\\section{Intro}\\label{sec:a}\n\nText.\n\n\\subsection{Çà}\\label{sec:b}\n\nSee \\ref{sec:b}.\n";

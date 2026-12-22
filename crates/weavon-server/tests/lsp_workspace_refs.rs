@@ -543,3 +543,40 @@ fn lsp_workspace_refs_rename_changes_the_target_of_a_rst_reference() {
         assert_eq!(apply(text, edits), renamed, "{needle}");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn lsp_workspace_refs_a_watch_event_can_name_a_different_path_of_a_file() {
+    let folder = Folder::new("refs-watch-link");
+    let canonical = std::fs::canonicalize(&folder.0).unwrap();
+    let (real, link) = (canonical.join("real"), canonical.join("link"));
+    folder.write("real/guide é.md", "");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    let write = |text: &str| {
+        let path = real.join("guide é.md");
+        std::fs::write(&path, text).unwrap();
+        let file = std::fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(old).unwrap();
+    };
+    for (root, event) in [(&link, &real), (&real, &link), (&link, &link)] {
+        write("# Old {#old}\n");
+        let mut client = Client::start(Some(root), json!({}));
+        let mut names = || -> Vec<Value> {
+            let found = client.request("workspace/symbol", json!({"query": ""}));
+            let found = found.as_array().unwrap().iter();
+            found.map(|symbol| symbol["name"].clone()).collect()
+        };
+        assert_eq!(names(), ["Old", "old"]);
+        // The length and the change time stay the same.
+        write("# New {#new}\n");
+        assert_eq!(names(), ["Old", "old"]);
+        let event = uri(&event.join("guide é.md"));
+        client.notify(
+            "workspace/didChangeWatchedFiles",
+            json!({"changes": [{"uri": event, "type": 2}]}),
+        );
+        let found = client.request("workspace/symbol", json!({"query": ""}));
+        assert_eq!(found[0]["name"], "New", "{event}");
+    }
+}
