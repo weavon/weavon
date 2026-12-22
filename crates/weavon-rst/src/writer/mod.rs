@@ -65,16 +65,12 @@ fn too_deep() -> crate::BoxError {
     )))
 }
 
-fn app_error(message: &'static str) -> crate::BoxError {
-    crate::BoxError::from(Error::App(weavon_core::shared::text_from(message)))
-}
-
 fn too_long() -> crate::BoxError {
-    app_error("The reStructuredText document exceeds the output limit.")
+    crate::app_err("The reStructuredText document exceeds the output limit.").into()
 }
 
 fn too_much_repeated() -> crate::BoxError {
-    app_error("The reStructuredText document repeats too much markup around links.")
+    crate::app_err("The reStructuredText document repeats too much markup around links.").into()
 }
 
 fn output_limit(context: &Context) -> usize {
