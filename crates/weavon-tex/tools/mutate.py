@@ -89,10 +89,10 @@ FAULTS = [
     ),
     (
         "T09",
-        "the text of a macro has no limit",
+        "a text has no limit",
         "text.rs",
-        "                Op::Sign(ch) => sign = ch,\n            }\n            self.check_pending(out.len())?;\n",
-        "                Op::Sign(ch) => sign = ch,\n            }\n",
+        "if text.len() > self.size - self.text.len() {",
+        "if false {",
     ),
     (
         "T10",
@@ -152,17 +152,17 @@ FAULTS = [
     ),
     (
         "T18",
-        "the text of a token list has no limit",
+        "a message has no limit before it is complete",
         "text.rs",
-        "            let _ = self.write_token(out, *token);\n            self.check_pending(out.len())?;\n",
-        "            let _ = self.write_token(out, *token);\n",
+        "if size > text.size {",
+        "if true {",
     ),
     (
         "T19",
-        "the text of a long name does not pay",
+        "a written text does not pay for its length",
         "text.rs",
-        "*token);\n            self.check_pending(out.len())?;\n            self.charge(out.len() - start)?;\n",
-        "*token);\n            self.check_pending(out.len())?;\n            self.charge(1)?;\n",
+        "self.charge(out.text.len() - start)?;",
+        "self.charge(1)?;",
     ),
     (
         "T20",
@@ -208,16 +208,16 @@ FAULTS = [
     ),
     (
         "T26",
-        "the text of a macro does not pay for its length",
-        "text.rs",
-        "            }\n            self.check_pending(out.len())?;\n            self.charge(out.len() - start)?;\n",
-        "            }\n            self.check_pending(out.len())?;\n            self.charge(1)?;\n",
+        "the name of an output file does not pay",
+        "files.rs",
+        "        self.charge(1 + name.len() / BYTES_PER_STEP)?;\n",
+        "",
     ),
     (
         "T27",
         "the text of a problem does not pay",
         "engine.rs",
-        "            self.charge(detail.len())?;\n",
+        "        self.charge(detail.len())?;\n",
         "",
     ),
     (
@@ -247,6 +247,28 @@ FAULTS = [
         "engine.rs",
         "            .clamp(-MAX_UTC_OFFSET_MINUTES, MAX_UTC_OFFSET_MINUTES);\n",
         "            .into();\n",
+    ),
+    (
+        "T32",
+        "an error message is complete before the clip",
+        "execute.rs",
+        "return self.report_message(list.tokens());",
+        "let text = self.output_text(list.tokens())?;\n"
+        "                    return self.report(Problem::ErrorMessage, text);",
+    ),
+    (
+        "T33",
+        "the year of the clock has no range",
+        "engine.rs",
+        "year.clamp(0, MAX_YEAR)",
+        "year",
+    ),
+    (
+        "T34",
+        "a glue loses the sign of the smallest number",
+        "scan.rs",
+        "                size if number == i32::MIN && size == -MAX_DIMEN => size,\n",
+        "",
     ),
 ]
 
