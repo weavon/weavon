@@ -1,9 +1,10 @@
+use provenance::c2pa::cbor::{self, Value};
 use provenance::digest::Algorithm;
 use weavon_plugin_kit::testing::EmptyBlock;
 use weavon_plugin_sdk::Failure;
 
 use super::archive::{FILE, FOLDER, GLOBAL_PAX, PAX, gzip, pax, tar, tar_entry, zip};
-use super::credential::{sized, superbox};
+use super::credential::{change_box, range, sized, superbox};
 use super::tampered::{bag_files, bag_tar, borrowed};
 use super::{
     BAG_TAR, DAT, JPEG, METS, PDF, PNG, complete_files, file_type, image_data, jpeg, media,
@@ -30,6 +31,7 @@ pub(crate) fn cases() -> Vec<Case> {
         bag_cases(),
         long_bag_cases(),
         credential_cases(),
+        long_credential_cases(),
     ]
     .concat()
 }
@@ -316,6 +318,119 @@ fn bag_cases() -> Vec<Case> {
     ]
 }
 
+/// Credentials that need much more work than their size shows.
+fn long_credential_cases() -> Vec<Case> {
+    let store = |claim: &Value, boxes: &[u8]| {
+        let claim = superbox(b"c2cl", "c2pa.claim", &sized(b"cbor", &claim.to_bytes()));
+        let manifest = superbox(b"c2ma", "urn:x", &[&claim, boxes].concat());
+        superbox(b"c2pa", "c2pa", &manifest)
+    };
+    let list = |kind: &[u8; 4], label: &dyn Fn(usize) -> String, data: &[u8], count: usize| {
+        let one = |at| superbox(kind, &label(at), &sized(kind, data));
+        let list: Vec<u8> = (0..count).flat_map(one).collect();
+        superbox(b"c2as", "c2pa.assertions", &list)
+    };
+    let number = |at: usize| at.to_string();
+    let none = Value::map([]);
+    let zeros = |count| Value::Array(vec![Value::Int(0); count]);
+    let zeros_in_json = format!("[{}0]", "0,".repeat(16_000)).into_bytes();
+    let manifests: Vec<u8> = (0..3_000)
+        .flat_map(|at| superbox(b"c2ma", &format!("urn:{at}"), b""))
+        .collect();
+    let nested = (0..28).fold(zeros(30_000), |key, _| {
+        Value::Map(vec![(key, Value::Int(0))])
+    });
+    let long_keys = (0..500).map(|at| format!("{}{at}", "a".repeat(4_000)));
+    let long_keys = long_keys.map(|key| (Value::Text(key), Value::Int(0)));
+    let claim = |field, items: Vec<Value>| Value::map([(field, Value::Array(items))]);
+    let reference = |label: String| {
+        let url = format!("self#jumbf=c2pa.assertions/{label}");
+        // The plugin does not know this algorithm, so it checks no digest.
+        Value::map([("url", Value::Text(url)), ("alg", "test".into())])
+    };
+    let references = (0..12_000).map(|at| reference(number(at))).collect();
+    let ranges = (0..12_000).map(|at| range(at * 2, 1));
+    let ranges = claim("exclusions", ranges.collect()).to_bytes();
+    let digest = "c2pa.hash.data";
+    let named = |label: &str| claim("assertions", vec![reference(label.to_owned())]);
+    // The names of the certificate are empty.
+    let element = |tag, content: &[u8]| [&[tag, content.len() as u8], content].concat();
+    let empty = element(0x30, b"");
+    let dates = element(0x30, &element(0x17, b"260101000000Z").repeat(2));
+    let serial = element(2, b"");
+    let fields = [&serial, &empty, &empty, &dates, &empty].map(Vec::as_slice);
+    let certificate = element(0x30, &element(0x30, &fields.concat()));
+    let certificates = Value::Array(vec![Value::Bytes(certificate); 8_000]);
+    let message = Value::Array(vec![
+        Value::Bytes(Vec::new()),
+        Value::Map(vec![(Value::Int(33), certificates)]),
+        Value::Null,
+        Value::Bytes(Vec::new()),
+    ]);
+    let message = sized(b"cbor", &message.to_bytes());
+    vec![
+        (
+            "a store with too many values in its assertions",
+            store(
+                &none,
+                &list(b"cbor", &number, &zeros(60_000).to_bytes(), 10),
+            ),
+            LIMIT,
+        ),
+        (
+            "a store with too many JSON values in its assertions",
+            store(&none, &list(b"json", &number, &zeros_in_json, 10)),
+            LIMIT,
+        ),
+        (
+            "a store with too many manifests",
+            superbox(b"c2pa", "c2pa", &manifests),
+            LIMIT,
+        ),
+        (
+            "a store with too many assertions",
+            store(&none, &list(b"cbor", &number, &none.to_bytes(), 7_000)),
+            LIMIT,
+        ),
+        (
+            "a claim with too many values in the keys of its keys",
+            store(&nested, b""),
+            LIMIT,
+        ),
+        (
+            "a claim with too many long keys that have an equal start",
+            store(&Value::Map(long_keys.collect()), b""),
+            LIMIT,
+        ),
+        (
+            "a claim with too many references",
+            store(&claim("assertions", references), b""),
+            LIMIT,
+        ),
+        (
+            "a signature with too many certificates",
+            store(&none, &superbox(b"c2cs", "c2pa.signature", &message)),
+            LIMIT,
+        ),
+        (
+            "a digest of a file with too many ranges",
+            store(
+                &named(digest),
+                &list(b"cbor", &|_| digest.into(), &ranges, 1),
+            ),
+            LIMIT,
+        ),
+        (
+            "an assertion with too many values in the output",
+            store(
+                &named("0"),
+                &list(b"cbor", &number, &zeros(50_000).to_bytes(), 1),
+            ),
+            LIMIT,
+        ),
+    ]
+}
+
 fn credential_cases() -> Vec<Case> {
     let store = sidecar();
     let mut long = store.clone();
@@ -340,6 +455,22 @@ fn credential_cases() -> Vec<Case> {
     let segment = [0xFF, 0xE1, 0, 2];
     let chunk = b"\0\0\0\0teXt\0\0\0\0";
     let assertions = superbox(b"c2as", "c2pa.assertions", b"").repeat(2);
+    // The values of the keys are 0. The keys are not in their order.
+    let keys: Vec<u8> = (0..0x7FFF_u16)
+        .flat_map(|key| [&[0x19][..], &key.wrapping_mul(0x5A5D).to_be_bytes(), &[0]].concat())
+        .collect();
+    let pad = |bytes: &[u8]| ("pad".into(), Value::Bytes(bytes.to_vec()));
+    let pads = Value::Map(vec![pad(b"\0\0"), pad(b"c2pa.forgery")]);
+    let two_pads = change_box(&store, "c2pa.signature", &|content| {
+        let (description, data) = content.split_at(content[3].into());
+        let Ok(Value::Tag(tag, message)) = cbor::parse(&data[8..]) else {
+            return Vec::new();
+        };
+        let mut parts = message.items().to_vec();
+        parts[1] = pads.clone();
+        let message = Value::Tag(tag, Box::new(Value::Array(parts)));
+        [description, &sized(b"cbor", &message.to_bytes())].concat()
+    });
     let two_lists = superbox(b"c2pa", "c2pa", &superbox(b"c2ma", "urn:x", &assertions));
     vec![
         (
@@ -370,6 +501,26 @@ fn credential_cases() -> Vec<Case> {
             "a claim with too many values",
             claim(&[&[0x9A, 0, 2, 0, 0][..], &[1; 1 << 17]].concat()),
             LIMIT,
+        ),
+        (
+            "a claim with too many keys",
+            claim(&[&[0xB9, 0x7F, 0xFF][..], &keys].concat()),
+            LIMIT,
+        ),
+        (
+            "a claim with two equal keys",
+            claim(b"\xA2\x61a\x01\x61a\x02"),
+            MALFORMED,
+        ),
+        (
+            "a claim with two equal keys that have different lengths",
+            claim(b"\xA3\x61a\x01\x61b\x01\x78\x01a\x02"),
+            MALFORMED,
+        ),
+        (
+            "a signature with two equal keys in its header",
+            two_pads,
+            MALFORMED,
         ),
         (
             "a claim with a wrong length",

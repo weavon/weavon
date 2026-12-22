@@ -13,8 +13,8 @@ use super::credential::{
     Draft, actions, change_box, data_hash, embedded, range, sized, store, superbox,
 };
 use super::{
-    LABEL, LATER_LABEL, covered, image_data, jpeg, media, open_ended, pdf, png, signer, tiff,
-    with_store,
+    LABEL, LATER_LABEL, covered, image_data, jpeg, media, open_ended, pdf, png, sidecar, signer,
+    tiff, with_store,
 };
 
 pub(crate) const FORGED: &str = "c2pa.forgery";
@@ -530,28 +530,40 @@ fn containers() -> Vec<Tampered> {
     ]
 }
 
+/// An image whose signature message has `value` in the place `part`.
+pub(crate) fn signed(part: usize, value: Value) -> Vec<u8> {
+    let change = |content: &[u8]| {
+        let (description, data) = content.split_at(content[3].into());
+        let Ok(Value::Tag(tag, message)) = cbor::parse(&data[8..]) else {
+            return Vec::new();
+        };
+        let mut parts = message.items().to_vec();
+        parts[part] = value.clone();
+        let message = Value::Tag(tag, Box::new(Value::Array(parts)));
+        [description, &sized(b"cbor", &message.to_bytes())].concat()
+    };
+    with_store(&signer(), |store| {
+        png(&change_box(store, "c2pa.signature", &change))
+    })
+}
+
 fn hidden_data() -> Vec<Tampered> {
     let changed = |label: &str, change: &dyn Fn(&[u8]) -> Vec<u8>| {
         with_store(&signer(), |store| png(&change_box(store, label, change)))
     };
     let with =
         |label: &str, more: Vec<u8>| changed(label, &|content| [content, more.as_slice()].concat());
-    let described = |content: &[u8]| {
+    // Changes the flags of the description, and puts `more` after its label.
+    let described = |content: &[u8], flags: u8, more: &[u8]| {
         let (description, rest) = content.split_at(content[3].into());
-        let description = [&description[8..], &[b'x'; 100]].concat();
-        [sized(b"jumd", &description), rest.to_vec()].concat()
+        let (kind, label) = (&description[8..24], &description[25..]);
+        let description = sized(b"jumd", &[kind, &[flags], label, more].concat());
+        [description, rest.to_vec()].concat()
     };
-    let signed = |part: usize, value: Value| {
-        changed("c2pa.signature", &|content| {
-            let (description, data) = content.split_at(content[3].into());
-            let Ok(Value::Tag(tag, message)) = cbor::parse(&data[8..]) else {
-                return Vec::new();
-            };
-            let mut parts = message.items().to_vec();
-            parts[part] = value.clone();
-            let message = Value::Tag(tag, Box::new(Value::Array(parts)));
-            [description, &sized(b"cbor", &message.to_bytes())].concat()
-        })
+    let stamps = |token: Value| {
+        let token = Value::map([("val", token)]);
+        let tokens = Value::map([("tstTokens", Value::Array(vec![token]))]);
+        Value::map([("sigTst2", tokens)])
     };
     let other = superbox(b"test", "org.example.box", &image_data());
     vec![
@@ -577,18 +589,135 @@ fn hidden_data() -> Vec<Tampered> {
         },
         Tampered {
             name: "data after the label of the store",
-            file: changed("c2pa", &described),
+            file: changed("c2pa", &|content| described(content, 3, &[b'x'; 100])),
             finding: "Error | c2pa | C2PA does not permit the content jumd in this box.",
+        },
+        Tampered {
+            name: "a short text after the label of the store",
+            file: changed("c2pa", &|content| described(content, 3, b"more")),
+            finding: "Error | c2pa | C2PA does not permit the content jumd in this box.",
+        },
+        Tampered {
+            name: "zeros after the label of the store",
+            file: changed("c2pa", &|content| described(content, 3, &[0; 8])),
+            finding: "Error | c2pa | C2PA does not permit the content jumd in this box.",
+        },
+        Tampered {
+            name: "a box after the label of the store that no flag names",
+            file: changed("c2pa", &|content| {
+                described(content, 3, &sized(b"c2sh", &[7; 16]))
+            }),
+            finding: "Error | c2pa | C2PA does not permit the content jumd in this box.",
+        },
+        Tampered {
+            name: "a private box of the store that is not a salt",
+            file: changed("c2pa", &|content| {
+                described(content, 0x13, &sized(b"evil", &[7; 16]))
+            }),
+            finding: "Error | c2pa | C2PA does not permit the content jumd in this box.",
+        },
+        Tampered {
+            name: "a salt of the store that is too long",
+            file: changed("c2pa", &|content| {
+                described(content, 0x13, &sized(b"c2sh", &[7; 48]))
+            }),
+            finding: "Error | c2pa | C2PA does not permit the content jumd in this box.",
+        },
+        Tampered {
+            name: "data after the salt of the store",
+            file: changed("c2pa", &|content| {
+                described(
+                    content,
+                    0x13,
+                    &[&sized(b"c2sh", &[7; 16])[..], b"more"].concat(),
+                )
+            }),
+            finding: "Error | c2pa | C2PA does not permit the content jumd in this box.",
+        },
+        Tampered {
+            name: "an unknown flag of the store",
+            file: changed("c2pa", &|content| described(content, 0x83, b"")),
+            finding: "Error | c2pa | C2PA does not permit the content jumd in this box.",
+        },
+        Tampered {
+            name: "an ID and a digest in the description of the store",
+            file: changed("c2pa", &|content| described(content, 0x0F, &[7; 36])),
+            finding: "Not checked | c2pa | The plugin does not check the ID and the digest in the description of this box.",
         },
         Tampered {
             name: "data in the padding of the signature",
             file: signed(1, Value::map([("pad", Value::Bytes(b"more".to_vec()))])),
-            finding: "Error | urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20 | C2PA does not permit the data in the padding of the signature.",
+            finding: "Error | urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20 | The signature message has data that C2PA does not permit.",
         },
         Tampered {
             name: "data in the place of the claim in the signature",
             file: signed(2, Value::Bytes(b"more".to_vec())),
-            finding: "Error | urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20 | C2PA does not permit the data in the padding of the signature.",
+            finding: "Error | urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20 | The signature message has data that C2PA does not permit.",
+        },
+        Tampered {
+            name: "an unknown key in the header of the signature",
+            file: signed(1, Value::map([("pad3", Value::Bytes(FORGED.into()))])),
+            finding: "Error | urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20 | The signature message has data that C2PA does not permit.",
+        },
+        Tampered {
+            name: "an integer key in the header of the signature",
+            file: signed(1, Value::Map(vec![(Value::Int(1), Value::Int(-7))])),
+            finding: "Error | urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20 | The signature message has data that C2PA does not permit.",
+        },
+        Tampered {
+            name: "a header of the signature that is a byte string",
+            file: signed(1, Value::Bytes(FORGED.into())),
+            finding: "Error | urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20 | The signature message has data that C2PA does not permit.",
+        },
+        Tampered {
+            name: "a header of the signature that is a list",
+            file: signed(1, Value::Array(vec![FORGED.into()])),
+            finding: "Error | urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20 | The signature message has data that C2PA does not permit.",
+        },
+        Tampered {
+            name: "a second list of certificates in the signature",
+            file: signed(1, Value::map([("x5chain", Value::Bytes(FORGED.into()))])),
+            finding: "Error | urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20 | The signature message has data that C2PA does not permit.",
+        },
+        Tampered {
+            name: "a time stamp that is a text",
+            file: signed(1, Value::map([("sigTst2", FORGED.into())])),
+            finding: "Error | urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20 | The signature message has data that C2PA does not permit.",
+        },
+        Tampered {
+            name: "a time stamp with no time",
+            file: signed(1, stamps(FORGED.into())),
+            finding: "Error | urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20 | The signature message has data that C2PA does not permit.",
+        },
+        Tampered {
+            name: "a time of an old program that is a text",
+            file: signed(1, Value::map([("temp_signing_time", FORGED.into())])),
+            finding: "Error | urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20 | The signature message has data that C2PA does not permit.",
+        },
+        Tampered {
+            name: "a result of a certificate check that is not in DER",
+            file: signed(
+                1,
+                Value::map([(
+                    "rVals",
+                    Value::map([("ocspVals", Value::Array(vec![Value::Bytes(FORGED.into())]))]),
+                )]),
+            ),
+            finding: "Error | urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20 | The signature message has data that C2PA does not permit.",
+        },
+        Tampered {
+            name: "a box after the store",
+            file: [sidecar(), sized(b"evil", b"more")].concat(),
+            finding: "Error | Manifest store | C2PA does not permit the content evil in this box.",
+        },
+        Tampered {
+            name: "a box of an unknown type after the store",
+            file: [
+                sidecar(),
+                superbox(b"evil", "org.example.box", &image_data()),
+            ]
+            .concat(),
+            finding: "Not checked | org.example.box | The plugin does not check this box.",
         },
         Tampered {
             name: "a box of an unknown type in the store",
