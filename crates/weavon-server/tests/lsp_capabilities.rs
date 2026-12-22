@@ -590,6 +590,61 @@ fn lsp_capabilities_rename_in_one_document() {
 }
 
 #[test]
+fn lsp_capabilities_rename_adds_an_identifier_to_the_attributes_of_a_heading() {
+    let mut client = client();
+    let cases = [
+        ("# Intro {.unnumbered}", "# Intro {#new .unnumbered}"),
+        ("# Intro{.a}", "# Intro{#new .a}"),
+        ("# Intro {-}", "# Intro {#new -}"),
+        ("# Intro { .a }", "# Intro {#new .a }"),
+        ("# Intro {}", "# Intro {#new}"),
+        ("# Intro ## {.a}  ", "# Intro ## {#new .a}  "),
+        ("Intro {.a}\n====", "Intro {#new .a}\n===="),
+        (
+            "# Intro {.a k=v l=\"b {.c} #d\"}",
+            "# Intro {#new .a k=v l=\"b {.c} #d\"}",
+        ),
+        ("# Intro {k='a\"}' .a}", "# Intro {#new k='a\"}' .a}"),
+        // The heading has an identifier.
+        ("# Intro {.a #old k=v}", "# Intro {.a #new k=v}"),
+        ("# Intro {.a\t#old}", "# Intro {.a\t#new}"),
+        ("# Intro {k=\"}\" #old}", "# Intro {k=\"}\" #new}"),
+        ("# Intro {#a #old}", "# Intro {#a #new}"),
+        // The braces are text, or they belong to a part of the title.
+        ("# Intro", "# Intro {#new}"),
+        ("# Intro {two words}", "# Intro {two words} {#new}"),
+        ("# Intro \\{.a}", "# Intro \\{.a} {#new}"),
+        ("# Intro {.a} ##", "# Intro {.a} ## {#new}"),
+        ("# An `x`{.hs}", "# An `x`{.hs} {#new}"),
+        ("# An `x` {.hs}", "# An `x` {#new .hs}"),
+        ("# A [b]{.c}", "# A [b]{.c} {#new}"),
+        ("# A [b](c){.d}", "# A [b](c){.d} {#new}"),
+        ("# A ![b](c){.d}", "# A ![b](c){.d} {#new}"),
+        ("# f(x){.a}", "# f(x){#new .a}"),
+    ];
+    for (heading, renamed) in cases {
+        for end in ["\n", "\r\n"] {
+            let text = |heading: &str| format!("{heading}\n\nText.\n").replace('\n', end);
+            let (text, renamed) = (text(heading), text(renamed));
+            client.open(URI, "markdown", &text);
+            let before = outline(&mut client, URI);
+            let at = json!({"line": 0, "character": 2});
+            let response = client.rename(URI, &at, "new");
+            let edits = &response["result"]["changes"][URI];
+            assert!(edits.is_array(), "{heading}: {response}");
+            assert_eq!(apply(&text, edits), renamed);
+            // The reader finds the new identifier and the same title.
+            let linked = format!("{renamed}\n[a](#new)\n");
+            client.open(URI, "markdown", &linked);
+            let link = position(&linked, "#new)");
+            let found = client.at("textDocument/definition", URI, &link);
+            assert_eq!(found[0]["range"]["start"]["line"], 0, "{renamed}");
+            assert_eq!(outline(&mut client, URI)[0].1, before[0].1, "{renamed}");
+        }
+    }
+}
+
+#[test]
 fn lsp_capabilities_rename_keeps_the_text_of_code_blocks() {
     let mut client = client();
     let cases = [

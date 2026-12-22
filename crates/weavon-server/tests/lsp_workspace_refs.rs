@@ -527,3 +527,19 @@ fn lsp_workspace_refs_reads_a_folder_of_more_than_one_root_once() {
     let hidden = &response["result"]["changes"][uri(&root.join(".hidden/x.md"))];
     assert_eq!(apply(link, hidden), "[a](../guide.md#install)\n");
 }
+
+#[test]
+fn lsp_workspace_refs_rename_changes_the_target_of_a_rst_reference() {
+    let folder = Folder::new("refs-rst");
+    let text = ".. _foo:\n\nTitle\n=====\n\n:ref:`foo <foo>` :ref:`foo` :ref:`a < foo <foo>`\n:ref:`x<foo>` :ref:`foo < foo` :ref:`😀 foo < foo >`\n";
+    let renamed = ".. _bar:\n\nTitle\n=====\n\n:ref:`foo <bar>` :ref:`bar` :ref:`a < foo <bar>`\n:ref:`x<bar>` :ref:`foo < foo` :ref:`😀 foo < bar >`\n";
+    let uri = folder.write("a.rst", text);
+    let mut client = Client::start(Some(&folder.0), json!({}));
+    client.open(&uri, "rst", text);
+    for needle in ["foo:", "foo>` :ref:`foo`", "foo` :ref:`a", "foo>`\n"] {
+        let response = client.rename(&uri, &position(text, needle), "bar");
+        let edits = &response["result"]["changes"][&uri];
+        assert!(edits.is_array(), "{needle}: {response}");
+        assert_eq!(apply(text, edits), renamed, "{needle}");
+    }
+}
