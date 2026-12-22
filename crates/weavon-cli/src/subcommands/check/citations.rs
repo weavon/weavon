@@ -22,9 +22,8 @@ use super::Detail;
 use crate::native::{NativeSettings, config};
 use crate::subcommands::args::Args;
 use crate::subcommands::document::{LoadOptions, is_stdin, load_bytes, native_context, read_bytes};
+use crate::subcommands::excerpt;
 use crate::terminal::line_text;
-
-const EXCERPT: usize = 60;
 
 #[derive(Default)]
 pub(super) struct CitationCheck<'a> {
@@ -58,7 +57,6 @@ impl<'a> CitationCheck<'a> {
         Ok(true)
     }
 
-    /// Returns the name of the check for the reports.
     pub(super) fn names(&self) -> Result<Vec<&'static str>> {
         match (self.wanted, self.sources.is_empty()) {
             (false, false) => Err(crate::opt_err("--source needs --citations.")),
@@ -67,7 +65,7 @@ impl<'a> CitationCheck<'a> {
     }
 
     /// Makes the citation findings of the lint rules errors. Without the lint
-    /// check, removes the other findings.
+    /// check, removes the findings of the other rules.
     pub(super) fn keep_findings(&self, with_lint: bool, diagnostics: &mut Vec<Diagnostic>) {
         let is_citation = |diagnostic: &Diagnostic| matches!(&*diagnostic.code, "W008" | "W009");
         diagnostics.retain(|diagnostic| {
@@ -115,8 +113,7 @@ impl<'a> CitationCheck<'a> {
         }))
     }
 
-    /// Finds the citations of a document with no bibliography. W009 does not
-    /// run for them.
+    /// W009 does not run for a document with no bibliography.
     fn check_keys(
         &self,
         doc: &Pandoc,
@@ -232,7 +229,6 @@ impl Visitor for Keys {
     }
 }
 
-/// Reads the text of a source. The text of a PDF file has its page numbers.
 fn read_source(key: &str, path: &str, diagnostics: &mut Vec<Diagnostic>) -> Result<Source> {
     let mut context = native_context();
     context.set_show_messages(false);
@@ -257,17 +253,6 @@ fn cited<'k>(keys: impl IntoIterator<Item = &'k String>) -> String {
     line_text(&keys.join(", "))
 }
 
-fn excerpt(text: &str) -> String {
-    let text = line_text(text);
-    match text.char_indices().nth(EXCERPT) {
-        Some((end, _)) => format!("{}...", &text[..end]),
-        None => text,
-    }
-}
-
-/// Returns the finding of a quote that does not pass its check. A printed
-/// page number can differ from the number of the page in the file, so a wrong
-/// page is not an error.
 fn finding(quote: &Quote, check: &QuoteCheck) -> Option<Diagnostic> {
     let text = excerpt(&quote.text);
     let sources = cited(&quote.sources);
@@ -301,6 +286,8 @@ fn finding(quote: &Quote, check: &QuoteCheck) -> Option<Diagnostic> {
             Severity::Error,
             format!("The quote \"{text}\" is not in {sources}."),
         ),
+        // A printed page number can differ from the number of the page in the
+        // file, so this is no error.
         Verdict::WrongPlace => {
             let page = passage.and_then(|found| Some(*found.place.pages.as_ref()?.start()));
             let message = match page {

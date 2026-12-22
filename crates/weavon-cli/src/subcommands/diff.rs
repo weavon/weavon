@@ -76,7 +76,6 @@ impl DiffFormat {
     }
 }
 
-/// Stops a binary output to a terminal before any read or render.
 fn refuse_binary_terminal(format: DiffFormat, output: Option<&str>) -> Result<()> {
     match format.binary_name() {
         Some(name) if output.is_none() && std::io::stdout().is_terminal() => {
@@ -225,14 +224,14 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
 /// name is no change. A package output names each image by its content hash.
 /// A text output keeps the input path, and a path that the other input uses
 /// for different bytes becomes the hash name.
-struct MediaNames {
+pub(super) struct MediaNames {
     hashed: bool,
     by_digest: HashMap<String, Text>,
-    bag: MediaBag,
+    pub(super) bag: MediaBag,
 }
 
 impl MediaNames {
-    fn new(hashed: bool) -> Self {
+    pub(super) fn new(hashed: bool) -> Self {
         Self {
             hashed,
             by_digest: HashMap::new(),
@@ -256,9 +255,9 @@ impl MediaNames {
     }
 }
 
-struct NameMedia<'a> {
-    from: &'a MediaBag,
-    names: &'a mut MediaNames,
+pub(super) struct NameMedia<'a> {
+    pub(super) from: &'a MediaBag,
+    pub(super) names: &'a mut MediaNames,
 }
 
 impl VisitorMut for NameMedia<'_> {

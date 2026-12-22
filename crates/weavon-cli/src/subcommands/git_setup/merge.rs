@@ -1,0 +1,308 @@
+//! `weavon git-setup --merge`, the command that Git runs to merge a Word file
+//! that both branches changed.
+
+use std::collections::BTreeMap;
+use std::fmt::Display;
+
+use weavon::ast::diff::{DELETION_CLASS, INSERTION_CLASS};
+use weavon::ast::walk::{VisitorMut, query_blocks, walk_mut};
+use weavon::ast::{Attr, Block, Inline, ListAttributes, MetaValue, Pandoc, Row, Text};
+use weavon::shared::{archive_timestamp, stringify_blocks, stringify_meta};
+use weavon::{
+    CompatMode, Context, Error, Extension, Extensions, MediaBag, OfficeShadow, PureHost, Result,
+    WriterOptions, default_extensions, formats,
+};
+use weavon_align::merge3::{Conflict, ConflictKind, MergeOptions, merge};
+use weavon_docx::edit::Attribution;
+
+use super::super::diff::MediaNames;
+use super::super::document::{native_context, note, read_bytes, write_regular_output};
+use super::super::excerpt;
+use source::{Side, Unseen};
+
+mod source;
+
+const LISTED: usize = 20;
+
+pub(super) fn run(files: &[String]) -> Result<i32> {
+    let [base, ours, theirs, path] = files else {
+        return Err(crate::opt_err(
+            "weavon git-setup: --merge needs BASE OURS THEIRS PATH.",
+        ));
+    };
+    if !path.to_ascii_lowercase().ends_with(".docx") {
+        return Err(crate::opt_err(
+            "weavon git-setup: --merge needs a .docx file.",
+        ));
+    }
+    merge_files(base, ours, theirs, path)
+        .inspect_err(|_| note(&format!("{path}: no merge. The file of ours stays.")))
+}
+
+fn merge_files(base: &str, ours: &str, theirs: &str, path: &str) -> Result<i32> {
+    let read = |file: &str| read_bytes(Some(file), &mut native_context());
+    let base = read(base)?;
+    let mut media = MediaNames::new(false);
+    let mut file = Side::read(read(ours)?, &mut media)?;
+    let their_side = Side::read(read(theirs)?, &mut media)?;
+    // Git gives an empty base when both branches add the file.
+    let base_side = if base.is_empty() {
+        None
+    } else {
+        Some(Side::read(base, &mut media)?)
+    };
+    let unseen = [base_side.as_ref().unwrap_or(&file), &file, &their_side].map(Side::unseen);
+    let base = base_side.map(|side| side.doc).unwrap_or_default();
+    let options = MergeOptions {
+        limits: (&native_context().limits).into(),
+    };
+    let error = |error: &dyn Display| crate::opt_err_fmt(format_args!("weavon git-setup: {error}"));
+    let mut merged =
+        merge(&base, &file.doc, &their_side.doc, &options, &mut || true).map_err(|e| error(&e))?;
+    let mut written_again = Vec::new();
+    let mut right_numbers = true;
+    let mut kept_value = false;
+    if merged.document != file.doc {
+        let by = Attribution::at_unix_time("theirs", archive_timestamp(&mut native_context()))
+            .map_err(|e| error(&e))?;
+        kept_value = keep_ours(&mut merged.document.meta.0);
+        walk_mut(&mut merged.document, &mut TrackConflicts(&by));
+        file = file.with_texts(&merged.document, &by, &mut media)?;
+        if file.doc != merged.document {
+            let (source, missing) =
+                source::of_merge(&merged.document, &file, their_side, &by, &mut media)?;
+            // A title paragraph becomes metadata, so it has no source.
+            let fields = merged.document.meta.0.iter();
+            let paragraphs = fields.filter(|(key, _)| key.as_str() != "references");
+            written_again.extend(paragraphs.map(|(_, value)| stringify_meta(value)));
+            let blocks = &merged.document.blocks;
+            let blocks = missing.iter().filter_map(|at| blocks.get(*at));
+            written_again.extend(blocks.map(|block| stringify_blocks(std::slice::from_ref(block))));
+            let bytes = write_docx(&mut merged.document, source, &missing, media.bag)?;
+            file = Side::read(bytes, &mut MediaNames::new(false))?;
+            right_numbers = list_numbers(&file.doc) == list_numbers(&merged.document);
+        }
+        write_regular_output(Some(ours), &file.bytes, "weavon git-setup: --merge needs")?;
+    }
+    let missing = Unseen::missing(&unseen, &file.unseen());
+    let mut message = if merged.is_clean() {
+        "merged. A change of theirs that changes only a format, for example a color, is not in the file.".to_owned()
+    } else {
+        conflict_text(&merged.conflicts)
+    };
+    if kept_value {
+        message.push_str("\n  A conflict in a value that is not text, for example a list of authors, has no change to accept. The file keeps the value of ours.");
+    }
+    let mut checks = Vec::new();
+    if !written_again.is_empty() || !right_numbers {
+        checks.push("Check the format and the list numbers of the file.".to_owned());
+    }
+    for part in missing {
+        checks.push(format!("Compare {part} with the file of theirs."));
+    }
+    for check in &checks {
+        message.push_str(&format!("\n  {check}"));
+    }
+    if !checks.is_empty() {
+        message.push_str("\n  Then use git add.");
+    }
+    if !written_again.is_empty() {
+        message.push_str("\n  Weavon wrote these parts again.");
+        let texts = written_again.iter();
+        let line = |text: &Text| match text.trim() {
+            "" => "A part with no text.".to_owned(),
+            text => format!("\"{}\"", excerpt(text)),
+        };
+        push_lines(&mut message, texts.map(line));
+    }
+    note(&format!("{path}: {message}"));
+    Ok(i32::from(!merged.is_clean() || !checks.is_empty()))
+}
+
+fn push_lines(text: &mut String, lines: impl ExactSizeIterator<Item = String>) {
+    let more = lines.len().checked_sub(LISTED);
+    for line in lines.take(LISTED) {
+        text.push_str(&format!("\n  {line}"));
+    }
+    if let Some(more @ 1..) = more {
+        text.push_str(&format!("\n  {more} more."));
+    }
+}
+
+fn write_docx(
+    merged: &mut Pandoc,
+    source: OfficeShadow,
+    missing: &[usize],
+    media: MediaBag,
+) -> Result<Vec<u8>> {
+    for at in missing {
+        // Word gives a paragraph with no style the style Normal, and the
+        // writer gives it a different one.
+        if let Some(block @ Block::Para(_)) = merged.blocks.get_mut(*at) {
+            let style = ("custom-style".into(), "Normal".into());
+            let paragraph = std::mem::replace(block, Block::HorizontalRule);
+            *block = Block::div(Attr::new("", Vec::new(), vec![style]), vec![paragraph]);
+        }
+    }
+    let mut context = closed_context();
+    context.media = media;
+    context.office_shadow = Some(source);
+    let mut options = WriterOptions::default();
+    options.extensions = docx_extensions();
+    options.native_features = true;
+    let writer = formats::writer_with_mode("docx", CompatMode::Native)
+        .ok_or_else(|| Error::UnknownWriter("docx".into()))?;
+    Ok(writer.write(merged, &options, &mut context)?.into_bytes())
+}
+
+fn list_numbers(doc: &Pandoc) -> Vec<ListAttributes> {
+    let mut numbers = Vec::new();
+    query_blocks(doc, |block| {
+        if let Block::OrderedList(list) = block {
+            numbers.push(list.0);
+        }
+    });
+    numbers
+}
+
+fn docx_extensions() -> Extensions {
+    let mut extensions = default_extensions("docx");
+    extensions.enable(Extension::Styles);
+    extensions.enable(Extension::EmptyParagraphs);
+    extensions
+}
+
+fn closed_context() -> Context {
+    let mut host = PureHost::sandboxed();
+    host.time = native_context().host().current_time();
+    let mut context = Context::new(host.boxed());
+    context.set_compat_mode(CompatMode::Native);
+    context.limits.max_nesting_depth = crate::CLI_MAX_NESTING_DEPTH;
+    context
+}
+
+fn conflict_text(conflicts: &[Conflict]) -> String {
+    let count = match conflicts.len() {
+        1 => "1 conflict".to_owned(),
+        count => format!("{count} conflicts"),
+    };
+    let mut text = format!(
+        "{count}. In Word, reject the changes of a conflict to keep ours, or accept them to take theirs."
+    );
+    let lines = conflicts.iter().map(|conflict| {
+        if conflict.kind == ConflictKind::MoveMove {
+            return format!("Both moved \"{}\".", excerpt(&conflict.base));
+        }
+        let [ours, theirs] = [&conflict.ours, &conflict.theirs].map(|text| match text.as_str() {
+            "" => "has no text".to_owned(),
+            text => format!("\"{}\"", excerpt(text)),
+        });
+        format!("Ours {ours}, theirs {theirs}.")
+    });
+    push_lines(&mut text, lines);
+    text
+}
+
+/// A Word file cannot show both sides of a value that is not text, so the
+/// value of ours stays. Returns `true` when there is such a value.
+fn keep_ours(fields: &mut BTreeMap<Text, MetaValue>) -> bool {
+    let mut kept = false;
+    fields.retain(|_, value| {
+        let MetaValue::MetaMap(map) = value else {
+            return true;
+        };
+        if !map.contains_key("conflict") {
+            kept |= keep_ours(map);
+            return true;
+        }
+        kept = true;
+        match map.remove("conflict-ours") {
+            Some(ours) => {
+                *value = ours;
+                true
+            }
+            None => false,
+        }
+    });
+    kept
+}
+
+struct TrackConflicts<'a>(&'a Attribution);
+
+impl TrackConflicts<'_> {
+    fn change(&self, side: &Attr) -> Option<Attr> {
+        let class = if side.has_class("ours") {
+            DELETION_CLASS
+        } else if side.has_class("theirs") {
+            INSERTION_CLASS
+        } else {
+            return None;
+        };
+        Some(change_attr(class, self.0))
+    }
+
+    fn row(&self, row: &mut Row) {
+        if row.attr.has_class("conflict")
+            && let Some(change) = self.change(&row.attr)
+        {
+            for cell in &mut row.cells {
+                let content = std::mem::take(&mut cell.content);
+                cell.content.push(Block::div(change.clone(), content));
+            }
+            row.attr = Attr::default();
+        }
+    }
+}
+
+fn change_attr(class: &str, by: &Attribution) -> Attr {
+    let author = ("author".into(), by.author().into());
+    let date = ("date".into(), by.date().into());
+    Attr::new("", vec![class.into()], vec![author, date])
+}
+
+impl VisitorMut for TrackConflicts<'_> {
+    fn inlines(&mut self, inlines: &mut Vec<Inline>) {
+        let is_conflict =
+            |inline: &Inline| matches!(inline, Inline::Span(span) if span.0.has_class("conflict"));
+        if !inlines.iter().any(is_conflict) {
+            return;
+        }
+        for inline in std::mem::take(inlines) {
+            match inline {
+                Inline::Span(marker) if marker.0.has_class("conflict") => {
+                    for side in marker.1 {
+                        if let Inline::Span(side) = side
+                            && let Some(change) = self.change(&side.0)
+                            && !side.1.is_empty()
+                        {
+                            inlines.push(Inline::span(change, side.1));
+                        }
+                    }
+                }
+                inline => inlines.push(inline),
+            }
+        }
+    }
+
+    fn block(&mut self, block: &mut Block) {
+        match block {
+            Block::Div(marker) if marker.0.has_class("conflict") => {
+                marker.0 = Attr::default();
+                marker.1.retain_mut(|side| {
+                    let Block::Div(side) = side else {
+                        return false;
+                    };
+                    let change = self.change(&side.0).filter(|_| !side.1.is_empty());
+                    change.map(|change| side.0 = change).is_some()
+                });
+            }
+            Block::Table(table) => {
+                let bodies = table.bodies.iter_mut();
+                let rows = bodies.flat_map(|body| body.head.iter_mut().chain(&mut body.body));
+                let ends = table.head.rows.iter_mut().chain(&mut table.foot.rows);
+                rows.chain(ends).for_each(|row| self.row(row));
+            }
+            _ => {}
+        }
+    }
+}
