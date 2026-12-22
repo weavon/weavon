@@ -17,11 +17,17 @@ fn actual_texts(list: &DisplayList) -> Vec<&str> {
     found
 }
 
+fn body_items(list: &MathList) -> &[MathItem] {
+    match &list.items {
+        Items::Body(items) => items,
+        Items::OpenType(items) => panic!("{items:?}"),
+    }
+}
+
 #[test]
 fn lays_out_with_the_embedded_fonts_and_draws_vector_operators() {
     let mut fonts = Fonts::core().unwrap();
-    let list =
-        weavon_math::layout_tex(r"\frac{a}{\sqrt{b}}", true, 64, &FaceMetrics(&fonts)).unwrap();
+    let list = layout_tex(r"\frac{a}{\sqrt{b}}", true, 64, &fonts).unwrap();
     assert!(list.width > 0.0);
     let mut out = DisplayList::new(TEST_CANVAS);
     draw(
@@ -87,7 +93,7 @@ fn renders_cdot_less_greater_and_common_operators_without_missing_glyphs() {
     ];
     let mut out = DisplayList::new(TEST_CANVAS);
     for tex in formulas {
-        let list = weavon_math::layout_tex(tex, false, 64, &FaceMetrics(&fonts))
+        let list = layout_tex(tex, false, 64, &fonts)
             .unwrap_or_else(|e| panic!("failed to layout {tex}: {e:?}"));
         assert!(list.width > 0.0, "{tex}");
         draw(
@@ -108,7 +114,7 @@ fn renders_cdot_less_greater_and_common_operators_without_missing_glyphs() {
         context.diagnostics()
     );
     assert!(actual_texts(&out).contains(&"\u{22C5}"), "{out:?}");
-    let list = weavon_math::layout_tex(r"a \cdot b", false, 64, &FaceMetrics(&fonts)).unwrap();
+    let list = layout_tex(r"a \cdot b", false, 64, &fonts).unwrap();
     let mut artifact_out = DisplayList::new(TEST_CANVAS);
     draw(
         &list,
@@ -169,7 +175,7 @@ fn renders_set_calculus_vector_symbols_and_upright_mathbf() {
 
     // `\mathbf{A}` renders in upright bold roman (`MathFont::Bold`), not bold-italic.
     let bold_list = layout_tex(r"\mathbf{A}", false, 64, &fonts).unwrap();
-    let has_upright_bold = bold_list.items.iter().any(|item| {
+    let has_upright_bold = body_items(&bold_list).iter().any(|item| {
         matches!(
             item,
             MathItem::Glyph {
@@ -186,7 +192,7 @@ fn renders_set_calculus_vector_symbols_and_upright_mathbf() {
     );
 
     let boldit_list = layout_tex(r"\mathbfit{A}", false, 64, &fonts).unwrap();
-    let has_bold_italic = boldit_list.items.iter().any(|item| {
+    let has_bold_italic = body_items(&boldit_list).iter().any(|item| {
         matches!(
             item,
             MathItem::Glyph {

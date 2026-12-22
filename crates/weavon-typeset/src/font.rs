@@ -388,6 +388,20 @@ pub struct Face {
     pub(crate) no_synthetic_italic: bool,
 }
 
+impl Face {
+    /// Records the use of `glyph` for `text`. `/ToUnicode` keeps the first
+    /// text of a glyph. Returns `false` when it keeps a different text.
+    fn maps_to(&mut self, glyph: GlyphId, text: &[char]) -> bool {
+        match self.used.get(&glyph) {
+            Some(first) => text.is_empty() || *first == text,
+            None => {
+                self.used.insert(glyph, text.to_vec());
+                true
+            }
+        }
+    }
+}
+
 /// A PDF font resource: a face with synthetic styles.
 pub struct Variant {
     /// The index of the face in [`Fonts::faces`].
@@ -507,6 +521,8 @@ pub struct Fonts {
     /// The faces of each family after the core faces, by normalised
     /// family key, in load order.
     families: Vec<(String, Vec<usize>)>,
+    /// The first face that has the constants of a `MATH` table.
+    math: Option<usize>,
 }
 
 fn core_faces() -> Result<&'static [Arc<FaceData>; 3]> {

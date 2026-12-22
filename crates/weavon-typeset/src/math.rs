@@ -4,6 +4,7 @@
 //! and style commands keep only their argument.
 
 use std::borrow::Cow;
+use weavon_ast::MathType;
 use weavon_ast::slicing::SliceExt as _;
 
 use weavon_font::Direction;
@@ -11,6 +12,46 @@ use weavon_math::layout::{GlyphMetrics, MathFont, MathItem, MathMetrics, MathPat
 
 use super::display::{Cap, DisplayList, DrawOp, Join, PaintOp, Path, Pen, Segment, Shape, Symbol};
 use super::font::{Font, Fonts, Rgb};
+
+mod glyphs;
+mod open_type;
+mod plain_text;
+mod symbols;
+mod tree;
+
+use open_type::{Engine, Ink, Item};
+pub(crate) use plain_text::tex_to_text;
+
+/// A formula that is ready to draw. The lengths are in em.
+#[derive(Debug)]
+pub(crate) struct MathList {
+    pub(crate) width: f64,
+    pub(crate) ascent: f64,
+    pub(crate) descent: f64,
+    /// The text of each `\tag`. The items do not show the tags.
+    pub(crate) tags: Vec<String>,
+    items: Items,
+}
+
+#[derive(Debug)]
+enum Items {
+    /// The fonts of the body draw the formula.
+    Body(Vec<MathItem>),
+    /// A face with a `MATH` table draws the formula.
+    OpenType(Vec<Item>),
+}
+
+impl From<weavon_math::layout::DisplayList> for MathList {
+    fn from(list: weavon_math::layout::DisplayList) -> Self {
+        Self {
+            width: list.width,
+            ascent: list.ascent,
+            descent: list.descent,
+            tags: list.tags,
+            items: Items::Body(list.items),
+        }
+    }
+}
 
 /// Lays out TeX math, normalizing `\mathbf` so
 /// bold identifiers render in upright bold roman (`Font::BOLD`) rather than
@@ -20,9 +61,29 @@ pub(crate) fn layout_tex(
     display: bool,
     max_depth: usize,
     fonts: &Fonts,
-) -> Result<weavon_math::layout::DisplayList, weavon_math::MathError> {
+) -> Result<MathList, weavon_math::MathError> {
     let normalized = normalize_mathbf(tex);
-    weavon_math::layout_tex(&normalized, display, max_depth, &FaceMetrics(fonts))
+    let list = weavon_math::layout_tex(&normalized, display, max_depth, &FaceMetrics(fonts))?;
+    let mut list = MathList::from(list);
+    if let Some(engine) = Engine::new(fonts) {
+        let kind = if display {
+            MathType::DisplayMath
+        } else {
+            MathType::InlineMath
+        };
+        let mathml = weavon_math::to_mathml(kind, &normalized, max_depth)?;
+        let formula = tree::parse(&mathml).and_then(|tree| engine.formula(&tree, display));
+        if let Some(formula) = formula {
+            list = MathList {
+                width: formula.width,
+                ascent: formula.ascent,
+                descent: formula.descent,
+                items: Items::OpenType(formula.items),
+                ..list
+            };
+        }
+    }
+    Ok(list)
 }
 
 fn normalize_mathbf(tex: &str) -> Cow<'_, str> {
@@ -488,11 +549,46 @@ fn plain_letter(c: char) -> Option<char> {
     }
 }
 
+/// Draws text in the fonts of the body. Returns the first letter of a math
+/// alphabet that these fonts do not have, with its plain letter.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one text object needs each value"
+)]
+fn draw_text(
+    fonts: &mut Fonts,
+    out: &mut DisplayList,
+    text: &str,
+    font: MathFont,
+    size: f64,
+    color: Rgb,
+    at: (f64, f64),
+    stretch: f64,
+    artifact: bool,
+) -> Option<(char, char)> {
+    let style = font_for(font);
+    let mut chars = text.chars();
+    if let (Some(c), None) = (chars.next(), chars.next())
+        && !fonts.covers(c, style)
+        && draw_vector_symbol(fonts, out, c, at, size, color, artifact)
+    {
+        return None;
+    }
+    let (rendered, fallback) = plain_math(fonts, text, style);
+    let dir = Direction::Ltr;
+    if !artifact && rendered.as_ref() != text {
+        fonts.show_with_actual(out, &rendered, text, style, size, color, at, dir, stretch);
+    } else {
+        fonts.show(out, &rendered, style, size, color, at, dir, stretch);
+    }
+    fallback
+}
+
 /// One em is `size` points. When `artifact` is `false`, any substituted
 /// fallback glyph preserves the original Unicode text in `/ActualText`.
 #[inline(never)]
 pub(crate) fn draw(
-    list: &weavon_math::layout::DisplayList,
+    list: &MathList,
     fonts: &mut Fonts,
     out: &mut DisplayList,
     (x, baseline): (f64, f64),
@@ -502,7 +598,18 @@ pub(crate) fn draw(
 ) -> Option<(char, char)> {
     let mut alphabet = None;
     let at = |px: f64, py: f64| (x + px * size, baseline - py * size);
-    for item in &list.items {
+    let items = match &list.items {
+        Items::Body(items) => items,
+        Items::OpenType(items) => {
+            for item in items {
+                let at = |dx: f64, dy: f64| at(item.x + dx, -(item.y + dy));
+                let fallback = draw_item(&item.ink, fonts, out, &at, size, color, artifact);
+                alphabet = alphabet.or(fallback);
+            }
+            return alphabet;
+        }
+    };
+    for item in items {
         match item {
             MathItem::Glyph {
                 x: gx,
@@ -512,54 +619,23 @@ pub(crate) fn draw(
                 font,
                 text,
             } => {
-                let style = font_for(*font);
-                let mut chars = text.chars();
-                if let Some(c) = chars.next()
-                    && chars.next().is_none()
-                    && !fonts.covers(c, style)
-                    && draw_vector_symbol(
-                        fonts,
-                        out,
-                        c,
-                        at(*gx, *gy),
-                        glyph_size * size,
-                        color,
-                        artifact,
-                    )
-                {
-                    continue;
-                }
-                let (rendered, fallback) = plain_math(fonts, text, style);
-                alphabet = alphabet.or(fallback);
                 let stretch = if stretch_y.is_finite() && *stretch_y > 0.0 {
                     *stretch_y
                 } else {
                     1.0
                 };
-                if !artifact && rendered.as_ref() != text.as_str() {
-                    fonts.show_with_actual(
-                        out,
-                        &rendered,
-                        text,
-                        style,
-                        glyph_size * size,
-                        color,
-                        at(*gx, *gy),
-                        Direction::Ltr,
-                        stretch,
-                    );
-                } else {
-                    fonts.show(
-                        out,
-                        &rendered,
-                        style,
-                        glyph_size * size,
-                        color,
-                        at(*gx, *gy),
-                        Direction::Ltr,
-                        stretch,
-                    );
-                }
+                let fallback = draw_text(
+                    fonts,
+                    out,
+                    text,
+                    *font,
+                    glyph_size * size,
+                    color,
+                    at(*gx, *gy),
+                    stretch,
+                    artifact,
+                );
+                alphabet = alphabet.or(fallback);
             }
             MathItem::Rule {
                 x: rx,
@@ -631,242 +707,84 @@ pub(crate) fn draw(
     alphabet
 }
 
-/// The deepest group nesting that the cleanup follows. Deeper groups become
-/// their text with no commands.
-const MAX_DEPTH: usize = 32;
-
-/// Returns a readable text form of TeX math source.
-pub(crate) fn tex_to_text(source: &str) -> String {
-    let mut out = String::new();
-    clean(source, 0, &mut out);
-    let mut text = String::with_capacity(out.len());
-    for word in out.split_whitespace() {
-        if !text.is_empty() {
-            text.push(' ');
+/// Draws one piece of a formula of the math face. `at` gives the position in
+/// points of a distance in em from the origin of the piece.
+fn draw_item(
+    ink: &Ink,
+    fonts: &mut Fonts,
+    out: &mut DisplayList,
+    at: &dyn Fn(f64, f64) -> (f64, f64),
+    em: f64,
+    color: Rgb,
+    artifact: bool,
+) -> Option<(char, char)> {
+    match ink {
+        Ink::Text { size, text } => {
+            let font = MathFont::Roman;
+            return draw_text(
+                fonts,
+                out,
+                text,
+                font,
+                size * em,
+                color,
+                at(0.0, 0.0),
+                1.0,
+                artifact,
+            );
         }
-        text.push_str(word);
-    }
-    text
-}
-
-fn clean(source: &str, depth: usize, out: &mut String) {
-    if depth > MAX_DEPTH {
-        out.extend(source.chars().filter(|c| !matches!(c, '{' | '}' | '\\')));
-        return;
-    }
-    let mut rest = source;
-    while let Some(c) = rest.chars().next() {
-        let after = rest.get(c.len_utf8()..).unwrap_or("");
-        match c {
-            '\\' => {
-                let (name, tail) = command(after);
-                rest = tail;
-                apply(name, &mut rest, depth, out);
-            }
-            '{' => {
-                let (inner, tail) = group(rest);
-                clean(inner, depth + 1, out);
-                rest = tail;
-            }
-            '}' => rest = after,
-            '^' | '_' => {
-                let (argument, tail) = argument(after);
-                rest = tail;
-                let mut text = String::new();
-                clean(argument, depth + 1, &mut text);
-                script(c, text.trim(), out);
-            }
-            '~' | '&' => {
-                out.push(' ');
-                rest = after;
-            }
-            _ => {
-                out.push(c);
-                rest = after;
+        Ink::Glyphs { size, glyphs } => {
+            if let Some(mut object) = fonts.math_object(glyphs, size * em, color, at(0.0, 0.0)) {
+                if artifact {
+                    object.actual = None;
+                }
+                out.push(DrawOp::Text(object));
             }
         }
-    }
-}
-
-/// Splits a command name from the text after a backslash.
-fn command(text: &str) -> (&str, &str) {
-    let letters = text
-        .find(|c: char| !c.is_ascii_alphabetic())
-        .unwrap_or(text.len());
-    if letters > 0 {
-        return text.split_at(letters);
-    }
-    match text.chars().next() {
-        Some(c) => text.split_at(c.len_utf8()),
-        None => ("", ""),
-    }
-}
-
-/// Splits a balanced `{...}` group from text that starts with `{`. Returns
-/// the inner text and the text after the group.
-fn group(text: &str) -> (&str, &str) {
-    let mut depth = 0usize;
-    let mut escaped = false;
-    for (index, c) in text.char_indices() {
-        match c {
-            _ if escaped => escaped = false,
-            '\\' => escaped = true,
-            '{' => depth += 1,
-            '}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return (
-                        text.get(1..index).unwrap_or(""),
-                        text.get(index + 1..).unwrap_or(""),
-                    );
+        Ink::Assembly {
+            size,
+            symbol,
+            parts,
+        } => {
+            if !artifact {
+                out.push(DrawOp::BeginActual(symbol.to_string()));
+            }
+            for &(x, y, glyph) in parts {
+                let part = fonts.math_object(&[(glyph, *symbol)], size * em, color, at(x, y));
+                if let Some(mut object) = part {
+                    object.actual = None;
+                    out.push(DrawOp::Text(object));
                 }
             }
-            _ => {}
-        }
-    }
-    (text.get(1..).unwrap_or(""), "")
-}
-
-/// Splits one argument: a group, a command, or one character.
-fn argument(text: &str) -> (&str, &str) {
-    let text = text.trim_start();
-    match text.chars().next() {
-        Some('{') => group(text),
-        Some('\\') => {
-            let (name, _) = command(text.get(1..).unwrap_or(""));
-            text.split_at_checked(1 + name.len()).unwrap_or((text, ""))
-        }
-        Some(c) => text.split_at_checked(c.len_utf8()).unwrap_or((text, "")),
-        None => ("", ""),
-    }
-}
-
-fn script(kind: char, text: &str, out: &mut String) {
-    if kind == '^' {
-        weavon_ast::match_name! { text,
-            "1" => return out.push('\u{B9}'),
-            "2" => return out.push('\u{B2}'),
-            "3" => return out.push('\u{B3}'),
-            "'" | "\u{2032}" => return out.push('\''),
-            _ => {}
-        }
-    }
-    out.push(kind);
-    if text.chars().count() <= 1 {
-        out.push_str(text);
-    } else {
-        out.push('(');
-        out.push_str(text);
-        out.push(')');
-    }
-}
-
-fn apply(name: &str, rest: &mut &str, depth: usize, out: &mut String) {
-    let take = |rest: &mut &str| {
-        let (argument, tail) = argument(rest);
-        *rest = tail;
-        let mut text = String::new();
-        clean(argument, depth + 1, &mut text);
-        text.trim().to_owned()
-    };
-    weavon_ast::match_name! { name,
-        "frac" | "dfrac" | "tfrac" | "cfrac" => {
-            let numerator = take(rest);
-            let denominator = take(rest);
-            out.push_str(&wrap(&numerator));
-            out.push('/');
-            out.push_str(&wrap(&denominator));
-        },
-        "sqrt" => {
-            if let Some(tail) = rest.trim_start().strip_prefix('[') {
-                *rest = tail.split_once(']').map_or("", |(_, after)| after);
+            if !artifact {
+                out.push(DrawOp::End);
             }
-            let radicand = take(rest);
-            out.push_str("sqrt(");
-            out.push_str(&radicand);
-            out.push(')');
-        },
-        "text" | "textrm" | "textit" | "textbf" | "textsf" | "texttt" | "mathrm" | "mathit"
-        | "mathbf" | "mathsf" | "mathtt" | "mathcal" | "mathbb" | "mathfrak" | "boldsymbol"
-        | "bm" | "operatorname" | "mbox" | "hbox" | "emph" | "overline" | "underline" | "hat"
-        | "bar" | "vec" | "tilde" | "dot" | "ddot" => out.push_str(&take(rest)),
-        "left" | "right" | "big" | "Big" | "bigg" | "Bigg" | "bigl" | "bigr" | "Bigl" | "Bigr"
-        | "displaystyle" | "textstyle" | "scriptstyle" | "limits" | "nolimits" | "!" => {},
-        "," | ";" | ":" | " " | "quad" | "qquad" | "enspace" | "thinspace" | "\\" => out.push(' '),
-        "{" | "}" | "%" | "$" | "&" | "#" | "_" | "|" => out.push_str(name),
-        _ => match symbol(name) {
-            Some(text) => out.push_str(text),
-            None if name.is_empty() => {}
-            None => {
-                if out.chars().last().is_some_and(char::is_alphanumeric) {
-                    out.push(' ');
-                }
-                out.push_str(name);
-                if rest.chars().next().is_some_and(char::is_alphanumeric) {
-                    out.push(' ');
-                }
-            }
-        },
+        }
+        Ink::Rule { width, height } => {
+            let (x, y) = at(0.0, 0.0);
+            out.push(DrawOp::Path(Path {
+                pen: Pen::fill(color),
+                shape: Shape::Rect([x, y, width * em, height * em].into()),
+                paint: PaintOp::Fill,
+            }));
+        }
+        Ink::Line { to, width } => {
+            let (x, _) = *to;
+            let line = [at(0.0, 0.0), at(x, to.1)].map(Into::into);
+            let [from, to] = line;
+            out.push(DrawOp::Path(Path {
+                pen: Pen::stroke(color, width * em),
+                shape: Shape::Segments(vec![Segment::Move(from), Segment::Line(to)]),
+                paint: PaintOp::Stroke,
+            }));
+        }
     }
+    None
 }
 
-fn wrap(text: &str) -> String {
-    if text.chars().count() <= 1 || text.chars().all(char::is_alphanumeric) {
-        text.to_owned()
-    } else {
-        weavon_ast::join_text!("(", text, ")")
-    }
-}
-
-fn symbol(name: &str) -> Option<&'static str> {
-    Some(weavon_ast::match_name! { name,
-        "cdot" | "cdotp" => "\u{B7}",
-        "times" => "\u{D7}",
-        "div" => "\u{F7}",
-        "pm" => "\u{B1}",
-        "mp" => "-+",
-        "lt" | "less" => " < ",
-        "gt" | "greater" => " > ",
-        "le" | "leq" => " \u{2264} ",
-        "ge" | "geq" => " \u{2265} ",
-        "ne" | "neq" => " \u{2260} ",
-        "approx" => " \u{2248} ",
-        "sim" => " ~ ",
-        "equiv" => " \u{2261} ",
-        "to" | "rightarrow" | "longrightarrow" => " \u{2192} ",
-        "leftarrow" | "gets" | "longleftarrow" => " \u{2190} ",
-        "leftrightarrow" => " \u{2194} ",
-        "Rightarrow" | "implies" => " \u{21D2} ",
-        "Leftarrow" => " \u{21D0} ",
-        "Leftrightarrow" | "iff" => " \u{21D4} ",
-        "infty" => "\u{221E}",
-        "sum" => "\u{2211}",
-        "prod" => "\u{220F}",
-        "int" => "\u{222B}",
-        "partial" => "\u{2202}",
-        "nabla" => "\u{2207}",
-        "in" => "\u{2208}",
-        "notin" => "\u{2209}",
-        "forall" => "\u{2200}",
-        "exists" => "\u{2203}",
-        "emptyset" | "varnothing" => "\u{2205}",
-        "ldots" | "dots" | "cdots" | "dotsc" | "dotsb" => "\u{2026}",
-        "circ" | "degree" => "\u{B0}",
-        "prime" => "'",
-        "neg" | "lnot" => "\u{AC}",
-        "langle" => "<",
-        "rangle" => ">",
-        "vert" | "lvert" | "rvert" | "mid" => "|",
-        "Vert" | "lVert" | "rVert" => "||",
-        "ast" | "star" => "*",
-        "land" | "wedge" => "\u{2227}",
-        "lor" | "vee" => "\u{2228}",
-        "cap" => "\u{2229}",
-        "cup" => "\u{222A}",
-        "mu" => "\u{B5}",
-        _ => return None,
-    })
-}
-
+#[cfg(test)]
+mod embedded_math;
+#[cfg(test)]
+pub(crate) mod fixture;
 #[cfg(test)]
 mod tests;

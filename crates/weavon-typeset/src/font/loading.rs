@@ -399,6 +399,10 @@ impl Fonts {
             ];
             Some(cjk_orders.map(&build_stack))
         };
+        let math = faces.iter().position(|face| {
+            let table = face.data.face().math();
+            table.is_ok_and(|table| table.is_some_and(|table| table.constants().is_some()))
+        });
         Ok(Fonts {
             faces,
             stacks,
@@ -421,6 +425,7 @@ impl Fonts {
             extra_ids: 0,
             extras: all_extras,
             families,
+            math,
         })
     }
 

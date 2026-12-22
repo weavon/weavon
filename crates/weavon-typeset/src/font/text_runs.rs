@@ -135,24 +135,13 @@ impl Fonts {
             let Some(face_entry) = self.faces.get_mut(glyph.face) else {
                 continue;
             };
-            let used = &mut face_entry.used;
+            let id = GlyphId(glyph.glyph);
             let actual = if glyph.mirrored && !chars.is_empty() {
                 let visual = mirror_bidi_char(chars.copy_at(0)).unwrap_or(chars.copy_at(0));
-                if used.get(&GlyphId(glyph.glyph)).is_none() {
-                    used.insert(GlyphId(glyph.glyph), vec![visual]);
-                }
+                face_entry.maps_to(id, &[visual]);
                 Some(chars.iter().collect::<String>())
             } else {
-                match used.get(&GlyphId(glyph.glyph)) {
-                    Some(first) if *first != chars && !chars.is_empty() => {
-                        Some(chars.iter().collect::<String>())
-                    }
-                    Some(_) => None,
-                    None => {
-                        used.insert(GlyphId(glyph.glyph), chars);
-                        None
-                    }
-                }
+                (!face_entry.maps_to(id, &chars)).then(|| chars.iter().collect())
             };
             let variant = self.variant(glyph.face, font);
             let adjust = -(glyph.raw_kern * 1000.0).round() as i32;
@@ -174,6 +163,49 @@ impl Fonts {
             }
         }
         runs
+    }
+
+    /// The face that lays out formulas with its `MATH` table.
+    pub(crate) fn math_face(&self) -> Option<weavon_font::Face<'_>> {
+        Some(self.faces.get(self.math?)?.data.face())
+    }
+
+    /// Makes a text object of glyphs of the math face, each with the
+    /// character that it stands for.
+    pub(crate) fn math_object(
+        &mut self,
+        glyphs: &[(GlyphId, char)],
+        size: f64,
+        color: Rgb,
+        at: (f64, f64),
+    ) -> Option<TextObject> {
+        let face = self.math?;
+        let entry = self.faces.get_mut(face)?;
+        let mut mapped = true;
+        for &(glyph, c) in glyphs {
+            mapped &= entry.maps_to(glyph, &[c]);
+        }
+        let variant = self.variant(face, Font::REGULAR);
+        Some(TextObject {
+            color,
+            bold_width: None,
+            origin: Some(Origin {
+                at: at.into(),
+                skew: 0.0,
+                block_scale: 1.0,
+            }),
+            actual: (!mapped).then(|| glyphs.iter().map(|&(_, c)| c).collect()),
+            runs: vec![TextRun {
+                font: self.variants.get(variant)?.id,
+                size,
+                bold: false,
+                origin: None,
+                letter_spacing: None,
+                actual: None,
+                glyphs: glyphs.iter().map(|(glyph, _)| glyph.0).collect(),
+                gaps: Vec::new(),
+            }],
+        })
     }
 
     /// Returns a space glyph that fills `width` points from `at`. A drawn
