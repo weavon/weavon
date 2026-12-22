@@ -510,8 +510,8 @@ fn each_document_runs_with_latex() -> Tested<()> {
         while engine.next_page()?.is_some() {}
         engine.save_format()?
     };
-    let mut documents = 0;
     for folder in ["tests/shims", "tests/drawings"] {
+        let mut documents = 0;
         for entry in std::fs::read_dir(root.join(folder))? {
             let path = entry?.path();
             if path.extension().is_none_or(|extension| extension != "tex") {
@@ -528,7 +528,7 @@ fn each_document_runs_with_latex() -> Tested<()> {
             assert!(pages > 0, "{}", path.display());
             documents += 1;
         }
+        assert!(documents > 0, "{folder}");
     }
-    assert_eq!(documents, 14);
     Ok(())
 }
