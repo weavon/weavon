@@ -651,6 +651,101 @@ fn lsp_capabilities_rename_adds_an_identifier_to_the_attributes_of_a_heading() {
 }
 
 #[test]
+fn lsp_capabilities_rename_reads_the_attribute_syntax_of_pandoc() {
+    let mut client = client();
+    let cases = [
+        (
+            "# Intro {#«old»\t.unnumbered key=val}\n\nSee [x](#«old»).\n",
+            vec!["Intro", "old\t", "old)"],
+        ),
+        (
+            "::: {#«old»\t.note}\nHi\n:::\n\nSee [x](#«old»).\n",
+            vec!["old\t", "old)"],
+        ),
+        (
+            "# Intro {key=\"see #old here\" #«old» .unnumbered}\n\nSee [x](#«old»).\n",
+            vec!["Intro", "old .", "old)"],
+        ),
+        (
+            "# Intro {.a k=v l=\"b #old c\"}\n\n# Old« {#old}»\n\nSee [x](#«old»).\n",
+            vec!["Old", "old)"],
+        ),
+        (
+            "![A](a.png){title=\"item #old ok\" #«old»}\n\nSee @«old».\n",
+            vec!["old}", "old."],
+        ),
+        (
+            "[x]{k='a #old \\' #old' .b #a #«old»} [y](#«old»)\n",
+            vec!["old}", "old)"],
+        ),
+        (
+            "[x]{.a k=\"{#old}\"\n  #«old»} [y](#«old»)\n",
+            vec!["old} [y]", "old)"],
+        ),
+        ("> [x]{#«old»\n> .b} [y](#«old»)\n", vec!["old\n", "old)"]),
+        (
+            "[x]{k=\"a\n\n[y]{#«old»} [z](#«old»)\n",
+            vec!["old}", "old)"],
+        ),
+        (
+            "[x]\\{#old} [y]{#«old»} [z](#«old»)\n",
+            vec!["old} [z]", "old)"],
+        ),
+    ];
+    for (marked, needles) in cases {
+        for end in ["\n", "\r\n"] {
+            let marked = marked.replace('\n', end);
+            let text = marked.replace("« {#old}»", "").replace(['«', '»'], "");
+            let renamed = marked
+                .replace("« {#old}»", " {#new}")
+                .replace("«old»", "new");
+            client.open(URI, "markdown", &text);
+            for needle in &needles {
+                let at = position(&text, &needle.replace('\n', end));
+                let response = client.rename(URI, &at, "new");
+                let edits = &response["result"]["changes"][URI];
+                assert!(edits.is_array(), "{text:?} {needle:?}: {response}");
+                assert_eq!(apply(&text, edits), renamed, "{needle:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn lsp_capabilities_rename_uses_the_identifier_that_the_format_keeps() {
+    let mut client = client();
+    let cases = [
+        ("markdown", "[x]{#a .c #old} [y](#old)\n"),
+        ("commonmark_x", "[x]{#old .c #a} [y](#old)\n"),
+        ("markdown", "# H {#a #old}\n\n[y](#old)\n"),
+        ("commonmark_x", "# H {#old #a}\n\n[y](#old)\n"),
+    ];
+    for (language, text) in cases {
+        client.open(URI, language, text);
+        let response = client.rename(URI, &position(text, "old)"), "new");
+        let edits = &response["result"]["changes"][URI];
+        assert!(edits.is_array(), "{language} {text:?}: {response}");
+        assert_eq!(apply(text, edits), text.replace("old", "new"), "{language}");
+    }
+}
+
+#[test]
+fn lsp_capabilities_attribute_lists_need_a_linear_time() {
+    let mut client = client();
+    let text = format!("# A {}}}\n", "{k=x\" k=\"".repeat(20_000));
+    client.open(URI, "markdown", &text);
+    let start = std::time::Instant::now();
+    outline(&mut client, URI);
+    client.at(
+        "textDocument/references",
+        URI,
+        &json!({"line": 0, "character": 2}),
+    );
+    let time = start.elapsed();
+    assert!(time.as_secs() < 5, "{time:?}");
+}
+
+#[test]
 fn lsp_capabilities_rename_keeps_the_text_of_code_blocks() {
     let mut client = client();
     let cases = [
