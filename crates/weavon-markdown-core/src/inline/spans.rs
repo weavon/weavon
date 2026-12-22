@@ -338,10 +338,9 @@ impl<'s> Inl<'_, 's> {
             && let Some((_, end)) = self.attrs_at(close + 1)
         {
             self.count_label_notes(open);
-            let mut local = vec![Inline::Str("!".into())];
-            local.extend(self.bracket_text(open + 1..close));
+            out.push(Inline::Str("!".into()));
+            self.bracket_text(open + 1..close, out);
             self.i = end;
-            out.extend(merge(local));
             return true;
         }
         if (self.ext(Extension::WikilinksTitleAfterPipe)
@@ -477,7 +476,7 @@ impl<'s> Inl<'_, 's> {
     /// is text in the same way, so that `[a][b](u)` has no link.
     #[inline]
     fn plain_bracket(&mut self, open: usize, close: usize, out: &mut Vec<Inline>) {
-        let mut local = self.bracket_text(open + 1..close);
+        self.bracket_text(open + 1..close, out);
         let mut last = close;
         // An empty second label stays for the next parse when the empty
         // reference exists: `[a][]` is the text `[a]` and a link.
@@ -491,9 +490,9 @@ impl<'s> Inl<'_, 's> {
                     .slice(close + 1..start)
                     .is_some_and(|sl| sl.contains('\n'))
             {
-                local.push(Inline::Space);
+                out.push(Inline::Space);
             }
-            local.extend(self.bracket_text(start + 1..label_end));
+            self.bracket_text(start + 1..label_end, out);
             last = label_end;
         }
         // With link attributes, a reference link with no definition keeps
@@ -508,7 +507,6 @@ impl<'s> Inl<'_, 's> {
             None
         };
         self.i = end.unwrap_or(last + 1);
-        out.extend(merge(local));
     }
 
     pub fn window(&self, range: Range<usize>) -> Slice<'s> {

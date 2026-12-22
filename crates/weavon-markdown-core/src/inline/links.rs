@@ -103,17 +103,17 @@ impl Inl<'_, '_> {
     }
 
     /// Parses the window `range` as the text of a bracket that is no link,
-    /// with the brackets around it.
-    pub fn bracket_text(&mut self, range: Range<usize>) -> Vec<Inline> {
-        let mut out = vec![Inline::Str("[".into())];
+    /// and appends it to `out` with the brackets around it. A list for each
+    /// bracket would copy the text of nested brackets at each level.
+    pub fn bracket_text(&mut self, range: Range<usize>, out: &mut Vec<Inline>) {
+        out.push(Inline::Str("[".into()));
         let window = self.window(range);
         let ix = self.shared_index();
         let mut inner = Inl::new(&mut *self.p, window, ix, false, self.depth);
         inner.window = Window::Content;
-        out.extend(inner.seq());
+        *out = inner.seq_into_tracked(std::mem::take(out)).0;
         inner.recycle_buffers();
         out.push(Inline::Str("]".into()));
-        out
     }
 
     /// After `![` that makes no image, parses the label at `open` once
