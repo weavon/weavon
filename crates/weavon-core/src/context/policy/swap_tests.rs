@@ -144,7 +144,10 @@ const READS: &[(&str, Attempt)] = &[
         let copies = root.ancestors().nth(2).unwrap().join("copies");
         let copy = copies.join("a.md");
         let copied = host.copy_file(&text(&root.join("a.md")), &text(&copy));
-        assert_eq!(std::fs::read_dir(&copies).unwrap().count(), 1);
+        let only_the_copy = std::fs::read_dir(&copies)
+            .unwrap()
+            .all(|entry| entry.unwrap().path() == copy);
+        assert!(only_the_copy, "a temporary file stays");
         if copied.is_err() {
             return Side::Refused;
         }
