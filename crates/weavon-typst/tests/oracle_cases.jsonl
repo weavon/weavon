@@ -525,3 +525,70 @@
 {"group":"imports","input":"#import sym: alpha; #alpha","blocks":[{"t":"Para","c":[{"t":"Str","c":"α"}]}]}
 {"group":"imports","input":"#import math: vec; $vec(a)$","blocks":[{"t":"Para","c":[{"t":"Math","c":[{"t":"InlineMath"},"\\begin{pmatrix}\na\n\\end{pmatrix}"]}]}]}
 {"group":"imports","input":"#import \"m.typ\": foo","blocks":[]}
+{"group":"loops","repr":"{ let s = for x in (\"a\", \"b\") { x }; s.len() }","text":"2"}
+{"group":"loops","repr":"{ let s = for x in (\"a\", \"b\") { x }; type(s) == str }","text":"true"}
+{"group":"loops","repr":"{ let s = for x in (\"a\",) { x }; type(s) == str }","text":"true"}
+{"group":"loops","repr":"{ let i = 0; let s = while i < 3 { i += 1; \"z\" }; (type(s) == str, s.len()) }","text":"(true, 3)"}
+{"group":"loops","repr":"{ let f() = { for x in (\"a\", \"b\") { x; return } }; type(f()) == str }","text":"true"}
+{"group":"loops","repr":"{ let f() = { for x in (\"a\", \"b\") { x; if x == \"b\" { return } } }; f() }","text":"\"ab\""}
+{"group":"loops","repr":"{ let f() = { for x in (\"a\", \"b\") { x; if x == \"b\" { break } } }; f() }","text":"\"ab\""}
+{"group":"loops","repr":"{ let s = for x in (1,) { x }; type(s) == int }","text":"true"}
+{"group":"loops","repr":"{ let s = for x in ((a: 1),) { x }; type(s) == dictionary }","text":"true"}
+{"group":"loops","repr":"{ let s = for x in (true,) { x }; s }","text":"true"}
+{"group":"loops","repr":"{ let s = for x in (\"\", none, \"a\") { x }; (type(s) == str, s) }","text":"(true, \"a\")"}
+{"group":"loops","repr":"{ let s = for x in (1, 2) { x }; type(s) == content }","text":"true"}
+{"group":"loops","repr":"{ let s = for x in (\"a\", 1, \"b\") { x }; type(s) == content }","text":"true"}
+{"group":"loops","repr":"{ let s = for x in (\"a\", [b]) { x }; type(s) == content }","text":"true"}
+{"group":"loops","repr":"{ let s = for x in \"abc\" { upper(x) + \"-\" }; s }","text":"\"A-B-C-\""}
+{"group":"insert","repr":"{ let d = (a: 1); d.insert(\"b\"); d }","text":"(a: 1, b: none)"}
+{"group":"insert","repr":"{ let d = (a: 1, b: 2); d.insert(\"a\"); d }","text":"(a: none, b: 2)"}
+{"group":"insert","repr":"{ let a = (1, 2); a.insert(0); a }","text":"(none, 1, 2)"}
+{"group":"insert","repr":"{ let a = (1, 2); a.insert(1, 5, 6); a }","text":"(1, 5, 2)"}
+{"group":"insert","repr":"{ let d = (a: 1); d.insert(\"b\", 5, 6); d }","text":"(a: 1, b: 5)"}
+{"group":"insert","repr":"{ let a = (1, 2); a.push(3, 4); a }","text":"(1, 2, 3)"}
+{"group":"insert","repr":"{ let a = (1, 2); a.push(); a }","text":"(1, 2, none)"}
+{"group":"equality","repr":"1 == \"1\"","text":"false"}
+{"group":"equality","repr":"\"1\" == 1","text":"false"}
+{"group":"equality","repr":"1 != \"1\"","text":"true"}
+{"group":"equality","repr":"true == \"true\"","text":"false"}
+{"group":"equality","repr":"1 == 1.0","text":"true"}
+{"group":"equality","repr":"1 == 1pt","text":"false"}
+{"group":"equality","repr":"1pt == 1em","text":"false"}
+{"group":"equality","repr":"1% == 1","text":"false"}
+{"group":"equality","repr":"50% == 0.5","text":"true"}
+{"group":"equality","repr":"auto == \"auto\"","text":"false"}
+{"group":"equality","repr":"type(auto) == auto","text":"false"}
+{"group":"equality","repr":"[a] == \"a\"","text":"false"}
+{"group":"equality","repr":"[] == \"\"","text":"false"}
+{"group":"equality","repr":"[*a*] == [a]","text":"false"}
+{"group":"equality","repr":"[a] == [a]","text":"true"}
+{"group":"equality","repr":"<a> == \"a\"","text":"false"}
+{"group":"equality","repr":"(1,) == (\"1\",)","text":"false"}
+{"group":"equality","repr":"(1, 2) == (1, 2.0)","text":"true"}
+{"group":"equality","repr":"(a: 1, b: 2) == (b: 2, a: 1)","text":"true"}
+{"group":"equality","repr":"(a: 1) == (b: 1)","text":"false"}
+{"group":"equality","repr":"(:) == ()","text":"false"}
+{"group":"equality","repr":"heading(\"a\") == heading(\"b\")","text":"false"}
+{"group":"equality","repr":"heading(\"a\") == heading(\"a\")","text":"true"}
+{"group":"equality","repr":"{ let f(x) = x; let g(x) = 1; f == g }","text":"false"}
+{"group":"equality","repr":"type(\"a\") == str","text":"true"}
+{"group":"equality","repr":"type(\"a\") == \"string\"","text":"true"}
+{"group":"equality","repr":"type(true) == bool","text":"true"}
+{"group":"equality","repr":"type(1) in (int, float)","text":"true"}
+{"group":"equality","repr":"1 in (\"1\", 2)","text":"false"}
+{"group":"equality","repr":"\"1\" in (1, 2)","text":"false"}
+{"group":"equality","repr":"\"1\" not in (1, 2)","text":"true"}
+{"group":"equality","repr":"(1, 2.0).contains(2)","text":"false"}
+{"group":"equality","repr":"(1, [a]).contains([a])","text":"true"}
+{"group":"equality","repr":"(1, 2).position(x => x == \"1\")","text":"none"}
+{"group":"equality","repr":"calc.round(1.5, digits: 0)","text":"2"}
+{"group":"equality","repr":"calc.round(2.5, digits: 0)","text":"2"}
+{"group":"equality","repr":"calc.round(-1.5, digits: 0)","text":"-2"}
+{"group":"equality","repr":"calc.round(15.5, digits: -1)","text":"16"}
+{"group":"equality","repr":"calc.round(15, digits: 1)","text":"15.0"}
+{"group":"equality","repr":"calc.round(3.14159, digits: 2)","text":"3.14"}
+{"group":"indent","input":"                                                                                                                                                                                                                                                                    - a\n                                                                                                                                                                                                                                                                    - b","blocks":[{"t":"BulletList","c":[[{"t":"Para","c":[{"t":"Str","c":"a"}]}],[{"t":"Para","c":[{"t":"Str","c":"b"}]}]]}]}
+{"group":"indent","input":"                                                                                                                                                                                                                                                                    - a\n                                                                                                                                                                                                                                                                      - b\n                                                                                                                                                                                                                                                                    - c","blocks":[{"t":"BulletList","c":[[{"t":"Para","c":[{"t":"Str","c":"a"}]},{"t":"BulletList","c":[[{"t":"Para","c":[{"t":"Str","c":"b"}]}]]}],[{"t":"Para","c":[{"t":"Str","c":"c"}]}]]}]}
+{"group":"indent","input":"                                                                                                                                                                                                                                                                    - a\n                                                                                                                                                                                                                                                                  b","blocks":[{"t":"BulletList","c":[[{"t":"Para","c":[{"t":"Str","c":"a"}]}]]},{"t":"Para","c":[{"t":"Str","c":"b"}]}]}
+{"group":"indent","input":"                                                                                                                                                                                                                                                                    / a: b\n                                                                                                                                                                                                                                                                    / c: d","blocks":[{"t":"DefinitionList","c":[[[{"t":"Str","c":"a"}],[[{"t":"Para","c":[{"t":"Str","c":"b"}]}]]],[[{"t":"Str","c":"c"}],[[{"t":"Para","c":[{"t":"Str","c":"d"}]}]]]]}]}
+{"group":"indent","input":"#[- a]#[- b\n- c]","blocks":[{"t":"BulletList","c":[[{"t":"Para","c":[{"t":"Str","c":"a"}]}]]},{"t":"BulletList","c":[[{"t":"Para","c":[{"t":"Str","c":"b"}]}],[{"t":"Para","c":[{"t":"Str","c":"c"}]}]]}]}
