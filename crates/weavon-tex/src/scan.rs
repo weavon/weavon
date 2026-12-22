@@ -4,7 +4,7 @@ use crate::mouth::Encoding;
 use crate::primitives::{
     Assign, DimenParam, IntParam, PageDimen, PageInt, Primitive, Registers, Shape,
 };
-use crate::scaled::{Glue, MAX_DIMEN, Order, Scaled, UNITY, fraction, times_ratio, within};
+use crate::scaled::{Factor, Glue, MAX_DIMEN, Order, Scaled, fraction, within};
 use crate::store::{Glues, Kind, Lists, Scalars, Value, Var, Vars};
 use crate::token::{Cat, Token, TokenList};
 
@@ -17,7 +17,7 @@ const EQUALS: Token = Token::other('=');
 /// The largest number of a register and of a mark class in e-TeX.
 const MAX_REGISTER: i32 = 32_767;
 
-const UNITS: [(&str, i64, i64); 9] = [
+pub(crate) const UNITS: [(&str, i64, i64); 9] = [
     ("in", 7227, 100),
     ("pc", 12, 1),
     ("cm", 7227, 254),
@@ -28,19 +28,6 @@ const UNITS: [(&str, i64, i64); 9] = [
     ("nd", 685, 642),
     ("nc", 1370, 107),
 ];
-
-#[derive(Debug, Clone, Copy)]
-struct Factor {
-    whole: i64,
-    part: i64,
-}
-
-impl Factor {
-    fn times(self, size: i32) -> i64 {
-        let size = i64::from(size);
-        self.whole * size + times_ratio(size, self.part, UNITY).0
-    }
-}
 
 impl Engine<'_> {
     pub(crate) fn next_nonblank(&mut self) -> Run<Option<Token>> {
@@ -308,7 +295,7 @@ impl Engine<'_> {
     }
 
     fn scan_unit(&mut self, factor: Factor, mu: bool, infinite: bool) -> Run<(i64, Order)> {
-        let points = factor.whole * UNITY + factor.part;
+        let points = factor.points();
         if infinite && self.keyword("fil")? {
             let mut order = Order::Fil;
             while self.keyword("l")? {
@@ -350,13 +337,7 @@ impl Engine<'_> {
         }
         let mut factor = factor;
         if self.keyword("true")? {
-            let mag = self.fixed_mag()?;
-            let (whole, rest) = times_ratio(factor.whole, 1000, mag);
-            let part = (1000 * factor.part + UNITY * rest) / mag;
-            factor = Factor {
-                whole: whole + part / UNITY,
-                part: part % UNITY,
-            };
+            factor = factor.in_true_units(self.fixed_mag()?);
         }
         let size = self.scan_fixed_unit(factor)?;
         self.skip_space()?;
@@ -378,31 +359,29 @@ impl Engine<'_> {
     }
 
     fn scan_fixed_unit(&mut self, factor: Factor) -> Run<i64> {
-        let points = factor.whole * UNITY + factor.part;
         if self.keyword("pt")? {
-            return Ok(points);
+            return Ok(factor.points());
         }
         for (unit, numerator, denominator) in UNITS {
             if self.keyword(unit)? {
-                let (whole, rest) = times_ratio(factor.whole, numerator, denominator);
-                let part = (numerator * factor.part + UNITY * rest) / denominator;
-                return Ok(whole * UNITY + part);
+                return Ok(factor.points_of_ratio(numerator, denominator));
             }
         }
         if self.keyword("sp")? {
             return Ok(factor.whole);
         }
         self.report(Problem::BadUnit, "")?;
-        Ok(points)
+        Ok(factor.points())
     }
 
     pub(crate) fn scan_glue(&mut self, mu: bool) -> Run<Glue> {
         let (negative, token) = self.scan_signs()?;
-        let sign = |size: i32| if negative { -size } else { size };
+        // As in TeX, the smallest number is its own negative.
+        let sign = |size: i32| if negative { size.wrapping_neg() } else { size };
         let width = match self.scan_number(token)? {
             Some(Value::Glue(glue)) => return self.finish_glue(glue, negative, mu),
             Some(Value::MuGlue(glue)) => return self.finish_glue(glue, negative, !mu),
-            Some(Value::Int(number)) => sign(self.scan_length(Some(number), mu, false)?.0),
+            Some(Value::Int(number)) => self.scan_length(Some(sign(number)), mu, false)?.0,
             Some(value) => sign(self.coerce_length(value, mu)?),
             None => {
                 self.back_some(token)?;

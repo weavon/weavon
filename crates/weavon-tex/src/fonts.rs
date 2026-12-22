@@ -84,9 +84,9 @@ impl Engine<'_> {
     }
 
     pub(crate) fn font_dimen(&self, font: u32, parameter: i32) -> i32 {
-        usize::try_from(parameter - 1)
+        usize::try_from(parameter)
             .ok()
-            .and_then(|index| self.fonts[font as usize].dimens.get(index))
+            .and_then(|number| self.fonts[font as usize].dimens.get(number.checked_sub(1)?))
             .copied()
             .unwrap_or(0)
     }

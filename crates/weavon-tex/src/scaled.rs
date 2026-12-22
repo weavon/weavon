@@ -136,7 +136,42 @@ pub(crate) fn within(value: i64, max: i32) -> Option<i32> {
     (value.abs() <= max as i64).then_some(value as i32)
 }
 
-pub(crate) fn times_ratio(x: i64, n: i64, d: i64) -> (i64, i64) {
+/// A decimal number that comes before a unit. `part` counts units of 1/65536.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Factor {
+    pub(crate) whole: i64,
+    pub(crate) part: i64,
+}
+
+impl Factor {
+    pub(crate) fn times(self, size: i32) -> i64 {
+        let size = i64::from(size);
+        self.whole * size + times_ratio(size, self.part, UNITY).0
+    }
+
+    pub(crate) fn points(self) -> i64 {
+        self.whole * UNITY + self.part
+    }
+
+    pub(crate) fn points_of_ratio(self, numerator: i64, denominator: i64) -> i64 {
+        let (whole, rest) = times_ratio(self.whole, numerator, denominator);
+        whole * UNITY + (numerator * self.part + UNITY * rest) / denominator
+    }
+
+    /// Divides the number by `mag` / 1000. The smallest unit is one scaled
+    /// point, so a number above `i32::MAX` is too large in each unit, and
+    /// `i32::MAX` can replace it.
+    pub(crate) fn in_true_units(self, mag: i64) -> Factor {
+        let (whole, rest) = times_ratio(self.whole, 1000, mag);
+        let part = (1000 * self.part + UNITY * rest) / mag;
+        Factor {
+            whole: (whole + part / UNITY).min(i64::from(i32::MAX)),
+            part: part % UNITY,
+        }
+    }
+}
+
+fn times_ratio(x: i64, n: i64, d: i64) -> (i64, i64) {
     let product = x * n;
     (product / d, product % d)
 }
