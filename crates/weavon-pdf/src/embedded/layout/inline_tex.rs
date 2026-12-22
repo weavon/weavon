@@ -36,8 +36,7 @@ impl<'d> Layout<'d, '_> {
     /// Lays out a formula with the embedded fonts. Returns `None` and
     /// gives the warning `W_PDF_MATH_FALLBACK` when the formula does not
     /// lay out, so the caller writes its text form. `node` is the address
-    /// of the math node (see [`node_key`]). The warning names the path of
-    /// that node, and its recorded source span when there is one.
+    /// of the math node (see [`node_key`]).
     pub(super) fn formula(
         &mut self,
         tex: &str,
@@ -60,6 +59,26 @@ impl<'d> Layout<'d, '_> {
                     style: self.ts.intern(style)?,
                 };
                 if !measure {
+                    if !list.tags.is_empty() {
+                        let noun = if list.tags.len() == 1 {
+                            "tag "
+                        } else {
+                            "tags "
+                        };
+                        let message = concat_parts(&[
+                            "The embedded PDF engine does not show the equation ",
+                            noun,
+                            &short(&list.tags.join(", ")),
+                            " of the formula ",
+                            &short(tex),
+                            ".",
+                        ]);
+                        let warning = Diagnostic::warning("W_PDF_MATH_TAG_IGNORED", message)
+                            .with_help(
+                                "Write the number as a part of the formula, for example \\qquad (1), or use an external engine, for example --pdf-engine=lualatex.",
+                            );
+                        self.math_warning(warning, node);
+                    }
                     self.formulas.push(Formula {
                         list,
                         tex: tex.to_owned(),
@@ -71,7 +90,7 @@ impl<'d> Layout<'d, '_> {
             Ok(_) => Ok(None),
             Err(_) if measure => Ok(None),
             Err(error) => {
-                let mut diagnostic = Diagnostic::warning(
+                let warning = Diagnostic::warning(
                     "W_PDF_MATH_FALLBACK",
                     concat_parts(&[
                         "The embedded PDF engine cannot typeset the formula ",
@@ -82,24 +101,28 @@ impl<'d> Layout<'d, '_> {
                     ]),
                 )
                 .with_help("Check the TeX syntax of the formula.");
-                let blocks = self.blocks;
-                let path = self
-                    .math_paths
-                    .get_or_insert_with(|| math_paths(blocks))
-                    .get(&node)
-                    .map(|path| self.s.html.original_path(path));
-                if let Some(path) = &path {
-                    diagnostic.primary = self
-                        .ctx
-                        .span_table()
-                        .entry(path)
-                        .filter(|entry| entry.kind.matches(NodeKind::Math))
-                        .and_then(|entry| self.ctx.source_map().map_reader_span(entry.span));
-                }
-                self.pending_diagnostics.push((diagnostic, path));
+                self.math_warning(warning, node);
                 Ok(None)
             }
         }
+    }
+
+    fn math_warning(&mut self, mut warning: Diagnostic, node: usize) {
+        let blocks = self.blocks;
+        let path = self
+            .math_paths
+            .get_or_insert_with(|| math_paths(blocks))
+            .get(&node)
+            .map(|path| self.s.html.original_path(path));
+        if let Some(path) = &path {
+            warning.primary = self
+                .ctx
+                .span_table()
+                .entry(path)
+                .filter(|entry| entry.kind.matches(NodeKind::Math))
+                .and_then(|entry| self.ctx.source_map().map_reader_span(entry.span));
+        }
+        self.pending_diagnostics.push((warning, path));
     }
 
     /// Adds the pieces of a raw LaTeX inline. Commands that the engine

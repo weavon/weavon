@@ -127,7 +127,11 @@ fn parsec_place(text: &[char], offset: usize) -> (usize, usize) {
     (line, place)
 }
 
-fn parse(tex: &str, max_depth: usize, target: Target) -> Result<Vec<tree::Exp>, MathError> {
+fn parse(
+    tex: &str,
+    max_depth: usize,
+    target: Target,
+) -> Result<(Vec<tree::Exp>, Vec<String>), MathError> {
     parse::parse(tex, max_depth, target).map_err(|f| {
         let (column, message) = f.into_parts();
         MathError::Parse { column, message }
@@ -305,7 +309,7 @@ const SVG_DEPTH_LIMIT: usize = 256;
 /// Parses `tex` within the smaller of `max_depth` and
 /// [`WRITER_DEPTH_LIMIT`]. A deeper formula gives the depth error.
 fn parse_within(tex: &str, max_depth: usize) -> Result<Vec<tree::Exp>, MathError> {
-    parse(tex, max_depth.min(WRITER_DEPTH_LIMIT), Target::Writers)
+    parse(tex, max_depth.min(WRITER_DEPTH_LIMIT), Target::Writers).map(|(items, _)| items)
 }
 
 /// Parses `tex` within the writer limit and renders the tree.
@@ -374,7 +378,7 @@ pub fn to_starmath(kind: MathType, tex: &str, max_depth: usize) -> Result<String
 /// ```
 pub fn to_svg(kind: MathType, tex: &str, max_depth: usize) -> Result<String, MathError> {
     let limit = max_depth.min(SVG_DEPTH_LIMIT);
-    let items = parse(tex, limit, Target::Layout)?;
+    let (items, _) = parse(tex, limit, Target::Layout)?;
     // A tree that the parser accepts is never deeper than its limit, so the
     // layout limit only guards the stack.
     svg::render(&items, kind == MathType::DisplayMath, tex, limit)
@@ -405,9 +409,10 @@ pub fn layout_tex(
     metrics: &dyn MathMetrics,
 ) -> Result<DisplayList, MathError> {
     let limit = max_depth.min(SVG_DEPTH_LIMIT);
-    let items = parse(tex, limit, Target::Layout)?;
-    svg::layout_items(&items, display, limit, metrics)
-        .map_err(|render::Unsupported| MathError::Unsupported)
+    let (items, tags) = parse(tex, limit, Target::Layout)?;
+    let list = svg::layout_items(&items, display, limit, metrics)
+        .map_err(|render::Unsupported| MathError::Unsupported)?;
+    Ok(DisplayList { tags, ..list })
 }
 
 #[cfg(test)]
@@ -1232,6 +1237,30 @@ mod tests {
             .is_err()
         );
         assert!(to_mathml(MathType::InlineMath, r"\big\less", DEFAULT_DEPTH).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_layout_reports_each_tag_that_it_does_not_show() -> Result<(), MathError> {
+        let layout = |tex| layout_tex(tex, true, DEFAULT_DEPTH, &EstimatedMetrics);
+        let plain = layout("a=b")?;
+        for (tex, tags) in [
+            (r"a=b \tag{3}", &["3"][..]),
+            (r"\tag*{A.1} a=b", &["A.1"]),
+            (r"a \tag{1} = b \tag {2}", &["1", "2"]),
+            (r"\newcommand{\n}{\tag{$x$}} a=b \n", &["$x$"]),
+            (r"a=b \label{e} \nonumber % \tag{3}", &[]),
+        ] {
+            let list = layout(tex)?;
+            assert_eq!(list.tags, tags, "{tex}");
+            assert_eq!(list.items, plain.items, "{tex}");
+        }
+        for tex in [
+            r"\begin{equation} \tag{1} a=b \tag{2} \end{equation}",
+            r"\begin{align} a&=b \tag{1}\\ c&=d \tag{2} \end{align}",
+        ] {
+            assert_eq!(layout(tex)?.tags, ["1", "2"], "{tex}");
+        }
         Ok(())
     }
 
