@@ -3,14 +3,15 @@
 
     tools/oracle.py record                      write tests/cases/*.out
     tools/oracle.py check                       compare tests/cases/*.out
-    tools/oracle.py random FOLDER COUNT SEED    write random cases to FOLDER
+    tools/oracle.py random FOLDER COUNT SEED    write random programs to FOLDER
+    tools/oracle.py layouts FOLDER COUNT SEED   write random boxes and pages to FOLDER
     tools/oracle.py papers FOLDER CORPUS        write the preambles of papers to FOLDER
 
 The environment variable `WEAVON_ORACLE_ETEX` names the `etex` program, which
 is part of TeX Live. The tool reads only its output.
 
 The test `oracle` runs the engine on the cases. To run it on the cases of
-`random` or `papers`, set `WEAVON_TEX_CASES` to their folder.
+`random`, `layouts` or `papers`, set `WEAVON_TEX_CASES` to their folder.
 
 CORPUS is a folder with the sources of papers from arXiv, as `ID.tar.gz` and
 `ID.tex.gz`. A case has the text of a paper before `\\begin{document}`, with
@@ -42,6 +43,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from dvi import pages
+from layouts import Layouts
 from programs import Programs
 
 CASES = Path(__file__).resolve().parent.parent / "tests" / "cases"
@@ -81,7 +83,6 @@ PROBLEMS = [
     ("Improper `at' size", "Invalid code"),
     ("Font \\f has only", "Invalid code"),
     ("Font \\nullfont has only", "Invalid code"),
-    ("Font \\f= not loadable", "File not found"),
     ("Missing font identifier", "Missing font identifier"),
     ("Improper \\", "The command is not allowed here"),
     ("Bad character code", "Invalid code"),
@@ -112,7 +113,7 @@ PROBLEMS = [
     ("Misplaced ", "The command is not allowed here"),
     ("Unbalanced write command", "\\write needs a balanced text"),
     ("A <box> was supposed to be here", "Missing box"),
-    ("Missing $ inserted", "Missing math shift character"),
+    ("Missing $", "Missing math shift character"),
     ("Display math should end with", "Missing math shift character"),
     ("own ", "\\errmessage"),
     ("Missing # inserted", "Missing # in alignment preamble"),
@@ -145,8 +146,9 @@ STOPS = (
 
 def problem_text(text):
     """The text of the `Problem` for a message of `etex`."""
-    if text.startswith("Font ") and "Bad metric" in text:
-        return "The metrics of a font are not correct"
+    if text.startswith("Font ") and "not loadable" in text:
+        is_bad = "Bad metric" in text
+        return "The metrics of a font are not correct" if is_bad else "File not found"
     if re.match(r"\\(text|script|scriptscript)font \d+ is undefined", text):
         return "A math font family has no font"
     same = (ours for ours in SAME_PROBLEMS if text.startswith(ours))
@@ -267,8 +269,8 @@ def write_cases(folder, sources):
     print(f"wrote {written} cases, and etex stopped early in {len(sources) - written}")
 
 
-def random_sources(count, seed):
-    return {f"random-{n}": Programs(n).program() for n in range(seed, seed + count)}
+def random_sources(kind, count, seed):
+    return {f"random-{n}": kind(n).program() for n in range(seed, seed + count)}
 
 
 def paper_files(path):
@@ -302,7 +304,7 @@ def preamble(files):
     text = BODY.split(main)[0]
     for _ in range(3):
         text = re.sub(r"^\s*\\input\s*\{([^}]+)\}", include, text, flags=re.M)
-    return "\\input latex.inc\n" + text.replace("\ufffd", "?") + "\n\\begin{document}\n"
+    return "\\input latex.inc\n" + text.replace("\ufffd", "?") + "\n\\pdfoutput=0 \\begin{document}\n"
 
 
 def paper_sources(corpus):
@@ -316,8 +318,9 @@ if __name__ == "__main__":
         record(write=True)
     elif command == ["check"]:
         sys.exit(1 if record(write=False) else 0)
-    elif command == ["random"] and len(sys.argv) == 5:
-        write_cases(Path(sys.argv[2]), random_sources(int(sys.argv[3]), int(sys.argv[4])))
+    elif command in (["random"], ["layouts"]) and len(sys.argv) == 5:
+        kind = Layouts if command == ["layouts"] else Programs
+        write_cases(Path(sys.argv[2]), random_sources(kind, int(sys.argv[3]), int(sys.argv[4])))
     elif command == ["papers"] and len(sys.argv) == 4:
         write_cases(Path(sys.argv[2]), paper_sources(Path(sys.argv[3])))
     else:

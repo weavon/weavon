@@ -390,15 +390,17 @@ impl Engine<'_> {
     }
 
     pub(crate) fn append_italic_correction(&mut self) -> Run<()> {
-        let correction = match self.list.nodes.last() {
-            _ if self.list.mode.is_math() => Scaled::ZERO,
-            Some(Node::Char(glyph)) => self.char_info(*glyph).italic,
-            Some(Node::Ligature(ligature)) => self.char_info(ligature.glyph).italic,
+        let kern = match self.list.nodes.last() {
+            _ if self.list.mode.is_math() => Node::Kern(Scaled::ZERO, KernKind::Font),
+            Some(Node::Char(glyph)) => {
+                Node::Kern(self.char_info(*glyph).italic, KernKind::Explicit)
+            }
+            Some(Node::Ligature(ligature)) => {
+                Node::Kern(self.char_info(ligature.glyph).italic, KernKind::Explicit)
+            }
             _ => return Ok(()),
         };
-        self.list
-            .nodes
-            .push(Node::Kern(correction, KernKind::Explicit))
+        self.list.nodes.push(kern)
     }
 
     /// Runs `\accent`. The TeXbook gives the position of the accent in

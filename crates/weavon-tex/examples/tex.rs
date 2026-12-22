@@ -1,12 +1,13 @@
 //! Runs TeX files and prints the messages, the problems and the cost.
 //!
 //! ```text
-//! cargo run -p weavon-tex --example tex -- [--texmf DIR] [--quiet] FILE...
+//! cargo run -p weavon-tex --example tex -- [--texmf DIR] [--pages OUT] [--quiet] FILE...
 //! ```
 //!
 //! Each file continues with the macros of the file before it, so a format can
 //! come first. `--texmf` finds the files of `\input` by name in a directory
-//! tree, as the file search of a TeX installation does.
+//! tree, as the file search of a TeX installation does. `--pages` writes the
+//! positions of each page in the form of `tools/dvi.py`.
 
 use std::collections::HashMap;
 use std::io;
@@ -14,6 +15,10 @@ use std::path::{Path, PathBuf};
 
 use weavon_core::{Host, NativeHost, Timestamp};
 use weavon_tex::{Config, Encoding, Engine, Limits};
+
+#[allow(dead_code, reason = "this example uses only the text of a page")]
+#[path = "case.rs"]
+mod case;
 
 struct TreeHost {
     native: NativeHost,
@@ -56,11 +61,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         files: HashMap::new(),
     };
     let mut quiet = false;
+    let mut page_file = None;
     let mut files = Vec::new();
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "--texmf" => host.index(Path::new(&arguments.next().unwrap_or_default()))?,
+            "--pages" => page_file = arguments.next(),
             "--quiet" => quiet = true,
             _ => files.push(argument),
         }
@@ -75,6 +82,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let mut engine = Engine::new(&mut host, config)?;
     let (mut messages, mut problems) = (0, 0);
+    let mut pages = String::new();
     for file in files {
         let text = std::fs::read(&file)?;
         let stem = Path::new(&file)
@@ -84,7 +92,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let start = std::time::Instant::now();
         let steps = engine.steps();
         engine.start_job(&stem, &text)?;
-        let result = engine.run_text();
+        let result = loop {
+            match engine.next_page() {
+                Ok(Some(page)) => pages.push_str(&case::page_text(&engine, &page)),
+                Ok(None) => break engine.finish(),
+                Err(halt) => break Err(halt),
+            }
+        };
         if !quiet {
             for message in &engine.messages()[messages..] {
                 println!("{message}");
@@ -102,10 +116,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             engine.deepest_nesting(),
             engine.live_bytes(),
             match result {
-                Ok(_) => "complete".to_owned(),
+                Ok(()) => "complete".to_owned(),
                 Err(halt) => halt.to_string(),
             }
         );
+    }
+    if let Some(file) = page_file {
+        std::fs::write(file, pages)?;
     }
     Ok(())
 }

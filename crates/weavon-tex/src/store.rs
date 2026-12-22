@@ -290,6 +290,13 @@ impl Vars {
         self.glues.get(Glues::Param as usize, param as usize)
     }
 
+    /// Changes a parameter. No group restores the old glue.
+    pub(crate) fn replace_glue(&mut self, param: GlueParam, glue: Glue) -> Result<(), Halt> {
+        self.glues
+            .replace(Glues::Param as usize, param as usize, glue)
+            .map(drop)
+    }
+
     pub(crate) fn toks(&self, param: ToksParam) -> TokenList {
         self.lists.get(Lists::Param as usize, param as usize)
     }

@@ -11,7 +11,6 @@ use crate::primitives::{DimenParam, GlueParam, IntParam, Shape, ToksParam};
 use crate::scaled::{
     Glue, INFINITELY_BAD, MAX_DIMEN, Order, Scaled, badness, rounded_quotient, within,
 };
-use crate::store::{Glues, Value, Var};
 use crate::token::{Shared, Token};
 
 /// The penalty that never permits a break.
@@ -267,9 +266,7 @@ impl Engine<'_> {
             [GlueParam::LeftSkip, GlueParam::RightSkip].map(|side| (side, self.vars.glue(side)));
         for (side, glue) in &mut sides {
             if self.with_finite_shrink(glue, &mut reported)? {
-                let value = Value::Glue(*glue);
-                self.vars
-                    .set(Var::Glue(Glues::Param, *side as u32), value, false)?;
+                self.vars.replace_glue(*side, *glue)?;
             }
         }
         for index in 0..nodes.len() {
@@ -839,12 +836,13 @@ impl Breaker {
         let mut shortfall = width - line.width;
         let (badness, fit) = if shortfall > Scaled::ZERO {
             if !line.is_finite() {
-                if self.last_line_fit > 0 && node.is_none() {
-                    if let Some(result) = self.judge_last_line(line, shortfall, active) {
-                        return result;
-                    }
-                    shortfall = Scaled::ZERO;
+                if self.last_line_fit > 0
+                    && node.is_none()
+                    && let Some(result) = self.judge_last_line(line, shortfall, active)
+                {
+                    return result;
                 }
+                shortfall = Scaled::ZERO;
                 (0, Fit::Decent)
             } else {
                 stretched(shortfall, line.stretch[0])

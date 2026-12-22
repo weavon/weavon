@@ -4,6 +4,7 @@ use crate::mouth::{Encoding, Origin, TOKENS_LINE_END};
 use crate::primitives::{Action, Expand, IntParam, Primitive};
 use crate::scaled::roman;
 use crate::store::Value;
+use crate::text::escaped;
 use crate::token::{Cat, Name, Spelling, Token};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -153,6 +154,12 @@ impl Engine<'_> {
                     std::cmp::Ordering::Equal => "0",
                     std::cmp::Ordering::Greater => "1",
                 })
+            }
+            Expand::EscapeString | Expand::EscapeName | Expand::EscapeHex | Expand::UnescapeHex => {
+                let text = self.scan_string()?;
+                let bytes = self.config.encoding.to_file_bytes(text);
+                self.charge(bytes.len())?;
+                self.push_string(&escaped(code, &bytes))
             }
             Expand::FileSize => {
                 let name = self.scan_string()?;

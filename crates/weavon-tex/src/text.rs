@@ -300,3 +300,37 @@ impl Value {
         }
     }
 }
+
+/// The text of `\\pdfescapestring` and of the similar commands, as the pdfTeX
+/// manual defines them.
+pub(crate) fn escaped(command: Expand, bytes: &[u8]) -> String {
+    let mut text = String::with_capacity(bytes.len());
+    if command == Expand::UnescapeHex {
+        let mut high = None;
+        let digits = bytes
+            .iter()
+            .filter_map(|byte| char::from(*byte).to_digit(16));
+        for digit in digits.map(|digit| digit as u8) {
+            match high.take() {
+                Some(high) => text.push(char::from(high << 4 | digit)),
+                None => high = Some(digit),
+            }
+        }
+        text.extend(high.map(|high| char::from(high << 4)));
+        return text;
+    }
+    for byte in bytes {
+        let is_visible = byte.is_ascii_graphic();
+        text += &match command {
+            Expand::EscapeHex => format!("{byte:02X}"),
+            Expand::EscapeString if !is_visible => format!("\\{byte:03o}"),
+            Expand::EscapeString if b"()\\".contains(byte) => format!("\\{}", char::from(*byte)),
+            Expand::EscapeName if *byte == 0 => continue,
+            Expand::EscapeName if !is_visible || b"#%()/<>[]{}".contains(byte) => {
+                format!("#{byte:02X}")
+            }
+            _ => char::from(*byte).to_string(),
+        };
+    }
+    text
+}
