@@ -5,10 +5,11 @@ use weavon_archive::xml::{self, XmlBudget, XmlElement, XmlNode, XmlOptions};
 use weavon_ast::{Attr, Citation, CitationMode, Inline, MathType, Target};
 use weavon_core::shared::IntoText as _;
 use weavon_core::shared::{auto_identifier, percent_decode, stringify, text_owned};
-use weavon_core::{CompatMode, Error, Extensions, MediaItem};
+use weavon_core::{CompatMode, Extensions, MediaItem};
 
-use super::Converter;
+use super::{Converter, Source};
 use crate::ns::{DRAW, MATH, OFFICE, SVG, TEXT, XLINK, is_el};
+use crate::reader::Body;
 use crate::reader::styles::{TextProps, VerticalPos};
 
 enum FrameFormula {
@@ -254,12 +255,14 @@ impl<'a, 'b> Converter<'a, 'b> {
         if self.context.compat_mode() == CompatMode::Native
             && let Some(fragment) = href.strip_prefix('#')
         {
-            let bookmark = if fragment.contains('%') {
-                self.bookmark_ids.get(&percent_decode(fragment))
-            } else {
-                self.bookmark_ids.get(fragment)
-            };
-            if let Some(id) = bookmark {
+            let decoded = fragment.contains('%').then(|| percent_decode(fragment));
+            let mut name = decoded.as_deref().unwrap_or(fragment);
+            if self.body == Body::Spreadsheet {
+                // `#$'Sheet 1'.C5` points to a cell. Only the sheet has an identifier.
+                name = name.rsplit_once('.').map_or(name, |(sheet, _)| sheet);
+                name = name.trim_start_matches('$').trim_matches('\'');
+            }
+            if let Some(id) = self.bookmark_ids.get(name) {
                 return text_owned(weavon_data::concat2("#", id));
             }
         }
@@ -361,7 +364,8 @@ impl<'a, 'b> Converter<'a, 'b> {
     }
 
     fn read_external_math_object(&mut self, href: &str) -> Result<FrameFormula> {
-        let Some(archive) = self.archive.as_deref_mut() else {
+        let label = self.body.label();
+        let Source::Package(archive) = &mut self.source else {
             return Ok(FrameFormula::Fallback);
         };
         let clean = href
@@ -376,14 +380,10 @@ impl<'a, 'b> Converter<'a, 'b> {
             Ok(Some(b)) => b,
             Ok(None) => return Ok(FrameFormula::Fallback),
             Err(err) => {
-                return Err(crate::BoxError::from(Error::Parse(
-                    weavon_core::shared::text_owned(weavon_data::concat4(
-                        "Could not read ODT object '",
-                        &entry_path,
-                        "': ",
-                        &(err).to_string(),
-                    )),
-                )));
+                return Err(crate::parse_err_fmt(format_args!(
+                    "Could not read {label} object '{entry_path}': {err}"
+                ))
+                .into());
             }
         };
         let Ok(text) = xml::decode_utf8(&bytes) else {
@@ -392,7 +392,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         let doc = match XmlBudget::for_document(self.context).parse(text, XmlOptions::default()) {
             Ok(doc) => doc,
             Err(error) => {
-                return match error.native_refusal("ODT") {
+                return match error.native_refusal(label) {
                     Some(refusal) => Err(crate::BoxError::from(refusal)),
                     None => Ok(FrameFormula::Fallback),
                 };
@@ -439,16 +439,18 @@ impl<'a, 'b> Converter<'a, 'b> {
         }
         let title = frame
             .child(SVG, "title")
-            .map(|t| {
-                let raw = t.all_text();
-                auto_identifier(&[Inline::Str(raw)], Extensions::default())
+            .map(|t| match self.body {
+                // Pandoc writes the title of an ODT image as an identifier.
+                Body::Text => auto_identifier(&[Inline::Str(t.all_text())], Extensions::default()),
+                Body::Spreadsheet | Body::Presentation => t.all_text(),
             })
             .unwrap_or_default();
 
         let max_bytes =
             usize::try_from(self.context.limits.max_resource_size).unwrap_or(usize::MAX);
         if let Some(bin_el) = img.child(OFFICE, "binary-data")
-            && let Some(bytes) = decode_inline_image((bin_el.all_text()).into_string(), max_bytes)?
+            && let Some(bytes) =
+                decode_inline_image(self.body, (bin_el.all_text()).into_string(), max_bytes)?
         {
             let (_, mime_opt) = image_size_and_mime(&bytes, None);
             let mime = img
@@ -483,8 +485,8 @@ impl<'a, 'b> Converter<'a, 'b> {
             return Ok(None);
         };
 
-        // External relative path in ODT ZIP: strip one leading `../` (matches `imageRelative.native`).
-        if !self.is_fodt
+        // External relative path in a package: strip one leading `../` (matches `imageRelative.native`).
+        if matches!(self.source, Source::Package(_))
             && let Some(stripped) = href.strip_prefix("../")
         {
             return Ok(Some((
@@ -496,7 +498,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             )));
         }
 
-        if let Some(archive) = self.archive.as_deref_mut() {
+        if let Source::Package(archive) = &mut self.source {
             let entry_name = href.strip_prefix("./").unwrap_or(href);
             if is_safe_media_path(entry_name)
                 && let Ok(Some(bytes)) = archive.read(entry_name)
@@ -685,10 +687,15 @@ pub(super) fn strip_leading_caption_separator(inlines: Vec<Inline>) -> Vec<Inlin
     iter.collect()
 }
 
-fn decode_inline_image(mut encoded: String, max_bytes: usize) -> Result<Option<Vec<u8>>> {
+fn decode_inline_image(
+    body: Body,
+    mut encoded: String,
+    max_bytes: usize,
+) -> Result<Option<Vec<u8>>> {
     let too_large = || {
         crate::parse_err_fmt(format_args!(
-            "ODT inline image exceeds limit of {max_bytes} bytes"
+            "{} inline image exceeds limit of {max_bytes} bytes",
+            body.label()
         ))
     };
     encoded.retain(|ch| !ch.is_ascii_whitespace());
@@ -754,11 +761,11 @@ fn ext_for_mime(mime: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::reader::convert::convert_office_text;
+    use crate::reader::convert::convert_body;
     use crate::reader::styles::StyleTable;
     use weavon_archive::zip::Archive;
     use weavon_ast::Block;
-    use weavon_core::{Context, ReaderOptions};
+    use weavon_core::{Context, Error, ReaderOptions};
 
     #[test]
     fn external_formula_uses_image_only_for_unrecognized_objects() -> Result<()> {
@@ -795,11 +802,11 @@ mod tests {
         let content = XmlBudget::for_document(&context)
             .parse(&content, XmlOptions::default())
             .map_err(|error| Error::Parse(error.to_string().into()))?;
-        let doc = convert_office_text(
+        let doc = convert_body(
+            Body::Text,
             &content.root,
             &StyleTable::default(),
-            Some(&mut archive),
-            false,
+            Source::Package(&mut archive),
             &ReaderOptions::default(),
             &mut context,
         )?;
@@ -824,11 +831,11 @@ mod tests {
     fn inline_image_size_limit_uses_decoded_bytes() {
         let encoded = "  Y  W J   j \n".repeat(4);
         assert_eq!(
-            decode_inline_image(encoded.clone(), 12),
+            decode_inline_image(Body::Text, encoded.clone(), 12),
             Ok(Some(b"abcabcabcabc".to_vec()))
         );
         assert!(matches!(
-            decode_inline_image(encoded, 11).map_err(Error::from),
+            decode_inline_image(Body::Text, encoded, 11).map_err(Error::from),
             Err(Error::Parse(_))
         ));
     }

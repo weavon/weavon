@@ -6,10 +6,10 @@ use weavon_ast::{
     Alignment, Attr, Block, Caption, Cell, ColSpec, ColWidth, ListAttributes, Row, Table,
     TableBody, TableFoot, TableHead,
 };
-use weavon_core::Error;
 
 use super::{Converter, RawBlock, is_ignored_container, merge_raw_blocks};
 use crate::ns::{TABLE, TEXT, XML, is_el};
+use crate::reader::Body;
 use crate::reader::styles::ListLevelKind;
 
 impl<'a, 'b> Converter<'a, 'b> {
@@ -27,7 +27,9 @@ impl<'a, 'b> Converter<'a, 'b> {
             .attr(TEXT, "continue-numbering")
             .is_some_and(|v| v.eq_ignore_ascii_case("true"));
         let continue_list = el.attr(TEXT, "continue-list");
-        let level_kind = style_name.and_then(|sn| self.styles.list_level(sn, level));
+        let level_kind = style_name
+            .and_then(|sn| self.styles.list_level(sn, level))
+            .or((self.body != Body::Text).then_some(ListLevelKind::Bullet));
         let native = self.context.compat_mode().is_native();
         let numbered = matches!(level_kind, Some(ListLevelKind::Number { .. }));
         let mut blocks = Vec::new();
@@ -312,14 +314,12 @@ impl<'a, 'b> Converter<'a, 'b> {
         let row_repeat = usize::try_from(table_count(row_el, "number-rows-repeated").max(1))
             .unwrap_or(usize::MAX);
         if row_repeat > self.context.limits.max_table_cells {
-            return Err(crate::BoxError::from(Error::Parse(
-                weavon_core::shared::text_owned(weavon_data::concat4(
-                    "ODT table row repeat ",
-                    &weavon_data::usize_str(row_repeat),
-                    " exceeds limit of ",
-                    &weavon_data::usize_str(self.context.limits.max_table_cells),
-                )),
-            )));
+            return Err(crate::parse_err_fmt(format_args!(
+                "{} table row repeat {row_repeat} exceeds limit of {}",
+                self.body.label(),
+                self.context.limits.max_table_cells
+            ))
+            .into());
         }
 
         let (row, row_cols) = self.with_repeat(row_repeat, |converter| {

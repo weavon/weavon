@@ -7,7 +7,7 @@ use weavon_archive::xml::XmlElement;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{ListNumberDelim, ListNumberStyle};
 
-use crate::ns::{FO, OFFICE, STYLE, TEXT, is_el};
+use crate::ns::{FO, OFFICE, PRESENTATION, STYLE, TEXT, is_el};
 
 /// Vertical script position from `style:text-position`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +54,7 @@ pub(super) struct StyleDef {
     /// Whether `fo:margin-left` was a percentage value (treated as blockquote when > 0%).
     pub margin_left_pct: Option<f64>,
     writing_mode: Option<WritingMode>,
+    is_hidden_page: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -176,6 +177,11 @@ impl StyleTable {
     /// except when checking paragraph/span direct properties).
     pub(super) fn direct_text_props(&self, name: &str) -> TextProps {
         self.style_def(name).map(|s| s.text).unwrap_or_default()
+    }
+
+    pub(super) fn is_hidden_page(&self, name: &str) -> bool {
+        self.style_def(name)
+            .is_some_and(|style| style.is_hidden_page)
     }
 
     pub(super) fn latin_language(&self, name: &str, max_depth: usize) -> Option<&str> {
@@ -311,12 +317,15 @@ fn parse_style_def(el: &XmlElement) -> StyleDef {
         margin_left_mm: None,
         margin_left_pct: None,
         writing_mode: None,
+        is_hidden_page: false,
     };
 
     for child in el.elements() {
         if is_el(child, STYLE, "text-properties") {
             parse_text_props(child, &mut def.text);
             def.latin_language = parse_latin_language(child);
+        } else if is_el(child, STYLE, "drawing-page-properties") {
+            def.is_hidden_page = child.attr(PRESENTATION, "visibility") == Some("hidden");
         } else if is_el(child, STYLE, "paragraph-properties")
             && let Some(ml) = child.attr(FO, "margin-left")
         {
