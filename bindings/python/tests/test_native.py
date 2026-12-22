@@ -14,6 +14,7 @@ import concurrent.futures
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -605,10 +606,62 @@ class NativeRequestTest(unittest.TestCase):
         def broken(event: Dict[str, Any]) -> None:
             raise ValueError("full")
 
+        filtered: List[Document] = []
         token = CancelToken()
-        with self.assertRaisesRegex(WeavonConvertError, "progress callback failed: full"):
-            weavon.convert("a", "html", "markdown", progress=broken, cancel_token=token)
+        document = Document.parse("a", "markdown")
+        for call in (
+            lambda **stop: weavon.convert("a", "html", "markdown", filters=[filtered.append], **stop),
+            lambda **stop: Document.parse("a", "markdown", **stop),
+            lambda **stop: document.to_format("html", **stop),
+            lambda **stop: document.to_pdf(**stop),
+        ):
+            with self.assertRaisesRegex(WeavonConvertError, "progress callback failed: full"):
+                call(progress=broken, cancel_token=token)
+            self.assertFalse(token.is_cancelled())
+        self.assertEqual(filtered, [])
+
+    def test_a_timeout_keeps_the_token_of_the_caller(self) -> None:
+        token = CancelToken()
+        with self.assertRaises(weavon.WeavonTimeoutError):
+            weavon.convert("Some *text*.\n\n" * 200_000, "html", "markdown", cancel_token=token, timeout_ms=5)
         self.assertFalse(token.is_cancelled())
+
+    def test_fetch_does_not_give_the_files_to_an_include(self) -> None:
+        asked: List[str] = []
+        options = {"files": {"note.txt": "harbour"}, "read_file": asked.append}
+        for source, reader in ((".. include:: note.txt\n", "rst"), ('#+INCLUDE: "note.txt"\n', "org")):
+            with self.subTest(reader=reader):
+                expected = weavon.convert(source, "html", reader, **options)
+                self.assertNotIn("harbour", expected)
+                self.assertEqual(weavon.convert(source, "html", reader, fetch=lambda url: None, **options), expected)
+        self.assertEqual(asked, [])
+
+    def test_the_files_must_be_a_mapping_with_safe_paths(self) -> None:
+        for name in ("files", "media"):
+            for value in (["a"], "a", 5, {"\0reference": b"a"}):
+                with self.subTest(name=name, value=value), self.assertRaisesRegex(WeavonInvalidArgError, name + "|path"):
+                    weavon.convert("a", "html", "markdown", **{name: value})
+        with self.assertRaisesRegex(WeavonInvalidArgError, "filters"):
+            weavon.convert("a", "html", "markdown", filters=5)
+
+    @unittest.skipIf(sys.platform == "win32", "the resource module needs Unix")
+    def test_a_request_above_the_size_limit_is_an_error_before_a_copy_of_its_files(self) -> None:
+        script = """
+import resource, sys, weavon
+size = lambda: resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * (1 if sys.platform == "darwin" else 1024)
+weavon.convert("a", "html", "markdown")
+file = b"a" * (30 << 20)
+before = size()
+try:
+    weavon.convert("a", "html", "markdown", files={f"f{index}": file for index in range(6)})
+except weavon.WeavonInvalidArgError:
+    print(size() - before)
+"""
+        environment = {**os.environ, "PYTHONPATH": str(Path(weavon.__file__).resolve().parent.parent)}
+        growth = subprocess.run(
+            [sys.executable, "-c", script], env=environment, stdout=subprocess.PIPE, check=True
+        ).stdout
+        self.assertLess(int(growth), 20 << 20)
 
     def test_convert_with_log(self) -> None:
         result = weavon.convert_with_log("a [@none]", "html", "markdown", citeproc=True)

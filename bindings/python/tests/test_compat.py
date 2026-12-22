@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import sys
 import tempfile
@@ -240,6 +241,36 @@ class NativeOptionsTest(CompatTestCase):
                 html = self.convert("a", "--template", str(self.dir / name), "-M", "title=T")
                 self.assertEqual(html, "HEAD T<p>a</p>\n")
 
+    def test_a_template_reads_the_partials_that_it_names(self) -> None:
+        (self.dir / "sub").mkdir()
+        self.write("page.html", "$head()$|${ sub/foot() }|$for(tag)$$tag:item()[, ]$$endfor$|$body$\n")
+        self.write("head.html", "$sub/foot.html()$ $title$\n")
+        self.write("sub/foot.html", "$last()$\n")
+        self.write("last.html", "LAST\n")
+        self.write("item.html", "<$it$>\n")
+        page = f"--template={self.dir / 'page.html'}"
+        html = self.convert("a", page, "-M", "title=T", "-M", "tag=x")
+        self.assertEqual(html, "LAST T|LAST|<x>|<p>a</p>\n")
+
+    def test_a_template_gives_no_other_file_of_its_folder_to_the_document(self) -> None:
+        self.write("page.html", "$body$\n")
+        self.write("refs.bib", "@book{doe99, author={Doe, Jane}, title={A Book}, year={1999}}\n")
+        self.write("part.tex", "harbour")
+        source = "---\nbibliography: refs.bib\n---\n\n[@doe99]\n"
+        folder = Path.cwd()
+        os.chdir(self.dir)
+        try:
+            for template in ("page.html", str(self.dir / "page.html")):
+                with self.subTest(template=template):
+                    with self.assertRaisesRegex(CompatError, "refs.bib"):
+                        self.convert(source, "--template", template, "--citeproc")
+                    text = pypandoc.convert_text(
+                        "\\input{part}", "html", format="latex", extra_args=["--template", template]
+                    )
+                    self.assertNotIn("harbour", text)
+        finally:
+            os.chdir(folder)
+
     def test_files_and_styles_of_the_page(self) -> None:
         head = self.write("head.txt", "<!-- head -->\n")
         html = self.convert("a", "-s", "-H", str(head), "-B", str(head), "-A", str(head), "-c", "x.css", "--css=y.css")
@@ -268,6 +299,37 @@ class NativeOptionsTest(CompatTestCase):
 
         html = pypandoc.convert_text("a", "html", format="md", filters=[add_block, str(upper)])
         self.assertEqual(html, "<p>A</p>\n<p>ADDED</p>\n")
+
+    def test_a_lua_filter_can_have_each_file_name(self) -> None:
+        script = "function Str(s) return pandoc.Str(s.text:upper()) end\n"
+        (self.dir / "my filters").mkdir()
+        plain = self.write("upper", script)
+        spaced = str(self.write("my filters/up.lua", script))
+        for args in ([f"--lua-filter={plain}"], ["-L", str(plain)], [f"-L{plain}"], ["--lua-filter", spaced]):
+            with self.subTest(args=args):
+                self.assertEqual(self.convert("a", *args), "<p>A</p>\n")
+        for filters in (spaced, [spaced], f"{self.write('one.lua', script)} {self.write('two.lua', script)}"):
+            with self.subTest(filters=filters):
+                self.assertEqual(pypandoc.convert_text("a", "html", format="md", filters=filters), "<p>A</p>\n")
+        with self.assertRaisesRegex(CompatError, "does not run the filter program"):
+            self.convert("a", f"--filter={spaced}")
+
+    def test_short_options_in_one_argument(self) -> None:
+        source = "# One\n\na\n"
+        for bundle, args in (
+            ("-sN", ["-s", "-N"]),
+            ("-Ns", ["-s", "-N"]),
+            ("-NC", ["-N", "--citeproc"]),
+            ("-Ntrue", ["-N"]),
+            ("-Nfalse", []),
+            ("-NMlang=de", ["-N", "-M", "lang=de"]),
+        ):
+            with self.subTest(bundle=bundle):
+                self.assertEqual(self.convert(source, "-Mtitle=T", bundle), self.convert(source, "-Mtitle=T", *args))
+        self.assertEqual(self.convert(source, "-sNM", "title=T"), self.convert(source, "-s", "-N", "-M", "title=T"))
+        for bundle in ("-Nx", "-N=true"):
+            with self.subTest(bundle=bundle), self.assertRaises(CompatError):
+                self.convert(source, bundle)
 
     def test_layout_options_change_the_output(self) -> None:
         source = "# One\n\n## Two\n\n" + "word " * 30 + "`x`\n\n~~~ python\nprint(1)\n~~~\n"
