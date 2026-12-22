@@ -35,8 +35,8 @@ const ITEMS: &[&str] = &[
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Token<'a> {
-    /// A name without its `r#`. A name such as `r#type` keeps it, because only
-    /// the word `type` starts an item.
+    /// A name. It keeps its `r#` only when the word is in `ITEMS`, because
+    /// `type` can start an item and `r#type` cannot.
     Ident(&'a str),
     Text(&'a str),
     PathSep,
@@ -192,8 +192,9 @@ fn is_test_only(attribute: &Tokens<'_>) -> bool {
         || words.starts_with(&[cfg, open, all, open, test])
 }
 
-/// The position after the item, the statement, or the field at `at`. A comma
-/// ends a field. An item can have one in its generics.
+/// The position after the item, the statement, or the field at `at`. For a
+/// statement or a field, the position can be too early. Then the scan also reads
+/// a part of the test code.
 fn after_item(tokens: &Tokens<'_>, mut at: usize) -> usize {
     if is(tokens, at, Token::Ident("pub")) {
         at += 1;
@@ -221,7 +222,7 @@ fn after_item(tokens: &Tokens<'_>, mut at: usize) -> usize {
                 }
                 angles -= 1;
             }
-            // A closure, or the type of a function pointer.
+            // A closure and a function pointer type can start with an item word.
             Token::Mark('|') => is_item = false,
             Token::Ident("fn") if is(tokens, at + 1, Token::Mark('(')) => is_item = false,
             _ => {}
@@ -231,7 +232,6 @@ fn after_item(tokens: &Tokens<'_>, mut at: usize) -> usize {
     at
 }
 
-/// `true` for the `>` of `->` and of `=>`.
 fn is_arrow(tokens: &Tokens<'_>, at: usize) -> bool {
     at > 0 && matches!(tokens[at - 1], (_, Token::Mark('-' | '=')))
 }
@@ -262,7 +262,7 @@ pub(crate) fn scan(source: &str) -> Scan {
         let in_macro = || blocks.iter().any(|&open| is_macro(&tokens, open));
         if let Some((contents, end)) = attribute(&tokens, at) {
             paths.extend(path_attribute(contents));
-            // A macro can ignore an attribute in its input.
+            // A macro can drop an attribute, or put it on a different item.
             if !is_test_only(contents) || in_macro() {
                 at += 1;
             } else if !is(&tokens, at + 1, Token::Mark('!')) {
@@ -331,7 +331,8 @@ pub(crate) fn scan(source: &str) -> Scan {
     scan
 }
 
-/// `true` when the bracket at `open` holds the input or the rules of a macro.
+/// `true` when the bracket at `open` can hold the input or the rules of a macro.
+/// It is also `true` for `!(a)` and for the body of a function that returns `!`.
 fn is_macro(tokens: &Tokens<'_>, open: usize) -> bool {
     matches!(
         tokens[..open],
@@ -345,7 +346,8 @@ fn is_macro(tokens: &Tokens<'_>, open: usize) -> bool {
     )
 }
 
-/// `true` when the `std` at `at` is a variable with a method call.
+/// `true` for a call such as `std.name()`, but not for `std.fs()`. A macro can
+/// make a path from the words `std` and `fs`.
 fn is_variable(tokens: &Tokens<'_>, at: usize) -> bool {
     match tokens[at + 1..] {
         [
@@ -358,7 +360,6 @@ fn is_variable(tokens: &Tokens<'_>, at: usize) -> bool {
     }
 }
 
-/// `true` when `before` ends in `Path::`, in `PathBuf::`, or in `<...>::`.
 fn is_path_type(before: &Tokens<'_>) -> bool {
     matches!(
         before,
@@ -370,17 +371,15 @@ fn is_path_type(before: &Tokens<'_>) -> bool {
     )
 }
 
-/// `true` when the name at `at` gives `Path` or `PathBuf` a different name. The
-/// new name would hide each later call.
+/// `true` for `use std::path::Path as P`, but not for `<Path as Trait>`. With the
+/// new name, the scan cannot find `P::$method(p)` in a macro.
 fn renames_path(tokens: &Tokens<'_>, at: usize) -> bool {
-    matches!(
-        tokens[at..],
-        [
-            (_, Token::Ident("Path" | "PathBuf")),
-            (_, Token::Ident("as")),
-            ..
-        ]
-    )
+    matches!(tokens.get(at), Some((_, Token::Ident("Path" | "PathBuf"))))
+        && is(tokens, at + 1, Token::Ident("as"))
+        && !matches!(
+            tokens.get(at + 3),
+            Some((_, Token::PathSep | Token::Mark('<' | '>')))
+        )
 }
 
 fn ambient_call(tokens: &Tokens<'_>, at: usize, name: &str, in_use: bool) -> Option<String> {
@@ -399,7 +398,7 @@ fn ambient_call(tokens: &Tokens<'_>, at: usize, name: &str, in_use: bool) -> Opt
         [.., (_, Token::Mark('>')), (_, Token::PathSep)] if is_method => Some(format!("::{name}")),
         [.., (_, Token::Ident(owner)), (_, Token::PathSep)] => {
             let is_type = owner.starts_with(char::is_uppercase);
-            // The module `metadata` has the name of a method.
+            // A module can have the name of a method, for example `metadata`.
             let is_module = in_use || is(tokens, at + 1, Token::PathSep);
             (name == "absolute" || is_method && (is_type || !is_module))
                 .then(|| format!("::{name}"))

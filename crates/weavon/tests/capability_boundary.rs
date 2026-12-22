@@ -468,6 +468,8 @@ fn text_test_code_and_pure_types_are_not_a_use() {
         "#[cfg(test)] pub(crate) struct S<A, B>(std::fs::File);",
         "#[cfg(test)] impl<A, B> T for S where A: C, B: D { type F = std::fs::File; }",
         "self.metadata(map); host.read_link(path);",
+        "<Path as AsRef<OsStr>>::as_ref(p); <Path as Join>::join(p, q);",
+        "<std::path::Path as std::convert::AsRef<OsStr>>::as_ref(p);",
         "use std::{os::unix::ffi::OsStrExt, path::{Path, PathBuf}};",
     ] {
         assert_eq!(ambient_paths(source), [""; 0], "{source}");
