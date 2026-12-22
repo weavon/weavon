@@ -6,6 +6,7 @@
 
 use weavon_font::{
     Affine, Color, ColorStop, CompositeMode, Extend, Fill, GlyphId, PaintOp, PathSink, Point,
+    cubic_controls,
 };
 
 use super::pictures::push_matrix;
@@ -735,9 +736,8 @@ impl PathSink for Outline {
     }
 
     fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
-        let (x0, y0) = self.last;
-        let near = |from: f32, control: f32| from + (control - from) * 2.0 / 3.0;
-        self.cubic_to(near(x0, x1), near(y0, y1), near(x, x1), near(y, y1), x, y);
+        let [first, second] = cubic_controls(self.last, (x1, y1), (x, y));
+        self.push(&[first, second, (x, y)], "c ");
     }
 
     fn cubic_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {

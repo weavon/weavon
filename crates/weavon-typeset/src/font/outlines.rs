@@ -1,7 +1,7 @@
 //! Text in a font that a document must not embed. Each word becomes paths
 //! with a hidden glyph, and `/ActualText` keeps the text of the word.
 
-use weavon_font::PathSink;
+use weavon_font::{PathSink, cubic_controls};
 
 use super::upright::CELL_TOP;
 use super::*;
@@ -230,9 +230,8 @@ impl PathSink for Trace<'_> {
     }
 
     fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
-        let (x0, y0) = self.last;
-        let near = |from: f32, control: f32| from + (control - from) * 2.0 / 3.0;
-        self.cubic_to(near(x0, x1), near(y0, y1), near(x, x1), near(y, y1), x, y);
+        let [(x1, y1), (x2, y2)] = cubic_controls(self.last, (x1, y1), (x, y));
+        self.cubic_to(x1, y1, x2, y2, x, y);
     }
 
     fn cubic_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {

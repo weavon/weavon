@@ -56,6 +56,7 @@ pub use embedding::{EmbeddingMethod, EmbeddingPermission, EmbeddingRights};
 pub use error::{FontError, FontLimits};
 pub use face::{
     CidSystemInfo, CoverageSummary, Face, GlyphId, OutlineFormat, PathSink, Rect, VMetrics,
+    cubic_controls,
 };
 pub use facedata::FaceData;
 pub use fallback::{
