@@ -12,6 +12,7 @@
 #include "weavon_poll.h"
 
 int weavon_finalizer_message(lua_State *L, int mt);
+int weavon_is_full_mode(lua_State *L);
 
 static const char weavon_list_key = 0;
 
@@ -71,6 +72,16 @@ static void call_with_item(lua_State *L, lua_Unsigned i) {
   lua_call(L, 2, 1);
 }
 
+/* `Mode::Full` replaces a protected metatable, as Pandoc does. */
+static void check_unprotected(lua_State *L, int table) {
+  if (luaL_getmetafield(L, table, "__metatable") != LUA_TNIL) {
+    if (!weavon_is_full_mode(L)) {
+      luaL_error(L, "cannot change a protected metatable");
+    }
+    lua_pop(L, 1);
+  }
+}
+
 static int list_new(lua_State *L) {
   lua_settop(L, 4);
   if (!lua_isnil(L, 1)) {
@@ -96,6 +107,7 @@ static int list_new(lua_State *L) {
     }
   } else {
     check_table(L, 2);
+    check_unprotected(L, 2);
     lua_pushvalue(L, 2);
   }
   lua_pushvalue(L, 1);
@@ -346,6 +358,10 @@ int weavon_set_list_functions(lua_State *L) {
   if (lua_toboolean(L, 2)) {
     lua_pushvalue(L, 1);
     lua_rawsetp(L, LUA_REGISTRYINDEX, &weavon_list_key);
+    /* `luaL_argerror` finds the name `pandoc.List.find` in this table. */
+    luaL_getsubtable(L, LUA_REGISTRYINDEX, LUA_LOADED_TABLE);
+    lua_pushvalue(L, 1);
+    lua_setfield(L, -2, "pandoc.List");
   }
   lua_settop(L, 1);
   luaL_setfuncs(L, list_functions, 0);
