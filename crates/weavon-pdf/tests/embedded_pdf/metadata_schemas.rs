@@ -29,19 +29,21 @@ fn with_packet(pdf: &[u8], change: impl FnOnce(String) -> String) -> Vec<u8> {
     out
 }
 
+fn passes(pdf: &[u8], change: impl FnOnce(String) -> String) -> (bool, String) {
+    let pdf = with_packet(pdf, change);
+    let report = check_pdf_compliance(&pdf, ComplianceStandard::PdfA2u);
+    let mut checks = report.checks.iter();
+    let check = checks
+        .find(|check| check.id == "pdfa.xmp_metadata")
+        .unwrap();
+    (check.passed, check.message.clone())
+}
+
 /// Each result is the result of veraPDF for the same packet.
 #[test]
 fn the_pdfa_check_reads_the_schema_of_each_xmp_property() {
     let pdf = sample();
-    let passes = |change: &dyn Fn(String) -> String| {
-        let pdf = with_packet(&pdf, change);
-        let report = check_pdf_compliance(&pdf, ComplianceStandard::PdfA2u);
-        let mut checks = report.checks.iter();
-        let check = checks
-            .find(|check| check.id == "pdfa.xmp_metadata")
-            .unwrap();
-        (check.passed, check.message.clone())
-    };
+    let passes = |change: &dyn Fn(String) -> String| passes(&pdf, change);
     let with = |property: &str| {
         let more = format!(
             "<rdf:Description rdf:about=\"\" xmlns:pdf=\"http://ns.adobe.com/pdf/1.3/\" \
@@ -109,5 +111,58 @@ fn the_pdfa_check_reads_the_schema_of_each_xmp_property() {
             packet.replace(from, to)
         });
         assert!(!passed, "{from} {message}");
+    }
+}
+
+/// Each result is the result of veraPDF for the same packet.
+#[test]
+fn the_pdfa_check_reads_each_extension_schema_alone() {
+    let pdf = sample();
+    let elements = |namespace: &str, name: &str| {
+        format!(
+            "<rdf:li rdf:parseType=\"Resource\"><pdfaSchema:schema>x</pdfaSchema:schema>\
+             <pdfaSchema:namespaceURI>{namespace}</pdfaSchema:namespaceURI>\
+             <pdfaSchema:prefix>x</pdfaSchema:prefix><pdfaSchema:property><rdf:Seq>\
+             <rdf:li rdf:parseType=\"Resource\"><pdfaProperty:name>{name}</pdfaProperty:name>\
+             <pdfaProperty:valueType>Text</pdfaProperty:valueType>\
+             <pdfaProperty:category>internal</pdfaProperty:category>\
+             <pdfaProperty:description>x</pdfaProperty:description></rdf:li>\
+             </rdf:Seq></pdfaSchema:property></rdf:li>"
+        )
+    };
+    let attributes = |namespace: &str, name: &str| {
+        format!(
+            "<rdf:li><rdf:Description pdfaSchema:schema=\"x\" \
+             pdfaSchema:namespaceURI=\"{namespace}\" pdfaSchema:prefix=\"x\">\
+             <pdfaSchema:property><rdf:Seq><rdf:li><rdf:Description pdfaProperty:name=\"{name}\" \
+             pdfaProperty:valueType=\"Text\" pdfaProperty:category=\"internal\" \
+             pdfaProperty:description=\"x\"/></rdf:li></rdf:Seq></pdfaSchema:property>\
+             </rdf:Description></rdf:li>"
+        )
+    };
+    let (a, b) = ("http://a.example/", "http://b.example/");
+    let both = elements(a, "Dept") + &elements(b, "Room");
+    let again = elements(a, "Dept") + &elements(a, "Room");
+    for (schemas, property, expected) in [
+        (&both, "<a:Dept>x</a:Dept><b:Room>x</b:Room>", true),
+        (&both, "<b:Dept>x</b:Dept>", false),
+        (&both, "<a:part>x</a:part>", false),
+        (&again, "<a:Room>x</a:Room>", true),
+        (&again, "<a:Dept>x</a:Dept>", false),
+        (&attributes(a, "Dept"), "<a:Dept>x</a:Dept>", true),
+        (&attributes(a, "Dept"), "<a:Room>x</a:Room>", false),
+    ] {
+        let (passed, message) = passes(&pdf, |packet| {
+            let start = "<pdfaExtension:schemas><rdf:Bag>";
+            assert!(packet.contains(start), "{packet}");
+            let more = format!(
+                "<rdf:Description rdf:about=\"\" xmlns:a=\"{a}\" xmlns:b=\"{b}\">{property}\
+                 </rdf:Description></rdf:RDF>"
+            );
+            packet
+                .replace(start, &format!("{start}{schemas}"))
+                .replace("</rdf:RDF>", &more)
+        });
+        assert_eq!(passed, expected, "{property} {schemas} {message}");
     }
 }
