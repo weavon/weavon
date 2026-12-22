@@ -16,6 +16,7 @@ use crate::{attrs, depth_error, identifier, inlines, size_error};
 mod lists;
 mod references;
 mod tables;
+mod trace;
 
 use lists::list_marker;
 use tables::table_parts;
@@ -56,6 +57,8 @@ impl<'a> Line<'a> {
 struct State<'a, 's> {
     context: &'a mut Context,
     sourcepos: bool,
+    /// The positions are exact places and not the ranges of `sourcepos`.
+    exact: bool,
     east_asian: bool,
     ids: HashSet<String>,
     suffixes: HashMap<String, usize>,
@@ -77,7 +80,33 @@ pub(crate) fn read(
     if size > context.limits.max_input_size {
         return Err(crate::BoxError::from(size_error()));
     }
-    let source = expand_tabs((sources.concat()).into_string(), options.tab_stop);
+    let source = sources.concat();
+    let mut expanded = String::with_capacity(source.len());
+    expand_tabs(&source, options.tab_stop, &mut |_, _, c| expanded.push(c));
+    let doc = parse(&expanded, options, context, size, false)?;
+    if context.track_source_spans() {
+        let mut second = Context::pure();
+        second.limits = context.limits;
+        let positioned = parse(&expanded, options, &mut second, size, true)?;
+        let spans = context.span_table_mut();
+        trace::record(
+            &source,
+            options.tab_stop,
+            &doc.blocks,
+            &positioned.blocks,
+            spans,
+        );
+    }
+    Ok(doc)
+}
+
+fn parse(
+    source: &str,
+    options: &ReaderOptions,
+    context: &mut Context,
+    size: u64,
+    exact: bool,
+) -> Result<Pandoc> {
     let lines = source
         .split_inclusive('\n')
         .enumerate()
@@ -93,7 +122,8 @@ pub(crate) fn read(
         })
         .collect::<Vec<_>>();
     let mut state = State {
-        sourcepos: options.extensions.contains(Extension::Sourcepos),
+        sourcepos: exact || options.extensions.contains(Extension::Sourcepos),
+        exact,
         east_asian: options.extensions.contains(Extension::EastAsianLineBreaks),
         budget: usize::try_from(
             context
@@ -497,7 +527,7 @@ impl<'s> State<'_, 's> {
                 | Block::DefinitionList(_)
                 | Block::Table(_)
         ) {
-            line_boundary(last_line)
+            self.line_boundary(last_line)
         } else {
             end(last_line)
         };
@@ -514,6 +544,18 @@ impl<'s> State<'_, 's> {
             },
             cursor,
         ))
+    }
+
+    fn line_boundary(&self, line: Line<'_>) -> (usize, usize) {
+        if self.exact {
+            end(line)
+        } else if let Some(end) = line.quote_end {
+            end
+        } else if line.newline {
+            (line.number + 1, 0)
+        } else {
+            end(line)
+        }
     }
 
     fn position(&self, first: Line<'_>, last: Line<'_>) -> Attr {
@@ -547,6 +589,7 @@ impl<'s> State<'_, 's> {
                 lines
                     .iter()
                     .map(|line| (line.number, line.column, line.quote_end.is_some())),
+                self.exact,
             )
         });
         let mut nodes = inlines::parse(
@@ -586,16 +629,6 @@ fn quote_line(line: Line<'_>, offset: usize) -> Line<'_> {
     Line {
         quote_end: Some(end(line)),
         ..line.tail(offset)
-    }
-}
-
-fn line_boundary(line: Line<'_>) -> (usize, usize) {
-    if let Some(end) = line.quote_end {
-        end
-    } else if line.newline {
-        (line.number + 1, 0)
-    } else {
-        end(line)
     }
 }
 
@@ -712,29 +745,26 @@ fn east_asian(c: char) -> bool {
     matches!(c, '\u{2e80}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}' | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{323af}')
 }
 
-fn expand_tabs(source: String, tab_stop: i64) -> String {
-    if !source.contains('\t') {
-        return source;
-    }
+/// Gives each character of the source text with its offset and its column.
+/// A tab gives spaces up to the next tab stop.
+fn expand_tabs(source: &str, tab_stop: i64, emit: &mut dyn FnMut(usize, usize, char)) {
     let stop = usize::try_from(tab_stop)
         .ok()
         .filter(|width| (1..=16).contains(width))
         .unwrap_or(4);
-    let mut out = String::with_capacity(source.len());
     let mut column = 0;
-    for c in source.chars() {
-        if c == '\t' {
-            let width = stop - column % stop;
-            out.extend(std::iter::repeat_n(' ', width));
-            column += width;
+    for (offset, c) in source.char_indices() {
+        let (width, c) = if c == '\t' {
+            (stop - column % stop, ' ')
         } else {
-            out.push(c);
-            if c == '\n' {
-                column = 0;
-            } else {
-                column += 1;
-            }
+            (1, c)
+        };
+        for _ in 0..width {
+            emit(offset, column, c);
+            column += 1;
+        }
+        if c == '\n' {
+            column = 0;
         }
     }
-    out
 }

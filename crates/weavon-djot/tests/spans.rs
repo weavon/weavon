@@ -1,0 +1,132 @@
+//! The source spans that the reader records.
+
+use weavon_ast::source::{LineIndex, resolve};
+use weavon_core::{Context, Reader, ReaderOptions, Sources, default_extensions};
+
+/// Each span as `path kind line:column-line:column`, with its source text.
+fn spans(format: &str, text: &str) -> Vec<String> {
+    let Some(Reader::Text(reader)) = weavon_djot::reader(format) else {
+        unreachable!("no text reader for {format}");
+    };
+    let mut options = ReaderOptions::default();
+    options.extensions = default_extensions(format);
+    let read = |track| {
+        let mut context = Context::pure();
+        context.set_track_source_spans(track);
+        let doc = reader
+            .read(&Sources::from_text(text), &options, &mut context)
+            .unwrap_or_else(|error| unreachable!("{error}"));
+        (doc, context.span_table().clone())
+    };
+    let (plain, none) = read(false);
+    let (doc, map) = read(true);
+    assert!(none.is_empty());
+    assert_eq!(plain, doc, "the spans do not change the document");
+    assert!(map.invalid_spans(text).is_empty());
+    let lines = LineIndex::new(text);
+    let place = |offset| match lines.line_col(text, offset) {
+        Some(at) => format!("{}:{}", at.line, at.col),
+        None => "?".to_owned(),
+    };
+    map.iter()
+        .map(|(path, entry)| {
+            let kind = resolve(&doc.blocks, path).map(|node| node.kind());
+            assert_eq!(kind, Some(entry.kind), "{path}");
+            let (start, end) = (place(entry.span.start), place(entry.span.end));
+            let source = entry.span.slice(text).unwrap_or_default();
+            format!("{path} {:?} {start}-{end} {source}", entry.kind)
+        })
+        .collect()
+}
+
+#[test]
+fn blocks_and_inlines_have_exact_spans() {
+    let text = concat!(
+        "# The *caf\u{e9}* title\r\n\r\n",
+        "A _b {=c=}_ [link](u){.k} and\n  `x y` <https://x.org> $`m` \"q *r*\"\\\nend\n\n",
+        "``` rs\nlet x;\n\n```\n\n",
+        "> quote\n> *two*\n>\n> - `a`\n\n",
+        "---\n\n",
+        "::: note\nin _it_{.w}\n:::\n\n",
+        "## Two\n\n``` =html\n<b>\n```\n",
+    );
+    assert_eq!(
+        spans("djot", text),
+        [
+            "/0 Div 1:1-27:4 # The *café* title\r\n\r\nA _b {=c=}_ [link](u){.k} and\n  `x y` <https://x.org> $`m` \"q *r*\"\\\nend\n\n``` rs\nlet x;\n\n```\n\n> quote\n> *two*\n>\n> - `a`\n\n---\n\n::: note\nin _it_{.w}\n:::\n\n## Two\n\n``` =html\n<b>\n```",
+            "/0/0 Header 1:1-1:19 # The *café* title",
+            "/0/0/2 Strong 1:7-1:13 *café*",
+            "/0/1 Para 3:1-5:4 A _b {=c=}_ [link](u){.k} and\n  `x y` <https://x.org> $`m` \"q *r*\"\\\nend",
+            "/0/1/2 Emph 3:3-3:12 _b {=c=}_",
+            "/0/1/2/2 Span 3:6-3:11 {=c=}",
+            "/0/1/4 Link 3:13-3:22 [link](u)",
+            "/0/1/8 Code 4:3-4:8 `x y`",
+            "/0/1/10 Link 4:9-4:24 <https://x.org>",
+            "/0/1/12 Math 4:25-4:29 $`m`",
+            "/0/1/14 Quoted 4:30-4:37 \"q *r*\"",
+            "/0/1/14/2 Strong 4:33-4:36 *r*",
+            "/0/1/15 LineBreak 4:37-5:1 \\\n",
+            "/0/2 CodeBlock 7:1-10:4 ``` rs\nlet x;\n\n```",
+            "/0/3 BlockQuote 12:1-15:8 > quote\n> *two*\n>\n> - `a`",
+            "/0/3/0 Para 12:3-13:8 quote\n> *two*",
+            "/0/3/0/2 Strong 13:3-13:8 *two*",
+            "/0/3/1 BulletList 15:3-15:8 - `a`",
+            "/0/3/1/0/0 Plain 15:5-15:8 `a`",
+            "/0/3/1/0/0/0 Code 15:5-15:8 `a`",
+            "/0/4 HorizontalRule 17:1-17:4 ---",
+            "/0/5 Div 19:1-21:4 ::: note\nin _it_{.w}\n:::",
+            "/0/5/0 Para 20:1-20:12 in _it_{.w}",
+            "/0/5/0/2 Span 20:4-20:8 _it_",
+            "/0/5/0/2/0 Emph 20:4-20:8 _it_",
+            "/0/6 Div 23:1-27:4 ## Two\n\n``` =html\n<b>\n```",
+            "/0/6/0 Header 23:1-23:7 ## Two",
+            "/0/6/1 RawBlock 25:1-27:4 ``` =html\n<b>\n```",
+        ]
+    );
+}
+
+#[test]
+fn lists_and_tables_have_exact_spans() {
+    let text = concat!(
+        "- one\n- *two*\n\n  \t``` x\n  \tcode\n  \t```\n\n",
+        "1. a\n   1. _b_\n\n",
+        "- [x] done `c`\n- [ ] _open_\n\n",
+        ": term `t`\n\n  _d_\n\n",
+        "| *h* | b |\n|---|:-:|\n| `c|d` | \u{e9} _i_ |\n\n^ The *caption*\n\n",
+        "{.c}\nLast[^n] [r][]\n\n[^n]: A *note*\n\n  _more_\n\n[r]: url\n",
+    );
+    assert_eq!(
+        spans("djot", text),
+        [
+            "/0 BulletList 1:1-6:7 - one\n- *two*\n\n  \t``` x\n  \tcode\n  \t```",
+            "/0/0/0 Plain 1:3-1:6 one",
+            "/0/1/0 Plain 2:3-2:8 *two*",
+            "/0/1/0/0 Strong 2:3-2:8 *two*",
+            "/0/1/1 CodeBlock 4:4-6:7 ``` x\n  \tcode\n  \t```",
+            "/1 OrderedList 8:1-9:10 1. a\n   1. _b_",
+            "/1/0/0 Plain 8:4-9:10 a\n   1. _b_",
+            "/1/0/0/4 Emph 9:7-9:10 _b_",
+            "/2 BulletList 11:1-12:13 - [x] done `c`\n- [ ] _open_",
+            "/2/0/0 Plain 11:7-11:15 done `c`",
+            "/2/0/0/4 Code 11:12-11:15 `c`",
+            "/2/1/0 Plain 12:7-12:13 _open_",
+            "/2/1/0/2 Emph 12:7-12:13 _open_",
+            "/3 DefinitionList 14:1-16:6 : term `t`\n\n  _d_",
+            "/3/0/0/2 Code 14:8-14:11 `t`",
+            "/3/0/1/0 Plain 16:3-16:6 _d_",
+            "/3/0/1/0/0 Emph 16:3-16:6 _d_",
+            "/4 Table 18:1-22:16 | *h* | b |\n|---|:-:|\n| `c|d` | é _i_ |\n\n^ The *caption*",
+            "/4/0/0/2 Strong 22:7-22:16 *caption*",
+            "/4/1/0/0 Strong 18:3-18:6 *h*",
+            "/4/3/0/0 Code 20:3-20:8 `c|d`",
+            "/4/4/0/2 Emph 20:13-20:16 _i_",
+            "/5 Div 25:1-25:15 Last[^n] [r][]",
+            "/5/0 Para 25:1-25:15 Last[^n] [r][]",
+            "/5/0/1/0 Para 27:7-27:15 A *note*",
+            "/5/0/1/0/2 Strong 27:9-27:15 *note*",
+            "/5/0/1/1 Para 29:3-29:9 _more_",
+            "/5/0/1/1/0 Emph 29:3-29:9 _more_",
+            "/5/0/3 Link 25:10-25:15 [r][]",
+        ]
+    );
+}

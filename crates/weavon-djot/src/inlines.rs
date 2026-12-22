@@ -32,19 +32,29 @@ struct Position {
 pub(crate) struct Positions<'a> {
     source: &'a str,
     checkpoints: Vec<Position>,
+    exact: bool,
 }
 
 impl<'a> Positions<'a> {
     pub(crate) fn new(
         source: &'a str,
         lines: impl IntoIterator<Item = (usize, usize, bool)>,
+        exact: bool,
     ) -> Self {
         let mut iter = lines.into_iter();
-        Self::new_dyn(source, &mut iter)
+        let checkpoints = Self::checkpoints(source, &mut iter);
+        Self {
+            source,
+            checkpoints,
+            exact,
+        }
     }
 
     #[inline(never)]
-    fn new_dyn(source: &'a str, lines: &mut dyn Iterator<Item = (usize, usize, bool)>) -> Self {
+    fn checkpoints(
+        source: &str,
+        lines: &mut dyn Iterator<Item = (usize, usize, bool)>,
+    ) -> Vec<Position> {
         let mut checkpoints = Vec::new();
         let mut offset = 0;
         for (text, (line, column, quoted)) in source.split('\n').zip(lines) {
@@ -68,10 +78,7 @@ impl<'a> Positions<'a> {
             }
             offset += text.len() + 1;
         }
-        Self {
-            source,
-            checkpoints,
-        }
+        checkpoints
     }
 
     fn range(&self, start: usize, end: usize) -> Option<String> {
@@ -93,7 +100,7 @@ impl<'a> Positions<'a> {
         let next = self
             .checkpoints
             .partition_point(|point| point.offset <= offset);
-        if end && byte == b'\n' {
+        if end && byte == b'\n' && !self.exact {
             let point = self.checkpoints.get(next)?;
             return Some((
                 point.line,
@@ -959,7 +966,7 @@ mod tests {
     #[test]
     fn source_positions_use_sparse_checkpoints() {
         let source = format!("{}\n{}", "é".repeat(4096), "a".repeat(2048));
-        let positions = Positions::new(&source, [(1, 1, false), (2, 3, false)]);
+        let positions = Positions::new(&source, [(1, 1, false), (2, 3, false)], false);
         assert!(positions.checkpoints.len() <= 41);
         assert_eq!(
             positions.range(8188, 8192).as_deref(),

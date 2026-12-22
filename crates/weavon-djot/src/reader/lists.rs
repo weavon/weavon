@@ -263,7 +263,9 @@ impl<'s> State<'_, 's> {
                     set_pos(
                         &mut attr,
                         (first.number, first.column),
-                        line_boundary(lines.get(stop.saturating_sub(1)).copied().unwrap_or(first)),
+                        self.line_boundary(
+                            lines.get(stop.saturating_sub(1)).copied().unwrap_or(first),
+                        ),
                     );
                 }
                 leading.push(attrs::block(attr, Block::Para(para)));
@@ -290,7 +292,11 @@ impl<'s> State<'_, 's> {
             let last = lines.last().copied().unwrap_or(first);
             let mut attr = Attr::default();
             if self.sourcepos {
-                set_pos(&mut attr, (first.number, first.column), line_boundary(last));
+                set_pos(
+                    &mut attr,
+                    (first.number, first.column),
+                    self.line_boundary(last),
+                );
             }
             chain.push((marker, attr));
             *lines.at_mut(start) = first.tail(marker.skip);
