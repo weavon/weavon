@@ -7,13 +7,19 @@ use std::sync::Arc;
 use weavon_archive::zip::ArchiveWriter;
 use weavon_ast::{Block, Inline, Pandoc};
 use weavon_core::{CompatMode, Context, Reader, ReaderOptions};
-use weavon_scene::{BreakKind, Content, ParaId, RunKind, SceneDoc, StoryId};
+use weavon_scene::{
+    Attach, BreakKind, Content, DrawingContent, DrawingPlacement, FieldKind, HAlign, HPos, HRef,
+    HeaderSet, Insets, Length, ParaFormat, ParaId, PtabAlign, RowHeight, RunFormat, RunKind,
+    SceneDoc, SectionKind, SignedLength, Space, StoryId, TabAlign, TabLeader, Table, VPos, VRef,
+};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-const NAMESPACES: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships""#;
+const NAMESPACES: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:v="urn:schemas-microsoft-com:vml""#;
 const OFFICE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const PACKAGE: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
+
+const PNG: &[u8] = b"\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\x0d\x49\x44\x41\x54\x78\xda\x63\xfc\xcf\xc0\x50\x0f\x00\x04\x85\x01\x80\x84\xa9\x8c\x21\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82";
 
 /// A package with a main part and the parts that it needs.
 #[derive(Default)]
@@ -21,6 +27,9 @@ struct Docx {
     body: String,
     styles: String,
     numbering: String,
+    /// The type and the content of each header or footer part. The body
+    /// names the first one with `rId10`.
+    pages: Vec<(&'static str, String)>,
 }
 
 impl Docx {
@@ -34,7 +43,28 @@ impl Docx {
     fn package(&self) -> TestResult<Vec<u8>> {
         let relationships =
             |items: &str| format!(r#"<Relationships xmlns="{PACKAGE}">{items}</Relationships>"#);
-        let parts = [
+        let mut rels = format!(
+            r#"<Relationship Id="rId1" Type="{OFFICE}/styles" Target="styles.xml"/><Relationship Id="rId2" Type="{OFFICE}/numbering" Target="numbering.xml"/>"#
+        );
+        let mut parts = Vec::new();
+        for (at, (kind, content)) in self.pages.iter().enumerate() {
+            let id = at + 10;
+            rels += &format!(
+                r#"<Relationship Id="rId{id}" Type="{OFFICE}/{kind}" Target="{kind}{at}.xml"/>"#
+            );
+            let root = if *kind == "header" { "hdr" } else { "ftr" };
+            parts.push((
+                format!("word/{kind}{at}.xml"),
+                format!("<w:{root} {NAMESPACES}>{content}</w:{root}>"),
+            ));
+            parts.push((
+                format!("word/_rels/{kind}{at}.xml.rels"),
+                relationships(&format!(
+                    r#"<Relationship Id="rId1" Type="{OFFICE}/image" Target="media/logo.png"/><Relationship Id="rId2" Type="{OFFICE}/image" Target="media/none.png"/>"#
+                )),
+            ));
+        }
+        parts.extend([
             (
                 "_rels/.rels",
                 relationships(&format!(
@@ -43,9 +73,7 @@ impl Docx {
             ),
             (
                 "word/_rels/document.xml.rels",
-                relationships(&format!(
-                    r#"<Relationship Id="rId1" Type="{OFFICE}/styles" Target="styles.xml"/><Relationship Id="rId2" Type="{OFFICE}/numbering" Target="numbering.xml"/>"#
-                )),
+                relationships(&rels),
             ),
             (
                 "word/document.xml",
@@ -62,15 +90,17 @@ impl Docx {
                 "word/numbering.xml",
                 format!("<w:numbering {NAMESPACES}>{}</w:numbering>", self.numbering),
             ),
-        ];
+        ]
+        .map(|(name, data)| (name.to_owned(), data)));
         let mut archive = ArchiveWriter::new();
+        archive.write_deflated("word/media/logo.png", PNG)?;
         for (name, data) in parts {
-            archive.write_deflated(name, data.as_bytes())?;
+            archive.write_deflated(&name, data.as_bytes())?;
         }
         Ok(archive.finish()?)
     }
 
-    fn read(&self, mode: CompatMode) -> TestResult<(Pandoc, Option<Arc<SceneDoc>>)> {
+    fn read(&self, mode: CompatMode) -> TestResult<(Pandoc, Context)> {
         let Some(Reader::Binary(reader)) = weavon_docx::reader("docx") else {
             return Err("The DOCX reader reads bytes.".into());
         };
@@ -78,7 +108,7 @@ impl Docx {
         context.set_compat_mode(mode);
         context.set_capture_scene(true);
         let doc = reader.read(&self.package()?, &ReaderOptions::default(), &mut context)?;
-        Ok((doc, context.scene.take()))
+        Ok((doc, context))
     }
 
     fn texts(&self, mode: CompatMode) -> TestResult<Vec<String>> {
@@ -86,7 +116,7 @@ impl Docx {
     }
 
     fn scene(&self) -> TestResult<Arc<SceneDoc>> {
-        let scene = self.read(CompatMode::Native)?.1;
+        let scene = self.read(CompatMode::Native)?.1.scene;
         Ok(scene.ok_or("Native mode fills the layout model.")?)
     }
 }
@@ -125,20 +155,71 @@ fn paras(scene: &SceneDoc, story: StoryId) -> Vec<ParaId> {
 }
 
 /// The text of a paragraph on a page, with `/` for a line break, `^` for a
-/// page break and `|` for a column break.
+/// page break, `|` for a column break, `#` for a page number, `<`, `=` or `>`
+/// for a positional tab, and `[` and `]` around a picture or a text box.
 fn page_text(scene: &SceneDoc, para: ParaId) -> String {
-    let runs = scene.para(para).runs.iter();
-    runs.map(|run| match &run.kind {
-        RunKind::Text { text } => text.to_string(),
-        RunKind::Break { kind } => match kind {
-            BreakKind::Page => "^",
-            BreakKind::Column => "|",
-            _ => "/",
+    let mut out = String::new();
+    for run in &scene.para(para).runs {
+        match &run.kind {
+            RunKind::Text { text } => out += text,
+            RunKind::Break { kind } => {
+                out += match kind {
+                    BreakKind::Page => "^",
+                    BreakKind::Column => "|",
+                    _ => "/",
+                };
+            }
+            RunKind::PositionalTab { align, .. } => {
+                out += match align {
+                    PtabAlign::Center => "=",
+                    PtabAlign::Right => ">",
+                    _ => "<",
+                };
+            }
+            RunKind::FieldBegin {
+                kind: FieldKind::Page,
+                ..
+            } => out += "#",
+            RunKind::Drawing { drawing } => {
+                out += "[";
+                if let DrawingContent::Picture { src } = &scene.drawing(*drawing).content {
+                    out += src;
+                }
+                if let Some(story) = scene.text_box_story(*drawing) {
+                    out += &story_text(scene, story);
+                }
+                out += "]";
+            }
+            _ => {}
         }
-        .to_owned(),
-        other => format!("{other:?}"),
-    })
-    .collect()
+    }
+    out
+}
+
+/// The text of each paragraph and table of a story, with `;` after each one.
+/// A table has `{` and `}` around its cells.
+fn story_text(scene: &SceneDoc, story: StoryId) -> String {
+    let items = scene.story(story).items().iter();
+    items
+        .map(|item| match *item {
+            Content::Para { para } => page_text(scene, para) + ";",
+            Content::Table { table } => {
+                let cells: String = (0..)
+                    .map_while(|cell| scene.cell_story(table, cell))
+                    .map(|cell| story_text(scene, cell))
+                    .collect();
+                format!("{{{cells}}};")
+            }
+            _ => String::new(),
+        })
+        .collect()
+}
+
+fn first_headers(scene: &SceneDoc) -> HeaderSet {
+    match &scene.sections()[0].kind {
+        SectionKind::Word { section } => section.headers,
+        other => panic!("not a Word section: {other:?}"),
+    }
 }
 
 fn body_texts(scene: &SceneDoc) -> Vec<String> {
@@ -263,5 +344,218 @@ fn a_symbol_font_bullet_gives_the_label_that_word_shows() -> TestResult {
             Some(label)
         );
     }
+    Ok(())
+}
+
+const FOOTER: &str = r#"<w:p><w:r><w:t>Printed</w:t></w:r><w:r><w:ptab w:relativeTo="margin" w:alignment="center" w:leader="none"/></w:r><w:r><w:t>Draft</w:t></w:r><w:r><w:ptab w:relativeTo="margin" w:alignment="right" w:leader="none"/></w:r><w:fldSimple w:instr=" PAGE "><w:r><w:t>1</w:t></w:r></w:fldSimple></w:p>"#;
+
+fn picture(rid: &str) -> String {
+    format!(
+        r#"<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:blipFill><a:blip r:embed="{rid}"/></pic:blipFill></pic:pic></a:graphicData></a:graphic>"#
+    )
+}
+
+fn anchor(attrs: &str, content: &str) -> String {
+    format!(
+        r#"<w:drawing><wp:anchor {attrs}><wp:positionH relativeFrom="page"><wp:align>right</wp:align></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>-135255</wp:posOffset></wp:positionV><wp:extent cx="2190750" cy="523875"/><wp:wrapNone/>{content}</wp:anchor></w:drawing>"#
+    )
+}
+
+/// A document with a header of a table, pictures and text boxes, and with
+/// a footer that has positional tabs.
+fn letterhead() -> Docx {
+    let text_box = |text: &str| {
+        format!("<w:txbxContent><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:txbxContent>")
+    };
+    let header = [
+        r#"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4500"/><w:gridCol w:w="4500"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>Acme</w:t></w:r></w:p></w:tc><w:tc><w:p><w:fldSimple w:instr="PAGE"/></w:p></w:tc></w:tr></w:tbl>"#.to_owned(),
+        format!("<w:p><w:r><w:t>Logo</w:t></w:r><w:r>{}</w:r></w:p>", anchor(r#"behindDoc="1" relativeHeight="7""#, &picture("rId1"))),
+        format!(r#"<w:p><w:r><w:drawing><wp:inline><wp:extent cx="914400" cy="457200"/>{}</wp:inline></w:drawing></w:r></w:p>"#, picture("rId2")),
+        format!(
+            r#"<w:p><w:r><mc:AlternateContent><mc:Choice Requires="wps">{}</mc:Choice><mc:Fallback><w:pict><v:shape><v:textbox>{}</v:textbox></v:shape></w:pict></mc:Fallback></mc:AlternateContent></w:r></w:p>"#,
+            anchor("", &format!("<a:graphic><a:graphicData><wps:wsp><wps:txbx>{}</wps:txbx></wps:wsp></a:graphicData></a:graphic>", text_box("Confidential"))),
+            text_box("Confidential"),
+        ),
+        format!(r#"<w:p><w:r><w:pict><v:shape style="width:72pt;height:0.5in"><v:imagedata r:id="rId1"/></v:shape></w:pict></w:r></w:p>"#),
+    ];
+    let mut docx = Docx::body(
+        r#"<w:p><w:r><w:t>Body</w:t></w:r></w:p><w:sectPr><w:headerReference w:type="default" r:id="rId10"/><w:footerReference w:type="default" r:id="rId11"/></w:sectPr>"#,
+    );
+    docx.pages = vec![("header", header.concat()), ("footer", FOOTER.to_owned())];
+    docx
+}
+
+#[test]
+fn a_header_keeps_its_tables_pictures_and_text_boxes() -> TestResult {
+    let (doc, context) = letterhead().read(CompatMode::Native)?;
+    let texts: Vec<String> = doc.blocks.iter().map(block_text).collect();
+    assert_eq!(texts, ["Body"], "the header is not body text");
+    let logo = context.media.get("media/logo.png").ok_or("no logo")?;
+    assert_eq!(logo.contents, PNG);
+    let scene = context.scene.ok_or("no scene")?;
+    let header = first_headers(&scene).default.ok_or("no header")?;
+    assert_eq!(
+        story_text(&scene, header),
+        "{Acme;#;};Logo[media/logo.png];;[Confidential;];[media/logo.png];"
+    );
+
+    let drawings: Vec<_> = scene.drawing_ids().map(|id| scene.drawing(id)).collect();
+    let [logo, _, vml] = drawings.as_slice() else {
+        return Err(format!("{drawings:?}").into());
+    };
+    assert_eq!(logo.extent.width.half_emu(), 2 * 2_190_750);
+    assert_eq!(logo.extent.height.half_emu(), 2 * 523_875);
+    let DrawingPlacement::Floating { floating } = &logo.placement else {
+        return Err(format!("{logo:?}").into());
+    };
+    let (from, align) = (HRef::Page, HAlign::Right);
+    assert_eq!(floating.position.h, HPos::Align { from, align });
+    let by = SignedLength::emu(-135_255).ok_or("too far")?;
+    let from = VRef::Paragraph;
+    assert_eq!(floating.position.v, VPos::Offset { from, by });
+    assert_eq!(floating.wrap, weavon_scene::Wrap::None { behind: true });
+    assert_eq!(floating.z.relative_height, 7);
+    assert_eq!(vml.placement, DrawingPlacement::Inline);
+    assert_eq!(vml.extent.width, Length::points(72));
+    assert_eq!(vml.extent.height, Length::points(36));
+    Ok(())
+}
+
+#[test]
+fn a_footer_keeps_its_positional_tabs() -> TestResult {
+    let scene = letterhead().scene()?;
+    let SectionKind::Word { section } = &scene.sections()[0].kind else {
+        return Err("not a Word section".into());
+    };
+    let footer = section.footers.default.ok_or("no footer")?;
+    assert_eq!(story_text(&scene, footer), "Printed=Draft>#1;");
+    Ok(())
+}
+
+/// The table styles are based on each other. `Tight` sets the spacing after
+/// the paragraphs of its cells and the size of their text.
+const TABLE_STYLES: &str = r#"<w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="22"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:before="40" w:after="160"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"/><w:style w:type="paragraph" w:styleId="Loose"><w:pPr><w:spacing w:after="300"/></w:pPr></w:style><w:style w:type="table" w:default="1" w:styleId="TableNormal"/><w:style w:type="table" w:styleId="Tight"><w:basedOn w:val="TableNormal"/><w:pPr><w:spacing w:after="0"/></w:pPr><w:rPr><w:sz w:val="16"/></w:rPr></w:style><w:style w:type="table" w:styleId="TightChild"><w:basedOn w:val="Tight"/></w:style>"#;
+
+fn table_docx(table: &str) -> Docx {
+    let mut docx = Docx::body(format!("{table}<w:p><w:r><w:t>after</w:t></w:r></w:p>"));
+    docx.styles = TABLE_STYLES.to_owned();
+    docx
+}
+
+fn first_table(scene: &SceneDoc) -> TestResult<&Table> {
+    match scene.node(scene.node_ix(0).ok_or("no block")?).attach {
+        Some(Attach::Table { table }) => Ok(scene.table(table)),
+        ref other => Err(format!("{other:?}").into()),
+    }
+}
+
+fn formats(scene: &SceneDoc, para: ParaId) -> (&ParaFormat, &RunFormat) {
+    let para = scene.para(para);
+    (
+        scene.para_format(para.format),
+        scene.run_format(para.runs[0].format),
+    )
+}
+
+#[test]
+fn a_cell_paragraph_takes_the_properties_of_the_table_style() -> TestResult {
+    let scene = table_docx(
+        r#"<w:tbl><w:tblPr><w:tblStyle w:val="TightChild"/></w:tblPr><w:tblGrid><w:gridCol w:w="4500"/><w:gridCol w:w="4500"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>a</w:t></w:r></w:p></w:tc><w:tc><w:p><w:pPr><w:pStyle w:val="Loose"/></w:pPr><w:r><w:t>b</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+    )
+    .scene()?;
+    let body = scene.story(scene.body()).items();
+    let [Content::Table { table }, Content::Para { para: after }] = *body else {
+        return Err(format!("{body:?}").into());
+    };
+    let cell = |at| -> TestResult<ParaId> {
+        let story = scene.cell_story(table, at).ok_or("no cell")?;
+        Ok(paras(&scene, story)[0])
+    };
+    let after_and_size = |para| {
+        let (para, run) = formats(&scene, para);
+        (para.space_before, para.space_after, run.size.get())
+    };
+    let space = |twips| Space::Abs {
+        length: Length::twips(twips),
+    };
+    let size = Length::half_points;
+    assert_eq!(after_and_size(cell(0)?), (space(40), space(0), size(16)));
+    assert_eq!(
+        after_and_size(cell(1)?),
+        (space(40), space(300), size(16)),
+        "the paragraph style comes after the table style"
+    );
+    assert_eq!(after_and_size(after), (space(40), space(160), size(22)));
+    Ok(())
+}
+
+#[test]
+fn a_table_keeps_its_row_rules_indent_and_cell_margins() -> TestResult {
+    let cell = |props: &str| {
+        format!("<w:tc><w:tcPr>{props}</w:tcPr><w:p><w:r><w:t>a</w:t></w:r></w:p></w:tc>")
+    };
+    let row = |props: &str, cells: &str| format!("<w:tr><w:trPr>{props}</w:trPr>{cells}</w:tr>");
+    let table = [
+        r#"<w:tbl><w:tblPr><w:tblInd w:w="-108" w:type="dxa"/><w:tblCellMar><w:top w:w="20" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="4500"/></w:tblGrid>"#.to_owned(),
+        row(
+            r#"<w:cantSplit/><w:trHeight w:val="400"/><w:tblHeader/>"#,
+            &cell(r#"<w:tcMar><w:left w:w="0" w:type="dxa"/></w:tcMar>"#),
+        ),
+        row(r#"<w:cantSplit w:val="0"/><w:trHeight w:val="500" w:hRule="exact"/><w:hidden/>"#, &cell("")),
+        row(r#"<w:trHeight w:val="500" w:hRule="auto"/>"#, &cell("")),
+        "</w:tbl>".to_owned(),
+    ]
+    .concat();
+    let scene = table_docx(&table).scene()?;
+    let table = first_table(&scene)?;
+    assert_eq!(table.format().indent, SignedLength::twips(-108));
+    let rows = table.rows().iter();
+    let rows: Vec<_> = rows
+        .map(|row| (row.height, row.header, row.cant_split, row.hidden))
+        .collect();
+    let length = Length::twips;
+    let at_least = RowHeight::AtLeast {
+        length: length(400),
+    };
+    let exact = RowHeight::Exact {
+        length: length(500),
+    };
+    assert_eq!(
+        rows,
+        [
+            (at_least, true, true, false),
+            (exact, false, false, true),
+            (RowHeight::Auto, false, false, false),
+        ]
+    );
+    let mut margins = Insets::default();
+    margins.top = Length::twips(20);
+    margins.end = Length::twips(108);
+    assert_eq!(table.cells()[0].format.margins, Some(margins));
+    assert_eq!(table.cells()[1].format.margins, None);
+    Ok(())
+}
+
+#[test]
+fn a_paragraph_adds_and_removes_the_tab_stops_of_its_style() -> TestResult {
+    let mut docx = Docx::body(
+        r#"<w:p><w:pPr><w:pStyle w:val="Header"/><w:tabs><w:tab w:val="clear" w:pos="4680"/><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr><w:r><w:t>a</w:t></w:r></w:p>"#,
+    );
+    docx.styles = r#"<w:style w:type="paragraph" w:styleId="Header"><w:pPr><w:tabs><w:tab w:val="center" w:pos="4680"/><w:tab w:val="right" w:leader="dot" w:pos="9360"/></w:tabs></w:pPr></w:style>"#.to_owned();
+    let scene = docx.scene()?;
+    let (format, _) = formats(&scene, paras(&scene, scene.body())[0]);
+    let stops: Vec<_> = format
+        .tabs
+        .get()
+        .iter()
+        .map(|stop| (stop.pos, stop.align, stop.leader))
+        .collect();
+    assert_eq!(
+        stops,
+        [
+            (SignedLength::twips(720), TabAlign::Start, TabLeader::None),
+            (SignedLength::twips(9360), TabAlign::End, TabLeader::Dot),
+        ]
+    );
     Ok(())
 }
