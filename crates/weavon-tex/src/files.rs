@@ -1,5 +1,7 @@
 use std::rc::Rc;
 
+use weavon_core::is_relative_entry_name;
+
 use crate::engine::{Cmd, Engine, Frame, Run, Scanning};
 use crate::error::{Halt, Limit, Problem};
 use crate::list::Mode;
@@ -87,13 +89,14 @@ impl Engine<'_> {
         Ok(None)
     }
 
+    /// Reads a file in the folder of the job or in a folder of the search path.
+    /// A name that can leave these folders is not the name of a file.
     pub(crate) fn read_host_file(&mut self, name: &str) -> Run<Option<Rc<[u8]>>> {
+        if !is_relative_entry_name(name.as_bytes()) {
+            return Ok(None);
+        }
         let mut found = self.ask_host(name)?;
-        let folders = match name.starts_with('/') {
-            true => 0,
-            false => self.config.search_path.len(),
-        };
-        for folder in 0..folders {
+        for folder in 0..self.config.search_path.len() {
             if found.is_some() {
                 break;
             }

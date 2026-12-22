@@ -3,7 +3,7 @@
 use std::io;
 
 use weavon_core::{Host, PureHost, Timestamp};
-use weavon_tex::{Config, Engine, Problem};
+use weavon_tex::{Config, Engine, Halt, Problem};
 
 /// A host with no files that keeps the paths that the engine asks for.
 #[derive(Default)]
@@ -22,22 +22,22 @@ impl Host for Asked {
 
 /// Runs `program`, in which `|` starts a command. Returns the paths and the
 /// names of the files that the engine did not find.
-fn asked(program: &str) -> (Vec<String>, Vec<String>) {
+fn asked(program: &str) -> Result<(Vec<String>, Vec<String>), Halt> {
     let mut host = Asked::default();
     let config = Config {
         search_path: vec!["/texmf".to_owned(), "../shared".to_owned()],
         ..Config::default()
     };
-    let mut engine = Engine::new(&mut host, config).expect("the primitives fit");
+    let mut engine = Engine::new(&mut host, config)?;
     let program = format!(r"\catcode`\|=0 |catcode`|\=12 {program}");
-    engine.push_text("test", program).expect("one level");
-    engine.run_text().expect("the program is short");
+    engine.push_text("test", program)?;
+    engine.run_text()?;
     let mut missing = Vec::new();
     for found in engine.diagnostics() {
         assert_eq!(found.problem, Problem::FileNotFound);
         missing.push(found.detail.clone());
     }
-    (host.0, missing)
+    Ok((host.0, missing))
 }
 
 #[test]
@@ -61,7 +61,7 @@ fn a_file_name_cannot_leave_the_folders_of_the_job() {
             (format!("|openin1={name} "), 0),
             (format!("|font|x={name} "), 1),
         ] {
-            let (paths, missing) = asked(&command);
+            let (paths, missing) = asked(&command).expect("the program is short");
             assert_eq!(missing, vec![name; reported], "{command}");
             outside.extend(paths);
         }
@@ -71,7 +71,8 @@ fn a_file_name_cannot_leave_the_folders_of_the_job() {
 
 #[test]
 fn a_file_name_goes_to_the_folder_of_the_job_and_then_to_the_search_path() {
-    let (paths, missing) = asked("|font|x=a/..b |relax|input ./c.tex ");
+    let (paths, missing) =
+        asked("|font|x=a/..b |relax|input ./c.tex ").expect("the program is short");
     assert_eq!(missing, ["a/..b", "./c.tex"]);
     let expected = [
         "a/..b.tfm",
