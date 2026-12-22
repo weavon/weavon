@@ -1075,7 +1075,7 @@ fn xml_depth_uses_context_limit() {
 #[test]
 fn fb2_writer_budgets_generated_prefixes() {
     let mut context = Context::pure();
-    context.limits.max_input_size = 200;
+    context.limits.max_input_size = 100;
     let nested = |wrap: fn(Vec<Block>) -> Block| {
         (0..12).fold(para("x"), |block, _| wrap(vec![para("x"), block]))
     };

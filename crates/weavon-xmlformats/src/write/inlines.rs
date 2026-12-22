@@ -1,5 +1,5 @@
 use super::*;
-use weavon_ast::slicing::SliceExt as _;
+use weavon_ast::slicing::{EditExt as _, SliceExt as _};
 use weavon_core::FormatId;
 use weavon_core::shared::Dimension;
 use weavon_core::shared::IntoText as _;
@@ -9,42 +9,44 @@ impl Write<'_> {
         let source = value.strip_suffix('\n').unwrap_or(value);
         let contents = self.esc(if self.dialect.jats() { value } else { source });
         Ok(if self.dialect.docbook() {
-            let mut attrs = String::new();
-            if let Some(class) = a.classes.iter().find(|c| *c != "numberLines") {
-                attrs.push_str(&self.attr("language", class));
-            }
+            let attrs = self.code_language(a);
             literal(weavon_data::concat3("<programlisting", &attrs, ">"))
                 + flush(literal("\n") + contents + literal("\n</programlisting>"))
         } else if self.dialect.jats() {
-            let (tag, attrs) = a
-                .classes
-                .first()
-                .map_or(("preformat", String::new()), |lang| {
-                    ("code", self.attr("language", lang))
-                });
-            let attrs = self.id(&a.id) + &attrs;
+            let language = self.code_language(a);
+            let tag = if language.is_empty() {
+                "preformat"
+            } else {
+                "code"
+            };
+            let attrs = self.id(&a.id) + &language;
             literal(weavon_data::concat4("<", tag, &attrs, ">"))
-                + flush(contents + literal(weavon_data::concat3("</", tag, ">")))
+                + flush(contents)
+                + literal(weavon_data::concat3("</", tag, ">"))
         } else if self.fb() {
-            let mut lines_out = Vec::new();
-            for line in value.split_terminator('\n') {
-                lines_out.push(tagged(
-                    "p",
-                    "",
-                    tagged(
-                        "code",
-                        "",
-                        self.fb2_prefix(self.fb2_indent)? + self.esc(line),
-                    ),
-                ));
-            }
-            empty_tag("empty-line", "") + hcat(lines_out) + empty_tag("empty-line", "")
+            self.fb2_code(value, "")?
         } else {
             let classes =
-                escape(languages::tei_language(&a.classes), false).replace('\'', "&apos;");
+                escape(languages::known_language(&a.classes), false).replace('\'', "&apos;");
             literal(weavon_data::concat3("<ab type='codeblock ", &classes, "'>"))
                 + flush(literal("\n") + contents + literal("\n</ab>"))
         })
+    }
+
+    /// The `language` attribute of code. Pandoc writes only a language that it
+    /// can highlight.
+    fn code_language(&self, a: &Attr) -> String {
+        let mut language = languages::known_language(&a.classes);
+        if language.is_empty() && !self.compat {
+            let mut classes = a.classes.iter();
+            language = classes
+                .find(|class| *class != "numberLines")
+                .map_or("", |class| class.as_str());
+        }
+        if language.is_empty() {
+            return String::new();
+        }
+        self.attr("language", language)
     }
 
     pub(super) fn inlines(&mut self, inlines: &[Inline]) -> Result<Doc> {
@@ -77,18 +79,26 @@ impl Write<'_> {
                 });
             }
             Inline::LineBreak => {
+                self.hard_break = true;
                 return Ok(if self.dialect == Dialect::Tei {
                     empty_tag("lb", "")
                 } else if self.dialect.jats() && allow_break {
                     literal("<break/>")
+                } else if self.dialect.jats() {
+                    cr()
                 } else {
                     literal("\n")
                 });
             }
             Inline::Code(b) => {
-                let (_, value) = &**b;
+                let (a, value) = &**b;
                 let (tag, attrs) = self.dialect.inline_code();
-                return Ok(tagged(tag, attrs, self.esc(value)));
+                let value = self.esc(value);
+                return Ok(if self.dialect.jats() {
+                    tagged(tag, &(self.id(&a.id) + &self.code_language(a)), value)
+                } else {
+                    tagged(tag, attrs, value)
+                });
             }
             Inline::Math(kind, value) => return self.math(*kind, value),
             Inline::Link(b) => {
@@ -150,7 +160,7 @@ impl Write<'_> {
                 content,
             ),
             Inline::Underline(content) => (
-                ["emphasis", "underline", "", "underline"],
+                ["emphasis", "underline", "underline", "underline"],
                 "underline",
                 content,
             ),
@@ -209,7 +219,8 @@ impl Write<'_> {
     }
 
     fn link(&mut self, a: &Attr, label: &[Inline], target: &Target) -> Result<Doc> {
-        let mut attrs = self.id(&a.id);
+        let id = self.id(&a.id);
+        let mut attrs = String::new();
         if (self.dialect.docbook() || self.dialect == Dialect::Tei)
             && let Some(address) = target.url.strip_prefix("mailto:")
         {
@@ -221,7 +232,8 @@ impl Write<'_> {
             return if stringify(label) == address {
                 Ok(address_text)
             } else {
-                Ok(self.inlines(label)? + space() + literal("(") + address_text + literal(")"))
+                let address = literal("(") + address_text + literal(")");
+                Ok(hsep([self.inlines(label)?, address]))
             };
         }
         if self.dialect.jats()
@@ -231,23 +243,32 @@ impl Write<'_> {
             return Ok(tagged("email", "", self.esc(address)));
         }
         let tag = if self.dialect.docbook() {
+            // Pandoc writes this identifier without the prefix `xml:`.
+            let id = if self.compat && !a.id.is_empty() {
+                self.attr("id", &self.prefixed_id(&a.id))
+            } else {
+                id
+            };
+            let tag;
             if let Some(url) = target.url.strip_prefix('#') {
                 attrs.push_str(&self.attr("linkend", &self.prefixed_id(url)));
-                "link"
-            } else if self.dialect == Dialect::DocBook4 {
-                attrs.push_str(&self.attr("url", &target.url));
-                if !a.classes.is_empty() {
-                    attrs.push_str(&self.attr("role", &a.classes.join(" ")));
-                }
-                "ulink"
+                tag = if label.is_empty() { "xref" } else { "link" };
             } else {
-                attrs.push_str(&self.attr("xlink:href", &target.url));
-                if !a.classes.is_empty() {
-                    attrs.push_str(&self.attr("role", &a.classes.join(" ")));
-                }
-                "link"
+                let key;
+                (tag, key) = if self.dialect == Dialect::DocBook4 {
+                    ("ulink", "url")
+                } else {
+                    ("link", "xlink:href")
+                };
+                attrs.push_str(&self.attr(key, &target.url));
             }
+            attrs.push_str(&id);
+            if !a.classes.is_empty() {
+                attrs.push_str(&self.attr("role", &a.classes.join(" ")));
+            }
+            tag
         } else if self.dialect.jats() {
+            attrs = id;
             if let Some(url) = target.url.strip_prefix('#') {
                 if !label.is_empty() {
                     attrs.push_str(&self.attr("alt", &stringify(label)));
@@ -269,6 +290,10 @@ impl Write<'_> {
                 "ext-link"
             }
         } else if self.fb() {
+            // Pandoc loses the identifier of a link.
+            if !self.compat {
+                attrs = id;
+            }
             attrs.push_str(&self.attr("l:href", &target.url));
             "a"
         } else {
@@ -277,9 +302,15 @@ impl Write<'_> {
                 .strip_prefix('#')
                 .map(|id| weavon_data::concat2("#", &(self.prefixed_id(id))));
             attrs.push_str(&self.attr("target", url.as_deref().unwrap_or(&target.url)));
+            attrs.push_str(&id);
             "ref"
         };
-        Ok(tagged(tag, &attrs, self.inlines(label)?))
+        let label = self.inlines(label)?;
+        Ok(if self.fb() {
+            compact_tag(tag, &attrs, label)
+        } else {
+            tagged(tag, &attrs, label)
+        })
     }
 
     pub(super) fn math(&mut self, kind: MathType, value: &str) -> Result<Doc> {
@@ -368,21 +399,38 @@ impl Write<'_> {
 
     fn note(&mut self, blocks: &[Block]) -> Result<Doc> {
         if self.dialect.docbook() {
-            return Ok(container("footnote", "", self.blocks(blocks, 0)?));
+            // A line break in a note does not change the paragraph around it.
+            let saved = self.hard_break;
+            let body = self.blocks(blocks, 0)?;
+            self.hard_break = saved;
+            return Ok(container("footnote", "", body));
         }
         if self.dialect == Dialect::Tei {
             return Ok(container("note", "", self.blocks(blocks, 0)?));
         }
         if self.dialect == Dialect::ArticleAuthoring {
-            return Ok(container("fn", "", self.wrapper_paragraphs(blocks, 0)?));
+            return Ok(container(
+                "fn",
+                "",
+                self.jats_blocks(blocks, 0, jats::is_paragraph)?,
+            ));
         }
         let number = self.notes.len() + 1;
-        self.notes.push(Doc::default());
+        if !self.compat {
+            self.notes.push(Doc::default());
+        }
+        let saved = std::mem::replace(&mut self.in_note, true);
         let body = if self.dialect.jats() {
-            self.wrapper_paragraphs(blocks, 0)?
+            self.jats_blocks(blocks, 0, jats::is_paragraph)?
         } else {
             self.blocks(blocks, 0)?
         };
+        self.in_note = saved;
+        // Pandoc loses the text of a note in a note.
+        self.notes
+            .truncate_at(if self.compat { number - 1 } else { usize::MAX });
+        self.notes
+            .resize_with(self.notes.len().max(number), Doc::default);
         if self.fb() {
             let title = literal(weavon_data::wrap_u64(
                 "<title><p>",
@@ -431,22 +479,34 @@ impl Write<'_> {
         target: &Target,
         block: bool,
     ) -> Result<Doc> {
-        let text = stringify(alt);
         if self.fb() {
-            let text = if self.fb2_upper {
-                let mut upper = alt.to_vec();
-                weavon_ast::walk::walk_inlines_mut(&mut upper, |inline| {
-                    if let Inline::Str(text) = inline {
-                        *text = text.to_uppercase();
-                    }
-                });
-                stringify(&upper)
-            } else {
-                text
-            };
+            let mut alt = alt.to_vec();
+            weavon_ast::walk::walk_inlines_mut(&mut alt, |inline| match inline {
+                Inline::Str(text) if self.fb2_upper => *text = text.to_uppercase(),
+                Inline::LineBreak => *inline = Inline::Str("\n".into_text()),
+                Inline::Quoted(_, text) if self.compat => {
+                    *inline = Inline::Emph(std::mem::take(text));
+                }
+                Inline::Link(link) => {
+                    let url = weavon_data::concat3(" <", &link.2.url, ">");
+                    link.1.push(Inline::Str(url.into_text()));
+                }
+                _ => {}
+            });
+            let text = stringify(&alt);
             return self.fb2_image(target, &text, block);
         }
+        let text = stringify(alt);
         if self.dialect.docbook() {
+            let mut alt = alt.to_vec();
+            weavon_ast::walk::walk_inlines_mut(&mut alt, |inline| {
+                if matches!(inline, Inline::Note(_)) {
+                    *inline = Inline::Space;
+                }
+            });
+            weavon_ast::walk::query_inlines(&alt, |inline| {
+                self.hard_break |= matches!(inline, Inline::LineBreak);
+            });
             let mut attrs = self.attr("fileref", &target.url);
             if !a.id.is_empty() {
                 attrs.push_str(&self.attr("id", &self.prefixed_id(&a.id)));
@@ -455,8 +515,8 @@ impl Write<'_> {
                 attrs.push_str(&self.attr("role", &a.classes.join(" ")));
             }
             for (key, db) in [("width", "width"), ("height", "depth")] {
-                if let Some(value) = a.get(key) {
-                    attrs.push_str(&self.attr(db, value));
+                if let Some(size) = a.get(key).and_then(Dimension::parse_finite) {
+                    attrs.push_str(&self.attr(db, &size.css()));
                 }
             }
             // Pandoc gives the title only to an inline image.
@@ -475,7 +535,9 @@ impl Write<'_> {
                 vcat([info, empty_tag("imagedata", &attrs)]),
             );
             let phrase = tagged("phrase", "", self.esc(&text));
-            let desc = if block {
+            let desc = if alt.is_empty() {
+                Doc::default()
+            } else if block {
                 tagged("textobject", "", phrase)
             } else {
                 container("textobject", "", phrase)
@@ -530,7 +592,8 @@ impl Write<'_> {
         Ok(if alt.is_empty() {
             empty_tag(tag, &attrs)
         } else {
-            container(tag, &attrs, tagged("alt-text", "", self.esc(&text)))
+            let text = hsep(text.split_whitespace().map(|word| self.esc(word)));
+            container(tag, &attrs, tagged("alt-text", "", text))
         })
     }
 }

@@ -6,6 +6,10 @@ use super::{Write, container, is_letter, meta_items, tagged};
 use weavon_core::shared::stringify_meta;
 use weavon_templates::{Context, Val};
 
+pub(super) const fn is_paragraph(block: &Block) -> bool {
+    matches!(block, Block::Plain(_) | Block::Para(_))
+}
+
 pub(super) fn xml_id(id: &str) -> String {
     let mut output = String::new();
     for (index, ch) in id.chars().enumerate() {
@@ -106,19 +110,38 @@ pub(super) fn date_parts(value: &MetaValue) -> Option<Vec<String>> {
 }
 
 impl Write<'_> {
-    pub(super) fn wrapper_paragraphs(&mut self, blocks: &[Block], level: usize) -> Result<Doc> {
-        let mut result = Vec::new();
+    /// Writes `blocks`, with a wrapper paragraph around each block that `bare`
+    /// does not accept.
+    pub(super) fn jats_blocks(
+        &mut self,
+        blocks: &[Block],
+        level: usize,
+        bare: fn(&Block) -> bool,
+    ) -> Result<Doc> {
+        let mut result = Vec::with_capacity(blocks.len());
         for block in blocks {
             let content = self.block(block, level)?;
-            if !content.is_empty() {
-                result.push(if matches!(block, Block::Plain(_) | Block::Para(_)) {
-                    content
-                } else {
-                    container("p", " specific-use=\"wrapper\"", content)
-                });
-            }
+            let bare = bare(block) || self.demote_headers && matches!(block, Block::Header(_));
+            result.push(if bare {
+                content
+            } else {
+                container("p", " specific-use=\"wrapper\"", content)
+            });
         }
         Ok(vcat(result))
+    }
+
+    /// Writes the blocks of a list item or a definition.
+    pub(super) fn jats_item(
+        &mut self,
+        blocks: &[Block],
+        level: usize,
+        bare: fn(&Block) -> bool,
+    ) -> Result<Doc> {
+        let saved = std::mem::replace(&mut self.demote_headers, true);
+        let content = self.jats_blocks(blocks, level, bare)?;
+        self.demote_headers = saved;
+        Ok(content)
     }
 
     pub(super) fn jats_section(

@@ -1,4 +1,4 @@
-//! The language of a TEI code block, as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> chooses it.
+//! The language of a code block, as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> chooses it.
 //!
 //! Each class gives a language: a highlighting language name stays as
 //! written, and a file extension gives the lower-case name of its language.
@@ -11,8 +11,8 @@
 //! with a capital first letter. An extension outside these probes has no
 //! language here.
 
-/// Returns the TEI language of the first class that has one.
-pub(super) fn tei_language(classes: &[weavon_ast::Text]) -> &str {
+/// Returns the language of the first class that has one.
+pub(super) fn known_language(classes: &[weavon_ast::Text]) -> &str {
     let table = weavon_data::cold::get(weavon_data::cold::XMLFORMATS_LANGUAGES);
     let (names, exts) = table.split_once("\n\n").unwrap_or((table, ""));
     for class in classes {
@@ -43,7 +43,7 @@ mod tests {
         assert!(name_list.windows(2).all(|w| w[0] < w[1]));
         let mut nfp: u64 = 0xcbf2_9ce4_8422_2325;
         for s in name_list {
-            assert_eq!(tei_language(&[weavon_ast::Text::new(s)]), s);
+            assert_eq!(known_language(&[weavon_ast::Text::new(s)]), s);
             for byte in s.bytes().chain([0xFF]) {
                 nfp = (nfp ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
             }
@@ -52,7 +52,7 @@ mod tests {
         let mut efp: u64 = 0xcbf2_9ce4_8422_2325;
         for line in exts.lines() {
             let (ks, vs) = line.split_once('\t').expect("ext pair");
-            assert_eq!(tei_language(&[weavon_ast::Text::new(ks)]), vs);
+            assert_eq!(known_language(&[weavon_ast::Text::new(ks)]), vs);
             for byte in ks.bytes().chain([0xFF]).chain(vs.bytes()).chain([0xFF]) {
                 efp = (efp ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
             }
@@ -64,11 +64,14 @@ mod tests {
                 .map(|&item| weavon_ast::Text::new(item))
                 .collect::<Vec<_>>()
         };
-        assert_eq!(tei_language(&classes(&["numberLines", "python"])), "python");
-        assert_eq!(tei_language(&classes(&["Python"])), "Python");
-        assert_eq!(tei_language(&classes(&["py", "rust"])), "python");
-        assert_eq!(tei_language(&classes(&["cpp"])), "c++");
-        assert_eq!(tei_language(&classes(&["foo"])), "");
-        assert_eq!(tei_language(&[]), "");
+        assert_eq!(
+            known_language(&classes(&["numberLines", "python"])),
+            "python"
+        );
+        assert_eq!(known_language(&classes(&["Python"])), "Python");
+        assert_eq!(known_language(&classes(&["py", "rust"])), "python");
+        assert_eq!(known_language(&classes(&["cpp"])), "c++");
+        assert_eq!(known_language(&classes(&["foo"])), "");
+        assert_eq!(known_language(&[]), "");
     }
 }
