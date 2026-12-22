@@ -54,19 +54,37 @@ pub fn mathml_content_to_tex(el: &XmlElement, max_depth: usize) -> Option<String
 
 /// Returns the child that `maction` shows, or `None` when it has no child at
 /// the position of its `selection` attribute. A position that is no positive
-/// integer is the first one. A position wraps at 64 bits, as in Pandoc.
+/// integer is the first one.
 fn action_child(el: &XmlElement) -> Option<&XmlElement> {
-    let selection = el.attr_local("selection").unwrap_or_default().trim();
-    let mut position = 0i64;
-    if selection.bytes().all(|byte| byte.is_ascii_digit()) {
-        for digit in selection.bytes() {
-            position = position
-                .wrapping_mul(10)
-                .wrapping_add(i64::from(digit - b'0'));
-        }
-    }
-    let index = position.wrapping_sub(1).max(0);
+    let position = el.attr_local("selection").and_then(selection_position);
+    let index = position.unwrap_or_default().wrapping_sub(1).max(0);
     el.elements().nth(usize::try_from(index).ok()?)
+}
+
+/// Reads a decimal, `0x` or `0o` number as Pandoc does, with parentheses
+/// around it and a minus sign before its digits. The number wraps at 64 bits.
+fn selection_position(text: &str) -> Option<i64> {
+    let is_space = |c: char| c.is_whitespace() && !matches!(c, '\u{85}' | '\u{2028}' | '\u{2029}');
+    let mut text = text.trim_matches(is_space);
+    while let Some(inner) = text.strip_prefix('(').and_then(|t| t.strip_suffix(')')) {
+        text = inner.trim_matches(is_space);
+    }
+    let (sign, number) = match text.strip_prefix('-') {
+        Some(number) => (-1, number.trim_start_matches(is_space)),
+        None => (1, text),
+    };
+    let (radix, digits) = match number.as_bytes() {
+        [b'0', b'x' | b'X', ..] => (16, number.at(2..)),
+        [b'0', b'o' | b'O', ..] => (8, number.at(2..)),
+        _ => (10, number),
+    };
+    if digits.is_empty() {
+        return None;
+    }
+    digits.chars().try_fold(0i64, |position, c| {
+        let digit = sign * i64::from(c.to_digit(radix)?);
+        Some(position.wrapping_mul(radix.into()).wrapping_add(digit))
+    })
 }
 
 /// Tells whether Pandoc reads the element. The rules are from runs of the
