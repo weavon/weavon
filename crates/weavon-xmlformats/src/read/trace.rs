@@ -1,6 +1,7 @@
 use weavon_ast::source::{NodeKind, SourceSpan, SpanRecorder};
 
 use weavon_ast::SortCold as _;
+use weavon_core::shared::xml_scan::{Kind, Scanner};
 
 use super::{Element, Node, Read, space};
 
@@ -20,26 +21,14 @@ struct Tags {
 fn tags(input: &str) -> Option<Vec<Tags>> {
     let mut elements: Vec<Tags> = Vec::new();
     let mut open = Vec::new();
-    let mut offset = 0;
-    while let Some(at) = input.get(offset..)?.find('<') {
-        let start = offset + at;
-        let rest = input.get(start..)?;
-        let after = |end: &str| Some(start + rest.find(end)? + end.len());
-        offset = if rest.starts_with("<!--") {
-            after("-->")?
-        } else if rest.starts_with("<![CDATA[") {
-            after("]]>")?
-        } else if rest.starts_with("<?") {
-            after("?>")?
-        } else if rest.starts_with("</") {
-            let end = after(">")?;
-            let element: &mut Tags = elements.get_mut(open.pop()?)?;
-            (element.close, element.end) = (start, end);
-            end
-        } else {
-            let end = start + tag_length(rest)?;
-            if !rest.starts_with("<!") {
-                if !input.get(..end)?.ends_with("/>") {
+    let mut scanner = Scanner::new(input.as_bytes());
+    loop {
+        let start = scanner.position();
+        let kind = scanner.read().ok()?.kind;
+        let end = scanner.position();
+        match kind {
+            Kind::Start | Kind::Empty => {
+                if kind == Kind::Start {
                     open.push(elements.len());
                 }
                 elements.push(Tags {
@@ -49,26 +38,14 @@ fn tags(input: &str) -> Option<Vec<Tags>> {
                     end,
                 });
             }
-            end
-        };
-    }
-    open.is_empty().then_some(elements)
-}
-
-fn tag_length(text: &str) -> Option<usize> {
-    let (mut quote, mut subset) = (None, false);
-    for (index, byte) in text.bytes().enumerate() {
-        match (quote, byte) {
-            (Some(open), _) if open != byte => {}
-            (Some(_), _) => quote = None,
-            (None, b'"' | b'\'') => quote = Some(byte),
-            (None, b'[') => subset = true,
-            (None, b']') => subset = false,
-            (None, b'>') if !subset => return Some(index + 1),
+            Kind::End => {
+                let element: &mut Tags = elements.get_mut(open.pop()?)?;
+                (element.close, element.end) = (start, end);
+            }
+            Kind::Eof => return open.is_empty().then_some(elements),
             _ => {}
         }
     }
-    None
 }
 
 impl Trace {

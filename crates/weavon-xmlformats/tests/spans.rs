@@ -182,7 +182,7 @@ fn a_document_in_two_sources_has_the_same_text_with_spans() {
             "docbook",
             "<article><programlisting>\u{e9}",
             "b</programlisting></article>",
-            "/0 CodeBlock 1:10-3:18 <programlisting>\u{e9}\n\nb</programlisting>",
+            "/0 CodeBlock 1:10-3:19 <programlisting>\u{e9}\n\nb</programlisting>",
         ),
         (
             "jats",

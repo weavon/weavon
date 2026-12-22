@@ -136,9 +136,10 @@ pub(crate) fn read<'a>(
         let ptr = std::ptr::from_ref(el);
         state
             .table_widths
-            .iter()
-            .find(|&&(k, _)| k == ptr)
-            .map_or(1.0, |&(_, width)| width / 100.0)
+            .binary_search_by_key(&ptr, |width| width.0)
+            .ok()
+            .and_then(|index| state.table_widths.get(index))
+            .map_or(1.0, |(_, width)| width / 100.0)
     } else {
         1.0
     };

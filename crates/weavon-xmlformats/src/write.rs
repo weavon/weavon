@@ -98,11 +98,11 @@ impl TextWriter for XmlWriter {
             fb2_layout_left: input,
         };
         if self.0 == Dialect::Fb2 {
-            return writer.fb2(doc, &blocks).map(weavon_ast::Text::from);
+            return writer.fb2(doc, &blocks);
         }
         let body = writer.blocks(&blocks, 0)?;
         let Some(template) = &opts.template else {
-            return Ok(writer.render(body).into());
+            return writer.render(&body);
         };
         let state = RefCell::new(&mut writer);
         let mut vars = meta_to_context(
@@ -177,13 +177,7 @@ impl TextWriter for XmlWriter {
         let text = writer
             .context
             .render_template_owned(template, vars, writer.width())?;
-        let text = writer.escape_output(text);
-        if text.len() as u64 > writer.context.limits.max_output_size {
-            return Err(weavon_core::Error::App(weavon_core::shared::text_from(
-                "The output exceeds the output limit.",
-            )));
-        }
-        Ok(text.into())
+        writer.finish(text)
     }
 }
 
@@ -264,27 +258,37 @@ fn compact_tag(tag: &str, attrs: &str, contents: Doc) -> Doc {
 }
 
 impl Write<'_> {
-    fn render(&self, doc: Doc) -> String {
-        self.escape_output(doc.render(self.width()))
+    fn render(&self, doc: &Doc) -> Result<weavon_ast::Text> {
+        let (limit, stop) = (self.output_limit(), self.context.layout_stop());
+        let text = doc.render_limited_with_stop(self.width(), limit, stop);
+        self.context.check_deadline()?;
+        self.finish(text.ok_or_else(|| limit_error("XML output size", limit))?)
     }
 
-    fn escape_output(&self, text: String) -> String {
-        if !(self.opts.prefer_ascii && (self.dialect.docbook() || self.dialect.jats()))
-            || text.is_ascii()
+    fn finish(&self, mut text: String) -> Result<weavon_ast::Text> {
+        if self.opts.prefer_ascii && !self.fb() && self.dialect != Dialect::Tei && !text.is_ascii()
         {
-            return text;
-        }
-        let mut escaped = String::with_capacity(text.len());
-        for ch in text.chars() {
-            if ch.is_ascii() {
-                escaped.push(ch);
-            } else {
-                escaped.push_str("&#x");
-                weavon_data::push_hex(&mut escaped, u64::from(u32::from(ch)), 1, true);
-                escaped.push(';');
+            let mut escaped = String::with_capacity(text.len());
+            for ch in text.chars() {
+                if ch.is_ascii() {
+                    escaped.push(ch);
+                } else {
+                    escaped.push_str("&#x");
+                    weavon_data::push_hex(&mut escaped, u64::from(u32::from(ch)), 1, true);
+                    escaped.push(';');
+                }
             }
+            text = escaped;
         }
-        escaped
+        let limit = self.output_limit();
+        if text.len() > limit {
+            return Err(limit_error("XML output size", limit));
+        }
+        Ok(text.into())
+    }
+
+    fn output_limit(&self) -> usize {
+        usize::try_from(self.context.limits.max_output_size).unwrap_or(usize::MAX)
     }
 
     fn width(&self) -> Option<usize> {
@@ -364,6 +368,7 @@ impl Write<'_> {
     }
 
     fn block(&mut self, block: &Block, level: usize) -> Result<Doc> {
+        self.context.check_deadline()?;
         let docbook = self.dialect.docbook();
         let jats = self.dialect.jats();
         let output = match block {

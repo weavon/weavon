@@ -89,6 +89,7 @@ impl Write<'_> {
         level: usize,
     ) -> Result<Doc> {
         let mut children = Vec::new();
+        let mut output_left = self.output_limit();
         for block in blocks {
             if let Block::Plain(content) = block
                 && let [Inline::Image(b)] = content.as_slice()
@@ -98,7 +99,12 @@ impl Write<'_> {
                 children.push(self.block(block, level)?);
             } else if self.dialect == Dialect::DocBook5 {
                 // Pandoc writes the full body for each block without an image.
-                children.push(self.blocks(blocks, level)?);
+                let body = self.blocks(blocks, level)?;
+                output_left = body
+                    .render_limited(output_left)
+                    .and_then(|text| output_left.checked_sub(text.len()))
+                    .ok_or_else(|| limit_error("XML output size", self.output_limit()))?;
+                children.push(body);
             }
         }
         let children = if self.compat {

@@ -1,8 +1,8 @@
 use weavon_archive::media::{base64_encode, decode_data_uri, mime_from_extension};
 use weavon_ast::slicing::EditExt as _;
-use weavon_ast::{Block, ListAttributes, MetaValue, Pandoc, Target};
+use weavon_ast::{Block, ListAttributes, MetaValue, Pandoc, Target, Text};
 use weavon_core::{LogMessage, Result, shared::stringify_meta};
-use weavon_layout::{Doc, after_break, hcat, literal};
+use weavon_layout::{Doc, after_break, cr, hcat, literal};
 
 use super::{Write, compact_tag, empty_tag, limit_error, marker, meta_items, tagged};
 
@@ -137,7 +137,7 @@ impl Write<'_> {
         empty_tag("image", &attrs)
     }
 
-    pub(super) fn fb2(&mut self, doc: &Pandoc, blocks: &[Block]) -> Result<String> {
+    pub(super) fn fb2(&mut self, doc: &Pandoc, blocks: &[Block]) -> Result<Text> {
         let mut info = Vec::new();
         let genre = doc
             .meta
@@ -236,9 +236,7 @@ impl Write<'_> {
             " xmlns=\"http://www.gribuser.ru/xml/fictionbook/2.0\" xmlns:l=\"http://www.w3.org/1999/xlink\"",
             description + body + notes + binaries,
         );
-        let mut xml = (literal("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n") + root).render(None);
-        xml.push('\n');
-        Ok(xml)
+        self.render(&(literal("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n") + root + cr()))
     }
 
     fn charge_fb2_layout(&mut self, bytes: usize) -> Result<()> {

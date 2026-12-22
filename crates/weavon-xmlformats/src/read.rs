@@ -40,35 +40,19 @@ fn read_xml_inner(
     context: &mut Context,
 ) -> Result<Pandoc> {
     let max_input = usize::try_from(context.limits.max_input_size).unwrap_or(usize::MAX);
-    let size = sources
-        .0
-        .iter()
-        .enumerate()
-        .try_fold(0usize, |size, (index, source)| {
-            size.checked_add(source.text.len())?
-                .checked_add(usize::from(index > 0))
-        });
-    if size.is_none_or(|size| size > max_input) {
+    let size = sources.0.iter().map(|source| source.text.len());
+    if size.sum::<usize>() > max_input {
         return Err(crate::BoxError::from(limit_error(
             "XML input size",
             max_input,
         )));
     }
-    let mut input = String::with_capacity(size.unwrap_or_default());
-    for (index, source) in sources.0.iter().enumerate() {
-        if index > 0 {
-            input.push('\n');
-        }
-        input.push_str(&source.text);
-    }
+    let source = sources.as_cow();
     let recorder = context.span_recorder();
-    if recorder.is_some() {
-        input = sources.concat().into_string();
-    }
-    let source = input;
     let input = source.strip_prefix('\u{feff}').unwrap_or(&source);
     let budget = XmlBudget::for_document(context);
     let mut raw_table_widths: Vec<(usize, f64)> = Vec::new();
+    context.check_deadline()?;
     let parsed = if dialect == Dialect::Fb2 {
         budget
             .parse(input, XmlOptions::default())
@@ -83,7 +67,6 @@ fn read_xml_inner(
                 .parse_fragment_with_pi(input, options, |parent, target, content| {
                     if let Some(parent) = parent
                         && target == "dbfo"
-                        && !raw_table_widths.iter().any(|&(k, _)| k == parent)
                         && let Some(width) = docbook::parse_table_width(content)
                     {
                         raw_table_widths.push((parent, width));
@@ -124,6 +107,8 @@ fn read_xml_inner(
         context,
         meta: Meta::default(),
     };
+    raw_table_widths.sort_cold_by_key(|width| width.0);
+    raw_table_widths.dedup_by_key(|width| width.0);
     state.index(&nodes, &raw_table_widths);
     let blocks = state.blocks(&nodes, 1, 0)?;
     if dialect == Dialect::Fb2 {
@@ -132,6 +117,7 @@ fn read_xml_inner(
     let meta = state.meta;
     let recorder = state.trace.take().map(|trace| trace.recorder);
     state.context.store_spans(recorder, &blocks);
+    state.context.check_deadline()?;
     Ok(Pandoc { blocks, meta })
 }
 
@@ -347,7 +333,7 @@ fn docbook_code(tag: &str) -> bool {
 }
 
 impl<'a> Read<'a, '_> {
-    fn index(&mut self, nodes: &'a [Node], raw_table_widths: &[(usize, f64)]) {
+    fn index(&mut self, nodes: &'a [Node], mut raw_table_widths: &[(usize, f64)]) {
         let mut elem_index = 0usize;
         let mut raw_ids: Vec<(&'a str, usize, &'a Element)> = Vec::new();
         let mut pending = vec![nodes.iter()];
@@ -357,10 +343,12 @@ impl<'a> Read<'a, '_> {
                     if name(el) == "ref-list" {
                         self.reference_lists += 1;
                     }
-                    if let Some(&(_, width)) =
-                        raw_table_widths.iter().find(|&&(idx, _)| idx == elem_index)
+                    if let Some(((_, width), rest)) = raw_table_widths
+                        .split_first()
+                        .filter(|(width, _)| width.0 == elem_index)
                     {
-                        self.table_widths.push((std::ptr::from_ref(el), width));
+                        self.table_widths.push((std::ptr::from_ref(el), *width));
+                        raw_table_widths = rest;
                     }
                     if let Some(key) = el.attr_local("id") {
                         raw_ids.push((key, elem_index, el));
@@ -376,6 +364,7 @@ impl<'a> Read<'a, '_> {
         }
         raw_ids.sort_cold_by(|a, b| a.0.cmp(b.0).then_with(|| a.1.cmp(&b.1)));
         raw_ids.dedup_by(|a, b| a.0 == b.0);
+        self.table_widths.sort_cold_by_key(|width| width.0);
         self.ids = raw_ids.into_iter().map(|(k, _, el)| (k, el)).collect();
     }
 
@@ -387,6 +376,7 @@ impl<'a> Read<'a, '_> {
     }
 
     fn check(&mut self, depth: usize) -> Result<()> {
+        self.context.check_deadline()?;
         if depth > self.depth {
             return Err(crate::BoxError::from(limit_error(
                 "XML conversion depth",
