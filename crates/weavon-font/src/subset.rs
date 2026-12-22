@@ -632,17 +632,32 @@ pub(crate) fn build_sfnt_version(
 
 /// Writes a PDF `/ToUnicode` CMap for (new glyph ID, text) pairs.
 pub fn to_unicode_cmap(entries: &[(u16, String)]) -> Vec<u8> {
+    cmap_with_codes(entries, 4)
+}
+
+/// Writes a PDF `/ToUnicode` CMap for a font with codes of one byte. Each
+/// entry of `texts` is the text of the code at its index.
+pub fn to_unicode_cmap_of_bytes(texts: impl IntoIterator<Item = String>) -> Vec<u8> {
+    let entries: Vec<(u16, String)> = (0..=0xFF).zip(texts).collect();
+    cmap_with_codes(&entries, 2)
+}
+
+fn cmap_with_codes(entries: &[(u16, String)], digits: usize) -> Vec<u8> {
     let mut out = String::from(
         "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n\
          /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n\
-         /CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n\
-         1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n",
+         /CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n",
+    );
+    let _ = writeln!(
+        out,
+        "<{:0digits$X}> <{:F<digits$}>\nendcodespacerange",
+        0, ""
     );
     let entries: Vec<&(u16, String)> = entries.iter().filter(|(_, s)| !s.is_empty()).collect();
     for block in entries.chunks(100) {
         let _ = writeln!(out, "{} beginbfchar", block.len());
         for (gid, text) in block {
-            let _ = write!(out, "<{gid:04X}> <");
+            let _ = write!(out, "<{gid:0digits$X}> <");
             for unit in text.encode_utf16() {
                 let _ = write!(out, "{unit:04X}");
             }

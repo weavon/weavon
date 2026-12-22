@@ -35,11 +35,19 @@ impl FontStack {
     }
 
     /// Returns the index of the first font that maps `c`, and its glyph.
+    ///
+    /// A font of images also maps characters that are only a part of a
+    /// sequence, for example a digit of a keycap. The function ignores a glyph
+    /// without an image, unless `c` is a space.
     pub fn resolve_char(&self, c: char) -> Option<(usize, GlyphId)> {
-        self.faces
-            .iter()
-            .enumerate()
-            .find_map(|(i, f)| f.face().glyph(c).map(|g| (i, g)))
+        self.faces.iter().enumerate().find_map(|(i, f)| {
+            let face = f.face();
+            let glyph = face.glyph(c)?;
+            let visible = !face.is_bitmap_only()
+                || c.is_whitespace()
+                || face.glyph_bitmap(glyph, 0).is_some();
+            visible.then_some((i, glyph))
+        })
     }
 
     /// Returns the index of the first font that covers every visible

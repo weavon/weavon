@@ -60,6 +60,7 @@ pub use face::{
 pub use facedata::FaceData;
 pub use fallback::{
     FallbackChain, FallbackEntry, FallbackTier, ScriptId, grapheme_clusters, is_cluster_visible,
+    prefers_picture,
 };
 pub use math::{
     MathAssembly, MathConstants, MathConstruction, MathCorner, MathKern, MathPart, MathStretch,
@@ -71,7 +72,9 @@ pub use shape::{FontStack, ShapedGlyph, ShapedRun, mirror_bidi_char, shape};
 pub use shape_harfrust::{
     FontFeature, PositionedGlyph, PositionedRun, ShapeOptions, shape_harfrust,
 };
-pub use subset::{GidMap, GlyphSet, SubsetFont, SubsetFormat, subset, to_unicode_cmap};
+pub use subset::{
+    GidMap, GlyphSet, SubsetFont, SubsetFormat, subset, to_unicode_cmap, to_unicode_cmap_of_bytes,
+};
 pub use text::{
     BidiRun, BreakOpportunity, Direction, LineBreakStrictness, WordBreak, is_indivisible_pair,
     is_no_line_end, is_no_line_start, line_break_opportunities, line_break_opportunities_with,

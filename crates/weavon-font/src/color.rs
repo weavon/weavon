@@ -33,6 +33,14 @@ impl Color {
         alpha: 1.0,
     };
 
+    /// Opaque white.
+    pub const WHITE: Self = Self {
+        red: 255,
+        green: 255,
+        blue: 255,
+        alpha: 1.0,
+    };
+
     fn with_alpha(self, alpha: f32) -> Self {
         Self {
             alpha: self.alpha * alpha.clamp(0.0, 1.0),

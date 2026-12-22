@@ -257,3 +257,27 @@ fn damaged_bitmap_tables_do_not_panic() {
         }
     }
 }
+
+#[test]
+fn a_font_of_images_does_not_show_a_part_of_a_sequence() {
+    let mut images = sbix_images().to_vec();
+    images.resize(8, Vec::new());
+    let letters = [(' ', 2), ('1', 6), ('A', 1)].map(|(c, glyph)| (u32::from(c), glyph));
+    let cmap = build_cmap(&letters).expect("cmap");
+    let table = sbix(&[sbix_strike(100, &images)]);
+    let bytes = font(&vec![Vec::new(); 8], cmap, vec![(*b"sbix", table)]);
+    let limits = FontLimits::default();
+    let pictures = Arc::new(FaceData::new(bytes, &limits).expect("images"));
+    assert!(pictures.is_bitmap_only());
+    let cmap = build_cmap(&[(u32::from('1'), 1)]).expect("cmap");
+    let bytes = font(&vec![square(); 2], cmap, vec![]);
+    let outlines = Arc::new(FaceData::new(bytes, &limits).expect("outlines"));
+    let mut stack = FontStack::new();
+    stack.push(pictures);
+    stack.push(outlines);
+    let face_of = |c: char| stack.resolve_char(c).map(|(face, _)| face);
+    assert_eq!(
+        ['A', ' ', '1', 'B'].map(face_of),
+        [Some(0), Some(0), Some(1), None]
+    );
+}
