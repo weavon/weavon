@@ -529,7 +529,15 @@ impl Tool {
             .check_documents(a, cx)
             .and_then(|()| (self.run)(server, a, cx));
         match out {
-            Ok(out) => success(self.schema, out, version),
+            Ok(out) => {
+                let names_documents = matches!(self.name, "find" | "edit");
+                let links = if names_documents && version >= ProtocolVersion::V2025_06_18 {
+                    server.resource_links(&out)
+                } else {
+                    String::new()
+                };
+                success(self.schema, out, &links, version)
+            }
             Err(mut error) => {
                 error.message = server.redact_root(&error.message);
                 error.address = a
@@ -544,8 +552,8 @@ impl Tool {
 
 /// Returns the result of a tool that succeeds. From `2025-06-18`,
 /// `structuredContent` holds the root object of ADR 0003, and `content`
-/// holds the same object as JSON text.
-fn success(schema: &str, out: Out, version: ProtocolVersion) -> String {
+/// holds the same object as JSON text and then `links`.
+fn success(schema: &str, out: Out, links: &str, version: ProtocolVersion) -> String {
     if version < ProtocolVersion::V2025_06_18 {
         let content = match out {
             Out::Blob { bytes, mime_type } => format!(
@@ -559,7 +567,7 @@ fn success(schema: &str, out: Out, version: ProtocolVersion) -> String {
         };
         return format!(r#"{{"content":[{content}],"isError":false{}}}"#, meta(true));
     }
-    let structured = |members: &[Part<'_>]| structured(schema, true, members, false);
+    let structured = |members: &[Part<'_>]| structured(schema, true, members, links, false);
     match out {
         Out::Text(text) => structured(&[Part::Json(r#""text":"#), Part::Str(&text)]),
         Out::Blob { bytes, mime_type } => {
@@ -611,7 +619,7 @@ pub(super) fn failure(error: ToolError, version: ProtocolVersion) -> String {
         Part::Json(&diagnostic),
         Part::Json("]"),
     ];
-    structured("weavon.diagnostics", error.untrusted, &members, true)
+    structured("weavon.diagnostics", error.untrusted, &members, "", true)
 }
 
 fn meta(untrusted: bool) -> &'static str {
@@ -671,9 +679,16 @@ impl Part<'_> {
     }
 }
 
-fn structured(schema: &str, untrusted: bool, members: &[Part<'_>], is_error: bool) -> String {
+fn structured(
+    schema: &str,
+    untrusted: bool,
+    members: &[Part<'_>],
+    links: &str,
+    is_error: bool,
+) -> String {
     const CONTENT: &str = r#"{"content":[{"type":"text","text":""#;
-    const STRUCTURED: &str = r#""}],"structuredContent":"#;
+    const CONTENT_END: &str = r#""}"#;
+    const STRUCTURED: &str = r#"],"structuredContent":"#;
     let head = [
         Part::Json(r#"{"schema":"#),
         Part::Str(schema),
@@ -693,10 +708,13 @@ fn structured(schema: &str, untrusted: bool, members: &[Part<'_>], is_error: boo
         r#","isError":false}"#
     };
     let meta = meta(untrusted);
-    let size = meta.len() + CONTENT.len() + escaped + STRUCTURED.len() + len + end.len();
+    let content = CONTENT.len() + escaped + CONTENT_END.len() + links.len();
+    let size = meta.len() + content + STRUCTURED.len() + len + end.len();
     let mut out = String::with_capacity(size);
     out.push_str(CONTENT);
     root().for_each(|part| part.write_escaped(&mut out));
+    out.push_str(CONTENT_END);
+    out.push_str(links);
     out.push_str(STRUCTURED);
     root().for_each(|part| part.write(&mut out));
     out.push_str(meta);
@@ -830,8 +848,13 @@ mod tests {
 
     fn assert_content_mirrors_structured_content(result: &Value) {
         let content = result["content"].as_array().unwrap();
-        assert_eq!(content.len(), 1, "{result}");
         assert_eq!(content[0]["type"], "text");
+        assert!(
+            content[1..]
+                .iter()
+                .all(|item| item["type"] == "resource_link"),
+            "{result}"
+        );
         let text: Value = serde_json::from_str(content[0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(text, result["structuredContent"]);
     }

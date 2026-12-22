@@ -16,6 +16,7 @@ use weavon_server::{McpConfig, McpServer};
 
 const LATEST: &str = "2025-06-18";
 const OLDER: &str = "2025-03-26";
+const SECRET: &str = "TOP-SECRET-OUTSIDE";
 const MIB: usize = 1 << 20;
 
 struct Workspace {
@@ -30,6 +31,7 @@ impl Workspace {
         let _ = std::fs::remove_dir_all(&dir);
         let root = dir.join("root");
         std::fs::create_dir_all(root.join("sub")).unwrap();
+        std::fs::write(dir.join("outside.md"), SECRET).unwrap();
         Workspace { dir, root }
     }
 
@@ -57,6 +59,10 @@ impl Workspace {
 
     fn one(&self, version: &str, request: Value) -> Value {
         self.session(version, &[request]).remove(0)
+    }
+
+    fn read_uri(&self, uri: &str) -> Value {
+        self.one(LATEST, request("resources/read", json!({"uri": uri})))
     }
 }
 
@@ -111,6 +117,21 @@ fn request(method: &str, params: Value) -> Value {
 
 fn call(tool: &str, arguments: Value) -> Value {
     request("tools/call", json!({"name": tool, "arguments": arguments}))
+}
+
+fn links(result: &Value) -> Vec<(&str, &str)> {
+    let content = result["content"].as_array().unwrap();
+    assert_eq!(content[0]["type"], "text", "{result}");
+    content[1..]
+        .iter()
+        .map(|item| {
+            assert_eq!(item["type"], "resource_link", "{result}");
+            (
+                item["name"].as_str().unwrap(),
+                item["uri"].as_str().unwrap(),
+            )
+        })
+        .collect()
 }
 
 /// Checks `value` against the JSON Schema keywords that Weavon uses, and
@@ -170,6 +191,24 @@ fn check(schema: &Value, value: &Value) -> Result<(), String> {
         }
         _ => Ok(()),
     }
+}
+
+#[test]
+fn initialize_negotiates_each_version_and_offers_resources_only_with_a_root() {
+    let work = Workspace::new("initialize");
+    let init = |version: &str| request("initialize", json!({"protocolVersion": version}));
+    for version in [LATEST, OLDER, "2024-11-05"] {
+        let with_root = exchange(Some(&work.root), &[init(version)]).remove(0);
+        let result = &with_root["result"];
+        assert_eq!(result["protocolVersion"], version);
+        let expected = json!({"tools": {"listChanged": false}, "resources": {"subscribe": false, "listChanged": false}});
+        assert_eq!(result["capabilities"], expected, "{version}");
+        let sandbox = exchange(None, &[init(version)]).remove(0);
+        let expected = json!({"tools": {"listChanged": false}});
+        assert_eq!(sandbox["result"]["capabilities"], expected, "{version}");
+    }
+    let unknown = exchange(Some(&work.root), &[init("2099-01-01")]).remove(0);
+    assert_eq!(unknown["result"]["protocolVersion"], LATEST);
 }
 
 #[test]
@@ -344,4 +383,269 @@ fn an_older_client_gets_the_results_without_the_new_members() {
         assert_eq!(result["content"].as_array().unwrap().len(), 1, "{result}");
         assert!(result.get("structuredContent").is_none(), "{result}");
     }
+    let read = work.one(
+        OLDER,
+        request("resources/read", json!({"uri": "weavon://doc/b.md"})),
+    );
+    assert_eq!(read["result"]["contents"][0]["text"], "Bye.\n");
+}
+
+#[test]
+fn find_and_edit_link_each_document_and_a_client_can_read_each_link() {
+    let work = Workspace::new("links");
+    let names = ["100%23 #1?.md", "a.md", "sub/b c.md", "日本.md"];
+    for name in names {
+        work.write(name, format!("Needle in {name}.\n\nNeedle again.\n"));
+    }
+    let found = work.one(
+        LATEST,
+        call("find", json!({"path": ".", "query": "needle"})),
+    );
+    let found = links(&found["result"]);
+    assert_eq!(
+        found,
+        [
+            (names[0], "weavon://doc/100%2523%20%231%3F.md"),
+            (names[1], "weavon://doc/a.md"),
+            (names[2], "weavon://doc/sub/b%20c.md"),
+            (names[3], "weavon://doc/%E6%97%A5%E6%9C%AC.md"),
+        ]
+    );
+    for (name, uri) in found {
+        let read = work.read_uri(uri);
+        assert_eq!(
+            read["result"],
+            json!({"contents": [{"uri": uri, "text": work.read(name)}], "_meta": {"untrusted": true}})
+        );
+    }
+
+    let edit = |more: Value| {
+        let mut args = json!({"path": "a.md", "old": "again", "new": "twice"});
+        args.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        work.one(LATEST, call("edit", args))["result"].take()
+    };
+    assert_eq!(links(&edit(json!({"dry_run": true}))), []);
+    let written = edit(json!({"output": "sub/new.md"}));
+    assert_eq!(links(&written), [("sub/new.md", "weavon://doc/sub/new.md")]);
+    let read = work.read_uri("weavon://doc/sub/new.md#b2");
+    assert_eq!(read["result"]["contents"][0]["text"], "Needle twice.");
+
+    let root = std::fs::canonicalize(&work.root).unwrap();
+    let absolute = edit(json!({"output": root.join("abs.md")}));
+    assert_eq!(links(&absolute), [("abs.md", "weavon://doc/abs.md")]);
+}
+
+#[test]
+fn templates_name_a_document_and_a_part_and_a_read_gives_its_text() {
+    let work = Workspace::new("templates");
+    let requests = [
+        request("resources/templates/list", json!({})),
+        request("resources/list", json!({})),
+        call(
+            "convert",
+            json!({"input": "# 1. Scope\n\nGoods.\n\n# 2. Price\n\nTen.\n", "to": "docx"}),
+        ),
+    ];
+    let replies = work.session(LATEST, &requests);
+    let templates = replies[0]["result"]["resourceTemplates"]
+        .as_array()
+        .unwrap();
+    let uris: Vec<&str> = templates
+        .iter()
+        .map(|t| t["uriTemplate"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        uris,
+        ["weavon://doc/{path}", "weavon://doc/{path}#{locator}"]
+    );
+    assert!(
+        templates
+            .iter()
+            .all(|t| t["name"].is_string() && t["description"].is_string())
+    );
+    assert_eq!(replies[1]["result"], json!({"resources": []}));
+
+    let docx = replies[2]["result"]["structuredContent"]["base64"]
+        .as_str()
+        .unwrap();
+    let docx = weavon_archive::media::base64_decode(docx).unwrap();
+    work.write("sub/c.docx", docx);
+    work.write("notes.md", "One.\n\nTwo.\n");
+    for (uri, text) in [
+        ("weavon://doc/notes.md", "One.\n\nTwo.\n"),
+        ("weavon://doc/notes.md#", "One.\n\nTwo.\n"),
+        ("weavon://doc/notes.md#b2", "Two."),
+        ("weavon://doc/sub%2Fc.docx#b2", "Goods."),
+        ("weavon://doc/sub/../notes.md#b1", "One."),
+    ] {
+        let read = work.read_uri(uri);
+        let contents = &read["result"]["contents"];
+        assert_eq!(contents[0]["uri"], uri, "{read}");
+        assert_eq!(
+            contents[0]["text"].as_str().unwrap().trim_end(),
+            text.trim_end(),
+            "{read}"
+        );
+    }
+    let whole = work.read_uri("weavon://doc/sub/c.docx");
+    let text = whole["result"]["contents"][0]["text"].as_str().unwrap();
+    assert!(
+        text.contains("# 1. Scope") && text.contains("Ten."),
+        "{text}"
+    );
+
+    let long = format!("{}end", "word ".repeat(20_000));
+    work.write("long.md", &long);
+    let read = work.read_uri("weavon://doc/long.md");
+    assert_eq!(read["result"]["contents"][0]["text"], long.as_str());
+}
+
+#[test]
+fn a_part_of_a_sheet_with_a_number_sign_in_its_name_is_readable() {
+    let work = Workspace::new("sheet");
+    let ods = r##"<?xml version="1.0"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:spreadsheet><table:table table:name="A#B"><table:table-row><table:table-cell office:value-type="string"><text:p>cell</text:p></table:table-cell></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>"##;
+    let mut zip = weavon_archive::zip::ArchiveWriter::new();
+    let mime = b"application/vnd.oasis.opendocument.spreadsheet";
+    zip.write_stored("mimetype", mime).unwrap();
+    zip.write_deflated("content.xml", ods.as_bytes()).unwrap();
+    work.write("book.ods", zip.finish().unwrap());
+    for part in ["A%23B/A1:A1", "A%2523B%2FA1%3AA1"] {
+        let read = work.read_uri(&format!("weavon://doc/book.ods#{part}"));
+        assert_eq!(
+            read["result"]["contents"][0]["text"], "cell",
+            "{part}: {read}"
+        );
+    }
+    let absent = work.read_uri("weavon://doc/book.ods#Nope/A1:A1");
+    let message = absent["error"]["message"].as_str().unwrap();
+    assert!(
+        !message.contains("A#B") && !message.contains("A%23B"),
+        "{absent}"
+    );
+}
+
+#[test]
+fn a_resource_read_stays_in_the_root() {
+    let work = Workspace::new("confine");
+    work.write("ok.md", "Fine.\n");
+    let absolute = std::fs::canonicalize(work.dir.join("outside.md")).unwrap();
+    let absolute = absolute.to_string_lossy().into_owned();
+    let inside = std::fs::canonicalize(work.root.join("ok.md")).unwrap();
+    let mut refused: Vec<(String, i64)> = [
+        "../outside.md",
+        "..%2foutside.md",
+        "%2e%2e/outside.md",
+        "%2E%2E%2Foutside.md",
+        "sub/../../outside.md",
+        "sub/%2e%2e/%2e%2e/outside.md",
+        "./../outside.md",
+        "../root/ok.md",
+        "%252e%252e/outside.md",
+        "..%5coutside.md",
+        "ok.md/../../outside.md",
+        "ok.md%00.md",
+        "missing.md",
+        "sub",
+        "",
+        "/etc/passwd",
+        "%2Fetc%2Fpasswd",
+    ]
+    .into_iter()
+    .map(|path| (format!("weavon://doc/{path}"), -32002))
+    .collect();
+    refused.extend([
+        (format!("weavon://doc/{absolute}"), -32002),
+        (format!("weavon://doc/{}", inside.display()), -32002),
+        ("weavon://doc/ok.md#b9".to_owned(), -32002),
+        ("weavon://doc/ok.md#../outside.md%23b1".to_owned(), -32002),
+        (format!("weavon://doc/ok.md#{absolute}%23b1"), -32002),
+        (format!("file://{absolute}"), -32602),
+        ("weavon://other/ok.md".to_owned(), -32602),
+        ("WEAVON:ok.md".to_owned(), -32602),
+        ("ok.md".to_owned(), -32602),
+    ]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink("../outside.md", work.root.join("link.md")).unwrap();
+        symlink(&absolute, work.root.join("abs-link.md")).unwrap();
+        symlink("../..", work.root.join("sub/up")).unwrap();
+        symlink("link.md", work.root.join("chain.md")).unwrap();
+        symlink("nowhere.md", work.root.join("dangling.md")).unwrap();
+        symlink("loop.md", work.root.join("loop.md")).unwrap();
+        let pipe = work.root.join("pipe.md");
+        assert!(
+            Command::new("mkfifo")
+                .arg(&pipe)
+                .status()
+                .unwrap()
+                .success()
+        );
+        for path in [
+            "link.md",
+            "abs-link.md",
+            "sub/up/outside.md",
+            "sub/up/root/../outside.md",
+            "chain.md",
+            "dangling.md",
+            "loop.md",
+            "pipe.md",
+        ] {
+            refused.push((format!("weavon://doc/{path}"), -32002));
+        }
+    }
+    let ok = request("resources/read", json!({"uri": "weavon://doc/ok.md"}));
+    let requests: Vec<Value> = refused
+        .iter()
+        .map(|(uri, _)| request("resources/read", json!({"uri": uri})))
+        .chain([ok])
+        .collect();
+    for version in [LATEST, OLDER] {
+        let replies = work.session(version, &requests);
+        for ((uri, code), reply) in refused.iter().zip(&replies) {
+            assert_eq!(reply["error"]["code"], *code, "{uri}: {reply}");
+            assert!(reply.get("result").is_none(), "{uri}: {reply}");
+            assert!(!reply.to_string().contains(SECRET), "{uri}: {reply}");
+        }
+        let last = replies.last().unwrap();
+        assert_eq!(last["result"]["contents"][0]["text"], "Fine.\n");
+    }
+}
+
+#[test]
+fn a_resource_read_has_the_input_limit_and_needs_a_root_and_initialize() {
+    let work = Workspace::new("limits");
+    work.write("at.md", "a".repeat(MIB));
+    work.write("over.md", "a".repeat(MIB + 1));
+    let at = work.read_uri("weavon://doc/at.md");
+    assert_eq!(
+        at["result"]["contents"][0]["text"].as_str().unwrap().len(),
+        MIB
+    );
+    let over = work.read_uri("weavon://doc/over.md");
+    assert_eq!(over["error"]["code"], -32603, "{over:.300}");
+    let message = over["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("is larger than 1048576 bytes"),
+        "{message}"
+    );
+
+    let read = request("resources/read", json!({"uri": "weavon://doc/at.md"}));
+    let early = exchange(Some(&work.root), std::slice::from_ref(&read)).remove(0);
+    assert_eq!(
+        early["error"],
+        json!({"code": -32600, "message": "send initialize before resources/read"})
+    );
+    let no_uri = work.one(LATEST, request("resources/read", json!({"uri": 1})));
+    assert_eq!(no_uri["error"]["code"], -32602, "{no_uri}");
+
+    let init = request("initialize", json!({"protocolVersion": LATEST}));
+    let templates = request("resources/templates/list", json!({}));
+    let sandbox = exchange(None, &[init, templates, read]);
+    assert_eq!(sandbox[1]["result"], json!({"resourceTemplates": []}));
+    assert_eq!(sandbox[2]["error"]["code"], -32602, "{}", sandbox[2]);
+    let message = sandbox[2]["error"]["message"].as_str().unwrap();
+    assert!(message.contains("sandbox mode"), "{message}");
 }

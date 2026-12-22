@@ -20,7 +20,7 @@ use weavon::{
 };
 
 use crate::rpc::{
-    self, Call, INTERNAL_ERROR, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, quote as q,
+    self, INTERNAL_ERROR, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, quote as q,
 };
 use crate::worker::Isolation;
 use tools::{Tool, ToolError};
@@ -30,6 +30,7 @@ mod edit;
 mod find;
 mod handlers;
 mod lock;
+mod resources;
 mod tools;
 mod transport;
 
@@ -346,16 +347,21 @@ impl McpServer {
                     if call.id.is_some() {
                         negotiated = Some(offered);
                     }
-                    Ok(initialize(offered))
+                    Ok(self.initialize(offered))
                 }
                 "ping" => Ok("{}".to_owned()),
                 "tools/list" => Ok(tools::list(version)),
-                "tools/call" => match session {
-                    Some(version) => self.tools_call(call, deadline, message_len, version),
+                "resources/list" => Ok(r#"{"resources":[]}"#.to_owned()),
+                "resources/templates/list" => Ok(self.resource_templates().to_owned()),
+                "tools/call" | "resources/read" => match session {
                     None => Err((
                         INVALID_REQUEST,
-                        "send initialize before tools/call".to_owned(),
+                        weavon_data::concat2("send initialize before ", call.method),
                     )),
+                    Some(_) if call.method == "resources/read" => {
+                        self.read_resource(call, deadline)
+                    }
+                    Some(version) => self.tools_call(call.params, deadline, message_len, version),
                 },
                 method => Err((
                     METHOD_NOT_FOUND,
@@ -370,6 +376,19 @@ impl McpServer {
             })
         });
         Ok(Response { json, negotiated })
+    }
+
+    fn initialize(&self, version: ProtocolVersion) -> String {
+        let resources = match self.root {
+            Some(_) => r#","resources":{"subscribe":false,"listChanged":false}"#,
+            None => "",
+        };
+        format!(
+            r#"{{"protocolVersion":"{}","capabilities":{{"tools":{{"listChanged":false}}{resources}}},"serverInfo":{{"name":"weavon","version":"{}"}},"instructions":{}}}"#,
+            version.as_str(),
+            weavon::WEAVON_VERSION,
+            q(crate::cold_text::get(crate::cold_text::MCP_INSTRUCTIONS)),
+        )
     }
 
     fn context(&self, deadline: Option<Instant>, tool: &Tool) -> Context {
@@ -399,15 +418,15 @@ impl McpServer {
 
     fn tools_call(
         &self,
-        call: Call<'_>,
+        params: Option<JsonValue<'_>>,
         deadline: Option<Instant>,
         message_len: usize,
         version: ProtocolVersion,
     ) -> Result<String, Fail> {
         match &self.config.isolation {
-            Isolation::InProcess => self.call_tool(call.params, deadline, version),
+            Isolation::InProcess => self.call_tool(params, deadline, version),
             Isolation::Children(program) => {
-                self.call_in_child(program, call.params, deadline, message_len, version)
+                self.call_in_child(program, params, deadline, message_len, version)
             }
         }
     }
@@ -449,15 +468,6 @@ fn repeats_a_key(value: JsonValue<'_>) -> bool {
         || value
             .entries()
             .any(|(key, item)| !keys.insert(key) || repeats_a_key(item))
-}
-
-fn initialize(version: ProtocolVersion) -> String {
-    format!(
-        r#"{{"protocolVersion":"{}","capabilities":{{"tools":{{"listChanged":false}}}},"serverInfo":{{"name":"weavon","version":"{}"}},"instructions":{}}}"#,
-        version.as_str(),
-        weavon::WEAVON_VERSION,
-        q(crate::cold_text::get(crate::cold_text::MCP_INSTRUCTIONS)),
-    )
 }
 
 #[cfg(test)]
