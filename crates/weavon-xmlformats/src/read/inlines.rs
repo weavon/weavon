@@ -274,8 +274,8 @@ impl<'a> Read<'a, '_> {
         Ok(image)
     }
 
-    /// Converts a `math` element into TeX. Pandoc keeps an empty formula, but it
-    /// reads no `math` element of a different namespace.
+    /// Pandoc keeps an empty formula of the MathML namespace, and it reads no
+    /// other `math` element (I-XML-03).
     pub(super) fn mathml(&self, math: &Element) -> Option<String> {
         let in_mathml = math.name.ns.as_deref() == Some("http://www.w3.org/1998/Math/MathML");
         match mathml_to_tex(math, self.depth) {
