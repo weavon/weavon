@@ -5,6 +5,7 @@
 //! each file with the index, and reads only the files that changed. So a
 //! client that sends no file events still gets current results.
 
+use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use weavon_ast::SortCold as _;
@@ -99,13 +100,18 @@ fn indexed(name: &str) -> Option<&'static str> {
     .then_some(format)
 }
 
-/// Finds the files of the index in some folders, with no symbolic link.
+/// Finds the files of the index in some folders, with no symbolic link. It
+/// reads a folder once, also when a root is equal to or in a different root.
 /// Returns `false` when it stops early.
 fn walk(mut folders: Vec<Root>, deep: bool, cancel: &CancelToken, out: &mut Vec<Found>) -> bool {
     let (mut next, mut entries) = (0, 0);
+    let mut seen = BTreeSet::new();
     // The nearest folders come first, so a limit cuts the deepest files.
     while let Some(folder) = folders.get_mut(next).map(std::mem::take) {
         next += 1;
+        if !seen.insert(folder.canonical.clone()) {
+            continue;
+        }
         let Ok(list) = std::fs::read_dir(&folder.canonical) else {
             continue;
         };
