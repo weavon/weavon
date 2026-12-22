@@ -10,9 +10,9 @@ use std::ops::Range;
 use weavon_ast::{Block, Inline, Pandoc, SortCold as _};
 use weavon_scene::tree::{self, NodeKind, NodeRef, PandocCell};
 use weavon_scene::{
-    Attach, CellPos, CellRange, ColIx, ColumnWidth, GridIndex, HeaderSet, Length, Orientation,
-    PageOrder, RowHeight, RowIx, SectionId, SheetHeaders, SheetScaling, SheetSection, Span,
-    StoryId,
+    Attach, Bands as SizeBands, CellPos, CellRange, ColIx, ColumnWidth, GridIndex, HeaderSet,
+    Length, Orientation, PageOrder, RowHeight, RowIx, SectionId, SheetHeaders, SheetScaling,
+    SheetSection, Span, StoryId,
 };
 
 use crate::PdfResult as Result;
@@ -23,12 +23,13 @@ use crate::slides::stage::{Area, Stage, points, signed_points};
 use crate::slides::text::{self, Fit, Tagging, story_paras};
 use pane::TableTags;
 use style::Styles;
-use track::{Band, Track};
+use track::{Band, Bands, Track};
 
 const POINTS_PER_PIXEL: f64 = 0.75;
 const HEADING_SIZE: (f64, f64) = (27.0, 13.5);
 const FIT_PERCENT: std::ops::RangeInclusive<u32> = 10..=100;
 const MIN_BODY: f64 = 18.0;
+const LAST_COLUMN: u32 = 16_383;
 
 pub(crate) struct SheetPlan<'a> {
     sheet: &'a SheetSection,
@@ -127,6 +128,7 @@ pub(crate) fn plan<'a>(
     );
     let styles = Styles::new(stage)?;
     let mut ranges = Vec::new();
+    let mut pages = 0;
     if sheet.print_areas.is_empty() {
         let shown = shown_ranges(stage, sheet, &styles)?;
         if let Some(area) = around(&shown) {
@@ -134,8 +136,10 @@ pub(crate) fn plan<'a>(
         }
     }
     for area in &sheet.print_areas {
-        stage.context.check_deadline()?;
-        ranges.push(plan_range(stage, sheet, &styles, *area, body, None)?);
+        let range = plan_range(stage, sheet, &styles, *area, body, None)?;
+        pages += range.pages.len();
+        stage.check_pages(pages)?;
+        ranges.push(range);
     }
     Ok(SheetPlan {
         sheet,
@@ -153,14 +157,17 @@ fn shown_ranges(
     styles: &Styles,
 ) -> Result<Vec<CellRange>> {
     let mut out = Vec::new();
+    let last_column = ColIx::new(LAST_COLUMN).unwrap_or_default();
+    let all_columns = col_track(sheet, styles, Span::new(ColIx::default(), last_column));
     let mut cells = sheet.grid.cells().iter().peekable();
     while let Some(cell) = cells.next() {
+        stage.context.check_deadline()?;
         let mut last = cell.pos;
         if cells::has_text(cell) {
             let next = cells.peek().map(|next| next.pos);
             let next = next.filter(|next| next.row == cell.pos.row);
             if next.is_none_or(|next| next.col.get() > last.col.get() + 1) {
-                let end = cells::end_of_text(stage, sheet, styles, cell)?;
+                let end = cells::end_of_text(stage, sheet, styles, cell, &all_columns)?;
                 last.col = next.map_or(end, |next| end.min(next.col));
             }
         } else if !style::is_visible(stage.scene, cell) {
@@ -181,13 +188,16 @@ fn around(ranges: &[CellRange]) -> Option<CellRange> {
 
 fn page_places(
     stage: &Stage,
-    (rows, row_bands): (&Track, &[Band]),
-    (cols, col_bands): (&Track, &[Band]),
+    (rows, row_bands): (&Track, &Bands),
+    (cols, col_bands): (&Track, &Bands),
     shown: Option<&[CellRange]>,
-) -> Result<BTreeSet<(usize, usize)>> {
+) -> Result<BTreeSet<(u64, u64)>> {
     let mut out = BTreeSet::new();
-    let mut add = |row_bands: Range<usize>, col_bands: Range<usize>| {
-        stage.check_pages(row_bands.len().saturating_mul(col_bands.len()))?;
+    let mut add = |row_bands: Range<u64>, col_bands: Range<u64>| {
+        stage.context.check_deadline()?;
+        let count = |bands: &Range<u64>| bands.end.saturating_sub(bands.start);
+        let pages = count(&row_bands).saturating_mul(count(&col_bands));
+        stage.check_pages(usize::try_from(pages).unwrap_or(usize::MAX))?;
         out.extend(row_bands.flat_map(|row| col_bands.clone().map(move |col| (row, col))));
         stage.check_pages(out.len())
     };
@@ -212,12 +222,13 @@ fn plan_range(
     body: Area,
     shown: Option<&[CellRange]>,
 ) -> Result<RangePlan> {
-    let col_track = |span: Span<ColIx>| Track::new(span, |col| column_width(sheet, styles, col));
-    let cols = col_track(area.cols);
-    let title_cols = sheet.title_cols.map(col_track);
+    let cols = col_track(sheet, styles, area.cols);
+    let title_cols = sheet.title_cols.map(|span| col_track(sheet, styles, span));
     let mut row_track = |span: Span<RowIx>| -> Result<Track> {
         let grown = cells::row_heights(stage, sheet, styles, span)?;
-        Ok(Track::new(span, |row| {
+        let cuts = grown.keys().flat_map(|row| [*row, *row + 1]);
+        let cuts = cuts.chain(size_cuts(&sheet.rows, span));
+        Ok(Track::new(span, cuts, |row| {
             let own = row_height(sheet, styles, row);
             match grown.get(&row) {
                 Some(height) => own.max(*height),
@@ -242,17 +253,19 @@ fn plan_range(
         SheetScaling::Scale { scale } => (f64::from(scale.get()) / 100_000.0).clamp(0.1, 4.0),
         SheetScaling::Fit { width, height } => {
             let limit = |pages: Option<std::num::NonZeroU16>| {
-                pages.map_or(usize::MAX, |pages| usize::from(pages.get()))
+                pages.map_or(u64::MAX, |pages| u64::from(pages.get()))
             };
-            let fits = |percent: u32| {
+            let context = &*stage.context;
+            let fits = |percent: u32| -> Result<bool> {
                 let (w, h) = room(f64::from(percent) / 100.0);
-                cols.bands::<ColIx>(w, title_cols.as_ref(), None).len() <= limit(width)
-                    && rows.bands::<RowIx>(h, title_rows.as_ref(), None).len() <= limit(height)
+                let across = cols.bands::<ColIx>(context, w, title_cols.as_ref(), None)?;
+                let down = rows.bands::<RowIx>(context, h, title_rows.as_ref(), None)?;
+                Ok(across.len() <= limit(width) && down.len() <= limit(height))
             };
             let (mut low, mut high) = (*FIT_PERCENT.start(), *FIT_PERCENT.end());
             while low < high {
                 let middle = (low + high).div_ceil(2);
-                if fits(middle) {
+                if fits(middle)? {
                     low = middle;
                 } else {
                     high = middle - 1;
@@ -265,16 +278,18 @@ fn plan_range(
     // A sheet that fits to a number of pages has no manual breaks.
     let manual = matches!(sheet.page.scaling, SheetScaling::Scale { .. });
     let (w, h) = room(scale);
-    let col_bands = cols.bands(w, title_cols.as_ref(), manual.then_some(&sheet.col_breaks));
-    let row_bands = rows.bands(h, title_rows.as_ref(), manual.then_some(&sheet.row_breaks));
+    let col_breaks = manual.then_some(&sheet.col_breaks);
+    let row_breaks = manual.then_some(&sheet.row_breaks);
+    let col_bands = cols.bands(stage.context, w, title_cols.as_ref(), col_breaks)?;
+    let row_bands = rows.bands(stage.context, h, title_rows.as_ref(), row_breaks)?;
     let places = page_places(stage, (&rows, &row_bands), (&cols, &col_bands), shown)?;
-    let mut places: Vec<(usize, usize)> = places.into_iter().collect();
+    let mut places: Vec<(u64, u64)> = places.into_iter().collect();
     if sheet.page.order != PageOrder::OverThenDown {
         places.sort_cold_by_key(|(row, col)| (*col, *row));
     }
     let pages = places
         .into_iter()
-        .filter_map(|(row, col)| Some((*row_bands.get(row)?, *col_bands.get(col)?)))
+        .filter_map(|(row, col)| Some((row_bands.get(row)?, col_bands.get(col)?)))
         .collect();
     Ok(RangePlan {
         pages,
@@ -284,6 +299,21 @@ fn plan_range(
         title_rows,
         scale,
     })
+}
+
+/// Each index of `span` where a band of the file starts or ends.
+fn size_cuts<I: GridIndex, S>(bands: &SizeBands<I, S>, span: Span<I>) -> impl Iterator<Item = u32> {
+    let bands = bands.get();
+    let from = bands.partition_point(|band| band.span.last() < span.first());
+    let bands = bands.iter().skip(from);
+    bands
+        .take_while(move |band| band.span.first() <= span.last())
+        .flat_map(|band| [band.span.first().get(), band.span.last().get() + 1])
+}
+
+fn col_track(sheet: &SheetSection, styles: &Styles, span: Span<ColIx>) -> Track {
+    let cuts = size_cuts(&sheet.columns, span);
+    Track::new(span, cuts, |col| column_width(sheet, styles, col))
 }
 
 fn column_width(sheet: &SheetSection, styles: &Styles, col: u32) -> f64 {

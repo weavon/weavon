@@ -6,7 +6,7 @@ use weavon_scene::{
 };
 
 use super::style::{self, Styles};
-use super::{column_width, pane::Pane};
+use super::{column_width, pane::Pane, track::Track};
 use crate::PdfResult as Result;
 use crate::layout::{Align, grapheme_clusters};
 use crate::slides::stage::{Area, BLACK, Stage};
@@ -130,6 +130,7 @@ pub(super) fn row_heights(
         if cell.pos.row > span.last() {
             break;
         }
+        stage.context.check_deadline()?;
         let height = sheet.rows.at(cell.pos.row).map(|band| band.size);
         if matches!(height, Some(RowHeight::Exact { .. })) || !has_text(cell) {
             continue;
@@ -172,6 +173,7 @@ pub(super) fn end_of_text(
     sheet: &SheetSection,
     styles: &Styles,
     cell: &SheetCell,
+    columns: &Track,
 ) -> Result<ColIx> {
     let col = cell.pos.col;
     let style = style::at(stage.scene, sheet, cell.pos, Some(cell));
@@ -182,15 +184,9 @@ pub(super) fn end_of_text(
     }
     let para = para(stage, styles, cell, style, shape.align, 1.0)?;
     let laid = text::lay_out(stage, &[para], OPEN, false);
-    let mut left = laid.width + shape.sides.0 - column_width(sheet, styles, col.get());
-    let mut last = col;
-    while left > 0.0
-        && let Some(next) = ColIx::new(last.get() + 1)
-    {
-        last = next;
-        left -= column_width(sheet, styles, last.get());
-    }
-    Ok(last)
+    let from = columns.start(col.get());
+    let end = columns.between(from, from + laid.width + shape.sides.0).end;
+    Ok(ColIx::new(end.saturating_sub(1)).map_or(col, |last| last.max(col)))
 }
 
 pub(super) struct Place {

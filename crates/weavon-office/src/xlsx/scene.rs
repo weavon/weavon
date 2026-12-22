@@ -55,6 +55,9 @@ pub(super) struct SceneFill {
 
 const LAST_ROW: u32 = 1_048_575;
 const LAST_COL: u32 = 16_383;
+/// Excel shows a larger size at these limits.
+const MAX_ROW_POINTS: f64 = 409.5;
+const MAX_COLUMN_CHARS: f64 = 255.0;
 
 /// The work of the conditional formats of a workbook, as cells and as bytes
 /// of their text.
@@ -456,14 +459,14 @@ fn points(n: f64) -> Length {
 }
 
 fn width(element: &XmlElement, name: &str) -> Option<ColumnWidth> {
-    let width = attr_f64(element, name)?;
+    let width = attr_f64(element, name)?.min(MAX_COLUMN_CHARS);
     Some(ColumnWidth::Chars {
         width: DigitWidths::new((width * 256.0).round() as u32),
     })
 }
 
 fn height(element: &XmlElement, name: &str) -> Option<RowHeight> {
-    let length = points(attr_f64(element, name)?);
+    let length = points(attr_f64(element, name)?.min(MAX_ROW_POINTS));
     Some(if flag(element, "customHeight") {
         RowHeight::Exact { length }
     } else {

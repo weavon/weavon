@@ -1,42 +1,87 @@
 use std::ops::Range;
 
+use weavon_ast::SortCold as _;
+use weavon_core::Context;
 use weavon_scene::{Breaks, GridIndex, Span};
+
+use crate::PdfResult as Result;
 
 const MIN_CELLS_FRACTION: f64 = 0.1;
 const SLACK: f64 = 0.01;
+/// Two positions with a smaller distance are one edge. The smallest row of a
+/// file is ten times as high.
+const EDGE: f64 = 0.001;
 
+/// Rows or columns side by side, as runs of one size. The memory depends on
+/// the number of sizes, and not on the number of rows.
 #[derive(Debug)]
 pub(super) struct Track {
     pub(super) first: u32,
-    edges: Vec<f64>,
+    last: u32,
+    runs: Vec<Run>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Run {
+    first: u32,
+    at: f64,
+    size: f64,
+}
+
+impl Run {
+    fn start(&self, index: u32) -> f64 {
+        self.at + f64::from(index - self.first) * self.size
+    }
 }
 
 impl Track {
-    pub(super) fn new<I: GridIndex>(span: Span<I>, size: impl FnMut(u32) -> f64) -> Self {
+    /// `cuts` has each index with a size that can be different from the size
+    /// before it.
+    pub(super) fn new<I: GridIndex>(
+        span: Span<I>,
+        cuts: impl IntoIterator<Item = u32>,
+        size: impl Fn(u32) -> f64,
+    ) -> Self {
         let (first, last) = (span.first().get(), span.last().get());
-        let mut at = 0.0;
-        let mut edges = Vec::with_capacity((last - first) as usize + 2);
-        edges.push(at);
-        edges.extend((first..=last).map(size).map(|size| {
-            at += size;
-            at
-        }));
-        Self { first, edges }
+        let inside = |cut: &u32| (first..=last).contains(cut);
+        let mut cuts: Vec<u32> = cuts.into_iter().filter(inside).chain([first]).collect();
+        cuts.sort_cold();
+        let mut runs: Vec<Run> = Vec::new();
+        for first in cuts {
+            let size = size(first);
+            let at = match runs.last() {
+                Some(run) if run.size == size => continue,
+                Some(run) => run.start(first),
+                None => 0.0,
+            };
+            runs.push(Run { first, at, size });
+        }
+        Self { first, last, runs }
     }
 
-    fn last(&self) -> u32 {
-        self.first + (self.edges.len() as u32).saturating_sub(2)
+    fn after(&self) -> u32 {
+        self.last + 1
+    }
+
+    /// The run that contains `index`, and the index after the run.
+    fn run(&self, index: u32) -> (Run, u32) {
+        let next = self.runs.partition_point(|run| run.first <= index).max(1);
+        let run = self.runs.get(next - 1).copied().unwrap_or_default();
+        (
+            run,
+            self.runs.get(next).map_or(self.after(), |run| run.first),
+        )
     }
 
     pub(super) fn total(&self) -> f64 {
-        self.edges.last().copied().unwrap_or_default()
+        self.start(self.after())
     }
 
     /// The start of the column or the row `index`. An index outside the range
     /// has the nearest edge.
     pub(super) fn start(&self, index: u32) -> f64 {
-        let at = (index.saturating_sub(self.first) as usize).min(self.edges.len() - 1);
-        self.edges.get(at).copied().unwrap_or_default()
+        let index = index.clamp(self.first, self.after());
+        self.run(index).0.start(index)
     }
 
     pub(super) fn end(&self, index: u32) -> f64 {
@@ -46,73 +91,205 @@ impl Track {
         self.start(index.saturating_add(1))
     }
 
-    pub(super) fn between(&self, from: f64, to: f64) -> Range<u32> {
-        let first = self.edges.partition_point(|edge| *edge <= from + 1e-9);
-        let last = self.edges.partition_point(|edge| *edge < to - 1e-9);
-        let index = |at: usize| self.first + (at.saturating_sub(1)) as u32;
-        let end = (index(last) + 1).min(self.last() + 1);
-        index(first).min(end)..end
+    /// The index after the last edge that is `before`. The end of the track is
+    /// an edge.
+    fn after_edges(&self, before: impl Fn(f64) -> bool) -> u32 {
+        let next = self.runs.partition_point(|run| before(run.at));
+        let Some(run) = next.checked_sub(1).and_then(|at| self.runs.get(at)) else {
+            return self.first;
+        };
+        let end = self
+            .runs
+            .get(next)
+            .map_or(self.after() + 1, |run| run.first);
+        let edges = u64::from(run.first) + 1..u64::from(end);
+        partition(edges, |index| before(run.start(index as u32))) as u32
     }
 
-    pub(super) fn bands_of<I: GridIndex>(&self, bands: &[Band], span: Span<I>) -> Range<usize> {
+    pub(super) fn between(&self, from: f64, to: f64) -> Range<u32> {
+        let first = self.after_edges(|edge| edge <= from + EDGE);
+        let end = self.after_edges(|edge| edge < to - EDGE).min(self.after());
+        first.saturating_sub(1).clamp(self.first, end)..end
+    }
+
+    pub(super) fn bands_of<I: GridIndex>(&self, bands: &Bands, span: Span<I>) -> Range<u64> {
         let (from, to) = (self.start(span.first().get()), self.end(span.last().get()));
         if to <= from + SLACK {
             return 0..0;
         }
-        bands.partition_point(|band| band.to <= from + SLACK)
-            ..bands.partition_point(|band| band.from < to - SLACK)
+        bands.after_bands(|band| band.to <= from + SLACK)
+            ..bands.after_bands(|band| band.from < to - SLACK)
     }
 
+    /// Divides the track into pages. One step makes all equal pages of a run,
+    /// so the work depends on the number of runs, breaks and titles.
     pub(super) fn bands<I: GridIndex>(
         &self,
+        context: &Context,
         room: f64,
         titles: Option<&Track>,
         breaks: Option<&Breaks<I>>,
-    ) -> Vec<Band> {
-        let breaks: Vec<u32> = breaks.map_or_else(Vec::new, |breaks| {
-            breaks.get().iter().map(|at| at.get()).collect()
-        });
+    ) -> Result<Bands> {
+        let breaks = breaks.map_or(&[][..], Breaks::get);
         let end = self.total();
-        let mut out = Vec::new();
+        let mut out = Bands::default();
         let mut from = 0.0;
         while from < end - SLACK {
+            context.check_deadline()?;
             let first = self.between(from, end).start;
             // The titles repeat after the page that has them as cells.
-            let titles_size = titles
-                .filter(|titles| titles.last() < first)
-                .map_or(0.0, Track::total);
+            let repeats = |titles: &&Track| titles.last < first;
+            let titles_size = titles.filter(repeats).map_or(0.0, Track::total);
             let with_titles = titles_size > 0.0 && room - titles_size >= room * MIN_CELLS_FRACTION;
-            let body = if with_titles {
-                room - titles_size
-            } else {
-                room
-            };
-            let fits = self
-                .edges
-                .partition_point(|edge| *edge <= from + body + SLACK);
-            let mut to = self
-                .edges
-                .get(fits.saturating_sub(1))
-                .copied()
-                .unwrap_or(end);
+            let titles_size = if with_titles { titles_size } else { 0.0 };
+            let body = room - titles_size;
+            let next_break = breaks.partition_point(|at| at.get() <= first);
+            let next_break = breaks.get(next_break).map(|at| at.get());
+
+            let (run, run_end) = self.run(first);
+            if (from - run.start(first)).abs() < EDGE {
+                let title_end = titles.filter(|titles| !repeats(titles));
+                let title_end = title_end.map(|titles| titles.after());
+                let stops = [next_break, title_end].into_iter().flatten();
+                let before_stop = stops.min().unwrap_or(u32::MAX) - first;
+                // A row of the run comes after each page of the group, so no
+                // other row can be on the page.
+                let rows = run_end - first - 1;
+                let on_page = ((body + SLACK) / run.size) as u32;
+                let (full, rest, on_page) = if on_page > 0 {
+                    (0, f64::from(on_page) * run.size, on_page)
+                } else {
+                    let full = ((run.size - SLACK) / body).ceil() - 1.0;
+                    (full as u64, run.size - full * body, 1)
+                };
+                let repeat = u64::from(rows.min(before_stop) / on_page);
+                let group = Group {
+                    first: out.len(),
+                    from,
+                    full,
+                    body,
+                    rest,
+                    repeat,
+                    titles: titles_size,
+                };
+                if repeat > 0 {
+                    out.groups.push(group);
+                    from = self.start(first + repeat as u32 * on_page);
+                    continue;
+                }
+                if full > 0 {
+                    out.groups.push(Group {
+                        full: full - 1,
+                        rest: body,
+                        repeat: 1,
+                        ..group
+                    });
+                    from += full as f64 * body;
+                    continue;
+                }
+            }
+
+            let fits = self.after_edges(|edge| edge <= from + body + SLACK);
+            let mut to = self.start(fits.saturating_sub(1));
             if to <= from + SLACK {
                 to = (from + body).min(end);
             }
-            let next_break = breaks.partition_point(|at| *at <= first);
-            if let Some(&at) = breaks.get(next_break) {
-                let at = self.start(at);
-                if at > from + SLACK {
-                    to = to.min(at);
-                }
+            if let Some(at) = next_break.map(|at| self.start(at))
+                && at > from + SLACK
+            {
+                to = to.min(at);
             }
-            out.push(Band {
+            out.groups.push(Group {
+                first: out.len(),
                 from,
-                to,
-                titles: if with_titles { titles_size } else { 0.0 },
+                full: 0,
+                body,
+                rest: to - from,
+                repeat: 1,
+                titles: titles_size,
             });
             from = to;
         }
-        out
+        Ok(out)
+    }
+}
+
+/// The first value of `range` that is not `before`.
+fn partition(range: Range<u64>, before: impl Fn(u64) -> bool) -> u64 {
+    let Range { mut start, mut end } = range;
+    while start < end {
+        let middle = start.midpoint(end);
+        if before(middle) {
+            start = middle + 1;
+        } else {
+            end = middle;
+        }
+    }
+    start
+}
+
+/// The pages of a track, in groups of equal pages.
+#[derive(Debug, Default)]
+pub(super) struct Bands {
+    groups: Vec<Group>,
+}
+
+/// `repeat` times the same pages: `full` pages of the size `body`, and then
+/// one page of the size `rest`.
+#[derive(Clone, Copy, Debug)]
+struct Group {
+    first: u64,
+    from: f64,
+    full: u64,
+    body: f64,
+    rest: f64,
+    repeat: u64,
+    titles: f64,
+}
+
+impl Group {
+    fn after(&self) -> u64 {
+        let pages = self.repeat.saturating_mul(self.full.saturating_add(1));
+        self.first.saturating_add(pages)
+    }
+
+    fn band(&self, index: u64) -> Band {
+        let (index, pages) = (index - self.first, self.full.saturating_add(1));
+        let (round, page) = (index / pages, index % pages);
+        let round_size = self.full as f64 * self.body + self.rest;
+        let from = self.from + round as f64 * round_size + page as f64 * self.body;
+        let size = if page < self.full {
+            self.body
+        } else {
+            self.rest
+        };
+        Band {
+            from,
+            to: from + size,
+            titles: self.titles,
+        }
+    }
+}
+
+impl Bands {
+    pub(super) fn len(&self) -> u64 {
+        self.groups.last().map_or(0, Group::after)
+    }
+
+    pub(super) fn get(&self, index: u64) -> Option<Band> {
+        let next = self.groups.partition_point(|group| group.first <= index);
+        let group = self.groups.get(next.checked_sub(1)?)?;
+        (index < group.after()).then(|| group.band(index))
+    }
+
+    /// The index after the last band that is `before`.
+    fn after_bands(&self, before: impl Fn(Band) -> bool) -> u64 {
+        let is_before = |group: &Group| before(group.band(group.first));
+        let next = self.groups.partition_point(is_before);
+        let Some(group) = next.checked_sub(1).and_then(|at| self.groups.get(at)) else {
+            return 0;
+        };
+        partition(group.first + 1..group.after(), |at| before(group.band(at)))
     }
 }
 
@@ -134,25 +311,38 @@ mod tests {
     use super::*;
     use weavon_scene::RowIx;
 
+    fn row(index: u32) -> RowIx {
+        RowIx::new(index).unwrap()
+    }
+
     fn track(first: u32, sizes: &[f64]) -> Track {
-        let row = |index| RowIx::new(index).unwrap();
         let last = first + sizes.len() as u32 - 1;
-        Track::new(Span::new(row(first), row(last)), |index| {
+        Track::new(Span::new(row(first), row(last)), first..=last, |index| {
             sizes[(index - first) as usize]
         })
     }
 
-    fn cuts(bands: &[Band]) -> Vec<(f64, f64, f64)> {
-        bands.iter().map(|b| (b.from, b.to, b.titles)).collect()
+    fn bands(
+        track: &Track,
+        room: f64,
+        titles: Option<&Track>,
+        breaks: &[u32],
+    ) -> Vec<(f64, f64, f64)> {
+        let breaks = Breaks::from_source(breaks.iter().copied().map(row).collect());
+        let bands = track.bands(&Context::pure(), room, titles, Some(&breaks));
+        let bands = bands.unwrap();
+        (0..bands.len())
+            .map(|index| bands.get(index).unwrap())
+            .map(|band| (band.from, band.to, band.titles))
+            .collect()
     }
 
     #[test]
     fn a_page_holds_whole_rows_and_repeats_the_titles() {
         let rows = track(0, &[10.0; 8]);
         let titles = track(0, &[10.0]);
-        let bands = rows.bands::<RowIx>(35.0, Some(&titles), None);
         assert_eq!(
-            cuts(&bands),
+            bands(&rows, 35.0, Some(&titles), &[]),
             [
                 (0.0, 30.0, 0.0),
                 (30.0, 50.0, 10.0),
@@ -166,10 +356,8 @@ mod tests {
     #[test]
     fn a_manual_break_ends_a_page_and_a_large_row_takes_more_pages() {
         let rows = track(4, &[10.0, 10.0, 70.0, 10.0]);
-        let breaks = Breaks::from_source(vec![RowIx::new(5).unwrap()]);
-        let bands = rows.bands(30.0, None, Some(&breaks));
         assert_eq!(
-            cuts(&bands),
+            bands(&rows, 30.0, None, &[5]),
             [
                 (0.0, 10.0, 0.0),
                 (10.0, 20.0, 0.0),
@@ -184,7 +372,107 @@ mod tests {
     fn hidden_rows_have_no_place() {
         let rows = track(0, &[0.0, 10.0, 0.0, 0.0, 10.0]);
         assert_eq!(rows.between(0.0, 20.0), 1..5);
-        assert_eq!(rows.bands::<RowIx>(50.0, None, None).len(), 1);
-        assert!(track(0, &[0.0]).bands::<RowIx>(50.0, None, None).is_empty());
+        assert_eq!(bands(&rows, 50.0, None, &[]).len(), 1);
+        assert!(bands(&track(0, &[0.0]), 50.0, None, &[]).is_empty());
+    }
+
+    /// The same pages from the edge of each row.
+    fn plain_bands(
+        first: u32,
+        sizes: &[f64],
+        room: f64,
+        titles: Option<(u32, f64)>,
+        breaks: &[u32],
+    ) -> Vec<(f64, f64, f64)> {
+        let mut edges = vec![0.0];
+        for size in sizes {
+            edges.push(edges.last().unwrap() + size);
+        }
+        let end = *edges.last().unwrap();
+        let mut out = Vec::new();
+        let mut from = 0.0;
+        while from < end - SLACK {
+            let at = edges.iter().rposition(|edge| *edge <= from + EDGE).unwrap();
+            let titles = titles.filter(|(last, _)| *last < first + at as u32);
+            let titles = titles.map_or(0.0, |(_, size)| size);
+            let titles = if room - titles >= 0.1 * room {
+                titles
+            } else {
+                0.0
+            };
+            let limit = from + room - titles + SLACK;
+            let mut to = *edges.iter().rfind(|edge| **edge <= limit).unwrap();
+            if to <= from + SLACK {
+                to = (from + room - titles).min(end);
+            }
+            let next = breaks.iter().find(|row| **row > first + at as u32);
+            if let Some(&edge) = next.and_then(|row| edges.get((row - first) as usize))
+                && edge > from + SLACK
+            {
+                to = to.min(edge);
+            }
+            out.push((from, to, titles));
+            from = to;
+        }
+        out
+    }
+
+    #[test]
+    fn the_pages_are_the_same_as_the_pages_from_each_row() {
+        let mut state = 1_u32;
+        let mut pick = |values: u32| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 16) % values
+        };
+        for case in 0..4_000 {
+            let first = pick(3) * 5;
+            let mut sizes = Vec::new();
+            for _ in 0..=pick(5) {
+                let size = [0.0, 0.05, 14.4, 15.0, 15.0, 20.25, 99.0, 409.5][pick(8) as usize];
+                sizes.extend(std::iter::repeat_n(size, 1 + pick(40) as usize));
+            }
+            let room = [18.0, 45.0, 60.0, 131.7, 700.0][pick(5) as usize];
+            let end = first + sizes.len() as u32;
+            let titles = (pick(3) == 0).then(|| {
+                let last = pick(end);
+                (last, track(last, &[[12.0, 17.0, 30.0][pick(3) as usize]]))
+            });
+            let mut breaks: Vec<u32> = (0..pick(4))
+                .map(|_| first + pick(end - first + 1))
+                .collect();
+            breaks.sort_cold();
+            let rows = track(first, &sizes);
+            let found = bands(
+                &rows,
+                room,
+                titles.as_ref().map(|(_, track)| track),
+                &breaks,
+            );
+            let title = titles.as_ref().map(|(last, track)| (*last, track.total()));
+            let wanted = plain_bands(first, &sizes, room, title, &breaks);
+            let same = |(a, b): (&(f64, f64, f64), &(f64, f64, f64))| {
+                (a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6 && a.2 == b.2
+            };
+            assert!(
+                found.len() == wanted.len() && found.iter().zip(&wanted).all(same),
+                "case {case}: {first} {sizes:?} {room} {title:?} {breaks:?}\n{found:?}\n{wanted:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_track_of_the_full_grid_is_small() {
+        let last_row = row(1_048_575);
+        let all = Span::new(row(0), last_row);
+        let height = |index| if index == 7 { 40.0 } else { 15.0 };
+        let rows = Track::new(all, [7, 8], height);
+        assert_eq!(rows.runs.len(), 3);
+        let bands = rows.bands::<RowIx>(&Context::pure(), 648.0, None, None);
+        let bands = bands.unwrap();
+        assert!(bands.groups.len() < 10, "{bands:?}");
+        let last = rows.bands_of(&bands, Span::new(last_row, last_row));
+        assert_eq!(last, bands.len() - 1..bands.len());
+        let page = bands.get(last.start).unwrap();
+        assert_eq!(rows.between(page.from, page.to).end, 1_048_576);
     }
 }
