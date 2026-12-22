@@ -349,15 +349,7 @@ impl<'a> Parser<'a> {
                 Vec::new(),
                 Vec::new(),
             ),
-            _ => {
-                let clean = self.clean_attrs(attr_range);
-                let mut attr = to_attr(&clean);
-                // A heading does not take its `epub:type` values as classes.
-                let types = attribute(&clean, "epub:type")
-                    .map_or(0, |types| types.split_whitespace().count());
-                attr.classes.truncate(attr.classes.len() - types);
-                attr
-            }
+            _ => to_heading_attr(&self.clean_attrs(attr_range)),
         };
         let exact = self.inlines_in_trimmed_exact(name)?;
         let closed = matches!(

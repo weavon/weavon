@@ -631,7 +631,8 @@ pub(crate) fn attribute<'a, P: AttrPair>(attributes: &'a [P], name: &str) -> Opt
         .map(AttrPair::value)
 }
 
-/// Makes the attributes of a tree element from cleaned attributes.
+/// Makes the attributes of a tree element from cleaned attributes. The `name`
+/// is the identifier of an element that has no `id`.
 pub(crate) fn to_attr(attributes: &[(&str, &str)]) -> Attr {
     to_attr_excluding(attributes, &[])
 }
@@ -642,22 +643,16 @@ pub(crate) fn to_attr_excluding(attributes: &[(&str, &str)], exclude: &[&str]) -
     if attributes.is_empty() {
         return Attr::default();
     }
-    let mut id = Text::default();
+    let mut id: Option<&str> = None;
+    let mut name: Option<&str> = None;
     let mut classes: Vec<Text> = Vec::new();
     let mut epub_types: Option<&str> = None;
     let mut rest = Vec::new();
     for &(key, value) in attributes {
         weavon_ast::match_name! { key,
-            "id" => id = weavon_core::shared::text_from(value),
-            "class" => {
-                if !value.is_empty() {
-                    if !value.bytes().any(|b| b <= b' ' || b >= 0x80) {
-                        classes.push(weavon_core::shared::text_from(value));
-                    } else {
-                        classes.extend(value.split_whitespace().map(Text::new));
-                    }
-                }
-            },
+            "id" => id = Some(value),
+            "name" => name = Some(value),
+            "class" => classes = class_list(value),
             "epub:type" => {
                 epub_types = Some(value);
                 if !exclude.contains(&key) {
@@ -674,7 +669,36 @@ pub(crate) fn to_attr_excluding(attributes: &[(&str, &str)], exclude: &[&str]) -
     if let Some(types) = epub_types {
         classes.extend(types.split_whitespace().map(Text::new));
     }
-    Attr::new(id, classes, rest)
+    Attr::new(id.or(name).unwrap_or_default(), classes, rest)
+}
+
+/// Makes the attributes of a heading. Its `name` is no identifier, and its
+/// `epub:type` values are no classes.
+pub(crate) fn to_heading_attr(attributes: &[(&str, &str)]) -> Attr {
+    let rest = attributes
+        .iter()
+        .filter(|(key, _)| !weavon_ast::is_name!(*key, "id" | "class"))
+        .map(|(key, value)| {
+            (
+                weavon_core::shared::text_from(key),
+                weavon_core::shared::text_from(value),
+            )
+        });
+    Attr::new(
+        attribute(attributes, "id").unwrap_or_default(),
+        class_list(attribute(attributes, "class").unwrap_or_default()),
+        rest.collect(),
+    )
+}
+
+fn class_list(value: &str) -> Vec<Text> {
+    if value.is_empty() {
+        Vec::new()
+    } else if value.bytes().any(|b| b <= b' ' || b >= 0x80) {
+        value.split_whitespace().map(Text::new).collect()
+    } else {
+        vec![weavon_core::shared::text_from(value)]
+    }
 }
 
 /// Escapes the characters that Pandoc escapes in a URL.

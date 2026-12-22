@@ -36,7 +36,7 @@ use crate::table::CellBudget;
 use crate::text::{
     CleanAttrs, Inlines, TextMode, attribute, clean_attributes_iter, clean_compact_attributes,
     escape_uri, is_blank, plain_words_trimmed_edges, quoted_text_inlines, read_integer,
-    style_property, text_inlines, to_attr, to_attr_excluding,
+    style_property, text_inlines, to_attr, to_attr_excluding, to_heading_attr,
 };
 use weavon_tagsoup::{
     AttrRange, CompactKind, CompactTokenView, CompactTokens, escape_into, render_close,

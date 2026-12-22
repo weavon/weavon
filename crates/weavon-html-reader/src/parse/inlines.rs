@@ -399,7 +399,6 @@ impl<'a> Parser<'a> {
         let mut type_attr = None;
         let mut href = None;
         let mut title = None;
-        let mut name_attr = None;
         let mut has_other_attrs = false;
         for &(k, v) in clean.as_slice() {
             weavon_ast::match_name! { k,
@@ -417,7 +416,6 @@ impl<'a> Parser<'a> {
                 },
                 "href" => href = Some(v),
                 "title" => title = Some(v),
-                "name" => name_attr = Some(v),
                 _ => has_other_attrs = true,
             }
         }
@@ -444,17 +442,11 @@ impl<'a> Parser<'a> {
             return Ok(());
         }
         let build_attr = || {
-            let mut attr = if has_other_attrs {
-                to_attr_excluding(&clean, &["name", "title", "href"])
+            if has_other_attrs {
+                to_attr_excluding(&clean, &["title", "href"])
             } else {
                 Attr::default()
-            };
-            if attr.id.is_empty()
-                && let Some(n) = name_attr
-            {
-                attr.id = text_from(n);
             }
-            attr
         };
         if self.depth < self.max_depth
             && let Some(&t1) = self.tokens.tokens.get(self.pos + 1)
