@@ -394,16 +394,12 @@ impl Listed {
             .filter(|param| param.required)
             .map(|param| format!(r#""{}""#, param.name))
             .collect();
-        let required = if required.is_empty() {
-            String::new()
-        } else {
-            format!(r#""required":[{}],"#, required.join(","))
-        };
         let mut json = format!(
-            r#"{{"name":"{}","description":{},"inputSchema":{{"type":"object","properties":{{{}}},{required}"additionalProperties":false}}"#,
+            r#"{{"name":"{}","description":{},"inputSchema":{{"type":"object","properties":{{{}}},"required":[{}],"additionalProperties":false}}"#,
             tool.name,
             q(tool.description()),
             properties.join(","),
+            required.join(",")
         );
         if version >= ProtocolVersion::V2025_06_18 {
             json.push_str(r#","outputSchema":"#);
