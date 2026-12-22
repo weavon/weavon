@@ -352,7 +352,7 @@ def probe(step: str, target: str | None, as_json: bool) -> int:
     sizes: dict[str, int] = {}
     for variant, without in (("without", step), ("with", None)):
         env = dist_build.command_env(ROOT, triple, os.environ, without=without)
-        if subprocess.run(dist_build.cargo_command(target), cwd=ROOT, env=env).returncode != 0:
+        if subprocess.run(dist_build.cargo_command(target, without=without), cwd=ROOT, env=env).returncode != 0:
             print(f"error: the dist build {variant} {step} failed", file=sys.stderr)
             return 2
         sizes[variant] = binary.stat().st_size

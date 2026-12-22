@@ -296,6 +296,24 @@ class PublishedBuild(unittest.TestCase):
                     self.assertEqual(flags & set(measured_flags(target)), expected)
                     self.assertFalse(flags & set(dist_build.rustflags(target, without=step)))
 
+    def test_only_the_program_crate_of_apple_silicon_gets_the_inline_hint_limit(self) -> None:
+        flag = "-inlinehint-threshold=50"
+        _, targets = build_step(".github/workflows/release.yml")
+        for target in targets:
+            with self.subTest(target=target):
+                given = [arg for arg in dist_build.cargo_command(target) if flag in arg]
+                crates = [arg.split(".rustflags=")[0] for arg in given]
+                apple = target == "aarch64-apple-darwin"
+                self.assertEqual(crates, ["--config=profile.dist.package.weavon-cli"] if apple else [])
+                self.assertNotIn(flag, dist_build.build_env(ROOT, target, {})["RUSTFLAGS"])
+                self.assertNotIn(flag, " ".join(dist_build.cargo_command(target, without="lto-inline-hints")))
+
+    def test_the_program_crate_has_no_symbols_unless_the_caller_keeps_them(self) -> None:
+        for environ, stripped in (({}, True), ({"CARGO_PROFILE_DIST_STRIP": "false"}, False)):
+            with self.subTest(environ=environ), mock.patch.dict(os.environ, environ):
+                command = " ".join(dist_build.cargo_command("aarch64-apple-darwin"))
+                self.assertEqual('weavon-cli.strip="symbols"' in command, stripped)
+
     def test_linux_x86_64_gnu_keeps_short_sequences_inline_with_frame_pointers(self) -> None:
         flags = ("-Cforce-frame-pointers=yes", "-Cllvm-args=-outliner-benefit-threshold=12")
         _, targets = build_step(".github/workflows/release.yml")

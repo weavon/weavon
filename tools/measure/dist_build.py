@@ -29,11 +29,16 @@ import paths  # noqa: E402
 
 @dataclass(frozen=True)
 class SizeStep:
-    """Code generation flags that make the program smaller on each target that starts with `prefix`."""
+    """Code generation flags that make the program smaller on each target that starts with `prefix`.
+
+    Fat LTO optimizes all crates together in the build of the program crate. A
+    step with `lto_only` gives its flags only to that build.
+    """
 
     name: str
     prefix: str
     flags: tuple[str, ...] | Callable[[str], tuple[str, ...]]
+    lto_only: bool = False
 
 
 def bundled_linkers(host: str) -> Path:
@@ -85,6 +90,10 @@ LOOP_SETUP = (
     "-Cllvm-args=-enable-load-pre=false",
     "-Cllvm-args=-split-spill-mode=size",
 )
+# The limit of the cost up to which an `#[inline]` function goes into a caller that
+# has no "z" level. The default is a limit for speed. Conversions are slower with
+# the lower limit in the build of each crate, so only LTO has this limit.
+LTO_INLINE_HINTS = ("-Cllvm-args=-inlinehint-threshold=50",)
 
 SIZE_STEPS = (
     SizeStep("merge-functions", "aarch64-apple-darwin", MERGE_FUNCTIONS),
@@ -98,6 +107,7 @@ SIZE_STEPS = (
     SizeStep("apple-silicon-copies", "aarch64-apple-darwin", ("-Cllvm-args=-max-store-memcpy=2",)),
     SizeStep("function-alignment", "aarch64-apple-darwin", FUNCTION_ALIGNMENT),
     SizeStep("loop-setup", "aarch64-apple-darwin", LOOP_SETUP),
+    SizeStep("lto-inline-hints", "aarch64-apple-darwin", LTO_INLINE_HINTS, lto_only=True),
     SizeStep(
         "linux-frame-pointers",
         "x86_64-unknown-linux-gnu",
@@ -147,13 +157,29 @@ def steps_for(target: str) -> list[SizeStep]:
     return [step for step in SIZE_STEPS if target.startswith(step.prefix)]
 
 
-def rustflags(target: str, without: str | None = None) -> list[str]:
-    """The flags of the size steps of `target`, less the flags of the step named `without`."""
+def step_flags(target: str, without: str | None, lto_only: bool) -> list[str]:
+    """The flags of the size steps of `target` with this `lto_only`, less the step named `without`."""
     flags = []
     for step in steps_for(target):
-        if step.name != without:
+        if step.name != without and step.lto_only == lto_only:
             flags.extend(step.flags(target) if callable(step.flags) else step.flags)
     return flags
+
+
+def rustflags(target: str, without: str | None = None) -> list[str]:
+    return step_flags(target, without, lto_only=False)
+
+
+def lto_args(target: str, without: str | None = None) -> list[str]:
+    flags = step_flags(target, without, lto_only=True)
+    if not flags:
+        return []
+    package = "--config=profile.dist.package.weavon-cli"
+    args = [f"{package}.rustflags={json.dumps(flags)}"]
+    # Cargo drops the `strip` option of the profile for a package that has its own options.
+    if os.environ.get("CARGO_PROFILE_DIST_STRIP") != "false":
+        args.append(f'{package}.strip="symbols"')
+    return args
 
 
 def host_triple() -> str | None:
@@ -223,7 +249,9 @@ def std_args() -> list[str]:
     return [*BUILD_STD, *levels, "-Zprofile-rustflags", *hot]
 
 
-def cargo_command(target: str | None, features: str = "default", link_map: Path | None = None) -> list[str]:
+def cargo_command(
+    target: str | None, features: str = "default", link_map: Path | None = None, without: str | None = None
+) -> list[str]:
     """The dist build of the weavon program; without `target`, for the host into target/dist.
 
     `cargo rustc` gives the linker map flag to the link of the weavon program
@@ -233,8 +261,11 @@ def cargo_command(target: str | None, features: str = "default", link_map: Path 
     """
     selected = ["--target", target] if target else []
     chosen = [] if features == "default" else ["--features", features]
-    build = ["--locked", *std_args(), "--profile", "dist", *selected, "-p", "weavon-cli", "--bin", "weavon", *chosen]
     triple = target or host_triple() or ""
+    build = [
+        "--locked", *std_args(), *lto_args(triple, without), "--profile", "dist", *selected,
+        "-p", "weavon-cli", "--bin", "weavon", *chosen,
+    ]
     command = ["cargo", "build", *build]
     if link_map is not None:
         flag = f"-Wl,-map,{link_map}" if "-apple-" in triple else f"-Wl,-Map={link_map}"
