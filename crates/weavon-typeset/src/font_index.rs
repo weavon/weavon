@@ -34,9 +34,8 @@ use scan::{scan_dirs, script_preference};
 /// Binary cache header magic and format version.
 const CACHE_MAGIC: &[u8; 8] = b"WVNFI002";
 
-/// Largest font file read during system indexing (256 MiB, as in
-/// [`FontLimits`]). The largest file of a usual system is the color emoji
-/// collection of macOS.
+/// Largest font file read during system indexing, as in [`FontLimits`]. The
+/// largest file of a usual system is the color emoji collection of macOS.
 const MAX_INDEX_FILE_BYTES: usize = 256 << 20;
 
 /// Largest cached index file loaded from disk (16 MiB).

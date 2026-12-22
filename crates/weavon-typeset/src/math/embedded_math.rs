@@ -1,5 +1,4 @@
 //! Tests of the formula layout with the `MATH` table of the fixture font.
-//! One em is 2048 units.
 
 use std::sync::Arc;
 
@@ -234,8 +233,8 @@ fn the_italics_correction_moves_only_the_superscript() {
 
 #[test]
 fn a_kern_applies_at_the_heights_of_the_script() {
-    // The bottom of the script is below 1000 units, and the top of `V` is
-    // above. The smaller kern applies.
+    // The bottom of the script is below the height of the kern step, and the
+    // top of `V` is above. The smaller kern applies.
     let formula = Formula::new("V^a", false);
     close(formula.glyph('a').x, formula.advance('V') - 300.0);
     close(

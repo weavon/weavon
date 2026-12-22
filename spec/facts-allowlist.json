@@ -5672,12 +5672,6 @@
     },
     {
       "path": "crates/weavon-typeset/src/font_index.rs",
-      "text": "/// Largest font file read during system indexing (128 MiB). Skips huge",
-      "class": "not-a-fact",
-      "reason": "code comment, test fixture, or tool constant (128 MiB)"
-    },
-    {
-      "path": "crates/weavon-typeset/src/font_index.rs",
       "text": "/// Largest cached index file loaded from disk (16 MiB).",
       "class": "not-a-fact",
       "reason": "code comment, test fixture, or tool constant (16 MiB)"

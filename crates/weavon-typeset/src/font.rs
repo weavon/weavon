@@ -477,9 +477,9 @@ pub enum Codes {
 /// The name of a [`Variant`] in the drawing operations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FontId {
-    /// A font with a font program. Its codes have two bytes.
+    /// A font with a font program. Each code is a glyph number of 16 bits.
     Program(usize),
-    /// A font of pictures. Its codes have one byte.
+    /// A font of pictures. Each code has 8 bits.
     Pictures(usize),
 }
 

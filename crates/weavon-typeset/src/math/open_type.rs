@@ -334,8 +334,8 @@ impl<'a> Engine<'a> {
             OperatorSize::Normal => None,
         };
         if let Some(height) = height {
-            // The rule of TeX: a delimiter covers 90.1 percent of the height,
-            // and at most half an em stays uncovered.
+            // The rule of TeX: a delimiter covers this part of the height, and
+            // at most half an em stays uncovered.
             let target = (0.901 * height).max(height - 0.5 * size);
             if let Some(out) =
                 self.stretched(symbol, MathStretch::Vertical, Target::AtLeast(target), size)

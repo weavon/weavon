@@ -1,5 +1,5 @@
-//! A font with a `MATH` table for tests: Arimo Regular (2048 units in one
-//! em) and a table with round values. The larger forms of a symbol are other
+//! A font with a `MATH` table for tests: Arimo Regular
+//! and a table with round values. The larger forms of a symbol are other
 //! glyphs of Arimo, so a test can name them.
 
 use weavon_data::fonts::arimo_regular;
@@ -144,7 +144,7 @@ impl Glyphs<'_> {
     }
 
     /// The kerning of the corner of a base for a superscript: 0 below
-    /// 1000 units and `above` from there.
+    /// the height 1000 and `above` from there.
     fn kerns(&self, entries: &[(char, i16)]) -> Vec<u8> {
         let (coverage, values) = self.covered(entries.to_vec());
         let count = u16::try_from(values.len()).unwrap();

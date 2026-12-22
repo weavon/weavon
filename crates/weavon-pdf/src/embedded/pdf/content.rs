@@ -321,8 +321,7 @@ fn push_font(out: &mut String, font: FontId, size: f64) {
     push_op(out, &[size], "Tf ");
 }
 
-/// Writes a glyph code. A code of a program font has two bytes, and a code
-/// of a picture font has one.
+/// Writes a glyph code with the length that [`FontId`] tells.
 fn push_glyph(out: &mut String, font: FontId, glyph: u16, digits: &[u8; 16]) {
     let hex = [12, 8, 4, 0].map(|shift| digits[usize::from(glyph >> shift & 0xF)]);
     let [_, _, low @ ..] = &hex;
