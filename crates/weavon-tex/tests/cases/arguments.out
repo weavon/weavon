@@ -1,0 +1,51 @@
+>>(a|b)
+>>(ab|cd)
+>>(a|c d)
+>>({a}|b)
+>>(|)
+>>[abc]d
+>>[a.b]c
+>>[{a.b}c]d
+>>[{a}{b}]
+>>[]
+>>[]x
+>>[{a}]
+>>[ a ]
+>>[a ]
+>><a:b>
+>><a=b:c>d
+>><:;>
+>><a:=b>
+>>(xa)
+>>(aa)
+>>(xab)
+>>(aab)
+>>(a{a}b)
+>>(a/bc/d)
+>>(a//b)
+>>(ab/cd/ef)
+>>(a/ b/c)
+>><x>
+>><(>x)
+>>(a b)c
+>>(abc)def
+>>(a b)c
+>>\par 
+>><ab>(cd)
+>><>(x)y
+>>\brace=macro:#1{-><#1>\braceb {
+>>ihgfedcbaj
+>>A-B
+>>\innerm=macro:#1->A-#1
+>>\deepb=macro:->\def \deepc ##1{<##1>}
+>>[\id ]
+>>\x=macro:->{a}
+>>\x=macro:->[{a}]
+>>\x=macro:->[{a}{b}]
+>>\x=macro:->[{a} ]
+>>\x=macro:->[a{b}]
+>>
+>>\test=macro:#1->\bang a#1b
+! 48: Argument of a macro has an extra right brace
+! 48: Paragraph ended before the arguments of a macro were complete
+! 75: Undefined control sequence

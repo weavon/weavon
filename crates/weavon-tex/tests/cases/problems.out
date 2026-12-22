@@ -1,0 +1,134 @@
+>>x
+>>x)
+>>\d=macro:#12->x
+>>\d=macro:#1#23->x
+>>\d=macro:#1->##2
+>>\d=macro:#1#2x->y
+>>\d=macro:#1#2#3#4#5#6#7#8#9->y
+>>\d=macro:->
+>>\par 
+>>0x
+>>0
+>>2147483647
+>>2147483647
+>>16383.99998pt
+>>5.0pt
+>>5.0pt
+>>0.0pt
+>>1.0pt
+>>1.0mu
+>>4.0mu
+>>1.0pt plus 1.0filll
+>>5
+>>6
+>>0
+>>0
+>>0
+>>\x=\mathchar"0
+>>0
+>>99999
+>>99999
+>>10000.0pt
+>>0
+>>b
+>>b
+>>\x=the letter a
+>>5
+>>3
+>>0
+>>0
+>>1
+>>0.0pt
+>>97b
+>>48
+>>\outer macro:->x
+>>\count 1
+>>a
+! 2: Undefined control sequence
+! 3: Undefined control sequence
+! 5: Use of a macro does not match its definition
+! 6: Use of a macro does not match its definition
+! 7: Argument of a macro has an extra right brace
+! 7: Paragraph ended before the arguments of a macro were complete
+! 8: Argument of a macro has an extra right brace
+! 8: Paragraph ended before the arguments of a macro were complete
+! 10: Paragraph ended before the arguments of a macro were complete
+! 15: Parameters must have the numbers 1 to 9 in order
+! 16: Parameters must have the numbers 1 to 9 in order
+! 17: Illegal parameter number in a macro definition
+! 18: Parameters must have the numbers 1 to 9 in order
+! 19: Parameters must have the numbers 1 to 9 in order
+! 20: Missing left brace
+! 21: Missing \endcsname
+! 21: Argument of a macro has an extra right brace
+! 21: Paragraph ended before the arguments of a macro were complete
+! 22: Missing number, treated as zero
+! 23: Missing number, treated as zero
+! 24: Number too big
+! 25: Number too big
+! 26: Dimension too large
+! 27: Illegal unit of measure
+! 28: Illegal unit of measure
+! 29: Missing number, treated as zero
+! 30: Illegal unit of measure
+! 31: Illegal unit of measure
+! 32: Incompatible glue units
+! 33: Illegal unit of measure
+! 34: Bad register code
+! 35: Bad register code
+! 36: Bad register code
+! 37: Invalid code
+! 38: Invalid code
+! 39: Invalid code
+! 40: Invalid code
+! 41: Invalid code
+! 42: Arithmetic overflow
+! 43: Arithmetic overflow
+! 44: Arithmetic overflow
+! 45: The command is not allowed here
+! 46: The command is not allowed here
+! 47: The command is not allowed here
+! 48: The command is not allowed here
+! 49: Missing relation, treated as an equals sign
+! 49: Missing number, treated as zero
+! 50: Illegal unit of measure
+! 50: Missing relation, treated as an equals sign
+! 50: Missing number, treated as zero
+! 50: Illegal unit of measure
+! 51: Extra \else, \or or \fi
+! 52: Extra \else, \or or \fi
+! 53: Extra \else, \or or \fi
+! 56: \unless needs a conditional that is true or false
+! 57: \unless needs a conditional that is true or false
+! 58: The end of a group does not match its start
+! 59: The end of a group does not match its start
+! 60: The end of a group does not match its start
+! 60: The end of a group does not match its start
+! 60: The end of a group does not match its start
+! 61: The end of a group does not match its start
+! 62: A prefix cannot apply to this command
+! 63: A prefix cannot apply to this command
+! 65: A prefix cannot apply to this command
+! 66: Missing control sequence
+! 67: Missing control sequence
+! 68: \errmessage
+! 69: Missing right parenthesis in an expression
+! 70: Arithmetic overflow
+! 71: Arithmetic overflow
+! 72: Missing number, treated as zero
+! 72: Missing right parenthesis in an expression
+! 73: Arithmetic overflow
+! 75: Improper alphabetic constant
+! 75: Undefined control sequence
+! 76: Missing box
+! 77: Missing box
+! 78: The command is not allowed here
+! 80: The input ended or an outer macro came before a scan was complete
+! 80: The end of a group does not match its start
+! 81: The input ended or an outer macro came before a scan was complete
+! 82: The input ended in a conditional
+! 82: Extra \else, \or or \fi
+! 84: The input ended or an outer macro came before a scan was complete
+! 84: The end of a group does not match its start
+! 85: Missing left brace
+! 86: The end of a group does not match its start

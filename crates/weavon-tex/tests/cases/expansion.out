@@ -1,0 +1,58 @@
+>>(A)B
+>>(A)B
+>>A\b 
+>>A\b A\b 
+>>A\b \b 
+>>A\b B
+>>\a
+>>123
+>>\x=macro:->A\b 
+>>\y=macro:->BX
+>>B
+>>\new name=\relax
+>>B1
+>>\b 1 
+>>[\csname\endcsname ]
+>>\lost=\relax
+>>relax
+>>yesno
+>>no
+>>\aa{}\ x\%
+>>-1225515979713
+>>iivixmcmxcix.
+>>mmmdccclxxxviii.
+>>abc
+>>\a ##1 {b}\%\\\foo 1\foo a~
+>>A\b 
+>>\a ##
+>>a b
+>>-7,1.5pt,1.0pt plus 2.0fil minus 3.0fill,4.0mu,\a 
+>>\x=macro:->\a AB
+>>11976599929025-1
+>>0.0pt
+>>b
+>>12\relax 3
+>>1\count 2
+>>ab
+>>after 12
+>>after 15
+>>after 15
+>>after 15
+>>ABC651
+>>abcB
+>>[{]
+>>\x=macro:->!
+>>a
+>>b
+>>c
+>>eof
+>>(a b)
+>>\x=macro:->a b
+>>ABAB
+>>AB\a ##
+>>-110
+>>\x .
+>>n
+>>\y=\relax
+>>n
+>>1

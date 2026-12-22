@@ -1,0 +1,94 @@
+>>\a=macro:->x
+>>\a=\long macro:#1->x#1y
+>>\outer macro:->x
+>>\a=\protected macro:#1#2.->#2#1
+>>\a=\protected\long macro:->
+>>\a=\protected\long macro:->
+>>\a=macro:#1\relax #2 ->#2 #1\relax 
+>>\a=macro:->x
+>>\a=macro:#1#2->##1
+>>\a=macro:#1{->x{
+>>\x=macro:->11\two \two
+>>\x=macro:#1->11#1##
+>>\x=macro:->\two ##
+>>\x=macro:->\two ##111
+>>\x=macro:->\one \y 
+>>\x=macro:->\a b 
+>>\x=macro:->\p 1
+>>\x=macro:->P
+>>\p 
+>>\g=macro:->\one 
+>>\h=macro:->2
+>>\i=undefined
+>>\j=macro:->1
+>>\k=undefined
+>>\l=macro:->L
+>>\m=undefined
+>>\n=undefined
+>>\a=macro:->1
+>>\a=the character =
+>>\a=the character =
+>>\let=\let
+>>x=the letter x
+>>\a=\protected macro:#1->\immediate \write 16{>>\string #1=\meaning #1}
+>>\a=begin-group character {
+>>\a=macro parameter character #
+>>\a=undefined
+>>bracket
+>>other
+>>\next=begin-group character {
+>>\a=\char"41
+>>65
+>>\a=\mathchar"7F41
+>>32577
+>>\a=\count300
+>>\a=\dimen1
+>>\a=\skip2
+>>\a=\muskip3
+>>\a=\toks4
+>>\a=\char"61
+>>10,10
+>>\relax=\relax
+>>\hbox=\hbox
+>>\escapechar=\escapechar
+>>\ =\ 
+>>\undefined=undefined
+>>\par
+>>the letter athe character 1begin-group character {end-group character }macro parameter character #superscript character ^undefined
+>>blank space  .
+>>\f=select font cmr10
+>>\nullfont=select font nullfont
+>>/a=/count10
+>>/relax=/relax
+>>/foo/a~
+>>a=count10
+>>relax=relax
+>>fooa~
+>>[x]
+>>a=macro:#1->[#1]
+>>[x]
+>>a=macro:#1->[#1]
+>>[x]
+>>a=macro:#1->[#1]
+>>a=macro:->e x
+>>a=macro:->e x
+>>a=macro:->e x
+>>a=macro:->##x
+>>a=macro:#1{->x{
+>>a=macro:{->x{
+>>a=macro:#1bgroup ->x
+>>a=macro:#1b x->
+>>a=macro:#1#2->x#2#1
+>>a=macro:#1->e 1
+>>a=macro:#1->#1
+>>a=macro:#1->#1
+>>a=char"1
+>>a=count1
+>>a=macro:->a1 !csname 1endcsname !b 
+! 87: Illegal parameter number in a macro definition
+! 91: Parameters must have the numbers 1 to 9 in order
+! 93: Parameters must have the numbers 1 to 9 in order
+! 94: Parameters must have the numbers 1 to 9 in order
+! 94: Missing left brace
+! 98: Illegal parameter number in a macro definition
+! 100: Missing number, treated as zero

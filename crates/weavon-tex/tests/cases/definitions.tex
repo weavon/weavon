@@ -1,0 +1,102 @@
+\input setup.inc
+\def\a{x}
+\mean\a
+\long\def\a#1{x#1y}
+\mean\a
+\outer\def\b{x}
+\immediate\write16{>>\expandafter\meaning\csname b\endcsname}
+\protected\def\a#1#2.{#2#1}
+\mean\a
+\protected\long\def\a{}
+\mean\a
+\long\protected\long\def\a{}
+\mean\a
+\def\a#1\relax#2 {#2 #1\relax}
+\mean\a
+\def\a {x}
+\mean\a
+\def\a#1#2{##1}
+\mean\a
+\def\a#1#{x}
+\mean\a
+% \edef expands each token one time, and \noexpand stops it.
+\def\one{1}\def\two{\one\one}
+\edef\x{\two\noexpand\two\string\two}
+\mean\x
+\edef\x#1{\two#1##}
+\mean\x
+\toks0={\two#}
+\edef\x{\the\toks0}
+\mean\x
+\edef\x{\unexpanded{\two#1}\two}
+\mean\x
+\def\y{\noexpand\one}
+\edef\x{\y\noexpand\y}
+\mean\x
+\edef\x{\expandafter\noexpand\csname a b\endcsname}
+\mean\x
+\protected\def\p{P}
+\edef\x{\p\one}
+\mean\x
+\edef\x{\expandafter\noexpand\p}
+\mean\x
+\say{\p}
+\message{\p}
+% \gdef and \xdef go out of each group.
+{\def\one{2}\gdef\g{\one}\xdef\h{\one}\edef\i{\one}}
+\mean\g\mean\h\mean\i
+\begingroup\global\let\j=\one\let\k=\one\endgroup
+\mean\j\mean\k
+{\globaldefs=1 \def\l{L}}
+{\globaldefs=-1 \global\def\m{M}\gdef\n{N}}
+\mean\l\mean\m\mean\n
+% \let copies a meaning, and \futurelet looks at the next token.
+\let\a=\one \def\one{changed}
+\mean\a
+\let\a= =\mean\a
+\let\a==\mean\a
+\let\a=  \mean\a
+\let\a x\mean\a
+\let\a{\mean\a
+\let\a#\mean\a % the parameter character
+\let\a\undefined\mean\a
+\def\peek{\ifx\next[\say{bracket}\else\say{other}\fi}
+\futurelet\next\peek[
+\futurelet\next\peek]
+\futurelet\next\relax{\mean\next}
+% \chardef and its family.
+\chardef\a=65 \mean\a \say{\number\a}
+\mathchardef\a="7F41 \mean\a \say{\number\a}
+\countdef\a=300 \mean\a
+\dimendef\a=1 \mean\a
+\skipdef\a=2 \mean\a
+\muskipdef\a=3 \mean\a
+\toksdef\a=4 \mean\a
+\chardef\a=`\a\mean\a
+\countdef\a=10 \a=5 \advance\a by \a \say{\the\a,\the\count10}
+% The meaning of primitives and characters.
+\mean\relax\mean\hbox\mean\escapechar\mean\ \mean\undefined\immediate\write16{>>\meaning\par}
+\say{\meaning a\meaning 1\meaning{\meaning}\meaning#\meaning^\meaning~}
+\say{\expandafter\meaning\space.}
+\font\f=cmr10 \mean\f \mean\nullfont
+\escapechar=`/ \mean\a\mean\relax \say{\string\foo\string\a\string~}
+\escapechar=-1 \mean\a\mean\relax \say{\string\foo\string\a\string~}
+\let\e=#\def\a#1{[\e1]}\say{\a x}\mean\a
+\def\a\e1{[#1]}\say{\a x}\mean\a
+\edef\a#1{[\e1]}\say{\a x}\mean\a
+\def\a{\e x}\mean\a
+\def\a{\e\e x}\mean\a
+\def\a{#\e x}\mean\a
+\def\a{\e#x}\mean\a
+\def\a#\e{x}\mean\a
+\def\a\e{x}\mean\a
+\def\a\e\bgroup{x}\mean\a
+\let\b={\def\a#\b x}\mean\a
+\def\a#1\e2{x#2#1}\mean\a
+\toks1={\e}\edef\a#1{\the\toks1 1}\mean\a
+\edef\a#1{\noexpand\e1}\mean\a
+\def\b{\e}\edef\a#1{\b1}\mean\a
+\chardef\a=1\a\mean\a
+\countdef\a=1\a\mean\a
+\expandafter\def\expandafter\a\expandafter{\csname a1\endcsname!\csname 1\endcsname!\b}\mean\a
+\end
