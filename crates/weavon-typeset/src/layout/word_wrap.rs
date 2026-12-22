@@ -121,7 +121,7 @@ pub(crate) fn wrap_with_soft_hyphens(
                         extra_advance: 0.0,
                         expandable: false,
                         boxed: Some(SegBox::Image(SegImage {
-                            index: image.index,
+                            image: image.image,
                             height: h,
                             alt: image.alt.clone(),
                             align: image.align,

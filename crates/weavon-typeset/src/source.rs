@@ -1,15 +1,16 @@
 //! The page and paragraph formats of a Word source, for the layout.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use weavon_align::{TreeIx, link};
-use weavon_ast::{Block, Pandoc, Table};
+use weavon_ast::walk::query_inlines;
+use weavon_ast::{Attr, Block, Inline, Pandoc, Table, Text};
 use weavon_scene::tree::{NodeRef, Slot, TreeNode};
 use weavon_scene::{
-    Align as SourceAlign, Attach, Border, BreakKind, ColorRef, Columns, Content, FieldKind,
-    HeaderSet, Indent, LabelSuffix, Length, LineSpacing, NodeIx, ParaFormat, ParaId, Paragraph,
-    Run, RunKind, SceneDoc, SectionId, SectionKind, SectionStart, SignedLength, Space, StoryId,
-    WordSection,
+    Align as SourceAlign, Attach, Border, BreakKind, ColorRef, Columns, Content, DrawingContent,
+    FieldKind, Fill, HeaderSet, Indent, LabelSuffix, Length, LineSpacing, NodeIx, ParaFormat,
+    ParaId, Paragraph, RelativeRect, Run, RunKind, SceneDoc, SectionId, SectionKind, SectionStart,
+    SignedLength, Space, StoryId, WordSection,
 };
 
 use weavon_core::{Context, Diagnostic};
@@ -24,7 +25,7 @@ mod table;
 
 pub(crate) use running::{
     Float, FloatContent, PagePlace, Running, Span, SpanStyle, Story, StoryBlock, StoryCell,
-    StoryPara, StoryTable, has_stories,
+    StoryImage, StoryPara, StoryTable, has_stories,
 };
 pub(crate) use table::{Pad, RowRule, SourceTable};
 
@@ -237,6 +238,8 @@ pub struct SourceLayout {
     pub(crate) tab: f64,
     first_para: Option<BlockFormat>,
     entries: HashMap<usize, Entry>,
+    /// The crop of each cropped image, by the address of its attributes.
+    crops: HashMap<usize, RelativeRect>,
     /// The page margin boxes that select the Word headers and footers.
     pub running: [Option<MarginBoxRule>; 6],
     pub(crate) stories: Running,
@@ -281,11 +284,14 @@ impl SourceLayout {
             Some((placed, placed.format.source()))
         };
         let mut ends = HashMap::new();
+        let mut crops = HashMap::new();
         for (index, node) in nodes.iter().enumerate() {
-            if matches!(node.node, NodeRef::Block(_))
-                && let Some((_, Some(source))) = node_source(index)
-                && let Some((story, _, last)) = story_items(scene, source)
-            {
+            let (NodeRef::Block(block), Some((_, Some(source)))) = (node.node, node_source(index))
+            else {
+                continue;
+            };
+            add_crops(scene, source, block, &mut crops);
+            if let Some((story, _, last)) = story_items(scene, source) {
                 let end = ends.entry(story).or_insert(0);
                 *end = last.max(*end);
             }
@@ -349,6 +355,7 @@ impl SourceLayout {
                 .unwrap_or(WORD_TAB),
             first_para,
             entries,
+            crops,
             running: stories.boxes(),
             stories,
         }
@@ -383,6 +390,11 @@ impl SourceLayout {
         }
     }
 
+    /// The part of the image with the attributes `attr` that Word shows.
+    pub(crate) fn crop(&self, attr: &Attr) -> RelativeRect {
+        self.crops.get(&address(attr)).copied().unwrap_or_default()
+    }
+
     #[inline(never)]
     pub(crate) fn label(&self, block: &Block) -> Option<&Label> {
         self.entries.get(&key(block))?.label.as_ref()
@@ -405,6 +417,49 @@ impl SourceLayout {
             .get(&key(block))
             .is_some_and(|entry| entry.break_before)
     }
+}
+
+/// The image of a picture and its crop.
+fn picture(content: &DrawingContent) -> Option<(&Text, RelativeRect)> {
+    match content {
+        DrawingContent::Picture { src } => Some((src, RelativeRect::default())),
+        DrawingContent::Shape { format } => match &format.fill {
+            Some(Fill::Image { image }) => Some((&image.src, image.crop)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Adds the crop of each image of `block`. The images and the pictures of
+/// the paragraphs of `source` that show one file have the same order.
+fn add_crops(
+    scene: &SceneDoc,
+    source: NodeIx,
+    block: &Block,
+    crops: &mut HashMap<usize, RelativeRect>,
+) {
+    let attach = scene.node(source).attach.iter();
+    let paras = attach.flat_map(|attach| scene.attach_paras(attach));
+    let mut pictures: HashMap<&Text, VecDeque<RelativeRect>> = HashMap::new();
+    for run in paras.flat_map(|para| &scene.para(para).runs) {
+        if let RunKind::Drawing { drawing } = &run.kind
+            && let Some((src, crop)) = picture(&scene.drawing(*drawing).content)
+        {
+            pictures.entry(src).or_default().push_back(crop);
+        }
+    }
+    if pictures.is_empty() {
+        return;
+    }
+    query_inlines(block, |inline| {
+        if let Inline::Image(image) = inline
+            && let Some(crop) = pictures.get_mut(&image.2.url).and_then(VecDeque::pop_front)
+            && crop != RelativeRect::default()
+        {
+            crops.insert(address(&image.0), crop);
+        }
+    });
 }
 
 /// The walk over the items of the scene in the order of the tree.

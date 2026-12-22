@@ -13,6 +13,9 @@ use weavon_scene::{
 
 use super::*;
 
+#[path = "word_page.rs"]
+mod word_page;
+
 fn table_check(pdf: &[u8]) -> (bool, String) {
     let report = check_pdf_compliance(pdf, ComplianceStandard::PdfUa1);
     let check = report
@@ -396,9 +399,13 @@ impl Word {
         self.b.end_section(section).unwrap();
     }
 
-    fn pdf(mut self, context: &mut Context) -> Vec<u8> {
+    fn pdf(self, context: &mut Context) -> Vec<u8> {
+        self.pdf_with(&[], context)
+    }
+
+    fn pdf_with(mut self, meta: &[(&str, MetaValue)], context: &mut Context) -> Vec<u8> {
         self.end_section();
-        let reader_doc = doc(&[], self.blocks);
+        let reader_doc = doc(meta, self.blocks);
         context.set_compat_mode(CompatMode::Native);
         context.scene = Some(Arc::new(self.b.finish(&reader_doc).scene));
         let pdf = write_embedded_pdf(&reader_doc, &EmbeddedPdfOptions::default(), context);

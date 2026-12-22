@@ -335,7 +335,7 @@ pub(super) fn payload_to_seg(payload: &BoxPayload, width: f64, ts: &Typeset) -> 
             prefer_cjk_font: *prefer_cjk_font,
         },
         BoxPayload::Image {
-            index,
+            image,
             height,
             alt,
             style,
@@ -350,7 +350,7 @@ pub(super) fn payload_to_seg(payload: &BoxPayload, width: f64, ts: &Typeset) -> 
             extra_advance: 0.0,
             expandable: false,
             boxed: Some(SegBox::Image(SegImage {
-                index: *index,
+                image: *image,
                 height: *height,
                 alt: alt.clone(),
                 align: *align,
@@ -435,7 +435,7 @@ pub(super) fn push_justified_payload(out: &mut Vec<(Seg, bool)>, payload: &BoxPa
             ));
         }
         BoxPayload::Image {
-            index,
+            image,
             height,
             alt,
             style,
@@ -452,7 +452,7 @@ pub(super) fn push_justified_payload(out: &mut Vec<(Seg, bool)>, payload: &BoxPa
                     extra_advance: 0.0,
                     expandable: false,
                     boxed: Some(SegBox::Image(SegImage {
-                        index: *index,
+                        image: *image,
                         height: *height,
                         alt: alt.clone(),
                         align: *align,

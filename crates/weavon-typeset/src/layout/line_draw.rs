@@ -421,7 +421,7 @@ impl<'d> Layout<'d, '_> {
                 let bottom = baseline + image.edges(size, lh).0;
                 let parent = link_elem.unwrap_or_else(|| self.tags.top());
                 let rect = [cursor, bottom, cursor + advance, bottom + image.height];
-                self.draw_image(image.index, rect, &image.alt, parent);
+                self.draw_image(image.image, rect, &image.alt, parent);
             }
             Some(SegBox::Math(piece)) => {
                 let parent = link_elem.unwrap_or_else(|| self.tags.top());

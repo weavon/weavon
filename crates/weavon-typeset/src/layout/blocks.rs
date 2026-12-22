@@ -466,7 +466,7 @@ impl<'d> Layout<'d, '_> {
         let style = self.style(self.s.font_size);
         let alt: String = source.trim().chars().take(1000).collect();
         let piece = ImagePiece {
-            index: graphic.index,
+            image: ImageView::full(graphic.index),
             width: graphic.natural.0,
             height: graphic.natural.1,
             alt: ImageAlt::Text(alt),

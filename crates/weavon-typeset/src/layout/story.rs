@@ -10,7 +10,7 @@ use super::*;
 use crate::display::Artifact;
 use crate::source::{
     Float, FloatContent, LineRule, PagePlace, Span, SpanStyle, Story, StoryBlock, StoryCell,
-    StoryPara, StoryTable, signed_points,
+    StoryImage, StoryPara, StoryTable, signed_points,
 };
 use crate::tags::DOCUMENT;
 
@@ -36,7 +36,7 @@ enum Shape {
         size: f64,
         align: Align,
     },
-    Image(usize),
+    Image(ImageView),
     Fill(Rgb),
     Edges([Option<Edge>; 4]),
 }
@@ -141,9 +141,9 @@ impl Layout<'_, '_> {
                     size,
                     align,
                 } => self.draw_line(&line, item.x, item.w, top, lh, size, align),
-                Shape::Image(index) => {
+                Shape::Image(image) => {
                     let rect = [item.x, bottom, item.x + item.w, top];
-                    self.draw_image(index, rect, &ImageAlt::Decorative, DOCUMENT);
+                    self.draw_image(image, rect, &ImageAlt::Decorative, DOCUMENT);
                 }
                 Shape::Fill(color) => {
                     let out = self.fg(Mark::Artifact);
@@ -250,10 +250,10 @@ impl Layout<'_, '_> {
             Span::PageNumber(style) => (unless_bates(page.number.as_str()), style),
             Span::PageCount(style) => (unless_bates(page.count.as_str()), style),
             Span::Picture(picture) => {
-                if let Some(index) = self.story_image(&picture.src)? {
+                if let Some(image) = self.story_image(&picture.image)? {
                     let style = self.style(self.s.font_size);
                     out.push(Piece::Image(ImagePiece {
-                        index,
+                        image,
                         width: picture.width,
                         height: picture.height,
                         alt: ImageAlt::Decorative,
@@ -294,9 +294,12 @@ impl Layout<'_, '_> {
         style
     }
 
-    fn story_image(&mut self, src: &str) -> Result<Option<usize>> {
-        let graphic = self.graphics.image(self.ctx, src, "")?;
-        Ok(graphic.map(|graphic| graphic.index))
+    fn story_image(&mut self, image: &StoryImage) -> Result<Option<ImageView>> {
+        let graphic = self.graphics.image(self.ctx, &image.src, "")?;
+        Ok(graphic.map(|graphic| ImageView {
+            index: graphic.index,
+            crop: image.crop,
+        }))
     }
 
     fn story_lines(&mut self, pieces: &[Piece], w: f64, size: f64, align: Align) -> Vec<Line> {
@@ -497,9 +500,9 @@ impl Layout<'_, '_> {
             on_page,
         };
         match &float.content {
-            FloatContent::Picture(src) => {
-                if let Some(index) = self.story_image(src)? {
-                    out.items.push(frame(Shape::Image(index)));
+            FloatContent::Picture(image) => {
+                if let Some(image) = self.story_image(image)? {
+                    out.items.push(frame(Shape::Image(image)));
                 }
             }
             FloatContent::TextBox {

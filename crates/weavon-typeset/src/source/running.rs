@@ -66,9 +66,16 @@ pub(crate) struct SpanStyle {
     pub(crate) baseline: Baseline,
 }
 
+/// A picture and its crop.
+#[derive(Debug)]
+pub(crate) struct StoryImage {
+    pub(crate) src: String,
+    pub(crate) crop: RelativeRect,
+}
+
 #[derive(Debug)]
 pub(crate) struct Picture {
-    pub(crate) src: String,
+    pub(crate) image: StoryImage,
     pub(crate) width: f64,
     pub(crate) height: f64,
 }
@@ -86,7 +93,7 @@ pub(crate) struct Float {
 
 #[derive(Debug)]
 pub(crate) enum FloatContent {
-    Picture(String),
+    Picture(StoryImage),
     TextBox {
         story: Story,
         pad: Pad,
@@ -420,16 +427,25 @@ fn drawing_of(scene: &SceneDoc, id: DrawingId, depth: usize) -> Option<Span> {
         DrawingPlacement::Floating { floating } => Some(floating.position),
         _ => None,
     };
-    let (position, content) = match &drawing.content {
-        DrawingContent::Picture { src } => {
-            let src = src.to_string();
+    let (position, content) = match (picture(&drawing.content), &drawing.content) {
+        (Some((src, crop)), _) => {
+            let image = StoryImage {
+                src: src.to_string(),
+                crop,
+            };
             let watermark = (height > MAX_LINE_PICTURE).then(page_centre);
             match position.or(watermark) {
-                None => return Some(Span::Picture(Picture { src, width, height })),
-                Some(position) => (position, FloatContent::Picture(src)),
+                None => {
+                    return Some(Span::Picture(Picture {
+                        image,
+                        width,
+                        height,
+                    }));
+                }
+                Some(position) => (position, FloatContent::Picture(image)),
             }
         }
-        DrawingContent::TextBox { format } => {
+        (None, DrawingContent::TextBox { format }) => {
             let text = scene.text_box_story(id).map(|id| scene.story(id).items());
             let content = FloatContent::TextBox {
                 story: story(scene, text.unwrap_or_default(), depth + 1),

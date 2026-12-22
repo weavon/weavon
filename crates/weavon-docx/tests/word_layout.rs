@@ -8,7 +8,7 @@ use weavon_archive::zip::ArchiveWriter;
 use weavon_ast::{Block, Inline, Pandoc};
 use weavon_core::{CompatMode, Context, Reader, ReaderOptions};
 use weavon_scene::{
-    Align, Attach, BreakKind, ColorRef, Content, DrawingContent, DrawingPlacement, FieldKind,
+    Align, Attach, BreakKind, ColorRef, Content, DrawingContent, DrawingPlacement, FieldKind, Fill,
     HAlign, HPos, HRef, Insets, Length, ParaFormat, ParaId, PtabAlign, RowHeight, RunFormat,
     RunKind, SceneDoc, SectionKind, SignedLength, Space, StoryId, TabAlign, TabLeader, TableId,
     VPos, VRef, WordSection,
@@ -421,6 +421,45 @@ fn a_header_keeps_its_tables_pictures_and_text_boxes() -> TestResult {
     Ok(())
 }
 
+/// The crop of a side is in thousandths of a percent, or a number with `%`. A
+/// crop that leaves nothing is not correct, so Word shows the full picture.
+#[test]
+fn a_picture_keeps_its_crop_in_the_body_and_in_a_header() -> TestResult {
+    let inline = |rid: &str, crop: &str| {
+        let fill = format!("<a:blip r:embed=\"{rid}\"/><a:srcRect {crop}/>");
+        let fill = picture(rid).replace(&format!("<a:blip r:embed=\"{rid}\"/>"), &fill);
+        format!("<w:r><w:drawing><wp:inline>{fill}</wp:inline></w:drawing></w:r>")
+    };
+    let mut docx = letterhead();
+    docx.pages[0].1 = format!("<w:p>{}</w:p>", inline("rId1", r#"b="25%""#));
+    let body = [
+        inline("rId3", ""),
+        inline("rId3", r#"l="10000" t="-5000" r="20000""#),
+        inline("rId3", r#"l="60000" r="40000""#),
+    ];
+    docx.body = format!("<w:p>{}</w:p>{}", body.concat(), docx.body);
+    let scene = docx.scene()?;
+    let crops: Vec<_> = scene
+        .drawing_ids()
+        .map(|id| {
+            let content = &scene.drawing(id).content;
+            assert_eq!(content.image_src(), Some(&"media/logo.png".into()));
+            let DrawingContent::Shape { format } = content else {
+                return None;
+            };
+            let Some(Fill::Image { image }) = &format.fill else {
+                return None;
+            };
+            let crop = image.crop;
+            Some([crop.left(), crop.top(), crop.right(), crop.bottom()].map(|side| side.get()))
+        })
+        .collect();
+    let body = [None, Some([10_000, -5_000, 20_000, 0]), None];
+    assert_eq!(crops[..3], body);
+    assert_eq!(crops[3..], [Some([0, 0, 0, 25_000])]);
+    Ok(())
+}
+
 /// The inner group starts at 100, 0 in the outer group and shows its content
 /// at half of its size.
 #[test]
@@ -741,7 +780,7 @@ fn a_paragraph_with_no_text_does_not_hide_the_format_of_the_others() -> TestResu
         .collect();
     assert_eq!(
         sources,
-        ["one", "", "\u{a0}", "two", "one", "", "\u{a0}", "two"]
+        [["one", "[media/logo.png]", "\u{a0}", "two"]; 2].concat()
     );
     Ok(())
 }

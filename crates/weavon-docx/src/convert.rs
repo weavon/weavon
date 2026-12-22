@@ -517,6 +517,9 @@ struct Converter<'a, 'b> {
     expanded_text_bytes_used: u64,
     max_expanded_text_bytes: u64,
     media_cache: HashMap<String, Option<Text>>,
+    /// The media name of each picture relationship of the body child in work.
+    /// Only the layout model needs it.
+    body_images: HashMap<String, Text>,
     raw_scratch: Vec<RawInline>,
     // Runs hold indices into these buffers. A nested paragraph uses only their tails.
     run_atoms: Vec<RunAtom>,
@@ -593,6 +596,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             expanded_text_bytes_used: 0,
             max_expanded_text_bytes,
             media_cache: HashMap::new(),
+            body_images: HashMap::new(),
             raw_scratch: Vec::new(),
             run_atoms: Vec::new(),
             run_text_buf: String::with_capacity(512),

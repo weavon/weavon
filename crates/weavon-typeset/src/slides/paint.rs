@@ -16,6 +16,7 @@ use super::stage::{Area, BLACK, Stage, WHITE, part, points};
 use crate::PdfResult as Result;
 use crate::display::{Cap, Join, PaintOp, Pen, Segment};
 use crate::font::Rgb;
+use crate::graphics::uncropped;
 use crate::text::cat2;
 
 const MAX_TILES: f64 = 2500.0;
@@ -234,15 +235,8 @@ fn image_box(image: &ImageFill, w: f64, h: f64) -> (f64, f64, f64, f64) {
         w *= 1.0 - part(area.left()) - part(area.right());
         h *= 1.0 - part(area.top()) - part(area.bottom());
     }
-    let crop = &image.crop;
-    let full_w = w / (1.0 - part(crop.left()) - part(crop.right()));
-    let full_h = h / (1.0 - part(crop.top()) - part(crop.bottom()));
-    (
-        x - part(crop.left()) * full_w,
-        y - part(crop.top()) * full_h,
-        full_w,
-        full_h,
-    )
+    let (dx, dy, full_w, full_h) = uncropped(&image.crop, w, h);
+    (x + dx, y + dy, full_w, full_h)
 }
 
 fn image_area(stage: &mut Stage, area: Area, image: &ImageFill) -> Result<()> {

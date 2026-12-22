@@ -480,7 +480,7 @@ impl CjkItemStream<'_> {
             width: w,
             expandable_width: 0.0,
             payload: BoxPayload::Image {
-                index: image.index,
+                image: image.image,
                 height: h,
                 alt: image.alt.clone(),
                 style: image.style,

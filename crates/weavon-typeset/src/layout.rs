@@ -50,7 +50,7 @@ use super::css::{
 };
 use super::display::{Canvas, DisplayList, DrawOp};
 use super::font::{FamilyId, Font, Fonts, Rgb};
-use super::graphics::{Graphics, fit, requested_size};
+use super::graphics::{Graphics, ImageView, fit, requested_size};
 use super::html::{CellRole, HtmlTables};
 use super::hyphen::{self, HyphenLang, Hyphens};
 use super::inline_html::{self, Event, Tag};

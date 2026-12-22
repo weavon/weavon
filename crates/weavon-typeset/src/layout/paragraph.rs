@@ -274,7 +274,7 @@ impl<'d> Layout<'d, '_> {
                     Some(SegBox::Image(im)) => {
                         join_prev_word = false;
                         out.push(Piece::Image(ImagePiece {
-                            index: im.index,
+                            image: im.image,
                             width: seg.width,
                             height: im.height,
                             alt: im.alt.clone(),

@@ -1,4 +1,7 @@
 use super::*;
+use crate::display::Saved;
+use crate::graphics::uncropped;
+use weavon_scene::RelativeRect;
 
 /// Returns the alt text of an image, or its title when the alt text is
 /// empty.
@@ -86,13 +89,13 @@ impl<'d> Layout<'d, '_> {
         self.math_alphabet_fallback = self.math_alphabet_fallback.or(fallback);
     }
 
-    /// Draws image `index` in the rectangle `[x1, y1, x2, y2]` as a
+    /// Draws `image` in the rectangle `[x1, y1, x2, y2]` as a
     /// `/Figure` element with alt text, as a child of `parent`. A
     /// decorative image, or an image inside artifact content such as a
     /// repeated table header, is artifact content and makes no element.
     pub(super) fn draw_image(
         &mut self,
-        index: usize,
+        image: ImageView,
         rect: [f64; 4],
         alt: &ImageAlt,
         parent: usize,
@@ -115,8 +118,19 @@ impl<'d> Layout<'d, '_> {
         } else {
             Mark::Artifact
         };
-        let rect = [x1, y1, x2 - x1, y2 - y1].into();
-        self.fg(mark).push(DrawOp::Image { index, rect });
+        let ImageView { index, crop } = image;
+        let (w, h) = (x2 - x1, y2 - y1);
+        let out = self.fg(mark);
+        if crop == RelativeRect::default() {
+            let rect = [x1, y1, w, h].into();
+            out.push(DrawOp::Image { index, rect });
+            return;
+        }
+        let (dx, dy, full_w, full_h) = uncropped(&crop, w, h);
+        let rect = [x1 + dx, y2 - dy - full_h, full_w, full_h].into();
+        out.push(DrawOp::Save(Saved::Clip([x1, y1, w, h].into())));
+        out.push(DrawOp::Image { index, rect });
+        out.push(DrawOp::Restore);
     }
 
     /// Places an image on its own line, centered, at most `w` wide. The
@@ -161,7 +175,7 @@ impl<'d> Layout<'d, '_> {
         let link_elem = link.and_then(|link| self.link_elem(link));
         let parent = link_elem.unwrap_or_else(|| self.tags.top());
         self.draw_image(
-            piece.index,
+            piece.image,
             [left, bottom, left + iw, self.y],
             &piece.alt,
             parent,

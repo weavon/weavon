@@ -281,7 +281,7 @@ pub(crate) enum ImageAlt {
 
 /// An image in a text flow, at the size that its attributes ask for.
 pub(crate) struct ImagePiece {
-    pub(crate) index: usize,
+    pub(crate) image: ImageView,
     pub(crate) width: f64,
     pub(crate) height: f64,
     pub(crate) alt: ImageAlt,
@@ -361,10 +361,10 @@ pub(super) struct Formula {
     pub(super) display: bool,
 }
 
-/// An image in a line: its index, its height and its alt text.
+/// An image in a line: its view, its height and its alt text.
 #[derive(Clone)]
 pub(crate) struct SegImage {
-    pub(crate) index: usize,
+    pub(crate) image: ImageView,
     pub(crate) height: f64,
     pub(crate) alt: ImageAlt,
     pub(crate) align: Option<VerticalAlign>,

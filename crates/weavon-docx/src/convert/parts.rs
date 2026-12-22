@@ -842,9 +842,14 @@ impl<'a, 'b> Converter<'a, 'b> {
         let Some(resolved) = resolve_target(part_path, rel.target) else {
             return Ok(None);
         };
-        Ok(self
-            .load_media(resolved)?
-            .map(|key| Inline::image(Attr::new("", vec![], kvs), alt, Target::new(key, title))))
+        let Some(key) = self.load_media(resolved)? else {
+            return Ok(None);
+        };
+        if matches!(scope.rels, PartRels::Loaded(_)) && self.context.capture_scene() {
+            self.body_images.insert(rid.to_owned(), key.clone());
+        }
+        let target = Target::new(key, title);
+        Ok(Some(Inline::image(Attr::new("", vec![], kvs), alt, target)))
     }
 
     /// Returns the name of `part` in the media bag. `None` means that the package
@@ -942,47 +947,58 @@ pub(super) fn choose_alternate_content<'a>(el: ElemRef<'a>, ns: &DocxNs) -> Opti
         .or_else(|| el.elements().find(|&c| ns.is_mc(c, "Fallback")))
 }
 
-pub(super) fn find_blip_rids<'a>(el: ElemRef<'a>, ns: &DocxNs) -> [Option<&'a str>; 2] {
-    let mut stack = vec![el];
-    while let Some(cur) = stack.pop() {
-        if ns.is_a(cur, "blip") {
-            let svg = cur
-                .elements()
-                .filter(|&c| ns.is_a(c, "extLst"))
-                .flat_map(ElemRef::elements)
-                .filter(|&c| ns.is_a(c, "ext"))
-                .flat_map(ElemRef::elements)
-                .find_map(|c| {
-                    (c.ns_id() == SVG_NS_ID && c.local_is("svgBlip"))
-                        .then(|| ns.r_attr(c, "embed"))
-                        .flatten()
-                });
-            let fallback = ns.r_attr(cur, "embed").or_else(|| ns.r_attr(cur, "link"));
-            if svg.is_some() || fallback.is_some() {
-                return [svg, fallback];
-            }
+/// What `read` gives for the first element of `root` in document order. The
+/// search does not go into an element that `skips` names.
+pub(super) fn find_in<'a, T>(
+    root: ElemRef<'a>,
+    skips: impl Fn(ElemRef<'a>) -> bool,
+    read: impl Fn(ElemRef<'a>) -> Option<T>,
+) -> Option<T> {
+    let mut stack = vec![root];
+    while let Some(el) = stack.pop() {
+        let found = read(el);
+        if found.is_some() {
+            return found;
         }
-        let start = stack.len();
-        stack.extend(cur.elements().filter(|&c| !ns.is_wps(c, "txbx")));
-        stack.at_mut(start..).reverse();
+        if !skips(el) {
+            let start = stack.len();
+            stack.extend(el.elements());
+            stack.at_mut(start..).reverse();
+        }
     }
-    [None, None]
+    None
+}
+
+pub(super) fn find_blip_rids<'a>(el: ElemRef<'a>, ns: &DocxNs) -> [Option<&'a str>; 2] {
+    let rids = |blip: ElemRef<'a>| {
+        let svg = blip
+            .elements()
+            .filter(|&c| ns.is_a(c, "extLst"))
+            .flat_map(ElemRef::elements)
+            .filter(|&c| ns.is_a(c, "ext"))
+            .flat_map(ElemRef::elements)
+            .find_map(|c| {
+                (c.ns_id() == SVG_NS_ID && c.local_is("svgBlip"))
+                    .then(|| ns.r_attr(c, "embed"))
+                    .flatten()
+            });
+        let fallback = ns.r_attr(blip, "embed").or_else(|| ns.r_attr(blip, "link"));
+        (svg.is_some() || fallback.is_some()).then_some([svg, fallback])
+    };
+    find_in(
+        el,
+        |el| ns.is_wps(el, "txbx"),
+        |el| ns.is_a(el, "blip").then(|| rids(el)).flatten(),
+    )
+    .unwrap_or_default()
 }
 
 pub(super) fn find_txbx_content<'a>(el: ElemRef<'a>, ns: &DocxNs) -> Option<ElemRef<'a>> {
-    let mut stack = vec![el];
-    while let Some(cur) = stack.pop() {
-        if ns.is_w(cur, "txbxContent") {
-            return Some(cur);
-        }
-        if ns.is_pic(cur, "pic") {
-            continue;
-        }
-        let start = stack.len();
-        stack.extend(cur.elements());
-        stack.at_mut(start..).reverse();
-    }
-    None
+    find_in(
+        el,
+        |el| ns.is_pic(el, "pic"),
+        |el| ns.is_w(el, "txbxContent").then_some(el),
+    )
 }
 
 fn emu_to_inches(emu: f64) -> Text {

@@ -6,6 +6,7 @@
 
 use weavon_ast::Attr;
 use weavon_core::Context;
+use weavon_scene::RelativeRect;
 
 use crate::PdfResult as Result;
 
@@ -25,6 +26,30 @@ pub struct Graphic {
     /// The baseline in points above the bottom edge at the natural size.
     /// `None` when the graphic does not state one.
     pub baseline: Option<f64>,
+}
+
+/// A graphic and the part of it that the page shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ImageView {
+    pub(crate) index: usize,
+    pub(crate) crop: RelativeRect,
+}
+
+impl ImageView {
+    pub(crate) fn full(index: usize) -> Self {
+        let crop = RelativeRect::default();
+        Self { index, crop }
+    }
+}
+
+/// The box of the full image whose part inside `crop` fills a box of `w` x
+/// `h`. It is the left, the top, the width and the height, from the top left
+/// corner of that box.
+pub(crate) fn uncropped(crop: &RelativeRect, w: f64, h: f64) -> (f64, f64, f64, f64) {
+    let [left, top, right, bottom] = [crop.left(), crop.top(), crop.right(), crop.bottom()]
+        .map(|side| f64::from(side.get()) / 100_000.0);
+    let (full_w, full_h) = (w / (1.0 - left - right), h / (1.0 - top - bottom));
+    (-left * full_w, -top * full_h, full_w, full_h)
 }
 
 /// The source of the graphics of one document.

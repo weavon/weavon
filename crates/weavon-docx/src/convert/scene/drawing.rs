@@ -1,11 +1,13 @@
+use weavon_ast::Text;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_scene::{
-    DrawingPlacement, Extent, Floating, HAlign, HPos, HRef, Length, Position, SignedLength, VAlign,
-    VPos, VRef, Wrap, ZOrder,
+    DrawingContent, DrawingPlacement, Extent, Fill, Floating, HAlign, HPos, HRef, ImageFill,
+    Length, PctThousandths, Position, RelativeRect, ShapeFormat, SignedLength, VAlign, VPos, VRef,
+    Wrap, ZOrder,
 };
 
 use super::props::{length, truthy, twips};
-use crate::convert::parts::{find_blip_rids, find_txbx_content};
+use crate::convert::parts::{find_blip_rids, find_in, find_txbx_content};
 use crate::ns::DocxNs;
 use crate::xml::ElemRef;
 
@@ -59,6 +61,54 @@ impl Frame {
             extent: Extent::new(side("width"), side("height")),
         }
     }
+}
+
+/// The relationships of the first picture in `container`, in the order in
+/// which a reader tries them.
+pub(super) fn picture_rids<'a>(ns: &DocxNs, container: ElemRef<'a>) -> [Option<&'a str>; 2] {
+    let vml = find_in(
+        container,
+        |el| ns.is_w(el, "txbxContent"),
+        |el| ns.is_v(el, "imagedata").then(|| ns.r_attr(el, "id")),
+    );
+    vml.map_or_else(|| find_blip_rids(container, ns), |rid| [rid, None])
+}
+
+/// The first picture in `shape`, whose image is `src`. A picture that Word
+/// crops (`a:srcRect`) is a shape with an image as its fill.
+pub(super) fn picture(ns: &DocxNs, shape: ElemRef<'_>, src: Text) -> DrawingContent {
+    let crop = find_in(
+        shape,
+        |el| ns.is_wps(el, "txbx"),
+        |el| el.local_is("blipFill").then(|| crop(ns, el)),
+    );
+    let crop = crop.unwrap_or_default();
+    if crop == RelativeRect::default() {
+        return DrawingContent::Picture { src };
+    }
+    let mut image = ImageFill::new(src);
+    image.crop = crop;
+    let mut format = ShapeFormat::default();
+    format.fill = Some(Fill::Image { image });
+    DrawingContent::Shape { format }
+}
+
+fn crop(ns: &DocxNs, fill: ElemRef<'_>) -> RelativeRect {
+    let rect = fill.elements().find(|c| ns.is_a(*c, "srcRect"));
+    let [left, top, right, bottom] = ["l", "t", "r", "b"].map(|side| {
+        let side = rect.and_then(|rect| rect.attr_unqualified(side));
+        side.and_then(thousandths).unwrap_or_default()
+    });
+    RelativeRect::new(left, top, right, bottom).unwrap_or_default()
+}
+
+/// Reads `a:ST_Percentage`, thousandths of a percent or a number with `%`.
+fn thousandths(value: &str) -> Option<PctThousandths> {
+    let value = value.trim();
+    let percent = value.strip_suffix('%');
+    let number: f64 = percent.unwrap_or(value).parse().ok()?;
+    let factor = if percent.is_some() { 1000.0 } else { 1.0 };
+    Some(PctThousandths::new((number * factor).round() as i32))
 }
 
 /// A picture or a text box, with its offset in the outermost group.

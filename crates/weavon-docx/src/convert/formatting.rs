@@ -1011,6 +1011,7 @@ mod tests {
             expanded_text_bytes_used: 0,
             max_expanded_text_bytes: u64::MAX,
             media_cache: HashMap::new(),
+            body_images: HashMap::new(),
             raw_scratch: Vec::new(),
             run_atoms: Vec::new(),
             run_text_buf: String::new(),

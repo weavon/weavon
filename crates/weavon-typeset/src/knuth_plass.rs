@@ -16,7 +16,7 @@ use weavon_font::{LineBreakStrictness, WordBreak};
 use super::cjk::{
     self, BoundarySide, CjkClass, CjkGlueKind, PunctMetrics, TextAutospace, TextSpacingTrim,
 };
-use super::graphics::fit;
+use super::graphics::{ImageView, fit};
 use super::hyphen::{self, HyphenLang, Hyphens};
 use super::layout::{
     Align, Checkbox, Line, Piece, RubyPiece, Seg, SegBox, SegImage, StyleId, Typeset,
@@ -147,7 +147,7 @@ enum BoxPayload {
         prefer_cjk_font: bool,
     },
     Image {
-        index: usize,
+        image: ImageView,
         height: f64,
         alt: super::layout::ImageAlt,
         style: StyleId,

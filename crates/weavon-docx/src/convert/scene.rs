@@ -14,13 +14,13 @@ use weavon_scene::{
     TableId, TextBoxFormat, TrackChanges as SourceChanges,
 };
 
-use self::drawing::{Frame, group_parts};
+use self::drawing::{Frame, group_parts, picture, picture_rids};
 use self::list::Lists;
 
 use self::props::{
     HeaderKind, ParaProps, RunProps, SectionProps, StyleTable, ThemeFonts, on, tab_leader, twips,
 };
-use super::parts::{RelsIndex, find_blip_rids, find_txbx_content};
+use super::parts::{RelsIndex, find_txbx_content};
 use super::tables::collect_table_children;
 use super::*;
 use crate::symbol::SymbolDecoder;
@@ -74,9 +74,11 @@ pub(super) struct SceneFill {
     /// The properties below the paragraph style. They are the document
     /// defaults, with the properties of the table style in a table cell.
     base: (ParaProps, RunProps),
-    /// The media name of each picture relationship of the header or footer
-    /// in work. `None` in the body, where the document tree has the pictures.
-    images: Option<HashMap<String, Text>>,
+    /// The media name of each picture relationship of the body child, the
+    /// header or the footer in work.
+    images: HashMap<String, Text>,
+    /// The body is in work. The document tree has its text boxes.
+    in_body: bool,
     depth: usize,
     failed: bool,
 }
@@ -127,7 +129,8 @@ impl SceneFill {
             pending_story_parts: Vec::new(),
             part_stories: HashMap::new(),
             base,
-            images: None,
+            images: HashMap::new(),
+            in_body: true,
             depth: 0,
             failed: false,
         };
@@ -138,15 +141,18 @@ impl SceneFill {
         fill
     }
 
-    /// Reads the body child `child`, which gave the reader the items `added`.
+    /// Reads the body child `child`, which gave the reader the items `added`
+    /// and the pictures `images`.
     pub(super) fn body_child(
         &mut self,
         ns: &DocxNs,
         child: ElemRef<'_>,
         added: &[BodyItem],
+        images: HashMap<String, Text>,
         rels: &RelsIndex,
         rels_part: &str,
     ) {
+        self.images = images;
         let start = self.items.len();
         if !self.failed {
             if ns.is_w(child, "sectPr") {
@@ -345,6 +351,7 @@ impl SceneFill {
     }
 
     pub(super) fn fill_parts(&mut self, conv: &mut Converter<'_, '_>, limits: &XmlBudget) {
+        self.in_body = false;
         for (path, story) in std::mem::take(&mut self.pending_story_parts) {
             if self.failed {
                 return;
@@ -355,7 +362,7 @@ impl SceneFill {
             };
             let ns = DocxNs::from_doc(&doc);
             let images = conv.part_images(&ns, doc.root(), &path, limits);
-            self.images = Some(images.unwrap_or_default());
+            self.images = images.unwrap_or_default();
             self.story_items(&ns, doc.root(), story, &mut Vec::new());
         }
     }
@@ -637,12 +644,9 @@ impl SceneFill {
     }
 
     /// Adds the pictures and the text boxes of a header or a footer. In the body,
-    /// it only records that the paragraph has a drawing.
+    /// it adds one picture for each picture of the document tree.
     fn drawings(&mut self, ns: &DocxNs, el: ElemRef<'_>, format: RunFormatId, out: &mut ParaRuns) {
         out.has_drawing = true;
-        if self.images.is_none() {
-            return;
-        }
         let frames: Vec<_> = if ns.is_w(el, "drawing") {
             el.elements()
                 .filter_map(|c| Some((c, Frame::of_drawing(ns, c)?)))
@@ -651,7 +655,11 @@ impl SceneFill {
             vec![(el, Frame::of_vml(ns, el))]
         };
         for (container, frame) in frames {
-            let parts = group_parts(ns, container);
+            let parts = if self.in_body {
+                Vec::new()
+            } else {
+                group_parts(ns, container)
+            };
             if parts.is_empty() {
                 self.shape(ns, container, frame, format, out);
                 continue;
@@ -679,12 +687,12 @@ impl SceneFill {
         format: RunFormatId,
         out: &mut ParaRuns,
     ) {
-        let picture = self.images.as_ref().and_then(|images| {
-            let mut rids = picture_rids(ns, shape).into_iter().flatten();
-            rids.find_map(|rid| images.get(rid)).cloned()
-        });
-        if let Some(src) = picture {
-            self.drawing(frame.clone(), DrawingContent::Picture { src }, format, out);
+        let mut rids = picture_rids(ns, shape).into_iter().flatten();
+        if let Some(src) = rids.find_map(|rid| self.images.get(rid)).cloned() {
+            self.drawing(frame.clone(), picture(ns, shape, src), format, out);
+        }
+        if self.in_body {
+            return;
         }
         if let Some(text) = find_txbx_content(shape, ns) {
             let content = DrawingContent::TextBox {
@@ -861,21 +869,6 @@ fn shown_children<'a>(ns: &DocxNs, parent: ElemRef<'a>) -> impl Iterator<Item = 
                 .chain(shown.into_iter().flat_map(ElemRef::elements))
         })
         .filter(|c| ns.in_w(*c))
-}
-
-/// The relationships of the first picture in `container`, in the order in
-/// which a reader tries them.
-fn picture_rids<'a>(ns: &DocxNs, container: ElemRef<'a>) -> [Option<&'a str>; 2] {
-    let mut stack = vec![container];
-    while let Some(el) = stack.pop() {
-        if ns.is_v(el, "imagedata") {
-            return [ns.r_attr(el, "id"), None];
-        }
-        let start = stack.len();
-        stack.extend(el.elements().filter(|c| !ns.is_w(*c, "txbxContent")));
-        stack.at_mut(start..).reverse();
-    }
-    find_blip_rids(container, ns)
 }
 
 fn positional_tab(ns: &DocxNs, ptab: ElemRef<'_>) -> RunKind {
