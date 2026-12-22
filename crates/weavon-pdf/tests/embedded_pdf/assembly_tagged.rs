@@ -1,0 +1,243 @@
+//! The structure tags of prepended and appended PDF files.
+
+use super::*;
+use weavon_pdf::{
+    ComplianceStandard, check_pdf_compliance, write_embedded_pdf_from_writer_options_with_assembly,
+};
+
+const UNTAGGED: &str = "W_PDF_ASSEMBLY_UNTAGGED";
+
+/// A file with a heading, a list and a link, so it has page content and an
+/// annotation in its structure tree.
+fn part(name: &str) -> Pandoc {
+    doc(
+        &[("title", meta_text(&format!("{name} title")))],
+        vec![
+            header(1, "start", &format!("{name} heading")),
+            Block::BulletList(vec![vec![para(&format!("{name} item"))]]),
+            Block::Para(vec![link("https://example.org/", &format!("{name} link"))]),
+        ],
+    )
+}
+
+fn untagged_pdf() -> Vec<u8> {
+    let mut pdf = b"%PDF-1.7\n".to_vec();
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R >>",
+        "<< /Length 21 >>\nstream\n0 g 10 10 50 50 re f \nendstream",
+    ];
+    let mut offsets = Vec::new();
+    for (index, object) in objects.iter().enumerate() {
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(format!("{} 0 obj\n{object}\nendobj\n", index + 1).as_bytes());
+    }
+    let xref = pdf.len();
+    pdf.extend_from_slice(b"xref\n0 5\n0000000000 65535 f \n");
+    for offset in offsets {
+        pdf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(
+        format!("trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes(),
+    );
+    pdf
+}
+
+fn assembled(
+    variables: &[(&str, &str)],
+    prepend: Vec<Vec<u8>>,
+    append: Vec<Vec<u8>>,
+    context: &mut Context,
+) -> weavon_core::Result<Vec<u8>> {
+    let mut options = WriterOptions::default();
+    for (name, value) in variables {
+        options.variables.insert(*name, *value);
+    }
+    write_embedded_pdf_from_writer_options_with_assembly(
+        &part("Body"),
+        &options,
+        prepend,
+        append,
+        context,
+    )
+}
+
+fn assert_passes(pdf: &[u8], standard: ComplianceStandard) {
+    let report = check_pdf_compliance(pdf, standard);
+    assert!(report.passed, "{}", report.format_human());
+}
+
+/// The text of each block in the order of the structure tree.
+fn reading_order(pdf: &[u8]) -> Vec<String> {
+    fn blocks(list: &[Block], out: &mut Vec<String>) {
+        for block in list {
+            match block {
+                Block::Header(header) => out.push(format!("H{} {}", header.0, text_of(&header.2))),
+                Block::Para(inlines) | Block::Plain(inlines) => out.push(text_of(inlines)),
+                Block::BulletList(items) => items.iter().for_each(|item| blocks(item, out)),
+                Block::Div(div) => blocks(&div.1, out),
+                other => panic!("unexpected block {other:?}"),
+            }
+        }
+    }
+    fn text_of(inlines: &[Inline]) -> String {
+        weavon_core::shared::stringify(inlines).to_string()
+    }
+    let read = weavon_pdf::read_pdf(
+        pdf,
+        &weavon_core::ReaderOptions::default(),
+        &mut Context::pure(),
+    )
+    .unwrap();
+    let mut out = Vec::new();
+    blocks(&read.blocks, &mut out);
+    out
+}
+
+fn order_of(names: &[&str]) -> Vec<String> {
+    names
+        .iter()
+        .flat_map(|name| {
+            [
+                format!("H1 {name} heading"),
+                format!("{name} item"),
+                format!("{name} link"),
+            ]
+        })
+        .collect()
+}
+
+#[test]
+fn assembly_tagged_files_keep_pdfua1_and_the_reading_order() {
+    let mut context = Context::pure();
+    let pdf = assembled(
+        &[("pdf-standard", "pdfa-2u,pdfua-1")],
+        vec![render(&part("Cover")), render(&part("Preface"))],
+        vec![render(&part("Annex")), render(&part("Index"))],
+        &mut context,
+    )
+    .unwrap();
+
+    assert_passes(&pdf, ComplianceStandard::All);
+    assert!(!codes(&context).iter().any(|code| code == UNTAGGED));
+    let order: Vec<String> = reading_order(&pdf)
+        .into_iter()
+        .filter(|text| text != "Body title")
+        .collect();
+    assert_eq!(
+        order,
+        order_of(&["Cover", "Preface", "Body", "Annex", "Index"])
+    );
+}
+
+#[test]
+fn assembly_tagged_files_keep_both_default_claims_below_a_stamp() {
+    let mut context = Context::pure();
+    let pdf = assembled(
+        &[("pdf-watermark", "DRAFT"), ("pdf-bates", "CASE-0001")],
+        vec![render(&part("Cover"))],
+        vec![render(&part("Annex"))],
+        &mut context,
+    )
+    .unwrap();
+
+    assert_passes(&pdf, ComplianceStandard::All);
+    assert!(!codes(&context).iter().any(|code| code == UNTAGGED));
+    let pages = weavon_pdf::extract_pdf_audit_surface(&pdf)
+        .unwrap()
+        .page_texts;
+    for (page, name) in ["Cover", "Body", "Annex"].into_iter().enumerate() {
+        let text = &pages[page].1;
+        assert!(text.contains(&format!("{name} item")), "{text}");
+        assert!(text.contains(&format!("CASE-000{}", page + 1)), "{text}");
+    }
+}
+
+#[test]
+fn assembly_tagged_output_can_be_part_of_another_assembly() {
+    let stamped = assembled(
+        &[("pdf-watermark", "DRAFT")],
+        vec![render(&part("Cover"))],
+        Vec::new(),
+        &mut Context::pure(),
+    )
+    .unwrap();
+
+    for variables in [&[][..], &[("pdf-bates", "CASE-0001")]] {
+        let pdf = assembled(
+            variables,
+            vec![stamped.clone()],
+            Vec::new(),
+            &mut Context::pure(),
+        )
+        .unwrap();
+        assert_passes(&pdf, ComplianceStandard::All);
+        let order = reading_order(&pdf);
+        let covers = order.iter().filter(|text| *text == "Cover item").count();
+        let bodies = order.iter().filter(|text| *text == "Body item").count();
+        assert_eq!((covers, bodies), (1, 2), "{order:?}");
+    }
+}
+
+#[test]
+fn assembly_tagged_claims_need_a_claim_of_each_file() {
+    let files = || vec![render(&part("Cover")), untagged_pdf()];
+    let mut context = Context::pure();
+    let pdf = assembled(
+        &[("pdf-standard", "none")],
+        files(),
+        Vec::new(),
+        &mut context,
+    )
+    .unwrap();
+    assert!(!check_pdf_compliance(&pdf, ComplianceStandard::PdfUa1).passed);
+
+    let mut context = Context::pure();
+    let pdf = assembled(&[], files(), Vec::new(), &mut context).unwrap();
+    assert!(!check_pdf_compliance(&pdf, ComplianceStandard::PdfUa1).passed);
+    let warnings: Vec<&str> = context
+        .diagnostics()
+        .iter()
+        .filter(|diagnostic| diagnostic.code == UNTAGGED)
+        .map(|diagnostic| diagnostic.message.as_str())
+        .collect();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("prepended PDF #2"), "{warnings:?}");
+
+    let error = assembled(
+        &[("pdf-standard", "pdfua-1")],
+        files(),
+        Vec::new(),
+        &mut Context::pure(),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("PDF/UA-1"), "{error}");
+    assert!(error.contains("prepended PDF #2"), "{error}");
+}
+
+#[test]
+fn an_archive_standard_keeps_the_pdfua1_claim_of_a_document_that_passes() {
+    for (name, archive) in [
+        ("pdfa-2b", ComplianceStandard::PdfA2b),
+        ("pdfa-2u", ComplianceStandard::PdfA2u),
+    ] {
+        let mut options = WriterOptions::default();
+        options.variables.insert("pdf-standard", name);
+        let write = |document: &Pandoc, context: &mut Context| {
+            write_embedded_pdf_from_writer_options(document, &options, context).unwrap()
+        };
+
+        let pdf = write(&part("Body"), &mut Context::pure());
+        assert_passes(&pdf, archive);
+        assert_passes(&pdf, ComplianceStandard::PdfUa1);
+
+        let skips = doc(&[], vec![header(1, "a", "One"), header(3, "b", "Three")]);
+        let mut context = Context::pure();
+        let pdf = write(&skips, &mut context);
+        assert_passes(&pdf, archive);
+        assert!(!check_pdf_compliance(&pdf, ComplianceStandard::PdfUa1).passed);
+        assert_eq!(codes(&context), Vec::<String>::new());
+    }
+}

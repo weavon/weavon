@@ -915,6 +915,39 @@ mod tests {
     }
 
     #[test]
+    fn the_marked_content_check_reads_the_forms_that_a_page_draws() {
+        for (content, tagged) in [
+            ("/P << /MCID 0 >> BDC 0 0 9 9 re f EMC", true),
+            ("/Artifact BMC 0 0 9 9 re f EMC /Fm1 Do", true),
+            ("0 0 9 9 re f", false),
+            ("/P << /MCID 0 >> BDC 0 0 9 9 re f", false),
+        ] {
+            let form = format!(
+                "<< /Type /XObject /Subtype /Form /BBox [0 0 9 9] /Resources << /XObject << /Fm1 5 0 R >> >> /Length {} >>\nstream\n{content}\nendstream",
+                content.len()
+            );
+            let pdf = build_minimal_pdf(
+                &[
+                    "<< /Type /Catalog /Pages 2 0 R >>",
+                    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /XObject << /Fm1 5 0 R >> >> /Contents 4 0 R >>",
+                    "<< /Length 7 >>\nstream\n/Fm1 Do\nendstream",
+                    &form,
+                ],
+                "",
+                true,
+            );
+            let report = check_pdf_compliance(&pdf, ComplianceStandard::PdfUa1);
+            let marks = report
+                .checks
+                .iter()
+                .find(|check| check.id == "pdfua.balanced_marked_content")
+                .unwrap();
+            assert_eq!(marks.passed, tagged, "{content}: {}", marks.message);
+        }
+    }
+
+    #[test]
     fn stamped_pdf_stays_pdfa_2u_and_pdfua_1_compliant() {
         let doc = sample_doc();
         let mut ctx = Context::pure();
