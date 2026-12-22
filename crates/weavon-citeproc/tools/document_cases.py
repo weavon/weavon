@@ -161,6 +161,8 @@ DOCS = [
     ("ad-suppress", "ad", "---\nsuppress-bibliography: true\n---\nA [@z; @missing].\n"),
     ("ad-inline", "ad", "---\nreferences:\n- id: m1\n  type: book\n  title: Inline *ref*\n  author:\n  - family: Moe\n    given: Al\n  issued:\n    date-parts:\n    - [2005]\n- id: s1\n  type: book\n  title: Overridden\n  author:\n  - family: Smith\n    given: John\n---\nA [@m1; @s1].\n"),
     ("ad-locators", "ad", "A [@z, p. 33; @o, pp. 33-35 and *passim*; @a, chap. 2]. B [@z, 33, with notes]. C [@z, iv]. D [@z, {ii, A, D-Z}, rest]. E [@z, {}, 99 years]. F [@z, § 4]. G @z [foo]. H @z [(foo)]. I [see @z].\n"),
+    ("ad-prefix-abbreviation", "ad", "See No. [@z] and [No. @z, No. 3].\n"),
+    ("ad-author-in-text-group", "ad", "A @a [p. 33; @o]. B @a [p. 33; @o, chap. 2; see also @z]. C @a [@o]. D @a [see \"x; y\"; @o].\n"),
     ("ad-abbrev", "ad", "---\ncitation-abbreviations: ab.json\n---\nA [@z].\n"),
     ("num", "num", "A [@z; @o; @a]. B [@a; @s1; @s2; @s3; @d4].\n"),
     ("num-link", "num", "---\nlink-citations: true\nreference-section-title: Refs\n---\nA [@z; @o; @a].\n"),
