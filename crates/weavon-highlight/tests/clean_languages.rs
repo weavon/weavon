@@ -53,8 +53,12 @@ mod unit_e;
 mod unit_fg_1;
 #[path = "clean_languages/unit_fg_2.rs"]
 mod unit_fg_2;
+#[path = "clean_languages/unit_html.rs"]
+mod unit_html;
 #[path = "clean_languages/unit_lua.rs"]
 mod unit_lua;
+#[path = "clean_languages/unit_markdown.rs"]
+mod unit_markdown;
 #[path = "clean_languages/unit_python.rs"]
 mod unit_python;
 #[path = "clean_languages/unit_yaml_1.rs"]
@@ -280,6 +284,8 @@ fn the_corpus_languages_give_the_exact_tokens_of_the_oracle() {
             unit_c_family_2::CASES,
             unit_c_family_3::CASES,
             unit_css::CASES,
+            unit_html::CASES,
+            unit_markdown::CASES,
             unit_python::CASES,
         ],
         Comparison::Exact,

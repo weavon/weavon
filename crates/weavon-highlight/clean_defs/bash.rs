@@ -58,6 +58,14 @@ const IN_BACKTICKS: Names = Names {
     backtick: true,
 };
 
+/// A statement after which a Markdown fence stays open: a function
+/// definition, or a test with more text on its line.
+pub(super) const KEEPS_FENCE: &str = concat!(
+    r"\s*(?:(?:if|then|elif|else|while|until|do|!)\s)*(?:function",
+    keyword_end!(),
+    r#"|[^\s;|&<>()`"'$\\#=]+\(\)|\[\[?\s(?!(?:[^\s]|\s(?!\]))*\s\]\]?\s*$))"#
+);
+
 #[cold]
 pub(crate) fn syntax() -> Syntax {
     let lang = Lang::new(super::BASH)

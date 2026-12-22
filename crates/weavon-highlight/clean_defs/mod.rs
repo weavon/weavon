@@ -501,27 +501,26 @@ impl Ctx {
         self
     }
 
-    pub(crate) fn rule_pattern(mut self, pattern: String, attr: TokenType, then: Switch) -> Ctx {
-        self.0.rules.push(CleanRule::Match {
-            matcher: CleanMatcher::Re(pattern),
-            attr,
-            then: then.into(),
-            opts: opts(),
-        });
-        self
+    pub(crate) fn rule_pattern(self, pattern: String, attr: TokenType, then: Switch) -> Ctx {
+        self.rule_pattern_with(pattern, attr, then, opts())
     }
 
-    pub(crate) fn lookahead_pattern(
+    pub(crate) fn lookahead_pattern(self, pattern: String, attr: TokenType, then: Switch) -> Ctx {
+        self.rule_pattern_with(pattern, attr, then, opts().lookahead())
+    }
+
+    pub(crate) fn rule_pattern_with(
         mut self,
         pattern: String,
         attr: TokenType,
         then: Switch,
+        opts: RuleOpts,
     ) -> Ctx {
         self.0.rules.push(CleanRule::Match {
             matcher: CleanMatcher::Re(pattern),
             attr,
             then: then.into(),
-            opts: opts().lookahead(),
+            opts,
         });
         self
     }
