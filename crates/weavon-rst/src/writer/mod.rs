@@ -1,54 +1,51 @@
 mod blocks;
 mod inlines;
+mod nesting;
 mod standalone;
 mod tables;
 mod uri;
 
 use crate::CrateResult as Result;
-use weavon_ast::slicing::SliceExt as _;
-use weavon_ast::{Attr, Block, Pandoc, Text};
+use weavon_ast::{Attr, Block, Inline, Pandoc, Target, Text};
 use weavon_core::{Context, Error, WrapOption, WriterOptions};
-use weavon_layout::{Doc, Parts, Stream, literal, nest, vcat, vsep};
+use weavon_layout::{Parts, Stream, literal, nest, vcat, vsep};
 
 struct Writer<'a> {
     options: &'a WriterOptions,
     context: &'a mut Context,
-    notes: Vec<(Vec<Block>, usize)>,
-    links: Vec<Doc>,
-    link_urls: Vec<(String, String)>,
-    images: Vec<Doc>,
-    /// `true` when the last image definition ends with a field that
-    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes with no line end.
-    last_image_open: bool,
+    notes: Vec<Note>,
+    links: Vec<(Vec<Inline>, Target)>,
+    images: Vec<Image>,
     image_number: usize,
-    image_ids: Vec<(String, Image)>,
     raw_tex: bool,
-    in_citation: bool,
-    style: Style,
+    table_level: usize,
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Style {
-    Marked,
-    Unmarked,
-    TextOnly,
+#[derive(Default)]
+struct Note {
+    blocks: Vec<Block>,
+    depth: usize,
+    table_level: usize,
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 struct Image {
+    label: Vec<Inline>,
     attr: Attr,
-    url: String,
-    target: Option<String>,
+    url: Text,
+    target: Option<Text>,
+}
+
+fn too_deep() -> crate::BoxError {
+    crate::BoxError::from(Error::Parse(weavon_core::shared::text_from(
+        "The reStructuredText document is nested too deeply.",
+    )))
 }
 
 impl Writer<'_> {
     fn check_depth(&self, depth: usize) -> Result<()> {
         if depth >= self.context.limits.max_nesting_depth.min(128) {
-            return Err(crate::BoxError::from(Error::Parse(
-                weavon_core::shared::text_from(
-                    "The reStructuredText document is nested too deeply.",
-                ),
-            )));
+            return Err(too_deep());
         }
         Ok(())
     }
@@ -59,38 +56,34 @@ impl Writer<'_> {
             .flatten()
     }
 
-    /// Adds the notes, the link targets and the image definitions. Gives
-    /// `true` when the text ends with no line end, and `None` when there is
-    /// no definition.
-    fn append_definitions(&mut self, out: &mut impl Parts) -> Result<Option<bool>> {
+    fn document(
+        &mut self,
+        blocks: &[Block],
+        compact_headings: bool,
+        out: &mut dyn Parts,
+    ) -> Result<()> {
+        self.blocks_into(blocks, 0, compact_headings, out)?;
         let mut notes = Vec::new();
-        let mut last_note_open = false;
-        while notes.len() < self.notes.len() {
-            let number = notes.len() + 1;
-            let (blocks, depth) = std::mem::take(self.notes.at_mut(number - 1));
-            last_note_open = blocks::ends_open(&blocks);
-            let body = self.blocks(&blocks, depth)?;
-            notes.push(
-                literal(crate::concat_slices(&[
-                    ".. [",
-                    &crate::usize_str(number),
-                    "]",
-                ]))
-                .above(nest(3, body)),
-            );
+        while let Some(note) = self.notes.get_mut(notes.len()) {
+            let note = std::mem::take(note);
+            self.table_level = note.table_level;
+            let body = self.blocks(&note.blocks, note.depth)?;
+            let number = crate::usize_str(notes.len() + 1);
+            let label = literal(crate::concat_slices(&[".. [", &number, "]"]));
+            notes.push(label.above(nest(3, body)));
         }
-        self.notes.clear();
-        let open = if !self.images.is_empty() {
-            Some(self.last_image_open)
-        } else if !self.links.is_empty() {
-            Some(true)
-        } else {
-            (!notes.is_empty()).then_some(last_note_open)
-        };
         out.push_below_blank(vsep(notes));
-        out.push_below_blank(vcat(std::mem::take(&mut self.links)));
-        out.push_below_blank(vcat(std::mem::take(&mut self.images)));
-        Ok(open)
+        let mut links = Vec::new();
+        while let Some((label, target)) = self.links.get(links.len()).cloned() {
+            links.push(self.link_definition(&label, &target.url)?);
+        }
+        out.push_below_blank(vcat(links));
+        let mut images = Vec::new();
+        for image in self.images.clone() {
+            images.push(self.image_definition(&image)?);
+        }
+        out.push_below_blank(vcat(images));
+        Ok(())
     }
 }
 
@@ -100,26 +93,17 @@ pub(super) fn write(doc: &Pandoc, options: &WriterOptions, context: &mut Context
         context,
         notes: Vec::new(),
         links: Vec::new(),
-        link_urls: Vec::new(),
         images: Vec::new(),
-        last_image_open: false,
         image_number: 0,
-        image_ids: Vec::new(),
         raw_tex: false,
-        in_citation: false,
-        style: Style::Marked,
+        table_level: 0,
     };
+    // The notes of the title are the first notes, also without a template.
+    let titleblock = writer.titleblock(doc)?;
     if options.template.is_some() {
-        writer.standalone(doc).map(Text::from)
-    } else {
-        let mut out = Stream::new(writer.width());
-        writer.render_blocks_into(&doc.blocks, 0, false, &mut out)?;
-        let open = (writer.append_definitions(&mut out)?)
-            .unwrap_or_else(|| blocks::ends_open(&doc.blocks));
-        let mut output = out.finish();
-        if !open && !output.is_empty() && !output.ends_with('\n') {
-            output.push('\n');
-        }
-        Ok(weavon_core::shared::text_owned(output))
+        return writer.standalone(doc, titleblock).map(Text::from);
     }
+    let mut out = Stream::new(writer.width());
+    writer.document(&doc.blocks, false, &mut out)?;
+    Ok(weavon_core::shared::text_owned(out.finish()))
 }

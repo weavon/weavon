@@ -84,3 +84,32 @@ fn a_column_without_wrapping_is_as_wide_as_its_widest_line() {
         assert_eq!(write(table(), &options), expected, "{wrap_text:?}");
     }
 }
+
+#[test]
+fn nested_wide_tables_repeat_a_bounded_number_of_notes() {
+    for cells in [1, 3] {
+        assert_eq!(notes_of_nested_tables(12, cells), 2 + 4 + 8 + 16 * 9);
+    }
+}
+
+fn notes_of_nested_tables(levels: usize, cells: usize) -> usize {
+    let mut blocks = vec![Block::Plain(vec![Inline::Str("x".into())])];
+    for _ in 0..levels {
+        let text = vec![Inline::Note(blocks), Inline::Str("w".repeat(80).into())];
+        let content = vec![Block::Para(text)];
+        let mut row_cells = vec![Cell::default(); cells];
+        row_cells[0].content = content;
+        blocks = vec![Block::Table(Box::new(Table {
+            col_specs: vec![ColSpec::default(); 2],
+            bodies: vec![TableBody {
+                body: vec![row(row_cells)],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }))];
+    }
+    write(blocks, &WriterOptions::default())
+        .lines()
+        .filter(|line| line.starts_with(".. ["))
+        .count()
+}
