@@ -1,7 +1,8 @@
 use super::fast::*;
 use std::collections::BTreeMap;
 
-use super::{Compiled, DeadEnds, Search, match_budgeted, ordered};
+use super::match_set::SIZE_LIMIT;
+use super::{Compiled, LineMemory, Search, match_budgeted, ordered};
 use crate::registry::Registry;
 use crate::syntax::{Matcher, Rule};
 
@@ -20,7 +21,7 @@ fn set_search(c: &Compiled, input: &str) -> Option<Found> {
             max_steps: 10_000_000,
             ordered: false,
             probe: false,
-            dead_ends: &mut DeadEnds::default(),
+            memory: &mut LineMemory::default(),
             base: 0,
         },
     );
@@ -32,7 +33,7 @@ fn quick_search(c: &Compiled, input: &str) -> Result<Option<Option<Found>>, ()> 
         return Ok(fast_search(f, input));
     }
     let program = ordered::program(&c.groups, &c.expression).ok_or(())?;
-    let (found, _) = program.run(input, 10_000_000);
+    let (found, _) = program.run(input, 10_000_000, &mut LineMemory::default(), 0);
     Ok(found
         .ok()
         .map(|found| found.map(|m| (m.len, m.captures.into_iter().collect()))))
@@ -166,6 +167,87 @@ fn ordered_matcher_agrees_on_all_short_texts() {
 }
 
 #[test]
+fn ordered_matcher_agrees_at_each_offset_of_a_line() {
+    let patterns = [
+        r"_(?=[^\s_])(?:\\.|[^_\\]|__)*_(?!\w)",
+        r"(?:a|b_)+\b",
+        r"(?:a|(?<=^|_)b|_)+_a",
+        r"(?:(a)|_|bb)+(?:a|_b)",
+        r"(?:ab?|_)*?_b",
+        r"(?:(?:a|b)+_)+b",
+        r"(?:a_|a|_)*(?=(?:a|_)*b)",
+        r"[ab]+(?:_|b_)*(?!\w)",
+        r"(?>(?:ab|a)+|_)[ab]*_\b",
+        r"_[^_ ]*_(?:a|b)*(?!\w)",
+        r"(?:a|bb)*.*?__",
+        r"(?:a|b)?.*?(?<=a_)b",
+        r"(?=[ab_]*?__)(?:a|b)*",
+        r"(?:a|b)*[ab_]*(?:__|\b_a)",
+        r"(?:^|[ab])_*?(?:a_)+",
+        r"(a|b)[ab_]*\1_",
+        r"(?:(?<=[_ ]|^)(?=[ab]))[ab][ab_]*b?(?=\\|_a )",
+        r"(?:^|_)[ab_]*(?:(?<=^a|_b)b|\b_)",
+        r"(?<![ab])[ab]*?(?:_|(?<=^a|bb)a\\)",
+    ];
+    let mut texts = vec![String::new()];
+    let mut level = vec![String::new()];
+    for _ in 0..5 {
+        level = level
+            .iter()
+            .flat_map(|t| ['a', 'b', '_', ' ', '\u{e9}'].map(|c| format!("{t}{c}")))
+            .collect();
+        texts.extend(level.iter().cloned());
+    }
+    let mut rng = Lcg(11);
+    texts.extend((0..500).map(|_| {
+        (0..40)
+            .map(|_| ['a', 'b', '_', 'a', '_', '\\', '\u{e9}'][rng.next(7)])
+            .collect::<String>()
+    }));
+    for pattern in patterns {
+        let compiled = super::compile(pattern, true, false).expect(pattern);
+        let program = ordered::program(&compiled.groups, &compiled.expression).expect(pattern);
+        for text in &texts {
+            assert_agrees_at_each_offset(&compiled, &program, text);
+        }
+    }
+}
+
+fn assert_agrees_at_each_offset(compiled: &Compiled, program: &ordered::Program, text: &str) {
+    let mut memory = LineMemory::default();
+    for (at, _) in text.char_indices().take(40) {
+        let (found, _) = program.run(&text[at..], 10_000_000, &mut memory, at);
+        let Ok(found) = found else {
+            continue;
+        };
+        let found = found.map(|m| (m.len, m.captures.into_iter().collect()));
+        let want = set_search(compiled, &text[at..]);
+        let re = &compiled.expression;
+        let shown: String = text.chars().take(60).collect();
+        assert_eq!(found, want, "{re:?} on {shown:?} at {at}");
+    }
+}
+
+#[test]
+fn ordered_matcher_loses_the_matches_that_the_set_search_loses() {
+    let patterns = [
+        r"\*(?:[^*]|\*\*)*\*(?!\w)",
+        r"\*(?:[^*]|\*\*)*?c\b",
+        r"\*.*?c\b|(?:a|bb)+c",
+        r"\*(?:bb|aa)+z|\*.*\*(?!\w)",
+    ];
+    for pattern in patterns {
+        let compiled = super::compile(pattern, true, false).expect(pattern);
+        let program = ordered::program(&compiled.groups, &compiled.expression).expect(pattern);
+        for offset in [-1_100, -20, -10, -6, -3, 0, 3, 10, 3_000] {
+            let run = "a".repeat(SIZE_LIMIT.saturating_add_signed(offset));
+            let text = format!("*a** \u{e9}*a** *a** {run}c");
+            assert_agrees_at_each_offset(&compiled, &program, &text);
+        }
+    }
+}
+
+#[test]
 fn matchers_agree_with_the_set_search() {
     let registry = Registry::embedded();
     let mut by_lang: BTreeMap<String, Vec<&str>> = BTreeMap::new();
@@ -254,7 +336,13 @@ fn greedy_scan_stops_at_step_budget_and_fallback_uses_remaining_budget() {
     assert_eq!(bail.steps, budget);
 
     let (found, steps) = greedy
-        .search_with(&long_a, budget, &mut DeadEnds::default(), 0, match_budgeted)
+        .search_with(
+            &long_a,
+            budget,
+            &mut LineMemory::default(),
+            0,
+            match_budgeted,
+        )
         .expect("search should run");
     assert!(found.is_none());
     assert!(steps <= budget, "steps {steps} exceeded budget {budget}");
@@ -278,7 +366,7 @@ fn greedy_scan_stops_at_step_budget_and_fallback_uses_remaining_budget() {
         .search_with(
             &input,
             tight_budget,
-            &mut DeadEnds::default(),
+            &mut LineMemory::default(),
             0,
             match_budgeted,
         )
@@ -296,7 +384,7 @@ fn greedy_scan_stops_at_step_budget_and_fallback_uses_remaining_budget() {
         .search_with(
             &input,
             generous_budget,
-            &mut DeadEnds::default(),
+            &mut LineMemory::default(),
             0,
             match_budgeted,
         )

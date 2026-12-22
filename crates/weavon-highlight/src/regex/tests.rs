@@ -27,7 +27,7 @@ pub(super) fn run_match(
                 max_steps,
                 ordered: ordered_search_applies(re),
                 probe: probe_applies(re),
-                dead_ends: &mut DeadEnds::default(),
+                memory: &mut LineMemory::default(),
                 base: 0,
             },
         )
@@ -51,7 +51,7 @@ fn run_plain(
         max_steps,
         ordered,
         probe: false,
-        dead_ends: &mut DeadEnds::default(),
+        memory: &mut LineMemory::default(),
         base: 0,
     };
     run_match_stats(groups, re, input, search)

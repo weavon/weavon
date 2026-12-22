@@ -1,6 +1,6 @@
 use super::rule_index::rule_index;
 use super::{
-    Attempt, MAX_RULE_ATTEMPTS, MAX_RULE_DEPTH, Piece, Tokenizer, err_rule_depth,
+    Attempt, HighlightError, MAX_RULE_ATTEMPTS, MAX_RULE_DEPTH, Piece, Tokenizer, err_rule_depth,
     err_too_many_attempts, is_space_byte,
 };
 use crate::regex;
@@ -298,7 +298,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         rule: &'s Rule,
         next_byte: Option<u8>,
         limit: usize,
-    ) -> Result<LeafAttempt, String> {
+    ) -> Result<LeafAttempt, HighlightError> {
         match &rule.matcher {
             Matcher::IncludeRules(target) => {
                 self.attempts += 1;
@@ -425,6 +425,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
                             Err(bail) => (None, bail.steps.min(budget)),
                         };
                         self.regex_budget = self.regex_budget.saturating_sub(steps);
+                        self.spend(steps)?;
                         #[cfg(any(test, feature = "test-hooks"))]
                         {
                             self.regex_steps += steps;
@@ -456,7 +457,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
 
     /// The attempts of `n` rules that the index leaves out, with the checks
     /// that [`Tokenizer::try_rule`] makes before it rejects each one.
-    fn skip_rules(&mut self, n: usize) -> Result<(), String> {
+    fn skip_rules(&mut self, n: usize) -> Result<(), HighlightError> {
         if n == 0 {
             return Ok(());
         }
@@ -667,7 +668,8 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
             return Err(format!(
                 "IncludeRules in {} requires undefined context {name}##{syn}",
                 current.syntax
-            ));
+            )
+            .into());
         };
         // An include of a context whose rules are being tried at this
         // position can only repeat the same attempts.

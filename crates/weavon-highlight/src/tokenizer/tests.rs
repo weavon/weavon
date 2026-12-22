@@ -1,3 +1,5 @@
+use weavon_highlight_core::regex::DEADLINE_STEPS;
+
 use super::*;
 
 mod scaling;
@@ -563,11 +565,9 @@ fn a_deadline_stops_inside_a_line() {
     }
 }
 
-/// The end of the match is behind more work than there is between two checks
-/// of the deadline.
 #[test]
 fn a_later_deadline_keeps_a_long_match() {
-    let text = format!("{}c", "ab".repeat(200_000));
+    let text = format!("{}c", "ab".repeat(3 * DEADLINE_STEPS));
     for pattern in ["(?:a|b)*c", "(a|b)*c", "[ab]*c"] {
         let rule = format!(r#"<RegExpr String="{pattern}" attribute="Alert"/>"#);
         assert!(

@@ -292,11 +292,12 @@ fn regex_budget_has_a_margin() {
         let Ok(mut tk) = Tokenizer::new(reg, crate::regex::COLD_HOOKS, syntax, text, 128) else {
             continue;
         };
+        let mut pieces = Vec::new();
         let mut worst = 0f64;
         let mut ok = true;
         for (i, l) in lines(text).enumerate() {
             let before = tk.regex_steps;
-            if tk.scan_line(l, i + 1, |_| {}).is_err() {
+            if tk.scan_line(l, i + 1, &mut pieces).is_err() {
                 ok = false;
                 break;
             }
@@ -489,8 +490,6 @@ fn bash_words_are_linear() {
     }
 }
 
-/// In these lines, a pattern can start at each place and does not end. The last
-/// number is the largest work for each byte.
 #[test]
 fn lines_without_an_end_are_linear() {
     let cases = [

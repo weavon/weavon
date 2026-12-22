@@ -57,7 +57,8 @@ pub fn highlight(
 
 /// Highlights `text` as [`highlight`] does, and stops when `deadline`
 /// passes. The highlighter checks the deadline before the first line and
-/// then each 64 lines. `None` is no deadline.
+/// then after each part of the work, also in a long line. `None` is no
+/// deadline.
 ///
 /// ```
 /// use std::time::Instant;

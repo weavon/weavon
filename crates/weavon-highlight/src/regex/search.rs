@@ -107,7 +107,8 @@ impl<'r> Matcher<'_> {
         {
             self.peak_stack = self.peak_stack.max(stack);
         }
-        if self.steps > self.max_steps || self.depth >= MAX_EXEC_DEPTH || stack > MAX_EXEC_STACK {
+        if self.limit.is_over(self.steps) || self.depth >= MAX_EXEC_DEPTH || stack > MAX_EXEC_STACK
+        {
             return Err(Abort);
         }
         self.depth += 1;
@@ -426,7 +427,8 @@ impl Matcher<'_> {
         {
             self.peak_stack = self.peak_stack.max(stack);
         }
-        if self.steps > self.max_steps || self.depth >= MAX_EXEC_DEPTH || stack > MAX_EXEC_STACK {
+        if self.limit.is_over(self.steps) || self.depth >= MAX_EXEC_DEPTH || stack > MAX_EXEC_STACK
+        {
             return Err(Abort);
         }
         self.depth += 1;
@@ -570,7 +572,7 @@ impl Matcher<'_> {
             }
             end = next;
             self.steps = self.steps.saturating_add(1);
-            if self.steps > self.max_steps {
+            if self.limit.is_over(self.steps) {
                 return Err(Abort);
             }
             if self.resume(end, k)? {

@@ -6,7 +6,7 @@ use std::rc::{Rc, Weak};
 use super::characters::{is_word_char, simple_lower};
 use super::compile::mconcat;
 use super::search::Cont;
-use super::{CharPred, Direction, Regex, RegexMatch, Search, ordered};
+use super::{CharPred, Direction, Limit, Regex, RegexMatch, Search, ordered};
 
 /// Maximum recursion depth of the matcher, which recurses on the syntax tree
 /// and on subroutine calls. A deeper recursion stops the call with no match.
@@ -21,8 +21,6 @@ pub(super) const MAX_EXEC_STACK: usize = 384 * 1024;
 /// The matcher keeps only this many preferred matches at a time, as
 /// skylighting does (its `sizeLimit`).
 pub(super) const SIZE_LIMIT: usize = 2000;
-
-const MAX_FAILED_STEPS: usize = 512;
 
 /// Finds a match within the work budget and returns the number of steps used.
 #[cold]
@@ -39,19 +37,14 @@ pub(crate) fn match_budgeted(
     let key = std::ptr::from_ref(re) as usize;
     let mut steps = 0;
     if (search.ordered || search.probe)
-        && !search.dead_ends.1.contains(&key)
+        && !search.memory.slow.contains(&key)
         && let Some(program) = ordered::program(groups, re)
     {
-        match program.run(input, search.max_steps) {
-            (Ok(found), steps) => {
-                if found.is_none() && steps > MAX_FAILED_STEPS {
-                    search.dead_ends.1.insert(key);
-                }
-                return (found, steps);
-            }
+        match program.run(input, search.max_steps, search.memory, search.base) {
+            (Ok(found), steps) => return (found, steps),
             (Err(ordered::Bail), used) => {
                 steps = used.min(search.max_steps);
-                search.dead_ends.1.insert(key);
+                search.memory.slow.insert(key);
             }
         }
     }
@@ -94,7 +87,7 @@ pub(super) fn run_match_stats(
         max_steps,
         ordered,
         probe,
-        dead_ends,
+        memory,
         base,
     } = search;
     let mut matcher = Matcher {
@@ -102,12 +95,12 @@ pub(super) fn run_match_stats(
         groups,
         active: HashSet::new(),
         steps: 0,
-        max_steps,
+        limit: Limit::new(max_steps, memory.deadline),
         depth: 0,
         stack_base: stack_address(),
         boundary_counts: HashMap::new(),
         alt_seen: HashMap::new(),
-        dead_ends: &mut dead_ends.0,
+        dead_ends: &mut memory.probe,
         base,
         probe_log: Vec::new(),
         probe_bodies: HashMap::new(),
@@ -511,7 +504,7 @@ pub(super) struct Matcher<'a> {
     /// enter itself again without progress.
     active: HashSet<(usize, usize)>,
     pub(super) steps: usize,
-    pub(super) max_steps: usize,
+    pub(super) limit: Limit,
     pub(super) depth: usize,
     /// The stack address at the start of the match call.
     pub(super) stack_base: usize,
@@ -521,7 +514,7 @@ pub(super) struct Matcher<'a> {
     /// For the ordered search: the states that left each alternation, by
     /// the address of the node.
     pub(super) alt_seen: HashMap<usize, HashSet<(usize, CaptureList)>>,
-    /// The memory of the probe (see [`super::DeadEnds`]).
+    /// The memory of the probe (see [`super::LineMemory`]).
     pub(super) dead_ends: &'a mut HashSet<(usize, usize)>,
     /// The offset of the input in its line, for the keys of `dead_ends`.
     pub(super) base: usize,
@@ -553,7 +546,8 @@ impl Matcher<'_> {
         {
             self.peak_stack = self.peak_stack.max(stack);
         }
-        if self.steps > self.max_steps || self.depth >= MAX_EXEC_DEPTH || stack > MAX_EXEC_STACK {
+        if self.limit.is_over(self.steps) || self.depth >= MAX_EXEC_DEPTH || stack > MAX_EXEC_STACK
+        {
             return Err(Abort);
         }
         self.depth += 1;
@@ -597,7 +591,8 @@ impl Matcher<'_> {
         {
             self.peak_stack = self.peak_stack.max(stack);
         }
-        if self.steps > self.max_steps || self.depth >= MAX_EXEC_DEPTH || stack > MAX_EXEC_STACK {
+        if self.limit.is_over(self.steps) || self.depth >= MAX_EXEC_DEPTH || stack > MAX_EXEC_STACK
+        {
             return Err(Abort);
         }
         let offset = match re {

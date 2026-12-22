@@ -11,12 +11,12 @@ mod search;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use weavon_highlight_core::regex::{
-    CharPred, Compiled, Direction, FirstChars, MAX_FIRST_DEPTH, Regex, RegexHooks, RegexMatch,
-    Search, characters, fast, first_chars,
-};
 #[cfg(test)]
-pub(crate) use weavon_highlight_core::regex::{DeadEnds, is_word_char};
+pub(crate) use weavon_highlight_core::regex::is_word_char;
+pub(crate) use weavon_highlight_core::regex::{
+    CharPred, Compiled, Direction, FirstChars, Limit, LineMemory, LongRun, LoopPass,
+    MAX_FIRST_DEPTH, Regex, RegexHooks, RegexMatch, Search, characters, fast, first_chars,
+};
 use weavon_highlight_core::tokenizer::Prefix2;
 
 pub(crate) use compile::compile_expression;

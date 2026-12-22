@@ -1,6 +1,7 @@
 //! Hot regex runtime types and fast backtracking matcher compiled at `opt-level = "s"`.
 
 use std::collections::{HashMap, HashSet};
+use std::time::Instant;
 
 pub mod characters;
 pub mod fast;
@@ -180,14 +181,14 @@ impl Compiled {
         &self,
         input: &str,
         max_steps: usize,
-        dead_ends: &mut DeadEnds,
+        memory: &mut LineMemory,
         base: usize,
         fallback: MatchBudgetedFn,
     ) -> Option<(Option<RegexMatch>, usize)> {
         if !self.prefix_allows(input) {
             return None;
         }
-        Some(self.search_after_prefix_with(input, max_steps, dead_ends, base, fallback))
+        Some(self.search_after_prefix_with(input, max_steps, memory, base, fallback))
     }
 
     /// Runs prefix filter + fast engine + cold fallback matcher, avoiding
@@ -196,14 +197,14 @@ impl Compiled {
         &self,
         input: &str,
         max_steps: usize,
-        dead_ends: &mut DeadEnds,
+        memory: &mut LineMemory,
         base: usize,
         fallback: MatchBudgetedFn,
     ) -> Option<(FastMatch, usize)> {
         if !self.prefix_allows(input) {
             return None;
         }
-        Some(self.search_after_prefix_fast(input, max_steps, dead_ends, base, fallback))
+        Some(self.search_after_prefix_fast(input, max_steps, memory, base, fallback))
     }
 
     /// Runs the compiled matcher after the caller has already verified
@@ -213,14 +214,14 @@ impl Compiled {
         &self,
         input: &str,
         max_steps: usize,
-        dead_ends: &mut DeadEnds,
+        memory: &mut LineMemory,
         base: usize,
         fallback: MatchBudgetedFn,
     ) -> (FastMatch, usize) {
         let mut fast_steps = 0;
         let compiled_key = std::ptr::from_ref(self) as usize;
         if let Some(fast) = &self.fast
-            && !(self.probe && !dead_ends.1.is_empty() && dead_ends.1.contains(&compiled_key))
+            && !(self.probe && !memory.slow.is_empty() && memory.slow.contains(&compiled_key))
         {
             if !fast.has_captures() {
                 match fast.run_no_captures(input, max_steps) {
@@ -237,7 +238,7 @@ impl Compiled {
                             return (FastMatch::None, fast_steps.min(max_steps));
                         }
                         if self.probe {
-                            dead_ends.1.insert(compiled_key);
+                            memory.slow.insert(compiled_key);
                         }
                     }
                 }
@@ -280,7 +281,7 @@ impl Compiled {
                             return (FastMatch::None, fast_steps.min(max_steps));
                         }
                         if self.probe {
-                            dead_ends.1.insert(compiled_key);
+                            memory.slow.insert(compiled_key);
                         }
                     }
                 }
@@ -295,7 +296,7 @@ impl Compiled {
                 max_steps: remaining_budget,
                 ordered: self.ordered,
                 probe: self.probe,
-                dead_ends,
+                memory,
                 base,
             },
         );
@@ -312,11 +313,11 @@ impl Compiled {
         &self,
         input: &str,
         max_steps: usize,
-        dead_ends: &mut DeadEnds,
+        memory: &mut LineMemory,
         base: usize,
         fallback: MatchBudgetedFn,
     ) -> (Option<RegexMatch>, usize) {
-        let (m, steps) = self.search_after_prefix_fast(input, max_steps, dead_ends, base, fallback);
+        let (m, steps) = self.search_after_prefix_fast(input, max_steps, memory, base, fallback);
         (m.into_option(), steps)
     }
 }
@@ -399,8 +400,8 @@ pub struct Search<'a> {
     pub ordered: bool,
     /// Whether the probe runs first.
     pub probe: bool,
-    /// The memory of the probe for the line that holds the input.
-    pub dead_ends: &'a mut DeadEnds,
+    /// The memory of the matchers for the line that holds the input.
+    pub memory: &'a mut LineMemory,
     /// The byte offset of the input in that line.
     pub base: usize,
 }
@@ -446,19 +447,76 @@ fn first_into(re: &Regex, out: &mut Vec<CharPred>, depth: usize) -> bool {
     }
 }
 
-/// The memory of the probe for one line.
-#[derive(Debug, Default)]
-pub struct DeadEnds(pub HashSet<(usize, usize)>, pub HashSet<usize>);
+pub const DEADLINE_STEPS: usize = 1 << 16;
 
-impl DeadEnds {
-    /// Forgets all dead ends, for a new line.
+#[derive(Clone, Copy, Debug)]
+pub struct Limit {
+    next_check: usize,
+    max_steps: usize,
+    deadline: Option<Instant>,
+}
+
+impl Limit {
+    pub fn new(max_steps: usize, deadline: Option<Instant>) -> Limit {
+        Limit {
+            next_check: max_steps.min(DEADLINE_STEPS),
+            max_steps,
+            deadline,
+        }
+    }
+
+    #[inline(always)]
+    pub fn is_over(&mut self, steps: usize) -> bool {
+        steps > self.next_check && self.check(steps)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn check(&mut self, steps: usize) -> bool {
+        if steps > self.max_steps || self.deadline.is_some_and(|d| Instant::now() >= d) {
+            return true;
+        }
+        self.next_check = self.max_steps.min(steps.saturating_add(DEADLINE_STEPS));
+        false
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct LineMemory {
+    pub deadline: Option<Instant>,
+    pub probe: HashSet<(usize, usize)>,
+    pub slow: HashSet<usize>,
+    pub failed_loops: HashMap<LoopPass, usize>,
+    pub long_runs: Vec<LongRun>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct LoopPass {
+    pub loop_id: usize,
+    pub end: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LongRun {
+    pub repeat_id: usize,
+    pub start: usize,
+    pub end: usize,
+    pub fails_after: usize,
+    pub fails_up_to: usize,
+}
+
+impl LineMemory {
     #[inline]
     pub fn clear(&mut self) {
-        if !self.0.is_empty() {
-            self.0.clear();
+        if !self.probe.is_empty() {
+            self.probe.clear();
         }
-        if !self.1.is_empty() {
-            self.1.clear();
+        if !self.slow.is_empty() {
+            self.slow.clear();
         }
+        if !self.failed_loops.is_empty() {
+            self.failed_loops.clear();
+        }
+        self.long_runs.clear();
     }
 }

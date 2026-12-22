@@ -141,14 +141,17 @@ enum Node {
     Seq(Box<[Node]>),
     Alt(Box<Alt>),
     Repeat {
+        id: usize,
         pred: Pred,
         lazy: bool,
         empty: bool,
-        whole: bool,
+        last_end_only: bool,
     },
     Loop {
+        id: Option<usize>,
         body: Box<Node>,
         lazy: bool,
+        last_end_only: bool,
         tests: Box<[u64; 129]>,
     },
     Capture(usize, Box<Node>),
@@ -321,6 +324,51 @@ impl Node {
         tests
     }
 
+    fn set_last_end_only(&mut self, next: Chars) {
+        match self {
+            Node::Repeat {
+                pred,
+                last_end_only,
+                ..
+            } => *last_end_only = pred.chars().disjoint(next),
+            Node::Loop {
+                body,
+                last_end_only,
+                ..
+            } => {
+                *last_end_only = body.first().is_some_and(|first| first.disjoint(next));
+            }
+            Node::Alt(alt) => {
+                if let [node @ Node::Loop { .. }, Node::Null] = &mut *alt.branches {
+                    node.set_last_end_only(next);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn lookback(&self) -> Option<usize> {
+        let widest = |nodes: &[Node]| {
+            nodes
+                .iter()
+                .try_fold(0, |widest, node| Some(widest.max(node.lookback()?)))
+        };
+        match self {
+            Node::Captured(_) => None,
+            Node::Begin | Node::Boundary => Some(1),
+            Node::Behind { body, .. } => {
+                Some(1 + body.iter().map(|parts| parts.len()).max().unwrap_or(0))
+            }
+            Node::Seq(items) => widest(items),
+            Node::Alt(alt) => widest(&alt.branches),
+            Node::Loop { body, .. }
+            | Node::Capture(_, body)
+            | Node::Ahead { body, .. }
+            | Node::Atomic(body) => body.lookback(),
+            Node::Char(_) | Node::Repeat { .. } | Node::End | Node::Null => Some(0),
+        }
+    }
+
     fn can_start(&self, byte: u8) -> bool {
         self.first().is_none_or(|first| {
             if byte < 128 {
@@ -336,6 +384,7 @@ impl Node {
 pub(super) struct Program {
     root: Node,
     exact: bool,
+    lookback: Option<usize>,
 }
 
 impl Program {
@@ -344,7 +393,11 @@ impl Program {
             .into_iter()
             .find_map(|(input, exact)| {
                 let (root, _) = build(re, input, 0)?;
-                Some(Program { root, exact })
+                Some(Program {
+                    lookback: root.lookback(),
+                    root,
+                    exact,
+                })
             })
     }
 }
@@ -410,10 +463,11 @@ fn build(re: &Regex, input: Kind, depth: usize) -> Option<(Node, Kind)> {
             }
             for i in 1..parts.len() {
                 let (before, after) = parts.split_at_mut(i);
-                if let (Some(Node::Repeat { pred, whole, .. }), Some(next)) =
-                    (before.last_mut(), after.first().and_then(Node::first))
+                let mut next = Chars::NONE;
+                if let Some(node) = before.last_mut()
+                    && !after.iter().all(|node| node.starts(&mut next))
                 {
-                    *whole = pred.chars().disjoint(next);
+                    node.set_last_end_only(next);
                 }
             }
             let node = match parts.len() {
@@ -558,12 +612,12 @@ fn build_repeat(
             Kind::Exists => input,
             Kind::Many | Kind::Lazy(_) => return None,
         };
-        let whole = false;
         let node = Node::Repeat {
+            id: next_id(),
             pred,
             lazy,
             empty,
-            whole,
+            last_end_only: false,
         };
         return Some((node, out));
     }
@@ -572,12 +626,19 @@ fn build_repeat(
     }
     let (body, _) = build(body, ONE, depth)?;
     let node = Node::Loop {
+        id: body.first().map(|_| next_id()),
         tests: body.one_char_passes(),
         body: Box::new(body),
         lazy,
+        last_end_only: false,
     };
     let out = if input == ONE { Kind::Many } else { input };
     Some((node, out))
+}
+
+fn next_id() -> usize {
+    static NEXT: AtomicUsize = AtomicUsize::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 fn ahead(negative: bool, body: &Regex, depth: usize) -> Option<Node> {
