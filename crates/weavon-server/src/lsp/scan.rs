@@ -46,8 +46,8 @@ pub(super) struct Mark {
     pub(super) name: String,
     /// The byte range of the full mark, for example `@key` or `a.md#id`.
     pub(super) full: Range<usize>,
-    /// The byte offset of the identifier, which ends at the end of `full`, or
-    /// of the heading.
+    /// The byte offset of the identifier, which ends at the end of `full`. For
+    /// a heading, the offset where [`with_id`] changes the line.
     pub(super) start: usize,
 }
 
@@ -99,21 +99,114 @@ pub(super) fn marks(text: &str, format: Option<FormatId>, parsed: &Parsed) -> Ve
         let mut part = || parts.next().unwrap_or_default();
         scan.rule(part(), part(), part().as_bytes());
     }
+    // An attribute list after one of these inlines is not a list of the heading.
+    let inlines = parsed.nodes.iter().filter(|(kind, _)| {
+        matches!(
+            kind,
+            NodeKind::Code
+                | NodeKind::Image
+                | NodeKind::Link
+                | NodeKind::RawInline
+                | NodeKind::SmallCaps
+                | NodeKind::Span
+                | NodeKind::Underline
+        )
+    });
+    let mut inlines: Vec<usize> = inlines.map(|(_, range)| range.end).collect();
+    inlines.sort_unstable();
     for heading in &parsed.outline {
         if !heading.id.is_empty() {
             let line = text.at(heading.start..heading.end).lines().next();
-            let end = heading.start + line.unwrap_or_default().len();
+            let line = line.unwrap_or_default();
+            let end = heading.start + line.len();
+            let last = heading.start + line.trim_end().len();
+            let place = id_place(line).filter(|_| inlines.binary_search(&last).is_err());
             scan.out.push(Mark {
                 kind: Kind::Heading,
                 file: String::new(),
                 name: heading.id.clone(),
                 full: heading.start..end,
-                start: heading.start,
+                start: place.map_or(end, |place| heading.start + place),
             });
         }
     }
     scan.out.sort_cold_by_key(|mark| mark.full.start);
     scan.out
+}
+
+/// Returns the byte offset of the identifier in the attribute list at the end
+/// of a Markdown heading line, or else of the start of the list.
+fn id_place(line: &str) -> Option<usize> {
+    let line = line.trim_end().strip_suffix('}')?;
+    line.rmatch_indices('{').find_map(|(open, _)| {
+        let before = line.at(..open);
+        let escapes = before.len() - before.trim_end_matches('\\').len();
+        let id = list_id(line.at(open + 1..)).filter(|_| escapes % 2 == 0)?;
+        Some(open + 1 + id.unwrap_or(0))
+    })
+}
+
+/// Returns the byte offset of the last identifier in the text of an attribute
+/// list. The result is `None` when the text is not an attribute list.
+fn list_id(list: &str) -> Option<Option<usize>> {
+    let mut id = None;
+    let mut rest = list.trim_start();
+    while let Some(first) = rest.chars().next() {
+        let tail = rest.at(first.len_utf8()..);
+        let name = tail.find(|c: char| !c.is_alphanumeric() && !"-_:.".contains(c));
+        let name = name.unwrap_or(tail.len());
+        let after = tail.at(name..);
+        let len = match first {
+            '#' if name > 0 => {
+                id = Some(list.len() - rest.len() + 1);
+                1 + name
+            }
+            '.' if name > 0 => 1 + name,
+            '-' if name == 0 => 1,
+            _ if (first == '_' || first.is_alphabetic()) && after.starts_with('=') => {
+                let value = after.at(1..);
+                match value.chars().next().filter(|c| matches!(c, '"' | '\'')) {
+                    Some(quote) => {
+                        let mut escaped = true;
+                        let end = value.find(|c| {
+                            let end = c == quote && !escaped;
+                            escaped = c == '\\' && !escaped;
+                            end
+                        })?;
+                        rest.len() - value.len() + end + 1
+                    }
+                    None => {
+                        let end = |c: char| c.is_whitespace() || matches!(c, '{' | '}');
+                        rest.find(end).unwrap_or(rest.len())
+                    }
+                }
+            }
+            _ => return None,
+        };
+        rest = rest.at(len..);
+        if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+            return None;
+        }
+        rest = rest.trim_start();
+    }
+    Some(id)
+}
+
+/// Returns the byte range and the new text of the edit that gives a heading
+/// an identifier.
+pub(super) fn with_id(text: &str, heading: &Mark, id: &str) -> (Range<usize>, String) {
+    let start = heading.start;
+    if start == heading.full.end {
+        return (start..start, weavon_data::concat3(" {#", id, "}"));
+    }
+    let ends = |c: char| c.is_whitespace() || c == '}';
+    let rest = text.at(start..);
+    if text.at(..start).ends_with('#') {
+        let len = rest.find(ends).unwrap_or(rest.len());
+        return (start..start + len, id.to_owned());
+    }
+    let space = if rest.starts_with(ends) { "" } else { " " };
+    (start..start, weavon_data::concat3("#", id, space))
 }
 
 /// Returns the byte ranges of code, math and comments. Their text holds no
@@ -282,11 +375,15 @@ impl Scan<'_> {
                 b"D" => self.push(Kind::Label, start, start, start + target.len()),
                 _ if before.ends_with("\\h") => {}
                 _ => {
+                    let mut at = start;
                     // `:ref:` of reStructuredText: `text <label>`.
-                    if let Some((_, label)) = target.split_once('<') {
-                        target = label.trim_end_matches('>');
+                    if open == ":ref:`"
+                        && let Some(link) = target.strip_suffix('>')
+                        && let Some((_, label)) = link.rsplit_once('<')
+                    {
+                        target = label;
+                        at += link.len() - label.len();
                     }
-                    let mut at = start + rest.find(target).unwrap_or(0);
                     for name in target.split(',') {
                         let key = name.trim();
                         let from = at + name.len() - name.trim_start().len();
@@ -315,6 +412,30 @@ impl Scan<'_> {
             mark.file = percent_decode(file.split('?').next().unwrap_or_default());
             mark.name = percent_decode(name);
             mark.start = end - name.len();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn id_place_follows_the_pandoc_attribute_syntax() {
+        let cases = [
+            ("# A \\{.a}", None),
+            ("# A {.a,.b}", None),
+            ("# A {.a} b", None),
+            ("# A {.a} {.b}", Some("# A {.a} {".len())),
+            ("# A {k=\"{.b}\" .a}", Some("# A {".len())),
+            (
+                "# A {k=\"a\\\"} b\" #c}",
+                Some("# A {k=\"a\\\"} b\" #".len()),
+            ),
+            ("# A {#new{.a}", Some("# A {#new{".len())),
+        ];
+        for (line, place) in cases {
+            assert_eq!(id_place(line), place, "{line}");
         }
     }
 }

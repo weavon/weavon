@@ -601,8 +601,8 @@ fn lsp_capabilities_rename_adds_an_identifier_to_the_attributes_of_a_heading() {
         ("# Intro ## {.a}  ", "# Intro ## {#new .a}  "),
         ("Intro {.a}\n====", "Intro {#new .a}\n===="),
         (
-            "# Intro {.a k=v l=\"b {.c} #d\"}",
-            "# Intro {#new .a k=v l=\"b {.c} #d\"}",
+            "# Intro {.a k=v l=\"b } #d\"}",
+            "# Intro {#new .a k=v l=\"b } #d\"}",
         ),
         ("# Intro {k='a\"}' .a}", "# Intro {#new k='a\"}' .a}"),
         // The heading has an identifier.
@@ -613,7 +613,6 @@ fn lsp_capabilities_rename_adds_an_identifier_to_the_attributes_of_a_heading() {
         // The braces are text, or they belong to a part of the title.
         ("# Intro", "# Intro {#new}"),
         ("# Intro {two words}", "# Intro {two words} {#new}"),
-        ("# Intro \\{.a}", "# Intro \\{.a} {#new}"),
         ("# Intro {.a} ##", "# Intro {.a} ## {#new}"),
         ("# An `x`{.hs}", "# An `x`{.hs} {#new}"),
         ("# An `x` {.hs}", "# An `x` {#new .hs}"),
@@ -621,6 +620,7 @@ fn lsp_capabilities_rename_adds_an_identifier_to_the_attributes_of_a_heading() {
         ("# A [b](c){.d}", "# A [b](c){.d} {#new}"),
         ("# A ![b](c){.d}", "# A ![b](c){.d} {#new}"),
         ("# f(x){.a}", "# f(x){#new .a}"),
+        ("# Intro {#a/b}", "# Intro {#a/b} {#new}"),
     ];
     for (heading, renamed) in cases {
         for end in ["\n", "\r\n"] {
@@ -640,6 +640,14 @@ fn lsp_capabilities_rename_adds_an_identifier_to_the_attributes_of_a_heading() {
             let found = client.at("textDocument/definition", URI, &link);
             assert_eq!(found[0]["range"]["start"]["line"], 0, "{renamed}");
             assert_eq!(outline(&mut client, URI)[0].1, before[0].1, "{renamed}");
+        }
+    }
+    let text = "# Intro\n\n![A](a.png){#fig:a}\n";
+    client.open(URI, "markdown", text);
+    for needle in ["Intro", "fig:a"] {
+        for name in ["a/b", "a+b"] {
+            let response = client.rename(URI, &position(text, needle), name);
+            assert_eq!(response["error"]["code"], -32803, "{name}: {response}");
         }
     }
 }

@@ -16,7 +16,7 @@ use weavon::{CancelToken, Context, FormatId, formats};
 use super::document::{Doc, key_char, line_start, path_uri};
 use super::references::bib_entries;
 use super::requests::include;
-use super::scan::{Kind, Mark};
+use super::scan::{Kind, Mark, with_id};
 use super::{Fail, Lsp, MAX_BIB_BYTES, json_str};
 
 /// The largest number of files in the index, and of their bytes.
@@ -487,7 +487,11 @@ impl Lsp<'_> {
         }
         let Some(new_name) = new_name else {
             let doc = docs.iter().find(|doc| doc.uri == uri);
-            let range = doc.map(|doc| doc.lines(self.utf8).range(mark.start, mark.full.end));
+            let start = match mark.kind {
+                Kind::Heading => mark.full.start,
+                _ => mark.start,
+            };
+            let range = doc.map(|doc| doc.lines(self.utf8).range(start, mark.full.end));
             return Ok(weavon_data::concat5(
                 "{\"range\":",
                 &range.unwrap_or_default(),
@@ -497,8 +501,14 @@ impl Lsp<'_> {
             ));
         };
         let new_name = new_name.trim_start_matches(['@', '#']);
+        // An attribute list does not permit each character of a citation key.
+        let attribute = found.iter().any(|(doc, mark)| {
+            matches!(mark.kind, Kind::Heading | Kind::Label)
+                && doc.format() == Some(FormatId::Markdown)
+        });
         if new_name.is_empty()
             || new_name.contains(|c| !key_char(c) || c == '@' || c == '#')
+            || attribute && new_name.contains(['/', '+'])
             || new_name.ends_with(['.', ':', '-', '/'])
         {
             return fail("the new name is not a valid identifier");
@@ -534,7 +544,8 @@ impl Lsp<'_> {
             let end = mark.full.end;
             let lines = doc.lines(self.utf8);
             changes.push_str(&if mark.kind == Kind::Heading {
-                lines.edit(end, end, &weavon_data::concat3(" {#", new_name, "}"))
+                let (range, text) = with_id(&doc.text, mark, new_name);
+                lines.edit(range.start, range.end, &text)
             } else {
                 lines.edit(mark.start, end, new_name)
             });
