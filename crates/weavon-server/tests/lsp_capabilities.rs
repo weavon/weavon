@@ -147,6 +147,8 @@ fn lsp_capabilities_random_incremental_edits_equal_a_full_sync() {
             }
             let text = String::from_utf16(&units).unwrap();
             incremental.change(URI, json!(changes));
+            // Each token is in the text of its line.
+            tokens(&mut incremental, URI, &text);
             full.change(URI, json!([{"text": text}]));
             assert_eq!(
                 state(&mut incremental, URI),
@@ -358,6 +360,39 @@ fn lsp_capabilities_semantic_tokens_name_each_part() {
         ("heading", "# Three"),
     ];
     assert_eq!(found, expected);
+}
+
+#[test]
+fn lsp_capabilities_semantic_tokens_stay_in_their_lines() {
+    let mut client = client();
+    let cases: &[(&str, &[usize])] = &[
+        (
+            "*a\nhello world*\n\n*longer line\nb*\n",
+            &[0, 0, 2, 1, 0, 1, 0, 12, 1, 0, 2, 0, 12, 1, 0, 1, 0, 2, 1, 0],
+        ),
+        // `é` is one UTF-16 unit and `😀` is two.
+        (
+            "é **😀é\n漢😀 `x\ny` z**\n",
+            &[
+                0, 2, 5, 2, 0, 1, 0, 4, 2, 0, 0, 4, 2, 3, 0, 1, 0, 2, 3, 0, 0, 2, 4, 2, 0,
+            ],
+        ),
+        // Both lines of a heading, and a formula with an empty end line.
+        (
+            "One 😀\n===\n\n$$\nx\n$$\n",
+            &[
+                0, 0, 6, 0, 0, 1, 0, 3, 0, 0, 2, 0, 2, 6, 0, 1, 0, 1, 6, 0, 1, 0, 2, 6, 0,
+            ],
+        ),
+        ("*a\nb*", &[0, 0, 2, 1, 0, 1, 0, 2, 1, 0]),
+    ];
+    for (text, expected) in cases {
+        for text in [(*text).to_owned(), text.replace('\n', "\r\n")] {
+            client.open(URI, "markdown", &text);
+            let found = document(&mut client, "textDocument/semanticTokens/full", URI);
+            assert_eq!(found["data"], json!(expected), "{text:?}");
+        }
+    }
 }
 
 #[test]
