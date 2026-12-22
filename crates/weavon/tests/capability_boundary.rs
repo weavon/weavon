@@ -490,12 +490,17 @@ struct Use {
 }
 
 fn ambient_uses(dir: &Path, krate: &str) -> Vec<Use> {
-    let scans: Vec<(PathBuf, Scan)> = library_files(&dir.join(krate))
-        .into_iter()
-        .map(|file| {
-            let source = fs::read_to_string(&file).expect("read a source file");
-            (file, scan(&source))
-        })
+    let sources = library_files(&dir.join(krate)).into_iter().map(|file| {
+        let source = fs::read_to_string(&file).expect("read a source file");
+        (file, source)
+    });
+    uses_in(dir, sources)
+}
+
+/// The uses in the source files of one crate in `dir`.
+fn uses_in(dir: &Path, sources: impl Iterator<Item = (PathBuf, String)>) -> Vec<Use> {
+    let scans: Vec<(PathBuf, Scan)> = sources
+        .map(|(file, source)| (file, scan(&source)))
         .collect();
     let test_places: Vec<PathBuf> = scans
         .iter()
@@ -514,6 +519,17 @@ fn ambient_uses(dir: &Path, krate: &str) -> Vec<Use> {
                 path: path.clone(),
             })
         })
+        .collect()
+}
+
+/// The uses in a crate with these files, as `FILE: PATH`.
+fn uses_of_crate(files: &[(&str, &str)]) -> Vec<String> {
+    let dir = Path::new("/crates");
+    let sources = files
+        .iter()
+        .map(|(file, source)| (dir.join("a").join(file), (*source).to_owned()));
+    let uses = uses_in(dir, sources).into_iter();
+    uses.map(|found| format!("{}: {}", found.file, found.path))
         .collect()
 }
 
@@ -572,6 +588,42 @@ fn each_way_to_name_a_capability_is_a_use() {
             "struct S { #[cfg(test)] a: u8, b: std::fs::File }",
             "std::fs::File",
         ),
+        (
+            "fn f() { std::fs::read(p); } mod t { #![cfg(test)] }",
+            "std::fs::read",
+        ),
+        (
+            "mod t { #![cfg(test)] use std::env; } fn f() { std::fs::read(p); }",
+            "std::fs::read",
+        ),
+        ("m! { #![cfg(test)] std::fs::read(p) }", "std::fs::read"),
+        ("std::path::absolute(p)", "std::path::absolute"),
+        ("use std::path::{Path, absolute};", "std::path::absolute"),
+        ("use std::path::*;", "std::path::*"),
+        ("use std::path as p; p::absolute(q);", "::absolute"),
+        ("std::path::Path::exists(p)", "std::path::Path::exists"),
+        ("Path::exists(p)", "::exists"),
+        ("Path::canonicalize(p)", "::canonicalize"),
+        ("Path::read_dir(p)", "::read_dir"),
+        ("Path::read_link(p)", "::read_link"),
+        ("paths.any(PathBuf::is_file)", "::is_file"),
+        ("<Path>::metadata(p)", "::metadata"),
+        ("<std::path::Path>::is_dir(p)", "::is_dir"),
+        (
+            "use std::path::Path as P; P::try_exists(p);",
+            "::try_exists",
+        ),
+        ("p.metadata()", ".metadata()"),
+        ("p.read_link()", ".read_link()"),
+        ("m!(std, net, TcpListener::bind(a))", "std"),
+        (
+            "macro_rules! m { ($m:ident) => { std::$m::read } }",
+            "std::$",
+        ),
+        (
+            "use std::os::unix; unix::fs::symlink(a, b);",
+            "std::os::unix",
+        ),
     ] {
         assert_eq!(ambient_paths(source), [expected], "{source}");
     }
@@ -595,6 +647,10 @@ fn text_test_code_and_pure_types_are_not_a_use() {
         "#![cfg(test)] use std::fs;",
         "#[cfg(test)] #[allow(dead_code)] fn f<A, B>() { std::fs::read(p); }",
         "#[cfg(all(test, unix))] mod tests { use std::fs; }",
+        "mod t { #![cfg(test)] use std::fs; }",
+        "use crate::writer::metadata; metadata::core(m);",
+        "self.metadata(map); host.read_link(path);",
+        "use std::{os::unix::ffi::OsStrExt, path::{Path, PathBuf}};",
     ] {
         assert_eq!(ambient_paths(source), [""; 0], "{source}");
     }
@@ -619,6 +675,96 @@ fn a_file_of_a_test_module_is_test_code() {
     };
     assert_eq!(places("src/lib.rs"), expected("src/tests"));
     assert_eq!(places("src/zip.rs"), expected("src/zip/tests"));
+}
+
+#[test]
+fn a_file_is_test_code_only_when_each_declaration_is_for_tests() {
+    const READ: &str = "fn f() { std::fs::read(p); }";
+    let found = ["a/src/seq.rs: std::fs::read"];
+    let alias = "mod seq; #[cfg(test)] #[path = \"seq.rs\"] mod t;";
+    assert_eq!(
+        uses_of_crate(&[("src/lib.rs", alias), ("src/seq.rs", READ)]),
+        found
+    );
+    assert_eq!(
+        uses_of_crate(&[
+            (
+                "src/lib.rs",
+                "mod a; #[cfg(test)] #[path = \"seq.rs\"] mod t;"
+            ),
+            ("src/a.rs", "#[path = \"seq.rs\"] mod b;"),
+            ("src/seq.rs", READ),
+        ]),
+        found
+    );
+    assert_eq!(
+        uses_of_crate(&[
+            (
+                "src/lib.rs",
+                "mod seq; #[cfg(test)] #[path = \"lib.rs\"] mod t;"
+            ),
+            ("src/seq.rs", READ),
+        ]),
+        found
+    );
+    assert_eq!(
+        uses_of_crate(&[
+            (
+                "src/lib.rs",
+                "mod a; #[path = \"b.rs\"] #[cfg(test)] mod t;"
+            ),
+            ("src/a.rs", "#[cfg(test)] mod tests;"),
+            ("src/a/tests.rs", "mod common; use std::fs;"),
+            ("src/a/tests/common.rs", READ),
+            ("src/b.rs", READ),
+        ]),
+        [""; 0]
+    );
+}
+
+#[test]
+fn a_library_compiles_only_files_that_the_scan_reads() {
+    for (root, expected) in [
+        ("include!(\"../tests/a.rs\");", "../tests/a.rs"),
+        ("core::include![\"a.txt\"];", "a.txt"),
+        ("include!(concat!(\"../tests\", \"/a.rs\"));", "include!"),
+        (
+            "include!(concat!(env!(\"OUT_DIR\"), \"/../a.rs\"));",
+            "include!",
+        ),
+        (
+            "macro_rules! m { ($p:expr) => { include!($p) } }",
+            "include!",
+        ),
+        ("use core::include as other;", "include!"),
+        ("#[path = \"../tests/a.rs\"] mod a;", "../tests/a.rs"),
+        (
+            "#[cfg_attr(unix, path = \"../tests/a.rs\")] mod seq;",
+            "../tests/a.rs",
+        ),
+        ("mod missing;", "mod missing"),
+        ("mod a { mod seq; }", "mod seq"),
+    ] {
+        assert_eq!(
+            uses_of_crate(&[("src/lib.rs", root), ("src/seq.rs", "")]),
+            [format!("a/src/lib.rs: {expected}")],
+            "{root}"
+        );
+    }
+    for root in [
+        "include!(\"seq.rs\");",
+        "include!(\"../src/seq.rs\",);",
+        "include!(concat!(env!(\"OUT_DIR\"), \"/a.rs\"));",
+        "#[cfg(test)] include!(\"../tests/a.rs\");",
+        "self.include(path);",
+        "include_str!(\"../data/a.txt\");",
+    ] {
+        assert_eq!(
+            uses_of_crate(&[("src/lib.rs", root), ("src/seq.rs", "")]),
+            [""; 0],
+            "{root}"
+        );
+    }
 }
 
 /// The text of each `path` in the `disallowed-methods` list of a crate.
