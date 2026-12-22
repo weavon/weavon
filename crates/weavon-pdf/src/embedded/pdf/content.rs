@@ -1,7 +1,7 @@
 use super::*;
 use weavon_typeset::display::{
-    Artifact, Canvas, Cap, DisplayList, DrawOp, Join, Origin, PaintOp, Path, Point, Rect, Saved,
-    Segment, Shape, Symbol, TextObject, TextRun, WritingMode,
+    Artifact, Canvas, Cap, DisplayList, DrawOp, Join, Origin, PaintOp, Path, Point, Rect, RunText,
+    Saved, Segment, Shape, Symbol, TextObject, TextRun, WritingMode,
 };
 use weavon_typeset::font::FontId;
 
@@ -233,8 +233,13 @@ fn write_text(out: &mut String, text: &TextObject, mode: WritingMode) {
     if let Some(actual) = &text.actual {
         begin_actual(out, actual);
     }
-    let mut bold = false;
+    let (mut bold, mut rise, mut spanned) = (false, 0.0, false);
+    let mut font = None;
     for run in &text.runs {
+        if spanned && run.text != RunText::Joined {
+            out.push_str("EMC ");
+            spanned = false;
+        }
         if let Some(origin) = &run.origin {
             write_origin(out, origin, mode);
         }
@@ -242,10 +247,17 @@ fn write_text(out: &mut String, text: &TextObject, mode: WritingMode) {
             out.push_str(if run.bold { "2 Tr " } else { "0 Tr " });
             bold = run.bold;
         }
-        if let Some(actual) = &run.actual {
+        if let RunText::Actual(actual) = &run.text {
             begin_actual(out, actual);
+            spanned = true;
         }
-        push_font(out, run.font, run.size);
+        if font.replace((run.font, run.size)) != Some((run.font, run.size)) {
+            push_font(out, run.font, run.size);
+        }
+        if run.rise != rise {
+            push_op(out, &[run.rise], "Ts ");
+            rise = run.rise;
+        }
         if let Some(spacing) = run.letter_spacing {
             push_letter_spacing(out, spacing);
             out.push_str(" Tc ");
@@ -254,9 +266,12 @@ fn write_text(out: &mut String, text: &TextObject, mode: WritingMode) {
         if run.letter_spacing.is_some() {
             out.push_str("0 Tc ");
         }
-        if run.actual.is_some() {
-            out.push_str("EMC ");
-        }
+    }
+    if spanned {
+        out.push_str("EMC ");
+    }
+    if rise != 0.0 {
+        out.push_str("0 Ts ");
     }
     if text.actual.is_some() {
         out.push_str("EMC ");
@@ -291,11 +306,12 @@ fn write_glyphs(out: &mut String, run: &TextRun) {
         }
         push_glyph(out, run.font, glyph, b"0123456789ABCDEF");
     }
-    out.push_str(if run.gaps.is_empty() {
-        "> Tj "
-    } else {
-        ">] TJ "
-    });
+    out.push('>');
+    if let Some(gap) = gaps.next().filter(|gap| gap.adjust != 0) {
+        out.push(' ');
+        push_i64(out, i64::from(gap.adjust));
+    }
+    out.push_str(if run.gaps.is_empty() { " Tj " } else { "] TJ " });
 }
 
 fn begin_actual(out: &mut String, text: &str) {
@@ -394,7 +410,8 @@ mod tests {
                 bold: false,
                 origin: None,
                 letter_spacing: None,
-                actual: None,
+                rise: 0.0,
+                text: RunText::Glyphs,
                 glyphs: vec![1, 0xAB],
                 gaps,
             }],
@@ -464,7 +481,7 @@ mod tests {
             (Vec::new(), "<000100AB> Tj"),
             (gap(1, -80), "[<0001> -80 <00AB>] TJ"),
             (gap(1, 0), "[<0001> <00AB>] TJ"),
-            (gap(2, -80), "[<000100AB>] TJ"),
+            (gap(2, -80), "[<000100AB> -80] TJ"),
         ];
         for (gaps, expected) in cases {
             assert_eq!(

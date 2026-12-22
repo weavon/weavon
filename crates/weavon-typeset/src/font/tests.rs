@@ -85,12 +85,12 @@ fn a_shared_glyph_keeps_each_text_with_actual_text() {
         text_objects(list)
             .iter()
             .flat_map(|text| {
-                (text.runs.iter())
-                    .map(|run| &run.actual)
-                    .chain([&text.actual])
+                let runs = text.runs.iter().filter_map(|run| match &run.text {
+                    RunText::Actual(text) => Some(text),
+                    RunText::Glyphs | RunText::Joined => None,
+                });
+                runs.chain(&text.actual).cloned()
             })
-            .flatten()
-            .cloned()
             .collect()
     };
     assert_eq!(actual(&out), ["\u{2215}"]);

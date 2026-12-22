@@ -1,6 +1,5 @@
 use super::*;
 use weavon_ast::slicing::EditExt as _;
-use weavon_ast::slicing::SliceExt as _;
 
 impl Fonts {
     /// Returns the width of a text at size 1, resolving shared CJK punctuation
@@ -32,8 +31,9 @@ impl Fonts {
             let data = face_entry.data.face();
             let upem = f64::from(data.units_per_em().max(1));
             if let Some(bbox) = data.bbox(GlyphId(glyph.glyph)) {
-                let asc = f64::from(bbox.y_max) / upem;
-                let desc = -f64::from(bbox.y_min) / upem;
+                let [_, rise] = glyph.offset;
+                let asc = f64::from(bbox.y_max) / upem + rise;
+                let desc = -f64::from(bbox.y_min) / upem - rise;
                 if glyph.scale == 1.0 {
                     extent.ascent = extent.ascent.max(asc);
                     extent.descent = extent.descent.max(desc);
@@ -99,7 +99,9 @@ impl Fonts {
             variant: self.variant(0, Font::REGULAR),
             glyphs: vec![(space.0, 0)],
             scale: 1.0,
-            actual: None,
+            lead: 0,
+            rise: 0.0,
+            text: RunText::Glyphs,
         }]
     }
 
@@ -120,8 +122,12 @@ impl Fonts {
                 self.missing.insert_at(pos, c);
             }
         }
+        #[cfg(feature = "shaper-harfrust")]
+        if placed.iter().any(|glyph| glyph.complete) {
+            return self.complete_runs(&placed, &norm, font, dir);
+        }
         let mut runs: Vec<GlyphRun> = Vec::new();
-        for glyph in placed {
+        for glyph in &placed {
             let mut chars: Vec<char> = if glyph.substitute {
                 vec!['?']
             } else {
@@ -147,51 +153,45 @@ impl Fonts {
             if dir == Direction::Rtl && !glyph.substitute && !glyph.mirrored && chars.len() > 1 {
                 chars.reverse();
             }
-            // `/ToUnicode` keeps the first text of a glyph. A glyph that a
-            // font shares between characters, for example U+2044 and
-            // U+2215 in Arimo, gets its other texts as `/ActualText`.
-            // A mirrored RTL bracket keeps its visual character in `/ToUnicode`
-            // (so LTR uses of the same glyph stay accurate) and always carries
-            // its logical character in `/ActualText`.
-            let Some(face_entry) = self.faces.get_mut(glyph.face) else {
+            // A glyph that a font shares between characters, for example
+            // U+2044 and U+2215 in Arimo, gets its other texts as
+            // `/ActualText`. A mirrored RTL bracket keeps its visual character
+            // in `/ToUnicode` (so LTR uses of the same glyph stay accurate) and
+            // always carries its logical character in `/ActualText`.
+            let visual = (chars.first().filter(|_| glyph.mirrored))
+                .map(|&c| [mirror_bidi_char(c).unwrap_or(c)]);
+            let own = visual.as_ref().map_or(&chars[..], |visual| visual);
+            let Some((variant, code, mapped)) = self.record(glyph, own, font) else {
                 continue;
             };
-            let id = GlyphId(glyph.glyph);
-            let picture = (face_entry.pictures).record(&face_entry.data, id, &chars);
-            let (variant, code, actual) = if let Some((place, mapped)) = picture {
-                let code = place % PICTURES_PER_FONT;
-                let variant = self.picture_variant(glyph.face, place - code);
-                let actual = (!mapped).then(|| chars.iter().collect::<String>());
-                (variant, code as u16, actual)
+            let text = if mapped && visual.is_none() {
+                RunText::Glyphs
             } else {
-                let actual = if glyph.mirrored && !chars.is_empty() {
-                    let visual = mirror_bidi_char(chars.copy_at(0)).unwrap_or(chars.copy_at(0));
-                    face_entry.maps_to(id, &[visual]);
-                    Some(chars.iter().collect::<String>())
-                } else {
-                    (!face_entry.maps_to(id, &chars)).then(|| chars.iter().collect())
-                };
-                (self.variant(glyph.face, font), glyph.glyph, actual)
+                RunText::Actual(chars.iter().collect())
             };
-            let adjust = -(glyph.raw_kern * 1000.0).round() as i32;
-            match runs.last_mut() {
-                Some(run)
-                    if run.variant == variant
-                        && (run.scale - glyph.scale).abs() < 1e-6
-                        && run.actual.is_none()
-                        && actual.is_none() =>
-                {
-                    run.glyphs.push((code, adjust));
-                }
-                _ => runs.push(GlyphRun {
-                    variant,
-                    glyphs: vec![(code, adjust)],
-                    scale: glyph.scale,
-                    actual,
-                }),
-            }
+            push_glyph(&mut runs, glyph, (variant, code), text);
         }
         runs
+    }
+
+    /// Records the use of a glyph for `text`. Returns its font resource, its
+    /// code, and `false` when an earlier use has a different text, which
+    /// `/ToUnicode` keeps.
+    pub(super) fn record(
+        &mut self,
+        glyph: &Placed,
+        text: &[char],
+        font: Font,
+    ) -> Option<(usize, u16, bool)> {
+        let face = self.faces.get_mut(glyph.face)?;
+        let id = GlyphId(glyph.glyph);
+        if let Some((place, mapped)) = face.pictures.record(&face.data, id, text) {
+            let code = place % PICTURES_PER_FONT;
+            let variant = self.picture_variant(glyph.face, place - code);
+            return Some((variant, code as u16, mapped));
+        }
+        let mapped = face.maps_to(id, text);
+        Some((self.variant(glyph.face, font), glyph.glyph, mapped))
     }
 
     /// The face that lays out formulas with its `MATH` table.
@@ -230,7 +230,8 @@ impl Fonts {
                 bold: false,
                 origin: None,
                 letter_spacing: None,
-                actual: None,
+                rise: 0.0,
+                text: RunText::Glyphs,
                 glyphs: glyphs.iter().map(|(glyph, _)| glyph.0).collect(),
                 gaps: Vec::new(),
             }],
@@ -312,7 +313,7 @@ impl Fonts {
         {
             object.actual = Some(actual.to_owned());
             for run in &mut object.runs {
-                run.actual = None;
+                run.text = RunText::Glyphs;
             }
             self.draw(out, object);
         }
@@ -359,6 +360,8 @@ impl Fonts {
             if mixed_italic && let Some(face_entry) = self.faces.get(variant.face) {
                 let data = face_entry.data.face();
                 let upem = f64::from(data.units_per_em().max(1));
+                let size = size * run.scale;
+                cursor -= f64::from(run.lead) / 1000.0 * size;
                 for &(code, adjust) in &run.glyphs {
                     let glyph = face_entry.glyph_of(variant.codes, code);
                     let adv = f64::from(data.advance(glyph)) / upem - f64::from(adjust) / 1000.0;
@@ -367,6 +370,12 @@ impl Fonts {
             }
             let mut glyphs = Vec::with_capacity(run.glyphs.len());
             let mut gaps = Vec::new();
+            if run.lead != 0 {
+                gaps.push(Gap {
+                    glyphs_before: 0,
+                    adjust: run.lead,
+                });
+            }
             for (glyph, adjust) in run.glyphs {
                 glyphs.push(glyph);
                 if adjust != 0 {
@@ -382,7 +391,8 @@ impl Fonts {
                 bold: variant.bold,
                 origin: mixed_italic.then(|| origin(start, variant.italic)),
                 letter_spacing: None,
-                actual: run.actual,
+                rise: run.rise * size * run.scale,
+                text: run.text,
                 glyphs,
                 gaps,
             });
@@ -470,4 +480,37 @@ impl Fonts {
             );
         }
     }
+}
+
+/// Adds a glyph to the last run, or starts a run.
+pub(super) fn push_glyph(
+    runs: &mut Vec<GlyphRun>,
+    glyph: &Placed,
+    (variant, code): (usize, u16),
+    text: RunText,
+) {
+    let thousandths = |distance: f64| (distance * 1000.0).round() as i32;
+    let [shift, rise] = glyph.offset;
+    let shift = thousandths(shift);
+    let after = shift - thousandths(glyph.raw_kern);
+    if let Some(run) = runs.last_mut()
+        && run.variant == variant
+        && (run.scale - glyph.scale).abs() < 1e-6
+        && run.rise == rise
+        && (text == RunText::Joined || text == RunText::Glyphs && run.text == RunText::Glyphs)
+    {
+        if let Some((_, before)) = run.glyphs.last_mut() {
+            *before -= shift;
+        }
+        run.glyphs.push((code, after));
+        return;
+    }
+    runs.push(GlyphRun {
+        variant,
+        glyphs: vec![(code, after)],
+        scale: glyph.scale,
+        lead: -shift,
+        rise,
+        text,
+    });
 }

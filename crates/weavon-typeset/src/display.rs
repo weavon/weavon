@@ -195,6 +195,17 @@ pub struct Gap {
     pub adjust: i32,
 }
 
+/// The text that the glyphs of a [`TextRun`] stand for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RunText {
+    /// The text that the font gives for each glyph.
+    Glyphs,
+    /// This text, for the run and for the [`RunText::Joined`] runs after it.
+    Actual(String),
+    /// The run before it has the text.
+    Joined,
+}
+
 /// Glyphs of one font at one size.
 #[derive(Clone, Debug)]
 pub struct TextRun {
@@ -208,8 +219,10 @@ pub struct TextRun {
     pub origin: Option<Origin>,
     /// The distance after each glyph, in points.
     pub letter_spacing: Option<f64>,
-    /// The text that the glyphs stand for, when the glyphs do not give it.
-    pub actual: Option<String>,
+    /// The distance of the glyphs above the baseline, in points.
+    pub rise: f64,
+    /// The text that the glyphs stand for.
+    pub text: RunText,
     /// The glyph indexes of the font file.
     pub glyphs: Vec<u16>,
     /// The gaps, in the order of the glyphs.
@@ -475,7 +488,8 @@ mod tests {
             bold: true,
             origin: Some(origin),
             letter_spacing: Some(next()),
-            actual: Some("\u{1F600}a".to_owned()),
+            rise: next(),
+            text: RunText::Actual("\u{1F600}a".to_owned()),
             glyphs: vec![0, 9, 65_535],
             gaps: vec![
                 Gap {

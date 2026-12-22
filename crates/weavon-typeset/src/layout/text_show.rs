@@ -1,4 +1,4 @@
-use super::super::display::{Gap, Origin, TextObject, TextRun};
+use super::super::display::{Gap, Origin, RunText, TextObject, TextRun};
 use super::super::font::FontId;
 use super::*;
 
@@ -271,7 +271,8 @@ fn cjk_glyph_run(
             bold: false,
             origin: None,
             letter_spacing: (letter_spacing != 0.0).then_some(letter_spacing),
-            actual: None,
+            rise: 0.0,
+            text: RunText::Glyphs,
             glyphs: glyphs.iter().map(|glyph| glyph.id).collect(),
             gaps,
         }],
@@ -295,7 +296,7 @@ fn merged_line(
         let [shown] = object.runs.as_slice() else {
             return None;
         };
-        if shown.bold || shown.actual.is_some() {
+        if shown.bold || shown.rise != 0.0 || shown.text != RunText::Glyphs {
             return None;
         }
         let Some(run) = line.as_mut().and_then(|line| line.runs.first_mut()) else {
@@ -313,34 +314,33 @@ fn merged_line(
         };
         let adjust = (-distance / denom * 1000.0).round() as i32;
         let before = run.glyphs.len();
-        if run
-            .gaps
-            .last()
-            .is_some_and(|gap| gap.glyphs_before == before)
-        {
-            run.gaps.pop();
-        }
+        // The gap before a mark is a part of the width of its piece.
+        let last = run.gaps.pop_if(|gap| gap.glyphs_before == before);
+        let (lead, gaps) = match shown.gaps.as_slice() {
+            [lead, gaps @ ..] if lead.glyphs_before == 0 => (lead.adjust, gaps),
+            gaps => (0, gaps),
+        };
         run.gaps.push(Gap {
             glyphs_before: before,
-            adjust,
+            adjust: last.map_or(0, |gap| gap.adjust) + adjust + lead,
         });
-        for gap in &shown.gaps {
-            run.gaps.push(Gap {
-                glyphs_before: before + gap.glyphs_before,
-                adjust: gap.adjust,
-            });
-        }
+        run.gaps.extend(gaps.iter().map(|gap| Gap {
+            glyphs_before: before + gap.glyphs_before,
+            adjust: gap.adjust,
+        }));
         run.glyphs.extend_from_slice(&shown.glyphs);
         cursor -= f64::from(adjust) / 1000.0 * denom;
         cursor += piece.width;
         space = piece.space_after;
     }
     let run = line.as_mut()?.runs.first_mut()?;
-    // The PDF of a merged line is always an array of strings, and one last gap
-    // makes the array.
-    run.gaps.push(Gap {
-        glyphs_before: run.glyphs.len(),
-        adjust: 0,
-    });
+    // The PDF of a merged line is always an array of strings, and one gap makes
+    // the array.
+    if run.gaps.is_empty() {
+        run.gaps.push(Gap {
+            glyphs_before: run.glyphs.len(),
+            adjust: 0,
+        });
+    }
     line
 }

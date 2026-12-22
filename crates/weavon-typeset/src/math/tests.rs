@@ -1,5 +1,5 @@
 use super::*;
-use crate::display::{Point, TEST_CANVAS};
+use crate::display::{Point, RunText, TEST_CANVAS};
 
 fn actual_texts(list: &DisplayList) -> Vec<&str> {
     let mut found = Vec::new();
@@ -9,7 +9,10 @@ fn actual_texts(list: &DisplayList) -> Vec<&str> {
             DrawOp::Symbol(symbol) => found.extend(symbol.actual),
             DrawOp::Text(text) => {
                 found.extend(text.actual.as_deref());
-                found.extend(text.runs.iter().filter_map(|run| run.actual.as_deref()));
+                found.extend(text.runs.iter().filter_map(|run| match &run.text {
+                    RunText::Actual(text) => Some(text.as_str()),
+                    RunText::Glyphs | RunText::Joined => None,
+                }));
             }
             _ => {}
         }

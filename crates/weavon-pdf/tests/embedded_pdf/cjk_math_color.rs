@@ -426,3 +426,74 @@ fn a_font_that_forbids_a_subset_embeds_with_all_its_glyphs() {
         assert!(length(&whole) * 10 > font.len() * 9);
     }
 }
+
+#[cfg(feature = "shaper-harfrust")]
+mod complex_scripts {
+    use super::*;
+
+    /// Arimo with a Devanagari letter and a vowel sign that have the glyphs of
+    /// `k` and `i`.
+    fn devanagari_font() -> Vec<u8> {
+        let arimo = Face::parse(arimo_regular(), &FontLimits::default()).unwrap();
+        let mut cmap = vec![0, 0, 0, 1, 0, 3, 0, 10];
+        cmap.extend(
+            [12, 0x000C_0000, 16 + 12 * 3, 0, 3]
+                .iter()
+                .flat_map(|v: &u32| v.to_be_bytes()),
+        );
+        for (c, shape) in [(' ', ' '), ('\u{0915}', 'k'), ('\u{093F}', 'i')] {
+            let glyph = u32::from(arimo.glyph(shape).unwrap().0);
+            cmap.extend(
+                [u32::from(c), u32::from(c), glyph]
+                    .iter()
+                    .flat_map(|v| v.to_be_bytes()),
+            );
+        }
+        with_table(arimo_regular(), *b"cmap", &cmap)
+    }
+
+    #[test]
+    fn a_vowel_sign_goes_before_its_letter_and_the_text_keeps_its_order() {
+        let word = "\u{0915}\u{093F}";
+        for rights in [0, 0x0002] {
+            let font = with_rights(&devanagari_font(), rights);
+            let (pdf, context) = text_with_font(font, word);
+            check_structure(&pdf);
+            check_text(&pdf, word);
+            let warnings = codes(&context);
+            if rights == 0 {
+                assert_eq!(warnings, Vec::<String>::new());
+                assert!(
+                    text(&pdf).contains("(\u{093F}\u{0915}) Tj"),
+                    "{}",
+                    text(&pdf)
+                );
+            } else {
+                assert_eq!(warnings, ["W_PDF_FONT_OUTLINED"]);
+            }
+        }
+    }
+
+    #[test]
+    fn a_point_moves_to_its_letter_and_the_word_stays_one_word() {
+        let word = "\u{05E9}\u{05B8}\u{05C1}\u{05DC}\u{05D5}\u{05B9}\u{05DD}";
+        let pdf = render(&doc(&[], vec![para(word)]));
+        check_formulas(&pdf, &Context::pure());
+        assert!(text(&pdf).contains(" Ts "));
+        if let Some(text) = poppler_text(&pdf) {
+            let marks = ['\u{202A}', '\u{202B}', '\u{202C}'];
+            assert_eq!(text.lines().next().unwrap().replace(marks, ""), word);
+        }
+    }
+
+    #[test]
+    fn justified_words_with_marks_keep_their_spaces() {
+        let sentence = "x\u{302} ab e\u{323}\u{301} cd ".repeat(40);
+        let meta = [("justify", MetaValue::MetaBool(true))];
+        let pdf = render(&doc(&meta, vec![para(sentence.trim())]));
+        assert_eq!(extracted_text(&pdf).split_whitespace().count(), 160);
+        if let Some(text) = poppler_text(&pdf) {
+            assert_eq!(text.split_whitespace().count(), 161, "{text}");
+        }
+    }
+}

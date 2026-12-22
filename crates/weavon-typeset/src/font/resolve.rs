@@ -237,69 +237,80 @@ impl Fonts {
         order: &[usize],
         dir: Direction,
     ) -> (Vec<Placed>, Vec<char>, Cow<'a, str>) {
-        let shaped = shape(&norm, stack, dir);
-        let primary = order.first().copied().unwrap_or(0);
-        let mut placed = Vec::with_capacity(shaped.glyphs.len());
-        for glyph in &shaped.glyphs {
-            let Some(&face) = order.get(glyph.face) else {
-                continue;
-            };
-            let Some(face_entry) = self.faces.get(face) else {
-                continue;
-            };
-            let scale = face_entry.scale;
-            let mut entry = Placed {
-                face,
-                glyph: glyph.glyph.0,
-                advance: 0.0,
-                kern: 0.0,
-                raw_kern: 0.0,
-                scale,
-                cluster: glyph.cluster.clone(),
-                substitute: false,
-                mirrored: glyph.mirrored,
-            };
-            let data = face_entry.data.face();
-            let upem = f64::from(data.units_per_em().max(1));
-            if glyph.glyph.0 == 0 {
-                // PDF/A forbids `.notdef`. A missing glyph becomes the `?` of
-                // the first face or of the core face. A missing control
-                // character draws nothing.
-                let visible = norm
-                    .get(glyph.cluster.clone())
-                    .and_then(|s| s.chars().next())
-                    .is_some_and(|c| !c.is_control() && !is_format(c));
-                let question = [primary, 0].into_iter().find_map(|index| {
-                    let face = self.faces.get(index)?.data.face();
-                    let question = face.glyph('?')?;
-                    let advance =
-                        f64::from(face.advance(question)) / f64::from(face.units_per_em().max(1));
-                    Some((index, question, advance))
-                });
-                let Some((index, question, advance)) = question.filter(|_| visible) else {
-                    continue;
-                };
-                entry.face = index;
-                entry.glyph = question.0;
-                entry.scale = 1.0;
-                entry.substitute = true;
-                entry.mirrored = false;
-                entry.advance = advance;
-            } else {
-                let raw_adv = f64::from(glyph.advance) / upem;
-                let raw_kern = f64::from(glyph.kern) / upem;
-                entry.raw_kern = raw_kern;
-                if scale == 1.0 {
-                    entry.advance = raw_adv;
-                    entry.kern = raw_kern;
-                } else {
-                    entry.advance = raw_adv * scale;
-                    entry.kern = raw_kern * scale;
-                }
-            }
-            placed.push(entry);
+        #[cfg(feature = "shaper-harfrust")]
+        if let Some((placed, missing)) = self.place_complete(&norm, stack, order, dir) {
+            return (placed, missing, norm);
         }
+        let shaped = shape(&norm, stack, dir);
+        let placed = (shaped.glyphs.iter())
+            .filter_map(|glyph| self.placed(&norm, glyph, order))
+            .collect();
         (placed, shaped.missing_chars, norm)
+    }
+
+    /// Returns the place of a glyph that a shaper gave for the text `norm`.
+    /// A missing glyph becomes a question mark.
+    pub(super) fn placed(
+        &self,
+        norm: &str,
+        glyph: &ShapedGlyph,
+        order: &[usize],
+    ) -> Option<Placed> {
+        let primary = order.first().copied().unwrap_or(0);
+        let &face = order.get(glyph.face)?;
+        let face_entry = self.faces.get(face)?;
+        let scale = face_entry.scale;
+        let mut entry = Placed {
+            face,
+            glyph: glyph.glyph.0,
+            advance: 0.0,
+            kern: 0.0,
+            raw_kern: 0.0,
+            offset: [0.0; 2],
+            scale,
+            cluster: glyph.cluster.clone(),
+            substitute: false,
+            mirrored: glyph.mirrored,
+            #[cfg(feature = "shaper-harfrust")]
+            complete: false,
+        };
+        let data = face_entry.data.face();
+        let upem = f64::from(data.units_per_em().max(1));
+        if glyph.glyph.0 == 0 {
+            // PDF/A forbids `.notdef`. A missing glyph becomes the `?` of
+            // the first face or of the core face. A missing control
+            // character draws nothing.
+            let visible = norm
+                .get(glyph.cluster.clone())
+                .and_then(|s| s.chars().next())
+                .is_some_and(|c| !c.is_control() && !is_format(c));
+            let question = [primary, 0].into_iter().find_map(|index| {
+                let face = self.faces.get(index)?.data.face();
+                let question = face.glyph('?')?;
+                let advance =
+                    f64::from(face.advance(question)) / f64::from(face.units_per_em().max(1));
+                Some((index, question, advance))
+            });
+            let (index, question, advance) = question.filter(|_| visible)?;
+            entry.face = index;
+            entry.glyph = question.0;
+            entry.scale = 1.0;
+            entry.substitute = true;
+            entry.mirrored = false;
+            entry.advance = advance;
+        } else {
+            let raw_adv = f64::from(glyph.advance) / upem;
+            let raw_kern = f64::from(glyph.kern) / upem;
+            entry.raw_kern = raw_kern;
+            if scale == 1.0 {
+                entry.advance = raw_adv;
+                entry.kern = raw_kern;
+            } else {
+                entry.advance = raw_adv * scale;
+                entry.kern = raw_kern * scale;
+            }
+        }
+        Some(entry)
     }
 
     /// Returns `true` when at least one fallback font face is loaded ahead of

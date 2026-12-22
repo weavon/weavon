@@ -36,13 +36,21 @@ impl Fonts {
             out.push(DrawOp::BeginActual(actual));
         }
         let scale = out.text_scale();
-        for mut run in runs {
+        let mut runs = runs.into_iter().peekable();
+        while let Some(mut run) = runs.next() {
+            let mut joined = Vec::new();
+            while let Some(next) = runs.next_if(|run| run.text == RunText::Joined) {
+                joined.push(next);
+            }
             let Some(at) = run.origin.or(origin) else {
                 continue;
             };
-            let (words, end) = self.words(&run, &at, scale);
+            let (words, end) = self.words(std::iter::once(&run).chain(&joined), &at, scale);
             if self.is_outlined(run.font) {
-                let actual = run.actual.take().filter(|_| !marked);
+                let actual = match std::mem::replace(&mut run.text, RunText::Glyphs) {
+                    RunText::Actual(actual) if !marked => Some(actual),
+                    _ => None,
+                };
                 let for_words = actual.is_none() && !marked;
                 let for_run = actual.is_some();
                 if let Some(actual) = actual {
@@ -84,7 +92,7 @@ impl Fonts {
                     bold_width: bold_width.filter(|_| run.bold),
                     origin: Some(at),
                     actual: None,
-                    runs: vec![run],
+                    runs: [run].into_iter().chain(joined).collect(),
                 }));
             }
             origin = Some(Origin {
@@ -105,54 +113,68 @@ impl Fonts {
                 .is_some_and(|face| face.outlined)
     }
 
-    /// Returns the words of a run as paths, and the end of the run.
-    fn words(&self, run: &TextRun, origin: &Origin, scale: f64) -> (Vec<Word>, f64) {
-        let variant = self.variants.iter().find(|variant| variant.id == run.font);
+    /// Returns the words of the runs as paths, and the end of the last run.
+    fn words<'a>(
+        &self,
+        runs: impl Iterator<Item = &'a TextRun>,
+        origin: &Origin,
+        scale: f64,
+    ) -> (Vec<Word>, f64) {
         let mut pen = origin.at.inline;
         let mut words: Vec<Word> = Vec::new();
-        let face = variant.and_then(|v| Some((v.codes, self.faces.get(v.face)?)));
-        let Some((codes, face)) = face else {
-            return (words, pen);
-        };
-        let data = face.data.face();
-        let unit = run.size / f64::from(data.units_per_em().max(1));
-        let mut gaps = run.gaps.iter().peekable();
         let mut start = true;
-        for (index, &code) in run.glyphs.iter().enumerate() {
-            if let Some(gap) = gaps.next_if(|gap| gap.glyphs_before == index) {
-                pen -= f64::from(gap.adjust) / 1000.0 * run.size * scale;
-                start |= f64::from(gap.adjust) < -1000.0 * WORD_GAP;
-            }
-            let glyph = face.glyph_of(codes, code);
-            if start || words.is_empty() {
-                words.push(Word {
-                    text: String::new(),
-                    start: pen,
-                    end: pen,
-                    segments: Vec::new(),
-                });
-                start = false;
-            }
-            let advance = f64::from(data.advance(glyph)) * unit * scale;
-            if let Some(word) = words.last_mut() {
-                let text = face.used.get(&glyph).into_iter().flatten();
-                word.text.extend(text);
-                // A space ends its word.
-                start = word.text.ends_with(char::is_whitespace);
-                word.end = pen + advance;
-                if face.outlined {
-                    let mut trace = Trace {
-                        segments: &mut word.segments,
-                        at: (pen, origin.at.block_from_end),
-                        inline: [unit * scale, origin.skew * unit],
-                        block: origin.block_scale * unit,
-                        last: (0.0, 0.0),
-                    };
-                    // A damaged outline draws nothing, and its text stays.
-                    let _ = data.outline(glyph, &mut trace);
+        for run in runs {
+            let variant = self.variants.iter().find(|variant| variant.id == run.font);
+            let face = variant.and_then(|v| Some((v.codes, self.faces.get(v.face)?)));
+            let Some((codes, face)) = face else {
+                continue;
+            };
+            let data = face.data.face();
+            let unit = run.size / f64::from(data.units_per_em().max(1));
+            let mut gaps = run.gaps.iter().peekable();
+            for (index, &code) in run.glyphs.iter().enumerate() {
+                let glyph = face.glyph_of(codes, code);
+                let advance = f64::from(data.advance(glyph)) * unit * scale;
+                if let Some(gap) = gaps.next_if(|gap| gap.glyphs_before == index) {
+                    pen -= f64::from(gap.adjust) / 1000.0 * run.size * scale;
+                    // The gap before a mark puts the mark over its base.
+                    start |= advance > 0.0 && f64::from(gap.adjust) < -1000.0 * WORD_GAP;
                 }
+                if start || words.is_empty() {
+                    words.push(Word {
+                        text: String::new(),
+                        start: pen,
+                        end: pen,
+                        segments: Vec::new(),
+                    });
+                    start = false;
+                }
+                if let Some(word) = words.last_mut() {
+                    let text = face.used.get(&glyph).into_iter().flatten();
+                    word.text.extend(text);
+                    // A space ends its word.
+                    start = word.text.ends_with(char::is_whitespace);
+                    word.end = pen + advance;
+                    if face.outlined {
+                        let mut trace = Trace {
+                            segments: &mut word.segments,
+                            at: (
+                                pen + origin.skew * run.rise,
+                                origin.at.block_from_end + origin.block_scale * run.rise,
+                            ),
+                            inline: [unit * scale, origin.skew * unit],
+                            block: origin.block_scale * unit,
+                            last: (0.0, 0.0),
+                        };
+                        // A damaged outline draws nothing, and its text stays.
+                        let _ = data.outline(glyph, &mut trace);
+                    }
+                }
+                pen += advance + run.letter_spacing.unwrap_or(0.0) * scale;
             }
-            pen += advance + run.letter_spacing.unwrap_or(0.0) * scale;
+            if let Some(gap) = gaps.next() {
+                pen -= f64::from(gap.adjust) / 1000.0 * run.size * scale;
+            }
         }
         (words, pen)
     }

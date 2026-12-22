@@ -22,15 +22,17 @@ use crate::{PdfResult as Result, pdf_err};
 use weavon_data::fonts::{FONT_PACKS, FontPackSpec, arimo_bold, arimo_regular, cousine_regular};
 use weavon_font::{
     Collection, Direction, EmbeddingMethod, FaceData, FaceStyle, FontError, FontLimits, FontStack,
-    GlyphId, GlyphSet, mirror_bidi_char, needs_complex_shaper, normalize_nfc, shape,
+    GlyphId, GlyphSet, ShapedGlyph, mirror_bidi_char, needs_complex_shaper, normalize_nfc, shape,
 };
 
 use super::css::FamilyName;
-use super::display::{DisplayList, DrawOp, Gap, HiddenGlyph, Origin, TextObject, TextRun};
+use super::display::{DisplayList, DrawOp, Gap, HiddenGlyph, Origin, RunText, TextObject, TextRun};
 use super::font_index;
 use super::system_fonts;
 
 mod cascade;
+#[cfg(feature = "shaper-harfrust")]
+mod complete;
 mod loading;
 mod outlines;
 mod packs;
@@ -490,10 +492,12 @@ pub(crate) struct GlyphRun {
     pub(crate) glyphs: Vec<(u16, i32)>,
     /// Optical size multiplier for this run (`1.0` for primary/core faces).
     pub(crate) scale: f64,
-    /// The text of a glyph that an earlier character already maps to in
-    /// `/ToUnicode`. The run has only this glyph, and the content stream
-    /// gives the text as `/ActualText`.
-    pub(crate) actual: Option<String>,
+    /// The adjustment before the first glyph.
+    lead: i32,
+    /// The distance above the baseline, in em.
+    rise: f64,
+    /// The text, when `/ToUnicode` does not give the text of the cluster.
+    text: RunText,
 }
 
 /// One positioned glyph before it goes into a run.
@@ -505,6 +509,9 @@ struct Placed {
     kern: f64,
     /// Unscaled kerning in the glyph's own font em units, for PDF `TJ`.
     raw_kern: f64,
+    /// The distances to the right and up from the pen, in the glyph's own
+    /// font em units.
+    offset: [f64; 2],
     /// Optical size multiplier of `face`.
     scale: f64,
     cluster: std::ops::Range<usize>,
@@ -512,6 +519,9 @@ struct Placed {
     substitute: bool,
     /// `true` when an RTL paired bracket was mirrored to its visual glyph.
     mirrored: bool,
+    /// `true` when all lookups of the font placed the glyph.
+    #[cfg(feature = "shaper-harfrust")]
+    complete: bool,
 }
 
 /// The measured box of a text, in em.

@@ -2,6 +2,7 @@
 
 - Lay out formulas in an embedded PDF with the OpenType `MATH` table when a font of the document has one, for example STIX Two Math or Latin Modern Math. Fences, radicals, braces, and arrows then grow with the glyphs of the font.
 - Draw color emoji and other color glyphs in an embedded PDF. The engine reads the `COLR`, `sbix`, and `CBDT` tables, and it selects an installed emoji font such as Apple Color Emoji or Noto Color Emoji.
+- Add the Cargo feature `shaper-harfrust` to `weavon-pdf`. The embedded PDF engine then shapes Arabic, Hebrew, Devanagari, Bengali, Tamil, Thai, Khmer, and other complex scripts with all `GSUB` and `GPOS` lookups of the font. The release programs do not use the feature.
 
 ### Changed
 
@@ -11,3 +12,5 @@
 ### Fixed
 
 - Keep each drawn math symbol, such as the gradient sign, in the text that a PDF reader extracts from an embedded PDF.
+- Keep the kerning between two words of one line that use different fonts in an embedded PDF.
+- Read the full width of an `/ActualText` span that has more than one string, so that the text after the span gets no wrong space.

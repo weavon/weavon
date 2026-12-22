@@ -9,6 +9,10 @@ repository.workspace = true
 homepage.workspace = true
 authors.workspace = true
 
+[features]
+# Full OpenType shaping of complex scripts in the embedded engine.
+shaper-harfrust = ["weavon-typeset/shaper-harfrust"]
+
 [dependencies]
 weavon-embed = { workspace = true }
 weavon-ast = { workspace = true }
