@@ -257,6 +257,7 @@ impl Subcommand {
     fn more_options(self) -> &'static str {
         match self {
             Subcommand::Check => check::OPTIONS,
+            Subcommand::Diff => diff::OPTIONS,
             _ => index::options(self),
         }
     }

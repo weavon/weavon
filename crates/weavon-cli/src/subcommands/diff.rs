@@ -1,5 +1,7 @@
 //! `weavon diff`: a semantic diff of two documents (ADR 34 item 7).
 
+mod matrix;
+
 use std::collections::HashMap;
 use std::io::IsTerminal;
 use weavon::shared::IntoText;
@@ -19,8 +21,13 @@ use super::document::{
     LoadOptions, load, native_context, note, refuse_output_over_input, write_regular_output,
 };
 
-const KNOWN: &str =
-    "from from-old from-new to author date no-word-level stats standalone output exit-code help";
+const KNOWN: &str = "from from-old from-new to author date no-word-level stats standalone output exit-code matrix help";
+
+pub(super) const OPTIONS: &str = "\
+\x20     --matrix            Put the clauses of two or more documents side by side, and
+                          compare the pages of PDF files. The first document that
+                          has a clause is the reference. json gives the texts.
+";
 
 /// The output forms of a diff.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +66,26 @@ impl DiffFormat {
             _ => Self::CriticMarkup,
         }
     }
+
+    fn binary_name(self) -> Option<&'static str> {
+        match self {
+            DiffFormat::Docx => Some("docx"),
+            DiffFormat::Pdf => Some("pdf"),
+            _ => None,
+        }
+    }
+}
+
+/// Stops a binary output to a terminal before any read or render.
+fn refuse_binary_terminal(format: DiffFormat, output: Option<&str>) -> Result<()> {
+    match format.binary_name() {
+        Some(name) if output.is_none() && std::io::stdout().is_terminal() => {
+            Err(crate::app_err_fmt(format_args!(
+                "Cannot write {name} output to terminal.\nSpecify an output file using the -o option."
+            )))
+        }
+        _ => Ok(()),
+    }
 }
 
 #[inline(never)]
@@ -68,6 +95,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     let mut to = None;
     let mut options = DiffOptions::default();
     let (mut stats, mut standalone, mut exit_code) = (false, false, false);
+    let mut matrix = false;
     let mut output = None;
     let mut inputs = Vec::new();
     while let Some(arg) = args.next_arg() {
@@ -102,12 +130,48 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
                     args.flag(name, value)?;
                     exit_code = true;
                 },
+                "--matrix" => {
+                    args.flag(name, value)?;
+                    matrix = true;
+                },
                 "-o" | "--output" => output = Some(args.value(name, value)?),
                 _ => return Err(args.unknown(name)),
             },
-            Arg::Positional(path) if inputs.len() < 2 => inputs.push(path),
-            Arg::Positional(path) => return Err(args.extra(&path)),
+            Arg::Positional(path) => inputs.push(path),
         }
+    }
+    if matrix {
+        let is_diff = options != DiffOptions::default() || stats;
+        if is_diff || from_old.is_some() || from_new.is_some() || inputs.len() < 2 {
+            return Err(crate::opt_err(
+                "weavon diff: --matrix needs two or more documents, and accepts only -f, -t, -s, -o and --exit-code.",
+            ));
+        }
+        let format = match to {
+            None if json == crate::JsonMode::Output && output.is_none() => DiffFormat::Json,
+            None => match DiffFormat::for_output(output.as_deref()) {
+                DiffFormat::CriticMarkup => DiffFormat::Markdown,
+                format => format,
+            },
+            Some(DiffFormat::CriticMarkup) => {
+                return Err(crate::opt_err(
+                    "weavon diff: the output formats of --matrix are html, markdown, docx, json and pdf.",
+                ));
+            }
+            Some(format) => format,
+        };
+        refuse_binary_terminal(format, output.as_deref())?;
+        let differs = matrix::run(matrix::Request {
+            inputs: &inputs,
+            from,
+            format,
+            standalone,
+            output: output.as_deref(),
+        })?;
+        return Ok(i32::from(exit_code && differs));
+    }
+    if let Some(extra) = inputs.get(2) {
+        return Err(args.extra(extra));
     }
     let [old_path, new_path] = inputs.as_slice() else {
         return Err(crate::opt_err(
@@ -117,25 +181,12 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     for input in [old_path, new_path] {
         refuse_output_over_input(input, output.as_deref())?;
     }
-    // A binary output to a terminal fails before any read or render.
     let format = to.unwrap_or_else(|| match output.as_deref() {
         None if json == crate::JsonMode::Output => DiffFormat::Json,
         path => DiffFormat::for_output(path),
     });
-    let binary = match format {
-        DiffFormat::Docx => Some("docx"),
-        DiffFormat::Pdf => Some("pdf"),
-        _ => None,
-    };
-    if let Some(name) = binary
-        && output.is_none()
-        && std::io::stdout().is_terminal()
-    {
-        return Err(crate::app_err_fmt(format_args!(
-            "Cannot write {name} output to terminal.\nSpecify an output file using the -o option."
-        )));
-    }
-    let mut media = MediaNames::new(binary.is_some());
+    refuse_binary_terminal(format, output.as_deref())?;
+    let mut media = MediaNames::new(format.binary_name().is_some());
     let mut read = |path: &str, format: Option<String>| -> Result<Pandoc> {
         let options = LoadOptions {
             from: format,
