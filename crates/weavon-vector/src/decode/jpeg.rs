@@ -286,7 +286,7 @@ impl Frame {
         };
         let width = usize::from(u16::from_be_bytes([w1, w0]));
         let height = usize::from(u16::from_be_bytes([h1, h0]));
-        if !matches!(count, 1 | 3 | 4) || width * height == 0 {
+        if !matches!(count, 1 | 3 | 4) || width == 0 || height == 0 {
             return None;
         }
         let mut components = Vec::new();

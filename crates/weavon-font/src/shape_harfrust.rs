@@ -209,7 +209,7 @@ fn lookup_subtables(table: &[u8]) -> Option<usize> {
         let lookup = usize::from(u16_at(lookups, 2 + 2 * index)?);
         u16_at(lookups, lookup + 4).map(usize::from)
     });
-    Some(subtables.sum())
+    Some(subtables.fold(0, usize::saturating_add))
 }
 
 fn morx_subtables(morx: &[u8]) -> Option<usize> {

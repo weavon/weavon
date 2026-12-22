@@ -181,7 +181,7 @@ impl Content<'_, '_> {
     ) {
         let place = transform.multiply(Transform([w, 0.0, 0.0, -h, x, y + h]));
         let (pixels, _) = rgba.as_chunks::<4>();
-        let is_drawable = pixels.len() == width as usize * height as usize
+        let is_drawable = pixels.len() as u64 == u64::from(width) * u64::from(height)
             && !pixels.is_empty()
             && opacity > 0.0
             && is_valid_pdf_cm(place);
