@@ -114,7 +114,7 @@ pub fn write_embedded_pdf(
     };
     let request = match &options.standards {
         Some(standards) => Request::exact(standards, attached.is_empty()),
-        None => Request::named(&meta_texts(doc), attached.is_empty()),
+        None => Request::named(&meta_text(doc), attached.is_empty()),
     };
     let start = context.diagnostics().len();
     let mut options = Cow::Borrowed(options);
@@ -157,7 +157,7 @@ pub fn write_embedded_pdf_from_writer_options(
     writer_options: &WriterOptions,
     context: &mut Context,
 ) -> Result<Vec<u8>> {
-    let request = Request::named(&option_texts(doc, writer_options), true);
+    let request = Request::named(&option_text(doc, writer_options), true);
     let start = context.diagnostics().len();
     let options = request.writer_options(writer_options);
     let pdf = embedded::write_embedded_pdf_from_writer_options(doc, &options, context)?;
@@ -189,7 +189,7 @@ pub fn write_embedded_pdf_from_writer_options_with_assembly(
     if attached.is_empty() {
         return write_embedded_pdf_from_writer_options(doc, writer_options, context);
     }
-    let request = Request::named(&option_texts(doc, writer_options), false);
+    let request = Request::named(&option_text(doc, writer_options), false);
     let start = context.diagnostics().len();
     let pdf = embedded::write_embedded_pdf_from_writer_options_with_assembly(
         doc,
@@ -251,13 +251,12 @@ impl Request {
 
     /// Reads the values of `pdf-standard`. With a name that the engine does
     /// not know, the engine gets the values as they are.
-    fn named(texts: &[String], whole: bool) -> Self {
-        if texts.is_empty() {
+    fn named(text: &str, whole: bool) -> Self {
+        if text.is_empty() {
             return Request::new(UaClaim::Offered, false, None);
         }
-        let standards: Option<Vec<PdfStandard>> = texts
-            .iter()
-            .flat_map(|text| text.split([',', ' ']))
+        let standards: Option<Vec<PdfStandard>> = text
+            .split([',', ' '])
             .filter(|name| !name.is_empty() && !name.eq_ignore_ascii_case("none"))
             .map(PdfStandard::parse)
             .collect();
@@ -293,34 +292,41 @@ impl Request {
     }
 }
 
-fn option_texts(doc: &Pandoc, options: &WriterOptions) -> Vec<String> {
-    let simple = |value: &Val| match value {
-        Val::Simple(text) => Some(text.render(None)),
-        _ => None,
+fn option_text(doc: &Pandoc, options: &WriterOptions) -> String {
+    let mut text = String::new();
+    let values = match options.variables.get("pdf-standard") {
+        Some(Val::List(items)) => items.as_slice(),
+        value => value.map(std::slice::from_ref).unwrap_or_default(),
     };
-    let mut texts: Vec<String> = match options.variables.get("pdf-standard") {
-        Some(Val::List(items)) => items.iter().filter_map(simple).collect(),
-        Some(value) => simple(value).into_iter().collect(),
-        None => Vec::new(),
-    };
-    texts.retain(|text| !text.trim().is_empty());
-    if texts.is_empty() {
-        meta_texts(doc)
-    } else {
-        texts
+    for value in values {
+        if let Val::Simple(value) = value {
+            add_name(&mut text, &value.render(None));
+        }
     }
+    if text.is_empty() {
+        return meta_text(doc);
+    }
+    text
 }
 
-fn meta_texts(doc: &Pandoc) -> Vec<String> {
+fn meta_text(doc: &Pandoc) -> String {
     let values = match doc.meta.0.get("pdf-standard") {
         None | Some(MetaValue::MetaBool(_)) => &[][..],
         Some(MetaValue::MetaList(items)) => items.as_slice(),
         Some(value) => std::slice::from_ref(value),
     };
-    let texts = values
-        .iter()
-        .map(|value| stringify_meta(value).into_string());
-    texts.filter(|text| !text.trim().is_empty()).collect()
+    let mut text = String::new();
+    for value in values {
+        add_name(&mut text, &stringify_meta(value));
+    }
+    text
+}
+
+fn add_name(text: &mut String, name: &str) {
+    if !name.trim().is_empty() {
+        text.push_str(name);
+        text.push(',');
+    }
 }
 
 /// Removes each diagnostic with `code` from the diagnostics after `start`.
@@ -581,9 +587,14 @@ fn ua_packet(pdf: &CosDoc<'_>) -> std::result::Result<Option<String>, CosError> 
 }
 
 fn reasons(report: &ComplianceReport) -> String {
-    let failed = report.checks.iter().filter(|check| !check.passed);
-    let reasons: Vec<String> = failed
-        .map(|check| join_text!(check.id, ": ", check.message))
-        .collect();
-    reasons.join("; ")
+    let mut reasons = String::new();
+    for check in report.checks.iter().filter(|check| !check.passed) {
+        if !reasons.is_empty() {
+            reasons.push_str("; ");
+        }
+        reasons.push_str(&check.id);
+        reasons.push_str(": ");
+        reasons.push_str(&check.message);
+    }
+    reasons
 }
