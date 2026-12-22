@@ -8,7 +8,7 @@ use weavon_ast::Text;
 
 use crate::SceneError;
 use crate::ids::{DrawingId, SectionId};
-use crate::para::{Border, Shading};
+use crate::para::{Align, Border, Shading};
 use crate::shape::{ShapeFormat, ShapePath, TextBoxFormat};
 use crate::sheet::{ColIx, RowIx};
 use crate::slide::Placeholder;
@@ -155,7 +155,11 @@ impl Cell {
 pub struct TableFormat {
     /// The preferred width.
     pub width: Width,
-    /// The indent from the margin.
+    /// The place between the margins (`w:jc`): [`Align::Start`],
+    /// [`Align::Center`] or [`Align::End`].
+    pub align: Align,
+    /// The distance from the margin to the start edge of a table that is at
+    /// the start.
     pub indent: SignedLength,
     /// The borders of the table (`w:tblBorders`).
     pub borders: TableBorders,

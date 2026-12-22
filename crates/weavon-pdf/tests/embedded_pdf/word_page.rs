@@ -1,7 +1,10 @@
 //! What a page of a Word file shows of its pictures, its tables, its tabs and
 //! its sections.
 
-use weavon_scene::{Fill, ImageFill, PctThousandths, RelativeRect, ShapeFormat};
+use weavon_scene::{
+    Align, Border, Fiftieths, Fill, ImageFill, PctThousandths, RelativeRect, ShapeFormat,
+    TableFormat, Width,
+};
 
 use super::*;
 
@@ -74,6 +77,76 @@ fn a_cropped_picture_stands_upright_in_vertical_lines() {
     let meta = [("writing-mode", meta_text("vertical-rl"))];
     let pdf = word_with_cropped_pictures().pdf_with(&meta, &mut context);
     let page = &content_streams(&pdf)[0];
-    let body = ("q 337 346 100 100 re W n", "q 200 0 0 100 237 336 cm /Im1 Do Q");
+    let body = (
+        "q 337 346 100 100 re W n",
+        "q 200 0 0 100 237 336 cm /Im1 Do Q",
+    );
     assert_eq!(clips(page).last(), Some(&body));
+}
+
+/// The left and the right edge of a table with the columns `grid`, on a page
+/// with text from 72 to 540 points.
+fn table_edges(grid: &[u16], edit: impl FnOnce(&mut TableFormat)) -> (f64, f64) {
+    let mut line = Border::default();
+    line.width = Length::points(1);
+    let mut cells: Vec<_> = (0..)
+        .zip(grid)
+        .map(|(col, _)| scene::Cell::new(0, col))
+        .collect();
+    for cell in &mut cells {
+        cell.format.borders.start = Some(line);
+        cell.format.borders.end = Some(line);
+    }
+    let texts = vec![vec![para("cell")]; grid.len()];
+    let grid = grid.iter().map(|width| Length::points(*width)).collect();
+    let mut format = TableFormat::default();
+    edit(&mut format);
+    let table = scene::Table::new(grid, vec![scene::Row::default()], cells, format).unwrap();
+    let mut word = Word::new();
+    let body = word.b.body();
+    let (table, stories) = word.b.table(body, table).unwrap();
+    let path = TreePath::top(0);
+    let source = Attach::Table { table };
+    word.b.attach(path.clone(), source).unwrap();
+    for (col, story) in (0..).zip(stories) {
+        let cell = PandocCell::new(0, col);
+        word.b.attach_cell(path.clone(), cell, col).unwrap();
+        let place = path.clone().child(Slot::Cell { row: 0, col }, 0);
+        word.text(story, line_format(), "cell", place);
+    }
+    word.blocks.push(table_of(texts, Vec::new()));
+    let page = &word.pages()[0];
+    let lines = page.lines().filter_map(|line| line.split_once(" w "));
+    let mut edges: Vec<f64> = lines
+        .map(|(_, line)| line.split(' ').next().unwrap().parse().unwrap())
+        .collect();
+    edges.sort_by(f64::total_cmp);
+    (edges[0], edges[edges.len() - 1])
+}
+
+#[test]
+fn a_word_table_has_the_place_of_the_source() {
+    let narrow = &[100, 100];
+    let align = |align| move |format: &mut TableFormat| format.align = align;
+    assert_eq!(table_edges(narrow, align(Align::Start)), (72.0, 272.0));
+    assert_eq!(table_edges(narrow, align(Align::Center)), (206.0, 406.0));
+    assert_eq!(table_edges(narrow, align(Align::End)), (340.0, 540.0));
+    let indent = |format: &mut TableFormat| format.indent = SignedLength::points(-10);
+    assert_eq!(table_edges(narrow, indent), (62.0, 262.0));
+}
+
+#[test]
+fn a_word_table_has_the_width_of_the_source_and_stays_on_the_page() {
+    let wide = &[250, 250];
+    assert_eq!(table_edges(wide, |_| ()), (72.0, 572.0), "over the margin");
+    let center = |format: &mut TableFormat| format.align = Align::Center;
+    assert_eq!(table_edges(wide, center), (56.0, 556.0));
+    assert_eq!(table_edges(&[300, 300], |_| ()), (12.0, 612.0));
+    assert_eq!(table_edges(&[400, 400], |_| ()), (0.0, 612.0));
+    let percent = |part: u32| {
+        let pct = Fiftieths::new(part * 50);
+        move |format: &mut TableFormat| format.width = Width::Pct { pct }
+    };
+    assert_eq!(table_edges(&[50, 150], percent(50)), (72.0, 306.0));
+    assert_eq!(table_edges(&[230, 230], percent(100)), (72.0, 532.0));
 }

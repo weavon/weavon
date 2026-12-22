@@ -26,6 +26,7 @@ const PNG: &[u8] = b"\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x4
 struct Docx {
     body: String,
     styles: String,
+    settings: String,
     numbering: String,
     /// The type and the content of each header or footer part. The body
     /// names the first one with `rId10`.
@@ -44,7 +45,7 @@ impl Docx {
         let relationships =
             |items: &str| format!(r#"<Relationships xmlns="{PACKAGE}">{items}</Relationships>"#);
         let mut rels = format!(
-            r#"<Relationship Id="rId1" Type="{OFFICE}/styles" Target="styles.xml"/><Relationship Id="rId2" Type="{OFFICE}/numbering" Target="numbering.xml"/><Relationship Id="rId3" Type="{OFFICE}/image" Target="media/logo.png"/>"#
+            r#"<Relationship Id="rId1" Type="{OFFICE}/styles" Target="styles.xml"/><Relationship Id="rId2" Type="{OFFICE}/numbering" Target="numbering.xml"/><Relationship Id="rId3" Type="{OFFICE}/image" Target="media/logo.png"/><Relationship Id="rId4" Type="{OFFICE}/settings" Target="settings.xml"/>"#
         );
         let mut parts = Vec::new();
         for (at, (kind, content)) in self.pages.iter().enumerate() {
@@ -85,6 +86,10 @@ impl Docx {
             (
                 "word/styles.xml",
                 format!("<w:styles {NAMESPACES}>{}</w:styles>", self.styles),
+            ),
+            (
+                "word/settings.xml",
+                format!("<w:settings {NAMESPACES}>{}</w:settings>", self.settings),
             ),
             (
                 "word/numbering.xml",
@@ -642,9 +647,44 @@ fn a_table_keeps_its_row_rules_indent_and_cell_margins() -> TestResult {
     );
     let mut margins = Insets::default();
     margins.top = Length::twips(20);
-    margins.end = Length::twips(108);
     assert_eq!(table.cells()[0].format.margins, Some(margins));
     assert_eq!(table.cells()[1].format.margins, None);
+    Ok(())
+}
+
+/// Word 2010 puts the text of the first cell at the indent, and Word 2013 puts
+/// the edge of the table there.
+#[test]
+fn a_table_keeps_its_alignment_and_the_place_of_its_edge() -> TestResult {
+    let place = |props: &str, mode: &str| -> TestResult<(Align, SignedLength)> {
+        let table = format!(
+            r#"<w:tbl><w:tblPr>{props}<w:tblCellMar><w:left w:w="100" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="4500"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>a</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#
+        );
+        let mut docx = table_docx(&table);
+        docx.settings = mode.to_owned();
+        let scene = docx.scene()?;
+        let format = scene.table(first_table(&scene)?).format();
+        Ok((format.align, format.indent))
+    };
+    let mode = |value: u32| {
+        format!(
+            r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="{value}"/></w:compat>"#
+        )
+    };
+    let indent = r#"<w:tblInd w:w="300" w:type="dxa"/>"#;
+    let twips = SignedLength::twips;
+    assert_eq!(place(indent, &mode(15))?, (Align::Start, twips(300)));
+    assert_eq!(place(indent, &mode(14))?, (Align::Start, twips(200)));
+    assert_eq!(place("", "")?, (Align::Start, twips(-100)));
+    let aligned = |value| format!(r#"<w:jc w:val="{value}"/>"#);
+    for (value, align) in [
+        ("left", Align::Start),
+        ("center", Align::Center),
+        ("right", Align::End),
+        ("end", Align::End),
+    ] {
+        assert_eq!(place(&aligned(value), &mode(15))?.0, align, "{value}");
+    }
     Ok(())
 }
 

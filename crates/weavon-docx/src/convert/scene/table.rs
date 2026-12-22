@@ -1,8 +1,8 @@
 use std::num::NonZeroU32;
 
 use weavon_scene::{
-    Border, BorderStyle, Cell, CellAlign, CellFormat, ColorRef, Fiftieths, Insets, Length, Row,
-    RowHeight, Shading, SignedLength, Table, TableFormat, Width,
+    Align, Border, BorderStyle, Cell, CellAlign, CellFormat, ColorRef, Fiftieths, Insets, Length,
+    Row, RowHeight, Shading, SignedLength, Table, TableFormat, Width,
 };
 
 use super::props::{color, length, on, signed_length, twips};
@@ -26,16 +26,6 @@ pub(super) const END: usize = 3;
 pub(super) const INSIDE_H: usize = 4;
 pub(super) const INSIDE_V: usize = 5;
 
-/// The cell margins at the top, the start, the bottom and the end when no
-/// table style and no `w:tblCellMar` sets them. These are the margins of
-/// the built-in Normal Table style of Word.
-const CELL_MARGINS: [Length; 4] = [
-    Length::twips(0),
-    Length::twips(108),
-    Length::twips(0),
-    Length::twips(108),
-];
-
 fn side(local: &str) -> Option<usize> {
     Some(weavon_ast::match_name! { local,
         "top" => TOP,
@@ -53,6 +43,7 @@ fn side(local: &str) -> Option<usize> {
 pub(super) struct TableProps {
     pub(super) borders: Sides,
     margins: Margins,
+    align: Option<Align>,
     indent: Option<SignedLength>,
 }
 
@@ -68,6 +59,14 @@ impl TableProps {
         if let Some(mar) = ns.w_child(tbl_pr, "tblCellMar") {
             props.margins = margins(ns, mar);
         }
+        props.align = ns
+            .w_child(tbl_pr, "jc")
+            .and_then(|jc| ns.w_attr_val(jc))
+            .map(|jc| match jc {
+                "center" => Align::Center,
+                "end" | "right" => Align::End,
+                _ => Align::Start,
+            });
         props.indent = ns
             .w_child(tbl_pr, "tblInd")
             .filter(|ind| ns.w_attr(*ind, "type").is_none_or(|unit| unit == "dxa"))
@@ -79,6 +78,7 @@ impl TableProps {
     pub(super) fn over(&mut self, top: &Self) {
         over_sides(&mut self.borders, &top.borders);
         over_margins(&mut self.margins, &top.margins);
+        self.align = top.align.or(self.align);
         self.indent = top.indent.or(self.indent);
     }
 }
@@ -100,7 +100,7 @@ fn margins(ns: &DocxNs, el: ElemRef<'_>) -> Margins {
 }
 
 fn insets(margins: &Margins) -> Insets {
-    let margin = |side: usize| margins[side].unwrap_or(CELL_MARGINS[side]);
+    let margin = |side: usize| margins[side].unwrap_or_default();
     let mut out = Insets::default();
     (out.top, out.start) = (margin(TOP), margin(START));
     (out.bottom, out.end) = (margin(BOTTOM), margin(END));
@@ -117,13 +117,15 @@ pub(super) struct SourceTable {
 }
 
 /// Reads a `w:tbl` over its table style. A cell side comes from `w:tcBorders`,
-/// then from `w:tblPr`, then from the style. Returns `None` for a table with
-/// no columns.
+/// then from `w:tblPr`, then from the style. With `text_at_indent`, the indent
+/// gives the place of the text and not of the edge. Returns `None` for a table
+/// with no columns.
 pub(super) fn read(
     ns: &DocxNs,
     tbl: ElemRef<'_>,
     style: &TableStyle,
     style_id: Option<&str>,
+    text_at_indent: bool,
 ) -> Option<SourceTable> {
     let tbl_pr = ns.w_child(tbl, "tblPr");
     let own = tbl_pr
@@ -241,7 +243,13 @@ pub(super) fn read(
     (borders.bottom, borders.end) = (edges[BOTTOM].flatten(), edges[END].flatten());
     (borders.inside_h, borders.inside_v) = (edges[INSIDE_H].flatten(), edges[INSIDE_V].flatten());
     format.cell_margins = insets(&props.margins);
+    format.align = props.align.unwrap_or_default();
     format.indent = props.indent.unwrap_or_default();
+    if text_at_indent {
+        let start = SignedLength::from(format.cell_margins.start).half_emu();
+        let edge = SignedLength::emu((format.indent.half_emu() - start) / 2);
+        format.indent = edge.unwrap_or_default();
+    }
     format.style = style_id.map(Into::into);
     let table = Table::new(grid, rows, cells, format).ok()?;
     Some(SourceTable {
@@ -587,7 +595,7 @@ mod tests {
     }
 
     #[test]
-    fn a_table_with_no_cell_margins_gets_the_margins_of_word() {
+    fn a_table_with_no_cell_margins_in_the_file_has_none() {
         let body = format!(
             r#"<w:tbl><w:tblGrid><w:gridCol w:w="1800"/></w:tblGrid><w:tr>{}</w:tr></w:tbl>"#,
             cell("A", ""),
@@ -595,7 +603,7 @@ mod tests {
         let (_, scene) = read_scene(&package(&body, &format!(r#"<w:styles xmlns:w="{W}"/>"#)));
         let margins = scene_table(&scene, 0).1.format().cell_margins;
         let sides = [margins.top, margins.start, margins.bottom, margins.end];
-        assert_eq!(sides, [0, 108, 0, 108].map(Length::twips));
+        assert_eq!(sides, [Length::ZERO; 4]);
     }
 
     #[test]

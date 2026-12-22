@@ -195,6 +195,7 @@ impl<'d> Layout<'d, '_> {
                 },
                 |word| word.pad,
             );
+            let area = self.table_area(x, w);
             let widths = if bands.len() == 1 {
                 self.table_widths(table, &natural, &minimum, w, pad.x())
             } else {
@@ -221,7 +222,11 @@ impl<'d> Layout<'d, '_> {
                 shared_widths_slice(&band_nat, &band_min, w, pad.x())
             };
             let mut lefts = Vec::with_capacity(band_cols);
-            let mut left = x;
+            let total: f64 = widths.iter().sum();
+            let mut left = source.map_or(x, |source| {
+                let left = source.place.left(x, w, total);
+                left.min(area.end - total).max(area.start)
+            });
             for width in &widths {
                 lefts.push(left);
                 left += width;
@@ -289,6 +294,17 @@ impl<'d> Layout<'d, '_> {
         })
     }
 
+    /// The area for a Word table in a column at `x` that is `w` wide. A table
+    /// as wide as the text can go over the margins, but not off the page.
+    fn table_area(&self, x: f64, w: f64) -> Range<f64> {
+        let (left, text) = self.content_box();
+        if self.columns_on || w < text - 0.5 {
+            return x..x + w;
+        }
+        let edge = x - left;
+        edge..edge + self.page_geom(self.page).width
+    }
+
     /// The column widths of `table`. The grid of its Word source gives them.
     /// Else the column specs and the content give them.
     pub(super) fn table_widths(
@@ -302,7 +318,10 @@ impl<'d> Layout<'d, '_> {
         self.s
             .source
             .table(table)
-            .and_then(|source| source.widths(natural.len(), w))
+            .and_then(|source| {
+                let area = self.table_area(0.0, w);
+                source.widths(natural.len(), w, area.end - area.start)
+            })
             .unwrap_or_else(|| column_widths(table, natural, minimum, w, padding))
     }
 

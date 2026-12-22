@@ -533,8 +533,8 @@ impl Layout<'_, '_> {
         out: &mut Laid,
     ) -> Result<()> {
         let pad = table.pad;
-        let left = column.x + table.indent;
         let columns = table.columns(column.w);
+        let left = table.place.left(column.x, column.w, columns.iter().sum());
         let mut cells = Vec::with_capacity(table.cells.len());
         let mut heights: Vec<f64> = table.rows.iter().map(|row| row.least).collect();
         for cell in &table.cells {

@@ -27,7 +27,7 @@ pub(crate) use running::{
     Float, FloatContent, PagePlace, Running, Span, SpanStyle, Story, StoryBlock, StoryCell,
     StoryImage, StoryPara, StoryTable, has_stories,
 };
-pub(crate) use table::{Pad, RowRule, SourceTable};
+pub(crate) use table::{Pad, RowRule, SourceTable, TablePlace};
 
 use table::pad;
 

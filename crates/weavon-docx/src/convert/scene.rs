@@ -79,6 +79,9 @@ pub(super) struct SceneFill {
     images: HashMap<String, Text>,
     /// The body is in work. The document tree has its text boxes.
     in_body: bool,
+    /// The file has the layout rules of Word 2010 or earlier, where the indent
+    /// of a table is the place of its text and not of its edge.
+    table_text_at_indent: bool,
     depth: usize,
     failed: bool,
 }
@@ -131,6 +134,7 @@ impl SceneFill {
             base,
             images: HashMap::new(),
             in_body: true,
+            table_text_at_indent: compatibility_mode(settings.as_ref()) < 15,
             depth: 0,
             failed: false,
         };
@@ -211,7 +215,7 @@ impl SceneFill {
             .and_then(|pr| ns.w_child(pr, "tblStyle"))
             .and_then(|style| style.attr_w(ns.w_uri, "val"));
         let style = self.styles.table(name);
-        let source = table::read(ns, tbl, &style, name)?;
+        let source = table::read(ns, tbl, &style, name, self.table_text_at_indent)?;
         let Ok((table, stories)) = self.b.table(story, source.table) else {
             self.failed = true;
             return None;
@@ -908,6 +912,21 @@ fn field_kind(instruction: &str) -> FieldKind {
         "HYPERLINK" => FieldKind::Hyperlink,
         _ => FieldKind::Other,
     }
+}
+
+/// The version of Word whose layout rules the file has. A file that does not
+/// say it has the rules of Word 2007.
+fn compatibility_mode(settings: Option<&CompactDoc>) -> u32 {
+    let mode = settings.and_then(|doc| {
+        let ns = DocxNs::from_doc(doc);
+        let compat = ns.w_child(doc.root(), "compat")?;
+        let settings = ns.w_children(compat, "compatSetting");
+        let mode = settings
+            .filter(|setting| ns.w_attr(*setting, "name") == Some("compatibilityMode"))
+            .find_map(|setting| ns.w_attr_val(setting));
+        mode?.trim().parse().ok()
+    });
+    mode.unwrap_or(12)
 }
 
 fn doc_settings(settings: Option<&CompactDoc>, track_changes: TrackChanges) -> DocSettings {

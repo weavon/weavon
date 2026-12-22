@@ -106,7 +106,7 @@ pub(crate) enum FloatContent {
 pub(crate) struct StoryTable {
     /// The source sets no width, so the table is not wider than its column.
     pub(crate) fits: bool,
-    pub(crate) indent: f64,
+    pub(crate) place: TablePlace,
     pub(crate) grid: Vec<f64>,
     pub(crate) rows: Vec<RowRule>,
     pub(crate) cells: Vec<StoryCell>,
@@ -507,7 +507,7 @@ fn table_of(scene: &SceneDoc, id: TableId, depth: usize) -> StoryTable {
     let format = table.format();
     StoryTable {
         fits: format.width == Width::Auto,
-        indent: signed_points(format.indent),
+        place: TablePlace::of(format),
         grid: table.grid().iter().map(|width| points(*width)).collect(),
         rows: table.rows().iter().map(row_rule).collect(),
         cells: cells.collect(),

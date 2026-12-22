@@ -1,7 +1,7 @@
 //! The format of a Word table.
 
 use weavon_scene::tree::{PandocCell, table_shape};
-use weavon_scene::{CellAlign, CellFormat, Insets, RowHeight};
+use weavon_scene::{CellAlign, CellFormat, Insets, RowHeight, TableFormat, Width};
 
 use super::*;
 
@@ -46,6 +46,38 @@ impl Pad {
     }
 }
 
+/// Where a table stands between the edges of its column.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TablePlace {
+    align: SourceAlign,
+    /// The distance from the start of the column, in points.
+    indent: f64,
+}
+
+impl TablePlace {
+    pub(super) fn of(format: &TableFormat) -> Self {
+        Self {
+            align: format.align,
+            indent: signed_points(format.indent),
+        }
+    }
+
+    /// The start edge of a table that is `total` wide, in a column at `x`
+    /// that is `w` wide.
+    pub(crate) fn left(&self, x: f64, w: f64, total: f64) -> f64 {
+        match self.align {
+            SourceAlign::Center => x + (w - total) / 2.0,
+            SourceAlign::End => x + w - total,
+            _ => x + self.indent,
+        }
+    }
+}
+
+/// The largest difference between the total of a grid and the preferred
+/// width of the table in Word, as a part of that width. Word saves the grid
+/// of its own layout. A grid that is not near is from another program.
+const GRID_TOLERANCE: f64 = 0.05;
+
 /// How a table row takes its height and breaks between pages.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct RowRule {
@@ -65,6 +97,9 @@ pub(crate) struct RowRule {
 pub(crate) struct SourceTable {
     /// The width of each grid column in points.
     grid: Vec<f64>,
+    /// The preferred width as a part of the column (`w:type="pct"`).
+    part: Option<f64>,
+    pub(crate) place: TablePlace,
     rows: Vec<RowRule>,
     /// The cells of each row, in the order of `Slot::Cell`.
     cells: Vec<Vec<Option<SourceCell>>>,
@@ -89,7 +124,8 @@ impl SourceTable {
         if table_shape(tree) != shape {
             return None;
         }
-        let pad = pad(table.format().cell_margins);
+        let format = table.format();
+        let pad = pad(format.cell_margins);
         let (mut rows, mut cells) = (Vec::new(), Vec::new());
         let mut last_row = None;
         for (row, &count) in shape.iter().enumerate() {
@@ -123,6 +159,11 @@ impl SourceTable {
         }
         Some(Self {
             grid: table.grid().iter().map(|width| points(*width)).collect(),
+            part: match format.width {
+                Width::Pct { pct } => Some(f64::from(pct.get()) / 5000.0),
+                _ => None,
+            },
+            place: TablePlace::of(format),
             rows,
             cells,
             pad,
@@ -142,13 +183,17 @@ impl SourceTable {
         self.rows.iter().take_while(|row| row.header).count()
     }
 
-    /// The widths of the grid columns, made narrower to fit in `available`,
-    /// when the grid has `columns` columns and gives each one a width.
-    pub(crate) fn widths(&self, columns: usize, available: f64) -> Option<Vec<f64>> {
+    /// The widths of the grid columns in a column that is `w` wide, made
+    /// narrower to fit in `room`, when the grid has `columns` columns and
+    /// gives each one a width.
+    pub(crate) fn widths(&self, columns: usize, w: f64, room: f64) -> Option<Vec<f64>> {
         if self.grid.len() != columns || self.grid.iter().any(|width| *width <= 0.0) {
             return None;
         }
-        let scale = (available / self.grid.iter().sum::<f64>()).min(1.0);
+        let grid: f64 = self.grid.iter().sum();
+        let preferred = self.part.map(|part| part * w);
+        let total = preferred.filter(|total| (grid / total - 1.0).abs() > GRID_TOLERANCE);
+        let scale = total.unwrap_or(grid).min(room) / grid;
         Some(self.grid.iter().map(|width| width * scale).collect())
     }
 }
