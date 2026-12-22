@@ -120,6 +120,146 @@ fn an_older_form_with_the_short_filter_key_is_read() {
     assert_invisible_text("older form", &file);
 }
 
+struct ClassicPdf {
+    out: Vec<u8>,
+    common_rows: Vec<(u32, Option<usize>)>,
+}
+
+impl ClassicPdf {
+    fn new() -> Self {
+        let mut file = ClassicPdf {
+            out: b"%PDF-1.7\n".to_vec(),
+            common_rows: Vec::new(),
+        };
+        let pages = b"<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>";
+        let content = stream("", &attack_content());
+        for (number, object) in [
+            (1, &b"<< /Type /Catalog /Pages 2 0 R >>"[..]),
+            (2, pages),
+            (3, EMPTY_PAGE.as_bytes()),
+            (8, content.as_bytes()),
+        ] {
+            let offset = file.add(number, object);
+            file.common_rows.push((number, Some(offset)));
+        }
+        file
+    }
+
+    fn add(&mut self, number: u32, object: &[u8]) -> usize {
+        let offset = self.out.len();
+        self.out
+            .extend_from_slice(format!("{number} 0 obj\n").as_bytes());
+        self.out.extend_from_slice(object);
+        self.out.extend_from_slice(b"\nendobj\n");
+        offset
+    }
+
+    fn add_xref_stream_for_page_6(&mut self, kind: u8, value: usize) -> usize {
+        let row = [&[kind][..], &(value as u32).to_be_bytes(), &[0]].concat();
+        let mut object =
+            b"<< /Type /XRef /Size 10 /Index [6 1] /W [1 4 1] /Length 6 >>\nstream\n".to_vec();
+        object.extend_from_slice(&row);
+        object.extend_from_slice(b"\nendstream");
+        self.add(9, &object)
+    }
+
+    fn end_revision(&mut self, rows: &[(u32, Option<usize>)], trailer: &str) -> usize {
+        let start = self.out.len();
+        self.out.extend_from_slice(b"xref\n");
+        for (number, offset) in rows {
+            let row = match offset {
+                Some(offset) => format!("{number} 1\n{offset:010} 00000 n \n"),
+                None => format!("{number} 1\n0000000000 00001 f \n"),
+            };
+            self.out.extend_from_slice(row.as_bytes());
+        }
+        let end =
+            format!("trailer\n<< /Size 10 /Root 1 0 R {trailer} >>\nstartxref\n{start}\n%%EOF\n");
+        self.out.extend_from_slice(end.as_bytes());
+        start
+    }
+}
+
+#[test]
+fn a_free_entry_does_not_hide_an_object_that_a_page_tree_names() {
+    let held = holds("", &format!("6 0 {PAGE}"));
+    let free = (6, None);
+
+    let mut compressed = ClassicPdf::new();
+    let stm = compressed.add(4, &held);
+    let companion = compressed.add_xref_stream_for_page_6(2, 4);
+    let rows = [&compressed.common_rows[..], &[(4, Some(stm)), free]].concat();
+    compressed.end_revision(&rows, &format!("/XRefStm {companion}"));
+
+    let mut direct = ClassicPdf::new();
+    let page = direct.add(6, PAGE.as_bytes());
+    let companion = direct.add_xref_stream_for_page_6(1, page);
+    let rows = [&direct.common_rows[..], &[free]].concat();
+    direct.end_revision(&rows, &format!("/XRefStm {companion}"));
+
+    let mut update = ClassicPdf::new();
+    let page = update.add(6, PAGE.as_bytes());
+    let rows = [&update.common_rows[..], &[(6, Some(page))]].concat();
+    let first = update.end_revision(&rows, "");
+    update.end_revision(&[free], &format!("/Prev {first}"));
+
+    let mut single = ClassicPdf::new();
+    single.add(6, PAGE.as_bytes());
+    let rows = [&single.common_rows[..], &[free]].concat();
+    single.end_revision(&rows, "");
+
+    for (label, file) in [
+        ("compressed", compressed),
+        ("direct", direct),
+        ("update", update),
+        ("single", single),
+    ] {
+        assert_invisible_text(label, &file.out);
+    }
+}
+
+#[test]
+fn a_free_parameter_object_does_not_hide_text() {
+    let (content, parms) = plain_text_and_png_row(&attack_content());
+    let content = flate_stream("/Filter /FlateDecode /DecodeParms 7 0 R", &content, 1);
+    let mut file = ClassicPdf::new();
+    let rows = [
+        (6, Some(file.add(6, PAGE.as_bytes()))),
+        (7, Some(file.add(7, parms.as_bytes()))),
+        (8, Some(file.add(8, &content))),
+    ];
+    let first = file.end_revision(&[&file.common_rows[..3], &rows].concat(), "");
+    file.end_revision(&[(7, None)], &format!("/Prev {first}"));
+    assert_invisible_text("free parameters", &file.out);
+}
+
+#[test]
+fn a_newer_revision_replaces_the_page_of_an_older_one() {
+    let mut replaced = ClassicPdf::new();
+    let stm = replaced.add(4, &holds("", &format!("6 0 {PAGE}")));
+    let companion = replaced.add_xref_stream_for_page_6(2, 4);
+    let rows = [&replaced.common_rows[..], &[(4, Some(stm)), (6, None)]].concat();
+    let first = replaced.end_revision(&rows, &format!("/XRefStm {companion}"));
+    let page = replaced.add(6, EMPTY_PAGE.as_bytes());
+    replaced.end_revision(&[(6, Some(page))], &format!("/Prev {first}"));
+
+    let mut deleted = ClassicPdf::new();
+    let page = deleted.add(6, PAGE.as_bytes());
+    let rows = [&deleted.common_rows[..], &[(6, Some(page))]].concat();
+    let first = deleted.end_revision(&rows, "");
+    let pages = deleted.add(2, b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+    deleted.end_revision(&[(2, Some(pages)), (6, None)], &format!("/Prev {first}"));
+
+    for (label, file) in [("replaced", replaced), ("deleted", deleted)] {
+        let report = report(&file.out, None);
+        assert!(
+            report.findings().is_empty(),
+            "{label}: {}",
+            report.render_human()
+        );
+    }
+}
+
 #[test]
 fn an_object_stream_that_needs_another_object_stream_is_read() {
     let page = format!("6 0 {PAGE}");

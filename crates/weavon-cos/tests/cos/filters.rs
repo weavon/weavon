@@ -336,7 +336,7 @@ fn the_length_of_flate_data_stops_at_a_deadline_and_a_cancel() {
 /// Only a check at the input can stop the data with no output. Only a check at
 /// the output can stop the short data with much output.
 #[test]
-fn the_length_of_flate_data_stops_at_a_deadline_during_the_read() {
+fn flate_data_stops_at_a_deadline_during_the_read() {
     const OUTPUT: usize = 24 << 20;
     let empty_blocks = [0, 0, 0, 0xFF, 0xFF].repeat(4_000_000);
     let end = [1, 0, 0, 0xFF, 0xFF, 0, 0, 0, 1];
@@ -349,17 +349,21 @@ fn the_length_of_flate_data_stops_at_a_deadline_during_the_read() {
         ("empty", &empty, ParsePolicy::Repair),
         ("large", &large, ParsePolicy::Repair),
     ] {
-        let limits = CosLimits {
+        let limits = || CosLimits {
             policy,
             max_decoded_len: OUTPUT as u64,
             deadline: Some(Instant::now() + Duration::from_millis(2)),
             ..CosLimits::default()
         };
-        let (len, end) = flate_len(data, &limits);
-        assert!(
-            matches!(end, Err(CosError::Timeout)) && len < OUTPUT as u64,
-            "{label} {policy:?}: {len} {end:?}"
-        );
+        let mut out = Vec::new();
+        let parms = FilterParms::new(|_| None);
+        let end = Filter::Flate.decode_ending(data, &parms, &limits(), &mut out);
+        for (len, end) in [flate_len(data, &limits()), (out.len() as u64, end)] {
+            assert!(
+                matches!(end, Err(CosError::Timeout)) && len < OUTPUT as u64,
+                "{label} {policy:?}: {len} {end:?}"
+            );
+        }
     }
 }
 
