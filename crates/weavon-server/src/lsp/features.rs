@@ -111,26 +111,32 @@ pub(super) fn semantic_tokens(doc: &Doc, lines: &Lines<'_>) -> String {
     }
     let mut data = Vec::new();
     let mut last = (0, 0);
-    let mut start = 0;
-    let bytes = text.as_bytes();
-    while start < bytes.len() {
-        let kind = types.copy_at(start);
-        let same = |at: &usize| types.copy_at(*at) == kind && bytes.copy_at(*at) != b'\n';
-        let end = (start + 1..bytes.len())
-            .find(|at| !same(at))
-            .unwrap_or(bytes.len());
-        if kind != 0 {
-            let (line, column) = lines.position(start);
-            let (_, stop) = lines.position(end);
-            if stop > column {
+    let mut line_start = 0;
+    for (line, raw) in text.split_inclusive('\n').enumerate() {
+        let content = raw.strip_suffix('\n').unwrap_or(raw);
+        let content = content.strip_suffix('\r').unwrap_or(content);
+        let mut start = line_start;
+        for run in types
+            .at(line_start..line_start + content.len())
+            .chunk_by(|a, b| a == b)
+        {
+            let end = start + run.len();
+            if let Some(kind) = run.first().filter(|kind| **kind != 0) {
+                let (_, column) = lines.position(start);
+                let (_, stop) = lines.position(end);
                 let from = if line == last.0 { last.1 } else { 0 };
-                let (down, right, length, kind) =
-                    (line - last.0, column - from, stop - column, kind - 1);
-                data.push(format!("{down},{right},{length},{kind},0"));
+                data.push(format!(
+                    "{},{},{},{},0",
+                    line - last.0,
+                    column - from,
+                    stop - column,
+                    kind - 1
+                ));
                 last = (line, column);
             }
+            start = end;
         }
-        start = end;
+        line_start += raw.len();
     }
     weavon_data::concat3("{\"data\":[", &data.join(","), "]}")
 }
