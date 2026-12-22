@@ -463,14 +463,19 @@ impl<'a, 's> Copier<'a, 's> {
             && dict.get_ref(b"P").is_some_and(dropped)
     }
 
-    pub(crate) fn put_stream(
+    /// Adds a metadata stream with the XMP `packet` and returns its reference.
+    pub(crate) fn add_metadata(
         &mut self,
         source: Source<'a, 's>,
-        r: ObjRef,
-        stream: Stream,
-    ) -> Result<()> {
-        let body = self.stream_body(source, r, stream)?;
-        self.set_body(r.num, body)
+        packet: Vec<u8>,
+    ) -> Result<Object> {
+        let r = self.reserve()?;
+        let mut dict = Dict::new();
+        dict.insert("Type", Object::Name("Metadata".into()));
+        dict.insert("Subtype", Object::Name("XML".into()));
+        let body = self.stream_body(source, r, Stream::owned(dict, packet))?;
+        self.set_body(r.num, body)?;
+        Ok(Object::Ref(r))
     }
 
     pub(crate) fn write(

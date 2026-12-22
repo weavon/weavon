@@ -72,7 +72,8 @@ pub fn extract_pages(doc: &CosDoc<'_>, pages: &PageRange, out: &mut dyn Write) -
 /// `/Lang`. In other cases the `/Lang` of each source goes to its top-level
 /// structure elements that have no `/Lang`. If the first source has a
 /// structure tree, it supplies `/Metadata`, `/ViewerPreferences` and
-/// `/OutputIntents`.
+/// `/OutputIntents`. The metadata keeps a PDF/A or PDF/UA claim only when
+/// each source makes the claim.
 ///
 /// The first source supplies the document information dictionary.
 /// `limits` applies to the new file and the total work for all sources.

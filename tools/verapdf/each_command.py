@@ -7,7 +7,9 @@ reason. A name in `weavon --help --json` that is in neither table fails the
 run, so a person must put each new name in one of them.
 
 Each PDF must pass PDF/A-2u and PDF/UA-1, also after an edit. A
-`--pdf-standard` output must pass that standard and PDF/UA-1. The run fails (exit 1) when a command writes no PDF, when a
+`--pdf-standard` output must pass that standard and PDF/UA-1. `redact
+--profile all` removes the title, which PDF/UA-1 needs, so its output must
+pass PDF/A-2u. The run fails (exit 1) when a command writes no PDF, when a
 PDF fails its profile, or when a command or an input format has fewer than
 MIN_FILES files. An input that the reader refuses (exit 64) counts as no file.
 A missing or different veraPDF gives exit 77.
@@ -343,6 +345,9 @@ def redact_jobs(bench: Bench) -> Iterator[Job]:
         for args in [("--profile", "pii"), ("--profile", "pii", "--term", "the")]:
             for path in inputs:
                 yield Job("redact", f"{kind}, {' '.join(args)}", path.name, bench.call("redact", path, *args, "-o", "out.pdf"))
+        for path in inputs:
+            make = bench.call("redact", path, "--term", "the", "-o", "out.pdf")
+            yield Job("redact", f"{kind}, --profile all --term the", path.name, make, (A2U,))
 
 
 def watch_jobs(bench: Bench) -> Iterator[Job]:

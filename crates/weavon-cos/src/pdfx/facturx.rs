@@ -361,7 +361,7 @@ impl Check<'_, '_> {
         };
         let mut root: Option<QName> = None;
         let result = read(&bytes, self.doc.limits(), &mut |event| {
-            if let Event::Open(name, _) = event {
+            if let Event::Open(name, ..) = event {
                 root.get_or_insert_with(|| name.clone());
             }
         });

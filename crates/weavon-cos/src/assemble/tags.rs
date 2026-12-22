@@ -7,7 +7,7 @@ use crate::error::{CosError, Result, skip_damage};
 use crate::limits::CosLimits;
 use crate::object::{Dict, Indirect, ObjRef, Object};
 use crate::output::{Layout, Trailer};
-use crate::overlay::{Overlay, Stream};
+use crate::overlay::Overlay;
 use crate::page_edit::{content_refs, join_content};
 use crate::pages::{Page, PageTree};
 use crate::rewrite::{Copier, Destinations, Source, Unreadable};
@@ -92,12 +92,7 @@ pub fn merge_tags<'s>(
     let mut dict = Dict::new();
     dict.insert("Pages", Object::Ref(pages_root));
     if let Some(metadata) = sources.metadata {
-        let r = copier.reserve()?;
-        let mut head = Dict::new();
-        head.insert("Type", Object::Name("Metadata".into()));
-        head.insert("Subtype", Object::Name("XML".into()));
-        copier.put_stream(main, r, Stream::owned(head, metadata.to_vec()))?;
-        dict.insert("Metadata", Object::Ref(r));
+        dict.insert("Metadata", copier.add_metadata(main, metadata.to_vec())?);
     }
     structure::assemble(
         &mut copier,

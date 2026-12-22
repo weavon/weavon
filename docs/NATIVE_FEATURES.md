@@ -840,6 +840,8 @@ Options include `-f`, `-t`, `-o`, `--profile` (`pii`, `secrets`, `metadata`, `al
 
 `weavon redact` reads the input into a document tree and writes a new file from that tree. A redacted DOCX file keeps only the document body. It does not keep the headers, the footers, the comments, the deleted text of tracked changes, the `customXml` parts, the files in `word/embeddings`, or an SVG image that the body does not show. The report counts the comments and tracked changes in `Comments and change markers` (`comments` in JSON). It counts the other parts in `Omitted headers`, `Omitted footers`, `Omitted custom XML parts`, `Omitted embedded files`, and `Omitted SVG images` (`omitted_parts` in JSON). The command prints a warning when the input has one of these other parts, except with `--report json`.
 
+For a PDF, the profiles `metadata` and `all` also remove the title. PDF/UA-1 needs a title, so the new PDF does not claim PDF/UA-1, and it keeps a PDF/A claim. The profiles `pii` and `secrets` keep both claims.
+
 The command also redacts the text and the attributes of each SVG image that the output keeps. It omits an SVG image that it cannot read or clean, and the report counts that image in `Omitted malformed images` (`skipped_images` in JSON).
 
 ### `weavon diff`

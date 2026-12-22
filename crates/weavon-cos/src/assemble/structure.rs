@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::error::{CosError, Result};
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Indirect, Name, ObjRef, Object, PdfString};
+use crate::pdfx::shared_packet;
 use crate::rewrite::{Copier, Source};
 
 #[derive(Default)]
@@ -155,6 +156,13 @@ pub(super) fn assemble<'a, 's>(
             return Err(invalid());
         };
         if source.index == at {
+            let others = sources.iter().skip(1).map(|other| other.doc);
+            if lead == Lead::First
+                && let Some(packet) = shared_packet(source.doc, others)?
+            {
+                let packet = copier.add_metadata(source, packet.into_bytes())?;
+                catalog.insert("Metadata", packet);
+            }
             for key in ["Metadata", "ViewerPreferences", "OutputIntents"] {
                 if catalog.get(key.as_bytes()).is_none()
                     && let Some(value) = input.get(key.as_bytes())

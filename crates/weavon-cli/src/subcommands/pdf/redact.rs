@@ -4,7 +4,7 @@ use weavon::byte_source::{ByteSource, SliceSource};
 use weavon::{Error, Result};
 use weavon_cos::{
     CosDoc, CosError, Dict, IncrementalWriter, LeakPlace, ObjRef, Object, Rect, RedactOptions,
-    RedactTarget, RedactionReport, redact_pdf, verify_redaction,
+    RedactTarget, RedactionReport, pdfa_packet, redact_pdf, verify_redaction,
 };
 
 use super::MAX_BYTES;
@@ -64,7 +64,8 @@ fn damaged(error: CosError) -> Error {
 
 /// Removes each term from the pages and the strings of a PDF and keeps the
 /// layout, the images and the form fields. With `scrub_metadata`, the
-/// document information and the XMP metadata of the catalog go too.
+/// document information and the XMP metadata of the catalog go too, except
+/// the PDF/A claim.
 pub(crate) fn redact_in_place(
     input: Vec<u8>,
     terms: &[String],
@@ -116,6 +117,13 @@ fn without_metadata(doc: &CosDoc<'_>) -> std::result::Result<Vec<u8>, CosError> 
     {
         if let Object::Ref(r) = metadata {
             writer.free_object(r);
+        }
+        if let Some(packet) = pdfa_packet(doc)? {
+            let mut dict = Dict::new();
+            dict.insert("Type", Object::Name("Metadata".into()));
+            dict.insert("Subtype", Object::Name("XML".into()));
+            let r = writer.add_stream(dict, packet.into_bytes());
+            catalog.insert("Metadata", Object::Ref(r));
         }
         writer.set_object(*root, Object::Dict(catalog));
     }
