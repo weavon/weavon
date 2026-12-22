@@ -9,6 +9,8 @@
 //! way, and a step budget stops input that needs more work than that.
 
 use std::collections::hash_map::Entry;
+use std::time::Instant;
+use weavon_archive::xml::{DomCharge, XmlBudget, XmlLimits};
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::text_from;
 
@@ -17,7 +19,9 @@ use weavon_ast::{
     MathType, MetaValue, QuoteType, Target, Text,
 };
 use weavon_core::shared::stringify;
-use weavon_core::{ConversionLimits, Extension, Extensions, LogMessage, SourcePos};
+use weavon_core::{
+    CancelToken, Context, ConversionLimits, Extension, Extensions, LogMessage, SourcePos,
+};
 
 mod blocks;
 mod containers;
@@ -56,6 +60,12 @@ pub(crate) enum Stop {
     Budget,
     /// The tables need more generated cells than `Limits::max_table_cells`.
     TooLarge,
+    /// The MathML needs more memory than `ConversionLimits::max_xml_memory`.
+    MathMemory,
+    /// The deadline of the conversion passed.
+    Timeout,
+    /// The conversion was cancelled.
+    Cancelled,
     /// Pandoc stops with an error at the token with this index.
     Fatal(usize),
 }
@@ -113,6 +123,9 @@ pub(crate) const NOTE_REF_FORMAT: &str = "\u{0}weavon-noteref";
 
 /// The steps that the parser can use for each token before it stops.
 const STEPS_PER_TOKEN: u64 = 64;
+
+/// The number of steps between two checks of the deadline.
+const DEADLINE_STEPS: u64 = 256;
 
 const FAILED_IN_PARA: u8 = 1;
 const FAILED_IN_PLAIN: u8 = 2;
@@ -381,6 +394,7 @@ struct Snapshot {
     pos: usize,
     spans: Option<weavon_core::spans::RecorderMark>,
     cell_budget: CellBudget,
+    math_memory: DomCharge,
     logs: usize,
     notes: usize,
     headings: usize,
@@ -421,6 +435,11 @@ pub(crate) struct Parser<'a> {
     /// The cells that the tables of the document made without input text
     /// for them. A failed rule gives them back.
     pub(crate) cell_budget: CellBudget,
+    /// The memory of the element trees of all `math` elements. A failed rule
+    /// gives it back.
+    pub(crate) math_memory: DomCharge,
+    pub(crate) deadline: Option<Instant>,
+    pub(crate) cancel: Option<CancelToken>,
     /// The number of open code elements.
     code_depth: usize,
     /// True when the last element ended at the end of the input.
@@ -513,6 +532,9 @@ impl<'a> Parser<'a> {
                 used: 0,
                 max: limits.limits.max_table_cells,
             },
+            math_memory: DomCharge::new(&XmlBudget::new(XmlLimits::from_conversion_limits(limits))),
+            deadline: None,
+            cancel: None,
             ended_at_eof: false,
             furthest_failure: 0,
             close_tables: Vec::new(),
@@ -645,7 +667,27 @@ impl<'a> Parser<'a> {
         if self.steps > self.max_steps {
             return Err(Stop::Budget);
         }
+        if self.steps % DEADLINE_STEPS == 1 {
+            self.check_deadline()?;
+        }
         Ok(())
+    }
+
+    /// Checks the deadline in a loop that takes no step for its tokens.
+    #[inline]
+    fn check_deadline_at(&self, token: usize) -> Parse<()> {
+        if (token as u64).is_multiple_of(DEADLINE_STEPS) {
+            self.check_deadline()?;
+        }
+        Ok(())
+    }
+
+    #[cold]
+    fn check_deadline(&self) -> Parse<()> {
+        if self.cancel.as_ref().is_some_and(CancelToken::is_cancelled) {
+            return Err(Stop::Cancelled);
+        }
+        Context::check_deadline_at(self.deadline).map_err(|_| Stop::Timeout)
     }
 
     pub(crate) fn nested<T>(&mut self, rule: impl FnOnce(&mut Self) -> Parse<T>) -> Parse<T> {
@@ -663,6 +705,7 @@ impl<'a> Parser<'a> {
             pos: self.pos,
             spans: self.spans.as_ref().map(weavon_core::SpanRecorder::mark),
             cell_budget: self.cell_budget,
+            math_memory: self.math_memory,
             logs: self.logs.len(),
             notes: self.notes.len(),
             headings: self.headings.len(),
@@ -678,6 +721,7 @@ impl<'a> Parser<'a> {
             recorder.truncate(mark);
         }
         self.cell_budget = snapshot.cell_budget;
+        self.math_memory = snapshot.math_memory;
         self.logs.truncate(snapshot.logs);
         self.notes.truncate(snapshot.notes);
         self.headings.truncate(snapshot.headings);

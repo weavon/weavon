@@ -124,10 +124,7 @@ impl<'a> Parser<'a> {
                 self.pos += 1;
                 Ok(())
             }
-            "head" => {
-                self.head();
-                Ok(())
-            }
+            "head" => self.head(),
             "p" => self.attempt(out, Self::para),
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => self.attempt(out, Self::header),
             "blockquote" => {
@@ -232,7 +229,8 @@ impl<'a> Parser<'a> {
             self.skip_iframe(start, end);
         }
         self.pos = (end + 1).min(self.tokens.tokens.len());
-        Ok(())
+        // A frame that the deadline stopped gives only a message.
+        self.check_deadline()
     }
 
     fn skip_iframe(&mut self, start: usize, end: usize) {
@@ -560,16 +558,17 @@ impl<'a> Parser<'a> {
 
     /// Reads the `head` element at the current token: the title, the `meta`
     /// elements with a name and a content, and the `base` element.
-    fn head(&mut self) {
+    fn head(&mut self) -> Parse<()> {
         self.pos += 1;
         while let Some(kind) = self.peek() {
+            self.check_deadline_at(self.pos)?;
             match kind {
                 CompactTokenView::Close("head") => {
                     self.pos += 1;
-                    return;
+                    return Ok(());
                 }
-                CompactTokenView::Open("body", _) => return,
-                CompactTokenView::Close("td" | "th") => return,
+                CompactTokenView::Open("body", _) => return Ok(()),
+                CompactTokenView::Close("td" | "th") => return Ok(()),
                 CompactTokenView::Open(name, attr_range) => {
                     self.pos += 1;
                     match name {
@@ -581,6 +580,7 @@ impl<'a> Parser<'a> {
                             let logs = self.logs.len();
                             let mut failed = false;
                             loop {
+                                self.check_deadline_at(self.pos)?;
                                 match self.peek() {
                                     Some(CompactTokenView::Text(text)) => {
                                         self.pos += 1;
@@ -644,6 +644,7 @@ impl<'a> Parser<'a> {
                 _ => self.pos += 1,
             }
         }
+        Ok(())
     }
 }
 

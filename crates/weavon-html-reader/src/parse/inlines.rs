@@ -204,7 +204,7 @@ impl<'a> Parser<'a> {
                 let Some(close) = self.next_close("math") else {
                     return Err(self.fail_at_end());
                 };
-                if let Some(math) = self.math(attr_range, self.pos..close + 1) {
+                if let Some(math) = self.math(attr_range, self.pos..close + 1)? {
                     out.push(math);
                 }
                 self.pos = close + 1;
@@ -229,17 +229,31 @@ impl<'a> Parser<'a> {
 
     /// MathML that Pandoc does not read becomes its text in a `Span`. An
     /// element that shows nothing gives no inline.
-    fn math(&self, attr_range: AttrRange, range: std::ops::Range<usize>) -> Option<Inline> {
-        let annotation = self.tex_annotation(range.end);
-        let tex = match annotation {
+    fn math(
+        &mut self,
+        attr_range: AttrRange,
+        range: std::ops::Range<usize>,
+    ) -> Parse<Option<Inline>> {
+        let tex = match self.tex_annotation(range.end) {
             Some(tex) => tex,
             None => {
-                let tex =
-                    math_element_to_tex(self.input, self.tokens, range.clone(), self.max_depth);
+                let (input, tokens, max_depth) = (self.input, self.tokens, self.max_depth);
+                let tex = math_element_to_tex(
+                    input,
+                    tokens,
+                    range.clone(),
+                    max_depth,
+                    |index, bytes| {
+                        self.check_deadline_at(index)?;
+                        self.math_memory
+                            .charge_nodes(1, bytes)
+                            .map_err(|_| Stop::MathMemory)
+                    },
+                )?;
                 match tex {
-                    Some(tex) if tex.is_empty() => return None,
+                    Some(tex) if tex.is_empty() => return Ok(None),
                     Some(tex) => tex,
-                    None => return Some(self.math_text(attr_range, range)),
+                    None => return Ok(Some(self.math_text(attr_range, range))),
                 }
             }
         };
@@ -248,7 +262,7 @@ impl<'a> Parser<'a> {
         } else {
             MathType::InlineMath
         };
-        Some(Inline::Math(kind, tex))
+        Ok(Some(Inline::Math(kind, tex)))
     }
 
     fn math_text(&self, attr_range: AttrRange, range: std::ops::Range<usize>) -> Inline {

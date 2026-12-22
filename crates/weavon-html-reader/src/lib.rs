@@ -24,6 +24,7 @@ mod table;
 mod text;
 
 use std::sync::Arc;
+use weavon_archive::xml::{DomCharge, XmlBudget};
 use weavon_ast::SortCold as _;
 
 use weavon_ast::{Block, Inline, Meta, MetaValue, Pandoc, Text};
@@ -130,6 +131,9 @@ fn read_document(
         canonicalize_compact(input, &mut tokens);
     }
     let extensions = options.extensions;
+    let context = iframes.context();
+    let xml_budget = XmlBudget::for_document(context);
+    let (deadline, cancel) = (context.deadline(), context.cancel_token().cloned());
     let mut read_iframe = |src: &str, depth| {
         iframes.read(
             src,
@@ -146,6 +150,9 @@ fn read_document(
     parser.read_iframe = Some(&mut read_iframe);
     parser.spans = track.then(weavon_core::SpanRecorder::new);
     parser.native = native;
+    parser.math_memory = DomCharge::new(&xml_budget);
+    parser.deadline = deadline;
+    parser.cancel = cancel;
     let mut blocks = parser.document().map_err(|stop| {
         Error::Parse(match stop {
             Stop::TooDeep => text_from("the document is nested too deeply"),
@@ -159,6 +166,18 @@ fn read_document(
                 );
                 msg
             }
+            Stop::MathMemory => {
+                use std::fmt::Write as _;
+                let mut msg = Text::default();
+                let _ = write!(
+                    msg,
+                    "the MathML needs more than {} bytes of memory",
+                    xml_budget.limits.max_dom_bytes
+                );
+                msg
+            }
+            Stop::Timeout => return Error::Timeout,
+            Stop::Cancelled => return Error::Cancelled,
             Stop::Fail | Stop::Budget => text_from("the document needs too much backtracking"),
             Stop::Fatal(index) => {
                 if index < tokens.tokens.len() {
@@ -169,6 +188,7 @@ fn read_document(
             }
         })
     })?;
+    xml_budget.commit(parser.math_memory.used());
     let line_index = std::cell::OnceCell::new();
     let position = |index: usize| {
         let (line, column) =

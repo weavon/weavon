@@ -85,6 +85,7 @@ impl<'a> Parser<'a> {
         }
         let start = self.pos;
         while !self.ends("pre") {
+            self.check_deadline_at(self.pos)?;
             self.pos += 1;
         }
         let slice = self.tokens.tokens.get(start..self.pos).unwrap_or_default();
