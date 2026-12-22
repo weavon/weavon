@@ -178,6 +178,11 @@ fn hwp_cases() -> Vec<Case> {
             SUCCESS,
         ),
         (
+            "an equation with signs in too many signs",
+            equation("not ".repeat(4_000)),
+            SUCCESS,
+        ),
+        (
             "an equation with a long column and many columns",
             equation(format!(
                 "matrix {{col{{{}}}{}}}",
