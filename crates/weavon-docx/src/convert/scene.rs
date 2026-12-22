@@ -3,6 +3,7 @@ mod drawing;
 mod list;
 mod props;
 mod table;
+mod table_style;
 
 use weavon_scene::tree::{PandocCell, Slot, TreePath, table_rows};
 use weavon_scene::{
@@ -202,31 +203,33 @@ impl SceneFill {
             .and_then(|pr| ns.w_child(pr, "tblStyle"))
             .and_then(|style| style.attr_w(ns.w_uri, "val"));
         let style = self.styles.table(name);
-        let (table, owners) = table::read(ns, tbl, style.table, name)?;
-        let Ok((table, stories)) = self.b.table(story, table) else {
+        let source = table::read(ns, tbl, &style, name)?;
+        let Ok((table, stories)) = self.b.table(story, source.table) else {
             self.failed = true;
             return None;
         };
-        let mut base = (self.styles.para.clone(), self.styles.run.clone());
-        base.0.over(&style.para);
-        base.1.over(&style.run);
-        let outer = std::mem::replace(&mut self.base, base);
+        let outer = std::mem::take(&mut self.base);
         let mut paras = vec![Vec::new(); stories.len()];
         let tcs = collect_table_children(tbl, ns, "tr")
             .into_iter()
             .flat_map(|tr| collect_table_children(tr, ns, "tc"));
-        for (tc, owner) in tcs.zip(&owners) {
+        for (tc, owner) in tcs.zip(&source.owners) {
             let Some(at) = owner.map(|at| at as usize) else {
                 continue;
             };
-            if let (Some(&story), Some(found)) = (stories.get(at), paras.get_mut(at)) {
+            if let (Some(&story), Some(found), Some(&regions)) =
+                (stories.get(at), paras.get_mut(at), source.regions.get(at))
+            {
+                let mut base = (self.styles.para.clone(), self.styles.run.clone());
+                style.text(regions, &mut base.0, &mut base.1);
+                self.base = base;
                 self.story_items(ns, tc, story, found);
             }
         }
         self.base = outer;
         Some(StoryTable {
             table,
-            owners,
+            owners: source.owners,
             paras,
         })
     }

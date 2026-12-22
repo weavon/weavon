@@ -597,22 +597,25 @@ fn a_cell_takes_the_conditional_format_of_its_place_in_the_table() -> TestResult
         Some(ColorRef::Rgb { color }) => format!("{:X}", color.b),
         _ => "-".to_owned(),
     };
-    let fills = |scene: &SceneDoc| -> TestResult<Vec<String>> {
+    let fills_and_lines = |scene: &SceneDoc| -> TestResult<(Vec<String>, Vec<String>)> {
         let cells = scene.table(first_table(scene)?).cells().iter();
         Ok(cells
             .map(|cell| {
-                let line = cell.format.borders.bottom.map(|line| line.color);
-                let fill = blue(cell.format.shading.map(|shading| shading.fill));
-                assert_eq!(fill, blue(line), "the fill and the line are of one region");
-                fill
+                let format = &cell.format;
+                (
+                    blue(format.shading.map(|shading| shading.fill)),
+                    blue(format.borders.bottom.map(|line| line.color)),
+                )
             })
-            .collect())
+            .unzip())
     };
 
     let look = r#"<w:tblLook w:firstRow="1" w:lastRow="0" w:firstColumn="1" w:lastColumn="0" w:noHBand="0" w:noVBand="1"/>"#;
     let scene = table(look).scene()?;
-    let with_bands = ["CC", "DD", "CC", "AA", "CC", "BB", "CC", "-"];
-    assert_eq!(fills(&scene)?, with_bands);
+    let (fills, lines) = fills_and_lines(&scene)?;
+    assert_eq!(fills, ["CC", "DD", "CC", "AA", "CC", "BB", "CC", "-"]);
+    // The bottom line of the first column is only below its last cell.
+    assert_eq!(lines, ["DD", "DD", "AA", "AA", "BB", "BB", "CC", "-"]);
     let head = scene.cell_story(first_table(&scene)?, 1).ok_or("no cell")?;
     let (para, run) = formats(&scene, paras(&scene, head)[0]);
     assert!(run.bold && para.align == Align::Center, "{para:?} {run:?}");
@@ -621,6 +624,9 @@ fn a_cell_takes_the_conditional_format_of_its_place_in_the_table() -> TestResult
     assert!(!run.bold && para.align == Align::Start, "{para:?} {run:?}");
 
     let no_bands = table(r#"<w:tblLook w:val="0240"/>"#).scene()?;
-    assert_eq!(fills(&no_bands)?, ["-", "-", "-", "-", "-", "-", "EE", "-"]);
+    let last_row = ["-", "-", "-", "-", "-", "-", "EE", "-"];
+    let (fills, lines) = fills_and_lines(&no_bands)?;
+    assert_eq!(fills, last_row);
+    assert_eq!(lines, last_row);
     Ok(())
 }

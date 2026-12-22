@@ -9,7 +9,8 @@ use weavon_scene::{
     UnderlineStyle, VerticalAlign, WordSection,
 };
 
-use super::table::{self, BOTTOM, END, START, Sides, TOP, TableProps};
+use super::table::{self, BOTTOM, END, START, Sides, TOP};
+use super::table_style::TableStyle;
 use crate::ns::DocxNs;
 use crate::xml::{CompactDoc, ElemRef};
 
@@ -308,8 +309,8 @@ struct StyleDef {
     based_on: Option<String>,
     para: ParaProps,
     run: RunProps,
-    /// The table properties of a table style. `None` for other styles.
-    table: Option<TableProps>,
+    /// The formats of a table style. `None` for other styles.
+    table: Option<TableStyle>,
 }
 
 #[derive(Debug, Default)]
@@ -363,11 +364,6 @@ impl StyleTable {
             if let Some(slot @ None) = default_id.filter(|_| default) {
                 *slot = Some(id.to_owned());
             }
-            let table_props = || {
-                ns.w_child(style, "tblPr")
-                    .map(|pr| TableProps::read(&ns, pr))
-                    .unwrap_or_default()
-            };
             let def = StyleDef {
                 based_on,
                 para: ns
@@ -378,7 +374,7 @@ impl StyleTable {
                     .w_child(style, "rPr")
                     .map(|rpr| RunProps::read(&ns, rpr))
                     .unwrap_or_default(),
-                table: (kind == "table").then(table_props),
+                table: (kind == "table").then(|| TableStyle::read(&ns, style)),
             };
             table.styles.entry(id.to_owned()).or_insert(def);
         }
@@ -420,40 +416,30 @@ impl StyleTable {
         out
     }
 
-    /// The properties of the table style `id`, or of the default table style,
+    /// The formats of the table style `id`, or of the default table style,
     /// with the styles that it is based on.
     pub(super) fn table(&self, id: Option<&str>) -> TableStyle {
         let table = |at: &str| {
             let def = self.styles.get(at)?;
-            Some((def, def.table.as_ref()?))
+            Some((def.based_on.as_deref(), def.table.as_ref()?))
         };
         let mut chain = Vec::new();
         let mut next = id
             .filter(|id| table(id).is_some())
             .or(self.default_table.as_deref());
-        while let Some((def, props)) = next.and_then(table) {
+        while let Some((based_on, style)) = next.and_then(table) {
             if chain.len() >= MAX_BASED_ON_CHAIN {
                 break;
             }
-            chain.push((def, props));
-            next = def.based_on.as_deref();
+            chain.push(style);
+            next = based_on;
         }
         let mut out = TableStyle::default();
-        for (def, props) in chain.iter().rev() {
-            out.table.over(props);
-            out.para.over(&def.para);
-            out.run.over(&def.run);
+        for style in chain.iter().rev() {
+            out.over(style);
         }
         out
     }
-}
-
-/// The properties that a table style gives to a table and to its cells.
-#[derive(Debug, Default)]
-pub(super) struct TableStyle {
-    pub(super) table: TableProps,
-    pub(super) para: ParaProps,
-    pub(super) run: RunProps,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
