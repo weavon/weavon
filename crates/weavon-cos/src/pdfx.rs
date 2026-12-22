@@ -1,3 +1,4 @@
+pub(crate) mod claims;
 mod color;
 mod content;
 mod document;

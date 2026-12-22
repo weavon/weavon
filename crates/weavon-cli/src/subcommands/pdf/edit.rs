@@ -325,11 +325,8 @@ fn write(op: &Edit<'_>, docs: &[CosDoc<'_>], out: &mut Vec<u8>) -> Result<()> {
                 FillOptions::default()
             };
             let text = forms::drawn_text(doc, &values)?;
-            let font = match text.is_ascii() {
-                true => None,
-                false => super::font::covering(&text)?,
-            };
-            let no_font = font.is_none() && !text.is_ascii();
+            let font = super::font::covering(&text)?;
+            let no_font = font.is_none();
             if let Some(font) = font {
                 options = options.with_font(font);
             }

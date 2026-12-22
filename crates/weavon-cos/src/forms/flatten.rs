@@ -1,9 +1,10 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::content;
 use crate::error::{CosError, Result};
 use crate::forms::appearance::Fallback;
 use crate::forms::fill::{refresh, update};
+use crate::forms::tags::Tags;
 use crate::forms::{FieldKind, FieldTree, TerminalField, has_signature};
 use crate::geometry::{Bounds, Matrix};
 use crate::object::{Dict, Name, ObjRef, Object};
@@ -37,28 +38,43 @@ pub(crate) fn flatten(
             refresh(overlay, tree, field, fallback)?;
         }
     }
-    let widgets: BTreeSet<ObjRef> = insert_all(
+    let widgets: BTreeMap<ObjRef, &TerminalField> = insert_all(
         tree.fields
             .iter()
-            .flat_map(|field| field.widgets.iter().copied()),
+            .flat_map(|field| field.widgets.iter().map(move |&widget| (widget, field))),
     );
     let resources = tree.form.get(b"DR").cloned();
+    let mut tags = Tags::read(overlay)?;
     for page in overlay.doc().pages()? {
         overlay.limits().check()?;
         let mut edit = PageEdit::new(overlay, &page)?;
         let annots = overlay.array(edit.dict.get(b"Annots"))?.unwrap_or_default();
-        if !annots
-            .iter()
-            .any(|annot| annot.as_reference().is_some_and(|r| widgets.contains(&r)))
-        {
-            continue;
-        }
-        let mut kept = Vec::with_capacity(annots.len());
+        let count = annots.len();
+        let mut kept = Vec::with_capacity(count);
         for annot in annots {
-            match annot.as_reference() {
-                Some(r) if widgets.contains(&r) => burn(overlay, &mut edit, r, resources.as_ref())?,
-                _ => kept.push(annot),
+            let widget = annot.as_reference();
+            let Some((widget, field)) = widget.and_then(|r| Some((r, *widgets.get(&r)?))) else {
+                kept.push(annot);
+                continue;
+            };
+            let dict = overlay.dict(Some(&annot))?.unwrap_or_default();
+            let drawing = drawing(overlay, &dict, resources.as_ref())?;
+            let mcid = match (&mut tags, &drawing) {
+                (Some(tags), Some(_)) => {
+                    Some(tags.place(overlay, &mut edit, widget, &dict, field)?)
+                }
+                (Some(tags), None) => {
+                    tags.remove(overlay, widget, &dict)?;
+                    None
+                }
+                (None, _) => None,
+            };
+            if let Some(drawing) = drawing {
+                burn(overlay, &mut edit, &drawing, mcid)?;
             }
+        }
+        if kept.len() == count {
+            continue;
         }
         if kept.is_empty() {
             edit.dict.remove(b"Annots");
@@ -66,6 +82,9 @@ pub(crate) fn flatten(
             edit.dict.insert("Annots", Object::Array(kept));
         }
         edit.finish(overlay)?;
+    }
+    if let Some(tags) = tags {
+        tags.write(overlay)?;
     }
     let nodes: Vec<ObjRef> = tree.fields.iter().map(|field| field.r).collect();
     prune_field_tree(overlay, tree, &nodes)
@@ -86,42 +105,44 @@ fn has_appearances(overlay: &Overlay<'_, '_>, field: &TerminalField) -> Result<b
     Ok(true)
 }
 
-/// Draws the normal appearance of `widget` over the page content, mapped
-/// onto the `/Rect` of the widget as ISO 32000-1, 12.5.5 tells. A hidden
-/// widget draws nothing.
-fn burn(
+/// The normal appearance of a widget on its page.
+struct Drawing {
+    form: ObjRef,
+    fit: Matrix,
+    layer: Option<Object>,
+}
+
+/// Returns the normal appearance of `widget`, mapped onto the `/Rect` of the
+/// widget as ISO 32000-1, 12.5.5 tells. A hidden widget draws nothing.
+fn drawing(
     overlay: &mut Overlay<'_, '_>,
-    edit: &mut PageEdit,
-    widget: ObjRef,
+    widget: &Dict,
     resources: Option<&Object>,
-) -> Result<()> {
-    let dict = overlay
-        .dict(Some(&Object::Ref(widget)))?
-        .unwrap_or_default();
-    if dict.get_int(b"F").unwrap_or(0) & (HIDDEN | NO_VIEW) != 0 {
-        return Ok(());
+) -> Result<Option<Drawing>> {
+    if widget.get_int(b"F").unwrap_or(0) & (HIDDEN | NO_VIEW) != 0 {
+        return Ok(None);
     }
     let normal = overlay
-        .dict(dict.get(b"AP"))?
+        .dict(widget.get(b"AP"))?
         .and_then(|ap| ap.get(b"N").cloned());
     let found = match overlay.stream(normal.as_ref())? {
         Some(found) => Some(found),
-        None => match (overlay.dict(normal.as_ref())?, dict.get_name(b"AS")) {
+        None => match (overlay.dict(normal.as_ref())?, widget.get_name(b"AS")) {
             (Some(states), Some(state)) => overlay.stream(states.get(state.as_bytes()))?,
             _ => None,
         },
     };
-    let Some((r, mut stream)) = found else {
-        return Ok(());
+    let Some((form, mut stream)) = found else {
+        return Ok(None);
     };
     let rect = overlay
-        .array(dict.get(b"Rect"))?
+        .array(widget.get(b"Rect"))?
         .and_then(|rect| Bounds::from_objects(&rect));
     let bbox = overlay
         .array(stream.dict.get(b"BBox"))?
         .and_then(|bbox| Bounds::from_objects(&bbox));
     let (Some(rect), Some(bbox)) = (rect, bbox) else {
-        return Ok(());
+        return Ok(None);
     };
     let matrix = overlay
         .array(stream.dict.get(b"Matrix"))?
@@ -130,7 +151,7 @@ fn burn(
     let shown = matrix.bounds(bbox);
     if shown.width() <= 0.0 || shown.height() <= 0.0 || rect.width() <= 0.0 || rect.height() <= 0.0
     {
-        return Ok(());
+        return Ok(None);
     }
     let fit = Matrix::translate(-shown.x0, -shown.y0)
         .then(Matrix::scale(
@@ -139,7 +160,7 @@ fn burn(
         ))
         .then(Matrix::translate(rect.x0, rect.y0));
     if !fit.has_pdf_form() {
-        return Ok(());
+        return Ok(None);
     }
     if !stream.dict.has_name(b"Subtype", b"Form") || stream.dict.get(b"Resources").is_none() {
         stream
@@ -153,28 +174,44 @@ fn burn(
         {
             stream.dict.insert("Resources", resources.clone());
         }
-        overlay.set(r, Node::Stream(stream));
+        overlay.set(form, Node::Stream(stream));
     }
-    let name = edit.add_resource(overlay, "XObject", "Fm", Object::Ref(r))?;
-    let mut drawn = Vec::new();
-    let layer = match dict.get(b"OC") {
-        Some(group) => Some(edit.add_resource(overlay, "Properties", "OC", group.clone())?),
-        None => None,
-    };
-    if let Some(layer) = &layer {
-        drawn.extend(content::op_bytes(
-            b"BDC",
-            &[Object::Name(Name::from("OC")), Object::Name(layer.clone())],
-        ));
+    Ok(Some(Drawing {
+        form,
+        fit,
+        layer: widget.get(b"OC").cloned(),
+    }))
+}
+
+/// Draws `drawing` over the page content, in the marked-content sequence
+/// `mcid` of a tagged page.
+fn burn(
+    overlay: &Overlay<'_, '_>,
+    edit: &mut PageEdit,
+    drawing: &Drawing,
+    mcid: Option<i64>,
+) -> Result<()> {
+    let name = edit.add_resource(overlay, "XObject", "Fm", Object::Ref(drawing.form))?;
+    let mut sequences = Vec::new();
+    if let Some(mcid) = mcid {
+        let mut properties = Dict::new();
+        properties.insert("MCID", Object::Int(mcid));
+        sequences.push([Object::Name(Name::from("Form")), Object::Dict(properties)]);
     }
-    drawn.extend_from_slice(b"q\n");
-    drawn.extend(content::op_bytes(b"cm", &fit.to_objects()));
-    drawn.extend(content::op_bytes(b"Do", &[Object::Name(name)]));
-    drawn.extend_from_slice(b"Q\n");
-    if layer.is_some() {
-        drawn.extend_from_slice(b"EMC\n");
+    if let Some(layer) = &drawing.layer {
+        let layer = edit.add_resource(overlay, "Properties", "OC", layer.clone())?;
+        sequences.push([Object::Name(Name::from("OC")), Object::Name(layer)]);
     }
-    edit.draw_over(&drawn);
+    let mut out = Vec::new();
+    for sequence in &sequences {
+        out.extend(content::op_bytes(b"BDC", sequence));
+    }
+    out.extend_from_slice(b"q\n");
+    out.extend(content::op_bytes(b"cm", &drawing.fit.to_objects()));
+    out.extend(content::op_bytes(b"Do", &[Object::Name(name)]));
+    out.extend_from_slice(b"Q\n");
+    out.extend(b"EMC\n".repeat(sequences.len()));
+    edit.draw_over(&out);
     Ok(())
 }
 

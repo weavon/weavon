@@ -44,8 +44,10 @@ pub struct FillOptions {
     /// content breaks the signature.
     pub flatten_signatures: bool,
     /// The font of a value that neither the font of the field nor
-    /// Helvetica in WinAnsiEncoding can show, such as CJK text. It goes
-    /// into the file only when a value needs it.
+    /// Helvetica in WinAnsiEncoding can show, such as CJK text. PDF/A and
+    /// PDF/UA need each font in the file, so in a file that claims one of
+    /// them this font also shows a value whose field font is not whole in
+    /// the file. It goes into the file only when a value needs it.
     pub font: Option<EmbeddedFont>,
 }
 
@@ -89,7 +91,9 @@ const RADIOS_IN_UNISON: u32 = 26;
 /// a viewer shows the value without `/NeedAppearances`. A value that the
 /// font cannot encode shows in Helvetica in WinAnsiEncoding, or else in
 /// [`FillOptions::font`]. A check box and a
-/// radio group get the new `/V` and the `/AS` of each widget. A password
+/// radio group get the new `/V` and the `/AS` of each widget. In a tagged
+/// file, a flatten moves each widget of the structure tree into the content
+/// of its `Form` element, and a hidden widget leaves the tree. A password
 /// field takes a value only with [`FillOptions::flatten`], because its
 /// text must not go into the file (ISO 32000-1, Table 228). The page then
 /// shows one `*` for each character, and the file has no `/V` of the text.
@@ -117,7 +121,7 @@ pub fn fill_form(
 ) -> Result<()> {
     let mut overlay = Overlay::new(doc);
     let tree = FieldTree::read(&overlay)?;
-    let mut fallback = Fallback::new(options.font.as_ref());
+    let mut fallback = Fallback::new(&overlay, options.font.as_ref())?;
     let mut named = BTreeSet::new();
     let mut drawn = BTreeSet::new();
     for (name, value) in values {

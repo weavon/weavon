@@ -2,6 +2,7 @@ mod appearance;
 mod fill;
 pub(crate) mod flatten;
 pub(crate) mod merge;
+mod tags;
 
 use std::collections::{BTreeMap, BTreeSet};
 

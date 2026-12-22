@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::fmt;
 
+use super::claims::PDFA_ID;
 use super::report::{CheckFinding, CheckSeverity, Findings, Place, is_conforming};
 use super::rules::rule_ids;
 use super::xml::{Event, QName, Xmp, read};
@@ -9,7 +10,6 @@ use crate::doc::CosDoc;
 use crate::error::{CosError, Result, skip_damage};
 use crate::object::{Dict, Indirect, ObjRef, Object, StreamRef};
 
-const PDFA_ID: &str = "http://www.aiim.org/pdfa/ns/id/";
 const CII: &str = "urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100";
 const LEVELS: [&str; 6] = [
     "MINIMUM",
