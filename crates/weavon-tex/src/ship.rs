@@ -4,6 +4,8 @@
 use std::rc::Rc;
 
 use crate::budget::MeteredVec;
+use crate::canvas::Canvas;
+use crate::drawing::{Drawing, FillRule, Ink, Matrix, Segment, Shading};
 use crate::engine::{Engine, Run};
 use crate::error::Problem;
 use crate::node::{
@@ -25,6 +27,9 @@ pub struct Point {
 }
 
 /// One part of a [`Page`], in the order in which a program has to paint it.
+///
+/// Each [`Item::Restore`] ends the last [`Item::Save`] that is open, and a page
+/// has the same number of both. A page starts with [`Item::Ink`] in black.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Item {
     /// A character.
@@ -52,6 +57,27 @@ pub enum Item {
         /// The text.
         text: Rc<str>,
     },
+    /// The ink of the glyphs and rules until the next change. An
+    /// [`Item::Restore`] does not change it.
+    Ink(Ink),
+    /// The start of a scope.
+    Save,
+    /// The end of a scope and of its transformations and clips.
+    Restore,
+    /// Changes the places of all items that follow. The map of an earlier
+    /// `Transform` applies after this one.
+    Transform(Rc<Matrix>),
+    /// Hides each part of the items that follow that is not in the path.
+    Clip {
+        /// The path. An open part has a straight line to its start.
+        path: Rc<[Segment]>,
+        /// The inside of the path.
+        rule: FillRule,
+    },
+    /// A path with a fill, a line or both.
+    Drawing(Rc<Drawing>),
+    /// A rectangle with a color that changes.
+    Shading(Rc<Shading>),
 }
 
 /// A page that the program shipped.
@@ -109,7 +135,7 @@ pub(crate) fn rounded(size: f64) -> Scaled {
 
 #[derive(Debug)]
 struct Shipper {
-    items: MeteredVec<Item>,
+    canvas: Canvas,
     at: Point,
     in_leaders: bool,
 }
@@ -172,7 +198,7 @@ impl Engine<'_> {
         }
         let magnification = self.fixed_mag()? as i32;
         let mut ship = Shipper {
-            items: MeteredVec::new(&self.meter),
+            canvas: Canvas::new(&self.meter),
             at: Point {
                 x: h_offset,
                 y: boxed.height + v_offset,
@@ -180,13 +206,14 @@ impl Engine<'_> {
             in_leaders: false,
         };
         self.ship_box(&mut ship, boxed)?;
+        self.finish_canvas(&mut ship.canvas)?;
         let counts = std::array::from_fn(|index| self.vars.scalar(Scalars::Count, index as u32));
         self.shipped.push_back(Page {
             width: boxed.width,
             height: boxed.height + boxed.depth,
             magnification,
             counts,
-            items: ship.items,
+            items: ship.canvas.items,
         });
         Ok(())
     }
@@ -200,17 +227,16 @@ impl Engine<'_> {
     }
 
     fn ship_glyph(&mut self, ship: &mut Shipper, font: u16, code: u8) -> Run<()> {
-        ship.items.push(Item::Glyph {
-            font,
-            code,
-            at: ship.at,
-        })
+        let at = ship.at;
+        let glyph = Item::Glyph { font, code, at };
+        ship.canvas.add_text(glyph, self.text_color.current)
     }
 
     fn ship_rule(&mut self, ship: &mut Shipper, at: Point, size: (Scaled, Scaled)) -> Run<()> {
         let (width, height) = size;
         if width > Scaled::ZERO && height > Scaled::ZERO {
-            ship.items.push(Item::Rule { at, width, height })?;
+            let rule = Item::Rule { at, width, height };
+            ship.canvas.add_text(rule, self.text_color.current)?;
         }
         Ok(())
     }
@@ -387,7 +413,10 @@ impl Engine<'_> {
                 let text = self.text_of(text.tokens())?;
                 let text = self.config.encoding.to_host_text(text);
                 self.add_output(text.len())?;
-                ship.items.push(Item::Special {
+                if self.draw_special(&mut ship.canvas, ship.at, &text)? {
+                    return Ok(());
+                }
+                ship.canvas.items.push(Item::Special {
                     at: ship.at,
                     text: text.into(),
                 })

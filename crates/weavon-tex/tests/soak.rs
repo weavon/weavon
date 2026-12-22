@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use weavon_core::shared::sha256;
 use weavon_core::{Host, PureHost, Timestamp};
-use weavon_tex::{Config, Encoding, Engine, FormatError, Halt, Limits};
+use weavon_tex::{Config, Encoding, Engine, FormatError, Halt, Item, Limits, Paint, Segment};
 
 const LIVE_BYTES: usize = 4 << 20;
 const STEPS: u64 = 1_000_000;
@@ -103,8 +103,53 @@ fn saved(name: &str) -> Tested<Vec<u8>> {
 
 fn run(engine: &mut Engine, program: &[u8]) -> Result<(), Halt> {
     engine.start_job("job", program)?;
-    while engine.next_page()?.is_some() {}
+    while let Some(page) = engine.next_page()? {
+        check_items(page.items());
+    }
     engine.finish()
+}
+
+/// Checks what the documents of [`Item`] and [`Segment`] promise.
+fn check_items(items: &[Item]) {
+    let check_path = |path: &[Segment]| {
+        assert!(matches!(path.first(), Some(Segment::Move(_))));
+    };
+    let mut open = 0_usize;
+    for item in items {
+        match item {
+            Item::Save => open += 1,
+            Item::Restore => {
+                assert!(open > 0);
+                open -= 1;
+            }
+            Item::Transform(matrix) => {
+                assert!(matrix.values.iter().all(|value| value.is_finite()));
+            }
+            Item::Clip { path, .. } => check_path(path),
+            Item::Drawing(drawing) => {
+                check_path(&drawing.path);
+                assert!(drawing.fill.is_some() || drawing.stroke.is_some());
+                let stroke = drawing.stroke.iter();
+                for lengths in stroke.map(|stroke| &stroke.dash.lengths) {
+                    let is_positive = lengths.iter().any(|length| length.0 > 0);
+                    assert!(lengths.len().is_multiple_of(2) && is_positive != lengths.is_empty());
+                }
+                if let Some(Paint::Tiles { tiles, .. }) =
+                    drawing.fill.as_ref().map(|fill| &fill.paint)
+                {
+                    assert!(tiles.step.x.0 > 0 && tiles.step.y.0 > 0);
+                    check_items(&tiles.items);
+                }
+            }
+            Item::Shading(shading) => {
+                let places: Vec<f32> = shading.stops.iter().map(|stop| stop.0).collect();
+                assert!(places.len() > 1 && places.is_sorted());
+                assert_eq!(places.last(), Some(&1.0));
+            }
+            Item::Glyph { .. } | Item::Rule { .. } | Item::Special { .. } | Item::Ink(_) => {}
+        }
+    }
+    assert_eq!(open, 0);
 }
 
 /// Runs a program after a format. Returns `None` for a format that is not
@@ -262,5 +307,92 @@ fn a_program_with_random_changes_does_not_stop_the_process() -> Tested<()> {
     });
     println!("{complete} runs complete");
     assert!(complete > 0, "some programs are correct");
+    Ok(())
+}
+
+#[test]
+fn a_random_drawing_does_not_stop_the_process() -> Tested<()> {
+    /// Each operation of a drawing with its count of numbers.
+    const OPERATIONS: [(&str, usize); 34] = [
+        ("m", 2),
+        ("l", 2),
+        ("c", 6),
+        ("re", 4),
+        ("h", 0),
+        ("W", 0),
+        ("W*", 0),
+        ("n", 0),
+        ("S", 0),
+        ("f", 0),
+        ("f*", 0),
+        ("B", 0),
+        ("B*", 0),
+        ("q", 0),
+        ("Q", 0),
+        ("cm", 6),
+        ("w", 1),
+        ("J", 1),
+        ("j", 1),
+        ("M", 1),
+        ("d", 3),
+        ("G", 1),
+        ("g", 1),
+        ("RG", 3),
+        ("rg", 3),
+        ("K", 4),
+        ("k", 4),
+        ("CA", 1),
+        ("ca", 1),
+        ("reset", 0),
+        ("[", 12),
+        ("]", 0),
+        ("axial", 14),
+        ("radial", 15),
+    ];
+    const NUMBERS: [&str; 12] = [
+        "0",
+        "1",
+        "2",
+        "0.5",
+        "-1",
+        "65536",
+        "655360",
+        "-40000",
+        "2147483648",
+        "1e308",
+        "-1e308",
+        "nan",
+    ];
+    let format = saved("fonts.inc")?;
+    let mut complete = 0;
+    each_input(|random| {
+        let mut text = String::from("\\shipout\\hbox{");
+        for _ in 0..=random.below(4) {
+            text += "\\special{weavon:pgf:";
+            for _ in 0..random.below(40) {
+                let (name, count) = OPERATIONS[random.below(OPERATIONS.len())];
+                let wrong = usize::from(random.below(20) == 0);
+                for _ in 0..count + wrong {
+                    // Most numbers are small, so most operations are correct.
+                    let end = [6, NUMBERS.len()][usize::from(random.below(10) == 0)];
+                    text += random.one_of(&NUMBERS[..end]);
+                    text += " ";
+                }
+                text += name;
+                text += " ";
+            }
+            text += [
+                "}x",
+                "}\\vrule",
+                "}\\special{color push rgb 1 0 0}",
+                "}\\kern5pt",
+            ][random.below(4)];
+        }
+        text += "}\\end";
+        let result = run_after(&format, text.as_bytes());
+        complete += u32::from(result == Some(Ok(())));
+    });
+    println!("{complete} runs complete");
+    assert!(complete > 0, "some drawings are complete");
     Ok(())
 }

@@ -31,14 +31,16 @@ impl Host for FolderHost {
 }
 
 /// Writes the positions of a page as `tools/dvi.py` does. A line has the
-/// characters of one font that follow each other on one baseline.
+/// characters of one font that follow each other on one baseline. The text has
+/// no colors and no drawings.
 pub(crate) fn page_text(engine: &Engine, page: &Page) -> String {
     let mut text = format!("page {:?} mag {}\n", page.counts, page.magnification);
     let mut line = None;
     for item in page.items() {
         let start = match item {
             Item::Glyph { font, at, .. } => Some((*font, at.y)),
-            _ => None,
+            Item::Rule { .. } | Item::Special { .. } => None,
+            _ => continue,
         };
         if start.is_none() || start != line {
             if line.is_some() {
@@ -65,6 +67,7 @@ pub(crate) fn page_text(engine: &Engine, page: &Page) -> String {
             Item::Special { at, text: special } => {
                 writeln!(text, "{} special {} {special}", at.y.0, at.x.0)
             }
+            _ => Ok(()),
         };
         if result.is_err() {
             break;

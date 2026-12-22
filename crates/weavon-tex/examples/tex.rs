@@ -2,14 +2,15 @@
 //!
 //! ```text
 //! cargo run -p weavon-tex --example tex -- [--texmf DIR] [--pages OUT] [--quiet]
-//!     [--load FORMAT] [--dump FORMAT] FILE...
+//!     [--svg OUT] [--load FORMAT] [--dump FORMAT] FILE...
 //! ```
 //!
 //! Each file continues with the macros of the file before it, so a format can
 //! come first. `--texmf` finds the files of `\input` by name in a directory
 //! tree, as the file search of a TeX installation does. `--pages` writes the
-//! positions of each page in the form of `tools/dvi.py`. `--dump` saves the
-//! state after the last file, and `--load` starts with a saved state.
+//! positions of each page in the form of `tools/dvi.py`. `--svg` writes the
+//! first page as SVG. `--dump` saves the state after the last file, and `--load`
+//! starts with a saved state.
 
 use std::collections::HashMap;
 use std::io;
@@ -21,6 +22,11 @@ use weavon_tex::{Config, Encoding, Engine, Limits};
 #[allow(dead_code, reason = "this example uses only the text of a page")]
 #[path = "case.rs"]
 mod case;
+#[path = "support/svg.rs"]
+mod svg;
+
+/// The width and the height of US letter paper in points.
+const PAPER: (f64, f64) = (614.295, 794.97);
 
 struct TreeHost {
     native: NativeHost,
@@ -64,12 +70,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let mut quiet = false;
     let (mut page_file, mut dump_file, mut format_file) = (None, None, None);
+    let mut svg_file = None;
     let mut files = Vec::new();
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "--texmf" => host.index(Path::new(&arguments.next().unwrap_or_default()))?,
             "--pages" => page_file = arguments.next(),
+            "--svg" => svg_file = arguments.next(),
             "--dump" => dump_file = arguments.next(),
             "--load" => format_file = arguments.next(),
             "--quiet" => quiet = true,
@@ -113,7 +121,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         engine.start_job(&stem, &text)?;
         let result = loop {
             match engine.next_page() {
-                Ok(Some(page)) => pages.push_str(&case::page_text(&engine, &page)),
+                Ok(Some(page)) => {
+                    pages.push_str(&case::page_text(&engine, &page));
+                    if let Some(file) = svg_file.take() {
+                        std::fs::write(file, svg::page_svg(&engine, &page, PAPER.0, PAPER.1))?;
+                    }
+                }
                 Ok(None) => break engine.finish(),
                 Err(halt) => break Err(halt),
             }

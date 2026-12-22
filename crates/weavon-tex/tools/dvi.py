@@ -102,8 +102,10 @@ def pages(data, metrics):
         elif code <= 242:
             length = number(code - 238, False)
             at += length
-            line = None
-            text.append(f"{state[1]} special {state[0]} {data[at - length : at].decode('latin-1')}")
+            special = data[at - length : at].decode("latin-1")
+            if not special.startswith(("color ", "weavon:")):
+                line = None
+                text.append(f"{state[1]} special {state[0]} {special}")
         elif code <= 246:
             index = number(code - 242, False)
             number(4)

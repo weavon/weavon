@@ -8,6 +8,7 @@ use weavon_core::{Context, Host, Timestamp};
 
 use crate::align::Alignment;
 use crate::budget::{Budget, Limits, Meter, MeteredVec};
+use crate::canvas::TextColor;
 use crate::conditional::Cond;
 use crate::error::{ClippedDetail, Diagnostic, Halt, Limit, Problem};
 use crate::files::ReadStream;
@@ -183,6 +184,7 @@ pub struct Engine<'h> {
     pub(crate) hyphenation: Hyphenation,
     pub(crate) page: PageBuilder,
     pub(crate) shipped: VecDeque<Page>,
+    pub(crate) text_color: TextColor,
     /// The value of `\badness`.
     pub(crate) last_badness: i32,
     /// The first input line of the paragraph or the alignment that the engine
@@ -234,6 +236,7 @@ impl<'h> Engine<'h> {
             list: Level::new(Mode::Vertical, &meter),
             hyphenation: Hyphenation::new(&meter),
             page: PageBuilder::new(&meter),
+            text_color: TextColor::new(&meter),
             meter,
             saved_values,
             meanings: Store::new(1, |_, _| Meaning::Cmd(Cmd::Undefined), &meters),

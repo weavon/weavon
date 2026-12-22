@@ -17,6 +17,10 @@
 //! - [`Engine::save_format`] keeps the state after a program such as
 //!   `latex.ltx`, and [`Engine::load_format`] continues from this state. A
 //!   load checks the version, the digest and each value of the format.
+//! - The driver `packs/latex/pgfsys-weavon.def` writes the pictures of PGF and
+//!   TikZ as specials. The engine reads them and gives each path as a
+//!   [`Drawing`], with a [`Matrix`], a clip and a [`Shading`] where the picture
+//!   has one. The `color` specials of dvips set the [`Ink`] of the text.
 //! - [`Encoding::Utf8`] makes each character one token. The LaTeX kernel reads
 //!   UTF-8 text as bytes and thus needs [`Encoding::Bytes`].
 //!
@@ -52,9 +56,11 @@ mod align;
 mod assign;
 mod boxes;
 mod budget;
+mod canvas;
 mod command;
 mod conditional;
 mod display;
+mod drawing;
 mod engine;
 mod error;
 mod execute;
@@ -89,6 +95,10 @@ mod token;
 mod word;
 
 pub use budget::Limits;
+pub use drawing::{
+    Color, Dash, Drawing, Fill, FillRule, Gradient, Ink, LineCap, LineJoin, Matrix, Paint, Segment,
+    Shading, Stroke, Tiles,
+};
 pub use engine::{Config, Engine};
 pub use error::{Diagnostic, Halt, Limit, Problem};
 pub use fonts::FontInfo;

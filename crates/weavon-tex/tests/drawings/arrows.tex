@@ -1,0 +1,31 @@
+\documentclass{article}
+\usepackage[rgb]{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,decorations.pathmorphing,decorations.pathreplacing,positioning}
+\pagestyle{empty}
+\begin{document}
+\begin{tikzpicture}[thick]
+  \draw[->] (0,0) -- (3,0);
+  \draw[<->] (0,-0.4) -- (3,-0.4);
+  \draw[>=Stealth,->>] (0,-0.8) -- (3,-0.8);
+  \draw[-{Latex[length=4mm,red]}] (0,-1.2) -- (3,-1.2);
+  \draw[{Circle[open]}-{Triangle[open]}] (0,-1.6) -- (3,-1.6);
+  \draw[|->,blue] (4,0) to[bend left=40] (7,-1);
+  \draw[decorate,decoration={snake,amplitude=1mm}] (4,-1.4) -- (7,-1.4);
+  \draw[decorate,decoration={brace,amplitude=2mm}] (8,0) -- (8,-1.6)
+    node[midway,right=3mm] {brace};
+\end{tikzpicture}
+
+\begin{tikzpicture}[
+    every node/.style={draw,rounded corners,minimum height=8mm},
+    stage/.style={fill=blue!15},
+    >=Stealth,
+  ]
+  \node[stage] (read) {Read};
+  \node[stage,right=of read] (parse) {Parse};
+  \node[stage,below=of parse] (write) {Write $\sum_i x_i$};
+  \draw[->] (read) -- node[draw=none,above] {bytes} (parse);
+  \draw[->] (parse) -- (write);
+  \draw[->,dashed] (write) -| (read);
+\end{tikzpicture}
+\end{document}
