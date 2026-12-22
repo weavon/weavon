@@ -80,11 +80,9 @@ impl Conform {
         (page.math, page.svg, page.script) = (false, false, false);
         let mut tokens = tokenize_borrowed(body);
         lowercase_names(&mut tokens);
-        let up = if page.path.contains('/') { "../" } else { "" };
         let mut writer = Writer {
             conform: self,
             page,
-            up,
             open: Vec::new(),
             hidden_from: None,
             styles: String::new(),
@@ -150,9 +148,7 @@ impl Conform {
             rest = page.body + link.end;
             let owner = self.targets.get(&link.fragment);
             if let Some(owner) = owner.filter(|_| link.page == page.path) {
-                let near = path::parent(owner) == path::parent(&page.path);
-                let url = if near { path::basename(owner) } else { owner };
-                target = weavon_data::concat2(url, &link.fragment);
+                target = path::relative(&page.path, owner) + &link.fragment;
                 attribute(&mut page.text, link.name, &target);
                 continue;
             }
@@ -185,7 +181,7 @@ fn lowercase_names(tokens: &mut BorrowedTokens<'_>) {
             name.to_mut().make_ascii_lowercase();
         }
     };
-    let mut foreign = false;
+    let mut foreign_depth = 0usize;
     let mut all = std::mem::take(&mut tokens.tokens);
     for token in &mut all {
         let (name, attributes) = match &mut token.kind {
@@ -197,10 +193,13 @@ fn lowercase_names(tokens: &mut BorrowedTokens<'_>) {
             .iter()
             .any(|root| name.eq_ignore_ascii_case(root));
         if root {
-            foreign = attributes.is_some();
+            foreign_depth = match attributes {
+                Some(_) => foreign_depth.saturating_add(1),
+                None => foreign_depth.saturating_sub(1),
+            };
             lower(name);
         }
-        if foreign {
+        if foreign_depth > 0 {
             continue;
         }
         lower(name);
@@ -216,7 +215,6 @@ fn lowercase_names(tokens: &mut BorrowedTokens<'_>) {
 struct Writer<'a, 'b> {
     conform: &'b mut Conform,
     page: &'b mut Page,
-    up: &'static str,
     open: Vec<Element<'a>>,
     hidden_from: Option<usize>,
     styles: String,
@@ -236,13 +234,17 @@ impl<'a> Writer<'a, '_> {
         }
         if !text.trim().is_empty() {
             self.begin(TEXT);
-            self.page.text.push_str(&self.pending_label);
-            self.pending_label.clear();
+            self.write_label();
         } else if let Some(open) = self.open.last_mut().filter(|open| !open.written) {
             open.leading_space = text;
             return;
         }
         escape_html_into(text, Quotes::None, &mut self.page.text);
+    }
+
+    fn write_label(&mut self) {
+        self.page.text.push_str(&self.pending_label);
+        self.pending_label.clear();
     }
 
     /// Returns the name of the parent element in the output, and whether its
@@ -349,8 +351,11 @@ impl<'a> Writer<'a, '_> {
                 self.text(description);
             }
             self.complete();
-            let output = self.open.pop().and_then(|open| open.output);
-            if let Some(name) = output {
+            let closed = self.open.pop().unwrap_or_default();
+            if closed.source == "li" {
+                self.pending_label.clear();
+            }
+            if let Some(name) = closed.output {
                 weavon_data::push3(&mut self.page.text, "</", name, ">");
             }
             if self.hidden_from == Some(self.open.len()) {
@@ -472,6 +477,7 @@ impl<'a> Writer<'a, '_> {
                     }
                     return;
                 }
+                self.write_label();
                 self.count_image(attributes);
             },
             "embed" | "source" => {
@@ -672,7 +678,7 @@ impl<'a> Writer<'a, '_> {
         }
         self.page.svg |= file.ends_with(".svg");
         self.conform.content.animation |= file.ends_with(".gif");
-        Some(weavon_data::concat2(self.up, file))
+        Some(path::relative(&self.page.path, file))
     }
 
     fn link(&mut self, name: &'static str, url: &str) {
@@ -725,6 +731,7 @@ impl<'a> Writer<'a, '_> {
         let mut namespace = "";
         if root {
             self.begin(name);
+            self.write_label();
             if name == "svg" {
                 self.page.svg = true;
                 namespace = "http://www.w3.org/2000/svg";

@@ -273,6 +273,17 @@ fn a_link_to_another_folder_has_a_relative_path() {
         page.contains("<p><a href=\"../nav.xhtml#toc\">Back</a> <a href=\"#one\">up</a></p>"),
         "{page}"
     );
+    for (from, to, path) in [
+        ("text/ch001.xhtml", "nav.xhtml", "../nav.xhtml"),
+        ("nav.xhtml", "text/ch001.xhtml", "text/ch001.xhtml"),
+        ("text/a.xhtml", "text/b.xhtml", "b.xhtml"),
+        ("a.xhtml", "b.xhtml", "b.xhtml"),
+        ("a/b/c.xhtml", "d.xhtml", "../../d.xhtml"),
+        ("a/b/c.xhtml", "a/d/e/f.xhtml", "../d/e/f.xhtml"),
+        ("ab/c.xhtml", "a/c.xhtml", "../a/c.xhtml"),
+    ] {
+        assert_eq!(super::path::relative(from, to), path, "{from} {to}");
+    }
 }
 
 #[test]

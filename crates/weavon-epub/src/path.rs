@@ -41,6 +41,19 @@ pub(crate) fn resolve(dir: &str, path: &str) -> Option<String> {
     (!parts.is_empty() && parts.first() != Some(&"..")).then(|| parts.join("/"))
 }
 
+pub(crate) fn relative(from_file: &str, to_file: &str) -> String {
+    let (mut from, mut to) = (from_file, to_file);
+    while let (Some((folder, from_rest)), Some((other, to_rest))) =
+        (from.split_once('/'), to.split_once('/'))
+        && folder == other
+    {
+        (from, to) = (from_rest, to_rest);
+    }
+    let mut path = "../".repeat(from.matches('/').count());
+    path.push_str(to);
+    path
+}
+
 pub(crate) fn normalize_relative(path: &str) -> String {
     normalize_parts(path.split('/')).join("/")
 }
