@@ -1,5 +1,6 @@
 //! The conversion of a document tree to HTML.
 
+use crate::Result;
 use weavon_ast::slicing::CellExt as _;
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
@@ -10,7 +11,7 @@ use weavon_ast::{
 use weavon_core::shared::IntoText as _;
 use weavon_core::{
     Context, Error, Extension, HighlightMethod, HtmlMathMethod, LogMessage, ObfuscationMethod,
-    ReferenceLocation, Result, Text, WrapOption, WriterOptions,
+    ReferenceLocation, Text, WrapOption, WriterOptions,
 };
 
 use std::borrow::{Borrow, Cow};
@@ -359,7 +360,7 @@ fn finish_output(out: Sink, width: Option<usize>, context: &Context) -> Result<T
     };
     context.check_deadline()?;
     text.map(Text::from)
-        .ok_or_else(|| Error::App("The HTML output exceeds the output limit.".into_text()))
+        .ok_or_else(|| Error::App("The HTML output exceeds the output limit.".into_text()).into())
 }
 
 /// The differential check of the test builds: the streaming sink and the
@@ -570,9 +571,9 @@ impl Html<'_> {
             .as_ref()
             .is_some_and(weavon_core::CancelToken::is_cancelled)
         {
-            return Err(Error::Cancelled);
+            return Err(Error::Cancelled.into());
         }
-        Context::check_deadline_at(self.deadline)
+        Ok(Context::check_deadline_at(self.deadline)?)
     }
 
     /// Returns the next depth, or an error when the document is too deep.
@@ -580,7 +581,8 @@ impl Html<'_> {
         if depth >= self.max_depth {
             return Err(Error::App(weavon_core::shared::text_from(
                 "The document is nested too deeply for the HTML writer.",
-            )));
+            ))
+            .into());
         }
         Ok(depth + 1)
     }

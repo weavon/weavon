@@ -9,6 +9,7 @@
 
 mod page_title;
 
+use crate::Result;
 use std::cell::RefCell;
 use weavon_ast::SortCold as _;
 use weavon_ast::slicing::CellExt as _;
@@ -18,7 +19,7 @@ use weavon_ast::{Attr, Block, Citation, Inline, Meta, MetaValue, Pandoc, Target}
 use weavon_core::shared::meta_context::{meta_to_context, normalize_date};
 use weavon_core::shared::{stringify, stringify_blocks, stringify_meta};
 use weavon_core::{
-    CaptionPosition, Context, Error, HighlightMethod, HtmlMathMethod, LogMessage, Result, Term,
+    CaptionPosition, Context, Error, HighlightMethod, HtmlMathMethod, LogMessage, Term,
 };
 use weavon_layout::Doc;
 use weavon_templates::{Context as TemplateContext, Val};
@@ -49,13 +50,13 @@ impl Html<'_> {
         let variables = &self.options.variables;
         check_variable_depth(variables, max_depth)?;
         let writer = RefCell::new(&mut *self);
-        meta_to_context(
+        Ok(meta_to_context(
             meta,
             variables,
             max_depth,
-            &mut |blocks| writer.write_ref().record_doc(|w| w.blocks(blocks, 0)),
-            &mut |inlines| writer.write_ref().record_doc(|w| w.inlines(inlines, 0)),
-        )
+            &mut |blocks| Ok(writer.write_ref().record_doc(|w| w.blocks(blocks, 0))?),
+            &mut |inlines| Ok(writer.write_ref().record_doc(|w| w.inlines(inlines, 0))?),
+        )?)
     }
 
     /// Adds the fields of the writer to a context from `meta_context`.
@@ -473,7 +474,8 @@ fn strip(inline: &Inline, out: &mut Vec<Inline>, depth: usize) -> Result<()> {
     let Some(depth) = depth.checked_sub(1) else {
         return Err(Error::App(
             "The document is nested too deeply for the HTML writer.".into_text(),
-        ));
+        )
+        .into());
     };
     let inner = |content: &[Inline]| -> Result<Vec<Inline>> {
         let mut inner = Vec::with_capacity(content.len());
