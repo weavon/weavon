@@ -7,14 +7,14 @@ mod table_style;
 
 use weavon_scene::tree::{PandocCell, Slot, TreePath, table_rows};
 use weavon_scene::{
-    Attach, BreakKind, DocSettings, Drawing, DrawingContent, Family, FieldKind, FontFace,
-    HeaderSet, Length, LevelDef, ListDef, ListId, ListInstance, ListLevel, ListMark, ListRef,
-    NonEmpty, ParaId, ParaPiece, Paragraph, PtabAlign, PtabBase, Run, RunFormat, RunFormatId,
-    RunKind, SceneBuilder, SceneDoc, SceneError, Section, SectionKind, StoryId, TableId,
-    TextBoxFormat, TrackChanges as SourceChanges,
+    Attach, BreakKind, DocSettings, Drawing, DrawingContent, DrawingId, DrawingPlacement, Family,
+    FieldKind, FontFace, HeaderSet, Length, LevelDef, ListDef, ListId, ListInstance, ListLevel,
+    ListMark, ListRef, NonEmpty, ParaId, ParaPiece, Paragraph, PtabAlign, PtabBase, Run, RunFormat,
+    RunFormatId, RunKind, SceneBuilder, SceneDoc, SceneError, Section, SectionKind, StoryId,
+    TableId, TextBoxFormat, TrackChanges as SourceChanges,
 };
 
-use self::drawing::Frame;
+use self::drawing::{Frame, group_parts};
 use self::list::Lists;
 
 use self::props::{
@@ -633,6 +633,9 @@ impl SceneFill {
     /// Adds the pictures and the text boxes of a `w:drawing`, a `w:pict` or
     /// a `w:object` of a header or a footer.
     fn drawings(&mut self, ns: &DocxNs, el: ElemRef<'_>, format: RunFormatId, out: &mut ParaRuns) {
+        if self.images.is_none() {
+            return;
+        }
         let frames: Vec<_> = if ns.is_w(el, "drawing") {
             el.elements()
                 .filter_map(|c| Some((c, Frame::of_drawing(ns, c)?)))
@@ -641,31 +644,66 @@ impl SceneFill {
             vec![(el, Frame::of_vml(ns, el))]
         };
         for (container, frame) in frames {
-            let Some(images) = &self.images else {
+            let parts = group_parts(ns, container);
+            if parts.is_empty() {
+                self.shape(ns, container, frame, format, out);
+                continue;
+            }
+            let Some((group, _)) = self.drawing(frame, DrawingContent::Group, format, out) else {
                 return;
             };
-            let picture = picture_rids(ns, container)
-                .into_iter()
-                .flatten()
-                .find_map(|rid| images.get(rid))
-                .map(|src| DrawingContent::Picture { src: src.clone() });
-            let text = find_txbx_content(container, ns);
-            let text_box = text.map(|_| DrawingContent::TextBox {
-                format: TextBoxFormat::default(),
-            });
-            for content in [picture, text_box].into_iter().flatten() {
-                let drawing = Drawing::new(frame.placement.clone(), frame.extent, content);
-                let Ok((drawing, story)) = self.b.drawing(out.story, drawing) else {
-                    self.failed = true;
-                    return;
+            for part in parts {
+                let offset = part.offset;
+                let frame = Frame {
+                    placement: DrawingPlacement::InGroup { group, offset },
+                    extent: part.extent,
                 };
-                out.runs
-                    .push(Run::new(RunKind::Drawing { drawing }, format));
-                if let (Some(story), Some(text)) = (story, text) {
-                    self.story_items(ns, text, story, &mut Vec::new());
-                }
+                self.shape(ns, part.shape, frame, format, out);
             }
         }
+    }
+
+    /// Adds the first picture and the first text box in `shape`.
+    fn shape(
+        &mut self,
+        ns: &DocxNs,
+        shape: ElemRef<'_>,
+        frame: Frame,
+        format: RunFormatId,
+        out: &mut ParaRuns,
+    ) {
+        let picture = self.images.as_ref().and_then(|images| {
+            let mut rids = picture_rids(ns, shape).into_iter().flatten();
+            rids.find_map(|rid| images.get(rid)).cloned()
+        });
+        if let Some(src) = picture {
+            self.drawing(frame.clone(), DrawingContent::Picture { src }, format, out);
+        }
+        if let Some(text) = find_txbx_content(shape, ns) {
+            let content = DrawingContent::TextBox {
+                format: TextBoxFormat::default(),
+            };
+            if let Some((_, Some(story))) = self.drawing(frame, content, format, out) {
+                self.story_items(ns, text, story, &mut Vec::new());
+            }
+        }
+    }
+
+    fn drawing(
+        &mut self,
+        frame: Frame,
+        content: DrawingContent,
+        format: RunFormatId,
+        out: &mut ParaRuns,
+    ) -> Option<(DrawingId, Option<StoryId>)> {
+        let drawing = Drawing::new(frame.placement, frame.extent, content);
+        let Ok((drawing, story)) = self.b.drawing(out.story, drawing) else {
+            self.failed = true;
+            return None;
+        };
+        out.runs
+            .push(Run::new(RunKind::Drawing { drawing }, format));
+        Some((drawing, story))
     }
 
     pub(super) fn finish(

@@ -119,7 +119,7 @@ pub(super) struct SourceTable {
 /// Reads a `w:tbl` over its table style. Each side of a cell takes the side
 /// of its `w:tcBorders`. Else it takes the outer or the inner border of
 /// `w:tblPr`, and then the border of the style. Returns `None` for a table
-/// with no `w:tblGrid`.
+/// with no columns.
 pub(super) fn read(
     ns: &DocxNs,
     tbl: ElemRef<'_>,
@@ -132,23 +132,26 @@ pub(super) fn read(
         .unwrap_or_default();
     let mut props = style.table;
     props.over(&own);
-    let number = |el: Option<ElemRef<'_>>| el.and_then(|el| ns.w_attr_val(el)?.trim().parse().ok());
-    let mut grid = Vec::new();
-    for col in ns.w_children(ns.w_child(tbl, "tblGrid")?, "gridCol") {
-        grid.push(
+    let trs = collect_table_children(tbl, ns, "tr");
+    let mut grid: Vec<Length> = ns
+        .w_child(tbl, "tblGrid")
+        .into_iter()
+        .flat_map(|grid| ns.w_children(grid, "gridCol"))
+        .map(|col| {
             ns.w_attr(col, "w")
                 .and_then(twips)
-                .map_or(Length::ZERO, length),
-        );
+                .map_or(Length::ZERO, length)
+        })
+        .collect();
+    if grid.is_empty() {
+        let widest = trs.iter().map(|tr| row_columns(ns, *tr)).max();
+        grid = vec![Length::ZERO; widest.unwrap_or(0)];
     }
     let columns = u32::try_from(grid.len()).ok().filter(|n| *n > 0)?;
     let (mut rows, mut cells, mut direct, mut owners) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut top_cell_by_column: Vec<Option<usize>> = vec![None; grid.len()];
-    for (r, tr) in collect_table_children(tbl, ns, "tr")
-        .into_iter()
-        .enumerate()
-    {
+    for (r, tr) in trs.into_iter().enumerate() {
         let r = u32::try_from(r).ok()?;
         let tr_pr = ns.w_child(tr, "trPr");
         let row_prop = |name| tr_pr.and_then(|pr| ns.w_child(pr, name));
@@ -158,11 +161,11 @@ pub(super) fn read(
             (is_on("tblHeader"), is_on("cantSplit"), is_on("hidden"));
         row.height = row_prop("trHeight").map_or(RowHeight::Auto, |el| row_height(ns, el));
         rows.push(row);
-        let mut col = number(row_prop("gridBefore")).unwrap_or(0);
+        let mut col = number(ns, row_prop("gridBefore")).unwrap_or(0);
         for tc in collect_table_children(tr, ns, "tc") {
             let tc_pr = ns.w_child(tc, "tcPr");
             let prop = |name| tc_pr.and_then(|pr| ns.w_child(pr, name));
-            let span = number(prop("gridSpan"))
+            let span = number(ns, prop("gridSpan"))
                 .unwrap_or(1)
                 .max(1)
                 .min(columns.saturating_sub(col));
@@ -247,6 +250,25 @@ pub(super) fn read(
         owners,
         regions,
     })
+}
+
+fn number(ns: &DocxNs, el: Option<ElemRef<'_>>) -> Option<u32> {
+    ns.w_attr_val(el?)?.trim().parse().ok()
+}
+
+/// The number of columns that a row uses, for a table with no `w:tblGrid`.
+fn row_columns(ns: &DocxNs, tr: ElemRef<'_>) -> usize {
+    /// The most columns that a table has in Word.
+    const MAX_COLUMNS: u32 = 63;
+    let count = |el, pr, name| {
+        let pr = ns.w_child(el, pr).and_then(|pr| ns.w_child(pr, name));
+        number(ns, pr).map(|n| n.min(MAX_COLUMNS) as usize)
+    };
+    let cells = collect_table_children(tr, ns, "tc").into_iter();
+    count(tr, "trPr", "gridBefore").unwrap_or(0)
+        + cells
+            .map(|tc| count(tc, "tcPr", "gridSpan").unwrap_or(1).max(1))
+            .sum::<usize>()
 }
 
 /// Reads a `w:trHeight`. With no rule, the row is at least that high.
