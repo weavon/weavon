@@ -24,8 +24,7 @@ const OID_ED25519: &[u8] = &[0x2B, 0x65, 0x70];
 
 pub(super) enum Key {
     Ed25519(SigningKey),
-    P256(PrivateKey<4>),
-    P384(PrivateKey<6>),
+    Ecdsa(PrivateKey),
 }
 
 impl Key {
@@ -57,19 +56,19 @@ impl Key {
             Some(curve) => curve,
             None => only(element(&mut key, CURVE)?, OID)?,
         };
-        match curve {
-            OID_P256 => PrivateKey::new(&P256, secret).map(Key::P256),
-            OID_P384 => PrivateKey::new(&P384, secret).map(Key::P384),
-            _ => None,
-        }
+        let curve = match curve {
+            OID_P256 => &P256,
+            OID_P384 => &P384,
+            _ => return None,
+        };
+        PrivateKey::new(curve, secret).map(Key::Ecdsa)
     }
 
     /// Returns the public key with the form that a certificate has.
     pub(super) fn public_key(&self) -> Vec<u8> {
         match self {
             Key::Ed25519(key) => key.public_key().as_bytes().to_vec(),
-            Key::P256(key) => key.public_key(),
-            Key::P384(key) => key.public_key(),
+            Key::Ecdsa(key) => key.public_key(),
         }
     }
 }
@@ -144,7 +143,7 @@ impl Signer {
     }
 
     pub(super) fn is_p256(&self) -> bool {
-        matches!(self.key, Key::P256(_))
+        self.algorithm() == SignatureAlgorithm::Ecdsa(HashAlgorithm::Sha256)
     }
 }
 
@@ -156,10 +155,9 @@ fn no_key(path: &str) -> weavon::Error {
 
 impl KeyBackend for Signer {
     fn algorithm(&self) -> SignatureAlgorithm {
-        match self.key {
+        match &self.key {
             Key::Ed25519(_) => SignatureAlgorithm::Ed25519,
-            Key::P256(_) => SignatureAlgorithm::Ecdsa(HashAlgorithm::Sha256),
-            Key::P384(_) => SignatureAlgorithm::Ecdsa(HashAlgorithm::Sha384),
+            Key::Ecdsa(key) => SignatureAlgorithm::Ecdsa(key.curve.algorithm),
         }
     }
 
@@ -170,8 +168,7 @@ impl KeyBackend for Signer {
     fn sign(&self, message: &[u8]) -> std::result::Result<Vec<u8>, Box<dyn Error + Send + Sync>> {
         Ok(match &self.key {
             Key::Ed25519(key) => key.sign(message).to_bytes().to_vec(),
-            Key::P256(key) => key.sign(message),
-            Key::P384(key) => key.sign(message),
+            Key::Ecdsa(key) => key.sign(message),
         })
     }
 }

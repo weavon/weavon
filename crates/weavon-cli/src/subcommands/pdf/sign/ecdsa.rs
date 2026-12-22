@@ -4,73 +4,99 @@
 //! No memory index depends on the key or on the nonce, and only `has_scalar`
 //! branches on them. `black_box` hides each mask from the optimizer, but Rust
 //! does not guarantee the result.
+//!
+//! The two curves share the code for numbers of 384 bits. The two highest
+//! words of a P-256 number are 0.
 
 use std::hint::black_box;
 
+use weavon_trust::HashAlgorithm;
+
 use crate::subcommands::check::x509::Secret;
 
+const WORDS: usize = 6;
+const BITS: usize = 64 * WORDS;
+
 /// The 64-bit words of a number, the lowest word first.
-type Words<const N: usize> = [u64; N];
+type Words = [u64; WORDS];
+
+const ZERO: Words = [0; WORDS];
+const ONE: Words = [1, 0, 0, 0, 0, 0];
 
 /// The parameters of SP 800-186 (3.2.1) of a curve with `a = -3`. `p` is the
 /// prime of the field, `b` the constant of the curve, `x` and `y` the base
-/// point, and `n` its order. `hash` gives the digest as a number.
-pub(super) struct Curve<const N: usize> {
-    p: Words<N>,
-    b: Words<N>,
-    x: Words<N>,
-    y: Words<N>,
-    n: Words<N>,
-    hash: fn(&[u8]) -> Words<N>,
+/// point, and `n` its order. `p`, `n` and the digest have `len` bytes, and
+/// `hash` gives the digest as a number.
+pub(super) struct Curve {
+    p: Words,
+    b: Words,
+    x: Words,
+    y: Words,
+    n: Words,
+    len: usize,
+    pub(super) algorithm: HashAlgorithm,
+    hash: fn(&[u8]) -> Words,
     hash_block_len: usize,
 }
 
-const fn lowest_first<const N: usize>(words: Words<N>) -> Words<N> {
-    let mut out = [0; N];
+const fn lowest_first(words: Words) -> Words {
+    let mut out = ZERO;
     let mut at = 0;
-    while at < N {
-        out[at] = words[N - 1 - at];
+    while at < WORDS {
+        out[at] = words[WORDS - 1 - at];
         at += 1;
     }
     out
 }
 
-pub(super) static P256: Curve<4> = Curve {
+pub(super) static P256: Curve = Curve {
     p: lowest_first([
+        0,
+        0,
         0xFFFF_FFFF_0000_0001,
         0x0000_0000_0000_0000,
         0x0000_0000_FFFF_FFFF,
         0xFFFF_FFFF_FFFF_FFFF,
     ]),
     b: lowest_first([
+        0,
+        0,
         0x5AC6_35D8_AA3A_93E7,
         0xB3EB_BD55_7698_86BC,
         0x651D_06B0_CC53_B0F6,
         0x3BCE_3C3E_27D2_604B,
     ]),
     x: lowest_first([
+        0,
+        0,
         0x6B17_D1F2_E12C_4247,
         0xF8BC_E6E5_63A4_40F2,
         0x7703_7D81_2DEB_33A0,
         0xF4A1_3945_D898_C296,
     ]),
     y: lowest_first([
+        0,
+        0,
         0x4FE3_42E2_FE1A_7F9B,
         0x8EE7_EB4A_7C0F_9E16,
         0x2BCE_3357_6B31_5ECE,
         0xCBB6_4068_37BF_51F5,
     ]),
     n: lowest_first([
+        0,
+        0,
         0xFFFF_FFFF_0000_0000,
         0xFFFF_FFFF_FFFF_FFFF,
         0xBCE6_FAAD_A717_9E84,
         0xF3B9_CAC2_FC63_2551,
     ]),
+    len: 32,
+    algorithm: HashAlgorithm::Sha256,
     hash: |data| from_bytes(&weavon::shared::sha256(data)),
     hash_block_len: 64,
 };
 
-pub(super) static P384: Curve<6> = Curve {
+pub(super) static P384: Curve = Curve {
     p: lowest_first([
         0xFFFF_FFFF_FFFF_FFFF,
         0xFFFF_FFFF_FFFF_FFFF,
@@ -111,6 +137,8 @@ pub(super) static P384: Curve<6> = Curve {
         0x581A_0DB2_48B0_A77A,
         0xECEC_196A_CCC5_2973,
     ]),
+    len: 48,
+    algorithm: HashAlgorithm::Sha384,
     hash: |data| from_bytes(&weavon::pack::sha384(data)),
     hash_block_len: 128,
 };
@@ -121,11 +149,11 @@ fn mask(bit: u64) -> u64 {
 }
 
 /// Returns `a` for a mask with all bits set, and `b` for the mask 0.
-fn select<const N: usize>(mask: u64, a: &Words<N>, b: &Words<N>) -> Words<N> {
+fn select(mask: u64, a: &Words, b: &Words) -> Words {
     std::array::from_fn(|at| (a[at] & mask) | (b[at] & !mask))
 }
 
-fn add_words<const N: usize>(a: &Words<N>, b: &Words<N>) -> (Words<N>, u64) {
+fn add_words(a: &Words, b: &Words) -> (Words, u64) {
     let mut carry = 0;
     let sum = std::array::from_fn(|at| {
         let sum = u128::from(a[at]) + u128::from(b[at]) + u128::from(carry);
@@ -135,7 +163,7 @@ fn add_words<const N: usize>(a: &Words<N>, b: &Words<N>) -> (Words<N>, u64) {
     (sum, carry)
 }
 
-fn subtract_words<const N: usize>(a: &Words<N>, b: &Words<N>) -> (Words<N>, u64) {
+fn subtract_words(a: &Words, b: &Words) -> (Words, u64) {
     let mut borrow = 0;
     let difference = std::array::from_fn(|at| {
         let difference = u128::from(a[at])
@@ -153,12 +181,12 @@ fn multiply_add(sum: u64, a: u64, b: u64, carry: u64) -> (u64, u64) {
     (value as u64, (value >> 64) as u64)
 }
 
-fn is_zero<const N: usize>(a: &Words<N>) -> bool {
+fn is_zero(a: &Words) -> bool {
     a.iter().fold(0, |all, word| all | word) == 0
 }
 
-fn from_bytes<const N: usize>(bytes: &[u8]) -> Words<N> {
-    let mut words = [0; N];
+fn from_bytes(bytes: &[u8]) -> Words {
+    let mut words = ZERO;
     let (chunks, _) = bytes.as_chunks::<8>();
     for (word, chunk) in words.iter_mut().zip(chunks.iter().rev()) {
         *word = u64::from_be_bytes(*chunk);
@@ -166,61 +194,63 @@ fn from_bytes<const N: usize>(bytes: &[u8]) -> Words<N> {
     words
 }
 
-fn to_bytes<const N: usize>(a: &Words<N>) -> Vec<u8> {
-    let mut out = Vec::with_capacity(8 * N);
-    for word in a.iter().rev() {
+fn to_bytes(a: &Words, len: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(len);
+    for word in a[..len / 8].iter().rev() {
         out.extend_from_slice(&word.to_be_bytes());
     }
     out
 }
 
-/// The numbers modulo a prime whose highest bit is set. A product has the
-/// Montgomery form, so `multiply(a, b)` is `a * b / 2^(64 N)`.
-struct Prime<const N: usize> {
-    m: Words<N>,
+/// The numbers modulo a prime. A product has the Montgomery form, so
+/// `multiply(a, b)` is `a * b / 2^384`.
+struct Prime {
+    m: Words,
     /// `-1 / m` modulo `2^64`.
     negative_inverse: u64,
-    /// `2^(64 N)` modulo `m`, the Montgomery form of 1.
-    one: Words<N>,
-    /// `2^(128 N)` modulo `m`.
-    square: Words<N>,
+    /// `2^384` modulo `m`, the Montgomery form of 1.
+    one: Words,
+    /// `2^768` modulo `m`.
+    square: Words,
 }
 
-impl<const N: usize> Prime<N> {
-    fn new(m: Words<N>) -> Self {
+impl Prime {
+    fn new(m: Words) -> Self {
         let inverse = (0..6).fold(1u64, |inverse, _| {
             inverse.wrapping_mul(2u64.wrapping_sub(m[0].wrapping_mul(inverse)))
         });
         let mut prime = Prime {
             m,
             negative_inverse: inverse.wrapping_neg(),
-            one: subtract_words(&[0; N], &m).0,
-            square: [0; N],
+            one: ZERO,
+            square: ZERO,
         };
-        prime.square = (0..64 * N).fold(prime.one, |value, _| prime.add(&value, &value));
+        let shift = |value| (0..BITS).fold(value, |value, _| prime.add(&value, &value));
+        let one = shift(ONE);
+        (prime.one, prime.square) = (one, shift(one));
         prime
     }
 
-    /// Returns `high * 2^(64 N) + value` modulo the prime, for a number below
+    /// Returns `high * 2^384 + value` modulo the prime, for a number below
     /// two times the prime.
-    fn reduce(&self, value: &Words<N>, high: u64) -> Words<N> {
+    fn reduce(&self, value: &Words, high: u64) -> Words {
         let (less, borrow) = subtract_words(value, &self.m);
         select(mask(borrow & !high), value, &less)
     }
 
-    fn add(&self, a: &Words<N>, b: &Words<N>) -> Words<N> {
+    fn add(&self, a: &Words, b: &Words) -> Words {
         let (sum, carry) = add_words(a, b);
         self.reduce(&sum, carry)
     }
 
-    fn subtract(&self, a: &Words<N>, b: &Words<N>) -> Words<N> {
+    fn subtract(&self, a: &Words, b: &Words) -> Words {
         let (difference, borrow) = subtract_words(a, b);
-        let back = select(mask(borrow), &self.m, &[0; N]);
+        let back = select(mask(borrow), &self.m, &ZERO);
         add_words(&difference, &back).0
     }
 
-    fn multiply(&self, a: &Words<N>, b: &Words<N>) -> Words<N> {
-        let mut sum = [0; N];
+    fn multiply(&self, a: &Words, b: &Words) -> Words {
+        let mut sum = ZERO;
         let mut high = 0;
         for &word in b {
             let mut carry = 0;
@@ -230,34 +260,30 @@ impl<const N: usize> Prime<N> {
             let top = u128::from(high) + u128::from(carry);
             let factor = sum[0].wrapping_mul(self.negative_inverse);
             (_, carry) = multiply_add(sum[0], factor, self.m[0], 0);
-            for at in 1..N {
+            for at in 1..WORDS {
                 (sum[at - 1], carry) = multiply_add(sum[at], factor, self.m[at], carry);
             }
             let top = top + u128::from(carry);
-            sum[N - 1] = top as u64;
+            sum[WORDS - 1] = top as u64;
             high = (top >> 64) as u64;
         }
         self.reduce(&sum, high)
     }
 
-    fn enter_montgomery(&self, a: &Words<N>) -> Words<N> {
+    fn enter_montgomery(&self, a: &Words) -> Words {
         self.multiply(a, &self.square)
     }
 
-    fn leave_montgomery(&self, a: &Words<N>) -> Words<N> {
-        let mut one = [0; N];
-        one[0] = 1;
-        self.multiply(a, &one)
+    fn leave_montgomery(&self, a: &Words) -> Words {
+        self.multiply(a, &ONE)
     }
 
     /// Returns `1 / a` in the Montgomery form, as `a` to the power `m - 2`.
     /// The branch depends on the prime only.
-    fn invert(&self, a: &Words<N>) -> Words<N> {
-        let mut two = [0; N];
-        two[0] = 2;
-        let exponent = subtract_words(&self.m, &two).0;
+    fn invert(&self, a: &Words) -> Words {
+        let exponent = subtract_words(&self.m, &[2, 0, 0, 0, 0, 0]).0;
         let mut power = self.one;
-        for bit in (0..64 * N).rev() {
+        for bit in (0..BITS).rev() {
             power = self.multiply(&power, &power);
             if exponent[bit / 64] >> (bit % 64) & 1 == 1 {
                 power = self.multiply(&power, a);
@@ -269,24 +295,27 @@ impl<const N: usize> Prime<N> {
 
 /// A point with the projective coordinates `(x / z, y / z)`.
 #[derive(Clone, Copy)]
-struct Point<const N: usize> {
-    x: Words<N>,
-    y: Words<N>,
-    z: Words<N>,
+struct Point {
+    x: Words,
+    y: Words,
+    z: Words,
 }
 
-struct Group<const N: usize> {
-    field: Prime<N>,
-    b: Words<N>,
-    base: Point<N>,
+struct Group {
+    /// The number of bits of the order.
+    bits: usize,
+    field: Prime,
+    b: Words,
+    base: Point,
 }
 
-impl<const N: usize> Group<N> {
-    fn new(curve: &Curve<N>) -> Self {
+impl Group {
+    fn new(curve: &Curve) -> Self {
         let field = Prime::new(curve.p);
         let [b, x, y] = [&curve.b, &curve.x, &curve.y].map(|value| field.enter_montgomery(value));
         let z = field.one;
         Group {
+            bits: 8 * curve.len,
             field,
             b,
             base: Point { x, y, z },
@@ -296,9 +325,9 @@ impl<const N: usize> Group<N> {
     /// Adds two points with the complete formulas for `a = -3` of Renes,
     /// Costello and Batina (2015, algorithm 4). They are correct for equal
     /// points and for the point at infinity.
-    fn add(&self, p: &Point<N>, q: &Point<N>) -> Point<N> {
+    fn add(&self, p: &Point, q: &Point) -> Point {
         let f = &self.field;
-        let three_times = |value: &Words<N>| f.add(&f.add(value, value), value);
+        let three_times = |value: &Words| f.add(&f.add(value, value), value);
         let xx = f.multiply(&p.x, &q.x);
         let yy = f.multiply(&p.y, &q.y);
         let zz = f.multiply(&p.z, &q.z);
@@ -324,14 +353,14 @@ impl<const N: usize> Group<N> {
 
     /// Returns `x` and `y` of `scalar` times the base point. `scalar` is not
     /// 0 and below the order.
-    fn multiply_base(&self, scalar: &Words<N>) -> (Words<N>, Words<N>) {
+    fn multiply_base(&self, scalar: &Words) -> (Words, Words) {
         let f = &self.field;
         let mut sum = Point {
-            x: [0; N],
+            x: ZERO,
             y: f.one,
-            z: [0; N],
+            z: ZERO,
         };
-        for bit in (0..64 * N).rev() {
+        for bit in (0..self.bits).rev() {
             sum = self.add(&sum, &sum);
             let more = self.add(&sum, &self.base);
             let is_set = mask(scalar[bit / 64] >> (bit % 64) & 1);
@@ -347,30 +376,32 @@ impl<const N: usize> Group<N> {
     }
 }
 
-pub(super) struct PrivateKey<const N: usize> {
-    curve: &'static Curve<N>,
-    secret: Words<N>,
+pub(super) struct PrivateKey {
+    pub(super) curve: &'static Curve,
+    secret: Words,
 }
 
-impl<const N: usize> Drop for PrivateKey<N> {
+impl Drop for PrivateKey {
     fn drop(&mut self) {
-        self.secret = [0; N];
+        self.secret = ZERO;
         black_box(&self.secret);
     }
 }
 
-impl<const N: usize> PrivateKey<N> {
+impl PrivateKey {
     /// Reads the bytes of `privateKey` of RFC 5915. Returns `None` for a
     /// number that is not a key of `curve`.
-    pub(super) fn new(curve: &'static Curve<N>, bytes: &[u8]) -> Option<Self> {
+    pub(super) fn new(curve: &'static Curve, bytes: &[u8]) -> Option<Self> {
         let secret = from_bytes(bytes);
-        (bytes.len() == 8 * N && curve.has_scalar(&secret)).then_some(PrivateKey { curve, secret })
+        (bytes.len() == curve.len && curve.has_scalar(&secret))
+            .then_some(PrivateKey { curve, secret })
     }
 
     /// Returns the public key in the form of SEC 1 (2.3.3), not compressed.
     pub(super) fn public_key(&self) -> Vec<u8> {
         let (x, y) = Group::new(self.curve).multiply_base(&self.secret);
-        [vec![4], to_bytes(&x), to_bytes(&y)].concat()
+        let [x, y] = [x, y].map(|value| to_bytes(&value, self.curve.len));
+        [vec![4], x, y].concat()
     }
 
     /// Returns the DER form `Ecdsa-Sig-Value` (RFC 3279, 2.2.3).
@@ -389,7 +420,7 @@ impl<const N: usize> PrivateKey<N> {
             let inverse = order.invert(&order.enter_montgomery(&nonce));
             let s = order.multiply(&inverse, &sum);
             if !is_zero(&r) && !is_zero(&s) {
-                return signature(&to_bytes(&r), &to_bytes(&s));
+                return signature(&to_bytes(&r, curve.len), &to_bytes(&s, curve.len));
             }
         }
     }
@@ -408,18 +439,17 @@ fn signature(r: &[u8], s: &[u8]) -> Vec<u8> {
     [vec![0x30, numbers.len() as u8], numbers].concat()
 }
 
-impl<const N: usize> Curve<N> {
-    fn has_scalar(&self, number: &Words<N>) -> bool {
+impl Curve {
+    fn has_scalar(&self, number: &Words) -> bool {
         !is_zero(number) && subtract_words(number, &self.n).1 == 1
     }
 
     /// HMAC (RFC 2104) of `parts`.
-    fn hmac(&self, key: &Words<N>, parts: &[&[u8]]) -> Words<N> {
+    fn hmac(&self, key: &Words, parts: &[&[u8]]) -> Words {
         let padded = |pad: u8, parts: &[&[u8]]| {
             let len = parts.iter().map(|part| part.len()).sum::<usize>();
             let mut data = Secret(Vec::with_capacity(self.hash_block_len + len));
-            data.0
-                .extend(key.iter().rev().flat_map(|word| word.to_be_bytes()));
+            data.0.extend_from_slice(&Secret(to_bytes(key, self.len)).0);
             data.0.resize(self.hash_block_len, 0);
             data.0.iter_mut().for_each(|byte| *byte ^= pad);
             for part in parts {
@@ -427,39 +457,40 @@ impl<const N: usize> Curve<N> {
             }
             (self.hash)(&data.0)
         };
-        padded(0x5c, &[&to_bytes(&padded(0x36, parts))])
+        padded(0x5c, &[&to_bytes(&padded(0x36, parts), self.len)])
     }
 }
 
 /// The nonces of RFC 6979 (3.2) for one key and one digest.
-struct Nonces<const N: usize> {
-    curve: &'static Curve<N>,
-    key: Words<N>,
-    value: Words<N>,
+struct Nonces {
+    curve: &'static Curve,
+    key: Words,
+    value: Words,
 }
 
-impl<const N: usize> Drop for Nonces<N> {
+impl Drop for Nonces {
     fn drop(&mut self) {
-        (self.key, self.value) = ([0; N], [0; N]);
+        (self.key, self.value) = (ZERO, ZERO);
         black_box((&self.key, &self.value));
     }
 }
 
-impl<const N: usize> Nonces<N> {
-    fn new(curve: &'static Curve<N>, secret: &Words<N>, digest: &Words<N>) -> Self {
+impl Nonces {
+    fn new(curve: &'static Curve, secret: &Words, digest: &Words) -> Self {
         let mut nonces = Nonces {
             curve,
-            key: [0; N],
-            value: [u64::from_be_bytes([1; 8]); N],
+            key: ZERO,
+            value: [u64::from_be_bytes([1; 8]); WORDS],
         };
-        let (secret, digest) = (Secret(to_bytes(secret)), to_bytes(digest));
+        let secret = Secret(to_bytes(secret, curve.len));
+        let digest = to_bytes(digest, curve.len);
         nonces.update(&[&[0], &secret.0, &digest]);
         nonces.update(&[&[1], &secret.0, &digest]);
         nonces
     }
 
     fn update(&mut self, parts: &[&[u8]]) {
-        let value = Secret(to_bytes(&self.value));
+        let value = Secret(to_bytes(&self.value, self.curve.len));
         self.key = self
             .curve
             .hmac(&self.key, &[&[&value.0[..]], parts].concat());
@@ -467,11 +498,11 @@ impl<const N: usize> Nonces<N> {
     }
 
     fn next_value(&mut self) {
-        let value = Secret(to_bytes(&self.value));
+        let value = Secret(to_bytes(&self.value, self.curve.len));
         self.value = self.curve.hmac(&self.key, &[&value.0]);
     }
 
-    fn next_scalar(&mut self) -> Words<N> {
+    fn next_scalar(&mut self) -> Words {
         loop {
             self.next_value();
             let number = self.value;
@@ -494,8 +525,8 @@ mod tests {
     }
 
     /// Checks the signatures of RFC 6979 (A.2) for a key on `curve`.
-    fn check<const N: usize>(
-        curve: &'static Curve<N>,
+    fn check(
+        curve: &'static Curve,
         key: &str,
         point: [&str; 2],
         signatures: [(&str, &str, &str); 2],
@@ -569,13 +600,13 @@ mod tests {
             key[47] = last;
             assert_eq!(PrivateKey::new(&P384, &key).is_some(), is_key, "{last}");
         }
-        let mut order = to_bytes(&P384.n);
+        let mut order = to_bytes(&P384.n, 48);
         assert!(PrivateKey::new(&P384, &order).is_none());
         order[47] -= 1;
         let largest = PrivateKey::new(&P384, &order).unwrap();
         // The largest key is the negative of 1, so its point has the `x` of
         // the base point.
-        assert_eq!(largest.public_key()[1..49], to_bytes(&P384.x));
+        assert_eq!(largest.public_key()[1..49], to_bytes(&P384.x, 48));
         assert!(PrivateKey::new(&P384, &order[1..]).is_none());
     }
 }
