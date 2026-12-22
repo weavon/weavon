@@ -1,4 +1,9 @@
+use std::io::Write;
+use std::time::{Duration, Instant};
+
 use flate2::Compression;
+use flate2::write::DeflateEncoder;
+use weavon_core::CancelToken;
 use weavon_core::byte_source::SliceSource;
 use weavon_cos::{
     CosDoc, CosError, CosLimits, DataEnd, Filter, FilterParms, Limit, Name, ObjRef, ParsePolicy,
@@ -234,6 +239,80 @@ fn a_filter_tells_that_flate_data_ends_early() {
             assert_eq!((count, end.ok()), (len, expected));
         }
         assert_eq!(end(Filter::AsciiHex, b"41").unwrap(), DataEnd::Complete);
+    }
+}
+
+#[test]
+fn the_length_of_flate_data_agrees_with_its_decoded_bytes() {
+    let text: Vec<u8> = (0..60_000u32).map(|i| (i * 7919 % 251) as u8).collect();
+    let mut encoder = DeflateEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(&text).unwrap();
+    let raw = encoder.finish().unwrap();
+    let full = zlib(&text);
+    let mut inputs = vec![raw.clone(), raw[..raw.len() / 2].to_vec(), Vec::new()];
+    for place in [0, 2, 40, full.len() / 2, full.len() - 1] {
+        let mut damaged = full.clone();
+        damaged[place] ^= 0xFF;
+        inputs.extend([damaged, full[..place].to_vec()]);
+    }
+    inputs.push(full);
+    let mut complete = 0;
+    for policy in [ParsePolicy::Strict, ParsePolicy::Repair] {
+        for (input, data) in inputs.iter().enumerate() {
+            for max_decoded_len in [text.len() as u64, 100] {
+                let limits = CosLimits {
+                    policy,
+                    max_decoded_len,
+                    ..CosLimits::default()
+                };
+                let mut out = Vec::new();
+                let parms = FilterParms::new(|_| None);
+                let decoded = Filter::Flate.decode(data, &parms, &limits, &mut out);
+                let (len, end) = flate_len(data, &limits);
+                let label = format!("{policy:?} {input} {max_decoded_len}");
+                assert_eq!(format!("{end:?}"), format!("{decoded:?}"), "{label}");
+                if policy == ParsePolicy::Repair || end.is_ok() {
+                    assert_eq!(len, out.len() as u64, "{label}");
+                }
+                complete += usize::from(matches!(end, Ok(DataEnd::Complete)));
+            }
+        }
+    }
+    assert_eq!(
+        complete, 3,
+        "the raw data counts only with the repair policy"
+    );
+}
+
+#[test]
+fn the_length_of_flate_data_stops_at_a_deadline_and_a_cancel() {
+    let data = zlib(&[b'a'; 1 << 20]);
+    let cancelled = CancelToken::new();
+    cancelled.cancel();
+    for policy in [ParsePolicy::Strict, ParsePolicy::Repair] {
+        let limits = CosLimits {
+            policy,
+            ..CosLimits::default()
+        };
+        let late = CosLimits {
+            deadline: Instant::now().checked_sub(Duration::from_secs(1)),
+            ..limits.clone()
+        };
+        assert!(late.deadline.is_some());
+        let (len, end) = flate_len(&data, &late);
+        assert!(
+            matches!((len, &end), (0, Err(CosError::Timeout))),
+            "{end:?}"
+        );
+        let stopped = CosLimits {
+            cancel: Some(cancelled.clone()),
+            ..limits
+        };
+        let (len, end) = flate_len(&data, &stopped);
+        assert!(
+            matches!((len, &end), (0, Err(CosError::Cancelled))),
+            "{end:?}"
+        );
     }
 }
 

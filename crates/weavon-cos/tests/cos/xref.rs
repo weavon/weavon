@@ -607,6 +607,26 @@ fn a_damaged_table_gives_the_rows_before_the_damage() {
         assert_eq!(rows, [(3, 10)], "{damaged:?}");
     }
 
+    for damaged in [
+        &b"3 2 10 0 n 11 0 nn trailer"[..],
+        b"3 2 10 0 n 11 0 x trailer",
+        b"3 2 10 0 n + 0 n trailer",
+        b"3 2 10 0 n - 0 n trailer",
+        b"3 2 10 0 n 11 + n trailer",
+        b"3 1 10 0 n + 1 11 0 n trailer",
+        b"3 1 10 0 n 4 %7\n+ trailer",
+    ] {
+        let (result, rows, _) = read(damaged, 9, None);
+        assert!(
+            matches!(result, Err(CosError::Malformed { .. })),
+            "{result:?} {rows:?}"
+        );
+        assert_eq!(rows, [(3, 10)]);
+    }
+    let (result, rows, _) = read(b"+3 1 +10 -0 n trailer", 9, None);
+    result.unwrap();
+    assert_eq!(rows, [(3, 10)]);
+
     let mut kinds = Vec::new();
     Lexer::new(b"0 1 7 65535 f trailer", 0, ParsePolicy::Strict)
         .table_rows(&mut |rows| rows == 1, &mut |row| {
@@ -655,19 +675,9 @@ fn a_short_cross_reference_stream_gives_the_rows_before_its_end() {
         "a type field with no width is 1"
     );
     assert_eq!(
-        read([0, 1, 0], &[(u32::MAX, 4), (3, 1)], &[7, 8, 9]),
-        (
-            Some(()),
-            vec![
-                row(u32::MAX, 1, 7, 0),
-                StreamRow {
-                    num: None,
-                    ..row(0, 1, 8, 0)
-                },
-                row(3, 1, 9, 0)
-            ]
-        ),
-        "a subsection ends at its first row past the last object number"
+        read([0, 1, 0], &[(u32::MAX, 4), (3, 1)], &[7, 8]),
+        (Some(()), vec![row(u32::MAX, 1, 7, 0), row(3, 1, 8, 0)]),
+        "a subsection ends at the last object number and takes no more data"
     );
     for widths in [[0; 3], [9, 1, 1], [1, usize::MAX, 1]] {
         assert_eq!(read(widths, &[(0, 1)], &data), (None, Vec::new()));

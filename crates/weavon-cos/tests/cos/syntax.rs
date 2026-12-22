@@ -420,4 +420,6 @@ fn an_object_header_gives_the_places_of_its_two_numbers() {
         assert_eq!(header(text), None, "{text:?}");
     }
     assert_eq!(object_header(b"1 0 obj", 99, |_, end| end), None);
+    assert_eq!(object_header(b"x12 0 ", 99, white), Some((1..3, 4..5)));
+    assert_eq!(object_header(b"1 0", 3, |_, _| 99), None);
 }

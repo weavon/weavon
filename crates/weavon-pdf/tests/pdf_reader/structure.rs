@@ -681,9 +681,9 @@ fn an_older_table_that_declares_too_many_rows_still_gives_its_rows() {
 }
 
 #[test]
-fn a_stream_row_past_the_last_object_number_does_not_end_the_section() {
+fn a_stream_subsection_past_the_last_object_number_takes_no_more_rows() {
     let file = updated_pdf(&|offsets| {
-        let mut rows = [0u8; 14].to_vec();
+        let mut rows = [0u8; 7].to_vec();
         for offset in offsets {
             rows.push(1);
             rows.extend((*offset as u32).to_be_bytes());
