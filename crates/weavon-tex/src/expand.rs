@@ -369,6 +369,7 @@ impl Engine<'_> {
                 let mut chars = text.chars();
                 chars.next().filter(|_| chars.next().is_none())
             }
+            Spelling::Font(_) => None,
         }
     }
 

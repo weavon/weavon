@@ -118,7 +118,7 @@ choices! {
         8 Discretionary(parts) 9 Mark(mark) 10 Insert(insert) 11 Adjust(list)
         12 Whatsit(whatsit) 13 Math(edge, size)
     }
-    Spelling { 0 Control(text) 1 Active(ch) }
+    Spelling { 0 Control(text) 1 Active(ch) 2 Font(text) }
     Scalars { 0 Count 1 Dimen }
     Glues { 0 Skip 1 MuSkip }
     Lists { 0 Toks }

@@ -1,0 +1,60 @@
+>>\local ,\font
+>>\local ,select font wvtext at 7.5pt
+>>\local ,\local ,undefined
+>>macro:->\local ,\local,select font wvtext at 7.5pt
+>>\local ,\font
+>>wvtext at 7.5pt,7.50014pt
+>>same
+>>\local ,\local 
+> \box0=
+\hbox(3.22911+0.0)x5.00024
+.\local a
+>>\other ,select font wvtext at 7.5pt
+>>macro:->\other 
+> \box0=
+\hbox(3.22911+0.0)x5.00024
+.\other a
+>>\FONT~ ,select font wvtext at 7.6pt
+>>~,~
+> \box0=
+\hbox(3.27217+0.0)x5.06693
+.\FONT~ a
+>>\* ,select font wvtext at 7.7pt
+>>\*,\*
+>>\FONT ,select font wvtext at 7.8pt
+>>\A ,select font wvtext at 7.9pt
+>>\A,\A 
+>>A ,select font wvtext at 7.9pt
+>>FONT~ ,select font wvtext at 7.6pt
+>>* ,select font wvtext at 7.7pt
+>>FONT ,select font wvtext at 7.8pt
+>>\nullfont ,select font nullfont
+>>\none ,select font nullfont
+>>\none ,select font nullfont
+>>\copied ,select font wvtext at 7.9pt
+>>\FONT~ ,select font wvtext+50ls at 7.9pt
+>>\A ,select font wvtext at 7.9pt
+>>\A ,select font wvtext at 7.9pt
+>>\A ,select font wvtext at 7.9pt
+>>48
+>>\A ,\font
+>>\A 
+>>\A 
+>>equal
+>>equal
+>>unequal
+>>macro:->\other \A 
+>>same
+>>defined
+> \box0=
+\hbox(3.40134+0.0)x7.90022
+.\A a
+.\glue 2.6333
+>>9.0pt,\fontdimen2\A 
+! 15: File not found
+! 17: Missing control sequence
+! 18: Missing control sequence
+! 19: Missing control sequence
+! 20: Improper alphabetic constant
+! 23: Missing \endcsname
+! 23: The command is not allowed here

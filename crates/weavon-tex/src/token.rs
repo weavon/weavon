@@ -197,6 +197,9 @@ impl Token {
 pub(crate) enum Spelling {
     Control(Rc<str>),
     Active(char),
+    /// The name that `\the` gives for a font. It has the text of the name in the
+    /// last definition of the font, but no program can define it.
+    Font(Rc<str>),
 }
 
 const NAME_OVERHEAD: usize = 96;
@@ -264,12 +267,27 @@ impl Names {
         Ok(name)
     }
 
+    pub(crate) fn add_font(&mut self) -> Result<Name, Halt> {
+        self.add(Spelling::Font("inaccessible".into()))
+    }
+
+    /// Gives the name of a font the text of the name `defined`, in the form that
+    /// TeX shows for an active character and for an empty name.
+    pub(crate) fn set_font_text(&mut self, font: Name, defined: Name) {
+        let text = match self.spelling(defined) {
+            Spelling::Control(text) if text.is_empty() => "FONT".into(),
+            Spelling::Control(text) | Spelling::Font(text) => text.clone(),
+            Spelling::Active(ch) => format!("FONT{ch}").into(),
+        };
+        self.spellings[font.index()] = Spelling::Font(text);
+    }
+
     fn add(&mut self, spelling: Spelling) -> Result<Name, Halt> {
         if self.spellings.len() >= self.limit.min(NAME_MASK as usize) {
             return Err(Halt::Limit(Limit::Names));
         }
         let text = match &spelling {
-            Spelling::Control(text) => text.len(),
+            Spelling::Control(text) | Spelling::Font(text) => text.len(),
             Spelling::Active(_) => 0,
         };
         self.meter.keep(text + NAME_OVERHEAD)?;
@@ -293,16 +311,22 @@ impl Names {
         require(par < count)?;
         self.par = Name(par as u32);
         for number in 0..count {
-            let spelling = Spelling::load(input)?;
-            if let Some(known) = self.spellings.get(number) {
-                require(*known == spelling)?;
-                continue;
+            match (self.spellings.get_mut(number), Spelling::load(input)?) {
+                (Some(Spelling::Font(known)), Spelling::Font(text)) => {
+                    self.meter.keep(text.len())?;
+                    *known = text;
+                }
+                (Some(known), spelling) => require(*known == spelling)?,
+                (None, Spelling::Control(text)) => {
+                    self.intern(&text)?;
+                }
+                (None, Spelling::Active(ch)) => {
+                    self.active(ch)?;
+                }
+                (None, spelling) => {
+                    self.add(spelling)?;
+                }
             }
-            let name = match spelling {
-                Spelling::Control(text) => self.intern(&text)?,
-                Spelling::Active(ch) => self.active(ch)?,
-            };
-            require(name.index() == number)?;
         }
         require(self.spellings.len() == count)?;
         Ok(count)

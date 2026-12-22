@@ -48,6 +48,7 @@ pub struct FontInfo<'a> {
 #[derive(Debug)]
 pub(crate) struct Font {
     pub(crate) name: Box<str>,
+    /// The name that `\the` gives for the font.
     pub(crate) identifier: Name,
     pub(crate) hyphen_char: i32,
     pub(crate) skew_char: i32,
@@ -322,8 +323,19 @@ impl Engine<'_> {
             Some(font) => font + 1,
             None => self.load_font(&file, size)?,
         };
-        self.fonts[font].identifier = name;
+        self.name_font(font, name)?;
         self.define(name, Cmd::Font(font as u32), global)
+    }
+
+    /// Makes `name` the name that `\the` and `\showbox` give for a font.
+    pub(crate) fn name_font(&mut self, font: usize, name: Name) -> Run<()> {
+        if self.fonts[font].identifier == Name::INACCESSIBLE {
+            let identifier = self.names.add_font()?;
+            self.fonts[font].identifier = identifier;
+            self.define(identifier, Cmd::Font(font as u32), true)?;
+        }
+        self.names.set_font_text(self.fonts[font].identifier, name);
+        Ok(())
     }
 
     /// Reads the metrics of a font. A font that the engine cannot read is
@@ -387,7 +399,7 @@ impl Engine<'_> {
         file.extend_from_slice(&old.file)?;
         let mut copy = Font {
             name: old.name.clone(),
-            identifier: name,
+            identifier: Name::INACCESSIBLE,
             hyphen_char: self.vars.int(IntParam::DefaultHyphenChar),
             skew_char: self.vars.int(IntParam::DefaultSkewChar),
             dimens,
@@ -415,8 +427,10 @@ impl Engine<'_> {
             }
         }
         self.meter.keep(copy.name.len() + copy.suffix.len())?;
+        let font = self.fonts.len();
         self.fonts.push(copy)?;
-        self.define(name, Cmd::Font(self.fonts.len() as u32 - 1), global)
+        self.name_font(font, name)?;
+        self.define(name, Cmd::Font(font as u32), global)
     }
 
     pub(crate) fn report_missing_char(&mut self, font: u16, code: u32) -> Run<()> {

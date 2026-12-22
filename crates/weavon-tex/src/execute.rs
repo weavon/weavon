@@ -343,7 +343,7 @@ impl Engine<'_> {
             let active = match token.as_name() {
                 Some(name) => match self.spelling(name) {
                     Spelling::Active(ch) => Some(*ch),
-                    Spelling::Control(_) => continue,
+                    Spelling::Control(_) | Spelling::Font(_) => continue,
                 },
                 None => None,
             };

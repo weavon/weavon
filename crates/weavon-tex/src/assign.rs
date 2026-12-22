@@ -10,7 +10,7 @@ use crate::primitives::{
 };
 use crate::scaled::{MAX_DIMEN, Scaled, within};
 use crate::store::{Glues, Kind, Lists, Scalars, Value, Var};
-use crate::token::{Cat, Name, Prefixes, Shared, Token};
+use crate::token::{Cat, Name, Prefixes, Shared, Spelling, Token};
 
 impl CodeTable {
     pub(crate) fn range(self) -> std::ops::RangeInclusive<i32> {
@@ -314,11 +314,17 @@ impl Engine<'_> {
             }
         };
         self.scanning = outer;
-        if let Some(name) = token.and_then(Token::as_name) {
-            return Ok(name);
+        let name = token.and_then(Token::as_name);
+        match name.map(|name| (name, self.spelling(name))) {
+            Some((_, Spelling::Font(_))) => {
+                self.report_token(Problem::MissingControlSequence, token)?;
+            }
+            Some((name, _)) => return Ok(name),
+            None => {
+                self.report_token(Problem::MissingControlSequence, token)?;
+                self.back_some(token)?;
+            }
         }
-        self.report_token(Problem::MissingControlSequence, token)?;
-        self.back_some(token)?;
         Ok(Name::INACCESSIBLE)
     }
 

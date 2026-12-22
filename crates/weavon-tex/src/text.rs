@@ -66,7 +66,7 @@ impl Engine<'_> {
                 self.write_command(out, "csname")?;
                 self.write_command(out, "endcsname")
             }
-            Spelling::Control(text) => self.write_command(out, text),
+            Spelling::Control(text) | Spelling::Font(text) => self.write_command(out, text),
         }
     }
 
@@ -83,14 +83,19 @@ impl Engine<'_> {
             return Ok(());
         };
         self.write_name(out, name)?;
-        if let Spelling::Control(text) = self.spelling(name) {
-            let mut chars = text.chars();
-            match (chars.next(), chars.next()) {
-                (Some(ch), None) if self.vars.cat(ch) != Cat::Letter => {}
-                _ => out.write_char(' ')?,
-            }
+        match self.spelling(name) {
+            Spelling::Active(_) => Ok(()),
+            Spelling::Control(text) if self.is_symbol(text) => Ok(()),
+            Spelling::Control(_) | Spelling::Font(_) => out.write_char(' '),
         }
-        Ok(())
+    }
+
+    fn is_symbol(&self, text: &str) -> bool {
+        let mut chars = text.chars();
+        match (chars.next(), chars.next()) {
+            (Some(ch), None) => self.vars.cat(ch) != Cat::Letter,
+            _ => false,
+        }
     }
 
     pub(crate) fn empty_text(&self) -> LimitedText {
