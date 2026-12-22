@@ -152,15 +152,8 @@ impl<'a, 'c> Parser<'a, 'c> {
                 self.skip_overlay(false);
             }
             '\\' => {
-                self.skip_spaces();
-                if self.peek_raw().is_some_and(|tok| {
-                    tok.tag() == KindTag::Par
-                        && self.tok_text(tok).bytes().filter(|&b| b == b'\n').count() > 1
-                }) {
-                    self.bump();
-                    self.skip_spaces();
-                } else {
-                    self.bracket_tokens();
+                if !self.skip_blank_line() && self.bracket_tokens().is_some() {
+                    self.skip_blank_line();
                 }
                 out.push(Inline::LineBreak);
             }
@@ -178,6 +171,21 @@ impl<'a, 'c> Parser<'a, 'c> {
             _ => {}
         }
         Ok(())
+    }
+
+    /// Skips spaces, and a blank line with the spaces after it. True when
+    /// there was a blank line.
+    fn skip_blank_line(&mut self) -> bool {
+        self.skip_spaces();
+        let blank = self.peek_raw().is_some_and(|tok| {
+            tok.tag() == KindTag::Par
+                && self.tok_text(tok).bytes().filter(|&b| b == b'\n').count() > 1
+        });
+        if blank {
+            self.bump();
+            self.skip_spaces();
+        }
+        blank
     }
 
     pub(super) fn dollar_math(&mut self, out: &mut Inlines) -> R<()> {
