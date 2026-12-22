@@ -8,5 +8,5 @@
 - The LaTeX reader looks for the end of an option, a group and a formula only in the branch that a conditional chooses, as Pandoc does.
 - The LaTeX reader reads a `(...)` note of `\cites` as inlines without a length limit, and gives the source text of a citation without repeated letters, as Pandoc does.
 - The LaTeX reader keeps an open `[` after `\begin{otherlanguage}` as text, and does not expand a macro with an optional argument before an open `[`, as Pandoc does.
-- The LaTeX reader reports a `}` without its `{` in `$` math, as Pandoc does. It also reads a `$$` without its end before a macro as empty math.
+- The LaTeX reader reports a `}` without its `{` in `$` math, as Pandoc does. In a figure it leaves out the figure and reads the text after it. It also reads a `$$` without its end before a macro as empty math.
 - The LaTeX reader reads a blank line after the option of `\\` as a part of the line break, as Pandoc does.

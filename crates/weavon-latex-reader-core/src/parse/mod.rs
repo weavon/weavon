@@ -250,6 +250,9 @@ pub struct Body {
     pub depth: usize,
     /// True when an element of the body is complete.
     pub committed: bool,
+    /// True for a figure. Pandoc reads it as raw TeX when `$` math directly
+    /// in its body fails, also after a complete element.
+    pub figure: bool,
 }
 
 /// The chosen branch of a conditional of the input: the tokens from its key

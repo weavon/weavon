@@ -333,6 +333,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             bumps: self.bumps,
             depth: self.depth,
             committed: false,
+            figure: kind == EnvironmentKind::Figure && name != "subfigure",
         };
         let outer = self.body.replace(body);
         let result = self.environment_content(name, kind, blocks, in_item);

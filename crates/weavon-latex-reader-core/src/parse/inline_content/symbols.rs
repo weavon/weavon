@@ -187,13 +187,20 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     pub(super) fn dollar_math(&mut self, out: &mut Inlines) -> R<()> {
-        if self.body.is_some_and(|body| self.depth <= body.depth) {
+        let in_body = self.body.is_some_and(|body| self.depth <= body.depth);
+        if in_body {
             self.commit_body();
         }
         let previous = self.math_mode.replace(true);
         let result = self.dollar_math_in_mode();
         self.math_mode = previous;
         self.math_failed = matches!(result, Err(Stop::Unexpected(_)));
+        if in_body
+            && self.math_failed
+            && let Some(body) = &mut self.body
+        {
+            body.committed = !body.figure;
+        }
         out.push(result?);
         Ok(())
     }
