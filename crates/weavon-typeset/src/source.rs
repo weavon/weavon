@@ -10,7 +10,7 @@ use weavon_scene::{
     Align as SourceAlign, Attach, Border, BreakKind, ColorRef, Columns, Content, DrawingContent,
     FieldKind, Fill, FontId, HeaderSet, Indent, LabelSuffix, Length, LineSpacing, NodeIx,
     ParaFormat, ParaId, Paragraph, RelativeRect, Run, RunFormat, RunFormatId, RunKind, SceneDoc,
-    SectionId, SectionKind, SectionStart, SignedLength, Space, StoryId, WordSection,
+    SectionId, SectionKind, SectionStart, SignedLength, Space, StoryId, StoryKind, WordSection,
 };
 
 use weavon_core::{Context, Diagnostic};
@@ -806,7 +806,14 @@ fn placed_format(scene: &SceneDoc, id: ParaId) -> (BlockFormat, bool) {
     let para = scene.para(id);
     let (mut format, page) = block_format(scene, para);
     let place = scene.para_place(id);
-    let items = scene.story(place.story).items();
+    let story = scene.story(place.story);
+    // Only a body paragraph goes into the margin of the page.
+    if story.kind() != StoryKind::Body {
+        format.start = format.start.max(0.0);
+        format.end = format.end.max(0.0);
+        format.first_line = format.first_line.max(-format.start);
+    }
+    let items = story.items();
     let item = |index: Option<usize>| match index.and_then(|index| items.get(index)) {
         Some(Content::Para { para }) => Some(scene.para(*para)),
         _ => None,
@@ -884,14 +891,13 @@ fn block_format(scene: &SceneDoc, para: &Paragraph) -> (BlockFormat, bool) {
         .take(first_text.unwrap_or(usize::MAX))
         .any(page_break);
     let break_after = last_text.is_some_and(|at| para.runs.iter().skip(at + 1).any(page_break));
-    let start = indent(p.start, size).max(0.0);
     let b = p.borders;
     let format = BlockFormat {
         before: space(p.space_before, single),
         after: space(p.space_after, single),
-        start,
-        end: indent(p.end, size).max(0.0),
-        first_line: indent(p.first_line, size).max(-start),
+        start: indent(p.start, size),
+        end: indent(p.end, size),
+        first_line: indent(p.first_line, size),
         align: align(p),
         line: line(p.line),
         size,

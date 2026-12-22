@@ -207,14 +207,14 @@ impl<'d> Layout<'d, '_> {
                 };
                 (marker, id, pos)
             } else if let ListBody::Blocks([first, ..]) = body
-                && let Some(format) = self.s.source.block(first).copied()
+                && let Some(mut format) = self.s.source.block(first).copied()
             {
                 let style = self.para_style(format.size, Some(format));
                 let kind = match (self.s.source.label(first), marker) {
                     (Some(label), MarkerKind::Text(_)) => MarkerKind::Text(label.text.clone()),
                     (_, marker) => marker,
                 };
-                let (_, _, text_x, _) = format.frame(x, w);
+                let (text_x, _) = self.source_frame(Some(&mut format), x, w);
                 let pos = MarkerPos::LeftAligned {
                     x: text_x + format.first_line,
                     max_w: w,

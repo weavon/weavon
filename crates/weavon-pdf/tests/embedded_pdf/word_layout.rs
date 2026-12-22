@@ -452,6 +452,21 @@ fn a_hanging_word_paragraph_starts_its_first_line_at_the_margin() {
 }
 
 #[test]
+fn a_negative_word_indent_goes_into_the_margin_but_not_over_the_page_edge() {
+    let texts = ["Text", "Hanging", "Edge"];
+    let reader_doc = doc(&[], texts.map(para).to_vec());
+    let source = |index: usize| Source::text(texts[index], TreePath::top(index as u32));
+    let sources = vec![
+        source(0).indent(-360, 0),
+        source(1).indent(0, -360),
+        source(2).indent(-3000, -360),
+    ];
+    let pdf = render_word(&reader_doc, Some(flow_scene(&reader_doc, sources)));
+    let starts: Vec<f64> = text_origins(&pdf).iter().map(|(x, _)| *x).collect();
+    assert_eq!(starts, [54.0, 54.0, 0.0]);
+}
+
+#[test]
 fn a_word_table_keeps_the_body_text_and_the_cell_margins() {
     let table = table_of(
         vec![vec![para("A1")], vec![para("B1")]],

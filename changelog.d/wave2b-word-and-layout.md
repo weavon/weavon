@@ -10,3 +10,4 @@
 - Move a tab in a Word header or footer to the next default tab stop in a PDF when the paragraph has no tab stops. The tab went to the centre. A tab character in the text of a Word file is now a tab and not a space.
 - Give each section of a Word file its own page size and side margins in a PDF. All pages had the page size and the side margins of the first section, so a landscape section was on portrait pages.
 - Keep the font, the alignment and the border of a Word paragraph that has a bottom border in a PDF. The PDF drew a grey rule after the text and used the default format. Paragraphs with the same borders now share one box, as in Word.
+- Put a Word paragraph with a negative indent into the page margin in a PDF. The text started at the margin.

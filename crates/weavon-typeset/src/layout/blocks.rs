@@ -218,13 +218,13 @@ impl<'d> Layout<'d, '_> {
                 let h_idx = usize::try_from((*level).clamp(1, 6)).unwrap_or(1) - 1;
                 let page = self.s.sheet.headings[h_idx].page.clone();
                 let page_before = self.start_page_group(page.as_ref())?;
-                let source = self.s.source.block(block).copied();
-                let (_, _, x, w) = source.map_or((size, lh, x, w), |f| f.frame(x, w));
+                let mut source = self.s.source.block(block).copied();
+                let (x, w) = self.source_frame(source.as_mut(), x, w);
                 self.heading(*level, attr, inlines, source, x, w)?;
                 self.end_page_group(page_before);
             }
             Block::HorizontalRule => match self.s.source.block(block).copied() {
-                Some(format) => self.empty_paragraph(&format, x, w)?,
+                Some(format) => self.empty_paragraph(format, x, w)?,
                 None => self.horizontal_rule(x, w, size)?,
             },
             Block::Table(table) => {
@@ -269,10 +269,7 @@ impl<'d> Layout<'d, '_> {
         depth: usize,
     ) -> Result<()> {
         let mut source = self.s.source.block(block).copied();
-        let (x, w) = source.map_or((x, w), |f| {
-            let (_, _, fx, fw) = f.frame(x, w);
-            (fx, fw)
-        });
+        let (x, w) = self.source_frame(source.as_mut(), x, w);
         let (size, lh, align) = self.paragraph_metrics(source.as_ref());
         self.pending_gap += source.map_or(0.0, |f| f.before);
         if let Some(margin_top) = self.s.sheet.para.margin_top {
@@ -330,14 +327,33 @@ impl<'d> Layout<'d, '_> {
         result
     }
 
+    /// The start and the width of the text of a source block. A negative
+    /// indent goes into the margin, but not over the edge of the page.
+    pub(super) fn source_frame(
+        &self,
+        source: Option<&mut BlockFormat>,
+        x: f64,
+        w: f64,
+    ) -> (f64, f64) {
+        let Some(format) = source else {
+            return (x, w);
+        };
+        let (_, _, start, width) = format.frame(x, w);
+        let left = start.max(0.0);
+        let right = (start + width).min(self.page_geom(self.page).width);
+        format.first_line = format.first_line.max(-left);
+        (left, right - left)
+    }
+
     /// Draws the borders and the fill of a source paragraph with no text.
-    fn empty_paragraph(&mut self, format: &BlockFormat, x: f64, w: f64) -> Result<()> {
-        let (_, lh, x, w) = format.frame(x, w);
+    fn empty_paragraph(&mut self, mut format: BlockFormat, x: f64, w: f64) -> Result<()> {
+        let (x, w) = self.source_frame(Some(&mut format), x, w);
+        let lh = format.line_height();
         self.pending_gap += format.before;
-        self.open_box(format, x, w, lh)?;
+        self.open_box(&format, x, w, lh)?;
         self.ensure(lh)?;
         self.y -= lh;
-        self.close_box(format);
+        self.close_box(&format);
         self.gap(format.after);
         Ok(())
     }
