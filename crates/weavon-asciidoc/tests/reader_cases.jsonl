@@ -224,3 +224,8 @@
 {"format": "asciidoc", "input": "[example#x]\na", "blocks": [{"t": "Div", "c": [["x", [], [["wrapper", "1"]]], [{"t": "Para", "c": [{"t": "Str", "c": "a"}]}]]}]}
 {"format": "asciidoc", "input": "[sidebar.c]\na", "blocks": [{"t": "Div", "c": [["", ["c"], [["wrapper", "1"]]], [{"t": "Para", "c": [{"t": "Str", "c": "a"}]}]]}]}
 {"format": "asciidoc", "input": "[example%o]\na", "blocks": [{"t": "Div", "c": [["", [], [["wrapper", "1"], ["options", "o"]]], [{"t": "Para", "c": [{"t": "Str", "c": "a"}]}]]}]}
+{"format": "asciidoc", "input": "[#e1.cls]\n====\nhello\n====\n", "blocks": [{"t": "Div", "c": [["e1", ["cls", "example"], []], [{"t": "Para", "c": [{"t": "Str", "c": "hello"}]}]]}]}
+{"format": "asciidoc", "input": "[#e1.cls]\n****\nhello\n****\n", "blocks": [{"t": "Div", "c": [["e1", ["cls", "sidebar"], []], [{"t": "Para", "c": [{"t": "Str", "c": "hello"}]}]]}]}
+{"format": "asciidoc", "input": "[NOTE.cls]\n====\nhello\n====\n", "blocks": [{"t": "Div", "c": [["", ["cls", "note"], []], [{"t": "Div", "c": [["", ["title"], []], [{"t": "Para", "c": [{"t": "Str", "c": "Note"}]}]]}, {"t": "Para", "c": [{"t": "Str", "c": "hello"}]}]]}]}
+{"format": "asciidoc", "input": "[.cls]\nNOTE: hello\n", "blocks": [{"t": "Div", "c": [["", ["cls", "note"], []], [{"t": "Div", "c": [["", ["title"], []], [{"t": "Para", "c": [{"t": "Str", "c": "Note"}]}]]}, {"t": "Para", "c": [{"t": "Str", "c": "hello"}]}]]}]}
+{"format": "asciidoc", "input": "[.a.b,role=c]\n.T\n****\nhello\n****\n", "blocks": [{"t": "Div", "c": [["", ["a", "b", "c", "sidebar"], []], [{"t": "Div", "c": [["", ["title"], []], [{"t": "Para", "c": [{"t": "Str", "c": "T"}]}]]}, {"t": "Para", "c": [{"t": "Str", "c": "hello"}]}]]}]}

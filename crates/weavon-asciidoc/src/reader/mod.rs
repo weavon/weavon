@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
 use crate::CrateResult as Result;
-use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Target, Text};
+use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Target};
 use weavon_core::{Context, Error, LogMessage, Reader, ReaderOptions, SourcePos, Sources};
 
 use crate::limit;
@@ -50,8 +50,8 @@ pub(super) fn read(
         context,
         options,
         attributes: HashMap::new(),
-        labels: Vec::new(),
-        notes: Vec::new(),
+        definitions: HashMap::new(),
+        contents: Vec::new(),
         includes: Vec::new(),
         ids: HashSet::new(),
         suffixes: HashMap::new(),
@@ -64,7 +64,7 @@ pub(super) fn read(
     for (index, source) in sources.0.iter().enumerate() {
         state.source_name = &source.name;
         if let Some(trace) = &mut state.trace {
-            trace.next_source(&source.text);
+            trace.next_source(index, &source.text);
         }
         let path = Path::new(&source.name);
         let key = include_key(path);
@@ -99,6 +99,7 @@ pub(super) fn read(
     state.resolve(&mut document)?;
     let recorder = state.trace.take().map(|trace| trace.recorder);
     context.store_spans(recorder, &document.blocks);
+    context.check_deadline()?;
     Ok(document)
 }
 
@@ -106,8 +107,10 @@ struct State<'a> {
     context: &'a mut Context,
     options: &'a ReaderOptions,
     attributes: HashMap<String, String>,
-    labels: Vec<(Text, (Vec<Inline>, u64))>,
-    notes: Vec<(Text, (Vec<Inline>, u64))>,
+    /// The index in `contents` of each label and each note.
+    definitions: HashMap<String, usize>,
+    /// The text of a definition and its cost, or `None` while it expands.
+    contents: Vec<Option<(Vec<Inline>, u64)>>,
     includes: Vec<PathBuf>,
     ids: HashSet<String>,
     suffixes: HashMap<String, usize>,
@@ -126,6 +129,7 @@ struct State<'a> {
 
 impl State<'_> {
     fn depth(&self, depth: usize) -> Result<()> {
+        self.context.check_deadline()?;
         if depth > self.context.limits.max_nesting_depth {
             return Err(crate::BoxError::from(limit("nesting depth")));
         }

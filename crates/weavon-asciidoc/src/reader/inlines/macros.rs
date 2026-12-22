@@ -2,7 +2,7 @@ use crate::CrateResult as Result;
 use weavon_ast::source::NodeKind;
 use weavon_ast::{Attr, Block, Format, Inline, MathType, Target};
 
-use super::{Index, NOTE, REFERENCE, State, attrs, html_inlines, inline_cost, link, strong_span};
+use super::{Index, NOTE, REFERENCE, State, attrs, html_inlines, link, strong_span};
 
 pub(super) const MACROS: &[&str] = &[
     "footnote:",
@@ -59,8 +59,12 @@ impl State<'_> {
         let compat = mode.is_compat();
         let labelled = name.ends_with("//") || matches!(name, "image:" | "link:" | "mailto:");
         let close = if compat && labelled {
-            let label = weavon_core::shared::str_range(text, open, end);
-            label.find(']').map(|close| open + close)
+            let after = index.closers.partition_point(|&close| close > open);
+            index
+                .closers
+                .get(..after)
+                .and_then(<[usize]>::last)
+                .copied()
         } else {
             index.brackets.get(open).copied()
         };
@@ -82,10 +86,9 @@ impl State<'_> {
                 };
                 if !target.is_empty() && !value.is_empty() && name == "footnote:" {
                     let note = self.inline_range(text, index, open + 1, close, depth + 1, false)?;
-                    let cost = inline_cost(&note);
-                    if !self.notes.iter().any(|(k, _)| k.as_str() == key) {
-                        self.notes
-                            .push((weavon_core::shared::text_from(key), (note, cost)));
+                    let key = weavon_data::concat2(NOTE, key);
+                    if !self.definitions.contains_key(&key) {
+                        self.define(key, note);
                     }
                 }
                 Inline::raw_inline(

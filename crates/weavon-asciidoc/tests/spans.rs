@@ -79,7 +79,7 @@ fn blocks_and_inlines_have_exact_spans() {
             "/1/10 Span 8:1-8:4 #m#",
             "/1/12 Link 8:5-8:15 <<id,see>>",
             "/1/14 Math 8:16-8:26 stem:[x^2]",
-            "/1/15 LineBreak 8:27-8:29 +\r",
+            "/1/15 LineBreak 8:27-9:1 +\r\n",
             "/1/18 Note 9:5-9:21 footnote:[n *o*]",
             "/1/18/0 Para 9:15-9:20 n *o*",
             "/1/18/0/2 Strong 9:17-9:20 *o*",

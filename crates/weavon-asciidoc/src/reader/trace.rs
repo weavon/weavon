@@ -1,6 +1,6 @@
 use weavon_ast::Inline;
 use weavon_ast::source::{NodeKind, SourceSpan, SpanRecorder};
-use weavon_core::shared::str_range;
+use weavon_core::shared::{str_from, str_range};
 
 use super::{State, inlines};
 
@@ -33,9 +33,12 @@ impl<'a> Trace<'a> {
         }
     }
 
-    pub(super) fn next_source(&mut self, source: &'a str) {
-        let len = self.source.len();
-        self.base += len + usize::from(len > 0 && !self.source.ends_with('\n'));
+    /// The place of a source in the text of `Sources::concat`.
+    pub(super) fn next_source(&mut self, index: usize, source: &'a str) {
+        if index > 0 {
+            let open = !self.source.is_empty() && !self.source.ends_with('\n');
+            self.base += self.source.len() + usize::from(open) + 1;
+        }
         self.source = source;
     }
 
@@ -162,10 +165,12 @@ impl State<'_> {
         }
     }
 
+    /// Marks a hard line break from the start of `text` to the end of the line.
     pub(super) fn mark_break(&mut self, text: &str) {
         if let Some(trace) = &mut self.trace
             && let Some(place) = trace.place(text.as_ptr() as usize)
-            && let Some(span) = SourceSpan::from_range(place..place + text.len())
+            && let Some(end) = str_from(trace.source, place - trace.base).find('\n')
+            && let Some(span) = SourceSpan::from_range(place..place + end + 1)
         {
             trace.record(NodeKind::LineBreak, span);
         }

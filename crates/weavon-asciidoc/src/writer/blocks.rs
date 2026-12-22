@@ -95,6 +95,10 @@ impl Renderer<'_> {
         out: &mut impl Parts,
     ) {
         for block in blocks {
+            // The caller returns the error of a stop.
+            if self.context.check_deadline().is_err() {
+                return;
+            }
             out.push_below_blank(self.block(block, list, table));
         }
     }

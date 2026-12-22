@@ -52,6 +52,8 @@ impl<T> Positions<T> {
 struct Index {
     closing: [Positions<usize>; DELIMITERS.len()],
     brackets: Positions<usize>,
+    /// The place of each `]`, from the last to the first.
+    closers: Vec<usize>,
     attribute_ends: Positions<usize>,
     macros: Positions<(&'static str, usize)>,
 }
@@ -79,6 +81,7 @@ impl Index {
             }
             if ch == ']' {
                 bracket_stack.push(offset);
+                index.closers.push(offset);
             } else if ch == '['
                 && let Some(end) = bracket_stack.pop()
             {
@@ -141,9 +144,7 @@ struct Cursor<'a> {
 
 impl State<'_> {
     pub(super) fn inlines(&mut self, text: &str, depth: usize) -> Result<Vec<Inline>> {
-        self.depth(depth)?;
-        let text = text.trim();
-        self.inline_range(text, &Index::new(text), 0, text.len(), depth, false)
+        self.paragraph(text, depth, false)
     }
 
     fn attribute(&self, key: &str) -> Option<&str> {
@@ -589,7 +590,7 @@ impl State<'_> {
             {
                 let (_, attr, title) = &mut **b;
                 if !id.is_empty() {
-                    self.define_label(id, title.clone());
+                    self.define(weavon_data::concat2(REFERENCE, id), title.clone());
                 }
                 attr.id = std::mem::take(id).into();
             }
@@ -609,34 +610,31 @@ impl State<'_> {
             return Ok(());
         };
         let (format, key) = &mut **b;
-        if format.0 == REFERENCE {
-            let key = std::mem::take(key);
-            let label = if let Some(pos) = self.labels.iter().position(|(k, _)| k == key) {
-                let (k, (label, cost)) = self.labels.swap_remove(pos);
-                self.charge(cost)?;
-                let mut copy = label.clone();
-                self.resolve_copy(&mut copy, depth + 1)?;
-                self.labels.push((k, (label, cost)));
-                copy
-            } else {
-                vec![Inline::Str(key.clone())]
-            };
-            *inline = link(&key, label);
-        } else if format.0 == NOTE {
-            let key = std::mem::take(key);
-            let mut contents = if let Some(pos) = self.notes.iter().position(|(k, _)| k == key) {
-                let (k, (note, cost)) = self.notes.swap_remove(pos);
-                self.charge(cost)?;
-                let mut copy = note.clone();
-                self.resolve_copy(&mut copy, depth + 1)?;
-                self.notes.push((k, (note, cost)));
-                copy
-            } else {
-                self.charge(128)?;
-                Vec::new()
-            };
-            *inline = Inline::Note(vec![Block::Para(std::mem::take(&mut contents))]);
+        let note = format.0 == NOTE;
+        if !note && format.0 != REFERENCE {
+            return Ok(());
         }
+        let name = weavon_data::concat2(&format.0, key);
+        let key = std::mem::take(key);
+        let index = self.definitions.get(&name).copied().unwrap_or(usize::MAX);
+        let content = self.contents.get_mut(index).and_then(Option::take);
+        let copy = if let Some((content, cost)) = content {
+            self.charge(cost)?;
+            let mut copy = content.clone();
+            self.resolve_copy(&mut copy, depth + 1)?;
+            *self.contents.at_mut(index) = Some((content, cost));
+            copy
+        } else if note {
+            self.charge(128)?;
+            Vec::new()
+        } else {
+            vec![Inline::Str(key.clone())]
+        };
+        *inline = if note {
+            Inline::Note(vec![Block::Para(copy)])
+        } else {
+            link(&key, copy)
+        };
         Ok(())
     }
 
@@ -650,14 +648,11 @@ impl State<'_> {
         result
     }
 
-    pub(super) fn define_label(&mut self, id: &str, label: Vec<Inline>) {
-        let cost = inline_cost(&label);
-        if let Some((_, slot)) = self.labels.iter_mut().find(|(k, _)| k.as_str() == id) {
-            *slot = (label, cost);
-        } else {
-            self.labels
-                .push((weavon_core::shared::text_from(id), (label, cost)));
-        }
+    /// The last definition of a name replaces the earlier definitions.
+    pub(super) fn define(&mut self, name: String, content: Vec<Inline>) {
+        let cost = inline_cost(&content);
+        self.definitions.insert(name, self.contents.len());
+        self.contents.push(Some((content, cost)));
     }
 
     fn unique_id(&mut self, base: &str, separator: &str) -> String {

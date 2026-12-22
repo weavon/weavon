@@ -8,7 +8,7 @@ use weavon_ast::source::NodeKind;
 use weavon_ast::{Attr, Block, Caption, Inline, ListAttributes, MathType, Text};
 use weavon_core::{CompatMode, Error, shared};
 
-use super::{State, attrs, include_key};
+use super::{State, attrs, include_key, inlines};
 
 pub(super) mod lines;
 mod lists;
@@ -716,7 +716,7 @@ impl State<'_> {
         let trace = self.trace.take();
         let label = self.inlines(label, depth + 1)?;
         self.trace = trace;
-        self.define_label(id, label);
+        self.define(weavon_data::concat2(inlines::REFERENCE, id), label);
         Ok(())
     }
 
@@ -730,7 +730,7 @@ impl State<'_> {
         let title = attributes.title.or_else(|| admonition(style));
         let mut attr = attributes.finish();
         if !style.is_empty() {
-            attr.classes.insert(0, style.to_ascii_lowercase().into());
+            attr.classes.push(style.to_ascii_lowercase().into());
         }
         Ok(Block::div(attr, self.add_title(title, blocks, depth)?))
     }
