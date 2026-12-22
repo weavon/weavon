@@ -472,11 +472,10 @@ impl Renderer<'_> {
     fn highlights(&self, attr: &weavon_ast::Attr) -> bool {
         self.options.highlight_method != weavon_core::HighlightMethod::None
             && !attr.classes.is_empty()
-            && (attr.has_class("html")
-                || self
-                    .registry
-                    .as_deref()
-                    .is_some_and(|registry| registry.lookup_classes(&attr.classes).is_some()))
+            && self
+                .registry
+                .as_deref()
+                .is_some_and(|registry| registry.lookup_classes(&attr.classes).is_some())
     }
 
     fn code_block(&mut self, attr: &weavon_ast::Attr, code: &str) -> Doc {
@@ -503,10 +502,6 @@ impl Renderer<'_> {
                 Some(Err(error)) => self
                     .context
                     .report(LogMessage::CouldNotHighlight(error.into())),
-                None if attr.has_class("html") => {
-                    return nest(4, literal(highlighted(&super::highlight::html(code), attr)))
-                        + blankline();
-                }
                 None => {}
             }
         }
