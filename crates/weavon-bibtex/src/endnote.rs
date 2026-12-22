@@ -149,6 +149,22 @@ fn children<'a, 'b>(
     element.children_local(name)
 }
 
+/// The first element with the name `name` at any depth, in document order.
+fn descendant<'a>(element: &'a XmlElement, name: &str) -> Option<&'a XmlElement> {
+    let mut pending = vec![element.children.iter()];
+    while let Some(children) = pending.last_mut() {
+        match children.next() {
+            Some(XmlNode::Element(child)) if has_name(child, name) => return Some(child),
+            Some(XmlNode::Element(child)) => pending.push(child.children.iter()),
+            Some(XmlNode::Text(_)) => {}
+            None => {
+                pending.pop();
+            }
+        }
+    }
+    None
+}
+
 fn text(element: &XmlElement) -> String {
     let mut value = String::new();
     let mut pending = vec![element.children.iter()];
@@ -166,10 +182,15 @@ fn text(element: &XmlElement) -> String {
 
 fn reference(record: &XmlElement) -> MetaValue {
     let mut fields = Fields::new();
-    let id = children(record, "rec-number")
-        .next()
-        .map(text)
-        .unwrap_or_default();
+    let id = descendant(record, "key").or_else(|| descendant(record, "rec-number"));
+    let id: String = id
+        .iter()
+        .flat_map(|element| &element.children)
+        .filter_map(|node| match node {
+            XmlNode::Text(text) => Some(text.as_str()),
+            XmlNode::Element(_) => None,
+        })
+        .collect();
     string(&mut fields, "id", id.trim());
     let kind = children(record, "ref-type")
         .next()
