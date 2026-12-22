@@ -230,8 +230,6 @@ pub(crate) fn close_longest_chain(file: &mut [u8]) {
     file[at..at + 4].copy_from_slice(&(first as u32).to_le_bytes());
 }
 
-/// Gives the data of the first stream to each stream with this start of its
-/// name.
 pub(crate) fn share_stream(file: &mut [u8], name: &str) {
     const ENTRY: usize = 128;
     const PLACE: std::ops::Range<usize> = 116..ENTRY;

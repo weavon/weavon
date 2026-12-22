@@ -20,11 +20,10 @@ const STORE_HEAD_LEN: usize = 32;
 /// JPEG file.
 const MAX_SEGMENTS: usize = 1 << 14;
 const MAX_BOX_SEGMENTS: usize = 1 << 12;
-/// The largest number of chunks, and of boxes of an ISO base media file.
 const MAX_CHUNKS: usize = 1 << 16;
+const MAX_MEDIA_BOXES: usize = 1 << 16;
 /// The number of other boxes that need the fuel of one box `uuid`.
 const UUID_BOX_COST: usize = 4;
-/// The largest number of tags in all directories of a TIFF file.
 const MAX_TAGS: u64 = 1 << 18;
 /// The number of tags that need the fuel of one directory.
 const DIRECTORY_COST: u64 = 16;
@@ -36,7 +35,6 @@ pub(super) struct Found {
     /// The ranges of the file that hold the box and the headers around it. The
     /// digest of the file can exclude only these ranges.
     pub(super) places: Vec<Range<u64>>,
-    /// The number of stores. It is 1 for a JUMBF file.
     pub(super) count: usize,
     /// Tells whether the file has one more store, with only update manifests.
     pub(super) has_updates: bool,
@@ -87,8 +85,6 @@ pub(crate) fn is_container(head: &[u8]) -> bool {
     Container::of(head).is_some()
 }
 
-/// Finds the container of `input` and reads its last manifest store, or gives
-/// `None` when the file has no store.
 pub(super) fn open(
     input: &Input,
     budget: &mut Budget,
@@ -142,15 +138,14 @@ fn store_len(head: &[u8]) -> Option<u32> {
     (name == b"jumb" && kind == STORE).then_some(u32::from_be_bytes(*len))
 }
 
-/// The `N` bytes at `offset`. A byte after the end of the file is zero.
-fn bytes_at<const N: usize>(input: &Input, offset: u64) -> Result<[u8; N], Failure> {
+fn bytes_or_zeros_at<const N: usize>(input: &Input, offset: u64) -> Result<[u8; N], Failure> {
     let mut bytes = [0; N];
     input.read_at(offset, &mut bytes).map_err(read_failure)?;
     Ok(bytes)
 }
 
 pub(super) fn store_len_at(input: &Input, start: u64) -> Result<Option<u32>, Failure> {
-    let head: [u8; STORE_HEAD_LEN] = bytes_at(input, start)?;
+    let head: [u8; STORE_HEAD_LEN] = bytes_or_zeros_at(input, start)?;
     Ok(store_len(&head))
 }
 
@@ -161,8 +156,6 @@ pub(super) fn store_range(start: u64, len: u32, end: u64) -> Range<u64> {
     }
 }
 
-/// The store at the start of `place`, which holds the data of a chunk, a tag,
-/// or a box.
 fn store_in(input: &Input, place: Range<u64>) -> Result<Option<Range<u64>>, Failure> {
     let Some(len) = store_len_at(input, place.start)? else {
         return Ok(None);
@@ -251,10 +244,10 @@ fn tiff(
     let mut last = None;
     let mut count = 0;
     let mut tags_left = MAX_TAGS;
-    let mut directory = long(bytes_at(input, 4)?);
+    let mut directory = long(bytes_or_zeros_at(input, 4)?);
     let mut bytes = Vec::new();
     while directory != 0 {
-        let tags = short(bytes_at(input, directory)?);
+        let tags = short(bytes_or_zeros_at(input, directory)?);
         let cost = DIRECTORY_COST + u64::from(tags);
         tags_left = tags_left.checked_sub(cost).ok_or(Failure::Limit)?;
         budget.reserve(cost * FUEL_PER_TAG);
@@ -284,15 +277,14 @@ fn tiff(
     found.transpose()
 }
 
-/// The name and the data of the box at `offset` in an ISO base media file.
 fn media_box(input: &Input, offset: u64) -> Result<([u8; 4], Range<u64>), Failure> {
-    let [l0, l1, l2, l3, name @ ..]: [u8; 8] = bytes_at(input, offset)?;
+    let [l0, l1, l2, l3, name @ ..]: [u8; 8] = bytes_or_zeros_at(input, offset)?;
     let start = offset + 8;
     let (start, end) = match u32::from_be_bytes([l0, l1, l2, l3]) {
         // The box continues to the end of the file.
         0 => (start, Some(input.len())),
         1 => {
-            let len = u64::from_be_bytes(bytes_at(input, start)?);
+            let len = u64::from_be_bytes(bytes_or_zeros_at(input, start)?);
             (start + 8, offset.checked_add(len))
         }
         len => (start, Some(offset + u64::from(len))),
@@ -310,7 +302,7 @@ fn media(input: &Input) -> Result<Option<Found>, Failure> {
     let mut last = None;
     let mut count = 0;
     let mut has_updates = false;
-    let mut boxes_left = MAX_CHUNKS;
+    let mut boxes_left = MAX_MEDIA_BOXES;
     let mut offset = 0;
     while input.len() - offset >= 8 {
         let (name, data) = media_box(input, offset)?;
@@ -323,7 +315,7 @@ fn media(input: &Input) -> Result<Option<Found>, Failure> {
         }
         // The type, a version, the purpose up to a zero byte, and an offset
         // are before the store.
-        let head: [u8; 32] = bytes_at(input, data.start)?;
+        let head: [u8; 32] = bytes_or_zeros_at(input, data.start)?;
         let Some([_, _, _, _, purpose @ ..]) = head.strip_prefix(&STORE_BOX) else {
             continue;
         };

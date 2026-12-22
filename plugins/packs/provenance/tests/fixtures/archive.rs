@@ -8,7 +8,6 @@ pub(crate) fn zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
     archive.finish().expect("the archive ends")
 }
 
-/// Gives the entry `name` of a ZIP archive a Unix file type and permissions.
 pub(crate) fn with_unix_mode(mut zip: Vec<u8>, name: &str, mode: u16) -> Vec<u8> {
     const HEADER: usize = 46;
     const UNIX: u8 = 3;

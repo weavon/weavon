@@ -70,7 +70,6 @@ struct Next {
 }
 
 impl Next {
-    /// Two programs can select different ones of two paths.
     fn set_path(&mut self, path: String) -> Option<()> {
         self.path.replace(path).is_none().then_some(())
     }
@@ -101,7 +100,7 @@ pub(super) fn items(bytes: &Bytes<'_>) -> Result<Vec<Item>, Failure> {
         let block = bytes.read(offset, BLOCK)?;
         let header: &[u8; 512] = block.first_chunk().ok_or(Failure::Malformed)?;
         if is_zero(header) {
-            // Two zero blocks are the end. Some programs continue after one.
+            // Two zero blocks are the end.
             let next = offset + BLOCK;
             let len = BLOCK.min(bytes.len().saturating_sub(next));
             if is_zero(&bytes.read(next, len)?) {

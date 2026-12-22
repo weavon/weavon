@@ -221,7 +221,8 @@ impl Location {
 pub struct Entry {
     /// The name of the entry.
     pub name: String,
-    /// The Unix file type and permissions, or 0 when the archive has none.
+    /// The high half of the external attributes. In an archive from Unix, it is
+    /// the file type and the permissions.
     pub unix_mode: u16,
     raw_name: Vec<u8>,
     location: Location,

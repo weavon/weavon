@@ -30,19 +30,13 @@ pub struct Store<'b> {
     others: Vec<Other<'b>>,
 }
 
-/// A part of a store that is not a part of a claim, an assertion, or a
-/// signature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Other<'b> {
-    /// A superbox with this label.
     Superbox(&'b str),
-    /// Content of the type `kind` in the superbox `parent`.
     Content { parent: &'b str, kind: [u8; 4] },
 }
 
 impl<'b> Other<'b> {
-    /// Adds each other part of `found` to `others`. Content with only zeros is
-    /// padding.
     fn find(found: &Superbox<'b>, others: &mut Vec<Other<'b>>) {
         let children: Option<&[Kind]> = match found.kind {
             STORE => Some(&MANIFESTS),
@@ -50,7 +44,6 @@ impl<'b> Other<'b> {
             CLAIM | SIGNATURE => Some(&[]),
             // The claim must name each assertion.
             ASSERTIONS => None,
-            // The plugin does not read a manifest with compression.
             _ => return,
         };
         let mut has_message = matches!(found.kind, CLAIM | SIGNATURE);

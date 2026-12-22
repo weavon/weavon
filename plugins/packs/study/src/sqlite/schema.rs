@@ -13,7 +13,6 @@ pub(super) struct Columns {
 
 const CONSTRAINTS: [&str; 5] = ["constraint", "primary", "unique", "check", "foreign"];
 
-/// The text of a token, and `true` when the token has quotation marks.
 type Token<'s> = (&'s str, bool);
 
 fn tokens(sql: &str) -> Vec<Token<'_>> {

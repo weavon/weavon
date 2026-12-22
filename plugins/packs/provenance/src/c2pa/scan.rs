@@ -11,7 +11,6 @@ use crate::digest::Budget;
 const TYPE_AT: u64 = 16;
 /// The measured fuel to search one byte.
 const FUEL_PER_BYTE: u64 = 3;
-/// The largest number of places that one search finds.
 const MAX_MATCHES: usize = 1 << 12;
 /// The largest number of bytes of `1 0 obj <<...>> stream` before a store in a
 /// PDF file.

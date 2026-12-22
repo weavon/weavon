@@ -15,14 +15,10 @@ type Result<T> = std::result::Result<T, Failure>;
 /// The largest number of pages from the root of a table to a leaf. A page
 /// has two cells or more, so a file cannot need more.
 const MAX_LEVELS: usize = 32;
-/// The largest number of values in one row, and of columns in one table. A
-/// table of Anki has 18 columns or less.
+/// A table of Anki has 18 columns or less.
 pub(super) const MAX_COLUMNS: usize = 64;
-/// The largest number of tables, indexes, and other objects.
 const MAX_OBJECTS: usize = 1 << 10;
-/// The largest size in bytes of the rows that describe all objects.
 const MAX_SCHEMA_BYTES: usize = 32 << 10;
-/// The largest size in bytes of the SQL statement that describes one table.
 const MAX_STATEMENT_BYTES: usize = 4 << 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

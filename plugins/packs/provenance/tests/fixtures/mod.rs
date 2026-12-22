@@ -183,9 +183,6 @@ pub(crate) fn media(store: &[u8]) -> (Vec<u8>, Exclusion) {
     insert(&file, start.len(), store)
 }
 
-/// A TIFF file with the byte order `order`. Each directory has one tag, which
-/// is a list of its identifier, type, length, and value, and the offset of the
-/// next directory.
 pub(crate) fn tiff_directories(order: &[u8; 2], directories: &[[usize; 5]]) -> Vec<u8> {
     let short = |number: usize| match order {
         b"II" => (number as u16).to_le_bytes(),
@@ -207,8 +204,6 @@ pub(crate) fn tiff_directories(order: &[u8; 2], directories: &[[usize; 5]]) -> V
     file
 }
 
-/// A TIFF file with its image in the first directory and its store in the last
-/// one.
 pub(crate) fn tiff_in(order: &[u8; 2], store: &[u8]) -> (Vec<u8>, Exclusion) {
     let start = 44;
     let image = [273, 4, 1, start + store.len(), 26];

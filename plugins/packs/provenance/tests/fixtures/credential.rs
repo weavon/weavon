@@ -20,9 +20,6 @@ pub(crate) fn sized(name: &[u8; 4], bytes: &[u8]) -> Vec<u8> {
     [&len.to_be_bytes()[..], name, bytes].concat()
 }
 
-/// Changes the content of the superbox with the label `label`. The content
-/// starts with the description of the superbox. The function ends at data that
-/// is not a box, because [`embedded`] starts with such data.
 pub(crate) fn change_box(
     mut boxes: &[u8],
     label: &str,

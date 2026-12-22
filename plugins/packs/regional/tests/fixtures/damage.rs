@@ -60,7 +60,6 @@ fn hwp_cases() -> Vec<Case> {
             .map(|&len| hwp::deflate(&hwp::skipped_record(len)));
         hwp::with_sections(COMPRESSED, &sections.collect::<Vec<_>>())
     };
-    // The cap of a short file, less `DocInfo` and the header of the record.
     let section_cap = (1 << 20) - hwp::info().len() - 8;
     let shared = |flags: u32, section: Vec<u8>| {
         let mut sections = vec![vec![0]; 20];

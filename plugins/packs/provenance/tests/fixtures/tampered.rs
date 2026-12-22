@@ -163,7 +163,6 @@ fn bags() -> Vec<Tampered> {
     ]
 }
 
-/// Bags with a path that two programs can read as two different files.
 fn bag_paths() -> Vec<Tampered> {
     let with = |kind, path| bag_tar(&[tar_entry(kind, path, 4, b"more")]);
     let mut wrong_size = bag_files();
@@ -208,7 +207,6 @@ fn bag_paths() -> Vec<Tampered> {
     ]
 }
 
-/// Bags with an entry that only some programs write to the disk.
 fn bag_archives() -> Vec<Tampered> {
     let with_mode = |path, mode| with_unix_mode(bag_zip(path), path, mode);
     let hidden = || tar_entry(FILE, "bag/data/b.txt", 4, b"more");
@@ -421,7 +419,6 @@ fn credentials() -> Vec<Tampered> {
 
 type Embed = fn(&[u8]) -> (Vec<u8>, Exclusion);
 
-/// Files with a store that has no length and image data after the store.
 fn containers() -> Vec<Tampered> {
     let rest = |embed: Embed| {
         let file = with_store(&signer(), |store| {
@@ -468,7 +465,6 @@ fn containers() -> Vec<Tampered> {
     ]
 }
 
-/// Images with data in a part of the store that no digest covers.
 fn hidden_data() -> Vec<Tampered> {
     let changed = |label: &str, change: &dyn Fn(&[u8]) -> Vec<u8>| {
         with_store(&signer(), |store| png(&change_box(store, label, change)))

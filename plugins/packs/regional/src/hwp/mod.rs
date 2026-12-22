@@ -115,7 +115,6 @@ fn inflate(mut bytes: &[u8], sizes: &mut Sizes) -> Result<Vec<u8>, Failure> {
     let mut inflater = Decompress::new(false);
     let mut out = Vec::new();
     loop {
-        // One more byte than the cap shows that the data continues.
         let start = out.len();
         let growth = GROWTH.min(cap + 1 - start);
         out.try_reserve(growth).map_err(|_| Failure::Limit)?;

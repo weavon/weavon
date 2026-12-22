@@ -158,8 +158,6 @@ fn compression_cases() -> Vec<Case> {
     ]
 }
 
-/// The old collection with one note. The note has the bytes `start`, and it
-/// continues on `pages` pages from the page `next`.
 fn one_long_note(start: &[u8], pages: usize, next: u32) -> (Vec<u8>, usize) {
     const LEAF: u8 = 13;
     const CELL: usize = 12;
@@ -199,7 +197,6 @@ fn note_with_overflow(next: u32) -> Vec<u8> {
     archive.finish().expect("the archive ends")
 }
 
-/// A package with one note of only NULL values.
 fn note_with_many_values() -> Vec<u8> {
     const PAGES: usize = 2_000;
     let (_, len) = one_long_note(&[], PAGES, 0);
@@ -220,8 +217,6 @@ fn varint(value: usize) -> Vec<u8> {
     digits
 }
 
-/// A collection of one page. It has only the table of the tables, which has
-/// `count` rows for a table with this name and this statement.
 fn schema(count: usize, name: &str, statement: &str) -> Vec<u8> {
     const LEAF: u8 = 13;
     const HEAD: usize = 100;

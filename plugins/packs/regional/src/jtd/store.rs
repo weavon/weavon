@@ -10,9 +10,8 @@ const STORE: &[u8] = b"SsmgV.01";
 const TEXT: &[u8] = b"TextV.01";
 const PIECES: &[u8] = b"QLSTV.01";
 const MAX_STYLES: usize = 1 << 16;
-/// The largest number of streams, and of pieces.
 const MAX_STREAMS: usize = 1 << 12;
-/// The smallest size of a block. Ichitaro writes blocks of 256.
+/// Ichitaro writes blocks of 256.
 const MIN_BLOCK: usize = 16;
 /// Two pieces can name one stream. The streams of all pieces together can be
 /// this number of times as long as the store.
@@ -41,7 +40,6 @@ struct Stream<'a> {
 struct Store<'a> {
     blocks: &'a [u8],
     block_size: usize,
-    /// In the order of their numbers.
     streams: Vec<Stream<'a>>,
 }
 
@@ -71,7 +69,6 @@ impl<'a> Store<'a> {
             });
             rest = rest.get(ENTRY + list_len..)?;
         }
-        // The first of the streams with one number is the correct one.
         streams.sort_by_key(|stream| stream.number);
         streams.dedup_by_key(|stream| stream.number);
         Some(Store {

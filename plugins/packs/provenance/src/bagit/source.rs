@@ -109,8 +109,6 @@ fn gunzip(input: &Input) -> Result<Vec<u8>, Failure> {
     Err(Failure::Limit)
 }
 
-/// The problem of a path that some programs write to a different place. A
-/// folder has no slash at its end here.
 pub(super) fn path_problem(path: &str) -> Option<&'static str> {
     if path.contains('\0') {
         Some("The path has a zero byte.")
@@ -132,8 +130,7 @@ fn folder_path(path: &str) -> &str {
     path.strip_suffix('/').unwrap_or(path)
 }
 
-/// The kind of a ZIP entry. An archive from a system that is not Unix has no
-/// file type.
+/// An archive from a system that is not Unix has no file type.
 fn zip_kind(entry: &zip::Entry) -> Kind {
     const FILE_TYPE: u16 = 0o170_000;
     const FILE: u16 = 0o100_000;

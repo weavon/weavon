@@ -38,7 +38,7 @@ pub struct Superbox<'b> {
     /// The superboxes in this superbox.
     pub children: Vec<Superbox<'b>>,
     /// The types and the bytes of the content boxes. A description box is also
-    /// here when it has data after its values.
+    /// here when the data after its label is too long.
     pub content: Vec<([u8; 4], &'b [u8])>,
 }
 
@@ -74,7 +74,6 @@ fn next(bytes: &[u8]) -> Result<(RawBox<'_>, &[u8]), Failure> {
 
 const LABEL: u8 = 1 << 1;
 
-/// The type and the label in a description box, and the bytes after the label.
 fn description(bytes: &[u8]) -> Result<(Kind, &str, &[u8]), Failure> {
     let (kind, rest) = bytes.split_first_chunk().ok_or(Failure::Malformed)?;
     let (flags, rest) = rest.split_first().ok_or(Failure::Malformed)?;
@@ -89,7 +88,6 @@ fn description(bytes: &[u8]) -> Result<(Kind, &str, &[u8]), Failure> {
     Ok((*kind, label, rest))
 }
 
-/// Tells whether `bytes` has only zeros.
 pub(super) fn is_padding(bytes: &[u8]) -> bool {
     // A check of each byte needs much more fuel.
     let (words, rest) = bytes.as_chunks();
@@ -156,7 +154,6 @@ fn superbox<'b>(
 }
 
 impl<'b> Superbox<'b> {
-    /// The label, or a text that shows that the superbox has no label.
     pub(super) fn name(&self) -> &'b str {
         if self.label.is_empty() {
             "(no label)"
