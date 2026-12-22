@@ -1,11 +1,14 @@
 //! Builds a document tree from XML events.
 //! The parser uses the error text of `xml-conduit` in `tests/replay/parse-errors.txt`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use weavon_ast::slicing::EditExt as _;
 
 use weavon_core::shared::show_string;
-use weavon_core::shared::xml_scan::{self, Attributes, Error as ScanError, Kind, Scanner};
+use weavon_core::shared::xml_scan::{self, Error as ScanError, Kind, Scanner};
+
+mod subset;
+use subset::parse_subset;
 
 /// The largest number of bytes that entity references can add to one document.
 const MAX_ENTITY_BYTES: usize = 16 << 20;
@@ -94,7 +97,14 @@ impl XmlError {
 /// Parses a document and returns its root element.
 pub(crate) fn parse_document(input: &str, max_depth: usize) -> Result<XmlElement, XmlError> {
     let input = input.strip_prefix('\u{feff}').unwrap_or(input);
-    Parser::new(input, max_depth).run()
+    let parser = Parser::new(input, max_depth);
+    if input.starts_with('\u{feff}') {
+        // The scanner drops a byte order mark, but the oracle reads a second one as text.
+        let end = input.find('<').unwrap_or(input.len());
+        let text = input.get(..end).unwrap_or(input).to_owned();
+        return Err(parser.after_root(ShownEvent::Content(text), 0, end));
+    }
+    parser.run()
 }
 
 /// An event of the `xml-conduit` stream, for error texts.
@@ -123,6 +133,8 @@ struct Parser<'a> {
     seen_doctype: bool,
     /// The entities that are expanding now.
     expanding: Vec<String>,
+    /// The oracle reports all unresolved entities after the other errors.
+    unresolved: BTreeSet<String>,
 }
 
 /// Why the replacement text of an entity does not expand.
@@ -145,6 +157,7 @@ impl<'a> Parser<'a> {
             entity_bytes: 0,
             seen_doctype: false,
             expanding: Vec::new(),
+            unresolved: BTreeSet::new(),
         }
     }
 
@@ -156,15 +169,14 @@ impl<'a> Parser<'a> {
                 .read()
                 .map_err(|error| self.scan_error(error, start, reader.position()))?;
             let end = reader.position();
+            let tag = self.input.get(event.body.start..end).unwrap_or("");
             let body = self.input.get(event.body).unwrap_or("");
             match event.kind {
-                Kind::Start | Kind::Empty => {
-                    self.start(body, start, end, event.kind == Kind::Empty)?
-                }
+                Kind::Start | Kind::Empty => self.start(tag, start, end)?,
                 Kind::End => {
                     let local = xml_scan::end_name(body);
-                    if local.is_empty() {
-                        return Err(name_error("close tag", &position(self.input, start + 2)));
+                    if name_length(local) == 0 {
+                        return Err(self.name_error("close tag", start + 2));
                     }
                     self.end(local, start, end)?;
                 }
@@ -185,13 +197,16 @@ impl<'a> Parser<'a> {
                 Kind::Doctype => self.doctype(start, end)?,
                 Kind::Pi => {
                     if xml_scan::split_name(body).0.is_empty() {
-                        return Err(name_error_in(
+                        return Err(parse_error(
                             &["instruction", "identifier"],
+                            "Failed reading: takeWhile1",
                             &position(self.input, start + 2),
                         ));
                     }
+                    self.declaration(start, end)?;
                 }
-                Kind::Comment | Kind::Declaration => {}
+                Kind::Declaration => self.declaration(start, end)?,
+                Kind::Comment => {}
                 Kind::Eof => return self.finish(),
             }
         }
@@ -205,9 +220,37 @@ impl<'a> Parser<'a> {
                 ", but received: EventEndDocument",
             )));
         }
-        self.root
+        let root = self
+            .root
             .take()
-            .ok_or_else(|| XmlError::new("Missing root element".to_owned()))
+            .ok_or_else(|| XmlError::new("Missing root element".to_owned()))?;
+        if self.unresolved.is_empty() {
+            return Ok(root);
+        }
+        let names: Vec<String> = self
+            .unresolved
+            .iter()
+            .map(|name| show_string(name))
+            .collect();
+        Err(XmlError::new(weavon_data::concat3(
+            "UnresolvedEntityException (fromList [",
+            &names.join(","),
+            "])",
+        )))
+    }
+
+    /// Checks the attributes of `<?xml ...?>`. Other instructions have free text.
+    fn declaration(&self, start: usize, end: usize) -> Result<(), XmlError> {
+        let text = self.input.get(start + 2..end).unwrap_or("");
+        let name = name_length(text);
+        if name != 3 || !text.starts_with("xml") {
+            return Ok(());
+        }
+        let (_, at) = read_attributes(text, name);
+        if text.get(at..).is_some_and(|rest| rest.starts_with('?')) {
+            return Ok(());
+        }
+        Err(self.expected_error(&["instruction", "'?'"], start + 2 + at))
     }
 
     fn range(&self, start: usize, end: usize) -> String {
@@ -226,50 +269,23 @@ impl<'a> Parser<'a> {
         ))
     }
 
-    fn start(
-        &mut self,
-        content: &str,
-        start: usize,
-        end: usize,
-        empty: bool,
-    ) -> Result<(), XmlError> {
-        // The oracle skips spaces after `<`.
-        let lead = content.len() - content.trim_start().len();
-        let after_lead = content.get(lead..).unwrap_or("");
-        let name_length = after_lead
-            .find(|c: char| !is_name_char(c))
-            .unwrap_or(after_lead.len());
-        if name_length == 0 {
-            return Err(name_error(
-                "open tag",
-                &position(self.input, start + 1 + lead),
-            ));
-        }
-        let name_end = lead + name_length;
-        let qname = after_lead.get(..name_length).unwrap_or("");
-        if let Some(second) = second_colon(qname) {
-            return Err(self.open_tag_error(start + 1 + lead + second));
-        }
-        let mut attributes = Attributes::new(content, name_end);
-        let mut raw_attributes = Vec::new();
-        while let Some(attr) = attributes
-            .read()
-            .map_err(|error| self.open_tag_error(start + 1 + error.at))?
-        {
-            raw_attributes.push(attr);
-        }
+    /// Reads a start tag. `tag` is the text between `<` and the end of `>`.
+    fn start(&mut self, tag: &str, start: usize, end: usize) -> Result<(), XmlError> {
+        let Tag {
+            name: qname,
+            attributes: raw_attributes,
+            empty,
+        } = read_tag(tag).map_err(|error| self.tag_error(error, start + 1))?;
         let mut bindings = Vec::new();
         let mut plain = Vec::new();
         for attr in raw_attributes {
             let name = attr.name;
-            if second_colon(name).is_some() {
-                return Err(self.open_tag_error(start + 1 + attr.at));
-            }
-            let value = self.attribute_value(attr.value).map_err(|e| match e {
-                ValueError::Syntax => self.open_tag_error(start + 1 + attr.at),
-                ValueError::Unresolved(name) => unresolved(&name),
-                ValueError::Budget => budget_error(),
-            })?;
+            let value = self
+                .attribute_value(attr.value)
+                .map_err(|error| match error {
+                    ValueError::Budget => budget_error(),
+                    _ => self.open_tag_error(start + 1 + attr.at),
+                })?;
             let prefix = match name.strip_prefix("xmlns") {
                 Some("") => Some(String::new()),
                 Some(rest) => rest.strip_prefix(':').map(str::to_owned),
@@ -419,12 +435,20 @@ impl<'a> Parser<'a> {
         let body = raw
             .get("<!DOCTYPE".len()..raw.len().saturating_sub(1))
             .unwrap_or("");
-        let name: String = body
-            .trim_start()
-            .chars()
-            .take_while(|c| is_name_char(*c) && *c != '[')
-            .collect();
-        let shown = weavon_data::concat3("EventBeginDoctype ", &show_string(&name), " Nothing");
+        let rest = skip_space(body);
+        let (name, tail) = rest.split_at(name_length(rest));
+        if name.is_empty() {
+            return Err(self.name_error("DOCTYPE", end - 1 - rest.len()));
+        }
+        let tail = skip_space(tail);
+        if !tail.is_empty()
+            && !["[", "PUBLIC", "SYSTEM"]
+                .iter()
+                .any(|part| tail.starts_with(part))
+        {
+            return Err(self.expected_error(&["DOCTYPE", "'>'"], end - 1 - tail.len()));
+        }
+        let shown = weavon_data::concat3("EventBeginDoctype ", &show_string(name), " Nothing");
         if let Some(open) = self.stack.last() {
             return Err(XmlError::new(weavon_data::concat5(
                 &(self.range(start, end)),
@@ -514,30 +538,43 @@ impl<'a> Parser<'a> {
     /// Expands a declared entity in text content. Markup in the replacement
     /// text goes on the same element stack.
     fn content_entity(&mut self, name: &str, start: usize, end: usize) -> Result<(), XmlError> {
-        let value = self
-            .replacement(name)
-            .map_err(|e| self.text_error(e, start))?;
+        let value = match self.replacement(name) {
+            Ok(value) => value,
+            Err(ValueError::Unresolved(name)) if self.expanding.is_empty() => {
+                self.unresolved.insert(name);
+                return Ok(());
+            }
+            Err(error) => return Err(self.text_error(error, start)),
+        };
         if !value.contains(['<', '&']) {
             return self.text(&value, start, end);
         }
         self.expanding.push(name.to_owned());
+        let depth = self.stack.len();
         let result = self.fragment(&value, start, end);
         self.expanding.pop();
-        result.map_err(|error| match error {
-            FragmentError::Keep(error) => error,
-            FragmentError::Unresolved => unresolved(name),
-        })
+        match result {
+            Err(FragmentError::Unresolved) if self.expanding.is_empty() => {
+                self.unresolved.insert(name.to_owned());
+                self.stack.truncate(depth);
+                Ok(())
+            }
+            Err(FragmentError::Unresolved) => Err(unresolved(name)),
+            Err(FragmentError::Keep(error)) => Err(error),
+            Ok(()) => Ok(()),
+        }
     }
 
     fn fragment(&mut self, value: &str, start: usize, end: usize) -> Result<(), FragmentError> {
         let mut reader = Scanner::new(value.as_bytes());
         loop {
             let event = reader.read().map_err(|_| FragmentError::Unresolved)?;
+            let tag = value.get(event.body.start..reader.position()).unwrap_or("");
             let body = value.get(event.body).unwrap_or("");
             match event.kind {
-                Kind::Start | Kind::Empty => self
-                    .start(body, start, end, event.kind == Kind::Empty)
-                    .map_err(FragmentError::Keep)?,
+                Kind::Start | Kind::Empty => {
+                    self.start(tag, start, end).map_err(FragmentError::Keep)?
+                }
                 Kind::End => self
                     .end(xml_scan::end_name(body), start, end)
                     .map_err(FragmentError::Keep)?,
@@ -603,7 +640,6 @@ impl<'a> Parser<'a> {
                     }
                     out.push_str(&xml_scan::normalize_text(body));
                 }
-                Kind::CData => out.push_str(body),
                 Kind::Reference => {
                     let inner = body;
                     let text = match self.simple_reference(inner) {
@@ -617,6 +653,7 @@ impl<'a> Parser<'a> {
                     }
                 }
                 Kind::Eof => return Ok(out),
+                // The oracle drops markup and CDATA here.
                 _ => {}
             }
         }
@@ -625,11 +662,8 @@ impl<'a> Parser<'a> {
     fn attribute_value(&mut self, raw: &str) -> Result<String, ValueError> {
         let mut out = String::with_capacity(raw.len());
         let mut rest = raw;
-        while let Some(index) = rest.find(['&', '<']) {
+        while let Some(index) = rest.find('&') {
             out.push_str(rest.get(..index).unwrap_or(""));
-            if rest.get(index..).is_some_and(|s| s.starts_with('<')) {
-                return Err(ValueError::Syntax);
-            }
             let after = rest.get(index + 1..).unwrap_or("");
             let (name, tail) = after.split_once(';').ok_or(ValueError::Syntax)?;
             if name.is_empty() || name.contains(|c: char| c.is_whitespace() || c == '&') {
@@ -637,7 +671,13 @@ impl<'a> Parser<'a> {
             }
             let text = match self.simple_reference(name) {
                 Some(text) => text?,
-                None => self.attribute_entity(name)?,
+                None => match self.attribute_entity(name) {
+                    Err(ValueError::Unresolved(name)) => {
+                        self.unresolved.insert(name);
+                        String::new()
+                    }
+                    text => text?,
+                },
             };
             out.push_str(&text);
             rest = tail;
@@ -646,20 +686,38 @@ impl<'a> Parser<'a> {
         Ok(out)
     }
 
-    fn unclosed_tag_error(&self) -> XmlError {
-        parse_error(
-            &["open tag", "'>'"],
-            "not enough input",
-            &position(self.input, self.input.len()),
-        )
+    /// The error of a parser that expects one character at `at`.
+    fn expected_error(&self, contexts: &[&str], at: usize) -> XmlError {
+        let message = if at >= self.input.len() {
+            "not enough input"
+        } else {
+            "Failed reading: satisfy"
+        };
+        parse_error(contexts, message, &position(self.input, at))
     }
 
     fn open_tag_error(&self, at: usize) -> XmlError {
+        self.expected_error(&["open tag", "'>'"], at)
+    }
+
+    fn name_error(&self, context: &str, at: usize) -> XmlError {
+        let message = if at >= self.input.len() {
+            "not enough input"
+        } else {
+            "Failed reading: takeWhile1"
+        };
         parse_error(
-            &["open tag", "'>'"],
-            "Failed reading: satisfy",
+            &[context, "name", "identifier"],
+            message,
             &position(self.input, at),
         )
+    }
+
+    fn tag_error(&self, error: TagError, base: usize) -> XmlError {
+        match error {
+            TagError::Name(at) => self.name_error("open tag", base + at),
+            TagError::End(at) => self.open_tag_error(base + at),
+        }
     }
 
     fn text_error(&self, error: ValueError, at: usize) -> XmlError {
@@ -677,8 +735,20 @@ impl<'a> Parser<'a> {
     fn scan_error(&self, error: ScanError, start: usize, end: usize) -> XmlError {
         let eof = position(self.input, self.input.len());
         match error {
+            ScanError::Bang
+                if self
+                    .input
+                    .get(start..)
+                    .is_some_and(|rest| "<!DOCTYPE".starts_with(rest)) =>
+            {
+                let at = position(self.input, start + 2);
+                parse_error(&["DOCTYPE"], "not enough input", &at)
+            }
             ScanError::Comment | ScanError::CData | ScanError::Bang => {
                 parse_error(&["DOCTYPE"], "string", &position(self.input, start + 2))
+            }
+            ScanError::Doctype if self.input.get(start + 9..).map(skip_space) == Some("") => {
+                self.name_error("DOCTYPE", self.input.len())
             }
             ScanError::Doctype => {
                 // With an internal subset, the recursive upstream parser
@@ -693,34 +763,30 @@ impl<'a> Parser<'a> {
                         };
                         parse_error(&["DOCTYPE"], message, &position(self.input, first))
                     }
-                    None => parse_error(&["DOCTYPE"], "not enough input", &eof),
+                    None => self.expected_error(&["DOCTYPE", "'>'"], self.input.len()),
                 }
             }
             ScanError::Declaration => {
                 parse_error(&["instruction", "'?'"], "not enough input", &eof)
             }
+            ScanError::Pi if start + 2 >= self.input.len() => {
+                parse_error(&["instruction", "identifier"], "not enough input", &eof)
+            }
             ScanError::Pi => parse_error(&["instruction"], "not enough input", &eof),
             ScanError::Tag | ScanError::Quote(_) => {
                 let tag = self.input.get(start + 1..).unwrap_or("");
-                if tag.starts_with('/') {
+                if let Some(name) = tag.strip_prefix('/') {
+                    if name.is_empty() {
+                        return self.name_error("close tag", start + 2);
+                    }
                     return parse_error(&["close tag", "'>'"], "not enough input", &eof);
                 }
-                let lead = tag.len() - tag.trim_start().len();
-                let after_lead = tag.get(lead..).unwrap_or("");
-                let name_length = after_lead
-                    .find(|c: char| !is_name_char(c))
-                    .unwrap_or(after_lead.len());
-                let mut attributes = Attributes::unclosed(tag, lead + name_length);
-                loop {
-                    match attributes.read() {
-                        Ok(Some(_)) => {}
-                        Ok(None) => break self.unclosed_tag_error(),
-                        Err(error) if error.incomplete => break self.unclosed_tag_error(),
-                        Err(error) => break self.open_tag_error(start + 1 + error.at),
-                    }
+                match read_tag(tag) {
+                    Ok(_) => self.open_tag_error(self.input.len()),
+                    Err(error) => self.tag_error(error, start + 1),
                 }
             }
-            ScanError::DoctypeName => self.open_tag_error(end - 1),
+            ScanError::DoctypeName => self.name_error("DOCTYPE", end - 1),
         }
     }
 }
@@ -751,168 +817,105 @@ fn budget_error() -> XmlError {
     ))
 }
 
-/// The byte offset of a second colon: a qualified name has at most one.
-fn second_colon(name: &str) -> Option<usize> {
-    let first = name.find(':')?;
-    name.get(first + 1..)?.find(':').map(|i| first + 1 + i)
-}
-
 /// A character of a name for the attoparsec grammar of `xml-conduit`.
 fn is_name_char(c: char) -> bool {
-    !c.is_whitespace()
-        && !matches!(
-            c,
-            '/' | '>' | '<' | '=' | '"' | '\'' | '?' | '!' | '&' | ';'
-        )
+    !matches!(
+        c,
+        ' ' | '\t'
+            | '\n'
+            | '\r'
+            | '/'
+            | '>'
+            | '<'
+            | '='
+            | '"'
+            | '\''
+            | '?'
+            | '!'
+            | '&'
+            | ';'
+            | ':'
+            | '['
+            | ']'
+    )
 }
 
-fn name_error(context: &str, position: &str) -> XmlError {
-    name_error_in(&[context, "name", "identifier"], position)
+/// The length of the name at the start of `text`, with one prefix at most.
+fn name_length(text: &str) -> usize {
+    let word = |text: &str| text.find(|c| !is_name_char(c)).unwrap_or(text.len());
+    let first = word(text);
+    match text.get(first..).and_then(|rest| rest.strip_prefix(':')) {
+        Some(rest) if first > 0 && word(rest) > 0 => first + 1 + word(rest),
+        _ => first,
+    }
 }
 
-fn name_error_in(contexts: &[&str], position: &str) -> XmlError {
-    parse_error(contexts, "Failed reading: takeWhile1", position)
+struct Attribute<'a> {
+    at: usize,
+    name: &'a str,
+    value: &'a str,
 }
 
-#[cfg(test)]
-thread_local! {
-    /// The bytes that the reader of the internal subset looks at.
-    static SUBSET_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+/// A start tag, from the character after `<` to its `>`.
+struct Tag<'a> {
+    name: &'a str,
+    attributes: Vec<Attribute<'a>>,
+    empty: bool,
 }
 
-/// Counts bytes that the reader of the internal subset looks at (test builds only).
-fn step(_bytes: usize) {
-    #[cfg(test)]
-    SUBSET_STEPS.with(|steps| steps.set(steps.get() + _bytes));
+/// The place where a start tag has no name, or no `>`.
+enum TagError {
+    Name(usize),
+    End(usize),
 }
 
-/// The contexts of an error in a document type declaration.
-type SubsetError = (usize, &'static [&'static str]);
+fn read_tag(text: &str) -> Result<Tag<'_>, TagError> {
+    let after_space = |at: usize| text.len() - skip_space(text.get(at..).unwrap_or("")).len();
+    let start = after_space(0);
+    let length = name_length(text.get(start..).unwrap_or(""));
+    if length == 0 {
+        return Err(TagError::Name(start));
+    }
+    let (attributes, mut at) = read_attributes(text, start + length);
+    let starts_with = |at: usize, c: char| text.get(at..).is_some_and(|rest| rest.starts_with(c));
+    let empty = starts_with(at, '/');
+    if empty {
+        at = after_space(at + 1);
+    }
+    if !starts_with(at, '>') {
+        return Err(TagError::End(at));
+    }
+    Ok(Tag {
+        name: text.get(start..start + length).unwrap_or(""),
+        attributes,
+        empty,
+    })
+}
 
-/// Reads the internal subset of a document type declaration from byte `at`
-/// of `body` (the text between `<!DOCTYPE` and the final `>`). Each byte is
-/// read once or twice, so time is linear. The grammar comes from oracle
-/// matrices (`tests/replay/parse-errors.txt`, cases `dtd-*`):
-///
-/// - `<!ENTITY NAME "VALUE">` defines an entity. After the name, another
-///   form is skipped as markup and defines nothing. A missing name is an
-///   error.
-/// - `<!--` skips through the next `-->`; with no `-->`, it is markup.
-/// - Other markup `<...>` skips to its `>`, over quoted strings. A `<` or a
-///   `]` before that `>` is an error.
-/// - Other text skips to the next `<` or `]`; a `>` in it is an error.
-///
-/// The upstream parser is recursive, so each error shows the position of
-/// the first markup item of the subset, or the place of the error when text
-/// comes before any markup.
-fn parse_subset(body: &str, start: usize) -> Result<Vec<(String, String)>, SubsetError> {
-    const DOCTYPE: &[&str] = &["DOCTYPE"];
-    let mut first_markup: Option<usize> = None;
-    let mut at = start;
-    let mut entities = Vec::new();
-    // A search for `-->` that failed once fails at each later position too.
-    let mut no_comment_end = false;
+/// Reads `NAME="VALUE"` items from `at`, with or without space between them.
+/// Gives the place of the first text that is not space or an item.
+fn read_attributes(text: &str, mut at: usize) -> (Vec<Attribute<'_>>, usize) {
+    let mut attributes = Vec::new();
     loop {
-        let rest = body.get(at..).unwrap_or("");
-        let fail = (first_markup.unwrap_or(at), DOCTYPE);
-        match rest.as_bytes().first() {
-            None => return Err(fail),
-            Some(b']') => {
-                let tail = rest.get(1..).unwrap_or("");
-                let after = at + 1 + (tail.len() - tail.trim_start().len());
-                return if after == body.len() {
-                    Ok(entities)
-                } else {
-                    Err((after, &["DOCTYPE", "'>'"]))
-                };
-            }
-            Some(b'<') => {
-                first_markup.get_or_insert(at);
-                let fail = (first_markup.unwrap_or(at), DOCTYPE);
-                let comment_end = match rest.strip_prefix("<!--") {
-                    Some(comment) if !no_comment_end => {
-                        let end = comment.find("-->");
-                        no_comment_end = end.is_none();
-                        step(end.unwrap_or(comment.len()));
-                        end.map(|end| 4 + end + 3)
-                    }
-                    _ => None,
-                };
-                let length = match (comment_end, rest.strip_prefix("<!ENTITY")) {
-                    (Some(length), _) => length,
-                    (None, Some(declaration)) => {
-                        let (entity, length) = entity_declaration(declaration).ok_or(fail)?;
-                        if entity.is_some() {
-                            entities.extend(entity);
-                            length
-                        } else {
-                            length + skip_markup(rest.get(length..).unwrap_or("")).ok_or(fail)?
-                        }
-                    }
-                    (None, None) => 1 + skip_markup(rest.get(1..).unwrap_or("")).ok_or(fail)?,
-                };
-                step(length);
-                at += length;
-            }
-            Some(_) => {
-                let length = rest.find(['<', ']', '>']).unwrap_or(rest.len());
-                if rest.get(length..).is_some_and(|s| s.starts_with('>')) {
-                    return Err((first_markup.unwrap_or(at + length), DOCTYPE));
-                }
-                step(length);
-                at += length;
-            }
-        }
+        let rest = skip_space(text.get(at..).unwrap_or(""));
+        at = text.len() - rest.len();
+        let (name, tail) = rest.split_at(name_length(rest));
+        let value = skip_space(tail).strip_prefix('=').map(skip_space);
+        let item = value.filter(|_| !name.is_empty()).and_then(|value| {
+            let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+            let (value, tail) = value.get(1..)?.split_once(quote)?;
+            (!value.contains('<')).then_some((value, tail))
+        });
+        let Some((value, tail)) = item else {
+            return (attributes, at);
+        };
+        attributes.push(Attribute { at, name, value });
+        at = text.len() - tail.len();
     }
-}
-
-/// The length of markup up to and including its `>`, over quoted strings.
-/// `None` for a `<` or a `]` before the `>`, an unclosed quote, or no `>`.
-fn skip_markup(text: &str) -> Option<usize> {
-    let mut at = 0;
-    while let Some(found) = text.get(at..)?.find(['"', '\'', '>', '<', ']']) {
-        let index = at + found;
-        match text.as_bytes().get(index) {
-            Some(b'>') => return Some(index + 1),
-            Some(&quote @ (b'"' | b'\'')) => {
-                let close = text.get(index + 1..)?.find(char::from(quote))?;
-                at = index + 1 + close + 1;
-            }
-            _ => return None,
-        }
-    }
-    None
 }
 
 fn skip_space(text: &str) -> &str {
     text.trim_start_matches([' ', '\t', '\n', '\r'])
-}
-
-/// The rest of `<!ENTITY`: the entity, if the declaration has the form
-/// `NAME "VALUE" >`, and the length that was read including `<!ENTITY`.
-/// `None` means that the name is missing.
-fn entity_declaration(text: &str) -> Option<(Option<(String, String)>, usize)> {
-    let read = |rest: &str| "<!ENTITY".len() + text.len() - rest.len();
-    let rest = skip_space(text);
-    let name_length = rest
-        .find(|c: char| !is_name_char(c) || c == ':')
-        .unwrap_or(rest.len());
-    if name_length == 0 {
-        return None;
-    }
-    let (name, rest) = rest.split_at_checked(name_length)?;
-    let rest = skip_space(rest);
-    let Some(quote) = rest.chars().next().filter(|q| matches!(q, '"' | '\'')) else {
-        return Some((None, read(rest)));
-    };
-    let Some((value, tail)) = rest.get(1..).and_then(|s| s.split_once(quote)) else {
-        return Some((None, read(rest)));
-    };
-    let after = skip_space(tail);
-    match after.strip_prefix('>') {
-        Some(end) => Some((Some((name.to_owned(), value.to_owned())), read(end))),
-        None => Some((None, read(after))),
-    }
 }
 
 #[cold]
@@ -1093,9 +1096,9 @@ mod tests {
     }
 
     fn steps_of(input: &str) -> usize {
-        SUBSET_STEPS.with(|steps| steps.set(0));
+        subset::SUBSET_STEPS.with(|steps| steps.set(0));
         let _ = parse(input);
-        SUBSET_STEPS.with(std::cell::Cell::get)
+        subset::SUBSET_STEPS.with(std::cell::Cell::get)
     }
 
     #[test]

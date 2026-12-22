@@ -35,42 +35,30 @@ pub fn write_string(out: &mut String, text: &str) {
 #[cold]
 #[inline(never)]
 fn write_escaped_str_slow(out: &mut String, text: &str) {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let bytes = text.as_bytes();
-    let mut start = 0;
-    let mut next = super::swar::find_special(bytes, 0);
-    while let Some(index) = next {
-        out.push_str(text.get(start..index).unwrap_or_default());
-        let byte = bytes[index];
-        match byte {
-            b'"' => out.push_str("\\\""),
-            b'\\' => out.push_str("\\\\"),
-            b'\n' => out.push_str("\\n"),
-            b'\r' => out.push_str("\\r"),
-            b'\t' => out.push_str("\\t"),
-            _ => {
-                out.push_str("\\u00");
-                out.push(char::from(HEX[usize::from(byte >> 4)]));
-                out.push(char::from(HEX[usize::from(byte & 0xf)]));
-            }
-        }
-        start = index + 1;
-        next = super::swar::find_special(bytes, start);
-    }
-    out.push_str(text.get(start..).unwrap_or_default());
+    let mut escaped = Vec::with_capacity(text.len() + 16);
+    write_escaped_bytes_slow(&mut escaped, text);
+    out.push_str(std::str::from_utf8(&escaped).unwrap_or_default());
 }
 
 /// Appends a JSON string literal to a byte buffer.
 fn write_string_bytes(out: &mut Vec<u8>, text: &str) {
     out.push(b'"');
-    write_escaped_bytes(out, text);
+    write_escaped_word(out, text);
     out.push(b'"');
 }
 
 /// Appends the escaped characters of a JSON string literal, without the
 /// quotes. Each escape belongs to one ASCII byte, so the text of two parts
 /// is the text of the whole.
+#[inline(never)]
 fn write_escaped_bytes(out: &mut Vec<u8>, text: &str) {
+    write_escaped_word(out, text);
+}
+
+/// The body of [`write_escaped_bytes`]. It is inlined, because the encoder runs
+/// it for each word.
+#[inline(always)]
+fn write_escaped_word(out: &mut Vec<u8>, text: &str) {
     let bytes = text.as_bytes();
     if !super::swar::has_special(bytes) {
         out.extend_from_slice(bytes);

@@ -9,7 +9,7 @@ pub fn default_style() -> &'static str {
     crate::blob::text(crate::blob::CSL_STYLE)
 }
 
-static CSL_TERMS_BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/csl-terms.lzma"));
+static CSL_TERMS_BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/csl-terms.zlib"));
 
 struct TermRow {
     name: u8,
@@ -30,7 +30,7 @@ struct CslTerms {
 fn csl_terms() -> &'static CslTerms {
     static DATA: OnceLock<CslTerms> = OnceLock::new();
     DATA.get_or_init(|| {
-        let bytes = crate::lzma_decompress_prefix(CSL_TERMS_BLOB, usize::MAX).unwrap_or_default();
+        let bytes = crate::inflate_zlib(CSL_TERMS_BLOB).unwrap_or_default();
         let mut pos = 0usize;
         let next_nul = |b: &[u8], pos: &mut usize| -> (usize, usize) {
             let start = *pos;
@@ -293,9 +293,50 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
-    const FULL: [&str; 7] = [
+    const CORE: [&str; 7] = [
         "de-DE", "en-GB", "en-US", "es-ES", "fr-FR", "it-IT", "zh-CN",
     ];
+    /// Locales with month names, marks and page terms only.
+    const PARTIAL: [&str; 2] = ["bal-PK", "brh-PK"];
+    const EXTENDED: bool = cfg!(feature = "full-csl-locales");
+
+    fn has_dates(tag: &str) -> bool {
+        EXTENDED || CORE.contains(&tag)
+    }
+
+    fn table(name: &str) -> &'static str {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data/csl");
+        Box::leak(
+            std::fs::read_to_string(path.join(name))
+                .unwrap_or_default()
+                .into_boxed_str(),
+        )
+    }
+
+    fn term_names(tag: &str) -> BTreeSet<&'static str> {
+        let data = csl_terms();
+        tag_rows(tag)
+            .iter()
+            .map(|row| csl_span(&data.raw, &data.name_spans, usize::from(row.name)))
+            .collect()
+    }
+
+    #[test]
+    fn full_locales_have_every_term() {
+        // English and French give single ordinal numbers their own suffixes.
+        let mut inventory = term_names("en-US");
+        inventory.retain(|name| !name.starts_with("ordinal-"));
+        let mut full = 0;
+        for &tag in locale_tags() {
+            let missing: Vec<_> = inventory.difference(&term_names(tag)).copied().collect();
+            if missing.is_empty() {
+                full += 1;
+            } else {
+                assert!(!EXTENDED || PARTIAL.contains(&tag), "{tag}: {missing:?}");
+            }
+        }
+        assert_eq!(full, if EXTENDED { 58 } else { 7 });
+    }
 
     #[test]
     fn tables_join_on_exact_tags() {
@@ -322,7 +363,7 @@ mod tests {
             let xml = locale_xml(tag).unwrap_or_default();
             assert!(xml.contains(&format!("xml:lang=\"{tag}\"")));
             assert!(xml.ends_with("</terms></locale>"));
-            assert_eq!(xml.contains("<date form=\"text\""), FULL.contains(&tag));
+            assert_eq!(xml.contains("<date form=\"text\""), has_dates(tag));
         }
     }
 
@@ -344,14 +385,13 @@ mod tests {
     #[test]
     fn term_rows_have_unique_keys_and_known_options() {
         let mut keys = BTreeSet::new();
-        let raw_terms = std::fs::read_to_string(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data/csl/terms.tsv"),
-        )
-        .unwrap_or_default();
-        let raw_terms: &'static str = Box::leak(raw_terms.into_boxed_str());
-        for row in raw_terms.lines().skip(1) {
+        let base = table("terms.tsv");
+        let extended = table("terms-extended.tsv");
+        for row in base.lines().chain(extended.lines()) {
             assert_eq!(row.split('\t').count(), 9, "{row}");
         }
+        let replaced: BTreeSet<_> = rows::<9>(extended).map(|[tag, ..]| tag).collect();
+        assert_eq!(replaced.len() + CORE.len(), 60);
         let mut expected_count = 0usize;
         for [
             tag,
@@ -363,7 +403,9 @@ mod tests {
             gender_form,
             matching,
             source,
-        ] in rows::<9>(raw_terms)
+        ] in rows::<9>(base)
+            .filter(|[tag, ..]| !EXTENDED || !replaced.contains(tag))
+            .chain(rows::<9>(extended).filter(|_| EXTENDED))
         {
             expected_count += 1;
             assert!(locale_tags().contains(&tag), "{tag}");
@@ -377,16 +419,19 @@ mod tests {
             assert!(["", "masculine", "feminine"].contains(&gender));
             assert!(["", "masculine", "feminine"].contains(&gender_form));
             assert!(["", "last-digit", "last-two-digits", "whole-number"].contains(&matching));
-            assert!(["linguistic", "style-manual", "observed"].contains(&source));
-            assert!(FULL.contains(&tag) || name == "page", "{tag} {name}");
+            assert!(["linguistic", "style-manual", "observed", "cldr"].contains(&source));
+            assert!(
+                EXTENDED || CORE.contains(&tag) || name == "page",
+                "{tag} {name}"
+            );
         }
         assert_eq!(csl_terms().rows.len(), expected_count);
         for row in locales().lines().skip(1) {
             assert_eq!(row.split('\t').count(), 6, "{row}");
         }
         for [tag, quote, ordinal, text, numeric, source] in rows::<6>(locales()) {
-            assert!(["linguistic", "style-manual", "observed"].contains(&source));
-            let full = FULL.contains(&tag);
+            assert!(["linguistic", "style-manual", "observed", "cldr"].contains(&source));
+            let full = has_dates(tag);
             assert_eq!(["true", "false"].contains(&quote), full, "{tag}");
             assert_eq!(["true", "false"].contains(&ordinal), full, "{tag}");
             assert_eq!(!text.is_empty() && !numeric.is_empty(), full, "{tag}");

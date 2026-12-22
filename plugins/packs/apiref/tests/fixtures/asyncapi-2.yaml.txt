@@ -1,0 +1,39 @@
+meta title: Sensor events
+meta version: 0.3.0
+para: Events of the sensors in a building.
+term: Version
+: plain: 0.3.0
+term: AsyncAPI
+: plain: 2.6.0
+h1: Servers
+th: Name | Address | Protocol | Description
+td: `production` | `mqtt.building.example:8883` | mqtt | The broker of the building. Authorization `password`.
+h1: Authentication
+th: Name | Type
+td: `password` | userPassword
+h1: Channels
+h2#channel-sensor--room--temperature: `sensor/{room}/temperature`
+para: The temperature of one room.
+th: Parameter | Type | Description
+td: `room` | string | The number of the room.
+h3: Publish
+para: Send a target
+para: Messages [`Temperature`](#message-Temperature).
+h4#message-Off: Off
+para: Payload string. One of `off`.
+h3#operation-onTemperature: Subscribe `onTemperature`
+para: Receive the temperature
+para: Messages [`Temperature`](#message-Temperature).
+h1: Messages
+h2#message-Temperature: Temperature of a room
+para: Content type `application/json`.
+para: Headers object.
+th: Field | Type
+td: `sent` | string (date-time)
+para: Payload [`Reading`](#schema-Reading).
+para: Example `warm`.
+code: {\n  "value": 21.5\n}
+h1: Schemas
+h2#schema-Reading: Reading
+th: Field | Type | Required | Description
+td: `value` | number | yes | The temperature in degrees Celsius.

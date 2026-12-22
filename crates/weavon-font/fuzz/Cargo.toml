@@ -9,7 +9,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-weavon-font = { path = ".." }
+weavon-font = { path = "..", features = ["shaper-harfrust"] }
 
 [[bin]]
 name = "parse_and_subset"
@@ -21,6 +21,13 @@ bench = false
 [[bin]]
 name = "cff_subset"
 path = "fuzz_targets/cff_subset.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "shape_harfrust"
+path = "fuzz_targets/shape_harfrust.rs"
 test = false
 doc = false
 bench = false

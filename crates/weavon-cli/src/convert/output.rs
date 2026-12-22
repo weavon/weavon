@@ -155,6 +155,20 @@ pub(super) fn write_chunked_html_dir(dir: &str, zip: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Opens standard output without the line buffer of `Stdout`, which looks for
+/// a line end in all the bytes of each write. JSON output is one long line.
+#[cfg(unix)]
+fn stdout_stream() -> std::io::Result<std::fs::File> {
+    use std::os::fd::AsFd as _;
+    let stdout = std::io::stdout().as_fd().try_clone_to_owned()?;
+    Ok(stdout.into())
+}
+
+#[cfg(not(unix))]
+fn stdout_stream() -> std::io::Result<std::io::StdoutLock<'static>> {
+    Ok(std::io::stdout().lock())
+}
+
 /// Streams Pandoc JSON directly into a 64 KiB buffered writer without
 /// materializing the full JSON string while the `Pandoc` AST is still live.
 pub(super) fn stream_json_output(
@@ -163,7 +177,6 @@ pub(super) fn stream_json_output(
     standalone: bool,
     eol: Eol,
 ) -> Result<()> {
-    const STREAM_BUF_BYTES: usize = 64 << 10;
     let trailer: &[u8] = if standalone {
         b""
     } else if eol.is_crlf() {
@@ -178,27 +191,19 @@ pub(super) fn stream_json_output(
             create_parent_dirs(path)?;
             let file = std::fs::File::create(path)
                 .map_err(|error| write_error(path, "withFile", &error))?;
-            let mut writer = BufWriter::with_capacity(STREAM_BUF_BYTES, file);
-            weavon::ast::json::to_json_writer(doc, &mut writer)
-                .and_then(|()| writer.write_all(trailer))
-                .and_then(|()| writer.flush())
-                .map_err(|error| write_error(path, "withFile", &error))
+            stream_json(doc, trailer, file).map_err(|error| write_error(path, "withFile", &error))
         }
-        None => {
-            let stdout = std::io::stdout();
-            let mut writer = BufWriter::with_capacity(STREAM_BUF_BYTES, stdout.lock());
-            match weavon::ast::json::to_json_writer(doc, &mut writer)
-                .and_then(|()| writer.write_all(trailer))
-                .and_then(|()| writer.flush())
-            {
-                Ok(()) => Ok(()),
-                Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
-                Err(error) => Err(Error::Io(
-                    weavon::ast::join_text!("<stdout>: ", error).into_text(),
-                )),
-            }
-        }
+        None => crate::stdout_result(
+            stdout_stream().and_then(|stdout| stream_json(doc, trailer, stdout)),
+        ),
     }
+}
+
+fn stream_json(doc: &Pandoc, trailer: &[u8], output: impl std::io::Write) -> std::io::Result<()> {
+    let mut writer = BufWriter::with_capacity(64 << 10, output);
+    weavon::ast::json::to_json_writer(doc, &mut writer)?;
+    writer.write_all(trailer)?;
+    writer.flush()
 }
 
 /// The writer of a conversion: a built-in writer, or a custom writer

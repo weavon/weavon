@@ -24,7 +24,7 @@ first.
 
 | Document | Purpose |
 | --- | --- |
-| [Architecture](ARCHITECTURE.md) | Conversion pipeline, all <!-- fact:crates -->68<!-- /fact --> workspace crates, shared interfaces, and reader and writer rules |
+| [Architecture](ARCHITECTURE.md) | Conversion pipeline, all <!-- fact:crates -->69<!-- /fact --> workspace crates, shared interfaces, and reader and writer rules |
 | [`ADR.md`](ADR.md) | Architecture decision records through ADR 41 |
 | [`adr/`](adr/README.md) | Decision records for commands, locators, output stability, seams, planes, crate layers, layout input, storage modes, scope, the CSS licence, and errors |
 | [`ISSUES.md`](ISSUES.md) | Known divergences from Pandoc, deliberate safety limits, and open findings |
@@ -57,7 +57,7 @@ first.
 
 | Path | Content |
 | --- | --- |
-| [`Cargo.toml`](../Cargo.toml) | Workspace manifest for the [<!-- fact:crates -->68<!-- /fact --> crates](ARCHITECTURE.md#workspace-crates) |
+| [`Cargo.toml`](../Cargo.toml) | Workspace manifest for the [<!-- fact:crates -->69<!-- /fact --> crates](ARCHITECTURE.md#workspace-crates) |
 | [`install.sh`](../install.sh), [`install.ps1`](../install.ps1) | One-line installers for macOS and Linux, and for Windows. They download a GitHub Release and check its SHA-256 checksum. |
 | [`init.sh`](../init.sh) | Installs the commit-msg hook, builds the workspace, and runs the tests and the baseline |
 | [`action.yml`](../action.yml) | The GitHub Action that installs `weavon` on a Linux, macOS, or Windows runner and can also put a `pandoc` command on the PATH that runs Weavon |
@@ -127,6 +127,8 @@ first.
 | `tools/commonmark-spec/` | External CommonMark 0.31.2 specification runner |
 | `tools/bench/` | Performance benchmark runner that compares Weavon with Pandoc |
 | `tools/validate/` | Converts the corpus of `inputs.txt` (`corpus.py`), runs veraPDF and EPUBCheck on the outputs (`verapdf_check.py`), and checks the rendered PDF pages for missing glyphs and changed pages (`visual_gate.py`). The `Validate` workflow runs it. |
+| `tools/verapdf/` | Runs each command, operation and option that writes a PDF, and checks each PDF with veraPDF (`each_command.py`) |
+| `tools/offline/` | Proves that conversions start no child process and make no network call, with `sandbox-exec` on macOS and `strace` on Linux (`prove_offline.py`) |
 | `tools/publish/` | The pinned tools of `.github/workflows/publish.yml`. `python-build-requirements.txt` pins the Python build tools with SHA-256 hashes. Its first lines name the command that writes it from `python-build-requirements.in`. `package-lock.json` pins the `vsce` program that packages and publishes the VS Code extension. |
 | `tools/nix/` | Nix definition that runs `cargo test --workspace` in a Linux Nix build sandbox, which has no `/usr/bin`. The `nix-sandbox-tests` gate check and `.github/workflows/nix.yml` run it. |
 | `tools/fonts/` | Advance-width comparison of each Office font with its open font ([`README.md`](../tools/fonts/README.md)) |

@@ -2,7 +2,7 @@ use super::task::{
     DIRECT_DEPTH, STRING_PART, Task, attr_has_long_text, constructor, insert_tasks, leaf_pair,
     text_then, with_content,
 };
-use super::{Encode, write_escaped_bytes, write_string_bytes};
+use super::{Encode, write_escaped_bytes, write_escaped_word, write_string_bytes};
 use crate::{Attr, Block, Citation, Format, Inline, MathType, QuoteType, Target, Text};
 
 /// Fast-encodes simple leaf inlines (`Str`, `Space`, `SoftBreak`, `LineBreak`,
@@ -32,7 +32,7 @@ pub(super) fn inlines_fast(
                 } else {
                     out.extend_from_slice(b"{\"t\":\"Str\",\"c\":\"");
                 }
-                write_escaped_bytes(out, text);
+                write_escaped_word(out, text);
                 match items.get(offset + 1) {
                     Some(Inline::Space) => {
                         out.extend_from_slice(b"\"},{\"t\":\"Space\"}");
@@ -78,7 +78,7 @@ pub(super) fn inlines_fast(
                 } else {
                     out.extend_from_slice(b"{\"t\":\"Code\",\"c\":[[\"\",[],[]],\"");
                 }
-                write_escaped_bytes(out, &b.1);
+                write_escaped_word(out, &b.1);
                 out.extend_from_slice(b"\"]}");
                 offset += 1;
             }

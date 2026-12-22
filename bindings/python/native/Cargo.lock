@@ -616,6 +616,7 @@ dependencies = [
  "cpu-time",
  "exacl",
  "getrandom",
+ "memchr",
  "nix",
  "rustix",
  "weavon-ast",

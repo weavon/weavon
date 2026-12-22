@@ -4034,12 +4034,6 @@
     },
     {
       "path": "docs/ISSUES.md",
-      "text": "| I-CITE-05 | CSL styles | XML well-formedness: the oracle matrix `tests/replay/parse-errors.txt` (189 cases) is equal. Forms outside the matrix that differ (review findings opus R1-02, codex R1-08, codex R2-11): Weavon refuses `<text variable=\"title\" / >` (space between `/` and `>`) and two attributes with no space between them, which the oracle accepts; for a root `<style ... / >` the oracle accepts the XML and then gives `No citation element present`. Weavon accepts two byte order marks, `<?xml version=1.0?>` and `<?xml a?>` (oracle: `[\"instruction\",\"'?'\"]` at `1:7 (6)`). `<:a/>` gives `No citation element present` (oracle: `[\"open tag\",\"name\",\"identifier\"]`, `takeWhile1`, `1:2 (1)`). `<!DOCTYPE >` gives the contexts `[\"open tag\",\"'>'\"]` (oracle `[\"DOCTYPE\",\"name\",\"identifier\"]`). `<x\\u00A0y/>` in a layout gives an XML error (oracle: `unknown element \"x\\160y\"`). In the internal subset, an unclosed comment `<!-- c ->`, `<!-->` and an unclosed instruction `<?p a>` give a DTD error; the oracle accepts them. Only the error text differs for `<text value=\"&foo;\"/></group>` (the oracle reports the end tag first) and for the style `<` (the oracle gives the contexts `[\"open tag\",\"name\",\"identifier\"]`). | Open. Level: low (malformed input). Add a case to the matrix for each new form. |",
-      "class": "not-a-fact",
-      "reason": "descriptive prose or protocol detail (two byte), not a tracked single-source fact"
-    },
-    {
-      "path": "docs/ISSUES.md",
       "text": "| I-CITE-20 | Citeproc (measurement) | Pandoc test suite (`tools/pandoc-testsuite/run.py --filter cite`, 72 cases). All 72 of 72 cases pass with the built-in CSL locales and `default.csl`. The upstream Haskell CSL runner (`test/Spec.hs`) is not ported. | Partial. All 72 Pandoc citeproc testsuite cases pass. |",
       "class": "not-a-fact",
       "reason": "known-issue specification, parser limit, or deliberate difference breakdown"

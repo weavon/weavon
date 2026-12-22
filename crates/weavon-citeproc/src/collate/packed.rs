@@ -1,7 +1,6 @@
 //! Reads the collation columns that the build script packs.
 
 use weavon_ast::SortCold as _;
-use weavon_ast::slicing::SliceExt as _;
 
 use super::{Element, Node, Table, child_key};
 
@@ -53,70 +52,135 @@ impl<'a> Column<'a> {
     }
 }
 
-pub(super) fn parse(data: &[u8]) -> Option<Table> {
-    let mut data = data.strip_prefix(b"RDUCET3\0")?;
-    let lengths = Column::take_column(&mut data)?;
-    let mut starts = Column::take_column(&mut data)?;
-    let mut tails = Column::take_column(&mut data)?;
-    let mut primary = Column::take_column(&mut data)?;
-    let mut secondary = Column::take_column(&mut data)?;
-    let mut tertiary = Column::take_column(&mut data)?;
-    let mut table = Table {
-        nodes: vec![Node::default()],
-        ..Table::default()
-    };
+struct Entries<'a> {
+    lengths: Column<'a>,
+    starts: Column<'a>,
+    tails: Column<'a>,
+    /// The first level of a single element, as a difference.
+    primary: Column<'a>,
+    /// The first level of each element of a longer list.
+    expanded: Column<'a>,
+    secondary: Column<'a>,
+    tertiary: Column<'a>,
+    prev_start: u32,
+    prev_primary: u32,
+}
 
-    let (mut prev_start, mut prev_primary) = (0, 0);
-    let mut singles_sorted = false;
-    let mut extra_children: Vec<(u64, u32)> = Vec::new();
-    for &length in lengths.0 {
-        let count = length >> 5;
+/// A code point sequence and the range of its weights in the element list.
+struct Entry {
+    code_points: [u32; 7],
+    count: usize,
+    value: (u32, u32),
+}
+
+impl Entry {
+    fn sequence(&self) -> &[u32] {
+        self.code_points.get(..self.count).unwrap_or_default()
+    }
+}
+
+impl<'a> Entries<'a> {
+    fn take(data: &mut &'a [u8]) -> Option<Self> {
+        Some(Self {
+            lengths: Column::take_column(data)?,
+            starts: Column::take_column(data)?,
+            tails: Column::take_column(data)?,
+            primary: Column::take_column(data)?,
+            expanded: Column::take_column(data)?,
+            secondary: Column::take_column(data)?,
+            tertiary: Column::take_column(data)?,
+            prev_start: 0,
+            prev_primary: 0,
+        })
+    }
+
+    fn read(&mut self, elements: &mut Vec<Element>) -> Option<Entry> {
+        let length = self.lengths.byte()?;
+        let count = usize::from(length >> 5);
         let mut code_points = [0; 7];
-        code_points[0] = starts.signed_delta(&mut prev_start, 0)?;
-        for cp in code_points.get_mut(1..usize::from(count))? {
-            *cp = tails.varint()?;
+        code_points[0] = self.starts.signed_delta(&mut self.prev_start, 0)?;
+        for cp in code_points.get_mut(1..count)? {
+            *cp = self.tails.varint()?;
         }
-        let start = u32::try_from(table.elements.len()).ok()?;
+        let start = u32::try_from(elements.len()).ok()?;
         let weights = u32::from(length & 31);
         for _ in 0..weights {
-            let l1 = u16::try_from(primary.signed_delta(&mut prev_primary, 1)?).ok()?;
-            let l2 = u16::try_from(secondary.varint()?).ok()?;
-            let l3 = tertiary.byte()?;
-            table.elements.push(Element::from_weights(l1, l2, l3));
+            let l1 = if weights > 1 {
+                u16::from_be_bytes([self.expanded.byte()?, self.expanded.byte()?])
+            } else {
+                u16::try_from(self.primary.signed_delta(&mut self.prev_primary, 1)?).ok()?
+            };
+            let l2 = u16::try_from(self.secondary.varint()?).ok()?;
+            let l3 = self.tertiary.byte()?;
+            elements.push(Element::from_weights(l1, l2, l3));
         }
-        let cps = code_points.get(..usize::from(count))?;
-        let node = if cps.len() == 1 && !singles_sorted {
-            let child = u32::try_from(table.nodes.len()).ok()?;
-            table.nodes.push(Node::default());
-            table.children.push((child_key(0, cps[0]), child));
-            child as usize
-        } else {
-            if !singles_sorted {
-                table.children.sort_cold_by_key(|&(k, _)| k);
-                singles_sorted = true;
-            }
-            let mut cur = 0u32;
-            for &cp in cps {
-                let key = child_key(cur, cp);
-                cur = if let Ok(i) = table.children.binary_search_by_key(&key, |&(k, _)| k) {
-                    table.children.at(i).1
-                } else if let Ok(i) = extra_children.binary_search_by_key(&key, |&(k, _)| k) {
-                    extra_children.at(i).1
-                } else {
-                    let child = u32::try_from(table.nodes.len()).ok()?;
-                    table.nodes.push(Node::default());
-                    let idx = extra_children.partition_point(|&(k, _)| k < key);
-                    extra_children.insert(idx, (key, child));
-                    child
-                };
-            }
-            cur as usize
-        };
-        table.nodes.get_mut(node)?.value = Some((start, weights));
+        Some(Entry {
+            code_points,
+            count,
+            value: (start, weights),
+        })
     }
-    table.children.extend(extra_children);
-    table.children.sort_cold_by_key(|&(k, _)| k);
+}
 
-    let columns = [starts, tails, primary, secondary, tertiary];
-    (data.is_empty() && columns.iter().all(|column| column.0.is_empty())).then_some(table)
+pub(super) struct Tables<'a> {
+    /// One line of language tags for each tailoring.
+    pub(super) tags: &'a str,
+    /// The number of entries of the root table and of each tailoring.
+    counts: Column<'a>,
+    entries: Entries<'a>,
+}
+
+impl<'a> Tables<'a> {
+    pub(super) fn read(mut data: &'a [u8]) -> Option<Self> {
+        Some(Self {
+            tags: std::str::from_utf8(Column::take_column(&mut data)?.0).ok()?,
+            counts: Column::take_column(&mut data)?,
+            entries: Entries::take(&mut data)?,
+        })
+    }
+
+    /// The root table.
+    pub(super) fn root(mut self) -> Option<Table> {
+        let mut table = Table {
+            nodes: vec![Node::default()],
+            ..Table::default()
+        };
+        let mut sorted = false;
+        for _ in 0..self.counts.varint()? {
+            let entry = self.entries.read(&mut table.elements)?;
+            let node = if let &[cp] = entry.sequence() {
+                table
+                    .children
+                    .push((child_key(0, cp), table.nodes.len() as u32));
+                table.nodes.push(Node::default());
+                table.nodes.len() - 1
+            } else {
+                // The packed table has each single code point first.
+                if !sorted {
+                    table.children.sort_cold_by_key(|&(key, _)| key);
+                    sorted = true;
+                }
+                table.node_of(entry.sequence())
+            };
+            table.nodes.get_mut(node)?.value = Some(entry.value);
+        }
+        Some(table)
+    }
+
+    /// Puts the entries of the tailoring on line `index` into `table`.
+    pub(super) fn apply(mut self, index: usize, table: &mut Table) -> Option<()> {
+        let mut elements = Vec::new();
+        for _ in 0..=index {
+            for _ in 0..self.counts.varint()? {
+                self.entries.read(&mut elements)?;
+                elements.clear();
+            }
+        }
+        for _ in 0..self.counts.varint()? {
+            elements.clear();
+            let entry = self.entries.read(&mut elements)?;
+            table.tailor(entry.sequence(), &elements);
+        }
+        Some(())
+    }
 }

@@ -83,9 +83,15 @@ pub fn read_as_int(text: &str) -> Option<i64> {
     })
 }
 
+/// Returns `true` when `text` contains the ASCII character `byte`. On a long
+/// text, `memchr` is faster than `str::contains`.
+pub fn has_byte(text: &str, byte: u8) -> bool {
+    memchr::memchr(byte, text.as_bytes()).is_some()
+}
+
 /// Returns `text` with each `\r\n` and each lone `\r` changed to `\n`.
 pub fn normalize_line_endings(text: &str) -> String {
-    if !text.contains('\r') {
+    if !has_byte(text, b'\r') {
         return text.to_owned();
     }
     let mut out = String::with_capacity(text.len());
