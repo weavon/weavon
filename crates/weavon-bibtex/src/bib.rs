@@ -360,13 +360,12 @@ fn publication_fields(record: &Record<'_>, map: &mut Fields, kind: &str) -> Resu
     if let Some(number) = record.get("number") {
         match kind {
             "article-journal" => issue = record.field(number, false)?,
-            "report" | "patent" | "legislation" => {
-                insert(map, "number", record.field(number, false)?)
+            _ => {
+                let part = !matches!(kind, "report" | "patent" | "legislation")
+                    && record.get("series").is_some();
+                let target = if part { "collection-number" } else { "number" };
+                insert(map, target, record.field(number, false)?);
             }
-            _ if record.get("series").is_some() => {
-                insert(map, "collection-number", record.field(number, false)?)
-            }
-            _ => insert(map, "number", record.field(number, false)?),
         }
     }
     if let Some(value) = record.get("issue") {
