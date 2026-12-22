@@ -35,10 +35,10 @@ use weavon_ast::slicing::SliceExt as _;
 
 /// Public TeX math box-layout display list and pluggable glyph metrics API.
 pub mod layout {
-    pub use crate::layout_tex;
     pub use crate::svg::{
         DisplayList, EstimatedMetrics, GlyphMetrics, MathFont, MathItem, MathMetrics, MathPathSeg,
     };
+    pub use crate::{layout_tex, layout_tex_with_tags};
 }
 
 use weavon_ast::{Inline, MathType, Text};
@@ -408,11 +408,22 @@ pub fn layout_tex(
     max_depth: usize,
     metrics: &dyn MathMetrics,
 ) -> Result<DisplayList, MathError> {
+    layout_tex_with_tags(tex, display, max_depth, metrics).map(|(list, _)| list)
+}
+
+/// Does the work of [`layout_tex`] and also returns the text of each `\tag`
+/// of the formula. The items of the list do not show the tags.
+pub fn layout_tex_with_tags(
+    tex: &str,
+    display: bool,
+    max_depth: usize,
+    metrics: &dyn MathMetrics,
+) -> Result<(DisplayList, Vec<String>), MathError> {
     let limit = max_depth.min(SVG_DEPTH_LIMIT);
     let (items, tags) = parse(tex, limit, Target::Layout)?;
     let list = svg::layout_items(&items, display, limit, metrics)
         .map_err(|render::Unsupported| MathError::Unsupported)?;
-    Ok(DisplayList { tags, ..list })
+    Ok((list, tags))
 }
 
 #[cfg(test)]
@@ -1242,8 +1253,8 @@ mod tests {
 
     #[test]
     fn a_layout_reports_each_tag_that_it_does_not_show() -> Result<(), MathError> {
-        let layout = |tex| layout_tex(tex, true, DEFAULT_DEPTH, &EstimatedMetrics);
-        let plain = layout("a=b")?;
+        let layout = |tex| layout_tex_with_tags(tex, true, DEFAULT_DEPTH, &EstimatedMetrics);
+        let plain = layout_tex("a=b", true, DEFAULT_DEPTH, &EstimatedMetrics)?;
         for (tex, tags) in [
             (r"a=b \tag{3}", &["3"][..]),
             (r"\tag*{A.1} a=b", &["A.1"]),
@@ -1251,15 +1262,15 @@ mod tests {
             (r"\newcommand{\n}{\tag{$x$}} a=b \n", &["$x$"]),
             (r"a=b \label{e} \nonumber % \tag{3}", &[]),
         ] {
-            let list = layout(tex)?;
-            assert_eq!(list.tags, tags, "{tex}");
+            let (list, found) = layout(tex)?;
+            assert_eq!(found, tags, "{tex}");
             assert_eq!(list.items, plain.items, "{tex}");
         }
         for tex in [
             r"\begin{equation} \tag{1} a=b \tag{2} \end{equation}",
             r"\begin{align} a&=b \tag{1}\\ c&=d \tag{2} \end{align}",
         ] {
-            assert_eq!(layout(tex)?.tags, ["1", "2"], "{tex}");
+            assert_eq!(layout(tex)?.1, ["1", "2"], "{tex}");
         }
         Ok(())
     }

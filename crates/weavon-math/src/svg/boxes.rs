@@ -84,8 +84,6 @@ pub struct DisplayList {
     pub descent: f64,
     /// Positioned glyphs, rules, and vector paths.
     pub items: Vec<MathItem>,
-    /// The text of each `\tag` of the formula. The items do not show the tags.
-    pub tags: Vec<String>,
 }
 
 /// Converts a circle into four closed cubic Bézier segments.
@@ -225,7 +223,6 @@ pub(super) fn to_display_list(formula: &LayoutBox) -> DisplayList {
         ascent: finite(formula.ascent),
         descent: finite(formula.descent),
         items,
-        tags: Vec::new(),
     }
 }
 

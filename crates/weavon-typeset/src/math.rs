@@ -1,7 +1,7 @@
-//! `weavon_math::layout_tex` lays out each formula with the glyph metrics of
-//! the embedded fonts. A formula that does not lay out falls back to a plain
-//! text form: symbol commands become characters, `\frac{a}{b}` becomes `a/b`,
-//! and style commands keep only their argument.
+//! `weavon_math::layout_tex_with_tags` lays out each formula with the glyph
+//! metrics of the embedded fonts. A formula that does not lay out falls back to
+//! a plain text form: symbol commands become characters, `\frac{a}{b}` becomes
+//! `a/b`, and style commands keep only their argument.
 
 use std::borrow::Cow;
 use weavon_ast::MathType;
@@ -39,18 +39,6 @@ enum Items {
     OpenType(Vec<Item>),
 }
 
-impl From<weavon_math::layout::DisplayList> for MathList {
-    fn from(list: weavon_math::layout::DisplayList) -> Self {
-        Self {
-            width: list.width,
-            ascent: list.ascent,
-            descent: list.descent,
-            tags: list.tags,
-            items: Items::Body(list.items),
-        }
-    }
-}
-
 /// Lays out TeX math, normalizing `\mathbf` so
 /// bold identifiers render in upright bold roman (`Font::BOLD`) rather than
 /// bold-italic while preserving `\mathbfit`, `\boldsymbol`, and `\bm`.
@@ -61,8 +49,16 @@ pub(crate) fn layout_tex(
     fonts: &Fonts,
 ) -> Result<MathList, weavon_math::MathError> {
     let normalized = normalize_mathbf(tex);
-    let list = weavon_math::layout_tex(&normalized, display, max_depth, &FaceMetrics(fonts))?;
-    let mut list = MathList::from(list);
+    let metrics = FaceMetrics(fonts);
+    let (list, tags) =
+        weavon_math::layout_tex_with_tags(&normalized, display, max_depth, &metrics)?;
+    let mut list = MathList {
+        width: list.width,
+        ascent: list.ascent,
+        descent: list.descent,
+        tags,
+        items: Items::Body(list.items),
+    };
     if let Some(engine) = Engine::new(fonts) {
         let kind = if display {
             MathType::DisplayMath
