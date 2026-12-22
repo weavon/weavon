@@ -1,4 +1,5 @@
 use super::*;
+use crate::display::Turn;
 use weavon_ast::slicing::EditExt as _;
 
 impl Fonts {
@@ -220,6 +221,7 @@ impl Fonts {
             bold_width: None,
             origin: Some(Origin {
                 at: at.into(),
+                turn: Turn::Inline,
                 skew: 0.0,
                 block_scale: 1.0,
             }),
@@ -347,6 +349,7 @@ impl Fonts {
         let mixed_italic = any_italic && !all_italic;
         let origin = |inline: f64, italic: bool| Origin {
             at: (inline, at.1).into(),
+            turn: Turn::Inline,
             skew: if italic { OBLIQUE * stretch } else { 0.0 },
             block_scale: stretch,
         };

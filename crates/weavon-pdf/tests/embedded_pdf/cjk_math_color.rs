@@ -497,3 +497,319 @@ mod complex_scripts {
         }
     }
 }
+
+mod vertical_and_ruby {
+    use super::*;
+
+    const CJK: &[u8] = include_bytes!("../../../../conformance/fixtures/fonts/weavon-test-cjk.otf");
+    /// The size of the body text and of its annotations.
+    const SIZE: f64 = 11.0;
+    const RUBY_SIZE: f64 = 0.42 * SIZE;
+    const UPRIGHT: [f64; 4] = [1.0, 0.0, 0.0, 1.0];
+    const TURNED: [f64; 4] = [0.0, -1.0, 1.0, 0.0];
+
+    /// A text on the page.
+    #[derive(Debug)]
+    struct Shown {
+        text: String,
+        /// The first four numbers of the text matrix.
+        turn: [f64; 4],
+        x: f64,
+        y: f64,
+    }
+
+    fn pdf_of(font: &[u8], meta: &[(&str, MetaValue)], blocks: Vec<Block>) -> (Vec<u8>, Context) {
+        let mut context = context_with_files(&[
+            ("/fonts/main", font.to_vec()),
+            ("/wide.jpg", RGB_JPEG.to_vec()),
+        ]);
+        let mut fields = vec![("mainfont", meta_text("/fonts/main"))];
+        fields.extend(meta.iter().map(|(key, value)| (*key, value.clone())));
+        let options = EmbeddedPdfOptions::default();
+        let pdf = write_embedded_pdf(&doc(&fields, blocks), &options, &mut context).unwrap();
+        (pdf, context)
+    }
+
+    fn vertical(font: &[u8], blocks: Vec<Block>) -> Vec<u8> {
+        let meta = [("writing-mode", meta_text("vertical-rl"))];
+        let (pdf, context) = pdf_of(font, &meta, blocks);
+        check_formulas(&pdf, &context);
+        pdf
+    }
+
+    /// Returns the texts of the first page that have a text matrix, without
+    /// the spaces.
+    fn shown(pdf: &[u8]) -> Vec<Shown> {
+        let mut shown = shown_with_spaces(pdf);
+        shown.retain(|shown| shown.text != " ");
+        shown
+    }
+
+    fn shown_with_spaces(pdf: &[u8]) -> Vec<Shown> {
+        let page = content_streams(pdf).remove(0);
+        let parts: Vec<&str> = page.split(" Tm ").collect();
+        let texts = parts.windows(2).map(|pair| {
+            let numbers = pair[0].rsplit(char::is_whitespace).take(6);
+            let mut numbers: Vec<f64> = numbers.map(|n| n.parse().unwrap()).collect();
+            numbers.reverse();
+            let object = pair[1].split(" ET\n").next().unwrap();
+            let strings = object.split(") Tj").filter_map(|part| part.split_once('('));
+            Shown {
+                text: strings.map(|(_, text)| text).collect(),
+                turn: numbers[..4].try_into().unwrap(),
+                x: numbers[4],
+                y: numbers[5],
+            }
+        });
+        texts.collect()
+    }
+
+    fn find<'a>(shown: &'a [Shown], text: &str) -> &'a Shown {
+        let found = shown.iter().find(|shown| shown.text == text);
+        found.unwrap_or_else(|| panic!("no {text} in {shown:?}"))
+    }
+
+    fn check_order(pdf: &[u8], expected: &str) {
+        assert_eq!(squeezed(&extracted_text(pdf)), expected);
+        if let Some(text) = poppler_text(pdf) {
+            assert_eq!(squeezed(&text), format!("{expected}1"));
+        }
+    }
+
+    fn ruby(pairs: &[(&str, &str)]) -> Vec<Inline> {
+        let mut inlines = vec![raw_html("<ruby>")];
+        for (base, annotation) in pairs {
+            inlines.push(Inline::Str((*base).into()));
+            inlines.push(raw_html("<rt>"));
+            inlines.push(Inline::Str((*annotation).into()));
+            inlines.push(raw_html("</rt>"));
+        }
+        inlines.push(raw_html("</ruby>"));
+        inlines
+    }
+
+    #[test]
+    fn the_columns_go_from_right_to_left_with_upright_characters_and_turned_words() {
+        let pdf = vertical(CJK, vec![para("日本ABC漢字"), para("世界")]);
+        let shown = shown(&pdf);
+        for (text, turn) in [
+            ("日本", UPRIGHT),
+            ("ABC", TURNED),
+            ("漢字", UPRIGHT),
+            ("世界", UPRIGHT),
+        ] {
+            assert_eq!(find(&shown, text).turn, turn, "{text}");
+        }
+        let [first, second] = [find(&shown, "日本"), find(&shown, "世界")];
+        assert!(first.x > 500.0 && first.x < 540.0, "{first:?}");
+        assert!(second.x < first.x - SIZE, "{second:?}");
+        assert_eq!([first.y, second.y], [720.0; 2]);
+        assert!(find(&shown, "ABC").y < first.y - 2.0 * SIZE);
+        assert!(find(&shown, "漢字").y < find(&shown, "ABC").y - SIZE);
+        assert_eq!(find(&shown, "漢字").x, first.x);
+        check_order(&pdf, "日本ABC漢字世界");
+    }
+
+    #[test]
+    fn a_long_paragraph_continues_at_the_top_of_the_next_column() {
+        let text = "日本漢字".repeat(30);
+        let pdf = vertical(CJK, vec![para(&text)]);
+        let columns = shown(&pdf);
+        let [first, second, third] = &columns[..] else {
+            panic!("{columns:?}");
+        };
+        assert!(first.x > second.x && second.x > third.x);
+        assert_eq!([first.y, second.y, third.y], [720.0; 3]);
+        check_order(&pdf, &text);
+    }
+
+    #[test]
+    fn a_number_of_one_or_two_digits_stands_in_one_cell() {
+        let pdf = vertical(CJK, vec![para("日12日3日123日")]);
+        let shown = shown(&pdf);
+        let cell = find(&shown, "日");
+        let two = find(&shown, "12");
+        assert!(two.turn[0] > 0.5 && two.turn[0] <= 1.0, "{two:?}");
+        assert_eq!(two.turn[1..], UPRIGHT[1..]);
+        assert!((two.x - (cell.x - SIZE / 2.0)).abs() < 0.02, "{two:?}");
+        assert!(two.y < cell.y - SIZE && two.y > cell.y - 2.0 * SIZE);
+        assert_eq!(find(&shown, "3").turn, UPRIGHT);
+        assert_eq!(find(&shown, "123").turn, TURNED);
+        check_order(&pdf, "日12日3日123日");
+    }
+
+    /// Poppler takes the place of a span from its last glyph, and it puts an
+    /// upright glyph and a turned glyph of one place at different heights.
+    #[test]
+    fn an_upright_space_ends_each_short_text_that_does_not_stand_in_the_column() {
+        let pdf = vertical(CJK, vec![para("日ABC本12字")]);
+        let shown = shown_with_spaces(&pdf);
+        let column = find(&shown, "日").x;
+        for text in ["ABC", "12"] {
+            let at = shown.iter().position(|shown| shown.text == text).unwrap();
+            let space = &shown[at + 1];
+            assert_eq!((space.text.as_str(), space.turn), (" ", UPRIGHT), "{text}");
+            assert_eq!(space.x, column, "{text}");
+        }
+        check_order(&pdf, "日ABC本12字");
+    }
+
+    #[test]
+    fn a_ruby_annotation_is_centered_next_to_its_base_and_free_of_the_next_line() {
+        let mut line = words(&"日".repeat(60));
+        line.extend(ruby(&[("漢", "なひ"), ("字", "な")]));
+        let blocks = || vec![Block::Para(line.clone())];
+        let pdf = vertical(CJK, blocks());
+        let text = shown(&pdf);
+        let column = &text[0];
+        for (base, annotation, count) in [("漢", "なひ", 2.0), ("字", "な", 1.0)] {
+            let [base, annotation] = [find(&text, base), find(&text, annotation)];
+            assert_eq!(annotation.turn, UPRIGHT);
+            // The place of an upright glyph is the top center of its cell.
+            let left = annotation.x - RUBY_SIZE / 2.0;
+            let right = annotation.x + RUBY_SIZE / 2.0;
+            assert!(left >= base.x + SIZE / 2.0, "{annotation:?}");
+            assert!(right <= column.x - SIZE / 2.0, "{annotation:?}");
+            let middle = annotation.y - count * RUBY_SIZE / 2.0;
+            assert!((middle - (base.y - SIZE / 2.0)).abs() < 0.02, "{base:?}");
+        }
+        assert_eq!(
+            squeezed(&extracted_text(&pdf)),
+            format!("{}漢なひ字な", "日".repeat(60))
+        );
+
+        let (pdf, context) = pdf_of(CJK, &[], blocks());
+        check_formulas(&pdf, &context);
+        let page = content_streams(&pdf).remove(0);
+        let place = |text: &str| text_xy(&page, &format!("({text}")).unwrap();
+        for (base, annotation, count) in [("漢", "なひ", 2.0), ("字", "な", 1.0)] {
+            let [(base_x, base_y), (x, y)] = [place(base), place(&format!("{annotation})"))];
+            assert!(y - 0.12 * RUBY_SIZE >= base_y + 0.7 * SIZE, "{y}");
+            let (_, line_above) = place("日");
+            assert!(y + 0.88 * RUBY_SIZE <= line_above - 0.12 * SIZE, "{y}");
+            let middle = x + count * RUBY_SIZE / 2.0;
+            assert!((middle - (base_x + SIZE / 2.0)).abs() < 0.02, "{x}");
+        }
+    }
+
+    #[test]
+    fn an_emphasis_mark_points_up_at_the_right_of_its_character() {
+        let style = ("style".into(), "text-emphasis: open triangle".into());
+        let attr = Attr::new("", vec![], vec![style]);
+        let marked = Inline::span(attr, vec![Inline::Str("日".into())]);
+        let pdf = vertical(CJK, vec![Block::Para(vec![marked])]);
+        let page = content_streams(&pdf).remove(0);
+        let mark = page.lines().find(|line| line.contains(" m ")).unwrap();
+        let mark = mark.split(" w ").last().unwrap();
+        let mark: Vec<f64> = (mark.split(' ')).filter_map(|n| n.parse().ok()).collect();
+        let [top_x, top_y, left, low, right, low_too] = mark[..] else {
+            panic!("{mark:?}");
+        };
+        let shown = shown(&pdf);
+        let Shown { x, y, .. } = find(&shown, "日");
+        assert!(left < top_x && top_x < right && low == low_too, "{mark:?}");
+        assert!(top_y > low && top_y < *y && low > y - SIZE, "{mark:?}");
+        assert!(left > x + 0.4 * SIZE, "{mark:?}");
+    }
+
+    /// The CJK font with a `vert` feature that gives `to` for `from`.
+    fn with_vertical_form(from: char, to: char) -> Vec<u8> {
+        let face = Face::parse(CJK, &FontLimits::default()).unwrap();
+        let [from, to] = [from, to].map(|c| face.glyph(c).unwrap().0);
+        let tag = |tag: &[u8; 4]| [0, 2].map(|at| u16::from_be_bytes([tag[at], tag[at + 1]]));
+        let ([d, flt], [ve, rt]) = (tag(b"DFLT"), tag(b"vert"));
+        let gsub = [
+            &[1, 0, 10, 30, 44][..],
+            &[1, d, flt, 8, 4, 0, 0, 0xFFFF, 1, 0],
+            &[1, ve, rt, 8, 0, 1, 0],
+            &[1, 4, 1, 0, 1, 8],
+            &[2, 8, 1, to, 1, 1, from],
+        ]
+        .concat();
+        let bytes: Vec<u8> = gsub.iter().flat_map(|v| v.to_be_bytes()).collect();
+        with_table(CJK, *b"GSUB", &bytes)
+    }
+
+    #[test]
+    fn a_punctuation_mark_takes_the_vertical_form_or_moves_to_the_top_right() {
+        let blocks = || vec![para("日。本")];
+        let pdf = vertical(&with_vertical_form('。', 'ス'), blocks());
+        let form = shown(&pdf);
+        assert_eq!(form.len(), 1, "{form:?}");
+        assert_eq!(form[0].text, "日。本");
+        check_order(&pdf, "日。本");
+
+        let pdf = vertical(CJK, blocks());
+        let moved = shown(&pdf);
+        assert!(find(&moved, "。").x > find(&moved, "日").x + 0.4 * SIZE);
+        assert!(find(&moved, "。").y > find(&moved, "本").y + SIZE);
+        assert_eq!(squeezed(&extracted_text(&pdf)), "日。本");
+    }
+
+    #[test]
+    fn a_font_that_forbids_embedding_becomes_upright_outlines() {
+        let font = with_rights(CJK, 0x0002);
+        let meta = [("writing-mode", meta_text("vertical-rl"))];
+        let (pdf, context) = pdf_of(&font, &meta, vec![para("日本12漢字")]);
+        check_structure(&pdf);
+        assert_eq!(codes(&context), ["W_PDF_FONT_OUTLINED"]);
+        assert!(!text(&pdf).contains("WeavonTestCJK"));
+        check_order(&pdf, "日本12漢字");
+    }
+
+    #[test]
+    fn a_style_sheet_selects_vertical_lines_and_the_reading_order_of_the_pages() {
+        let marks = ["/Direction /R2L", "/WritingMode /TbRl"];
+        let in_file = |pdf: &[u8]| marks.map(|mark| text(pdf).contains(mark));
+        let meta = [("pdf-css", meta_text("body { writing-mode: vertical-rl }"))];
+        let (pdf, context) = pdf_of(CJK, &meta, vec![para("日本")]);
+        check_formulas(&pdf, &context);
+        assert_eq!(find(&shown(&pdf), "日本").turn, UPRIGHT);
+        assert_eq!(in_file(&pdf), [true; 2]);
+        // The page number stays horizontal at the bottom of the page.
+        let (x, y) = text_xy(&content_streams(&pdf)[0], "(1)").unwrap();
+        assert!((x - 306.0).abs() < 4.0 && y < 72.0, "{x} {y}");
+
+        let mode = ("writing-mode", meta_text("horizontal-tb"));
+        let (pdf, _) = pdf_of(CJK, &[meta[0].clone(), mode], vec![para("日本")]);
+        assert!(shown(&pdf).is_empty());
+        assert_eq!(in_file(&pdf), [false; 2]);
+    }
+
+    #[test]
+    fn an_image_keeps_its_sides_on_the_paper() {
+        let size = [("width", "80pt"), ("height", "20pt")];
+        let picture = Block::Para(vec![image("/wide.jpg", "wide", &size)]);
+        let pdf = vertical(CJK, vec![para("日本"), picture]);
+        let page = content_streams(&pdf).remove(0);
+        assert!(page.contains("q 80 0 0 20 "), "{page}");
+    }
+
+    #[test]
+    fn a_link_area_covers_its_text() {
+        let pdf = vertical(
+            CJK,
+            vec![Block::Para(vec![link("https://a.b", "日本漢字")])],
+        );
+        let text = text(&pdf);
+        let rect = text
+            .split("/Rect [")
+            .nth(1)
+            .unwrap()
+            .split(']')
+            .next()
+            .unwrap();
+        let rect: Vec<f64> = rect.split(' ').map(|n| n.parse().unwrap()).collect();
+        let shown = shown(&pdf);
+        let Shown { x, y, .. } = find(&shown, "日本漢字");
+        assert!(
+            rect[0] < x - 0.4 * SIZE && rect[2] > x + 0.4 * SIZE,
+            "{rect:?}"
+        );
+        let [low, high] = [y - 4.0 * SIZE, *y];
+        assert!(
+            (rect[1] - low).abs() < 0.5 && (rect[3] - high).abs() < 0.5,
+            "{rect:?}"
+        );
+    }
+}

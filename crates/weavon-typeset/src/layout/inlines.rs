@@ -1,3 +1,4 @@
+use super::ruby::RubyAccum;
 use super::*;
 
 impl<'d, 'c> Layout<'d, 'c> {
@@ -70,6 +71,7 @@ impl<'d, 'c> Layout<'d, 'c> {
             anchor_pages,
             known_page_count,
             used_target_anchors: HashSet::new(),
+            mixed_line: false,
             dry_run,
             pending_diagnostics: Vec::new(),
             section_numbers: initial_section_numbers,
@@ -397,36 +399,6 @@ impl<'d> Layout<'d, '_> {
         if depth == 0 {
             self.cjk_run_faces(out.get_mut(first_piece..).unwrap_or(&mut []))?;
         }
-        Ok(())
-    }
-
-    fn flush_ruby(&mut self, acc: &mut RubyAccum, out: &mut Vec<Piece>) -> Result<()> {
-        if acc.base.is_empty() && acc.annotation.is_empty() {
-            return Ok(());
-        }
-        let base = normalize_nfc(&acc.base).into_owned();
-        let annotation = normalize_nfc(&acc.annotation).into_owned();
-        acc.base.clear();
-        acc.annotation.clear();
-        if annotation.is_empty() {
-            return self.words(out, &base, &acc.base_style);
-        }
-        let style_id = self.ts.intern(&acc.base_style)?;
-        let base_width = self.ts.measure(&base, style_id);
-        let ruby_size = (acc.base_style.font_size() * 0.42).max(4.0);
-        let ruby_width = self.ts.fonts.measure(&annotation, acc.base_style.font()) * ruby_size;
-        let width = base_width.max(ruby_width);
-        out.push(Piece::Ruby(RubyPiece {
-            base,
-            annotation,
-            style: style_id,
-            base_width,
-            ruby_width,
-            width,
-            ruby_size,
-            left_overhang: 0.0,
-            right_overhang: 0.0,
-        }));
         Ok(())
     }
 
@@ -934,10 +906,8 @@ impl<'d> Layout<'d, '_> {
         let Some(graphic) = self.graphics.image(self.ctx, url, alt)? else {
             return Ok(None);
         };
-        let (_, content_w) = self.content_box();
-        let content_h = self.top() - self.bottom();
         let natural = graphic.natural;
-        let (width, height) = requested_size(attr, natural, (content_w, content_h));
+        let (width, height) = self.image_size(attr, natural);
         let align = self.image_align(attr);
         let alt = if self.s.html.is_decorative(attr) {
             ImageAlt::Decorative
@@ -956,6 +926,18 @@ impl<'d> Layout<'d, '_> {
         }))
     }
 
+    /// Returns the sides that an image asks for. Its attributes give the sides
+    /// on the paper.
+    pub(super) fn image_size(&self, attr: &Attr, natural: (f64, f64)) -> (f64, f64) {
+        let (_, content_w) = self.content_box();
+        let content = (content_w, self.top() - self.bottom());
+        if !self.s.vertical {
+            return requested_size(attr, natural, content);
+        }
+        let swap = |(inline, block)| (block, inline);
+        swap(requested_size(attr, swap(natural), swap(content)))
+    }
+
     pub(super) fn image_align(&self, attr: &Attr) -> Option<VerticalAlign> {
         let mut align = None;
         for (key, value) in &attr.attributes {
@@ -968,14 +950,6 @@ impl<'d> Layout<'d, '_> {
         }
         align.or_else(|| self.resolve_element_box_rule("img", attr).vertical_align)
     }
-}
-
-struct RubyAccum {
-    base: String,
-    annotation: String,
-    base_style: RunStyle,
-    in_rt: bool,
-    in_rp: bool,
 }
 
 struct InlineState {

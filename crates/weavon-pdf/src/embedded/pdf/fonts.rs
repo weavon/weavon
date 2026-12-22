@@ -8,7 +8,6 @@ mod pictures;
 /// The subset glyph ID of each glyph, for each font resource name.
 pub(super) type GlyphMaps = Vec<(String, GidMap)>;
 
-/// The PDF objects of one embedded font program.
 /// The kind of an embedded font program.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Program {
@@ -21,6 +20,7 @@ pub(super) enum Program {
     OpenType,
 }
 
+/// The PDF objects of one embedded font program.
 pub(super) struct FaceObjects {
     pub(super) program: u32,
     pub(super) to_unicode: u32,
@@ -148,10 +148,15 @@ pub(super) fn write_fonts(
                 objects.system_info, objects.widths
             ),
         )?;
+        let direction = if variant.codes == Codes::Upright {
+            'V'
+        } else {
+            'H'
+        };
         file.object_fmt(
             type0,
             format_args!(
-                "<< /Type /Font /Subtype /Type0 /BaseFont /{name} /Encoding /Identity-H /DescendantFonts [{cid} 0 R] /ToUnicode {} 0 R >>",
+                "<< /Type /Font /Subtype /Type0 /BaseFont /{name} /Encoding /Identity-{direction} /DescendantFonts [{cid} 0 R] /ToUnicode {} 0 R >>",
                 objects.to_unicode
             ),
         )?;

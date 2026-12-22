@@ -13,7 +13,7 @@ use weavon_font::{Direction, LineBreakStrictness, WordBreak};
 
 use super::cjk::{
     EmphasisPosition, EmphasisStyle, TextAutospace, TextSpacingTrim, parse_emphasis_position,
-    parse_emphasis_style, parse_line_break, parse_word_break,
+    parse_emphasis_style, parse_line_break, parse_vertical, parse_word_break,
 };
 use super::font::Rgb;
 use super::hyphen::Hyphens;
@@ -744,6 +744,7 @@ fn apply(rule: &mut Rule, decls: &[(String, String)]) {
             "word-break" => {
                 rule.word_break = parse_word_break(value).or(rule.word_break);
             },
+            "writing-mode" => rule.vertical = parse_vertical(value).or(rule.vertical),
             "text-indent" => {
                 rule.text_indent = size(value).or(rule.text_indent);
             },

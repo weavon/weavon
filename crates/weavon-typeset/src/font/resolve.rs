@@ -146,6 +146,11 @@ impl Fonts {
         self.variant_of(face, false, false, Codes::Pictures(first))
     }
 
+    /// Returns the font resource of a face for upright glyphs.
+    pub(super) fn upright_variant(&mut self, face: usize, bold: bool) -> usize {
+        self.variant_of(face, bold, false, Codes::Upright)
+    }
+
     fn variant_of(&mut self, face: usize, bold: bool, italic: bool, codes: Codes) -> usize {
         let key = (face, bold, italic, codes);
         if let Some(&(_, known)) = self.by_variant.iter().find(|&&(k, _)| k == key) {
@@ -170,6 +175,7 @@ impl Fonts {
             codes,
             id: match codes {
                 Codes::Glyphs => FontId::Program(number),
+                Codes::Upright => FontId::Upright(number),
                 Codes::Pictures(_) => FontId::Pictures(number),
             },
         });

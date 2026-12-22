@@ -433,9 +433,7 @@ impl<'d> Layout<'d, '_> {
         let Some(graphic) = self.graphics.image(self.ctx, url, "")? else {
             return Ok(None);
         };
-        let (_, content_w) = self.content_box();
-        let content_h = self.top() - self.bottom();
-        let (req_w, req_h) = requested_size(attr, graphic.natural, (content_w, content_h));
+        let (req_w, req_h) = self.image_size(attr, graphic.natural);
         let frame_pad = (self.total_frame_pad() + extra_pad).min(self.max_frame_pad());
         let page_room = (self.top() - self.bottom() - 2.0 * frame_pad).max(1.0);
         let (_, ih) = fit((req_w, req_h), w, page_room);

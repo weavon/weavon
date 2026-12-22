@@ -1,4 +1,5 @@
 use super::*;
+use crate::cjk::tategaki::{Orientation, orientation};
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 
@@ -230,7 +231,9 @@ impl Checkbox {
     }
 }
 
-/// An East Asian ruby annotation (`<ruby>base<rt>annotation</rt></ruby>`).
+/// A text that a line does not break: the base of an East Asian ruby annotation
+/// (`<ruby>base<rt>annotation</rt></ruby>`), or a number in one cell of a
+/// vertical line, which has no annotation.
 #[derive(Clone, Debug)]
 pub(crate) struct RubyPiece {
     pub(crate) base: String,
@@ -240,10 +243,16 @@ pub(crate) struct RubyPiece {
     pub(crate) ruby_width: f64,
     pub(crate) width: f64,
     pub(crate) ruby_size: f64,
+    /// The baseline of the annotation above the baseline of the base.
+    pub(crate) rise: f64,
+    /// The part of the annotation that is not in the box of a line, in points.
+    pub(crate) room: f64,
     /// JLReq §3.3.3 overhang into preceding kana/punctuation (points, `<= 0.5 * ruby_size`).
     pub(crate) left_overhang: f64,
     /// JLReq §3.3.3 overhang into following kana/punctuation (points, `<= 0.5 * ruby_size`).
     pub(crate) right_overhang: f64,
+    /// `true` when the base stands upright in one cell of a vertical line.
+    pub(crate) cell: bool,
 }
 
 pub(crate) enum Piece {
@@ -545,6 +554,14 @@ impl Line {
         self.segs.push(seg);
     }
 
+    /// Returns `true` when a character of the line stands upright in a
+    /// vertical line.
+    pub(super) fn has_upright_text(&self) -> bool {
+        (self.segs.iter())
+            .flat_map(|seg| seg.text.chars())
+            .any(|c| orientation(c) != Orientation::Sideways)
+    }
+
     /// Returns the display formula of a line that holds only one.
     pub(super) fn display(&self) -> bool {
         matches!(&self.segs[..], [Seg { boxed: Some(SegBox::Math(piece)), .. }] if piece.display)
@@ -562,18 +579,13 @@ impl Line {
         let interline_gap = (lh - base * 0.98).max(0.0);
         for seg in &self.segs {
             if let Some(SegBox::Ruby(ruby)) = &seg.boxed {
-                let need = ruby.ruby_size * 0.85;
-                extra.0 = extra.0.max((need - interline_gap).max(0.0));
+                extra.0 = extra.0.max((ruby.room - interline_gap).max(0.0));
             }
             if let Some(em) = ts.style(seg.style).emphasis {
-                let sz = ts.style(seg.style).font_size();
+                let room = em.room() * ts.style(seg.style).font_size() - interline_gap;
                 match em.position {
-                    EmphasisPosition::Over => {
-                        extra.0 = extra.0.max((sz * 0.28 - interline_gap).max(0.0));
-                    }
-                    EmphasisPosition::Under => {
-                        extra.1 = extra.1.max((sz * 0.34 - interline_gap).max(0.0));
-                    }
+                    EmphasisPosition::Over => extra.0 = extra.0.max(room),
+                    EmphasisPosition::Under => extra.1 = extra.1.max(room),
                 }
             }
         }

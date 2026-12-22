@@ -15,6 +15,7 @@ use weavon_font::{
 use super::font::{Font, Fonts, Rgb};
 
 mod emphasis;
+pub(crate) mod tategaki;
 
 pub use emphasis::EmphasisStyle;
 #[cfg(test)]
@@ -158,6 +159,16 @@ pub(crate) fn parse_line_break(value: &str) -> Option<LineBreakStrictness> {
         "loose" => Some(LineBreakStrictness::Loose),
         "normal" | "auto" => Some(LineBreakStrictness::Normal),
         "strict" => Some(LineBreakStrictness::Strict),
+        _ => None,
+    }
+}
+
+/// Parses a CSS `writing-mode` value (`vertical-rl`, `horizontal-tb`), and
+/// returns `true` for vertical lines.
+pub(crate) fn parse_vertical(value: &str) -> Option<bool> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "vertical-rl" => Some(true),
+        "horizontal-tb" => Some(false),
         _ => None,
     }
 }

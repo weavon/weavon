@@ -710,7 +710,7 @@ fn layout_with_font_retry(
             effective_info,
             settings,
             fonts,
-            pdf::PAGE_CANVAS,
+            settings.canvas(pdf::PAGE_CANVAS),
             &mut store,
             context,
         )?;

@@ -19,6 +19,7 @@ pub(super) struct TreeObjects {
 
 pub(super) fn tree_objects(
     tree: &StructTree,
+    vertical: bool,
     alloc: &mut dyn FnMut() -> u32,
     page_ids: &[u32],
     annots: &[Option<AnnotRef>],
@@ -118,7 +119,9 @@ pub(super) fn tree_objects(
         if let Some(alt) = &elem.alt {
             let _ = write!(body, " /Alt {}", text_string(alt));
         }
-        if let Some(attributes) = &elem.attributes {
+        if vertical && id == DOCUMENT {
+            body.push_str(" /A << /O /Layout /WritingMode /TbRl >>");
+        } else if let Some(attributes) = &elem.attributes {
             body.push_str(" /A << ");
             push_attributes(&mut body, attributes);
             body.push_str(" >>");
@@ -235,7 +238,7 @@ mod tests {
             next += 1;
             next
         };
-        tree_objects(&tree, &mut alloc, &[5], &[]).objects
+        tree_objects(&tree, false, &mut alloc, &[5], &[]).objects
     }
 
     fn content(mcid: usize) -> Kid {

@@ -143,7 +143,8 @@ impl Settings {
             .sheet
             .page
             .page_dims(page_index, names.group(page_index));
-        if let Some(size) = dims.size {
+        // The lines of a vertical document have one length on all pages.
+        if let Some(size) = dims.size.filter(|_| !self.vertical) {
             let (rw, rh) = size.dimensions();
             if rw.is_finite()
                 && (72.0..=14_400.0).contains(&rw)
@@ -178,13 +179,14 @@ impl Settings {
             top = fallback;
             bottom = fallback;
         }
-        PageGeom {
+        let page = PageGeom {
             width,
             height,
             top,
             right,
             bottom,
             left,
-        }
+        };
+        if self.vertical { page.turned() } else { page }
     }
 }

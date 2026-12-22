@@ -1,4 +1,4 @@
-use super::super::display::{Gap, Origin, RunText, TextObject, TextRun};
+use super::super::display::{Gap, Origin, RunText, TextObject, TextRun, Turn};
 use super::super::font::FontId;
 use super::*;
 
@@ -6,6 +6,30 @@ impl<'d> Layout<'d, '_> {
     /// Draws a text object. The page gets the marked content of `mark` also
     /// when there is no object.
     fn show_object(&mut self, mark: Mark, object: Option<TextObject>) {
+        let index = self.page;
+        let Some(page) = self.pages.get_mut(index) else {
+            return;
+        };
+        self.tags.mark(&mut page.fg, index, mark);
+        if let Some(mut object) = object {
+            if self.s.vertical {
+                let scale = page.fg.text_scale();
+                object = self.ts.fonts.turned(object, scale, self.mixed_line);
+            }
+            self.ts.fonts.draw(&mut page.fg, object);
+        }
+    }
+
+    /// Draws a short number in one cell of a vertical line.
+    pub(super) fn show_cell(
+        &mut self,
+        mark: Mark,
+        text: &str,
+        style: &RunStyle,
+        size: f64,
+        at: (f64, f64),
+    ) {
+        let object = (self.ts.fonts).number_in_cell(text, style.font(), size, style.color, at);
         let index = self.page;
         let Some(page) = self.pages.get_mut(index) else {
             return;
@@ -69,6 +93,20 @@ impl<'d> Layout<'d, '_> {
     ) {
         if self.tags.is_artifact() || mark == Mark::Artifact {
             self.show_text(mark, text, font, size, color, at, dir);
+            return;
+        }
+        if self.s.vertical {
+            let object = (self.ts.fonts).text_object(text, font, size, color, at, dir, 1.0, false);
+            let object = object.map(|mut object| {
+                for run in &mut object.runs {
+                    run.text = RunText::Joined;
+                }
+                if let Some(first) = object.runs.first_mut() {
+                    first.text = RunText::Actual(actual.to_owned());
+                }
+                object
+            });
+            self.show_object(mark, object);
             return;
         }
         let index = self.page;
@@ -140,14 +178,14 @@ impl<'d> Layout<'d, '_> {
     ) -> Result<()> {
         let id = self.ts.intern(style)?;
         let norm = normalize_nfc(text);
-        push_words_with(
-            out,
-            &norm,
-            id,
-            style.caps,
-            self.s.line_break,
-            self.s.word_break,
-        );
+        let (caps, strictness, word_break) = (style.caps, self.s.line_break, self.s.word_break);
+        let mut rest = &*norm;
+        while let Some((words, cell, after)) = self.split_cell(rest, id, out) {
+            push_words_with(out, words, id, caps, strictness, word_break);
+            out.push(Piece::Ruby(cell));
+            rest = after;
+        }
+        push_words_with(out, rest, id, caps, strictness, word_break);
         Ok(())
     }
 }
@@ -261,6 +299,7 @@ fn cjk_glyph_run(
         bold_width: None,
         origin: Some(Origin {
             at: (start, y).into(),
+            turn: Turn::Inline,
             skew: 0.0,
             block_scale: 1.0,
         }),

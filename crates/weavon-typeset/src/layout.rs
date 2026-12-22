@@ -40,6 +40,7 @@ use weavon_highlight::{
     Style as HighlightStyle, TokenType,
 };
 
+use super::cjk::tategaki::UprightGraphics;
 use super::cjk::{self, EmphasisPosition, EmphasisStyle, TextAutospace, TextSpacingTrim};
 use super::css::{
     self, AlignItems, BoxRule, BreakAfter, BreakBefore, BreakInside, ContentItem, CounterStyle,
@@ -86,6 +87,7 @@ mod page_setup;
 mod pages;
 mod paint;
 mod paragraph;
+mod ruby;
 mod settings;
 mod table;
 mod table_widths;
@@ -626,6 +628,12 @@ pub fn render(
     graphics: &mut dyn Graphics,
     context: &mut Context,
 ) -> Result<Rendered> {
+    let mut upright = UprightGraphics(graphics);
+    let graphics = if settings.vertical {
+        &mut upright
+    } else {
+        upright.0
+    };
     let max_depth = context.limits.max_nesting_depth.clamp(8, 96);
     let output_limit = usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX);
 
@@ -649,7 +657,7 @@ pub fn render(
         );
         layout.run_document(doc, info)?;
         layout.report();
-        return layout.finish();
+        return Ok(layout.finish()?.on_paper(canvas.mode));
     }
 
     let mut anchor_pages: HashMap<String, usize> = HashMap::new();
@@ -701,7 +709,7 @@ pub fn render(
                 ));
             }
             layout.report();
-            return layout.finish();
+            return Ok(layout.finish()?.on_paper(canvas.mode));
         }
         pass += 1;
         anchor_pages = new_anchor_pages;
@@ -774,6 +782,9 @@ struct Layout<'d, 'c> {
     known_page_count: usize,
     /// Anchor IDs queried by `target-counter(attr(href), page)` during this pass.
     used_target_anchors: HashSet<String>,
+    /// `true` when the line that the layout draws is vertical and has upright
+    /// characters.
+    mixed_line: bool,
     /// True on the initial discovery pass of multi-pass `target-counter` layout.
     dry_run: bool,
     /// Only the final pass reports these diagnostics and their source nodes.

@@ -105,6 +105,10 @@ pub struct Settings {
     pub macros: Macros,
     /// Horizontal alignment of body paragraphs.
     pub text_align: Align,
+    /// `true` for lines from top to bottom and pages from right to left
+    /// (`writing-mode: vertical-rl`). The header and the footer stay
+    /// horizontal.
+    pub vertical: bool,
     /// Explicit document base direction (`dir: rtl` / `dir: ltr` or CSS `direction`).
     pub dir: Option<Direction>,
     /// Hyphenation policy (`none`, `manual`, `auto`).
@@ -187,6 +191,7 @@ impl Default for Settings {
             compile_fragments: false,
             macros: Macros::default(),
             text_align: Align::Justify,
+            vertical: false,
             dir: None,
             hyphens: Hyphens::Auto,
             lang: Some(HyphenLang::EnUs),
@@ -303,6 +308,13 @@ impl Settings {
         }
         if let Some(color) = sheet.body.color {
             self.color = color;
+        }
+        let vertical = flag("writing-mode").and_then(|v| cjk::parse_vertical(&v));
+        self.vertical = vertical.or(sheet.body.vertical).unwrap_or(self.vertical);
+        if self.vertical {
+            // The width scale of a PDF text makes an upright glyph narrow, and
+            // the line keeps its length.
+            self.expansion = false;
         }
     }
 

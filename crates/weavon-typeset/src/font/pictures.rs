@@ -44,6 +44,12 @@ impl Pictures {
         self.glyphs.get(place).map(|&(glyph, _)| glyph)
     }
 
+    /// Returns the text of a used glyph.
+    pub(super) fn text(&self, glyph: GlyphId) -> Option<&[char]> {
+        let (_, text) = self.glyphs.get(*self.places.get(&glyph)?)?;
+        Some(text)
+    }
+
     /// Records the use of `glyph` for `text`. Returns its place, and `false`
     /// when an earlier use has a different text. Returns `None` for a glyph
     /// that has no picture.

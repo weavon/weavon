@@ -150,8 +150,8 @@ impl<'d> Layout<'d, '_> {
         counters: &PageCounter,
         family_faces: &[MarginFamily],
     ) -> DisplayList {
-        let mut out = DisplayList::new(self.canvas);
-        let geom = self.page_geom(index);
+        let (canvas, geom) = self.s.paper(self.canvas, self.page_geom(index));
+        let mut out = DisplayList::new(canvas);
         let group = self.page_names.group(index);
         let page_rule = self.s.sheet.page.resolve(index, group);
         let default_size = (self.s.font_size * 0.8).max(6.0);

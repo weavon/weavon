@@ -41,6 +41,7 @@ mod resolve;
 mod script;
 mod system;
 mod text_runs;
+mod upright;
 
 pub(crate) use cascade::FamilyId;
 use cascade::{FamilyList, StackPair};
@@ -429,10 +430,18 @@ impl Face {
         }
     }
 
+    /// Returns the text of a used glyph.
+    fn text_of(&self, glyph: GlyphId, codes: Codes) -> Option<&[char]> {
+        match codes {
+            Codes::Glyphs | Codes::Upright => self.used.get(&glyph).map(Vec::as_slice),
+            Codes::Pictures(_) => self.pictures.text(glyph),
+        }
+    }
+
     /// Returns the glyph that a code of a variant selects.
     fn glyph_of(&self, codes: Codes, code: u16) -> GlyphId {
         match codes {
-            Codes::Glyphs => GlyphId(code),
+            Codes::Glyphs | Codes::Upright => GlyphId(code),
             Codes::Pictures(first) => {
                 let glyph = self.pictures.glyph(first + usize::from(code));
                 glyph.unwrap_or(GlyphId(0))
@@ -472,6 +481,8 @@ pub struct Variant {
 pub enum Codes {
     /// The glyphs of the font program.
     Glyphs,
+    /// The glyphs of the font program, which go down the page.
+    Upright,
     /// The pictures of [`Face::pictures`] from this place.
     Pictures(usize),
 }
@@ -481,6 +492,9 @@ pub enum Codes {
 pub enum FontId {
     /// A font with a font program. Each code is a glyph number of 16 bits.
     Program(usize),
+    /// A font with a font program for upright glyphs in vertical lines. Each
+    /// code is a glyph number of 16 bits, and each glyph moves down by 1 em.
+    Upright(usize),
     /// A font of pictures. Each code has 8 bits.
     Pictures(usize),
 }

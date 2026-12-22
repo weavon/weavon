@@ -354,6 +354,7 @@ pub(super) fn assemble(
     let page_objects: Vec<u32> = page_ids.iter().map(|(id, _)| *id).collect();
     let tree = tree_objects(
         &rendered.tree,
+        rendered.is_vertical(),
         &mut || file.alloc(),
         &page_objects,
         &annot_refs,
@@ -427,10 +428,15 @@ pub(super) fn assemble(
     } else {
         " /MarkInfo << /Marked true >>"
     };
+    let direction = if rendered.is_vertical() {
+        " /Direction /R2L"
+    } else {
+        ""
+    };
     file.object_fmt(
         catalog,
         format_args!(
-            "<< /Type /Catalog /Pages {pages} 0 R{outlines}{names} /Lang {lang} /ViewerPreferences << /DisplayDocTitle true >>{mark_info} /StructTreeRoot {} 0 R /Metadata {metadata} 0 R{intents} >>",
+            "<< /Type /Catalog /Pages {pages} 0 R{outlines}{names} /Lang {lang} /ViewerPreferences << /DisplayDocTitle true{direction} >>{mark_info} /StructTreeRoot {} 0 R /Metadata {metadata} 0 R{intents} >>",
             tree.root
         ),
     )?;

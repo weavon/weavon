@@ -1,7 +1,7 @@
 use super::*;
 use weavon_typeset::display::{
-    Artifact, Canvas, Cap, DisplayList, DrawOp, Join, Origin, PaintOp, Path, Point, Rect, RunText,
-    Saved, Segment, Shape, Symbol, TextObject, TextRun, WritingMode,
+    Artifact, Canvas, Cap, DisplayList, DrawOp, Gap, Join, Origin, PaintOp, Path, Point, Rect,
+    RunText, Saved, Segment, Shape, Symbol, TextObject, TextRun, Turn, WritingMode,
 };
 use weavon_typeset::font::FontId;
 
@@ -73,6 +73,7 @@ fn write_op(out: &mut String, op: &DrawOp, mode: WritingMode) {
             out.push_str(" Do Q\n");
         }
         DrawOp::Text(text) => write_text(out, text, mode),
+        DrawOp::List(list) => out.push_str(&list.output()),
     }
 }
 
@@ -104,12 +105,14 @@ fn paper_rect(mode: WritingMode, rect: &Rect) -> [f64; 4] {
 fn write_text_matrix(
     out: &mut String,
     mode: WritingMode,
+    turn: Turn,
     [inline_scale, skew, block_scale]: [f64; 3],
     at: &Point,
 ) {
-    let [a, b, c, d] = match mode {
-        WritingMode::HorizontalTb => [inline_scale, 0.0, skew, block_scale],
-        WritingMode::VerticalRl { .. } => [0.0, -inline_scale, block_scale, -skew],
+    let [a, b, c, d] = match (mode, turn) {
+        (WritingMode::VerticalRl { .. }, Turn::Upright { width }) => [width, 0.0, 0.0, 1.0],
+        (WritingMode::VerticalRl { .. }, Turn::Inline) => [0.0, -inline_scale, block_scale, -skew],
+        (WritingMode::HorizontalTb, _) => [inline_scale, 0.0, skew, block_scale],
     };
     let [x, y] = paper_point(mode, at);
     push_op(out, &[a, b, c, d, x, y], "Tm ");
@@ -188,7 +191,8 @@ fn write_symbol(out: &mut String, symbol: &Symbol, mode: WritingMode) {
         out.push_str(if symbol.actual.is_none() { " " } else { "" });
         out.push_str("BT 3 Tr ");
         push_font(out, glyph.font, glyph.size);
-        write_text_matrix(out, mode, [glyph.inline_scale, 0.0, 1.0], &glyph.at);
+        let scales = [glyph.inline_scale, 0.0, 1.0];
+        write_text_matrix(out, mode, Turn::Inline, scales, &glyph.at);
         out.push('<');
         push_glyph(out, glyph.font, glyph.glyph, b"0123456789abcdef");
         out.push_str("> Tj ");
@@ -221,6 +225,7 @@ fn write_text(out: &mut String, text: &TextObject, mode: WritingMode) {
             at,
             skew,
             block_scale,
+            ..
         }) if mode == WritingMode::HorizontalTb
             && *skew == 0.0
             && (block_scale - 1.0).abs() <= 1e-6 =>
@@ -259,7 +264,7 @@ fn write_text(out: &mut String, text: &TextObject, mode: WritingMode) {
             rise = run.rise;
         }
         if let Some(spacing) = run.letter_spacing {
-            push_letter_spacing(out, spacing);
+            push_letter_spacing(out, spacing * forward(run.font));
             out.push_str(" Tc ");
         }
         write_glyphs(out, run);
@@ -287,19 +292,30 @@ fn write_origin(out: &mut String, origin: &Origin, mode: WritingMode) {
     write_text_matrix(
         out,
         mode,
+        origin.turn,
         [1.0, origin.skew, origin.block_scale],
         &origin.at,
     );
 }
 
+/// The direction of the text along the axis of its font. The axis of an
+/// upright font goes up.
+fn forward(font: FontId) -> f64 {
+    match font {
+        FontId::Upright(_) => -1.0,
+        FontId::Program(_) | FontId::Pictures(_) => 1.0,
+    }
+}
+
 fn write_glyphs(out: &mut String, run: &TextRun) {
+    let adjust = |gap: &Gap| (f64::from(gap.adjust) * forward(run.font)) as i64;
     let mut gaps = run.gaps.iter().peekable();
     out.push_str(if run.gaps.is_empty() { "<" } else { "[<" });
     for (index, &glyph) in run.glyphs.iter().enumerate() {
         if let Some(gap) = gaps.next_if(|gap| gap.glyphs_before == index) {
             out.push_str("> ");
             if gap.adjust != 0 {
-                push_i64(out, i64::from(gap.adjust));
+                push_i64(out, adjust(gap));
                 out.push(' ');
             }
             out.push('<');
@@ -309,7 +325,7 @@ fn write_glyphs(out: &mut String, run: &TextRun) {
     out.push('>');
     if let Some(gap) = gaps.next().filter(|gap| gap.adjust != 0) {
         out.push(' ');
-        push_i64(out, i64::from(gap.adjust));
+        push_i64(out, adjust(gap));
     }
     out.push_str(if run.gaps.is_empty() { " Tj " } else { "] TJ " });
 }
@@ -324,6 +340,7 @@ fn begin_actual(out: &mut String, text: &str) {
 pub(super) fn push_font_name(out: &mut String, font: FontId) {
     let (kind, number) = match font {
         FontId::Program(number) => ('F', number),
+        FontId::Upright(number) => ('V', number),
         FontId::Pictures(number) => ('P', number),
     };
     out.push(kind);
@@ -342,7 +359,7 @@ fn push_glyph(out: &mut String, font: FontId, glyph: u16, digits: &[u8; 16]) {
     let hex = [12, 8, 4, 0].map(|shift| digits[usize::from(glyph >> shift & 0xF)]);
     let [_, _, low @ ..] = &hex;
     let code = match font {
-        FontId::Program(_) => &hex[..],
+        FontId::Program(_) | FontId::Upright(_) => &hex[..],
         FontId::Pictures(_) => &low[..],
     };
     out.push_str(std::str::from_utf8(code).unwrap_or_default());
@@ -385,7 +402,7 @@ fn push_letter_spacing(out: &mut String, value: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use weavon_typeset::display::{Gap, Pen};
+    use weavon_typeset::display::Pen;
 
     const VERTICAL: WritingMode = WritingMode::VerticalRl { inline_size: 800.0 };
 
@@ -421,6 +438,7 @@ mod tests {
     fn upright() -> Origin {
         Origin {
             at: (72.0, 700.25).into(),
+            turn: Turn::Inline,
             skew: 0.0,
             block_scale: 1.0,
         }

@@ -24,6 +24,7 @@ impl<'d> Layout<'d, '_> {
         align: Align,
     ) {
         if let Some(marker) = self.marker.take() {
+            self.mixed_line = self.s.vertical && line.has_upright_text();
             self.draw_marker(&marker, line_baseline(top, lh, base));
         }
         self.draw_line(line, x, w, top, lh, base, align);
@@ -90,6 +91,7 @@ impl<'d> Layout<'d, '_> {
         base: f64,
         align: Align,
     ) {
+        self.mixed_line = self.s.vertical && line.has_upright_text();
         let x = self.shift_x(x);
         let baseline = line_baseline(top, lh, base);
         let align = if line.display() {
@@ -111,6 +113,7 @@ impl<'d> Layout<'d, '_> {
         };
         let page = self.page_index();
         if !self.tags.is_artifact()
+            && !self.s.vertical
             && (line.base_dir == Direction::Rtl
                 || line.segs.iter().any(|seg| seg.text.chars().any(is_rtl)))
         {
@@ -458,16 +461,20 @@ impl<'d> Layout<'d, '_> {
                 } else {
                     cursor + (ruby.base_width - ruby.ruby_width) * 0.5
                 };
-                let ruby_y = y + size * 0.84;
-                self.show_text(
-                    mark,
-                    &ruby.base,
-                    style.font(),
-                    size,
-                    style.color,
-                    (base_x, y),
-                    Direction::Ltr,
-                );
+                let ruby_y = y + ruby.rise;
+                if ruby.cell {
+                    self.show_cell(mark, &ruby.base, style, size, (base_x, y));
+                } else {
+                    self.show_text(
+                        mark,
+                        &ruby.base,
+                        style.font(),
+                        size,
+                        style.color,
+                        (base_x, y),
+                        Direction::Ltr,
+                    );
+                }
                 self.show_text(
                     mark,
                     &ruby.annotation,

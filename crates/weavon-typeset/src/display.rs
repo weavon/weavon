@@ -175,11 +175,26 @@ pub struct Path {
     pub paint: PaintOp,
 }
 
+/// The direction of the glyphs of a text on a page with vertical lines.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Turn {
+    /// The baseline follows the inline axis.
+    Inline,
+    /// The glyphs stand upright on the paper.
+    Upright {
+        /// The scale of the glyph widths.
+        width: f64,
+    },
+}
+
 /// The start of a text on its baseline.
 #[derive(Clone, Copy, Debug)]
 pub struct Origin {
-    /// The start of the first glyph.
+    /// The start of the first glyph. For [`FontId::Upright`] it is the top
+    /// center of the glyph cell.
     pub at: Point,
+    /// The direction of the glyphs.
+    pub turn: Turn,
     /// The tangent of the slant of a synthetic italic, or 0.
     pub skew: f64,
     /// The scale along the block axis. 1 keeps the font size.
@@ -335,6 +350,9 @@ pub enum DrawOp {
     },
     /// Draws a text object.
     Text(TextObject),
+    /// Draws a list on its own axes, for example the horizontal header of a
+    /// page with vertical lines.
+    List(DisplayList),
 }
 
 /// The output of a layout.
@@ -377,6 +395,10 @@ impl DisplayList {
             scratch: String::new(),
             text_scale: 1.0,
         }
+    }
+
+    pub(crate) fn canvas(&self) -> &Canvas {
+        &self.canvas
     }
 
     #[cfg(test)]
@@ -423,7 +445,10 @@ impl DisplayList {
     }
 
     pub(crate) fn append(&mut self, mut other: Self) {
-        debug_assert_eq!(self.canvas.mode, other.canvas.mode);
+        if self.canvas.mode != other.canvas.mode {
+            self.push(DrawOp::List(other));
+            return;
+        }
         self.bytes += other.bytes;
         self.ops.append(&mut other.ops);
     }
@@ -460,6 +485,7 @@ mod tests {
             DrawOp::Symbol(_) => 10,
             DrawOp::Image { .. } => 11,
             DrawOp::Text(_) => 12,
+            DrawOp::List(_) => 13,
         }
     }
 
@@ -479,6 +505,7 @@ mod tests {
         };
         let origin = Origin {
             at,
+            turn: Turn::Upright { width: next() },
             skew: next(),
             block_scale: next(),
         };
@@ -540,6 +567,7 @@ mod tests {
                 }),
             }),
             DrawOp::Image { index: 9, rect },
+            DrawOp::List(list_of(TEST_CANVAS, vec![DrawOp::Image { index: 1, rect }])),
             DrawOp::Text(TextObject {
                 color,
                 bold_width: Some(next()),
@@ -613,7 +641,7 @@ mod tests {
             for round in 0..200 {
                 let ops = operations(&mut next);
                 let kinds: std::collections::BTreeSet<usize> = ops.iter().map(kind).collect();
-                assert!(kinds.into_iter().eq(0..13), "an operation has no sample");
+                assert!(kinds.into_iter().eq(0..14), "an operation has no sample");
                 let list = list_of(canvas, ops);
                 assert!(is_exact(&list), "{mode:?} round {round}");
                 all.append(list);
