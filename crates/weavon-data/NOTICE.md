@@ -10,6 +10,7 @@ material, its source and its licence. The full licence texts follow.
 | The font subsets `data/fonts/arimo-regular.ttf` and `data/fonts/arimo-bold.ttf` | Croscore Arimo, version 1.23, Google Fonts `google/fonts@5e49edbd1875f214e0decae1e24b200066780fa8`, `apache/arimo` | Apache-2.0 |
 | The font subset `data/fonts/cousine-regular.ttf` | Croscore Cousine, version 1.21, Google Fonts `google/fonts@cd5d13b13143e7bced4f6b358a6f910b585d33bb`, `apache/cousine` | Apache-2.0 |
 | The sRGB profile `data/srgb_v2.icc` | Weavon, `tools/icc_gen.py` | MIT |
+| The sample scripts `data/init.lua` and `data/creole.lua` | Weavon | MIT |
 
 ## Document labels and language aliases
 
