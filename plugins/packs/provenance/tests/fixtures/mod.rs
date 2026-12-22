@@ -14,6 +14,8 @@ use provenance::audit::{Entry, Event, to_ndjson};
 use provenance::c2pa::{Action, DataHash, Exclusion, ManifestBuilder, Signer, SigningAlgorithm};
 use provenance::digest::Algorithm;
 
+use credential::sized;
+
 pub(crate) const DAT: &[u8] = include_bytes!("production.dat");
 pub(crate) const DAT_1252: &[u8] = include_bytes!("windows-1252.dat");
 pub(crate) const OPT: &[u8] = include_bytes!("production.opt");
@@ -156,6 +158,69 @@ pub(crate) fn riff(store: &[u8]) -> (Vec<u8>, Exclusion) {
     insert(&file, 12, &chunk)
 }
 
+pub(crate) fn provenance_box(purpose: &str, store: &[u8]) -> Vec<u8> {
+    const TYPE: [u8; 16] = [
+        0xD8, 0xFE, 0xC3, 0xD6, 0x1B, 0x0E, 0x48, 0x3C, 0x92, 0x97, 0x58, 0x28, 0x87, 0x7E, 0xC4,
+        0x81,
+    ];
+    let content = [&TYPE[..], &[0; 4], purpose.as_bytes(), &[0; 9], store];
+    sized(b"uuid", &content.concat())
+}
+
+pub(crate) fn file_type() -> Vec<u8> {
+    sized(b"ftyp", b"isom\0\0\0\0isom")
+}
+
+pub(crate) fn image_data() -> Vec<u8> {
+    sized(b"mdat", b"image")
+}
+
+pub(crate) fn media(store: &[u8]) -> (Vec<u8>, Exclusion) {
+    let place = provenance_box("manifest", store);
+    let head = place.len() - store.len();
+    let start = [&file_type(), &place[..head]].concat();
+    let file = [start.as_slice(), &image_data()].concat();
+    insert(&file, start.len(), store)
+}
+
+/// A TIFF file with the byte order `order`. Each directory has one tag, which
+/// is a list of its identifier, type, length, and value, and the offset of the
+/// next directory.
+pub(crate) fn tiff_directories(order: &[u8; 2], directories: &[[usize; 5]]) -> Vec<u8> {
+    let short = |number: usize| match order {
+        b"II" => (number as u16).to_le_bytes(),
+        _ => (number as u16).to_be_bytes(),
+    };
+    let long = |number: usize| match order {
+        b"II" => (number as u32).to_le_bytes(),
+        _ => (number as u32).to_be_bytes(),
+    };
+    let mut file = [&order[..], &short(42), &long(8)].concat();
+    for [tag, kind, len, value, next] in directories {
+        for number in [1, *tag, *kind] {
+            file.extend(short(number));
+        }
+        for number in [*len, *value, *next] {
+            file.extend(long(number));
+        }
+    }
+    file
+}
+
+/// A TIFF file with its image in the first directory and its store in the last
+/// one.
+pub(crate) fn tiff_in(order: &[u8; 2], store: &[u8]) -> (Vec<u8>, Exclusion) {
+    let start = 44;
+    let image = [273, 4, 1, start + store.len(), 26];
+    let last = [0xCD41, 7, store.len(), start, 0];
+    let file = [tiff_directories(order, &[image, last]), image_data()].concat();
+    insert(&file, start, store)
+}
+
+pub(crate) fn tiff(store: &[u8]) -> (Vec<u8>, Exclusion) {
+    tiff_in(b"II", store)
+}
+
 pub(crate) fn revised_files() -> Vec<(&'static str, Vec<u8>)> {
     let last_chunk = PNG.len() - 12;
     let image = JPEG.len() - 2;
@@ -261,9 +326,13 @@ pub(crate) fn complete_files() -> Vec<(&'static str, Vec<u8>)> {
         ("signed.png", with_store(&signer(), png)),
         ("signed.pdf", with_store(&signer(), pdf)),
         ("signed.webp", with_store(&signer(), riff)),
+        ("signed.mp4", with_store(&signer(), media)),
+        ("signed.tif", with_store(&signer(), tiff)),
         ("open-ended.png", open_ended(with_store(&signer(), png))),
         ("open-ended.pdf", open_ended(with_store(&signer(), pdf))),
         ("open-ended.webp", open_ended(with_store(&signer(), riff))),
+        ("open-ended.mp4", open_ended(with_store(&signer(), media))),
+        ("open-ended.tif", open_ended(with_store(&signer(), tiff))),
         ("photo.pdf", pdf_with_photo()),
     ];
     files.extend(revised_files());

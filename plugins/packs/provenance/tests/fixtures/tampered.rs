@@ -1,12 +1,18 @@
 //! Files with a changed or wrong part, and the finding that each one must have.
 
 use provenance::bagit::{BagBuilder, Payload};
-use provenance::c2pa::cbor::Value;
+use provenance::c2pa::Exclusion;
+use provenance::c2pa::cbor::{self, Value};
 use provenance::digest::Algorithm;
 
 use super::archive::{FILE, FOLDER, PAX, gzip, pax, tar, tar_entry, with_unix_mode, zip};
-use super::credential::{Draft, actions, data_hash, embedded, range, store};
-use super::{LABEL, LATER_LABEL, covered, jpeg, pdf, png, signer, with_store};
+use super::credential::{
+    Draft, actions, change_box, data_hash, embedded, range, sized, store, superbox,
+};
+use super::{
+    LABEL, LATER_LABEL, covered, image_data, jpeg, media, open_ended, pdf, png, signer, tiff,
+    with_store,
+};
 
 pub(crate) const FORGED: &str = "c2pa.forgery";
 const ACTIONS: &str = "c2pa.actions.v2";
@@ -23,6 +29,8 @@ pub(crate) fn cases() -> Vec<Tampered> {
     cases.extend(bag_paths());
     cases.extend(bag_archives());
     cases.extend(credentials());
+    cases.extend(containers());
+    cases.extend(hidden_data());
     cases.extend(removals());
     cases
 }
@@ -407,6 +415,129 @@ fn credentials() -> Vec<Tampered> {
             name: "two manifests with the same label",
             file: image(|hash| vec![draft(hash.clone()), draft(hash)]),
             finding: "Error | urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20 | The store has more than one manifest with this label.",
+        },
+    ]
+}
+
+type Embed = fn(&[u8]) -> (Vec<u8>, Exclusion);
+
+/// Files with a store that has no length and image data after the store.
+fn containers() -> Vec<Tampered> {
+    let rest = |embed: Embed| {
+        let file = with_store(&signer(), |store| {
+            let (file, place) = embed(store);
+            let len = file.len() as u64 - place.start;
+            (file, Exclusion { len, ..place })
+        });
+        let mut file = open_ended(file);
+        let last = file.len() - 1;
+        file[last] ^= 1;
+        file
+    };
+    let inner = |embed: Embed| {
+        open_ended(with_store(&signer(), |store| {
+            embed(&[store, &image_data()].concat())
+        }))
+    };
+    vec![
+        Tampered {
+            name: "a digest that does not cover the data of a video",
+            file: rest(media),
+            finding: "Error | c2pa.hash.data | The digest does not cover 13 bytes that are not the manifest store.",
+        },
+        Tampered {
+            name: "a digest that does not cover the data of a TIFF image",
+            file: rest(tiff),
+            finding: "Error | c2pa.hash.data | The digest does not cover 13 bytes that are not the manifest store.",
+        },
+        Tampered {
+            name: "the data of a video in the box of the store",
+            file: inner(media),
+            finding: "Error | c2pa | C2PA does not permit the content mdat in this box.",
+        },
+        Tampered {
+            name: "the data of a TIFF image in the tag of the store",
+            file: inner(tiff),
+            finding: "Error | c2pa | C2PA does not permit the content mdat in this box.",
+        },
+        Tampered {
+            name: "image data in the PDF object of the store",
+            file: inner(pdf),
+            finding: "Error | c2pa | C2PA does not permit the content mdat in this box.",
+        },
+    ]
+}
+
+/// Images with data in a part of the store that no digest covers.
+fn hidden_data() -> Vec<Tampered> {
+    let changed = |label: &str, change: &dyn Fn(&[u8]) -> Vec<u8>| {
+        with_store(&signer(), |store| png(&change_box(store, label, change)))
+    };
+    let with =
+        |label: &str, more: Vec<u8>| changed(label, &|content| [content, more.as_slice()].concat());
+    let described = |content: &[u8]| {
+        let (description, rest) = content.split_at(content[3].into());
+        let description = [&description[8..], &[b'x'; 100]].concat();
+        [sized(b"jumd", &description), rest.to_vec()].concat()
+    };
+    let signed = |part: usize, value: Value| {
+        changed("c2pa.signature", &|content| {
+            let (description, data) = content.split_at(content[3].into());
+            let Ok(Value::Tag(tag, message)) = cbor::parse(&data[8..]) else {
+                return Vec::new();
+            };
+            let mut parts = message.items().to_vec();
+            parts[part] = value.clone();
+            let message = Value::Tag(tag, Box::new(Value::Array(parts)));
+            [description, &sized(b"cbor", &message.to_bytes())].concat()
+        })
+    };
+    let other = superbox(b"test", "org.example.box", &image_data());
+    vec![
+        Tampered {
+            name: "image data in a manifest",
+            file: with(LABEL, image_data()),
+            finding: "Error | urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20 | C2PA does not permit the content mdat in this box.",
+        },
+        Tampered {
+            name: "image data in the list of assertions",
+            file: with("c2pa.assertions", image_data()),
+            finding: "Error | c2pa.assertions | C2PA does not permit the content mdat in this box.",
+        },
+        Tampered {
+            name: "image data in the box of the claim",
+            file: with("c2pa.claim.v2", image_data()),
+            finding: "Error | c2pa.claim.v2 | C2PA does not permit the content mdat in this box.",
+        },
+        Tampered {
+            name: "a second message in the box of the signature",
+            file: with("c2pa.signature", sized(b"cbor", b"more")),
+            finding: "Error | c2pa.signature | C2PA does not permit the content cbor in this box.",
+        },
+        Tampered {
+            name: "data after the label of the store",
+            file: changed("c2pa", &described),
+            finding: "Error | c2pa | C2PA does not permit the content jumd in this box.",
+        },
+        Tampered {
+            name: "data in the padding of the signature",
+            file: signed(1, Value::map([("pad", Value::Bytes(b"more".to_vec()))])),
+            finding: "Error | urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20 | C2PA does not permit the data in the padding of the signature.",
+        },
+        Tampered {
+            name: "data in the place of the claim in the signature",
+            file: signed(2, Value::Bytes(b"more".to_vec())),
+            finding: "Error | urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20 | C2PA does not permit the data in the padding of the signature.",
+        },
+        Tampered {
+            name: "a box of an unknown type in the store",
+            file: with("c2pa", other.clone()),
+            finding: "Not checked | org.example.box | The plugin does not check this box.",
+        },
+        Tampered {
+            name: "a box of an unknown type in a manifest",
+            file: with(LABEL, other),
+            finding: "Not checked | org.example.box | The plugin does not check this box.",
         },
     ]
 }

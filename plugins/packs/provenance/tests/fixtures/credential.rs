@@ -20,6 +20,35 @@ pub(crate) fn sized(name: &[u8; 4], bytes: &[u8]) -> Vec<u8> {
     [&len.to_be_bytes()[..], name, bytes].concat()
 }
 
+/// Changes the content of the superbox with the label `label`. The content
+/// starts with the description of the superbox. The function ends at data that
+/// is not a box, because [`embedded`] starts with such data.
+pub(crate) fn change_box(
+    mut boxes: &[u8],
+    label: &str,
+    change: &dyn Fn(&[u8]) -> Vec<u8>,
+) -> Vec<u8> {
+    let mut changed = Vec::new();
+    while let Some((len, _)) = boxes.split_first_chunk() {
+        if *len == [0; 4] {
+            return boxes.to_vec();
+        }
+        let (first, rest) = boxes.split_at(u32::from_be_bytes(*len) as usize);
+        boxes = rest;
+        if &first[4..8] != b"jumb" {
+            changed.extend(first);
+            continue;
+        }
+        let mut content = change_box(&first[8..], label, change);
+        let label_at = 8 + 16 + 1;
+        if content[label_at..].starts_with(&[label.as_bytes(), &[0]].concat()) {
+            content = change(&content);
+        }
+        changed.extend(sized(b"jumb", &content));
+    }
+    changed
+}
+
 pub(crate) fn actions(name: &str) -> Value {
     let action = Value::map([("action", name.into())]);
     Value::map([("actions", Value::Array(vec![action]))])

@@ -2,9 +2,12 @@ use provenance::digest::Algorithm;
 use weavon_plugin_sdk::Failure;
 
 use super::archive::{FILE, GLOBAL_PAX, PAX, gzip, pax, tar, tar_entry, zip};
-use super::credential::superbox;
+use super::credential::{sized, superbox};
 use super::tampered::{bag_files, bag_tar, borrowed};
-use super::{BAG_TAR, DAT, JPEG, METS, PNG, complete_files, jpeg, sidecar};
+use super::{
+    BAG_TAR, DAT, JPEG, METS, PDF, PNG, complete_files, file_type, image_data, jpeg, media,
+    provenance_box, sidecar, tiff, tiff_directories,
+};
 
 const SUCCESS: i32 = 0;
 const UNKNOWN: i32 = Failure::UnknownFormat.status();
@@ -181,6 +184,17 @@ fn credential_cases() -> Vec<Case> {
     // The packet number of the second segment.
     let second = range.start as usize + 2 + 18 + 400 + 8;
     image[second + 3] = 9;
+    let mut covering = store.clone();
+    let len = (store.len() + image_data().len()) as u32;
+    covering[..4].copy_from_slice(&len.to_be_bytes());
+    let video = |boxes: &[u8]| [file_type(), boxes.to_vec()].concat();
+    let again = tiff_directories(b"MM", &[[273, 4, 1, 8, 8]]);
+    let tag = &again[10..22];
+    let many_tags = [&again[..8], &[0xFF; 2], &tag.repeat(0xFFFF), &again[22..]].concat();
+    let (two_tags, _) = tiff(&store);
+    let tag = &two_tags[28..40];
+    let two_tags = [&two_tags[..26], &[2, 0], tag, tag, &two_tags[40..]].concat();
+    let store_type = &superbox(b"c2pa", "", b"")[16..32];
     let zeros = |len| superbox(b"c2pa", "c2pa", &vec![0; len]);
     let segment = [0xFF, 0xE1, 0, 2];
     let chunk = b"\0\0\0\0teXt\0\0\0\0";
@@ -260,6 +274,58 @@ fn credential_cases() -> Vec<Case> {
             "a manifest with two lists of assertions",
             two_lists,
             MALFORMED,
+        ),
+        ("a claim with two values", claim(&[1, 1]), MALFORMED),
+        (
+            "a video with a store longer than its box",
+            media(&covering).0,
+            MALFORMED,
+        ),
+        (
+            "a TIFF image with a store longer than its tag",
+            tiff(&covering).0,
+            MALFORMED,
+        ),
+        (
+            "a video with a box shorter than its header",
+            video(b"\0\0\0\x04mdat"),
+            MALFORMED,
+        ),
+        (
+            "a video with a box longer than 64 bits",
+            video(&[b"\0\0\0\x01mdat", &[0xFF; 8][..]].concat()),
+            MALFORMED,
+        ),
+        (
+            "a video with too many boxes",
+            video(&sized(b"free", b"").repeat(1 << 16)),
+            LIMIT,
+        ),
+        (
+            "a TIFF image that ends in its directory",
+            again[..17].to_vec(),
+            MALFORMED,
+        ),
+        (
+            "a TIFF image with a directory that is its own next directory",
+            again,
+            LIMIT,
+        ),
+        ("a TIFF image with too many tags", many_tags, LIMIT),
+        (
+            "a TIFF image with two tags of a store in one directory",
+            two_tags,
+            MALFORMED,
+        ),
+        (
+            "a video with only the box of its update manifests",
+            video(&provenance_box("update", &store)),
+            MALFORMED,
+        ),
+        (
+            "a PDF file with the type of a store in too many places",
+            [PDF, &store_type.repeat(100_000)].concat(),
+            LIMIT,
         ),
     ]
 }

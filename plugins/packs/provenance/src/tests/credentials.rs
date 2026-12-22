@@ -1,9 +1,11 @@
 use weavon_plugin_sdk::Failure;
 
+use super::fixtures::credential::sized;
 use super::fixtures::tampered::{self, removal};
 use super::fixtures::{
-    JPEG, LABEL, LATER_LABEL, PNG, builder, images_with_more_data, jpeg, open_ended, pdf,
-    pdf_with_photo, png, revised_files, riff, sidecar, signed_jpeg, signer, with_store,
+    JPEG, LABEL, LATER_LABEL, PNG, builder, file_type, images_with_more_data, jpeg, media,
+    open_ended, pdf, pdf_with_photo, png, provenance_box, revised_files, riff, sidecar,
+    signed_jpeg, signer, tiff, tiff_in, with_store,
 };
 use super::{convert, fact, findings};
 use crate::c2pa::cbor::{self, Value};
@@ -62,6 +64,9 @@ fn store_in_each_file_type_matches_its_file() {
         ("PNG", with_store(&signer(), png)),
         ("PDF", with_store(&signer(), pdf)),
         ("RIFF", with_store(&signer(), riff)),
+        ("TIFF", with_store(&signer(), |store| tiff_in(b"II", store))),
+        ("TIFF", with_store(&signer(), |store| tiff_in(b"MM", store))),
+        ("ISO base media", with_store(&signer(), media)),
     ];
     for (name, file) in files {
         let outline = convert(&file);
@@ -148,6 +153,30 @@ fn file_with_no_store_is_not_an_error() {
         let text = format!("para: The plugin found no Content Credentials in this {name} file.");
         assert!(convert(file).ends_with(&text));
     }
+}
+
+#[test]
+fn store_in_the_data_of_an_image_is_not_the_store_of_the_file() {
+    let video = [file_type(), sized(b"mdat", &sidecar())].concat();
+    let image = [b"II\x2A\0\0\0\0\0", sidecar().as_slice()].concat();
+    for (name, file) in [("ISO base media", video), ("TIFF", image)] {
+        let text = format!("para: The plugin found no Content Credentials in this {name} file.");
+        assert!(convert(&file).ends_with(&text), "{name}");
+    }
+}
+
+#[test]
+fn update_manifests_of_a_video_are_not_checked() {
+    let file = with_store(&signer(), |store| {
+        let (file, place) = media(store);
+        let file = replace(&file, b"manifest\0", b"original\0");
+        ([file, provenance_box("update", &sidecar())].concat(), place)
+    });
+    let text = "Not checked | Manifest store | The plugin does not read the second store, which has the update manifests.";
+    assert_eq!(
+        findings(&convert(&file)),
+        format!("{}\n{text}", signature_only())
+    );
 }
 
 #[test]
@@ -275,7 +304,7 @@ fn exclusion_after_the_end_of_the_file_does_not_match() {
 
 #[test]
 fn box_with_no_length_continues_to_the_end_of_its_place() {
-    for embed in [png, riff, pdf] {
+    for embed in [png, riff, pdf, tiff, media] {
         let file = with_store(&signer(), embed);
         assert_eq!(convert(&open_ended(file.clone())), convert(&file));
     }
