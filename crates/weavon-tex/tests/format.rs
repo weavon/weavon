@@ -240,14 +240,20 @@ fn a_value_that_no_run_saves_is_an_error() {
 }
 
 /// The test takes the record of `\nullfont` away. It does not know the length.
+/// The name that `\the` gives for the font then has no meaning.
 #[test]
 fn a_format_without_a_font_is_an_error() {
     const RECORD: &[u8] = b"\x01\0\0\0\x08\0\0\0nullfont";
-    let format = saved(r"\let\nullfont\relax \dump").expect("the run is complete");
-    let count = format
-        .windows(RECORD.len())
-        .position(|bytes| bytes == RECORD)
-        .expect("the format has one font");
+    const MEANING: &[u8] = b"\0\x07\0\0\0\0";
+    let mut format = saved(r"\let\nullfont\relax \dump").expect("the run is complete");
+    let only_place = |part: &[u8]| {
+        let mut places = (0..format.len()).filter(|place| format[*place..].starts_with(part));
+        let place = places.next().expect("the format has the bytes");
+        assert_eq!(places.next(), None);
+        place
+    };
+    let (count, meaning) = (only_place(RECORD), only_place(MEANING));
+    format.splice(meaning..meaning + MEANING.len(), [0, 0]);
     for end in count + RECORD.len()..count + 200 {
         let file = [&format[..count + 4], &format[end..]].concat();
         let loaded = text_after_change(file, count, &[0]);
