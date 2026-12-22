@@ -371,6 +371,40 @@ fn empty_mathml_formulas_match_the_oracle() {
 }
 
 #[test]
+fn the_selection_of_an_action_matches_the_oracle() {
+    for (selection, child) in [
+        ("0x2", Some("b")),
+        ("-18446744073709551614", Some("b")),
+        ("(2)", Some("b")),
+        ("-(2)", Some("a")),
+        ("-9223372036854775808", None),
+    ] {
+        let math = format!(
+            r#"<math xmlns="http://www.w3.org/1998/Math/MathML"><maction selection="{selection}"><mi>a</mi><mi>b</mi></maction></math>"#
+        );
+        for (format, input, unread) in [
+            (
+                "docbook",
+                format!("<para>x<inlineequation>{math}</inlineequation></para>"),
+                None,
+            ),
+            (
+                "jats",
+                format!("<p>x<inline-formula>{math}</inline-formula></p>"),
+                Some(""),
+            ),
+        ] {
+            let doc = read(format, &input, &mut Context::pure()).unwrap();
+            let mut inlines = vec![Inline::Str("x".into())];
+            inlines.extend(
+                (child.or(unread)).map(|tex| Inline::Math(MathType::InlineMath, tex.into())),
+            );
+            assert_eq!(doc.blocks, [Block::Para(inlines)], "{format} {selection}");
+        }
+    }
+}
+
+#[test]
 fn a_fence_in_a_script_or_an_index_does_not_stretch_as_in_the_oracle() {
     for (content, tex) in [
         ("<msup><mi>x</mi><mfenced/></msup>", "x^{()}"),

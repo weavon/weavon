@@ -949,6 +949,96 @@ mod tests {
         assert_eq!(mathml_str_to_tex("<math><mi></math>", &limits, false), None);
     }
 
+    /// Each expected child is from a run of the oracle.
+    #[test]
+    fn the_selection_of_an_action_is_a_number_of_64_bits() {
+        let limits = XmlLimits::default();
+        for (child, selections) in [
+            (
+                Some("a"),
+                &[
+                    "",
+                    "0",
+                    "1",
+                    "-1",
+                    "-2",
+                    "+2",
+                    "2.0",
+                    "2e0",
+                    "2_0",
+                    "2 3",
+                    "0x",
+                    "0x2g",
+                    "0o9",
+                    "0b10",
+                    "- - 2",
+                    "--18446744073709551614",
+                    "-(18446744073709551614)",
+                    "(2",
+                    "2)",
+                    "(2)(3)",
+                    "()",
+                    "-",
+                    "18446744073709551615",
+                    "\u{ff12}",
+                    "\u{85}2",
+                    "2\u{2028}",
+                    "(\u{2029}2)",
+                ][..],
+            ),
+            (
+                Some("b"),
+                &[
+                    "2",
+                    "002",
+                    " 2\n",
+                    "\u{a0}2",
+                    "\u{3000}2",
+                    "0x2",
+                    "0X02",
+                    "0o2",
+                    "0O2",
+                    "(2)",
+                    "( (0x2) )",
+                    "18446744073709551618",
+                    "0x10000000000000002",
+                    "-18446744073709551614",
+                    "-\n18446744073709551614",
+                    "-0xffffffffFFFFFFFE",
+                    "(-0o1777777777777777777776)",
+                ],
+            ),
+            (Some("c"), &["3", "-18446744073709551613"]),
+            (
+                None,
+                &[
+                    "4",
+                    "0xA",
+                    "0x2e0",
+                    "9223372036854775807",
+                    "9223372036854775808",
+                    "0x8000000000000000",
+                    "-9223372036854775808",
+                    "-9223372036854775809",
+                    "-18446744073709551612",
+                ],
+            ),
+        ] {
+            for selection in selections {
+                let mut action = xml::parse(
+                    "<maction selection=''><mi>a</mi><mi>b</mi><mi>c</mi></maction>",
+                    &limits,
+                    XmlOptions::default(),
+                )
+                .unwrap()
+                .root;
+                action.attrs[0].1 = (*selection).into();
+                let shown = action_child(&action).map(XmlElement::text);
+                assert_eq!(shown.as_deref(), child, "{selection:?}");
+            }
+        }
+    }
+
     #[test]
     fn each_element_is_one_nesting_level() {
         let limits = XmlLimits::default();
