@@ -1087,7 +1087,7 @@ mod tests {
                     pause(turn * 15_013 % 50_000);
                 }
             });
-            for round in 0..2000 {
+            for round in 0..2500 {
                 let bytes = match round % 4 {
                     0 => host.read_file(&path),
                     1 => host.read_file_limited(&path, RACE_BYTES),
@@ -1125,14 +1125,10 @@ mod tests {
         std::fs::write(root.join("race.md"), "i".repeat(RACE_BYTES)).unwrap();
         std::os::unix::fs::symlink("../outside/a.md", root.join("file-link")).unwrap();
         std::os::unix::fs::symlink("../outside", root.join("folder-link")).unwrap();
-        let exchange = |path: &Path, link: &str| {
-            use rustix::fs::{CWD, RenameFlags, renameat_with};
-            renameat_with(CWD, path, CWD, root.join(link), RenameFlags::EXCHANGE).unwrap();
-        };
         let file = root.join("race.md");
-        let swap_file = || exchange(&file, "file-link");
+        let swap_file = || exchange(&file, &root.join("file-link"));
         let folder = root.join("sub");
-        let swap_folder = || exchange(&folder, "folder-link");
+        let swap_folder = || exchange(&folder, &root.join("folder-link"));
         let policy = || CapabilityPolicy::deny_all().allow_read_root(text(&root));
         let mut native = PolicyHost::new(NativeHost, policy());
         let mut scoped = PolicyHost::new(ScopedNativeHost::default(), policy());
@@ -1146,12 +1142,108 @@ mod tests {
             read_during_swaps(&mut scoped, &in_folder, swap_folder),
             read_during_swaps(&mut one_file, &in_folder, swap_folder),
         ];
-        println!("2000 reads each: {results:?}");
+        println!("2500 reads each: {results:?}");
         assert!(results.iter().all(|reads| reads.inside > 0), "{results:?}");
         assert!(
             results.iter().all(|reads| reads.outside == 0),
             "{results:?}"
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn exchange(one: &Path, other: &Path) {
+        use rustix::fs::{CWD, RenameFlags, renameat_with};
+        renameat_with(CWD, one, CWD, other, RenameFlags::EXCHANGE).unwrap();
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn ancestor_of_root_swap_gives_no_file_outside_the_root() {
+        let dir = scratch("ancestor-race");
+        let above = dir.join("above");
+        let root = above.join("parent/root");
+        let outside = dir.join("outside");
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        std::fs::create_dir_all(outside.join("parent/root/sub")).unwrap();
+        std::fs::write(root.join("sub/a.md"), "i".repeat(RACE_BYTES)).unwrap();
+        std::fs::write(outside.join("parent/root/sub/a.md"), "o".repeat(RACE_BYTES)).unwrap();
+        let link = dir.join("link");
+        std::os::unix::fs::symlink("outside", &link).unwrap();
+        let swap_link = || exchange(&above, &link);
+        let swap_folder = || exchange(&above, &outside);
+        let file = root.join("sub/a.md");
+        let policy = || CapabilityPolicy::deny_all().allow_read_root(text(&root));
+        let mut native = PolicyHost::new(NativeHost, policy());
+        let mut scoped = PolicyHost::new(ScopedNativeHost::default(), policy());
+        let one_file = CapabilityPolicy::deny_all().allow_read_file(text(&file));
+        let mut one_file = PolicyHost::new(NativeHost, one_file);
+        let results = [
+            read_during_swaps(&mut native, &file, swap_link),
+            read_during_swaps(&mut native, &file, swap_folder),
+            read_during_swaps(&mut scoped, &file, swap_link),
+            read_during_swaps(&mut scoped, &file, swap_folder),
+            read_during_swaps(&mut one_file, &file, swap_link),
+            read_during_swaps(&mut one_file, &file, swap_folder),
+        ];
+        println!("2500 reads each: {results:?}");
+        assert!(results.iter().all(|reads| reads.inside > 0), "{results:?}");
+        assert!(
+            results.iter().all(|reads| reads.outside == 0),
+            "{results:?}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn a_read_refuses_a_folder_that_took_the_place_of_a_permitted_folder() {
+        let dir = scratch("replaced");
+        for (folder, bytes) in [("above", "inside"), ("other", "outside")] {
+            std::fs::create_dir_all(dir.join(folder).join("root")).unwrap();
+            std::fs::write(dir.join(folder).join("root/a.md"), bytes).unwrap();
+        }
+        let root = dir.join("above/root");
+        let file = text(&root.join("a.md"));
+        let policies = [
+            CapabilityPolicy::deny_all().allow_read_root(text(&root)),
+            CapabilityPolicy::deny_all().allow_read_file(file.as_str()),
+        ];
+        for policy in policies {
+            let mut host = PolicyHost::new(NativeHost, policy);
+            for (one, other) in [("above", "other"), ("above/root", "other/root")] {
+                let swap = || exchange(&dir.join(one), &dir.join(other));
+                assert_eq!(host.read_file(&file).unwrap(), b"inside");
+                swap();
+                let read = host.read_file(&file);
+                swap();
+                assert_eq!(
+                    read.map_err(|error| error.kind()),
+                    Err(io::ErrorKind::PermissionDenied)
+                );
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_root_can_be_a_file_or_a_folder_that_a_program_makes_later() {
+        let dir = scratch("later");
+        let file = dir.join("a.md");
+        std::fs::write(&file, "a").unwrap();
+        let policy = CapabilityPolicy::deny_all()
+            .allow_read_root(text(&file))
+            .allow_read_root(text(&dir.join("new/root")))
+            .allow_read_file(text(&dir.join("one/b.md")));
+        let mut host = PolicyHost::new(NativeHost, policy);
+        assert_eq!(host.read_file(&text(&file)).unwrap(), b"a");
+        for (folder, name) in [("new/root/sub", "c.md"), ("one", "b.md")] {
+            let folder = dir.join(folder);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join(name), name).unwrap();
+            let read = host.read_file(&text(&folder.join(name)));
+            assert_eq!(read.unwrap(), name.as_bytes());
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
