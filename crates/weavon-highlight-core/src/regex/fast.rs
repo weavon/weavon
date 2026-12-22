@@ -17,7 +17,7 @@
 //! result never differs from it.
 
 use super::characters::CharPred;
-use super::{Direction, Regex};
+use super::{Direction, Limit, Regex};
 
 mod backtrack;
 mod direct;
@@ -84,6 +84,44 @@ impl Pred {
             Ok(b) if b < 128 => self.ascii >> b & 1 == 1,
             _ => self.other.as_ref().is_none_or(|p| p.matches(c)),
         }
+    }
+
+    /// The end of the characters from `pos` on that match, one step for each.
+    #[inline(always)]
+    fn run_end(
+        &self,
+        input: &str,
+        mut pos: usize,
+        steps: &mut usize,
+        limit: &mut Limit,
+    ) -> Result<usize, BailReason> {
+        let bytes = input.as_bytes();
+        let mut left = limit.steps_to_check(*steps);
+        let mut count = 0;
+        while let Some(&b) = bytes.get(pos) {
+            let after = if b < 128 {
+                if self.ascii >> b & 1 == 0 {
+                    break;
+                }
+                pos + 1
+            } else {
+                match input.get(pos..).and_then(|s| s.chars().next()) {
+                    Some(c) if self.matches(c) => pos + c.len_utf8(),
+                    _ => break,
+                }
+            };
+            if left == count {
+                *steps += count;
+                if limit.is_over(*steps + 1) {
+                    return Err(BailReason::Budget);
+                }
+                (left, count) = (limit.steps_to_check(*steps), 0);
+            }
+            count += 1;
+            pos = after;
+        }
+        *steps += count;
+        Ok(pos)
     }
 }
 
@@ -155,9 +193,9 @@ impl Fast {
     pub fn run_direct_no_captures(
         &self,
         input: &str,
-        max_steps: usize,
+        limit: Limit,
     ) -> Option<Result<(Option<usize>, usize), Bail>> {
-        self.direct.as_ref().map(|d| d.run(input, max_steps))
+        self.direct.as_ref().map(|d| d.run(input, limit))
     }
 
     /// Matches at byte 0 of `input` when `self.captures` is false, avoiding
@@ -166,17 +204,17 @@ impl Fast {
     pub fn run_no_captures(
         &self,
         input: &str,
-        max_steps: usize,
+        limit: Limit,
     ) -> Result<(Option<usize>, usize), Bail> {
         if let Some(direct) = &self.direct {
-            return direct.run(input, max_steps);
+            return direct.run(input, limit);
         }
         let mut run = Run {
             input,
             slots: [None; GROUPS],
             tries: 0,
             steps: 0,
-            max_steps,
+            limit,
             depth: 0,
         };
         match run.node(&self.root, 0, &Cont::Done) {
@@ -189,26 +227,25 @@ impl Fast {
     }
 
     /// Matches at byte 0 of `input`: the length of the match, with the
-    /// captures in `slots`, and the work in steps. `max_steps` bounds the
-    /// work.
+    /// captures in `slots`, and the work in steps. `limit` bounds the work.
     pub fn run(
         &self,
         input: &str,
         slots: &mut Slots,
-        max_steps: usize,
+        limit: Limit,
     ) -> Result<(Option<usize>, usize), Bail> {
         if let Some(direct) = &self.direct {
-            return direct.run(input, max_steps);
+            return direct.run(input, limit);
         }
         if let Some(dc) = &self.direct_capture {
-            return dc.run(input, slots, max_steps);
+            return dc.run(input, slots, limit.max_steps);
         }
         let mut run = Run {
             input,
             slots: [None; GROUPS],
             tries: 0,
             steps: 0,
-            max_steps,
+            limit,
             depth: 0,
         };
         match run.node(&self.root, 0, &Cont::Done) {

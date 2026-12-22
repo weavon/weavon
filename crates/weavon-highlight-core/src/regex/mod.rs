@@ -219,71 +219,36 @@ impl Compiled {
         fallback: MatchBudgetedFn,
     ) -> (FastMatch, usize) {
         let mut fast_steps = 0;
-        let compiled_key = std::ptr::from_ref(self) as usize;
+        let fast_key = std::ptr::from_ref(&self.fast) as usize;
         if let Some(fast) = &self.fast
-            && !(self.probe && !memory.slow.is_empty() && memory.slow.contains(&compiled_key))
+            && (memory.slow.is_empty() || !memory.slow.contains(&fast_key))
         {
-            if !fast.has_captures() {
-                match fast.run_no_captures(input, max_steps) {
-                    Ok((found, steps)) => {
-                        let m = match found {
-                            Some(len) => FastMatch::NoCaptures(len),
-                            None => FastMatch::None,
-                        };
-                        return (m, steps);
-                    }
-                    Err(bail) => {
-                        fast_steps = bail.steps;
-                        if bail.budget_exhausted || fast_steps >= max_steps {
-                            return (FastMatch::None, fast_steps.min(max_steps));
-                        }
-                        if self.probe {
-                            memory.slow.insert(compiled_key);
-                        }
-                    }
-                }
-            } else {
+            let limit = Limit::new(max_steps, memory.deadline);
+            let result = if fast.has_captures() {
                 let mut slots = [None; fast::GROUPS];
-                match fast.run(input, &mut slots, max_steps) {
-                    Ok((Some(len), steps)) => {
-                        let mut first: Option<(u8, (usize, usize))> = None;
-                        let mut count = 0usize;
-                        for (g, slot) in slots.iter().enumerate() {
-                            if let Some(pair) = *slot {
-                                count += 1;
-                                if count == 1 {
-                                    first = Some((g as u8, pair));
-                                }
-                            }
-                        }
-                        let m = match (count, first) {
-                            (0, _) => FastMatch::NoCaptures(len),
-                            (1, Some((group, (off, cap_len)))) => FastMatch::SingleCapture {
-                                len,
-                                group,
-                                off,
-                                cap_len,
-                            },
-                            _ => FastMatch::Many(RegexMatch {
-                                len,
-                                captures: (0..)
-                                    .zip(slots)
-                                    .filter_map(|(group, slot)| Some((group, slot?)))
-                                    .collect(),
-                            }),
-                        };
-                        return (m, steps);
+                fast.run(input, &mut slots, limit).map(|(len, steps)| {
+                    (
+                        len.map_or(FastMatch::None, |len| FastMatch::new(len, &slots)),
+                        steps,
+                    )
+                })
+            } else {
+                fast.run_no_captures(input, limit)
+                    .map(|(len, steps)| (len.map_or(FastMatch::None, FastMatch::NoCaptures), steps))
+            };
+            match result {
+                Ok((found, steps)) => {
+                    if steps > MAX_WASTED_STEPS.max(MAX_WASTED_STEPS / 64 * found.len()) {
+                        memory.slow.insert(fast_key);
                     }
-                    Ok((None, steps)) => return (FastMatch::None, steps),
-                    Err(bail) => {
-                        fast_steps = bail.steps;
-                        if bail.budget_exhausted || fast_steps >= max_steps {
-                            return (FastMatch::None, fast_steps.min(max_steps));
-                        }
-                        if self.probe {
-                            memory.slow.insert(compiled_key);
-                        }
+                    return (found, steps);
+                }
+                Err(bail) => {
+                    fast_steps = bail.steps;
+                    if bail.budget_exhausted || fast_steps >= max_steps {
+                        return (FastMatch::None, fast_steps.min(max_steps));
                     }
+                    memory.slow.insert(fast_key);
                 }
             }
         }
@@ -341,6 +306,35 @@ pub enum FastMatch {
 }
 
 impl FastMatch {
+    fn new(len: usize, slots: &fast::Slots) -> Self {
+        let mut captures = (0..).zip(slots).filter_map(|(g, slot)| Some((g, (*slot)?)));
+        match (captures.next(), captures.next()) {
+            (None, _) => Self::NoCaptures(len),
+            (Some((group, (off, cap_len))), None) => Self::SingleCapture {
+                len,
+                group,
+                off,
+                cap_len,
+            },
+            (Some(first), Some(second)) => Self::Many(RegexMatch {
+                len,
+                captures: [first, second]
+                    .into_iter()
+                    .chain(captures)
+                    .map(|(group, slot)| (usize::from(group), slot))
+                    .collect(),
+            }),
+        }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Self::None => 0,
+            Self::NoCaptures(len) | Self::SingleCapture { len, .. } => *len,
+            Self::Many(found) => found.len,
+        }
+    }
+
     pub fn from_option(m: Option<RegexMatch>) -> Self {
         match m {
             None => Self::None,
@@ -406,6 +400,10 @@ pub struct Search<'a> {
     pub base: usize,
 }
 
+/// The matcher with a memory reads the rest of the line after a call of the
+/// fast matcher that reads much more than it matches.
+const MAX_WASTED_STEPS: usize = 512;
+
 /// The deepest pattern tree that [`first_chars`] looks into.
 pub const MAX_FIRST_DEPTH: usize = 64;
 
@@ -470,10 +468,15 @@ impl Limit {
         steps > self.next_check && self.check(steps)
     }
 
+    #[inline(always)]
+    fn steps_to_check(&self, steps: usize) -> usize {
+        self.next_check.saturating_sub(steps)
+    }
+
     #[cold]
     #[inline(never)]
     fn check(&mut self, steps: usize) -> bool {
-        if steps > self.max_steps || self.deadline.is_some_and(|d| Instant::now() >= d) {
+        if steps > self.max_steps || is_past(self.deadline) {
             return true;
         }
         self.next_check = self.max_steps.min(steps.saturating_add(DEADLINE_STEPS));
@@ -481,31 +484,70 @@ impl Limit {
     }
 }
 
+fn is_past(deadline: Option<Instant>) -> bool {
+    deadline.is_some_and(|deadline| Instant::now() >= deadline)
+}
+
+/// The most sequence boundaries of one pattern that [`Arrivals`] tells apart.
+pub const BOUNDARIES: usize = 8;
+
+/// The states that arrived at each sequence boundary of a pattern.
+pub type Arrivals = [u16; BOUNDARIES];
+
+/// What the matchers learned about the current line.
 #[derive(Debug, Default)]
 pub struct LineMemory {
     pub deadline: Option<Instant>,
     pub probe: HashSet<(usize, usize)>,
     pub slow: HashSet<usize>,
-    pub failed_loops: HashMap<LoopPass, usize>,
+    pub contexts: Vec<Context>,
     pub long_runs: Vec<LongRun>,
+    pub failed_runs: Vec<FailedRun>,
+    pub failed_loops: HashMap<LoopPass, FailedEnds>,
+}
+
+/// The texts of the groups that a back-reference reads.
+pub type Context = Box<[Option<Box<str>>]>;
+
+#[derive(Clone, Copy, Debug)]
+pub struct LongRun {
+    pub repeat_id: usize,
+    pub start: usize,
+    pub end: usize,
+}
+
+/// The rest of the pattern fails after each end of the repetition in
+/// `after..up_to`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FailedRun {
+    pub repeat_id: usize,
+    pub context: usize,
+    pub after: usize,
+    pub up_to: usize,
+    pub arrivals: Arrivals,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct LoopPass {
     pub loop_id: usize,
+    pub context: usize,
     pub end: usize,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct LongRun {
-    pub repeat_id: usize,
-    pub start: usize,
-    pub end: usize,
-    pub fails_after: usize,
-    pub fails_up_to: usize,
+/// The rest of the pattern fails after each of `ends` passes of a loop. The
+/// furthest of them ends at `up_to`.
+#[derive(Clone, Copy, Debug)]
+pub struct FailedEnds {
+    pub ends: usize,
+    pub up_to: usize,
+    pub arrivals: Arrivals,
 }
 
 impl LineMemory {
+    pub fn is_late(&self) -> bool {
+        is_past(self.deadline)
+    }
+
     #[inline]
     pub fn clear(&mut self) {
         if !self.probe.is_empty() {
@@ -517,6 +559,8 @@ impl LineMemory {
         if !self.failed_loops.is_empty() {
             self.failed_loops.clear();
         }
+        self.contexts.clear();
         self.long_runs.clear();
+        self.failed_runs.clear();
     }
 }

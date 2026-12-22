@@ -36,14 +36,18 @@ pub(crate) fn match_budgeted(
     }
     let key = std::ptr::from_ref(re) as usize;
     let mut steps = 0;
-    if (search.ordered || search.probe)
-        && !search.memory.slow.contains(&key)
+    if !search.memory.slow.contains(&key)
         && let Some(program) = ordered::program(groups, re)
     {
-        match program.run(input, search.max_steps, search.memory, search.base) {
-            (Ok(found), steps) => return (found, steps),
-            (Err(ordered::Bail), used) => {
-                steps = used.min(search.max_steps);
+        let (found, used) = program.run(input, search.max_steps, search.memory, search.base);
+        steps = used.min(search.max_steps);
+        match found {
+            Ok(found) => return (found, steps),
+            Err(ordered::Bail::Unsure) => {}
+            Err(ordered::Bail::Stopped) => {
+                if search.memory.is_late() {
+                    return (None, steps);
+                }
                 search.memory.slow.insert(key);
             }
         }
@@ -59,6 +63,25 @@ pub(crate) fn match_budgeted(
         },
     );
     (found, steps + stats.steps)
+}
+
+/// The set search alone, the reference for the other matchers.
+#[cfg(test)]
+pub(crate) fn set_search(
+    groups: &HashMap<usize, Regex>,
+    re: &Regex,
+    input: &str,
+    max_steps: usize,
+) -> (Option<RegexMatch>, usize) {
+    let search = Search {
+        max_steps,
+        ordered: false,
+        probe: false,
+        memory: &mut super::LineMemory::default(),
+        base: 0,
+    };
+    let (found, stats) = run_match_stats(groups, re, input, search);
+    (found, stats.steps)
 }
 
 fn fails_at_first_char(re: &Regex, input: &str) -> bool {

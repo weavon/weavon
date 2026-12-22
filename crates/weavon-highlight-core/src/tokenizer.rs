@@ -443,6 +443,24 @@ struct Snapshot<'l> {
     captures: Captures<'l>,
 }
 
+/// Matches a pattern at the start of a text with at most the given steps.
+#[cfg(any(test, feature = "test-hooks"))]
+pub type SetSearch = fn(
+    &HashMap<usize, regex::Regex>,
+    &regex::Regex,
+    &str,
+    usize,
+) -> (Option<regex::RegexMatch>, usize);
+
+/// Runs the set search alone too for each call of a static pattern, and
+/// counts the calls where the two results differ.
+#[cfg(any(test, feature = "test-hooks"))]
+pub struct EngineCheck {
+    pub set_search: SetSearch,
+    pub calls: usize,
+    pub diffs: usize,
+}
+
 pub struct Tokenizer<'s, 'l> {
     registry: &'s dyn SyntaxLookup,
     hooks: RegexHooks,
@@ -479,10 +497,8 @@ pub struct Tokenizer<'s, 'l> {
     pub regex_steps: usize,
     #[cfg(any(test, feature = "test-hooks"))]
     pub regex_profile: HashMap<&'s str, (usize, usize)>,
-    /// Runs the set search alone too for each call of a static pattern, and
-    /// counts the calls where the two results differ.
     #[cfg(any(test, feature = "test-hooks"))]
-    pub compare_engines: Option<(usize, usize)>,
+    pub compare_engines: Option<EngineCheck>,
     attempts: usize,
     /// For `RangeDetect`: for each end character, the position of a search
     /// and its result in the current line.

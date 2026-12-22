@@ -14,14 +14,17 @@ mod tests;
 #[cfg(test)]
 pub(crate) use weavon_highlight_core::regex::is_word_char;
 pub(crate) use weavon_highlight_core::regex::{
-    CharPred, Compiled, Direction, FirstChars, Limit, LineMemory, LongRun, LoopPass,
-    MAX_FIRST_DEPTH, Regex, RegexHooks, RegexMatch, Search, characters, fast, first_chars,
+    Arrivals, BOUNDARIES, CharPred, Compiled, Direction, FailedEnds, FailedRun, FirstChars, Limit,
+    LineMemory, LongRun, LoopPass, MAX_FIRST_DEPTH, Regex, RegexHooks, RegexMatch, Search,
+    characters, fast, first_chars,
 };
 use weavon_highlight_core::tokenizer::Prefix2;
 
 pub(crate) use compile::compile_expression;
 use compile::{MAX_TREE_DEPTH, MAX_TREE_NODES, children, too_large};
 pub(crate) use match_set::match_budgeted;
+#[cfg(test)]
+pub(crate) use match_set::set_search;
 #[cfg(test)]
 pub(crate) use search::with_probe_check;
 use search::{ordered_search_applies, probe_applies};
@@ -50,16 +53,13 @@ pub(crate) fn compile(
                 .is_none_or(|f| (f.ascii & !mask) != 0 || f.preds.iter().any(fast::may_be_wide))
     });
     let mut groups = capturing_groups(&expression);
-    let fast = fast::Fast::new(&expression);
-    if fast.is_none() {
-        ordered::register(&expression, &mut groups);
-    }
+    ordered::register(&mut groups);
     Ok(Compiled {
         groups,
         first,
         second: second_chars_of_match(&expression),
         must_have,
-        fast,
+        fast: fast::Fast::new(&expression),
         ordered: ordered_search_applies(&expression),
         probe: probe_applies(&expression),
         expression,

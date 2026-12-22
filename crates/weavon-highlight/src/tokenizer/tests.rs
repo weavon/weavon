@@ -554,7 +554,7 @@ fn a_deadline_stops_inside_a_line() {
             1_000_000,
         ),
         (
-            r#"<RegExpr String="(a*)(a*)(a*)\1\2c" attribute="Alert"/>"#,
+            r#"<RegExpr String="(a*)(?1)(?1)c" attribute="Alert"/>"#,
             "a",
             5_000,
         ),

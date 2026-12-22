@@ -419,7 +419,8 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
                         return Ok(LeafAttempt::Failed);
                     }
                     let budget = self.regex_budget;
-                    if let Some(res) = fast.run_direct_no_captures(rest, budget) {
+                    let limit = regex::Limit::new(budget, self.memory.deadline);
+                    if let Some(res) = fast.run_direct_no_captures(rest, limit) {
                         let (found, steps) = match res {
                             Ok(pair) => pair,
                             Err(bail) => (None, bail.steps.min(budget)),

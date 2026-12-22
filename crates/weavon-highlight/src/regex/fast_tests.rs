@@ -5,7 +5,7 @@ use std::time::Instant;
 use weavon_highlight_core::regex::DEADLINE_STEPS;
 
 use super::match_set::SIZE_LIMIT;
-use super::{Compiled, LineMemory, Search, match_budgeted, ordered};
+use super::{Compiled, Limit, LineMemory, match_budgeted, ordered};
 use crate::registry::Registry;
 use crate::syntax::{Matcher, Rule};
 
@@ -16,18 +16,7 @@ type Found = (usize, BTreeMap<usize, (usize, usize)>);
 
 /// The result of the set search alone, with a large budget.
 fn set_search(c: &Compiled, input: &str) -> Option<Found> {
-    let (found, _) = match_budgeted(
-        &c.groups,
-        &c.expression,
-        input,
-        Search {
-            max_steps: 10_000_000,
-            ordered: false,
-            probe: false,
-            memory: &mut LineMemory::default(),
-            base: 0,
-        },
-    );
+    let (found, _) = super::set_search(&c.groups, &c.expression, input, 10_000_000);
     found.map(|m| (m.len, m.captures.into_iter().collect()))
 }
 
@@ -44,7 +33,9 @@ fn quick_search(c: &Compiled, input: &str) -> Result<Option<Option<Found>>, ()> 
 
 fn fast_search(f: &Fast, input: &str) -> Option<Option<Found>> {
     let mut slots = [None; GROUPS];
-    let (found, _) = f.run(input, &mut slots, usize::MAX).ok()?;
+    let (found, _) = f
+        .run(input, &mut slots, Limit::new(usize::MAX, None))
+        .ok()?;
     Some(found.map(|len| {
         let caps = (0..)
             .zip(slots)
@@ -191,6 +182,12 @@ fn ordered_matcher_agrees_at_each_offset_of_a_line() {
         r"(?:(?<=[_ ]|^)(?=[ab]))[ab][ab_]*b?(?=\\|_a )",
         r"(?:^|_)[ab_]*(?:(?<=^a|_b)b|\b_)",
         r"(?<![ab])[ab]*?(?:_|(?<=^a|bb)a\\)",
+        r"(?<=^|[ _])(_{1,2})[ab](?:.*?[ab])??\1(?=\W|$)",
+        r"([ab_]).*?\1\1",
+        r"(a|b|_)(?:a|b_|_)*\1 ",
+        r"(?:(a)|(b)|_)+?(?:\1b|\2_) ?",
+        r"([ab]+)_.*\1",
+        r"(a|_)(?=[ab_]*\1b)(?:b|(_))*\2",
     ];
     let mut texts = vec![String::new()];
     let mut level = vec![String::new()];
@@ -516,7 +513,7 @@ fn greedy_scan_stops_at_step_budget_and_fallback_uses_remaining_budget() {
 
     let mut slots = [None; GROUPS];
     let bail = fast
-        .run(&long_a, &mut slots, budget)
+        .run(&long_a, &mut slots, Limit::new(budget, None))
         .expect_err("small budget should exhaust during greedy scan");
     assert!(bail.budget_exhausted);
     assert_eq!(bail.steps, budget);
@@ -540,7 +537,7 @@ fn greedy_scan_stops_at_step_budget_and_fallback_uses_remaining_budget() {
     let input = "a".repeat(MAX_TRIES + 50);
     let mut slots = [None; GROUPS];
     let limit_bail = alt_fast
-        .run(&input, &mut slots, 100_000)
+        .run(&input, &mut slots, Limit::new(100_000, None))
         .expect_err("should hit MAX_TRIES and bail to fallback");
     assert!(!limit_bail.budget_exhausted);
     assert!(limit_bail.steps > MAX_TRIES);

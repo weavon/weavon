@@ -16,7 +16,7 @@ pub(crate) use crate::token::Token;
 pub use weavon_highlight_core::tokenizer::HighlightError;
 #[cfg(test)]
 pub(crate) use weavon_highlight_core::tokenizer::{
-    REGEX_STEPS_PER_BYTE, Tokenizer, lines, lookup_context, normalize,
+    EngineCheck, REGEX_STEPS_PER_BYTE, Tokenizer, lines, lookup_context, normalize,
 };
 
 /// Highlights `text` with `syntax`. `registry` supplies the contexts of

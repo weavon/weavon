@@ -185,28 +185,24 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
             return Ok(None);
         }
         let budget = self.regex_budget;
-        // A pattern that lives for this call only gets its own memory: the
-        // memory of the line holds addresses of compiled patterns.
-        let plain = |memory| regex::Search {
-            max_steps: budget,
-            ordered: false,
-            probe: false,
-            memory,
-            base: 0,
-        };
         let (found, steps) = if dynamic {
             let Some(sub) = self.dynamic_pattern(re, &compiled.expression)? else {
                 return Ok(None);
             };
-            let (m, steps) = (self.hooks.match_budgeted)(
-                &sub.groups,
-                &sub.re,
-                rest,
-                plain(&mut regex::LineMemory {
-                    deadline: self.memory.deadline,
-                    ..regex::LineMemory::default()
-                }),
-            );
+            // A pattern that lives for this call only gets its own memory: the
+            // memory of the line holds addresses of compiled patterns.
+            let mut memory = regex::LineMemory {
+                deadline: self.memory.deadline,
+                ..regex::LineMemory::default()
+            };
+            let search = regex::Search {
+                max_steps: budget,
+                ordered: false,
+                probe: false,
+                memory: &mut memory,
+                base: 0,
+            };
+            let (m, steps) = (self.hooks.match_budgeted)(&sub.groups, &sub.re, rest, search);
             (regex::FastMatch::from_option(m), steps)
         } else {
             let result = if precompiled.is_some() {
@@ -230,18 +226,13 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
                 result
             };
             #[cfg(any(test, feature = "test-hooks"))]
-            if let Some((calls, diffs)) = &mut self.compare_engines {
-                let set = (self.hooks.match_budgeted)(
-                    &compiled.groups,
-                    &compiled.expression,
-                    rest,
-                    plain(&mut regex::LineMemory::default()),
-                );
-                *calls += 1;
+            if let Some(check) = &mut self.compare_engines {
+                let set = (check.set_search)(&compiled.groups, &compiled.expression, rest, budget);
+                check.calls += 1;
                 // The set search can stop at the budget where the ordered
                 // search ends below it.
                 if set.0 != result.0.clone().into_option() && set.1 < budget {
-                    *diffs += 1;
+                    check.diffs += 1;
                 }
             }
             result
