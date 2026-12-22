@@ -54,7 +54,14 @@ impl<'a> Parser<'a> {
             return Ok(());
         };
         match kind {
-            CompactTokenView::Text(text) if is_blank(text) && self.mode == TextMode::Normal => {
+            CompactTokenView::Text(text)
+                if is_blank(text)
+                    && self.mode == TextMode::Normal
+                    && !matches!(
+                        self.view_at(self.pos + 1),
+                        Some(CompactTokenView::Open("style", _))
+                    ) =>
+            {
                 self.pos += 1;
                 Ok(())
             }
@@ -313,7 +320,7 @@ impl<'a> Parser<'a> {
     fn raw_block(&mut self, out: &mut Vec<Block>) {
         let silent = matches!(
             self.peek(),
-            Some(CompactTokenView::Open("!DOCTYPE" | "?xml", _))
+            Some(CompactTokenView::Open("!DOCTYPE" | "?xml", _) | CompactTokenView::Close("?xml"))
         );
         if silent {
             self.pos += 1;
@@ -356,11 +363,7 @@ impl<'a> Parser<'a> {
             _ => to_heading_attr(&self.clean_attrs(attr_range)),
         };
         let exact = self.inlines_in_trimmed_exact(name)?;
-        let closed = matches!(
-            self.view_at(self.pos.wrapping_sub(1)),
-            Some(CompactTokenView::Close(close)) if close == name
-        );
-        let end = if closed { self.pos - 1 } else { self.pos };
+        let end = self.pos - usize::from(self.follows_close_tag(name));
         let id = std::mem::take(&mut attr.id);
         let id = if !id.is_empty() {
             HeadingId::Explicit(id)
@@ -548,27 +551,12 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn set_meta(&mut self, key: &str, value: MetaValue, replace: bool) {
-        let known = self
-            .meta_index
-            .get(key)
-            .and_then(|index| self.meta.get_mut(*index));
-        let Some(entry) = known else {
-            self.meta_index.insert(text_from(key), self.meta.len());
-            self.meta.push((text_from(key), value));
-            return;
-        };
-        if replace {
-            entry.1 = value;
-            return;
-        }
-        match &mut entry.1 {
-            MetaValue::MetaList(list) => list.push(value),
-            old => {
-                let first = std::mem::replace(old, MetaValue::MetaList(Vec::new()));
-                *old = MetaValue::MetaList(vec![first, value]);
-            }
-        }
+    fn set_meta(&mut self, key: &str, value: MetaValue, replaces: bool) {
+        self.meta.push(MetaField {
+            key: text_from(key),
+            value,
+            replaces,
+        });
     }
 
     /// Reads the `head` element at the current token: the title, the `meta`

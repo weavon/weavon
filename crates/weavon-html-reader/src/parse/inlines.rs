@@ -671,6 +671,7 @@ impl<'a> Parser<'a> {
         let attr = Attr::new(full.id, full.classes, width);
         let end = self.element_end("svg");
         let mut raw = String::new();
+        let mut raw_text = None;
         let mut index = self.pos;
         while let Some(view) = self.view_at(index).filter(|_| index < end) {
             let next = if index + 1 < end {
@@ -678,7 +679,8 @@ impl<'a> Parser<'a> {
             } else {
                 None
             };
-            let previous = index.checked_sub(1).and_then(|at| self.view_at(at));
+            let is_raw_text = raw_text.is_some();
+            raw_text = raw_text_element(raw_text, view);
             match (view, next) {
                 (CompactTokenView::Open(name, attrs), Some(CompactTokenView::Close(close)))
                     if close == name
@@ -693,12 +695,7 @@ impl<'a> Parser<'a> {
                     index += 2;
                     continue;
                 }
-                (CompactTokenView::Text(text), _)
-                    if !matches!(
-                        previous,
-                        Some(CompactTokenView::Open("style" | "script", _))
-                    ) =>
-                {
+                (CompactTokenView::Text(text), _) if !is_raw_text => {
                     escape_into(text, &mut raw);
                 }
                 _ => self.render(index, &mut raw),
@@ -810,6 +807,10 @@ fn codify_into(attr: &Attr, inlines: impl ExactSizeIterator<Item = Inline>, out:
             Inline::Link(b) => {
                 let (link, content, target) = *b;
                 Inline::link(link, codify(attr, content), target)
+            }
+            Inline::Image(b) => {
+                let (image, alt, target) = *b;
+                Inline::image(image, codify(attr, alt), target)
             }
             Inline::Cite(b) if b.0.is_empty() => {
                 let (_citations, mut nested) = *b;

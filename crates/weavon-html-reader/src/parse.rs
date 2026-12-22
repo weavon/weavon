@@ -63,6 +63,16 @@ pub(crate) type Parse<T> = Result<T, Stop>;
 /// One item of a definition list: the term and the definitions.
 type DefinitionItem = (Vec<Inline>, Vec<Vec<Block>>);
 
+/// The open `script` or `style` element after a token. Its text has no
+/// escapes.
+fn raw_text_element<'a>(open: Option<&'a str>, token: CompactTokenView<'a>) -> Option<&'a str> {
+    match token {
+        CompactTokenView::Open(name @ ("script" | "style"), _) => open.or(Some(name)),
+        CompactTokenView::Close(name) if open == Some(name) => None,
+        _ => open,
+    }
+}
+
 pub(crate) struct Note {
     pub(crate) id: Text,
     pub(crate) content: Vec<Block>,
@@ -73,6 +83,13 @@ pub(crate) enum HeadingId {
     Explicit(Text),
     AutomaticBase(Text),
     None,
+}
+
+pub(crate) struct MetaField {
+    pub(crate) key: Text,
+    pub(crate) value: MetaValue,
+    /// A second field with the same key makes a list, or replaces the first.
+    pub(crate) replaces: bool,
 }
 
 pub(crate) struct Heading {
@@ -358,6 +375,7 @@ struct Snapshot {
     logs: usize,
     notes: usize,
     headings: usize,
+    meta: usize,
     in_endnotes: bool,
     in_note_list: bool,
 }
@@ -421,8 +439,7 @@ pub(crate) struct Parser<'a> {
     /// Top-level block indices produced by `document()` that may contain note references.
     pub(crate) note_ref_blocks: Vec<usize>,
     /// The metadata of the `head` element, in source order.
-    pub(crate) meta: Vec<(Text, MetaValue)>,
-    meta_index: std::collections::HashMap<Text, usize>,
+    pub(crate) meta: Vec<MetaField>,
     /// The `href` of the `base` element.
     pub(crate) base: Option<BaseUri>,
     pub(crate) read_iframe: Option<&'a mut ReadIframe<'a>>,
@@ -502,7 +519,6 @@ impl<'a> Parser<'a> {
             note_ref_counts: std::collections::HashMap::new(),
             note_ref_blocks: Vec::new(),
             meta: Vec::new(),
-            meta_index: std::collections::HashMap::new(),
             base: None,
             read_iframe: None,
             iframes: std::collections::HashMap::new(),
@@ -643,6 +659,7 @@ impl<'a> Parser<'a> {
             logs: self.logs.len(),
             notes: self.notes.len(),
             headings: self.headings.len(),
+            meta: self.meta.len(),
             in_endnotes: self.in_endnotes,
             in_note_list: self.in_note_list,
         }
@@ -657,6 +674,7 @@ impl<'a> Parser<'a> {
         self.logs.truncate(snapshot.logs);
         self.notes.truncate(snapshot.notes);
         self.headings.truncate(snapshot.headings);
+        self.meta.truncate(snapshot.meta);
         self.in_endnotes = snapshot.in_endnotes;
         self.in_note_list = snapshot.in_note_list;
     }
@@ -764,15 +782,8 @@ impl<'a> Parser<'a> {
                     escape_into(text, &mut raw);
                     continue;
                 }
-                Some(CompactTokenView::Open(name, _))
-                    if raw_text.is_none() && matches!(name, "script" | "style") =>
-                {
-                    raw_text = Some(name);
-                }
-                Some(CompactTokenView::Close(name)) if raw_text == Some(name) => {
-                    raw_text = None;
-                }
-                _ => {}
+                Some(view) => raw_text = raw_text_element(raw_text, view),
+                None => {}
             }
             self.render(index, &mut raw);
         }
@@ -791,6 +802,13 @@ impl<'a> Parser<'a> {
     pub(crate) fn fail_at_end(&mut self) -> Stop {
         self.furthest_failure = self.tokens.tokens.len();
         Stop::Fail
+    }
+
+    fn follows_close_tag(&self, tag: &str) -> bool {
+        matches!(
+            self.view_at(self.pos.wrapping_sub(1)),
+            Some(CompactTokenView::Close(name)) if name == tag
+        )
     }
 
     /// Returns true when the element `tag` ends at the current token. The

@@ -26,7 +26,7 @@ mod text;
 use std::sync::Arc;
 use weavon_ast::SortCold as _;
 
-use weavon_ast::{Block, Inline, Meta, Pandoc, Text};
+use weavon_ast::{Block, Inline, Meta, MetaValue, Pandoc, Text};
 use weavon_core::shared::FastIdentifierSet;
 use weavon_core::{
     Context, Error, FormatId, LogMessage, Reader, ReaderOptions, Result, SourcePos, Sources,
@@ -192,7 +192,7 @@ fn read_document(
         &position,
         &mut logs,
     );
-    let mut missing_notes = Vec::new();
+    let mut missing_notes = MissingNotes::default();
     // Without a note reference, the walks of `resolve_notes` change nothing.
     if parser.note_refs > 0 {
         resolve_notes_fast(
@@ -208,26 +208,39 @@ fn read_document(
     logs.sort_cold_by_key(|(index, _)| *index);
     let messages = logs
         .into_iter()
-        .chain(missing_notes)
-        .map(|(_, message)| message);
+        .map(|(_, message)| message)
+        .chain(missing_notes.messages);
     let mut blocks = if parser.has_main_div {
         main_content(blocks)
     } else {
         blocks
     };
     parser.resolve_iframes(&mut blocks);
-    let mut document_meta = Meta::default();
-    for (key, value) in parser.meta {
-        document_meta.insert(key, value);
-    }
     Ok((
         Pandoc {
-            meta: document_meta,
+            meta: document_meta(parser.meta),
             blocks,
         },
         messages.collect(),
         parser.spans.take(),
     ))
+}
+
+fn document_meta(fields: Vec<parse::MetaField>) -> Meta {
+    let mut meta = Meta::default();
+    for field in fields {
+        match meta.0.get_mut(&field.key) {
+            Some(MetaValue::MetaList(list)) if !field.replaces => list.push(field.value),
+            Some(known) if !field.replaces => {
+                let first = std::mem::replace(known, MetaValue::MetaBool(false));
+                *known = MetaValue::MetaList(vec![first, field.value]);
+            }
+            _ => {
+                meta.insert(field.key, field.value);
+            }
+        }
+    }
+    meta
 }
 
 use weavon_html_reader_cold::post::{canonicalize_compact, main_content};
@@ -236,6 +249,27 @@ use weavon_html_reader_cold::post::{canonicalize_compact, main_content};
 /// notes that contain no nested note references, moves single-use notes instead
 /// of deep-cloning them, and stops walking once all references have been
 /// resolved. Uses randomized `HashMap` because note IDs come from untrusted HTML.
+#[derive(Default)]
+struct MissingNotes {
+    messages: Vec<LogMessage>,
+    first_positions: std::collections::HashMap<Text, SourcePos>,
+}
+
+impl MissingNotes {
+    /// Pandoc reports each reference to a missing note at the position of the
+    /// first reference to that note.
+    fn report(&mut self, id: &str, position: impl FnOnce() -> SourcePos) {
+        let id = text_from(id);
+        let position = self
+            .first_positions
+            .entry(id.clone())
+            .or_insert_with(position)
+            .clone();
+        self.messages
+            .push(LogMessage::ReferenceNotFound(id, position));
+    }
+}
+
 fn resolve_notes_fast(
     blocks: &mut [Block],
     notes: Vec<parse::Note>,
@@ -243,7 +277,7 @@ fn resolve_notes_fast(
     note_ref_blocks: &[usize],
     total_refs: usize,
     position: &dyn Fn(usize) -> SourcePos,
-    missing: &mut Vec<(usize, LogMessage)>,
+    missing: &mut MissingNotes,
 ) {
     let mut table: std::collections::HashMap<Text, (Vec<Block>, bool)> =
         std::collections::HashMap::with_capacity(notes.len());
@@ -293,7 +327,7 @@ fn replace_note_refs_in_blocks(
     table: &mut std::collections::HashMap<Text, (Vec<Block>, bool)>,
     remaining: &mut usize,
     position: &dyn Fn(usize) -> SourcePos,
-    missing: &mut Vec<(usize, LogMessage)>,
+    missing: &mut MissingNotes,
 ) {
     for block in blocks {
         if *remaining == 0 {
@@ -399,7 +433,7 @@ fn replace_note_refs_in_inlines(
     table: &mut std::collections::HashMap<Text, (Vec<Block>, bool)>,
     remaining: &mut usize,
     position: &dyn Fn(usize) -> SourcePos,
-    missing: &mut Vec<(usize, LogMessage)>,
+    missing: &mut MissingNotes,
 ) {
     for inline in inlines {
         if *remaining == 0 {
@@ -422,11 +456,7 @@ fn replace_note_refs_in_inlines(
                     Some((blocks, single_use)) if *single_use => std::mem::take(blocks),
                     Some((blocks, _)) => blocks.clone(),
                     None => {
-                        let index = index.parse::<usize>().unwrap_or(0);
-                        missing.push((
-                            index,
-                            LogMessage::ReferenceNotFound(text_from(id), position(index)),
-                        ));
+                        missing.report(id, || position(index.parse::<usize>().unwrap_or(0)));
                         Vec::new()
                     }
                 };
