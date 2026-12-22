@@ -559,6 +559,25 @@ fn lsp_capabilities_bibliography_time_grows_with_the_length() {
 }
 
 #[test]
+fn lsp_capabilities_outline_of_a_text_with_a_line_that_starts_with_an_accent() {
+    let mut client = client();
+    for (language, heading) in [
+        ("org", "* One"),
+        ("rst", "One\n==="),
+        ("asciidoc", "== One"),
+        ("typst", "= One"),
+        ("mediawiki", "= One ="),
+        ("djot", "# One"),
+        ("markdown", "# One"),
+    ] {
+        let text = format!("Élan\n\n{heading}\n\n\u{301}é 😀\n");
+        client.open(URI, language, &text);
+        let found = document(&mut client, "textDocument/documentSymbol", URI);
+        assert_eq!(found[0]["name"], "One", "{language}: {found}");
+    }
+}
+
+#[test]
 fn lsp_capabilities_rename_in_one_document() {
     let mut client = client();
     let text = "# Old title\n\nSee [a](#old-title), @fig:a and [^n].\n\n![A](a.png){#fig:a}\n\n[^n]: Note.\n\n`@fig:a` stays.\n";
