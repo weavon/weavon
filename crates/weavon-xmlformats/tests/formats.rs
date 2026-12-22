@@ -371,6 +371,46 @@ fn empty_mathml_formulas_match_the_oracle() {
 }
 
 #[test]
+fn a_fence_in_a_script_or_an_index_does_not_stretch_as_in_the_oracle() {
+    for (content, tex) in [
+        ("<msup><mi>x</mi><mfenced/></msup>", "x^{()}"),
+        ("<msub><mi>x</mi><mfenced/></msub>", "x_{()}"),
+        (
+            "<msubsup><mi>x</mi><mfenced/><mfenced/></msubsup>",
+            "x_{()}^{()}",
+        ),
+        (
+            r#"<msup><mi>x</mi><mfenced open="[" close="]"/></msup>"#,
+            "x^{\\lbrack\\rbrack}",
+        ),
+        (
+            "<mroot><mi>a</mi><mrow><mo>|</mo><mi>x</mi><mo>|</mo></mrow></mroot>",
+            "\\sqrt[|x|]{a}",
+        ),
+    ] {
+        let math = format!(r#"<math xmlns="http://www.w3.org/1998/Math/MathML">{content}</math>"#);
+        for (format, input) in [
+            (
+                "docbook",
+                format!("<para><inlineequation>{math}</inlineequation></para>"),
+            ),
+            (
+                "jats",
+                format!("<p><inline-formula>{math}</inline-formula></p>"),
+            ),
+        ] {
+            let doc = read(format, &input, &mut Context::pure()).unwrap();
+            let expected = Inline::Math(MathType::InlineMath, tex.into());
+            assert_eq!(
+                doc.blocks,
+                [Block::Para(vec![expected])],
+                "{format} {content}"
+            );
+        }
+    }
+}
+
+#[test]
 fn the_element_of_a_formula_sets_its_math_type_as_in_the_oracle() {
     let math =
         r#"<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mi>x</mi></math>"#;
