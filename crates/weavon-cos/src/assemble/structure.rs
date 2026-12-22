@@ -68,10 +68,9 @@ fn resolve_with_holder(source: Source<'_, '_>, value: Object) -> Result<(Option<
 /// Which source gives the entries of the catalog that a file has one time.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Lead {
-    /// The first source.
     First,
-    /// The source with this index. It also gives `/Lang`, and it is marked
-    /// when it has no `/MarkInfo`.
+    /// The source with this index, which also gives `/Lang`. It counts as a
+    /// tagged file when it has no `/MarkInfo`.
     Main(usize),
 }
 
@@ -619,8 +618,8 @@ impl Tree {
     }
 }
 
-/// Returns the marked-content reference of `item`, which is a number or a
-/// reference to page content, for content that is in `form` of `page`.
+/// A reference to marked content in a form XObject names the form in `/Stm`
+/// (ISO 32000-1, 14.7.4).
 fn in_form(item: Object, page: Object, form: ObjRef) -> Object {
     let mut content = match item {
         Object::Dict(content) => content,

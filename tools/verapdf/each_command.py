@@ -7,12 +7,12 @@ reason. A name in `weavon --help --json` that is in neither table fails the
 run, so a person must put each new name in one of them.
 
 Each PDF must pass PDF/A-2u and PDF/UA-1, also after an edit. A
-`--pdf-standard` output must pass that standard and PDF/UA-1. `redact
---profile all` removes the title, which PDF/UA-1 needs, so its output must
-pass PDF/A-2u. The run fails (exit 1) when a command writes no PDF, when a
-PDF fails its profile, or when a command or an input format has fewer than
-MIN_FILES files. An input that the reader refuses (exit 64) counts as no file.
-A missing or different veraPDF gives exit 77.
+`--pdf-standard` output must pass that standard and PDF/UA-1. The output of
+`redact --profile all` must pass PDF/A-2u only, because the command removes the
+title that PDF/UA-1 needs. The run fails (exit 1) when a command writes no PDF,
+when a PDF fails its profile, or when a command or an input format has fewer
+than MIN_FILES files. An input that the reader refuses (exit 64) counts as no
+file. A missing or different veraPDF gives exit 77.
 
     python3 -B tools/verapdf/each_command.py [--list] [--weavon CMD]
         [--verapdf CMD] [--only TEXT] [--out DIR]

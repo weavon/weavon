@@ -27,24 +27,64 @@ const PAGE_FORM: &str = "WvnImpPage";
 /// Writes a document as PDF with the embedded engine.
 ///
 /// The title block and the PDF metadata come from the `title`, `subtitle`,
-/// `author`, `date` and `lang` metadata fields. The metadata fields
-/// `pdf-preset`, `pdf-standard`, `pdf-css`, `pdf-columns`, `pdf-notes` and
-/// `header-includes` apply when the options leave them open. When
-/// [`Context::source_date_epoch`] gives a time, two runs give the same
-/// bytes.
+/// `author`, `date` and `lang` metadata fields. When
+/// [`Context::source_date_epoch`] gives a time, the dates and the file
+/// identifier come from that time and the content only, so two runs give
+/// the same bytes.
 ///
 /// The PDF claims the standards of [`EmbeddedPdfOptions::standards`]. The
 /// pages of [`EmbeddedPdfOptions::prepend_pdfs`] and
 /// [`EmbeddedPdfOptions::append_pdfs`] keep their structure tags. A PDF with
 /// such pages claims PDF/UA-1 only when each file makes this claim and the
-/// PDF passes the check. In other cases the warning
-/// `W_PDF_ASSEMBLY_UNTAGGED` names the first file with no claim.
+/// PDF passes the check. The warning `W_PDF_ASSEMBLY_UNTAGGED` names the
+/// first file that prevents the claim.
 ///
-/// Text, formulas, images and raw markup that the engine cannot show give
-/// diagnostics, for example `W_PDF_GLYPH_MISSING`, `W_PDF_MATH_FALLBACK`,
-/// `W_PDF_IMAGE_FALLBACK` and `W_PDF_UNSUPPORTED_RAW_LATEX`. Only
+/// The metadata fields `pdf-preset`, `pdf-standard`, `pdf-css`,
+/// `pdf-columns` and `header-includes` (geometry, packages and `\newcommand`
+/// macros) apply when the options leave them open. Each note goes at the
+/// foot of the page of its call. The metadata field `pdf-notes` with the
+/// value `endnotes`, or its aliases `notes` and `endnotes`, put the notes in
+/// one end section, as compat mode always does.
+///
+/// A raw LaTeX block with commands that the engine cannot typeset gives the
+/// diagnostic `W_PDF_UNSUPPORTED_RAW_LATEX`. With
+/// [`PdfFallbackMode::Fragment`](crate::PdfFallbackMode::Fragment), an
+/// external LaTeX engine compiles the block, and the PDF shows it as a
+/// vector figure.
+/// [`PdfFallbackMode::Document`](crate::PdfFallbackMode::Document) gives an
+/// error with the code
+/// [`PDF_FALLBACK_DOCUMENT_CODE`](crate::PDF_FALLBACK_DOCUMENT_CODE). Only
 /// [`EmbeddedPdfOptions::fallback`] and [`Context::trusted_pdf_fallback`]
-/// enable an external LaTeX engine for such markup.
+/// enable an external engine. The metadata field `pdf-fallback` has no
+/// effect and gives the warning `W_PDF_FALLBACK_UNTRUSTED`.
+///
+/// In native mode, the font packs of the user data directory and the paths
+/// in `mainfont`, `monofont`, `CJKmainfont` and `pdf-font` add fonts. A path
+/// names a `.ttf`, `.otf`, `.ttc` or `.otc` file, and `#N` after it selects
+/// a face of a collection. A CSS `font-family` list gives each character the
+/// first face of the list that has it, then the fallback fonts. A glyph that
+/// no font has gives `W_PDF_GLYPH_MISSING`, a script that needs a complex
+/// shaper gives `W_PDF_SCRIPT_NEEDS_SHAPER`, and a formula that does not lay
+/// out gives `W_PDF_MATH_FALLBACK`.
+///
+/// In native mode, the raw HTML elements `<div>`, `<p>`, `<figure>`,
+/// `<table>`, `<a href>`, `<img>` and `<br>` become document nodes. Another
+/// raw HTML tag that the engine does not style gives
+/// `W_PDF_RAW_HTML_IGNORED`.
+///
+/// Images load from the media bag, from `data:` URIs and through the host,
+/// with the resource path and `context.limits.max_resource_size`. A
+/// sandboxed host gets no network images. An image that does not load, or
+/// that is not a baseline or progressive JPEG or a non-interlaced PNG, gives
+/// the diagnostic `W_PDF_IMAGE_FALLBACK`, and the PDF shows its alt text. An
+/// SVG image becomes a vector form XObject. An SVG feature that the engine
+/// does not draw gives `W_SVG_FEATURE_UNSUPPORTED`. The limits are 8192
+/// pixels for each side, 32 MiB of decoded data for each PNG image, 256 MiB
+/// of stored image data for each document (or the value of
+/// `-V pdf-max-image-mib`), 4096 different images, 4096 image sources that
+/// load and 1024 image sources that fail. The `width` and `height`
+/// attributes set the image size. An image without them has its natural size
+/// at its own resolution, or at 72 dpi.
 ///
 /// # Errors
 ///
@@ -101,15 +141,21 @@ pub fn write_embedded_pdf(
 /// `geometry`), `fontsize`, `pagestyle` (`empty` removes the page numbers),
 /// `title`, `subtitle`, `author`, `date` and `lang`. A value that the engine
 /// cannot read, for example `fontsize: big`, keeps the default. A value that
-/// is out of range, for example `fontsize: 2pt`, returns an error.
+/// is out of range, for example `fontsize: 2pt` or a margin that leaves less
+/// than 72 points for the content, returns an error.
 ///
 /// `pdf-standard` names the standards that the PDF claims. With `pdfa-2b`
 /// or `pdfa-2u` and no `pdfua-1`, the PDF also claims PDF/UA-1 when it
 /// passes the check. With `none`, the PDF makes no claim.
 ///
 /// Only the template variables, and not the metadata, set the limits
-/// `pdf-max-pages` (`1..=10000`) and `pdf-max-image-mib` (`1..=4096`). See
-/// [`write_embedded_pdf`] for the errors.
+/// `pdf-max-pages` (`1..=10000`) and `pdf-max-image-mib` (`1..=4096`). The
+/// limit of the stored image data is at most
+/// `context.limits.max_output_size`.
+///
+/// # Errors
+///
+/// The errors of [`write_embedded_pdf`].
 pub fn write_embedded_pdf_from_writer_options(
     doc: &Pandoc,
     writer_options: &WriterOptions,
@@ -129,6 +175,10 @@ pub fn write_embedded_pdf_from_writer_options(
 /// The caller gives the bytes of the files, and the metadata of the document
 /// cannot name a file. [`write_embedded_pdf`] tells how the structure tags
 /// and the PDF/UA-1 claim of the files go into the PDF.
+///
+/// # Errors
+///
+/// The errors of [`write_embedded_pdf`].
 pub fn write_embedded_pdf_from_writer_options_with_assembly(
     doc: &Pandoc,
     writer_options: &WriterOptions,
@@ -157,7 +207,8 @@ pub fn write_embedded_pdf_from_writer_options_with_assembly(
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum UaClaim {
-    /// The caller named PDF/UA-1, so a PDF without the claim gives a message.
+    /// The caller named PDF/UA-1, so a PDF without the claim gives an error or
+    /// a warning.
     Asked,
     /// The PDF makes the claim when it passes the check.
     Offered,
@@ -290,7 +341,6 @@ fn drop_diagnostics(code: &str, start: usize, context: &mut Context) {
     }
 }
 
-/// The files whose pages the engine imports.
 struct Attached<'a> {
     before: &'a [Vec<u8>],
     after: &'a [Vec<u8>],
@@ -298,7 +348,7 @@ struct Attached<'a> {
 
 /// Why the PDF makes no PDF/UA-1 claim.
 enum Gap {
-    /// The files do not permit the claim.
+    /// The files do not permit the claim, for this reason.
     Files(String),
     /// The PDF does not pass these checks.
     Checks(String),
@@ -429,7 +479,6 @@ fn open<'s>(
         .collect()
 }
 
-/// Names the first file with no PDF/UA-1 claim.
 fn unclaimed(
     before: &[CosDoc<'_>],
     after: &[CosDoc<'_>],

@@ -3,15 +3,12 @@ use weavon_cos::{CosDoc, Object, merge_documents};
 
 use crate::common::{Pdf, no_repair};
 
-/// The properties `part` and `conformance` of PDF/A as elements.
 fn pdfa(level: &str) -> String {
     format!("<pdfaid:part>2</pdfaid:part>\n<pdfaid:conformance>{level}</pdfaid:conformance>")
 }
 
 const UA: &str = "<pdfuaid:part>1</pdfuaid:part>";
 
-/// A tagged file with an output intent of `channels` channels. Its XMP
-/// packet has the title and `claims`.
 fn file(title: &str, attributes: &str, claims: &str, channels: u8) -> Vec<u8> {
     let packet = format!(
         "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF \
@@ -49,7 +46,6 @@ fn file(title: &str, attributes: &str, claims: &str, channels: u8) -> Vec<u8> {
     pdf.bytes
 }
 
-/// The XMP packet of the two files as one file.
 fn merged_packet(first: &[u8], second: &[u8]) -> String {
     let (first, second) = (SliceSource(first), SliceSource(second));
     let first = CosDoc::open(&first, no_repair()).unwrap();

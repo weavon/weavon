@@ -27,8 +27,6 @@ pub(crate) struct Removed<'r> {
 /// about its content (ISO 32000-1, 14.9.3 to 14.9.5).
 pub(crate) const TEXT_KEYS: [&[u8]; 3] = [b"ActualText", b"Alt", b"E"];
 
-/// The alternate description of a figure or a formula whose description
-/// left the file.
 const NEUTRAL_ALT: &str = "Redacted";
 
 struct Pruned<T> {
@@ -238,7 +236,6 @@ impl Pass<'_, '_> {
         })
     }
 
-    /// Returns `true` when a redaction of the text leaves no word of it.
     fn is_all_matches(&self, value: &Object) -> bool {
         let Object::String(value) = value else {
             return false;

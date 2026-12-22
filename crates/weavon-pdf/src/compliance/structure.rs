@@ -173,7 +173,6 @@ pub(super) fn skip_inline_image_data(lexer: &mut Lexer<'_>) {
     lexer.pos = data.len();
 }
 
-/// The scan of the marked content of all pages. Each form counts one time.
 #[derive(Default)]
 struct MarkedContent {
     issues: Vec<String>,
@@ -181,8 +180,8 @@ struct MarkedContent {
 }
 
 impl MarkedContent {
-    /// Reads one content stream. A form that no sequence of its stream
-    /// contains must mark its own content.
+    /// A form that the stream draws outside a marked-content sequence must
+    /// mark its own content.
     fn scan(
         &mut self,
         doc: &mut Document<'_>,

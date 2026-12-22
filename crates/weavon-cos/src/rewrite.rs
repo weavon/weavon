@@ -152,8 +152,6 @@ impl<'a, 's> Copier<'a, 's> {
             .ok_or_else(|| CosError::malformed(0, "a structure element names an unknown page"))
     }
 
-    /// Returns `true` when the new file does not have the annotation or the
-    /// stream `r`.
     pub(crate) fn omitted(&self, source: Source<'a, 's>, r: ObjRef) -> bool {
         match self.stand_ins.get(&source.index) {
             Some(stand_ins) => !stand_ins.contains_key(&r),
@@ -162,7 +160,8 @@ impl<'a, 's> Copier<'a, 's> {
     }
 
     /// Puts `to` of `other` in the place of `from`, for a source whose pages
-    /// are also in `other`. Returns `false` when `from` has a stand-in.
+    /// are also in `other`. Returns `false` when `from` already has
+    /// a stand-in.
     pub(crate) fn stand_in(
         &mut self,
         source: Source<'a, 's>,
@@ -463,7 +462,6 @@ impl<'a, 's> Copier<'a, 's> {
             && dict.get_ref(b"P").is_some_and(dropped)
     }
 
-    /// Adds a metadata stream with the XMP `packet` and returns its reference.
     pub(crate) fn add_metadata(
         &mut self,
         source: Source<'a, 's>,

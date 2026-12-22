@@ -18,10 +18,10 @@ pub struct TagSources<'a, 's> {
     pub before: &'a [CosDoc<'s>],
     /// The files whose pages are the last pages of the PDF, in order.
     pub after: &'a [CosDoc<'s>],
-    /// The name of the form XObject that holds the content of a page with
-    /// more content over it. It is a name in `/Resources /XObject`.
+    /// The name in `/Resources /XObject` of the form that holds the content
+    /// of a page when the PDF draws more content over it.
     pub form_name: &'a str,
-    /// A new XMP packet for the PDF.
+    /// The new XMP packet of the PDF. With `None`, the PDF keeps its packet.
     pub metadata: Option<&'a [u8]>,
 }
 
@@ -118,8 +118,8 @@ pub fn merge_tags<'s>(
     Ok(())
 }
 
-/// Gives each object of the pages of `source` its copy in the PDF, whose
-/// pages from `at` are the copies. Returns the index of the page after them.
+/// Pairs each object of the pages of `source` with its copy in the pages
+/// from `at`. Returns the index of the page after the copies.
 fn adopt<'a, 's>(
     copier: &mut Copier<'a, 's>,
     source: Source<'a, 's>,
@@ -151,9 +151,9 @@ fn adopt<'a, 's>(
     Ok(at + tree.pages.len())
 }
 
-/// Returns the form that holds the content of `page` in `copy`. When the
-/// page has a form with the same name of its own, the content tells whether
-/// the copy has one more.
+/// Returns the form of `copy` that holds the content of `page`. A source can
+/// already have a form with this name. Then equal page content means that
+/// the copy got no new form.
 fn content_form(
     page: (&CosDoc<'_>, &Page),
     copy: (&CosDoc<'_>, &Page),
@@ -182,8 +182,8 @@ fn content_form(
     Ok((!is_own).then_some(found))
 }
 
-/// Walks a value of `source` and its copy in `main` together. Each
-/// reference of the value gets the reference of the copy as its stand-in.
+/// Makes each reference in `copy` the stand-in of the reference at the same
+/// place in `value`.
 fn pair<'a, 's>(
     copier: &mut Copier<'a, 's>,
     source: Source<'a, 's>,
@@ -223,7 +223,6 @@ fn pair<'a, 's>(
     Ok(())
 }
 
-/// Returns an object, or the dictionary of a stream.
 fn read(doc: &CosDoc<'_>, r: ObjRef) -> Result<Option<Object>> {
     Ok(skip_damage(doc.get_object(r))?.map(|found| match found {
         Indirect::Object(object) => object,

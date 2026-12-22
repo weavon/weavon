@@ -105,8 +105,8 @@ pub struct RedactStats {
     pub streams: u64,
     /// The streams and the inline images that the redaction cannot decode
     /// or parse, and the font programs and the images whose data holds the
-    /// text in a place that the redaction cannot change, such as an outline. A match in them
-    /// stays, and [`verify_redaction`] reports them.
+    /// text in a place that the redaction cannot change, such as a glyph
+    /// outline. A match in them stays, and [`verify_redaction`] reports them.
     pub unchecked: u64,
 }
 
@@ -117,10 +117,7 @@ const GLYPH_DATA_KEYS: [&[u8]; 4] = [b"FontFile", b"FontFile2", b"FontFile3", b"
 
 #[derive(Default)]
 pub(crate) struct GlyphData {
-    /// The streams that hold glyph data. A redaction empties only the
-    /// `name` table of a font file. A term in other data stays and counts
-    /// as unchecked, because new glyph data changes all the text that uses
-    /// the font.
+    /// The streams that hold glyph data.
     pub(crate) programs: BTreeSet<ObjRef>,
     /// The CMap streams (ISO 32000-1, 9.7.5.3 and 9.10.3).
     pub(crate) maps: BTreeSet<ObjRef>,
@@ -222,11 +219,12 @@ pub(crate) fn image_text(codec: &Codec, data: &[u8]) -> Option<Vec<Range<usize>>
 /// as the document information, an outline title or an annotation `/Contents`,
 /// from the XMP metadata, from the application and comment segments of a JPEG
 /// image and from the comments of a character map. It empties the `name` table
-/// of a font file and each other stream that holds the text. A name that holds the text gets a new name when
-/// it names a destination or when its bytes need an escape. A region target
-/// removes each glyph, path, image, shading and annotation that the rectangle
-/// overlaps. A page with a removed area gets a box of [`RedactOptions::fill`],
-/// which is an artifact, and the page thumbnail goes.
+/// of a font file and each other stream that holds the text. A name that
+/// holds the text gets a new name when it names a destination or when its
+/// bytes need an escape. A region target removes each glyph, path, image,
+/// shading and annotation that the rectangle overlaps. A page with a removed
+/// area gets a box of [`RedactOptions::fill`], which is an artifact, and the
+/// page thumbnail goes.
 ///
 /// Each page gets the resources that it inherits, and the page tree nodes
 /// lose theirs. The resources of a changed page or form keep only the

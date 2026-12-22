@@ -423,7 +423,6 @@ fn cli_pdf_check_passes_valid_and_fails_non_compliant_pdfs() {
     ]);
     assert_eq!(r.code, 0, "a2u check failed: {}", r.stderr);
 
-    // Fails when checking PDF/UA-1 on an output without the claim
     let r_fail = w.run(&[
         "doc.md",
         "--pdf-engine=embedded",
@@ -1052,8 +1051,7 @@ fn cli_pdf_assembly_config_dedup_validation_fifo_and_single_diagnostics() {
         "cover.pdf must not be duplicated when weavon.yaml is loaded"
     );
 
-    // 2. Explicit `--pdf-standard=ua-1` + `--pdf-prepend` of a file with no
-    // PDF/UA-1 claim must fail cleanly and name the file.
+    // 2. `--pdf-standard=ua-1` needs the claim of each prepended file.
     let r = w.run(&["cover.md", "--pdf-standard=none", "-o", "no_claim.pdf"]);
     assert_eq!(r.code, 0, "{}", r.stderr);
     let r_ua = w.run(&[
@@ -1064,7 +1062,7 @@ fn cli_pdf_assembly_config_dedup_validation_fifo_and_single_diagnostics() {
         "-o",
         "ua_attach.pdf",
     ]);
-    assert_ne!(r_ua.code, 0, "PDF/UA-1 needs the claim of each file");
+    assert_ne!(r_ua.code, 0);
     let message = "prepended PDF #1 does not claim PDF/UA-1";
     assert!(r_ua.stderr.contains(message), "{}", r_ua.stderr);
 

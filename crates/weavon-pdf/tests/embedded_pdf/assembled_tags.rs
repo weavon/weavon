@@ -1,5 +1,3 @@
-//! The structure tags of prepended and appended PDF files.
-
 use super::*;
 use weavon_pdf::{
     ComplianceStandard, check_pdf_compliance, write_embedded_pdf_from_writer_options_with_assembly,

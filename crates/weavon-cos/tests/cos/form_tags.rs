@@ -116,7 +116,6 @@ fn array(doc: &CosDoc<'_>, value: &Object) -> Vec<Object> {
     found.as_object().unwrap().as_array().unwrap().to_vec()
 }
 
-/// The font dictionaries of the normal appearance of `widget`.
 fn appearance_fonts(bytes: &[u8], widget: u32) -> Vec<Dict> {
     let source = SliceSource(bytes);
     let doc = CosDoc::open(&source, no_repair()).unwrap();
@@ -167,7 +166,6 @@ fn a_check_mark_needs_no_font() {
     assert!(!contains(&out, b"ZapfDingbats"));
 }
 
-/// The kids of the document element with their marked-content IDs.
 struct Tags {
     elements: Vec<(ObjRef, Dict)>,
     on_page: Vec<Object>,

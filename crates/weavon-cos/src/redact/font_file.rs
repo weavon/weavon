@@ -23,8 +23,9 @@ struct Table {
     data: Range<usize>,
 }
 
-/// Returns the data of `program` that can hold a text. The table directory
-/// of a font file holds only the names of the format and numbers.
+/// Returns the part of `program` that can hold a text. When each table tag
+/// is a tag of the format, the table directory holds no text, so the result
+/// starts after it.
 pub(crate) fn searchable(program: &[u8]) -> &[u8] {
     match tables(program) {
         Some(tables) if tables.iter().all(|table| TAGS.contains(&&table.tag)) => {
@@ -34,10 +35,11 @@ pub(crate) fn searchable(program: &[u8]) -> &[u8] {
     }
 }
 
-/// Returns `program` with an empty `name` table and with new checksums, or
-/// `None` when `program` is not a font file that has the table. The `name`
-/// table holds text about the font, such as its license, and no glyph. Each
-/// other table keeps its bytes and its place.
+/// Returns `program` with an empty `name` table and new checksums. The
+/// `name` table holds text about the font, such as its license, and no
+/// glyph. Returns `None` when `program` is not a font file, or when the
+/// `name` table is absent, too short, or shares bytes with another part of
+/// the file.
 pub(crate) fn without_names(program: &[u8]) -> Option<Vec<u8>> {
     let tables = tables(program)?;
     let find = |tag: &[u8; 4]| tables.iter().find(|table| table.tag == *tag);
@@ -94,8 +96,6 @@ fn table(program: &[u8], record: usize) -> Option<Table> {
     })
 }
 
-/// The sum of the big-endian 32-bit words of `data`, with zeros after its
-/// end.
 fn checksum(data: &[u8]) -> u32 {
     data.chunks(4)
         .map(|chunk| {

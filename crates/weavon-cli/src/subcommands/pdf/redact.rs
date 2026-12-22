@@ -65,7 +65,8 @@ fn damaged(error: CosError) -> Error {
 /// Removes each term from the pages and the strings of a PDF and keeps the
 /// layout, the images and the form fields. With `scrub_metadata`, the
 /// document information and the XMP metadata of the catalog go too, except
-/// the PDF/A claim. The text is the message of [`claims::settle`].
+/// the PDF/A claim. Returns the new file and the message of
+/// [`claims::settle`].
 pub(crate) fn redact_in_place(
     input: Vec<u8>,
     terms: &[String],

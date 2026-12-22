@@ -105,7 +105,6 @@ fn has_appearances(overlay: &Overlay<'_, '_>, field: &TerminalField) -> Result<b
     Ok(true)
 }
 
-/// The normal appearance of a widget on its page.
 struct Drawing {
     form: ObjRef,
     fit: Matrix,
@@ -183,8 +182,6 @@ fn drawing(
     }))
 }
 
-/// Draws `drawing` over the page content, in the marked-content sequence
-/// `mcid` of a tagged page.
 fn burn(
     overlay: &Overlay<'_, '_>,
     edit: &mut PageEdit,

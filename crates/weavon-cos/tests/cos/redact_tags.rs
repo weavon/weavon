@@ -16,8 +16,6 @@ fn region(x0: f64, y0: f64, x1: f64, y1: f64) -> RedactTarget {
     }
 }
 
-/// One page with a formula, a drawing and a photo, each in a structure
-/// element with an alternate description.
 fn tagged_page() -> Vec<u8> {
     let mut pdf = Pdf::new();
     pdf.object(
@@ -77,7 +75,6 @@ fn tagged_page() -> Vec<u8> {
     pdf.bytes
 }
 
-/// The structure elements of the document element in reading order.
 fn elements(bytes: &[u8]) -> Vec<Dict> {
     let source = SliceSource(bytes);
     let doc = CosDoc::open(&source, no_repair()).unwrap();
@@ -103,7 +100,6 @@ pub(crate) fn text_of(element: &Dict, key: &[u8]) -> Option<String> {
     Some(String::from_utf8_lossy(&text.bytes).into_owned())
 }
 
-/// The painting operators that are in no marked-content sequence.
 pub(crate) fn untagged_paint(content: &[u8]) -> Vec<String> {
     let mut depth = 0;
     let mut found = Vec::new();
@@ -180,7 +176,6 @@ fn a_term_in_a_description_only_leaves_the_description() {
     assert_eq!(alts[4], None, "a paragraph needs no description");
 }
 
-/// A TrueType program with an outline table and a name table.
 fn program(outline: &[u8], names: &[u8]) -> Vec<u8> {
     let head = [0u8; 54];
     let tables: [(&[u8; 4], &[u8]); 3] = [(b"glyf", outline), (b"head", &head), (b"name", names)];
@@ -210,7 +205,6 @@ fn checksum(data: &[u8]) -> u32 {
         .fold(0, u32::wrapping_add)
 }
 
-/// The data of a table, after a check of its checksum.
 fn table<'d>(program: &'d [u8], tag: &[u8]) -> &'d [u8] {
     let word = |at: usize| u32::from_be_bytes(program[at..at + 4].try_into().unwrap());
     let entry = (0..usize::from(program[5]))
@@ -225,7 +219,6 @@ fn table<'d>(program: &'d [u8], tag: &[u8]) -> &'d [u8] {
     data
 }
 
-/// A name table with one record.
 fn name_table(platform: u8, text: &[u8]) -> Vec<u8> {
     let mut out = vec![0, 0, 0, 1, 0, 18];
     out.extend([0, platform, 0, 1, 0, 0, 0, 13]);
@@ -266,7 +259,6 @@ fn with_program(program: &[u8]) -> Vec<u8> {
     pdf.bytes
 }
 
-/// The font program of the one descriptor of the file, and its `/Length1`.
 fn program_of(bytes: &[u8]) -> (Vec<u8>, i64) {
     let source = SliceSource(bytes);
     let doc = CosDoc::open(&source, no_repair()).unwrap();

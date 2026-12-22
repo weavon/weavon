@@ -27,7 +27,6 @@ impl Work {
         Self(dir)
     }
 
-    /// Runs the program and returns its messages.
     fn ok(&self, folder: &str, args: &[&str]) -> String {
         let result = Command::new(env!("CARGO_BIN_EXE_weavon"))
             .current_dir(self.0.join(folder))
@@ -69,7 +68,6 @@ fn each_project_template_builds_a_pdf_that_passes_each_check() {
     }
 }
 
-/// Returns `pdf` with a tagged text field `name` on its first page.
 fn with_text_field(pdf: &[u8]) -> Vec<u8> {
     let source = SliceSource(pdf);
     let doc = CosDoc::open(&source, CosLimits::default()).unwrap();
@@ -222,7 +220,6 @@ fn a_merged_pdf_claims_no_standard_that_one_source_does_not_claim() {
     }
 }
 
-/// Returns `true` when the metadata of the PDF claims PDF/UA-1.
 fn claims_pdfua1(path: &Path) -> bool {
     let pdf = std::fs::read(path).unwrap();
     let report = check_pdf_compliance(&pdf, ComplianceStandard::PdfUa1);

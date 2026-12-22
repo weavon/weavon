@@ -8,7 +8,7 @@ use crate::common::{Pdf, no_repair};
 const FORM: &str = "Below";
 const MARKS: &[u8] = b"/P <</MCID 0>> BDC 0 0 9 9 re f EMC";
 
-/// A tagged page with one paragraph and one link.
+/// A tagged page with one heading and one link.
 fn attached(mark_info: &str) -> Vec<u8> {
     let mut pdf = Pdf::new();
     pdf.object(1, &format!("<</Type /Catalog /Pages 2 0 R /Lang (de) {mark_info} /StructTreeRoot 6 0 R>>"))
@@ -95,7 +95,6 @@ fn kids(dict: &Dict) -> &[Object] {
     dict.get(b"K").unwrap().as_array().unwrap()
 }
 
-/// The entry of the parent tree for the key `name` of an object.
 fn parent(doc: &CosDoc<'_>, owner: &Dict, name: &[u8]) -> Object {
     let tree = dict(doc, catalog(doc).get(b"StructTreeRoot"));
     let nums = dict(doc, tree.get(b"ParentTree"));

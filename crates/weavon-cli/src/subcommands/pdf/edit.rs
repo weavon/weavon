@@ -289,13 +289,20 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
         Edit::Rotate(..) | Edit::Crop(..) | Edit::Info(..) | Edit::Repair | Edit::Optimize => None,
         _ => claims::settle(&sources, &mut bytes)?,
     };
-    let revisions = 1 + usize::from(broken_claims.is_some());
+    let added_revisions = 1 + usize::from(broken_claims.is_some());
     let input = Path::new(job.files[0]);
     let undo = WORDING.publish(input, &sources[0].0, bytes.into(), &job.dest, &|saved| {
         let result = SliceSource(saved);
         let output = CosDoc::open(&result, limits(false)).map_err(|e| explain(failed(e)))?;
-        super::verify::verify(&job.op, &docs, &output, &sources, &result.0, revisions)
-            .map_err(explain)?;
+        super::verify::verify(
+            &job.op,
+            &docs,
+            &output,
+            &sources,
+            &result.0,
+            added_revisions,
+        )
+        .map_err(explain)?;
         for (file, source) in job.files.iter().zip(&sources) {
             if read(Path::new(file), source.0.len())? != source.0 {
                 return Err(failed("An input file changed during the edit."));

@@ -20,7 +20,6 @@ pub(crate) struct Tags {
 }
 
 impl Tags {
-    /// Returns `None` for a document with no structure tree.
     pub(crate) fn read(overlay: &Overlay<'_, '_>) -> Result<Option<Tags>> {
         let catalog = overlay
             .dict(Some(&Object::Ref(overlay.root()?)))?
@@ -50,7 +49,8 @@ impl Tags {
 
     /// Puts the content of `widget` in its structure element and returns the
     /// marked-content ID of the content on the page. A widget that is in no
-    /// element gets a new `Form` element at the end of the tree.
+    /// element gets a new `Form` element. The new element goes to the end of
+    /// the first top-level element, or of the root of a tree with no element.
     pub(crate) fn place(
         &mut self,
         overlay: &mut Overlay<'_, '_>,
@@ -88,8 +88,6 @@ impl Tags {
         Ok(mcid)
     }
 
-    /// Takes a widget that shows nothing out of the structure tree, with its
-    /// element when the element holds nothing else.
     pub(crate) fn remove(
         &mut self,
         overlay: &mut Overlay<'_, '_>,

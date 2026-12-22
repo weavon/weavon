@@ -293,7 +293,6 @@ impl Xmp {
         }
     }
 
-    /// Returns the text of a packet without the properties of `namespaces`.
     pub(super) fn without(
         packet: &[u8],
         namespaces: &[&str],

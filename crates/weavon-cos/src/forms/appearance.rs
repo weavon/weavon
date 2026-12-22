@@ -361,8 +361,8 @@ pub(crate) fn form_dict(bbox: Bounds, matrix: Option<Matrix>, resources: Dict) -
     dict
 }
 
-/// Returns the appearances of a check box that is on and off. The check
-/// mark is a line, so it needs no font.
+/// Returns the on appearance and the off appearance of a check box. The
+/// check mark is a line, so it needs no font.
 pub(crate) fn check_appearances(rect: Bounds) -> (Stream, Stream) {
     let size = rect.height().min(rect.width()) * 0.6;
     let left = (rect.width() - size) / 2.0;

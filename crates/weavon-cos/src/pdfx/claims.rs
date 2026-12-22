@@ -26,7 +26,8 @@ pub struct StandardClaims {
 pub struct PdfAClaim {
     /// The part of PDF/A, for example `2`.
     pub part: String,
-    /// The conformance level, for example `U`. PDF/A-4 has none.
+    /// The conformance level, for example `U`. It is empty when the packet
+    /// has none.
     pub conformance: String,
 }
 
@@ -39,8 +40,9 @@ impl PdfAClaim {
             && (self.conformance == other.conformance || (needed.is_some() && own > needed))
     }
 
-    /// Returns an XMP packet with this claim and no other property, or
-    /// `None` for a claim of another part than PDF/A-1, PDF/A-2 and PDF/A-3.
+    /// Returns an XMP packet with this claim and no other property. Returns
+    /// `None` when the part is not 1, 2 or 3, or when the level is not `A`,
+    /// `B` or `U`.
     pub fn packet(&self) -> Option<String> {
         let PdfAClaim { part, conformance } = self;
         if !matches!(&**part, "1" | "2" | "3") || !matches!(&**conformance, "A" | "B" | "U") {
@@ -83,7 +85,6 @@ impl StandardClaims {
         self.pdfua.as_deref() == Some("1")
     }
 
-    /// The XMP namespaces of the claims.
     fn namespaces(&self) -> Vec<&'static str> {
         let pdfa = self.pdfa.as_ref().map(|_| PDFA_ID);
         let pdfua = self.pdfua.as_ref().map(|_| PDFUA_ID);
@@ -97,7 +98,8 @@ impl StandardClaims {
 /// # Errors
 ///
 /// [`CosError::Malformed`](crate::CosError::Malformed) when the metadata is
-/// not an XMP packet, and the errors of [`IncrementalWriter::new`] and
+/// not an XMP packet, and the errors of [`CosDoc::get_object`],
+/// [`CosDoc::decode_stream`], [`IncrementalWriter::new`] and
 /// [`IncrementalWriter::write_to`].
 pub fn remove_claims(doc: &CosDoc<'_>, broken: &StandardClaims, out: &mut dyn Write) -> Result<()> {
     let mut writer = IncrementalWriter::new(doc)?;
@@ -145,7 +147,6 @@ pub(crate) fn shared_packet<'d, 's: 'd>(
     Xmp::without(&data, &broken.namespaces(), doc.limits()).map(Some)
 }
 
-/// The number of channels of the ICC profile of the output intent.
 fn intent_channels(doc: &CosDoc<'_>) -> Result<Option<i64>> {
     for intent in list_of(doc, &doc.catalog()?, b"OutputIntents")? {
         let Some((_, Indirect::Object(intent))) = follow(doc, Some(&intent))? else {

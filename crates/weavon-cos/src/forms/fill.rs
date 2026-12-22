@@ -90,10 +90,11 @@ const RADIOS_IN_UNISON: u32 = 26;
 /// A text field gets a new normal appearance in the font of its `/DA`, so
 /// a viewer shows the value without `/NeedAppearances`. A value that the
 /// font cannot encode shows in Helvetica in WinAnsiEncoding, or else in
-/// [`FillOptions::font`]. A check box and a
-/// radio group get the new `/V` and the `/AS` of each widget. In a tagged
-/// file, a flatten moves each widget of the structure tree into the content
-/// of its `Form` element, and a hidden widget leaves the tree. A password
+/// [`FillOptions::font`]. In a file that claims PDF/A or PDF/UA,
+/// [`FillOptions::font`] comes before a font that is not whole in the file.
+/// A check box and a radio group get the new `/V` and the `/AS` of each
+/// widget. In a tagged file, a flatten puts the content of each widget in
+/// its structure element, and a hidden widget leaves the tree. A password
 /// field takes a value only with [`FillOptions::flatten`], because its
 /// text must not go into the file (ISO 32000-1, Table 228). The page then
 /// shows one `*` for each character, and the file has no `/V` of the text.
