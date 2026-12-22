@@ -1,4 +1,4 @@
-use crate::budget::Lease;
+use crate::budget::{Meter, MeteredVec};
 use crate::engine::{Cmd, Engine, Run};
 use crate::error::Problem;
 use crate::primitives::{Assign, IntParam, MathFont, Primitive};
@@ -23,25 +23,23 @@ const MAX_FONTS: usize = 10_000;
 
 #[derive(Debug)]
 pub(crate) struct Font {
-    name: String,
+    name: Box<str>,
     size: i32,
     pub(crate) identifier: Token,
     pub(crate) hyphen_char: i32,
     pub(crate) skew_char: i32,
-    dimens: Vec<i32>,
-    _lease: Option<Lease>,
+    dimens: MeteredVec<i32>,
 }
 
 impl Font {
-    pub(crate) fn null() -> Font {
+    pub(crate) fn null(meter: &Meter) -> Font {
         Font {
-            name: "nullfont".to_owned(),
+            name: "nullfont".into(),
             size: 0,
             identifier: Token::name(Name::INACCESSIBLE),
             hyphen_char: i32::from(b'-'),
             skew_char: -1,
-            dimens: Vec::new(),
-            _lease: None,
+            dimens: MeteredVec::new(meter),
         }
     }
 }
@@ -112,10 +110,7 @@ impl Engine<'_> {
         let known = self.fonts[font as usize].dimens.len();
         if known < count {
             self.charge(count - known)?;
-            let lease = self.meter.lease(count * size_of::<i32>())?;
-            let font = &mut self.fonts[font as usize];
-            font.dimens.resize(count, 0);
-            font._lease = Some(lease);
+            self.fonts[font as usize].dimens.grow(count, || 0)?;
         }
         self.fonts[font as usize].dimens[count - 1] = size;
         Ok(())
@@ -138,13 +133,12 @@ impl Engine<'_> {
         self.skip_equals()?;
         let font = self.scan_font()?;
         self.vars
-            .set_scalar(Scalars::MathFont, index, font as i32, global);
-        Ok(())
+            .set_scalar(Scalars::MathFont, index, font as i32, global)
     }
 
     pub(crate) fn define_font(&mut self, global: bool) -> Run<()> {
         let name = self.scan_target()?;
-        self.define(name, Cmd::Font(NULL_FONT), global);
+        self.define(name, Cmd::Font(NULL_FONT), global)?;
         self.skip_equals()?;
         let file = self.scan_file_name()?;
         let size = if self.keyword("at")? {
@@ -167,7 +161,7 @@ impl Engine<'_> {
         let known = self
             .fonts
             .iter()
-            .position(|font| font.name == file && font.size == size);
+            .position(|font| *font.name == *file && font.size == size);
         self.charge(self.fonts.len())?;
         let font = match known {
             Some(font) => font,
@@ -176,21 +170,21 @@ impl Engine<'_> {
             }
             None => {
                 self.meter.keep(file.len())?;
+                let mut dimens = MeteredVec::new(&self.meter);
+                for share in TEXT_DIMENS {
+                    dimens.push(((i64::from(size) * share) >> 20) as i32)?;
+                }
                 self.fonts.push(Font {
-                    name: file,
+                    name: file.into(),
                     size,
                     identifier: Token::name(name),
                     hyphen_char: self.vars.int(IntParam::DefaultHyphenChar),
                     skew_char: self.vars.int(IntParam::DefaultSkewChar),
-                    dimens: TEXT_DIMENS
-                        .map(|share| ((i64::from(size) * share) >> 20) as i32)
-                        .to_vec(),
-                    _lease: None,
-                });
+                    dimens,
+                })?;
                 self.fonts.len() - 1
             }
         };
-        self.define(name, Cmd::Font(font as u32), global);
-        Ok(())
+        self.define(name, Cmd::Font(font as u32), global)
     }
 }

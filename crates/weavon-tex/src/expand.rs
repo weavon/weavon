@@ -68,8 +68,7 @@ impl Engine<'_> {
                         name,
                         Cmd::Primitive(Primitive::Action(Action::Relax)),
                         false,
-                    );
-                    self.check_saved()?;
+                    )?;
                 }
                 self.back(Token::name(name))
             }

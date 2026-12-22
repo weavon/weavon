@@ -68,7 +68,7 @@ fn the_values_of_a_program_count_as_live_bytes() {
             .to_owned(),
         format!(
             "{{{}",
-            loop_over(r"\advance\count255 1 \count\count255=1 \ifnum\count255>9999 \end\fi")
+            loop_over(r"\advance\count255 1 \dimen\count255=1pt \ifnum\count255>9999 \end\fi")
         ),
         loop_over(
             r"\advance\count255 1 \font\x=f\number\count255 \relax\ifnum\count255>2000 \end\fi",

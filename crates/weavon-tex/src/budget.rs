@@ -34,8 +34,9 @@ pub struct Limits {
     pub open_blocks: usize,
     /// The largest number of control sequence names.
     pub names: usize,
-    /// The largest size, in bytes, of all macros, token lists, names and open
-    /// files together.
+    /// The largest size, in bytes, of all macros, token lists, names, open
+    /// files, fonts, registers, code tables and saved values together. The
+    /// primitives need approximately 60,000 bytes.
     pub live_bytes: usize,
     /// The largest size, in bytes, of one input file.
     pub file_bytes: usize,
@@ -103,35 +104,41 @@ impl Budget {
     }
 }
 
+/// A count that all its clones share, with the limit that stops the run.
 #[derive(Debug, Clone)]
-pub(crate) struct Meter(Rc<Memory>);
+pub(crate) struct Meter(Rc<Count>);
 
 #[derive(Debug)]
-struct Memory {
+struct Count {
     used: Cell<usize>,
     limit: usize,
+    kind: Limit,
 }
 
 impl Meter {
-    pub(crate) fn new(limit: usize) -> Self {
+    pub(crate) fn new(limit: usize, kind: Limit) -> Self {
         let used = Cell::new(0);
-        Meter(Rc::new(Memory { used, limit }))
+        Meter(Rc::new(Count { used, limit, kind }))
     }
 
-    pub(crate) fn keep(&self, bytes: usize) -> Result<(), Halt> {
-        let used = self.used().saturating_add(bytes);
+    pub(crate) fn keep(&self, count: usize) -> Result<(), Halt> {
+        let used = self.used().saturating_add(count);
         if used > self.0.limit {
-            return Err(Halt::Limit(Limit::LiveBytes));
+            return Err(Halt::Limit(self.0.kind));
         }
         self.0.used.set(used);
         Ok(())
     }
 
-    pub(crate) fn lease(&self, bytes: usize) -> Result<Lease, Halt> {
-        self.keep(bytes)?;
+    pub(crate) fn release(&self, count: usize) {
+        self.0.used.set(self.used() - count);
+    }
+
+    pub(crate) fn lease(&self, count: usize) -> Result<Lease, Halt> {
+        self.keep(count)?;
         Ok(Lease {
             meter: self.clone(),
-            bytes,
+            count,
         })
     }
 
@@ -143,12 +150,79 @@ impl Meter {
 #[derive(Debug)]
 pub(crate) struct Lease {
     meter: Meter,
-    bytes: usize,
+    count: usize,
 }
 
 impl Drop for Lease {
     fn drop(&mut self) {
-        self.meter.0.used.set(self.meter.used() - self.bytes);
+        self.meter.release(self.count);
+    }
+}
+
+/// A vector that pays for its capacity in bytes before it grows. The old and
+/// the new memory exist together during the growth, and the vector pays for
+/// both.
+#[derive(Debug)]
+pub(crate) struct MeteredVec<T> {
+    items: Vec<T>,
+    lease: Lease,
+}
+
+impl<T> MeteredVec<T> {
+    pub(crate) fn new(meter: &Meter) -> Self {
+        MeteredVec {
+            items: Vec::new(),
+            lease: Lease {
+                meter: meter.clone(),
+                count: 0,
+            },
+        }
+    }
+
+    fn reserve(&mut self, len: usize) -> Result<(), Halt> {
+        let capacity = self.items.capacity();
+        if len <= capacity {
+            return Ok(());
+        }
+        let capacity = len.max(2 * capacity);
+        let bytes = capacity.saturating_mul(size_of::<T>());
+        let lease = self.lease.meter.lease(bytes)?;
+        self.items.reserve_exact(capacity - self.items.len());
+        self.lease = lease;
+        Ok(())
+    }
+
+    pub(crate) fn push(&mut self, item: T) -> Result<(), Halt> {
+        self.reserve(self.items.len() + 1)?;
+        self.items.push(item);
+        Ok(())
+    }
+
+    pub(crate) fn pop(&mut self) -> Option<T> {
+        self.items.pop()
+    }
+
+    /// Adds the items that `new` makes until the vector has `len` items.
+    pub(crate) fn grow(&mut self, len: usize, new: impl FnMut() -> T) -> Result<(), Halt> {
+        if self.items.len() < len {
+            self.reserve(len)?;
+            self.items.resize_with(len, new);
+        }
+        Ok(())
+    }
+}
+
+impl<T> std::ops::Deref for MeteredVec<T> {
+    type Target = [T];
+
+    fn deref(&self) -> &[T] {
+        &self.items
+    }
+}
+
+impl<T> std::ops::DerefMut for MeteredVec<T> {
+    fn deref_mut(&mut self) -> &mut [T] {
+        &mut self.items
     }
 }
 

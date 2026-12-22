@@ -5,7 +5,7 @@ use std::rc::Rc;
 use weavon_core::shared::civil_date;
 use weavon_core::{Context, Host, Timestamp};
 
-use crate::budget::{Budget, Limits, Meter};
+use crate::budget::{Budget, Limits, Meter, MeteredVec};
 use crate::conditional::Cond;
 use crate::error::{Diagnostic, Halt, Limit, Problem};
 use crate::execute::Event;
@@ -17,7 +17,7 @@ use crate::primitives::{
     Action, Expand, IntParam, PageDimen, PageInt, Primitive, Shape, Test, ToksParam,
 };
 use crate::scaled::MAX_DIMEN;
-use crate::store::{Store, Value, Var, Vars};
+use crate::store::{Meters, Store, Value, Var, Vars};
 use crate::token::{Cat, Macro, Name, Names, Op, Shared, Spelling, Token, TokenList};
 
 pub(crate) type Run<T> = Result<T, Halt>;
@@ -129,13 +129,14 @@ pub struct Engine<'h> {
     start: Timestamp,
     pub(crate) budget: Budget,
     pub(crate) meter: Meter,
+    saved_values: Meter,
     pub(crate) names: Names,
     pub(crate) meanings: Store<Meaning>,
     pub(crate) vars: Vars,
     pub(crate) shapes: Store<ShapeValues>,
     pub(crate) page_ints: [i32; 5],
     pub(crate) page_dimens: [i32; 9],
-    pub(crate) fonts: Vec<Font>,
+    pub(crate) fonts: MeteredVec<Font>,
     pub(crate) fixed_mag: Option<i32>,
     pub(crate) frames: Vec<Frame>,
     /// The last token is the next one.
@@ -169,11 +170,18 @@ impl<'h> Engine<'h> {
     ///
     /// # Errors
     ///
-    /// Returns an error when [`Limits::names`] is too small for the
-    /// primitives.
+    /// Returns an error when [`Limits::names`] or [`Limits::live_bytes`] is
+    /// too small for the primitives.
     pub fn new(host: &'h mut dyn Host, config: Config) -> Result<Self, Halt> {
         let limits = config.limits;
-        let meter = Meter::new(limits.live_bytes);
+        let meter = Meter::new(limits.live_bytes, Limit::LiveBytes);
+        let saved_values = Meter::new(limits.saved_values, Limit::SavedValues);
+        let meters = Meters {
+            bytes: meter.clone(),
+            saved_values: saved_values.clone(),
+        };
+        let mut fonts = MeteredVec::new(&meter);
+        fonts.push(Font::null(&meter))?;
         let mut engine = Engine {
             start: host.current_time(),
             host,
@@ -181,12 +189,13 @@ impl<'h> Engine<'h> {
             budget: Budget::new(limits.steps),
             names: Names::new(limits.names, meter.clone()),
             meter,
-            meanings: Store::new(1, |_, _| Meaning::Cmd(Cmd::Undefined)),
-            vars: Vars::new(),
-            shapes: Store::new(5, |_, _| Shared::default()),
+            saved_values,
+            meanings: Store::new(1, |_, _| Meaning::Cmd(Cmd::Undefined), &meters),
+            vars: Vars::new(&meters),
+            shapes: Store::new(5, |_, _| Shared::default(), &meters),
             page_ints: [0; 5],
             page_dimens: [0; 9],
-            fonts: vec![Font::null()],
+            fonts,
             fixed_mag: None,
             frames: Vec::new(),
             pending: Vec::new(),
@@ -212,24 +221,23 @@ impl<'h> Engine<'h> {
         };
         Primitive::try_each(|name, primitive| {
             let name = engine.names.intern(name)?;
-            engine.define(name, Cmd::Primitive(primitive), true);
-            Ok(())
+            engine.define(name, Cmd::Primitive(primitive), true)
         })?;
         let null_font = engine.names.intern("nullfont")?;
-        engine.define(null_font, Cmd::Font(NULL_FONT), true);
+        engine.define(null_font, Cmd::Font(NULL_FONT), true)?;
         engine.fonts[NULL_FONT as usize].identifier = Token::name(null_font);
         let relax = Primitive::Action(Action::Relax);
-        engine.define(Name::FROZEN_RELAX, Cmd::Primitive(relax), true);
+        engine.define(Name::FROZEN_RELAX, Cmd::Primitive(relax), true)?;
         let fi = Primitive::Expand(Expand::Fi);
-        engine.define(Name::FROZEN_FI, Cmd::Primitive(fi), true);
+        engine.define(Name::FROZEN_FI, Cmd::Primitive(fi), true)?;
         engine.page_ints[PageInt::InteractionMode as usize] = 1;
         // An empty page has the largest dimension as its goal.
         engine.page_dimens[PageDimen::Goal as usize] = MAX_DIMEN;
-        engine.set_clock();
+        engine.set_clock()?;
         Ok(engine)
     }
 
-    fn set_clock(&mut self) {
+    fn set_clock(&mut self) -> Run<()> {
         let ((year, month, day), second) = local_time(self.start);
         for (param, value) in [
             (IntParam::Time, (second / 60) as i32),
@@ -237,8 +245,9 @@ impl<'h> Engine<'h> {
             (IntParam::Month, i32::from(month)),
             (IntParam::Year, i32::try_from(year).unwrap_or(0)),
         ] {
-            self.vars.set(param.into(), Value::Int(value), true);
+            self.vars.set(param.into(), Value::Int(value), true)?;
         }
+        Ok(())
     }
 
     pub(crate) fn creation_date(&self) -> String {
@@ -280,7 +289,7 @@ impl<'h> Engine<'h> {
         self.deepest
     }
 
-    /// The bytes that all macros, token lists, names and open files use now.
+    /// The bytes that count for [`Limits::live_bytes`] now.
     pub fn live_bytes(&self) -> usize {
         self.meter.used()
     }
@@ -634,17 +643,9 @@ impl<'h> Engine<'h> {
         }
     }
 
-    pub(crate) fn define(&mut self, name: Name, cmd: Cmd, global: bool) {
+    pub(crate) fn define(&mut self, name: Name, cmd: Cmd, global: bool) -> Run<()> {
         self.meanings
-            .set(0, name.index(), Meaning::Cmd(cmd), global);
-    }
-
-    pub(crate) fn check_saved(&self) -> Run<()> {
-        let saved = self.meanings.saved() + self.vars.saved() + self.shapes.saved();
-        if saved > self.config.limits.saved_values {
-            return Err(Halt::Limit(Limit::SavedValues));
-        }
-        Ok(())
+            .set(0, name.index(), Meaning::Cmd(cmd), global)
     }
 
     pub(crate) fn enter_group(&mut self, kind: GroupKind) -> Run<()> {
@@ -668,12 +669,11 @@ impl<'h> Engine<'h> {
         let Some(group) = self.groups.pop() else {
             return Ok(None);
         };
-        let saved = self.meanings.saved() + self.vars.saved() + self.shapes.saved();
+        let saved = self.saved_values.used();
         self.meanings.leave();
         self.vars.leave();
         self.shapes.leave();
-        let left = self.meanings.saved() + self.vars.saved() + self.shapes.saved();
-        self.charge(saved - left)?;
+        self.charge(saved - self.saved_values.used())?;
         if group.kind.has_own_list() {
             self.list = group.outer_list;
         }

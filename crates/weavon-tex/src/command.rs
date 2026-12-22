@@ -492,7 +492,7 @@ impl Engine<'_> {
     fn use_register(&mut self, command: Command, register: u32) -> Run<()> {
         let boxed = self.vars.boxed(register);
         if !matches!(command, Command::Copy | Command::VSplit) {
-            self.vars.empty_box(register);
+            self.vars.empty_box(register)?;
         }
         match self.box_use.take() {
             Some(box_use) => self.place_box(box_use, boxed),
@@ -506,7 +506,9 @@ impl Engine<'_> {
     fn place_box(&mut self, box_use: BoxUse, boxed: Boxed) -> Run<()> {
         self.finish_box_use(box_use)?;
         match box_use {
-            BoxUse::Register { register, global } => self.vars.set_box(register, boxed, global),
+            BoxUse::Register { register, global } => {
+                return self.vars.set_box(register, boxed, global);
+            }
             BoxUse::Append if boxed.kind != BoxKind::Void => self.list.add_box(boxed.depth),
             _ => {}
         }

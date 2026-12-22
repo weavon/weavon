@@ -1,3 +1,5 @@
+use crate::budget::{Meter, MeteredVec};
+use crate::error::Halt;
 use crate::primitives::{BoxSize, CodeTable, DimenParam, GlueParam, IntParam, ToksParam};
 use crate::scaled::Glue;
 use crate::token::{Cat, TokenList};
@@ -25,19 +27,30 @@ type Page<T> = Box<[Slot<T>]>;
 /// value back that a local assignment of the group changed.
 #[derive(Debug)]
 pub(crate) struct Store<T> {
-    tables: Vec<Vec<Option<Page<T>>>>,
+    tables: Vec<MeteredVec<Option<Page<T>>>>,
     initial: fn(usize, usize) -> T,
-    saved: Vec<Saved<T>>,
+    saved: MeteredVec<Saved<T>>,
     marks: Vec<usize>,
+    meters: Meters,
+}
+
+/// The two limits of each [`Store`]. All stores of an engine share them.
+#[derive(Debug, Clone)]
+pub(crate) struct Meters {
+    pub(crate) bytes: Meter,
+    pub(crate) saved_values: Meter,
 }
 
 impl<T: Clone> Store<T> {
-    pub(crate) fn new(tables: usize, initial: fn(usize, usize) -> T) -> Self {
+    pub(crate) fn new(tables: usize, initial: fn(usize, usize) -> T, meters: &Meters) -> Self {
         Store {
-            tables: std::iter::repeat_with(Vec::new).take(tables).collect(),
+            tables: std::iter::repeat_with(|| MeteredVec::new(&meters.bytes))
+                .take(tables)
+                .collect(),
             initial,
-            saved: Vec::new(),
+            saved: MeteredVec::new(&meters.bytes),
             marks: Vec::new(),
+            meters: meters.clone(),
         }
     }
 
@@ -54,12 +67,13 @@ impl<T: Clone> Store<T> {
         }
     }
 
-    fn slot(&mut self, table: usize, index: usize) -> &mut Slot<T> {
+    fn slot(&mut self, table: usize, index: usize) -> Result<&mut Slot<T>, Halt> {
         let initial = self.initial;
         let pages = &mut self.tables[table];
         let number = index / PAGE;
-        if pages.len() <= number {
-            pages.resize_with(number + 1, || None);
+        pages.grow(number + 1, || None)?;
+        if pages[number].is_none() {
+            self.meters.bytes.keep(PAGE * size_of::<Slot<T>>())?;
         }
         let page = pages[number].get_or_insert_with(|| {
             (number * PAGE..(number + 1) * PAGE)
@@ -69,24 +83,33 @@ impl<T: Clone> Store<T> {
                 })
                 .collect()
         });
-        &mut page[index % PAGE]
+        Ok(&mut page[index % PAGE])
     }
 
-    pub(crate) fn set(&mut self, table: usize, index: usize, value: T, global: bool) {
+    pub(crate) fn set(
+        &mut self,
+        table: usize,
+        index: usize,
+        value: T,
+        global: bool,
+    ) -> Result<(), Halt> {
         let level = if global { 0 } else { self.marks.len() };
-        let slot = self.slot(table, index);
+        let slot = self.slot(table, index)?;
         let old = std::mem::replace(slot, Slot { value, level });
         if level != 0 && old.level != level {
+            self.meters.saved_values.keep(1)?;
             self.saved.push(Saved {
                 table,
                 index,
                 slot: old,
-            });
+            })?;
         }
+        Ok(())
     }
 
-    pub(crate) fn overwrite(&mut self, table: usize, index: usize, value: T) {
-        self.slot(table, index).value = value;
+    pub(crate) fn overwrite(&mut self, table: usize, index: usize, value: T) -> Result<(), Halt> {
+        self.slot(table, index)?.value = value;
+        Ok(())
     }
 
     pub(crate) fn enter(&mut self) {
@@ -98,15 +121,13 @@ impl<T: Clone> Store<T> {
         while self.saved.len() > mark
             && let Some(Saved { table, index, slot }) = self.saved.pop()
         {
-            let current = self.slot(table, index);
-            if current.level != 0 {
-                *current = slot;
+            self.meters.saved_values.release(1);
+            if let Some(page) = &mut self.tables[table][index / PAGE]
+                && page[index % PAGE].level != 0
+            {
+                page[index % PAGE] = slot;
             }
         }
-    }
-
-    pub(crate) fn saved(&self) -> usize {
-        self.saved.len()
     }
 }
 
@@ -270,11 +291,11 @@ pub(crate) struct Vars {
 }
 
 impl Vars {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(meters: &Meters) -> Self {
         Vars {
-            scalars: Store::new(Scalars::COUNT, initial_scalar),
-            glues: Store::new(3, |_, _| Glue::default()),
-            lists: Store::new(2, |_, _| TokenList::default()),
+            scalars: Store::new(Scalars::COUNT, initial_scalar, meters),
+            glues: Store::new(3, |_, _| Glue::default(), meters),
+            lists: Store::new(2, |_, _| TokenList::default(), meters),
         }
     }
 
@@ -316,10 +337,10 @@ impl Vars {
         }
     }
 
-    pub(crate) fn set(&mut self, var: Var, value: Value, global: bool) {
+    pub(crate) fn set(&mut self, var: Var, value: Value, global: bool) -> Result<(), Halt> {
         match (var, value) {
             (Var::Scalar(table, index), Value::Int(value) | Value::Dimen(value)) => {
-                self.set_scalar(table, index, value, global);
+                self.set_scalar(table, index, value, global)
             }
             (Var::Glue(table, index), Value::Glue(glue) | Value::MuGlue(glue)) => {
                 let glue = if glue.is_zero() {
@@ -327,18 +348,27 @@ impl Vars {
                 } else {
                     glue
                 };
-                self.glues.set(table as usize, index as usize, glue, global);
+                self.glues.set(table as usize, index as usize, glue, global)
             }
             (Var::Toks(table, index), Value::Toks(list)) => {
-                self.lists.set(table as usize, index as usize, list, global);
+                self.lists.set(table as usize, index as usize, list, global)
             }
-            (var, value) => debug_assert!(false, "{value:?} is not a value of {var:?}"),
+            _ => {
+                debug_assert!(false, "the variable has a different kind than the value");
+                Ok(())
+            }
         }
     }
 
-    pub(crate) fn set_scalar(&mut self, table: Scalars, index: u32, value: i32, global: bool) {
+    pub(crate) fn set_scalar(
+        &mut self,
+        table: Scalars,
+        index: u32,
+        value: i32,
+        global: bool,
+    ) -> Result<(), Halt> {
         self.scalars
-            .set(table as usize, index as usize, value, global);
+            .set(table as usize, index as usize, value, global)
     }
 
     pub(crate) fn box_size(size: BoxSize) -> Scalars {
@@ -351,11 +381,17 @@ impl Vars {
 
     /// Sets a size of the box in a register, when it has a box. The size
     /// belongs to the box, so no group restores it.
-    pub(crate) fn set_box_size(&mut self, size: BoxSize, index: u32, value: i32) {
-        if self.box_kind(index) != BoxKind::Void {
-            self.scalars
-                .overwrite(Vars::box_size(size) as usize, index as usize, value);
+    pub(crate) fn set_box_size(
+        &mut self,
+        size: BoxSize,
+        index: u32,
+        value: i32,
+    ) -> Result<(), Halt> {
+        if self.box_kind(index) == BoxKind::Void {
+            return Ok(());
         }
+        self.scalars
+            .overwrite(Vars::box_size(size) as usize, index as usize, value)
     }
 
     pub(crate) fn box_kind(&self, index: u32) -> BoxKind {
@@ -375,18 +411,27 @@ impl Vars {
         }
     }
 
-    pub(crate) fn set_box(&mut self, register: u32, value: Boxed, global: bool) {
-        for (table, value) in value.values() {
-            self.set_scalar(table, register, value, global);
-        }
+    pub(crate) fn set_box(
+        &mut self,
+        register: u32,
+        value: Boxed,
+        global: bool,
+    ) -> Result<(), Halt> {
+        value
+            .values()
+            .into_iter()
+            .try_for_each(|(table, value)| self.set_scalar(table, register, value, global))
     }
 
     /// Removes the box of a register. No group restores the box.
-    pub(crate) fn empty_box(&mut self, register: u32) {
-        for (table, value) in Boxed::new(BoxKind::Void).values() {
-            self.scalars
-                .overwrite(table as usize, register as usize, value);
-        }
+    pub(crate) fn empty_box(&mut self, register: u32) -> Result<(), Halt> {
+        Boxed::new(BoxKind::Void)
+            .values()
+            .into_iter()
+            .try_for_each(|(table, value)| {
+                self.scalars
+                    .overwrite(table as usize, register as usize, value)
+            })
     }
 
     pub(crate) fn enter(&mut self) {
@@ -399,10 +444,6 @@ impl Vars {
         self.scalars.leave();
         self.glues.leave();
         self.lists.leave();
-    }
-
-    pub(crate) fn saved(&self) -> usize {
-        self.scalars.saved() + self.glues.saved() + self.lists.saved()
     }
 }
 

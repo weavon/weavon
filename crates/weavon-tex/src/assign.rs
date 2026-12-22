@@ -72,7 +72,6 @@ impl Engine<'_> {
             return self.start_set_box(global);
         }
         self.assign(cmd, prefixes, global)?;
-        self.check_saved()?;
         if let Some(token) = self.after_assignment.take() {
             self.back(token)?;
         }
@@ -94,14 +93,13 @@ impl Engine<'_> {
             if var == IntParam::PdfOutput.into() {
                 value = Value::Int(0);
             }
-            self.vars.set(var, value, global);
-            return Ok(());
+            return self.vars.set(var, value, global);
         }
         let primitive = match cmd {
             Cmd::Font(font) => {
-                self.vars
+                return self
+                    .vars
                     .set_scalar(Scalars::CurrentFont, 0, font as i32, global);
-                return Ok(());
             }
             Cmd::Primitive(primitive) => primitive,
             _ => return Ok(()),
@@ -118,7 +116,7 @@ impl Engine<'_> {
                         && self.vars.int(IntParam::GlobalDefs) >= 0;
                 let code = self.scan_macro(Token::name(name), prefixes, expand)?;
                 self.meanings
-                    .set(0, name.index(), Meaning::Macro(Rc::new(code)), global);
+                    .set(0, name.index(), Meaning::Macro(Rc::new(code)), global)?;
             }
             Primitive::Shorthand(shorthand) => self.define_shorthand(shorthand, global)?,
             Primitive::Arithmetic(operation) => self.run_arithmetic(operation, global)?,
@@ -127,7 +125,7 @@ impl Engine<'_> {
                 let register = self.scan_register()?;
                 self.skip_equals()?;
                 let value = self.scan_dimen()?;
-                self.vars.set_box_size(size, register, value);
+                self.vars.set_box_size(size, register, value)?;
             }
             Primitive::Shape(shape) => self.assign_shape(shape, global)?,
             Primitive::PageInt(name) => {
@@ -195,7 +193,7 @@ impl Engine<'_> {
                     Some(token) => self.meaning(token),
                     None => Meaning::Cmd(Cmd::Undefined),
                 };
-                self.meanings.set(0, name.index(), meaning, global);
+                self.meanings.set(0, name.index(), meaning, global)?;
             }
             Assign::Read | Assign::ReadLine => {
                 let stream = self.scan_int()?;
@@ -205,7 +203,7 @@ impl Engine<'_> {
                 let name = self.scan_target()?;
                 let code = self.read_line(stream, assign == Assign::ReadLine)?;
                 self.meanings
-                    .set(0, name.index(), Meaning::Macro(Rc::new(code)), global);
+                    .set(0, name.index(), Meaning::Macro(Rc::new(code)), global)?;
             }
             Assign::Font => self.define_font(global)?,
             Assign::FontDimen => self.assign_font_dimen()?,
@@ -247,7 +245,7 @@ impl Engine<'_> {
         // The name is `\relax` while the engine reads the number, so that the
         // name can end the number.
         let relax = Cmd::Primitive(Primitive::Action(Action::Relax));
-        self.define(name, relax, global);
+        self.define(name, relax, global)?;
         self.skip_equals()?;
         let cmd = match shorthand {
             Shorthand::Char => Cmd::CharDef(self.scan_char_code()?),
@@ -260,8 +258,7 @@ impl Engine<'_> {
             Shorthand::MuSkip => Cmd::Var(Var::Glue(Glues::MuSkip, self.scan_register()?)),
             Shorthand::Toks => Cmd::Var(Var::Toks(Lists::Toks, self.scan_register()?)),
         };
-        self.define(name, cmd, global);
-        Ok(())
+        self.define(name, cmd, global)
     }
 
     fn run_arithmetic(&mut self, operation: Arithmetic, global: bool) -> Run<()> {
@@ -326,10 +323,7 @@ impl Engine<'_> {
             }
         };
         match new {
-            Some(value) => {
-                self.vars.set(var, value, global);
-                Ok(())
-            }
+            Some(value) => self.vars.set(var, value, global),
             None => self.report_token(Problem::ArithmeticOverflow, token),
         }
     }
@@ -348,26 +342,27 @@ impl Engine<'_> {
             }
         }
         let values = Shared::new(&values, &self.meter)?;
-        self.shapes.set(0, shape as usize, values, global);
-        Ok(())
+        self.shapes.set(0, shape as usize, values, global)
     }
 
     /// Gives the parameters of one paragraph their default values, as the end
     /// of each paragraph does.
-    pub(crate) fn reset_paragraph(&mut self) {
+    pub(crate) fn reset_paragraph(&mut self) -> Run<()> {
         for (param, value) in [(IntParam::Looseness, 0), (IntParam::HangAfter, 1)] {
             if self.vars.int(param) != value {
-                self.vars.set(param.into(), Value::Int(value), false);
+                self.vars.set(param.into(), Value::Int(value), false)?;
             }
         }
         if self.vars.dimen(DimenParam::HangIndent) != 0 {
             self.vars
-                .set(DimenParam::HangIndent.into(), Value::Dimen(0), false);
+                .set(DimenParam::HangIndent.into(), Value::Dimen(0), false)?;
         }
         for shape in [Shape::ParShape, Shape::InterLinePenalties] {
             if !self.shape(shape).items().is_empty() {
-                self.shapes.set(0, shape as usize, Shared::default(), false);
+                self.shapes
+                    .set(0, shape as usize, Shared::default(), false)?;
             }
         }
+        Ok(())
     }
 }

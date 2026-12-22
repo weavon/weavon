@@ -352,7 +352,7 @@ impl Engine<'_> {
         if mag != fixed || !(1..=32_768).contains(&mag) {
             self.report(Problem::BadMagnification, mag.to_string())?;
             mag = if mag == fixed { 1000 } else { fixed };
-            self.vars.set(IntParam::Mag.into(), Value::Int(mag), true);
+            self.vars.set(IntParam::Mag.into(), Value::Int(mag), true)?;
         }
         self.fixed_mag = Some(mag);
         Ok(i64::from(mag))

@@ -129,13 +129,13 @@ impl Engine<'_> {
         self.push_list(self.vars.toks(ToksParam::EveryPar))
     }
 
-    fn end_paragraph(&mut self) {
+    fn end_paragraph(&mut self) -> Run<()> {
         if self.list.mode == Mode::Horizontal {
             self.list = self.list.start(self.list.innermost_vertical);
             self.list.add_box(0);
             self.events.push_back(Event::ParagraphEnd);
         }
-        self.reset_paragraph();
+        self.reset_paragraph()
     }
 
     pub(crate) fn start_missing_formula(&mut self, token: Token) -> Run<bool> {
@@ -227,7 +227,7 @@ impl Engine<'_> {
             .is_some_and(|group| group.kind.has_own_list())
             && self.list.mode == Mode::Horizontal
         {
-            self.end_paragraph();
+            self.end_paragraph()?;
         }
         let mode = self.list.mode;
         let Some(group) = self.leave_group()? else {
@@ -241,7 +241,7 @@ impl Engine<'_> {
                 } else {
                     BoxKind::Vertical
                 };
-                self.vars.set_box(register, Boxed::new(kind), global);
+                self.vars.set_box(register, Boxed::new(kind), global)?;
             }
             BoxUse::Append if group.kind.adds_box() => self.list.add_box(0),
             _ => {}
@@ -381,7 +381,7 @@ impl Engine<'_> {
             Action::Par => match self.list.mode {
                 Mode::Math | Mode::DisplayMath => self.insert_math_shift(token)?,
                 Mode::RestrictedHorizontal | Mode::Write => {}
-                _ => self.end_paragraph(),
+                _ => self.end_paragraph()?,
             },
             Action::End | Action::Dump => match self.list.mode {
                 Mode::Vertical | Mode::Write => self.ended = true,
