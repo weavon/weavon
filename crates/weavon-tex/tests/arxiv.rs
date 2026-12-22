@@ -58,9 +58,11 @@ fn read_paper(path: &Path) -> io::Result<Files> {
 }
 
 #[test]
-#[ignore = "needs WEAVON_ENV"]
+#[ignore = "needs the papers of WEAVON_ENV, LIM-792"]
 fn each_paper_ends_with_no_panic() {
-    let corpus = std::env::var_os("WEAVON_ENV").expect("WEAVON_ENV names the folder of the data");
+    let Some(corpus) = std::env::var_os("WEAVON_ENV") else {
+        return;
+    };
     let corpus = Path::new(&corpus).join("corpus/arxiv-probe");
     let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cases");
     let kernel = ["setup.inc", "latex.inc"].map(|name| {

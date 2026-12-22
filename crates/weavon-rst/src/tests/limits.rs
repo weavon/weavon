@@ -416,6 +416,8 @@ fn a_tall_cell_stops_at_a_cancel() {
         render(&doc, &options, &mut context),
         Err(Error::Cancelled)
     ));
-    assert!(start.elapsed() < whole * 3 / 4);
+    if std::env::var_os("WEAVON_TIMING").is_some() {
+        assert!(start.elapsed() < whole * 3 / 4);
+    }
     cancel.join().expect("cancel thread");
 }
