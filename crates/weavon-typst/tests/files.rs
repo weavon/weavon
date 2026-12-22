@@ -1,6 +1,10 @@
 //! Checks which files a Typst document can include, import or read.
 
-use weavon_core::{Context, Error, PureHost, Reader, ReaderOptions, Result, Source, Sources};
+use std::io;
+
+use weavon_core::{
+    Context, Error, Host, PureHost, Reader, ReaderOptions, Result, Source, Sources, Text,
+};
 
 fn read(name: &str, text: &str, context: &mut Context) -> Result<String> {
     let Some(Reader::Text(reader)) = weavon_typst::reader("typst") else {
@@ -110,6 +114,44 @@ fn spellings_of_one_path_name_one_file() -> Result<()> {
     Ok(())
 }
 
+/// A drive with a working folder of its own. `C:` names that folder and `C:/`
+/// names the root. A file opens only at its path without links.
+struct Drive;
+
+impl Host for Drive {
+    fn canonical_path(&mut self, path: &str) -> io::Result<Text> {
+        Ok(match path {
+            "C:" => "/drive/work",
+            "C:/" => "/drive",
+            "C:/real.typ" | "C:/link.typ" => "/drive/real.typ",
+            _ => return Err(io::ErrorKind::NotFound.into()),
+        }
+        .into())
+    }
+
+    fn read_file(&mut self, path: &str) -> io::Result<Vec<u8>> {
+        match path {
+            "C:/real.typ" => Ok(b"#let leak = \"inside\"\ninside".to_vec()),
+            _ => Err(io::ErrorKind::NotFound.into()),
+        }
+    }
+}
+
+#[test]
+fn a_document_in_the_root_of_a_drive_reads_the_files_near_it() {
+    for name in ["C:\\main.typ", "C:/main.typ"] {
+        for path in ["real.typ", "link.typ"] {
+            for input in uses(path) {
+                let text = read(name, &input, &mut Context::new(Box::new(Drive)));
+                assert!(
+                    text.as_ref().is_ok_and(|text| text.contains("inside")),
+                    "{name} {input}: {text:?}"
+                );
+            }
+        }
+    }
+}
+
 #[cfg(unix)]
 mod links {
     #![expect(
@@ -143,6 +185,7 @@ mod links {
         symlink(root.join("outside/s.typ"), root.join("doc/absolute.typ"))?;
         symlink("file.typ", root.join("doc/chain.typ"))?;
         symlink("../../outside/s.typ", root.join("doc/sub/file.typ"))?;
+        symlink("../outside/none.typ", root.join("doc/broken.typ"))?;
         symlink("in.typ", root.join("doc/near.typ"))?;
         symlink("../in.typ", root.join("doc/sub/up.typ"))?;
         for (name, text) in [
@@ -166,6 +209,12 @@ mod links {
             "absolute.typ",
             "chain.typ",
             "./file.typ",
+            "file.typ/",
+            "file.typ/none.typ",
+            "broken.typ",
+            "broken.typ/none.typ",
+            "folder/none.typ",
+            "folder/none/none.typ",
             "sub/import.typ",
             "sub/include.typ",
             "sub/read.typ",
@@ -206,7 +255,11 @@ mod links {
     fn a_missing_file_gives_the_error_of_the_read() -> std::io::Result<()> {
         let folders = folders("missing")?;
         let main = folders.0.join("doc/main.typ");
-        for (path, message) in [("none.txt", "No such file"), ("in.typ/", "Not a directory")] {
+        for (path, message) in [
+            ("none.txt", "No such file"),
+            ("none/none.txt", "No such file"),
+            ("in.typ/", "Not a directory"),
+        ] {
             let input = format!("#read(\"{path}\")");
             let result = read(&main.to_string_lossy(), &input, &mut Context::native());
             assert!(has_message(&result, message), "{result:?}");
