@@ -4,10 +4,10 @@ use std::collections::HashMap;
 
 use weavon_align::{TreeIx, link};
 use weavon_ast::{Block, Pandoc, Table};
-use weavon_scene::tree::{NodeRef, PandocCell, Slot, TreeNode, table_shape};
+use weavon_scene::tree::{NodeRef, Slot, TreeNode};
 use weavon_scene::{
-    Align as SourceAlign, Attach, Border, BreakKind, CellAlign, ColorRef, Columns, Content,
-    FieldKind, HeaderSet, Indent, LabelSuffix, Length, LineSpacing, NodeIx, ParaFormat, Paragraph,
+    Align as SourceAlign, Attach, Border, BreakKind, ColorRef, Columns, Content, FieldKind,
+    HeaderSet, Indent, LabelSuffix, Length, LineSpacing, NodeIx, ParaFormat, ParaId, Paragraph,
     PtabAlign, Run, RunKind, SceneDoc, SectionId, SectionKind, SectionStart, SignedLength, Space,
     StoryId, WordSection,
 };
@@ -18,6 +18,10 @@ use super::css::{ContentItem, CounterStyle, MarginBoxRule, Size};
 use super::font::Rgb;
 use super::hyphen::Hyphens;
 use super::layout::{Align, Settings};
+
+mod table;
+
+pub(crate) use table::{Pad, RowRule, SourceTable};
 
 const HALF_EMU_PER_POINT: f64 = 25_400.0;
 
@@ -142,8 +146,7 @@ impl BlockFormat {
     /// The size, the line height, the start and the width of the text of
     /// the block in a column at `x` that is `w` wide.
     pub(crate) fn frame(&self, x: f64, w: f64) -> (f64, f64, f64, f64) {
-        let start = self.start.min((w - MIN_INDENTED_WIDTH).max(0.0));
-        let width = (w - start - self.end).max(MIN_INDENTED_WIDTH);
+        let (start, width) = indented(self.start, self.end, w);
         (self.size, self.line_height(), x + start, width)
     }
 
@@ -158,6 +161,13 @@ impl BlockFormat {
             LineRule::Exact(height) => height,
         }
     }
+}
+
+/// The start and the width of the text in a column that is `w` wide, for the
+/// indents `start` and `end`.
+pub(crate) fn indented(start: f64, end: f64, w: f64) -> (f64, f64) {
+    let start = start.min((w - MIN_INDENTED_WIDTH).max(0.0));
+    (start, (w - start - end).max(MIN_INDENTED_WIDTH))
 }
 
 /// A border line of a Word table cell or paragraph.
@@ -176,128 +186,6 @@ fn edge(border: Option<Border>) -> Option<Edge> {
         color: rgb(border.color).unwrap_or_default(),
         space: points(border.space),
     })
-}
-
-/// The fill and the borders of a Word table cell. The borders are at the
-/// top, the end, the bottom and the start.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub(crate) struct SourceCell {
-    pub(crate) fill: Option<Rgb>,
-    pub(crate) edges: [Option<Edge>; 4],
-    /// The part of the free height of the cell above its lines: 0 at the
-    /// top, 0.5 in the centre and 1 at the bottom.
-    pub(crate) valign: f64,
-}
-
-/// The space between the edges of a table cell and its lines, in points.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Pad {
-    pub(crate) top: f64,
-    pub(crate) end: f64,
-    pub(crate) bottom: f64,
-    pub(crate) start: f64,
-}
-
-impl Pad {
-    pub(crate) fn even(x: f64, y: f64) -> Self {
-        Self {
-            top: y,
-            end: x,
-            bottom: y,
-            start: x,
-        }
-    }
-
-    pub(crate) fn x(&self) -> f64 {
-        self.start + self.end
-    }
-
-    pub(crate) fn y(&self) -> f64 {
-        self.top + self.bottom
-    }
-}
-
-/// A Word table, in the coordinates of its tree table.
-#[derive(Debug)]
-pub(crate) struct SourceTable {
-    /// The width of each grid column in points.
-    grid: Vec<f64>,
-    /// The cells of each row, in the order of `Slot::Cell`.
-    cells: Vec<Vec<Option<SourceCell>>>,
-    /// A cell has a border, so the table draws the borders of its cells.
-    pub(crate) borders: bool,
-    /// A cell has a fill, so the table draws the fills of its cells.
-    pub(crate) fills: bool,
-    pub(crate) pad: Pad,
-}
-
-impl SourceTable {
-    /// The table of the scene node `source` for the tree table `tree`, when
-    /// the rows of both have the same number of cells.
-    fn new(scene: &SceneDoc, source: NodeIx, tree: &Table) -> Option<Self> {
-        let Some(Attach::Table { table }) = &scene.node(source).attach else {
-            return None;
-        };
-        let table = scene.table(*table);
-        let shape = scene.table_rows(source);
-        if table_shape(tree) != shape {
-            return None;
-        }
-        let cell = |row: usize, col: u32| {
-            let word = scene.cell_source(source, PandocCell::new(row as u32, col))?;
-            let format = &table.cells().get(word as usize)?.format;
-            let b = format.borders;
-            Some(SourceCell {
-                fill: format.shading.and_then(|shading| rgb(shading.fill)),
-                edges: [edge(b.top), edge(b.end), edge(b.bottom), edge(b.start)],
-                valign: match format.vertical_align {
-                    CellAlign::Center => 0.5,
-                    CellAlign::Bottom => 1.0,
-                    _ => 0.0,
-                },
-            })
-        };
-        let (mut cells, mut borders, mut fills) = (Vec::new(), false, false);
-        for (row, &count) in shape.iter().enumerate() {
-            let mut line = Vec::new();
-            for col in 0..count {
-                let cell = cell(row, col);
-                if let Some(cell) = &cell {
-                    borders |= cell.edges.iter().any(Option::is_some);
-                    fills |= cell.fill.is_some();
-                }
-                line.push(cell);
-            }
-            cells.push(line);
-        }
-        let margins = table.format().cell_margins;
-        Some(Self {
-            grid: table.grid().iter().map(|width| points(*width)).collect(),
-            cells,
-            borders,
-            fills,
-            pad: Pad {
-                top: points(margins.top),
-                end: points(margins.end),
-                bottom: points(margins.bottom),
-                start: points(margins.start),
-            },
-        })
-    }
-
-    pub(crate) fn cell(&self, row: usize, col: usize) -> Option<SourceCell> {
-        *self.cells.get(row)?.get(col)?
-    }
-
-    /// The widths of the grid columns, made narrower to fit in `available`,
-    /// when the grid has `columns` columns and gives each one a width.
-    pub(crate) fn widths(&self, columns: usize, available: f64) -> Option<Vec<f64>> {
-        if self.grid.len() != columns || self.grid.iter().any(|width| *width <= 0.0) {
-            return None;
-        }
-        let scale = (available / self.grid.iter().sum::<f64>()).min(1.0);
-        Some(self.grid.iter().map(|width| width * scale).collect())
-    }
 }
 
 /// The source of a block, or of the table of a `Block::Table`.
@@ -363,11 +251,24 @@ impl SourceLayout {
 
     fn new(scene: &SceneDoc, doc: &Pandoc, max_bytes: u64) -> Self {
         let linked = link(scene, doc, max_bytes);
-        let body = scene.story(scene.body()).items();
         let mut entries = HashMap::new();
-        let mut walk = BodyWalk::default();
+        let mut walk = StoryWalk::default();
         let mut first_para = None;
         let nodes = linked.nodes();
+        let node_source = |index: usize| {
+            let placed = linked.placed(TreeIx::new(u32::try_from(index).ok()?))?;
+            Some((placed, placed.format.source()))
+        };
+        let mut ends = HashMap::new();
+        for (index, node) in nodes.iter().enumerate() {
+            if matches!(node.node, NodeRef::Block(_))
+                && let Some((_, Some(source))) = node_source(index)
+                && let Some((story, _, last)) = story_items(scene, source)
+            {
+                let end = ends.entry(story).or_insert(0);
+                *end = last.max(*end);
+            }
+        }
         for (index, node) in nodes.iter().enumerate() {
             let NodeRef::Block(block) = node.node else {
                 continue;
@@ -376,32 +277,26 @@ impl SourceLayout {
             if !in_cell && !in_flow(nodes, node) {
                 continue;
             }
-            let Some(placed) = u32::try_from(index)
-                .ok()
-                .and_then(|index| linked.placed(TreeIx::new(index)))
-            else {
+            let Some((placed, source)) = node_source(index) else {
                 continue;
             };
-            let source = placed.format.source();
-            let items = source.and_then(|source| body_items(scene, source));
-            let (mut lead, mut break_before) = items.map_or((0.0, false), |(first, last)| {
-                walk.gap(scene, body.get(walk.next..first).unwrap_or_default(), last)
-            });
+            let (mut lead, mut break_before) = source
+                .and_then(|source| story_items(scene, source))
+                .map_or((0.0, false), |items| walk.gap(scene, items));
             if walk.enter(scene, placed.at.sections.first) {
                 (lead, break_before) = (0.0, true);
             }
             let mut label = None;
             let source = match (block, source) {
                 (Block::Table(tree), Some(source)) => {
-                    SourceTable::new(scene, source, tree).map(Source::Table)
+                    SourceTable::new(scene, source, tree, &ends).map(Source::Table)
                 }
                 (_, source) => source
                     .and_then(|source| scene.node(source).attach.as_ref())
                     .and_then(|attach| scene.attach_paras(attach).next())
                     .map(|para| {
-                        let para = scene.para(para);
-                        label = list_label(scene, para);
-                        let (format, page) = block_format(scene, para);
+                        label = list_label(scene, scene.para(para));
+                        let (format, page) = placed_format(scene, para);
                         break_before |= page;
                         if first_para.is_none()
                             && !in_cell
@@ -466,18 +361,26 @@ impl SourceLayout {
     }
 }
 
-/// The walk over the body items of the scene in the order of the tree.
+/// The walk over the items of the scene in the order of the tree.
 #[derive(Default)]
-struct BodyWalk {
-    /// The body item after the last item of the block before.
-    next: usize,
+struct StoryWalk {
+    /// The item of each story after the last item of the block before.
+    next: HashMap<StoryId, usize>,
     section: Option<SectionId>,
 }
 
-impl BodyWalk {
-    /// The lead and the page break of the paragraphs `gap` before a block,
-    /// whose last body item is `last`.
-    fn gap(&mut self, scene: &SceneDoc, gap: &[Content], last: usize) -> (f64, bool) {
+impl StoryWalk {
+    /// The lead and the page break of the paragraphs before a block that
+    /// has the items from `first` to `last` of `story`.
+    fn gap(
+        &mut self,
+        scene: &SceneDoc,
+        (story, first, last): (StoryId, usize, usize),
+    ) -> (f64, bool) {
+        let next = self.next.entry(story).or_default();
+        let items = scene.story(story).items();
+        let gap = items.get(*next..first).unwrap_or_default();
+        *next = (last + 1).max(*next);
         let (mut lead, mut page) = (0.0, false);
         for item in gap {
             let Content::Para { para } = item else {
@@ -488,13 +391,12 @@ impl BodyWalk {
             {
                 (lead, page) = (0.0, true);
             }
-            match blank(scene, scene.para(*para)) {
+            match blank(scene, *para) {
                 Some(Blank::Line(height)) => lead += height,
                 Some(Blank::PageBreak) => (lead, page) = (0.0, true),
                 None => {}
             }
         }
-        self.next = self.next.max(last + 1);
         (lead, page)
     }
 
@@ -514,7 +416,8 @@ enum Blank {
     PageBreak,
 }
 
-fn blank(scene: &SceneDoc, para: &Paragraph) -> Option<Blank> {
+fn blank(scene: &SceneDoc, id: ParaId) -> Option<Blank> {
+    let para = scene.para(id);
     let mut page = false;
     for run in &para.runs {
         match &run.kind {
@@ -532,7 +435,7 @@ fn blank(scene: &SceneDoc, para: &Paragraph) -> Option<Blank> {
     if scene.run_format(para.mark).hidden {
         return None;
     }
-    let (format, _) = block_format(scene, para);
+    let (format, _) = placed_format(scene, id);
     Some(Blank::Line(
         format.before + format.line_height() + format.after,
     ))
@@ -541,45 +444,48 @@ fn blank(scene: &SceneDoc, para: &Paragraph) -> Option<Blank> {
 /// The node is at the top level, or only in block quotes, divs and lists.
 /// The reader makes a block quote of an indented Word paragraph.
 fn in_flow(nodes: &[TreeNode<'_>], node: &TreeNode<'_>) -> bool {
-    let mut parent = node.parent;
-    while let Some(up) = parent.and_then(|at| nodes.get(at as usize)) {
-        if !matches!(
+    flow_root(nodes, node).parent.is_none()
+}
+
+/// The node is in a cell of a table in the flow, or only in block quotes,
+/// divs and lists of the cell.
+fn in_cell(nodes: &[TreeNode<'_>], node: &TreeNode<'_>) -> bool {
+    let root = flow_root(nodes, node);
+    let table = root.parent.and_then(|at| nodes.get(at as usize));
+    matches!(root.slot, Slot::Cell { .. }) && table.is_some_and(|table| in_flow(nodes, table))
+}
+
+/// The outermost node around `node` with only block quotes, divs and lists
+/// between them.
+fn flow_root<'a, 't>(nodes: &'a [TreeNode<'t>], node: &'a TreeNode<'t>) -> &'a TreeNode<'t> {
+    let mut root = node;
+    while let Some(up) = root.parent.and_then(|at| nodes.get(at as usize))
+        && matches!(
             up.node,
             NodeRef::Block(
                 Block::BlockQuote(_) | Block::Div(_) | Block::BulletList(_) | Block::OrderedList(_)
             )
-        ) {
-            return false;
-        }
-        parent = up.parent;
+        )
+    {
+        root = up;
     }
-    true
+    root
 }
 
-fn in_cell(nodes: &[TreeNode<'_>], node: &TreeNode<'_>) -> bool {
-    matches!(node.slot, Slot::Cell { .. })
-        && node
-            .parent
-            .and_then(|at| nodes.get(at as usize))
-            .is_some_and(|table| in_flow(nodes, table))
-}
-
-/// The first and the last body item of the source node `source`.
-fn body_items(scene: &SceneDoc, source: NodeIx) -> Option<(usize, usize)> {
+/// The story of the source node `source`, and its first and its last item
+/// there.
+fn story_items(scene: &SceneDoc, source: NodeIx) -> Option<(StoryId, usize, usize)> {
     let attach = scene.node(source).attach.as_ref()?;
-    let body = scene.body();
     if let Attach::Table { table } = attach {
         let (story, index) = scene.table_place(*table);
-        return (story == body).then_some((index as usize, index as usize));
+        return Some((story, index as usize, index as usize));
     }
-    let place = |para| {
-        let place = scene.para_place(para);
-        (place.story == body).then_some(place.index as usize)
-    };
-    let mut paras = scene.attach_paras(attach);
-    let first = place(paras.next()?)?;
-    let last = paras.last().map_or(Some(first), place)?;
-    Some((first, last))
+    let mut paras = scene
+        .attach_paras(attach)
+        .map(|para| scene.para_place(para));
+    let first = paras.next()?;
+    let last = paras.last().unwrap_or(first);
+    (first.story == last.story).then_some((first.story, first.index as usize, last.index as usize))
 }
 
 #[inline(never)]
@@ -790,6 +696,29 @@ fn stories_have_page_field(scene: &SceneDoc, set: &HeaderSet) -> bool {
             _ => false,
         })
     })
+}
+
+/// The [`block_format`] of the paragraph `id` between the paragraphs of its
+/// story. Contextual spacing drops its space to a paragraph of the same style.
+fn placed_format(scene: &SceneDoc, id: ParaId) -> (BlockFormat, bool) {
+    let para = scene.para(id);
+    let (mut format, page) = block_format(scene, para);
+    if scene.para_format(para.format).contextual_spacing {
+        let place = scene.para_place(id);
+        let items = scene.story(place.story).items();
+        let same = |index: Option<usize>| match index.and_then(|index| items.get(index)) {
+            Some(Content::Para { para: other }) => scene.para(*other).style == para.style,
+            _ => false,
+        };
+        let index = place.index as usize;
+        if same(index.checked_sub(1)) {
+            format.before = 0.0;
+        }
+        if same(index.checked_add(1)) {
+            format.after = 0.0;
+        }
+    }
+    (format, page)
 }
 
 /// The format of the paragraph `para`, and whether a page break comes

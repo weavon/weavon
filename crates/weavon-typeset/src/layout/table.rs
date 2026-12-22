@@ -1,9 +1,13 @@
 use super::*;
+use crate::source::{RowRule, indented};
 use crate::tags::DOCUMENT;
+use weavon_ast::walk::query_inlines;
 
 mod grid;
+mod rows;
 
 use grid::REPEATED;
+use rows::{Repeat, TableRow};
 
 #[derive(Clone, Copy)]
 pub(super) struct TableGeometry<'a> {
@@ -12,6 +16,9 @@ pub(super) struct TableGeometry<'a> {
     pub(super) size: f64,
     pub(super) lh: f64,
     pub(super) pad: Pad,
+    /// Each paragraph of a cell keeps its own line height, as in Word. Else
+    /// the lines of the cells of a row share their baselines.
+    pub(super) word: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -25,6 +32,11 @@ pub(super) struct WordTable {
 pub(super) struct LineBox {
     before: f64,
     after: f64,
+    /// The indents from the edges of the cell text.
+    start: f64,
+    end: f64,
+    /// A list label, which shares its height with the line after it.
+    label: bool,
     size: f64,
     lh: f64,
     align: Align,
@@ -35,6 +47,9 @@ impl LineBox {
         Self {
             before: 0.0,
             after: 0.0,
+            start: 0.0,
+            end: 0.0,
+            label: false,
             size,
             lh,
             align,
@@ -42,11 +57,21 @@ impl LineBox {
     }
 
     fn height(&self) -> f64 {
-        self.before + self.lh + self.after
+        self.before
+            + if self.label {
+                0.0
+            } else {
+                self.lh + self.after
+            }
     }
 }
 
 pub(super) struct WordPara {
+    label: Range<usize>,
+    /// The places of the label and of the first line, from the start of the
+    /// other lines.
+    label_at: f64,
+    first: f64,
     pieces: Range<usize>,
     line: LineBox,
 }
@@ -55,20 +80,6 @@ impl CellLayout {
     fn line_box(&self, k: usize, size: f64, lh: f64) -> LineBox {
         let plain = LineBox::plain(size, lh, self.align);
         self.boxes.get(k).copied().unwrap_or(plain)
-    }
-}
-
-enum LineTops {
-    Shared(Vec<f64>),
-    Cells(Vec<Vec<f64>>),
-}
-
-impl LineTops {
-    fn of(&self, cell: usize) -> &[f64] {
-        match self {
-            Self::Shared(tops) => tops,
-            Self::Cells(cells) => cells.get(cell).map_or(&[], Vec::as_slice),
-        }
     }
 }
 
@@ -127,7 +138,8 @@ impl<'d> Layout<'d, '_> {
         // Partition tables that still cannot fit legibly in one portrait width
         // into horizontal column bands, respecting column spans whenever a
         // span-safe cut exists and cleanly clipping ultra-wide banner spans.
-        let bands: Vec<Range<usize>> = if too_narrow || (columns > 6 && minimum_total > w * 1.25) {
+        let split = too_narrow || (columns > 6 && minimum_total > w * 1.25);
+        let bands: Vec<Range<usize>> = if split && word.is_none() {
             plan_table_bands(columns, &minimum, &flows, w, eff_pad, size)
         } else {
             std::iter::once(0..columns).collect()
@@ -154,7 +166,14 @@ impl<'d> Layout<'d, '_> {
         }
 
         let elems = self.table_elems(&flows, columns);
-        let head_count = table.head.rows.len().min(flows.len());
+        let settings = self.s;
+        let source = settings.source.table(table);
+        let head_count = match source {
+            Some(source) => source.header_rows(),
+            None => table.head.rows.len(),
+        };
+        let head_count = head_count.min(flows.len());
+        let foot_count = table.foot.rows.len().min(flows.len() - head_count);
         let frame_pad = self.reserved_bottom_pad();
         let page_room = (self.top() - self.bottom() - 2.0 * frame_pad).max(1.0);
 
@@ -209,34 +228,44 @@ impl<'d> Layout<'d, '_> {
             }
 
             let layouts = self.band_row_layouts(&flows, &elems, band, &widths, pad, size);
-
-            let head_height: f64 = layouts
-                .get(..head_count)
-                .unwrap_or(&[])
-                .iter()
-                .map(|row| {
-                    let lines = row.cells.iter().map(|cell| cell.lines.len()).max();
-                    lines.unwrap_or(0).max(1) as f64 * lh + pad.y()
+            let rows: Vec<TableRow> = layouts
+                .into_iter()
+                .enumerate()
+                .map(|(index, cells)| TableRow {
+                    cells,
+                    rule: source.map_or_else(RowRule::default, |source| source.row(index)),
                 })
-                .sum();
-            let repeat_count = if page_room - head_height >= lh + pad.y() {
-                head_count
-            } else {
-                0
-            };
+                .collect();
             let geometry = TableGeometry {
                 lefts: &lefts,
                 widths: &widths,
                 size,
                 lh,
                 pad,
+                word: word.is_some(),
             };
-            for (index, row) in layouts.iter().enumerate() {
+            let height = |rows: &[TableRow]| -> f64 {
+                rows.iter().map(|row| self.row_height(row, &geometry)).sum()
+            };
+            let (head, body) = rows.split_at(head_count);
+            let foot = body.get(body.len() - foot_count..).unwrap_or_default();
+            let (head_height, foot_height) = (height(head), height(foot));
+            // The rows draw again only when a page has room for them and for
+            // a line of the body.
+            let room = page_room - lh - pad.y();
+            let mut repeat = Repeat::NONE;
+            if head_height <= room {
+                repeat.head = head;
+            }
+            if head_height + foot_height <= room {
+                (repeat.foot, repeat.reserve) = (foot, foot_height);
+            }
+            for (index, row) in rows.iter().enumerate() {
                 self.ctx.check_deadline()?;
-                let repeat = if index >= head_count {
-                    layouts.get(..repeat_count).unwrap_or(&[])
+                let repeat = if index < head_count || index + foot_count >= rows.len() {
+                    &Repeat::NONE
                 } else {
-                    &[]
+                    &repeat
                 };
                 self.table_row(row, &geometry, repeat)?;
             }
@@ -448,7 +477,7 @@ impl<'d> Layout<'d, '_> {
                     let cell_tag = if header.is_some() { "th" } else { "td" };
                     let cell_rule = self.resolve_element_box_rule(cell_tag, &cell.attr);
                     let mut cell_style = base_style.clone();
-                    cell_style.bold = header.is_some();
+                    cell_style.bold = header.is_some() && source.is_none();
                     self.apply_text_classes(&row.attr, &mut cell_style);
                     self.apply_text_style(&row_text, &mut cell_style);
                     self.apply_text_classes(&cell.attr, &mut cell_style);
@@ -459,16 +488,16 @@ impl<'d> Layout<'d, '_> {
                         (None, None) => header.map(|_| TABLE_HEAD),
                         (cell_fill, row_fill) => cell_fill.flatten().or(row_fill.flatten()),
                     };
-                    let word = source.map(|t| (t, t.cell(tree_row - 1, index).unwrap_or_default()));
-                    let fill = match word {
-                        Some((t, cell)) if t.fills => cell.fill,
-                        _ => fill,
-                    };
-                    let edges = word.filter(|(t, _)| t.borders).map(|(_, cell)| cell.edges);
-                    let valign = word.map_or(0.0, |(_, cell)| cell.valign);
-                    let plain = source.map(|_| LineBox::plain(size, self.body_lh(), align));
-                    let (pieces, paras) =
+                    let word = source.map(|source| source.cell(tree_row - 1, index));
+                    let fill = word.map_or(fill, |cell| cell.fill);
+                    let edges = word.map(|cell| cell.edges);
+                    let valign = word.map_or(0.0, |cell| cell.valign);
+                    let plain = word.map(|_| LineBox::plain(size, self.body_lh(), align));
+                    let (pieces, mut paras) =
                         self.cell_flow(&cell.content, &cell_style, plain, depth, measure)?;
+                    if let (Some(word), Some(last)) = (word, paras.last_mut()) {
+                        last.line.after += word.tail;
+                    }
                     let measure_cfg = self.table_cell_break_config(f64::INFINITY, size, align);
                     let (cell_nat, cell_min) =
                         knuth_plass::measure_cell_bounds(&pieces, measure_cfg, &mut self.ts);
@@ -529,282 +558,6 @@ impl<'d> Layout<'d, '_> {
         })
     }
 
-    /// Draws one table row. A row that does not fit goes to the next page,
-    /// and a row taller than a page splits between pages. After each page
-    /// break, the header rows in `repeat` draw again.
-    pub(super) fn table_row(
-        &mut self,
-        row: &RowLayout,
-        geometry: &TableGeometry<'_>,
-        repeat: &[RowLayout],
-    ) -> Result<()> {
-        let pads = geometry.pad.y();
-        let total = row
-            .cells
-            .iter()
-            .map(|cell| cell.lines.len())
-            .max()
-            .unwrap_or(0)
-            .max(1);
-        let page = self.top() - self.bottom() - 2.0 * self.reserved_bottom_pad() - pads;
-        let page_lines = row_fit(row, geometry, 0, page);
-        let mut start = 0;
-        // After a page break, the row draws at least one line once no earlier
-        // note continues, so the loop always ends.
-        let mut fresh = false;
-        loop {
-            let fit = row_fit(row, geometry, start, self.y - self.content_bottom() - pads);
-            let remaining = total - start;
-            let whole = remaining as f64 <= fit;
-            let whole_row_fits_on_new_page = start == 0 && remaining as f64 <= page_lines;
-            if !whole && !fresh && !self.at_top() && (fit < 1.0 || whole_row_fits_on_new_page) {
-                self.table_break(geometry, repeat)?;
-                fresh = true;
-                continue;
-            }
-            let count = if whole {
-                remaining
-            } else {
-                (fit.max(1.0) as usize).min(remaining)
-            };
-            let Some(count) = self.admit_row_notes(row, geometry, start, count, fresh)? else {
-                self.table_break(geometry, repeat)?;
-                fresh = true;
-                continue;
-            };
-            self.table_segment(row, geometry, start, start + count)?;
-            start += count;
-            if start >= total {
-                return Ok(());
-            }
-            self.table_break(geometry, repeat)?;
-            fresh = true;
-        }
-    }
-
-    /// Returns how many of the `count` lines from `start` stay on this page
-    /// with room for the notes that they call, or `None` when the row must
-    /// go to the next page. With `force`, the lines stay unless an earlier
-    /// note continues on the next pages.
-    fn admit_row_notes(
-        &mut self,
-        row: &RowLayout,
-        geometry: &TableGeometry<'_>,
-        start: usize,
-        count: usize,
-        force: bool,
-    ) -> Result<Option<usize>> {
-        let calls_in = |layout: &Self, to: usize| {
-            layout.note_calls(row.cells.iter().flat_map(|cell| {
-                let end = to.min(cell.lines.len());
-                cell.lines.get(start.min(end)..end).unwrap_or(&[])
-            }))
-        };
-        if calls_in(self, start + count).is_empty() {
-            return Ok(Some(count));
-        }
-        for lines in (1..=count).rev() {
-            let calls = calls_in(self, start + lines);
-            let (_, height) = self.segment_metrics(row, geometry, start, start + lines);
-            if calls.is_empty() || self.reserve_notes(&calls, height, false)? {
-                return Ok(Some(lines));
-            }
-        }
-        if force {
-            let calls = calls_in(self, start + count);
-            let (_, height) = self.segment_metrics(row, geometry, start, start + count);
-            if self.reserve_notes(&calls, height, true)? {
-                return Ok(Some(count));
-            }
-        }
-        Ok(None)
-    }
-
-    /// Starts a new page and draws the header rows again. The repeated
-    /// rows are artifact content, as the first copy is the document content.
-    pub(super) fn table_break(
-        &mut self,
-        geometry: &TableGeometry<'_>,
-        repeat: &[RowLayout],
-    ) -> Result<()> {
-        self.new_page()?;
-        self.tags.begin_artifact();
-        let result = repeat
-            .iter()
-            .try_for_each(|header| self.table_row(header, geometry, &[]));
-        self.tags.end_artifact();
-        result
-    }
-
-    pub(super) fn table_segment(
-        &mut self,
-        row: &RowLayout,
-        geometry: &TableGeometry<'_>,
-        from: usize,
-        to: usize,
-    ) -> Result<()> {
-        let TableGeometry {
-            lefts,
-            widths,
-            size,
-            lh,
-            pad,
-        } = *geometry;
-        let top = self.y;
-        let (cell_tops, height) = self.segment_metrics(row, geometry, from, to);
-        let mut grid = DisplayList::new(self.canvas);
-        let mut fills = DisplayList::new(self.canvas);
-        for (index, cell) in row.cells.iter().enumerate() {
-            let tops = cell_tops.of(index);
-            let cell_x = lefts.get(cell.col).copied().unwrap_or(0.0);
-            let cell_w: f64 = widths
-                .get(cell.col..cell.col + cell.span)
-                .unwrap_or(&[])
-                .iter()
-                .sum();
-            if let Some(color) = cell.fill {
-                let x = self.shift_x(cell_x);
-                fill(&mut fills, color, x, top - height, cell_w, height);
-            }
-            let end = to.min(cell.lines.len());
-            let lines = cell.lines.get(from.min(end)..end).unwrap_or(&[]);
-            let used = (lines.len().checked_sub(1))
-                .and_then(|last| Some((tops.get(last)?, cell.line_box(from + last, size, lh))))
-                .map_or(pad.top, |(offset, line)| offset + line.lh + line.after);
-            let drop = cell.valign * (height - pad.bottom - used);
-            if cell.elem == REPEATED {
-                self.tags.begin_artifact();
-            }
-            self.tags.push(cell.elem);
-            for (offset, line) in lines.iter().enumerate() {
-                let line_top = tops
-                    .get(offset)
-                    .map_or(top - pad.top - offset as f64 * lh, |offset| top - offset);
-                let line_box = cell.line_box(from + offset, size, lh);
-                self.draw_line(
-                    line,
-                    cell_x + pad.start,
-                    cell_w - pad.x(),
-                    line_top - drop,
-                    line_box.lh,
-                    line_box.size,
-                    line_box.align,
-                );
-            }
-            self.tags.end();
-            if cell.elem == REPEATED {
-                self.tags.end_artifact();
-            }
-            let rect = [self.shift_x(cell_x), top - height, cell_w, height];
-            let whole = cell.row_span <= 1;
-            match &cell.edges {
-                Some(edges) => stroke_edges(&mut grid, edges, rect, true, whole),
-                None if whole => {
-                    let [x, y, w, h] = rect;
-                    stroke_rect(&mut grid, GRID, x, y, w, h);
-                }
-                None => {
-                    let [x, y, w, h] = rect;
-                    stroke_cell_edges(&mut grid, GRID, x, y, w, h, true, false);
-                }
-            }
-        }
-        for gap in &row.spanned_gaps {
-            let cell_x = lefts.get(gap.col).copied().unwrap_or(0.0);
-            let cell_w: f64 = widths
-                .get(gap.col..gap.col + gap.col_span)
-                .unwrap_or(&[])
-                .iter()
-                .sum();
-            if let Some(color) = gap.fill {
-                let x = self.shift_x(cell_x);
-                fill(&mut fills, color, x, top - height, cell_w, height);
-            }
-            let rect = [self.shift_x(cell_x), top - height, cell_w, height];
-            match &gap.edges {
-                Some(edges) => stroke_edges(&mut grid, edges, rect, false, gap.rows_left == 1),
-                None => {
-                    let [x, y, w, h] = rect;
-                    stroke_cell_edges(&mut grid, GRID, x, y, w, h, false, gap.rows_left == 1);
-                }
-            }
-        }
-        if !fills.is_empty() {
-            let z = self.frame_z + self.frames.len() + 1;
-            self.bg(z).append(fills);
-        }
-        self.fg(Mark::Artifact).append(grid);
-        self.y -= height;
-        self.check_size()
-    }
-
-    fn segment_metrics(
-        &self,
-        row: &RowLayout,
-        geometry: &TableGeometry<'_>,
-        from: usize,
-        to: usize,
-    ) -> (LineTops, f64) {
-        let TableGeometry { size, lh, pad, .. } = *geometry;
-        if row.cells.iter().any(|cell| !cell.boxes.is_empty()) {
-            let mut height = pad.y();
-            let tops = row
-                .cells
-                .iter()
-                .map(|cell| {
-                    let end = to.min(cell.lines.len());
-                    let lines = cell.lines.get(from.min(end)..end).unwrap_or(&[]);
-                    let mut cursor = pad.top;
-                    let tops = (from..).zip(lines).map(|(k, line)| {
-                        let line_box = cell.line_box(k, size, lh);
-                        let (above, below) =
-                            line.line_vertical_extra(line_box.size, line_box.lh, &self.ts);
-                        cursor += line_box.before + above.max(0.0);
-                        let top = cursor;
-                        cursor += line_box.lh + below.max(0.0) + line_box.after;
-                        top
-                    });
-                    let tops = tops.collect();
-                    height = height.max(cursor + pad.bottom);
-                    tops
-                })
-                .collect();
-            return (LineTops::Cells(tops), height);
-        }
-        let line_count = to.saturating_sub(from);
-        let mut line_above = vec![0.0f64; line_count];
-        let mut line_below = vec![0.0f64; line_count];
-        for cell in &row.cells {
-            let end = to.min(cell.lines.len());
-            for (offset, line) in cell
-                .lines
-                .get(from.min(end)..end)
-                .unwrap_or(&[])
-                .iter()
-                .enumerate()
-            {
-                let (above, below) = line.line_vertical_extra(size, lh, &self.ts);
-                if let Some(slot) = line_above.get_mut(offset) {
-                    *slot = slot.max(above.max(0.0));
-                }
-                if let Some(slot) = line_below.get_mut(offset) {
-                    *slot = slot.max(below.max(0.0));
-                }
-            }
-        }
-        let mut line_offsets = Vec::with_capacity(line_count);
-        let mut cursor = pad.top;
-        for offset in 0..line_count {
-            let above = line_above.get(offset).copied().unwrap_or(0.0);
-            let below = line_below.get(offset).copied().unwrap_or(0.0);
-            cursor += above;
-            line_offsets.push(cursor);
-            cursor += lh + below;
-        }
-        let height = (cursor + pad.bottom).max(line_count as f64 * lh + pad.y());
-        (LineTops::Shared(line_offsets), height)
-    }
-
     fn cell_flow(
         &mut self,
         blocks: &'d [Block],
@@ -813,42 +566,98 @@ impl<'d> Layout<'d, '_> {
         depth: usize,
         measure: bool,
     ) -> Result<(Vec<Piece>, Vec<WordPara>)> {
-        let mut out = Vec::new();
-        let mut paras = Vec::new();
+        let (mut pieces, mut paras) = (Vec::new(), Vec::new());
+        match plain {
+            Some(plain) => self.word_flow(
+                blocks,
+                style,
+                plain,
+                depth,
+                measure,
+                (&mut pieces, &mut paras),
+            )?,
+            None => self.flow_into(blocks, style, depth, &mut pieces, measure)?,
+        }
+        Ok((pieces, paras))
+    }
+
+    /// Adds the paragraphs of a Word cell to `out`. The paragraphs of a list
+    /// and of a block quote, which the reader makes from an indent, keep their
+    /// own formats.
+    fn word_flow(
+        &mut self,
+        blocks: &'d [Block],
+        style: &RunStyle,
+        plain: LineBox,
+        depth: usize,
+        measure: bool,
+        out: (&mut Vec<Piece>, &mut Vec<WordPara>),
+    ) -> Result<()> {
         let source = &self.s.source;
-        let Some(plain) = plain.filter(|_| blocks.iter().any(|b| source.block(b).is_some())) else {
-            self.flow_into(blocks, style, depth, &mut out, measure)?;
-            return Ok((out, paras));
+        let (pieces, paras) = out;
+        let has_label = |item: &Vec<Block>| {
+            let first = item.first();
+            first.is_some_and(|first| source.label(first).is_some())
         };
         for block in blocks {
-            let mark = out.len();
-            if !paras.is_empty() {
-                out.push(Piece::Break);
+            let parts: Vec<&[Block]> = match block {
+                Block::BlockQuote(blocks) if blocks.iter().any(|b| source.block(b).is_some()) => {
+                    vec![blocks]
+                }
+                Block::BulletList(items) if items.iter().any(has_label) => {
+                    items.iter().map(Vec::as_slice).collect()
+                }
+                Block::OrderedList(list) if list.1.iter().any(has_label) => {
+                    list.1.iter().map(Vec::as_slice).collect()
+                }
+                _ => Vec::new(),
+            };
+            if !parts.is_empty() && depth < self.max_depth {
+                for part in parts {
+                    self.word_flow(part, style, plain, depth + 1, measure, (pieces, paras))?;
+                }
+                continue;
             }
-            let start = out.len();
-            let format = source.block(block).copied();
-            let line = format.map_or(plain, |f| LineBox {
-                before: f.before,
-                after: f.after,
-                size: f.size,
-                lh: f.line_height(),
-                align: f.align,
-            });
+            let mark = pieces.len();
+            if !paras.is_empty() {
+                pieces.push(Piece::Break);
+            }
+            let mut format = source.block(block).copied();
             let style = match format {
                 Some(format) => &self.para_style(format.size, Some(format)),
                 None => style,
             };
-            self.flow_into(slice::from_ref(block), style, depth, &mut out, measure)?;
-            if out.len() == start {
-                out.truncate(mark);
-            } else {
-                paras.push(WordPara {
-                    pieces: start..out.len(),
-                    line,
-                });
+            let label_at = format.map_or(0.0, |format| format.first_line);
+            self.label_indent(format.as_mut(), block, style)?;
+            let label = pieces.len();
+            if let Some(text) = source.label(block) {
+                self.words(pieces, &text.text, style)?;
+                pieces.push(Piece::Space(self.ts.intern(style)?));
             }
+            let start = pieces.len();
+            self.flow_into(slice::from_ref(block), style, depth, pieces, measure)?;
+            free_pictures(block, pieces.get_mut(start..).unwrap_or_default());
+            if pieces.len() == start {
+                pieces.truncate(mark);
+                continue;
+            }
+            let mut line = format.map_or(plain, |f| LineBox {
+                before: f.before,
+                after: f.after,
+                start: f.start,
+                end: f.end,
+                ..LineBox::plain(f.size, f.line_height(), f.align)
+            });
+            line.before += source.lead(block);
+            paras.push(WordPara {
+                label: label..start,
+                label_at,
+                first: format.map_or(0.0, |format| format.first_line),
+                pieces: start..pieces.len(),
+                line,
+            });
         }
-        Ok((out, paras))
+        Ok(())
     }
 
     fn wrap_cell(&mut self, cell: &CellFlow, w: f64, size: f64) -> (Vec<Line>, Vec<LineBox>) {
@@ -858,16 +667,38 @@ impl<'d> Layout<'d, '_> {
             return (lines, Vec::new());
         }
         let (mut lines, mut boxes) = (Vec::new(), Vec::new());
-        for WordPara { pieces, line: para } in &cell.paras {
-            let pieces = cell.pieces.get(pieces.clone()).unwrap_or_default();
-            let wrapped = self.wrap_table_cell(pieces, w, para.size, para.align, dir);
+        for para in &cell.paras {
+            let (start, width) = indented(para.line.start, para.line.end, w);
+            let width = width.min(w);
+            let mut line_box = LineBox {
+                start,
+                end: w - start - width,
+                ..para.line
+            };
+            let (size, align) = (line_box.size, line_box.align);
+            let label = cell.pieces.get(para.label.clone()).unwrap_or_default();
+            if !label.is_empty()
+                && let label = self.wrap_table_cell(label, f64::INFINITY, size, Align::Left, dir)
+                && let Some(label) = label.into_iter().next()
+            {
+                lines.push(label);
+                boxes.push(LineBox {
+                    start: start + para.label_at,
+                    label: true,
+                    align: Align::Left,
+                    ..line_box
+                });
+                line_box.before = 0.0;
+            }
+            let pieces = cell.pieces.get(para.pieces.clone()).unwrap_or_default();
+            let wrapped = self.wrap_cell_para(pieces, width, para.first, size, align, dir);
             let last = wrapped.len().saturating_sub(1);
             for (k, line) in wrapped.into_iter().enumerate() {
                 lines.push(line);
                 boxes.push(LineBox {
-                    before: if k == 0 { para.before } else { 0.0 },
-                    after: if k == last { para.after } else { 0.0 },
-                    ..*para
+                    before: if k == 0 { line_box.before } else { 0.0 },
+                    after: if k == last { line_box.after } else { 0.0 },
+                    ..line_box
                 });
             }
         }
@@ -884,21 +715,24 @@ impl<'d> Layout<'d, '_> {
     }
 }
 
-fn row_fit(row: &RowLayout, geometry: &TableGeometry<'_>, start: usize, room: f64) -> f64 {
-    let TableGeometry { size, lh, .. } = *geometry;
-    if row.cells.iter().all(|cell| cell.boxes.is_empty()) {
-        return (room / lh).floor();
-    }
-    let mut fit = f64::INFINITY;
-    for cell in &row.cells {
-        let mut used = 0.0;
-        for k in start..cell.lines.len() {
-            used += cell.line_box(k, size, lh).height();
-            if used > room {
-                fit = fit.min((k - start) as f64);
-                break;
-            }
+/// Lets each picture of a Word cell that states its size keep that size. The
+/// picture stands on the baseline of its line.
+fn free_pictures(block: &Block, pieces: &mut [Piece]) {
+    let mut pictures = pieces.iter_mut().filter_map(|piece| match piece {
+        Piece::Image(image) => Some(image),
+        _ => None,
+    });
+    query_inlines(block, |inline| {
+        if let Inline::Image(image) = inline
+            && let Some(piece) = pictures.next()
+            && has_size(&image.0)
+        {
+            piece.baseline.get_or_insert(0.0);
         }
-    }
-    fit
+    });
+}
+
+fn has_size(attr: &Attr) -> bool {
+    let mut keys = attr.attributes.iter().map(|(key, _)| key);
+    keys.any(|key| key == "width" || key == "height")
 }
