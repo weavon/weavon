@@ -489,3 +489,41 @@ fn lsp_workspace_refs_without_a_root_use_the_folder_of_the_document() {
         expected(&[("guide.md", 2), ("intro.md", 2)])
     );
 }
+
+#[test]
+fn lsp_workspace_refs_reads_a_folder_of_more_than_one_root_once() {
+    let work = workspace("refs-roots");
+    // More than a third and less than all of the files that the index permits.
+    for number in 0..3400 {
+        let name = format!("deep/{}/{number}.md", number % 10);
+        work.folder.write(&name, "[a](../../guide.md#set-up)\n");
+    }
+    let link = "[a](../guide.md#set-up)\n";
+    work.folder.write(".hidden/x.md", link);
+    let root = &work.folder.0;
+    let folder = |path: &std::path::Path| json!({"uri": uri(path), "name": "w"});
+    let mut client = Client::start_with(json!({
+        "capabilities": {},
+        "workspaceFolders": [
+            folder(root),
+            folder(&root.join("deep")),
+            folder(&root.join("deep/1")),
+            folder(&root.join(".hidden")),
+        ],
+        "rootUri": uri(root),
+        "rootPath": root,
+    }));
+    client.open(&work.guide, "markdown", GUIDE);
+    let response = client.rename(&work.guide, &position(GUIDE, "Set up"), "install");
+    let changes = response["result"]["changes"].as_object();
+    // The other files are `guide.md`, `intro.md`, `deep/notes.md` and
+    // `.hidden/x.md`, which only its own root has.
+    assert_eq!(
+        changes.map(serde_json::Map::len),
+        Some(3404),
+        "{}",
+        response["error"]
+    );
+    let hidden = &response["result"]["changes"][uri(&root.join(".hidden/x.md"))];
+    assert_eq!(apply(link, hidden), "[a](../guide.md#install)\n");
+}
