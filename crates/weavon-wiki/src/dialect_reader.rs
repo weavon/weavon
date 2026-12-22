@@ -465,23 +465,6 @@ impl Parser {
                     .map(Some);
             }
         }
-        if line.starts_with("::") && line.ends_with("::") && line.len() > 4 {
-            *at += 1;
-            let mut items = vec![Inline::Str(weavon_core::shared::text_owned(
-                weavon_data::concat3(" NOT SUPPORTED: :: (centered) BEGIN: ", line, " :END "),
-            ))];
-            let next_line = source.line(*at);
-            let next = if next_line.trim().is_empty() || self.block_start(next_line) {
-                Vec::new()
-            } else {
-                self.paragraph(source, at, depth)?
-            };
-            if !next.is_empty() {
-                items.push(Inline::Space);
-                items.extend(next);
-            }
-            return Ok(Some(Block::Para(items)));
-        }
         Ok(None)
     }
 

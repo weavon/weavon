@@ -562,7 +562,7 @@ fn deep_inputs_and_asts_fit_a_two_mib_stack() {
 fn mediawiki_thumbnail_duplication_respects_the_output_limit() {
     let mut block = Block::Plain(vec![Inline::Str("x".into())]);
     for _ in 0..40 {
-        block = Block::Plain(vec![Inline::image(
+        block = Block::Para(vec![Inline::image(
             Attr::default(),
             vec![Inline::Note(vec![block])],
             Target::new("a.png", "fig:"),

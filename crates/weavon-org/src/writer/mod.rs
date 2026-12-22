@@ -7,10 +7,10 @@ mod tables;
 use std::cell::RefCell;
 
 use crate::CrateResult as Result;
-use weavon_ast::{Pandoc, Text};
+use weavon_ast::{Block, Pandoc, Text};
 use weavon_core::shared::meta_context::meta_to_context;
 use weavon_core::{Context, Extension, WrapOption, WriterOptions};
-use weavon_layout::{Doc, Parts, Stream, chomp, literal, vsep};
+use weavon_layout::{Doc, Parts, Stream, chomp, hang, literal, vsep};
 use weavon_templates::Val;
 
 use crate::shared::STACK_LIMIT;
@@ -18,7 +18,12 @@ use crate::shared::STACK_LIMIT;
 struct Render<'a> {
     options: &'a WriterOptions,
     context: &'a mut Context,
-    notes: Vec<Doc>,
+    /// The blocks of each note and their depth.
+    notes: Vec<(Vec<Block>, usize)>,
+    /// The text of a link keeps each space, also at its ends.
+    fixed_spaces: bool,
+    /// The last block that has text has no line end.
+    ends_open: bool,
     table_cells: usize,
     table_bytes: u64,
 }
@@ -28,6 +33,8 @@ pub(super) fn write(doc: &Pandoc, options: &WriterOptions, context: &mut Context
         options,
         context,
         notes: Vec::new(),
+        fixed_spaces: false,
+        ends_open: false,
         table_cells: 0,
         table_bytes: 0,
     };
@@ -56,7 +63,8 @@ pub(super) fn write(doc: &Pandoc, options: &WriterOptions, context: &mut Context
     }
     if let Some(template) = &options.template {
         let body = writer.blocks(&doc.blocks, 0)?;
-        let body = chomp(vsep([body, vsep(std::mem::take(&mut writer.notes))]));
+        let notes = writer.notes()?;
+        let body = chomp(vsep([body, notes]));
         fields.insert("body", Val::Simple(body));
         (writer
             .context
@@ -66,21 +74,36 @@ pub(super) fn write(doc: &Pandoc, options: &WriterOptions, context: &mut Context
     } else {
         let mut stream = Stream::new(writer.width()).chomped();
         writer.blocks_into(&doc.blocks, 0, &mut stream)?;
-        stream.push_below_blank(vsep(std::mem::take(&mut writer.notes)));
+        stream.push_below_blank(writer.notes()?);
         let mut out = stream.finish();
-        if !out.is_empty() && !out.ends_with('\n') {
+        if !out.is_empty() && !out.ends_with('\n') && !writer.ends_open {
             out.push('\n');
         }
         Ok(weavon_core::shared::text_owned(out))
     }
 }
 
+fn too_deep() -> crate::BoxError {
+    crate::BoxError::from(crate::parse_err("Org content is nested too deeply."))
+}
+
 impl Render<'_> {
+    /// Writes the notes in the order of their numbers. A note in a note gets
+    /// the next free number.
+    fn notes(&mut self) -> Result<Doc> {
+        let mut docs = Vec::new();
+        while let Some((blocks, depth)) = self.notes.get_mut(docs.len()).map(std::mem::take) {
+            let label = weavon_data::wrap_u64("[fn:", docs.len() as u64 + 1, "] ");
+            let body = self.blocks(&blocks, depth)?;
+            docs.push(hang(label.len(), literal(label), body));
+        }
+        self.notes.clear();
+        Ok(vsep(docs))
+    }
+
     fn depth(&self, depth: usize) -> Result<()> {
         if depth >= self.context.limits.max_nesting_depth.min(STACK_LIMIT) {
-            return Err(crate::BoxError::from(crate::parse_err(
-                "Org content is nested too deeply.",
-            )));
+            return Err(too_deep());
         }
         Ok(())
     }

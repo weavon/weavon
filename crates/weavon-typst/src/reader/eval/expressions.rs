@@ -2,11 +2,11 @@ use std::rc::Rc;
 
 use super::super::lower::{Flow, Item};
 use super::super::parser::{Arg, Expr, Kind};
-use super::super::{Block, Result, limit_error, parser};
-use super::builtins::builtin;
+use super::super::{Block, limit_error};
+use super::builtins::{builtin, position};
 use super::{
-    Args, Bindings, Control, EvalResult, EvaluationScope, Evaluator, Function, Interrupt, Rule,
-    Scope, Selector, Value, evaluate_file,
+    Args, Bindings, Control, EvalResult, EvaluationScope, Evaluator, Function, Interrupt, Place,
+    Rule, Scope, Selector, Value,
 };
 
 impl<'a> Evaluator<'a, '_> {
@@ -28,12 +28,7 @@ impl<'a> Evaluator<'a, '_> {
                         "false" => Value::Bool(false),
                         _ if builtin(name) => Value::Builtin((*name).into()),
                         _ => {
-                            return Err(self
-                                .fail(
-                                    pos,
-                                    &weavon_data::wrap_debug_str("Identifier ", name, " not found"),
-                                )
-                                .into());
+                            return self.unknown("Identifier ", name, pos);
                         }
                     }
                 }
@@ -42,7 +37,11 @@ impl<'a> Evaluator<'a, '_> {
             Kind::Args(args) => {
                 let mut order = Vec::new();
                 let (values, named) = self.args(args, depth, Some(&mut order))?;
-                if named.is_empty() {
+                let empty_dictionary = args.is_empty()
+                    && weavon_core::shared::str_from(self.source, pos)
+                        .trim_start_matches(|c: char| c == '(' || c.is_whitespace())
+                        .starts_with(':');
+                if named.is_empty() && !empty_dictionary {
                     Value::array(values)
                 } else {
                     Value::dict(named, order)
@@ -62,6 +61,8 @@ impl<'a> Evaluator<'a, '_> {
                 body,
                 scope: self.scopes.clone(),
                 name: None,
+                source: self.source,
+                path: self.path,
             })),
             Kind::Unary(op, target) => {
                 let value = self.eval(target, depth)?;
@@ -121,19 +122,12 @@ impl<'a> Evaluator<'a, '_> {
             Kind::Include(path) => {
                 let path = self.eval(path, depth)?;
                 let path = self.text(&path, pos)?;
-                let flow = self.include(&path, depth, pos)?;
+                let (flow, _) = self.include(&path, depth, pos)?;
                 self.new_content(flow, pos)?
             }
-            Kind::Import(path, names) => {
-                let path = self.eval(path, depth)?;
-                let path = self.text(&path, pos)?;
-                self.include(&path, depth, pos)?;
-                if !names.is_empty() {
-                    return Err(self
-                        .fail(pos, "Typst import bindings are not supported.")
-                        .into());
-                }
-                Value::None
+            Kind::Import(source, alias, names) => {
+                let source = self.eval(source, depth)?;
+                self.import(source, *alias, names, depth, pos)?
             }
         })
     }
@@ -161,14 +155,14 @@ impl<'a> Evaluator<'a, '_> {
         depth: usize,
         pos: usize,
     ) -> EvalResult<'a, Value<'a>> {
-        let mut out = Flow::new();
+        let mut out = Joined::default();
         while self.eval(cond, depth)?.truth() {
             self.step(pos, depth)?;
             if !self.loop_body(body, &mut out, depth, pos)? {
                 break;
             }
         }
-        self.new_content(out, pos).map_err(Interrupt::from)
+        Ok(out.into_value())
     }
 
     fn eval_set(
@@ -216,22 +210,20 @@ impl<'a> Evaluator<'a, '_> {
                 ]))
             })),
             _ => {
-                return Err(self
-                    .fail(pos, "For expression requires an Array or Dictionary")
-                    .into());
+                return self.stop(pos, "For expression requires an Array or Dictionary");
             }
         };
         self.scopes.push(Bindings::default());
-        let mut out = Flow::new();
+        let mut out = Joined::default();
         let result = (|| {
             for value in values {
                 self.step(pos, depth)?;
-                self.bind(pattern, value)?;
+                self.bind(pattern, value, None)?;
                 if !self.loop_body(body, &mut out, depth, pos)? {
                     break;
                 }
             }
-            self.new_content(out, pos).map_err(Interrupt::from)
+            Ok(out.into_value())
         })();
         self.scopes.pop();
         result
@@ -272,6 +264,8 @@ impl<'a> Evaluator<'a, '_> {
                 body,
                 scope: self.scopes.clone(),
                 name: Some(name),
+                source: self.source,
+                path: self.path,
             };
             let value = Value::Function(Rc::new(function));
             self.define(name, value, binding.pos)?;
@@ -279,7 +273,7 @@ impl<'a> Evaluator<'a, '_> {
             let value = value
                 .as_ref()
                 .map_or(Ok(Value::None), |value| self.eval(value, depth))?;
-            self.bind(binding, value)?;
+            self.bind(binding, value, None)?;
         }
         Ok(Value::None)
     }
@@ -295,7 +289,16 @@ impl<'a> Evaluator<'a, '_> {
         if let Kind::Field(base, fields) = &callee.kind
             && let Some((key, fields)) = fields.split_last()
         {
+            let place: Place<'a> = (base, fields);
             let base = self.fields(base, fields, depth, pos)?;
+            let changes = match &base {
+                Value::Array(_) => weavon_ast::is_name!(*key, "push" | "pop" | "insert" | "remove"),
+                Value::Dict(_) => weavon_ast::is_name!(*key, "insert" | "remove"),
+                _ => false,
+            };
+            if changes {
+                return self.change(place, key, values, depth, pos);
+            }
             if let Value::Builtin(module) = base {
                 self.call_builtin(
                     &weavon_data::concat3(&module, ".", key),
@@ -313,6 +316,148 @@ impl<'a> Evaluator<'a, '_> {
         }
     }
 
+    /// Finds the variable of `base` and the keys from the variable to the place.
+    fn place(
+        &mut self,
+        (base, fields): Place<'a>,
+        path: &mut Vec<Value<'a>>,
+        depth: usize,
+    ) -> EvalResult<'a, &'a Expr<'a>> {
+        self.step(base.pos, depth)?;
+        let root = match &base.kind {
+            Kind::Name(_) => base,
+            Kind::Field(inner, names) => self.place((inner, names), path, depth - 1)?,
+            Kind::Call(callee, args) => {
+                if let Kind::Field(inner, names) = &callee.kind
+                    && let Some((key, names)) = names.split_last()
+                    && weavon_ast::is_name!(*key, "at" | "first" | "last")
+                {
+                    let root = self.place((inner, names), path, depth - 1)?;
+                    let (values, _) = self.args(args, depth, None)?;
+                    path.push(match values.into_iter().next() {
+                        Some(value) if *key == "at" => value,
+                        _ => Value::Number(position(key, &[]) as f64, ""),
+                    });
+                    root
+                } else {
+                    return self.stop(base.pos, "Cannot update expression");
+                }
+            }
+            _ => return self.stop(base.pos, "Cannot update expression"),
+        };
+        path.extend(fields.iter().map(|name| Value::Text((*name).into())));
+        Ok(root)
+    }
+
+    /// Applies `push`, `pop`, `insert` or `remove` to the value at a place.
+    /// An empty `key` puts a new value there.
+    fn change(
+        &mut self,
+        place: Place<'a>,
+        key: &str,
+        values: Vec<Value<'a>>,
+        depth: usize,
+        pos: usize,
+    ) -> EvalResult<'a, Value<'a>> {
+        let mut path = Vec::new();
+        let root = self.place(place, &mut path, depth)?;
+        let Kind::Name(name) = root.kind else {
+            return Ok(Value::None);
+        };
+        let Some(value) = self.lookup(name, pos)? else {
+            return self.unknown("Identifier ", name, pos);
+        };
+        let (value, result) = self.changed(value, &path, key, values, pos)?;
+        if value.depth() > self.max_depth {
+            return Err(limit_error(pos, self.source).into());
+        }
+        if let Some(scope) = self.scopes.iter_mut().rev().find(|s| s.get(name).is_some()) {
+            scope
+                .insert(name, value, &mut self.budget.fuel)
+                .ok_or_else(|| limit_error(pos, self.source))?;
+        }
+        Ok(result)
+    }
+
+    /// Gives the new form of `value`, and the item that `pop` or `remove` takes out.
+    fn changed(
+        &mut self,
+        mut value: Value<'a>,
+        path: &[Value<'a>],
+        key: &str,
+        args: Vec<Value<'a>>,
+        pos: usize,
+    ) -> EvalResult<'a, (Value<'a>, Value<'a>)> {
+        let mut result = Value::None;
+        if let Some((step, path)) = path.split_first() {
+            let slot = match &mut value {
+                Value::Array(items) => {
+                    self.work(items.len() / 16, pos)?;
+                    let index = index(step, items.len());
+                    Rc::make_mut(items).data.get_mut(index)
+                }
+                Value::Dict(items) => {
+                    self.work(items.len() / 8, pos)?;
+                    let name = self.text(step, pos)?;
+                    let items = &mut Rc::make_mut(items).data;
+                    if key.is_empty() && path.is_empty() && !items.contains_key(name.as_str()) {
+                        items.insert(&name, Value::None);
+                    }
+                    items.items.get_mut(&name)
+                }
+                _ => return self.stop(pos, "Cannot update expression"),
+            };
+            let Some(slot) = slot else {
+                return self.stop(pos, "The array or dictionary does not contain the item.");
+            };
+            let old = std::mem::replace(slot, Value::None);
+            (*slot, result) = self.changed(old, path, key, args, pos)?;
+        } else {
+            let mut args = args.into_iter();
+            let first = args.next().unwrap_or(Value::None);
+            if key.is_empty() {
+                return Ok((first, result));
+            }
+            if first.is_none() && weavon_ast::is_name!(key, "insert" | "remove") {
+                return self.stop(pos, "Expected an index or a key.");
+            }
+            match &mut value {
+                Value::Array(items) => {
+                    self.work(items.len() / 16, pos)?;
+                    let items = &mut Rc::make_mut(items).data;
+                    let index = if key == "pop" {
+                        items.len().wrapping_sub(1)
+                    } else {
+                        index(&first, items.len())
+                    };
+                    if key == "push" {
+                        items.push(first);
+                    } else if index >= items.len() {
+                        return self.stop(pos, "The array does not contain the item.");
+                    } else if key == "insert" {
+                        items.insert(index, args.next().unwrap_or(Value::None));
+                    } else {
+                        result = items.remove(index);
+                    }
+                }
+                Value::Dict(items) => {
+                    self.work(items.len() / 8, pos)?;
+                    let name = self.text(&first, pos)?;
+                    let items = &mut Rc::make_mut(items).data;
+                    if key == "insert" {
+                        items.insert(&name, args.next().unwrap_or(Value::None));
+                    } else if let Some(value) = items.items.remove(name.as_str()) {
+                        items.order.retain(|key| **key != *name);
+                        result = value;
+                    }
+                }
+                _ => {}
+            }
+        }
+        value.measure();
+        Ok((value, result))
+    }
+
     fn literal(&mut self, text: &'a str, pos: usize) -> EvalResult<'a, Value<'a>> {
         if text.starts_with('"') {
             self.spend(text.len(), pos)?;
@@ -321,6 +466,13 @@ impl<'a> Evaluator<'a, '_> {
         }
         if let Some(id) = text.strip_prefix('<').and_then(|s| s.strip_suffix('>')) {
             return Ok(Value::Label(Rc::from(id)));
+        }
+        if let Ok(number) = text.parse() {
+            return Ok(if text.contains(['.', 'e']) {
+                Value::Float(number)
+            } else {
+                Value::Number(number, "")
+            });
         }
         for (prefix, radix) in [("0x", 16), ("0o", 8), ("0b", 2)] {
             if let Some(text) = text.strip_prefix(prefix) {
@@ -339,14 +491,10 @@ impl<'a> Evaluator<'a, '_> {
             .find(|c: char| c.is_ascii_alphabetic() || c == '%')
             .unwrap_or(text.len());
         let number = weavon_core::shared::str_to(text, end).parse().unwrap_or(0.);
-        if end == text.len() && text.contains('.') {
-            Ok(Value::Float(number))
-        } else {
-            Ok(Value::Number(
-                number,
-                weavon_core::shared::str_from(text, end),
-            ))
-        }
+        Ok(Value::Number(
+            number,
+            weavon_core::shared::str_from(text, end),
+        ))
     }
 
     fn fields(
@@ -357,52 +505,64 @@ impl<'a> Evaluator<'a, '_> {
         pos: usize,
     ) -> EvalResult<'a, Value<'a>> {
         let mut value = self.eval(base, depth)?;
-        for &key in fields {
+        for key in fields {
             self.step(pos, depth)?;
-            value = match value {
-                Value::Dict(dict) => dict.get(key).cloned().ok_or_else(|| {
-                    self.fail(
-                        pos,
-                        &weavon_data::wrap_debug_str("Field ", key, " not found"),
-                    )
-                })?,
-                Value::Builtin(module) if module == "sys" && key == "inputs" => {
-                    self.work(self.options.typst_inputs.len(), pos)?;
-                    let mut items = Scope::new();
-                    let mut order = Vec::with_capacity(self.options.typst_inputs.len());
-                    for (key, value) in &self.options.typst_inputs {
-                        let k: Rc<str> = Rc::from(key.as_str());
-                        items.insert(Rc::clone(&k), Value::Text(Rc::from(value.as_str())));
-                        order.push(k);
-                    }
-                    Value::dict(items, order)
-                }
-                Value::Builtin(name) => {
-                    let len = name.len().saturating_add(key.len()).saturating_add(1);
-                    self.spend(len, pos)?;
-                    Value::Builtin(weavon_data::concat3(&name, ".", key))
-                }
-                Value::Content(content) if key == "body" => match content.as_slice() {
-                    [Item::Block(Block::Header(b))] => {
-                        let (_, _, xs) = &**b;
-                        self.spend(content.weight(), pos)?;
-                        let flow = xs.iter().cloned().map(Item::Inline).collect();
-                        self.new_content(flow, pos)?
-                    }
-                    _ => Value::Content(content),
-                },
-                _ if matches!(key, "height" | "width") => Value::Number(0., "pt"),
-                _ => {
-                    return Err(self
-                        .fail(
-                            pos,
-                            &weavon_data::wrap_debug_str("Field ", key, " not found"),
-                        )
-                        .into());
-                }
-            };
+            value = self.field(value, key, pos)?;
         }
         Ok(value)
+    }
+
+    pub(super) fn field(
+        &mut self,
+        value: Value<'a>,
+        key: &str,
+        pos: usize,
+    ) -> EvalResult<'a, Value<'a>> {
+        Ok(match value {
+            Value::Dict(dict) => match dict.get(key) {
+                Some(value) => value.clone(),
+                None => return self.unknown("Field ", key, pos),
+            },
+            Value::Builtin(module) if module == "sys" && key == "inputs" => {
+                self.work(self.options.typst_inputs.len(), pos)?;
+                let mut items = Scope::new();
+                let mut order = Vec::with_capacity(self.options.typst_inputs.len());
+                for (key, value) in &self.options.typst_inputs {
+                    let k: Rc<str> = Rc::from(key.as_str());
+                    items.insert(Rc::clone(&k), Value::Text(Rc::from(value.as_str())));
+                    order.push(k);
+                }
+                Value::dict(items, order)
+            }
+            Value::Element(element) if element.named.contains_key(key) => {
+                element.named.get(key).cloned().unwrap_or(Value::None)
+            }
+            Value::Builtin(module) if module == "calc" && matches!(key, "pi" | "tau" | "e") => {
+                Value::Float(match key {
+                    "pi" => std::f64::consts::PI,
+                    "tau" => std::f64::consts::TAU,
+                    _ => std::f64::consts::E,
+                })
+            }
+            Value::Builtin(name) => {
+                let len = name.len().saturating_add(key.len()).saturating_add(1);
+                self.spend(len, pos)?;
+                Value::Builtin(weavon_data::concat3(&name, ".", key))
+            }
+            Value::Content(content) if key == "body" => match content.as_slice() {
+                [Item::Block(Block::Header(b))] => {
+                    let (_, _, xs) = &**b;
+                    self.spend(content.weight(), pos)?;
+                    let flow = xs.iter().cloned().map(Item::Inline).collect();
+                    self.new_content(flow, pos)?
+                }
+                _ => Value::Content(content),
+            },
+            _ if matches!(key, "height" | "width") => Value::Number(0., "pt"),
+            _ => {
+                return self.unknown("Field ", key, pos);
+            }
+        })
     }
 
     pub(super) fn chain(
@@ -414,7 +574,7 @@ impl<'a> Evaluator<'a, '_> {
     ) -> EvalResult<'a, Value<'a>> {
         if let [("=", right)] = operators {
             let value = self.eval(right, depth)?;
-            self.assign(left, value)?;
+            self.bind(left, value, Some(depth))?;
             return Ok(Value::None);
         }
         let mut value = self.eval(left, depth)?;
@@ -429,7 +589,7 @@ impl<'a> Evaluator<'a, '_> {
                 .filter(|op| weavon_ast::is_name!(*op, "+" | "-" | "*" | "/"))
             {
                 let assigned = self.binary(op, value, rhs, depth, pos)?;
-                self.assign(left, assigned)?;
+                self.bind(left, assigned, Some(depth))?;
                 value = Value::None;
             } else {
                 value = self.binary(op, value, rhs, depth, pos)?;
@@ -448,7 +608,7 @@ impl<'a> Evaluator<'a, '_> {
         match (&a, &b) {
             (Value::None, _) => Ok(b),
             (_, Value::None) => Ok(a),
-            _ => self.binary("+", a, b, depth, pos),
+            _ => self.binary("join", a, b, depth, pos),
         }
     }
 
@@ -493,93 +653,60 @@ impl<'a> Evaluator<'a, '_> {
     fn loop_body(
         &mut self,
         body: &'a Expr<'a>,
-        out: &mut Flow,
+        out: &mut Joined<'a>,
         depth: usize,
         pos: usize,
     ) -> EvalResult<'a, bool> {
         let (value, keep_going) = match self.eval(body, depth) {
             Ok(value) => (value, true),
             Err(interrupt) => match interrupt {
-                Interrupt::ControlEmpty(Control::Continue, _)
-                | Interrupt::ControlEmptyContent(Control::Continue, _) => return Ok(true),
-                Interrupt::ControlEmpty(Control::Break, _)
-                | Interrupt::ControlEmptyContent(Control::Break, _) => return Ok(false),
-                Interrupt::ControlEmpty(Control::Return, at)
-                | Interrupt::ControlEmptyContent(Control::Return, at)
-                    if out.is_empty() =>
-                {
-                    return Err(Interrupt::ControlEmptyContent(Control::Return, at));
-                }
+                Interrupt::ControlEmpty(Control::Continue, _) => return Ok(true),
+                Interrupt::ControlEmpty(Control::Break, _) => return Ok(false),
                 other => match other.into_control() {
                     Ok((Control::Continue, value, _)) => (value, true),
                     Ok((Control::Break, value, _)) => (value, false),
                     Ok((Control::Return, value, at)) => {
-                        out.append(self.content(value, depth, pos)?);
-                        if out.is_empty() {
-                            return Err(Interrupt::ControlEmptyContent(Control::Return, at));
-                        }
-                        let value = self.new_content(std::mem::take(out), pos)?;
+                        self.gather(out, value, depth, pos)?;
+                        let value = std::mem::take(out).into_value();
                         return Err(Interrupt::control(Control::Return, value, at));
                     }
                     Err(other) => return Err(other),
                 },
             },
         };
-        out.append(self.content(value, depth, pos)?);
+        self.gather(out, value, depth, pos)?;
         Ok(keep_going)
     }
 
-    fn include(&mut self, path: &str, depth: usize, pos: usize) -> Result<Flow> {
-        if depth == 0
-            || self.budget.active.len() >= 12
-            || path.starts_with('@')
-            || path.split('/').any(|part| part == "..")
-            || path.starts_with('/')
-        {
-            return Err(crate::BoxError::from(self.fail(
-                pos,
-                "The Typst include path is outside the permitted scope.",
-            )));
-        }
-        let path = if let Some((directory, _)) = self.path.rsplit_once('/') {
-            weavon_data::concat3(directory, "/", path)
-        } else {
-            path.to_owned()
+    fn gather(
+        &mut self,
+        out: &mut Joined<'a>,
+        value: Value<'a>,
+        depth: usize,
+        pos: usize,
+    ) -> EvalResult<'a, ()> {
+        *out = match (std::mem::take(out), value) {
+            (joined, Value::None) => joined,
+            (Joined::Value(Value::None), Value::Text(text)) => {
+                self.spend(text.len(), pos)?;
+                Joined::Text(text.to_string())
+            }
+            (Joined::Text(mut joined), Value::Text(text)) => {
+                self.spend(text.len(), pos)?;
+                joined.push_str(&text);
+                Joined::Text(joined)
+            }
+            (Joined::Value(Value::None), value) => Joined::Value(value),
+            (Joined::Value(a @ Value::Array(_)), b @ Value::Array(_)) => {
+                Joined::Value(self.join(a, b, depth, pos)?)
+            }
+            (joined, value) => {
+                let mut flow = self.content(joined.into_value(), depth, pos)?;
+                flow.follow(self.content(value, depth, pos)?, true);
+                Joined::Value(Value::Content(Rc::new(flow)))
+            }
         };
-        if self.budget.active.contains(&path) {
-            return Err(crate::BoxError::from(
-                self.fail(pos, "The Typst include is recursive."),
-            ));
-        }
-        if self.context.host().is_sandboxed() {
-            return Err(crate::BoxError::from(weavon_core::Error::ResourceNotFound(
-                weavon_core::shared::text_owned(path),
-            )));
-        }
-        let max = usize::try_from(self.context.limits.max_input_size)
-            .unwrap_or(usize::MAX)
-            .min(self.budget.expansion);
-        let bytes = self
-            .context
-            .read_file_limited(&path, max)
-            .map_err(|err| self.fail(pos, &err.to_string()))?;
-        self.spend(bytes.len(), pos)?;
-        let source = std::str::from_utf8(&bytes).map_err(|err| self.fail(pos, &err.to_string()))?;
-        let marks = parser::parse(source, &path, depth)?;
-        self.budget.active.push(path.clone());
-        let result = evaluate_file(
-            source,
-            &path,
-            &marks,
-            depth,
-            self.options,
-            self.context,
-            self.budget,
-        );
-        self.budget.active.pop();
-        let (flow, _) = result?;
-        self.spend(flow.weight(), pos)?;
-        Ok(flow)
+        Ok(())
     }
 
     fn args(
@@ -592,13 +719,18 @@ impl<'a> Evaluator<'a, '_> {
         let mut named = Scope::new();
         for arg in args {
             let value = self.eval(&arg.expr, depth)?;
-            if let Some(key) = arg.name {
+            if let Some(name) = arg.name {
+                let key: Rc<str> = if name.starts_with('"') {
+                    decode_string(name).into()
+                } else {
+                    name.into()
+                };
                 if let Some(order) = order.as_mut()
-                    && !named.contains_key(key)
+                    && !named.contains_key(&key)
                 {
-                    order.push(key.into());
+                    order.push(key.clone());
                 }
-                named.insert(key.into(), value);
+                named.insert(key, value);
             } else if arg.spread {
                 self.spend(value.weight(), arg.expr.pos)?;
                 match value {
@@ -620,9 +752,8 @@ impl<'a> Evaluator<'a, '_> {
                         );
                     }
                     _ => {
-                        return Err(self
-                            .fail(arg.expr.pos, "Expected an array or dictionary to spread.")
-                            .into());
+                        return self
+                            .stop(arg.expr.pos, "Expected an array or dictionary to spread.");
                     }
                 }
             } else {
@@ -632,13 +763,21 @@ impl<'a> Evaluator<'a, '_> {
         Ok((values, named))
     }
 
-    fn bind(&mut self, pattern: &'a Expr<'a>, value: Value<'a>) -> Result<()> {
-        match &pattern.kind {
-            Kind::Name(name) if *name != "_" => self.define(name, value, pattern.pos)?,
-            Kind::Args(args) => match value {
+    /// Gives a value to a pattern. With `assign`, the names of the pattern exist
+    /// and each part can also be an item of an array or a dictionary.
+    fn bind(
+        &mut self,
+        pattern: &'a Expr<'a>,
+        value: Value<'a>,
+        assign: Option<usize>,
+    ) -> EvalResult<'a, ()> {
+        match (&pattern.kind, assign) {
+            (Kind::Name("_"), _) => {}
+            (Kind::Name(name), None) => self.define(name, value, pattern.pos)?,
+            (Kind::Args(args), _) => match value {
                 Value::Array(items) => {
                     for (pat, value) in args.iter().zip(items.iter()) {
-                        self.bind(&pat.expr, value.clone())?;
+                        self.bind(&pat.expr, value.clone(), assign)?;
                     }
                 }
                 Value::Dict(items) => {
@@ -651,27 +790,18 @@ impl<'a> Evaluator<'a, '_> {
                             }
                         });
                         if let Some(value) = key.and_then(|k| items.get(k)) {
-                            self.bind(&pat.expr, value.clone())?;
+                            self.bind(&pat.expr, value.clone(), assign)?;
                         }
                     }
                 }
                 _ => {}
             },
+            (_, Some(depth)) => {
+                self.change((pattern, &[]), "", vec![value], depth, pattern.pos)?;
+            }
             _ => {}
         }
         Ok(())
-    }
-
-    fn assign(&mut self, pattern: &'a Expr<'a>, value: Value<'a>) -> Result<()> {
-        if let Kind::Name(name) = pattern.kind
-            && let Some(scope) = self.scopes.iter_mut().rev().find(|s| s.get(name).is_some())
-        {
-            return (scope
-                .insert(name, value, &mut self.budget.fuel)
-                .ok_or_else(|| limit_error(pattern.pos, self.source)))
-            .map_err(Into::into);
-        }
-        self.bind(pattern, value)
     }
 
     pub(super) fn transform(
@@ -701,6 +831,8 @@ impl<'a> Evaluator<'a, '_> {
             Value::Builtin(name) => self.call_builtin(&name, values, named, depth - 1, pos),
             Value::Function(function) => {
                 let depth = depth - 1;
+                let source = std::mem::replace(&mut self.source, function.source);
+                let path = std::mem::replace(&mut self.path, function.path);
                 let saved = std::mem::replace(&mut self.scopes, function.scope.clone());
                 let result = (|| {
                     self.scopes.push(Bindings::default());
@@ -724,14 +856,18 @@ impl<'a> Evaluator<'a, '_> {
                                 } else {
                                     values.next().unwrap_or(Value::None)
                                 };
-                                self.bind(&arg.expr, value)?;
+                                self.bind(&arg.expr, value, None)?;
                             }
                         }
-                        _ => self.bind(function.params, values.next().unwrap_or(Value::None))?,
+                        _ => {
+                            self.bind(function.params, values.next().unwrap_or(Value::None), None)?
+                        }
                     }
                     self.eval(function.body, depth)
                 })();
                 self.scopes = saved;
+                self.source = source;
+                self.path = path;
                 match result {
                     Ok(value) => Ok(value),
                     Err(Interrupt::ControlEmpty(Control::Return, _)) => Ok(Value::None),
@@ -744,17 +880,47 @@ impl<'a> Evaluator<'a, '_> {
                     }
                     Err(
                         Interrupt::ControlEmpty(_, pos) | Interrupt::ControlEmptyContent(_, pos),
-                    ) => Err(self
-                        .fail(pos, "Unexpected Typst loop control statement.")
-                        .into()),
-                    Err(Interrupt::ControlValue(boxed)) => Err(self
-                        .fail(boxed.2, "Unexpected Typst loop control statement.")
-                        .into()),
+                    ) => self.stop(pos, "Unexpected Typst loop control statement."),
+                    Err(Interrupt::ControlValue(boxed)) => {
+                        self.stop(boxed.2, "Unexpected Typst loop control statement.")
+                    }
                     Err(other) => Err(other),
                 }
             }
-            _ => Err(self.fail(pos, "Expected a Typst function.").into()),
+            _ => self.stop(pos, "Expected a Typst function."),
         }
+    }
+}
+
+/// The values of a loop so far. A text grows in place, because a join of two
+/// text values copies both.
+enum Joined<'a> {
+    Value(Value<'a>),
+    Text(String),
+}
+
+impl Default for Joined<'_> {
+    fn default() -> Self {
+        Self::Value(Value::None)
+    }
+}
+
+impl<'a> Joined<'a> {
+    fn into_value(self) -> Value<'a> {
+        match self {
+            Self::Value(value) => value,
+            Self::Text(text) => Value::Text(text.into()),
+        }
+    }
+}
+
+/// The index that `value` names. A negative index starts from the end.
+fn index(value: &Value<'_>, len: usize) -> usize {
+    let index = position("at", std::slice::from_ref(value));
+    if index < 0 {
+        len.wrapping_sub(index.unsigned_abs())
+    } else {
+        index.unsigned_abs()
     }
 }
 

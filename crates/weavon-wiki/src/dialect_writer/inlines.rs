@@ -2,12 +2,12 @@ use crate::CrateResult as Result;
 use weavon_ast::{Attr, Inline, MathType, QuoteType};
 use weavon_core::WrapOption;
 
-use super::{Dialect, Piece, Renderer, Task, anchor, push_decorate, push_emit};
+use super::{Dialect, Renderer, Task, anchor};
 use crate::inline::url_start;
 
 impl Renderer<'_> {
     pub(super) fn inline<'a>(
-        &self,
+        &mut self,
         inline: &'a Inline,
         depth: usize,
         tasks: &mut Vec<Task<'a>>,
@@ -44,12 +44,9 @@ impl Renderer<'_> {
             Inline::Quoted(QuoteType::DoubleQuote, items) => ("“", items, "”"),
             Inline::Span(b) => {
                 let (attr, items) = &**b;
-                push_decorate(
-                    tasks,
-                    if x { anchor(attr) } else { String::new() },
-                    String::new(),
-                    0,
-                );
+                if x {
+                    self.write(&anchor(attr))?;
+                }
                 tasks.push(Task::Inlines(items, depth + 1));
                 return Ok(());
             }
@@ -61,9 +58,12 @@ impl Renderer<'_> {
                         && url_start(url)
                     {
                         self.depth(depth + 1)?;
-                        push_emit(tasks, Piece::text(url.as_str()));
+                        self.write(url)?;
                     } else {
-                        tasks.push(Task::Link(url));
+                        self.write("[[")?;
+                        for text in ["]]", url, ">>"] {
+                            tasks.push(Task::Write(text.into()));
+                        }
                         tasks.push(Task::Inlines(items, depth + 1));
                     }
                 } else {
@@ -84,10 +84,12 @@ impl Renderer<'_> {
                                 "]]",
                             )
                         };
-                        push_emit(tasks, Piece::text(out));
+                        self.write(&out)?;
                     } else {
                         tasks.push(Task::ZimLink(items, url));
+                        tasks.push(Task::Release);
                         tasks.push(Task::Inlines(items, depth + 1));
+                        tasks.push(Task::Hold);
                     }
                 }
                 return Ok(());
@@ -95,7 +97,9 @@ impl Renderer<'_> {
             Inline::Image(b) => {
                 let (attr, items, target) = &**b;
                 tasks.push(Task::Image(attr, &target.url, &target.title));
+                tasks.push(Task::Release);
                 tasks.push(Task::Inlines(items, depth + 1));
+                tasks.push(Task::Hold);
                 return Ok(());
             }
             Inline::Note(blocks) => {
@@ -104,7 +108,9 @@ impl Renderer<'_> {
                 } else {
                     (" **{Note:** ", "**}**")
                 };
-                push_decorate(tasks, open.into(), close.into(), 0);
+                self.write(open)?;
+                tasks.push(Task::Write(close.into()));
+                tasks.push(Task::Pop);
                 tasks.push(Task::Blocks(blocks, depth + 1));
                 return Ok(());
             }
@@ -159,11 +165,11 @@ impl Renderer<'_> {
                     }
                     _ => String::new(),
                 };
-                push_emit(tasks, Piece::text(text));
-                return Ok(());
+                return self.write(&text);
             }
         };
-        push_decorate(tasks, open.into(), close.into(), 0);
+        self.write(open)?;
+        tasks.push(Task::Write(close.into()));
         tasks.push(Task::Inlines(items, depth + 1));
         Ok(())
     }
@@ -206,22 +212,21 @@ impl Renderer<'_> {
         Ok(escaped)
     }
 
-    pub(super) fn quote(&self, body: Piece) -> Result<Piece> {
+    pub(super) fn quote(&self, body: &str, after: usize) -> Result<String> {
         let x = self.dialect == Dialect::XWiki;
         // A ZimWiki quote prefixes the lines of its body as Haskell `lines`
         // splits them: no line for an empty body or after a final newline.
         let content = if x {
-            body.text.as_str()
-        } else if body.text.is_empty() {
-            return Ok(Piece::block("", 2));
+            body
+        } else if body.is_empty() {
+            return Ok(String::new());
         } else {
-            body.text.strip_suffix('\n').unwrap_or(&body.text)
+            body.strip_suffix('\n').unwrap_or(body)
         };
         let lines = content.bytes().filter(|&b| b == b'\n').count() + 1;
         let prefix = if x { ">" } else { "> " };
-        let final_marker = x && body.after > 1 && !body.text.ends_with('\n');
+        let final_marker = x && after > 1 && !body.ends_with('\n');
         let len = body
-            .text
             .len()
             .saturating_add(lines.saturating_mul(prefix.len()))
             .saturating_add(2 * usize::from(final_marker));
@@ -237,7 +242,7 @@ impl Renderer<'_> {
         if final_marker {
             text.push_str("\n>");
         }
-        Ok(Piece::block(text, if x { 1 } else { 2 }))
+        Ok(text)
     }
 
     pub(super) fn image(&self, attr: &Attr, label: String, target: &str, title: &str) -> String {

@@ -133,26 +133,52 @@ impl<'a> Parser<'a> {
         self.whitespace(true)?;
         let source = self.expr(depth, 0, true)?;
         self.whitespace(false)?;
+        let alias = self.import_alias()?;
         let mut names = Vec::new();
         if self.take(":") {
             self.whitespace(true)?;
+            let group = self.take("(");
+            self.whitespace(group)?;
             if self.take("*") {
-                names.push("*");
+                names.push((Vec::new(), "*"));
             } else {
                 loop {
                     let name = self.word();
                     if name.is_empty() {
-                        return Err(crate::BoxError::from(self.fail("Expected an import name.")));
+                        break;
                     }
-                    names.push(name);
-                    self.whitespace(false)?;
+                    let mut path = vec![name];
+                    while self.take(".") {
+                        path.push(self.word());
+                    }
+                    self.whitespace(group)?;
+                    let last = path.last().copied().unwrap_or(name);
+                    names.push((path, self.import_alias()?.unwrap_or(last)));
+                    self.whitespace(group)?;
                     if !self.take(",") {
                         break;
                     }
                     self.whitespace(true)?;
                 }
+                if names.is_empty() {
+                    return Err(crate::BoxError::from(self.fail("Expected an import name.")));
+                }
+            }
+            if group {
+                self.whitespace(true)?;
+                self.expect(")")?;
             }
         }
-        Ok(Kind::Import(Box::new(source), names))
+        Ok(Kind::Import(Box::new(source), alias, names))
+    }
+
+    fn import_alias(&mut self) -> Result<Option<&'a str>> {
+        if !self.keyword("as") {
+            return Ok(None);
+        }
+        self.whitespace(false)?;
+        let alias = self.word();
+        self.whitespace(false)?;
+        Ok(Some(alias))
     }
 }

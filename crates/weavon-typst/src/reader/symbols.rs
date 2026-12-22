@@ -35,15 +35,29 @@ pub(super) fn lookup(path: &str) -> Option<&'static str> {
     table.resolve_modifiers(module, name, &requested)
 }
 
+/// The TeX of a character when the TeX is not the character itself. The flag is
+/// `true` for a character that has a space on each side.
+pub(super) fn character(c: char) -> Option<(&'static str, bool)> {
+    let lines = &table().characters;
+    let index = lines.binary_search_by(|line| line.chars().next().cmp(&Some(c)));
+    let tex = lines.get(index.ok()?)?.strip_prefix(c)?;
+    Some(match tex.strip_prefix(' ') {
+        Some(tex) => (tex, true),
+        None => (tex, false),
+    })
+}
+
 /// Start and end byte offsets in the packed text.
 type Span = (u16, u16);
 
-static BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/symbols.zlib"));
+static BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/symbols.lzma"));
 
 #[derive(Default)]
 struct Table {
     text: String,
     rows: Vec<(Span, Span)>,
+    /// The lines of `data/characters.txt`, in the order of the characters.
+    characters: Vec<String>,
 }
 
 fn table() -> &'static Table {
@@ -53,7 +67,7 @@ fn table() -> &'static Table {
 
 impl Table {
     fn load() -> Option<Self> {
-        let bytes = weavon_data::inflate_zlib(BLOB).ok()?;
+        let bytes = weavon_data::lzma_decompress_prefix(BLOB, usize::MAX)?;
         let count = usize::from(u16::from_le_bytes(*bytes.first_chunk::<2>()?));
         let mut pos = 2usize;
         let mut text = String::new();
@@ -104,7 +118,13 @@ impl Table {
                 (u16::try_from(val_start).ok()?, u16::try_from(val_end).ok()?),
             ));
         }
-        Some(Self { text, rows })
+        let characters = std::str::from_utf8(bytes.get(pos..)?).ok()?;
+        let characters = characters.lines().map(Into::into).collect();
+        Some(Self {
+            text,
+            rows,
+            characters,
+        })
     }
 
     fn text(&self, (start, end): Span) -> &str {
