@@ -92,16 +92,63 @@ pub(crate) fn entry(package: &[u8], name: &str) -> Vec<u8> {
     entry.expect("the package has the entry")
 }
 
-pub(crate) fn zstd(bytes: &[u8]) -> Vec<u8> {
-    let mut frame = vec![0x28, 0xB5, 0x2F, 0xFD, 0xA0];
-    frame.extend((bytes.len() as u32).to_le_bytes());
-    let mut blocks = bytes.chunks(128 << 10).peekable();
-    while let Some(block) = blocks.next() {
-        let head = (block.len() as u32) << 3 | u32::from(blocks.peek().is_none());
+/// A block of a Zstandard frame.
+#[derive(Clone)]
+pub(crate) enum ZstdBlock {
+    Raw(Vec<u8>),
+    /// A byte and its count.
+    Repeated(u8, usize),
+    Compressed(Vec<u8>),
+}
+
+/// The largest content of a Zstandard block.
+pub(crate) const ZSTD_BLOCK: usize = 128 << 10;
+
+/// A Zstandard frame, which can tell the size of its content.
+pub(crate) fn zstd_frame(size: Option<usize>, blocks: &[ZstdBlock]) -> Vec<u8> {
+    let mut frame = vec![0x28, 0xB5, 0x2F, 0xFD];
+    match size {
+        Some(size) => {
+            frame.push(0xA0);
+            frame.extend((size as u32).to_le_bytes());
+        }
+        None => frame.extend([0, 0x88]),
+    }
+    for (at, block) in (1..).zip(blocks) {
+        let (kind, len, bytes) = match block {
+            ZstdBlock::Raw(bytes) => (0, bytes.len(), &bytes[..]),
+            ZstdBlock::Repeated(byte, count) => (1, *count, std::slice::from_ref(byte)),
+            ZstdBlock::Compressed(bytes) => (2, bytes.len(), &bytes[..]),
+        };
+        let head = (len as u32) << 3 | kind << 1 | u32::from(at == blocks.len());
         frame.extend(&head.to_le_bytes()[..3]);
-        frame.extend(block);
+        frame.extend(bytes);
     }
     frame
+}
+
+pub(crate) fn raw_blocks(bytes: &[u8]) -> Vec<ZstdBlock> {
+    let blocks = bytes.chunks(ZSTD_BLOCK);
+    blocks.map(|block| ZstdBlock::Raw(block.to_vec())).collect()
+}
+
+pub(crate) fn zstd(bytes: &[u8]) -> Vec<u8> {
+    zstd_frame(Some(bytes.len()), &raw_blocks(bytes))
+}
+
+/// The Huffman weights of 255 symbols, as a finite state entropy code. Each
+/// weight is 1, but one is 0. The last symbol has no weight in the data.
+pub(crate) const WEIGHTS_255: [u8; 5] = [0x00, 0x7E, 0x2D, 0x40, 0x96];
+/// The same for 256 symbols, so the last symbol has no byte value.
+pub(crate) const WEIGHTS_256: [u8; 5] = [0x00, 0x7E, 0x33, 0x40, 0xB5];
+
+/// A frame with one byte, which has the Huffman code `code`.
+pub(crate) fn huffman_frame(weights: [u8; 5], code: &[u8]) -> Vec<u8> {
+    let body = [&[5], &weights[..], code].concat();
+    let literals = (body.len() as u32) << 14 | 1 << 4 | 2;
+    let no_sequence = 0;
+    let block = [&literals.to_le_bytes()[..3], &body, &[no_sequence]].concat();
+    zstd_frame(Some(1), &[ZstdBlock::Compressed(block)])
 }
 
 pub(crate) fn quiz_of(questions: usize) -> String {

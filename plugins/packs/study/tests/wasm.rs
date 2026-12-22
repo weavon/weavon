@@ -4,8 +4,11 @@
 mod fixtures;
 
 use study::package::{self, Card, Content, Deck};
-use weavon_plugin_kit::testing::{Module, canonical_outline, check_pack, convert, module, run};
-use weavon_wasm_filter::PluginError;
+use weavon_core::byte_source::SliceSource;
+use weavon_core::{Context, PureHost};
+use weavon_plugin_kit::testing::{Module, check_pack, convert, module, run};
+use weavon_plugin_sdk::run_on_bytes;
+use weavon_wasm_filter::{PluginError, PluginLimits, run_plugin_to_writer_with_context};
 
 use fixtures::{NEW, NEW_NOTES, NEW_START, OLD, OLD_NOTES, QUIZ, QUIZ_OUTLINE, damage, short};
 
@@ -34,18 +37,31 @@ fn module_gives_the_outline_of_each_format() {
     assert_eq!(short(&quiz), QUIZ_OUTLINE);
 }
 
+/// The status and the output of the module, or the error of the host.
+fn status(input: &[u8], limits: &PluginLimits) -> Result<(i32, Vec<u8>), PluginError> {
+    let context = Context::new(Box::new(PureHost::sandboxed()));
+    let mut output = Vec::new();
+    let source = SliceSource(input);
+    let bytes = &study().bytes;
+    match run_plugin_to_writer_with_context(bytes, &source, &mut output, limits, &context) {
+        Ok(_) => Ok((0, output)),
+        Err(PluginError::PluginReturned(status)) => Ok((status, output)),
+        Err(error) => Err(error),
+    }
+}
+
 #[test]
-fn damaged_files_end_with_their_status_in_the_restricted_memory() {
-    for (name, input, status) in damage::cases() {
-        match run(study(), &input) {
-            (Ok(_), output) => {
-                assert_eq!(status, 0, "{name}");
-                canonical_outline(&output);
+fn damaged_files_end_with_their_status_in_each_limit() {
+    for (name, input, expected) in damage::cases() {
+        let native = run_on_bytes(::study::run, &input);
+        for limits in [PluginLimits::restricted(), PluginLimits::default()] {
+            match status(&input, &limits) {
+                Ok((status, output)) => {
+                    assert_eq!(status, expected, "{name}");
+                    assert!(output == native.output, "{name}: the output is different");
+                }
+                Err(error) => panic!("{name}: {error:?}"),
             }
-            (Err(PluginError::PluginReturned(returned)), _) => {
-                assert_eq!(returned, status, "{name}");
-            }
-            (Err(error), _) => panic!("{name}: {error:?}"),
         }
     }
 }

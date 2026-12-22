@@ -9,7 +9,8 @@ use crate::quiz::{Choices, Outcome, Points, Quiz, Reading, Thresholds, letter};
 use crate::sqlite::Database;
 use crate::zstd;
 use fixtures::{
-    NEW, NEW_NOTES, NEW_START, OLD, OLD_NOTES, OLD_START, QUIZ, QUIZ_OUTLINE, damage, entry, short,
+    NEW, NEW_NOTES, NEW_START, OLD, OLD_NOTES, OLD_START, QUIZ, QUIZ_OUTLINE, WEIGHTS_255,
+    WEIGHTS_256, damage, entry, huffman_frame, short,
 };
 
 const TIME: i64 = 1_766_361_600;
@@ -245,6 +246,14 @@ fn zstandard_data_can_have_more_than_one_frame() {
     let expected = [&content[..], b"end"].concat();
     assert_eq!(zstd::decompress(&both, 1 << 20), Ok(expected));
     assert_eq!(zstd::decompress(&frame, 1 << 10), Err(Failure::Limit));
+}
+
+#[test]
+fn huffman_table_has_a_symbol_for_each_byte_value_and_no_more() {
+    let read = |weights, code: &[u8]| zstd::decompress(&huffman_frame(weights, code), 1 << 10);
+    assert_eq!(read(WEIGHTS_255, &[0, 1]), Ok(vec![0]));
+    assert_eq!(read(WEIGHTS_255, &[0xFF]), Ok(vec![255]));
+    assert_eq!(read(WEIGHTS_256, &[0, 1]), Err(Failure::Malformed));
 }
 
 #[test]

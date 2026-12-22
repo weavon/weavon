@@ -1,6 +1,10 @@
+use weavon_archive::zip::ArchiveWriter;
 use weavon_plugin_sdk::Failure;
 
-use super::{NEW, OLD, QUIZ, entry, zip, zstd};
+use super::{
+    NEW, OLD, QUIZ, WEIGHTS_256, ZSTD_BLOCK, ZstdBlock, entry, huffman_frame, raw_blocks, zip,
+    zstd, zstd_frame,
+};
 
 const SUCCESS: i32 = 0;
 const UNKNOWN: i32 = Failure::UnknownFormat.status();
@@ -25,7 +29,13 @@ pub(crate) fn complete_files() -> [Vec<u8>; 3] {
 }
 
 pub(crate) fn cases() -> Vec<Case> {
-    [package_cases(), quiz_cases()].concat()
+    [
+        package_cases(),
+        compression_cases(),
+        overflow_cases(),
+        quiz_cases(),
+    ]
+    .concat()
 }
 
 fn package_cases() -> Vec<Case> {
@@ -117,10 +127,104 @@ fn package_cases() -> Vec<Case> {
     ]
 }
 
+fn compression_cases() -> Vec<Case> {
+    let old = zstd(&entry(OLD, "collection.anki2"));
+    // One literal, and one match of 65,539 bytes at the distance 1.
+    let long_match = [9, b'x', 1, 0x54, 1, 0, 52, 0, 0, 1];
+    let long_match = ZstdBlock::Compressed(long_match.to_vec());
+    let one_byte = ZstdBlock::Repeated(b'x', ZSTD_BLOCK);
+    vec![
+        (
+            "compressed data that repeats one byte",
+            new_package(&zstd_frame(None, &vec![one_byte; 400])),
+            LIMIT,
+        ),
+        (
+            "compressed data that repeats one match",
+            new_package(&zstd_frame(None, &vec![long_match; 800])),
+            LIMIT,
+        ),
+        (
+            "a content size that is too large for the data",
+            new_package(&zstd_frame(Some(200 << 20), &raw_blocks(b"x"))),
+            LIMIT,
+        ),
+        (
+            "a Huffman table with a symbol after the last byte value",
+            new_package(&[old, huffman_frame(WEIGHTS_256, &[0, 1])].concat()),
+            MALFORMED,
+        ),
+    ]
+}
+
+/// The old collection with one long note, which continues on the page
+/// `next`. The other pages of the file are zero.
+fn note_with_overflow(next: u32) -> Vec<u8> {
+    const LEAF: u8 = 13;
+    const CELL: usize = 12;
+    const LOCAL: usize = 39;
+    const PAGES: usize = 14_000;
+    const RAW_LEN: usize = 5 * ZSTD_BLOCK;
+    let len = LOCAL + PAGES * (PAGE - 4);
+    let digit = |shift: u32| (len >> shift) as u8 & 0x7F;
+    let rowid = 1;
+    let head = [
+        digit(21) | 0x80,
+        digit(14) | 0x80,
+        digit(7) | 0x80,
+        digit(0),
+        rowid,
+    ];
+    let mut raw = entry(OLD, "collection.anki2");
+    let root = &mut raw[(NOTES_ROOT - 1) * PAGE..NOTES_ROOT * PAGE];
+    root.fill(0);
+    root[0] = LEAF;
+    root[4] = 1;
+    root[9] = CELL as u8;
+    root[CELL..CELL + head.len()].copy_from_slice(&head);
+    let end = CELL + head.len() + LOCAL;
+    root[end..end + 4].copy_from_slice(&next.to_be_bytes());
+    raw.resize(RAW_LEN, 0);
+    let zeros = len.div_ceil(ZSTD_BLOCK);
+    let mut blocks = raw_blocks(&raw);
+    blocks.resize(blocks.len() + zeros, ZstdBlock::Repeated(0, ZSTD_BLOCK));
+    let size = RAW_LEN + zeros * ZSTD_BLOCK;
+    let mut archive = ArchiveWriter::new();
+    archive
+        .write_stored("collection.anki21b", &zstd_frame(Some(size), &blocks))
+        .expect("the entry fits");
+    archive.finish().expect("the archive ends")
+}
+
+fn overflow_cases() -> Vec<Case> {
+    let last = entry(OLD, "collection.anki2").len() / PAGE;
+    vec![
+        (
+            "a long note that continues on the page 0",
+            note_with_overflow(0),
+            MALFORMED,
+        ),
+        (
+            "a long note that continues after the end of the file",
+            note_with_overflow(u32::MAX),
+            MALFORMED,
+        ),
+        (
+            "a long note that ends too early",
+            note_with_overflow(last as u32 + 1),
+            MALFORMED,
+        ),
+    ]
+}
+
 fn quiz_cases() -> Vec<Case> {
     let quiz = |text: String| text.into_bytes();
     let question = |text: &str| quiz(format!("choices: 4\nquestions: [{{{text}}}]"));
     let bubbles = |count: usize| quiz(format!("choices: 3\nquestions: [{}]", "{}, ".repeat(count)));
+    let long_choices = |rest: &str| {
+        let choices = format!("{}, ", "a".repeat(2_000)).repeat(26);
+        quiz(format!("choices: [{choices}]\n{rest}"))
+    };
     vec![
         ("no byte", Vec::new(), UNKNOWN),
         ("a text", b"text".to_vec(), UNKNOWN),
@@ -158,6 +262,24 @@ fn quiz_cases() -> Vec<Case> {
         ),
         ("too many choices", question("choices: 27"), LIMIT),
         ("too many questions", bubbles(2_001), LIMIT),
+        (
+            "too many questions in all sections",
+            quiz(format!(
+                "choices: 26\nsections: [{}]",
+                format!("{{questions: [{}]}}, ", "{}, ".repeat(1_000)).repeat(3)
+            )),
+            LIMIT,
+        ),
+        (
+            "too many questions with the same long choices",
+            long_choices(&format!("questions: [{}]", "{}, ".repeat(300))),
+            LIMIT,
+        ),
+        (
+            "sections with long choices and no question",
+            long_choices(&format!("sections: [{}]", "{questions: []}, ".repeat(500))),
+            MALFORMED,
+        ),
         (
             "collections in too many collections",
             quiz(format!("questions: {}", "[".repeat(5_000))),
