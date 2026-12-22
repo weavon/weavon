@@ -71,10 +71,11 @@ The plugin reads bags of RFC 8493 and of the earlier versions, in a ZIP archive,
 A program that writes the archive to a disk must get the same files that the plugin checked. So each of these entries is an error.
 
 - A path that goes out of the bag, or that has a backslash or a zero byte.
-- A link, a device, or a pipe in a tar archive. The plugin does not find a link in a ZIP archive.
+- A path with an empty part or a dot, for example `data//a` or `data/./a`. One `./` at the start of a path is correct, because `tar` writes it.
+- A link, a device, a pipe, a sparse file, or a folder with data.
 - A path that the archive has more than one time. The paths `data/a` and `data//a` are the same path.
 
-Files that are not in the folder of the bag give a warning.
+Files that are not in the folder of the bag give a warning. The plugin compares paths with regard to case, so `data/a` and `data/A` are two files. The plugin reads the central directory of a ZIP archive, and it does not find an entry that only a local header names.
 
 The fuel of one run is not sufficient for the digests of a large bag. The plugin then checks the strongest algorithm first, gives the result `not checked` for the other digests, and does not call the bag valid. A Rust program can call `provenance::bagit::verify` with `Budget::unlimited()`.
 

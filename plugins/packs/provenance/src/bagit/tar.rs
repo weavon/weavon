@@ -50,9 +50,11 @@ fn pax(mut data: &[u8], next: &mut Next) -> Option<()> {
         let len = std::str::from_utf8(data.get(..space)?).ok()?.parse().ok()?;
         let record = data.get(space + 1..len)?.strip_suffix(b"\n")?;
         if let Some(path) = record.strip_prefix(b"path=") {
-            next.path = Some(String::from_utf8_lossy(path).into_owned());
+            next.set_path(String::from_utf8_lossy(path).into_owned())?;
         } else if let Some(size) = record.strip_prefix(b"size=") {
             next.size = Some(std::str::from_utf8(size).ok()?.parse().ok()?);
+        } else if record.starts_with(b"GNU.sparse.") {
+            next.is_sparse = true;
         }
         data = data.get(len..)?;
     }
@@ -63,6 +65,15 @@ fn pax(mut data: &[u8], next: &mut Next) -> Option<()> {
 struct Next {
     path: Option<String>,
     size: Option<u64>,
+    /// GNU tar takes the path of a sparse file from its own records.
+    is_sparse: bool,
+}
+
+impl Next {
+    /// Two programs can select different ones of two paths.
+    fn set_path(&mut self, path: String) -> Option<()> {
+        self.path.replace(path).is_none().then_some(())
+    }
 }
 
 impl Kind {
@@ -78,6 +89,10 @@ impl Kind {
     }
 }
 
+fn is_zero(bytes: &[u8]) -> bool {
+    bytes.iter().all(|&byte| byte == 0)
+}
+
 pub(super) fn items(bytes: &Bytes<'_>) -> Result<Vec<Item>, Failure> {
     let mut items = Vec::new();
     let mut next = Next::default();
@@ -85,8 +100,14 @@ pub(super) fn items(bytes: &Bytes<'_>) -> Result<Vec<Item>, Failure> {
     while offset < bytes.len() {
         let block = bytes.read(offset, BLOCK)?;
         let header: &[u8; 512] = block.first_chunk().ok_or(Failure::Malformed)?;
-        if header.iter().all(|&byte| byte == 0) {
-            break;
+        if is_zero(header) {
+            // Two zero blocks are the end. Some programs continue after one.
+            let next = offset + BLOCK;
+            let len = BLOCK.min(bytes.len().saturating_sub(next));
+            if is_zero(&bytes.read(next, len)?) {
+                break;
+            }
+            return Err(Failure::Malformed);
         }
         if !has_checksum(header) {
             return Err(Failure::Malformed);
@@ -100,14 +121,14 @@ pub(super) fn items(bytes: &Bytes<'_>) -> Result<Vec<Item>, Failure> {
             bytes.read(offset, size)
         };
         match header[156] {
-            b'L' => next.path = Some(field(&meta()?)),
+            b'L' => next.set_path(field(&meta()?)).ok_or(Failure::Malformed)?,
             b'x' => pax(&meta()?, &mut next).ok_or(Failure::Malformed)?,
             b'g' => {
                 // A global record applies to each later entry. One path or one
                 // size cannot be correct for all entries.
                 let mut all = Next::default();
                 pax(&meta()?, &mut all).ok_or(Failure::Malformed)?;
-                if all.path.is_some() || all.size.is_some() {
+                if all.path.is_some() || all.size.is_some() || all.is_sparse {
                     return Err(Failure::Malformed);
                 }
             }
@@ -116,6 +137,7 @@ pub(super) fn items(bytes: &Bytes<'_>) -> Result<Vec<Item>, Failure> {
                 let Next {
                     path,
                     size: pax_size,
+                    is_sparse,
                 } = std::mem::take(&mut next);
                 size = pax_size.unwrap_or(size);
                 if items.len() == MAX_ITEMS {
@@ -123,7 +145,11 @@ pub(super) fn items(bytes: &Bytes<'_>) -> Result<Vec<Item>, Failure> {
                 }
                 items.push(Item {
                     path: path.unwrap_or_else(|| header_path(header)),
-                    kind: Kind::of(kind),
+                    kind: if is_sparse {
+                        Kind::Other
+                    } else {
+                        Kind::of(kind)
+                    },
                     len: size,
                     at: offset,
                 });

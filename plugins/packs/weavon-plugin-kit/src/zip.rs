@@ -221,6 +221,8 @@ impl Location {
 pub struct Entry {
     /// The name of the entry.
     pub name: String,
+    /// The Unix file type and permissions, or 0 when the archive has none.
+    pub unix_mode: u16,
     raw_name: Vec<u8>,
     location: Location,
 }
@@ -281,7 +283,8 @@ fn entries(directory: &[u8], count: u64) -> Result<Vec<Entry>, Failure> {
         let crc = record.u32()?;
         let (compressed, size) = (record.u32()?, record.u32()?);
         let (name_len, extra_len, comment_len) = (record.u16()?, record.u16()?, record.u16()?);
-        record.take(8)?;
+        record.take(6)?;
+        let unix_mode = record.u16()?;
         let offset = record.u32()?;
         let name = record.take(name_len.into())?;
         let extra = record.take(extra_len.into())?;
@@ -298,6 +301,7 @@ fn entries(directory: &[u8], count: u64) -> Result<Vec<Entry>, Failure> {
         names.push(name);
         entries.push(Entry {
             name: entry_name(name, flags, extra),
+            unix_mode,
             raw_name: name.to_vec(),
             location,
         });

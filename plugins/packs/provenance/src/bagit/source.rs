@@ -2,7 +2,7 @@
 
 use std::io::Read as _;
 
-use flate2::read::GzDecoder;
+use flate2::bufread::GzDecoder;
 use weavon_plugin_kit::zip::{self, Archive};
 use weavon_plugin_kit::{read, read_all};
 use weavon_plugin_sdk::{Failure, Input};
@@ -16,6 +16,7 @@ const MAX_TAG_FILE_BYTES: u64 = 2 << 20;
 /// The cap of a tar archive with gzip compression, before and after
 /// decompression. The plugin keeps it in memory.
 const MAX_TAR_IN_MEMORY_BYTES: u64 = 4 << 20;
+const MAX_GZIP_MEMBERS: usize = 256;
 
 const ZIP: zip::Limits = zip::Limits {
     entries: MAX_ITEMS,
@@ -84,19 +85,32 @@ pub(crate) fn is_gzip(head: &[u8]) -> bool {
     head.starts_with(&[0x1F, 0x8B, 8])
 }
 
+/// Reads each member of a gzip file, because `tar` and `gzip` read them all.
+/// Zero bytes can come after the last member.
 fn gunzip(input: &Input) -> Result<Vec<u8>, Failure> {
     let compressed = read_all(input, MAX_TAR_IN_MEMORY_BYTES)?;
+    let mut rest = compressed.as_slice();
     let mut bytes = Vec::new();
-    GzDecoder::new(compressed.as_slice())
-        .take(MAX_TAR_IN_MEMORY_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| Failure::Malformed)?;
-    if bytes.len() as u64 > MAX_TAR_IN_MEMORY_BYTES {
-        return Err(Failure::Limit);
+    for _ in 0..MAX_GZIP_MEMBERS {
+        let mut member = GzDecoder::new(rest);
+        let cap = MAX_TAR_IN_MEMORY_BYTES + 1 - bytes.len() as u64;
+        (&mut member)
+            .take(cap)
+            .read_to_end(&mut bytes)
+            .map_err(|_| Failure::Malformed)?;
+        if bytes.len() as u64 > MAX_TAR_IN_MEMORY_BYTES {
+            return Err(Failure::Limit);
+        }
+        rest = member.into_inner();
+        if rest.iter().all(|&byte| byte == 0) {
+            return Ok(bytes);
+        }
     }
-    Ok(bytes)
+    Err(Failure::Limit)
 }
 
+/// The problem of a path that some programs write to a different place. A
+/// folder has no slash at its end here.
 pub(super) fn path_problem(path: &str) -> Option<&'static str> {
     if path.contains('\0') {
         Some("The path has a zero byte.")
@@ -107,8 +121,29 @@ pub(super) fn path_problem(path: &str) -> Option<&'static str> {
         Some("The path goes out of the bag.")
     } else if path.contains('\\') {
         Some("The path has a backslash.")
+    } else if !path.is_empty() && path.split('/').any(|part| matches!(part, "" | ".")) {
+        Some("A part of the path is empty or is a dot.")
     } else {
         None
+    }
+}
+
+fn folder_path(path: &str) -> &str {
+    path.strip_suffix('/').unwrap_or(path)
+}
+
+/// The kind of a ZIP entry. An archive from a system that is not Unix has no
+/// file type.
+fn zip_kind(entry: &zip::Entry) -> Kind {
+    const FILE_TYPE: u16 = 0o170_000;
+    const FILE: u16 = 0o100_000;
+    const FOLDER: u16 = 0o040_000;
+    const LINK: u16 = 0o120_000;
+    match entry.unix_mode & FILE_TYPE {
+        LINK => Kind::Link,
+        0 | FILE | FOLDER if entry.name.ends_with('/') => Kind::Folder,
+        0 | FILE | FOLDER => Kind::File,
+        _ => Kind::Other,
     }
 }
 
@@ -135,7 +170,7 @@ fn base(items: &[Item]) -> Option<String> {
 /// have. `items` has the full path of each entry of the archive.
 fn check_entries(items: &mut [Item], base: &str, findings: &mut Findings) {
     // The name of the folder of the bag can start with `~`, for example `~bag/`.
-    let base_problem = path_problem(base.trim_start_matches('~'));
+    let base_problem = path_problem(folder_path(base.trim_start_matches('~')));
     items.sort_by(|a, b| parts(&a.path).cmp(parts(&b.path)));
     let mut others = 0;
     let mut previous: Option<&Item> = None;
@@ -146,8 +181,12 @@ fn check_entries(items: &mut [Item], base: &str, findings: &mut Findings) {
             let is_folder = previous.kind == Kind::Folder && item.kind == Kind::Folder;
             !is_folder && parts(&previous.path).eq(parts(&item.path))
         };
+        let plain = match item.kind {
+            Kind::File => path,
+            _ => folder_path(path),
+        };
         let problems = [
-            path_problem(path).or(inside.and(base_problem)),
+            path_problem(plain).or(inside.and(base_problem)),
             match item.kind {
                 Kind::File | Kind::Folder => None,
                 Kind::Link => Some("A bag cannot have a link."),
@@ -188,11 +227,7 @@ impl<'i> Source<'i> {
             let items = archive.entries().iter().enumerate();
             let items = items.map(|(index, entry)| Item {
                 path: entry.name.clone(),
-                kind: if entry.name.ends_with('/') {
-                    Kind::Folder
-                } else {
-                    Kind::File
-                },
+                kind: zip_kind(entry),
                 len: entry.size(),
                 at: index as u64,
             });
@@ -208,8 +243,16 @@ impl<'i> Source<'i> {
             (Container::Tar(bytes), items)
         };
         for item in &mut items {
-            if let Some(path) = item.path.strip_prefix("./") {
+            // The folder of an archive is `.` or `./`.
+            if item.path == "." && item.kind == Kind::Folder {
+                item.path.clear();
+            } else if let Some(path) = item.path.strip_prefix("./") {
                 item.path = path.to_owned();
+            }
+            // Some programs ignore the data of a folder, and other programs
+            // read the data as the next entries.
+            if item.kind == Kind::Folder && item.len > 0 {
+                item.kind = Kind::Other;
             }
         }
         let base = base(&items).ok_or(Failure::UnknownFormat)?;
