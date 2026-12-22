@@ -883,6 +883,38 @@ mod tests {
     }
 
     #[test]
+    fn the_font_checks_read_the_appearances_of_the_annotations() {
+        for normal in ["5 0 R", "<< /On 5 0 R /Off 6 0 R >>"] {
+            let widget = format!(
+                "<< /Type /Annot /Subtype /Widget /Rect [0 0 50 20] /AP << /N {normal} >> >>"
+            );
+            let pdf = build_minimal_pdf(
+                &[
+                    "<< /Type /Catalog /Pages 2 0 R >>",
+                    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R] >>",
+                    &widget,
+                    "<< /Type /XObject /Subtype /Form /BBox [0 0 50 20] /Resources << /Font << /F1 7 0 R >> >> /Length 0 >>\nstream\n\nendstream",
+                    "<< /Type /XObject /Subtype /Form /BBox [0 0 50 20] /Length 0 >>\nstream\n\nendstream",
+                    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+                ],
+                "",
+                true,
+            );
+            let report = check_pdf_compliance(&pdf, ComplianceStandard::PdfA2u);
+            let fonts = report
+                .checks
+                .iter()
+                .find(|check| check.id == "pdfa.fonts_embedded")
+                .unwrap();
+            assert!(
+                !fonts.passed && fonts.message.contains("Helvetica"),
+                "{normal} {fonts:?}"
+            );
+        }
+    }
+
+    #[test]
     fn stamped_pdf_stays_pdfa_2u_and_pdfua_1_compliant() {
         let doc = sample_doc();
         let mut ctx = Context::pure();
