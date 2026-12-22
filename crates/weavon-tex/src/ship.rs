@@ -161,8 +161,6 @@ struct Shipper {
     height: Scaled,
 }
 
-/// The positions of the copies of leaders. A sum of two sizes can have more
-/// than 32 bits.
 struct Copies {
     next: i64,
     step: i64,
@@ -174,16 +172,15 @@ struct Copies {
 const LEADER_SLACK: i64 = 10;
 
 impl Copies {
-    /// Returns `None` when TeX puts no copy in the space.
-    fn new(
-        kind: LeaderKind,
-        start: Scaled,
-        space: Scaled,
-        size: Scaled,
-        edge: Scaled,
-    ) -> Option<Self> {
+    const NONE: Copies = Copies {
+        next: 1,
+        step: 1,
+        end: 0,
+    };
+
+    fn new(kind: LeaderKind, start: Scaled, space: Scaled, size: Scaled, edge: Scaled) -> Self {
         if size <= Scaled::ZERO || space <= Scaled::ZERO {
-            return None;
+            return Copies::NONE;
         }
         let [start, space, size, edge] = [start, space, size, edge].map(|size| i64::from(size.0));
         let space = space + LEADER_SLACK;
@@ -196,11 +193,11 @@ impl Copies {
                 (rest / gaps + rest % gaps / 2, rest / gaps)
             }
         };
-        Some(Copies {
+        Copies {
             next: start + offset,
             step: size + gap,
             end: start + space - size,
-        })
+        }
     }
 }
 
@@ -422,7 +419,7 @@ impl Engine<'_> {
         };
         let copies = Copies::new(leaders.kind, start, space, size, edge_at);
         let outer = std::mem::replace(&mut ship.in_leaders, true);
-        for at in copies.into_iter().flatten() {
+        for at in copies {
             self.charge(1)?;
             ship.at = match vertical {
                 true => Point {
@@ -489,10 +486,11 @@ mod proofs {
     fn each_copy_is_in_the_space(kind: LeaderKind) {
         let [start, space, size, edge]: [i32; 4] = kani::any();
         let sizes = [start, space, size, edge].map(Scaled);
-        let Some(mut copies) = Copies::new(kind, sizes[0], sizes[1], sizes[2], sizes[3]) else {
-            assert!(space <= 0 || size <= 0);
+        let mut copies = Copies::new(kind, sizes[0], sizes[1], sizes[2], sizes[3]);
+        if space <= 0 || size <= 0 {
+            assert!(copies.next().is_none());
             return;
-        };
+        }
         let (first, end) = (copies.next, copies.end);
         assert!(first >= i64::from(start));
         assert!(end + i64::from(size) == i64::from(start) + i64::from(space) + LEADER_SLACK);

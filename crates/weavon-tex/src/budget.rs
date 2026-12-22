@@ -141,6 +141,10 @@ impl Meter {
         })
     }
 
+    pub(crate) fn check_room(&self, count: usize) -> Result<(), Halt> {
+        self.lease(count).map(drop)
+    }
+
     pub(crate) fn used(&self) -> usize {
         self.0.used.get()
     }

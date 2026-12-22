@@ -393,8 +393,6 @@ fn a_random_drawing_does_not_stop_the_process() -> Tested<()> {
     Ok(())
 }
 
-/// A size `S`, a number `N`, a horizontal list `H` and a vertical list `V`
-/// stand for a random choice.
 const HORIZONTAL: [&str; 18] = [
     "a",
     "office ",
@@ -451,7 +449,6 @@ const SIZES: [&str; 14] = [
     "\\dimen2 ",
 ];
 
-/// Writes `text` with a random choice for each letter that stands for one.
 fn fill(text: &str, depth: usize, random: &mut Random, out: &mut String) {
     for ch in text.chars() {
         match ch {

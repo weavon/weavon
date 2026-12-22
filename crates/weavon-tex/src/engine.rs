@@ -36,7 +36,7 @@ pub struct Config {
     pub job_name: String,
     /// The directories in which `\input` and `\openin` look for a file, after
     /// the name as it is. A program cannot read a file with an absolute name or
-    /// with a name that has the part `..`.
+    /// with a name that has the part `..` or a backslash.
     pub search_path: Vec<String>,
     /// The way that the engine turns file bytes into characters.
     pub encoding: Encoding,

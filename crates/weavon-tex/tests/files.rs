@@ -5,13 +5,14 @@ use std::io;
 use weavon_core::{Host, PureHost, Timestamp};
 use weavon_tex::{Config, Engine, Halt, Problem};
 
-/// A host with no files that keeps the paths that the engine asks for.
 #[derive(Default)]
-struct Asked(Vec<String>);
+struct EmptyHost {
+    asked: Vec<String>,
+}
 
-impl Host for Asked {
+impl Host for EmptyHost {
     fn read_regular_file(&mut self, path: &str, _: Option<usize>) -> io::Result<Vec<u8>> {
-        self.0.push(path.to_owned());
+        self.asked.push(path.to_owned());
         Err(io::ErrorKind::NotFound.into())
     }
 
@@ -20,10 +21,13 @@ impl Host for Asked {
     }
 }
 
-/// Runs `program`, in which `|` starts a command. Returns the paths and the
-/// names of the files that the engine did not find.
-fn asked(program: &str) -> Result<(Vec<String>, Vec<String>), Halt> {
-    let mut host = Asked::default();
+struct Files {
+    asked: Vec<String>,
+    not_found: Vec<String>,
+}
+
+fn files_of(program: &str) -> Result<Files, Halt> {
+    let mut host = EmptyHost::default();
     let config = Config {
         search_path: vec!["/texmf".to_owned(), "../shared".to_owned()],
         ..Config::default()
@@ -32,12 +36,15 @@ fn asked(program: &str) -> Result<(Vec<String>, Vec<String>), Halt> {
     let program = format!(r"\catcode`\|=0 |catcode`|\=12 {program}");
     engine.push_text("test", program)?;
     engine.run_text()?;
-    let mut missing = Vec::new();
+    let mut not_found = Vec::new();
     for found in engine.diagnostics() {
         assert_eq!(found.problem, Problem::FileNotFound);
-        missing.push(found.detail.clone());
+        not_found.push(found.detail.clone());
     }
-    Ok((host.0, missing))
+    Ok(Files {
+        asked: host.asked,
+        not_found,
+    })
 }
 
 #[test]
@@ -61,9 +68,9 @@ fn a_file_name_cannot_leave_the_folders_of_the_job() {
             (format!("|openin1={name} "), 0),
             (format!("|font|x={name} "), 1),
         ] {
-            let (paths, missing) = asked(&command).expect("the program is short");
-            assert_eq!(missing, vec![name; reported], "{command}");
-            outside.extend(paths);
+            let files = files_of(&command).expect("the program is short");
+            assert_eq!(files.not_found, vec![name; reported], "{command}");
+            outside.extend(files.asked);
         }
     }
     assert_eq!(outside, Vec::<String>::new());
@@ -71,9 +78,8 @@ fn a_file_name_cannot_leave_the_folders_of_the_job() {
 
 #[test]
 fn a_file_name_goes_to_the_folder_of_the_job_and_then_to_the_search_path() {
-    let (paths, missing) =
-        asked("|font|x=a/..b |relax|input ./c.tex ").expect("the program is short");
-    assert_eq!(missing, ["a/..b", "./c.tex"]);
+    let files = files_of("|font|x=a/..b |relax|input ./c.tex ").expect("the program is short");
+    assert_eq!(files.not_found, ["a/..b", "./c.tex"]);
     let expected = [
         "a/..b.tfm",
         "/texmf/a/..b.tfm",
@@ -82,5 +88,5 @@ fn a_file_name_goes_to_the_folder_of_the_job_and_then_to_the_search_path() {
         "/texmf/./c.tex",
         "../shared/./c.tex",
     ];
-    assert_eq!(paths, expected);
+    assert_eq!(files.asked, expected);
 }

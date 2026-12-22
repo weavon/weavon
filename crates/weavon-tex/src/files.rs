@@ -89,8 +89,6 @@ impl Engine<'_> {
         Ok(None)
     }
 
-    /// Reads a file in the folder of the job or in a folder of the search path.
-    /// A name that can leave these folders is not the name of a file.
     pub(crate) fn read_host_file(&mut self, name: &str) -> Run<Option<Rc<[u8]>>> {
         if !is_relative_entry_name(name.as_bytes()) {
             return Ok(None);

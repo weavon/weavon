@@ -202,8 +202,6 @@ fn places_of(format: &[u8], part: &[u8]) -> Vec<usize> {
         .collect()
 }
 
-/// Makes the format of `program` and changes each value that is equal to the
-/// first value of a pair to the second value.
 fn saved_with<const N: usize>(
     program: &str,
     changes: &[([u8; N], [u8; N])],
@@ -316,7 +314,6 @@ fn a_format_pays_for_each_four_bytes_when_it_is_saved_and_when_it_is_loaded() {
     assert!(loaded - new >= words - 20, "{} steps", loaded - new);
 }
 
-/// The metrics of a font that has no characters.
 fn empty_metrics() -> Vec<u8> {
     let lengths = [12_u16, 2, 1, 0, 1, 1, 1, 1, 0, 0, 0, 0];
     let mut file: Vec<u8> = lengths.into_iter().flat_map(u16::to_be_bytes).collect();
@@ -460,8 +457,6 @@ fn leaders_of_a_format_fill_the_largest_space() {
     assert_eq!(widths.collect::<Vec<_>>(), [Scaled(1_500_000_000)]);
 }
 
-/// A run divides two sizes to get this ratio, so it is never larger than the
-/// largest quotient of two sizes.
 #[test]
 fn a_ratio_of_glue_that_no_run_saves_is_an_error() {
     const LARGEST: f64 = 2_147_483_648.0;

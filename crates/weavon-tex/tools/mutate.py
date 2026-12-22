@@ -409,7 +409,7 @@ FAULTS = [
         "T53",
         "a ratio in a format has no limit",
         "stored.rs",
-        "ratio.abs() <= LARGEST_QUOTIENT",
+        "ratio.abs() <= LARGEST_GLUE_RATIO",
         "ratio.is_finite()",
     ),
     (
@@ -424,7 +424,7 @@ FAULTS = [
         "T55",
         "the copy of a text in a format does not need room",
         "stored.rs",
-        "        let _room = input.meter.lease(text.len())?;\n",
+        "        input.meter.check_room(text.len())?;\n",
         "",
     ),
     (

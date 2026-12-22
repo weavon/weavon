@@ -98,11 +98,18 @@ records! {
     Rule { width height depth }
 }
 
+const LARGEST_GLUE_RATIO: f64 = -(i32::MIN as f64);
+
 choices! {
     Encoding { 0 Utf8 1 Bytes }
     Order { 0 Normal 1 Fil 2 Fill 3 Filll }
     BoxKind { 0 Horizontal 1 Vertical }
-    GlueSet { 0 Natural 1 Stretch(order, ratio) 2 Shrink(order, ratio) }
+    GlueSet where |set, _| match set {
+        GlueSet::Natural => true,
+        GlueSet::Stretch(_, ratio) | GlueSet::Shrink(_, ratio) => ratio.abs() <= LARGEST_GLUE_RATIO,
+    }; {
+        0 Natural 1 Stretch(order, ratio) 2 Shrink(order, ratio)
+    }
     KernKind { 0 Font 1 Explicit 2 Accent 3 Mu 4 Margin(margin) }
     Margin { 0 Left 1 Right }
     GlueKind { 0 Normal 1 Param(param) 2 NonScript 3 Mu }
@@ -137,7 +144,7 @@ choices! {
     Meaning { 0 Cmd(cmd) 1 Macro(code) }
 }
 
-macro_rules! integers {
+macro_rules! numbers {
     ($($type:ident)*) => {$(
         impl Stored for $type {
             fn save(&self, out: &mut Writer) -> Formatted<()> {
@@ -151,11 +158,7 @@ macro_rules! integers {
     )*};
 }
 
-integers! { u8 u16 u32 u64 i32 }
-
-/// The largest quotient of two sizes with 32 bits. The ratio of a [`GlueSet`]
-/// is such a quotient.
-const LARGEST_QUOTIENT: f64 = -(i32::MIN as f64);
+numbers! { u8 u16 u32 i32 f64 }
 
 macro_rules! converted {
     ($($type:ty as $form:ty: |$value:ident| $save:expr, |$saved:ident, $context:pat_param| $load:expr;)*) => {$(
@@ -178,7 +181,6 @@ converted! {
     bool as u8: |value| u8::from(*value), |saved, _| (saved < 2).then_some(saved == 1);
     usize as u32: |value| u32::try_from(*value).unwrap_or(u32::MAX), |saved, _| Some(saved as usize);
     char as u32: |value| u32::from(*value), |saved, _| char::from_u32(saved);
-    f64 as u64: |value| value.to_bits(), |saved, _| Some(f64::from_bits(saved)).filter(|ratio| ratio.abs() <= LARGEST_QUOTIENT);
     Scaled as i32: |value| value.0, |saved, _| Some(Scaled(saved));
     Cat as u8: |value| *value as u8, |saved, _| Cat::of_token(saved);
     Name as Token: |value| Token::name(*value), |saved, _| saved.as_name();
@@ -195,8 +197,7 @@ impl Stored for Rc<str> {
 
     fn load(input: &mut Reader<'_>) -> Formatted<Self> {
         let text = input.text()?;
-        // The owner of the copy pays for it, but only after the copy.
-        let _room = input.meter.lease(text.len())?;
+        input.meter.check_room(text.len())?;
         Ok(text.into())
     }
 }
