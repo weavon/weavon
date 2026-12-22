@@ -483,8 +483,7 @@ impl Parser<'_> {
         bounds.unwrap_or_default()
     }
 
-    /// An object with the default values of its class. A negative size counts
-    /// as zero.
+    /// An object with the default values of its class.
     fn new_object(&self, class: Class) -> Object {
         let value = |name| self.variable(name);
         let mut object = Object::new(class, self.direction);

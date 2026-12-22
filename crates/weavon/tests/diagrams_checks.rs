@@ -31,7 +31,6 @@ impl Text {
     }
 }
 
-/// A document with one code block.
 pub(crate) fn document(kind: &str, source: &str) -> Pandoc {
     Pandoc {
         meta: Default::default(),

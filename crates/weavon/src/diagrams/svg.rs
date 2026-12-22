@@ -745,7 +745,7 @@ impl Svg {
 
     /// Draws a title above the drawing.
     pub(crate) fn title(&mut self, title: &str) {
-        let (x, y) = self.area.top();
+        let (x, y) = self.area.top_middle();
         let ink = self.theme.ink;
         self.text_styled(
             x,
@@ -762,9 +762,10 @@ impl Svg {
     /// Returns the SVG document. `label` is the accessible name.
     ///
     /// A drawing that is wider or higher than 16,384 pixels gives an error,
-    /// because a browser can run out of memory when it draws it.
+    /// because a browser can run out of memory when it draws it. A shape that
+    /// is too far from the origin also gives an error.
     pub(crate) fn finish(self, label: &str) -> crate::StrResult<String> {
-        let [x, y, width, height] = self.area.view()?;
+        let [x, y, width, height] = self.area.view_box()?;
         let mut out = String::with_capacity(self.body.len() + 1024);
         push_svg_header(&mut out, x, y, width, height, label, Some(self.theme.ink));
         if self.markers.iter().any(|used| *used) {

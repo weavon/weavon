@@ -178,7 +178,6 @@ fn arrange_parts(parts: &[Part], keys: &[f64], rank: Option<&[f64]>, out: &mut V
 
 struct Search<'a> {
     layers: &'a [Vec<Item>],
-    /// The parts of each layer.
     parts: Vec<Vec<Part>>,
     /// The neighbours in the layer above, and in the layer below.
     links: (Neighbours, Neighbours),
@@ -326,8 +325,8 @@ fn wanted(links: &[Vec<usize>], adjacent: &[f64], own: &[f64], median: bool) -> 
             if at.is_empty() {
                 return own;
             }
-            // The mean of two places is also their median.
-            if median && at.len() > 2 {
+            let mean_is_median = at.len() <= 2;
+            if median && !mean_is_median {
                 at.sort_cold_by(f64::total_cmp);
                 (at[(at.len() - 1) / 2] + at[at.len() / 2]) / 2.0
             } else {
@@ -441,8 +440,7 @@ fn transpose_pass(
     improved
 }
 
-/// The slots of a layer in the order of their places. The places are the
-/// numbers from 0, each one time.
+/// `place` has each number from 0 to `place.len() - 1` one time.
 fn slots_by_place(place: &[f64]) -> Vec<usize> {
     let mut order = vec![0; place.len()];
     for (slot, &at) in place.iter().enumerate() {

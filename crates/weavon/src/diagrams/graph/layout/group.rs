@@ -135,40 +135,47 @@ const NOWHERE: [f64; 2] = [f64::NEG_INFINITY; 2];
 /// Two values of each group in each layer, with the largest of all layers.
 struct Peaks {
     groups: usize,
-    /// A tree with one row of groups for each entry. The second half has the
-    /// rows of the layers, and row `n` before it has the largest values of
-    /// the rows `2 * n` and `2 * n + 1`. So row 1 has the largest of all.
-    rows: Vec<[f64; 2]>,
+    max_tree: Vec<[f64; 2]>,
 }
 
 impl Peaks {
+    const ROOT: usize = 1;
+
     fn new(groups: usize, layers: usize) -> Peaks {
         Peaks {
             groups,
-            rows: vec![NOWHERE; 2 * layers * groups],
+            max_tree: vec![NOWHERE; 2 * layers * groups],
         }
     }
 
-    /// Replaces the values that the groups have in a layer.
-    fn set(&mut self, layer: usize, row: &[[f64; 2]]) {
-        for (group, &value) in row.iter().enumerate() {
+    fn set(&mut self, layer: usize, values: &[[f64; 2]]) {
+        for (group, &value) in values.iter().enumerate() {
             let mut value = value;
-            let mut at = self.rows.len() / self.groups / 2 + layer;
-            while self.rows[at * self.groups + group] != value {
-                self.rows[at * self.groups + group] = value;
-                if at == 1 {
+            let first_leaf = self.max_tree.len() / self.groups / 2;
+            let mut node = first_leaf + layer;
+            while self.max_tree[node * self.groups + group] != value {
+                self.max_tree[node * self.groups + group] = value;
+                if node == Self::ROOT {
                     break;
                 }
-                let other = self.rows[(at ^ 1) * self.groups + group];
-                value = [value[0].max(other[0]), value[1].max(other[1])];
-                at /= 2;
+                let sibling = self.max_tree[(node ^ 1) * self.groups + group];
+                value = [value[0].max(sibling[0]), value[1].max(sibling[1])];
+                node /= 2;
             }
         }
     }
 
     fn top(&self, group: usize, side: Side) -> f64 {
-        self.rows[self.groups + group][side as usize]
+        self.max_tree[Self::ROOT * self.groups + group][side as usize]
     }
+}
+
+/// An item directly beside a group, in the same outer group.
+#[derive(Clone, Copy)]
+struct NeighbourItem {
+    slot: usize,
+    group: usize,
+    side: Side,
 }
 
 /// The places of the group boxes, and the limits that they give the items.
@@ -193,15 +200,10 @@ pub(super) struct Bounds<'a> {
     /// How far the items of each group reach to its end and, with the
     /// opposite sign, to its start.
     reach: Peaks,
-    /// The same for the titles.
     title_reach: Vec<[f64; 2]>,
-    /// The groups beside each group on each side, in the same outer group.
-    siblings: Vec<[Vec<usize>; 2]>,
-    /// The items of each layer that are beside a group and in its outer
-    /// group, with that group and the side.
-    free: Vec<Vec<(usize, usize, Side)>>,
-    /// The borders of these items on each side of the group.
-    free_reach: Peaks,
+    neighbour_groups: Vec<[Vec<usize>; 2]>,
+    neighbour_items: Vec<Vec<NeighbourItem>>,
+    neighbour_reach: Peaks,
 }
 
 impl<'a> Bounds<'a> {
@@ -247,9 +249,9 @@ impl<'a> Bounds<'a> {
             direction,
             reach: Peaks::new(groups.len(), layers.len()),
             title_reach: vec![NOWHERE; groups.len()],
-            siblings: vec![[Vec::new(), Vec::new()]; groups.len()],
-            free: vec![Vec::new(); layers.len()],
-            free_reach: Peaks::new(groups.len(), layers.len()),
+            neighbour_groups: vec![[Vec::new(), Vec::new()]; groups.len()],
+            neighbour_items: vec![Vec::new(); layers.len()],
+            neighbour_reach: Peaks::new(groups.len(), layers.len()),
         }
     }
 
@@ -274,7 +276,7 @@ impl<'a> Bounds<'a> {
             .collect();
         self.find_neighbours();
         for layer in 0..self.layers.len() {
-            self.measure_free(layer, along);
+            self.measure_neighbours(layer, along);
         }
         for _ in 0..self.paths.len() * 2 + 2 {
             let mut moved = false;
@@ -306,37 +308,36 @@ impl<'a> Bounds<'a> {
         }
     }
 
-    /// Finds what is beside each group in each layer.
     fn find_neighbours(&mut self) {
-        let mut siblings = vec![[Vec::new(), Vec::new()]; self.paths.len()];
-        let mut free = vec![Vec::new(); self.layers.len()];
+        let mut groups = vec![[Vec::new(), Vec::new()]; self.paths.len()];
+        let mut items = vec![Vec::new(); self.layers.len()];
         for (layer, runs) in self.runs.iter().enumerate() {
             for (group, run) in runs.iter().enumerate() {
                 let Some((first, last)) = *run else {
                     continue;
                 };
                 for (side, at) in [(Side::Start, first), (Side::End, last)] {
-                    let Some(other) = self.beside(layer, at, side) else {
+                    let Some(slot) = self.beside(layer, at, side) else {
                         continue;
                     };
-                    let path = path_of(self.paths, self.layers[layer][other].group);
+                    let path = path_of(self.paths, self.layers[layer][slot].group);
                     let level = self.paths[group].len() - 1;
                     if common(path, &self.paths[group]) < level {
                         continue;
                     }
-                    if let Some(&sibling) = path.get(level) {
-                        let known: &mut Vec<usize> = &mut siblings[group][side as usize];
-                        if !known.contains(&sibling) {
-                            known.push(sibling);
+                    if let Some(&neighbour) = path.get(level) {
+                        let known: &mut Vec<usize> = &mut groups[group][side as usize];
+                        if !known.contains(&neighbour) {
+                            known.push(neighbour);
                         }
                     } else {
-                        free[layer].push((group, other, side));
+                        items[layer].push(NeighbourItem { slot, group, side });
                     }
                 }
             }
         }
-        self.siblings = siblings;
-        self.free = free;
+        self.neighbour_groups = groups;
+        self.neighbour_items = items;
     }
 
     /// Moves the items of a layer as near to their wishes as the gaps and
@@ -421,15 +422,14 @@ impl<'a> Bounds<'a> {
         gaps
     }
 
-    /// Takes the items of a layer out of all limits, until the next
+    /// Removes the items of a layer from all limits until the next
     /// [`Bounds::measure`] of the layer.
     fn lift(&mut self, layer: usize) {
         let nowhere = vec![NOWHERE; self.paths.len()];
         self.reach.set(layer, &nowhere);
-        self.free_reach.set(layer, &nowhere);
+        self.neighbour_reach.set(layer, &nowhere);
     }
 
-    /// Records the places of the items of a layer.
     fn measure(&mut self, layer: usize, along: &[Vec<f64>]) {
         let mut reach = vec![NOWHERE; self.paths.len()];
         for (item, &at) in self.layers[layer].iter().zip(&along[layer]) {
@@ -438,16 +438,16 @@ impl<'a> Bounds<'a> {
             }
         }
         self.reach.set(layer, &reach);
-        self.measure_free(layer, along);
+        self.measure_neighbours(layer, along);
     }
 
-    fn measure_free(&mut self, layer: usize, along: &[Vec<f64>]) {
+    fn measure_neighbours(&mut self, layer: usize, along: &[Vec<f64>]) {
         let mut reach = vec![NOWHERE; self.paths.len()];
-        for &(group, slot, side) in &self.free[layer] {
+        for &NeighbourItem { slot, group, side } in &self.neighbour_items[layer] {
             reach[group][side as usize] =
                 along[layer][slot] * side.sign() + self.layers[layer][slot].along / 2.0;
         }
-        self.free_reach.set(layer, &reach);
+        self.neighbour_reach.set(layer, &reach);
     }
 
     fn measure_titles(&mut self) {
@@ -492,10 +492,10 @@ impl<'a> Bounds<'a> {
     fn border(&self, group: usize, side: Side) -> f64 {
         let mut limit = f64::NEG_INFINITY;
         for &group in &self.paths[group] {
-            let beside = self.siblings[group][side as usize]
+            let beside = self.neighbour_groups[group][side as usize]
                 .iter()
-                .map(|&sibling| self.far(sibling, side))
-                .fold(self.free_reach.top(group, side), f64::max);
+                .map(|&neighbour| self.far(neighbour, side))
+                .fold(self.neighbour_reach.top(group, side), f64::max);
             limit = (limit + self.along_pad[side as usize]).max(beside + GROUP_GAP);
         }
         limit
@@ -538,7 +538,7 @@ impl<'a> Bounds<'a> {
     }
 
     pub(super) fn shift(&mut self, by: f64) {
-        for reach in self.reach.rows.iter_mut().chain(&mut self.title_reach) {
+        for reach in self.reach.max_tree.iter_mut().chain(&mut self.title_reach) {
             reach[0] += by;
             reach[1] -= by;
         }

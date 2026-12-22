@@ -147,8 +147,12 @@ struct Plot<'a> {
     length: f64,
     low: f64,
     high: f64,
-    /// The values of the ticks on the value axis and their labels.
-    ticks: Vec<(f64, String)>,
+    ticks: Vec<Tick>,
+}
+
+struct Tick {
+    value: f64,
+    label: String,
 }
 
 impl<'a> Plot<'a> {
@@ -280,7 +284,10 @@ impl<'a> Plot<'a> {
         let step = tick_step(low, high, 5.0);
         self.ticks = ticks(low, high, step)
             .into_iter()
-            .map(|tick| (tick, tick_text(tick, step)))
+            .map(|value| Tick {
+                value,
+                label: tick_text(value, step),
+            })
             .collect();
     }
 
@@ -301,8 +308,8 @@ impl<'a> Plot<'a> {
     fn draw(&self, chart: &Chart<'_>, statements: &Statements<'_>) -> crate::StrResult<String> {
         let theme = &chart.theme;
         let mut svg = chart.svg();
-        for &(tick, _) in &self.ticks {
-            let along = self.along(tick);
+        for tick in &self.ticks {
+            let along = self.along(tick.value);
             let (from, to) = (self.point(0.0, along), self.point(self.length, along));
             svg.line_styled(from, to, theme.grid, false);
         }
@@ -416,7 +423,7 @@ impl<'a> Plot<'a> {
         let values = self
             .ticks
             .iter()
-            .map(|(tick, text)| (self.along(*tick), vec![text.clone()]));
+            .map(|tick| (self.along(tick.value), vec![tick.label.clone()]));
         let (under, beside): (Vec<_>, Vec<_>) = if self.horizontal {
             (values.collect(), self.labels.clone())
         } else {

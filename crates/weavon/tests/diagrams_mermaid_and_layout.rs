@@ -718,7 +718,10 @@ fn diagrams_mermaid_and_layout_small_values_have_a_full_axis() {
     for lengths in along_the_values("bar [1e-14]", labels, "<rect", ["height", "width"]) {
         assert_eq!(lengths, [300.0]);
     }
-    // These values are nearer to each other than one step of an axis.
+}
+
+#[test]
+fn diagrams_mermaid_and_layout_values_nearer_than_an_axis_step_have_one_place() {
     for source in ["line [0, 5e-324]", "line [1, 1.0000000000000002]"] {
         for points in along_the_values(source, &[], "<circle", ["cy", "cx"]) {
             assert_eq!(points[0], points[1], "{source}");
@@ -876,7 +879,6 @@ fn diagrams_mermaid_and_layout_random_graphs_have_no_covered_node() {
     }
 }
 
-/// A DOT graph with four nodes in each group and edges between the groups.
 fn grouped_graph(groups: usize, edges: usize) -> String {
     let nodes = groups * 4;
     let mut source = String::from("digraph G {\n");
