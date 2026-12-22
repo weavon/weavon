@@ -414,3 +414,32 @@ fn a_named_page_at_the_end_adds_no_blank_page() {
     assert_eq!(pages.len(), 2, "{pages:?}");
     assert!(pages[1].1.contains("(Last)"), "{pages:?}");
 }
+
+#[test]
+fn a_first_except_string_stays_off_the_page_that_sets_it() {
+    let css = "h1 { string-set: chapter content(); break-before: page } \
+               @page { @top-left { content: \"[\" string(chapter, first-except) \"]\" } }";
+    let document = doc(
+        &[],
+        vec![
+            header(1, "one", "Alpha"),
+            para("start"),
+            page_break_div("more", "middle"),
+            header(1, "two", "Beta"),
+        ],
+    );
+    let css = format!("{css} .more {{ break-before: page }}");
+    let pages = render_pages_with_css(&document, &css);
+    let heads: Vec<&str> = pages
+        .iter()
+        .map(|page| {
+            if page.contains("[Alpha]") {
+                "Alpha"
+            } else {
+                ""
+            }
+        })
+        .collect();
+    assert_eq!(heads, ["", "Alpha", ""]);
+    assert!(pages[0].contains("([]) Tj") && pages[2].contains("([]) Tj"));
+}

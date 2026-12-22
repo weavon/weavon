@@ -8,6 +8,7 @@
 use std::collections::VecDeque;
 use weavon_ast::slicing::SliceExt as _;
 
+use super::floats::Floats;
 use super::*;
 
 mod paint;
@@ -83,6 +84,7 @@ struct PageNotes {
     low: f64,
     /// The height of the note area above the bottom margin.
     reserved: f64,
+    float: f64,
     parts: Vec<Part>,
 }
 
@@ -91,6 +93,7 @@ impl Default for PageNotes {
         PageNotes {
             low: f64::INFINITY,
             reserved: 0.0,
+            float: 0.0,
             parts: Vec::new(),
         }
     }
@@ -117,18 +120,29 @@ pub(super) struct Footnotes<'d> {
     /// The notes that start on a later page than their call because the
     /// page was too small.
     carried: Vec<usize>,
+    pub(super) floats: Floats<'d>,
 }
 
 impl Footnotes<'_> {
     pub(super) fn reserved(&self, page: usize) -> f64 {
-        self.pages.get(page).map_or(0.0, |notes| notes.reserved)
+        self.pages
+            .get(page)
+            .map_or(0.0, |notes| notes.reserved + notes.float)
+    }
+
+    pub(super) fn float_height(&self, page: usize) -> f64 {
+        self.pages.get(page).map_or(0.0, |notes| notes.float)
+    }
+
+    pub(super) fn reserve_float(&mut self, page: usize, height: f64) {
+        self.page_mut(page).float += height;
     }
 
     pub(super) fn in_note(&self) -> bool {
         self.phase == Phase::Note
     }
 
-    fn low(&self, page: usize) -> f64 {
+    pub(super) fn low(&self, page: usize) -> f64 {
         self.pages
             .get(page)
             .map_or(f64::INFINITY, |notes| notes.low)
@@ -160,7 +174,7 @@ impl Footnotes<'_> {
 }
 
 /// The flow state that a note does not inherit from the body around its call.
-struct NoteScope {
+pub(super) struct NoteScope {
     phase: Phase,
     mods: Vec<Mod>,
     dir_stack: Vec<Direction>,
@@ -177,7 +191,7 @@ struct NoteScope {
 }
 
 impl<'d> Layout<'d, '_> {
-    fn enter_note(&mut self) -> NoteScope {
+    pub(super) fn enter_note(&mut self) -> NoteScope {
         let dir_stack = self.s.dir.into_iter().collect();
         NoteScope {
             phase: std::mem::replace(&mut self.foot.phase, Phase::Note),
@@ -196,7 +210,7 @@ impl<'d> Layout<'d, '_> {
         }
     }
 
-    fn leave_note(&mut self, scope: NoteScope) {
+    pub(super) fn leave_note(&mut self, scope: NoteScope) {
         self.foot.phase = scope.phase;
         self.mods = scope.mods;
         self.dir_stack = scope.dir_stack;
@@ -346,9 +360,34 @@ impl<'d> Layout<'d, '_> {
         self.foot.page_mut(page).reserved += height;
     }
 
-    /// Puts the parts of continuing notes under the body position of the
-    /// current page. Returns `true` when no body line fits above them.
+    /// Puts waiting floats and the parts of continuing notes on the page
+    /// that the flow opened. Returns `true` when no body line fits.
     pub(super) fn drain_notes(&mut self, fresh: bool) -> Result<bool> {
+        let top = self.y;
+        if self.place_floats(fresh)? {
+            return Ok(true);
+        }
+        let empty = self.y == top && self.foot.float_height(self.page) == 0.0;
+        self.continue_notes(fresh && empty)
+    }
+
+    pub(super) fn start_float_notes(&mut self, first: usize) -> Result<()> {
+        if self.s.notes != NotePlacement::Footnotes || first >= self.notes.len() {
+            return Ok(());
+        }
+        let calls: Vec<usize> = (first..self.notes.len()).collect();
+        if !self.reserve_notes(&calls, 0.0, true)? {
+            let ids = self.plan_calls(&calls)?;
+            let carry = vec![0; ids.len()];
+            self.commit_notes(&ids, &carry, 0.0, true);
+        }
+        Ok(())
+    }
+
+    /// Puts the parts of continuing notes under the body position of the
+    /// current page. Returns `true` when no body line fits above them. With
+    /// `empty`, no later page has more room.
+    fn continue_notes(&mut self, empty: bool) -> Result<bool> {
         if self.foot.pending.is_empty() || self.s.notes != NotePlacement::Footnotes {
             return Ok(false);
         }
@@ -364,7 +403,7 @@ impl<'d> Layout<'d, '_> {
             .collect();
         let (taken, height) = fill(&rests, first, room, self.note_metrics());
         if taken.is_empty() {
-            if fresh {
+            if empty {
                 return Err(pdf_err(cat_u(
                     "A part of footnote ",
                     self.foot.pending.front().map_or(0, |&(id, _)| id + 1) as u64,
@@ -393,6 +432,7 @@ impl<'d> Layout<'d, '_> {
     /// the continuations, and then the drawing. In end note mode, or for a
     /// note that a note block registers, draws the end section.
     pub(super) fn finish_notes(&mut self) -> Result<()> {
+        self.flush_floats()?;
         if self.s.notes == NotePlacement::Endnotes {
             return self.endnotes(0);
         }
@@ -404,7 +444,7 @@ impl<'d> Layout<'d, '_> {
             let carry = vec![0; ids.len()];
             self.commit_notes(&ids, &carry, 0.0, false);
         }
-        self.drain_notes(false)?;
+        self.continue_notes(false)?;
         while !self.foot.pending.is_empty() {
             self.new_physical_page()?;
         }

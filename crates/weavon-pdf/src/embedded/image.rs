@@ -17,11 +17,12 @@ use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
 use weavon_archive::fetch::fetch_resource;
 use weavon_archive::image::image_size;
+use weavon_archive::media::base64_encode;
 use weavon_core::shared::sha256_hex;
 use weavon_core::{Context, Diagnostic, Error};
 
 use crate::{BoxError, PdfResult as Result};
-use weavon_vector::{PdfResources, SvgLimits, parse_svg};
+use weavon_vector::{PdfResources, SvgLimits, parse_svg_with_effects};
 
 use super::fragment::compile_page;
 use super::image_decode::{self, DecodedImage, check_input_dimensions, target_dimensions};
@@ -118,7 +119,8 @@ pub(super) enum Form {
         limits: SvgLimits,
         source: String,
     },
-    /// A content stream of `width` × `height` units.
+    /// A content stream of `width` × `height` units. The image samples in
+    /// `resources` are zlib data.
     Vector {
         ops: String,
         width: f64,
@@ -502,7 +504,7 @@ impl ImageStore {
                 max_bytes: usize::try_from(limit).unwrap_or(usize::MAX),
                 ..SvgLimits::default()
             };
-            let (scene, unsupported) = match parse_svg(&bytes, &limits) {
+            let (scene, unsupported) = match parse_svg_with_effects(&bytes, &limits) {
                 Ok(parsed) => parsed,
                 Err(error) => {
                     return skip(weavon_ast::join_text!(
@@ -601,6 +603,20 @@ impl Graphics for ImageStore {
                 baseline: image.baseline,
             }
         }))
+    }
+
+    fn data_uri(&mut self, context: &mut Context, url: &str) -> Option<String> {
+        // The load gives the diagnostic of an image that the PDF cannot show.
+        self.load(context, url, "").ok()??;
+        let resource_path = context.state.resource_path.clone();
+        let limit = context.limits.max_resource_size;
+        let (bytes, mime) = fetch_resource(context, url.trim(), &resource_path, &[], limit).ok()?;
+        Some(weavon_ast::join_text!(
+            "data:",
+            mime,
+            ";base64,",
+            base64_encode(&bytes)
+        ))
     }
 
     fn fragment(

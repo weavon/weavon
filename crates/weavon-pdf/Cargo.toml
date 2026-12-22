@@ -24,12 +24,12 @@ weavon-font = { workspace = true }
 weavon-highlight = { workspace = true }
 weavon-vector = { workspace = true }
 weavon-pages = { workspace = true }
+weavon-scene = { workspace = true }
 weavon-typeset = { workspace = true }
 flate2 = { workspace = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }
-weavon-scene = { workspace = true }
 
 [build-dependencies]
 weavon-buildutil.workspace = true

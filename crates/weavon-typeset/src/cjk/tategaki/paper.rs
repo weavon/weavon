@@ -117,6 +117,10 @@ impl Graphics for UprightGraphics<'_> {
         Ok(self.0.image(context, url, alt)?.map(turned))
     }
 
+    fn data_uri(&mut self, context: &mut Context, url: &str) -> Option<String> {
+        self.0.data_uri(context, url)
+    }
+
     fn fragment(
         &mut self,
         context: &mut Context,

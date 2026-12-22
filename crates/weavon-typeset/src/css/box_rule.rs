@@ -176,6 +176,7 @@ pub(crate) struct BoxRule {
     pub(crate) break_before: Option<BreakBefore>,
     pub(crate) break_inside: Option<BreakInside>,
     pub(crate) break_after: Option<BreakAfter>,
+    pub(crate) float: Option<PageFloat>,
     pub(crate) string_set: Option<StringSet>,
     pub(crate) direction: Option<Direction>,
     /// The CSS `page` property: the page name that starts inside this box.
@@ -224,6 +225,7 @@ impl BoxRule {
             break_before,
             break_inside,
             break_after,
+            float,
             string_set,
             direction,
             page

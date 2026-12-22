@@ -1294,12 +1294,14 @@ name = "weavon-office"
 version = "0.3.2"
 dependencies = [
  "serde_json",
+ "weavon-align",
  "weavon-archive",
  "weavon-ast",
  "weavon-core",
  "weavon-data",
  "weavon-highlight",
  "weavon-math",
+ "weavon-scene",
  "weavon-vector",
 ]
 

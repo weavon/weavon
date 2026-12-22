@@ -9,6 +9,7 @@ use weavon_ast::slicing::EditExt as _;
 
 use crate::VectorError;
 
+use crate::raster::GlyphOutliner;
 use crate::scene::{
     ClipPath, Color, Fill, FillRule, GradientStop, GradientUnits, Item, LineCap, LineJoin,
     LinearGradient, Paint, PathSeg, RadialGradient, Scene, SpreadMethod, Stroke, TextChunk,
@@ -17,9 +18,14 @@ use crate::scene::{
 use crate::stroke_font::{fallback_run_paths, fallback_text_advance, fallback_text_paths};
 use crate::svg_path::{ellipse_path, obb_transform, path_bounds, transform_seg};
 
+mod effects;
 mod resources;
+mod shading;
 
-pub use resources::{PdfExtGState, PdfPattern, PdfResources};
+pub use resources::{
+    PdfDirectResource, PdfExtGState, PdfPattern, PdfResources, PdfSoftMask, PdfXObject,
+    PdfXObjectData,
+};
 use resources::{ResourceTable, quantize_alpha};
 
 /// Hook allowing a PDF writer (such as `weavon-pdf`) to emit native embedded
@@ -46,6 +52,12 @@ pub trait PdfTextEmitter {
     /// stroke font.
     fn emit_text_chunk(&mut self, _chunk: &TextChunk, _out: &mut String) -> bool {
         false
+    }
+
+    /// Returns the outlines of the same fonts. A filter result is an image,
+    /// and this outliner draws its text.
+    fn outliner(&self) -> Option<&dyn GlyphOutliner> {
+        None
     }
 }
 
@@ -84,6 +96,31 @@ pub fn emit_pdf_with_resources(
         out,
         text_emitter,
         Some(ResourceTable::default()),
+        max_bytes,
+    )
+}
+
+/// Emits PDF operators like [`emit_pdf_with_resources`], and draws each
+/// gradient as a shading, and masks, filters and images as XObjects.
+///
+/// The caller must write each list of [`PdfResources`]. Get the scene from
+/// [`parse_svg_with_effects`](crate::parse_svg_with_effects).
+///
+/// # Errors
+///
+/// Returns a size limit error and leaves `out` unchanged if the streams exceed
+/// `max_bytes` or the per-scene limit, or if the images need too much memory.
+pub fn emit_pdf_with_effects(
+    scene: &Scene,
+    out: &mut String,
+    text_emitter: Option<&mut dyn PdfTextEmitter>,
+    max_bytes: usize,
+) -> Result<PdfResources, VectorError> {
+    emit_pdf_impl(
+        scene,
+        out,
+        text_emitter,
+        Some(ResourceTable::with_effects(scene)),
         max_bytes,
     )
 }
@@ -201,10 +238,8 @@ fn emit_items(out: &mut Content<'_, '_>, items: &[Item], base: Transform) {
             }
             Item::Text(text) => emit_text_item(out, text, base),
             Item::TextChunk(chunk) => emit_text_chunk_item(out, chunk, base),
-            Item::Image { .. } => {
-                // Embedded raster images require PDF XObject resources outside the
-                // content stream; callers handle image XObjects at the page level.
-            }
+            Item::Image { .. } => effects::emit_image(out, item),
+            Item::Group(group) => effects::emit_group(out, group, base),
         }
     }
 }
@@ -297,6 +332,7 @@ fn emit_fill_only(
             write_path_ops(out, segs);
             out.push_str(fill_op(fill.rule));
         }
+        paint if shading::emit_fill(out, segs, fill.rule, paint, eff_opacity) => {}
         Paint::LinearGradient(grad) => {
             emit_linear_gradient_fill(out, segs, fill.rule, grad, eff_opacity);
         }
@@ -329,7 +365,7 @@ fn emit_stroke_only(
         };
         out.alpha(1.0, eff_opacity as f32);
         let _ = writeln!(out, "/Pattern CS /P{number} SCN");
-    } else {
+    } else if !shading::select_stroke(out, segs, stroke, eff_opacity, ctm) {
         let color = stroke.paint.representative_color();
         if color.a == 0 {
             return;
@@ -672,13 +708,13 @@ impl TextRun<'_> {
         if segs.is_empty() {
             return;
         }
-        let (color, opacity) = match (self.fill, self.stroke) {
-            (Some(f), _) => (f.paint.representative_color(), f.opacity),
-            (None, Some(s)) => (s.paint.representative_color(), s.opacity),
-            (None, None) => (Color::BLACK, 1.0),
+        let (paint, opacity) = match (self.fill, self.stroke) {
+            (Some(f), _) => (&f.paint, f.opacity),
+            (None, Some(s)) => (&s.paint, s.opacity),
+            (None, None) => (&Paint::Solid(Color::BLACK), 1.0),
         };
         let stroke = Stroke {
-            paint: Paint::Solid(color),
+            paint: Paint::Solid(paint.representative_color()),
             width,
             cap: LineCap::Round,
             join: LineJoin::Round,

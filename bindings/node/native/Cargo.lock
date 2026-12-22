@@ -1038,6 +1038,7 @@ dependencies = [
  "weavon-data",
  "weavon-highlight",
  "weavon-math",
+ "weavon-scene",
  "weavon-vector",
 ]
 
@@ -1072,6 +1073,7 @@ dependencies = [
  "weavon-font",
  "weavon-highlight",
  "weavon-pages",
+ "weavon-scene",
  "weavon-typeset",
  "weavon-vector",
 ]

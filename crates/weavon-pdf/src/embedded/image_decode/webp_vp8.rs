@@ -5,8 +5,8 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_core::Context;
 
 use super::super::image::{Failure, skip, skip_str};
-use super::jpeg::ycbcr_to_rgb;
 use super::scale::target_dimensions;
+use super::webp::ycbcr_to_rgb;
 use super::webp_vp8_tables::{
     VP8_BMODE_TREE, VP8_COEFF_BANDS, VP8_COEFF_TREE, VP8_KF_UV_PROBS, VP8_KF_YMODE_PROBS,
     VP8_KF_YMODE_TREE, VP8_UV_MODE_TREE, VP8_ZIGZAG, Vp8Tables, vp8_tables,

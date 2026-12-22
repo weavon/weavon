@@ -1,25 +1,31 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_scene::tree::PandocCell;
 
 use crate::CrateResult as Result;
 use weavon_archive::opc::Relationship;
-use weavon_archive::xml::XmlElement;
+use weavon_archive::xml::{XmlElement, XmlNode};
 use weavon_ast::{
     Attr, Block, Cell, Inline, Pandoc, Row, SortCold as _, Target, json::show_double,
 };
 use weavon_core::{BinaryReader, Context, FormatId, ReaderOptions, locator};
 
-use crate::package::{Package, RelIndex, internal_target, rel_attr, rel_index, rel_kind, table};
+use crate::package::{
+    Package, PartXml, RelIndex, internal_target, rel_attr, rel_index, rel_kind, table,
+};
 
 mod book;
 mod format;
 mod rich_text;
+mod scene;
 mod worksheet;
 
 pub use book::sheet_cells;
 
 use book::{Book, SheetRef};
 use format::{Font, NumFmtKind, font_styles, format_excel_general, format_excel_styled_number};
+use scene::{Parts, Place, SceneFill, Sheet};
 use worksheet::{
     extract_sheet_rows_inner, extract_sheet_values_inner, finalize_occupied, lookup_shared_string,
     parse_excel_bool,
@@ -125,11 +131,15 @@ pub(crate) fn read_without_tables(bytes: &[u8], context: &mut Context) -> weavon
 
 fn read_xlsx_inner(bytes: &[u8], context: &mut Context, tables: Tables) -> Result<Pandoc> {
     let mut book = Book::open(bytes, context)?;
+    let mut scene = book.scene.take().filter(|_| tables == Tables::Dense);
     let mut remaining_cells = context.limits.max_table_cells;
     let mut blocks = Vec::new();
-    for (index, SheetRef { name, rel_id }) in
-        std::mem::take(&mut book.sheets).into_iter().enumerate()
-    {
+    for (index, sheet) in std::mem::take(&mut book.sheets).into_iter().enumerate() {
+        let SheetRef {
+            name,
+            rel_id,
+            hidden,
+        } = sheet;
         let path = book.sheet_path(rel_id.as_deref())?;
         let xml = book.package.xml(&path)?;
         blocks.push(Block::header(
@@ -141,6 +151,8 @@ fn read_xlsx_inner(bytes: &[u8], context: &mut Context, tables: Tables) -> Resul
             ),
             text_inlines(&name),
         ));
+        let mut places = scene.as_ref().map(|_| Vec::new());
+        let table_index = blocks.len();
         if tables == Tables::Dense
             && let Some(data) = xml.root.child(&book.ns, "sheetData")
         {
@@ -189,17 +201,37 @@ fn read_xlsx_inner(bytes: &[u8], context: &mut Context, tables: Tables) -> Resul
                     }
                 }
             }
-            if let Some(table) =
-                sheet_table(&mut book, &xml.root, data, &links, &mut remaining_cells)?
-            {
+            if let Some(table) = sheet_table(
+                &mut book,
+                &xml.root,
+                data,
+                &links,
+                &mut remaining_cells,
+                &mut places,
+            )? {
                 blocks.push(table);
             }
         }
+        if let Some(fill) = &mut scene {
+            let table = places.filter(|_| blocks.len() > table_index);
+            let sheet = Sheet {
+                index,
+                name: &name,
+                hidden,
+                root: &xml.root,
+                table: table.map(|places| (table_index, places)),
+            };
+            if fill.sheet(sheet).is_err() {
+                scene = None;
+            }
+        }
     }
-    Ok(Pandoc {
+    let doc = Pandoc {
         blocks,
         ..Pandoc::default()
-    })
+    };
+    context.scene = scene.map(|scene| Arc::new(scene.finish(&doc)));
+    Ok(doc)
 }
 
 /// Resolves the target of `rel` from the part `owner`.
@@ -365,6 +397,7 @@ fn sheet_table(
     data: &XmlElement,
     links: &HashMap<CellPos, CellLink<'_>>,
     remaining_cells: &mut usize,
+    places: &mut Option<Vec<Place>>,
 ) -> Result<Option<Block>> {
     let occupied = occupied_cells(data, &book.ns);
     let (Some(&((first_row, _), _)), Some(&((last_row, _), _))) =
@@ -486,6 +519,10 @@ fn sheet_table(
                 .binary_search_by_key(&(row, col), |&(pos, _)| pos)
                 .ok()
                 .map_or((1, 1), |idx| merges.spans[idx].1);
+            if let Some(places) = places {
+                let cell = PandocCell::new((row - first_row) as u32, cells.len() as u32);
+                places.push((cell, (row, col)));
+            }
             cells.push(Cell {
                 row_span: row_span as i64,
                 col_span: col_span as i64,

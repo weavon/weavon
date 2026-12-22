@@ -112,6 +112,13 @@ pub(crate) enum BreakAfter {
     Page,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PageFloat {
+    None,
+    Top,
+    Bottom,
+}
+
 /// CSS `display` mode for block and inline elements.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Display {

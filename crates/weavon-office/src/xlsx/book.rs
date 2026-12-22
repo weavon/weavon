@@ -19,7 +19,7 @@ pub fn sheet_cells(bytes: &[u8], context: &Context) -> weavon_core::Result<Vec<(
 fn sheet_cells_inner(bytes: &[u8], context: &Context) -> Result<Vec<(String, Cells)>> {
     let mut book = Book::open(bytes, context)?;
     let mut sheets = Vec::new();
-    for SheetRef { name, rel_id } in std::mem::take(&mut book.sheets) {
+    for SheetRef { name, rel_id, .. } in std::mem::take(&mut book.sheets) {
         context.check_deadline()?;
         let path = book.sheet_path(rel_id.as_deref())?;
         let xml = book.package.xml(&path)?;
@@ -45,6 +45,7 @@ fn sheet_cells_inner(bytes: &[u8], context: &Context) -> Result<Vec<(String, Cel
 pub(super) struct SheetRef {
     pub(super) name: String,
     pub(super) rel_id: Option<String>,
+    pub(super) hidden: bool,
 }
 
 pub(super) struct Book<'a> {
@@ -58,6 +59,7 @@ pub(super) struct Book<'a> {
     rels: RelIndex,
     pub(super) sheets: Vec<SheetRef>,
     pub(super) remaining_text: u64,
+    pub(super) scene: Option<SceneFill>,
 }
 
 impl<'a> Book<'a> {
@@ -78,6 +80,8 @@ impl<'a> Book<'a> {
         let rels = package.relationships(&workbook)?;
         let mut strings = Vec::new();
         let mut styles = Vec::new();
+        let capture = context.capture_scene();
+        let (mut strings_part, mut styles_part, mut theme) = (None, None, None);
         for rel in &rels {
             if rel_kind(rel, "sharedStrings") {
                 let path = target(&package, &workbook, rel)?;
@@ -89,11 +93,29 @@ impl<'a> Book<'a> {
                         SharedText::from_item(element, ns, context.compat_mode().is_native())
                     })
                     .collect();
+                strings_part = capture.then_some(xml);
             } else if rel_kind(rel, "styles") {
                 let path = target(&package, &workbook, rel)?;
-                styles = font_styles(&package.xml(&path)?.root, ns);
+                let xml = package.xml(&path)?;
+                styles = font_styles(&xml.root, ns);
+                styles_part = capture.then_some(xml);
+            } else if capture && rel_kind(rel, "theme") {
+                theme = target(&package, &workbook, rel)
+                    .and_then(|path| package.xml(&path))
+                    .ok();
             }
         }
+        let scene = capture.then(|| {
+            let parts = Parts {
+                workbook: &doc.root,
+                strings: strings_part.as_ref().map(|part| &part.root),
+                styles: styles_part,
+                theme: theme.as_ref().map(|part| &part.root),
+                ns,
+                date1904,
+            };
+            SceneFill::new(parts, context.conversion_limits().max_xml_memory)
+        });
         let sheets = doc
             .root
             .child(ns, "sheets")
@@ -105,6 +127,10 @@ impl<'a> Book<'a> {
                     .unwrap_or_default()
                     .to_owned(),
                 rel_id: rel_attr(sheet, "id").map(str::to_owned),
+                hidden: matches!(
+                    sheet.attr_unqualified("state"),
+                    Some("hidden" | "veryHidden")
+                ),
             })
             .collect();
         let remaining_text = context
@@ -120,6 +146,7 @@ impl<'a> Book<'a> {
             styles,
             rels: rel_index(rels),
             sheets,
+            scene: scene.and_then(std::result::Result::ok),
             remaining_text,
             workbook,
             package,

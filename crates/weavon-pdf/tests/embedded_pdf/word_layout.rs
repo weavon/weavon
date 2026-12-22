@@ -240,17 +240,8 @@ fn a_word_table_keeps_its_borders_fills_and_grid_widths() {
 
     let plain = render_word(&reader_doc, Some(word_table_scene(&reader_doc, false)));
     let body = text(&plain);
-    assert!(
-        body.contains("0.8 0.82 0.85 RG"),
-        "a table with no lines keeps the grid"
-    );
-    let head = filled_rects(&body, "0.92 0.94 0.97");
-    let widths: Vec<f64> = head.iter().map(|rect| rect[2]).collect();
-    assert_eq!(
-        widths,
-        [90.0, 270.0],
-        "the default head fill, in the widths of the grid"
-    );
+    assert!(!body.contains("0.8 0.82 0.85 RG"), "no default grid lines");
+    assert!(!body.contains("0.92 0.94 0.97 rg"), "no default head fill");
 }
 
 /// A body paragraph of a test scene and the tree block that it is the

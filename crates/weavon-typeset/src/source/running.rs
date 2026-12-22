@@ -1,7 +1,7 @@
 //! The headers and the footers of a Word source.
 
 use weavon_scene::{
-    Baseline, DrawingContent, DrawingId, DrawingPlacement, FieldKind, HAlign, HPos, HRef,
+    Baseline, DrawingContent, DrawingId, DrawingPlacement, FieldKind, Fill, HAlign, HPos, HRef,
     HeaderSet, Position, PtabAlign, RunFormatId, Strike, TabAlign, TableId, VAlign, VPos, VRef,
     Width,
 };
@@ -434,10 +434,13 @@ fn drawing_of(scene: &SceneDoc, id: DrawingId, depth: usize) -> Option<Span> {
             let content = FloatContent::TextBox {
                 story: story(scene, text.unwrap_or_default(), depth + 1),
                 pad: pad(format.insets),
-                fill: format.fill.and_then(|fill| rgb(fill.color)),
-                line: format.line.map(|line| Edge {
+                fill: match &format.shape.fill {
+                    Some(Fill::Solid { paint }) => rgb(paint.color),
+                    _ => None,
+                },
+                line: format.shape.line.as_ref().map(|line| Edge {
                     width: points(line.width).max(0.25),
-                    color: rgb(line.color).unwrap_or_default(),
+                    color: rgb(line.paint.color).unwrap_or_default(),
                     space: 0.0,
                 }),
             };
