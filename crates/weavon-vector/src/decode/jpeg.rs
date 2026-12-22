@@ -1,5 +1,3 @@
-use super::{Rgba8, blank};
-
 const ZIGZAG: [u8; 64] = [
     0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20,
     13, 6, 7, 14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59,
@@ -11,6 +9,9 @@ const MAX_SCANS: usize = 100;
 
 /// The largest point transform that the standard permits.
 const MAX_SHIFT: u8 = 13;
+
+/// The number of blocks between two calls of `Request::keep_going`.
+const CHECK_INTERVAL: usize = 4096;
 
 type Block = [i16; 64];
 
@@ -55,7 +56,65 @@ struct Tables {
     adobe_transform: Option<u8>,
 }
 
-pub(super) fn decode(bytes: &[u8], max_bytes: usize) -> Option<Rgba8> {
+/// The limits of one decode, and the form of its result.
+pub(super) struct Request<'a> {
+    /// The largest number of bytes of the samples in the result.
+    pub(super) max_output: usize,
+    /// The largest number of bytes of all buffers at one time.
+    pub(super) max_peak: usize,
+    /// Each pixel has 4 samples in place of 1 or 3.
+    pub(super) rgba: bool,
+    /// Returns `false` when the decode must stop.
+    pub(super) keep_going: &'a dyn Fn() -> bool,
+}
+
+impl Request<'_> {
+    fn channels(&self, components: usize) -> usize {
+        match components {
+            _ if self.rgba => 4,
+            1 => 1,
+            _ => 3,
+        }
+    }
+}
+
+/// The pixels of a JPEG file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JpegSamples {
+    /// The width in pixels.
+    pub width: u32,
+    /// The height in pixels.
+    pub height: u32,
+    /// The samples of one pixel: 1 for a gray file, else 3 for RGB.
+    pub channels: usize,
+    /// The samples, from the top row.
+    pub data: Vec<u8>,
+}
+
+/// Decodes a baseline or progressive JPEG file, also a CMYK or YCCK file.
+///
+/// The buffers of the decode need at most `max_peak` bytes. Returns `None` for
+/// a file that is damaged or too large, and when `keep_going` returns `false`.
+pub fn decode_jpeg(
+    bytes: &[u8],
+    max_peak: usize,
+    keep_going: &dyn Fn() -> bool,
+) -> Option<JpegSamples> {
+    decode(
+        bytes,
+        &Request {
+            max_output: max_peak,
+            max_peak,
+            rgba: false,
+            keep_going,
+        },
+    )
+}
+
+pub(super) fn decode(bytes: &[u8], request: &Request<'_>) -> Option<JpegSamples> {
+    if !bytes.starts_with(&[0xFF, 0xD8]) {
+        return None;
+    }
     let mut tables = Tables::default();
     let mut frame: Option<Frame> = None;
     let mut scans = 0;
@@ -86,18 +145,20 @@ pub(super) fn decode(bytes: &[u8], max_bytes: usize) -> Option<Rgba8> {
                 tables.adobe_transform = segment.get(11).copied();
             }
             0xC0..=0xC2 if frame.is_none() => {
-                frame = Some(Frame::read(segment, marker == 0xC2, max_bytes)?);
+                frame = Some(Frame::read(segment, marker == 0xC2, request)?);
             }
             0xDA if scans < MAX_SCANS => {
                 scans += 1;
-                pos = frame.as_mut()?.read_scan(&tables, segment, bytes, pos)?;
+                pos = frame
+                    .as_mut()?
+                    .read_scan(&tables, segment, bytes, pos, request)?;
             }
             0xC0..=0xCF | 0xDA => return None,
             _ => {}
         }
     }
     let frame = frame.filter(|_| scans > 0)?;
-    frame.into_image(&tables, max_bytes)
+    frame.into_samples(&tables, request)
 }
 
 impl Tables {
@@ -225,7 +286,7 @@ struct Scan<'a> {
 }
 
 impl Frame {
-    fn read(segment: &[u8], progressive: bool, max_bytes: usize) -> Option<Self> {
+    fn read(segment: &[u8], progressive: bool, request: &Request<'_>) -> Option<Self> {
         let (&[8, h1, h0, w1, w0, count], specs) = segment.split_first_chunk::<6>()? else {
             return None;
         };
@@ -261,10 +322,10 @@ impl Frame {
             component.rows = height.div_ceil(8 * max_v) * component.v;
             total += component.columns * component.rows;
         }
-        // Three full planes need about twice the bytes of the RGBA pixels.
-        const BLOCK_BYTES: usize = size_of::<Block>() + 64;
-        let limit = max_bytes.min(isize::MAX as usize / 2);
-        if width * height > limit / 4 || total > 2 * (limit / BLOCK_BYTES) {
+        let output = (width * height).saturating_mul(request.channels(components.len()));
+        let blocks = total.saturating_mul(size_of::<Block>());
+        let peak = total.saturating_mul(64).saturating_add(output.max(blocks));
+        if output > request.max_output || peak > request.max_peak {
             return None;
         }
         for component in &mut components {
@@ -286,6 +347,7 @@ impl Frame {
         segment: &[u8],
         bytes: &[u8],
         pos: usize,
+        request: &Request<'_>,
     ) -> Option<usize> {
         let (&count, rest) = segment.split_first()?;
         let (specs, rest) = rest.split_at_checked(usize::from(count) * 2)?;
@@ -329,6 +391,9 @@ impl Frame {
             ),
         };
         for unit in 0..across * down {
+            if unit % CHECK_INTERVAL == 0 && !(request.keep_going)() {
+                return None;
+            }
             if tables.restart_interval > 0 && unit > 0 && unit % tables.restart_interval == 0 {
                 scan.bits.restart();
                 scan.empty_blocks = 0;
@@ -350,7 +415,7 @@ impl Frame {
         Some(scan.bits.pos)
     }
 
-    fn into_image(mut self, tables: &Tables, max_bytes: usize) -> Option<Rgba8> {
+    fn into_samples(mut self, tables: &Tables, request: &Request<'_>) -> Option<JpegSamples> {
         let mut cosines = [[0.0; 8]; 8];
         for (u, row) in cosines.iter_mut().enumerate() {
             let scale = if u == 0 { 0.125_f32.sqrt() } else { 0.5 };
@@ -365,6 +430,9 @@ impl Frame {
             let stride = component.columns * 8;
             let mut plane = vec![0; stride * component.rows * 8];
             for (index, block) in std::mem::take(&mut component.blocks).iter().enumerate() {
+                if index % CHECK_INTERVAL == 0 && !(request.keep_going)() {
+                    return None;
+                }
                 let start = index / component.columns * 8 * stride + index % component.columns * 8;
                 let samples = inverse_dct(block, table, &cosines);
                 for (row, line) in samples.as_chunks::<8>().0.iter().enumerate() {
@@ -374,17 +442,24 @@ impl Frame {
             }
             planes.push((component.h, component.v, stride, plane));
         }
-        let mut image = blank(self.width as u32, self.height as u32, max_bytes)?;
-        for (index, pixel) in image.data.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let channels = request.channels(planes.len());
+        let mut data = vec![0; self.width * self.height * channels];
+        for (index, pixel) in data.chunks_exact_mut(channels).enumerate() {
             let (x, y) = (index % self.width, index / self.width);
             let mut samples = [0; 4];
             for (sample, (h, v, stride, plane)) in samples.iter_mut().zip(&planes) {
                 let at = y * v / self.max_v * stride + x * h / self.max_h;
                 *sample = *plane.get(at)?;
             }
-            *pixel = to_rgba(samples, planes.len(), tables.adobe_transform);
+            let rgba = to_rgba(samples, planes.len(), tables.adobe_transform);
+            pixel.copy_from_slice(rgba.get(..channels)?);
         }
-        Some(image)
+        Some(JpegSamples {
+            width: self.width as u32,
+            height: self.height as u32,
+            channels,
+            data,
+        })
     }
 }
 
@@ -403,8 +478,8 @@ impl Scan<'_> {
             if self.refines {
                 *first |= (self.bits.bit() * step) as i16;
             } else {
-                let size = self.bits.symbol(dc)?;
-                *predictor = predictor.wrapping_add(self.bits.signed(size.min(16)));
+                let size = self.bits.symbol(dc).filter(|size| *size < 16)?;
+                *predictor = predictor.wrapping_add(self.bits.signed(size));
                 *first = predictor.wrapping_mul(step) as i16;
             }
             if self.progressive {
@@ -512,7 +587,7 @@ fn to_rgba([a, b, c, k]: [u8; 4], components: usize, adobe_transform: Option<u8>
         // Adobe files store inverted CMY and K. The YCC transform inverts CMY again.
         let ink = |v: u8, inverted: bool| u16::from(if inverted { v } else { 255 - v });
         let adobe = adobe_transform.is_some();
-        rgb = rgb.map(|v| (ink(v, adobe && !ycc) * ink(k, adobe) / 255) as u8);
+        rgb = rgb.map(|v| ((ink(v, adobe && !ycc) * ink(k, adobe) + 127) / 255) as u8);
     }
     let [r, g, b] = rgb;
     [r, g, b, 255]

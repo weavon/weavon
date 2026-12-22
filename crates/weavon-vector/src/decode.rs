@@ -7,9 +7,24 @@ use crate::raster::Rgba8;
 
 mod jpeg;
 
+pub use jpeg::{JpegSamples, decode_jpeg};
+
 pub(crate) fn decode_image(bytes: &[u8], max_bytes: usize) -> Option<Rgba8> {
     match bytes {
-        [0xFF, 0xD8, ..] => jpeg::decode(bytes, max_bytes),
+        [0xFF, 0xD8, ..] => jpeg::decode(
+            bytes,
+            &jpeg::Request {
+                max_output: max_bytes,
+                max_peak: max_bytes.saturating_mul(2),
+                rgba: true,
+                keep_going: &|| true,
+            },
+        )
+        .map(|samples| Rgba8 {
+            width: samples.width,
+            height: samples.height,
+            data: samples.data,
+        }),
         [137, b'P', b'N', b'G', 13, 10, 26, 10, ..] => decode_png(bytes, max_bytes),
         _ => None,
     }

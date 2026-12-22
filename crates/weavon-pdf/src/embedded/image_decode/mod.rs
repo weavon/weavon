@@ -207,6 +207,17 @@ mod tests {
     }
 
     #[test]
+    fn a_gray_jpeg_keeps_one_sample_for_each_pixel() {
+        let ctx = Context::pure();
+        let gray = build_minimal_jpeg(0xC0, 9, 3, 1, None, 0, &[0x00]);
+        let decoded = decode_jpeg(&gray, &ctx, MAX_IMAGE_BYTES).ok().unwrap();
+        assert_eq!((decoded.width, decoded.height), (9, 3));
+        assert_eq!(decoded.color_space, ColorSpace::Gray);
+        assert_eq!(decoded.color, [128; 27]);
+        assert!(decode_jpeg(&gray, &ctx, 26).is_err(), "the peak limit");
+    }
+
+    #[test]
     fn vp8l_rejects_distance_symbol_ge_40_without_shift_panic() {
         let ctx = Context::pure();
         // Build a 2x1 VP8L bitstream whose distance tree is a simple 1-symbol tree with symbol 255

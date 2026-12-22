@@ -19,6 +19,7 @@ mod tests;
 
 use std::fmt;
 
+pub use decode::{JpegSamples, decode_jpeg};
 pub use font_bridge::FontOutliner;
 pub use pdf::{
     MAX_PDF_OPS_BYTES, PdfDirectResource, PdfExtGState, PdfPattern, PdfResources, PdfSoftMask,

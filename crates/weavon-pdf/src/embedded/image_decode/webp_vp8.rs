@@ -5,7 +5,6 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_core::Context;
 
 use super::super::image::{Failure, skip, skip_str};
-use super::jpeg::ycbcr_to_rgb;
 use super::scale::target_dimensions;
 use super::webp_vp8_tables::{
     VP8_BMODE_TREE, VP8_COEFF_BANDS, VP8_COEFF_TREE, VP8_KF_UV_PROBS, VP8_KF_YMODE_PROBS,
@@ -997,4 +996,16 @@ fn vp8_predict_4x4(
         let row = (y0 + r) * stride + x0;
         plane.at_mut(row..row + 4).copy_all(blk_row);
     }
+}
+
+fn ycbcr_to_rgb(y: u8, cb: u8, cr: u8) -> (u8, u8, u8) {
+    let yf = f64::from(y);
+    let cbf = f64::from(cb) - 128.0;
+    let crf = f64::from(cr) - 128.0;
+    let r = (yf + 1.402 * crf).round().clamp(0.0, 255.0) as u8;
+    let g = (yf - 0.344_136 * cbf - 0.714_136 * crf)
+        .round()
+        .clamp(0.0, 255.0) as u8;
+    let b = (yf + 1.772 * cbf).round().clamp(0.0, 255.0) as u8;
+    (r, g, b)
 }
