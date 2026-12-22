@@ -915,3 +915,134 @@ fn a_folder_that_replaces_a_folder_above_the_root_between_two_calls_gives_no_acc
     std::fs::rename(&kept, &above).unwrap();
     assert!(replies().contains("Inside."));
 }
+
+/// `find` and `edit` while a link or a different folder takes the place of
+/// the folder above the root. A second thread lists the outside folder all
+/// the time, so a temporary file that an edit removes again also counts.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn find_and_edit_during_a_swap_above_the_root_touch_nothing_outside_the_root() {
+    use rustix::fs::{CWD, Dir, Mode, OFlags, RenameFlags, open, renameat_with};
+    use std::collections::BTreeSet;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Instant;
+
+    const ROUNDS: usize = 300;
+    const TEXT: &str = "Pay in 30 days.\n";
+    let mut failures = Vec::new();
+    for other in ["link", "other"] {
+        let work = Workspace::new(&format!("swap-{other}"));
+        let (above, outside) = (work.dir.join("above"), work.dir.join("other"));
+        for folder in [&above, &outside] {
+            let root = folder.join("root");
+            std::fs::create_dir_all(root.join("sub")).unwrap();
+            for name in ["a.md", "same.md", "sub/b.md"] {
+                std::fs::write(root.join(name), TEXT).unwrap();
+            }
+        }
+        for name in ["hidden.md", "sub/hidden.md"] {
+            std::fs::write(outside.join("root").join(name), SECRET).unwrap();
+        }
+        std::os::unix::fs::symlink("other", work.dir.join("link")).unwrap();
+        let server = McpServer::new(McpConfig {
+            root: Some(above.join("root")),
+            allow_write: true,
+            ..McpConfig::default()
+        })
+        .unwrap();
+        let list = |folder: &rustix::fd::OwnedFd| -> BTreeSet<String> {
+            Dir::read_from(folder)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .collect()
+        };
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY;
+        let outside_root = open(outside.join("root"), flags, Mode::empty()).unwrap();
+        let before = list(&outside_root);
+        let hash = "34c49d07c0d5f027b33aaa84ad46ea5a19e67e19819d829a8ead25ba1faf6a31";
+        let init = request("initialize", json!({"protocolVersion": LATEST}));
+        let calls = (0..ROUNDS)
+            .flat_map(|round| {
+                [
+                    call("find", json!({"path": ".", "query": "OUTSIDE"})),
+                    call("find", json!({"path": ".", "query": "Pay"})),
+                    call(
+                        "edit",
+                        json!({"path": "a.md", "old": "30", "new": "60", "output": format!("new-{round}.md")}),
+                    ),
+                    call(
+                        "edit",
+                        json!({"path": "same.md", "old": "30", "new": "30", "in_place": true, "expect_sha256": hash}),
+                    ),
+                ]
+            });
+        let input: String = std::iter::once(init)
+            .chain(calls)
+            .map(|message| format!("{message}\n"))
+            .collect();
+        let target = work.dir.join(other);
+        let swap = || renameat_with(CWD, &above, CWD, &target, RenameFlags::EXCHANGE).unwrap();
+        let is_done = AtomicBool::new(false);
+        let (replies, seen) = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let pause = |nanos| {
+                    let start = Instant::now();
+                    while start.elapsed().as_nanos() < nanos {
+                        std::hint::spin_loop();
+                    }
+                };
+                let mut turn = 0;
+                while !is_done.load(Ordering::Relaxed) {
+                    turn += 1;
+                    swap();
+                    pause(turn * 7_919 % 400_000);
+                    swap();
+                    pause(turn * 15_013 % 2_000_000);
+                }
+            });
+            let watcher = scope.spawn(|| {
+                let mut seen = BTreeSet::new();
+                while !is_done.load(Ordering::Relaxed) {
+                    seen.extend(list(&outside_root));
+                }
+                seen
+            });
+            let mut output = Vec::new();
+            let served = serve_stream(&server, &mut input.as_bytes(), &mut output);
+            is_done.store(true, Ordering::Relaxed);
+            served.unwrap();
+            (String::from_utf8(output).unwrap(), watcher.join().unwrap())
+        });
+        let replies: Vec<Value> = replies
+            .lines()
+            .skip(1)
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(replies.len(), 4 * ROUNDS, "{other}");
+        let passed = |kind: usize| {
+            let calls = replies.iter().skip(kind).step_by(4);
+            calls.filter(|r| r["result"]["isError"] == false).count()
+        };
+        let passed: Vec<usize> = (0..4).map(passed).collect();
+        let leaks: Vec<String> = replies
+            .iter()
+            .map(Value::to_string)
+            .filter(|reply| reply.contains(SECRET) || reply.contains("hidden"))
+            .collect();
+        let new: Vec<_> = seen.union(&list(&outside_root)).cloned().collect();
+        let new: Vec<_> = new.iter().filter(|name| !before.contains(*name)).collect();
+        println!(
+            "{other}: {passed:?} of {ROUNDS} calls passed, {} leaks, new outside {new:?}",
+            leaks.len()
+        );
+        let mut kept = ["a.md", "same.md", "sub/b.md"].into_iter();
+        let kept = kept.all(|name| {
+            let text = std::fs::read_to_string(outside.join("root").join(name));
+            text.unwrap() == TEXT
+        });
+        if passed.contains(&0) || !leaks.is_empty() || !new.is_empty() || !kept {
+            failures.push(format!("{other}: {passed:?} {leaks:?} {new:?} {kept}"));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}

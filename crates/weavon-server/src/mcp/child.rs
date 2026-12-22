@@ -234,6 +234,53 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_child_refuses_settings_that_its_server_does_not_write() {
+        let dir = crate::mcp::temp_root("child-settings");
+        let root = PinnedRoot::new(&dir).unwrap();
+        let path = root.path().to_string_lossy().into_owned();
+        let settings = |flags: [u64; 3], root: &str, path: &str, id: [u64; 2], end: &[u8]| {
+            let mut settings = Encoder::default();
+            settings.u64(flags[0]);
+            settings.str(root);
+            settings.str(path);
+            for number in [id[0], id[1], flags[1], flags[2], 1000, 1000] {
+                settings.u64(number);
+            }
+            settings.0.extend(end);
+            settings.0
+        };
+        let id = root.identity();
+        let new = |settings: &[u8]| ChildJob::new(settings, crate::mcp::scan_injection).is_ok();
+        assert!(new(&settings([1, 0, 1], &path, &path, id, b"")));
+        let sandbox: Vec<u8> = [0u64, 1, 1, 1000, 1000]
+            .iter()
+            .flat_map(|n| n.to_le_bytes())
+            .collect();
+        assert!(new(&sandbox));
+        let relative = path.trim_start_matches(std::path::is_separator);
+        let parent = format!("{path}/..");
+        let mut refused = vec![
+            ("root flag", settings([2, 0, 1], &path, &path, id, b"")),
+            ("write flag", settings([1, 2, 1], &path, &path, id, b"")),
+            ("network flag", settings([1, 0, 255], &path, &path, id, b"")),
+            ("last byte", settings([1, 0, 1], &path, &path, id, b"\0")),
+            ("root", settings([1, 0, 1], "/other", &path, id, b"")),
+            (
+                "parent part",
+                settings([1, 0, 1], &parent, &parent, id, b""),
+            ),
+        ];
+        if cfg!(unix) {
+            refused.push(("path", settings([1, 0, 1], relative, relative, id, b"")));
+            refused.push(("identity", settings([1, 0, 1], &path, &path, [0; 2], b"")));
+        }
+        for (part, settings) in refused {
+            assert!(!new(&settings), "{part}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_child_reads_no_file_in_a_folder_that_replaced_the_root_of_the_server() {
