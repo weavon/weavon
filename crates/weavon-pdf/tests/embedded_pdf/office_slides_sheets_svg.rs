@@ -5,9 +5,9 @@ mod office_deck;
 
 use weavon_scene::tree::{PandocCell, TreePath};
 use weavon_scene::{
-    Attach, Breaks, CellPos, CellRange, CellValue, ColIx, DocSettings, Family, GridIndex as _,
-    Length, Orientation, PageOrder, PageSetup, RowHeight, RowIx, SceneBuilder, Section,
-    SectionKind, SheetCell, SheetGrid, SheetScaling, SheetSection, Span,
+    Attach, Band, Bands, Breaks, CellPos, CellRange, CellValue, ColIx, DocSettings, Family,
+    GridIndex as _, Length, Orientation, PageOrder, PageSetup, RowHeight, RowIx, SceneBuilder,
+    Section, SectionKind, SheetCell, SheetGrid, SheetScaling, SheetSection, Span,
 };
 
 fn svg_pdf(svg: &str) -> (Vec<u8>, Context) {
@@ -260,6 +260,154 @@ fn xlsx_to_pdf_refuses_rows_that_need_too_many_pages() {
     let error = write_embedded_pdf(&doc, &options, &mut context).unwrap_err();
     let error = error.to_string();
     assert!(error.contains("needs more than"), "{error}");
+}
+
+/// Hides the rows or the columns of each span.
+fn hidden<I: weavon_scene::GridIndex, S: Default>(spans: &[(u32, u32)]) -> Bands<I, S> {
+    let band = |&(first, last): &(u32, u32)| {
+        let span = Span::new(I::new(first).unwrap(), I::new(last).unwrap());
+        let mut band = Band::new(span, S::default());
+        band.hidden = true;
+        band
+    };
+    Bands::from_source(spans.iter().map(band).collect())
+}
+
+fn with_merges(names: &[&str], merges: &[(&str, &str)]) -> SheetSection {
+    let mut sheet = sheet_of(names.iter().copied().map(str::to_owned));
+    let merges = merges.iter().map(|(a, b)| CellRange::new(at(a), at(b)));
+    sheet.grid = SheetGrid::from_source(sheet.grid.cells().to_vec(), merges.collect());
+    sheet
+}
+
+/// The message of the check when the rows of a table have different columns.
+fn irregular_rows(sheet: SheetSection) -> Option<String> {
+    let (pdf, _) = sheet_pdf(sheet);
+    let report = weavon_pdf::check_pdf_compliance(&pdf, weavon_pdf::ComplianceStandard::PdfUa1);
+    let mut checks = report.checks.into_iter();
+    let check = checks.find(|check| check.id == "pdfua.table_regularity");
+    check
+        .filter(|check| !check.passed)
+        .map(|check| check.message)
+}
+
+#[test]
+fn xlsx_to_pdf_gives_each_row_of_a_table_the_same_columns() {
+    let far = sheet_of(["A1", "Z1", "A60"].map(str::to_owned).into_iter());
+    assert_eq!(irregular_rows(far), None, "pages that are not a rectangle");
+
+    let mut sheet = with_merges(&["A1", "A2", "B2", "C2"], &[("A1", "C1")]);
+    sheet.columns = hidden(&[(1, 1)]);
+    assert_eq!(irregular_rows(sheet), None, "a hidden column in a merge");
+
+    let area = CellRange::new(at("A1"), at("B2"));
+    let mut sheet = with_merges(&["A1", "A2", "B2"], &[("A1", "D1")]);
+    sheet.print_areas = vec![area];
+    assert_eq!(irregular_rows(sheet), None, "a merge wider than the area");
+
+    let mut sheet = with_merges(&["A1", "B1", "B2"], &[("A1", "A4")]);
+    sheet.print_areas = vec![area];
+    assert_eq!(irregular_rows(sheet), None, "a merge higher than the area");
+
+    let sheet = with_merges(&["A1", "A3", "B3"], &[("A1", "B2")]);
+    assert_eq!(irregular_rows(sheet), None, "a merge covers a full row");
+
+    let cell = |row, col| {
+        let pos = CellPos::new(RowIx::new(row).unwrap(), ColIx::new(col).unwrap());
+        SheetCell::new(pos, CellValue::Text, "x".to_owned().into())
+    };
+    let mut sheet = SheetSection::default();
+    let cells = vec![cell(0, 0), cell(200, 30), cell(399, 59)];
+    sheet.grid = SheetGrid::from_source(cells, vec![]);
+    let one = std::num::NonZeroU16::new(1);
+    (sheet.page.scaling, sheet.page.gridlines) = (
+        SheetScaling::Fit {
+            width: one,
+            height: one,
+        },
+        true,
+    );
+    assert_eq!(irregular_rows(sheet), None, "many cells on one page");
+}
+
+#[test]
+fn xlsx_to_pdf_gives_generated_sheets_regular_tables() {
+    let mut state = 1_u32;
+    let mut pick = |values: u32| {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (state >> 16) % values
+    };
+    for case in 0..150 {
+        let mut place = |far: bool| {
+            let (rows, cols) = if far { (130, 26) } else { (8, 6) };
+            CellPos::new(
+                RowIx::new(pick(rows)).unwrap(),
+                ColIx::new(pick(cols)).unwrap(),
+            )
+        };
+        let merges = (0..4).map(|n| CellRange::new(place(false), place(n == 0)));
+        let merges: Vec<CellRange> = merges.collect();
+        let cells = (0..12).map(|n| {
+            let text = format!("{n}.").into();
+            SheetCell::new(place(n % 4 == 0), CellValue::Text, text)
+        });
+        let mut sheet = SheetSection::default();
+        // A second build of the grid gives no warning for the items that the
+        // first build drops.
+        let grid = SheetGrid::from_source(cells.collect(), merges);
+        sheet.grid = SheetGrid::from_source(grid.cells().to_vec(), grid.merges().to_vec());
+        let (first, last) = (pick(8), pick(8));
+        sheet.rows = hidden(&[(first, first + pick(3))]);
+        sheet.columns = hidden(&[(last, last + pick(2))]);
+        if pick(3) == 0 {
+            sheet.print_areas = vec![CellRange::new(
+                CellPos::new(RowIx::new(pick(6)).unwrap(), ColIx::new(pick(4)).unwrap()),
+                CellPos::new(RowIx::new(pick(90)).unwrap(), ColIx::new(pick(20)).unwrap()),
+            )];
+        }
+        if pick(3) == 0 {
+            let first = pick(4);
+            let span = (RowIx::new(first).unwrap(), RowIx::new(first + 1).unwrap());
+            sheet.title_rows = Some(Span::new(span.0, span.1));
+        }
+        if pick(3) == 0 {
+            let first = pick(3);
+            let span = (ColIx::new(first).unwrap(), ColIx::new(first + 1).unwrap());
+            sheet.title_cols = Some(Span::new(span.0, span.1));
+        }
+        if pick(2) == 0 {
+            sheet.page.order = PageOrder::OverThenDown;
+        }
+        let shown = format!("{sheet:?}");
+        assert_eq!(irregular_rows(sheet), None, "case {case}: {shown}");
+    }
+}
+
+#[test]
+fn xlsx_to_pdf_keeps_the_text_of_a_merge_with_a_hidden_first_cell() {
+    let mut sheet = with_merges(&["A1", "B2", "A4", "D4"], &[("B2", "D3")]);
+    sheet.columns = hidden(&[(1, 1)]);
+    sheet.rows = hidden(&[(1, 1)]);
+    assert_eq!(sheet_pages(sheet), [["A1.", "B2.", "A4.", "D4."]]);
+}
+
+#[test]
+fn xlsx_to_pdf_skips_the_hidden_rows_of_a_page_before_the_deadline() {
+    let mut sheet = last_cell_of_the_grid();
+    let mut cells = sheet.grid.cells().to_vec();
+    cells.push(SheetCell::new(
+        at("A1"),
+        CellValue::Text,
+        "First.".to_owned().into(),
+    ));
+    sheet.grid = SheetGrid::from_source(cells, vec![CellRange::new(at("B1"), at("B2"))]);
+    sheet.rows = hidden(&[(1, 1_048_574)]);
+    sheet.columns = hidden(&[(1, 16_382)]);
+    sheet.print_areas = vec![CellRange::new(CellPos::default(), sheet.grid.cells()[1].pos); 4];
+    let (doc, mut context) = workbook(sheet, vec![]);
+    context.set_deadline(Some(Instant::now() + std::time::Duration::from_secs(5)));
+    let pdf = render_with(&doc, &mut context);
+    assert_eq!(cells_of_pages(&pdf), vec![["First.", "Last."]; 4]);
 }
 
 #[test]
