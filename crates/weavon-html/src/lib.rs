@@ -40,6 +40,8 @@ use std::sync::Arc;
 use weavon_core::FormatId;
 use weavon_core::Writer;
 
+type Result<T> = std::result::Result<T, weavon_core::error::BoxError>;
+
 /// The thread stack of the recursion tests at the default limits. An
 /// optimized build needs at most a quarter of the stack of an unoptimized
 /// build, and the x64 frames of an unoptimized Windows MSVC build are larger
@@ -111,7 +113,7 @@ pub fn write_epub_chapter(
         EpubVersion::Epub2 => Version::Epub2,
         EpubVersion::Epub3 => Version::Epub3,
     };
-    html::write_epub_chapter(blocks, options, context, version)
+    Ok(html::write_epub_chapter(blocks, options, context, version)?)
 }
 
 /// Returns the writer for an HTML document or slide deck.
@@ -129,7 +131,9 @@ pub fn writer(format: &str) -> Option<Writer> {
         move |doc: &weavon_ast::Pandoc,
               options: &weavon_core::WriterOptions,
               context: &mut weavon_core::Context| {
-            html::write_with_slides(doc, options, context, version, slides)
+            Ok(html::write_with_slides(
+                doc, options, context, version, slides,
+            )?)
         },
     ))))
 }
@@ -143,7 +147,12 @@ pub fn render_blocks(
     options: &weavon_core::WriterOptions,
     context: &mut weavon_core::Context,
 ) -> weavon_core::Result<weavon_core::Text> {
-    html::write_blocks(blocks, options, context, Version::Html5)
+    Ok(html::write_blocks(
+        blocks,
+        options,
+        context,
+        Version::Html5,
+    )?)
 }
 
 #[cfg(test)]

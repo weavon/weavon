@@ -18,7 +18,10 @@ fn cancellation_interrupts_an_active_html_writer() {
     writer.inlines(&[Inline::Str("first".into())], 0).unwrap();
     token.cancel();
     let inlines = vec![Inline::Space; 4096];
-    assert!(matches!(writer.inlines(&inlines, 0), Err(Error::Cancelled)));
+    assert_eq!(
+        writer.inlines(&inlines, 0).err().as_deref(),
+        Some(&Error::Cancelled)
+    );
 }
 
 #[test]
