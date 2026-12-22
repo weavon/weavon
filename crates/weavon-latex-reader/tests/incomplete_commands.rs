@@ -680,4 +680,111 @@ mod tests {
             "[ Para [ Math DisplayMath \"a}b\" ] ]\n",
         );
     }
+
+    #[test]
+    fn dollar_math_without_an_end_fails_the_environment_around_it() {
+        assert_err(
+            "latex",
+            "\\begin{quote}$a}b$\\end{quote}\n",
+            "Error at (line 1, column 15):\nunexpected a\n\\begin{quote}$a}b$\\end{quote}\n              ^\n",
+        );
+        assert_ok("latex", "\\begin{quote}{$a}b$}\\end{quote}\n", "[]\n");
+        assert_ok(
+            "latex",
+            "\\begin{tabular}{l}x $a}b$\\end{tabular} c\n",
+            "[ Para [ Str \"c\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\begin{tabular}{l}x \\emph{$a}b$}\\end{tabular} c\n",
+            "[ Para [ Str \"c\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\begin{tabular}{l}x\\emph\\end{tabular} c\n",
+            "[ Table\n    ( \"\" , [] , [] )\n    (Caption Nothing [])\n    [ ( AlignLeft , ColWidthDefault ) ]\n    (TableHead ( \"\" , [] , [] ) [])\n    [ TableBody\n        ( \"\" , [] , [] )\n        (RowHeadColumns 0)\n        []\n        [ Row\n            ( \"\" , [] , [] )\n            [ Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"x\" ] ]\n            ]\n        ]\n    ]\n    (TableFoot ( \"\" , [] , [] ) [])\n, Para [ Str \"c\" ]\n]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\begin{tabular}{l}x \\begin{b}$a}b$\\end{b} \\emph\\end{tabular} c\n",
+            "[ Table\n    ( \"\" , [] , [] )\n    (Caption Nothing [])\n    [ ( AlignLeft , ColWidthDefault ) ]\n    (TableHead ( \"\" , [] , [] ) [])\n    [ TableBody\n        ( \"\" , [] , [] )\n        (RowHeadColumns 0)\n        []\n        [ Row\n            ( \"\" , [] , [] )\n            [ Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"x\" ] ]\n            ]\n        ]\n    ]\n    (TableFoot ( \"\" , [] , [] ) [])\n, Para [ Str \"c\" ]\n]\n",
+        );
+    }
+
+    #[test]
+    fn the_source_of_a_citation_has_each_letter_one_time() {
+        assert_ok(
+            "latex",
+            "\\cite[\\'ea]{k}\n",
+            "[ Para\n    [ Cite\n        [ Citation\n            { citationId = \"k\"\n            , citationPrefix = []\n            , citationSuffix = [ Str \"\\233a\" ]\n            , citationMode = NormalCitation\n            , citationNoteNum = 0\n            , citationHash = 0\n            }\n        ]\n        [ RawInline (Format \"latex\") \"\\\\cite[\\\\'ea]{k}\" ]\n    ]\n]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\cites(\\emph ab){k}\n",
+            "[ Para\n    [ Cite\n        [ Citation\n            { citationId = \"k\"\n            , citationPrefix = []\n            , citationSuffix =\n                [ Str \",\" , Space , Emph [ Str \"a\" ] , Str \"b\" ]\n            , citationMode = NormalCitation\n            , citationNoteNum = 0\n            , citationHash = 0\n            }\n        ]\n        [ RawInline (Format \"latex\") \"\\\\cites(\\\\emph ab){k}\" ]\n    ]\n]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\def\\x{q}\n\\cite[\\emph\\x y]{k}\n",
+            "[ Para\n    [ Cite\n        [ Citation\n            { citationId = \"k\"\n            , citationPrefix = []\n            , citationSuffix = [ Emph [ Str \"q\" ] , Str \"y\" ]\n            , citationMode = NormalCitation\n            , citationNoteNum = 0\n            , citationHash = 0\n            }\n        ]\n        [ RawInline (Format \"latex\") \"\\\\cite[\\\\emph qy]{k}\" ]\n    ]\n]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\cite[\\iffalse ab\\else c\\fi d]{k}\n",
+            "[ Para\n    [ Cite\n        [ Citation\n            { citationId = \"k\"\n            , citationPrefix = []\n            , citationSuffix = [ Str \"cd\" ]\n            , citationMode = NormalCitation\n            , citationNoteNum = 0\n            , citationHash = 0\n            }\n        ]\n        [ RawInline (Format \"latex\") \"\\\\cite[cd]{k}\" ]\n    ]\n]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\cites(\\iftrue ab\\else c\\fi d){k}\n",
+            "[ Para\n    [ Cite\n        [ Citation\n            { citationId = \"k\"\n            , citationPrefix = []\n            , citationSuffix = [ Str \",\" , Space , Str \"abd\" ]\n            , citationMode = NormalCitation\n            , citationNoteNum = 0\n            , citationHash = 0\n            }\n        ]\n        [ RawInline (Format \"latex\") \"\\\\cites(abd){k}\" ]\n    ]\n]\n",
+        );
+    }
+
+    #[test]
+    fn a_delimited_macro_in_a_note_of_cites_needs_its_delimiter() {
+        assert_ok(
+            "latex",
+            "\\def\\x#1.{#1}\n\\cites(a\\x{r}){k} c\n\nd\n",
+            "[ Para\n    [ Cite\n        [ Citation\n            { citationId = \"k\"\n            , citationPrefix = []\n            , citationSuffix = [ Str \",\" , Space , Str \"a\" ]\n            , citationMode = NormalCitation\n            , citationNoteNum = 0\n            , citationHash = 0\n            }\n        ]\n        [ RawInline (Format \"latex\") \"\\\\cites(a\\\\x{r}){k}\" ]\n    , Space\n    , Str \"c\"\n    ]\n, Para [ Str \"d\" ]\n]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\def\\x#1.{#1}\n\\cites(a\\x{r}.){k} c\n",
+            "[ Para\n    [ Cite\n        [ Citation\n            { citationId = \"k\"\n            , citationPrefix = []\n            , citationSuffix = [ Str \",\" , Space , Str \"ar\" ]\n            , citationMode = NormalCitation\n            , citationNoteNum = 0\n            , citationHash = 0\n            }\n        ]\n        [ RawInline (Format \"latex\") \"\\\\cites(ar){k}\" ]\n    , Space\n    , Str \"c\"\n    ]\n]\n",
+        );
+        assert_err(
+            "latex",
+            "\\def\\x#1.{#1}\n\\cites(a\\x{r}\n\nb){k}\n",
+            "Error at (line 4, column 1):\nunexpected ()\nb){k}\n^\n",
+        );
+        assert_err(
+            "latex",
+            "\\def\\x#1.{#1}\n\\cites(a\\x{r}\n\nb.){k}\n",
+            "Error at (line 2, column 9):\nunexpected ()\n\\cites(a\\x{r}\n        ^\n",
+        );
+    }
+
+    #[test]
+    fn a_line_break_with_an_option_reads_one_blank_line() {
+        assert_ok(
+            "latex",
+            "a\\\\[2pt]\n\nb\n",
+            "[ Para [ Str \"a\" , LineBreak , Str \"b\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "a\\\\[2pt] b\n",
+            "[ Para [ Str \"a\" , LineBreak , Str \"b\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\emph{a\\\\[2pt]\n\nb}\n",
+            "[ Para [ Emph [ Str \"a\" , LineBreak , Str \"b\" ] ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "a\\\\[2pt]\n\n\\section{b}\n",
+            "[ Para [ Str \"a\" , LineBreak ]\n, Header 1 ( \"b\" , [] , [] ) [ Str \"b\" ]\n]\n",
+        );
+    }
 }

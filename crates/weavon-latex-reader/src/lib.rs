@@ -1214,6 +1214,9 @@ mod tests {
         "\\iftrue \\cite[a]\\else ]\\fi {k} ",
         "OPEN OPTIONS IN A BRANCH",
         "OPEN MATH BEFORE A MACRO",
+        "OPEN OPTIONS AFTER A MACRO",
+        "GROUPS WITHOUT THEIR DELIMITER",
+        "ABSENT DELIMITERS AFTER A CONDITIONAL",
     ];
 
     fn wrap_unit(unit: &str, n: usize) -> String {
@@ -1240,6 +1243,15 @@ mod tests {
                 format!("\\iftrue {}\\else ]\\fi", conditional.repeat(n))
             }
             "OPEN MATH BEFORE A MACRO" => format!("\\def\\x{{y}}{}", "{$$\\x a} ".repeat(n)),
+            "OPEN OPTIONS AFTER A MACRO" => {
+                format!("\\newcommand{{\\x}}[1][o]{{#1}}{}", "\\x[a ".repeat(n))
+            }
+            "GROUPS WITHOUT THEIR DELIMITER" => {
+                format!("\\def\\x#1.{{#1}}{}", "\\x{r} ".repeat(n))
+            }
+            "ABSENT DELIMITERS AFTER A CONDITIONAL" => {
+                format!("\\def\\x#1.{{#1}}\\iftrue a\\fi {}", "\\x r ".repeat(n))
+            }
             "OPEN OPTIONS OF A MACRO" => {
                 format!("\\def\\m{{{}}}\\m", "\\textfrench[a ".repeat(n))
             }
@@ -1284,7 +1296,7 @@ mod tests {
                 for (macros, start) in [
                     ("", "{$$"),
                     ("\\def\\x{y}", "{$$\\x"),
-                    ("\\def\\x#1{y}", "{$$\\x$"),
+                    ("\\def\\x#1.{y}", "{$$\\x$."),
                 ] {
                     let steps = |n: usize| {
                         let mut context = Context::pure();
