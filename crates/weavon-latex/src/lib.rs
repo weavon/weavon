@@ -283,8 +283,8 @@ pub(crate) struct LatexWriter<'a> {
     pub(crate) in_definition: bool,
     /// `true` inside a command of the `soul` package.
     pub(crate) in_soul: bool,
-    /// The addresses of the children of an emphasis command that no note
-    /// splits. No note splits an emphasis command among them.
+    /// The children of an emphasis command that no note splits, by address.
+    /// The search for a note then runs once for a chain of nested commands.
     pub(crate) unsplit: std::ops::Range<*const Inline>,
     /// `true` inside a heading.
     pub(crate) in_heading: bool,

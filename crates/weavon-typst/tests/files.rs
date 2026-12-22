@@ -28,7 +28,6 @@ fn has_message(result: &Result<String>, part: &str) -> bool {
     matches!(result, Err(Error::Parse(message)) if message.contains(part))
 }
 
-/// Gives the forms of a document that name the file `path`.
 fn uses(path: &str) -> [String; 4] {
     let path = path.replace('\\', "\\\\");
     [
@@ -131,7 +130,6 @@ mod links {
         }
     }
 
-    /// Makes a document folder `doc` with links, next to the folder `outside`.
     fn folders(name: &str) -> std::io::Result<Scratch> {
         let root = std::env::temp_dir().join(format!("weavon-typst-{name}-{}", std::process::id()));
         let scratch = Scratch(root.clone());

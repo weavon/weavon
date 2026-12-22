@@ -60,8 +60,7 @@ impl Writer<'_> {
     }
 
     /// Pandoc writes a bullet item that is not one div without the changes
-    /// that [`Self::doku`] makes to raw blocks and in table cells. Gives the
-    /// result of [`Self::doku_block`] for the last block.
+    /// that [`Self::doku`] makes to raw blocks and in table cells.
     fn doku_bullet_item(&mut self, item: &[Block], depth: usize, out: &mut String) -> Result<bool> {
         self.depth(depth)?;
         // Pandoc puts no line break between the blocks of such an item.
@@ -180,7 +179,6 @@ impl Writer<'_> {
         }
     }
 
-    /// Gives the result of [`Self::doku_block`] for the list.
     fn doku_list(&mut self, list: List<'_>, depth: usize, out: &mut String) -> Result<bool> {
         self.depth(depth)?;
         // A list has one indent less in a cell of a table that is not in a list.
@@ -254,9 +252,8 @@ impl Writer<'_> {
         }
     }
 
-    /// Finds the result of [`Self::doku_wraps`], and adds the results for the
-    /// nested items to the stack. The order is reversed, because the writer
-    /// takes the last result first.
+    /// Adds the results for the nested items in reverse order, because
+    /// [`Self::doku_wraps`] takes the last result first.
     fn find_wraps(&mut self, bodies: &[Vec<Block>], depth: usize) -> bool {
         (bodies.iter().rev()).fold(false, |wraps, body| {
             self.body_wraps(unwrap_div(body), depth) | wraps
@@ -526,7 +523,6 @@ impl<'a> List<'a> {
     }
 }
 
-/// Removes one line end from the end of the text from `start`.
 fn drop_line_end(out: &mut String, start: usize) {
     let text = out.get(start..).unwrap_or_default();
     let line_end = ["\n", "\\\\ "].iter().find(|end| text.ends_with(**end));

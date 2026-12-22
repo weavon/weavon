@@ -119,8 +119,8 @@ struct Writer<'a> {
     jira_in_panel: bool,
     /// Lists are HTML lists here, because one of them needs HTML.
     media_html: bool,
-    /// The text is directly in a list that needs no HTML, so the lists in it
-    /// need no HTML.
+    /// The text is in a list, and not in a note in that list. When the list is
+    /// not an HTML list, no list in it needs HTML.
     media_checked: bool,
     /// The markers of the MediaWiki lists around the text.
     media_markers: String,

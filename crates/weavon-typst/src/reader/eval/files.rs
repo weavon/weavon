@@ -56,7 +56,7 @@ impl<'a> Evaluator<'a, '_> {
         if path.ends_with('/') {
             relative.push('/');
         }
-        // A part such as `C:` can come first when the parts before it go.
+        // The path `./C:x` passes the check, but `relative` is then `C:x`.
         if path.starts_with('@')
             || ![path, &relative]
                 .iter()
@@ -86,7 +86,7 @@ impl<'a> Evaluator<'a, '_> {
             .context
             .read_file_limited(&path, limit)
             .map_err(|err| self.fail(pos, &err.to_string()))?;
-        // The second look finds a link that changed during the read.
+        // A link can change between the first check and the read.
         if self.real_path(&path, &outside, pos)? != real {
             return Err(crate::BoxError::from(self.fail(pos, &outside)));
         }

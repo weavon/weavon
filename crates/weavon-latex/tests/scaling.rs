@@ -35,8 +35,6 @@ fn nested(command: Command, depth: usize, inner: Vec<Inline>) -> Inline {
     (0..depth).fold(command(inner), |inline, _| command(vec![inline]))
 }
 
-/// Writes `inline` on a thread with a large stack. Gives the output and the
-/// shortest time of three runs.
 fn write(inline: Inline) -> (String, Duration) {
     std::thread::Builder::new()
         .stack_size(1 << 30)

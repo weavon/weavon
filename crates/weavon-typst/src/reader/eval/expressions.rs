@@ -678,7 +678,6 @@ impl<'a> Evaluator<'a, '_> {
         Ok(keep_going)
     }
 
-    /// Joins a value to the values of a loop.
     fn gather(
         &mut self,
         out: &mut Joined<'a>,

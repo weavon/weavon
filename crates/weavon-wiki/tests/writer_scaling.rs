@@ -14,7 +14,6 @@ use weavon_core::{Context, Writer, WriterOptions};
 
 const DEPTH: usize = 4_500;
 
-/// Puts blocks in a list with one item.
 type List = fn(Vec<Block>) -> Block;
 
 const LISTS: [(List, &str); 3] = [
@@ -43,8 +42,6 @@ fn nested(list: List, depth: usize, last: Vec<Block>) -> Pandoc {
     }
 }
 
-/// Writes `doc` on a thread with a large stack. Gives the output or the
-/// error, and the shortest time of three runs.
 fn write(format: &'static str, doc: Pandoc, limit: u64) -> (Result<String, String>, Duration) {
     std::thread::Builder::new()
         .stack_size(1 << 30)
@@ -80,8 +77,8 @@ fn two_paragraphs() -> Vec<Block> {
     vec![Block::Para(text("y")), Block::Para(text("z"))]
 }
 
-/// Each line starts with the indent of its level, so the output has about
-/// 20 million bytes.
+/// Each line has the indent of its level, so the output size is not linear in
+/// the depth.
 #[test]
 fn deep_dokuwiki_lists_are_fast() {
     for (list, kind) in LISTS {
