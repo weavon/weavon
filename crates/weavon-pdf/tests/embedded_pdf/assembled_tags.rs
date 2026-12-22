@@ -336,7 +336,7 @@ fn an_annotation_without_a_structure_tag_removes_the_pdfua1_claim() {
         ("/Subtype /Widget /F 4", false),
         ("/Subtype /Link /F 4", false),
         ("/Subtype /Square /F 2", true),
-        ("/Subtype /Popup /F 4", true),
+        ("/Subtype /PrinterMark /F 4", true),
     ] {
         let file = with_annotation(entries);
         let pdf = assembled(&[], vec![file], Vec::new(), &mut Context::pure()).unwrap();

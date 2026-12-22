@@ -28,8 +28,8 @@ mod xmp;
 
 pub use audit::{PdfAuditSurface, extract_pdf_audit_surface, pdf_page_count};
 use catalog::{
-    check_annotations, check_catalog_lang, check_link_annotations, check_mark_info,
-    check_no_forbidden_actions, check_page_tabs, check_viewer_preferences,
+    check_annotations, check_catalog_lang, check_mark_info, check_no_forbidden_actions,
+    check_page_tabs, check_tagged_annotations, check_viewer_preferences,
 };
 use color::check_output_intents;
 use figures::{check_figure_alt, has_non_empty_pdf_string};
@@ -539,7 +539,7 @@ fn run_pdfua_checks(
         }),
         ("pdfua.figure_alt", check_figure_alt),
         ("pdfua.link_annotations", |doc, _, pages| {
-            check_link_annotations(doc, pages)
+            check_tagged_annotations(doc, pages)
         }),
         ("pdfua.page_tabs", |doc, _, pages| {
             check_page_tabs(doc, pages)
