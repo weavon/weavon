@@ -9,6 +9,7 @@ use crate::doc::CosDoc;
 use crate::error::{CosError, Result, skip_damage};
 use crate::limits::CosLimits;
 use crate::object::{Dict, Indirect};
+use crate::sort::sorted_by;
 
 const EXTENSION: &str = "http://www.aiim.org/pdfa/ns/extension/";
 const EXTENSION_SCHEMA: &str = "http://www.aiim.org/pdfa/ns/schema#";
@@ -364,7 +365,8 @@ impl Xmp {
         let xmp = Xmp::parse(&text, limits)?;
         let cuts = xmp.properties.into_iter();
         let cuts = cuts.filter(|property| namespaces.contains(&&*property.name.namespace));
-        Ok(replaced(&text, cuts.map(|cut| (cut.place, String::new()))))
+        let cuts = cuts.map(|cut| (cut.place, String::new())).collect();
+        Ok(replaced(&text, cuts))
     }
 
     /// Returns the value of a property. The items of an array are lines.
@@ -382,8 +384,8 @@ impl Xmp {
     /// date, a MIME type and a Boolean.
     pub fn archive_defect(&self) -> Option<String> {
         let defect = |name: &QName, reason| Some(format!("the property {} {reason}", name.local));
-        let mut names: Vec<&QName> = self.properties.iter().map(|item| &item.name).collect();
-        names.sort_unstable();
+        let names: Vec<&QName> = self.properties.iter().map(|item| &item.name).collect();
+        let names = sorted_by(names, |a, b| a.cmp(b));
         if let Some(pair) = names.windows(2).find(|pair| pair[0] == pair[1]) {
             return defect(pair[0], "occurs two times");
         }
@@ -409,7 +411,7 @@ impl Xmp {
 
 /// Returns `text` with a new text for each place. The places are in order, and
 /// a place inside the place before it has no effect.
-pub(crate) fn replaced(text: &str, cuts: impl Iterator<Item = (Range<usize>, String)>) -> String {
+pub(crate) fn replaced(text: &str, cuts: Vec<(Range<usize>, String)>) -> String {
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
     for (place, new) in cuts {

@@ -1,11 +1,12 @@
 //! The removal of a text from XMP metadata.
 
-use std::collections::BTreeMap;
+use std::ops::Range;
 
 use super::pattern::{self, Encoding, Pattern};
 use crate::error::{Result, skip_damage};
 use crate::limits::CosLimits;
 use crate::pdfx::{Property, Xmp, replaced};
+use crate::sort::sorted_by;
 
 fn holds(patterns: &[Pattern], text: &str) -> bool {
     let mut patterns = patterns.iter();
@@ -39,7 +40,7 @@ pub(super) fn scrub(
 
 /// Returns `None` when a namespace outside the properties holds a match.
 fn scrub_properties(patterns: &[Pattern], packet: &str, xmp: &Xmp) -> Option<String> {
-    let mut cuts: BTreeMap<usize, (usize, String)> = BTreeMap::new();
+    let mut cuts: Vec<(Range<usize>, String)> = Vec::new();
     for text in xmp.texts.iter().filter(|text| holds(patterns, &text.value)) {
         let place = &text.place;
         let next = xmp
@@ -52,14 +53,11 @@ fn scrub_properties(patterns: &[Pattern], packet: &str, xmp: &Xmp) -> Option<Str
         if text.is_value && property.is_none_or(Property::is_free_text) {
             let raw = packet.get(place.clone()).unwrap_or_default();
             let clean = pattern::scrub_xml(patterns, raw).unwrap_or_default();
-            cuts.entry(place.start).or_insert((place.end, clean));
+            cuts.push((place.clone(), clean));
         } else {
-            let place = &property?.place;
-            cuts.insert(place.start, (place.end, String::new()));
+            cuts.push((property?.place.clone(), String::new()));
         }
     }
-    let cuts = cuts
-        .into_iter()
-        .map(|(start, (end, new))| (start..end, new));
+    let cuts = sorted_by(cuts, |(a, _), (b, _)| a.start.cmp(&b.start));
     Some(replaced(packet, cuts))
 }
