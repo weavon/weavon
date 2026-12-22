@@ -273,7 +273,6 @@ fn page_fields(
     Ok((base, document_fields))
 }
 
-/// Adds the cover image to the package and returns the page that shows it.
 fn render_cover(
     pages: &Pages<'_>,
     mut fields: TemplateContext,
@@ -300,7 +299,6 @@ fn render_cover(
     Ok(page)
 }
 
-/// Returns the title page and whether it shows a title.
 fn render_title_page(
     pages: &Pages<'_>,
     mut fields: TemplateContext,
@@ -712,7 +710,6 @@ impl<'a> PackageDocument<'a> {
         self.manifest.push_str(" />\n");
     }
 
-    /// Adds a page with the properties that its content needs.
     fn page(&mut self, id: &str, page: &Page, role: &str) {
         let properties: Vec<&str> = [
             (!role.is_empty(), role),

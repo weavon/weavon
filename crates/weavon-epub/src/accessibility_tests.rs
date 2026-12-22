@@ -1,6 +1,3 @@
-//! The accessibility check on books without a problem, on books with
-//! problems, and on one planted problem for each rule.
-
 use weavon_archive::zip::ArchiveWriter;
 use weavon_ast::{Attr, Block, Inline, MetaValue, Pandoc, Target};
 use weavon_core::{CompatMode, Context, Diagnostic, Severity, SourceMap, WriterOptions};
@@ -8,12 +5,10 @@ use weavon_core::{CompatMode, Context, Diagnostic, Severity, SourceMap, WriterOp
 use super::accessibility::{Finding, Rule, check};
 use super::native_tests::{heading, para, titled, write_with};
 
-/// The files of a book. A test plants a problem in a copy of it.
 #[derive(Clone)]
 struct Files(Vec<(&'static str, String)>);
 
 impl Files {
-    /// Replaces a text that the file has.
     fn edit(mut self, name: &str, old: &str, new: &str) -> Self {
         let file = self.0.iter_mut().find(|(other, _)| *other == name);
         let (_, text) = file.unwrap();
@@ -38,7 +33,6 @@ impl Files {
         check(&self.zip(), &mut Context::pure()).unwrap()
     }
 
-    /// Returns the identifiers of the rules that found a problem.
     fn ids(&self) -> Vec<&'static str> {
         let mut ids: Vec<_> = self.findings().iter().map(|f| f.rule.id()).collect();
         ids.dedup();
@@ -60,7 +54,6 @@ fn page(namespace: &str) -> String {
     )
 }
 
-/// An EPUB 3 book that has all metadata, with a conformance claim.
 fn epub3() -> Files {
     let ops = " xmlns:epub=\"http://www.idpf.org/2007/ops\"";
     Files(vec![
@@ -103,7 +96,6 @@ fn epub3() -> Files {
     ])
 }
 
-/// An EPUB 2 book that has all metadata, with a conformance claim.
 fn epub2() -> Files {
     Files(vec![
         ("META-INF/container.xml", CONTAINER.into()),
@@ -140,7 +132,6 @@ fn epub2() -> Files {
     ])
 }
 
-/// Adds two page breaks, a page list and the source of the pages.
 fn with_pages(book: Files) -> Files {
     book.page(
         "<div epub:type=\"pagebreak\" role=\"doc-pagebreak\" id=\"p1\" aria-label=\"1\"/>\
@@ -166,7 +157,6 @@ fn native(format: &str, doc: &Pandoc) -> Vec<Finding> {
     check(&book.zip, &mut Context::pure()).unwrap()
 }
 
-/// Returns the lines of the accessibility metadata of a native book.
 fn metadata(format: &str, doc: &Pandoc) -> Vec<String> {
     let options = WriterOptions::default();
     let book = write_with(format, options, doc, CompatMode::Native, None, None);
@@ -259,7 +249,8 @@ fn epub_a11y_accepts_parts_in_other_languages() {
     let book = epub3().page(
         "<p><span lang=\"zh-Hant-TW\" xml:lang=\"zh-Hant-TW\">x</span> <i lang=\"\">y</i></p>\
          <h2>Two</h2><h3>Three</h3><h1>Again</h1><h2>&eacute;t&eacute;</h2>\
-         <section epub:type=\"chapter\" role=\"doc-chapter\"><p><a href=\"#n\">The user guide</a></p></section>",
+         <section epub:type=\"chapter\" role=\"doc-chapter\"><p><a href=\"#n\">The user guide</a>\
+         <a href=\"#n\" aria-labelledby=\"more\">1</a> <b id=\"more\">Part 1</b></p></section>",
     );
     assert_eq!(
         book.edit(PAGE, "<html", "<!DOCTYPE html><html").findings(),
@@ -455,7 +446,6 @@ fn epub_a11y_reads_each_page_of_a_native_book() {
     }
 }
 
-/// Each rule finds the problem that the test plants, and no other rule does.
 #[test]
 fn epub_a11y_each_rule_finds_a_planted_problem() {
     let drop = |name: &str, text: &str| epub3().edit(name, text, "");

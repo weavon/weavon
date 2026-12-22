@@ -1,5 +1,3 @@
-//! Metadata values in the text of the title page and the navigation page.
-
 use weavon_ast::walk::walk_inlines_mut;
 use weavon_ast::{Block, Format, Inline, Meta, MetaValue};
 use weavon_core::{Context, WriterOptions};
@@ -9,8 +7,6 @@ use weavon_templates::{Context as TemplateContext, Val};
 use crate::CrateResult as Result;
 use crate::path;
 
-/// Renders metadata values for the pages of the book. A note in a value
-/// becomes a marker, and `notes` keeps the content of the note.
 pub(super) struct Values<'a> {
     options: &'a WriterOptions,
     version: EpubVersion,
@@ -93,7 +89,6 @@ impl<'a> Values<'a> {
         Ok(Val::text(html.body))
     }
 
-    /// Returns the section with the content of the notes.
     pub(super) fn notes_section(self, context: &mut Context) -> Result<String> {
         if self.notes.is_empty() {
             return Ok(String::new());

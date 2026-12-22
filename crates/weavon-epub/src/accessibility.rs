@@ -34,19 +34,15 @@ pub use self::rules::Rule;
 use crate::reader::{Item, Package, archive_error, manifest};
 use crate::{CrateResult, path};
 
-/// The number of findings that one rule can give.
-const MAX_FINDINGS: usize = 1000;
+const MAX_FINDINGS_OF_RULE: usize = 1000;
 
-/// The number of bytes of a quoted text, after which it stops.
-const QUOTED: usize = 60;
+const MAX_QUOTED_CHARS: usize = 60;
 
 const NCX: &str = "application/x-dtbncx+xml";
 const XHTML: &str = "application/xhtml+xml";
 
-/// The namespace of the `xml:lang` attribute.
 const XML: &str = "http://www.w3.org/XML/1998/namespace";
 
-/// The namespace of the `epub:type` attribute.
 const OPS: &str = "http://www.idpf.org/2007/ops";
 
 /// A problem that makes a book less accessible.
@@ -105,12 +101,10 @@ pub fn check(bytes: &[u8], context: &mut Context) -> weavon_core::Result<Vec<Fin
 fn run(bytes: &[u8], context: &mut Context) -> CrateResult<Vec<Finding>> {
     let Package {
         archive,
-        mut budget,
+        budget,
         path: opf,
         root,
-    } = Package::open(bytes, context)?;
-    // The reader lowers the depth for recursive calls. The check has none.
-    budget.limits.max_depth = context.limits.max_nesting_depth;
+    } = Package::open(bytes, context, context.limits.max_nesting_depth)?;
     let mut report = Report::default();
     metadata::check(&root, &opf, &mut report);
 
@@ -128,7 +122,7 @@ fn run(bytes: &[u8], context: &mut Context) -> CrateResult<Vec<Finding>> {
     if modern {
         let has_nav = |item: &&Item<'_>| has_word(item.properties, "nav");
         if let Some(item) = items.iter().find(has_nav)
-            && let Some((path, page)) = book.read(item.href, &mut report)?
+            && let Some((path, page)) = book.read_once(item.href, &mut report)?
         {
             navigation.read_page(&page, &path);
             pages.check(&page, &path, &mut report);
@@ -139,7 +133,7 @@ fn run(bytes: &[u8], context: &mut Context) -> CrateResult<Vec<Finding>> {
             .and_then(|spine| by_id.get(spine.attr_unqualified("toc")?).copied())
             .or_else(|| items.iter().find(|item| item.mime == NCX));
         if let Some(item) = ncx
-            && let Some((path, ncx)) = book.read(item.href, &mut report)?
+            && let Some((path, ncx)) = book.read_once(item.href, &mut report)?
         {
             navigation.read_ncx(&ncx, &path);
         }
@@ -158,7 +152,7 @@ fn run(bytes: &[u8], context: &mut Context) -> CrateResult<Vec<Finding>> {
             .and_then(|id| by_id.get(id))
             .filter(|item| item.mime == XHTML);
         if let Some(item) = item
-            && let Some((path, page)) = book.read(item.href, &mut report)?
+            && let Some((path, page)) = book.read_once(item.href, &mut report)?
         {
             pages.check(&page, &path, &mut report);
         }
@@ -167,7 +161,6 @@ fn run(bytes: &[u8], context: &mut Context) -> CrateResult<Vec<Finding>> {
     Ok(report.findings)
 }
 
-/// The files of the book that the check did not read yet.
 struct Book<'a> {
     archive: Archive<'a>,
     budget: XmlBudget,
@@ -176,9 +169,7 @@ struct Book<'a> {
 }
 
 impl Book<'_> {
-    /// Returns a file of the book the first time, with its path in the
-    /// archive.
-    fn read(
+    fn read_once(
         &mut self,
         href: &str,
         report: &mut Report,
@@ -221,7 +212,6 @@ impl Book<'_> {
     }
 }
 
-/// The findings, with their number for each rule.
 #[derive(Default)]
 struct Report {
     findings: Vec<Finding>,
@@ -231,7 +221,7 @@ struct Report {
 impl Report {
     fn add(&mut self, rule: Rule, part: &str, message: impl FnOnce() -> String) {
         let count = self.counts.entry(rule).or_default();
-        if *count < MAX_FINDINGS {
+        if *count < MAX_FINDINGS_OF_RULE {
             *count += 1;
             self.findings.push(Finding {
                 rule,
@@ -248,24 +238,19 @@ fn is_epub2(package: &XmlElement) -> bool {
         .is_some_and(|version| version.trim_start().starts_with('2'))
 }
 
-/// Tells whether a list of words with spaces between them has the word.
 fn has_word(list: &str, word: &str) -> bool {
     list.split_whitespace().any(|other| other == word)
 }
 
-/// Returns the start of a text on one line, between quotation marks.
 fn quoted(text: &str) -> String {
-    let mut words = String::from("\"");
-    for word in text.split_whitespace() {
-        if words.len() > 1 {
-            words.push(' ');
-        }
-        words.extend(word.chars().filter(|c| !c.is_control()).take(QUOTED));
-        if words.len() > QUOTED {
-            words.push_str("...");
-            break;
-        }
+    let words: Vec<&str> = text.split_whitespace().take(MAX_QUOTED_CHARS).collect();
+    let line = words.join(" ");
+    let mut chars = line.chars().filter(|c| !c.is_control());
+    let mut out = String::from("\"");
+    out.extend(chars.by_ref().take(MAX_QUOTED_CHARS));
+    if chars.next().is_some() {
+        out.push_str("...");
     }
-    words.push('"');
-    words
+    out.push('"');
+    out
 }

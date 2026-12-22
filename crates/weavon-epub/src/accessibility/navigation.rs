@@ -1,5 +1,3 @@
-//! The rules for the table of contents, the landmarks and the page list.
-
 use std::collections::HashSet;
 
 use weavon_archive::xml::XmlElement;
@@ -8,18 +6,15 @@ use super::page::PageBreak;
 use super::{OPS, Report, Rule, has_word, metadata, quoted};
 use crate::path;
 
-/// The navigation of an EPUB 3 navigation page or an EPUB 2 NCX file.
 #[derive(Default)]
 pub(super) struct Navigation {
     toc: bool,
     pub landmarks: bool,
     page_list: bool,
-    /// The targets of the page list, for example `EPUB/text/ch001.xhtml#p1`.
     page_links: HashSet<String>,
 }
 
 impl Navigation {
-    /// Reads the `nav` elements of a navigation page.
     pub(super) fn read_page(&mut self, page: &XmlElement, path: &str) {
         let mut stack = vec![page];
         while let Some(element) = stack.pop() {
@@ -116,7 +111,6 @@ fn has_page_source(package: &XmlElement) -> bool {
             .any(|value| value == "pagination")
 }
 
-/// Returns the path and the fragment of a link in the archive.
 fn target(link: &str, page: &str) -> Option<String> {
     let (file, fragment) = link.trim().split_once('#')?;
     let file = if file.is_empty() {
@@ -127,7 +121,6 @@ fn target(link: &str, page: &str) -> Option<String> {
     Some(weavon_data::concat3(&file, "#", &path::decode(fragment)))
 }
 
-/// Returns the element and each element in it.
 fn descendants(element: &XmlElement) -> impl Iterator<Item = &XmlElement> {
     let mut stack = vec![element];
     std::iter::from_fn(move || {

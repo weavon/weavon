@@ -81,7 +81,6 @@ def book(body, title="Test book", lang="en"):
     return HEAD.format(title, lang) + body
 
 
-# name -> (source, extra arguments)
 CASES = {
     "headings-toc": (
         book("# One\n\nText.\n\n## One A\n\n### Deep\n\nText.\n\n# Two\n\n## Two A\n\nText.\n"),

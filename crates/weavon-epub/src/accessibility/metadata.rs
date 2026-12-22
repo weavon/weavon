@@ -1,23 +1,19 @@
-//! The rules for the metadata of the package document.
-
 use weavon_archive::xml::XmlElement;
 
 use super::{Report, Rule, XML, has_word, is_epub2, quoted};
 use crate::writer::language_tag;
 
-/// The values of a property, with spaces between them. The values of the
-/// last list stand alone.
 struct Vocabulary {
     property: &'static str,
     values: &'static str,
-    alone: &'static str,
+    exclusive_values: &'static str,
 }
 
 const ACCESS_MODE: Vocabulary = Vocabulary {
     property: "schema:accessMode",
     values: "auditory chartOnVisual chemOnVisual colorDependent diagramOnVisual mathOnVisual \
              musicOnVisual tactile textOnVisual textual visual",
-    alone: "",
+    exclusive_values: "",
 };
 const FEATURE: Vocabulary = Vocabulary {
     property: "schema:accessibilityFeature",
@@ -29,18 +25,18 @@ const FEATURE: Vocabulary = Vocabulary {
              highContrastAudio highContrastDisplay largePrint braille tactileGraphic tactileObject \
              fullRubyAnnotations horizontalWriting rubyAnnotations verticalWriting \
              withAdditionalWordSegmentation withoutAdditionalWordSegmentation",
-    alone: "none unknown",
+    exclusive_values: "none unknown",
 };
 const HAZARD: Vocabulary = Vocabulary {
     property: "schema:accessibilityHazard",
     values: "flashing motionSimulation sound noFlashingHazard noMotionSimulationHazard \
              noSoundHazard unknownFlashingHazard unknownMotionSimulationHazard unknownSoundHazard",
-    alone: "none unknown",
+    exclusive_values: "none unknown",
 };
 const SUFFICIENT: Vocabulary = Vocabulary {
     property: "schema:accessModeSufficient",
     values: "auditory tactile textual visual",
-    alone: "",
+    exclusive_values: "",
 };
 
 /// Returns the values of a property of the package. EPUB 2 writes a property
@@ -147,7 +143,7 @@ impl Vocabulary {
         for value in values {
             // A value can have a detail, as in `highContrastAudio/noBackground`.
             let term = value.split('/').next().unwrap_or_default();
-            let problem = if has_word(self.alone, term) {
+            let problem = if has_word(self.exclusive_values, term) {
                 if values.len() == 1 {
                     continue;
                 }
@@ -164,7 +160,6 @@ impl Vocabulary {
     }
 }
 
-/// Checks the claim that the book conforms to EPUB Accessibility.
 fn conformance(package: &XmlElement, part: &str, report: &mut Report) {
     let mut claimed = false;
     for value in values(package, "dcterms:conformsTo") {
@@ -194,9 +189,6 @@ fn conformance(package: &XmlElement, part: &str, report: &mut Report) {
     }
 }
 
-/// Tests the form `EPUB Accessibility 1.1 - WCAG 2.2 Level AA`. The version
-/// of EPUB Accessibility is 1.1 or later, and the version of WCAG is 2.0 or
-/// later.
 fn is_claim(value: &str) -> bool {
     let version = |text: &str| -> Option<(u32, u32)> {
         let (major, minor) = text.split_once('.')?;

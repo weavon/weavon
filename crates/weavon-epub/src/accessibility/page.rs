@@ -1,19 +1,15 @@
-//! The rules for the content of a page.
-
 use weavon_archive::xml::{XmlElement, XmlNode};
 
 use super::metadata::not_a_language;
 use super::{OPS, Report, Rule, XML, has_word, quoted};
 use crate::writer::language_tag;
 
-/// The structures of `epub:type` that have a role of the same meaning.
-const ROLES: &str = "abstract acknowledgments afterword appendix bibliography biblioref chapter \
+const STRUCTURES_WITH_ROLE: &str = "abstract acknowledgments afterword appendix bibliography biblioref chapter \
                      colophon conclusion credit credits dedication endnotes epigraph epilogue \
                      errata figure footnote foreword glossary glossdef glossref glossterm help \
                      index introduction list list-item noteref notice page-list pagebreak part \
                      preface prologue pullquote qna referrer subtitle table tip toc";
 
-/// Tells whether an element of HTML has the role of a structure itself.
 fn has_native_role(element: &str, structure: &str) -> bool {
     matches!(
         (element, structure),
@@ -26,47 +22,37 @@ fn has_native_role(element: &str, structure: &str) -> bool {
     )
 }
 
-/// The checked pages of a book.
 pub(super) struct Pages {
     modern: bool,
     pub breaks: Vec<PageBreak>,
 }
 
-/// The place of a page of the print book.
 pub(super) struct PageBreak {
-    /// The path and the identifier, for example `EPUB/text/ch001.xhtml#p1`.
     pub target: String,
     pub label: String,
 }
 
-/// An open element of the page.
 struct Open<'a> {
     element: &'a XmlElement,
     children: std::slice::Iter<'a, XmlNode>,
-    /// The length of the page text at the start of the element.
-    start: usize,
-    /// Whether assistive technology ignores the element.
+    text_start: usize,
     hidden: bool,
 }
 
 #[derive(Default)]
 struct Table {
     rows: usize,
-    /// The number of cells in the current row.
     cells: usize,
     columns: usize,
-    header: bool,
+    needs_header: bool,
 }
 
-/// The state of the check in one page.
 struct Walk<'a> {
     pages: &'a mut Pages,
     path: &'a str,
     report: &'a mut Report,
-    /// The text that a screen reader reads, with one space between words.
     text: String,
-    /// The level of the last heading.
-    level: u32,
+    last_level: u32,
     tables: Vec<Table>,
 }
 
@@ -97,7 +83,7 @@ impl Pages {
             path,
             report,
             text: String::new(),
-            level: 0,
+            last_level: 0,
             tables: Vec::new(),
         };
         let mut stack = vec![walk.enter(body, false)];
@@ -143,7 +129,6 @@ fn page_language(html: &XmlElement, path: &str, report: &mut Report) {
     }
 }
 
-/// Returns an attribute that has text.
 fn filled<'a>(element: &'a XmlElement, name: &str) -> Option<&'a str> {
     element
         .attr_unqualified(name)
@@ -151,9 +136,7 @@ fn filled<'a>(element: &'a XmlElement, name: &str) -> Option<&'a str> {
         .filter(|value| !value.is_empty())
 }
 
-/// Returns the name that the attributes give to an element. A label from
-/// `aria-labelledby` is in another element, so its identifier stands for it.
-fn label(element: &XmlElement) -> Option<&str> {
+fn label_or_reference(element: &XmlElement) -> Option<&str> {
     ["aria-label", "aria-labelledby"]
         .into_iter()
         .find_map(|name| filled(element, name))
@@ -165,7 +148,6 @@ fn role(element: &XmlElement) -> &str {
         .unwrap_or_default()
 }
 
-/// Returns the level of a heading.
 fn level(element: &XmlElement) -> Option<u32> {
     match role(element) {
         "heading" => Some(
@@ -182,7 +164,6 @@ fn level(element: &XmlElement) -> Option<u32> {
 }
 
 impl Walk<'_> {
-    /// Adds text with one space in place of each run of white space.
     fn read(&mut self, text: &str) {
         if text.starts_with(char::is_whitespace) {
             self.space();
@@ -208,7 +189,7 @@ impl Walk<'_> {
             || element.attr_unqualified("aria-hidden") == Some("true")
             || element.attr_unqualified("hidden").is_some()
             || matches!(name, "script" | "style" | "template");
-        let start = self.text.len();
+        let text_start = self.text.len();
         if !hidden {
             self.language(element);
             self.image(element, name);
@@ -218,7 +199,7 @@ impl Walk<'_> {
         Open {
             element,
             children: element.children.iter(),
-            start,
+            text_start,
             hidden,
         }
     }
@@ -239,7 +220,6 @@ impl Walk<'_> {
         }
     }
 
-    /// Checks the text alternative of an image and adds it to the text.
     fn image(&mut self, element: &XmlElement, name: &str) {
         let role = role(element);
         let drawing = matches!(role, "img" | "graphics-document" | "graphics-symbol");
@@ -257,12 +237,11 @@ impl Walk<'_> {
         };
         let title = title.as_deref().map(str::trim).unwrap_or_default();
         let alt = element.attr_unqualified("alt").filter(|_| has_alt);
-        let text = label(element)
+        let text = label_or_reference(element)
             .or(alt.map(str::trim))
             .filter(|text| !text.is_empty())
             .unwrap_or(title);
         if !text.is_empty() {
-            // The walk reads the `title` of an SVG drawing itself.
             if name != "svg" {
                 self.space();
                 self.read(text);
@@ -294,7 +273,7 @@ impl Walk<'_> {
         if role.is_empty() {
             let structure = kind
                 .split_whitespace()
-                .find(|kind| has_word(ROLES, kind) && !has_native_role(name, kind));
+                .find(|kind| has_word(STRUCTURES_WITH_ROLE, kind) && !has_native_role(name, kind));
             if let Some(structure) = structure {
                 self.add(Rule::StructureRole, || {
                     weavon_data::concat_slices(&[
@@ -312,8 +291,7 @@ impl Walk<'_> {
     fn table(&mut self, element: &XmlElement, name: &str) {
         match name {
             "table" => self.tables.push(Table {
-                // A table for the layout needs no header.
-                header: matches!(role(element), "presentation" | "none"),
+                needs_header: !matches!(role(element), "presentation" | "none"),
                 ..Table::default()
             }),
             "tr" => {
@@ -327,7 +305,7 @@ impl Walk<'_> {
                 if let Some(table) = self.tables.last_mut() {
                     table.cells += 1;
                     table.columns = table.columns.max(table.cells);
-                    table.header |= name == "th" || scope.is_some();
+                    table.needs_header &= name != "th" && scope.is_none();
                 }
                 let Some(scope) = scope else { return };
                 let known = matches!(
@@ -349,7 +327,11 @@ impl Walk<'_> {
     }
 
     fn leave(&mut self, open: &Open<'_>) {
-        let Open { element, start, .. } = *open;
+        let Open {
+            element,
+            text_start: start,
+            ..
+        } = *open;
         if open.hidden {
             return;
         }
@@ -367,7 +349,7 @@ impl Walk<'_> {
         }
         if name == "table"
             && let Some(table) = self.tables.pop()
-            && !table.header
+            && table.needs_header
             && table.rows > 1
             && table.columns > 1
         {
@@ -381,18 +363,17 @@ impl Walk<'_> {
         }
     }
 
-    /// Returns the text from the start of an element.
     fn since(&self, start: usize) -> &str {
         self.text.get(start..).unwrap_or_default().trim()
     }
 
     fn heading(&mut self, element: &XmlElement, level: u32, start: usize) {
-        if self.since(start).is_empty() && label(element).is_none() {
+        if self.since(start).is_empty() && label_or_reference(element).is_none() {
             self.add(Rule::EmptyHeading, || {
                 weavon_data::concat3("A heading of level ", &level.to_string(), " has no text.")
             });
         }
-        let last = std::mem::replace(&mut self.level, level);
+        let last = std::mem::replace(&mut self.last_level, level);
         if last != 0 && level > last + 1 {
             let text = quoted(self.since(start));
             self.add(Rule::HeadingOrder, || {
@@ -410,7 +391,7 @@ impl Walk<'_> {
     }
 
     fn link(&mut self, element: &XmlElement, start: usize) {
-        let text = label(element).unwrap_or_else(|| self.since(start));
+        let text = label_or_reference(element).unwrap_or_else(|| self.since(start));
         let text = if text.is_empty() {
             filled(element, "title").unwrap_or_default()
         } else {
@@ -426,7 +407,8 @@ impl Walk<'_> {
         let words = text
             .trim_end_matches(['.', ':', '>', '\u{2026}', '\u{bb}'])
             .trim();
-        let generic = words.len() <= 12
+        let generic = element.attr_unqualified("aria-labelledby").is_none()
+            && words.len() <= 12
             && matches!(
                 &*words.to_ascii_lowercase(),
                 "click here"
@@ -450,7 +432,7 @@ impl Walk<'_> {
 
     fn page_break(&mut self, element: &XmlElement, start: usize) {
         let id = filled(element, "id").unwrap_or_default();
-        let text = label(element)
+        let text = label_or_reference(element)
             .or(filled(element, "title"))
             .unwrap_or_else(|| self.since(start))
             .to_owned();

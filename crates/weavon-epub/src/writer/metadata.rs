@@ -12,7 +12,6 @@ use super::{accessibility, escape_package as escape};
 pub(super) const DC: &str = "http://purl.org/dc/elements/1.1/";
 pub(super) const OPF: &str = "http://www.idpf.org/2007/opf";
 
-/// The EPUB version and the mode, which select the form of a `meta` element.
 #[derive(Clone, Copy)]
 pub(super) struct Form {
     pub modern: bool,
@@ -531,7 +530,6 @@ fn element_text(element: &XmlElement) -> String {
 /// that Pandoc knows. Each code has three letters.
 const RELATORS: &str = "abracpactadiadpaftanlanmannantapeaplappaqtarcardarrartasgasnatoattaucaudauiausautbddbjdbkdbkpblwbndbpdbrdbrlbslcasccpchrclicllclrcltcmmcmpcmtcndcngcnscoecolcomconcorcoscotcoucovcpccpecphcplcptcrecrpcrrcrtcslcspcstctbctectgctrctscttcurcwtdbpdfddfedftdggdisdlndncdnrdpcdptdrmdrtdsrdstdtcdtedtmdtodubedcedmedtegrelgeltengenjetrevpexpfacfdsfldflmfmdfmkfmofmpfndfpyfrggishishnrhstilliluinsinvisbitriveivrjudjuglbrlbtldrledleelellenletlgdlielillitlsalselsoltglyrmcpmdcmfpmfrmodmonmrbmrkmsdmtemusnrtopnorgormospothownpanpatpbdpblpdrpfrphtpltpmapmnpopppmpptpraprcprdpreprfprgprmprnproprpprsprtprvptapteptfpthpttpuprbrrcdrcercprddredrenresrevrpcrpsrptrpyrsersgrsprsrrstrthrtmsadscesclscrsdssecsgdsgnshtsllsngspkspnspysrvstdstgstlstmstnstrtcdtchthstldtlptrctrltydtyguvpvdgwacwalwamwatwdcwdewit";
 
-/// Returns the MARC relator code of a role. The role is a code or a name.
 fn relator(role: &str) -> Option<&str> {
     let known = RELATORS
         .as_bytes()

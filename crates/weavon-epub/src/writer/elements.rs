@@ -3,16 +3,15 @@
 //! EPUB 3 uses the elements of the HTML standard, and EPUB 2 the modules of
 //! XHTML 1.1 that OPS 2.0.1 names.
 
-/// What a page writes for an element.
+type AttributeNames = &'static str;
+type ElementName = &'static str;
+type Css = &'static str;
+
 #[derive(Clone, Copy)]
 pub(super) enum Rule {
-    /// The element with these attributes and the global attributes.
-    Keep(&'static str),
-    /// An element with another name and the CSS that keeps the look.
-    Rename(&'static str, &'static str),
-    /// Only the content of the element.
+    Keep(AttributeNames),
+    Rename(ElementName, Css),
     Unwrap,
-    /// Nothing.
     Skip,
 }
 
@@ -24,7 +23,6 @@ pub(super) const GLOBAL: &str = "class title";
 const GLOBAL_EPUB3: &str = "accesskey contenteditable draggable hidden inputmode itemid itemprop \
     itemref itemscope itemtype spellcheck tabindex translate epub:type role";
 
-/// Tells whether an element of the list `own` can have the attribute.
 pub(super) fn permits(own: &str, key: &str, modern: bool) -> bool {
     let lists = [own, GLOBAL, if modern { GLOBAL_EPUB3 } else { "" }];
     lists
@@ -54,7 +52,6 @@ pub(super) fn rule(name: &str, parent: &str, modern: bool) -> Rule {
     misplaced.unwrap_or_else(|| base_rule(name, modern))
 }
 
-/// Returns the rule for an element in the right place.
 pub(super) fn base_rule(name: &str, modern: bool) -> Rule {
     if modern { epub3(name) } else { epub2(name) }
 }
@@ -154,7 +151,6 @@ pub(super) fn is_void(name: &str) -> bool {
     )
 }
 
-/// Tells whether the start of the element ends an open paragraph.
 pub(super) fn is_block(name: &str) -> bool {
     weavon_ast::is_name!(
         name,
@@ -195,7 +191,6 @@ pub(super) fn is_block(name: &str) -> bool {
     )
 }
 
-/// Tells whether the element holds only text and other text elements.
 pub(super) fn is_text_element(name: &str) -> bool {
     weavon_ast::is_name!(
         name,
@@ -229,7 +224,6 @@ pub(super) fn is_text_element(name: &str) -> bool {
     )
 }
 
-/// Returns the CSS that gives another element the look of a text element.
 pub(super) fn text_look(name: &str) -> &'static str {
     weavon_ast::match_name! { name,
         "b" | "strong" => "font-weight: bold",
@@ -244,8 +238,7 @@ pub(super) fn text_look(name: &str) -> &'static str {
     }
 }
 
-/// Tells whether the block element `parent` cannot hold the block `child`.
-pub(super) fn holds_text(parent: &str, child: &str) -> bool {
+pub(super) fn refuses_block(parent: &str, child: &str) -> bool {
     match parent {
         "p" | "pre" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "legend" => true,
         "summary" => !matches!(child, "h1" | "h2" | "h3" | "h4" | "h5" | "h6"),
@@ -253,8 +246,9 @@ pub(super) fn holds_text(parent: &str, child: &str) -> bool {
     }
 }
 
-/// Returns the element that `parent` needs around the child `name`, or
-/// around text when the name is empty.
+/// The name that stands for text in place of an element.
+pub(super) const TEXT: &str = "";
+
 pub(super) fn implied_child(parent: &str, name: &str, modern: bool) -> Option<&'static str> {
     let (child, holds): (&str, &[&str]) = match parent {
         "ul" | "ol" => ("li", &["li"]),
@@ -273,9 +267,7 @@ pub(super) fn implied_child(parent: &str, name: &str, modern: bool) -> Option<&'
     (!holds.contains(&name)).then_some(child)
 }
 
-/// Returns the open elements that the start of an element ends, and the
-/// elements that limit the search.
-pub(super) fn ends(name: &str) -> (&'static [&'static str], &'static [&'static str]) {
+pub(super) fn ends_and_limits(name: &str) -> (&'static [&'static str], &'static [&'static str]) {
     match name {
         "li" => (&["li"], &["ul", "ol", "menu", "dir"]),
         "dt" | "dd" => (&["dt", "dd"], &["dl"]),

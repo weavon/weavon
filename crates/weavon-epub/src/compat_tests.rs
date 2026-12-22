@@ -1,5 +1,3 @@
-//! Compat mode output that equals the output of the <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> program.
-
 use weavon_ast::{Attr, Block, Inline, MathType, Meta, MetaValue, Pandoc, Target};
 use weavon_core::{CompatMode, WriterOptions};
 
@@ -36,8 +34,6 @@ fn prefix_options() -> WriterOptions {
     options
 }
 
-/// Returns the lines of the package metadata without the title, the date and
-/// the generated identifier.
 fn metadata(package: &str) -> Vec<&str> {
     package
         .lines()
@@ -144,7 +140,6 @@ fn writes_the_package_metadata_in_the_order_of_pandoc() {
 fn takes_the_book_title_from_text_and_main_titles() {
     let main = map(&[("type", "main"), ("text", "Main")]);
     let subtitle = map(&[("type", "subtitle"), ("text", "Sub")]);
-    // The title, the book title, and the heading before the first text.
     for (value, title, first_heading) in [
         (list(&[text("A"), text("B")]), "AB", "AB"),
         (list(&[text("A"), main.clone()]), "AMain", "AMain"),

@@ -1,5 +1,3 @@
-//! The accessibility metadata of the package.
-
 use weavon_ast::{Meta, MetaValue};
 
 use super::conform::Content;
@@ -41,8 +39,6 @@ pub(super) fn append_compat(xml: &mut String, meta: &Meta, form: Form) {
     }
 }
 
-/// Writes the metadata of a native book. The document metadata has priority
-/// over the values that describe the content.
 pub(super) fn append(xml: &mut String, meta: &Meta, form: Form, content: &Content) {
     let given = |key: &str| -> Vec<String> {
         meta.get(key)
@@ -90,7 +86,6 @@ pub(super) fn append(xml: &mut String, meta: &Meta, form: Form, content: &Conten
             }
         }
     }
-    // Only a person can make the claim, so the writer never makes it.
     if let Some(claim) = claims.first() {
         let id = "epub-conformance";
         form.property(xml, "", "dcterms:conformsTo", id, claim);
@@ -113,8 +108,6 @@ impl Content {
         modes
     }
 
-    /// Returns each set of senses that is sufficient. The text is sufficient
-    /// when it describes each image and the book has no audio or video.
     fn sufficient_modes(&self) -> Vec<&'static str> {
         let mut sets = Vec::new();
         if self.undescribed_images == 0 && !self.audio && !self.video {

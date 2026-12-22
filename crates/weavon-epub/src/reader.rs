@@ -101,17 +101,15 @@ fn refuse_external_entities(text: &str, budget: &XmlBudget) -> Result<()> {
     }
 }
 
-/// The archive of a book with its package document.
 pub(crate) struct Package<'a> {
     pub archive: Archive<'a>,
     pub budget: XmlBudget,
-    /// The path of the package document in the archive.
     pub path: String,
     pub root: XmlElement,
 }
 
 impl<'a> Package<'a> {
-    pub(crate) fn open(bytes: &'a [u8], context: &Context) -> Result<Self> {
+    pub(crate) fn open(bytes: &'a [u8], context: &Context, max_depth: usize) -> Result<Self> {
         let mode = context.compat_mode();
         let mut archive =
             Archive::open_in_mode(bytes, ArchiveLimits::from_limits(&context.limits), mode)
@@ -120,7 +118,7 @@ impl<'a> Package<'a> {
                         .unwrap_or_else(|| archive_error(err))
                 })?;
         let mut budget = XmlBudget::for_document(context);
-        budget.limits.max_depth = budget.limits.max_depth.min(tree::STACK_DEPTH);
+        budget.limits.max_depth = budget.limits.max_depth.min(max_depth);
         let container = document(&entry(&mut archive, CONTAINER)?, CONTAINER, &budget)?;
         let rootfile = container
             .child(CONTAINER_NS, "rootfiles")
@@ -144,7 +142,6 @@ impl<'a> Package<'a> {
     }
 }
 
-/// Returns the files of the book.
 pub(crate) fn manifest(package: &XmlElement) -> Vec<Item<'_>> {
     package
         .child_local("manifest")
@@ -165,7 +162,7 @@ fn read(bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<
         budget: xml_budget,
         path: opf,
         root: package,
-    } = Package::open(bytes, context)?;
+    } = Package::open(bytes, context, tree::STACK_DEPTH)?;
     let dir = path::parent(&opf);
     let metadata = package.child_local("metadata");
     let items = manifest(&package);

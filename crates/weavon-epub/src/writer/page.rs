@@ -1,5 +1,3 @@
-//! The XHTML files of a native book, with their identifiers and links.
-
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
@@ -7,10 +5,8 @@ use weavon_core::{Context, LogMessage};
 
 use crate::path;
 
-/// One XHTML file of the book.
 #[derive(Default)]
 pub(super) struct Page {
-    /// The path in the package, for example `text/ch001.xhtml`.
     pub path: String,
     pub text: String,
     pub math: bool,
@@ -30,17 +26,13 @@ impl Page {
     }
 }
 
-/// A link to a page of the book.
 pub(super) struct Link {
-    /// The place of the `href` attribute, with the space before it.
     pub attribute: Range<usize>,
     pub name: &'static str,
     pub page: String,
     pub fragment: String,
 }
 
-/// Corrects or removes each link to a page or an identifier that the book
-/// does not have.
 pub(super) fn resolve_links(pages: &mut [&mut Page], context: &mut Context) {
     let mut paths = HashMap::new();
     let mut owners = HashMap::new();

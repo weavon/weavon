@@ -1,5 +1,3 @@
-//! The rules of the check.
-
 use weavon_core::Severity;
 
 macro_rules! rules {

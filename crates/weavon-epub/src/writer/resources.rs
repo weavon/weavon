@@ -33,8 +33,6 @@ impl Resource {
     }
 }
 
-/// Returns an empty picture frame for a reading system that cannot show an
-/// image.
 pub(super) fn fallback() -> Resource {
     let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 40 30\"><path d=\"M1 1h38v28H1zl38 28m0-28L1 29\" fill=\"none\" stroke=\"#777\"/></svg>\n";
     Resource {
@@ -62,15 +60,12 @@ impl Resources {
         }
     }
 
-    /// Moves a file into the package and returns the URL of the file for a
-    /// page. A file that the fetch does not find keeps its name after `../`.
     pub(super) fn embed(&mut self, source: &str, context: &mut Context) -> Result<String> {
         Ok(self
             .package(source, context)?
             .unwrap_or_else(|| weavon_data::concat2("../", source)))
     }
 
-    /// Moves a file into the package and returns the URL of the file.
     pub(super) fn package(
         &mut self,
         source: &str,
@@ -428,7 +423,6 @@ pub(super) fn font(source: &str, context: &mut Context) -> Result<Resource> {
     })
 }
 
-/// Returns the name of an embedded font in a form that a URL can hold.
 pub(super) fn font_file(name: &str) -> String {
     name.replace(
         |c: char| !c.is_alphanumeric() && !matches!(c, '-' | '_' | '.'),

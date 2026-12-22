@@ -20,7 +20,6 @@ import tempfile
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
-# The rules of Ace, with the rule of Weavon for the same problem.
 RULES = {
     "metadata-accessmode": "access-mode",
     "metadata-accessmodesufficient": "access-mode-sufficient",
@@ -90,7 +89,6 @@ PICTURE = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><path d="M0
 
 
 def body(html):
-    """Returns the files of a book with one page."""
     return {"one.xhtml": PAGE.replace("BODY", f"<h1>One</h1><p>Text.</p>{html}")}
 
 
@@ -106,7 +104,6 @@ def page(old, new):
 
 
 def pages(page_break, *, listed=True, source=True):
-    """Returns the files of a book with one page break."""
     files = body(f"<p>{page_break}x</p>")
     if listed:
         page_list = (
@@ -214,7 +211,6 @@ def write_book(path, files):
 
 
 def ace_rules(ace, book, out):
-    """Returns the rules of Weavon for the problems that Ace finds."""
     subprocess.run(
         [ace, "-f", "-s", "-o", out, book], capture_output=True, timeout=300, check=False
     )

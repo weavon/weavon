@@ -152,7 +152,6 @@ pub(super) fn split(
     Ok((chapters, headings))
 }
 
-/// Tells whether the chapter holds a bibliography, which needs its own CSS.
 pub(super) fn has_bibliography(blocks: &Vec<Block>) -> bool {
     let mut found = false;
     query_blocks(blocks, |block| {

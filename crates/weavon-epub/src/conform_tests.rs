@@ -52,7 +52,6 @@ impl Source {
         Book { zip }
     }
 
-    /// Returns the sources of the resource warnings.
     fn warnings(&self) -> Vec<&str> {
         self.context
             .log()
@@ -74,7 +73,6 @@ fn body(page: &str) -> &str {
     page[start..page.find("</body>").unwrap()].trim()
 }
 
-/// Writes one chapter with the raw HTML and returns the HTML of the chapter.
 fn chapter(format: &str, html: &str) -> String {
     let book = Source::new(vec![heading("one", "One"), raw(html)]).write(format);
     let page = book.part("text/ch001.xhtml");

@@ -3,8 +3,7 @@
 //! The HTML writer gives the HTML of a web page, and a document can hold raw
 //! HTML of any quality. This pass reads the tags of a page once and writes
 //! each element, attribute, identifier and link in a form that EPUB permits.
-//! The last step, [`super::page::resolve_links`], needs the identifiers of all
-//! pages.
+//! The last step, [`resolve_links`], needs the identifiers of all pages.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -14,8 +13,8 @@ use weavon_core::shared::{Quotes, escape_html_into};
 use weavon_tagsoup::{BorrowedAttr, BorrowedTokenKind, tokenize_borrowed};
 
 use super::elements::{
-    Rule, base_rule, ends, holds_text, implied_child, is_block, is_text_element, is_void, permits,
-    rule, text_look,
+    Rule, TEXT, base_rule, ends_and_limits, implied_child, is_block, is_text_element, is_void,
+    permits, refuses_block, rule, text_look,
 };
 use super::metadata::language_tag;
 use super::page::{Link, Page, identifier, resolve_links};
@@ -30,7 +29,6 @@ const MAX_PREFIXES: usize = 64;
 /// the page. The pass declares `xlink`.
 const RESERVED_PREFIXES: [&str; 3] = ["xml", "xmlns", "xlink"];
 
-/// The kinds of content in the book, for the accessibility metadata.
 #[derive(Default)]
 pub(super) struct Content {
     pub images: usize,
@@ -41,32 +39,27 @@ pub(super) struct Content {
     pub animation: bool,
     pub math: bool,
     pub headings: bool,
-    /// Whether a page has a heading two or more levels below the last one.
     pub skipped_level: bool,
 }
 
-/// The parts of the check that all pages share.
 pub(super) struct Conform {
     modern: bool,
-    /// The paths of the media files in the package.
     media: HashSet<String>,
     content: Content,
 }
 
+struct Numbering<'a> {
+    next: u64,
+    style: &'a str,
+}
+
 struct Element<'a> {
     source: Cow<'a, str>,
-    /// The name in the page, if the page has the tags of the element.
     output: Option<Cow<'a, str>>,
-    /// Whether the element is `svg`, `math` or a part of them.
     foreign: bool,
-    /// The next number of an EPUB 2 list that does not start at 1, and the
-    /// CSS that names the numerals.
-    number: Option<(u64, &'a str)>,
-    /// The number of namespace prefixes outside of the element.
-    prefixes: usize,
-    /// The place of the start tag in the page.
-    tag: usize,
-    /// Whether the element has text or a child.
+    number: Option<Numbering<'a>>,
+    outer_prefixes: usize,
+    tag_start: usize,
     filled: bool,
 }
 
@@ -79,8 +72,6 @@ impl Conform {
         }
     }
 
-    /// Corrects the pages of a book. The writer makes the cover page, which
-    /// holds no content of the document.
     pub(super) fn book<'a>(
         mut self,
         pages: impl Iterator<Item = &'a mut Page>,
@@ -96,7 +87,6 @@ impl Conform {
         self.content
     }
 
-    /// Corrects the text between the `body` tags of a page.
     fn page(&mut self, page: &mut Page) {
         let source = std::mem::take(&mut page.text);
         let body = source
@@ -114,7 +104,6 @@ impl Conform {
             page.text = source;
             return;
         };
-        // The pass marks the content that it keeps.
         (page.math, page.svg, page.script) = (false, false, false);
         let tokens = tokenize_borrowed(body);
         let mut writer = Writer {
@@ -122,13 +111,13 @@ impl Conform {
             up: "../".repeat(page.path.matches('/').count()),
             page,
             open: Vec::new(),
-            hidden: None,
+            hidden_from: None,
             prefixes: Vec::new(),
             styles: String::new(),
-            label: String::new(),
-            description: None,
-            loose: false,
-            level: 0,
+            pending_label: String::new(),
+            lost_description: None,
+            has_loose_content: false,
+            last_level: 0,
         };
         writer.page.text.reserve(source.len());
         let mut rest = tokens.tokens.iter().peekable();
@@ -149,11 +138,14 @@ impl Conform {
             }
         }
         writer.close_to(0);
-        let Writer { styles, loose, .. } = writer;
-        self.assemble(page, head, tail, &styles, loose);
+        let Writer {
+            styles,
+            has_loose_content,
+            ..
+        } = writer;
+        self.assemble(page, head, tail, &styles, has_loose_content);
     }
 
-    /// Puts the body between the start and the end of the page.
     fn assemble(&self, page: &mut Page, head: &str, tail: &str, styles: &str, loose: bool) {
         let body = std::mem::take(&mut page.text);
         // The body of an EPUB 2 page needs one or more block elements.
@@ -187,45 +179,35 @@ impl Conform {
 struct Writer<'a, 'b> {
     conform: &'b mut Conform,
     page: &'b mut Page,
-    /// The path from the folder of the page to the root of the package.
     up: String,
     open: Vec<Element<'a>>,
-    /// The index of the open element whose content the page leaves out.
-    hidden: Option<usize>,
-    /// The namespace prefixes that the open `svg` and `math` elements declare.
+    hidden_from: Option<usize>,
     prefixes: Vec<&'a str>,
-    /// The content of `style` elements, which move to the head of the page.
     styles: String,
-    /// The label of a list item that has no text yet.
-    label: String,
-    /// The description of the image that the open figure lost. A caption with
-    /// `aria-hidden` has the same text and takes its place.
-    description: Option<String>,
-    /// Whether the body has text or inline elements outside of a block.
-    loose: bool,
-    /// The level of the last heading.
-    level: u8,
+    pending_label: String,
+    lost_description: Option<String>,
+    has_loose_content: bool,
+    last_level: u8,
 }
 
 type Attributes<'a> = &'a [BorrowedAttr<'a>];
 
 impl<'a> Writer<'a, '_> {
     fn text(&mut self, text: &str) {
-        if self.hidden.is_some() {
+        if self.hidden_from.is_some() {
             if self.open.last().is_some_and(|open| open.source == "style") {
                 self.styles.push_str(text);
             }
             return;
         }
         if !text.trim().is_empty() {
-            self.begin("");
-            self.page.text.push_str(&self.label);
-            self.label.clear();
+            self.begin(TEXT);
+            self.page.text.push_str(&self.pending_label);
+            self.pending_label.clear();
         }
         escape_html_into(text, Quotes::None, &mut self.page.text);
     }
 
-    /// Returns the name of the element that the next text or tag goes into.
     fn parent(&self) -> Option<&str> {
         self.open
             .iter()
@@ -233,8 +215,6 @@ impl<'a> Writer<'a, '_> {
             .find_map(|open| open.output.as_deref())
     }
 
-    /// Writes the elements that the content model needs before the element
-    /// `name`, or before text when the name is empty.
     fn begin(&mut self, name: &str) {
         let modern = self.conform.modern;
         while let Some(child) = self
@@ -246,7 +226,7 @@ impl<'a> Writer<'a, '_> {
             weavon_data::push3(&mut self.page.text, "<", child, ">");
         }
         match self.parent() {
-            None => self.loose |= !is_block(name),
+            None => self.has_loose_content |= !is_block(name),
             Some("details")
                 if name != "summary" && self.open.last().is_some_and(|open| !open.filled) =>
             {
@@ -266,8 +246,6 @@ impl<'a> Writer<'a, '_> {
         }
     }
 
-    /// Prepares the open elements for a block element, which text elements
-    /// such as `b` cannot hold.
     fn begin_block(&mut self) {
         let mut index = self.open.len();
         let mut text_elements = Vec::new();
@@ -289,7 +267,6 @@ impl<'a> Writer<'a, '_> {
         }
     }
 
-    /// Changes an open element to a `div` with the look of the element.
     fn rename_to_div(&mut self, index: usize) {
         let Some(open) = self.open.get_mut(index) else {
             return;
@@ -297,7 +274,7 @@ impl<'a> Writer<'a, '_> {
         let Some(old) = open.output.replace(Cow::Borrowed("div")) else {
             return;
         };
-        let tag = open.tag;
+        let tag = open.tag_start;
         let look = text_look(&old);
         let text = &mut self.page.text;
         let before = text.len();
@@ -314,7 +291,7 @@ impl<'a> Writer<'a, '_> {
         let after = text.len();
         let moved = |place: usize| place + after - before;
         for open in self.open.iter_mut().skip(index + 1) {
-            open.tag = moved(open.tag);
+            open.tag_start = moved(open.tag_start);
         }
         for link in self.page.links.iter_mut().rev() {
             if link.attribute.start < tag {
@@ -325,7 +302,7 @@ impl<'a> Writer<'a, '_> {
     }
 
     fn comment(&mut self, text: &str) {
-        if self.hidden.is_none() {
+        if self.hidden_from.is_none() {
             // XML permits no `--` in a comment.
             let text = text.replace("--", "- -").replace("--", "- -");
             let end = if text.ends_with('-') { " -->" } else { "-->" };
@@ -346,7 +323,7 @@ impl<'a> Writer<'a, '_> {
     fn close_to(&mut self, length: usize) {
         while self.open.len() > length {
             if self.open.last().is_some_and(|open| open.source == "figure")
-                && let Some(description) = self.description.take()
+                && let Some(description) = self.lost_description.take()
             {
                 self.text(&description);
             }
@@ -355,14 +332,13 @@ impl<'a> Writer<'a, '_> {
             if let Some(name) = open.output {
                 weavon_data::push3(&mut self.page.text, "</", &name, ">");
             }
-            self.prefixes.truncate(open.prefixes);
-            if self.hidden == Some(self.open.len()) {
-                self.hidden = None;
+            self.prefixes.truncate(open.outer_prefixes);
+            if self.hidden_from == Some(self.open.len()) {
+                self.hidden_from = None;
             }
         }
     }
 
-    /// Gives an empty element the content that EPUB needs.
     fn complete(&mut self) {
         let Some(open) = self
             .open
@@ -372,7 +348,7 @@ impl<'a> Writer<'a, '_> {
             return;
         };
         match open.output.as_deref() {
-            Some("details") => self.begin(""),
+            Some("details") => self.begin(TEXT),
             _ if self.conform.modern => {}
             Some("tr") => self.page.text.push_str("<td></td>"),
             Some("thead" | "tbody") => self.page.text.push_str("<tr><td></td></tr>"),
@@ -384,17 +360,17 @@ impl<'a> Writer<'a, '_> {
     }
 
     fn start(&mut self, name: &'a str, attributes: Attributes<'a>, empty: bool) {
-        // The name of a declaration starts with `!` or `?`.
-        if !name.starts_with(|c: char| c.is_ascii_alphabetic()) || self.open.len() >= MAX_DEPTH {
+        let is_declaration = !name.starts_with(|c: char| c.is_ascii_alphabetic());
+        if is_declaration || self.open.len() >= MAX_DEPTH {
             return;
         }
         let attributes = attributes.get(..MAX_ATTRIBUTES).unwrap_or(attributes);
         let inside = self.open.last().is_some_and(|open| open.foreign);
-        if inside && self.hidden.is_none() {
+        if inside && self.hidden_from.is_none() {
             return self.foreign(Cow::Borrowed(name), attributes, empty, false);
         }
         let name = lowercase(name);
-        if self.hidden.is_some() {
+        if self.hidden_from.is_some() {
             if !empty && !is_void(&name) {
                 self.push(name, None);
             }
@@ -403,7 +379,7 @@ impl<'a> Writer<'a, '_> {
         if name == "svg" || (name == "math" && self.conform.modern) {
             return self.foreign(name, attributes, empty, true);
         }
-        let (targets, limits) = ends(&name);
+        let (targets, limits) = ends_and_limits(&name);
         let ended = self.open.iter().rposition(|open| {
             let source = &*open.source;
             targets.contains(&source) || limits.contains(&source)
@@ -443,7 +419,11 @@ impl<'a> Writer<'a, '_> {
             Rule::Rename(output, _) => output,
             Rule::Unwrap | Rule::Skip => return rule,
         };
-        if is_block(output) && self.parent().is_some_and(|parent| holds_text(parent, name)) {
+        if is_block(output)
+            && self
+                .parent()
+                .is_some_and(|parent| refuses_block(parent, name))
+        {
             return Rule::Rename("span", "display: block");
         }
         rule
@@ -455,8 +435,8 @@ impl<'a> Writer<'a, '_> {
             output,
             foreign: false,
             number: None,
-            prefixes: self.prefixes.len(),
-            tag: self.page.text.len(),
+            outer_prefixes: self.prefixes.len(),
+            tag_start: self.page.text.len(),
             filled: false,
         });
     }
@@ -479,7 +459,7 @@ impl<'a> Writer<'a, '_> {
                     self.frame(attributes);
                 }
                 if !empty {
-                    self.hidden = Some(self.open.len());
+                    self.hidden_from = Some(self.open.len());
                     self.push(name, None);
                 }
                 return;
@@ -491,7 +471,7 @@ impl<'a> Writer<'a, '_> {
                 let alt = find(attributes, "alt").unwrap_or_default();
                 if source.is_none() {
                     if self.open.last().is_some_and(|open| open.source == "figure") {
-                        self.description = Some(alt.to_owned());
+                        self.lost_description = Some(alt.to_owned());
                     } else {
                         self.text(alt);
                     }
@@ -507,7 +487,7 @@ impl<'a> Writer<'a, '_> {
                 }
             }
             "figcaption" => {
-                if let Some(description) = self.description.take() {
+                if let Some(description) = self.lost_description.take() {
                     if find(attributes, "aria-hidden").is_some() {
                         attributes = &[];
                     } else {
@@ -517,8 +497,9 @@ impl<'a> Writer<'a, '_> {
             }
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
                 let level = name.as_bytes().last().map_or(0, |level| level - b'0');
-                self.conform.content.skipped_level |= self.level != 0 && level > self.level + 1;
-                self.level = level;
+                self.conform.content.skipped_level |=
+                    self.last_level != 0 && level > self.last_level + 1;
+                self.last_level = level;
             }
             "audio" => self.conform.content.audio = true,
             "video" => self.conform.content.video = true,
@@ -535,7 +516,10 @@ impl<'a> Writer<'a, '_> {
             && start != 1
         {
             let style = find(attributes, "type").or_else(|| find(attributes, "style"));
-            number = Some((start, style.unwrap_or_default()));
+            number = Some(Numbering {
+                next: start,
+                style: style.unwrap_or_default(),
+            });
             look = "list-style-type: none";
         }
         let tag = self.page.text.len();
@@ -548,15 +532,16 @@ impl<'a> Writer<'a, '_> {
             return;
         }
         if name == "li"
-            && let Some((next, style)) = self.open.last_mut().and_then(|list| list.number.as_mut())
+            && let Some(Numbering { next, style }) =
+                self.open.last_mut().and_then(|list| list.number.as_mut())
         {
-            self.label = list_label(*next, style);
+            self.pending_label = list_label(*next, style);
             *next = next.saturating_add(1);
         }
         self.push(name, output);
         if let Some(open) = self.open.last_mut() {
             open.number = number;
-            open.tag = tag;
+            open.tag_start = tag;
         }
     }
 
@@ -673,7 +658,6 @@ impl<'a> Writer<'a, '_> {
         self.page.text.push('"');
     }
 
-    /// Writes an identifier that the page does not have yet.
     fn identifier(&mut self, value: &str) {
         let id = identifier(value, self.conform.modern);
         if !id.is_empty() && !self.page.ids.contains(&id) {
@@ -682,7 +666,6 @@ impl<'a> Writer<'a, '_> {
         }
     }
 
-    /// Returns the URL of a media file of the package.
     fn resource(&mut self, url: &str) -> Option<String> {
         let file = url.trim_start_matches("../");
         if !self.conform.media.contains(file) {
@@ -786,8 +769,8 @@ impl<'a> Writer<'a, '_> {
                 source: name,
                 foreign: true,
                 number: None,
-                prefixes: outside,
-                tag: self.page.text.len(),
+                outer_prefixes: outside,
+                tag_start: self.page.text.len(),
                 filled: true,
             });
         }
@@ -852,7 +835,6 @@ fn lowercase(name: &str) -> Cow<'_, str> {
     }
 }
 
-/// Tests the name of a `data-` or `aria-` attribute.
 fn is_custom(key: &str) -> bool {
     key.strip_prefix("data-")
         .or_else(|| key.strip_prefix("aria-"))
@@ -870,7 +852,6 @@ pub(super) fn is_xml_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || b"-_.:".contains(&c))
 }
 
-/// Returns the label of a list item, for example `iv. `.
 fn list_label(number: u64, style: &str) -> String {
     let roman = style == "i" || style == "I" || style.contains("roman");
     let alpha = style == "a" || style == "A" || style.contains("alpha");
