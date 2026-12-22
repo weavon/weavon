@@ -84,7 +84,11 @@ pub(crate) fn parse(text: &str, lines: &LineIndex<'_>, limits: Limits) -> Result
         if let Some(root) = root {
             documents.push(RawDocument {
                 root,
-                anchor_name_lengths: std::mem::take(&mut parser.anchor_name_lengths),
+                anchor_name_lengths: parser
+                    .anchor_definitions
+                    .iter()
+                    .map(|anchor| anchor.name.chars().count())
+                    .collect(),
             });
         }
         match next {
@@ -214,13 +218,19 @@ struct FlowState {
     key: bool,
 }
 
+struct AnchorDefinition<'a> {
+    name: &'a str,
+    pos: usize,
+    shadowed: Option<usize>,
+}
+
 struct Parser<'a, 'b> {
     text: &'a str,
     lines: &'b LineIndex<'a>,
     pos: usize,
     max_depth: usize,
-    anchors: HashMap<String, usize>,
-    anchor_name_lengths: Vec<usize>,
+    anchors: HashMap<&'a str, usize>,
+    anchor_definitions: Vec<AnchorDefinition<'a>>,
     /// The properties in front of a node, for its first key when the node is
     /// a block mapping.
     key_props: Option<Props>,
@@ -244,11 +254,31 @@ impl<'a, 'b> Parser<'a, 'b> {
             pos,
             max_depth: limits.max_depth,
             anchors: HashMap::new(),
-            anchor_name_lengths: Vec::new(),
+            anchor_definitions: Vec::new(),
             key_props: None,
             flow: FlowState::default(),
             handles: Handles::new(),
         }
+    }
+
+    fn define_anchor(&mut self, name: &'a str) -> usize {
+        let id = self.anchor_definitions.len();
+        self.anchor_definitions.push(AnchorDefinition {
+            name,
+            pos: self.pos,
+            shadowed: self.anchors.insert(name, id),
+        });
+        id
+    }
+
+    fn rewind(&mut self, start: usize) {
+        while let Some(anchor) = self.anchor_definitions.pop_if(|anchor| anchor.pos > start) {
+            match anchor.shadowed {
+                Some(id) => self.anchors.insert(anchor.name, id),
+                None => self.anchors.remove(anchor.name),
+            };
+        }
+        self.pos = start;
     }
 
     fn rest(&self) -> &'a str {

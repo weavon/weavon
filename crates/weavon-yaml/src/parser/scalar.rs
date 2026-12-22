@@ -58,7 +58,7 @@ impl Parser<'_, '_> {
         if !context.own_line() {
             return Err(self.unexpected_colon());
         }
-        self.pos = start;
+        self.rewind(start);
         Ok(Some(Parsed::Node(self.block_mapping(col, depth)?, start)))
     }
 
