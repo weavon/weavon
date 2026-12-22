@@ -30,13 +30,15 @@ pub(super) fn expand<'w, T: Default>(
     render: &mut dyn FnMut(&mut Writer<'w>, &Cell) -> Result<T>,
 ) -> Result<Vec<Vec<T>>> {
     writer.charge_spans(rows.iter().copied())?;
-    // The number of the first row that is free again in each column.
-    let mut free = vec![0; width];
+    let mut next_free_row = vec![0; width];
     let mut grid = Vec::with_capacity(rows.len());
     for (index, row) in rows.iter().enumerate() {
         let mut cells = Vec::new();
         for cell in &row.cells {
-            while free.get(cells.len()).is_some_and(|&end| end > index) {
+            while next_free_row
+                .get(cells.len())
+                .is_some_and(|&end| end > index)
+            {
                 cells.push(T::default());
             }
             let column = cells.len();
@@ -45,7 +47,8 @@ pub(super) fn expand<'w, T: Default>(
             }
             cells.push(render(writer, cell)?);
             let end = column.saturating_add(span(cell.col_span)).min(width);
-            free.get_mut(column..end)
+            next_free_row
+                .get_mut(column..end)
                 .unwrap_or_default()
                 .fill(index.saturating_add(span(cell.row_span)));
             cells.resize_with(end, T::default);

@@ -12,7 +12,6 @@ impl<'a> Evaluator<'a, '_> {
         }
         let mut out = Flow::new();
         let mut index = 0;
-        // The last expression gave content that ends with a line break.
         let mut line_end = false;
         while let Some(mark) = marks.get(index) {
             self.step(0, depth)?;
