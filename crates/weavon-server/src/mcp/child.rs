@@ -1,8 +1,9 @@
 use std::io;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use weavon::PinnedRoot;
 use weavon::ast::json::{JsonKind, JsonValue, JsonWriter};
 use weavon::memory::LimitOptions;
 
@@ -71,7 +72,7 @@ impl McpServer {
         let time_left = deadline.map_or(self.config.timeout, |deadline| {
             deadline.saturating_duration_since(Instant::now())
         });
-        let settings = ChildJob::settings(&self.config, self.root.as_deref());
+        let settings = ChildJob::settings(self);
         let head = ChildJob::job_head(time_left, version, &params);
         let kill_at = deadline.and_then(|deadline| deadline.checked_add(KILL_GRACE));
         let job = [head.as_slice(), params.as_bytes()];
@@ -112,25 +113,39 @@ const RESULT_HEAD: usize = 2 * size_of::<u64>();
 impl ChildJob {
     pub(crate) fn new(settings: &[u8], scan: super::InjectionScan) -> io::Result<Self> {
         let mut settings = Decoder(settings);
-        let has_root = settings.flag()?;
-        let root = settings.str()?;
+        let root = if flag(&mut settings)? {
+            let path = PathBuf::from(settings.str()?);
+            let identity = [settings.u64()?, settings.u64()?];
+            Some(pinned_root(path, identity)?)
+        } else {
+            None
+        };
         let config = McpConfig {
-            root: has_root.then(|| root.into()),
-            allow_write: settings.flag()?,
-            allow_network: settings.flag()?,
+            root: root.as_ref().map(|root| root.path().to_path_buf()),
+            allow_write: flag(&mut settings)?,
+            allow_network: flag(&mut settings)?,
             token: None,
             timeout: Duration::from_millis(settings.u64()?),
             max_input: settings.u64()?,
             max_memory: None,
             isolation: Isolation::InProcess,
         };
-        McpServer::with_scan(config, scan).map(Self)
+        if !settings.0.is_empty() {
+            return Err(io::Error::other("the settings have too many bytes"));
+        }
+        Ok(Self(McpServer::with_root(config, root, scan)))
     }
 
-    fn settings(config: &McpConfig, root: Option<&str>) -> Vec<u8> {
+    fn settings(server: &McpServer) -> Vec<u8> {
+        let config = &server.config;
         let mut settings = Encoder::default();
-        settings.flag(root.is_some());
-        settings.str(root.unwrap_or_default());
+        settings.flag(server.pinned_root.is_some());
+        if let Some(root) = &server.pinned_root {
+            settings.str(&root.path().to_string_lossy());
+            for number in root.identity() {
+                settings.u64(number);
+            }
+        }
         settings.flag(config.allow_write);
         settings.flag(config.allow_network);
         settings.u64(u64::try_from(config.timeout.as_millis()).unwrap_or(u64::MAX));
@@ -160,6 +175,25 @@ impl ChildJob {
             .map(Ok)
             .map_err(|_| io::Error::other("a reply that is not UTF-8"))
     }
+}
+
+fn flag(settings: &mut Decoder<'_>) -> io::Result<bool> {
+    match settings.u64()? {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(io::Error::other("a flag of the settings is not 0 or 1")),
+    }
+}
+
+fn pinned_root(path: PathBuf, identity: [u64; 2]) -> io::Result<PinnedRoot> {
+    let has_parent_part = path.components().any(|part| part == Component::ParentDir);
+    if !path.is_absolute() || has_parent_part {
+        return Err(io::Error::other("the root is not a canonical path"));
+    }
+    if cfg!(unix) && identity[1] == 0 {
+        return Err(io::Error::other("the root has no identity"));
+    }
+    Ok(PinnedRoot::from_parts(path, identity))
 }
 
 impl crate::worker::Job for ChildJob {
@@ -205,11 +239,9 @@ mod tests {
             max_input: 64 << 10,
             ..McpConfig::default()
         };
-        let mut job = ChildJob::new(
-            &ChildJob::settings(&config, None),
-            crate::mcp::scan_injection,
-        )
-        .unwrap();
+        let server = McpServer::new(config).unwrap();
+        let mut job =
+            ChildJob::new(&ChildJob::settings(&server), crate::mcp::scan_injection).unwrap();
         let input = "[a](#x)\n\n".repeat(7000);
         let params = serde_json::json!({"name": "lint", "arguments": {"input": input}}).to_string();
         let head = ChildJob::job_head(Duration::from_secs(30), ProtocolVersion::LATEST, &params);
@@ -219,6 +251,85 @@ mod tests {
             result,
             Err((INTERNAL_ERROR, "the response is too large".to_owned()))
         );
+    }
+
+    #[test]
+    fn a_child_refuses_settings_that_its_server_does_not_write() {
+        let dir = crate::mcp::temp_root("child-settings");
+        let root = PinnedRoot::new(&dir).unwrap();
+        let path = root.path().to_string_lossy().into_owned();
+        let settings = |flags: [u64; 3], path: &str, id: [u64; 2], end: &[u8]| {
+            let mut settings = Encoder::default();
+            settings.u64(flags[0]);
+            settings.str(path);
+            for number in [id[0], id[1], flags[1], flags[2], 1000, 1000] {
+                settings.u64(number);
+            }
+            settings.0.extend(end);
+            settings.0
+        };
+        let id = root.identity();
+        let new = |settings: &[u8]| ChildJob::new(settings, crate::mcp::scan_injection).is_ok();
+        assert!(new(&settings([1, 0, 1], &path, id, b"")));
+        let sandbox: Vec<u8> = [0u64, 1, 1, 1000, 1000]
+            .iter()
+            .flat_map(|n| n.to_le_bytes())
+            .collect();
+        assert!(new(&sandbox));
+        let relative = path.trim_start_matches(std::path::is_separator);
+        let parent = format!("{path}/..");
+        let mut refused = vec![
+            ("root flag", settings([2, 0, 1], &path, id, b"")),
+            ("write flag", settings([1, 2, 1], &path, id, b"")),
+            ("network flag", settings([1, 0, 255], &path, id, b"")),
+            ("last byte", settings([1, 0, 1], &path, id, b"\0")),
+            ("parent part", settings([1, 0, 1], &parent, id, b"")),
+        ];
+        if cfg!(unix) {
+            refused.push(("path", settings([1, 0, 1], relative, id, b"")));
+            refused.push(("identity", settings([1, 0, 1], &path, [0; 2], b"")));
+        }
+        for (part, settings) in refused {
+            assert!(!new(&settings), "{part}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_child_reads_no_file_in_a_folder_that_replaced_the_root_of_the_server() {
+        let dir = crate::mcp::temp_root("child-root");
+        for (folder, text) in [("above", "Inside."), ("other", "Outside.")] {
+            std::fs::create_dir_all(dir.join(folder).join("root")).unwrap();
+            std::fs::write(dir.join(folder).join("root/a.md"), text).unwrap();
+        }
+        let above = dir.join("above");
+        let server = McpServer::new(McpConfig {
+            root: Some(above.join("root")),
+            ..McpConfig::default()
+        })
+        .unwrap();
+        let read = || {
+            let settings = ChildJob::settings(&server);
+            let mut job = ChildJob::new(&settings, crate::mcp::scan_injection).unwrap();
+            let params = r#"{"name":"read","arguments":{"path":"a.md"}}"#;
+            let head = ChildJob::job_head(Duration::from_secs(30), ProtocolVersion::LATEST, params);
+            let reply = job.run(&[head, params.into()].concat());
+            ChildJob::reply([reply.payload, reply.body].concat())
+                .unwrap()
+                .unwrap()
+        };
+        assert!(read().contains("Inside."));
+        std::fs::rename(&above, dir.join("kept")).unwrap();
+        std::os::unix::fs::symlink("other", &above).unwrap();
+        let through_link = read();
+        std::fs::remove_file(&above).unwrap();
+        std::fs::rename(dir.join("other"), &above).unwrap();
+        for text in [through_link, read()] {
+            assert!(!text.contains("Outside."), "{text}");
+            assert!(text.contains("E_IO"), "{text}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[cfg(unix)]

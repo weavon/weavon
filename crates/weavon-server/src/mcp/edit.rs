@@ -1,6 +1,8 @@
+use std::ffi::{OsStr, OsString};
 use std::fs::Permissions;
 use std::io::{self, Write as _};
 use std::path::{Component, Path, PathBuf};
+use std::rc::Rc;
 use weavon_ast::SortCold as _;
 use weavon_ast::slicing::SliceExt as _;
 
@@ -8,12 +10,10 @@ use weavon_ast::slicing::SliceExt as _;
 use nix::errno::Errno;
 use weavon::Context;
 use weavon_core::revision::Sha256Digest;
-use weavon_core::{PathKind, read_regular_nofollow_file};
+use weavon_core::{OpenFolder, PathKind, PinnedRoot};
 
 use super::document::{ITEMS_PER_DEADLINE_CHECK, comma_member, is_docx, parse_bytes};
 use super::handlers::{input_format, io_error, leaves_root, outside_root};
-#[cfg(unix)]
-use super::lock::open_folder;
 use super::lock::{Busy, FolderLock, retry};
 use super::tools::{Out, ToolError};
 use super::{Args, McpServer, is_binary_format, too_large};
@@ -38,7 +38,8 @@ enum Destination {
 }
 
 struct Target {
-    path: PathBuf,
+    folder: Rc<OpenFolder>,
+    name: OsString,
     shown: String,
     permissions: Permissions,
 }
@@ -48,11 +49,11 @@ impl McpServer {
         let path = a.need("path")?;
         let (old, new) = (a.need("old")?, a.need("new")?);
         let dry_run = a.flag("dry_run");
-        if self.root.is_none() {
+        let Some(root) = &self.pinned_root else {
             return Err(ToolError::option(
                 "edit is off in sandbox mode; start weavon mcp with --root",
             ));
-        }
+        };
         if !dry_run && !self.config.allow_write {
             return Err(ToolError::option(
                 "edit needs --allow-write; `dry_run` writes nothing and needs no --allow-write",
@@ -88,7 +89,7 @@ impl McpServer {
         {
             return Err(stale(path, &expected, &current));
         }
-        let target = self.target(path, &destination, cx)?;
+        let target = self.target(root, path, &destination, cx)?;
         let Edited {
             bytes: edited,
             changes_json,
@@ -99,7 +100,7 @@ impl McpServer {
             _ => None,
         };
         if !dry_run {
-            self.publish(path, &destination, &target, &bytes, &edited, cx)?;
+            publish(root, path, &destination, &target, &bytes, &edited, cx)?;
         }
         let output = match &destination {
             Destination::NewFile(output) => output.as_str(),
@@ -115,6 +116,7 @@ impl McpServer {
 
     fn target(
         &self,
+        root: &PinnedRoot,
         path: &str,
         destination: &Destination,
         cx: &mut Context,
@@ -148,12 +150,11 @@ impl McpServer {
             Err(error) => Err(error.kind()),
         }
         .map_err(|kind| write_error(shown, kind))?;
-        let target = Path::new(folder.as_str()).join(name);
+        let folder = root
+            .open_folder(Path::new(folder.as_str()))
+            .map_err(|error| write_error(shown, error.kind()))?;
         let permissions = retry(cx, |cx, busy| {
-            match (
-                destination,
-                cx.host().path_kind(&target.to_string_lossy(), false),
-            ) {
+            match (destination, folder.kind(name.as_ref())) {
                 (Destination::NewFile(_), Ok(PathKind::Missing))
                 | (Destination::Source { .. }, Ok(PathKind::File)) => {}
                 (Destination::NewFile(_), Ok(_)) => return Err(exists(shown)),
@@ -164,16 +165,15 @@ impl McpServer {
                     )));
                 }
                 (_, Err(error)) => {
-                    busy.note_host(&error, &target.to_string_lossy(), cx);
+                    busy.note(&error);
                     return Err(write_error(shown, error.kind()));
                 }
             }
-            std::fs::metadata(self.full_path(path)?)
-                .map(|source| source.permissions())
-                .map_err(|error| {
-                    busy.note(&error);
-                    io_error(path, error.kind(), cx.limits.max_input_size)
-                })
+            let source = self.full_path(path)?;
+            file_permissions(root, &source, cx).map_err(|error| {
+                busy.note(&error);
+                io_error(path, error.kind(), cx.limits.max_input_size)
+            })
         })?;
         #[cfg(unix)]
         let read_only = std::os::unix::fs::PermissionsExt::mode(&permissions) & 0o200 == 0;
@@ -183,67 +183,81 @@ impl McpServer {
             return Err(write_error(path, io::ErrorKind::PermissionDenied));
         }
         Ok(Target {
-            path: target,
+            folder: Rc::new(folder),
+            name: name.into(),
             shown: shown.to_owned(),
             permissions: writable(permissions),
         })
     }
+}
 
-    fn publish(
-        &self,
-        path: &str,
-        destination: &Destination,
-        target: &Target,
-        source: &[u8],
-        bytes: &[u8],
-        cx: &mut Context,
-    ) -> Result<(), ToolError> {
-        let temporary = stage(cx, target, bytes)?;
-        let published = match destination {
-            Destination::NewFile(_) => link_or_create(
-                cx,
-                &temporary,
+fn file_permissions(root: &PinnedRoot, path: &str, cx: &mut Context) -> io::Result<Permissions> {
+    let path = cx.host().canonical_path(path)?;
+    let path = Path::new(path.as_str());
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(io::ErrorKind::IsADirectory.into());
+    };
+    let file = root.open_folder(folder)?.open_file(name)?;
+    Ok(file.metadata()?.permissions())
+}
+
+fn publish(
+    root: &PinnedRoot,
+    path: &str,
+    destination: &Destination,
+    target: &Target,
+    source: &[u8],
+    bytes: &[u8],
+    cx: &mut Context,
+) -> Result<(), ToolError> {
+    let temporary = stage(root, cx, target, bytes)?;
+    let published = match destination {
+        Destination::NewFile(_) => link_or_create(
+            root,
+            &temporary,
+            target,
+            bytes,
+            OpenFolder::hard_link,
+            || Err(exists(&target.shown)),
+        ),
+        Destination::Source { expected } => {
+            let undo = Target {
+                folder: Rc::clone(&target.folder),
+                name: undo_path(target.name.as_ref(), expected).into(),
+                shown: undo_name(path, expected),
+                permissions: target.permissions.clone(),
+            };
+            replace_if_unchanged(
+                root,
+                expected,
                 target,
-                bytes,
-                |from, to| std::fs::hard_link(from, to),
-                |_| Err(exists(&target.shown)),
-            ),
-            Destination::Source { expected } => {
-                let undo = Target {
-                    path: undo_path(&target.path, expected),
-                    shown: undo_name(path, expected),
-                    permissions: target.permissions.clone(),
-                };
-                replace_if_unchanged(
-                    expected,
-                    target,
-                    cx,
-                    |cx| save_undo(cx, &undo, source),
-                    |to| std::fs::rename(&temporary, to),
-                    sync_folder,
-                )
-            }
-        };
-        if published.is_err() {
-            let _ = std::fs::remove_file(&temporary);
+                cx,
+                |cx| save_undo(root, cx, &undo, source),
+                || target.folder.rename(&temporary, &target.name),
+                sync_folder,
+            )
         }
-        published
+    };
+    if published.is_err() {
+        let _ = target.folder.remove_file(&temporary);
     }
+    published
 }
 
 fn replace_if_unchanged(
+    root: &PinnedRoot,
     expected: &Sha256Digest,
     target: &Target,
     cx: &mut Context,
     save_undo: impl FnOnce(&mut Context) -> Result<(), ToolError>,
-    rename_to: impl Fn(&Path) -> io::Result<()>,
-    sync_folder: impl Fn(&Path) -> io::Result<()>,
+    rename: impl Fn() -> io::Result<()>,
+    sync_folder: impl Fn(&OpenFolder) -> io::Result<()>,
 ) -> Result<(), ToolError> {
     let shown = target.shown.as_str();
-    let folder = target.path.parent().unwrap_or(Path::new("."));
+    let folder = target.folder.as_ref();
     let _lock = FolderLock::take(folder, shown, cx)?;
     let check_source = |cx: &mut Context, busy: &mut Busy| {
-        let current = Sha256Digest::of(&read_target(target, cx, busy)?);
+        let current = Sha256Digest::of(&read_target(root, target, cx, busy)?);
         if current == *expected {
             Ok(())
         } else {
@@ -255,7 +269,7 @@ fn replace_if_unchanged(
     sync_folder(folder).map_err(|error| write_error(shown, error.kind()))?;
     retry(cx, |cx, busy| {
         check_source(cx, busy)?;
-        rename_to(&target.path).map_err(|error| {
+        rename().map_err(|error| {
             busy.note(&error);
             write_error(shown, error.kind())
         })
@@ -374,17 +388,21 @@ fn undo_path(path: &Path, hash: &Sha256Digest) -> PathBuf {
 }
 
 /// Saves `source` as the undo copy.
-fn save_undo(cx: &mut Context, undo: &Target, source: &[u8]) -> Result<(), ToolError> {
-    let temporary = stage(cx, undo, source)?;
+fn save_undo(
+    root: &PinnedRoot,
+    cx: &mut Context,
+    undo: &Target,
+    source: &[u8],
+) -> Result<(), ToolError> {
+    let temporary = stage(root, cx, undo, source)?;
     link_or_create(
-        cx,
+        root,
         &temporary,
         undo,
         source,
-        |from, to| std::fs::hard_link(from, to),
-        |cx| {
-            let regular =
-                std::fs::symlink_metadata(&undo.path).is_ok_and(|meta| meta.file_type().is_file());
+        OpenFolder::hard_link,
+        || {
+            let regular = matches!(undo.folder.kind(&undo.name), Ok(PathKind::File));
             if !regular {
                 return Err(ToolError::new(
                     "E_IO",
@@ -394,7 +412,7 @@ fn save_undo(cx: &mut Context, undo: &Target, source: &[u8]) -> Result<(), ToolE
                     ),
                 ));
             }
-            read_back(cx, &undo.path, source, &undo.shown).map_err(|_| {
+            read_back(undo, &undo.name, source).map_err(|_| {
                 ToolError::new(
                     "E_IO",
                     weavon_data::concat2(
@@ -409,19 +427,26 @@ fn save_undo(cx: &mut Context, undo: &Target, source: &[u8]) -> Result<(), ToolE
 
 /// Writes `bytes` to a new temporary file next to `target` and checks that
 /// the file reads back the same.
-fn stage(cx: &mut Context, target: &Target, bytes: &[u8]) -> Result<PathBuf, ToolError> {
-    let shown = target.shown.as_str();
+fn stage(
+    root: &PinnedRoot,
+    cx: &mut Context,
+    target: &Target,
+    bytes: &[u8],
+) -> Result<OsString, ToolError> {
     let random = cx.host().random_bytes(8);
     let random = random.iter().fold(0, |n, &byte| n << 8 | u64::from(byte));
     let mut name = String::from(".wv.");
     weavon_data::push_hex(&mut name, random, 16, false);
     name.push_str(".tmp");
-    let temporary = target.path.with_file_name(name);
-    create(&temporary, bytes, &target.permissions)
-        .map_err(|error| write_error(shown, error.kind()))?;
-    read_back(cx, &temporary, bytes, shown).inspect_err(|_| {
-        let _ = std::fs::remove_file(&temporary);
-    })?;
+    let temporary = OsString::from(name);
+    let refused = |error: io::Error| write_error(&target.shown, error.kind());
+    root.check_place(&target.folder).map_err(refused)?;
+    create(target, &temporary, bytes).map_err(refused)?;
+    read_back(target, &temporary, bytes)
+        .and_then(|()| root.check_place(&target.folder).map_err(refused))
+        .inspect_err(|_| {
+            let _ = target.folder.remove_file(&temporary);
+        })?;
     Ok(temporary)
 }
 
@@ -437,35 +462,30 @@ fn fits(size: usize, cx: &Context) -> bool {
 /// Makes the new file `target` a hard link to `temporary`, then removes
 /// `temporary`. When `target` exists, `existing` gives the result. Only a
 /// file system with no hard links gets a new file in place of the link.
-/// Before that write, the host check refuses a place outside the root, also
-/// after a folder changes to a symbolic link.
 fn link_or_create(
-    cx: &mut Context,
-    temporary: &Path,
+    root: &PinnedRoot,
+    temporary: &OsStr,
     target: &Target,
     bytes: &[u8],
-    hard_link: fn(&Path, &Path) -> io::Result<()>,
-    existing: impl Fn(&mut Context) -> Result<(), ToolError>,
+    hard_link: fn(&OpenFolder, &OsStr, &OsStr) -> io::Result<()>,
+    existing: impl Fn() -> Result<(), ToolError>,
 ) -> Result<(), ToolError> {
-    let shown = target.shown.as_str();
-    let linked = hard_link(temporary, &target.path);
-    let _ = std::fs::remove_file(temporary);
+    let (folder, name) = (&target.folder, target.name.as_os_str());
+    let refused = |error: io::Error| write_error(&target.shown, error.kind());
+    let linked = hard_link(folder, temporary, name);
+    let _ = folder.remove_file(temporary);
     match linked {
         Err(error) if no_hard_links(&error) => {}
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return existing(cx),
-        linked => return linked.map_err(|error| write_error(shown, error.kind())),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return existing(),
+        linked => return linked.map_err(refused),
     }
-    match cx.host().path_kind(&target.path.to_string_lossy(), false) {
-        Ok(PathKind::Missing) => {}
-        Ok(_) => return existing(cx),
-        Err(error) => return Err(write_error(shown, error.kind())),
+    root.check_place(folder).map_err(refused)?;
+    match create(target, name, bytes) {
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return existing(),
+        created => created.map_err(refused)?,
     }
-    match create(&target.path, bytes, &target.permissions) {
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return existing(cx),
-        created => created.map_err(|error| write_error(shown, error.kind()))?,
-    }
-    read_back(cx, &target.path, bytes, shown).inspect_err(|_| {
-        let _ = std::fs::remove_file(&target.path);
+    read_back(target, name, bytes).inspect_err(|_| {
+        let _ = folder.remove_file(name);
     })
 }
 
@@ -484,26 +504,28 @@ fn no_hard_links(error: &io::Error) -> bool {
     )
 }
 
-fn read_target(target: &Target, cx: &mut Context, busy: &mut Busy) -> Result<Vec<u8>, ToolError> {
+fn read_target(
+    root: &PinnedRoot,
+    target: &Target,
+    cx: &mut Context,
+    busy: &mut Busy,
+) -> Result<Vec<u8>, ToolError> {
     let limit = cx.limits.max_input_size;
-    let refused = |error: io::Error| io_error(&target.shown, error.kind(), limit);
-    let path = target.path.to_string_lossy();
-    if let Err(error) = cx.host().path_kind(&path, false) {
-        busy.note_host(&error, &path, cx);
-        return Err(refused(error));
-    }
     let max_input = usize::try_from(limit).unwrap_or(usize::MAX);
-    read_regular_nofollow_file(&target.path, Some(max_input)).map_err(|error| {
-        busy.note(&error);
-        refused(error)
-    })
+    root.check_place(&target.folder)
+        .and_then(|()| target.folder.read_file(&target.name, max_input))
+        .map_err(|error| {
+            busy.note(&error);
+            io_error(&target.shown, error.kind(), limit)
+        })
 }
 
 /// A folder with no read permission does not open, and a file system can
 /// refuse to sync a folder. The edit continues with no sync in these cases.
 #[cfg(unix)]
-fn sync_folder(folder: &Path) -> io::Result<()> {
-    open_folder(folder)
+fn sync_folder(folder: &OpenFolder) -> io::Result<()> {
+    folder
+        .open_to_list()
         .and_then(|folder| folder.sync_all())
         .or_else(|error| {
             let cannot_sync = error.raw_os_error().is_some_and(|code| {
@@ -520,15 +542,14 @@ fn sync_folder(folder: &Path) -> io::Result<()> {
 }
 
 #[cfg(not(unix))]
-fn sync_folder(_: &Path) -> io::Result<()> {
+fn sync_folder(_: &OpenFolder) -> io::Result<()> {
     Ok(())
 }
 
-fn read_back(cx: &mut Context, file: &Path, bytes: &[u8], shown: &str) -> Result<(), ToolError> {
-    match cx
-        .host()
-        .read_file_limited(&file.to_string_lossy(), bytes.len().saturating_add(1))
-    {
+fn read_back(target: &Target, name: &OsStr, bytes: &[u8]) -> Result<(), ToolError> {
+    let shown = target.shown.as_str();
+    let max_bytes = bytes.len().saturating_add(1);
+    match target.folder.read_file(name, max_bytes) {
         Ok(written) if written == bytes => Ok(()),
         Ok(_) => Err(ToolError::new(
             "E_IO",
@@ -538,20 +559,16 @@ fn read_back(cx: &mut Context, file: &Path, bytes: &[u8], shown: &str) -> Result
     }
 }
 
-fn create(path: &Path, bytes: &[u8], permissions: &Permissions) -> io::Result<()> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(path)?;
+fn create(target: &Target, name: &OsStr, bytes: &[u8]) -> io::Result<()> {
+    let mut file = target.folder.create_file(name, 0o600)?;
     let written = file.write_all(bytes).and_then(|()| {
         // A file system without Unix permissions can refuse the change.
-        let _ = file.set_permissions(permissions.clone());
+        let _ = file.set_permissions(target.permissions.clone());
         file.sync_all()
     });
     if written.is_err() {
         drop(file);
-        let _ = std::fs::remove_file(path);
+        let _ = target.folder.remove_file(name);
     }
     written
 }
@@ -769,6 +786,17 @@ mod tests {
             diagnostic["code"].as_str().unwrap(),
             diagnostic["message"].as_str().unwrap(),
         )
+    }
+
+    fn target(server: &McpServer, file: &Path, shown: &str) -> Target {
+        let folder = std::fs::canonicalize(file.parent().unwrap()).unwrap();
+        let folder = server.pinned_root.as_ref().unwrap().open_folder(&folder);
+        Target {
+            folder: Rc::new(folder.unwrap()),
+            name: file.file_name().unwrap().to_owned(),
+            shown: shown.to_owned(),
+            permissions: std::fs::metadata(file).unwrap().permissions(),
+        }
     }
 
     const TEXT: &str = "# Terms\n\nPay in 30 days.\n";
@@ -1185,18 +1213,15 @@ mod tests {
             std::fs::write(&file, TEXT).unwrap();
             std::fs::write(&staged, "new").unwrap();
             std::fs::write(root.join("busy"), "").unwrap();
-            let target = Target {
-                path: file.clone(),
-                shown: "a.md".to_owned(),
-                permissions: std::fs::metadata(&file).unwrap().permissions(),
-            };
+            let target = target(&server, &file, "a.md");
             let expected = Sha256Digest::of(TEXT.as_bytes());
             let replaced = replace_if_unchanged(
+                server.pinned_root.as_ref().unwrap(),
                 &expected,
                 &target,
                 &mut cx,
                 |_| Ok(()),
-                |to| rename(&staged, to),
+                || rename(&staged, &file),
                 sync_folder,
             );
             match refusal {
@@ -1220,12 +1245,9 @@ mod tests {
         std::fs::write(&staged, "new").unwrap();
         let server = writer(root);
         let mut cx = server.context(None, crate::mcp::tools::find("edit").unwrap());
-        let target = Target {
-            permissions: std::fs::metadata(&path).unwrap().permissions(),
-            path,
-            shown: shown.to_owned(),
-        };
+        let target = target(&server, &path, shown);
         let replaced = replace_if_unchanged(
+            server.pinned_root.as_ref().unwrap(),
             &Sha256Digest::of(TEXT.as_bytes()),
             &target,
             &mut cx,
@@ -1233,7 +1255,7 @@ mod tests {
                 change();
                 Ok(())
             },
-            |to| std::fs::rename(&staged, to),
+            || std::fs::rename(&staged, &path),
             sync_folder,
         );
         format!("{replaced:?}")
@@ -1329,8 +1351,14 @@ mod tests {
         nix::unistd::mkfifo(&path("pipe"), Mode::S_IRUSR | Mode::S_IWUSR).unwrap();
         std::os::unix::fs::symlink("folder", path("folder-link")).unwrap();
         std::os::unix::fs::symlink("pipe", path("pipe-link")).unwrap();
-        let sync: Open = |folder| sync_folder(folder).is_ok();
-        let lock: Open = |folder| FolderLock::take(folder, "a.md", &mut Context::pure()).is_ok();
+        fn open(folder: &Path) -> io::Result<OpenFolder> {
+            PinnedRoot::new(folder.parent().unwrap())?.open_folder(folder)
+        }
+        let sync: Open = |folder| open(folder).is_ok_and(|folder| sync_folder(&folder).is_ok());
+        let lock: Open = |folder| {
+            open(folder)
+                .is_ok_and(|folder| FolderLock::take(&folder, "a.md", &mut Context::pure()).is_ok())
+        };
         for (function, open) in [("sync", sync), ("lock", lock)] {
             let opened = ["folder", "folder-link", "pipe", "pipe-link"].map(|name| {
                 let (sender, receiver) = std::sync::mpsc::channel();
@@ -1365,23 +1393,26 @@ mod tests {
         ] {
             std::fs::write(&file, TEXT).unwrap();
             std::fs::write(&staged, "new").unwrap();
-            let target = |path: PathBuf| Target {
-                shown: path.file_name().unwrap().to_string_lossy().into_owned(),
-                permissions: std::fs::metadata(&file).unwrap().permissions(),
-                path,
+            let undo_copy = undo_path(&file, &expected);
+            let undo = Target {
+                name: undo_copy.file_name().unwrap().to_owned(),
+                ..target(&server, &file, "undo")
             };
-            let undo = target(undo_path(&file, &expected));
-            let _ = std::fs::remove_file(&undo.path);
+            let _ = std::fs::remove_file(&undo_copy);
             let synced = std::cell::RefCell::new(Vec::new());
             let replaced = replace_if_unchanged(
+                server.pinned_root.as_ref().unwrap(),
                 &expected,
-                &target(file.clone()),
+                &target(&server, &file, "a.md"),
                 &mut cx,
-                |cx| save_undo(cx, &undo, TEXT.as_bytes()),
-                |to| std::fs::rename(&staged, to),
+                |cx| {
+                    let root = server.pinned_root.as_ref().unwrap();
+                    save_undo(root, cx, &undo, TEXT.as_bytes())
+                },
+                || std::fs::rename(&staged, &file),
                 |folder| {
                     let mut synced = synced.borrow_mut();
-                    synced.push((text(&undo.path), text(&file)));
+                    synced.push((text(&undo_copy), text(&file)));
                     if failed_sync == Some(synced.len()) {
                         return Err(io::Error::other("the sync failed"));
                     }
@@ -1394,7 +1425,7 @@ mod tests {
             }
             assert_eq!(synced.into_inner(), states);
             assert_eq!(text(&file), states.last().unwrap().1);
-            assert_eq!(text(&undo.path), TEXT);
+            assert_eq!(text(&undo_copy), TEXT);
         }
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -1843,31 +1874,33 @@ mod tests {
     #[test]
     fn only_a_file_system_with_no_hard_links_gets_a_new_file() {
         use std::os::unix::fs::PermissionsExt;
-        type HardLink = fn(&Path, &Path) -> io::Result<()>;
+        type HardLink = fn(&OpenFolder, &OsStr, &OsStr) -> io::Result<()>;
         let dir = temp_root("edit-no-links");
         std::fs::create_dir_all(dir.join("root/sub")).unwrap();
         std::fs::create_dir_all(dir.join("outside")).unwrap();
         let folder = std::fs::canonicalize(dir.join("root/sub")).unwrap();
         let server = writer(&dir.join("root"));
-        let mut cx = server.context(None, crate::mcp::tools::find("edit").unwrap());
-        let mut make = |name: &str, hard_link: HardLink| {
+        let pinned = server.pinned_root.as_ref().unwrap();
+        let make = |name: &str, hard_link: HardLink| {
             let staged = folder.join(".staged");
             std::fs::write(&staged, b"new").unwrap();
             let target = Target {
-                path: folder.join(name),
+                folder: Rc::new(pinned.open_folder(&folder).unwrap()),
+                name: name.into(),
                 shown: name.to_owned(),
                 permissions: Permissions::from_mode(0o640),
             };
-            link_or_create(&mut cx, &staged, &target, b"new", hard_link, |_| {
+            let staged = OsStr::new(".staged");
+            link_or_create(pinned, staged, &target, b"new", hard_link, || {
                 Err(exists(name))
             })
             .is_ok()
         };
         let no_links: [HardLink; 4] = [
-            |_, _| Err(io::Error::from_raw_os_error(Errno::EPERM as i32)),
-            |_, _| Err(io::Error::from_raw_os_error(Errno::ENOTSUP as i32)),
-            |_, _| Err(io::Error::from_raw_os_error(Errno::EOPNOTSUPP as i32)),
-            |_, _| Err(io::ErrorKind::Unsupported.into()),
+            |_, _, _| Err(io::Error::from_raw_os_error(Errno::EPERM as i32)),
+            |_, _, _| Err(io::Error::from_raw_os_error(Errno::ENOTSUP as i32)),
+            |_, _, _| Err(io::Error::from_raw_os_error(Errno::EOPNOTSUPP as i32)),
+            |_, _, _| Err(io::ErrorKind::Unsupported.into()),
         ];
         for (number, hard_link) in no_links.into_iter().enumerate() {
             let name = format!("new-{number}.md");
@@ -1880,12 +1913,12 @@ mod tests {
             assert_eq!(mode & 0o7777, 0o640, "{name}");
         }
         let failures: [HardLink; 6] = [
-            |_, _| Err(io::ErrorKind::NotFound.into()),
-            |_, _| Err(io::Error::from_raw_os_error(Errno::EACCES as i32)),
-            |_, _| Err(io::Error::from_raw_os_error(Errno::EXDEV as i32)),
-            |_, _| Err(io::Error::from_raw_os_error(Errno::EROFS as i32)),
-            |_, _| Err(io::Error::from_raw_os_error(Errno::ENOSPC as i32)),
-            |_, _| Err(io::Error::other("the link failed")),
+            |_, _, _| Err(io::ErrorKind::NotFound.into()),
+            |_, _, _| Err(io::Error::from_raw_os_error(Errno::EACCES as i32)),
+            |_, _, _| Err(io::Error::from_raw_os_error(Errno::EXDEV as i32)),
+            |_, _, _| Err(io::Error::from_raw_os_error(Errno::EROFS as i32)),
+            |_, _, _| Err(io::Error::from_raw_os_error(Errno::ENOSPC as i32)),
+            |_, _, _| Err(io::Error::other("the link failed")),
         ];
         for (number, hard_link) in failures.into_iter().enumerate() {
             assert!(!make("failed.md", hard_link), "{number}");
@@ -1896,8 +1929,8 @@ mod tests {
             assert!(!make(name, no_links[0]), "{name}");
         }
         assert_eq!(std::fs::read(folder.join("new-0.md")).unwrap(), b"new");
-        let swap_the_folder: HardLink = |_, path| {
-            let folder = path.parent().unwrap();
+        let swap_the_folder: HardLink = |folder, _, _| {
+            let folder = folder.path();
             std::fs::rename(folder, folder.with_file_name("moved"))?;
             let outside = folder.parent().unwrap().with_file_name("outside");
             std::os::unix::fs::symlink(outside, folder)?;
