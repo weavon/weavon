@@ -625,6 +625,8 @@ def main(argv: list[str] | None = None) -> int:
             print(table(results))
             if not args.only:
                 problems += count_problems(results, commands, bench.input_formats)
+            if not commands:
+                problems.append(f"no command contains {args.only}")
             bad = [result for result in results if result.verdict != "pass"]
             if bad:
                 problems.append(f"checks: {len(results)}, failures: {len(bad)}")
