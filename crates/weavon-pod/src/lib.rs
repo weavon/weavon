@@ -46,7 +46,9 @@ fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Re
     let mut names = Vec::new();
     let mut trace = context.span_recorder().map(Trace::new);
     for source in &sources.0 {
-        let size = source.text.len() as u64 + u64::from(!source.text.ends_with('\n')) + 1;
+        // The same line ends as in `Sources::concat`.
+        let open = !source.text.is_empty() && !source.text.ends_with('\n');
+        let size = source.text.len() as u64 + u64::from(open) + 1;
         remaining = remaining.checked_sub(size).ok_or_else(|| {
             Error::App(weavon_core::shared::text_from(
                 "the POD document exceeds the input size limit",
@@ -62,7 +64,7 @@ fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Re
                 input.push(ch);
             }
         }
-        if !input.ends_with('\n') {
+        if open {
             input.push('\n');
         }
         input.push('\n');
@@ -74,7 +76,7 @@ fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Re
         pos: 0,
         active: false,
         frames: vec![Frame::new(Region::Document, 0)],
-        limit: context.limits.max_nesting_depth,
+        context,
         extensions: options.extensions,
         heading_ids: context.compat_mode().is_native().then(IdentifierSet::new),
         trace,
@@ -82,6 +84,7 @@ fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Re
     let (mut blocks, trace) = parser.parse()?;
     resolve_section_links(&mut blocks, context.compat_mode().is_native());
     context.store_spans(trace.map(|trace| trace.recorder), &blocks);
+    context.check_deadline()?;
     Ok(Pandoc {
         blocks,
         ..Pandoc::default()
@@ -227,7 +230,7 @@ struct Parser<'a> {
     pos: usize,
     active: bool,
     frames: Vec<Frame<'a>>,
-    limit: usize,
+    context: &'a Context,
     extensions: Extensions,
     heading_ids: Option<IdentifierSet>,
     trace: Option<Trace>,
@@ -236,6 +239,7 @@ struct Parser<'a> {
 impl<'a> Parser<'a> {
     fn parse(mut self) -> Result<(Vec<Block>, Option<Trace>)> {
         while let Some(&line) = self.lines.get(self.pos) {
+            self.context.check_deadline()?;
             let initial = line.strip_prefix('=').and_then(|tail| tail.chars().next());
             if initial.is_some_and(|ch| ch.is_ascii_alphabetic()) {
                 self.active = true;
@@ -304,7 +308,7 @@ impl<'a> Parser<'a> {
     }
 
     fn enter(&mut self, region: Region<'a>, start: usize) -> Result<()> {
-        if self.frames.len() > self.limit {
+        if self.frames.len() > self.context.limits.max_nesting_depth {
             return Err(depth_error());
         }
         self.frames.push(Frame::new(region, start));
@@ -313,7 +317,10 @@ impl<'a> Parser<'a> {
 
     fn leave(&mut self, row: usize, line: &str) {
         if let Some(frame) = self.frames.pop() {
-            let place = (frame.start, self.start(row) + line.trim_end().len());
+            let place = (
+                frame.start,
+                self.start(row) + line.trim_end_matches(POD_SPACE).len(),
+            );
             let items: Vec<_> = frame
                 .items
                 .iter()
@@ -404,9 +411,9 @@ impl<'a> Parser<'a> {
                 };
                 let text = text.trim_end_matches('\n');
                 let place = if text.is_empty() {
-                    self.place(first, line.trim_end().len())
+                    self.place(first, line.trim_end_matches(POD_SPACE).len())
                 } else {
-                    let end = self.start(row) + offset + text.trim_end().len();
+                    let end = self.start(row) + offset + text.trim_end_matches(POD_SPACE).len();
                     (self.start(first), end)
                 };
                 let mut parts = self.inline(text, false, row, offset)?;
@@ -533,7 +540,7 @@ impl<'a> Parser<'a> {
                 if start < self.pos {
                     raw.push('\n');
                 }
-                let end = self.start(self.pos) + line.trim_end().len();
+                let end = self.start(self.pos) + line.trim_end_matches(POD_SPACE).len();
                 self.end_command_line()?;
                 let raw = weavon_core::shared::text_owned(raw);
                 self.block(Block::raw_block(Format::new(format), raw), (first, end));
@@ -550,7 +557,7 @@ impl<'a> Parser<'a> {
         let column = line.len() - tail.trim_start_matches(HORIZONTAL_SPACE).len() + format.len();
         let paragraph = self.paragraph();
         let raw = weavon_core::shared::str_from(&paragraph, column);
-        let place = self.place(start, paragraph.trim_end().len());
+        let place = self.place(start, paragraph.trim_end_matches(POD_SPACE).len());
         if let Some(name) = format.strip_prefix(':') {
             let text = raw.trim_start_matches(POD_SPACE);
             let offset = paragraph.len() - text.len();
@@ -558,7 +565,7 @@ impl<'a> Parser<'a> {
             if text.is_empty() {
                 return Err(self.unexpected(start, column, None));
             }
-            if self.frames.len() > self.limit {
+            if self.frames.len() > self.context.limits.max_nesting_depth {
                 return Err(depth_error());
             }
             let parts = self.inline(text, true, start, offset)?;
@@ -608,7 +615,9 @@ impl<'a> Parser<'a> {
         offset: usize,
     ) -> Result<Vec<Inline>> {
         let limit = self
-            .limit
+            .context
+            .limits
+            .max_nesting_depth
             .saturating_sub(self.frames.len() - 1 + usize::from(extra_depth));
         let start = self.start(row) + offset;
         let trace = self.trace.as_mut().map(|trace| trace.inlines(start));
