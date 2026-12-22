@@ -281,6 +281,16 @@ fn hwp_cases() -> Vec<Case> {
             LIMIT,
         ),
         (
+            "a table with 90,000 empty places",
+            table(300, 300, Vec::new()),
+            LIMIT,
+        ),
+        (
+            "a table with 10,000 empty places",
+            table(100, 100, Vec::new()),
+            SUCCESS,
+        ),
+        (
             "a cell after the end of its table",
             one_cell([9, 9, 1, 1]),
             SUCCESS,

@@ -100,7 +100,8 @@ An input that passes a cap ends with the failure `Limit`.
 | Cap | Constant |
 | --- | --- |
 | Size of the input | `MAX_INPUT_BYTES` in `src/lib.rs` |
-| Storages, streams, or ZIP entries of the file | `MAX_ENTRIES` in `src/lib.rs` |
+| Storages and streams of a compound file | `MAX_STREAMS` in `src/lib.rs` |
+| Entries of a ZIP archive | `MAX_ENTRIES` in `src/lib.rs` |
 | One stream or ZIP entry, before and after decompression | `MAX_STREAM_BYTES` in `src/lib.rs` |
 | All streams or ZIP entries that the plugin reads, after decompression | `MAX_TOTAL_BYTES` in `src/lib.rs` |
 | All streams of a compound file that the plugin reads, before decompression | the length of the file |
@@ -115,12 +116,15 @@ An input that passes a cap ends with the failure `Limit`.
 | Streams of an Ichitaro text store, and the pieces of its text | `MAX_STREAMS` in `src/jtd/store.rs` |
 | Changes of the style in an Ichitaro text, and reads of its text store | `MAX_STYLES` and `MAX_STORE_READS` in `src/jtd/store.rs` |
 | Data records of an HWP stream | `MAX_RECORDS` in `src/hwp/record.rs` |
+| Steps that can give no text, for example an empty block of deflate data | `Work` in `weavon-plugin-kit/src/work.rs` |
 
 These caps do not end the run. An equation with more groups in each other than `MAX_DEPTH` in `src/hwp/equation.rs` stays a script. A drawing with more lines than `MAX_SEGMENTS`, or a grid with more places than `MAX_PLACES`, in `src/rules.rs` gives text and no table.
 
 ## Fuel and memory
 
 The host stops a plugin that uses more fuel than its limit, and the result is `PluginError::OutOfFuel`. A plugin that uses more memory than its limit gives `PluginError::MemoryLimit`. With `PluginLimits::restricted()`, a large stream can need more memory than the limit before it passes `MAX_STREAM_BYTES`. The result is then `Limit`.
+
+The plugin cannot read the fuel limit of the host. So the steps that can give no text have a fixed budget (`Work` in `weavon-plugin-kit/src/work.rs`), which fits the restricted limit. Examples of these steps are a stream, a record, and a block of compressed data. Each step takes its measured fuel from the budget, and a file that needs more ends with `Limit`.
 
 | Content | Fuel | Restricted limit, 25 million | Default limit, 50 million |
 | --- | --- | --- | --- |

@@ -1,3 +1,4 @@
+use weavon_plugin_kit::work::Work;
 use weavon_plugin_sdk::Failure;
 
 use crate::bytes::{index, u32_at};
@@ -18,6 +19,8 @@ pub(crate) const EQEDIT: u16 = FIRST_TAG + 72;
 
 const MAX_RECORDS: usize = 1 << 20;
 const LONG_SIZE: u32 = 0xFFF;
+/// The measured fuel of a record with no data.
+const UNITS_PER_RECORD: u64 = 230;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Record<'a> {
@@ -41,12 +44,13 @@ pub(crate) fn take<'a>(bytes: &mut &'a [u8]) -> Option<Record<'a>> {
     })
 }
 
-pub(crate) fn records(mut bytes: &[u8]) -> Result<Vec<Record<'_>>, Failure> {
+pub(crate) fn records<'a>(mut bytes: &'a [u8], work: &Work) -> Result<Vec<Record<'a>>, Failure> {
     let mut records = Vec::new();
     while !bytes.is_empty() {
         if records.len() == MAX_RECORDS {
             return Err(Failure::Limit);
         }
+        work.spend(1, UNITS_PER_RECORD)?;
         records.try_reserve(1).map_err(|_| Failure::Limit)?;
         records.push(take(&mut bytes).ok_or(Failure::Malformed)?);
     }

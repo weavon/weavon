@@ -6,8 +6,9 @@ mod equation;
 mod record;
 mod styles;
 
-use flate2::{Decompress, FlushDecompress, Status};
 use weavon_plugin_kit::doc::DocumentWriter;
+use weavon_plugin_kit::inflate::{Inflater, UNITS_PER_BLOCK};
+use weavon_plugin_kit::work::Work;
 use weavon_plugin_kit::zip::RATIO_MIN_BYTES;
 use weavon_plugin_sdk::{Failure, Output};
 
@@ -22,6 +23,10 @@ pub(crate) const HEADER: &str = "FileHeader";
 const SUMMARY: &str = "\u{5}HwpSummaryInformation";
 const SIGNATURE: &[u8] = b"HWP Document File";
 const MAJOR_VERSION: u32 = 5;
+/// The measured fuel to decompress text, for each byte before and after the
+/// decompression.
+const UNITS_PER_COMPRESSED_BYTE: u64 = 126;
+const UNITS_PER_BYTE: u64 = 2;
 
 struct Header {
     is_compressed: bool,
@@ -72,10 +77,11 @@ impl Header {
 
 pub(crate) fn write(container: &Container<'_>, output: &mut Output) -> Result<(), Failure> {
     let header = Header::read(&container.stream(HEADER)?)?;
-    let mut sizes = Sizes::default();
+    let work = container.work();
+    let mut sizes = Sizes::new(work);
     let info = header.stream(container.stream("DocInfo")?, &mut sizes)?;
-    let mut budget = Budget::new();
-    let mut reader = Reader::new(Styles::read(&records(&info)?), &mut budget);
+    let mut budget = Budget::new(work);
+    let mut reader = Reader::new(Styles::read(&records(&info, work)?, work)?, &mut budget);
     let storage = if header.is_distribution {
         "ViewText"
     } else {
@@ -92,16 +98,26 @@ pub(crate) fn write(container: &Container<'_>, output: &mut Output) -> Result<()
             break;
         }
         let section = header.section(container.stream(&name)?, &mut sizes)?;
-        reader.section(&records(&section)?, &mut doc)?;
+        reader.section(&records(&section, work)?, &mut doc)?;
     }
     reader.finish(&mut doc)?;
     doc.finish()
 }
 
-#[derive(Default)]
 struct Sizes {
     compressed: u64,
     decompressed: u64,
+    work: Work,
+}
+
+impl Sizes {
+    fn new(work: &Work) -> Self {
+        Sizes {
+            compressed: 0,
+            decompressed: 0,
+            work: work.clone(),
+        }
+    }
 }
 
 /// Decompresses a stream with no zlib header. Bytes after the end of the
@@ -112,30 +128,29 @@ fn inflate(mut bytes: &[u8], sizes: &mut Sizes) -> Result<Vec<u8>, Failure> {
     let total = (sizes.compressed * MAX_RATIO).clamp(RATIO_MIN_BYTES, MAX_TOTAL_BYTES);
     let left = total.saturating_sub(sizes.decompressed);
     let cap = MAX_STREAM_BYTES.min(left) as usize;
-    let mut inflater = Decompress::new(false);
+    let work = &sizes.work;
+    work.spend(1, UNITS_PER_BLOCK)?;
+    let mut inflater = Inflater::raw(work);
     let mut out = Vec::new();
+    let mut len = 0;
     loop {
-        let start = out.len();
-        let growth = GROWTH.min(cap + 1 - start);
-        out.try_reserve(growth).map_err(|_| Failure::Limit)?;
-        out.resize(start + growth, 0);
-        let before = (inflater.total_in(), inflater.total_out());
-        let status = inflater
-            .decompress(bytes, &mut out[start..], FlushDecompress::None)
-            .map_err(|_| Failure::Malformed)?;
-        let taken = (inflater.total_in() - before.0) as usize;
-        let written = (inflater.total_out() - before.1) as usize;
-        bytes = bytes.get(taken..).unwrap_or_default();
-        out.truncate(start + written);
-        if out.len() > cap {
+        if len == out.len() {
+            let growth = GROWTH.min(cap + 1 - len);
+            out.try_reserve(growth).map_err(|_| Failure::Limit)?;
+            out.resize(len + growth, 0);
+        }
+        let step = inflater.step(bytes, out.get_mut(len..).unwrap_or_default())?;
+        work.spend(step.taken, UNITS_PER_COMPRESSED_BYTE)?;
+        work.spend(step.written, UNITS_PER_BYTE)?;
+        bytes = bytes.get(step.taken..).unwrap_or_default();
+        len += step.written;
+        if len > cap {
             return Err(Failure::Limit);
         }
-        if status == Status::StreamEnd {
-            sizes.decompressed += out.len() as u64;
+        if step.is_end {
+            out.truncate(len);
+            sizes.decompressed += len as u64;
             return Ok(out);
-        }
-        if taken == 0 && written == 0 {
-            return Err(Failure::Malformed);
         }
     }
 }

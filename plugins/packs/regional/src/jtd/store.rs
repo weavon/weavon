@@ -1,6 +1,7 @@
 //! The block store `SsmgV.01` of the stream `DocumentText`. All its integers
 //! have the first byte as the highest one.
 
+use weavon_plugin_kit::work::Work;
 use weavon_plugin_sdk::Failure;
 
 use crate::bytes::{index, slice};
@@ -16,6 +17,18 @@ const MIN_BLOCK: usize = 16;
 /// Two pieces can name one stream. The streams of all pieces together can be
 /// this number of times as long as the store.
 const MAX_STORE_READS: usize = 4;
+
+/// The measured fuel of a stream, a piece, and a block with no data.
+const UNITS_PER_STREAM: u64 = 250;
+const UNITS_PER_PIECE: u64 = 400;
+const UNITS_PER_BLOCK: u64 = 150;
+/// The number of bytes that one unit of fuel copies is 64. A lower value also
+/// limits the time of a native run.
+const BYTES_PER_UNIT: usize = 16;
+/// The measured fuel of a style event, a property, and a byte of a property.
+const UNITS_PER_EVENT: u64 = 280;
+const UNITS_PER_PROPERTY: u64 = 60;
+const UNITS_PER_VALUE_BYTE: u64 = 8;
 
 #[derive(Debug, Default)]
 pub(crate) struct Text {
@@ -44,10 +57,12 @@ struct Store<'a> {
 }
 
 impl<'a> Store<'a> {
-    fn read(bytes: &'a [u8]) -> Result<Self, Failure> {
-        if count_at(bytes, 8).is_some_and(|count| count > MAX_STREAMS) {
+    fn read(bytes: &'a [u8], work: &Work) -> Result<Self, Failure> {
+        let count = count_at(bytes, 8).ok_or(Failure::Malformed)?;
+        if count > MAX_STREAMS {
             return Err(Failure::Limit);
         }
+        work.spend(count, UNITS_PER_STREAM)?;
         Self::parse(bytes).ok_or(Failure::Malformed)
     }
 
@@ -78,31 +93,34 @@ impl<'a> Store<'a> {
         })
     }
 
-    fn stream(&self, number: u32) -> Option<Vec<u8>> {
-        let found = self
-            .streams
-            .binary_search_by_key(&number, |stream| stream.number);
-        let &Stream { len, blocks, .. } = self.streams.get(found.ok()?)?;
-        if len > self.blocks.len() {
-            return None;
-        }
-        let blocks = blocks.get(..len.div_ceil(self.block_size))?;
-        let mut stream = Vec::with_capacity(blocks.len() * self.block_size);
+    fn stream(&self, number: u32, work: &Work) -> Result<Vec<u8>, Failure> {
+        let streams = &self.streams;
+        let found = streams.binary_search_by_key(&number, |stream| stream.number);
+        let found = found.ok().and_then(|found| streams.get(found));
+        let &Stream { len, blocks, .. } = found.ok_or(Failure::Malformed)?;
+        let blocks = blocks.get(..len.div_ceil(self.block_size));
+        let blocks = blocks.filter(|_| len <= self.blocks.len());
+        let blocks = blocks.ok_or(Failure::Malformed)?;
+        let bytes = blocks.len() * self.block_size;
+        work.spend(blocks.len(), UNITS_PER_BLOCK)?;
+        work.spend(bytes / BYTES_PER_UNIT, 1)?;
+        let mut stream = Vec::with_capacity(bytes);
         for block in blocks {
-            let at = index(u32::from_be_bytes(*block)).checked_mul(self.block_size)?;
-            stream.extend_from_slice(slice(self.blocks, at, self.block_size)?);
+            let at = index(u32::from_be_bytes(*block)).checked_mul(self.block_size);
+            let block = at.and_then(|at| slice(self.blocks, at, self.block_size));
+            stream.extend_from_slice(block.ok_or(Failure::Malformed)?);
         }
         stream.truncate(len);
-        Some(stream)
+        Ok(stream)
     }
 }
 
-pub(crate) fn read(bytes: &[u8], max_units: usize) -> Result<Text, Failure> {
+pub(crate) fn read(bytes: &[u8], max_units: usize, work: &Work) -> Result<Text, Failure> {
     if !bytes.starts_with(STORE) {
         return Err(Failure::UnknownFormat);
     }
-    let store = Store::read(bytes)?;
-    let first = store.stream(0).ok_or(Failure::Malformed)?;
+    let store = Store::read(bytes, work)?;
+    let first = store.stream(0, work)?;
     let mut text = Text::default();
     let mut bytes_left = bytes.len().saturating_mul(MAX_STORE_READS);
     if first.starts_with(PIECES) {
@@ -115,18 +133,20 @@ pub(crate) fn read(bytes: &[u8], max_units: usize) -> Result<Text, Failure> {
             let (len, number) = u32_at(piece, 0)
                 .zip(u32_at(piece, 4))
                 .ok_or(Failure::Malformed)?;
-            let stream = store.stream(number).ok_or(Failure::Malformed)?;
+            work.spend(1, UNITS_PER_PIECE)?;
+            let stream = store.stream(number, work)?;
             bytes_left = bytes_left.checked_sub(stream.len()).ok_or(Failure::Limit)?;
             let body = if stream.starts_with(TEXT) { 12 } else { 0 };
             text.push(
                 stream.get(body..).unwrap_or_default(),
                 index(len),
                 max_units,
+                work,
             )?;
         }
     } else if first.starts_with(TEXT) {
         let len = count_at(&first, 8).ok_or(Failure::Malformed)?;
-        text.push(first.get(12..).unwrap_or_default(), len, max_units)?;
+        text.push(first.get(12..).unwrap_or_default(), len, max_units, work)?;
     } else {
         return Err(Failure::Malformed);
     }
@@ -134,7 +154,13 @@ pub(crate) fn read(bytes: &[u8], max_units: usize) -> Result<Text, Failure> {
 }
 
 impl Text {
-    fn push(&mut self, bytes: &[u8], len: usize, max_units: usize) -> Result<(), Failure> {
+    fn push(
+        &mut self,
+        bytes: &[u8],
+        len: usize,
+        max_units: usize,
+        work: &Work,
+    ) -> Result<(), Failure> {
         let size = len.checked_mul(2).ok_or(Failure::Malformed)?;
         let (units, events) = bytes.split_at_checked(size).ok_or(Failure::Malformed)?;
         if self.units.len() + len > max_units {
@@ -145,7 +171,7 @@ impl Text {
         self.units
             .extend(units.map(|&unit| u16::from_be_bytes(unit)));
         self.push_style(first, Style::default())?;
-        self.push_styles(events, first)
+        self.push_styles(events, first, work)
     }
 
     fn push_style(&mut self, at: usize, style: Style) -> Result<(), Failure> {
@@ -156,7 +182,7 @@ impl Text {
         Ok(())
     }
 
-    fn push_styles(&mut self, mut events: &[u8], first: usize) -> Result<(), Failure> {
+    fn push_styles(&mut self, mut events: &[u8], first: usize, work: &Work) -> Result<(), Failure> {
         const KEEP: u8 = 0;
         const CHANGE: u8 = 0xFE;
         const END: u8 = 0xFF;
@@ -166,6 +192,7 @@ impl Text {
         let (mut flags, mut underline) = (0, 0);
         while let Some((&event, rest)) = events.split_first() {
             events = rest;
+            work.spend(1, UNITS_PER_EVENT)?;
             match event {
                 KEEP => {
                     let Some(count) = count_at(events, 0) else {
@@ -182,6 +209,8 @@ impl Text {
                         let Some(value) = len.and_then(|len| slice(events, 2, len)) else {
                             return Ok(());
                         };
+                        work.spend(1, UNITS_PER_PROPERTY)?;
+                        work.spend(value.len(), UNITS_PER_VALUE_BYTE)?;
                         events = events.get(2 + value.len()..).unwrap_or_default();
                         let number = value
                             .iter()

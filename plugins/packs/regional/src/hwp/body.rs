@@ -23,6 +23,12 @@ use crate::{Budget, MAX_NESTING};
 /// The number of UTF-16 units of a control in the text of a paragraph.
 const CONTROL_UNITS: usize = 8;
 
+/// The measured fuel of a paragraph with one space.
+const UNITS_PER_PARAGRAPH: u64 = 1_300;
+const UNITS_PER_CONTROL: u64 = 200;
+/// The measured fuel to find the end of a record in a list.
+const UNITS_PER_NESTED_RECORD: u64 = 100;
+
 const fn id(name: &[u8; 4]) -> u32 {
     u32::from_be_bytes(*name)
 }
@@ -91,6 +97,8 @@ impl<'b> Reader<'b> {
             return Err(Failure::Limit);
         }
         self.nesting += 1;
+        let work = &self.budget.work;
+        work.spend(records.len(), UNITS_PER_NESTED_RECORD)?;
         let mut flow = Flow::default();
         while let Some((record, below, after)) = split_tree(records) {
             if record.tag == PARA_HEADER {
@@ -114,6 +122,7 @@ impl<'b> Reader<'b> {
         };
         let text: Vec<u16> = units(text.data).collect();
         self.budget.spend_text(text.len())?;
+        self.budget.work.spend(1, UNITS_PER_PARAGRAPH)?;
         let shapes = data(PARA_CHAR_SHAPE).map_or(&[][..], |record| record.data);
         let mut line = Line::default();
         let mut objects = Vec::new();
@@ -162,10 +171,12 @@ impl<'b> Reader<'b> {
                     .position(|&unit| unit < 0x20)
                     .unwrap_or(run.len());
                 let run = run.get(..len).unwrap_or_default();
+                self.budget.spend_spaces(run)?;
                 push_utf16(line.text(style), run.iter().copied());
                 at += len.max(1);
                 continue;
             }
+            self.budget.work.spend(1, UNITS_PER_CONTROL)?;
             match unit {
                 10 => line.inline(Inline::LineBreak),
                 24 => line.text(style).push('-'),

@@ -11,8 +11,9 @@ use std::collections::BTreeMap;
 use weavon_archive::xml::XmlElement;
 use weavon_ast::{Meta, MetaValue, Text};
 use weavon_plugin_kit::doc::{DocumentWriter, meta_text};
+use weavon_plugin_kit::work::Work;
 use weavon_plugin_kit::xml::{self, attr};
-use weavon_plugin_kit::zip::{Archive, Limits};
+use weavon_plugin_kit::zip::{Archive, Entry, Limits};
 use weavon_plugin_sdk::{Failure, Input, Output};
 
 use crate::{Budget, MAX_ENTRIES, MAX_INPUT_BYTES, MAX_PAGES, MAX_STREAM_BYTES, MAX_TOTAL_BYTES};
@@ -21,6 +22,17 @@ use page::{Drawing, Page};
 
 const ROOT: &str = "OFD.xml";
 const MAX_WARNINGS: usize = 64;
+/// The measured fuel to decompress and to scan one byte of white space is 41. An
+/// XML file with text uses at least 140. This value refuses the first file, and
+/// not a file with text that fits the default fuel.
+const UNITS_PER_BYTE: u64 = 32;
+/// The measured fuel to make a tree of one byte of small elements.
+const UNITS_PER_TREE_BYTE: u64 = 250;
+/// The measured fuel to open one entry of the archive, to compare its name with
+/// a path, and to write the warning of a path with no entry.
+const UNITS_PER_ENTRY: u64 = 2_800;
+const UNITS_PER_NAME: u64 = 30;
+const UNITS_PER_WARNING: u64 = 19_000;
 
 const LIMITS: Limits = Limits {
     entries: MAX_ENTRIES,
@@ -36,6 +48,10 @@ struct Package<'i> {
 }
 
 impl Package<'_> {
+    fn work(&self) -> &Work {
+        self.archive.work()
+    }
+
     fn warn(&mut self, warning: impl Into<String>) {
         let warning = warning.into();
         if self.warnings.len() < MAX_WARNINGS && !self.warnings.contains(&warning) {
@@ -44,7 +60,11 @@ impl Package<'_> {
     }
 
     fn tree(&mut self, path: &str) -> Result<Option<xml::Document>, Failure> {
-        self.part(path, |bytes| xml::parse(bytes, false))
+        let work = self.work().clone();
+        self.part(path, |bytes| {
+            work.spend(bytes.len(), UNITS_PER_TREE_BYTE)?;
+            xml::parse(bytes, false)
+        })
     }
 
     fn elements<T>(
@@ -52,7 +72,10 @@ impl Package<'_> {
         path: &str,
         read: impl FnOnce(&mut Elements<'_>) -> Result<T, Failure>,
     ) -> Result<Option<T>, Failure> {
-        self.part(path, |bytes| read(&mut Elements::new(&xml::decode(bytes)?)))
+        let work = self.work().clone();
+        self.part(path, |bytes| {
+            read(&mut Elements::new(&xml::decode(bytes)?, &work))
+        })
     }
 
     fn part<T>(
@@ -60,10 +83,15 @@ impl Package<'_> {
         path: &str,
         read: impl FnOnce(&[u8]) -> Result<T, Failure>,
     ) -> Result<Option<T>, Failure> {
+        let work = self.archive.work();
+        work.spend(self.archive.entries().len(), UNITS_PER_NAME)?;
         let Some(index) = self.archive.find(path) else {
+            work.spend(1, UNITS_PER_WARNING)?;
             self.warn(format!("The file {path} is missing."));
             return Ok(None);
         };
+        let size = self.archive.entries().get(index).map_or(0, Entry::size);
+        work.spend(size as usize, UNITS_PER_BYTE)?;
         let bytes = self.archive.read(index, xml::MAX_XML_BYTES)?;
         match read(&bytes) {
             Ok(content) => Ok(Some(content)),
@@ -110,6 +138,9 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
         return Err(Failure::Limit);
     }
     let archive = Archive::open(input, LIMITS)?;
+    let work = archive.work();
+    work.spend(archive.entries().len(), UNITS_PER_ENTRY)?;
+    let mut budget = Budget::new(work);
     if archive.find(ROOT).is_none() {
         return Err(Failure::UnknownFormat);
     }
@@ -128,7 +159,6 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
         }
     }
     let mut meta = Meta::default();
-    let mut budget = Budget::new();
     let mut blocks = Vec::new();
     let mut bodies = root.children_local("DocBody").peekable();
     if bodies.peek().is_none() {

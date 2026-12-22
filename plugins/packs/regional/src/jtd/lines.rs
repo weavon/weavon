@@ -31,6 +31,15 @@ const INLINE: u16 = 0x01;
 const LINE_HEADER: u16 = 0x10;
 const CELL: u16 = 0x30;
 
+/// The measured fuel of a control character that ends a paragraph, and of a
+/// different one.
+const UNITS_PER_PARAGRAPH: u64 = 650;
+const UNITS_PER_CONTROL: u64 = 330;
+/// The measured fuel of a record, a ruled line, and a unit of an inline text.
+const UNITS_PER_RECORD: u64 = 900;
+const UNITS_PER_RULED_LINE: u64 = 4_000;
+const UNITS_PER_INLINE_UNIT: u64 = 100;
+
 /// The height of a line of a ruled area. A rule can be below the line or in
 /// its middle.
 const LINE_HEIGHT: f32 = 2.0;
@@ -137,6 +146,7 @@ impl Reader<'_, '_> {
         let mut has_text = false;
         let mut next_rules = None;
         while let Some(token) = tokens.next()? {
+            self.spend(&token)?;
             match token {
                 Token::Record {
                     class: LINE_HEADER,
@@ -167,7 +177,22 @@ impl Reader<'_, '_> {
         self.ruled_area(doc)
     }
 
+    fn spend(&self, token: &Token) -> Result<(), Failure> {
+        let work = &self.budget.work;
+        match token {
+            Token::Unit(0x20..) => Ok(()),
+            Token::Unit(PARAGRAPH_END | PAGE_BREAK | ROW_END) => work.spend(1, UNITS_PER_PARAGRAPH),
+            Token::Unit(_) => work.spend(1, UNITS_PER_CONTROL),
+            Token::Record { .. } => work.spend(1, UNITS_PER_RECORD),
+            Token::Inline { text, .. } => {
+                work.spend(1, UNITS_PER_RECORD)?;
+                work.spend(text.len(), UNITS_PER_INLINE_UNIT)
+            }
+        }
+    }
+
     fn ruled_line(&mut self, rules: Range<usize>, tokens: &mut Tokens<'_>) -> Result<(), Failure> {
+        self.budget.work.spend(1, UNITS_PER_RULED_LINE)?;
         let mut line = RuledLine {
             rules,
             cells: Vec::new(),
@@ -176,6 +201,9 @@ impl Reader<'_, '_> {
         loop {
             let before = tokens.at;
             let token = tokens.next()?;
+            if let Some(token) = &token {
+                self.spend(token)?;
+            }
             if let Some(cell) = line.cells.last_mut() {
                 cell.text.end = before;
             }
@@ -251,6 +279,7 @@ impl Reader<'_, '_> {
                     Token::Unit(_) => {
                         let end = self.run_end(at, part.end);
                         let run = units.get(at..end).unwrap_or_default();
+                        self.budget.spend_spaces(run)?;
                         push_utf16(line.text(self.style(at)), run.iter().copied());
                         tokens.at = end;
                     }

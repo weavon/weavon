@@ -6,8 +6,12 @@ use std::borrow::Cow;
 use weavon_core::shared::xml_scan::{
     Attributes, Kind, Scanner, end_name, predefined_or_char_reference, split_name,
 };
+use weavon_plugin_kit::work::Work;
 use weavon_plugin_kit::xml::{MAX_DEPTH, local};
 use weavon_plugin_sdk::Failure;
+
+/// The measured fuel to skip an element with no content.
+const UNITS_PER_SKIPPED_EVENT: u64 = 950;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Element<'x> {
@@ -54,15 +58,17 @@ pub(crate) struct Elements<'x> {
     scanner: Scanner<'x>,
     open: Vec<&'x str>,
     is_empty_tag: bool,
+    work: &'x Work,
 }
 
 impl<'x> Elements<'x> {
-    pub(crate) fn new(xml: &'x str) -> Self {
+    pub(crate) fn new(xml: &'x str, work: &'x Work) -> Self {
         Elements {
             xml,
             scanner: Scanner::new(xml.as_bytes()),
             open: Vec::new(),
             is_empty_tag: false,
+            work,
         }
     }
 
@@ -125,6 +131,7 @@ impl<'x> Elements<'x> {
     pub(crate) fn skip(&mut self) -> Result<(), Failure> {
         let depth = self.open.len();
         while self.open.len() >= depth {
+            self.work.spend(1, UNITS_PER_SKIPPED_EVENT)?;
             self.next()?;
         }
         Ok(())

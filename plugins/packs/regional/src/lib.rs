@@ -29,6 +29,7 @@ mod ofd;
 mod rules;
 mod summary;
 
+use weavon_plugin_kit::work::Work;
 use weavon_plugin_kit::zip;
 use weavon_plugin_sdk::{Failure, Input, Output};
 
@@ -36,8 +37,10 @@ use container::{Container, PluginSource};
 
 /// The size in bytes of the largest file that the plugin reads.
 pub const MAX_INPUT_BYTES: u64 = 1 << 30;
-/// The largest number of storages, streams, or ZIP entries of one file.
-pub const MAX_ENTRIES: usize = 8_192;
+/// The largest number of storages and streams of one compound file.
+pub const MAX_STREAMS: usize = 768;
+/// The largest number of entries of one ZIP archive.
+pub const MAX_ENTRIES: usize = 4_096;
 /// The size in bytes of the largest stream or ZIP entry that the plugin
 /// reads, before and after decompression.
 pub const MAX_STREAM_BYTES: u64 = 64 << 20;
@@ -62,7 +65,7 @@ pub const MAX_TAGS: usize = 1 << 14;
 /// file.
 pub const MAX_TAG_BYTES: usize = 256 << 10;
 /// The largest number of places in the grids of all tables of one document.
-pub const MAX_TABLE_CELLS: usize = 1 << 20;
+pub const MAX_TABLE_CELLS: usize = 1 << 15;
 /// The largest number of tables, text boxes, and notes in each other.
 pub const MAX_NESTING: usize = 16;
 /// The largest number of pages of one OFD document.
@@ -96,6 +99,7 @@ pub fn run(input: &Input, output: &mut Output) -> Result<(), Failure> {
 }
 
 struct Budget {
+    work: Work,
     chars: usize,
     cells: usize,
     formula_bytes: usize,
@@ -109,8 +113,9 @@ fn spend(left: &mut usize, count: usize) -> Result<(), Failure> {
 }
 
 impl Budget {
-    fn new() -> Self {
+    fn new(work: &Work) -> Self {
         Budget {
+            work: work.clone(),
             chars: MAX_TEXT_CHARS,
             cells: MAX_TABLE_CELLS,
             formula_bytes: MAX_FORMULA_BYTES,
@@ -123,17 +128,34 @@ impl Budget {
         spend(&mut self.chars, chars)
     }
 
+    /// The output has one space for many spaces.
+    fn spend_spaces(&self, run: &[u16]) -> Result<(), Failure> {
+        const UNITS_PER_SPACE: u64 = 130;
+        const SPACE: u16 = 0x20;
+        let pairs = run.iter().zip(run.iter().skip(1));
+        let spaces = pairs.filter(|&pair| pair == (&SPACE, &SPACE)).count();
+        self.work.spend(spaces, UNITS_PER_SPACE)
+    }
+
     fn spend_cells(&mut self, cells: usize) -> Result<(), Failure> {
-        spend(&mut self.cells, cells)
+        const UNITS_PER_EMPTY_CELL: u64 = 360;
+        spend(&mut self.cells, cells)?;
+        self.work.spend(cells, UNITS_PER_EMPTY_CELL)
     }
 
     fn spend_formula(&mut self, bytes: usize) -> Result<(), Failure> {
-        spend(&mut self.formula_bytes, bytes)
+        const UNITS_PER_BYTE: u64 = 21;
+        spend(&mut self.formula_bytes, bytes)?;
+        self.work.spend(bytes, UNITS_PER_BYTE)
     }
 
     fn spend_tag(&mut self, text: &str) -> Result<(), Failure> {
+        const UNITS_PER_TAG: u64 = 600;
+        const UNITS_PER_BYTE: u64 = 40;
         spend(&mut self.tags, 1)?;
         spend(&mut self.tag_bytes, text.len())?;
+        self.work.spend(1, UNITS_PER_TAG)?;
+        self.work.spend(text.len(), UNITS_PER_BYTE)?;
         self.spend_text(text.len())
     }
 }

@@ -2,6 +2,8 @@
 //! the text without that style.
 
 use weavon_ast::{ListNumberDelim, ListNumberStyle};
+use weavon_plugin_kit::work::Work;
+use weavon_plugin_sdk::Failure;
 
 use super::record::{CHAR_SHAPE, NUMBERING, PARA_SHAPE, Record, STYLE};
 use crate::bytes::{counted_text, slice, u16_at, u32_at};
@@ -9,6 +11,9 @@ use crate::flow::{Item, Marker, Role};
 use crate::inline::{Script, Style};
 
 const LEVELS: usize = 7;
+/// A numbering uses more memory than its record. This value limits the memory
+/// of all numberings.
+const UNITS_PER_NUMBERING: u64 = 4_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Head {
@@ -39,19 +44,22 @@ pub(crate) struct Styles {
 }
 
 impl Styles {
-    pub(crate) fn read(records: &[Record<'_>]) -> Self {
+    pub(crate) fn read(records: &[Record<'_>], work: &Work) -> Result<Self, Failure> {
         let mut styles = Styles::default();
         for record in records {
             let data = record.data;
             match record.tag {
                 CHAR_SHAPE => styles.characters.push(character(data).unwrap_or_default()),
-                NUMBERING => styles.numberings.push(numbering(data)),
+                NUMBERING => {
+                    work.spend(1, UNITS_PER_NUMBERING)?;
+                    styles.numberings.push(numbering(data));
+                }
                 PARA_SHAPE => styles.paragraphs.push(head(data).unwrap_or(Head::None)),
                 STYLE => styles.outlines.push(outline(data)),
                 _ => {}
             }
         }
-        styles
+        Ok(styles)
     }
 
     pub(crate) fn character(&self, id: u32) -> Style {
