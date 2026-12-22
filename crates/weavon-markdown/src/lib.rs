@@ -19,6 +19,8 @@ mod cache_tests;
 #[cfg(test)]
 mod conformance_tests;
 #[cfg(test)]
+mod cut_tests;
+#[cfg(test)]
 mod depth_tests;
 mod inline;
 mod native;
