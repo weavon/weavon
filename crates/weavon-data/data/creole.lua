@@ -44,17 +44,15 @@ end
 
 -- Gives the text between two marks and the position after the end mark, or
 -- nil when a mark is missing. The start mark must be at `pos`. `missing` keeps
--- the last failed search for each end mark, so that it is not repeated.
-local missing = {}
-local function between(text, pos, open, close)
-  if text:sub(pos, pos + #open - 1) ~= open then return nil end
-  local last_miss = missing[close]
-  if last_miss and last_miss.text == text and last_miss.pos <= pos then
+-- the end marks that the rest of the text does not have, so that a search is
+-- not repeated. Use a new table for each text.
+local function between(text, pos, open, close, missing)
+  if missing[close] or text:sub(pos, pos + #open - 1) ~= open then
     return nil
   end
   local first, last = text:find(close, pos + #open, true)
   if not first then
-    missing[close] = { text = text, pos = pos }
+    missing[close] = true
     return nil
   end
   -- Extra braces before the last }}} are part of the code.
@@ -66,18 +64,20 @@ end
 
 -- Each gives the text of the code, link, or image at `pos`, and the position
 -- after it.
-local function code_at(text, pos) return between(text, pos, '{{{', '}}}') end
-local function link_at(text, pos)
-  local link, stop = between(text, pos, '[[', ']]')
+local function code_at(text, pos, missing)
+  return between(text, pos, '{{{', '}}}', missing)
+end
+local function link_at(text, pos, missing)
+  local link, stop = between(text, pos, '[[', ']]', missing)
   -- In ~]]] the first bracket is part of the label.
   if link and link:sub(-1) == '~' and text:sub(stop, stop) == ']' then
     return link .. ']', stop + 1
   end
   return link, stop
 end
-local function image_at(text, pos)
+local function image_at(text, pos, missing)
   if text:sub(pos, pos + 2) ~= '{{{' then
-    return between(text, pos, '{{', '}}')
+    return between(text, pos, '{{', '}}', missing)
   end
 end
 
@@ -111,16 +111,18 @@ local function split_label(text)
   return trim(text:sub(1, bar - 1)), text:sub(bar + 1)
 end
 
-local function link_address(text, pos, open)
-  local address = not open.link and address_at(text, pos, '[%s|%]}*]', '*')
+local function link_address(text, pos, state)
+  local address = not state.link and address_at(text, pos, '[%s|%]}*]', '*')
   if not address then return nil end
   address = trim_end(address, '[,.?!:;"\']')
   return pandoc.Link(pandoc.Str(address), address), pos + #address
 end
 
--- Each rule gets the text, a position, and the open marks. It returns plain
--- text or an element, and the next position, or nil when the markup is not at
--- that position. A link sets `open.link`, because it cannot contain a link.
+-- Each rule gets the text, a position, and the state of the text. The state
+-- has the open marks, the `missing` table for `between`, and `link`, which is
+-- true in a link label, because a link cannot contain a link. A rule returns
+-- plain text or an element, and the next position, or nil when the markup is
+-- not at that position.
 local inline_rules = {
   -- ~ makes the next character or web address plain text.
   ['~'] = function(text, pos)
@@ -133,20 +135,20 @@ local inline_rules = {
       return pandoc.LineBreak(), find_char(text, '%S', pos + 2)
     end
   end,
-  ['['] = function(text, pos, open)
-    if open.link then return nil end
-    local link, stop = link_at(text, pos)
+  ['['] = function(text, pos, state)
+    if state.link then return nil end
+    local link, stop = link_at(text, pos, state.missing)
     if not link then return nil end
     local target, label = split_label(link)
-    local content = label ~= '' and parse_inlines(label, { link = true })
+    local content = label ~= '' and parse_inlines(label, true)
       or pandoc.Str(target)
     return pandoc.Link(content, target), stop
   end,
-  ['{'] = function(text, pos)
-    local code, code_stop = code_at(text, pos)
+  ['{'] = function(text, pos, state)
+    local code, code_stop = code_at(text, pos, state.missing)
     if code then return pandoc.Code(code), code_stop end
     if text:sub(pos, pos + 2) == '{{{' then return '{{{', pos + 3 end
-    local image, stop = image_at(text, pos)
+    local image, stop = image_at(text, pos, state.missing)
     if not image then return nil end
     local source, alt = split_label(image)
     return pandoc.Image(pandoc.Inlines(alt), source), stop
@@ -168,7 +170,7 @@ any_mark = '[' .. any_mark .. ']'
 
 -- Bold and italic text can contain each other. A span without an end mark
 -- stops at the end mark of the outer span, or at the end of the text.
-local function parse_span(text, pos, open)
+local function parse_span(text, pos, state)
   local result, plain = pandoc.Inlines {}, {}
   local function add(element)
     result:extend(pandoc.Inlines(table.concat(plain)))
@@ -180,18 +182,18 @@ local function parse_span(text, pos, open)
     -- The // in git://host is not italic text.
     local in_address = mark == '//'
       and text:sub(pos - 2, pos + 2):match('^%w://[%w/]')
-    if open[mark] and not in_address then
+    if state[mark] and not in_address then
       break
     elseif spans[mark] and not in_address then
-      open[mark] = true
-      local content, stop = parse_span(text, pos + 2, open)
-      open[mark] = nil
+      state[mark] = true
+      local content, stop = parse_span(text, pos + 2, state)
+      state[mark] = nil
       add(spans[mark](content))
       pos = text:sub(stop, stop + 1) == mark and stop + 2 or stop
     else
       local rule = inline_rules[text:sub(pos, pos)]
       local element, stop
-      if rule then element, stop = rule(text, pos, open) end
+      if rule then element, stop = rule(text, pos, state) end
       if not element then
         stop = find_char(text, any_mark, pos + (in_address and 2 or 1))
         element = text:sub(pos, stop - 1)
@@ -208,19 +210,19 @@ local function parse_span(text, pos, open)
   return result, pos
 end
 
-function parse_inlines(text, open)
-  return (parse_span(trim(text), 1, open or {}))
+function parse_inlines(text, in_link)
+  return (parse_span(trim(text), 1, { link = in_link, missing = {} }))
 end
 
 -- Splits a table row at each | that is not after ~ or in a link, an image,
 -- or code.
 local function split_row(line)
-  local cells, start, pos = {}, 2, 2
+  local cells, start, pos, missing = {}, 2, 2, {}
   while pos <= #line do
     local char = line:sub(pos, pos)
     local stop
     for _, markup_at in ipairs { code_at, link_at, image_at } do
-      stop = stop or select(2, markup_at(line, pos))
+      stop = stop or select(2, markup_at(line, pos, missing))
     end
     if char == '|' then
       cells[#cells + 1] = line:sub(start, pos - 1)
