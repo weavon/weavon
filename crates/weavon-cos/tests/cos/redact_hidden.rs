@@ -1,5 +1,7 @@
 use weavon_core::byte_source::SliceSource;
-use weavon_cos::{CosDoc, LeakPlace, ObjRef, RedactOptions, RedactStats, RedactionReport};
+use weavon_cos::{
+    CosDoc, Dict, LeakPlace, Name, ObjRef, RedactOptions, RedactStats, RedactionReport,
+};
 
 use crate::common::{Pdf, contains, no_repair, zlib};
 use crate::poppler::pdftotext;
@@ -489,6 +491,70 @@ fn a_name_with_an_escape_hides_no_term() {
             String::from_utf8_lossy(&content)
         );
     }
+}
+
+#[test]
+fn a_name_that_the_file_chooses_loses_the_term_and_keeps_its_object() {
+    let mut pdf = Pdf::new();
+    pdf.object(1, "<</Type /Catalog /Pages 2 0 R>>")
+        .object(2, PAGE_TREE)
+        .object(
+            3,
+            "<</Type /Page /Parent 2 0 R /Contents 4 0 R /Resources <</Font <</AcmeFont 5 0 R>> \
+             /XObject <</AcmeLogo 6 0 R>> /Pattern <</Tile 7 0 R>>>>>>",
+        )
+        .stream(
+            4,
+            "",
+            b"/AcmeTag BMC /AcmeLogo Do EMC BT /AcmeFont 12 Tf 72 700 Td (Shown) Tj ET",
+        )
+        .object(
+            5,
+            "<</Type /Font /Subtype /Type1 /BaseFont /ABCDEF+AcmeSans \
+             /Encoding <</Type /Encoding /Differences [65 /acme]>>>>",
+        )
+        .stream(
+            6,
+            "/Type /XObject /Subtype /Form /BBox [0 0 9 9]",
+            b"0 0 9 9 re f",
+        )
+        .stream(
+            7,
+            "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 9 9] \
+             /XStep 9 /YStep 9 /Resources <</XObject <</AcmeLogo 6 0 R>>>>",
+            b"/AcmeLogo Do",
+        );
+    pdf.xref_table("/Root 1 0 R");
+    let (out, _) = redacted(
+        &pdf.bytes,
+        &[text_target("Acme")],
+        &RedactOptions::default(),
+    );
+    assert!(contains(&out, b"/acme]"), "the glyph name stays");
+    let source = SliceSource(out.as_slice());
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let page = &doc.pages().unwrap()[0];
+    let resources = page.dict.get(b"Resources").unwrap().as_dict().unwrap();
+    let content = crate::common::contents(&doc, page);
+    assert!(!contains(&content, b"Acme"));
+    assert!(contains(&content, b"BMC"));
+
+    let first = |dict: &Dict, key: &[u8]| {
+        let names = dict.get(key).unwrap().as_dict().unwrap();
+        names.iter().next().unwrap().0.clone()
+    };
+    let named = |name: &Name| [b"/", name.as_bytes(), b" "].concat();
+    for key in [&b"Font"[..], b"XObject"] {
+        let name = first(resources, key);
+        assert!(!contains(name.as_bytes(), b"Acme"));
+        assert!(contains(&content, &named(&name)));
+    }
+    let patterns = resources.get(b"Pattern").unwrap().as_dict().unwrap();
+    let tile = doc.resolve(patterns.get(b"Tile").unwrap()).unwrap();
+    let tile = tile.as_stream().unwrap();
+    let own = tile.dict.get(b"Resources").unwrap().as_dict().unwrap();
+    let drawn = doc.decode_stream(tile).unwrap();
+    assert!(contains(&drawn, &named(&first(own, b"XObject"))));
 }
 
 #[test]

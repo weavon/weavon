@@ -12,8 +12,8 @@ use std::process::Command;
 
 use weavon::byte_source::SliceSource;
 use weavon_cos::{
-    CosDoc, CosLimits, Dict, IncrementalWriter, Indirect, ObjRef, Object, StandardClaims,
-    parse_object,
+    CosDoc, CosLimits, Dict, IncrementalWriter, Indirect, ObjRef, Object, RedactTarget,
+    StandardClaims, parse_object, verify_redaction,
 };
 use weavon_pdf::{ComplianceStandard, check_pdf_compliance, extract_pdf_audit_surface};
 
@@ -255,6 +255,83 @@ fn a_pdf_with_no_metadata_after_a_redaction_keeps_the_archive_standard() {
                 .unwrap_or_default()
                 .contains("Contract")
         );
+    }
+}
+
+fn holds(path: &Path, text: &str) -> bool {
+    let source = SliceSource(std::fs::read(path).unwrap());
+    let text = RedactTarget::Text {
+        text: text.to_owned(),
+        ignore_case: true,
+    };
+    !verify_redaction(&source, &[text], CosLimits::default())
+        .unwrap()
+        .clean
+}
+
+#[test]
+fn a_redaction_finds_the_matches_that_only_a_form_field_holds() {
+    let work = Work::new("hidden");
+    std::fs::write(work.0.join("doc.md"), DOCUMENT).unwrap();
+    work.ok(".", &["doc.md", "-o", "a.pdf"]);
+    let default = "/DV (carl@example.org)";
+    let form = with_text_field(&std::fs::read(work.0.join("a.pdf")).unwrap(), default);
+    std::fs::write(work.0.join("form.pdf"), form).unwrap();
+    let value = "name=Mail bob@example.org, room 7";
+    work.ok(
+        ".",
+        &["pdf", "fill", "form.pdf", "--set", value, "-o", "in.pdf"],
+    );
+    let addresses = ["ann@example.org", "bob@example.org", "carl@example.org"];
+    for address in addresses {
+        assert!(holds(&work.0.join("in.pdf"), address), "{address}");
+    }
+
+    work.ok(
+        ".",
+        &["redact", "in.pdf", "--profile", "pii", "-o", "out.pdf"],
+    );
+    let path = work.0.join("out.pdf");
+    for address in addresses {
+        assert!(!holds(&path, address), "{address}");
+    }
+    for kept in ["Ann Lee", "room 7"] {
+        assert!(holds(&path, kept), "{kept}");
+    }
+    check(&path, ComplianceStandard::PdfA2u);
+}
+
+#[test]
+fn a_redaction_writes_no_file_when_the_term_forms_again() {
+    let work = Work::new("again");
+    let text = "Code SECSECRETRET ends.\n";
+    std::fs::write(work.0.join("doc.md"), text).unwrap();
+    work.ok(".", &["doc.md", "-o", "a.pdf"]);
+    let result = Command::new(env!("CARGO_BIN_EXE_weavon"))
+        .current_dir(&work.0)
+        .args(["redact", "a.pdf", "--term", "SECRET", "-o", "out.pdf"])
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    let messages = String::from_utf8(result.stderr).unwrap();
+    assert!(messages.contains("Nothing was written."), "{messages}");
+    assert!(!work.0.join("out.pdf").exists());
+}
+
+#[test]
+fn a_redaction_of_a_word_of_the_pdf_syntax_works() {
+    let work = Work::new("words");
+    let text = "---\ntitle: The Page Title\nlang: en\n---\n\n# Page\n\nThe Font of the Title.\n";
+    std::fs::write(work.0.join("doc.md"), text).unwrap();
+    work.ok(".", &["doc.md", "-o", "a.pdf"]);
+    for term in ["Title", "Page", "Font"] {
+        let out = format!("{term}.pdf");
+        work.ok(".", &["redact", "a.pdf", "--term", term, "-o", &out]);
+        let path = work.0.join(out);
+        let shown = extract_pdf_audit_surface(&std::fs::read(&path).unwrap()).unwrap();
+        let shown = &shown.page_texts[0].1;
+        assert!(!shown.contains(term) && shown.contains("The"), "{shown}");
+        check(&path, ComplianceStandard::PdfA2u);
     }
 }
 
