@@ -170,8 +170,7 @@ fn run_here<T>(
     Ok(work(prepared, &call))
 }
 
-/// Returns the largest size of the documents and the files of one request. A
-/// comparison has two documents, and each other request has one.
+/// Returns the largest size of the documents and the files of one request.
 #[napi]
 pub fn max_bytes() -> f64 {
     2.0 * Limits::restricted().max_input_size as f64
@@ -187,7 +186,7 @@ pub fn request(
     Ok(output.unwrap_or_else(|failed| failed).into())
 }
 
-/// Reads a document for `Document.parse`. A failed result has no document.
+/// Reads a document for `Document.parse`.
 pub fn read_document(
     env: &Env,
     request: Request,
@@ -251,8 +250,6 @@ fn call_other_thread(
     }))
 }
 
-/// The thread of the call waits for one reply after each question, so a value
-/// that is not a [`HostReply`] is also a reply.
 fn reply_function(env: &Env, sender: Sender<Reply>) -> Result<Function<'_, HostReply, ()>> {
     env.create_function_from_closure("reply", move |context| {
         let reply = match context.get::<Either<HostReply, Unknown<'_>>>(0) {

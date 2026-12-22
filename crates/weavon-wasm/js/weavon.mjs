@@ -148,7 +148,6 @@ function invalid(message, options) {
   return new WeavonError(message, ResultCode.INVALID_ARG, options);
 }
 
-/** Returns text for each value that a callback can throw, also for one that has no text form. */
 function errorText(error) {
   try {
     return String(error instanceof Error ? error.message : error);
@@ -262,7 +261,6 @@ export class HostCalls {
     return new WeavonError(text, code, { cause: this.#options.signal?.reason });
   }
 
-  /** Starts a stage that has only synchronous work. */
   enter(stage) {
     this.throwIfStopped();
     if (this.#options.progress !== undefined) {
@@ -461,7 +459,6 @@ function filesByPath(name, value) {
   return Object.entries(value);
 }
 
-/** Encodes the parts after a check of all sizes, so a request above the limit makes no copy. */
 function encodeParts(given, maxBytes, media = {}) {
   const sizes = [...given.map(([, value]) => value), ...Object.values(media)].map(
     (value) => (typeof value === "string" ? value.length : value?.byteLength) ?? 0,
@@ -595,7 +592,6 @@ const METHODS = Object.freeze({
 });
 
 export class WeavonCore {
-  /** The largest size of the documents and the files of one call. */
   get maxBytes() {
     return MAX_REQUEST_BYTES;
   }
@@ -1211,7 +1207,6 @@ export function serveWorker(port) {
       const result = weavon.send(operation, { ...call, host });
       port.postMessage({ result, asks: host.asks });
     } catch (error) {
-      // The call has ended, so its questions need no answers.
       const data = encoder.encode(JSON.stringify({ error: errorText(error) }));
       port.postMessage({ result: { code: error?.code ?? ResultCode.PANIC, data }, asks: new Map() });
     }

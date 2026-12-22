@@ -133,7 +133,7 @@ def _filters(filters: Any) -> List[Filter]:
 
 
 def _encode_parts(given: List[Tuple[str, Source, str]]) -> List[Tuple[str, bytes]]:
-    """Encodes the parts after a check of their sizes, so a request above the limit makes no copy."""
+    """Encodes the parts after a check of their sizes."""
     limit = _native_mod.MAX_BYTES
     sizes = (
         content.nbytes if isinstance(content, memoryview) else len(content)

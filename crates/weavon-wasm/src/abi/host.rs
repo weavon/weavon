@@ -167,8 +167,6 @@ fn call_host(callback: Callback, argument: u32, payload: &str) -> Reply {
             owned_buffer(raw.info, raw.info_len),
         )
     };
-    // A callback can cancel the call, and a small document makes fewer than
-    // `ALLOCATIONS_PER_POLL` allocations.
     ask_for_stop();
     Reply::new(status, body, &info)
 }

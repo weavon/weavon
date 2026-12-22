@@ -205,7 +205,7 @@ pub fn parse_document(
 /// Renders an in-memory `Pandoc` AST directly to the requested format.
 #[allow(
     clippy::too_many_arguments,
-    reason = "each argument is one option of `Document.to_format`"
+    reason = "the options of `Document.to_format` are separate arguments"
 )]
 pub fn render_document(
     doc: &Pandoc,

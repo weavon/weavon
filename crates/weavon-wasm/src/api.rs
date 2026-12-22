@@ -214,8 +214,6 @@ fn check_request(request: &[u8]) -> Result<(), Failure> {
     Ok(())
 }
 
-/// Decodes a JSON request. An unknown field is an error, so a typing error
-/// in a field name does not go unseen.
 fn parse<T: DeserializeOwned>(request: &[u8]) -> Result<T, Failure> {
     check_request(request)?;
     let text = std::str::from_utf8(request)
@@ -249,7 +247,8 @@ fn too_large(max_bytes: usize) -> Failure {
 ///
 /// # Errors
 ///
-/// Returns [`CODE_INVALID_ARG`] for a request above the limits of `session`.
+/// Returns [`CODE_INVALID_ARG`] for a request above [`MAX_REQUEST_BYTES`] or
+/// for parts above the limits of `session`.
 pub fn copy_request(
     operation: Operation,
     request: &[u8],
@@ -274,7 +273,6 @@ fn check_sizes(
         Operation::SniffFormat => check_input("input", request, max_bytes)?,
         _ => check_request(request)?,
     }
-    // A comparison has two documents, and each other operation has one.
     let documents = if operation == Operation::Diff { 2 } else { 1 };
     let max_total = max_bytes.saturating_mul(documents);
     let mut total = 0_usize;

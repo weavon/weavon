@@ -82,8 +82,7 @@ pub fn parse_math(value: Option<&str>, mode: CompatMode) -> Result<HtmlMathMetho
     }
 }
 
-/// Builds a restricted sandboxed context with an optional source date epoch and
-/// in-memory media entries.
+/// Builds a restricted sandboxed context.
 pub fn build_context(
     mode: CompatMode,
     source_date_epoch: Option<i64>,

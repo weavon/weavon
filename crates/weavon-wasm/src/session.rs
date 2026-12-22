@@ -276,8 +276,6 @@ impl Session {
     }
 }
 
-/// The host of [`Session::with_remote_images`]. It has the same files as the
-/// session, no fonts of the system and no programs.
 struct PdfHost(LentHost);
 
 impl Host for PdfHost {

@@ -314,7 +314,6 @@ fn version() -> &'static str {
 
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    // A comparison has two documents, and each other request has one.
     m.add("MAX_BYTES", 2 * Limits::restricted().max_input_size)?;
     m.add_class::<CancelToken>()?;
     m.add_class::<Document>()?;

@@ -76,7 +76,6 @@ class WeavonNative extends WeavonCore {
     return addon.request(this.#request(operation, call), this.#answer(call));
   }
 
-  /** Reads a document into the memory of the addon. */
   readDocument(options) {
     const call = this.prepare({ ...options, to: "json" });
     const result = addon.Document.parse(this.#request("convert", call), this.#answer(call));

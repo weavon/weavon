@@ -28,11 +28,8 @@ use super::{
 use crate::base64;
 use crate::session::{DocumentFilter, Session};
 
-/// The name of the reference document among the files of the host. A path of
-/// the request has no NUL character, so it cannot be this name.
 const REFERENCE_DOC: &str = "\u{0}reference";
 
-/// One conversion: the request, its files and the context that they run in.
 pub(super) struct Conversion {
     request: ConvertRequest,
     mode: CompatMode,
@@ -132,7 +129,6 @@ impl Conversion {
         })
     }
 
-    /// Reads the input and runs each step that changes the document.
     pub(super) fn read(&mut self) -> Result<Pandoc, Failure> {
         let mut doc = self.read_input()?;
         match self.transform(&mut doc) {

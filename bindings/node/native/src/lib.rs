@@ -251,8 +251,7 @@ impl Drop for Document {
 
 #[napi]
 impl Document {
-    /// Reads a document into Rust memory. The result has the document, or the
-    /// code and the data of the error.
+    /// Reads a document into Rust memory.
     #[napi]
     pub fn parse(
         env: Env,
