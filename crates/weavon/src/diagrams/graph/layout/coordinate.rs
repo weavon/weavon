@@ -222,12 +222,53 @@ pub(super) fn node_centers(grid: &Grid, position: &[(usize, usize)]) -> Vec<(f64
 
 #[cfg(test)]
 mod tests {
+    use super::super::Group;
     use super::*;
+    use crate::diagrams::budget::{ending_at, past};
 
     #[test]
     fn isotonic_values_keep_the_order_and_share_a_conflict() {
         assert_eq!(isotonic(&[(1.0, 1.0), (2.0, 1.0)]), [1.0, 2.0]);
         assert_eq!(isotonic(&[(4.0, 1.0), (0.0, 1.0)]), [2.0, 2.0]);
         assert_eq!(isotonic(&[(4.0, 3.0), (0.0, 1.0)]), [3.0, 3.0]);
+    }
+    #[test]
+    fn a_passed_deadline_stops_the_passes_over_the_groups() {
+        let layers: Vec<Vec<Item>> = [0, 2]
+            .map(|first| {
+                let item = |group| Item {
+                    node: Some(first + group),
+                    along: 40.0,
+                    across: 20.0,
+                    group: Some(group),
+                };
+                vec![item(0), item(1)]
+            })
+            .to_vec();
+        let groups = [0, 1].map(|group| Group {
+            title: "group".into(),
+            members: vec![group, group + 2],
+            depth: 0,
+        });
+        let paths = [vec![0], vec![1]];
+        let chains = [vec![(0, 0), (1, 0)], vec![(0, 1), (1, 1)]];
+        let centers = |budget: &Budget| {
+            let direction = Direction::TopBottom;
+            let mut bounds = Bounds::new(direction, &layers, &groups, &paths);
+            let place = [vec![0.0, 1.0], vec![0.0, 1.0]];
+            assign_coordinates(
+                direction,
+                0.0,
+                &layers,
+                &place,
+                &chains,
+                &mut bounds,
+                budget,
+            )
+            .centers
+        };
+        let apart = |centers: &[Vec<(f64, f64)>]| centers[0][0].0 < centers[0][1].0;
+        assert!(apart(&centers(&Budget::none())));
+        assert!(!apart(&centers(&ending_at(past()))));
     }
 }

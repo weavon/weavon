@@ -31,10 +31,9 @@ impl Text {
     }
 }
 
-/// Draws a code block through the document step, and checks that the step
-/// gives no diagnostic and a correct drawing.
-pub(crate) fn draw(name: &str, kind: &str, source: &str) -> String {
-    let mut doc = Pandoc {
+/// A document with one code block.
+pub(crate) fn document(kind: &str, source: &str) -> Pandoc {
+    Pandoc {
         meta: Default::default(),
         blocks: vec![Block::code_block(
             Attr {
@@ -44,7 +43,13 @@ pub(crate) fn draw(name: &str, kind: &str, source: &str) -> String {
             },
             source.into(),
         )],
-    };
+    }
+}
+
+/// Draws a code block through the document step, and checks that the step
+/// gives no diagnostic and a correct drawing.
+pub(crate) fn draw(name: &str, kind: &str, source: &str) -> String {
+    let mut doc = document(kind, source);
     let mut context = Context::pure();
     let stats = expand_diagrams(&mut doc, &DiagramOptions::default(), &mut context)
         .unwrap_or_else(|error| panic!("{name}: {error}"));

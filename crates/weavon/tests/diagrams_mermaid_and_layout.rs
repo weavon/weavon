@@ -15,10 +15,13 @@
 mod checks;
 mod support;
 
-use checks::{Rng, assert_has_texts, assert_texts_apart, draw, fuzz};
+use std::time::{Duration, Instant};
+
+use checks::{Rng, assert_has_texts, assert_texts_apart, document, draw, fuzz};
 
 use support::metrics::{self, Geometry, Rect};
-use weavon::diagrams::{DiagramOptions, render_diagram_svg};
+use weavon::Context;
+use weavon::diagrams::{DiagramOptions, expand_diagrams, render_diagram_svg};
 
 /// A Mermaid source with the texts that its drawing must have.
 struct Chart {
@@ -823,4 +826,34 @@ fn diagrams_mermaid_and_layout_random_graphs_have_no_covered_node() {
         checks::check_svg("random graph", &svg);
         assert_eq!(metrics::of(&svg).box_overlaps, 0, "{source}");
     }
+}
+
+/// A DOT graph with four nodes in each group and edges between the groups.
+fn grouped_graph(groups: usize, edges: usize) -> String {
+    let nodes = groups * 4;
+    let mut source = String::from("digraph G {\n");
+    for group in 0..groups {
+        source.push_str(&format!(
+            "subgraph cluster_{group} {{\n  label=\"G{group}\";\n"
+        ));
+        for node in group * 4..group * 4 + 4 {
+            source.push_str(&format!("  n{node};\n"));
+        }
+        source.push_str("}\n");
+    }
+    for edge in 0..edges {
+        let (from, to) = ((edge * 7) % nodes, (edge * 13 + 5) % nodes);
+        source.push_str(&format!("n{from} -> n{to};\n"));
+    }
+    source.push_str("}\n");
+    source
+}
+
+#[test]
+fn diagrams_mermaid_and_layout_the_most_groups_are_drawn_before_a_deadline() {
+    let mut doc = document("dot", &grouped_graph(64, 1024));
+    let mut context = Context::pure();
+    context.set_deadline(Some(Instant::now() + Duration::from_secs(20)));
+    let stats = expand_diagrams(&mut doc, &DiagramOptions::default(), &mut context);
+    assert_eq!(stats.map(|stats| stats.rendered), Ok(1));
 }
