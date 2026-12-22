@@ -129,7 +129,7 @@ impl Cold<'_> {
             }
             let (defs, end) = self.definitions_of_term(lines, k, first, loose, &mut fences)?;
             k = end;
-            let term_inlines = self.inline_or_placeholder(Parser::trim_space(term.t()));
+            let term_inlines = self.line_inlines(term.t());
             items.push((term_inlines, defs));
             j = k;
         }
@@ -334,21 +334,18 @@ impl Cold<'_> {
         let mut result = Vec::new();
         for entry in entries {
             let spaces = indent(&entry);
-            let mut inlines = Vec::new();
+            let mut inlines = self.line_inlines(entry.get(spaces..).unwrap_or(""));
             if spaces > 0 {
                 let mut nbsp = Text::with_capacity(spaces * 2);
                 for _ in 0..spaces {
                     nbsp.push('\u{a0}');
                 }
-                inlines.push(Inline::Str(nbsp));
-            }
-            let rest = entry.get(spaces..).unwrap_or("");
-            // A line ends without a line break, so its final backslash is
-            // text and not an escaped line break.
-            if ends_with_escape(rest) {
-                inlines.push(self.placeholder(&weavon_ast::join_text!(rest, "\\")));
-            } else if !rest.is_empty() {
-                inlines.push(self.placeholder(rest));
+                if let Some(Inline::Str(first)) = inlines.first_mut() {
+                    nbsp.push_str(first);
+                    *first = nbsp;
+                } else {
+                    inlines.insert(0, Inline::Str(nbsp));
+                }
             }
             result.push(inlines);
         }
@@ -632,25 +629,26 @@ impl Cold<'_> {
             i += 1;
         }
         let mut it = fields.into_iter();
-        if let Some(title) = it.next()
-            && !title.is_empty()
-        {
-            let value = MetaValue::MetaInlines(vec![self.placeholder(&title)]);
-            self.meta.insert("title", value);
+        if let Some(title) = it.next() {
+            self.title_field("title", &title);
         }
         if let Some(authors) = it.next() {
-            let list = title_block_authors(&authors)
-                .map(|a| MetaValue::MetaInlines(vec![self.placeholder(a)]))
+            let list = title_block_authors(self.before_block_tag(&authors))
+                .map(|a| MetaValue::MetaInlines(self.line_inlines(a)))
                 .collect();
             self.meta.insert("author", MetaValue::MetaList(list));
         }
-        if let Some(date) = it.next()
-            && !date.is_empty()
-        {
-            let value = MetaValue::MetaInlines(vec![self.placeholder(&date)]);
-            self.meta.insert("date", value);
+        if let Some(date) = it.next() {
+            self.title_field("date", &date);
         }
         i
+    }
+
+    fn title_field(&mut self, key: &str, text: &str) {
+        let inlines = self.line_inlines(text);
+        if !inlines.is_empty() {
+            self.meta.insert(key, MetaValue::MetaInlines(inlines));
+        }
     }
 
     pub(crate) fn mmd_title_block(&mut self, lines: &[Ln]) -> usize {

@@ -305,10 +305,11 @@ impl ColdRef<'_> {
             && is_mid_line_block_tag(s)
     }
 
-    /// Returns the byte offset in the paragraph text `text` of the first
-    /// block tag after the start that is not in a code span. The inline
-    /// parse of Pandoc stops there, so the paragraph ends before the tag.
-    pub(super) fn inline_block_tag(&self, text: &str) -> Option<usize> {
+    /// Returns the byte offset in the inline text `text` of the first block
+    /// tag at or after `from` that is not in a code span. The inline parse
+    /// of Pandoc stops there. A paragraph gives 1 for `from`, because the
+    /// block parse reads a tag at its start.
+    pub(super) fn inline_block_tag(&self, text: &str, from: usize) -> Option<usize> {
         let html = self.ext(Extension::RawHtml)
             && (self.ext(Extension::MarkdownInHtmlBlocks)
                 || self.ext(Extension::MarkdownAttribute));
@@ -316,13 +317,13 @@ impl ColdRef<'_> {
         if self.split_budget == 0 || !(html || tex) {
             return None;
         }
-        // The answer is a `<` of a block tag or a `\\` of a TeX block after
-        // the start, so a text with neither needs no scan.
-        let tag_after_start = || {
+        // The answer is a `<` of a block tag or a `\\` of a TeX block, so a
+        // text with neither needs no scan.
+        let has_tag = || {
             text.match_indices('<')
-                .any(|(i, _)| i > 0 && is_mid_line_block_tag(text.at(i..)))
+                .any(|(i, _)| i >= from && is_mid_line_block_tag(text.at(i..)))
         };
-        if !tex && !(html && tag_after_start()) {
+        if !tex && !(html && has_tag()) {
             return None;
         }
         // The last position of each environment end of the text, and its
@@ -359,7 +360,7 @@ impl ColdRef<'_> {
             match b {
                 b'\\' => {
                     if tex
-                        && i > 0
+                        && i >= from
                         && super::cold_blocks::tex_block_at(
                             text,
                             i,
@@ -385,7 +386,7 @@ impl ColdRef<'_> {
                 b'[' => i = brackets.get(&i).copied().unwrap_or(i + 1),
                 b'<' => {
                     let rest = text.get(i..)?;
-                    if html && i > 0 && is_mid_line_block_tag(rest) {
+                    if html && i >= from && is_mid_line_block_tag(rest) {
                         return Some(i);
                     }
                     i = tokens.tag_end(view, here).map_or(i + 1, absolute);

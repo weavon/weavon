@@ -13,9 +13,7 @@ pub(crate) use weavon_markdown_core::tables::*;
 
 use crate::block::{Ln, Parser, SPACE};
 use std::collections::BTreeSet;
-#[cfg(test)]
-use weavon_ast::Inline;
-use weavon_ast::{Alignment, Attr, Block, Cell, ColSpec, ColWidth, Row};
+use weavon_ast::{Alignment, Attr, Block, Cell, ColSpec, ColWidth, Inline, Row};
 #[cfg(test)]
 use weavon_core::{Extension, Extensions};
 

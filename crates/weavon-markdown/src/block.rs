@@ -187,8 +187,8 @@ fn hook_open_raw_end(
     Cold(p).open_raw_end(lines, range, after, fences)
 }
 
-fn hook_inline_block_tag(p: &Parser, text: &str) -> Option<usize> {
-    ColdRef(p).inline_block_tag(text)
+fn hook_inline_block_tag(p: &Parser, text: &str, from: usize) -> Option<usize> {
+    ColdRef(p).inline_block_tag(text, from)
 }
 
 fn hook_define_macros(p: &mut Parser, text: &str) {

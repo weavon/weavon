@@ -1,6 +1,6 @@
 //! The table parser of the Markdown reader: simple, multiline, grid and pipe tables.
 
-use crate::block::{Ln, Parser, SPACE, ends_with_escape, is_hrule};
+use crate::block::{Ln, Parser, SPACE, ends_with_escape, is_hrule, trim_end_unescaped};
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::{Extension, Extensions};
 
@@ -22,8 +22,16 @@ pub use pipes::{SmallBuf, split_pipes};
 
 /// The callbacks that the main parser gives to the table parser.
 pub trait CellParser {
-    /// Parses the inline content of a cell or a caption. The text is raw Markdown and can contain newlines.
+    /// Parses the inline content of a caption or a cell of a multiline table. The text is raw Markdown and can contain newlines.
     fn inlines(&mut self, text: &str) -> Vec<Inline>;
+    /// Parses the inline content of a cell on one line.
+    fn line_inlines(&mut self, text: &str) -> Vec<Inline> {
+        self.inlines(text)
+    }
+    /// Tells whether a block tag or a raw TeX block ends the inline text of `text` before its end.
+    fn has_block_tag(&self, _text: &str) -> bool {
+        false
+    }
     /// Parses already-trimmed cell text, optionally known to contain no backslashes.
     fn plain_trimmed_inlines(&mut self, trimmed: &str, _no_backslash: bool) -> Vec<Inline> {
         self.inlines(trimmed)
@@ -99,7 +107,7 @@ pub fn parse_table_with<L: AsRef<str>, P: CellParser>(
     let captions = options.extensions.contains(Extension::TableCaptions);
     let mut pos = 0;
     let mut caption_text = None;
-    if captions && let Some((text, used)) = caption_at(lines) {
+    if captions && let Some((text, used)) = caption_at(lines, parser) {
         let after = used + count_blank(rest(lines, used));
         if after == used {
             return None;
@@ -145,7 +153,7 @@ pub fn parse_table_with<L: AsRef<str>, P: CellParser>(
     pos += count_blank(rest(lines, pos));
     if caption_text.is_none()
         && captions
-        && let Some((text, used)) = caption_at(rest(lines, pos))
+        && let Some((text, used)) = caption_at(rest(lines, pos), parser)
     {
         caption_text = Some(text);
         pos += used;
@@ -270,7 +278,8 @@ pub fn indent(line: &str) -> usize {
 }
 
 /// Finds a caption paragraph at the start of `lines`. Returns the caption text and the number of lines.
-fn caption_at<L: AsRef<str>>(lines: &[L]) -> Option<(String, usize)> {
+/// A text with a block tag is a paragraph and a block, and no caption.
+fn caption_at<L: AsRef<str>, P: CellParser>(lines: &[L], parser: &P) -> Option<(String, usize)> {
     let first = lines.first()?.as_ref();
     if indent(first) > 3 {
         return None;
@@ -291,7 +300,9 @@ fn caption_at<L: AsRef<str>>(lines: &[L]) -> Option<(String, usize)> {
         parts.push(line.trim_start_matches(SPACE));
         used += 1;
     }
-    Some((parts.join("\n").trim_matches(SPACE).to_string(), used))
+    let text = parts.join("\n");
+    let text = text.trim_matches(SPACE);
+    (!parser.has_block_tag(text)).then(|| (text.to_string(), used))
 }
 
 fn caption_prefix(text: &str) -> Option<&str> {
@@ -464,6 +475,15 @@ pub fn pipe_separator<P: CellParser>(
     Some(out)
 }
 
+/// Makes the content of a cell: a `Plain` block, or no block without inlines.
+pub fn plain_cell(inlines: Vec<Inline>) -> Vec<Block> {
+    if inlines.is_empty() {
+        Vec::new()
+    } else {
+        vec![Block::Plain(inlines)]
+    }
+}
+
 /// Makes a pipe table row with exactly `count` cells: missing cells are empty and extra cells are dropped.
 fn pipe_row<P: CellParser>(
     line: &str,
@@ -482,9 +502,7 @@ fn pipe_row<P: CellParser>(
         let content = if trimmed.is_empty() {
             Vec::new()
         } else {
-            vec![Block::Plain(
-                parser.plain_trimmed_inlines(trimmed, no_backslash),
-            )]
+            plain_cell(parser.plain_trimmed_inlines(trimmed, no_backslash))
         };
         row_cells.push(Cell {
             attr: Attr::default(),
@@ -681,7 +699,7 @@ impl Parser {
             let mut pos = used + count_blank(rest(lines, used));
             let mut caption_text = None;
             if self.ext(Extension::TableCaptions)
-                && let Some((text, cap_used)) = caption_at(rest(lines, pos))
+                && let Some((text, cap_used)) = caption_at(rest(lines, pos), self)
             {
                 caption_text = Some(text);
                 pos += cap_used;
@@ -725,24 +743,25 @@ impl Parser {
 
 impl CellParser for Parser {
     fn inlines(&mut self, text: &str) -> Vec<Inline> {
-        let t = trim_space(text);
+        let t = trim_space(self.before_block_tag(text));
         if t.is_empty() {
             Vec::new()
-        } else if ends_with_escape(t) {
-            // The text ends without a line break, so its final backslash
-            // is text and not an escaped line break.
-            vec![self.placeholder(&format!("{t}\\"))]
         } else {
             self.inline_or_placeholder(t)
         }
     }
 
+    fn line_inlines(&mut self, text: &str) -> Vec<Inline> {
+        Parser::line_inlines(self, text)
+    }
+
+    fn has_block_tag(&self, text: &str) -> bool {
+        self.before_block_tag(text).len() < text.len()
+    }
+
     fn plain_trimmed_inlines(&mut self, trimmed: &str, no_backslash: bool) -> Vec<Inline> {
-        if trimmed.is_empty() {
-            Vec::new()
-        } else if !no_backslash && ends_with_escape(trimmed) {
-            vec![self.placeholder(&format!("{trimmed}\\"))]
-        } else if self.depth + 8 < self.max_depth && !self.ext(Extension::RebaseRelativePaths) {
+        let eager = self.depth + 8 < self.max_depth && !self.ext(Extension::RebaseRelativePaths);
+        if eager {
             if let Some(fast) = self.try_parse_plain_trimmed(trimmed, trimmed.len()) {
                 return fast;
             }
@@ -753,9 +772,23 @@ impl CellParser for Parser {
             {
                 return self.parse_inlines_skip_plain(trimmed);
             }
-            vec![self.placeholder_non_plain(trimmed)]
+        }
+        let text = self.before_block_tag(trimmed);
+        if text.is_empty() {
+            Vec::new()
+        } else if text.len() < trimmed.len() {
+            let kept = trim_end_unescaped(text, &SPACE);
+            let inline = self.placeholder(kept);
+            if let Some(pending) = self.pending_inlines.last_mut() {
+                pending.space_after = kept.len() < text.len();
+            }
+            vec![inline]
+        } else if !no_backslash && ends_with_escape(text) {
+            vec![self.placeholder(&weavon_ast::join_text!(text, "\\"))]
+        } else if eager {
+            vec![self.placeholder_non_plain(text)]
         } else {
-            vec![self.placeholder(trimmed)]
+            vec![self.placeholder(text)]
         }
     }
 

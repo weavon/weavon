@@ -70,6 +70,9 @@ pub struct PendingInline {
     pub skip_plain: bool,
     pub no_trailing_newline: bool,
     pub trailing_space_break: bool,
+    /// A `Space` follows the text: a pipe table cell keeps the space before
+    /// the block tag that ends it.
+    pub space_after: bool,
 }
 
 impl Parser {
@@ -88,6 +91,7 @@ impl Parser {
             skip_plain,
             no_trailing_newline: self.no_trailing_newline,
             trailing_space_break: self.trailing_space_break,
+            space_after: false,
         });
         Inline::raw_inline(Format::new(PLACEHOLDER), encode_placeholder_index(idx))
     }
@@ -156,6 +160,29 @@ impl Parser {
     /// placeholder list for phase 2.
     pub fn inline_or_placeholder(&mut self, text: &str) -> Vec<Inline> {
         self.resolve_or_defer_text(text, None, true)
+    }
+
+    /// Returns `text` up to its first block tag or raw TeX block. Where no
+    /// block can follow, as in a table cell, the text after it is lost.
+    pub fn before_block_tag<'t>(&self, text: &'t str) -> &'t str {
+        (self.cold.inline_block_tag)(self, text, 0)
+            .and_then(|end| text.get(..end))
+            .unwrap_or(text)
+    }
+
+    /// Parses the inlines of a text that ends with its line and that no
+    /// block can follow. A backslash at its end is text and not an escaped
+    /// line break.
+    pub fn line_inlines(&mut self, text: &str) -> Vec<Inline> {
+        let text = trim_end_unescaped(self.before_block_tag(text), &SPACE);
+        let text = Self::trim_start_space(text);
+        if text.is_empty() {
+            Vec::new()
+        } else if ends_with_escape(text) {
+            vec![self.placeholder(&weavon_ast::join_text!(text, "\\"))]
+        } else {
+            self.inline_or_placeholder(text)
+        }
     }
 
     /// Unified eager/deferred inline decision for both paragraphs and cells.

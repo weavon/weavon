@@ -282,11 +282,14 @@ impl Parser {
         let prev_sp_brk =
             std::mem::replace(&mut self.trailing_space_break, pending.trailing_space_break);
         let text = pending.text.as_str();
-        let parsed = if pending.skip_plain {
+        let mut parsed = if pending.skip_plain {
             self.parse_inlines_skip_plain(text)
         } else {
             self.parse_inlines(text)
         };
+        if pending.space_after {
+            parsed.push(Inline::Space);
+        }
         self.trailing_space_break = prev_sp_brk;
         self.no_trailing_newline = prev_no_nl;
         if let Some(prev) = previous_dir {
