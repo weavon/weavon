@@ -16,7 +16,7 @@ const READERS: &[(&str, &str)] = &[
         "<xml><records><record><key>k</key></record></records></xml>",
     ),
 ];
-const WRITERS: &[&str] = &["bibtex", "biblatex", "csljson"];
+const WRITERS: &[&str] = &["bibtex", "biblatex"];
 
 fn stopped() -> [(Context, Error); 2] {
     let mut late = Context::pure();

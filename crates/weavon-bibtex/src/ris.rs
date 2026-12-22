@@ -2,10 +2,15 @@ use std::collections::{HashMap, HashSet};
 
 use crate::CrateResult as Result;
 use weavon_ast::MetaValue;
+use weavon_core::Context;
 
 use crate::{EndOfInput, Fields, Located, Locations, diagnostic, names, string, words};
 
-pub(crate) fn read(text: &str, locations: &Locations<'_>) -> Result<Vec<Located>> {
+pub(crate) fn read(
+    text: &str,
+    locations: &Locations<'_>,
+    context: &Context,
+) -> Result<Vec<Located>> {
     let mut out = Vec::new();
     let mut fields = Vec::new();
     let mut start = 0;
@@ -27,6 +32,7 @@ pub(crate) fn read(text: &str, locations: &Locations<'_>) -> Result<Vec<Located>
         )));
     }
     for line in body.split_inclusive('\n') {
+        context.check_deadline()?;
         if !(fields.is_empty() && line.trim().is_empty()) {
             if fields.is_empty() {
                 start = offset;

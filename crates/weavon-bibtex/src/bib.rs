@@ -4,7 +4,7 @@ use weavon_citeproc::case_transform::add_text_case;
 use weavon_citeproc::csljson::reference_to_meta;
 use weavon_citeproc::reference::{Date, DateParts, Reference, Val, Variable, raw_date_edtf};
 use weavon_citeproc::types::TextCase;
-use weavon_core::Limits;
+use weavon_core::{Context, Limits};
 use weavon_latex_reader::FieldOptions;
 
 use crate::{Fields, Located, Locations, charge, depth_error, names, parse_field, string, syntax};
@@ -14,13 +14,15 @@ pub(crate) fn read(
     limits: &Limits,
     latex: bool,
     locations: &Locations<'_>,
+    context: &Context,
 ) -> Result<Vec<Located>> {
-    let (entries, mut budget) = syntax::parse(text, limits, latex, locations)?;
+    let (entries, mut budget) = syntax::parse(text, limits, latex, locations, context)?;
     let mut out = Vec::with_capacity(entries.len());
     for entry in &entries {
         if entry.kind == "xdata" {
             continue;
         }
+        context.check_deadline()?;
         // Count each use of an inherited field before conversion.
         for value in entry.fields.values() {
             charge(&mut budget, value.len())?;

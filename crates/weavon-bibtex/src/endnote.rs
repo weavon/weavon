@@ -2,25 +2,15 @@ use crate::CrateResult as Result;
 use std::ops::Range;
 use weavon_archive::xml::{XmlBudget, XmlElement, XmlError, XmlNode, XmlOptions};
 use weavon_ast::{Inline, MetaValue, Pandoc, Text};
-use weavon_core::shared::{str_from, str_to};
+use weavon_core::shared::xml_scan::{Kind, Scanner, Token, split_name};
 use weavon_core::{Context, Error, ReaderOptions, Sources};
 
-use crate::{Fields, charge, document, names, string};
+use crate::{Fields, document, joined, names, string};
 
 pub(super) fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
-    let mut remaining = context.limits.max_input_size;
-    for (index, source) in sources.0.iter().enumerate() {
-        charge(&mut remaining, source.text.len())?;
-        charge(&mut remaining, usize::from(index > 0))?;
-        charge(
-            &mut remaining,
-            usize::from(!source.text.is_empty() && !source.text.ends_with('\n')),
-        )?;
-    }
-
     // Check the root after parsing all top-level nodes. This also detects text
     // before or after the root with the same error as a second root.
-    let input = sources.concat();
+    let input = joined(sources, context)?;
     let fragment = XmlBudget::for_document(context)
         .parse_fragment(&input, XmlOptions::default())
         .map_err(|error| match error.native_refusal("EndNote XML") {
@@ -51,12 +41,11 @@ pub(super) fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) 
     // Consume the DOM with an explicit stack.
     let mut pending = vec![XmlNode::Element(root)];
     let mut references = Vec::new();
-    let mut places = records(&input);
     while let Some(element) = pop_element(&mut pending) {
         if has_name(&element, "record") {
             if !has_extra_content {
-                let place = places.next().unwrap_or_default();
-                references.push((place, reference(&element)));
+                context.check_deadline()?;
+                references.push((0..0, reference(&element)));
             }
             drop_nodes(element.children);
         } else {
@@ -68,37 +57,43 @@ pub(super) fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) 
             weavon_core::shared::text_from("unexpected content after the root XML element"),
         )));
     }
+    // An XML entity can add records that the source text does not show.
+    let places = records(&input);
+    if places.len() == references.len() {
+        for (reference, place) in references.iter_mut().zip(places) {
+            reference.0 = place;
+        }
+    }
     Ok(document(references, context))
 }
 
-fn records(input: &str) -> impl Iterator<Item = Range<usize>> + '_ {
-    let mut offset = 0;
-    std::iter::from_fn(move || {
-        loop {
-            let rest = str_from(input, offset);
-            let start = offset + rest.find('<')?;
-            let tag = str_from(input, start);
-            let skip = |end: &str| tag.find(end).map(|at| start + at + end.len());
-            if tag.starts_with("<!--") {
-                offset = skip("-->")?;
-            } else if tag.starts_with("<![CDATA[") {
-                offset = skip("]]>")?;
-            } else if tag
-                .strip_prefix("<record")
-                .is_some_and(|rest| rest.starts_with(['>', ' ', '\t', '\n', '\r', '/']))
-            {
-                let open = skip(">")?;
-                offset = if str_to(input, open).ends_with("/>") {
-                    open
-                } else {
-                    skip("</record>")?
-                };
-                return Some(start..offset);
-            } else {
-                offset = start + 1;
-            }
+fn records(input: &str) -> Vec<Range<usize>> {
+    let mut scanner = Scanner::new(input.as_bytes());
+    let mut records = Vec::new();
+    let (mut start, mut depth) = (0, 0usize);
+    loop {
+        let at = scanner.position();
+        let Ok(Token { kind, body }) = scanner.read() else {
+            return records;
+        };
+        let opens = match kind {
+            Kind::Start => 1,
+            Kind::Empty | Kind::End => 0,
+            Kind::Eof => return records,
+            _ => continue,
+        };
+        let tag = split_name(input.get(body).unwrap_or_default()).0;
+        if tag.rsplit(':').next() != Some("record") {
+            continue;
         }
-    })
+        if depth == 0 {
+            start = at;
+        }
+        depth = (depth + opens).saturating_sub(usize::from(kind == Kind::End));
+        if depth == 0 {
+            records.push(start..scanner.position());
+        }
+    }
 }
 
 fn pop_element(nodes: &mut Vec<XmlNode>) -> Option<XmlElement> {

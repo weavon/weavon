@@ -46,16 +46,7 @@ pub fn reader(format: &str) -> Option<Reader> {
     };
     Some(Reader::Text(Arc::new(
         move |sources: &Sources, _: &ReaderOptions, context: &mut Context| {
-            let mut remaining = context.limits.max_input_size;
-            for (index, source) in sources.0.iter().enumerate() {
-                charge(&mut remaining, source.text.len())?;
-                charge(&mut remaining, usize::from(index > 0))?;
-                charge(
-                    &mut remaining,
-                    usize::from(!source.text.is_empty() && !source.text.ends_with('\n')),
-                )?;
-            }
-            let text = sources.concat();
+            let text = joined(sources, context)?;
             let mut start = 0;
             let locations = Locations::Sources(
                 sources
@@ -90,6 +81,14 @@ pub fn writer(format: &str) -> Option<Writer> {
     ))))
 }
 
+fn joined(sources: &Sources, context: &Context) -> Result<Text> {
+    let text = sources.concat();
+    let mut remaining = context.limits.max_input_size;
+    charge(&mut remaining, text.len())?;
+    context.check_deadline()?;
+    Ok(text)
+}
+
 /// Reads bibliography references for the citation filter.
 ///
 /// Cycles in the inheritance graph return an application error.
@@ -112,14 +111,15 @@ fn read_references(
     let mut remaining = context.limits.max_input_size;
     charge(&mut remaining, text.len())?;
     match format {
-        BibFormat::Ris => (ris::read(text, locations)).map_err(Into::into),
+        BibFormat::Ris => ris::read(text, locations, context).map_err(Into::into),
         BibFormat::BibTeX | BibFormat::BibLaTeX => {
             let mut limits = context.limits;
             // Field and citation case parsers use the thread stack.
             limits.max_nesting_depth = limits
                 .max_nesting_depth
                 .min(Limits::default().max_nesting_depth);
-            (bib::read(text, &limits, format == BibFormat::BibLaTeX, locations)).map_err(Into::into)
+            let latex = format == BibFormat::BibLaTeX;
+            bib::read(text, &limits, latex, locations, context).map_err(Into::into)
         }
     }
 }

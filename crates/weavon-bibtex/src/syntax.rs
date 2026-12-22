@@ -3,7 +3,7 @@ use std::sync::Arc;
 use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
-use weavon_core::{Error, Limits};
+use weavon_core::{Context, Error, Limits};
 
 use crate::{EndOfInput, Locations, charge, depth_error, diagnostic};
 
@@ -76,6 +76,7 @@ pub(crate) fn parse(
     limits: &Limits,
     latex: bool,
     locations: &Locations<'_>,
+    context: &Context,
 ) -> Result<(Vec<Entry>, u64)> {
     let budget = (text.len() as u64)
         .saturating_mul(16)
@@ -94,6 +95,7 @@ pub(crate) fn parse(
         match c {
             '%' => parser.comment(),
             '@' => {
+                context.check_deadline()?;
                 let start = parser.offset - 1;
                 if let Some((kind, id, fields)) = parser.entry()? {
                     entries.push(Entry {
