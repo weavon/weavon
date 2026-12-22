@@ -1,6 +1,6 @@
 ### Added
 
-- Import names from a Typst file or a Typst module, such as `#import "file.typ": a, b as c`, `#import "file.typ": *` and `#import "file.typ" as m`. A file keeps its own names and settings. Weavon still refuses absolute paths, parent folders and packages.
+- Import names from a Typst file or a Typst module, such as `#import "file.typ": a, b as c`, `#import "file.typ": *` and `#import "file.typ" as m`. A file keeps its own names and settings. Weavon still refuses absolute paths, parent folders, packages and links that lead out of the folder of the document.
 - Evaluate more Typst functions, such as `type`, `repr`, `assert.eq`, `str.to-unicode` and the number functions of `calc`. Also evaluate more methods of texts, arrays and dictionaries, such as `enumerate`, `flatten`, `slice`, `push`, `pop`, `insert` and `remove`.
 - Change an item inside Typst arrays and dictionaries, also when they are nested, such as `data.rows.at(0).name = "x"` and `data.rows.push(1)`.
 
@@ -13,3 +13,5 @@
 - Keep the next lines of a Typst list item in the item when they have a larger indent than its marker.
 - Keep a Typst paragraph in one piece when a line in it holds only a comment, and start a new paragraph between two files or content blocks that end with a line break.
 - Join the arrays that a Typst loop gives into one array, and write an array or a dictionary in the text as Pandoc does.
+- Keep the text that a Typst loop joins as text, so that `len` and `type` give the results that Pandoc gives. Insert `none` when `insert` gets no value.
+- Compare Typst values of different types as not equal, and round to zero digits as an integer.
