@@ -1,6 +1,10 @@
 //! Files that a document includes, imports or reads.
 
 use std::cell::OnceCell;
+use std::io::ErrorKind;
+use std::path::Path;
+
+use weavon_ast::Text;
 
 use super::super::lower::Flow;
 use super::super::parser::{self, Mark};
@@ -40,17 +44,29 @@ impl<'a> Evaluator<'a, '_> {
         Ok((flow, self.scopes.pop().unwrap_or_default()))
     }
 
-    /// Reads a file that the document names. The path is relative to the source file.
+    /// Reads a file that the document names. The path is relative to the source
+    /// file. The file must be in the folder of the document, also after each
+    /// symbolic link.
     fn read(&mut self, path: &str, include: bool, pos: usize) -> Result<(String, Vec<u8>)> {
-        if path.starts_with(['/', '@']) || path.split('/').any(|part| part == "..") {
-            let kind = if include { "include" } else { "read" };
-            let message =
-                weavon_data::concat3("The Typst ", kind, " path is outside the permitted scope.");
-            return Err(crate::BoxError::from(self.fail(pos, &message)));
+        let kind = if include { "include" } else { "read" };
+        let outside =
+            weavon_data::concat3("The Typst ", kind, " path is outside the permitted scope.");
+        let parts = path.split('/').filter(|part| !matches!(*part, "" | "."));
+        let mut relative = parts.collect::<Vec<_>>().join("/");
+        if path.ends_with('/') {
+            relative.push('/');
         }
-        let path = match self.home.rsplit_once('/') {
-            Some((directory, _)) => weavon_data::concat3(directory, "/", path),
-            None => path.to_owned(),
+        // A part such as `C:` can come first when the parts before it go.
+        if path.starts_with('@')
+            || ![path, &relative]
+                .iter()
+                .all(|path| weavon_core::is_relative_entry_name(path.as_bytes()))
+        {
+            return Err(crate::BoxError::from(self.fail(pos, &outside)));
+        }
+        let path = match self.home.rsplit_once(['/', '\\']) {
+            Some((directory, _)) => weavon_data::concat3(directory, "/", &relative),
+            None => relative,
         };
         if include && self.budget.active.contains(&path) {
             return Err(crate::BoxError::from(
@@ -65,12 +81,42 @@ impl<'a> Evaluator<'a, '_> {
         let limit = usize::try_from(self.context.limits.max_input_size)
             .unwrap_or(usize::MAX)
             .min(self.budget.expansion);
+        let real = self.real_path(&path, &outside, pos)?;
         let bytes = self
             .context
             .read_file_limited(&path, limit)
             .map_err(|err| self.fail(pos, &err.to_string()))?;
+        // The second look finds a link that changed during the read.
+        if self.real_path(&path, &outside, pos)? != real {
+            return Err(crate::BoxError::from(self.fail(pos, &outside)));
+        }
         self.spend(bytes.len(), pos)?;
         Ok((path, bytes))
+    }
+
+    /// The path without links. Fails when it is not in the folder of the
+    /// document. A host without real files has no links.
+    fn real_path(&mut self, path: &str, outside: &str, pos: usize) -> Result<Text> {
+        let document = self.budget.active.first().map_or("", String::as_str);
+        let folder = match document.rsplit_once(['/', '\\']) {
+            Some(("", _)) => "/",
+            Some((folder, _)) => folder,
+            None => ".",
+        };
+        let host = self.context.host();
+        let message = match host.canonical_path(path) {
+            Ok(real)
+                if host
+                    .canonical_path(folder)
+                    .is_ok_and(|folder| Path::new(real.as_str()).starts_with(folder.as_str())) =>
+            {
+                return Ok(real);
+            }
+            Ok(_) => outside.to_owned(),
+            Err(error) if error.kind() == ErrorKind::Unsupported => return Ok(path.into()),
+            Err(error) => weavon_ast::join_text!(path, ": ", error),
+        };
+        Err(crate::BoxError::from(self.fail(pos, &message)))
     }
 
     pub(super) fn read_text(&mut self, path: &str, pos: usize) -> Result<String> {

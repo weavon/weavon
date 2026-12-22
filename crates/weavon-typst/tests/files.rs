@@ -133,8 +133,7 @@ mod links {
 
     /// Makes a document folder `doc` with links, next to the folder `outside`.
     fn folders(name: &str) -> std::io::Result<Scratch> {
-        let root =
-            std::env::temp_dir().join(format!("weavon-typst-{name}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("weavon-typst-{name}-{}", std::process::id()));
         let scratch = Scratch(root.clone());
         std::fs::create_dir_all(root.join("doc/sub"))?;
         std::fs::create_dir_all(root.join("outside"))?;
@@ -209,12 +208,11 @@ mod links {
     fn a_missing_file_gives_the_error_of_the_read() -> std::io::Result<()> {
         let folders = folders("missing")?;
         let main = folders.0.join("doc/main.typ");
-        let result = read(
-            &main.to_string_lossy(),
-            "#read(\"none.txt\")",
-            &mut Context::native(),
-        );
-        assert!(has_message(&result, "No such file"), "{result:?}");
+        for (path, message) in [("none.txt", "No such file"), ("in.typ/", "Not a directory")] {
+            let input = format!("#read(\"{path}\")");
+            let result = read(&main.to_string_lossy(), &input, &mut Context::native());
+            assert!(has_message(&result, message), "{result:?}");
+        }
         Ok(())
     }
 }
