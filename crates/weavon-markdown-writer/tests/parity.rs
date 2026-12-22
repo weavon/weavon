@@ -1,5 +1,5 @@
 //! Replays `tests/parity_cases.jsonl` (`tools/parity_cases.py`): original
-//! inputs with the output of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> and the first line of each warning.
+//! inputs with the output and the warnings of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
 #![allow(
     clippy::unwrap_used,
     reason = "a failed step stops the test with a panic"
@@ -66,7 +66,7 @@ fn the_parity_cases_give_the_output_of_pandoc() {
         let warnings: String = context
             .log()
             .iter()
-            .map(|message| format!("{}\n", message.render().lines().next().unwrap_or("")))
+            .map(weavon_core::LogMessage::render)
             .collect();
         cases += 1;
         if text != case["expected"].as_str().unwrap()
