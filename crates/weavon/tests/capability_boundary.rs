@@ -98,15 +98,11 @@ const OTHER_TARGETS: &[&str] = &["benches", "build", "examples", "fuzz", "tests"
 
 const NO_CLIPPY_RULE: &[&str] = &[
     "weavon",
-    "weavon-alloc",
     "weavon-buildutil",
-    "weavon-c",
     "weavon-cli",
     "weavon-harness",
     "weavon-lua",
     "weavon-server",
-    "weavon-wasm",
-    "weavon-wasm-filter",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

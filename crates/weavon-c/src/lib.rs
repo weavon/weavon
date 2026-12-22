@@ -20,6 +20,8 @@
 //! [`Limits::restricted`]: weavon_core::Limits::restricted
 //! [`drop_deep`]: weavon_ast::drop_deep
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 #[cfg(kani)]
 #[macro_use]
 mod proofs;
