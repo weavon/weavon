@@ -1210,6 +1210,53 @@ mod tests {
         assert!(!match_glob("x", "xy"));
     }
 
+    /// The short names that Pandoc gives for a class that is a file name
+    /// extension, and the classes that name no language.
+    #[test]
+    fn file_extension_classes_name_the_languages_of_the_oracle() {
+        for (short_name, classes) in [
+            ("ada", "a"),
+            ("coldfusion", "dbm"),
+            ("context", "mklx mkvi"),
+            ("cpp", "H cppm h++ hcc inl ixx moc mpp pde"),
+            ("cs", "ashx"),
+            ("diff", "rej dispatch"),
+            ("djangotemplate", "htm"),
+            ("fasm", "inc"),
+            ("gap", "gd"),
+            ("gdscript", "godot"),
+            ("glsl", "gs tcs tes vs"),
+            ("haskell", "chs"),
+            ("html", "aspx"),
+            ("isocpp", "cu cuh ino"),
+            ("json", "cast theme"),
+            ("mandoc", "1 1m 3x 8 tmac"),
+            ("matlab", "M"),
+            ("maxima", "DEM dem"),
+            ("noweb", "w"),
+            ("prolog", "dcg"),
+            ("python", "sage"),
+            ("sql", "DDL"),
+            ("stata", "DO doh"),
+            ("toml", "cf"),
+            ("verilog", "V"),
+            ("xml", "brd dae daml fb2"),
+            ("yacc", "ypp"),
+            (
+                "",
+                "ascx ctp dpr jspf lidr man mata mc mdoc mkii nr php3 phtml pmod",
+            ),
+            ("", "sgm tr txi wiki wl wls wml wxm"),
+        ] {
+            for class in classes.split(' ') {
+                let found = Registry::embedded()
+                    .lookup(class)
+                    .map_or(String::new(), |s| s.short_name().to_lowercase());
+                assert_eq!(found, short_name, "{class}");
+            }
+        }
+    }
+
     #[test]
     fn lookups() {
         let r = Registry::embedded();
