@@ -199,3 +199,477 @@ pub(super) const WRITER: &[(&str, &str, &[&str], &str, &str)] = &[
         "* a\nbbbbb                                                                :t:\n* \nc                                                                   :t:\n",
     ),
 ];
+
+/// Each group holds native input and the exact result of `pandoc.write` in a
+/// Lua script. The command line adds a line end, so its output does not show
+/// whether the writer ends with one.
+pub(super) const WRITER_LUA: &[(&str, &[(&str, &str)])] = &[
+    (
+        "link_text",
+        &[
+            (
+                "[Para [Link (\"\",[],[]) [Space] (\"http://x.org\",\"\")]]",
+                "[[http://x.org][ ]]\n",
+            ),
+            (
+                "[Para [Link (\"\",[],[]) [Space,Str \"a\",Space] (\"http://x.org\",\"\")]]",
+                "[[http://x.org][ a ]]\n",
+            ),
+            (
+                "[Para [Str \"x\",Space,Link (\"\",[],[]) [Space,Str \"a\",Space] (\"http://x.org\",\"\"),Space,Str \"y\"]]",
+                "x [[http://x.org][ a ]] y\n",
+            ),
+            (
+                "[Para [Link (\"\",[],[]) [Space,Space] (\"http://x.org\",\"\")]]",
+                "[[http://x.org][  ]]\n",
+            ),
+            (
+                "[Para [Link (\"\",[],[]) [Str \"http://x.org\",Space] (\"http://x.org\",\"\")]]",
+                "[[http://x.org][http://x.org ]]\n",
+            ),
+            (
+                "[Figure (\"\",[],[]) (Caption Nothing [Plain [Space]]) [Para [Str \"a\"]]]",
+                "#+caption: \na\n",
+            ),
+            (
+                "[Figure (\"\",[],[]) (Caption Nothing [Para [Str \"a\"],Para [Str \"b\"]]) [Para [Str \"a\"]]]",
+                "#+caption: a\\\\\nb\na\n",
+            ),
+            ("[BulletList [[DefinitionList []],[]]]", "- \n\n- \n"),
+            (
+                "[BulletList [[DefinitionList []],[Plain [Str \"a\"]]]]",
+                "- \n\n- a\n",
+            ),
+            (
+                "[BulletList [[BulletList []],[Plain [Str \"a\"]]]]",
+                "- \n\n- a\n",
+            ),
+            (
+                "[BulletList [[OrderedList (1,Decimal,Period) []],[Plain [Str \"a\"]]]]",
+                "- \n\n- a\n",
+            ),
+            (
+                "[BulletList [[DefinitionList [([Str \"x\"],[])]],[Plain [Str \"a\"]]]]",
+                "- \n  - x :: \n\n- a\n",
+            ),
+            (
+                "[BulletList [[DefinitionList [([Str \"x\"],[[]])]],[Plain [Str \"a\"]]]]",
+                "- \n  - x :: \n\n- a\n",
+            ),
+            (
+                "[BulletList [[DefinitionList [([Str \"x\"],[[Plain [Str \"z\"]]])]],[Plain [Str \"a\"]]]]",
+                "- \n  - x :: z\n\n- a\n",
+            ),
+            (
+                "[BulletList [[BulletList [[]]],[Plain [Str \"a\"]]]]",
+                "- \n  - \n\n- a\n",
+            ),
+        ],
+    ),
+    (
+        "link_text_spaces",
+        &[
+            (
+                "[Para [Link (\"\",[],[]) [Emph [Space,Str \"a\"],Space,Space,Str \"b\",SoftBreak] (\"http://x.org\",\"\")]]",
+                "[[http://x.org][/ a/  b ]]\n",
+            ),
+            (
+                "[Para [Link (\"\",[],[]) [Space,LineBreak,Space] (\"http://x.org\",\"\")]]",
+                "[[http://x.org][ \\\\\n ]]\n",
+            ),
+            (
+                "[Para [Link (\"\",[],[]) [Space,Str \"http://x.org\"] (\"http://x.org\",\"\")]]",
+                "[[http://x.org][ http://x.org]]\n",
+            ),
+            (
+                "[Para [Link (\"\",[],[]) [SoftBreak,Str \"x\",SoftBreak,SoftBreak,Str \"y\"] (\"http://x.org\",\"\")]]",
+                "[[http://x.org][ x  y]]\n",
+            ),
+        ],
+    ),
+    (
+        "captions_and_empty_tables",
+        &[
+            (
+                "[Figure (\"\",[],[]) (Caption Nothing [Plain []]) [Para [Str \"a\"]]]",
+                "#+caption: \na\n",
+            ),
+            (
+                "[Figure (\"\",[],[]) (Caption Nothing [Plain [],Plain []]) [Para [Str \"a\"]]]",
+                "#+caption: \\\\\na\n",
+            ),
+            (
+                "[Figure (\"\",[],[]) (Caption Nothing [BulletList [[Plain [Str \"x\"]],[Plain [Str \"y\"]]]]) [Para [Str \"a\"]]]",
+                "#+caption: xy\na\n",
+            ),
+            (
+                "[Figure (\"\",[],[]) (Caption Nothing [BlockQuote [Plain [Str \"x\"]],Plain [Str \"x\",SoftBreak,Str \"y\",LineBreak,Str \"z\"]]) [Para [Str \"a\"]]]",
+                "#+caption: x\\\\\nx y\\\\\nz\na\n",
+            ),
+            (
+                "[Figure (\"\",[],[]) (Caption Nothing [CodeBlock (\"\",[],[]) \"x\\ny\"]) [Para [Str \"a\"]]]",
+                "#+caption: =x\ny=\na\n",
+            ),
+            (
+                "[Figure (\"\",[],[]) (Caption Nothing [HorizontalRule]) [Para [Str \"a\"]]]",
+                "#+caption: \na\n",
+            ),
+            (
+                "[Figure (\"\",[],[]) (Caption Nothing [DefinitionList [([Str \"x\"],[[Plain [Str \"z\"]],[Plain [Str \"w\"]]])]]) [Para [Str \"a\"]]]",
+                "#+caption: x: zw\na\n",
+            ),
+            (
+                "[Figure (\"\",[],[]) (Caption Nothing [LineBlock [[Str \"x\"],[Str \"y\"]]]) [Para [Str \"a\"]]]",
+                "#+caption: x\\\\\ny\na\n",
+            ),
+            (
+                "[Figure (\"\",[],[]) (Caption Nothing [Header 1 (\"\",[],[]) [Str \"h\"],RawBlock (Format \"org\") \"zz\"]) [Para [Str \"a\"]]]",
+                "#+caption: h\\\\\nzz\na\n",
+            ),
+            (
+                "[Figure (\"\",[],[]) (Caption Nothing [Plain [Str \"a\"],Plain []]) [Para [Str \"a\"]]]",
+                "#+caption: a\\\\\na\n",
+            ),
+            (
+                "[Table (\"\",[],[]) (Caption Nothing [Para [Str \"a\"],Para [Str \"b\"]]) [(AlignDefault,ColWidthDefault)] (TableHead (\"\",[],[]) []) [] (TableFoot (\"\",[],[]) [])]",
+                "#+caption: a\\\\\nb\n",
+            ),
+            (
+                "[Table (\"\",[],[]) (Caption Nothing []) [] (TableHead (\"\",[],[]) []) [TableBody (\"\",[],[]) (RowHeadColumns 0) [] [Row (\"\",[],[]) []]] (TableFoot (\"\",[],[]) [])]",
+                "|  |\n",
+            ),
+            (
+                "[Table (\"\",[],[]) (Caption Nothing []) [] (TableHead (\"\",[],[]) []) [TableBody (\"\",[],[]) (RowHeadColumns 0) [] [Row (\"\",[],[]) [],Row (\"\",[],[]) []]] (TableFoot (\"\",[],[]) [])]",
+                "|  |\n|  |\n",
+            ),
+            (
+                "[Figure (\"\",[],[]) (Caption Nothing [Table (\"\",[],[]) (Caption Nothing []) [(AlignDefault,ColWidthDefault)] (TableHead (\"\",[],[]) []) [TableBody (\"\",[],[]) (RowHeadColumns 0) [] [Row (\"\",[],[]) [Cell (\"\",[],[]) AlignDefault (RowSpan 1) (ColSpan 1) [Plain [Str \"q\"]]]]] (TableFoot (\"\",[],[]) [])]) [Para [Str \"a\"]]]",
+                "#+caption: q\na\n",
+            ),
+            (
+                "[Table (\"\",[],[]) (Caption Nothing [HorizontalRule]) [(AlignDefault,ColWidthDefault)] (TableHead (\"\",[],[]) []) [] (TableFoot (\"\",[],[]) [])]",
+                "",
+            ),
+            (
+                "[Table (\"\",[],[]) (Caption Nothing [Plain [],Plain []]) [(AlignDefault,ColWidthDefault)] (TableHead (\"\",[],[]) []) [] (TableFoot (\"\",[],[]) [])]",
+                "#+caption: \\\\\n",
+            ),
+        ],
+    ),
+    (
+        "empty_list_items",
+        &[
+            ("[OrderedList (1,Decimal,OneParen) [[Para []]]]", "1)\n"),
+            ("[OrderedList (1,Decimal,OneParen) [[Plain []]]]", "1)\n"),
+            (
+                "[OrderedList (1,Decimal,OneParen) [[Plain [],Plain [Str \"a\"]],[Plain []],[]]]",
+                "1) a\n2)\n3) \n",
+            ),
+            (
+                "[OrderedList (1,Decimal,OneParen) [[Plain [Space]]]]",
+                "1)\n",
+            ),
+            (
+                "[OrderedList (3,Decimal,OneParen) [[Plain []]]]",
+                "3) [@3]\n",
+            ),
+            (
+                "[OrderedList (1,Decimal,OneParen) [[Plain [RawInline (Format \"x\") \"a\"]]]]",
+                "1)\n",
+            ),
+            (
+                "[OrderedList (1,Decimal,OneParen) [[Plain []],[Plain [Str \"x\"]]]]",
+                "1)\n2) x\n",
+            ),
+        ],
+    ),
+    (
+        "list_item_first_blocks",
+        &[
+            ("[BulletList [[Plain [],Plain [Str \"a\"]]]]", "- a\n"),
+            (
+                "[OrderedList (1,Decimal,OneParen) [[Plain [RawInline (Format \"x\") \"a\"],Plain [Str \"a\"]]]]",
+                "1) a\n",
+            ),
+            (
+                "[OrderedList (1,Decimal,OneParen) [[Plain [],CodeBlock (\"\",[],[]) \"x\"]]]",
+                "1) #+begin_example\n   x\n   #+end_example\n",
+            ),
+            (
+                "[OrderedList (3,Decimal,OneParen) [[Plain [],Plain [Str \"x\"]]]]",
+                "3) [@3] x\n",
+            ),
+            (
+                "[OrderedList (3,Decimal,OneParen) [[Plain [],BulletList [[Plain [Str \"x\"]]]]]]",
+                "3) [@3] - x\n",
+            ),
+            (
+                "[OrderedList (1,Decimal,OneParen) [[Plain [Str \"\\9744\"],Plain [Str \"x\"]]]]",
+                "1) ☐\n   x\n",
+            ),
+        ],
+    ),
+    (
+        "checkboxes",
+        &[
+            (
+                "[BulletList [[Plain [Str \"\\9744\"],Plain [Str \"x\"]]]]",
+                "- ☐\n  x\n",
+            ),
+            ("[BulletList [[Plain [Str \"\\9744\"]]]]", "- ☐\n"),
+            (
+                "[BulletList [[Plain [Str \"\\9744\",SoftBreak,Str \"a\"]]]]",
+                "- ☐ a\n",
+            ),
+            ("[BulletList [[Para [Str \"\\9744\"]]]]", "- ☐\n"),
+            (
+                "[OrderedList (1,Decimal,OneParen) [[Plain [Str \"\\9744\"]]]]",
+                "1) ☐\n",
+            ),
+            (
+                "[OrderedList (1,Decimal,OneParen) [[Plain [Str \"\\9746\",Str \"a\"]]]]",
+                "1) ☒a\n",
+            ),
+            (
+                "[BulletList [[Plain [Str \"\\9744\",Str \"a\"]]]]",
+                "- ☐a\n",
+            ),
+            (
+                "[BulletList [[Plain [Str \"\\9744\",Emph [Str \"a\"]]]]]",
+                "- ☐/a/\n",
+            ),
+        ],
+    ),
+    (
+        "code_languages_and_verses",
+        &[
+            (
+                "[CodeBlock (\"\",[\"numberLines\",\"python\"],[]) \"x\"]",
+                "#+begin_src numberLines -n\nx\n#+end_src\n",
+            ),
+            (
+                "[CodeBlock (\"\",[\"numberLines\"],[(\"startFrom\",\"3\"),(\"a\",\"b\")]) \"x\"]",
+                "#+begin_src numberLines -n 3 :a b\nx\n#+end_src\n",
+            ),
+            (
+                "[CodeBlock (\"\",[\"continuedSourceBlock\"],[]) \"x\"]",
+                "#+begin_src continuedSourceBlock\nx\n#+end_src\n",
+            ),
+            (
+                "[CodeBlock (\"\",[\"numberLines\",\"continuedSourceBlock\"],[]) \"x\"]",
+                "#+begin_src numberLines +n\nx\n#+end_src\n",
+            ),
+            (
+                "[CodeBlock (\"\",[\"continuedSourceBlock\",\"numberLines\",\"python\"],[]) \"x\"]",
+                "#+begin_src continuedSourceBlock +n\nx\n#+end_src\n",
+            ),
+            (
+                "[CodeBlock (\"\",[\"example\"],[]) \"x\"]",
+                "#+begin_example\nx\n#+end_example\n",
+            ),
+            (
+                "[CodeBlock (\"\",[\"example\",\"python\"],[]) \"x\"]",
+                "#+begin_src python\nx\n#+end_src\n",
+            ),
+            (
+                "[Div (\"\",[\"cell\",\"code\"],[]) [CodeBlock (\"\",[\"numberLines\",\"python\"],[]) \"x\"]]",
+                "#+begin_src jupyter-numberLines -n\nx\n#+end_src\n",
+            ),
+            (
+                "[Div (\"\",[\"output\",\"execute_result\"],[(\"execution_count\",\"1\")]) [CodeBlock (\"\",[],[]) \"x\"]]",
+                "#+RESULTS:\n: x",
+            ),
+            (
+                "[Div (\"i\",[\"output\",\"execute_result\"],[]) [CodeBlock (\"\",[],[]) \"x\"]]",
+                "#+RESULTS:\n: x",
+            ),
+            (
+                "[Div (\"i\",[\"output\",\"execute_result\"],[]) [CodeBlock (\"q\",[\"a\"],[(\"k\",\"v\")]) \"\\n  x\\n\\ny\\n\\n\"]]",
+                "#+RESULTS:\n:   x\n: y",
+            ),
+            (
+                "[LineBlock [[Str \"a\"],[],[Span (\"\",[],[]) []],[Str \"b\"]]]",
+                "#+begin_verse\n  a\n\n  b\n#+end_verse\n",
+            ),
+            (
+                "[LineBlock [[Str \"a\"],[Span (\"\",[],[]) []]]]",
+                "#+begin_verse\n  a\n#+end_verse\n",
+            ),
+            (
+                "[LineBlock [[Str \"a\"],[Span (\"\",[],[]) []],[]]]",
+                "#+begin_verse\n  a\n#+end_verse\n",
+            ),
+            (
+                "[BulletList [[Plain [],Table (\"\",[],[]) (Caption Nothing [Plain [Str \"cap\"]]) [(AlignDefault,ColWidthDefault)] (TableHead (\"\",[],[]) []) [TableBody (\"\",[],[]) (RowHeadColumns 0) [] [Row (\"\",[],[]) [Cell (\"\",[],[]) AlignDefault (RowSpan 1) (ColSpan 1) [Plain [Str \"q\"]]],Row (\"\",[],[]) [Cell (\"\",[],[]) AlignDefault (RowSpan 1) (ColSpan 1) [Plain [Str \"q\"]]]]] (TableFoot (\"\",[],[]) []),Para [Str \"z\"]]]]",
+                "- | q |\n  | q |\n  #+caption: cap\n\n  z\n",
+            ),
+        ],
+    ),
+    (
+        "nested_empty_items",
+        &[(
+            "[OrderedList (3,Decimal,OneParen) [[Para []],[]]]",
+            "3) [@3]\n\n4) \n",
+        )],
+    ),
+    (
+        "final_line_end_blocks",
+        &[
+            (
+                "[RawBlock (Format \"org\") \"a\",RawBlock (Format \"foo\") \"b\"]",
+                "a",
+            ),
+            ("[RawBlock (Format \"org\") \"a\",Plain []]", "a"),
+            ("[Plain [Str \"x\"],RawBlock (Format \"org\") \"\"]", "x"),
+            (
+                "[RawBlock (Format \"org\") \"a\",Para [Str \"x\",Note [RawBlock (Format \"org\") \"a\"]]]",
+                "a\nx[fn:1]\n\n[fn:1] a",
+            ),
+            (
+                "[Plain [Note [RawBlock (Format \"org\") \"a\"]]]",
+                "[fn:1]\n\n[fn:1] a",
+            ),
+            (
+                "[Div (\"\",[\"output\",\"execute_result\"],[]) [CodeBlock (\"\",[],[]) \"\"]]",
+                "#+RESULTS:",
+            ),
+            (
+                "[Div (\"\",[\"cell\",\"code\"],[]) [CodeBlock (\"\",[\"r\"],[]) \"x\",Div (\"\",[\"output\",\"execute_result\"],[]) [CodeBlock (\"\",[],[]) \"x\"]]]",
+                "#+begin_src jupyter-R\nx\n#+end_src\n\n#+RESULTS:\n: x",
+            ),
+            (
+                "[Div (\"\",[\"drawer\",\"drawer\"],[]) [CodeBlock (\"\",[],[]) \"x\"],RawBlock (Format \"org\") \"a\"]",
+                "#+begin_example\nx\n#+end_example\n\na",
+            ),
+        ],
+    ),
+    (
+        "final_line_end_inlines",
+        &[
+            ("[Plain [Str \"x\"]]", "x"),
+            ("[Plain [Str \"{z}\"]]", "{z}"),
+            ("[Plain [Str \"xx\"]]", "xx"),
+            ("[Plain [Str \"x\"],Plain [Str \"y\"]]", "x\ny"),
+            ("[Plain [Emph [Str \"x\"]]]", "/x/"),
+            ("[Plain [Str \"x\",Space,Str \"y\"]]", "x y"),
+            ("[Para [Str \"a\"],Plain [Str \"{z}\"]]", "a\n\n{z}"),
+            (
+                "[Plain [Str \"x\",Note [Plain [Str \"y\"]]]]",
+                "x[fn:1]\n\n[fn:1] y",
+            ),
+            (
+                "[Para [Str \"x\",Note [Plain [Str \"y\"]]]]",
+                "x[fn:1]\n\n[fn:1] y",
+            ),
+            ("[Plain [Code (\"\",[],[]) \"x\"]]", "=x="),
+            ("[Plain [RawInline (Format \"org\") \"a\"]]", "a"),
+            ("[Plain [Math InlineMath \"a\"]]", "\\(a\\)"),
+            (
+                "[Plain [Link (\"\",[],[]) [Str \"a\"] (\"u\",\"\")]]",
+                "[[file:u][a]]",
+            ),
+            (
+                "[Plain [Image (\"\",[],[]) [Str \"a\"] (\"u\",\"\")]]",
+                "[[file:u]]",
+            ),
+            ("[Plain [Str \"x\",SoftBreak]]", "x"),
+            ("[Plain [Str \"x\",Space]]", "x"),
+            ("[Plain [Str \"x\",Emph [LineBreak]]]", "x/\\\\\n/"),
+            ("[Plain [Math DisplayMath \"x\"]]", "\\[x\\]"),
+            (
+                "[Div (\"\",[\"drawer\",\"a\"],[]) [Plain [Str \"x\"]]]",
+                ":a:\n\nx\n\n:END:\n",
+            ),
+            (
+                "[Div (\"\",[\"drawer\",\"drawer\"],[]) [Plain [Str \"x\"]]]",
+                "x\n",
+            ),
+            (
+                "[Div (\"\",[\"b\",\"drawer\",\"c\"],[]) [Plain [Str \"x\"]]]",
+                ":b:\n\nx\n\n:END:\n",
+            ),
+            (
+                "[Div (\"\",[\"b\",\"c\",\"drawer\"],[]) [Plain [Str \"x\"]]]",
+                ":b:\n\nx\n\n:END:\n",
+            ),
+            (
+                "[Div (\"z\",[\"drawer\",\"drawer\"],[(\"a\",\"b\")]) [Plain [Str \"x\"]]]",
+                "<<z>>\nx\n",
+            ),
+            (
+                "[Div (\"z\",[\"b\",\"drawer\"],[(\"a\",\"b\")]) [Plain [Str \"x\"]]]",
+                ":b:\n:a: b\n\nx\n\n:END:\n",
+            ),
+            (
+                "[Div (\"z\",[\"b\",\"drawer\"],[(\"a\",\"b\")]) []]",
+                ":b:\n:a: b\n\n:END:\n",
+            ),
+        ],
+    ),
+    (
+        "div_classes",
+        &[
+            (
+                "[Div (\"\",[\"drawer\",\"note\"],[(\"a\",\"b\"),(\"c\",\"\")]) [Plain [Str \"x\"]]]",
+                ":note:\n:a: b\n:c:\n\nx\n\n:END:\n",
+            ),
+            (
+                "[Div (\"\",[\"note\",\"drawer\"],[(\"a\",\"b\"),(\"c\",\"d e\")]) [Plain [Str \"x\"]]]",
+                ":note:\n:a: b\n:c: d e\n\nx\n\n:END:\n",
+            ),
+            (
+                "[Div (\"\",[\"note\",\"b\"],[(\"a\",\"b\"),(\"c\",\"d e\")]) [Plain [Str \"x\"]]]",
+                "#+attr_html: :class b :a b :c d e\n#+begin_note\nx\n#+end_note\n",
+            ),
+            (
+                "[Para [Str \"p\"],Div (\"\",[\"drawer\",\"x\"],[]) [Plain [Str \"x\"]],Para [Str \"p\"]]",
+                "p\n\n:x:\n\nx\n\n:END:\n\np\n",
+            ),
+            (
+                "[Plain [Str \"p\"],Div (\"\",[\"drawer\",\"x\"],[]) [Plain [Str \"x\"]],Plain [Str \"p\"]]",
+                "p\n:x:\n\nx\n\n:END:\n\np",
+            ),
+            (
+                "[Plain [Str \"p\"],Div (\"\",[\"drawer\"],[]) [Plain [Str \"x\"]],Plain [Str \"p\"]]",
+                "p\n\nx\n\np",
+            ),
+            (
+                "[Div (\"i\",[\"b\",\"note\"],[]) [Plain [Str \"x\"]]]",
+                "#+name: i\n#+attr_html: :class b\n#+begin_note\nx\n#+end_note\n",
+            ),
+        ],
+    ),
+    (
+        "block_classes",
+        &[
+            (
+                "[Div (\"\",[\"note\",\"tip\"],[(\"a\",\"b\"),(\"c\",\"\")]) [Plain [Str \"x\"]]]",
+                "#+attr_html: :class tip :a b :c \n#+begin_note\nx\n#+end_note\n",
+            ),
+            (
+                "[Div (\"\",[\"note\",\"note\"],[]) [Plain [Str \"x\"]]]",
+                "#+attr_html: :class note\n#+begin_note\nx\n#+end_note\n",
+            ),
+            (
+                "[Div (\"\",[\"x\",\"note\",\"z\",\"tip\",\"y\"],[(\"class\",\"q\")]) [Plain [Str \"x\"]]]",
+                "#+attr_html: :class x z y tip :class q\n#+begin_note\nx\n#+end_note\n",
+            ),
+            (
+                "[Div (\"\",[\"x\",\"NOTE\",\"z\"],[]) [Div (\"\",[\"title\"],[]) [Plain [Str \"x\"]],Para [Str \"y\"]]]",
+                "#+attr_html: :class x z\n#+begin_NOTE\n\nx\n\ny\n#+end_NOTE\n",
+            ),
+            (
+                "[Div (\"\",[\"x\",\"note\",\"z\"],[]) [Div (\"\",[\"title\"],[]) [Plain [Str \"x\"]],Para [Str \"y\"]]]",
+                "#+attr_html: :class x z\n#+begin_note\ny\n#+end_note\n",
+            ),
+            (
+                "[Div (\"\",[\"center\",\"z\"],[]) [Div (\"\",[\"title\"],[]) [Plain [Str \"x\"]],Para [Str \"y\"]]]",
+                "#+attr_html: :class z\n#+begin_center\n\nx\n\ny\n#+end_center\n",
+            ),
+            (
+                "[Div (\"\",[\"quote\",\"z\"],[]) [Para [Str \"y\"]]]",
+                "#+attr_html: :class z\n#+begin_quote\ny\n#+end_quote\n",
+            ),
+        ],
+    ),
+];
