@@ -7,7 +7,7 @@ use super::{AnalyzedDoc, FieldTf};
 use crate::codec::bytes::ByteWriter;
 use crate::codec::{EntityOrder, frame};
 use crate::document::DocPath;
-use crate::error::IndexError;
+use crate::error::Result;
 use crate::limits::{IndexLimits, Interrupt, check_limit};
 use crate::segment::SegmenterId;
 
@@ -18,8 +18,8 @@ pub(super) fn encode(
     segmenter: &SegmenterId,
     limits: &IndexLimits,
     interrupt: &Interrupt,
-) -> Result<Vec<u8>, IndexError> {
-    interrupt.check()?;
+) -> Result<Vec<u8>> {
+    interrupt.poll()?;
     check_limit(
         "max_documents",
         docs.len() as u64,
@@ -35,7 +35,7 @@ pub(super) fn encode(
     let mut postings: FastHashMap<&str, Vec<(u32, FieldTf)>> = FastHashMap::default();
     let mut entities: Vec<EntityOrder<'_>> = Vec::new();
     for (id, (path, doc)) in docs.iter().enumerate() {
-        interrupt.check()?;
+        interrupt.poll()?;
         let id = id as u32;
         doc_section.str(path.as_str());
         doc_section.raw(&doc.content_hash);
@@ -94,7 +94,7 @@ pub(super) fn encode(
     term_section.u32(terms.len() as u32);
     for (index, (term, list)) in terms.iter().enumerate() {
         if index % TERMS_PER_CHECK == 0 {
-            interrupt.check()?;
+            interrupt.poll()?;
         }
         let start = posting_section.bytes.len();
         let mut previous = 0;
@@ -102,10 +102,15 @@ pub(super) fn encode(
             posting_section.varint(u64::from(doc - previous));
             previous = doc;
             let fields = tf.fields();
-            let present = || fields.iter().filter(|(_, count)| *count > 0);
-            posting_section.u8(present().fold(0u8, |mask, (kind, _)| mask | 1 << kind.code()));
-            for (_, count) in present() {
-                posting_section.varint(u64::from(*count));
+            let mut mask = 0u8;
+            for (kind, count) in &fields {
+                mask |= u8::from(*count > 0) << kind.code();
+            }
+            posting_section.u8(mask);
+            for (_, count) in &fields {
+                if *count > 0 {
+                    posting_section.varint(u64::from(*count));
+                }
             }
         }
         term_section.str(term);

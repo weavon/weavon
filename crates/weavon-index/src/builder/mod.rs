@@ -2,6 +2,7 @@ mod encode;
 
 use std::collections::BTreeMap;
 use std::ops::{Index, IndexMut, Range};
+use std::sync::Arc;
 
 use weavon_ast::SortCold as _;
 use weavon_core::shared::{FastHashMap, sha256};
@@ -9,7 +10,7 @@ use weavon_core::shared::{FastHashMap, sha256};
 use crate::analyze::Analyzer;
 use crate::document::{BlockKind, Corpus, DocPath, DocumentText, FileStamp, SourceDocument};
 use crate::entity::{Entity, extract};
-use crate::error::IndexError;
+use crate::error::{IndexError, Result};
 use crate::fold::fold;
 use crate::index::CorpusIndex;
 use crate::limits::{IndexConfig, Interrupt, check_limit};
@@ -86,7 +87,7 @@ pub(crate) struct AnalyzedDoc {
     pub(crate) title: String,
     pub(crate) ids: String,
     pub(crate) blocks: Vec<StoredBlock>,
-    pub(crate) terms: Vec<(Box<str>, FieldTf)>,
+    pub(crate) terms: Vec<(Arc<str>, FieldTf)>,
     pub(crate) tokens: u32,
     pub(crate) entities: Vec<StoredEntity>,
 }
@@ -167,7 +168,7 @@ impl IndexBuilder {
         corpus: &mut dyn Corpus,
         interrupt: &Interrupt,
     ) -> Result<UpdateStats, IndexError> {
-        interrupt.check()?;
+        interrupt.poll()?;
         let limits = self.config.limits.clone();
         let mut entries = corpus.list()?;
         entries.sort_cold_by(|a, b| a.path.cmp(&b.path));
@@ -193,7 +194,7 @@ impl IndexBuilder {
         });
         stats.removed = (before - self.docs.len()) as u32;
         for entry in entries {
-            interrupt.check()?;
+            interrupt.poll()?;
             if self
                 .docs
                 .get(&entry.path)
@@ -239,12 +240,12 @@ impl IndexBuilder {
     /// [`IndexError::LimitExceeded`] when the index has more terms, postings
     /// or entities than the limits permit, or the interrupt.
     pub fn encode(&self, interrupt: &Interrupt) -> Result<Vec<u8>, IndexError> {
-        encode::encode(
+        Ok(encode::encode(
             &self.docs,
             &self.analyzer.segmenter_id(),
             &self.config.limits,
             interrupt,
-        )
+        )?)
     }
 
     /// Writes the index file and opens it.
@@ -256,7 +257,7 @@ impl IndexBuilder {
         CorpusIndex::open(&self.encode(interrupt)?, &self.config, interrupt)
     }
 
-    fn put(&mut self, document: SourceDocument, interrupt: &Interrupt) -> Result<bool, IndexError> {
+    fn put(&mut self, document: SourceDocument, interrupt: &Interrupt) -> Result<bool> {
         let SourceDocument {
             path,
             stamp,
@@ -285,7 +286,7 @@ impl IndexBuilder {
         text: DocumentText,
         entities_before: u64,
         interrupt: &Interrupt,
-    ) -> Result<AnalyzedDoc, IndexError> {
+    ) -> Result<AnalyzedDoc> {
         let limits = &self.config.limits;
         check_limit("max_text_bytes", text.text_bytes(), limits.max_text_bytes)?;
         check_limit(
@@ -302,7 +303,8 @@ impl IndexBuilder {
             return Err(IndexError::InvalidSourceSpan {
                 start: span.start,
                 end: span.end,
-            });
+            }
+            .into());
         }
         let mut counts: FastHashMap<String, FieldTf> = FastHashMap::default();
         let mut tokens = 0u64;
@@ -322,7 +324,7 @@ impl IndexBuilder {
         };
         add(&text.title, BlockKind::Title);
         for block in &text.blocks {
-            interrupt.check()?;
+            interrupt.poll()?;
             add(&block.text, block.kind);
         }
         let tokens = u32::try_from(tokens).map_err(|_| IndexError::LimitExceeded {
@@ -330,9 +332,9 @@ impl IndexBuilder {
             value: text.text_bytes(),
             max: limits.max_text_bytes,
         })?;
-        let mut terms: Vec<(Box<str>, FieldTf)> = counts
+        let mut terms: Vec<(Arc<str>, FieldTf)> = counts
             .into_iter()
-            .map(|(term, tf)| (term.into_boxed_str(), tf))
+            .map(|(term, tf)| (term.into(), tf))
             .collect();
         terms.sort_cold_by(|a, b| a.0.cmp(&b.0));
         let max_entities = u64::from(limits.max_entities);

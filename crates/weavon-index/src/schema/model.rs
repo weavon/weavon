@@ -1,7 +1,7 @@
 use weavon_ast::json::{JsonKind, JsonTape, JsonValue};
 
 use super::pattern::Pattern;
-use crate::error::IndexError;
+use crate::error::{BoxedError, IndexError, Result};
 use crate::fold::fold;
 use crate::limits::check_limit;
 
@@ -97,14 +97,15 @@ impl Node {
     }
 }
 
-fn invalid(pointer: &str, reason: impl Into<String>) -> IndexError {
+fn invalid(pointer: &str, reason: impl Into<String>) -> BoxedError {
     IndexError::InvalidSchema {
         pointer: pointer.to_owned(),
         reason: reason.into(),
     }
+    .into()
 }
 
-pub(super) fn parse(text: &str) -> Result<Node, IndexError> {
+pub(super) fn parse(text: &str) -> Result<Node> {
     check_limit(
         "max_schema_bytes",
         text.len() as u64,
@@ -126,7 +127,7 @@ fn node(
     name: &str,
     depth: usize,
     fields: &mut usize,
-) -> Result<Node, IndexError> {
+) -> Result<Node> {
     if !matches!(value.kind(), JsonKind::Object) {
         return Err(invalid(pointer, "a schema is not a JSON object"));
     }
@@ -185,7 +186,7 @@ fn node(
     })
 }
 
-fn schema_type<'a>(value: JsonValue<'a>, pointer: &str) -> Result<&'a str, IndexError> {
+fn schema_type<'a>(value: JsonValue<'a>, pointer: &str) -> Result<&'a str> {
     let names: Vec<&str> = match value.lookup("type") {
         Some(found) => match found.kind() {
             JsonKind::String(name) => vec![name],
@@ -223,7 +224,7 @@ fn properties(
     pointer: &str,
     depth: usize,
     fields: &mut usize,
-) -> Result<Vec<Node>, IndexError> {
+) -> Result<Vec<Node>> {
     let mut children = Vec::new();
     if let Some(properties) = value.lookup("properties") {
         if !matches!(properties.kind(), JsonKind::Object) {
@@ -260,7 +261,7 @@ fn properties(
     Ok(children)
 }
 
-fn scalar(value: JsonValue<'_>, pointer: &str, kind: &str) -> Result<Scalar, IndexError> {
+fn scalar(value: JsonValue<'_>, pointer: &str, kind: &str) -> Result<Scalar> {
     let format = value.lookup("format").and_then(|format| format.as_str());
     let kind = match (kind, format) {
         ("string", Some("date")) => Kind::Date,
@@ -302,8 +303,8 @@ fn scalar(value: JsonValue<'_>, pointer: &str, kind: &str) -> Result<Scalar, Ind
     })
 }
 
-fn checks(value: JsonValue<'_>, pointer: &str) -> Result<Vec<Check>, IndexError> {
-    let operands = |key: &str| -> Result<Option<Vec<Operand>>, IndexError> {
+fn checks(value: JsonValue<'_>, pointer: &str) -> Result<Vec<Check>> {
+    let operands = |key: &str| -> Result<Option<Vec<Operand>>> {
         let Some(found) = value.lookup(key) else {
             return Ok(None);
         };
@@ -346,12 +347,7 @@ fn checks(value: JsonValue<'_>, pointer: &str) -> Result<Vec<Check>, IndexError>
     Ok(checks)
 }
 
-fn check_operands(
-    siblings: &[Node],
-    index: usize,
-    check: &Check,
-    pointer: &str,
-) -> Result<(), IndexError> {
+fn check_operands(siblings: &[Node], index: usize, check: &Check, pointer: &str) -> Result<()> {
     let sibling = |name: &str| siblings.iter().find(|node| node.name == name);
     let want_numeric = |kind: Option<Kind>| kind.is_some_and(Kind::numeric);
     let own = siblings[index].scalar_kind();
@@ -486,7 +482,10 @@ mod tests {
             "{",
         ] {
             assert!(
-                matches!(parse(schema), Err(IndexError::InvalidSchema { .. })),
+                matches!(
+                    parse(schema).map_err(IndexError::from),
+                    Err(IndexError::InvalidSchema { .. })
+                ),
                 "{schema}"
             );
         }
@@ -496,7 +495,7 @@ mod tests {
             "}}".repeat(20)
         );
         assert!(matches!(
-            parse(&deep),
+            parse(&deep).map_err(IndexError::from),
             Err(IndexError::LimitExceeded { .. })
         ));
     }

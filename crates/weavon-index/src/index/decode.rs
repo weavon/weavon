@@ -3,7 +3,7 @@ use crate::codec::bytes::ByteReader;
 use crate::codec::{Section, unframe};
 use crate::document::{BlockKind, DocPath, FileStamp, is_locator};
 use crate::entity::EntityKind;
-use crate::error::IndexError;
+use crate::error::{IndexError, Result};
 use crate::limits::{IndexConfig, IndexLimits, Interrupt, check_limit};
 use crate::segment::SegmenterId;
 
@@ -13,12 +13,8 @@ const MIN_BLOCK: usize = 1 + 2 + 1 + 1;
 const MIN_TERM: usize = 2 + 1 + 1;
 const MIN_ENTITY: usize = 1 + 2 + 2 + 4;
 
-pub(super) fn decode(
-    file: &[u8],
-    config: &IndexConfig,
-    interrupt: &Interrupt,
-) -> Result<Tables, IndexError> {
-    interrupt.check()?;
+pub(super) fn decode(file: &[u8], config: &IndexConfig, interrupt: &Interrupt) -> Result<Tables> {
+    interrupt.poll()?;
     let limits = &config.limits;
     let parts = unframe(file, limits)?;
     let reader = |section: Section| ByteReader::new(parts[section as usize], section.name());
@@ -34,13 +30,15 @@ pub(super) fn decode(
         return Err(IndexError::SegmenterMismatch {
             index: segmenter.label().to_owned(),
             given: given.label().to_owned(),
-        });
+        }
+        .into());
     }
     if max_token_bytes != limits.max_token_bytes {
         return Err(IndexError::TokenLimitMismatch {
             index: max_token_bytes,
             given: limits.max_token_bytes,
-        });
+        }
+        .into());
     }
     check_limit("max_postings", posting_count, limits.max_postings)?;
     let mut tables = Tables {
@@ -77,11 +75,7 @@ fn push_str(pool: &mut String, text: &str) -> Str {
     }
 }
 
-fn decode_docs(
-    tables: &mut Tables,
-    mut docs: ByteReader<'_>,
-    limits: &IndexLimits,
-) -> Result<(), IndexError> {
+fn decode_docs(tables: &mut Tables, mut docs: ByteReader<'_>, limits: &IndexLimits) -> Result<()> {
     let count = docs.count(MIN_DOC)?;
     check_limit(
         "max_documents",
@@ -143,12 +137,15 @@ fn decode_docs(
     Ok(())
 }
 
+// The loops of this function, `decode_terms` and `check_postings` keep their state
+// in registers when `decode` does not inline them.
+#[inline(never)]
 fn decode_blocks(
     tables: &mut Tables,
     mut blocks: ByteReader<'_>,
     text: &[u8],
     limits: &IndexLimits,
-) -> Result<(), IndexError> {
+) -> Result<()> {
     let count = blocks.count(MIN_BLOCK)?;
     let expected = tables.docs.last().map_or(0, |doc| doc.blocks.end);
     if count as u64 != u64::from(expected) {
@@ -207,12 +204,13 @@ fn decode_blocks(
     Ok(())
 }
 
+#[inline(never)]
 fn decode_terms(
     tables: &mut Tables,
     mut terms: ByteReader<'_>,
     limits: &IndexLimits,
     interrupt: &Interrupt,
-) -> Result<(), IndexError> {
+) -> Result<()> {
     let count = terms.count(MIN_TERM)?;
     check_limit("max_terms", count as u64, u64::from(limits.max_terms))?;
     tables.terms.reserve_exact(count);
@@ -222,7 +220,7 @@ fn decode_terms(
     let mut postings = 0u64;
     for index in 0..count {
         if index % TERMS_PER_CHECK == 0 {
-            interrupt.check()?;
+            interrupt.poll()?;
         }
         let term = terms.str()?;
         if term.is_empty() || previous.is_some_and(|previous| previous >= term) {
@@ -251,38 +249,32 @@ fn decode_terms(
         return Err(IndexError::Corrupt {
             section: Section::Postings.name(),
             reason: "the section has bytes that no term uses",
-        });
+        }
+        .into());
     }
     Ok(())
 }
 
-fn check_postings(
-    tables: &Tables,
-    posting_count: u64,
-    interrupt: &Interrupt,
-) -> Result<(), IndexError> {
+#[inline(never)]
+fn check_postings(tables: &Tables, posting_count: u64, interrupt: &Interrupt) -> Result<()> {
     let doc_count = tables.docs.len() as u64;
     let mut total = 0u64;
     for (index, term) in tables.terms.iter().enumerate() {
         if index % TERMS_PER_CHECK == 0 {
-            interrupt.check()?;
+            interrupt.poll()?;
         }
         let bytes = &tables.postings[term.postings.start as usize..term.postings.end as usize];
         let mut list = ByteReader::new(bytes, Section::Postings.name());
-        let mut doc: Option<u64> = None;
-        for _ in 0..term.df {
+        let mut doc = 0u64;
+        for at in 0..term.df {
             let delta = list.varint()?;
-            let next = match doc {
-                None => delta,
-                Some(_) if delta == 0 => {
-                    return Err(list.corrupt("the documents of a term are not in order"));
-                }
-                Some(previous) => previous.saturating_add(delta),
-            };
-            if next >= doc_count {
+            if delta == 0 && at > 0 {
+                return Err(list.corrupt("the documents of a term are not in order"));
+            }
+            doc = doc.saturating_add(delta);
+            if doc >= doc_count {
                 return Err(list.corrupt("a document number is out of range"));
             }
-            doc = Some(next);
             let mask = list.u8()?;
             if mask == 0 || mask > 0b111 {
                 return Err(list.corrupt("a field mask is not valid"));
@@ -300,7 +292,8 @@ fn check_postings(
         return Err(IndexError::Corrupt {
             section: Section::Postings.name(),
             reason: "the number of postings does not match the total",
-        });
+        }
+        .into());
     }
     Ok(())
 }
@@ -309,7 +302,7 @@ fn decode_entities(
     tables: &mut Tables,
     mut entities: ByteReader<'_>,
     limits: &IndexLimits,
-) -> Result<(), IndexError> {
+) -> Result<()> {
     let count = entities.count(MIN_ENTITY)?;
     check_limit("max_entities", count as u64, u64::from(limits.max_entities))?;
     tables.entities.reserve_exact(count);

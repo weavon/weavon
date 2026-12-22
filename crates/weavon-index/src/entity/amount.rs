@@ -4,7 +4,7 @@ use std::ops::Range;
 use weavon_ast::slicing::SliceExt as _;
 
 use super::{EntityKind, Found, Scan, digits_end, is_space, spaces_end};
-use crate::error::IndexError;
+use crate::error::Result;
 
 const SIGNS: [(&str, &str); 10] = [
     ("US$", "usd"),
@@ -19,8 +19,8 @@ const SIGNS: [(&str, &str); 10] = [
     ("\u{20B9}", "inr"),
 ];
 const CODES: [&str; 19] = [
-    "AUD", "BRL", "CAD", "CHF", "CNY", "DKK", "EUR", "GBP", "HKD", "INR", "JPY", "KRW", "MXN",
-    "NOK", "NZD", "SEK", "SGD", "USD", "ZAR",
+    "aud", "brl", "cad", "chf", "cny", "dkk", "eur", "gbp", "hkd", "inr", "jpy", "krw", "mxn",
+    "nok", "nzd", "sek", "sgd", "usd", "zar",
 ];
 const SCALES: [(&str, usize); 4] = [
     ("thousand", 3),
@@ -36,7 +36,7 @@ struct Number {
     span: Range<usize>,
 }
 
-pub(super) fn amounts(scan: &Scan<'_>, found: &mut Found<'_>) -> Result<(), IndexError> {
+pub(super) fn amounts(scan: &Scan<'_>, found: &mut Found<'_>) -> Result<()> {
     let mut taken: BTreeMap<usize, usize> = BTreeMap::new();
     let mut push = |span: Range<usize>, code: &str, number: &Number, scale: usize| {
         if taken
@@ -53,7 +53,13 @@ pub(super) fn amounts(scan: &Scan<'_>, found: &mut Found<'_>) -> Result<(), Inde
             span,
         ))
     };
-    for (sign, code) in SIGNS {
+    let ends_a_sign = |c| matches!(c, '$' | '\u{20AC}' | '\u{A3}' | '\u{A5}' | '\u{20B9}');
+    let signs = if scan.text.contains(ends_a_sign) {
+        SIGNS.as_slice()
+    } else {
+        &[]
+    };
+    for &(sign, code) in signs {
         for (start, _) in scan.text.match_indices(sign) {
             if !scan.boundary_before(start) {
                 continue;
@@ -80,24 +86,20 @@ pub(super) fn amounts(scan: &Scan<'_>, found: &mut Found<'_>) -> Result<(), Inde
         }
     }
     for code in CODES {
-        for (start, _) in scan.text.match_indices(code) {
-            if !scan.boundary_before(start) || !scan.boundary_after(start + code.len()) {
+        for start in scan.words(code) {
+            let end = start + code.len();
+            let written = scan.text.at(start..end);
+            if written.bytes().any(|byte| byte.is_ascii_lowercase()) {
                 continue;
             }
-            let lower = code.to_ascii_lowercase();
-            let at = spaces_end(scan.text, start + code.len());
-            if at > start + code.len()
+            let at = spaces_end(scan.text, end);
+            if at > end
                 && let Some(number) = number_at(scan, at)
             {
                 let (scale, end) = scale_after(scan, number.span.end);
-                push(start..end, &lower, &number, scale)?;
+                push(start..end, code, &number, scale)?;
             } else if let Some((number, scale)) = number_before(scan, start) {
-                push(
-                    number.span.start..start + code.len(),
-                    &lower,
-                    &number,
-                    scale,
-                )?;
+                push(number.span.start..end, code, &number, scale)?;
             }
         }
     }
