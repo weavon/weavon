@@ -46,8 +46,7 @@ pub(super) fn after_external_id(text: &str) -> Option<&str> {
 ///   `]` before that `>` is an error.
 /// - Other text skips to the next `<` or `]`. A `>` in it is an error.
 ///
-/// The upstream parser is recursive, so each error shows the position of the
-/// first item of the subset.
+/// Oracle: each error shows the position of the first item of the subset.
 pub(super) fn parse_subset(
     text: &str,
     start: usize,
@@ -59,13 +58,13 @@ pub(super) fn parse_subset(
     // A second path to an item fails as the first path did.
     let mut seen = HashSet::new();
     // The start and the result of the last search for `-->`.
-    let mut search = (0, Some(0));
-    let mut first = None;
+    let mut search: Option<(usize, Option<usize>)> = None;
+    let mut first_item = None;
     let mut at = start;
     loop {
         let found = text.get(at..).and_then(|rest| rest.find(['<', ']', '>']));
         step(found.unwrap_or(text.len() - at));
-        let first = *first.get_or_insert(found.map_or(start, |found| at + found));
+        let first = *first_item.get_or_insert(found.map_or(start, |found| at + found));
         let item = found.map_or(text.len(), |found| at + found);
         let rest = text.get(item..).unwrap_or("");
         let mut end = if rest.is_empty() || !seen.insert(item) {
@@ -74,13 +73,13 @@ pub(super) fn parse_subset(
             return Ok((entities, item + 1));
         } else if let Some(comment) = rest.strip_prefix("<!--") {
             let from = item + "<!--".len();
-            if from < search.0 || search.1.is_some_and(|end| end < from) {
+            if search.is_none_or(|(start, end)| from < start || end.is_some_and(|end| end < from)) {
                 let found = comment.find("-->");
                 step(found.unwrap_or(comment.len()));
-                search = (from, found.map(|found| from + found));
+                search = Some((from, found.map(|found| from + found)));
             }
             comments.push((item, entities.len()));
-            search.1.map(|end| end + "-->".len())
+            search.and_then(|(_, end)| Some(end? + "-->".len()))
         } else if rest.starts_with('<') {
             entities.extend(entity(rest));
             markup_end(text, item + 1)

@@ -840,6 +840,7 @@ mod tests {
                         Mark::MathEnd(1, b')'),
                         Mark::MathEnd(2, b']'),
                         Mark::TitleEnd(b'"'),
+                        Mark::UrlStop,
                         Mark::Visible,
                     ] {
                         for stop in [false, true] {

@@ -313,9 +313,8 @@ impl<'a, 's> ColdInl<'_, 'a, 's> {
         {
             return false;
         }
-        let path = rest.get(scheme_len + 1..).unwrap_or("");
-        let len = uri_len(path);
-        if len == 0 || path.starts_with(['*', '_', ']']) {
+        let len = uri_len(rest.get(scheme_len + 1..).unwrap_or(""));
+        if len == 0 {
             return false;
         }
         let end = scheme_len + 1 + len;
@@ -672,13 +671,17 @@ pub(crate) fn strip_comments(xs: Vec<Inline>) -> Vec<Inline> {
 }
 
 /// Returns the length of the part of a bare URI after `scheme:` in `text`.
-/// Oracle: a mark (a run of commas, other punctuation or a bracket) belongs to
-/// the URI when a character that is no mark comes next, or when it closes a
-/// bracket around such characters only.
+/// Oracle: that part does not start with `*`, `_` or `]`. A mark is a run of
+/// commas, other punctuation or a bracket. It belongs to the URI when a
+/// character that is no mark comes next, or when it closes a bracket around
+/// such characters only.
 fn uri_len(text: &str) -> usize {
+    if text.starts_with(['*', '_', ']']) {
+        return 0;
+    }
     let bytes = text.as_bytes();
     let is_mark = |b: &u8| b".,;:!?\"'()[]{}*^`|~".contains(b);
-    let mut open = None;
+    let mut last_mark = None;
     let mut at = 0;
     while let Some(b) = bytes.get(at) {
         let start = at;
@@ -689,18 +692,18 @@ fn uri_len(text: &str) -> usize {
         while *b == b',' && bytes.get(at) == Some(b) {
             at += 1;
         }
-        let closes = open.is_some_and(|open| {
-            let pair = (bytes.get(open), b);
+        let closes = last_mark.is_some_and(|last| {
+            let pair = (bytes.get(last), b);
             let brackets = matches!(
                 pair,
                 (Some(b'('), b')') | (Some(b'['), b']') | (Some(b'{'), b'}')
             );
-            brackets && start > open + 1
+            brackets && start > last + 1
         });
         if !closes && bytes.get(at).is_none_or(is_mark) {
             return start;
         }
-        open = Some(start);
+        last_mark = Some(start);
     }
     at
 }

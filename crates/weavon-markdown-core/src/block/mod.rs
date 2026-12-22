@@ -225,8 +225,8 @@ pub struct Parser {
     /// The characters that the note count of the labels of failed images
     /// can still read again.
     pub label_budget: usize,
-    /// The characters of failed citation groups that the reader can still
-    /// read again. A group that is valid uses none.
+    /// The bytes of failed citation groups that the reader can still read
+    /// again.
     pub failed_cite_budget: usize,
     /// The number of citation groups that the reader now tries.
     pub open_cite_groups: usize,

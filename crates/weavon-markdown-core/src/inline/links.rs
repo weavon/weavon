@@ -16,7 +16,7 @@ struct LinkTarget {
     end: usize,
 }
 
-/// The length of a link target that needs no lookup in the `find` tables.
+/// The longest text in parentheses that a direct scan reads.
 const SHORT_TARGET: usize = 128;
 
 impl Inl<'_, '_> {
@@ -29,7 +29,7 @@ impl Inl<'_, '_> {
             if self.s.byte(open) == Some(b'(') && !self.escaped(open) {
                 let bytes = self.s.bytes();
                 let hi = self.s.hi;
-                let limit = (open + 1 + 128).min(hi);
+                let limit = (open + 1 + SHORT_TARGET).min(hi);
                 let mut k = open + 1;
                 let mut depth = 0usize;
                 let mut clean = true;
@@ -524,7 +524,6 @@ fn single_spaces(raw: &str) -> String {
     out
 }
 
-/// Makes the text of a link title from its source.
 fn link_title(raw: &str) -> Text {
     if !raw
         .bytes()
