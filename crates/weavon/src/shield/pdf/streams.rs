@@ -1,4 +1,5 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::cmp::Ordering;
 use std::io::Read;
 use std::ops::Deref;
 
@@ -126,6 +127,16 @@ pub(super) struct Streams {
     /// A buffer to use again. The system can keep the memory of each buffer
     /// that the scan drops.
     pub(super) spare: Cell<Vec<u8>>,
+    /// The forms of a predictor that some viewers undo and other viewers ignore.
+    pub(super) disputed: RefCell<Vec<PredictorForm>>,
+    pub(super) undoes_disputed: bool,
+}
+
+#[derive(PartialEq, Eq)]
+pub(super) struct PredictorForm {
+    uses_dp_key: bool,
+    /// Not equal when only one of `/Filter` and the parameters is an array.
+    arrays: Ordering,
 }
 
 pub(super) struct Decoded<'a> {
@@ -159,6 +170,16 @@ pub(super) struct Nesting<'a> {
     pub(super) streams: &'a Streams,
 }
 
+impl<'a> Nesting<'a> {
+    pub(super) fn top(streams: &'a Streams) -> Self {
+        Nesting {
+            depth: 0,
+            outer_bytes: 0,
+            streams,
+        }
+    }
+}
+
 impl<'a> Document<'a> {
     /// Returns the names of the filters of a stream, in the order to apply them.
     #[inline(never)]
@@ -170,6 +191,17 @@ impl<'a> Document<'a> {
             }
         }
         names
+    }
+
+    fn disputed_form(&self, dict: &Dict) -> Option<PredictorForm> {
+        let is_array = |key| matches!(self.value(dict, key), Some(Object::Array(_)));
+        let uses_dp_key = self.items(dict, "DecodeParms").is_empty();
+        let parms_key = if uses_dp_key { "DP" } else { "DecodeParms" };
+        let arrays = is_array("Filter").cmp(&is_array(parms_key));
+        (uses_dp_key || arrays.is_ne()).then_some(PredictorForm {
+            uses_dp_key,
+            arrays,
+        })
     }
 
     /// Returns the PNG rows in the output of each filter, or `None` for a
@@ -209,7 +241,22 @@ impl<'a> Document<'a> {
                 pixel_bytes: pixel_bits.div_ceil(8),
             }))
         };
-        names.iter().enumerate().map(rows).collect()
+        let rows: Option<Vec<_>> = names.iter().enumerate().map(rows).collect();
+        let has_predictor = rows
+            .as_ref()
+            .is_none_or(|rows| rows.iter().any(Option::is_some));
+        let Some(form) = self.disputed_form(dict).filter(|_| has_predictor) else {
+            return rows;
+        };
+        let mut disputed = self.streams.disputed.borrow_mut();
+        if !disputed.contains(&form) {
+            disputed.push(form);
+        }
+        if self.streams.undoes_disputed {
+            rows
+        } else {
+            Some(names.iter().map(|_| None).collect())
+        }
     }
 
     pub(super) fn stream_data(

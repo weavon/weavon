@@ -165,15 +165,22 @@ pub(crate) fn scan_top(
     bytes: &[u8],
     trailing_archive: Option<Option<std::ops::Range<usize>>>,
 ) {
-    let nesting = Nesting {
-        depth: 0,
-        outer_bytes: 0,
-        streams: &Streams {
-            budget: Cell::new(sink.options.limits.max_archive_size),
-            spare: Cell::default(),
-        },
+    let mut streams = Streams {
+        budget: Cell::new(sink.options.limits.max_archive_size),
+        spare: Cell::default(),
+        disputed: RefCell::default(),
+        undoes_disputed: true,
     };
-    scan_nested(sink, bytes, nesting, trailing_archive);
+    scan_nested(sink, bytes, Nesting::top(&streams), trailing_archive);
+    if streams.disputed.get_mut().is_empty() {
+        return;
+    }
+    streams.undoes_disputed = false;
+    scan_nested(sink, bytes, Nesting::top(&streams), None);
+    // A viewer can undo the predictor of one form and ignore the other form.
+    if streams.disputed.get_mut().len() > 1 {
+        note(sink, Message::Predictor);
+    }
 }
 
 fn scan_nested(
