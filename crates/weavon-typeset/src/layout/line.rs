@@ -361,7 +361,6 @@ pub(super) struct Formula {
     pub(super) display: bool,
 }
 
-/// An image in a line: its view, its height and its alt text.
 #[derive(Clone)]
 pub(crate) struct SegImage {
     pub(crate) image: ImageView,

@@ -3,8 +3,6 @@ use crate::display::Turn;
 use weavon_ast::slicing::EditExt as _;
 
 impl Fonts {
-    /// Returns `true` when a loaded face has an outline for `c`. The colour
-    /// pictures of an emoji font do not count.
     pub(crate) fn has_outline(&self, c: char) -> bool {
         self.faces.iter().any(|face| {
             let face = face.data.face();

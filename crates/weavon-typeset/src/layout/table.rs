@@ -294,8 +294,6 @@ impl<'d> Layout<'d, '_> {
         })
     }
 
-    /// The area for a Word table in a column at `x` that is `w` wide. A table
-    /// as wide as the text can go over the margins, but not off the page.
     fn table_area(&self, x: f64, w: f64) -> Range<f64> {
         let (left, text) = self.content_box();
         if self.columns_on || w < text - 0.5 {

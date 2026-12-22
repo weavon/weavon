@@ -606,7 +606,6 @@ pub struct Fonts {
     /// The faces after the core faces, to make the set again without a
     /// face.
     extras: Vec<(Role, Arc<FaceData>, f64)>,
-    /// What draws the text of each font of the source file.
     sources: Vec<SourceFont>,
     /// The faces of each family after the core faces, by normalised
     /// family key, in load order.

@@ -623,8 +623,6 @@ impl Source {
     }
 }
 
-/// The reader gives a horizontal rule after each paragraph with a bottom
-/// border, and only the rule when the paragraph is empty.
 #[test]
 fn a_bottom_border_of_word_paragraphs_is_one_line() {
     let rule = Block::HorizontalRule;

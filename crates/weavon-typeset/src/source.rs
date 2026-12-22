@@ -110,7 +110,6 @@ pub(crate) struct BlockFormat {
     pub(crate) align: Align,
     pub(crate) line: LineRule,
     pub(crate) size: f64,
-    /// The font of the text. A paragraph has one font.
     pub(crate) font: Option<FontId>,
     /// The height of a line with single spacing, in points.
     pub(crate) single: f64,
@@ -184,7 +183,6 @@ fn edge(border: Option<Border>) -> Option<Edge> {
 enum Source {
     Block(Box<BlockFormat>),
     Table(SourceTable),
-    /// A horizontal rule that is no paragraph border.
     Rule,
 }
 
@@ -215,14 +213,10 @@ pub struct SourceLayout {
     /// The distance between the default tab stops, in points.
     pub(crate) tab: f64,
     first_para: Option<BlockFormat>,
-    /// The family of each font of the text.
     families: HashMap<FontId, FontFamily>,
-    /// Each font that the text names, with the font that the layout uses.
     named: Vec<(FontId, Option<FontId>)>,
     entries: HashMap<usize, Entry>,
-    /// The rules that the paragraph before draws as its bottom border.
-    borders: HashSet<usize>,
-    /// The crop of each cropped image, by the address of its attributes.
+    border_rules: HashSet<usize>,
     crops: HashMap<usize, RelativeRect>,
     /// The page margin boxes that select the Word headers and footers.
     pub running: [Option<MarginBoxRule>; 6],
@@ -280,9 +274,8 @@ impl SourceLayout {
                 *end = last.max(*end);
             }
         }
-        // The paragraph before has a bottom border.
-        let mut ruled = false;
-        let mut borders = HashSet::new();
+        let mut after_border = false;
+        let mut border_rules = HashSet::new();
         for (index, node) in nodes.iter().enumerate() {
             let NodeRef::Block(block) = node.node else {
                 continue;
@@ -295,8 +288,11 @@ impl SourceLayout {
                 continue;
             };
             let attach = source.and_then(|source| scene.node(source).attach.as_ref());
-            if matches!(block, Block::HorizontalRule) && attach.is_none() && (ruled || in_cell) {
-                borders.insert(key(block));
+            if matches!(block, Block::HorizontalRule)
+                && attach.is_none()
+                && (after_border || in_cell)
+            {
+                border_rules.insert(key(block));
                 continue;
             }
             let (mut lead, mut break_before) = source
@@ -314,8 +310,8 @@ impl SourceLayout {
                     .and_then(|attach| scene.attach_paras(attach).next())
                     .map(|para| {
                         let borders = scene.para_format(scene.para(para).format).borders;
-                        ruled = borders.bottom.is_some();
-                        if matches!(block, Block::HorizontalRule) && !ruled {
+                        after_border = borders.bottom.is_some();
+                        if matches!(block, Block::HorizontalRule) && !after_border {
                             return Source::Rule;
                         }
                         label = list_label(scene, scene.para(para));
@@ -357,7 +353,7 @@ impl SourceLayout {
                 .unwrap_or(WORD_TAB),
             first_para,
             entries,
-            borders,
+            border_rules,
             crops,
             running: stories.boxes(),
             stories,
@@ -371,8 +367,6 @@ impl SourceLayout {
         self.report_fonts(scene, fonts, context);
     }
 
-    /// Gives each label symbol with no outline in `fonts` the nearest symbol
-    /// of the text font.
     fn fit_labels(&mut self, fonts: &Fonts) {
         for label in self.entries.values_mut().filter_map(|e| e.label.as_mut()) {
             let shown = |c| {
@@ -391,13 +385,11 @@ impl SourceLayout {
         self.families.clear();
     }
 
-    /// The family of the font `font`, or of the body text without a font.
     pub(crate) fn family(&self, font: Option<FontId>) -> Option<&FontFamily> {
         let body = || self.first_para.and_then(|format| format.font);
         self.families.get(&font.or_else(body)?)
     }
 
-    /// Reports each font of the text whose place another font takes.
     fn report_fonts(&self, scene: &SceneDoc, fonts: &Fonts, context: &mut Context) {
         let mut told = HashSet::new();
         let mut helps = !context.host().is_sandboxed();
@@ -444,12 +436,10 @@ impl SourceLayout {
         }
     }
 
-    /// Tells whether the rule `block` is the border of a paragraph before it.
     pub(crate) fn is_border(&self, block: &Block) -> bool {
-        self.borders.contains(&key(block))
+        self.border_rules.contains(&key(block))
     }
 
-    /// The part of the image with the attributes `attr` that Word shows.
     pub(crate) fn crop(&self, attr: &Attr) -> RelativeRect {
         self.crops.get(&address(attr)).copied().unwrap_or_default()
     }
@@ -478,7 +468,6 @@ impl SourceLayout {
     }
 }
 
-/// The image of a picture and its crop.
 fn picture(content: &DrawingContent) -> Option<(&Text, RelativeRect)> {
     match content {
         DrawingContent::Picture { src } => Some((src, RelativeRect::default())),
@@ -490,8 +479,6 @@ fn picture(content: &DrawingContent) -> Option<(&Text, RelativeRect)> {
     }
 }
 
-/// Adds the crop of each image of `block`. The images and the pictures of
-/// the paragraphs of `source` that show one file have the same order.
 fn add_crops(
     scene: &SceneDoc,
     source: NodeIx,
@@ -768,8 +755,6 @@ fn stories_have_page_field(scene: &SceneDoc, set: &HeaderSet) -> bool {
     })
 }
 
-/// Each font that the text of `scene` names, with the font that the layout
-/// uses. Only a header or a footer has a font for each run.
 fn named_fonts(scene: &SceneDoc, running: &Running) -> Vec<(FontId, Option<FontId>)> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
@@ -807,7 +792,6 @@ fn placed_format(scene: &SceneDoc, id: ParaId) -> (BlockFormat, bool) {
     let (mut format, page) = block_format(scene, para);
     let place = scene.para_place(id);
     let story = scene.story(place.story);
-    // Only a body paragraph goes into the margin of the page.
     if story.kind() != StoryKind::Body {
         format.start = format.start.max(0.0);
         format.end = format.end.max(0.0);
@@ -843,8 +827,6 @@ fn placed_format(scene: &SceneDoc, id: ParaId) -> (BlockFormat, bool) {
     (format, page)
 }
 
-/// The format that has the most text of `para`, or the format of its mark
-/// when it has no text.
 fn main_format<'s>(scene: &'s SceneDoc, para: &Paragraph) -> &'s RunFormat {
     let mut lengths: HashMap<RunFormatId, usize> = HashMap::new();
     let mut main = (0, para.mark);
@@ -915,8 +897,6 @@ fn block_format(scene: &SceneDoc, para: &Paragraph) -> (BlockFormat, bool) {
     (format, p.page_break_before || break_before)
 }
 
-/// The height of a line with single spacing of the font `name`, as a factor
-/// of the font size.
 fn single_line(name: &str) -> f64 {
     let (above, below) = Metrics::of(name).line();
     above + below
@@ -926,7 +906,6 @@ fn latin_font(format: &RunFormat) -> Option<FontId> {
     format.fonts.ascii.or(format.fonts.h_ansi)
 }
 
-/// The font that `format` gives to letters. A symbol font has none.
 fn text_font(scene: &SceneDoc, format: &RunFormat) -> Option<FontId> {
     latin_font(format).filter(|id| !is_symbol_font(&scene.font(*id).name))
 }

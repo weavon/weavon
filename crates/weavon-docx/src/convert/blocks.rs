@@ -748,9 +748,9 @@ fn for_each_origin(
     blocks: &[Block],
 ) {
     if let Some(origins) = origins {
-        // The rule after a paragraph is its bottom border.
         let added = blocks.get(previous.1..).unwrap_or_default();
-        if matches!(added, [_] | [_, Block::HorizontalRule]) {
+        let has_bottom_border = matches!(added, [_, Block::HorizontalRule]);
+        if added.len() == 1 || has_bottom_border {
             let items = item_origins.at(previous.0..item_end);
             let contiguous = items.iter().all(Option::is_some);
             let range = items

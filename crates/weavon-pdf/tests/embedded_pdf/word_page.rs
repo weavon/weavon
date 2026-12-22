@@ -1,6 +1,3 @@
-//! What a page of a Word file shows of its pictures, its tables, its tabs and
-//! its sections.
-
 use weavon_scene::{
     Align, Border, Fiftieths, Fill, ImageFill, Orientation, PageMargins, PageSetup, PageSize,
     PctThousandths, RelativeRect, SectionStart, ShapeFormat, TableFormat, Width,
@@ -8,8 +5,6 @@ use weavon_scene::{
 
 use super::*;
 
-/// The picture `logo.png` without `crop` percent of its sides, which are the
-/// left, the top, the right and the bottom side.
 fn cropped(crop: [i32; 4]) -> DrawingContent {
     let [left, top, right, bottom] = crop.map(|side| PctThousandths::new(side * 1000));
     let mut image = ImageFill::new("logo.png".into());
@@ -19,7 +14,6 @@ fn cropped(crop: [i32; 4]) -> DrawingContent {
     DrawingContent::Shape { format }
 }
 
-/// The lines of `page` from the clip of each cropped picture to its image.
 fn clips(page: &str) -> Vec<(&str, &str)> {
     let lines: Vec<_> = page.lines().collect();
     let clip = |pair: &[&'_ str]| pair[0].ends_with(" re W n") && pair[1].starts_with("q ");
@@ -27,7 +21,6 @@ fn clips(page: &str) -> Vec<(&str, &str)> {
     pairs.map(|pair| (pair[0], pair[1])).collect()
 }
 
-/// A Word file with a picture in the header and two pictures in the body.
 fn word_with_cropped_pictures(align: Align) -> Word {
     let mut word = Word::new();
     let story = word.b.header().unwrap();
@@ -98,8 +91,6 @@ fn a_cropped_picture_stands_upright_in_vertical_lines() {
     assert_eq!(clips(page).last(), Some(&body));
 }
 
-/// The left and the right edge of a table with the columns `grid`, on a page
-/// with text from 72 to 540 points.
 fn table_edges(grid: &[u16], edit: impl FnOnce(&mut TableFormat)) -> (f64, f64) {
     let mut line = Border::default();
     line.width = Length::points(1);
@@ -182,7 +173,6 @@ fn a_tab_with_no_tab_stop_in_a_word_header_goes_to_the_default_stop() {
     }
 }
 
-/// The widths and the heights of the pages of `pdf`.
 fn page_boxes(pdf: &[u8]) -> Vec<String> {
     let file = text(pdf);
     let boxes = file.split("/MediaBox [").skip(1);
@@ -191,7 +181,6 @@ fn page_boxes(pdf: &[u8]) -> Vec<String> {
         .collect()
 }
 
-/// A page setup with a size and the margins at the left and the right.
 fn page_setup(size: [u16; 2], sides: [u16; 2]) -> PageSetup {
     let [width, height] = size.map(|side| PositiveLength::new(Length::points(side)).unwrap());
     let mut margins = PageMargins::default();
@@ -200,8 +189,6 @@ fn page_setup(size: [u16; 2], sides: [u16; 2]) -> PageSetup {
     PageSetup::new(size, margins, Orientation::Portrait)
 }
 
-/// The font sizes and the distance of the first two lines of a Word file
-/// whose text has the size 10 and the font `font`, with no installed font.
 fn core_text(font: &'static str) -> (Vec<String>, f64) {
     let mut word = Word::new();
     word.font = Some(font);

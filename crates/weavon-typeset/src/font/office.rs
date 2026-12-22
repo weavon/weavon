@@ -9,8 +9,6 @@ use weavon_scene::FontFace;
 use super::system::{FamilyReader, MAX_CSS_FAMILIES};
 use super::*;
 
-/// The shape of the text of an Office font. The numbers are in 1/10,000 of
-/// the font size.
 #[derive(Clone, Copy)]
 pub(crate) struct Metrics {
     mono: bool,
@@ -20,30 +18,29 @@ pub(crate) struct Metrics {
     /// The parts of a line with single spacing above and below the baseline,
     /// from the ascent, the descent and the line gap of the font.
     line: [u16; 2],
-    digit: u16,
+    widest_digit: u16,
 }
 
-const fn shape(width: [u16; 2], line: [u16; 2], digit: u16) -> Metrics {
+const fn shape(width: [u16; 2], line: [u16; 2], widest_digit: u16) -> Metrics {
     Metrics {
         mono: false,
         width,
         line,
-        digit,
+        widest_digit,
     }
 }
 
-const fn mono(width: u16, line: [u16; 2], digit: u16) -> Metrics {
+const fn mono(width: u16, line: [u16; 2], widest_digit: u16) -> Metrics {
     Metrics {
         mono: true,
-        ..shape([width; 2], line, digit)
+        ..shape([width; 2], line, widest_digit)
     }
 }
 
 const ARIAL: Metrics = shape([10_000, 10_000], [9381, 2119], 5560);
 const TIMES: Metrics = shape([9100, 9100], [9337, 2163], 5000);
 
-/// The shape of each font whose name has a word of the row. The first row
-/// that agrees applies. The widths are from the text of PDF files of Word.
+/// The widths are from the text of PDF files of Word.
 #[rustfmt::skip]
 const SHAPES: [(&str, Metrics); 16] = [
     ("aptosdisplay", shape([8920, 8860], [9390, 2820], 5230)),
@@ -81,32 +78,26 @@ impl Metrics {
         }
     }
 
-    /// The parts of a line with single spacing above and below the baseline,
-    /// as factors of the font size.
     pub(crate) fn line(self) -> (f64, f64) {
         let [above, below] = self.line.map(share);
         (above, below)
     }
 
-    /// The width of the widest digit, as a factor of the font size.
-    pub(crate) fn digit(self) -> f64 {
-        share(self.digit)
+    pub(crate) fn widest_digit(self) -> f64 {
+        share(self.widest_digit)
     }
 
-    /// The width of regular or of bold text, relative to the core face.
     pub(crate) fn width(self, bold: bool) -> f64 {
         share(self.width[usize::from(bold)])
     }
 }
 
-/// Tells whether the characters of the font `name` are pictures and no letters.
 pub(crate) fn is_symbol_font(name: &str) -> bool {
     let key = normalize_font_key(name);
     let pictures = ["wingdings", "webdings", "zapfdingbats"];
     key == "symbol" || pictures.iter().any(|prefix| key.starts_with(prefix))
 }
 
-/// The name of an Office font for each name of nearly the same design.
 const ALIASES: [(&str, &str); 4] = [
     ("Calibri Light", "Calibri"),
     ("Courier", "Courier New"),
@@ -114,14 +105,13 @@ const ALIASES: [(&str, &str); 4] = [
     ("Times", "Times New Roman"),
 ];
 
-/// The font that `name` names. A file from a web page can have a list of
-/// CSS families as the name, and Word then uses the first family.
+/// A file from a web page can have a list of CSS families as the name, and
+/// Word then uses the first family.
 pub(crate) fn first_name(name: &str) -> &str {
     let first = name.split(',').next().unwrap_or(name);
     first.trim_matches(|c: char| c.is_whitespace() || matches!(c, '"' | '\''))
 }
 
-/// Returns `true` when `drawn` has the advance widths of the font `name`.
 pub(crate) fn has_widths_of(drawn: &str, name: &str) -> bool {
     let open = office_font(name).map(|font| font.open);
     let same = |other: &str| drawn.eq_ignore_ascii_case(other);
@@ -133,7 +123,6 @@ fn tinos(name: &str) -> Option<&'static str> {
         .then_some("Tinos")
 }
 
-/// The families that can draw the text of `font`, the best one first.
 fn families(font: &FontFace) -> impl Iterator<Item = &str> {
     let name = first_name(&font.name);
     let alias = ALIASES
@@ -152,18 +141,14 @@ fn families(font: &FontFace) -> impl Iterator<Item = &str> {
     names.into_iter().flatten()
 }
 
-/// What draws the text of one font of the source file.
 #[derive(Clone)]
 pub(super) struct SourceFont {
     pub(super) name: String,
-    /// The family of `faces`.
     pub(super) drawn: String,
-    /// Each face with its size, relative to the size of the text.
     pub(super) faces: Vec<(Arc<FaceData>, f64)>,
 }
 
 impl SourceFont {
-    /// The core face of the font `name` at the size that gives its width.
     fn core(name: &str) -> Result<Self> {
         let [regular, bold, mono] = core_faces()?;
         let metrics = Metrics::of(name);
@@ -181,7 +166,6 @@ impl SourceFont {
         })
     }
 
-    /// The font without the face `face`.
     pub(super) fn without(&self, face: &Arc<FaceData>) -> Result<Self> {
         let mut font = self.clone();
         font.faces.retain(|(data, _)| !Arc::ptr_eq(data, face));
@@ -192,8 +176,6 @@ impl SourceFont {
     }
 }
 
-/// Finds what draws the text of each font of the source file, and adds the
-/// faces that it loads to `extras`. `budget` limits the bytes of the files.
 pub(super) fn source_fonts(
     context: &mut Context,
     fonts: &[FontFace],
@@ -229,8 +211,6 @@ pub(super) fn source_fonts(
     Ok(out)
 }
 
-/// Gives each source font the places of its faces in `faces`. A core face with
-/// a size of its own is a new face.
 pub(super) fn place(sources: &[SourceFont], faces: &mut Vec<Face>) -> Vec<(String, Vec<usize>)> {
     let mut place = |(data, scale): &(Arc<FaceData>, f64)| {
         let same = |face: &Face| Arc::ptr_eq(&face.data, data) && face.scale == *scale;
@@ -252,8 +232,6 @@ pub(super) fn place(sources: &[SourceFont], faces: &mut Vec<Face>) -> Vec<(Strin
         .collect()
 }
 
-/// The loaded faces that `name` names, with the rules of
-/// `FontIndex::family_files`.
 fn faces_of_family(extras: &[(Role, Arc<FaceData>)], name: &str) -> Vec<Arc<FaceData>> {
     let key = normalize_font_key(name);
     let named = |name: Option<&str>| name.is_some_and(|name| normalize_font_key(name) == key);

@@ -187,9 +187,6 @@ impl Fonts {
             .map(|(role, face)| (role, face, 1.0))
             .collect();
 
-        // Multi-script on-demand discovery: only runs when the text contains
-        // at least one grapheme cluster uncovered by the current fonts. Pure
-        // Latin documents with default fonts skip this completely.
         if !shown.text.is_empty() {
             let core = core_faces()?;
             let primary_face = main_explicit
@@ -241,8 +238,6 @@ impl Fonts {
         )
     }
 
-    /// Makes the font set from the core faces, extra faces with per-face
-    /// optical size multipliers and the fonts of the source file.
     pub(super) fn with_extras_scaled(
         extras: Vec<(Role, Arc<FaceData>, f64)>,
         sources: Vec<SourceFont>,

@@ -46,11 +46,9 @@ impl Pad {
     }
 }
 
-/// Where a table stands between the edges of its column.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TablePlace {
     align: SourceAlign,
-    /// The distance from the start of the column, in points.
     indent: f64,
 }
 
@@ -62,8 +60,6 @@ impl TablePlace {
         }
     }
 
-    /// The start edge of a table that is `total` wide, in a column at `x`
-    /// that is `w` wide.
     pub(crate) fn left(&self, x: f64, w: f64, total: f64) -> f64 {
         match self.align {
             SourceAlign::Center => x + (w - total) / 2.0,
@@ -97,7 +93,6 @@ pub(crate) struct RowRule {
 pub(crate) struct SourceTable {
     /// The width of each grid column in points.
     grid: Vec<f64>,
-    /// The preferred width as a part of the column (`w:type="pct"`).
     part: Option<f64>,
     pub(crate) place: TablePlace,
     rows: Vec<RowRule>,
@@ -183,9 +178,6 @@ impl SourceTable {
         self.rows.iter().take_while(|row| row.header).count()
     }
 
-    /// The widths of the grid columns in a column that is `w` wide, made
-    /// narrower to fit in `room`, when the grid has `columns` columns and
-    /// gives each one a width.
     pub(crate) fn widths(&self, columns: usize, w: f64, room: f64) -> Option<Vec<f64>> {
         if self.grid.len() != columns || self.grid.iter().any(|width| *width <= 0.0) {
             return None;

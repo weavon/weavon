@@ -629,8 +629,6 @@ fn render(
     Ok(bytes)
 }
 
-/// The metadata that the pages show, and `true` when they show no title. The
-/// flag `weavon-suppress-title` and an empty title have this effect.
 fn shown_info(
     doc: &Pandoc,
     info: &DocInfo,
@@ -645,7 +643,8 @@ fn shown_info(
     if suppressed {
         shown.title = None;
     }
-    (shown, suppressed || empty)
+    let hides_title = suppressed || empty;
+    (shown, hides_title)
 }
 
 fn import_attachments(

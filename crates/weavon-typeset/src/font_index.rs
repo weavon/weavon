@@ -795,10 +795,8 @@ impl FontIndex {
 
     /// Returns the faces of the family that `name` names. Each style
     /// (regular, bold, italic and bold italic) gets the face that matches it
-    /// best. The regular face comes first, and each face comes once. The
-    /// PostScript name of a regular face names its family too. The PostScript
-    /// name of another face selects that face alone. Names match after
-    /// normalization.
+    /// best. The regular face comes first, and each face comes once. Names match
+    /// after normalization.
     pub(crate) fn family_files(&self, name: &str) -> Vec<FontFile> {
         let target = normalize_font_key(name);
         if target.is_empty() {

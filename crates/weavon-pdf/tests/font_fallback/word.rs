@@ -1,6 +1,3 @@
-//! The fonts of a Word source, with installed synthetic faces in an in-memory
-//! host.
-
 use std::sync::Arc;
 
 use weavon_ast::{Block, Inline};
@@ -17,7 +14,6 @@ use super::css::{
 };
 use super::*;
 
-/// A Word list with one item, whose label is only in the scene.
 fn list_with_label(label: &str) -> (Pandoc, SceneDoc) {
     let doc = Pandoc {
         meta: Meta::default(),
@@ -55,7 +51,6 @@ fn end_scene(doc: Pandoc, mut b: SceneBuilder) -> (Pandoc, SceneDoc) {
     (doc, scene)
 }
 
-/// A Word file with one paragraph for each font and its text.
 fn paragraphs(meta: &[(&str, &str)], paras: &[(&str, &str)]) -> (Pandoc, SceneDoc) {
     let meta = meta.iter().map(|(name, value)| {
         let value = MetaValue::MetaString((*value).into());
@@ -91,7 +86,6 @@ fn substitutions(setup: &Setup) -> Vec<String> {
     found.map(|warning| warning.message.clone()).collect()
 }
 
-/// An installed face with the printable ASCII characters.
 fn installed(family: &str, ps_name: &str) -> Font {
     text_face("", family, ps_name, 600)
 }

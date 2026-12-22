@@ -167,7 +167,6 @@ pub(super) fn write_embedded_pdf_output(
     Ok(Converted::Bytes(pdf_bytes))
 }
 
-/// Reports a page count that differs from the count that Word stored.
 fn report_page_drift(pdf: &[u8], stored: u32, context: &mut Context) {
     let count = |pages: usize| match pages {
         1 => "1 page".to_owned(),

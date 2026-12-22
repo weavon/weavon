@@ -110,8 +110,6 @@ impl Fonts {
         }
     }
 
-    /// The family that draws the text of the family `name`, or of text with
-    /// no family.
     pub(crate) fn drawn_family(&self, name: Option<&FamilyName>) -> &str {
         if let Some(FamilyName::Literal(name)) = name
             && let Some(source) = self.sources.iter().find(|source| source.name == *name)

@@ -1,5 +1,3 @@
-//! The page count that Word stored in a file.
-
 use weavon_archive::xml::{XmlBudget, XmlLimits, XmlOptions};
 use weavon_archive::zip::{Archive, ArchiveLimits};
 use weavon_core::Context;

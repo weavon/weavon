@@ -107,7 +107,6 @@ impl FamilyReader {
         }
     }
 
-    /// The regular, bold, italic and bold italic files of an installed family.
     fn installed(&mut self, context: &mut Context, family: &str) -> Vec<FontFile> {
         let index = self
             .index
@@ -115,8 +114,6 @@ impl FamilyReader {
         index.family_files(family)
     }
 
-    /// The faces of `family` from the office font pack in the user data
-    /// folder, or else from the installed fonts.
     pub(super) fn family(&mut self, context: &mut Context, family: &str) -> Vec<Arc<FaceData>> {
         let pack = OFFICE_FONTS.iter().find(|font| font.open == family);
         let dir = context.state.user_data_dir.clone();

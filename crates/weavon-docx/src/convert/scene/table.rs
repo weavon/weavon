@@ -117,9 +117,8 @@ pub(super) struct SourceTable {
 }
 
 /// Reads a `w:tbl` over its table style. A cell side comes from `w:tcBorders`,
-/// then from `w:tblPr`, then from the style. With `text_at_indent`, the indent
-/// gives the place of the text and not of the edge. Returns `None` for a table
-/// with no columns.
+/// then from `w:tblPr`, then from the style. Returns `None` for a table with
+/// no columns.
 pub(super) fn read(
     ns: &DocxNs,
     tbl: ElemRef<'_>,

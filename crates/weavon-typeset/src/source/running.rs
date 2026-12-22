@@ -60,8 +60,7 @@ pub(crate) enum Span {
 pub(crate) struct SpanStyle {
     pub(crate) size: f64,
     pub(crate) font: Option<FontId>,
-    /// The width of the text, relative to a core face.
-    width: f64,
+    width_factor: f64,
     pub(crate) color: Rgb,
     pub(crate) bold: bool,
     pub(crate) italic: bool,
@@ -71,7 +70,6 @@ pub(crate) struct SpanStyle {
     pub(crate) baseline: Baseline,
 }
 
-/// A picture and its crop.
 #[derive(Debug)]
 pub(crate) struct StoryImage {
     pub(crate) src: String,
@@ -260,7 +258,6 @@ impl Running {
         boxes
     }
 
-    /// Tells whether `story` is a header or a footer.
     pub(super) fn has(&self, story: StoryId) -> bool {
         self.stories.contains_key(&story)
     }
@@ -425,7 +422,7 @@ fn span_style(scene: &SceneDoc, id: RunFormatId) -> SpanStyle {
     SpanStyle {
         size: points(format.size.get()).clamp(1.0, MAX_SIZE),
         font,
-        width: Metrics::of(name).width(format.bold),
+        width_factor: Metrics::of(name).width(format.bold),
         color: rgb(format.color).unwrap_or_default(),
         bold: format.bold,
         italic: format.italic,
@@ -662,7 +659,7 @@ fn text_width(text: &str, style: &SpanStyle) -> f64 {
         Err(_) if c >= '\u{2E80}' => 1000,
         Err(_) => 556,
     };
-    text.chars().map(width).map(f64::from).sum::<f64>() * style.size * style.width / 1000.0
+    text.chars().map(width).map(f64::from).sum::<f64>() * style.size * style.width_factor / 1000.0
 }
 
 #[cfg(test)]

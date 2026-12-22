@@ -320,7 +320,7 @@ fn row_height(sheet: &SheetSection, styles: &Styles, row: u32) -> f64 {
 }
 
 fn digit_pixels(name: &str, size: Length) -> f64 {
-    (Metrics::of(name).digit() * points(size) / POINTS_PER_PIXEL)
+    (Metrics::of(name).widest_digit() * points(size) / POINTS_PER_PIXEL)
         .round()
         .max(1.0)
 }

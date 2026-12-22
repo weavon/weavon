@@ -76,7 +76,6 @@ struct WriterSetup {
     highlight_theme: Option<weavon::LoadedFile>,
     includes: Includes,
     file_metadata: Option<weavon::ast::Meta>,
-    /// The page count that Word stored in the source file.
     word_pages: Option<u32>,
     citeproc_enabled: bool,
 }

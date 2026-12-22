@@ -74,10 +74,7 @@ pub(super) struct SceneFill {
     /// The properties below the paragraph style. They are the document
     /// defaults, with the properties of the table style in a table cell.
     base: (ParaProps, RunProps),
-    /// The media name of each picture relationship of the body child, the
-    /// header or the footer in work.
     images: HashMap<String, Text>,
-    /// The body is in work. The document tree has its text boxes.
     in_body: bool,
     /// The file has the layout rules of Word 2010 or earlier, where the indent
     /// of a table is the place of its text and not of its edge.
@@ -145,8 +142,6 @@ impl SceneFill {
         fill
     }
 
-    /// Reads the body child `child`, which gave the reader the items `added`
-    /// and the pictures `images`.
     pub(super) fn body_child(
         &mut self,
         ns: &DocxNs,
@@ -656,8 +651,6 @@ impl SceneFill {
         }
     }
 
-    /// Adds the pictures and the text boxes of a header or a footer. In the body,
-    /// it adds one picture for each picture of the document tree.
     fn drawings(&mut self, ns: &DocxNs, el: ElemRef<'_>, format: RunFormatId, out: &mut ParaRuns) {
         out.has_drawing = true;
         let frames: Vec<_> = if ns.is_w(el, "drawing") {
@@ -833,8 +826,6 @@ impl SceneFill {
     }
 }
 
-/// Adds the path of each block with text. A rule in a list or in a cell is a
-/// border of a paragraph and has no source of its own.
 fn leaf_paths(block: &Block, path: TreePath, out: &mut Vec<TreePath>, depth: usize) {
     if depth > MAX_DEPTH {
         return;

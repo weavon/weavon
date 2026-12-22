@@ -89,8 +89,6 @@ impl<'d> Layout<'d, '_> {
         Ok(())
     }
 
-    /// The run style of a paragraph, with the font, the colour, the bold and
-    /// the italic of its source.
     pub(super) fn para_style(&mut self, size: f64, source: Option<BlockFormat>) -> RunStyle {
         let mut style = self.style_in(size, source.and_then(|format| format.font));
         if let Some(format) = source {
@@ -329,8 +327,6 @@ impl<'d> Layout<'d, '_> {
         result
     }
 
-    /// The start and the width of the text of a source block. A negative
-    /// indent goes into the margin, but not over the edge of the page.
     pub(super) fn source_frame(
         &self,
         source: Option<&mut BlockFormat>,
@@ -347,7 +343,6 @@ impl<'d> Layout<'d, '_> {
         (left, right - left)
     }
 
-    /// Draws the borders and the fill of a source paragraph with no text.
     fn empty_paragraph(&mut self, mut format: BlockFormat, x: f64, w: f64) -> Result<()> {
         let (x, w) = self.source_frame(Some(&mut format), x, w);
         let lh = format.line_height();

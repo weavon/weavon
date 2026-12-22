@@ -475,7 +475,6 @@ fn each_block_of_a_table_cell_gets_the_format_of_its_word_paragraph() {
     );
 }
 
-/// The tree has a horizontal rule after a paragraph with a bottom border.
 #[test]
 fn a_paragraph_with_a_bottom_border_is_the_source_of_its_text() {
     let ruled = |run: &str| {

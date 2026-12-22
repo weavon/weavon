@@ -1,12 +1,8 @@
-//! The search for one element in a drawing or a picture.
-
 use weavon_ast::slicing::SliceExt as _;
 
 use crate::ns::DocxNs;
 use crate::xml::{ElemRef, SVG_NS_ID};
 
-/// What `read` gives for the first element of `root` in document order. The
-/// search does not go into an element that `skips` names.
 pub(in crate::convert) fn find_in<'a, T>(
     root: ElemRef<'a>,
     skips: impl Fn(ElemRef<'a>) -> bool,

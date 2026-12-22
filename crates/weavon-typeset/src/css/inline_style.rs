@@ -103,7 +103,6 @@ pub(crate) struct FontFamily {
 }
 
 impl FontFamily {
-    /// The family of the font `name` of a source file.
     pub(crate) fn named(name: &str) -> Self {
         Self {
             names: vec![FamilyName::Literal(name.to_owned())],

@@ -248,7 +248,6 @@ struct Word {
     b: SceneBuilder,
     section: WordSection,
     blocks: Vec<Block>,
-    /// The font of the next paragraphs.
     font: Option<&'static str>,
 }
 

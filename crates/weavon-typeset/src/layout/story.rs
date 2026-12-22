@@ -417,7 +417,6 @@ impl Layout<'_, '_> {
         out
     }
 
-    /// The tab stop after `cursor`.
     fn next_stop(&self, para: &StoryPara, cursor: f64) -> (f64, Align) {
         let after = |stop: &f64| *stop > cursor + 0.01;
         let own = para.tabs.iter().copied().find(|(stop, _)| after(stop));

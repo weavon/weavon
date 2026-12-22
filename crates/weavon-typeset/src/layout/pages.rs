@@ -22,8 +22,6 @@ impl<'d> Layout<'d, '_> {
         let Some(own) = self.s.source.stories.page(self.page_place(page_index)) else {
             return geom;
         };
-        // The values of an option or a page rule are not the values of the
-        // first section, and they stay.
         let mut page = geom;
         if (geom.width, geom.height) == (first.width, first.height)
             && (geom.left, geom.right) == (first.left, first.right)
@@ -291,8 +289,6 @@ impl<'d> Layout<'d, '_> {
         self.pending_gap = 0.0;
     }
 
-    /// Makes room for a line or a block of `height` that cannot split. A page
-    /// can start with floats, so the flow passes each page without the room.
     pub(super) fn ensure(&mut self, height: f64) -> Result<()> {
         if self.foot.in_note() {
             return Ok(());

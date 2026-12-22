@@ -29,8 +29,6 @@ const RUN_FONTS: [&str; 11] = [
     "Book Antiqua",
 ];
 
-/// The program without the fonts of the system, so each machine gives the same
-/// result.
 fn weavon() -> Command {
     let mut command = Command::new(WEAVON);
     command.env("WEAVON_NO_SYSTEM_FONTS", "1");

@@ -268,13 +268,10 @@ impl Layout<'_, '_> {
 impl<'d> Layout<'d, '_> {
     // Styles and inline flattening.
 
-    /// The style of text with the font of the body.
     pub(super) fn style(&mut self, size: f64) -> RunStyle {
         self.style_in(size, None)
     }
 
-    /// The style of text with the font `font` of the source file. The style
-    /// sheet can select another family.
     pub(super) fn style_in(&mut self, size: f64, font: Option<FontId>) -> RunStyle {
         let mut style = RunStyle {
             cjk: 0,
@@ -951,7 +948,6 @@ impl<'d> Layout<'d, '_> {
         swap(requested_size(attr, swap(natural), swap(content)))
     }
 
-    /// Returns the crop of an image, from its sides in the layout.
     fn image_crop(&self, attr: &Attr) -> RelativeRect {
         let crop = self.s.source.crop(attr);
         if !self.s.vertical {

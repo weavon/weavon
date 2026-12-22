@@ -63,8 +63,6 @@ impl Frame {
     }
 }
 
-/// The relationships of the first picture in `container`, in the order in
-/// which a reader tries them.
 pub(super) fn picture_rids<'a>(ns: &DocxNs, container: ElemRef<'a>) -> [Option<&'a str>; 2] {
     let vml = find_in(
         container,
@@ -74,8 +72,6 @@ pub(super) fn picture_rids<'a>(ns: &DocxNs, container: ElemRef<'a>) -> [Option<&
     vml.map_or_else(|| find_blip_rids(container, ns), |rid| [rid, None])
 }
 
-/// The first picture in `shape`, whose image is `src`. A picture that Word
-/// crops (`a:srcRect`) is a shape with an image as its fill.
 pub(super) fn picture(ns: &DocxNs, shape: ElemRef<'_>, src: Text) -> DrawingContent {
     let crop = find_in(
         shape,
