@@ -549,6 +549,49 @@ fn markdown_raw_tex_cases_match_the_oracle() {
     }
 }
 
+/// Pandoc drops the text after a block in a table cell or a link. It reads the
+/// block commands at the start of that text, and each takes only its own
+/// arguments. `before` stands before `\graphicspath{{sub/}}`.
+#[test]
+fn dropped_text_adds_a_folder_only_after_block_commands_as_in_the_oracle() {
+    let long_section = format!("\\section{{{}}} ", "x".repeat(1200));
+    for (n, (before, found)) in [
+        ("\\section{q}{b} ", false),
+        ("\\section{q}{} ", false),
+        ("\\title{q}{b} ", false),
+        ("\\item{b} ", false),
+        ("\\rule{1}{2} ", true),
+        ("\\rule{1}{2}{b} ", false),
+        ("\\section{q} \\foo{b} ", false),
+        ("\\section{q} \\foo{b}", true),
+        ("\\section{q} \\label{b} ", true),
+        ("\\section{q} \\hspace{1em} ", true),
+        ("\\section{q} \\begin{x} b ", true),
+        (long_section.as_str(), true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let text = format!("a {before}\\graphicspath{{{{sub/}}}}");
+        for (construct, input) in [
+            ("cell", format!("| {text} | b |\n|---|---|\n| c | d |\n")),
+            ("link", format!("[{text}](u)\n")),
+        ] {
+            let work = Work::new(
+                &format!("dropped-{construct}-{n}"),
+                &[("sub/dot.svg", svg(4).as_bytes())],
+            );
+            let out = work.run_stdin(
+                &["--compat=pandoc", "-t", "html", "--embed-resources"],
+                &format!("{input}\n![x](dot.svg)\n"),
+            );
+            let html = String::from_utf8_lossy(&out.stdout);
+            assert_eq!(out.status.code(), Some(0), "{construct}: {before}");
+            assert_eq!(html.contains(SVG_4), found, "{construct}: {before}");
+        }
+    }
+}
+
 type Case<'a> = (
     &'a [&'a str],
     &'a str,

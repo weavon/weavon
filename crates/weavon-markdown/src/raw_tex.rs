@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::ucd;
 use weavon_core::shared::text_from;
-use weavon_latex_reader::{CommandClass, RawKind, RawTex};
+use weavon_latex_reader::RawTex;
 use weavon_markdown_core::block::Clock;
 
 fn valid_overlay(body: &str) -> bool {
@@ -97,21 +97,6 @@ pub(super) fn block_commands(text: &str, clock: &Clock) -> Option<(usize, usize)
     let input = overlay_input(text, can_read)?;
     let (end, raw) = weavon_latex_reader::raw_tex_block_until(&input, can_read)?;
     Some((end, raw.len()))
-}
-
-pub(super) fn block_part(text: &str) -> Option<RawTex> {
-    let raw = if text.starts_with("\\begin") {
-        weavon_latex_reader::raw_tex_inline(text)?
-    } else {
-        inline_command(text)?
-    };
-    match raw.kind {
-        RawKind::Definition | RawKind::Environment { math: false } => true,
-        RawKind::Command(CommandClass::Block | CommandClass::BlockOrInline) => true,
-        RawKind::Command(CommandClass::Unknown) => !raw.text.contains('{'),
-        RawKind::Command(CommandClass::Inline) | RawKind::Environment { math: true } => false,
-    }
-    .then_some(raw)
 }
 
 #[cfg(test)]

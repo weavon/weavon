@@ -1,6 +1,6 @@
 ### Fixed
 
-- The Markdown reader keeps the folders of `\graphicspath` in a title, an author, a date, a table cell, a line block, and a definition term.
+- The Markdown reader keeps the folders of `\graphicspath` in a title, an author, a date, a table cell, a line block, and a definition term, also after a raw TeX block, as Pandoc does.
 - The Markdown reader ends a one-line text at a raw TeX block, such as `\section{x}` of any length, as Pandoc does.
 - The Markdown reader reads `\par` as a raw block that ends the text before it, as Pandoc does.
 - The Markdown reader ends a raw TeX block before an unknown command that has text after it on its line, as Pandoc does.

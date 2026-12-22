@@ -1,7 +1,7 @@
 use super::*;
 use weavon_ast::slicing::EditExt as _;
 use weavon_core::shared::{IntoText, text_from};
-use weavon_latex_reader::{CommandClass, RawKind};
+use weavon_latex_reader::{CommandClass, RawKind, RawUse};
 
 /// The commands that define macros for `latex_macros`.
 const DEFINITIONS: &[&str] = &[
@@ -584,20 +584,14 @@ impl Cold<'_> {
         let macros = block && self.ext(Extension::LatexMacros);
         let texts = &mut self.cold_state_mut().graphicspath_texts;
         if raw.contains("graphicspath") || (macros && !texts.is_empty()) {
-            texts.push(raw.into_text());
+            texts.push((raw.into_text(), RawUse::Kept));
         }
     }
 
     pub(crate) fn keep_dropped_graphicspath(&mut self, text: &str) {
-        if !text.contains("graphicspath") {
-            return;
-        }
-        let mut rest = text;
-        while self.can_read()
-            && let Some(raw) = crate::raw_tex::block_part(rest)
-        {
-            self.keep_graphicspath(&raw.text, false);
-            rest = rest.at(raw.len..).trim_start_matches(SPACE);
+        if !self.counting && text.contains("graphicspath") {
+            let texts = &mut self.cold_state_mut().graphicspath_texts;
+            texts.push((text.into_text(), RawUse::Dropped));
         }
     }
 

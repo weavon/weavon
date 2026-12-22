@@ -9,7 +9,8 @@ use weavon_core::shared::IntoText;
 use weavon_core::{Context, Extension, Extensions};
 
 use crate::parse::translations::caption_term;
-use crate::parse::{self, Cold, MacroState, new_parser};
+use crate::parse::{self, COLD_HOOKS, Cold, MacroState, Parser, R, Rounds, new_parser};
+use crate::tokens::KindTag;
 
 /// The longest text that one call reads. A longer raw TeX text is no raw TeX.
 const MAX_RAW_LENGTH: usize = 1 << 20;
@@ -744,16 +745,39 @@ pub fn graphicspath_folders<'t>(
     texts: impl IntoIterator<Item = &'t str>,
     latex_macros: bool,
 ) -> Vec<Text> {
+    graphicspath_folders_by_use(
+        texts.into_iter().map(|text| (text, RawUse::Kept)),
+        latex_macros,
+    )
+}
+
+/// What Pandoc does with a raw TeX text of a Markdown document.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RawUse {
+    /// Pandoc writes the text to the document as raw TeX.
+    Kept,
+    /// Pandoc drops the text, because a block before it ends a table cell, a
+    /// link or a title. It still reads the block commands at the start.
+    Dropped,
+}
+
+/// Does the work of [`graphicspath_folders`] for texts with their use.
+pub fn graphicspath_folders_by_use<'t>(
+    texts: impl IntoIterator<Item = (&'t str, RawUse)>,
+    latex_macros: bool,
+) -> Vec<Text> {
     let mut extensions = Extensions::empty();
     if latex_macros {
         extensions.enable(Extension::LatexMacros);
     }
     let mut state = MacroState::default();
     let mut folders = Vec::new();
-    for text in texts {
-        if text.len() > MAX_RAW_LENGTH {
-            continue;
-        }
+    for (text, raw_use) in texts {
+        let text = match raw_use {
+            RawUse::Kept if text.len() > MAX_RAW_LENGTH => continue,
+            RawUse::Kept => text,
+            RawUse::Dropped => bounded(text),
+        };
         let mut context = Context::pure();
         let start = context.state.resource_path.len();
         if let Ok(mut parser) = new_parser(text, extensions, &mut context)
@@ -761,12 +785,72 @@ pub fn graphicspath_folders<'t>(
                 .set_macro_state(std::mem::take(&mut state))
                 .is_ok()
         {
-            let _ = Cold(&mut parser).document();
+            let _ = match raw_use {
+                RawUse::Kept => Cold(&mut parser).document().map(drop),
+                RawUse::Dropped => read_block_commands(&mut parser),
+            };
             state = Cold(&mut parser).take_macro_state().unwrap_or_default();
         }
         folders.extend(context.state.resource_path.drain(start..));
     }
     folders
+}
+
+/// Reads the commands that make a block, up to the first text that makes
+/// none. The rules were found with Pandoc as a black box.
+fn read_block_commands(parser: &mut Parser) -> R<()> {
+    parser.math_mode = Some(false);
+    let mut blocks = Vec::new();
+    let mut rounds = Rounds::default();
+    loop {
+        parser.round(&mut rounds)?;
+        let Some(tok) = parser.peek_raw() else {
+            return Ok(());
+        };
+        if matches!(tok.tag(), KindTag::Space | KindTag::Newline | KindTag::Par) {
+            parser.bump();
+            continue;
+        }
+        let word = parser.tok_word_cow(tok).unwrap_or_default();
+        let is_block = match &*word {
+            "" if tok.is_group_word() => (COLD_HOOKS.raw_block_command)(parser, &mut blocks)?,
+            "" | "noindent" | "ifstrequal" | "index" => false,
+            "begin" => {
+                let name = parser.environment_name_ahead_cow().unwrap_or_default();
+                !(COLD_HOOKS.begin_environment)(parser, &name, &mut blocks, false)?
+            }
+            _ => {
+                parser.start_record();
+                let is_block = (COLD_HOOKS.block_command)(parser, &word, &mut blocks);
+                let raw = parser.stop_record();
+                let has_arguments = !raw.ends_with([' ', ']', '*']) && !raw.ends_with(&*word);
+                let space_follows = parser.peek_raw().is_some_and(|t| t.tag() == KindTag::Space);
+                is_block? && !(has_arguments && space_follows && space_ends_block(&word))
+            }
+        };
+        if !is_block {
+            return Ok(());
+        }
+    }
+}
+
+/// Tells whether the command `name` with an argument makes no block when a
+/// space follows it.
+fn space_ends_block(name: &str) -> bool {
+    command_class(name) == CommandClass::Unknown
+        && !parse::is_definition(name)
+        && !weavon_ast::is_name!(
+            name,
+            "hspace"
+                | "addcontentsline"
+                | "markboth"
+                | "markright"
+                | "frametitle"
+                | "framesubtitle"
+                | "opening"
+                | "closing"
+                | "signature"
+        )
 }
 
 fn macro_extensions() -> Extensions {

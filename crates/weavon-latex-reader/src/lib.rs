@@ -30,8 +30,8 @@ use weavon_core::{
 use crate::parse::{Cold, Stop, new_parser};
 
 pub use crate::raw::{
-    CommandClass, Macros, RawKind, RawTex, command_class, graphicspath_folders, raw_tex_block,
-    raw_tex_block_until, raw_tex_inline,
+    CommandClass, Macros, RawKind, RawTex, RawUse, command_class, graphicspath_folders,
+    graphicspath_folders_by_use, raw_tex_block, raw_tex_block_until, raw_tex_inline,
 };
 
 /// Returns the reader when the format name is `latex`.
