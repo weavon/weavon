@@ -1,0 +1,33 @@
+[package]
+name = "weavon-plugin-regional-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+weavon-plugin-regional = { path = ".." }
+weavon-plugin-sdk = { path = "../../weavon-plugin-sdk" }
+# The builders of the seeds use these crates.
+flate2 = { version = "=1.1.11", default-features = false, features = ["zlib-rs"] }
+weavon-archive = { path = "../../../../crates/weavon-archive" }
+
+[[bin]]
+name = "regional_read"
+path = "fuzz_targets/regional_read.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "make_seeds"
+path = "make_seeds.rs"
+test = false
+doc = false
+bench = false
+
+# The fuzz crate is not a member of the plugin packs workspace.
+[workspace]

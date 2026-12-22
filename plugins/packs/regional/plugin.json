@@ -1,0 +1,9 @@
+{
+  "abi": "weavon-plugin-1",
+  "output": "pandoc-json",
+  "formats": [
+    {"name": "hwp", "extensions": ["hwp", "hwt"], "module": "regional.wasm"},
+    {"name": "ofd", "extensions": ["ofd"], "module": "regional.wasm"},
+    {"name": "jtd", "extensions": ["jtd", "jtt"], "module": "regional.wasm"}
+  ]
+}

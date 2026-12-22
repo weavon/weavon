@@ -1,0 +1,465 @@
+use weavon_plugin_sdk::Failure;
+
+use super::hwp::{self, COMPRESSED, Para, Tree, cell, para, table_properties};
+use super::jtd::{self, RECORD};
+use super::ofd::{self, Content, text};
+use super::{cfb, close_longest_chain};
+
+const SUCCESS: i32 = 0;
+const MALFORMED: i32 = Failure::Malformed.status();
+const LIMIT: i32 = Failure::Limit.status();
+const ENCRYPTED: i32 = Failure::Encrypted.status();
+
+pub(crate) type Case = (&'static str, Vec<u8>, i32);
+
+pub(crate) fn cases() -> Vec<Case> {
+    [container_cases(), hwp_cases(), jtd_cases(), ofd_cases()].concat()
+}
+
+pub(crate) fn complete_files() -> [Vec<u8>; 3] {
+    [hwp::document(), ofd::invoice(), jtd::document()]
+}
+
+fn container_cases() -> Vec<Case> {
+    [hwp::document(), jtd::document()]
+        .into_iter()
+        .map(|mut file| {
+            close_longest_chain(&mut file);
+            ("a sector chain that is a cycle", file, MALFORMED)
+        })
+        .collect()
+}
+
+fn hwp_cases() -> Vec<Case> {
+    let info = || hwp::deflate(&hwp::info());
+    let with_section = |section: Vec<u8>| hwp::file(COMPRESSED, info(), section, Vec::new());
+    let plain_section = |section: Vec<u8>| hwp::file(0, hwp::info(), section, Vec::new());
+    let with_flags = |flags: u32| {
+        hwp::file(
+            flags,
+            info(),
+            hwp::deflate(&hwp::section(&[para("text")])),
+            Vec::new(),
+        )
+    };
+    let nested = |depth: usize| {
+        let inner = (0..depth).fold(para("deep"), |inner, _| para("").text_box(vec![inner]));
+        hwp::hwp(&[inner])
+    };
+    let table = |rows: u16, columns: u16, cells: Vec<Vec<Tree>>| {
+        let mut table = vec![table_properties(rows, columns, false)];
+        table.extend(cells.concat());
+        hwp::hwp(&[para("").table(table)])
+    };
+    let one_cell = |place: [u16; 4]| table(2, 2, vec![cell(place, vec![para("a")])]);
+    let compressed = hwp::deflate(&hwp::section(&[para(&"text ".repeat(500))]));
+    let mut long_record = hwp::section(&[para("text")]);
+    long_record.extend([0x42, 0, 0xF0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]);
+    vec![
+        (
+            "a password",
+            with_flags(COMPRESSED | hwp::PASSWORD),
+            ENCRYPTED,
+        ),
+        (
+            "rights management",
+            with_flags(COMPRESSED | 1 << 4),
+            ENCRYPTED,
+        ),
+        (
+            "a distribution document with no key",
+            with_flags(COMPRESSED | hwp::DISTRIBUTION),
+            MALFORMED,
+        ),
+        (
+            "a document with no section",
+            cfb(&[
+                ("FileHeader", hwp::file_header(0)),
+                ("DocInfo", hwp::info()),
+            ]),
+            MALFORMED,
+        ),
+        (
+            "compressed data that ends too early",
+            with_section(compressed[..compressed.len() / 2].to_vec()),
+            MALFORMED,
+        ),
+        (
+            "a stream that is not compressed data",
+            with_section(vec![0xFF; 64]),
+            MALFORMED,
+        ),
+        (
+            "a stream that is longer than the cap",
+            with_section(hwp::deflate(&vec![0; (64 << 20) + 1])),
+            LIMIT,
+        ),
+        (
+            "a record that is too long",
+            plain_section(long_record),
+            MALFORMED,
+        ),
+        (
+            "half of a record header",
+            plain_section(vec![0x42, 0]),
+            MALFORMED,
+        ),
+        (
+            "a paragraph with no text",
+            plain_section(vec![0x42, 0, 0, 0]),
+            SUCCESS,
+        ),
+        ("text boxes in each other to the cap", nested(16), SUCCESS),
+        ("text boxes in each other above the cap", nested(17), LIMIT),
+        (
+            "a table with too many places",
+            table(0xFFFF, 0xFFFF, Vec::new()),
+            LIMIT,
+        ),
+        (
+            "a cell after the end of its table",
+            one_cell([9, 9, 1, 1]),
+            SUCCESS,
+        ),
+        (
+            "a cell that is too wide",
+            one_cell([1, 0, 0xFFFF, 0xFFFF]),
+            SUCCESS,
+        ),
+        ("a cell with no width", one_cell([0, 0, 0, 0]), SUCCESS),
+        (
+            "two cells at one place",
+            table(1, 1, vec![cell([0, 0, 1, 1], vec![para("a")]); 2]),
+            SUCCESS,
+        ),
+        (
+            "a control character at the end of the text",
+            hwp::hwp(&[para("text").units(&[11])]),
+            SUCCESS,
+        ),
+        (
+            "a control with no record",
+            hwp::hwp(&[Para::default().units(&[11, 0, 0, 0, 0, 0, 0, 11])]),
+            SUCCESS,
+        ),
+        (
+            "half of a surrogate pair",
+            hwp::hwp(&[para("a").units(&[0xD83D, u16::from(b'b')])]),
+            SUCCESS,
+        ),
+        (
+            "shapes that do not exist",
+            hwp::hwp(&[para("a").run("b", u32::MAX).shaped(u16::MAX).styled(255)]),
+            SUCCESS,
+        ),
+        (
+            "an equation in too many braces",
+            hwp::hwp(&[para("").equation(&"{".repeat(5_000))]),
+            SUCCESS,
+        ),
+    ]
+}
+
+fn jtd_cases() -> Vec<Case> {
+    let with_store = |change: &dyn Fn(&mut Vec<u8>)| {
+        let mut store = jtd::store(&[jtd::text_stream(&jtd::text("text\n"), &[])]);
+        change(&mut store);
+        jtd::file(store)
+    };
+    let with_streams = |streams: &[Vec<u8>]| jtd::file(jtd::store(streams));
+    let pieces = |pieces: &[(usize, usize)]| {
+        let body = jtd::text_stream(&jtd::text(&"x".repeat(1_000)), &[]);
+        with_streams(&[jtd::piece_list(pieces), body])
+    };
+    let mut wide = jtd::top_line(20);
+    for line in 0..20 {
+        let posts: Vec<u16> = (0..60).map(|post| 1 + post * 11 + line % 2 * 5).collect();
+        wide.extend(jtd::ruled_line(&posts, &["a"; 59], true));
+    }
+    vec![
+        (
+            "a store that ends too early",
+            with_store(&|store| store.truncate(30)),
+            MALFORMED,
+        ),
+        (
+            "a store with too many streams",
+            with_store(&|store| store[8..12].fill(0xFF)),
+            MALFORMED,
+        ),
+        (
+            "a store with no block size",
+            with_store(&|store| store[12..16].fill(0)),
+            MALFORMED,
+        ),
+        (
+            "a block after the end of the store",
+            with_store(&|store| {
+                let last = store.len() - 4;
+                store[last..].fill(0x7F);
+            }),
+            MALFORMED,
+        ),
+        (
+            "a text that is longer than its stream",
+            with_store(&|store| store[28..32].fill(0x7F)),
+            MALFORMED,
+        ),
+        (
+            "a store with another text",
+            with_streams(&[vec![0; 64]]),
+            MALFORMED,
+        ),
+        ("a piece that does not exist", pieces(&[(1, 9)]), MALFORMED),
+        (
+            "pieces that share their text",
+            pieces(&[(1_000, 1); 17_000]),
+            LIMIT,
+        ),
+        (
+            "a record that ends too early",
+            jtd::jtd(&[RECORD, 0x10, 20, 0, 0]),
+            MALFORMED,
+        ),
+        (
+            "a record with another length at its end",
+            jtd::jtd(&[RECORD, 0x10, 7, 8, 0, 0x10, 0x1F]),
+            MALFORMED,
+        ),
+        (
+            "a record with no length",
+            jtd::jtd(&[RECORD, 0x10, 0, 0, 0, 0, 0, 0, 0]),
+            MALFORMED,
+        ),
+        (
+            "rules that are longer than their record",
+            jtd::jtd(
+                &[
+                    jtd::record(0x10, &[0, 0x8F, 0xFFFF, 1, 2]),
+                    jtd::text("text\n"),
+                ]
+                .concat(),
+            ),
+            SUCCESS,
+        ),
+        (
+            "rules with the longest distances",
+            jtd::jtd(&jtd::line_header(&[0xFFFF; 200])),
+            SUCCESS,
+        ),
+        ("a ruled area with too many rules", jtd::jtd(&wide), SUCCESS),
+    ]
+}
+
+fn ofd_cases() -> Vec<Case> {
+    let without = |path: &str| {
+        let mut files = ofd::invoice_files();
+        files.retain(|(name, _)| *name != path);
+        ofd::zip(&files)
+    };
+    let with = |path: &'static str, xml: &str| {
+        let mut files = ofd::invoice_files();
+        files.retain(|(name, _)| *name != path);
+        files.push((path, xml.into()));
+        ofd::zip(&files)
+    };
+    let one_page = |xml: &str| ofd::ofd(&[Content::default().raw(xml)]);
+    let code = |attributes: &str| {
+        one_page(&format!(
+            r#"<ofd:TextObject ID="1" Boundary="1 1 9 9" Size="3"><ofd:TextCode X="0" Y="3" {attributes}>text</ofd:TextCode></ofd:TextObject>"#
+        ))
+    };
+    let blocks = |depth: usize| {
+        one_page(&format!(
+            "{}{}",
+            "<ofd:PageBlock>".repeat(depth),
+            "</ofd:PageBlock>".repeat(depth)
+        ))
+    };
+    let grid: Vec<[f32; 4]> = (0..200)
+        .flat_map(|line| {
+            let at = 5.0 + line as f32;
+            [[5.0, at, 204.0, at], [at, 5.0, at, 204.0]]
+        })
+        .collect();
+    let grid = Content::default()
+        .lines(&grid)
+        .text(&[text(20.0, 20.0, 3.0, "text")]);
+    vec![
+        (
+            "a missing document",
+            without("Doc_0/Document.xml"),
+            MALFORMED,
+        ),
+        (
+            "a missing page",
+            without("Doc_0/Pages/Page_0/Content.xml"),
+            SUCCESS,
+        ),
+        (
+            "a missing template",
+            without("Doc_0/Tpls/Tpl_0/Content.xml"),
+            SUCCESS,
+        ),
+        (
+            "a root that is not XML",
+            with(ofd::ROOT, "<ofd:OFD"),
+            MALFORMED,
+        ),
+        (
+            "a root with another name",
+            with(ofd::ROOT, "<x/>"),
+            MALFORMED,
+        ),
+        (
+            "a root with no document",
+            with(ofd::ROOT, "<OFD/>"),
+            MALFORMED,
+        ),
+        (
+            "a root that names itself as the document",
+            with(
+                ofd::ROOT,
+                "<OFD><DocBody><DocRoot>OFD.xml</DocRoot></DocBody></OFD>",
+            ),
+            SUCCESS,
+        ),
+        (
+            "a page that is not XML",
+            with("Doc_0/Pages/Page_0/Content.xml", "<ofd:Page>"),
+            SUCCESS,
+        ),
+        (
+            "distances with too many repeats",
+            code(r#"DeltaX="g 99999999999 3""#),
+            SUCCESS,
+        ),
+        (
+            "distances that are not numbers",
+            code(r#"DeltaX="g x 3 NaN inf""#),
+            SUCCESS,
+        ),
+        (
+            "a text far from the page",
+            code(r#"DeltaX="1e38 1e38 1e38""#),
+            SUCCESS,
+        ),
+        (
+            "a matrix with no size",
+            one_page(
+                r#"<ofd:TextObject ID="1" Boundary="1 1 9 9" CTM="0 0 0 0 0 0" Size="3"><ofd:TextCode X="0" Y="3">text</ofd:TextCode></ofd:TextObject>"#,
+            ),
+            SUCCESS,
+        ),
+        (
+            "a path that ends too early",
+            one_page(
+                r#"<ofd:PathObject ID="1" Boundary="0 0 9 9"><ofd:AbbreviatedData>M 1 1 L 9</ofd:AbbreviatedData></ofd:PathObject>"#,
+            ),
+            SUCCESS,
+        ),
+        (
+            "a page with no object",
+            ofd::ofd(&[Content::default()]),
+            SUCCESS,
+        ),
+        ("a grid with too many places", ofd::ofd(&[grid]), SUCCESS),
+        ("elements in too many elements", blocks(60), LIMIT),
+    ]
+}
+
+pub(crate) struct Numbers(u64);
+
+impl Numbers {
+    pub(crate) fn new(seed: u64) -> Self {
+        Numbers(seed | 1)
+    }
+
+    pub(crate) fn below(&mut self, end: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % end as u64) as usize
+    }
+}
+
+fn change(bytes: &mut [u8], numbers: &mut Numbers) {
+    const VALUES: [u32; 8] = [0, 1, 2, 0x7F, 0xFF, 0x7FFF_FFFF, 0x8000_0000, u32::MAX];
+    for _ in 0..=numbers.below(4) {
+        let at = numbers.below(bytes.len());
+        let value = match VALUES.get(numbers.below(12)) {
+            Some(value) => *value,
+            None => numbers.below(1 << 16) as u32,
+        };
+        let width = [1, 2, 4][numbers.below(3)].min(bytes.len() - at);
+        bytes[at..at + width].copy_from_slice(&value.to_le_bytes()[..width]);
+    }
+}
+
+type Rebuild = Box<dyn Fn(Vec<u8>) -> Vec<u8>>;
+
+pub(crate) fn parts() -> Vec<(String, Vec<u8>, Rebuild)> {
+    let section = || hwp::section(&hwp::document_text());
+    let mut parts: Vec<(String, Vec<u8>, Rebuild)> = vec![
+        (
+            "DocInfo".into(),
+            hwp::info(),
+            Box::new(move |info| hwp::file(0, info, section(), Vec::new())),
+        ),
+        (
+            "Section0".into(),
+            section(),
+            Box::new(|section| hwp::file(0, hwp::info(), section, vec![hwp::summary()])),
+        ),
+        (
+            "HwpSummaryInformation".into(),
+            hwp::summary().1,
+            Box::new(|summary| {
+                let summary = vec![(hwp::summary().0, summary)];
+                hwp::file(0, hwp::info(), hwp::section(&[para("a")]), summary)
+            }),
+        ),
+        (
+            "DocumentText".into(),
+            jtd::document_store(),
+            Box::new(jtd::file),
+        ),
+    ];
+    for (path, xml) in ofd::invoice_files() {
+        parts.push((
+            path.into(),
+            xml.into_bytes(),
+            Box::new(move |xml| {
+                let mut files = ofd::invoice_files();
+                for file in &mut files {
+                    if file.0 == path {
+                        file.1 = String::from_utf8_lossy(&xml).into_owned();
+                    }
+                }
+                ofd::zip(&files)
+            }),
+        ));
+    }
+    parts
+}
+
+pub(crate) fn changed_files(count: usize) -> impl Iterator<Item = (String, Vec<u8>)> {
+    let parts = parts().into_iter().flat_map(move |(name, part, file)| {
+        let mut numbers = Numbers::new(0x9E37_79B9_7F4A_7C15);
+        (0..count).map(move |number| {
+            let mut part = part.clone();
+            change(&mut part, &mut numbers);
+            (format!("{name} {number}"), file(part))
+        })
+    });
+    let files = complete_files().into_iter().enumerate();
+    let files = files.flat_map(move |(format, file)| {
+        let mut numbers = Numbers::new(0xD1B5_4A32_D192_ED03);
+        (0..count).map(move |number| {
+            let mut file = file.clone();
+            change(&mut file, &mut numbers);
+            (format!("file {format} {number}"), file)
+        })
+    });
+    parts.chain(files)
+}
