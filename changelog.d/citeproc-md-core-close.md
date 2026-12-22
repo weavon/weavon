@@ -3,3 +3,4 @@
 - Read a Markdown citation group as one text, so that a semicolon in a quotation, code, math, a link or a nested bracket does not split the group.
 - Read a locator on the line after an author-in-text citation, and keep the space before a locator in the text of the citation.
 - Read a citation key with paired braces, and read a citation after an emphasis or an ellipsis.
+- Read a CSL style whose document type declaration has an unclosed comment or instruction as Pandoc reads it.

@@ -162,7 +162,7 @@ impl<'a> Parser<'a> {
     }
 
     fn run(mut self) -> Result<XmlElement, XmlError> {
-        let mut reader = Scanner::new(self.input.as_bytes());
+        let mut reader = Scanner::new(self.input.as_bytes()).open_dtd_markup();
         loop {
             let start = reader.position();
             let event = reader
