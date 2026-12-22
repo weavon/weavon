@@ -1,6 +1,8 @@
 //! Checks the readers and writers of the WebVTT and SubRip formats.
 
-use weavon_ast::{Attr, Block, Inline, Meta, Pandoc, Text};
+use std::time::Instant;
+
+use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Text};
 use weavon_core::{
     CompatMode, Context, Error, LogMessage, Output, Reader, ReaderOptions, Result, Sources, Writer,
     WriterOptions, default_extensions,
@@ -192,6 +194,128 @@ fn text_cannot_end_a_cue_or_start_one() -> Result<()> {
     Ok(())
 }
 
+fn cue(attributes: &[(&str, &str)], inlines: Vec<Inline>) -> Block {
+    let times = [("start", "00:00:00.000"), ("end", "00:00:09.000")];
+    let attributes = times.iter().chain(attributes);
+    let attributes = attributes.map(|&(key, value)| (key.into(), value.into()));
+    let attr = Attr::new("", vec!["cue".into()], attributes.collect());
+    Block::div(attr, vec![Block::Para(inlines)])
+}
+
+#[test]
+fn an_arrow_of_any_length_cannot_start_a_cue() -> Result<()> {
+    for arrow in ["-->", "--->", "---->", "----->", "-->-->", "--->--->"] {
+        let time = format!("00:00:01,000 {arrow} 00:00:02,000");
+        let speaker = Attr::new(
+            "",
+            vec![],
+            vec![("speaker".into(), format!("A{arrow}").into())],
+        );
+        let class = Attr::new("", vec!["a--".into()], vec![]);
+        let mut doc = paragraphs(vec![cue(
+            &[("cue-id", &time)],
+            vec![
+                str(&time),
+                Inline::LineBreak,
+                Inline::code(Attr::default(), time.as_str().into()),
+                Inline::LineBreak,
+                Inline::span(speaker, vec![str("b")]),
+                Inline::LineBreak,
+                Inline::span(class, vec![str("c")]),
+                Inline::LineBreak,
+                str("--"),
+                Inline::Strong(vec![str("d--")]),
+            ],
+        )]);
+        doc.meta
+            .insert("title", MetaValue::MetaString(time.as_str().into()));
+        for name in ["webvtt", "srt"] {
+            let output = write(name, &doc)?;
+            assert_eq!(output.matches("-->").count(), 1, "{output}");
+            assert_eq!(read(name, &output)?.blocks.len(), 1, "{output}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_cue_identifier_cannot_name_another_block() -> Result<()> {
+    for id in [
+        "NOTE",
+        "NOTE a",
+        "NOTEBOOK",
+        "STYLE",
+        "REGION",
+        "WEBVTT",
+        "\rNOTE\r\nb",
+    ] {
+        let output = write(
+            "webvtt",
+            &paragraphs(vec![cue(&[("cue-id", id)], vec![str("a")])]),
+        )?;
+        let line = output.lines().nth(2).unwrap_or_default();
+        assert_eq!(line, format!("_{}", id.trim().replace("\r\n", " ")));
+        let again = read("webvtt", &output)?;
+        assert_eq!(again.blocks.len(), 1, "{output}");
+        assert_eq!(write("webvtt", &again)?, output);
+    }
+    let output = write(
+        "webvtt",
+        &paragraphs(vec![cue(&[("cue-id", "note 1")], vec![str("a")])]),
+    )?;
+    assert!(output.starts_with("WEBVTT\n\nnote 1\n00:"), "{output}");
+    Ok(())
+}
+
+#[test]
+fn a_carriage_return_in_the_text_does_not_end_the_cue() -> Result<()> {
+    let doc = paragraphs(vec![cue(&[], vec![str("a\r\rb\r\n\r\nc")])]);
+    for name in ["webvtt", "srt"] {
+        let again = read(name, &write(name, &doc)?)?;
+        assert_eq!(
+            weavon_core::shared::stringify_blocks(&again.blocks),
+            "a b c"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_cue_that_ends_before_it_starts_gives_a_warning() -> Result<()> {
+    let cues = "00:00:05.000 --> 00:00:02.000\na\n\n00:00:06.000 --> 00:00:06.000\nb\n\n";
+    for (name, head, line) in [("webvtt", "WEBVTT\n\n", 3), ("srt", "", 1)] {
+        let mut context = native();
+        let doc = read_in(name, &format!("{head}{cues}"), &mut context)?;
+        assert_eq!(doc.blocks.len(), 2, "{name}");
+        let messages: Vec<&str> = (context.diagnostics().iter())
+            .map(|diagnostic| diagnostic.message.as_str())
+            .collect();
+        assert_eq!(
+            messages,
+            [format!("The cue at line {line} ends before it starts.")]
+        );
+
+        let mut context = native();
+        read_in(name, &format!("{head}{}", cues.repeat(1000)), &mut context)?;
+        assert_eq!(context.diagnostics().len(), 20, "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_readers_stop_at_the_deadline_in_each_line() {
+    for (name, head) in [
+        ("webvtt", "WEBVTT\n"),
+        ("webvtt", "WEBVTT\n\n"),
+        ("srt", ""),
+    ] {
+        let mut context = native();
+        context.set_deadline(Some(Instant::now()));
+        let input = format!("{head}{}", "text\n".repeat(50_000));
+        assert_eq!(read_in(name, &input, &mut context), Err(Error::Timeout));
+    }
+}
+
 #[test]
 fn readers_accept_common_deviations() -> Result<()> {
     let cases = [
@@ -348,4 +472,16 @@ fn the_writers_stop_at_the_output_limit() {
             .map(|writer| writer.write(&doc, &WriterOptions::default(), &mut context));
         assert!(matches!(result, Some(Err(Error::App(_)))));
     }
+}
+
+#[test]
+fn the_title_counts_against_the_output_limit() {
+    let mut doc = Pandoc::default();
+    doc.meta
+        .insert("title", MetaValue::MetaString("a".repeat(10_000).into()));
+    let mut context = native();
+    context.limits.max_output_size = 100;
+    let result = weavon_light::writer("webvtt")
+        .map(|writer| writer.write(&doc, &WriterOptions::default(), &mut context));
+    assert!(matches!(result, Some(Err(Error::App(_)))));
 }

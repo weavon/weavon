@@ -1,5 +1,7 @@
 //! Checks the readers of the iCalendar and vCard formats.
 
+use std::time::Instant;
+
 use weavon_ast::{Block, Pandoc};
 use weavon_core::shared::stringify_blocks;
 use weavon_core::{
@@ -272,9 +274,78 @@ fn a_card_in_a_card_does_not_change_the_outer_card() -> Result<()> {
         "# Ana {#ana .contact}\n\nTitle\n: Lead"
     );
     assert_eq!(card("TEL:")?, "# Contact {#contact .contact}");
-    let text = card("NOTE;QUOTED-PRINTABLE:a=ZZ=C3=")?;
-    assert!(text.contains("a%ZZ"), "{text}");
     Ok(())
+}
+
+#[test]
+fn a_quoted_printable_value_keeps_its_text() -> Result<()> {
+    for (line, expected) in [
+        ("NOTE;QUOTED-PRINTABLE:hello =\r\n world", "hello world"),
+        ("NOTE;QUOTED-PRINTABLE:hello= \t\r\nworld", "helloworld"),
+        ("NOTE;QUOTED-PRINTABLE:a=\n=3D=\n=\nb", "a=b"),
+        ("NOTE;ENCODING=\n QUOTED-PRINTABLE:a=C3=\n=A9\n b", "aéb"),
+        (
+            "NOTE;QUOTED-PRINTABLE:100% = %41 =ZZ =4",
+            "100% = %41 =ZZ =4",
+        ),
+        ("NOTE;X=\"a:b=\n c\";QUOTED-PRINTABLE:d=\ne", "de"),
+        ("NOTE:a =\n b", "a =b"),
+        (
+            "URL;ENCODING=QUOTED-PRINTABLE:https://example.com/?a=1&b=2",
+            "URL\n: <https://example.com/?a=1&b=2>",
+        ),
+    ] {
+        let text = card(&format!("FN:Ana\n{line}\nTITLE:Lead"))?;
+        let text = text.replace('\\', "");
+        assert!(text.contains("Title\n: Lead"), "{line} {text}");
+        assert!(text.contains(expected), "{line} {text}");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_attached_file_shows_its_name_and_not_its_data() -> Result<()> {
+    for (line, expected) in [
+        ("ATTACH;ENCODING=BASE64;VALUE=BINARY:QUJD", "Embedded file"),
+        ("ATTACH;VALUE=BINARY;FMTTYPE=image/png:QUJD", "image/png"),
+        (
+            "ATTACH;FMTTYPE=image/png;encoding=base64;X-FILENAME=\"a b.png\":QUJD",
+            "a b.png",
+        ),
+        ("ATTACH;FILENAME=a.txt:data:text/plain;base64,QUJD", "a.txt"),
+        (
+            "ATTACH:https://example.org/QUJD",
+            "<https://example.org/QUJD>",
+        ),
+    ] {
+        let mut context = native();
+        let input = format!("BEGIN:VCALENDAR\nBEGIN:VEVENT\n{line}\n");
+        let text = markdown(&read_in("ics", &input, &mut context)?)?;
+        assert!(
+            text.ends_with(&format!("Attachments\n: {expected}")),
+            "{text}"
+        );
+        let has_message = !context.log().is_empty();
+        assert_eq!(has_message, !expected.contains("QUJD"), "{line}");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_readers_stop_at_the_deadline_in_each_line() {
+    for (name, begin) in [("ics", "BEGIN:VCALENDAR\n"), ("vcf", "BEGIN:VCARD\n")] {
+        for (head, unit) in [
+            ("", "text\n"),
+            ("", "\n"),
+            ("X:\n", " a\n"),
+            (begin, "A:b\n"),
+        ] {
+            let mut context = native();
+            context.set_deadline(Some(Instant::now()));
+            let input = format!("{head}{}", unit.repeat(50_000));
+            assert_eq!(read_in(name, &input, &mut context), Err(Error::Timeout));
+        }
+    }
 }
 
 #[test]
@@ -335,6 +406,9 @@ fn deep_and_long_input_stays_in_the_limits() -> Result<()> {
             "A;\"",
             "END:X\n",
             "SUMMARY:a\\\nFN:b\n",
+            "\n =",
+            "X;A=\"\n :=",
+            "N;QUOTED-PRINTABLE:=\n",
         ] {
             let input = format!("{begin}{}", unit.repeat(200_000));
             let mut context = native();
