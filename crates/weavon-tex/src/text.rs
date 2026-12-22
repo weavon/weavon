@@ -1,4 +1,4 @@
-use std::fmt::Write;
+use std::fmt::{self, Write};
 
 use crate::engine::{Cmd, Engine, Meaning, Run};
 use crate::primitives::{Expand, IntParam, Primitive};
@@ -7,67 +7,65 @@ use crate::store::{Glues, Kind, Lists, Scalars, Value, Var};
 use crate::token::{Cat, Macro, Name, Op, Spelling, Token};
 
 impl Engine<'_> {
-    pub(crate) fn write_escape(&self, out: &mut String) {
-        out.extend(self.char_param(IntParam::EscapeChar));
+    fn write_command(&self, out: &mut impl Write, name: &str) -> fmt::Result {
+        if let Some(escape) = self.char_param(IntParam::EscapeChar) {
+            out.write_char(escape)?;
+        }
+        out.write_str(name)
     }
 
-    pub(crate) fn write_name(&self, out: &mut String, name: Name) {
+    pub(crate) fn write_name(&self, out: &mut impl Write, name: Name) -> fmt::Result {
         match self.spelling(name) {
-            Spelling::Active(ch) => out.push(*ch),
+            Spelling::Active(ch) => out.write_char(*ch),
             Spelling::Control(text) if text.is_empty() => {
-                self.write_escape(out);
-                out.push_str("csname");
-                self.write_escape(out);
-                out.push_str("endcsname");
+                self.write_command(out, "csname")?;
+                self.write_command(out, "endcsname")
             }
-            Spelling::Control(text) => {
-                self.write_escape(out);
-                out.push_str(text);
-            }
+            Spelling::Control(text) => self.write_command(out, text),
         }
     }
 
     /// Writes a token as TeX shows it in a token list. A space follows each name,
     /// but not a name of one character that is not a letter.
-    pub(crate) fn write_token(&self, out: &mut String, token: Token) {
+    pub(crate) fn write_token(&self, out: &mut impl Write, token: Token) -> fmt::Result {
         let Some(name) = token.as_name() else {
             if let Some((ch, cat)) = token.as_char() {
-                out.push(ch);
+                out.write_char(ch)?;
                 if cat == Cat::Parameter {
-                    out.push(ch);
+                    out.write_char(ch)?;
                 }
             }
-            return;
+            return Ok(());
         };
-        self.write_name(out, name);
+        self.write_name(out, name)?;
         if let Spelling::Control(text) = self.spelling(name) {
             let mut chars = text.chars();
             match (chars.next(), chars.next()) {
                 (Some(ch), None) if self.vars.cat(ch) != Cat::Letter => {}
-                _ => out.push(' '),
+                _ => out.write_char(' ')?,
             }
         }
+        Ok(())
     }
 
     pub(crate) fn write_tokens(&mut self, out: &mut String, tokens: &[Token]) -> Run<()> {
         for token in tokens {
             let start = out.len();
-            self.write_token(out, *token);
+            let _ = self.write_token(out, *token);
             self.check_pending(out.len())?;
             self.charge(out.len() - start)?;
         }
         Ok(())
     }
 
-    fn write_macro(&self, out: &mut String, code: &Macro) -> Run<()> {
+    fn write_macro(&mut self, out: &mut String, code: &Macro) -> Run<()> {
         for (set, word) in [
             (code.prefixes.protected, "protected"),
             (code.prefixes.long, "long"),
             (code.prefixes.outer, "outer"),
         ] {
             if set {
-                self.write_escape(out);
-                out.push_str(word);
+                let _ = self.write_command(out, word);
             }
         }
         if code.prefixes != Default::default() {
@@ -77,11 +75,14 @@ impl Engine<'_> {
         let mut parameter = 0;
         let mut sign = '#';
         for (index, word) in code.code.iter().enumerate() {
+            let start = out.len();
             if index == code.replacement_start {
                 out.push_str("->");
             }
             match word.op() {
-                Op::Token(token) => self.write_token(out, token),
+                Op::Token(token) => {
+                    let _ = self.write_token(out, token);
+                }
                 Op::Argument(number) => {
                     let _ = write!(out, "{sign}{}", number + 1);
                 }
@@ -92,6 +93,7 @@ impl Engine<'_> {
                 Op::Sign(ch) => sign = ch,
             }
             self.check_pending(out.len())?;
+            self.charge(out.len() - start)?;
         }
         if code.replacement_start == code.code.len() {
             out.push_str("->");
@@ -101,17 +103,13 @@ impl Engine<'_> {
 
     pub(crate) fn write_meaning(&mut self, out: &mut String, token: Token) -> Run<()> {
         let cmd = match self.meaning(token) {
-            Meaning::Macro(code) => {
-                self.charge(code.code.len())?;
-                return self.write_macro(out, &code);
-            }
+            Meaning::Macro(code) => return self.write_macro(out, &code),
             Meaning::Cmd(cmd) => cmd,
         };
         match cmd {
             Cmd::Undefined | Cmd::Macro => out.push_str("undefined"),
             Cmd::Frozen => {
-                self.write_escape(out);
-                out.push_str("relax");
+                let _ = self.write_command(out, "relax");
             }
             Cmd::Char(ch, cat) => {
                 out.push_str(match cat {
@@ -129,8 +127,7 @@ impl Engine<'_> {
                 out.push(ch);
             }
             Cmd::Primitive(primitive) => {
-                self.write_escape(out);
-                out.push_str(primitive.name());
+                let _ = self.write_command(out, primitive.name());
                 // The text of the mark follows the colon, and the engine has
                 // no marks.
                 if let Primitive::Expand(
@@ -145,15 +142,14 @@ impl Engine<'_> {
                 }
             }
             Cmd::CharDef(ch) => {
-                self.write_escape(out);
-                let _ = write!(out, "char\"{:X}", ch as u32);
+                let _ = self.write_command(out, "char");
+                let _ = write!(out, "\"{:X}", ch as u32);
             }
             Cmd::MathCharDef(code) => {
-                self.write_escape(out);
-                let _ = write!(out, "mathchar\"{code:X}");
+                let _ = self.write_command(out, "mathchar");
+                let _ = write!(out, "\"{code:X}");
             }
             Cmd::Var(var) => {
-                self.write_escape(out);
                 let (name, index) = match var {
                     Var::Scalar(Scalars::Dimen, index) => ("dimen", index),
                     Var::Scalar(_, index) => ("count", index),
@@ -161,7 +157,8 @@ impl Engine<'_> {
                     Var::Glue(_, index) => ("skip", index),
                     Var::Toks(Lists::Param | Lists::Toks, index) => ("toks", index),
                 };
-                let _ = write!(out, "{name}{index}");
+                let _ = self.write_command(out, name);
+                let _ = write!(out, "{index}");
             }
             Cmd::Font(font) => {
                 out.push_str("select font ");

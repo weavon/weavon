@@ -117,6 +117,46 @@ problems! {
     ErrorMessage "\\errmessage"
 }
 
+/// The text of [`Diagnostic::detail`]. A write fails after the first
+/// [`Detail::LONGEST`] characters, which the text keeps.
+#[derive(Debug)]
+pub(crate) struct Detail {
+    text: String,
+    room: usize,
+}
+
+impl Detail {
+    const LONGEST: usize = 1_000;
+
+    pub(crate) fn new() -> Detail {
+        Detail {
+            text: String::new(),
+            room: Self::LONGEST,
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.text.len()
+    }
+
+    pub(crate) fn into_text(self) -> String {
+        self.text
+    }
+}
+
+impl fmt::Write for Detail {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        if let Some((end, _)) = text.char_indices().nth(self.room) {
+            self.text.push_str(&text[..end]);
+            self.room = 0;
+            return Err(fmt::Error);
+        }
+        self.text.push_str(text);
+        self.room -= text.chars().count();
+        Ok(())
+    }
+}
+
 /// One problem that a run reported and recovered from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic {

@@ -400,9 +400,10 @@ impl Engine<'_> {
                 let Some(next) = next else { return Ok(()) };
                 let mut text = "> ".to_owned();
                 if let Some(name) = next.as_name() {
-                    self.write_name(&mut text, name);
+                    let _ = self.write_name(&mut text, name);
                     text.push('=');
                 }
+                self.charge(text.len())?;
                 self.write_meaning(&mut text, next)?;
                 text.push('.');
                 self.add_message(text)?;

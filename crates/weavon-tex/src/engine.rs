@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, VecDeque};
+use std::fmt::Write;
 use std::num::NonZeroU64;
 use std::rc::Rc;
 
@@ -7,7 +8,7 @@ use weavon_core::{Context, Host, Timestamp};
 
 use crate::budget::{Budget, Limits, Meter, MeteredVec};
 use crate::conditional::Cond;
-use crate::error::{Diagnostic, Halt, Limit, Problem};
+use crate::error::{Detail, Diagnostic, Halt, Limit, Problem};
 use crate::execute::Event;
 use crate::files::ReadStream;
 use crate::fonts::{Font, NULL_FONT};
@@ -337,7 +338,22 @@ impl<'h> Engine<'h> {
         result
     }
 
-    pub(crate) fn report(&mut self, problem: Problem, detail: impl Into<String>) -> Run<()> {
+    pub(crate) fn report(&mut self, problem: Problem, detail: impl AsRef<str>) -> Run<()> {
+        let mut text = Detail::new();
+        let _ = text.write_str(detail.as_ref());
+        self.add_diagnostic(problem, text)
+    }
+
+    pub(crate) fn report_token(&mut self, problem: Problem, token: Option<Token>) -> Run<()> {
+        let mut detail = Detail::new();
+        if let Some(token) = token {
+            let _ = self.write_token(&mut detail, token);
+            self.charge(detail.len())?;
+        }
+        self.add_diagnostic(problem, detail)
+    }
+
+    fn add_diagnostic(&mut self, problem: Problem, detail: Detail) -> Run<()> {
         if self.diagnostics.len() >= self.config.limits.problems {
             return Err(Halt::Limit(Limit::Problems));
         }
@@ -346,26 +362,13 @@ impl<'h> Engine<'h> {
             .find(|source| source.origin == Origin::File)
             .map(|source| (source.name.clone(), source.number));
         let (file, line) = file.unwrap_or_else(|| ("".into(), 0));
-        let mut detail = detail.into();
-        const LONGEST_DETAIL: usize = 1_000;
-        if let Some((end, _)) = detail.char_indices().nth(LONGEST_DETAIL) {
-            detail.truncate(end);
-        }
         self.diagnostics.push(Diagnostic {
             problem,
-            detail: self.config.encoding.to_host_text(detail),
+            detail: self.config.encoding.to_host_text(detail.into_text()),
             file,
             line,
         });
         Ok(())
-    }
-
-    pub(crate) fn report_token(&mut self, problem: Problem, token: Option<Token>) -> Run<()> {
-        let mut detail = String::new();
-        if let Some(token) = token {
-            self.write_token(&mut detail, token);
-        }
-        self.report(problem, detail)
     }
 
     pub(crate) fn sources(&self) -> impl Iterator<Item = &Source> {

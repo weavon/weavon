@@ -81,7 +81,7 @@ impl Engine<'_> {
                 if code == Expand::Meaning {
                     self.write_meaning(&mut text, next)?;
                 } else if let Some(name) = next.as_name() {
-                    self.write_name(&mut text, name);
+                    let _ = self.write_name(&mut text, name);
                 } else if let Some((ch, _)) = next.as_char() {
                     text.push(ch);
                 }
