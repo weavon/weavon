@@ -22,10 +22,12 @@ const MAX_PATTERN_ITEMS: usize = 500_000;
 const MAX_SCENE_TEXT_BYTES: usize = 4 * 1024 * 1024;
 
 use crate::scene::{ClipPath, FillRule, Item, Paint, PathSeg, Scene, Transform, fit_view_box};
-use crate::svg_path::parse_transform;
+use crate::svg_path::{parse_transform, path_bounds};
 use crate::{BoxVecErr, SvgLimits, UnsupportedFeature, VecResult, VectorError};
 
 mod css;
+mod effects;
+mod image;
 mod paint;
 mod shape;
 mod style;
@@ -94,9 +96,34 @@ impl Node {
 /// `limits.max_elements`, `limits.max_depth`, `limits.max_path_segments`, or
 /// `limits.max_use_expansions`, contains invalid UTF-8, lacks a root `<svg>`
 /// element, or contains a cyclic `<use>` reference.
+///
+/// The scene has no masks, filters or images, and the notices name them. Use
+/// [`parse_svg_with_effects`] for an output that draws them.
 pub fn parse_svg(
     bytes: &[u8],
     limits: &SvgLimits,
+) -> Result<(Scene, Vec<UnsupportedFeature>), VectorError> {
+    parse(bytes, limits, false)
+}
+
+/// Parses an SVG byte slice like [`parse_svg`], and adds its masks, filters
+/// and embedded images to the scene. [`render`](crate::render) and
+/// [`emit_pdf_with_effects`](crate::emit_pdf_with_effects) draw them.
+///
+/// # Errors
+///
+/// Returns the same errors as [`parse_svg`].
+pub fn parse_svg_with_effects(
+    bytes: &[u8],
+    limits: &SvgLimits,
+) -> Result<(Scene, Vec<UnsupportedFeature>), VectorError> {
+    parse(bytes, limits, true)
+}
+
+fn parse(
+    bytes: &[u8],
+    limits: &SvgLimits,
+    effects: bool,
 ) -> Result<(Scene, Vec<UnsupportedFeature>), VectorError> {
     if bytes.len() > limits.max_bytes {
         return Err(VectorError::LimitExceeded("max_bytes"));
@@ -106,7 +133,7 @@ pub fn parse_svg(
     let svg_id = find_svg_root(&nodes, root_id)
         .ok_or_else(|| VectorError::InvalidSvg("missing <svg> root element".to_owned()))?;
 
-    let mut parser = SvgParser::new(nodes, limits);
+    let mut parser = SvgParser::new(nodes, limits, effects);
     parser.index_dom(svg_id);
     let scene = parser.build_scene(svg_id)?;
     Ok((scene, parser.unsupported))
@@ -226,12 +253,15 @@ struct SvgParser<'a> {
     paint_cache: Vec<(ViewportCacheKey, Option<Paint>, usize)>,
     pattern_items: usize,
     pattern_stack: Vec<usize>,
+    draws_effects: bool,
+    mask_stack: Vec<usize>,
+    images: image::ImageCache,
     viewport_w: f64,
     viewport_h: f64,
 }
 
 impl<'a> SvgParser<'a> {
-    fn new(nodes: Vec<Node>, limits: &'a SvgLimits) -> Self {
+    fn new(nodes: Vec<Node>, limits: &'a SvgLimits, effects: bool) -> Self {
         Self {
             nodes,
             limits,
@@ -249,6 +279,9 @@ impl<'a> SvgParser<'a> {
             paint_cache: Vec::new(),
             pattern_items: 0,
             pattern_stack: Vec::new(),
+            draws_effects: effects,
+            mask_stack: Vec::new(),
+            images: image::ImageCache::default(),
             viewport_w: 300.0,
             viewport_h: 150.0,
         }
@@ -475,17 +508,43 @@ impl<'a> SvgParser<'a> {
 
         let mut style = apply_properties(parent_style, &props);
         let bbox_clip_id = self.apply_clip_path(&props, xform, depth, &mut style)?;
+        let effects = self.element_effects(&tag, &props, bbox_clip_id.as_deref());
+        let Some(effects) = effects else {
+            let place = (xform, depth, is_root_svg);
+            return self.draw_element(node_id, &tag, &props, &style, bbox_clip_id, place, items);
+        };
+        let content_style = effects.content_style(&style);
+        let mut content = Vec::new();
+        self.draw_element(
+            node_id,
+            &tag,
+            &props,
+            &content_style,
+            None,
+            (xform, depth, is_root_svg),
+            &mut content,
+        )?;
+        items.extend(self.group(&effects, content, &style, xform, depth)?);
+        Ok(())
+    }
 
-        if bbox_clip_id.is_some() && matches!(tag.as_str(), "g" | "a" | "symbol" | "text") {
-            self.note_unsupported(
-                "clipPathUnits",
-                "objectBoundingBox clips on containers and text are not supported",
-            );
-        }
-
-        weavon_ast::match_name! { tag.as_str(),
-            "svg" => self.visit_svg_element(node_id, &style, xform, depth, is_root_svg, items)?,
-            "use" => self.visit_use(node_id, &style, xform, depth, items)?,
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "an element takes its tag, its properties, its style and its place in the scene"
+    )]
+    fn draw_element(
+        &mut self,
+        node_id: usize,
+        tag: &str,
+        props: &HashMap<String, String>,
+        style: &StyleState,
+        bbox_clip_id: Option<String>,
+        (xform, depth, is_root_svg): (Transform, usize, bool),
+        items: &mut Vec<Item>,
+    ) -> VecResult<()> {
+        weavon_ast::match_name! { tag,
+            "svg" => self.visit_svg_element(node_id, style, xform, depth, is_root_svg, items)?,
+            "use" => self.visit_use(node_id, style, xform, depth, items)?,
             "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon" | "path" => {
                 if !style.visible {
                     return Ok(());
@@ -495,21 +554,22 @@ impl<'a> SvgParser<'a> {
                     return Ok(());
                 }
                 let clip = if let Some(cid) = bbox_clip_id {
-                    match self.resolve_obb_clip(&cid, &segs, xform, depth)? {
+                    match self.resolve_obb_clip(&cid, path_bounds(&segs), xform, depth)? {
                         Some(obb_clip) => Some(push_clip(&style.clip, obb_clip)),
                         None => style.clip.clone(),
                     }
                 } else {
                     style.clip.clone()
                 };
-                let fill = self.resolve_fill(&style, depth)?;
-                let stroke = self.resolve_stroke(&style, depth)?;
+                let fill = self.resolve_fill(style, depth)?;
+                let stroke = self.resolve_stroke(style, depth)?;
                 let stroke_w = stroke.as_ref().map_or(1.0, |s| s.width);
                 let markers = [("marker-start", true), ("marker-end", false)].map(|(name, at_start)| {
                     let id = extract_url_id(props.get(name)?)?;
                     Some((id, path_endpoint_tangent(&segs, at_start)?, at_start))
                 });
-                if fill.is_some() || stroke.is_some() {
+                // A shape without paint is part of the box that an effect of a container uses.
+                if fill.is_some() || stroke.is_some() || self.draws_effects {
                     self.charge_item()?;
                     items.push(Item::Path {
                         segs,
@@ -523,7 +583,7 @@ impl<'a> SvgParser<'a> {
                 // Expand `marker-start` / `marker-end` (used by Weavon diagrams).
                 for (id, endpoint, at_start) in markers.into_iter().flatten() {
                     self.emit_marker(
-                        &id, endpoint, at_start, stroke_w, &style, xform, depth, items,
+                        &id, endpoint, at_start, stroke_w, style, xform, depth, items,
                     )?;
                 }
             },
@@ -531,10 +591,11 @@ impl<'a> SvgParser<'a> {
                 if !style.visible {
                     return Ok(());
                 }
-                self.emit_text_element(node_id, &style, xform, depth, items)?;
+                self.emit_text_element(node_id, style, xform, depth, items)?;
             },
+            "image" => self.emit_image(node_id, style, xform, items)?,
             // A container, or an unknown element with children to draw.
-            _ => self.visit_children(node_id, &style, xform, depth, items)?,
+            _ => self.visit_children(node_id, style, xform, depth, items)?,
         }
         Ok(())
     }
@@ -545,21 +606,13 @@ impl<'a> SvgParser<'a> {
             return true;
         }
 
-        // Record unsupported attributes on visible elements.
-        for name in ["filter", "mask"] {
-            if let Some(v) = props.get(name)
-                && !is_none(props, name)
-            {
-                self.note_unsupported(name, &weavon_ast::join_text!(name, "=\"", v, "\""));
-            }
-        }
-
         // Handle non-rendered container or unsupported element tags.
         match tag {
             "defs" | "style" | "title" | "desc" | "metadata" | "clippath" | "lineargradient"
             | "radialgradient" | "marker" | "pattern" => true,
             // A symbol is drawn only as the target of a `<use>` element.
             "symbol" if self.use_stack.last() != Some(&node_id) => true,
+            "filter" | "mask" if self.draws_effects => true,
             "filter" | "mask" => {
                 self.note_unsupported(
                     tag,
@@ -569,19 +622,6 @@ impl<'a> SvgParser<'a> {
             }
             "foreignobject" => {
                 self.note_unsupported("foreignObject", "<foreignObject> element is not supported");
-                true
-            }
-            "image" => {
-                let href = self
-                    .nodes
-                    .get(node_id)
-                    .and_then(Node::href)
-                    .unwrap_or("")
-                    .to_owned();
-                self.note_unsupported(
-                    "image",
-                    &weavon_ast::join_text!("<image> reference \"", href, "\" is not supported"),
-                );
                 true
             }
             _ => false,
