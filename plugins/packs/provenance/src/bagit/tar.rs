@@ -1,6 +1,7 @@
 //! The files of a tar archive (POSIX ustar, with the GNU long name and the
 //! pax `path` and `size` records).
 
+use weavon_plugin_kit::work::Work;
 use weavon_plugin_sdk::Failure;
 
 use super::source::{Bytes, Item, Kind, MAX_ITEMS};
@@ -8,17 +9,20 @@ use super::source::{Bytes, Item, Kind, MAX_ITEMS};
 const BLOCK: u64 = 512;
 const MAX_META_BYTES: u64 = 64 << 10;
 
+/// The measured fuel of a header.
+pub(super) const UNITS_PER_HEADER: u64 = 8_000;
+/// The measured fuel of a byte of the shortest pax record.
+const UNITS_PER_META_BYTE: usize = 45;
+
 pub(crate) fn is_tar(head: &[u8]) -> bool {
     let header = head.first_chunk::<512>();
     header.is_some_and(|header| header[257..262] == *b"ustar" && has_checksum(header))
 }
 
 fn has_checksum(header: &[u8; 512]) -> bool {
-    let bytes = header.iter().enumerate().map(|(index, &byte)| match index {
-        148..156 => u64::from(b' '),
-        _ => u64::from(byte),
-    });
-    number(&header[148..156]) == Some(bytes.sum())
+    let sum = |bytes: &[u8]| bytes.iter().map(|&byte| u64::from(byte)).sum::<u64>();
+    let field = &header[148..156];
+    number(field) == Some(sum(header) - sum(field) + sum(&[b' '; 8]))
 }
 
 /// Reads an octal number, or a base-256 number when the high bit of the first
@@ -92,11 +96,12 @@ fn is_zero(bytes: &[u8]) -> bool {
     bytes.iter().all(|&byte| byte == 0)
 }
 
-pub(super) fn items(bytes: &Bytes<'_>) -> Result<Vec<Item>, Failure> {
+pub(super) fn items(bytes: &Bytes<'_>, work: &Work) -> Result<Vec<Item>, Failure> {
     let mut items = Vec::new();
     let mut next = Next::default();
     let mut offset = 0u64;
     while offset < bytes.len() {
+        work.spend(1, UNITS_PER_HEADER)?;
         let block = bytes.read(offset, BLOCK)?;
         let header: &[u8; 512] = block.first_chunk().ok_or(Failure::Malformed)?;
         if is_zero(header) {
@@ -117,6 +122,7 @@ pub(super) fn items(bytes: &Bytes<'_>) -> Result<Vec<Item>, Failure> {
             if size > MAX_META_BYTES {
                 return Err(Failure::Limit);
             }
+            work.spend(UNITS_PER_META_BYTE, size)?;
             bytes.read(offset, size)
         };
         match header[156] {

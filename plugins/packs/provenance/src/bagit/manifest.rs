@@ -24,17 +24,20 @@ pub struct Entry {
 /// unknown length, and
 /// [`Failure::Limit`] for more than [`MAX_ROWS`] lines.
 pub fn parse(text: &str) -> Result<Vec<Entry>, Failure> {
-    let mut entries = Vec::new();
-    for line in lines(text) {
-        if entries.len() == MAX_ROWS {
-            return Err(Failure::Limit);
-        }
-        entries.push(entry(line).ok_or(Failure::Malformed)?);
-    }
-    Ok(entries)
+    entries(text).collect()
 }
 
-fn lines(text: &str) -> impl Iterator<Item = &str> {
+/// The lines of a manifest, with the failures of [`parse`].
+pub(super) fn entries(text: &str) -> impl Iterator<Item = Result<Entry, Failure>> {
+    lines(text).enumerate().map(|(index, line)| {
+        if index == MAX_ROWS {
+            return Err(Failure::Limit);
+        }
+        entry(line).ok_or(Failure::Malformed)
+    })
+}
+
+pub(super) fn lines(text: &str) -> impl Iterator<Item = &str> {
     let lines = text.split(['\n', '\r']);
     lines.filter(|line| !line.trim().is_empty())
 }
@@ -107,24 +110,27 @@ pub struct Fetch {
 /// [`Failure::Malformed`] for a line that does not have an address, a length,
 /// and a path, and [`Failure::Limit`] for more than [`MAX_ROWS`] lines.
 pub fn parse_fetch(text: &str) -> Result<Vec<Fetch>, Failure> {
-    let mut files = Vec::new();
-    for line in lines(text) {
-        if files.len() == MAX_ROWS {
+    fetches(text).collect()
+}
+
+/// The lines of `fetch.txt`, with the failures of [`parse_fetch`].
+pub(super) fn fetches(text: &str) -> impl Iterator<Item = Result<Fetch, Failure>> {
+    lines(text).enumerate().map(|(index, line)| {
+        if index == MAX_ROWS {
             return Err(Failure::Limit);
         }
         let (url, rest) = line.split_once([' ', '\t']).ok_or(Failure::Malformed)?;
         let rest = rest.trim_start_matches([' ', '\t']);
         let (len, path) = rest.split_once([' ', '\t']).ok_or(Failure::Malformed)?;
-        files.push(Fetch {
+        Ok(Fetch {
             url: url.to_owned(),
             len: match len {
                 "-" => None,
                 len => Some(len.parse().map_err(|_| Failure::Malformed)?),
             },
             path: decode_path(path.trim_start_matches([' ', '\t'])),
-        });
-    }
-    Ok(files)
+        })
+    })
 }
 
 /// Reads the labels and the values of `bagit.txt` or `bag-info.txt`. A line

@@ -1,13 +1,12 @@
 //! The files of the archive of a bag.
 
-use std::io::Read as _;
-
-use flate2::bufread::GzDecoder;
+use weavon_plugin_kit::inflate::{Inflater, UNITS_PER_BLOCK};
 use weavon_plugin_kit::zip::{self, Archive};
-use weavon_plugin_kit::{read, read_all};
+use weavon_plugin_kit::{compare, read, read_all};
 use weavon_plugin_sdk::{Failure, Input};
 
 use super::tar;
+use crate::digest::Budget;
 use crate::finding::Findings;
 use crate::page::count;
 
@@ -16,7 +15,36 @@ const MAX_TAG_FILE_BYTES: u64 = 2 << 20;
 /// The cap of a tar archive with gzip compression, before and after
 /// decompression. The plugin keeps it in memory.
 const MAX_TAR_IN_MEMORY_BYTES: u64 = 4 << 20;
-const MAX_GZIP_MEMBERS: usize = 256;
+
+/// Data that expands more than this ratio does not count as output.
+const USUAL_RATIO: usize = 32;
+
+/// The measured fuel of an entry of the central directory of a ZIP archive,
+/// and of a byte of the directory.
+const UNITS_PER_ZIP_ENTRY: u64 = 3_500;
+const UNITS_PER_ZIP_BYTE: u64 = 80;
+/// The measured fuel to check an entry, and to check a byte of its path.
+const UNITS_PER_ITEM: u64 = 4_000;
+const UNITS_PER_PATH_BYTE: u64 = 100;
+/// The measured fuel to read a small entry of a ZIP archive. The digest of a
+/// file has this fuel in its padding ([`Budget::take`]).
+const UNITS_PER_READ: u64 = 20_000;
+/// The measured fuel to read one byte of a tag file.
+const UNITS_PER_TEXT_BYTE: u64 = 25;
+
+/// The measured fuel to check a path or a value and to write it.
+pub(super) fn text_units(text: &str) -> u64 {
+    // Some characters divide the text or have an escape in the output.
+    let units = text.bytes().map(|byte| match byte {
+        0..=b' ' | b'"' | b'\\' => 1_000,
+        b'%' | b'/' => 750,
+        _ => UNITS_PER_BYTE,
+    });
+    units.sum()
+}
+
+/// The measured fuel to write a byte that is not a special character.
+pub(super) const UNITS_PER_BYTE: u64 = 150;
 
 const ZIP: zip::Limits = zip::Limits {
     entries: MAX_ITEMS,
@@ -70,6 +98,26 @@ pub(super) struct Item {
     pub(super) at: u64,
 }
 
+/// The text of a tag file.
+#[derive(Default)]
+pub(super) struct Text {
+    pub(super) text: String,
+    /// Tells that the archive has the text many times smaller than its length.
+    /// The lines of such a text do not count as output.
+    pub(super) is_repeated: bool,
+}
+
+impl Text {
+    /// Takes the fuel of a line that gives output.
+    pub(super) fn spend(&self, budget: &mut Budget, units: u64) -> Result<(), Failure> {
+        if self.is_repeated {
+            budget.work().spend(1, units)
+        } else {
+            budget.spend_output(units)
+        }
+    }
+}
+
 enum Container<'i> {
     Zip(Archive<'i>),
     Tar(Bytes<'i>),
@@ -79,34 +127,66 @@ enum Container<'i> {
 pub(super) struct Source<'i> {
     container: Container<'i>,
     files: Vec<Item>,
+    /// Tells that a tar archive has the property of [`Text::is_repeated`].
+    is_repeated: bool,
 }
 
 pub(crate) fn is_gzip(head: &[u8]) -> bool {
     head.starts_with(&[0x1F, 0x8B, 8])
 }
 
+fn is_repeated(len: usize, stored: usize) -> bool {
+    len > stored.saturating_mul(USUAL_RATIO)
+}
+
+/// The measured fuel to decompress `taken` bytes to `written` bytes.
+fn inflate_units(taken: usize, written: usize) -> u64 {
+    let (taken, written) = (taken as u64, written as u64);
+    written * 12 + (taken * 140).min(written * 72)
+}
+
 /// Reads each member of a gzip file, because `tar` and `gzip` read them all.
 /// Zero bytes can come after the last member.
-fn gunzip(input: &Input) -> Result<Vec<u8>, Failure> {
+fn gunzip(input: &Input, budget: &mut Budget) -> Result<Vec<u8>, Failure> {
+    const PIECE: usize = 64 << 10;
+    let work = budget.work().clone();
     let compressed = read_all(input, MAX_TAR_IN_MEMORY_BYTES)?;
     let mut rest = compressed.as_slice();
     let mut bytes = Vec::new();
-    for _ in 0..MAX_GZIP_MEMBERS {
-        let mut member = GzDecoder::new(rest);
-        let cap = MAX_TAR_IN_MEMORY_BYTES + 1 - bytes.len() as u64;
-        (&mut member)
-            .take(cap)
-            .read_to_end(&mut bytes)
-            .map_err(|_| Failure::Malformed)?;
-        if bytes.len() as u64 > MAX_TAR_IN_MEMORY_BYTES {
-            return Err(Failure::Limit);
+    loop {
+        let mut left = work.left();
+        work.spend(1, UNITS_PER_BLOCK)?;
+        let mut member = Inflater::gzip(&work);
+        let mut is_end = false;
+        while !is_end {
+            let start = bytes.len();
+            bytes.resize(start + PIECE, 0);
+            let room = bytes.get_mut(start..).unwrap_or_default();
+            let step = member.step(rest, room)?;
+            bytes.truncate(start + step.written);
+            rest = rest.get(step.taken..).unwrap_or_default();
+            is_end = step.is_end;
+            let units = inflate_units(step.taken, step.written);
+            let units_of_blocks = left - work.left();
+            if is_repeated(bytes.len(), compressed.len() - rest.len()) {
+                work.spend(1, units)?;
+            } else {
+                // The files of a usual archive give output, and `units` includes
+                // the usual blocks.
+                budget.spend_output(units)?;
+                if units > units_of_blocks {
+                    work.give_back(units_of_blocks);
+                }
+            }
+            left = work.left();
+            if bytes.len() as u64 > MAX_TAR_IN_MEMORY_BYTES {
+                return Err(Failure::Limit);
+            }
         }
-        rest = member.into_inner();
         if rest.iter().all(|&byte| byte == 0) {
             return Ok(bytes);
         }
     }
-    Err(Failure::Limit)
 }
 
 pub(super) fn path_problem(path: &str) -> Option<&'static str> {
@@ -136,18 +216,24 @@ fn zip_kind(entry: &zip::Entry) -> Kind {
     const FILE: u16 = 0o100_000;
     const FOLDER: u16 = 0o040_000;
     const LINK: u16 = 0o120_000;
-    match entry.unix_mode & FILE_TYPE {
-        LINK => Kind::Link,
-        0 | FILE | FOLDER if entry.name.ends_with('/') => Kind::Folder,
-        0 | FILE | FOLDER => Kind::File,
+    match (entry.unix_mode & FILE_TYPE, entry.name.ends_with('/')) {
+        (LINK, _) => Kind::Link,
+        (0 | FOLDER, true) => Kind::Folder,
+        (0 | FILE, false) if !entry.is_dos_folder => Kind::File,
+        // Some programs use the attributes, and other programs use the slash.
         _ => Kind::Other,
     }
 }
 
-/// The parts that select a file on a disk. The paths `a//b` and `./a/b` select
-/// the same file.
-fn parts(path: &str) -> impl Iterator<Item = &str> {
-    path.split('/').filter(|part| !matches!(*part, "" | "."))
+/// The parts of `path` that select a file on a disk, each with a slash after
+/// it. The paths `a//b`, `./a/b`, and `a/b/` select the same file.
+fn place(path: &str) -> String {
+    let mut place = String::with_capacity(path.len() + 1);
+    for part in path.split('/').filter(|part| !matches!(*part, "" | ".")) {
+        place.push_str(part);
+        place.push('/');
+    }
+    place
 }
 
 /// The folder of the bag, which is the folder of the `bagit.txt` that is
@@ -163,20 +249,30 @@ fn base(items: &[Item]) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Sorts `items` by path, and adds a finding for each entry that a bag cannot
-/// have. `items` has the full path of each entry of the archive.
-fn check_entries(items: &mut [Item], base: &str, findings: &mut Findings) {
+/// Adds a finding for each entry that a bag cannot have. `items` has the full
+/// path of each entry of the archive.
+fn check_entries(items: &[Item], base: &str, findings: &mut Findings) {
     // The name of the folder of the bag can start with `~`, for example `~bag/`.
     let base_problem = path_problem(folder_path(base.trim_start_matches('~')));
-    items.sort_by(|a, b| parts(&a.path).cmp(parts(&b.path)));
+    let places = items.iter().map(|item| (place(&item.path), item));
+    let mut places: Vec<_> = places.collect();
+    places.sort_by(|(a, _), (b, _)| compare(a.as_bytes(), b.as_bytes()));
     let mut others = 0;
-    let mut previous: Option<&Item> = None;
-    for item in &*items {
+    let mut previous: Option<&(String, &Item)> = None;
+    for entry in &places {
+        let (place, item) = entry;
         let inside = item.path.strip_prefix(base);
         let path = inside.unwrap_or(&item.path);
-        let is_same = |previous: &Item| {
-            let is_folder = previous.kind == Kind::Folder && item.kind == Kind::Folder;
-            !is_folder && parts(&previous.path).eq(parts(&item.path))
+        let clash = |(known, previous): &(String, &Item)| {
+            let are_folders = previous.kind == Kind::Folder && item.kind == Kind::Folder;
+            if known == place && !are_folders {
+                Some("The archive has more than one entry with this path.")
+            } else if previous.kind != Kind::Folder && !known.is_empty() && place.starts_with(known)
+            {
+                Some("A file has the path of a folder of this entry.")
+            } else {
+                None
+            }
         };
         let plain = match item.kind {
             Kind::File => path,
@@ -185,19 +281,19 @@ fn check_entries(items: &mut [Item], base: &str, findings: &mut Findings) {
         let problems = [
             path_problem(plain).or(inside.and(base_problem)),
             match item.kind {
+                Kind::File if path.is_empty() => Some("The path of the file is empty."),
                 Kind::File | Kind::Folder => None,
                 Kind::Link => Some("A bag cannot have a link."),
                 Kind::Other => Some("The entry is not a file or a folder."),
             },
-            previous
-                .is_some_and(is_same)
-                .then_some("The archive has more than one entry with this path."),
+            previous.and_then(clash),
         ];
+        let name = if path.is_empty() { "(no path)" } else { path };
         for problem in problems.into_iter().flatten() {
-            findings.error(path, problem);
+            findings.error(name, problem);
         }
         others += usize::from(inside.is_none() && item.kind == Kind::File);
-        previous = Some(item);
+        previous = Some(entry);
     }
     if others > 0 {
         let files = count(others, "file that is", "files that are");
@@ -217,10 +313,21 @@ impl<'i> Source<'i> {
     pub(super) fn open(
         input: &'i Input,
         head: &[u8],
+        budget: &mut Budget,
         findings: &mut Findings,
     ) -> Result<Self, Failure> {
-        let (container, mut items) = if head.starts_with(zip::LOCAL) {
-            let archive = Archive::open(input, ZIP)?;
+        let work = budget.work().clone();
+        let mut is_tar_repeated = false;
+        let (container, mut items, units_per_header) = if head.starts_with(zip::LOCAL) {
+            // The entries and the names each can use one half of the budget.
+            let half = work.left() / 2;
+            let limits = zip::Limits {
+                entries: ZIP.entries.min((half / UNITS_PER_ZIP_ENTRY) as usize),
+                directory_bytes: ZIP.directory_bytes.min(half / UNITS_PER_ZIP_BYTE),
+                ..ZIP
+            };
+            let archive = Archive::open_with(input, limits, &work)?;
+            work.spend(archive.entries().len(), UNITS_PER_ZIP_ENTRY)?;
             let items = archive.entries().iter().enumerate();
             let items = items.map(|(index, entry)| Item {
                 path: entry.name.clone(),
@@ -229,15 +336,17 @@ impl<'i> Source<'i> {
                 at: index as u64,
             });
             let items = items.collect();
-            (Container::Zip(archive), items)
+            (Container::Zip(archive), items, UNITS_PER_ZIP_ENTRY)
         } else {
             let bytes = if is_gzip(head) {
-                Bytes::Memory(gunzip(input)?)
+                let bytes = gunzip(input, budget)?;
+                is_tar_repeated = is_repeated(bytes.len(), input.len() as usize);
+                Bytes::Memory(bytes)
             } else {
                 Bytes::Input(input)
             };
-            let items = tar::items(&bytes)?;
-            (Container::Tar(bytes), items)
+            let items = tar::items(&bytes, &work)?;
+            (Container::Tar(bytes), items, tar::UNITS_PER_HEADER)
         };
         for item in &mut items {
             // The folder of an archive is `.` or `./`.
@@ -253,14 +362,25 @@ impl<'i> Source<'i> {
             }
         }
         let base = base(&items).ok_or(Failure::UnknownFormat)?;
-        check_entries(&mut items, &base, findings);
-        items.retain(|item| item.kind == Kind::File && item.path.starts_with(&base));
+        let is_file = |item: &Item| item.kind == Kind::File && item.path.starts_with(&base);
+        for item in &items {
+            let path = item.path.len() as u64 * UNITS_PER_PATH_BYTE;
+            let units = UNITS_PER_ITEM + path + text_units(&item.path);
+            if is_file(item) && !is_tar_repeated {
+                budget.gave_output(units_per_header);
+                budget.spend_output(units)?;
+            } else {
+                work.spend(1, units)?;
+            }
+        }
+        check_entries(&items, &base, findings);
+        items.retain(is_file);
         for item in &mut items {
             item.path.drain(..base.len());
         }
         // The last one of two files with the same path is the file that a
         // program gets when it writes the files of the archive to a disk.
-        items.sort_by(|a, b| a.path.cmp(&b.path));
+        items.sort_by(|a, b| compare(a.path.as_bytes(), b.path.as_bytes()));
         items.dedup_by(|next, kept| {
             let is_same = next.path == kept.path;
             if is_same {
@@ -271,7 +391,12 @@ impl<'i> Source<'i> {
         Ok(Source {
             container,
             files: items,
+            is_repeated: is_tar_repeated,
         })
+    }
+
+    pub(super) fn is_repeated(&self) -> bool {
+        self.is_repeated
     }
 
     pub(super) fn files(&self) -> &[Item] {
@@ -282,16 +407,24 @@ impl<'i> Source<'i> {
     pub(super) fn find(&self, path: &str) -> Option<usize> {
         let files = &self.files;
         files
-            .binary_search_by(|item| item.path.as_str().cmp(path))
+            .binary_search_by(|item| compare(item.path.as_bytes(), path.as_bytes()))
             .ok()
     }
 
     pub(super) fn read(&mut self, index: usize) -> Result<Vec<u8>, Failure> {
+        // The measured fuel of the blocks of a usual entry, for each byte.
+        const UNITS_PER_BYTE: u64 = 12;
         let item = self.files.get(index).ok_or(Failure::Malformed)?;
         match &mut self.container {
             Container::Zip(archive) => {
                 let index = usize::try_from(item.at).map_err(|_| Failure::Malformed)?;
-                archive.read(index, ZIP.entry_bytes)
+                let left = archive.work().left();
+                let bytes = archive.read(index, ZIP.entry_bytes)?;
+                // The caller takes the fuel of the bytes.
+                let blocks = left - archive.work().left();
+                let units = blocks.min(UNITS_PER_READ + bytes.len() as u64 * UNITS_PER_BYTE);
+                archive.work().give_back(units);
+                Ok(bytes)
             }
             Container::Tar(bytes) => bytes.read(item.at, item.len),
         }
@@ -299,20 +432,39 @@ impl<'i> Source<'i> {
 
     /// Reads the UTF-8 text of the file `path`, or `None` when the bag does not
     /// have the file.
-    pub(super) fn text(&mut self, path: &str) -> Result<Option<String>, Failure> {
-        let Some(index) = self.find(path) else {
+    pub(super) fn text(
+        &mut self,
+        path: &str,
+        budget: &mut Budget,
+    ) -> Result<Option<Text>, Failure> {
+        let Some((index, item)) = self
+            .find(path)
+            .and_then(|index| Some((index, self.files.get(index)?)))
+        else {
             return Ok(None);
         };
-        if self
-            .files
-            .get(index)
-            .is_some_and(|item| item.len > MAX_TAG_FILE_BYTES)
-        {
+        if item.len > MAX_TAG_FILE_BYTES {
             return Err(Failure::Limit);
         }
+        let is_repeated = match &self.container {
+            Container::Zip(archive) => {
+                let entry = archive.entries().get(item.at as usize);
+                let stored = entry.map_or(0, zip::Entry::compressed_size);
+                is_repeated(item.len as usize, stored as usize)
+            }
+            Container::Tar(_) => self.is_repeated,
+        };
+        let len = item.len;
+        let mut text = Text {
+            text: String::new(),
+            is_repeated,
+        };
+        budget.work().spend(1, UNITS_PER_READ)?;
+        text.spend(budget, len * UNITS_PER_TEXT_BYTE)?;
         let bytes = self.read(index)?;
         let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
-        let text = std::str::from_utf8(bytes).map_err(|_| Failure::Malformed)?;
-        Ok(Some(text.to_owned()))
+        let bytes = std::str::from_utf8(bytes).map_err(|_| Failure::Malformed)?;
+        bytes.clone_into(&mut text.text);
+        Ok(Some(text))
     }
 }

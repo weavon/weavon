@@ -72,8 +72,11 @@ A program that writes the archive to a disk must get the same files that the plu
 
 - A path that goes out of the bag, or that has a backslash or a zero byte.
 - A path with an empty part or a dot, for example `data//a` or `data/./a`. One `./` at the start of a path is correct, because `tar` writes it.
+- A file with an empty path. The path `./` is correct only for a folder.
 - A link, a device, a pipe, a sparse file, or a folder with data.
+- An entry of a ZIP archive with the attributes of a folder and no slash at the end of its name, or with the mode of a file and a slash.
 - A path that the archive has more than one time. The paths `data/a` and `data//a` are the same path.
+- A file with the path of a folder. For example, the archive has the files `data/a` and `data/a/b`.
 
 Files that are not in the folder of the bag give a warning. The plugin compares paths with regard to case, so `data/a` and `data/A` are two files. The plugin reads the central directory of a ZIP archive, and it does not find an entry that only a local header names.
 
@@ -154,6 +157,7 @@ An input that passes a cap ends with the failure `Limit`.
 | Size and depth of an XML file | `MAX_XML_BYTES` and `MAX_DEPTH` in `weavon-plugin-kit/src/xml.rs` |
 | Fields of a Concordance file | `MAX_FIELDS` in `src/discovery/concordance.rs` |
 | Files of a bag, and size of a manifest and of a compressed tar archive | the constants in `src/bagit/source.rs` |
+| Steps of a bag that give no output | `Budget::plugin` in `src/digest.rs` |
 | Size of a manifest store, and segments, chunks, tags, and boxes of an image or a video | the constants in `src/c2pa/container.rs` |
 | Places in a PDF file with the type of a manifest store | `MAX_MATCHES` in `src/c2pa/scan.rs` |
 | Number and depth of JUMBF boxes | `MAX_BOXES` and `MAX_DEPTH` in `src/c2pa/jumbf.rs` |
@@ -178,7 +182,9 @@ The host stops a plugin that uses more fuel than its limit, and the result is `P
 | One byte of a SHA-256 digest | approximately 140 | 105,000 | the same |
 | One byte of a PDF file, to find the manifest store | approximately 3 | 8,000,000 | 16,000,000 |
 
-The plugin cannot read the fuel limit of the host. So the digests have a fixed budget (`Budget::plugin` in `src/digest.rs`), which fits the restricted limit.
+The plugin cannot read the fuel limit of the host. So one run has a fixed budget (`Budget::plugin` in `src/digest.rs`), which fits the restricted limit. A digest that does not fit gets the result `not checked`.
+
+The steps of a bag that give no output also use the budget, and the run ends with `Limit` when a step does not fit. Examples are a folder, a line that a manifest repeats, and compressed data that expands more than 32 times. A step that gives output uses only a part of the budget, so a large bag can use the default limit.
 
 The release profile builds this module for speed (`opt-level = 3`).
 

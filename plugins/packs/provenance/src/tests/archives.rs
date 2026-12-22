@@ -261,20 +261,18 @@ fn archive_can_have_folders_and_files_that_are_not_in_the_bag() {
 
 #[test]
 fn budget_leaves_a_digest_unchecked_and_does_not_hide_it() {
-    let full = verified(BAG, Budget::unlimited);
-    assert_eq!(full.summary(), Summary::Valid);
-    let empty = || {
-        let mut budget = Budget::plugin();
-        while budget.take(Algorithm::Md5, 0) {}
-        budget
+    let large = Payload {
+        path: "large.bin",
+        bytes: &[7; 300_000],
     };
-    let report = verified(BAG, empty);
+    let bag = builder(vec![note(), large]).zip().expect("the bag builds");
+    let bag: &'static [u8] = bag.leak();
+    assert_eq!(verified(bag, Budget::unlimited).summary(), Summary::Valid);
+    let report = verified(bag, Budget::plugin);
     assert_eq!(report.summary(), Summary::NotFullyChecked);
-    let checks = [
-        (Algorithm::Sha512, Check::NotChecked),
-        (Algorithm::Sha256, Check::NotChecked),
-    ];
-    assert_eq!(report.payload[0].checks, checks);
+    let first = |file: usize| report.payload[file].checks[0];
+    assert_eq!(first(0), (Algorithm::Sha512, Check::Match));
+    assert_eq!(first(1), (Algorithm::Sha512, Check::NotChecked));
 }
 
 #[test]

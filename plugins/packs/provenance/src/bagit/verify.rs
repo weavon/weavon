@@ -3,7 +3,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use weavon_plugin_sdk::{Failure, Input};
 
 use super::manifest::{self, Entry, Fetch};
-use super::source::{Source, path_problem};
+use super::source::{Source, UNITS_PER_BYTE, path_problem, text_units};
 use crate::digest::{Algorithm, Budget};
 use crate::finding::{Findings, Level};
 use crate::page::count;
@@ -90,9 +90,22 @@ impl Report {
 
 const PAYLOAD: &str = "data/";
 
-/// The measured fuel to read and write one file or one line of a manifest,
+/// The fuel that the digests leave for one file or one line of a manifest.
+const RESERVED_PER_ITEM: u64 = 23_000;
+/// The measured fuel to write one file, without its path.
+const UNITS_PER_FILE: u64 = 10_000;
+/// The measured fuel to read one line of a manifest and to write its result,
 /// without the digest.
-const FUEL_PER_ITEM: u64 = 23_000;
+const UNITS_PER_ENTRY: u64 = 7_000;
+/// The measured fuel to compare the names of one manifest with one file, and
+/// to refuse a file that the manifest does not name.
+const UNITS_PER_NAME: u64 = 100;
+const UNITS_PER_UNNAMED_FILE: u64 = 1_500;
+/// The measured fuel to write one finding, without its item.
+const UNITS_PER_FINDING: u64 = 15_000;
+/// The measured fuel to read and write one line of `fetch.txt` and one tag.
+const UNITS_PER_FETCH: u64 = 9_000;
+const UNITS_PER_TAG: u64 = 5_000;
 
 struct Manifest {
     algorithm: Algorithm,
@@ -106,6 +119,8 @@ struct Manifest {
 struct Files {
     list: Vec<FileReport>,
     missing: HashMap<String, usize>,
+    /// The algorithms of the manifests that name the file, one bit for each.
+    named: Vec<u8>,
 }
 
 impl Files {
@@ -123,7 +138,20 @@ impl Files {
             len: None,
             checks: Vec::new(),
         });
+        self.named.push(0);
         index
+    }
+
+    /// Tells that a manifest names the file, and gives `true` for the first
+    /// manifest with `algorithm`.
+    fn is_first(&mut self, index: usize, algorithm: Algorithm) -> bool {
+        let bit = 1 << algorithm as u8;
+        let Some(named) = self.named.get_mut(index) else {
+            return false;
+        };
+        let is_first = *named & bit == 0;
+        *named |= bit;
+        is_first
     }
 }
 
@@ -141,28 +169,38 @@ impl Files {
 pub fn verify(input: &Input, budget: &mut Budget) -> Result<Report, Failure> {
     let head = weavon_plugin_kit::read(input, 0, input.len().min(512), 512)?;
     let mut report = Report::default();
-    let mut source = Source::open(input, &head, &mut report.findings)?;
-    declaration(&mut source, &mut report)?;
-    if let Some(text) = source.text("bag-info.txt")? {
-        report.info = manifest::parse_tags(&text)?;
+    let mut source = Source::open(input, &head, budget, &mut report.findings)?;
+    declaration(&mut source, &mut report, budget)?;
+    if let Some(tags) = tags(&mut source, "bag-info.txt", budget)? {
+        report.info = tags;
     }
-    if let Some(text) = source.text("fetch.txt")? {
-        report.fetch = manifest::parse_fetch(&text)?;
+    if let Some(text) = source.text("fetch.txt", budget)? {
+        for file in manifest::fetches(&text.text) {
+            let file = file?;
+            let url = file.url.len() as u64 * UNITS_PER_BYTE;
+            text.spend(budget, UNITS_PER_FETCH + url + text_units(&file.path))?;
+            report.fetch.push(file);
+        }
     }
     let list = source.files().iter().map(|item| FileReport {
         path: item.path.clone(),
         len: Some(item.len),
         checks: Vec::new(),
     });
+    let list: Vec<_> = list.collect();
+    budget.spend_output(list.len() as u64 * UNITS_PER_FILE)?;
     let mut files = Files {
-        list: list.collect(),
+        named: vec![0; list.len()],
+        list,
         missing: HashMap::new(),
     };
-    let manifests = manifests(&mut source, &mut files, &mut report)?;
-    check_names(&manifests, &files.list, &mut report);
+    let manifests = manifests(&mut source, &mut files, &mut report, budget)?;
+    check_names(&manifests, &files.list, &mut report, budget)?;
     let entries = manifests.iter().map(|manifest| manifest.entries.len());
     let items = files.list.len() + entries.sum::<usize>();
-    budget.reserve(items as u64 * FUEL_PER_ITEM);
+    budget.reserve(items as u64 * RESERVED_PER_ITEM);
+    let findings = report.findings.list().len() as u64;
+    budget.spend_output(findings * UNITS_PER_FINDING)?;
     digests(
         &mut source,
         &manifests,
@@ -179,10 +217,27 @@ pub fn verify(input: &Input, budget: &mut Budget) -> Result<Report, Failure> {
     Ok(report)
 }
 
-fn declaration(source: &mut Source<'_>, report: &mut Report) -> Result<(), Failure> {
+fn tags(
+    source: &mut Source<'_>,
+    path: &str,
+    budget: &mut Budget,
+) -> Result<Option<Vec<(String, String)>>, Failure> {
+    let Some(text) = source.text(path, budget)? else {
+        return Ok(None);
+    };
+    for line in manifest::lines(&text.text) {
+        text.spend(budget, UNITS_PER_TAG + text_units(line))?;
+    }
+    manifest::parse_tags(&text.text).map(Some)
+}
+
+fn declaration(
+    source: &mut Source<'_>,
+    report: &mut Report,
+    budget: &mut Budget,
+) -> Result<(), Failure> {
     const FILE: &str = "bagit.txt";
-    let text = source.text(FILE)?.unwrap_or_default();
-    let tags = manifest::parse_tags(&text)?;
+    let tags = tags(source, FILE, budget)?.unwrap_or_default();
     let value = |label: &str| {
         let tag = tags.iter().find(|(known, _)| known == label);
         tag.map(|(_, value)| value.as_str())
@@ -211,6 +266,7 @@ fn manifests(
     source: &mut Source<'_>,
     files: &mut Files,
     report: &mut Report,
+    budget: &mut Budget,
 ) -> Result<Vec<Manifest>, Failure> {
     let findings = &mut report.findings;
     let mut manifests = Vec::new();
@@ -231,20 +287,36 @@ fn manifests(
             findings.add(Level::NotChecked, path, text);
             continue;
         };
-        let text = source.text(&path)?.unwrap_or_default();
-        let entries = manifest::parse(&text)?.into_iter().map(|entry| {
+        let text = source.text(&path, budget)?.unwrap_or_default();
+        let mut entries = Vec::new();
+        for entry in manifest::entries(&text.text) {
+            let entry = entry?;
             if entry.digest.0.len() != algorithm.digest_len() {
                 let name = algorithm.name();
                 let text = format!("The digest of {} is not a {name} digest.", entry.path);
                 findings.error(&path, text);
             }
             let index = files.index(&entry.path, source);
-            (entry, index)
-        });
+            let is_first = files.is_first(index, algorithm);
+            let is_file = files.list.get(index).is_some_and(|file| file.len.is_some());
+            let units = if is_first && is_file {
+                UNITS_PER_ENTRY
+            } else {
+                UNITS_PER_ENTRY + UNITS_PER_FILE + text_units(&entry.path)
+            };
+            if !is_first {
+                budget.work().spend(1, units)?;
+            } else if is_file && !source.is_repeated() {
+                budget.spend_output(units)?;
+            } else {
+                text.spend(budget, units)?;
+            }
+            entries.push((entry, index));
+        }
         manifests.push(Manifest {
             algorithm,
             is_payload,
-            entries: entries.collect(),
+            entries,
         });
     }
     let rank = |algorithm| Algorithm::ALL.iter().position(|known| *known == algorithm);
@@ -257,7 +329,12 @@ fn manifests(
     Ok(manifests)
 }
 
-fn check_names(manifests: &[Manifest], files: &[FileReport], report: &mut Report) {
+fn check_names(
+    manifests: &[Manifest],
+    files: &[FileReport],
+    report: &mut Report,
+    budget: &Budget,
+) -> Result<(), Failure> {
     let findings = &mut report.findings;
     let missing = files.iter().filter(|file| file.len.is_none());
     let mut paths: BTreeSet<&str> = missing.map(|file| file.path.as_str()).collect();
@@ -269,6 +346,7 @@ fn check_names(manifests: &[Manifest], files: &[FileReport], report: &mut Report
     }
     let mut named = Vec::new();
     for manifest in manifests {
+        budget.work().spend(files.len(), UNITS_PER_NAME)?;
         let mut seen = vec![false; files.len()];
         for (entry, index) in &manifest.entries {
             if std::mem::replace(&mut seen[*index], true) {
@@ -292,10 +370,12 @@ fn check_names(manifests: &[Manifest], files: &[FileReport], report: &mut Report
             continue;
         }
         for (algorithm, _) in named.iter().filter(|known| !is_named(known)) {
+            budget.work().spend(1, UNITS_PER_UNNAMED_FILE)?;
             let text = format!("The {} manifest does not name the file.", algorithm.name());
             findings.error(&file.path, text);
         }
     }
+    Ok(())
 }
 
 fn fetched(fetch: &[Fetch]) -> HashSet<&str> {
