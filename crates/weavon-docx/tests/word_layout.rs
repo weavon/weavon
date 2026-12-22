@@ -745,3 +745,22 @@ fn a_paragraph_with_no_text_does_not_hide_the_format_of_the_others() -> TestResu
     );
     Ok(())
 }
+
+#[test]
+fn a_list_uses_the_levels_that_replace_the_levels_of_its_definition() -> TestResult {
+    let para = |num: u32| {
+        format!(
+            r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="{num}"/></w:numPr></w:pPr><w:r><w:t>a</w:t></w:r></w:p>"#
+        )
+    };
+    let mut docx = Docx::body([1, 2, 2, 1].map(para).concat());
+    docx.numbering = r#"<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="0"/><w:lvlOverride w:ilvl="0"><w:lvl w:ilvl="0"><w:start w:val="3"/><w:numFmt w:val="upperLetter"/><w:lvlText w:val="%1)"/></w:lvl></w:lvlOverride></w:num>"#.to_owned();
+    let scene = docx.scene()?;
+    let labels: Vec<_> = paras(&scene, scene.body())
+        .into_iter()
+        .filter_map(|para| scene.para(para).list.as_ref())
+        .map(|mark| mark.text.to_string())
+        .collect();
+    assert_eq!(labels, ["1.", "C)", "D)", "2."]);
+    Ok(())
+}
