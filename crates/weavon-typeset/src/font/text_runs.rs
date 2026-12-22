@@ -176,6 +176,31 @@ impl Fonts {
         runs
     }
 
+    /// Returns a space glyph that fills `width` points from `at`. A drawn
+    /// symbol needs it, because a reader skips an `/ActualText` span that has
+    /// no glyph.
+    pub(crate) fn hidden_glyph(
+        &mut self,
+        size: f64,
+        width: f64,
+        at: (f64, f64),
+    ) -> Option<HiddenGlyph> {
+        let em = self.measure(" ", Font::REGULAR) * size;
+        let runs = self.runs(" ", Font::REGULAR, Direction::Ltr);
+        let run = runs.first()?;
+        Some(HiddenGlyph {
+            font: self.variants.get(run.variant)?.id,
+            size,
+            inline_scale: if em > 0.0 {
+                (width / em).clamp(0.1, 100.0)
+            } else {
+                1.0
+            },
+            at: at.into(),
+            glyph: run.glyphs.first()?.0,
+        })
+    }
+
     /// Draws `text` with its baseline start at `at`, in points. `stretch`
     /// scales the glyphs along the block axis.
     #[expect(

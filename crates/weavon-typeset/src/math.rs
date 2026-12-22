@@ -340,6 +340,7 @@ fn vector_symbol_ops(c: char) -> Option<&'static [i16]> {
 }
 
 fn draw_vector_symbol(
+    fonts: &mut Fonts,
     out: &mut DisplayList,
     c: char,
     (ox, oy): (f64, f64),
@@ -438,13 +439,16 @@ fn draw_vector_symbol(
             _ => break,
         }
     }
+    let mut glyph = None;
     if !artifact {
+        let width = vector_symbol_metrics(c).map_or(0.0, |(width, ..)| width * size);
+        glyph = fonts.hidden_glyph(size, width, (ox, oy));
         out.push(DrawOp::BeginActual(c.to_string()));
     }
     out.push(DrawOp::Symbol(Symbol {
         actual: None,
         paths,
-        glyph: None,
+        glyph,
     }));
     if !artifact {
         out.push(DrawOp::End);
@@ -513,7 +517,15 @@ pub(crate) fn draw(
                 if let Some(c) = chars.next()
                     && chars.next().is_none()
                     && !fonts.covers(c, style)
-                    && draw_vector_symbol(out, c, at(*gx, *gy), glyph_size * size, color, artifact)
+                    && draw_vector_symbol(
+                        fonts,
+                        out,
+                        c,
+                        at(*gx, *gy),
+                        glyph_size * size,
+                        color,
+                        artifact,
+                    )
                 {
                     continue;
                 }

@@ -205,8 +205,10 @@ fn renders_set_calculus_vector_symbols_and_upright_mathbf() {
 
 #[test]
 fn vector_nabla_at_4_1pt_keeps_its_place_in_hundredths_of_a_point() {
+    let mut fonts = Fonts::core().unwrap();
     let mut out = DisplayList::new(TEST_CANVAS);
     assert!(draw_vector_symbol(
+        &mut fonts,
         &mut out,
         '\u{2207}',
         (0.0, 0.0),

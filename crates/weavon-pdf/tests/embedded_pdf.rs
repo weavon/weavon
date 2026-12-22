@@ -1125,6 +1125,8 @@ fn extracted_text(pdf: &[u8]) -> String {
 
 #[path = "embedded_pdf/assembly.rs"]
 mod assembly;
+#[path = "embedded_pdf/cjk_math_color.rs"]
+mod cjk_math_color;
 #[path = "embedded_pdf/code_and_svg.rs"]
 mod code_and_svg;
 #[path = "embedded_pdf/column_regressions.rs"]

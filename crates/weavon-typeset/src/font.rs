@@ -26,7 +26,7 @@ use weavon_font::{
 };
 
 use super::css::FamilyName;
-use super::display::{DisplayList, DrawOp, Gap, Origin, TextObject, TextRun};
+use super::display::{DisplayList, DrawOp, Gap, HiddenGlyph, Origin, TextObject, TextRun};
 use super::font_index;
 use super::system_fonts;
 
