@@ -763,6 +763,18 @@ fn placed_format(scene: &SceneDoc, id: ParaId) -> (BlockFormat, bool) {
     if next.is_some_and(same_style) {
         format.after = 0.0;
     }
+    // HTML auto spacing does not add up. Two list items have none.
+    if own.space_before == Space::Auto
+        && previous.is_some_and(|other| scene.para_format(other.format).space_after == Space::Auto)
+    {
+        format.before = 0.0;
+    }
+    let auto_item = |other: &Paragraph| {
+        other.list.is_some() && scene.para_format(other.format).space_before == Space::Auto
+    };
+    if own.space_after == Space::Auto && para.list.is_some() && next.is_some_and(auto_item) {
+        format.after = 0.0;
+    }
     // Neighbours with the same borders and indents are in one box.
     let same_box = |other: &Paragraph| {
         let other = scene.para_format(other.format);

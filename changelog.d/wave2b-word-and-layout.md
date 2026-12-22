@@ -12,3 +12,4 @@
 - Keep the font, the alignment and the border of a Word paragraph that has a bottom border in a PDF. The PDF drew a grey rule after the text and used the default format. Paragraphs with the same borders now share one box with the empty paragraphs between them, as in Word.
 - Put a Word paragraph with a negative indent into the page margin in a PDF. The text started at the margin.
 - Give a Word picture the alignment of its paragraph in a PDF, and give a floating picture its own horizontal place. Each picture was in the centre.
+- Use one HTML auto space between two Word paragraphs in a PDF, and none between two list items. The PDF had two of them.

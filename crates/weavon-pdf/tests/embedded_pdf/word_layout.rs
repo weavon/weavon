@@ -732,6 +732,40 @@ fn empty_word_paragraphs_are_in_the_box_of_their_neighbours() {
 }
 
 #[test]
+fn html_auto_spacing_of_word_paragraphs_does_not_add_up() {
+    let auto = |text, path, label| {
+        let mut source = Source::text(text, path);
+        source.format.space_before = Space::Auto;
+        source.format.space_after = Space::Auto;
+        source.label = label;
+        source
+    };
+    let item = |item| TreePath::top(2).child(Slot::Item { item }, 0);
+    let dot = Some(("*", 0, LabelSuffix::Tab));
+    let sources = vec![
+        auto("A", TreePath::top(0), None),
+        auto("B", TreePath::top(1), None),
+        auto("One", item(0), dot),
+        auto("Two", item(1), dot),
+        auto("C", TreePath::top(3), None),
+    ];
+    let list = Block::BulletList(vec![vec![para("One")], vec![para("Two")]]);
+    let reader_doc = doc(&[], vec![para("A"), para("B"), list, para("C")]);
+    let pdf = render_word(&reader_doc, Some(flow_scene(&reader_doc, sources)));
+    let page = &content_streams(&pdf)[0];
+    let y = ["A", "B", "One", "Two", "C"]
+        .map(|text| text_xy(page, &format!("({text}) Tj")).expect(text).1);
+    let line = 11.0 * 1.15;
+    let gaps = y.windows(2).map(|pair| pair[0] - pair[1] - line);
+    for (gap, expected) in gaps.zip([14.0, 14.0, 0.0, 14.0]) {
+        assert!(
+            (gap - expected).abs() < 0.02,
+            "{gap} is not {expected}: {y:?}"
+        );
+    }
+}
+
+#[test]
 fn a_split_word_paragraph_draws_its_top_and_bottom_lines_once() {
     let long = "A shaded paragraph with borders that is long enough to wrap to \
                 many lines so that it does not fit at the bottom of the page and \
