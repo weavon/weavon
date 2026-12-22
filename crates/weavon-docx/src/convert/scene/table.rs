@@ -579,11 +579,18 @@ mod tests {
     }
 
     #[test]
-    fn a_table_with_no_grid_gets_no_scene_table() {
-        let body = format!("<w:tbl><w:tr>{}</w:tr></w:tbl>", cell("A", ""));
-        let (doc, scene) = read_scene(&package(&body, &format!(r#"<w:styles xmlns:w="{W}"/>"#)));
-        assert!(matches!(doc.blocks[0], weavon_ast::Block::Table(_)));
-        let node = scene.node(scene.node_ix(0).unwrap());
-        assert!(node.attach.is_none(), "w:tblGrid is required");
+    fn a_table_with_no_grid_has_the_columns_of_its_widest_row() {
+        let span = r#"<w:tcW w:w="900" w:type="dxa"/>"#;
+        let body = format!(
+            r#"<w:tbl><w:tr><w:trPr><w:gridBefore w:val="1"/></w:trPr>{}{}</w:tr><w:tr>{}</w:tr></w:tbl>"#,
+            cell("A", span),
+            cell("B", ""),
+            cell("C", r#"<w:gridSpan w:val="2"/>"#),
+        );
+        let (_, scene) = read_scene(&package(&body, &format!(r#"<w:styles xmlns:w="{W}"/>"#)));
+        let (_, table) = scene_table(&scene, 0);
+        assert_eq!(table.grid(), [0, 900, 0].map(Length::twips));
+        let places: Vec<(u32, u32)> = table.cells().iter().map(|c| (c.row, c.col)).collect();
+        assert_eq!(places, [(0, 1), (0, 2), (1, 0)]);
     }
 }

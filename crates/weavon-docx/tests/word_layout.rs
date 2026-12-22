@@ -16,7 +16,7 @@ use weavon_scene::{
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-const NAMESPACES: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:v="urn:schemas-microsoft-com:vml""#;
+const NAMESPACES: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:v="urn:schemas-microsoft-com:vml""#;
 const OFFICE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const PACKAGE: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
 
@@ -419,6 +419,83 @@ fn a_header_keeps_its_tables_pictures_and_text_boxes() -> TestResult {
     assert_eq!(vml.placement, DrawingPlacement::Inline);
     assert_eq!(vml.extent.width, Length::points(72));
     assert_eq!(vml.extent.height, Length::points(36));
+    Ok(())
+}
+
+/// The inner group starts at 100, 0 in the outer group and shows its content
+/// at half of its size.
+#[test]
+fn a_header_keeps_each_part_of_a_group() -> TestResult {
+    let frame = |x: u32, y: u32, width: u32, height: u32, children: &str| {
+        format!(
+            r#"<a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{width}" cy="{height}"/>{children}</a:xfrm>"#
+        )
+    };
+    let picture = |id: &str, frame: String| {
+        format!(
+            r#"<pic:pic><pic:blipFill><a:blip r:embed="{id}"/></pic:blipFill><pic:spPr>{frame}</pic:spPr></pic:pic>"#
+        )
+    };
+    let text_box = |text: &str, frame: String| {
+        format!(
+            "<wps:wsp><wps:spPr>{frame}</wps:spPr><wps:txbx><w:txbxContent><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:txbxContent></wps:txbx></wps:wsp>"
+        )
+    };
+    let group = |kind: &str, frame: String, content: String| {
+        format!("<wpg:{kind}><wpg:grpSpPr>{frame}</wpg:grpSpPr>{content}</wpg:{kind}>")
+    };
+    let inner = group(
+        "grpSp",
+        frame(
+            100,
+            0,
+            200,
+            100,
+            r#"<a:chOff x="1000" y="0"/><a:chExt cx="400" cy="200"/>"#,
+        ),
+        text_box("Fax", frame(1040, 20, 80, 60, "")) + &picture("rId1", frame(1200, 0, 40, 40, "")),
+    );
+    let outer = group(
+        "wgp",
+        frame(
+            7,
+            7,
+            400,
+            100,
+            r#"<a:chOff x="0" y="0"/><a:chExt cx="400" cy="100"/>"#,
+        ),
+        text_box("Tel", frame(10, 5, 50, 30, "")) + "<wps:wsp><wps:spPr/></wps:wsp>" + &inner,
+    );
+    let content = format!("<a:graphic><a:graphicData>{outer}</a:graphicData></a:graphic>");
+    let mut docx = letterhead();
+    docx.pages[0].1 = format!("<w:p><w:r>{}</w:r></w:p>", anchor("", &content));
+    let scene = docx.scene()?;
+    let header = first_section(&scene)?.headers.default.ok_or("no header")?;
+    assert_eq!(
+        story_text(&scene, header),
+        "[][Tel;][Fax;][media/logo.png];"
+    );
+
+    let mut drawings = scene.drawing_ids();
+    let group = drawings.next().ok_or("no group")?;
+    assert_eq!(scene.drawing(group).content, DrawingContent::Group);
+    let places: Vec<_> = drawings
+        .map(|id| scene.drawing(id))
+        .map(|part| match part.placement {
+            DrawingPlacement::InGroup { group: of, offset } if of == group => [
+                offset.width,
+                offset.height,
+                part.extent.width,
+                part.extent.height,
+            ]
+            .map(|length| length.half_emu() / 2),
+            _ => [u64::MAX; 4],
+        })
+        .collect();
+    assert_eq!(
+        places,
+        [[10, 5, 50, 30], [120, 10, 40, 30], [200, 0, 20, 20]]
+    );
     Ok(())
 }
 
