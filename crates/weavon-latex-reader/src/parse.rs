@@ -6,6 +6,7 @@ mod arguments;
 mod conditionals;
 mod definitions;
 mod document_commands;
+mod enumerate;
 mod environments;
 mod eval;
 mod expansion;

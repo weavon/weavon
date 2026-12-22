@@ -42,6 +42,32 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
         self.option_end_ahead(offset)
     }
 
+    fn check_graphics_option<'t>(&self, tokens: impl Iterator<Item = &'t Tok> + Clone) -> R<()> {
+        match graphics_option_misfit(tokens, |tok| self.ends_input(tok)) {
+            Some(Misfit::Token(tok)) => {
+                let shown = self.tok_first_text(tok);
+                Err(self.error_at(tok, &weavon_ast::join_text!("unexpected ", shown)))
+            }
+            Some(Misfit::KeyStart(tok)) => {
+                let (line, column) = self.tok_position(tok);
+                let message = weavon_ast::join_text!(
+                    "unexpected Tok (line ",
+                    line,
+                    ", column ",
+                    column,
+                    ") Symbol \"=\""
+                );
+                self.stop_at(line, column + 1, &message)
+            }
+            Some(Misfit::BlankLine(tok)) => {
+                let (line, _) = self.tok_position(tok);
+                self.stop_at(line + 2, 1, "unexpected ()")
+            }
+            Some(Misfit::End(message)) => self.ends_inside(message),
+            None => Ok(()),
+        }
+    }
+
     pub(super) fn check_argument_slow(&self, name: &str, skip: usize) -> R<()> {
         let raw_without_argument = matches!(
             name,
@@ -129,31 +155,7 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                     return Err(self.error_at(open, "unexpected ["));
                 }
                 if grammar.options == ArgumentOptions::Graphics && self.expansion_call.is_none() {
-                    match graphics_option_misfit(tokens.clone(), |tok| self.ends_input(tok)) {
-                        Some(Misfit::Token(tok)) => {
-                            let shown = self.tok_first_text(tok);
-                            return Err(
-                                self.error_at(tok, &weavon_ast::join_text!("unexpected ", shown))
-                            );
-                        }
-                        Some(Misfit::KeyStart(tok)) => {
-                            let (line, column) = self.tok_position(tok);
-                            let message = weavon_ast::join_text!(
-                                "unexpected Tok (line ",
-                                line,
-                                ", column ",
-                                column,
-                                ") Symbol \"=\""
-                            );
-                            return self.stop_at(line, column + 1, &message);
-                        }
-                        Some(Misfit::BlankLine(tok)) => {
-                            let (line, _) = self.tok_position(tok);
-                            return self.stop_at(line + 2, 1, "unexpected ()");
-                        }
-                        Some(Misfit::End(message)) => return self.ends_inside(message),
-                        None => {}
-                    }
+                    self.check_graphics_option(tokens.clone())?;
                 }
                 let near = option_end(tokens.clone().take(MAX_OPTION_TOKENS));
                 let Some(end) = near.or_else(|| self.far_option_end(open)) else {
