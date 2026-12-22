@@ -2,6 +2,8 @@
 
 use weavon_ast::slicing::CellExt as _;
 
+#[cfg(test)]
+mod default_styles_tests;
 mod document_parts;
 mod inline;
 mod package;

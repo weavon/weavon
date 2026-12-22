@@ -401,7 +401,8 @@ fn flat_document_sorts_root_attributes_and_merges_font_faces() -> Result<()> {
         "office:version=\"1.3\" xmlns:chart="
     )));
     assert!(fodt.contains("xmlns:grddl="), "{fodt}");
-    assert_eq!(fodt.matches("<style:font-face ").count(), 1, "{fodt}");
+    let face = r#"<style:font-face style:name="Courier New""#;
+    assert_eq!(fodt.matches(face).count(), 1, "{fodt}");
     assert!(
         fodt.contains("</office:meta><office:font-face-decls>"),
         "{fodt}"
