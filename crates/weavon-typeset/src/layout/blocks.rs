@@ -58,10 +58,18 @@ impl<'d> Layout<'d, '_> {
             } else {
                 (x, w)
             };
-            let lead = self.s.source.lead(block);
-            if lead > 0.0 {
-                self.flush_gap();
-                self.y = (self.y - lead).max(self.content_bottom());
+            let source = &self.s.source;
+            for blank in source.lead(block) {
+                match blank {
+                    BlankLine::Space(height) => {
+                        self.flush_gap();
+                        self.y = (self.y - height).max(self.content_bottom());
+                    }
+                    BlankLine::Boxed(format) => self.empty_paragraph(**format, bx, bw)?,
+                }
+            }
+            if !source.block(block).is_some_and(|format| format.joined) {
+                self.box_end = None;
             }
             let keep_inside = br_inside == Some(BreakInside::Avoid);
             let keep_with_next = br_after == Some(BreakAfter::Avoid) && idx + 1 < blocks.len();
@@ -311,7 +319,7 @@ impl<'d> Layout<'d, '_> {
             let mut pieces = Vec::new();
             layout.inlines(inlines, &style, 0, &mut pieces)?;
             if let Some(format) = &boxed {
-                layout.open_box(format, x, w, lh)?;
+                layout.open_box(format, x, w, 2.0 * lh)?;
             }
             layout.paragraph(&pieces, x, w, size, lh, align, gap)?;
             if let Some(format) = &boxed {
@@ -348,11 +356,10 @@ impl<'d> Layout<'d, '_> {
         let lh = format.line_height();
         self.pending_gap += format.before;
         self.open_box(&format, x, w, lh)?;
-        self.ensure(lh)?;
         self.y -= lh;
         self.close_box(&format);
         self.gap(format.after);
-        Ok(())
+        self.check_size()
     }
 
     fn horizontal_rule(&mut self, x: f64, w: f64, size: f64) -> Result<()> {

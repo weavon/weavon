@@ -401,7 +401,7 @@ impl<'d> Layout<'d, '_> {
         }
         let boxed = source.filter(BlockFormat::boxed);
         if let Some(format) = &boxed {
-            self.open_box(format, x, w, lh)?;
+            self.open_box(format, x, w, 2.0 * lh)?;
         }
         // The outline and the anchor go to the page of the first line, so
         // the notes of that line must fit first. A note follows the open

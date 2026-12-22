@@ -247,7 +247,7 @@ pub(super) fn cell_items<'s>(
 fn blank_height(scene: &SceneDoc, items: &[Content]) -> f64 {
     let blanks = items.iter().filter_map(|item| match item {
         Content::Para { para } => match blank(scene, *para) {
-            Some(Blank::Line(height)) => Some(height),
+            Some(Blank::Line(format)) => Some(format.full_height()),
             _ => None,
         },
         _ => None,

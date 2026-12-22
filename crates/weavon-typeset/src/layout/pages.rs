@@ -555,12 +555,19 @@ impl<'d> Layout<'d, '_> {
     }
 
     /// Starts the fill and the borders of a Word paragraph whose text is
-    /// `w` wide at `x`, and draws its top line.
+    /// `w` wide at `x`, and draws its top line. The page must have `room` for
+    /// the first lines.
     #[inline(never)]
-    pub(super) fn open_box(&mut self, format: &BlockFormat, x: f64, w: f64, lh: f64) -> Result<()> {
+    pub(super) fn open_box(
+        &mut self,
+        format: &BlockFormat,
+        x: f64,
+        w: f64,
+        room: f64,
+    ) -> Result<()> {
         let [top, end, _, start] = format.edges;
         self.flush_gap();
-        self.ensure(space(top) + line(top) + 2.0 * lh)?;
+        self.ensure(space(top) + line(top) + room)?;
         let (bx, bw) = (x - space(start), w + space(start) + space(end));
         let lx = self.shift_x(bx) - line(start);
         self.rule(top, lx, bw + line(start) + line(end));
@@ -571,6 +578,13 @@ impl<'d> Layout<'d, '_> {
             end,
         };
         self.begin_frame(kind, bx, bw, 0.0)?;
+        let here = (self.page, self.col);
+        let end = self.box_end.filter(|end| (end.page, end.col) == here);
+        if format.joined
+            && let (Some(end), Some(frame)) = (end, self.frames.last_mut())
+        {
+            frame.top = end.y;
+        }
         self.y -= space(top);
         Ok(())
     }
@@ -588,6 +602,7 @@ impl<'d> Layout<'d, '_> {
             self.rule(bottom, frame.x - line(start), w);
         }
         self.y -= line(bottom);
+        self.box_end = Some(self.flow_pos());
         self.gap(gap);
     }
 

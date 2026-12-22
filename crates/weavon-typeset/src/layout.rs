@@ -59,7 +59,7 @@ use super::knuth_plass::{self, BreakConfig};
 use super::latex_boundary::{self, Macros, Tex};
 use super::math::{self, tex_to_text};
 use super::page_size::{PageSize, parse_points};
-use super::source::{BlockFormat, Edge, Pad, SourceLayout};
+use super::source::{BlankLine, BlockFormat, Edge, Pad, SourceLayout};
 use super::tags::{Attributes, HeaderScope, Mark, StructTree, Tagger};
 use super::text::{cat_u, cat_u2, cat_us, cat2, cat3, concat_parts, push_num};
 use weavon_data::push_u64;
@@ -804,6 +804,8 @@ struct Layout<'d, 'c> {
     /// formula that does not lay out fills it.
     math_paths: Option<HashMap<usize, NodePath>>,
     drawn_para_format: Option<BlockFormat>,
+    /// The end of the box of the paragraph before.
+    box_end: Option<FlowPos>,
     /// Sequential counter for figures (used to synthesize LOF anchors when `attr.id` is empty).
     figure_counter: usize,
     /// Sequential counter for tables (used to synthesize LOT anchors when `attr.id` is empty).

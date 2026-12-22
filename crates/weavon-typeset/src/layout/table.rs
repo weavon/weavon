@@ -663,7 +663,11 @@ impl<'d> Layout<'d, '_> {
                 end: f.end,
                 ..LineBox::plain(f.size, f.line_height(), f.align)
             });
-            line.before += source.lead(block);
+            line.before += source
+                .lead(block)
+                .iter()
+                .map(BlankLine::height)
+                .sum::<f64>();
             paras.push(WordPara {
                 label: label..start,
                 label_at,

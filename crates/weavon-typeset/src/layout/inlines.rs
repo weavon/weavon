@@ -83,6 +83,7 @@ impl<'d, 'c> Layout<'d, 'c> {
             blocks: &[],
             math_paths: None,
             drawn_para_format: None,
+            box_end: None,
             figure_counter: 0,
             table_counter: 0,
             has_title_on_page_1: false,

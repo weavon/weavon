@@ -23,15 +23,18 @@ use super::font::{Fonts, Rgb};
 use super::hyphen::Hyphens;
 use super::layout::{Align, Settings};
 
+mod blank;
 mod running;
 mod table;
 
+pub(crate) use blank::BlankLine;
 pub(crate) use running::{
     Float, FloatContent, PagePlace, Running, Span, SpanStyle, Story, StoryBlock, StoryCell,
     StoryImage, StoryPara, StoryTable, has_stories,
 };
 pub(crate) use table::{Pad, RowRule, SourceTable, TablePlace};
 
+use blank::{Blank, StoryWalk, blank, goes_on};
 use table::pad;
 
 const HALF_EMU_PER_POINT: f64 = 25_400.0;
@@ -124,6 +127,8 @@ pub(crate) struct BlockFormat {
     /// The borders of the paragraph (`w:pBdr`), in the order of
     /// [`SourceCell::edges`].
     pub(crate) edges: [Option<Edge>; 4],
+    /// The paragraph is in the box of the paragraph before it.
+    pub(crate) joined: bool,
 }
 
 impl BlockFormat {
@@ -132,6 +137,11 @@ impl BlockFormat {
     pub(crate) fn frame(&self, x: f64, w: f64) -> (f64, f64, f64, f64) {
         let (start, width) = indented(self.start, self.end, w);
         (self.size, self.line_height(), x + start, width)
+    }
+
+    /// The height of a line with the space before and after it.
+    fn full_height(&self) -> f64 {
+        self.before + self.line_height() + self.after
     }
 
     pub(crate) fn boxed(&self) -> bool {
@@ -196,9 +206,9 @@ pub(crate) struct Label {
 /// The Word source of a tree block and what comes before it in Word.
 #[derive(Debug)]
 struct Entry {
-    /// The height of the empty paragraphs before the block, in points.
-    /// The reader leaves them out of the tree.
-    lead: f64,
+    /// The empty paragraphs before the block. The reader leaves them out of
+    /// the tree.
+    lead: Vec<BlankLine>,
     break_before: bool,
     /// The index of the section that starts with the block.
     section: Option<usize>,
@@ -308,9 +318,9 @@ impl SourceLayout {
             }
             let (mut lead, mut break_before) = source
                 .and_then(|source| story_items(scene, source))
-                .map_or((0.0, false), |items| walk.gap(scene, items));
+                .map_or((Vec::new(), false), |items| walk.gap(scene, items));
             if walk.enter(scene, placed.at.sections.first) {
-                (lead, break_before) = (0.0, true);
+                (lead, break_before) = (Vec::new(), true);
             }
             let mut label = None;
             let source = match (block, source) {
@@ -326,8 +336,14 @@ impl SourceLayout {
                             return Source::Rule;
                         }
                         label = list_label(scene, scene.para(para));
-                        let (format, page) = placed_format(scene, para);
+                        let (mut format, page) = placed_format(scene, para);
                         break_before |= page;
+                        if after_border
+                            && !matches!(block, Block::HorizontalRule)
+                            && !goes_on(scene, para)
+                        {
+                            format.edges[2] = edge(borders.bottom);
+                        }
                         if first_para.is_none()
                             && !in_cell
                             && matches!(block, Block::Para(_) | Block::Plain(_))
@@ -462,11 +478,10 @@ impl SourceLayout {
         self.entries.get(&key(block))?.label.as_ref()
     }
 
-    /// The height of the empty Word paragraphs before `block`, in points.
-    pub(crate) fn lead(&self, block: &Block) -> f64 {
-        self.entries
-            .get(&key(block))
-            .map_or(0.0, |entry| entry.lead)
+    /// The empty Word paragraphs before `block`.
+    pub(crate) fn lead(&self, block: &Block) -> &[BlankLine] {
+        let entry = self.entries.get(&key(block));
+        entry.map_or(&[], |entry| &entry.lead)
     }
 
     /// The section that starts with `block`, by its index.
@@ -526,90 +541,6 @@ fn add_pictures(
             out.insert(address(&image.0), shown);
         }
     });
-}
-
-/// The walk over the items of the scene in the order of the tree.
-#[derive(Default)]
-struct StoryWalk {
-    /// The item of each story after the last item of the block before.
-    next: HashMap<StoryId, usize>,
-    section: Option<SectionId>,
-}
-
-impl StoryWalk {
-    /// The lead and the page break of the paragraphs before a block that
-    /// has the items from `first` to `last` of `story`.
-    fn gap(
-        &mut self,
-        scene: &SceneDoc,
-        (story, first, last): (StoryId, usize, usize),
-    ) -> (f64, bool) {
-        let next = self.next.entry(story).or_default();
-        let items = scene.story(story).items();
-        let gap = items.get(*next..first).unwrap_or_default();
-        *next = (last + 1).max(*next);
-        let (mut lead, mut page) = (0.0, false);
-        for item in gap {
-            let Content::Para { para } = item else {
-                continue;
-            };
-            if let Some(at) = scene.para_section(*para)
-                && self.enter(scene, at)
-            {
-                (lead, page) = (0.0, true);
-            }
-            match blank(scene, *para) {
-                Some(Blank::Line(height)) => lead += height,
-                Some(Blank::PageBreak) => (lead, page) = (0.0, true),
-                None => {}
-            }
-        }
-        (lead, page)
-    }
-
-    /// Moves the walk into the section `at`. Returns true when `at` is a
-    /// new section that starts on a new page. One page has one size, so a
-    /// section with another page size also starts on a new page.
-    fn enter(&mut self, scene: &SceneDoc, at: SectionId) -> bool {
-        let Some(before) = self.section.replace(at).filter(|before| *before != at) else {
-            return false;
-        };
-        let size = |id| word_section(scene, id).map(|section| section.page.size());
-        word_section(scene, at).is_some_and(|s| s.start != SectionStart::Continuous)
-            || size(before) != size(at)
-    }
-}
-
-/// What a paragraph with no text shows in Word.
-enum Blank {
-    /// An empty line of this height with its spacing, in points.
-    Line(f64),
-    PageBreak,
-}
-
-fn blank(scene: &SceneDoc, id: ParaId) -> Option<Blank> {
-    let para = scene.para(id);
-    let mut page = false;
-    for run in &para.runs {
-        match &run.kind {
-            RunKind::Text { text } if !text.trim().is_empty() => return None,
-            RunKind::NoteRef { .. } | RunKind::Math { .. } => return None,
-            RunKind::Break {
-                kind: BreakKind::Page,
-            } => page = true,
-            _ => {}
-        }
-    }
-    if page {
-        return Some(Blank::PageBreak);
-    }
-    if scene.run_format(para.mark).hidden {
-        return None;
-    }
-    let (format, _) = placed_format(scene, id);
-    Some(Blank::Line(
-        format.before + format.line_height() + format.after,
-    ))
 }
 
 /// The node is at the top level, or only in block quotes, divs and lists.
@@ -837,8 +768,9 @@ fn placed_format(scene: &SceneDoc, id: ParaId) -> (BlockFormat, bool) {
         let other = scene.para_format(other.format);
         (other.borders, other.start, other.end) == (own.borders, own.start, own.end)
     };
+    format.joined = format.boxed() && previous.is_some_and(same_box);
     let [top, _, bottom, _] = &mut format.edges;
-    if top.is_some() && previous.is_some_and(same_box) {
+    if format.joined {
         *top = None;
     }
     if bottom.is_some() && next.is_some_and(same_box) {
@@ -913,6 +845,7 @@ fn block_format(scene: &SceneDoc, para: &Paragraph) -> (BlockFormat, bool) {
         keep_lines: p.keep_lines,
         fill: p.shading.and_then(|shading| rgb(shading.fill)),
         edges: [edge(b.top), edge(b.end), edge(b.bottom), edge(b.start)],
+        joined: false,
     };
     (format, p.page_break_before || break_before)
 }

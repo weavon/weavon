@@ -695,6 +695,43 @@ fn a_word_paragraph_draws_its_fill_and_borders() {
 }
 
 #[test]
+fn empty_word_paragraphs_are_in_the_box_of_their_neighbours() {
+    let empty = || Source::blank(Vec::new()).boxed();
+    let line = 11.0 * 1.15;
+    // The last empty paragraph is not on the page when no text follows.
+    for (after, lines) in [(None, 4.0), (Some("C"), 5.0)] {
+        let texts = ["A", "B"].into_iter().chain(after);
+        let reader_doc = doc(&[], texts.map(para).collect());
+        let mut sources = vec![
+            empty(),
+            Source::text("A", TreePath::top(0)).after(120).boxed(),
+            empty(),
+            Source::text("B", TreePath::top(1)).boxed(),
+            empty(),
+        ];
+        sources.extend(after.map(|text| Source::text(text, TreePath::top(2))));
+        let pdf = render_word(&reader_doc, Some(flow_scene(&reader_doc, sources)));
+        check_structure(&pdf);
+        let page = &content_streams(&pdf)[0];
+        let red = stroked_lines(page, "1 0 0");
+        assert_eq!(red.len(), 2, "one top and one bottom line: {red:?}");
+        assert!((red[0][2] - 719.5).abs() < 0.01, "{red:?}");
+        let height = red[0][2] - red[1][2];
+        assert!(height > lines * line + 6.0, "{height}");
+        assert!(height < (lines + 1.0) * line, "{height}");
+        let mut left = stroked_lines(page, "0 0 1");
+        left.retain(|side| side[1] < 100.0);
+        let mut end = 719.0;
+        for [_, _, from, _, to] in left {
+            let (top, bottom) = (from.max(to), from.min(to));
+            assert!(top >= end - 0.01, "a gap from {end} to {top}");
+            end = bottom;
+        }
+        assert!((end - red[1][2] - 0.5).abs() < 0.01, "{end}, {red:?}");
+    }
+}
+
+#[test]
 fn a_split_word_paragraph_draws_its_top_and_bottom_lines_once() {
     let long = "A shaded paragraph with borders that is long enough to wrap to \
                 many lines so that it does not fit at the bottom of the page and \
