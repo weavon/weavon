@@ -116,9 +116,29 @@ pub fn remove_claims(doc: &CosDoc<'_>, broken: &StandardClaims, out: &mut dyn Wr
     writer.write_to(out)
 }
 
+/// Returns each claim of `doc` that a PDF with the pages of `doc` and of
+/// `other` cannot make. `other` must make the claim, and its output intent
+/// must be for the same number of color channels.
+///
+/// # Errors
+///
+/// The errors of [`StandardClaims::of`].
+pub fn unshared_claims(doc: &CosDoc<'_>, other: &CosDoc<'_>) -> Result<StandardClaims> {
+    let own = StandardClaims::of(doc)?;
+    let claims = StandardClaims::of(other)?;
+    let channels = intent_channels(other)?;
+    let same_intent = channels.is_none() || channels == intent_channels(doc)?;
+    let covers = |own: &PdfAClaim| {
+        same_intent && claims.pdfa.as_ref().is_some_and(|other| other.covers(own))
+    };
+    Ok(StandardClaims {
+        pdfa: own.pdfa.filter(|own| !covers(own)),
+        pdfua: own.pdfua.filter(|own| claims.pdfua.as_ref() != Some(own)),
+    })
+}
+
 /// Returns the XMP packet of `doc` without each claim that a file of
-/// `others` does not make, or `None` when the packet can stay. The output
-/// intent of `doc` must also apply to the colors of the others. A PDF/UA
+/// `others` does not share, or `None` when the packet can stay. A PDF/UA
 /// claim needs a PDF that is `tagged` as a whole.
 pub(crate) fn shared_packet<'d, 's: 'd>(
     doc: &CosDoc<'s>,
@@ -126,21 +146,13 @@ pub(crate) fn shared_packet<'d, 's: 'd>(
     tagged: bool,
 ) -> Result<Option<String>> {
     let mut broken = StandardClaims::default();
-    let own = StandardClaims::of(doc)?;
     if !tagged {
-        broken.pdfua.clone_from(&own.pdfua);
+        broken.pdfua = StandardClaims::of(doc)?.pdfua;
     }
-    let channels = intent_channels(doc)?;
     for other in others {
-        let claims = StandardClaims::of(other)?;
-        if claims.pdfua != own.pdfua {
-            broken.pdfua.clone_from(&own.pdfua);
-        }
-        let covers = |own| claims.pdfa.as_ref().is_some_and(|other| other.covers(own));
-        let has_intent = intent_channels(other)?.is_none_or(|other| Some(other) == channels);
-        if !(has_intent && own.pdfa.as_ref().is_some_and(covers)) {
-            broken.pdfa.clone_from(&own.pdfa);
-        }
+        let unshared = unshared_claims(doc, other)?;
+        broken.pdfa = broken.pdfa.or(unshared.pdfa);
+        broken.pdfua = broken.pdfua.or(unshared.pdfua);
     }
     if broken == StandardClaims::default() {
         return Ok(None);

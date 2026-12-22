@@ -28,8 +28,8 @@ mod xmp;
 
 pub use audit::{PdfAuditSurface, extract_pdf_audit_surface, pdf_page_count};
 use catalog::{
-    check_catalog_lang, check_link_annotations, check_mark_info, check_no_forbidden_actions,
-    check_page_tabs, check_viewer_preferences,
+    check_annotations, check_catalog_lang, check_link_annotations, check_mark_info,
+    check_no_forbidden_actions, check_page_tabs, check_viewer_preferences,
 };
 use color::check_output_intents;
 use figures::{check_figure_alt, has_non_empty_pdf_string};
@@ -388,6 +388,16 @@ fn run_checks(bytes: &[u8], standard: ComplianceStandard, context: &Context) -> 
             act_ok,
             act_msg,
         );
+
+        doc.start_part();
+        let (annots_ok, annots_msg) = check_annotations(&mut doc, &pages);
+        push_check(
+            &mut checks,
+            "pdfa.annotations",
+            pdfa_label,
+            annots_ok,
+            annots_msg,
+        );
     }
 
     if run_ua1
@@ -442,6 +452,7 @@ fn encrypted_report(
             "pdfa.fonts_embedded",
             "pdfa.fonts_to_unicode",
             "pdfa.no_forbidden_actions",
+            "pdfa.annotations",
         ] {
             if id == "pdfa.fonts_to_unicode" && pdfa_level == 'B' {
                 continue;

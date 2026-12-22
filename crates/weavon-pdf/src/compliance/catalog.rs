@@ -133,6 +133,66 @@ pub(super) fn check_no_forbidden_actions(
     }
 }
 
+/// Checks the types, the flags and the appearances of the annotations (ISO
+/// 19005-2, 6.3.1 to 6.3.3).
+pub(super) fn check_annotations(doc: &mut Document<'_>, pages: &[Page]) -> (bool, String) {
+    const PRINT: i64 = 1 << 2;
+    /// Invisible, Hidden, NoView and ToggleNoView.
+    const UNSEEN: i64 = 1 | 1 << 1 | 1 << 5 | 1 << 8;
+    let mut bad: Vec<String> = Vec::new();
+    for (page_idx, page) in pages.iter().enumerate() {
+        let Ok(annots) = doc.lookup(&page.dict, "Annots") else {
+            continue;
+        };
+        let annots = annots.as_array().unwrap_or_default();
+        if !doc.visit(annots.len()) {
+            break;
+        }
+        for (idx, annot) in annots.iter().enumerate() {
+            let Ok(annot) = doc.resolve(annot) else {
+                continue;
+            };
+            let Some(dict) = annot.as_dict() else {
+                continue;
+            };
+            let mut entry = |dict: &Dict, key| doc.lookup(dict, key).unwrap_or(Object::Null);
+            let subtype = entry(dict, "Subtype");
+            let subtype = subtype.as_name().unwrap_or_default();
+            let flags = entry(dict, "F").as_i64();
+            let appearance = entry(dict, "AP");
+            let shown = appearance
+                .as_dict()
+                .is_some_and(|ap| !entry(ap, "N").is_null());
+            let rect = entry(dict, "Rect");
+            let is_point = matches!(rect.as_array(), Some([x0, y0, x1, y1])
+                if x0.as_f64() == x1.as_f64() && y0.as_f64() == y1.as_f64());
+            let reason = if matches!(subtype, "3D" | "Sound" | "Screen" | "Movie") {
+                " has a type that PDF/A-2 does not permit"
+            } else if flags.map_or(subtype != "Popup", |flags| {
+                flags & (PRINT | UNSEEN) != PRINT
+            }) {
+                " has no Print flag or is hidden"
+            } else if !shown && !is_point && !matches!(subtype, "Popup" | "Link") {
+                " has no appearance"
+            } else {
+                continue;
+            };
+            let place = weavon_ast::join_text!("page ", page_idx + 1, " annotation ", idx + 1);
+            list(&mut bad, place + reason);
+        }
+    }
+    if bad.is_empty() {
+        return (
+            true,
+            "Each annotation prints and has an appearance.".to_owned(),
+        );
+    }
+    (
+        false,
+        weavon_ast::join_text!("Annotation(s) not permitted: ", shown(&bad, "; "), "."),
+    )
+}
+
 pub(super) fn check_mark_info(doc: &mut Document<'_>, catalog: &Dict) -> (bool, String) {
     let Ok(mi) = doc.lookup(catalog, "MarkInfo") else {
         return (false, "Catalog /MarkInfo could not be resolved.".to_owned());

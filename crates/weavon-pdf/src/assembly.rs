@@ -1,8 +1,8 @@
 //! The entry points of the embedded engine.
 //!
 //! The engine imports the pages of the prepended and appended files with no
-//! structure tags. This module puts the tags back, and it decides whether
-//! the PDF claims PDF/UA-1.
+//! structure tags. This module puts the tags back, and it decides which
+//! standards the PDF claims.
 
 use std::borrow::Cow;
 
@@ -13,12 +13,14 @@ use weavon_core::templates::Val;
 use weavon_core::{Context, Diagnostic, Result, WriterOptions};
 use weavon_cos::{
     CosDoc, CosError, CosLimits, Indirect, ParsePolicy, StandardClaims, TagSources, merge_tags,
+    remove_claims, unshared_claims,
 };
 
 use crate::compliance::{ComplianceReport, ComplianceStandard, check_pdf_compliance_in};
 use crate::embedded::{self, EmbeddedPdfOptions, MAX_ASSEMBLY_BYTES, PdfStandard};
 
 const UNTAGGED: &str = "W_PDF_ASSEMBLY_UNTAGGED";
+const NOT_ARCHIVE: &str = "W_PDF_ASSEMBLY_NON_PDFA";
 const NONCOMPLIANT: &str = "W_PDF_UA_NONCOMPLIANT";
 
 /// The form XObject of the engine for an imported page with a stamp.
@@ -35,9 +37,9 @@ const PAGE_FORM: &str = "WvnImpPage";
 /// The PDF claims the standards of [`EmbeddedPdfOptions::standards`]. The
 /// pages of [`EmbeddedPdfOptions::prepend_pdfs`] and
 /// [`EmbeddedPdfOptions::append_pdfs`] keep their structure tags. A PDF with
-/// such pages claims PDF/UA-1 only when each file makes this claim and the
-/// PDF passes the check. The warning `W_PDF_ASSEMBLY_UNTAGGED` names the
-/// first file that prevents the claim.
+/// such pages makes a claim only when each file makes this claim and the PDF
+/// passes the check. The warnings `W_PDF_ASSEMBLY_NON_PDFA` and
+/// `W_PDF_ASSEMBLY_UNTAGGED` name the first file that prevents a claim.
 ///
 /// The metadata fields `pdf-preset`, `pdf-standard`, `pdf-css`,
 /// `pdf-columns` and `header-includes` (geometry, packages and `\newcommand`
@@ -91,8 +93,8 @@ const PAGE_FORM: &str = "WvnImpPage";
 /// An error for options that are not valid, for more than
 /// [`EmbeddedPdfOptions::max_pages`] pages, for an output larger than
 /// `context.limits.max_output_size`, and after the conversion deadline. A
-/// prepended or appended file with no PDF/UA-1 claim gives an error when the
-/// options name PDF/UA-1.
+/// prepended or appended file without the claim of a standard gives an error
+/// when the options name this standard.
 ///
 /// ```
 /// use weavon_ast::{Block, Inline, Pandoc};
@@ -122,15 +124,15 @@ pub fn write_embedded_pdf(
     };
     let start = context.diagnostics().len();
     let mut options = Cow::Borrowed(options);
-    if let Some(standards) = request.engine {
-        options.to_mut().standards = Some(standards);
+    if request.engine.is_some() {
+        options.to_mut().standards.clone_from(&request.engine);
     }
     let pdf = embedded::write_embedded_pdf(doc, &options, context)?;
     if attached.is_empty() {
         request.claim.settle(start, context);
         return Ok(pdf);
     }
-    attached.finish(pdf, request.claim, start, context)
+    attached.finish(pdf, &request, start, context)
 }
 
 /// Writes a document as PDF with the embedded engine and settings from the
@@ -174,7 +176,7 @@ pub fn write_embedded_pdf_from_writer_options(
 ///
 /// The caller gives the bytes of the files, and the metadata of the document
 /// cannot name a file. [`write_embedded_pdf`] tells how the structure tags
-/// and the PDF/UA-1 claim of the files go into the PDF.
+/// and the claims of the files go into the PDF.
 ///
 /// # Errors
 ///
@@ -202,7 +204,7 @@ pub fn write_embedded_pdf_from_writer_options_with_assembly(
         append_pdfs.clone(),
         context,
     )?;
-    attached.finish(pdf, request.claim, start, context)
+    attached.finish(pdf, &request, start, context)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -227,13 +229,19 @@ impl UaClaim {
 
 struct Request {
     claim: UaClaim,
+    /// The caller named a level of PDF/A.
+    asks_archive: bool,
     /// The standards for the engine, when they are not those of the caller.
     engine: Option<Vec<PdfStandard>>,
 }
 
 impl Request {
-    fn new(claim: UaClaim, engine: Option<Vec<PdfStandard>>) -> Self {
-        Request { claim, engine }
+    fn new(claim: UaClaim, asks_archive: bool, engine: Option<Vec<PdfStandard>>) -> Self {
+        Request {
+            claim,
+            asks_archive,
+            engine,
+        }
     }
 
     /// The engine refuses PDF/UA-1 for a PDF that is not `whole`, which is a
@@ -241,17 +249,18 @@ impl Request {
     fn exact(standards: &[PdfStandard], whole: bool) -> Self {
         let is_archive = |standard: &&PdfStandard| **standard != PdfStandard::Ua1;
         let archive: Vec<PdfStandard> = standards.iter().filter(is_archive).copied().collect();
+        let asks_archive = !archive.is_empty();
         if archive.len() == standards.len() {
-            return Request::new(UaClaim::Refused, None);
+            return Request::new(UaClaim::Refused, asks_archive, None);
         }
-        Request::new(UaClaim::Asked, (!whole).then_some(archive))
+        Request::new(UaClaim::Asked, asks_archive, (!whole).then_some(archive))
     }
 
     /// Reads the values of `pdf-standard`. With a name that the engine does
     /// not know, the engine gets the values as they are.
     fn named(texts: &[String], whole: bool) -> Self {
         if texts.is_empty() {
-            return Request::new(UaClaim::Offered, None);
+            return Request::new(UaClaim::Offered, false, None);
         }
         let standards: Option<Vec<PdfStandard>> = texts
             .iter()
@@ -264,7 +273,7 @@ impl Request {
                 if !standards.is_empty() && !standards.contains(&PdfStandard::Ua1) =>
             {
                 standards.push(PdfStandard::Ua1);
-                Request::new(UaClaim::Offered, whole.then_some(standards))
+                Request::new(UaClaim::Offered, true, whole.then_some(standards))
             }
             standards => Request::exact(&standards.unwrap_or_default(), whole),
         }
@@ -354,71 +363,48 @@ enum Gap {
     Checks(String),
 }
 
+/// Reports that the files do not permit the claim of `standard`.
+fn refuse(
+    standard: &str,
+    code: &str,
+    is_asked: bool,
+    reason: &str,
+    context: &mut Context,
+) -> Result<()> {
+    if is_asked {
+        return Err(crate::pdf_err(join_text!(
+            standard,
+            " (--pdf-standard) is not possible with these --pdf-prepend and --pdf-append files, because ",
+            reason,
+            "."
+        ))
+        .into());
+    }
+    context.emit_diagnostic(
+        Diagnostic::warning(
+            code,
+            join_text!("The PDF does not claim ", standard, ", because ", reason, "."),
+        )
+        .with_help("Run --pdf-check on each file of --pdf-prepend and --pdf-append, and make the files that fail again with the standard. For PDF/A, each file also needs an output intent for the same color space."),
+    );
+    Ok(())
+}
+
 impl Attached<'_> {
     fn is_empty(&self) -> bool {
         self.before.is_empty() && self.after.is_empty()
     }
 
     /// Puts the structure tags of the files into `pdf`, the output of the
-    /// engine, and settles the PDF/UA-1 claim.
+    /// engine, and settles its claims.
     fn finish(
         &self,
         pdf: Vec<u8>,
-        claim: UaClaim,
+        request: &Request,
         start: usize,
         context: &mut Context,
     ) -> Result<Vec<u8>> {
         drop_diagnostics(UNTAGGED, start, context);
-        let (pdf, gap) = match self.merge(&pdf, claim, context) {
-            Ok(merged) => merged,
-            Err(error) => {
-                context.check_deadline()?;
-                let reason = join_text!(
-                    "the structure tags of the files cannot be joined (",
-                    error,
-                    ")"
-                );
-                (pdf, Some(Gap::Files(reason)))
-            }
-        };
-        match (claim, gap) {
-            (UaClaim::Asked, Some(Gap::Files(reason))) => {
-                return Err(crate::pdf_err(join_text!(
-                    "PDF/UA-1 (--pdf-standard=pdfua-1) is not possible with these --pdf-prepend and --pdf-append files, because ",
-                    reason,
-                    "."
-                ))
-                .into());
-            }
-            (UaClaim::Asked, Some(Gap::Checks(reasons))) => context.emit_diagnostic(
-                Diagnostic::warning(
-                    NONCOMPLIANT,
-                    join_text!(
-                        "The document does not satisfy PDF/UA-1 checks (",
-                        reasons,
-                        "); omitting the PDF/UA-1 claim from XMP metadata."
-                    ),
-                )
-                .with_help("Start headings at H1 without skipping levels, provide alt text for figures, and verify with --pdf-check=pdfua-1."),
-            ),
-            (UaClaim::Offered, Some(Gap::Files(reason))) => context.emit_diagnostic(
-                Diagnostic::warning(
-                    UNTAGGED,
-                    join_text!("The PDF does not claim PDF/UA-1, because ", reason, "."),
-                )
-                .with_help("Run --pdf-check=pdfua-1 on each file of --pdf-prepend and --pdf-append, and make the files that fail again as PDF/UA-1."),
-            ),
-            _ => {}
-        }
-        Ok(pdf)
-    }
-
-    fn merge(
-        &self,
-        pdf: &[u8],
-        claim: UaClaim,
-        context: &Context,
-    ) -> std::result::Result<(Vec<u8>, Option<Gap>), CosError> {
         let limits = CosLimits {
             policy: ParsePolicy::Repair,
             max_entries: 1 << 23,
@@ -430,10 +416,95 @@ impl Attached<'_> {
             deadline: context.deadline(),
             ..CosLimits::default()
         };
+        let asks_archive = request.asks_archive;
+        let pdf = self.settle_archive(pdf, asks_archive, &limits, context)?;
+        let (pdf, gap) = match self.merge(&pdf, request.claim, &limits, context) {
+            Ok(merged) => merged,
+            Err(error) => {
+                context.check_deadline()?;
+                let reason = join_text!(
+                    "the structure tags of the files cannot be joined (",
+                    error,
+                    ")"
+                );
+                (pdf, Some(Gap::Files(reason)))
+            }
+        };
+        match (request.claim, gap) {
+            (UaClaim::Refused, _) | (_, None) => {}
+            (claim, Some(Gap::Files(reason))) => {
+                let is_asked = claim == UaClaim::Asked;
+                refuse("PDF/UA-1", UNTAGGED, is_asked, &reason, context)?;
+            }
+            (UaClaim::Offered, Some(Gap::Checks(_))) => {}
+            (UaClaim::Asked, Some(Gap::Checks(reasons))) => context.emit_diagnostic(
+                Diagnostic::warning(
+                    NONCOMPLIANT,
+                    join_text!(
+                        "The document does not satisfy PDF/UA-1 checks (",
+                        reasons,
+                        "); omitting the PDF/UA-1 claim from XMP metadata."
+                    ),
+                )
+                .with_help("Start headings at H1 without skipping levels, provide alt text for figures, and verify with --pdf-check=pdfua-1."),
+            ),
+        }
+        Ok(pdf)
+    }
+
+    /// Removes the PDF/A claim of `pdf` when a file does not make it.
+    fn settle_archive(
+        &self,
+        pdf: Vec<u8>,
+        is_asked: bool,
+        limits: &CosLimits,
+        context: &mut Context,
+    ) -> Result<Vec<u8>> {
+        let source = SliceSource(&pdf[..]);
+        let main = CosDoc::open(&source, limits.clone()).map_err(cos_err)?;
+        let claims = StandardClaims::of(&main).map_err(cos_err)?;
+        let Some(level) = &claims.pdfa else {
+            return Ok(pdf);
+        };
+        let standard = join_text!(
+            "PDF/A-",
+            level.part,
+            "",
+            level.conformance.to_ascii_lowercase()
+        );
+        let files = [("prepended", self.before), ("appended", self.after)];
+        let files = files.into_iter().flat_map(|(kind, files)| {
+            let numbered = files.iter().enumerate();
+            numbered.map(move |(index, file)| (join_text!(kind, " PDF #", index + 1), file))
+        });
+        for (name, file) in files {
+            let file = SliceSource(&file[..]);
+            let unshared =
+                CosDoc::open(&file, limits.clone()).and_then(|file| unshared_claims(&main, &file));
+            context.check_deadline()?;
+            let is_shared = unshared.is_ok_and(|unshared| unshared.pdfa.is_none());
+            if !is_shared {
+                let reason = join_text!(name, " does not claim ", standard);
+                refuse(&standard, NOT_ARCHIVE, is_asked, &reason, context)?;
+                let mut settled = Vec::with_capacity(pdf.len());
+                remove_claims(&main, &claims, &mut settled).map_err(cos_err)?;
+                return Ok(settled);
+            }
+        }
+        Ok(pdf)
+    }
+
+    fn merge(
+        &self,
+        pdf: &[u8],
+        claim: UaClaim,
+        limits: &CosLimits,
+        context: &Context,
+    ) -> std::result::Result<(Vec<u8>, Option<Gap>), CosError> {
         let main = SliceSource(pdf);
         let (before, after) = (sources(self.before), sources(self.after));
         let main = CosDoc::open(&main, limits.clone())?;
-        let (before, after) = (open(&before, &limits)?, open(&after, &limits)?);
+        let (before, after) = (open(&before, limits)?, open(&after, limits)?);
         let write = |metadata: Option<&[u8]>| {
             let sources = TagSources {
                 before: &before,
@@ -442,7 +513,7 @@ impl Attached<'_> {
                 metadata,
             };
             let mut out = Vec::with_capacity(pdf.len());
-            merge_tags(&main, &sources, &limits, &mut out).map(|()| out)
+            merge_tags(&main, &sources, limits, &mut out).map(|()| out)
         };
         let gap = if claim == UaClaim::Refused {
             None
@@ -463,6 +534,10 @@ impl Attached<'_> {
         };
         Ok((write(None)?, gap))
     }
+}
+
+fn cos_err(error: CosError) -> weavon_core::Error {
+    crate::pdf_err(error.to_string()).into()
 }
 
 fn sources(files: &[Vec<u8>]) -> Vec<SliceSource<&[u8]>> {
