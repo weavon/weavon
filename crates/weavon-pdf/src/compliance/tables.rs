@@ -1,7 +1,7 @@
 use super::structure::{incomplete, walk_struct_tree};
 use super::*;
 
-const MAX_STEPS: usize = 20_000_000;
+pub(super) const MAX_STEPS: usize = 20_000_000;
 
 /// Checks that the rows of each table span the same number of columns, and
 /// that no cell spans rows after the last one.
@@ -146,7 +146,7 @@ fn place(cells: &[(u64, u64)], above: Vec<Span>) -> Option<(u64, Vec<Span>)> {
 }
 
 /// The child elements of `parent` with their roles.
-fn children(
+pub(super) fn children(
     doc: &mut Document<'_>,
     root: &Dict,
     parent: &Dict,

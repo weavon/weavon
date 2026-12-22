@@ -208,7 +208,7 @@ impl<'d> Layout<'d, '_> {
         hstyle.color = HEADING;
         let mut hpieces = Vec::new();
         self.words(&mut hpieces, heading, &hstyle)?;
-        self.tagged("P", |layout| {
+        self.tagged("Caption", |layout| {
             layout.paragraph(
                 &hpieces,
                 x,

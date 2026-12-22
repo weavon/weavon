@@ -1,3 +1,4 @@
+use super::tables::{MAX_STEPS, children};
 use super::*;
 
 pub(super) fn check_struct_tree_root(doc: &mut Document<'_>, catalog: &Dict) -> (bool, String) {
@@ -157,6 +158,40 @@ pub(super) fn check_heading_hierarchy(doc: &mut Document<'_>, catalog: &Dict) ->
             ),
         )
     }
+}
+
+/// Checks that a table of contents has only entries, lists of entries and a
+/// caption.
+pub(super) fn check_contents_lists(doc: &mut Document<'_>, catalog: &Dict) -> (bool, String) {
+    const AUDIT: &str = "table of contents";
+    let mut budget = MAX_STEPS;
+    let mut issues: Vec<String> = Vec::new();
+    let walk = walk_struct_tree(doc, catalog, AUDIT, |doc, root, tag, contents| {
+        if tag != "TOC" {
+            return;
+        }
+        for (tag, _) in children(doc, root, contents, &mut budget) {
+            if !weavon_ast::is_name!(tag.as_str(), "TOC" | "TOCI" | "Caption") {
+                list(&mut issues, tag);
+            }
+        }
+    });
+    if let Err(message) = walk {
+        return (false, message);
+    }
+    if budget == 0 {
+        return (false, incomplete(doc, AUDIT));
+    }
+    if issues.is_empty() {
+        let message = "Each /TOC element has only /TOC, /TOCI and /Caption elements.";
+        return (true, message.to_owned());
+    }
+    let message = weavon_ast::join_text!(
+        "A /TOC element has other elements (ISO 14289-1, 7.2): ",
+        shown(&issues, ", "),
+        "."
+    );
+    (false, message)
 }
 
 pub(super) fn skip_inline_image_data(lexer: &mut Lexer<'_>) {
