@@ -1,0 +1,246 @@
+use weavon_archive::zip::ArchiveWriter;
+use weavon_plugin_sdk::{Failure, Input, Output, run_on_bytes};
+
+use super::fixtures::{BAG, BAG_TAR};
+use super::{convert, fact, findings};
+use crate::bagit::{BagBuilder, Check, Payload, Report, Summary, verify};
+use crate::digest::{Algorithm, Budget, Digest};
+
+fn builder(payload: Vec<Payload<'static>>) -> BagBuilder<'static> {
+    BagBuilder {
+        name: "bag",
+        info: vec![("Contact-Name", "Zoë Müller")],
+        algorithms: Algorithm::ALL.to_vec(),
+        payload,
+    }
+}
+
+fn note() -> Payload<'static> {
+    Payload {
+        path: "a/note 100%.txt",
+        bytes: b"note",
+    }
+}
+
+/// Writes a bag of one file, and changes the files with `change` first.
+fn changed_bag(change: impl FnOnce(&mut std::collections::BTreeMap<String, Vec<u8>>)) -> Vec<u8> {
+    let mut bag = builder(vec![note()]);
+    bag.algorithms = vec![Algorithm::Sha256];
+    let mut files = bag.files().expect("the bag builds");
+    files.remove("tagmanifest-sha256.txt");
+    change(&mut files);
+    let mut archive = ArchiveWriter::new();
+    for (path, bytes) in files {
+        let path = format!("bag/{path}");
+        archive
+            .write_deflated(&path, &bytes)
+            .expect("the file fits");
+    }
+    archive.finish().expect("the archive ends")
+}
+
+fn changed(change: impl FnOnce(&mut std::collections::BTreeMap<String, Vec<u8>>)) -> String {
+    convert(&changed_bag(change))
+}
+
+#[test]
+fn damaged_archive_entry_is_not_a_digest_mismatch() {
+    let mut crc = flate2::Crc::new();
+    crc.update(b"note");
+    let crc = crc.sum().to_le_bytes();
+    let mut bag = changed_bag(|_| {});
+    let places: Vec<usize> = (0..bag.len() - 4)
+        .filter(|&at| bag[at..at + 4] == crc)
+        .collect();
+    assert!(!places.is_empty());
+    for at in places {
+        bag[at] ^= 1;
+    }
+    let found = findings(&convert(&bag));
+    assert_eq!(
+        found,
+        "Error | data/a/note 100%.txt | The plugin cannot read the file from the archive."
+    );
+}
+
+fn verified(file: &'static [u8], budget: fn() -> Budget) -> Report {
+    use std::cell::RefCell;
+    thread_local!(static REPORT: RefCell<Option<Report>> = const { RefCell::new(None) });
+    thread_local!(static BUDGET: RefCell<Option<Budget>> = const { RefCell::new(None) });
+    fn run(input: &Input, _: &mut Output) -> Result<(), Failure> {
+        let mut budget = BUDGET.take().ok_or(Failure::Input)?;
+        REPORT.set(Some(verify(input, &mut budget)?));
+        Ok(())
+    }
+    BUDGET.set(Some(budget()));
+    assert_eq!(run_on_bytes(run, file).status, 0);
+    REPORT.take().expect("the bag has a report")
+}
+
+#[test]
+fn bag_of_the_reference_program_is_valid_in_each_archive() {
+    let outline = convert(BAG);
+    let start = "meta title: Matter 12\npara: The bag is valid. Each digest matches.\n";
+    assert!(outline.starts_with(start), "{outline}");
+    let files = "\
+td: `data/notes/café 100%.txt` | 8 | SHA-512 matches, SHA-256 matches
+td: `data/report.txt` | 480 | SHA-512 matches, SHA-256 matches
+";
+    assert!(outline.contains(files), "{outline}");
+    assert_eq!(fact(&outline, "Payload"), Some("2 files, 488 bytes"));
+    assert_eq!(convert(BAG_TAR), outline);
+}
+
+#[test]
+fn built_bag_is_valid_with_each_algorithm() {
+    let empty = Payload {
+        path: "empty.bin",
+        bytes: b"",
+    };
+    let bag = builder(vec![note(), empty]);
+    let file = bag.zip().expect("the bag builds");
+    assert_eq!(bag.zip().expect("the bag builds"), file);
+    let outline = convert(&file);
+    assert!(outline.contains("The bag is valid."), "{outline}");
+    assert_eq!(fact(&outline, "Payload-Oxum"), Some("4.2"));
+    let checks = "td: `data/a/note 100%.txt` | 4 | SHA-512 matches, SHA-384 matches, SHA-256 matches, SHA-1 matches, MD5 matches\n";
+    assert!(outline.contains(checks), "{outline}");
+}
+
+#[test]
+fn builder_refuses_a_bag_that_is_not_portable() {
+    let with_path = |path| builder(vec![Payload { path, bytes: b"" }]).files();
+    for path in ["../a", "a//b", "/a", "a\\b", "c:a", ""] {
+        assert_eq!(with_path(path), Err(Failure::Malformed), "{path}");
+    }
+    assert_eq!(
+        builder(vec![note(), note()]).files(),
+        Err(Failure::Malformed)
+    );
+    let mut bag = builder(vec![note()]);
+    bag.info.push(("Note", "a\nb"));
+    assert_eq!(bag.files(), Err(Failure::Malformed));
+}
+
+#[test]
+fn each_change_of_a_bag_has_a_finding() {
+    const NOTE: &str = "data/a/note 100%.txt";
+    let cases: [(&str, String); 7] = [
+        (
+            "Error | data/a/note 100%.txt | The SHA-256 digest does not match the file.",
+            changed(|files| drop(files.insert(NOTE.into(), b"nota".to_vec()))),
+        ),
+        (
+            "Error | data/a/note 100%.txt | The bag does not have the file.\n\
+             Error | Payload-Oxum | The value is 4.1, and the payload has 0.0.",
+            changed(|files| drop(files.remove(NOTE))),
+        ),
+        (
+            "Error | data/b.txt | The SHA-256 manifest does not name the file.\n\
+             Error | Payload-Oxum | The value is 4.1, and the payload has 5.2.",
+            changed(|files| drop(files.insert("data/b.txt".into(), b"b".to_vec()))),
+        ),
+        (
+            "Error | manifest | The bag has no payload manifest.",
+            changed(|files| drop(files.remove("manifest-sha256.txt"))),
+        ),
+        (
+            "Not checked | manifest-blake3.txt | The plugin does not know the algorithm blake3.",
+            changed(|files| drop(files.insert("manifest-blake3.txt".into(), Vec::new()))),
+        ),
+        (
+            "Error | bagit.txt | The file has no Tag-File-Character-Encoding.",
+            changed(|files| drop(files.insert("bagit.txt".into(), b"BagIt-Version: 1.0".to_vec()))),
+        ),
+        (
+            "Error | data/../x | The path goes out of the bag.\n\
+             Error | data/../x | The bag does not have the file.",
+            changed(|files| {
+                let line = format!("{}  data/../x\n", Algorithm::Sha256.digest(b""));
+                let manifest = files.get_mut("manifest-sha256.txt");
+                manifest.expect("the manifest").extend(line.into_bytes());
+            }),
+        ),
+    ];
+    for (expected, outline) in cases {
+        assert_eq!(findings(&outline), expected);
+    }
+}
+
+#[test]
+fn file_to_fetch_is_not_an_error() {
+    let outline = changed(|files| {
+        files.remove("data/a/note 100%.txt");
+        files.remove("bag-info.txt");
+        let line = "https://example.org/note 4 data/a/note 100\u{25}25.txt\n";
+        files.insert("fetch.txt".into(), line.as_bytes().to_vec());
+    });
+    assert!(
+        outline.contains("the plugin did not check each digest"),
+        "{outline}"
+    );
+    let row = "td: `data/a/note 100%.txt` | 4 | `https://example.org/note`";
+    assert!(outline.ends_with(row), "{outline}");
+}
+
+#[test]
+fn budget_leaves_a_digest_unchecked_and_does_not_hide_it() {
+    let full = verified(BAG, Budget::unlimited);
+    assert_eq!(full.summary(), Summary::Valid);
+    let empty = || {
+        let mut budget = Budget::plugin();
+        while budget.take(Algorithm::Md5, 0) {}
+        budget
+    };
+    let report = verified(BAG, empty);
+    assert_eq!(report.summary(), Summary::NotFullyChecked);
+    let checks = [
+        (Algorithm::Sha512, Check::NotChecked),
+        (Algorithm::Sha256, Check::NotChecked),
+    ];
+    assert_eq!(report.payload[0].checks, checks);
+}
+
+#[test]
+fn single_manifest_gives_its_digests() {
+    let digest = Algorithm::Sha256.digest(b"abc");
+    let text = format!("{digest}  data/a%0Ab.txt\n{digest} *data/50%25.txt\r\n");
+    let outline = convert(text.as_bytes());
+    let rows = format!("td: `data/a\nb.txt` | `{digest}`\ntd: `data/50%.txt` | `{digest}`");
+    assert!(outline.ends_with(&rows), "{outline}");
+    assert_eq!(fact(&outline, "Algorithm"), Some("SHA-256"));
+}
+
+#[test]
+fn digests_match_the_published_examples() {
+    // RFC 1321, appendix A.5, and the FIPS 180-4 examples of NIST.
+    let cases = [
+        (Algorithm::Md5, "900150983cd24fb0d6963f7d28e17f72"),
+        (Algorithm::Sha1, "a9993e364706816aba3e25717850c26c9cd0d89d"),
+        (
+            Algorithm::Sha256,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        ),
+    ];
+    for (algorithm, expected) in cases {
+        assert_eq!(algorithm.digest(b"abc").to_string(), expected);
+        assert_eq!(
+            Digest::from_hex(&expected.to_uppercase()),
+            Some(algorithm.digest(b"abc"))
+        );
+    }
+    let long = b"12345678901234567890123456789012345678901234567890123456789012345678901234567890";
+    let digest = Algorithm::Md5.digest(long).to_string();
+    assert_eq!(digest, "57edf4a22be3c955ac49da2e2107b67a");
+}
+
+#[test]
+fn compressed_archive_above_the_cap_is_a_limit() {
+    use std::io::Write as _;
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    let zeros = vec![0; (4 << 20) + 1];
+    encoder.write_all(&zeros).expect("the data fits");
+    let file = encoder.finish().expect("the data ends");
+    let run = run_on_bytes(crate::run, &file);
+    assert_eq!(run.status, Failure::Limit.status());
+}

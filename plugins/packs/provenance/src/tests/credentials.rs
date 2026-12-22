@@ -1,0 +1,271 @@
+use weavon_plugin_sdk::Failure;
+
+use super::fixtures::{
+    JPEG, LABEL, PNG, builder, jpeg, pdf, png, sidecar, signed_jpeg, signer, with_store,
+};
+use super::{convert, fact, findings};
+use crate::c2pa::cbor::{self, Value};
+use crate::c2pa::{Exclusion, Signer};
+use crate::digest::{Algorithm, Digest};
+
+const NOT_VERIFIED: &str =
+    "The plugin shows the signature and does not verify its value or the trust in the signer.";
+
+fn signature_only() -> String {
+    format!("Not checked | {LABEL} | {NOT_VERIFIED}")
+}
+
+fn replace(file: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
+    let at = file.windows(from.len()).position(|part| part == from);
+    let at = at.expect("the file has the bytes");
+    [&file[..at], to, &file[at + from.len()..]].concat()
+}
+
+#[test]
+fn store_gives_its_claim_signer_and_actions() {
+    let outline = convert(&sidecar());
+    for (name, value) in [
+        ("Container", "JUMBF"),
+        ("Title", "Harbour photo"),
+        ("Claim generator", "Weavon 1.0"),
+        ("Signature algorithm", "ES256"),
+        ("Signer", "Test Signer"),
+        ("Organization", "Weavon Tests"),
+        ("Issuer", "Weavon Test Root"),
+        (
+            "Certificate validity",
+            "2026-12-22 09:17:33 UTC to 2046-12-17 09:17:33 UTC",
+        ),
+        ("Time stamp", "None"),
+    ] {
+        assert_eq!(fact(&outline, name), Some(value), "{name}");
+    }
+    let actions = "\
+td: `c2pa.created` | 2026-12-22T08:30:00Z | Weavon 1.0 | digitalCreation
+td: `c2pa.converted` |  | Weavon 1.0 |
+";
+    assert!(outline.contains(actions), "{outline}");
+    let no_file = "Not checked | c2pa.hash.data | The manifest store is not in a file, so there is no file to check.";
+    assert_eq!(
+        findings(&outline),
+        format!("{}\n{no_file}", signature_only())
+    );
+}
+
+#[test]
+fn store_in_each_file_type_matches_its_file() {
+    let files = [
+        ("JPEG", signed_jpeg()),
+        ("JPEG", with_store(&signer(), |store| jpeg(store, 300))),
+        ("PNG", with_store(&signer(), png)),
+        ("PDF", with_store(&signer(), pdf)),
+    ];
+    for (name, file) in files {
+        let outline = convert(&file);
+        assert_eq!(fact(&outline, "Container"), Some(name));
+        assert_eq!(findings(&outline), signature_only(), "{name}");
+        assert!(
+            outline.contains("para: 1 check not done, 3 checks passed.\n"),
+            "{outline}"
+        );
+    }
+}
+
+#[test]
+fn change_of_the_file_or_of_an_assertion_is_an_error() {
+    let mut file = with_store(&signer(), png);
+    let last = file.len() - 1;
+    file[last] ^= 1;
+    let outline = convert(&file);
+    assert!(
+        outline.contains("para: The Content Credentials have an error."),
+        "{outline}"
+    );
+    let found = findings(&outline);
+    assert!(
+        found.starts_with("Error | c2pa.hash.data | The digest does not match the file."),
+        "{found}"
+    );
+
+    let changed = replace(&sidecar(), b"c2pa.converted", b"c2pa.published");
+    let found = findings(&convert(&changed));
+    let expected = "Error | c2pa.actions.v2 | The digest does not match the assertion.\n";
+    assert!(found.starts_with(expected), "{found}");
+}
+
+#[test]
+fn claim_and_assertions_must_name_each_other() {
+    let store = sidecar();
+    let label = b"c2pa.assertions/c2pa.hash.data";
+    let changed = replace(&store, label, b"c2pa.assertions/c2pa.hash.datb");
+    let found = findings(&convert(&changed));
+    assert!(
+        found.contains("Error | c2pa.hash.datb | The manifest does not have the assertion."),
+        "{found}"
+    );
+    assert!(
+        found.contains("Error | c2pa.hash.data | The claim does not name the assertion."),
+        "{found}"
+    );
+}
+
+#[test]
+fn digest_that_does_not_cover_the_file_has_a_warning() {
+    let long = [&[0u8; 9_000][..], b"end"].concat();
+    let file = with_store(&signer(), |store| {
+        let (mut file, mut range) = png(store);
+        let at = (range.start + range.len) as usize;
+        file.splice(at..at, long.iter().copied());
+        range.len += long.len() as u64;
+        (file, range)
+    });
+    let found = findings(&convert(&file));
+    assert!(
+        found.starts_with("Warning | c2pa.hash.data | The digest does not cover 9015 bytes that are not the manifest store."),
+        "{found}"
+    );
+}
+
+#[test]
+fn manifest_must_have_a_digest_of_the_file() {
+    let changed = replace(&sidecar(), b"\x03c2pa.hash.data", b"\x03c2pa.hash_data");
+    let changed = replace(
+        &changed,
+        b"c2pa.assertions/c2pa.hash.data",
+        b"c2pa.assertions/c2pa.hash_data",
+    );
+    let found = findings(&convert(&changed));
+    let expected = format!("Error | {LABEL} | The manifest has no digest of the file.");
+    assert!(found.contains(&expected), "{found}");
+}
+
+#[test]
+fn file_with_no_store_is_not_an_error() {
+    for (name, file) in [("JPEG", JPEG), ("PNG", PNG), ("PDF", b"%PDF-1.7\n")] {
+        let text = format!("para: The plugin found no Content Credentials in this {name} file.");
+        assert!(convert(file).ends_with(&text));
+    }
+}
+
+#[test]
+fn signer_gets_the_bytes_of_rfc_9052() {
+    let seen = std::cell::RefCell::new(Vec::new());
+    let algorithm = signer().algorithm;
+    let sign = |bytes: &[u8]| {
+        seen.replace(bytes.to_vec());
+        Ok(vec![1; 64])
+    };
+    let signer = Signer {
+        algorithm,
+        certificates: signer().certificates,
+        sign: &sign,
+    };
+    let store = builder(JPEG, Vec::new())
+        .build(&signer)
+        .expect("the store builds");
+    let signed = cbor::parse(&seen.borrow()).expect("the bytes are CBOR");
+    let [
+        Value::Text(context),
+        Value::Bytes(protected),
+        Value::Bytes(external),
+        Value::Bytes(claim),
+    ] = signed.items()
+    else {
+        panic!("the bytes are not a Sig_structure: {signed:?}");
+    };
+    assert_eq!(
+        (context.as_str(), external.as_slice()),
+        ("Signature1", &[][..])
+    );
+    for part in [protected, claim] {
+        assert!(store.windows(part.len()).any(|bytes| bytes == part));
+    }
+}
+
+#[test]
+fn builder_refuses_a_manifest_that_is_not_valid() {
+    let correct = builder(JPEG, Vec::new());
+    let mut cases = vec![correct.clone(); 7];
+    cases[0].label = "my photo";
+    cases[5].label = "urn:uuid:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20";
+    cases[6].actions[0].source_type = "";
+    cases[1].actions.remove(0);
+    cases[2].actions.clear();
+    cases[3].data_hash.algorithm = Algorithm::Sha1;
+    cases[4].data_hash.digest = Digest(vec![0; 31]);
+    for case in cases {
+        assert_eq!(case.build(&signer()), Err(Failure::Malformed), "{case:?}");
+    }
+    let mut anonymous = signer();
+    anonymous.certificates.clear();
+    assert_eq!(correct.build(&anonymous), Err(Failure::Malformed));
+}
+
+#[test]
+fn cbor_reads_the_examples_of_rfc_8949() {
+    let cases: [(&[u8], Value); 9] = [
+        (
+            &[0x1B, 0, 0, 0, 0xE8, 0xD4, 0xA5, 0x10, 0],
+            Value::Int(1_000_000_000_000),
+        ),
+        (
+            &[0x3B, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF],
+            Value::Int(-(1 << 64)),
+        ),
+        (&[0xF9, 0x3C, 0], Value::Float(1.0)),
+        (&[0xF9, 0, 1], Value::Float(5.960_464_477_539_063e-8)),
+        (&[0xFA, 0x47, 0xC3, 0x50, 0], Value::Float(100_000.0)),
+        (
+            &[0x5F, 0x42, 1, 2, 0x43, 3, 4, 5, 0xFF],
+            Value::Bytes(vec![1, 2, 3, 4, 5]),
+        ),
+        (
+            &[0x9F, 1, 0x82, 2, 3, 0xFF],
+            Value::Array(vec![
+                Value::Int(1),
+                Value::Array(vec![Value::Int(2), Value::Int(3)]),
+            ]),
+        ),
+        (
+            &[0xBF, 0x61, 0x61, 1, 0xFF],
+            Value::map([("a", Value::Int(1))]),
+        ),
+        (&[0xC1, 0xF5], Value::Tag(1, Box::new(Value::Bool(true)))),
+    ];
+    for (bytes, expected) in cases {
+        assert_eq!(cbor::parse(bytes).as_ref(), Ok(&expected), "{bytes:02X?}");
+        assert_eq!(cbor::parse(&expected.to_bytes()), Ok(expected));
+    }
+}
+
+#[test]
+fn other_boxes_give_their_tree() {
+    let store = sidecar();
+    // The assertion store is a superbox in the manifest.
+    let at = store
+        .windows(4)
+        .position(|name| name == b"c2as")
+        .expect("the assertion store")
+        - 16;
+    let len = u32::from_be_bytes(store[at..at + 4].try_into().expect("4 bytes")) as usize;
+    let outline = convert(&store[at..at + len]);
+    let start =
+        "meta title: JUMBF boxes\n- plain: `c2pa.assertions`\n- - plain: `c2pa.actions.v2`, cbor ";
+    assert!(outline.starts_with(start), "{outline}");
+}
+
+#[test]
+fn exclusion_after_the_end_of_the_file_does_not_match() {
+    let store = |start| {
+        let mut builder = builder(PNG, Vec::new());
+        builder.data_hash.exclusions = vec![Exclusion { start, len: 5 }];
+        builder.build(&signer()).expect("the store builds")
+    };
+    for start in [0, u64::MAX] {
+        let found = findings(&convert(&png(&store(start)).0));
+        assert!(
+            found.starts_with("Error | c2pa.hash.data | The digest does not match the file."),
+            "{found}"
+        );
+    }
+}

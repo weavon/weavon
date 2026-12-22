@@ -1,0 +1,103 @@
+//! The result of a check of a file.
+
+/// The result level of a [`Finding`]. The order is from the least to the most
+/// serious.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Level {
+    /// The check passes.
+    Passed,
+    /// The plugin did not do the check, and the text gives the reason.
+    NotChecked,
+    /// The file is usable, but a person must look at the item.
+    Warning,
+    /// The file breaks a rule of its format, or a digest does not match.
+    Error,
+}
+
+impl Level {
+    /// The word for the level in the output.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Level::Passed => "Passed",
+            Level::NotChecked => "Not checked",
+            Level::Warning => "Warning",
+            Level::Error => "Error",
+        }
+    }
+}
+
+/// One result of a check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Finding {
+    /// How serious the result is.
+    pub level: Level,
+    /// The document, file, or element that the check reads.
+    pub item: String,
+    /// The result in one sentence.
+    pub text: String,
+}
+
+/// The results of the checks of one file, in the order of the checks.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Findings {
+    list: Vec<Finding>,
+    counts: [usize; 4],
+}
+
+/// The largest number of findings that [`Findings`] keeps. A later finding
+/// changes only the counts.
+pub const MAX_FINDINGS: usize = 500;
+
+impl Findings {
+    /// Adds a finding. The list does not keep a finding with
+    /// [`Level::Passed`].
+    pub fn add(&mut self, level: Level, item: impl Into<String>, text: impl Into<String>) {
+        self.counts[level as usize] += 1;
+        if level != Level::Passed && self.list.len() < MAX_FINDINGS {
+            self.list.push(Finding {
+                level,
+                item: item.into(),
+                text: text.into(),
+            });
+        }
+    }
+
+    /// Adds a finding with [`Level::Error`].
+    pub fn error(&mut self, item: impl Into<String>, text: impl Into<String>) {
+        self.add(Level::Error, item, text);
+    }
+
+    /// Adds a finding with [`Level::Warning`].
+    pub fn warning(&mut self, item: impl Into<String>, text: impl Into<String>) {
+        self.add(Level::Warning, item, text);
+    }
+
+    /// The findings that the list keeps.
+    pub fn list(&self) -> &[Finding] {
+        &self.list
+    }
+
+    /// The number of findings with the level `level`.
+    pub fn count(&self, level: Level) -> usize {
+        self.counts[level as usize]
+    }
+
+    /// The number of findings above [`MAX_FINDINGS`], which the list does not
+    /// keep.
+    pub fn dropped(&self) -> usize {
+        let all = self.counts.iter().sum::<usize>();
+        all - self.count(Level::Passed) - self.list.len()
+    }
+
+    /// The most serious level, or `None` when no check ran.
+    pub fn worst(&self) -> Option<Level> {
+        [
+            Level::Error,
+            Level::Warning,
+            Level::NotChecked,
+            Level::Passed,
+        ]
+        .into_iter()
+        .find(|level| self.count(*level) > 0)
+    }
+}

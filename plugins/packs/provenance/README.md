@@ -1,0 +1,173 @@
+# The provenance plugin
+
+The `provenance` plugin reads files that show where documents come from, and files that show if documents changed. It checks each file, and the output has the results. It writes Pandoc JSON through the plugin interface `weavon-plugin-1`. The module is `provenance.wasm`, and a signed pack (ADR 0013) holds it with `plugin.json`. The `weavon` program does not contain the plugin.
+
+## Build and test
+
+Run these commands from the repository root.
+
+```sh
+cargo build --manifest-path plugins/packs/Cargo.toml --target wasm32-unknown-unknown --release -p weavon-plugin-provenance
+cargo test --manifest-path plugins/packs/Cargo.toml -p weavon-plugin-provenance
+```
+
+The module is `plugins/packs/target/wasm32-unknown-unknown/release/provenance.wasm`. The tests in `tests/wasm.rs` build the release module and run it in `weavon_wasm_filter` with `PluginLimits::restricted()`. The tests in `src/tests/` run the plugin on the host. `tests/fixtures/make_bag.py` writes the test bags with `bagit.py`, the reference program of BagIt.
+
+The fuzz target `provenance_read` runs with `scripts/fuzz.sh plugins/packs/provenance provenance_read`. This command writes its seeds.
+
+```sh
+cargo run --manifest-path plugins/packs/provenance/fuzz/Cargo.toml --bin make_seeds
+```
+
+## Formats
+
+The interface gives no format name to the module, so the module finds the format from the content of the file.
+
+| Format | Extensions | Recognised by |
+| --- | --- | --- |
+| `concordance` | `dat` | a first line with field names between `þ` or `^` characters |
+| `opticon` | `opt` | a first line with a page image: a key, a volume, a file, and up to four more values |
+| `edrm` | none | the root element `Root` or `EDRM` with a batch |
+| `bagit` | none | a ZIP archive or a tar archive with `bagit.txt`, or the text of one manifest |
+| `premis` | `premis` | the root element `premis` |
+| `mets` | `mets` | the root element `mets` |
+| `c2pa` | `c2pa`, `jumbf` | JUMBF boxes, or a JPEG, PNG, PDF, RIFF, TIFF, MP4, HEIC, or AVIF file |
+| `audit-trail` | `ndjson` | JSON or NDJSON with events or with entries of a privilege log |
+
+Extensions such as `xml`, `zip`, `json`, and `jpg` belong to other formats of `weavon`. Select the format of such a file by name.
+
+```sh
+weavon -f edrm loadfile.xml -o loadfile.html
+weavon -f bagit transfer.zip -o transfer.docx
+weavon -f c2pa photo.jpg -o photo.md
+```
+
+## Findings
+
+The section `Findings` starts with the number of errors, warnings, checks that the plugin did not do, and checks that passed. A table then gives each result that is not a passed check.
+
+| Result | Meaning |
+| --- | --- |
+| Error | The file breaks a rule of its format, or a digest does not match. |
+| Warning | The file is usable, but a person must look at the item. |
+| Not checked | The plugin did not do the check, and the text gives the reason. |
+
+A file with an error still gives a document. The table has a cap (`MAX_FINDINGS` in `src/finding.rs`), and a sentence below it gives the number of results that it does not show.
+
+## Load files
+
+A production is a set of documents that one party of a legal case gives to the other party. A Bates number, such as `ABC0000123`, identifies each page. A load file has the list of the documents.
+
+- A Concordance file gives a table of the documents, and the totals for each custodian and for each privilege claim. A file with more than 8 used fields gives a list of the fields for each document. The plugin finds the delimiters from the first line, and reads UTF-8, UTF-16, and Windows-1252.
+- An Opticon file gives a table of the documents and a table of the page images with the document, folder, and box breaks.
+- An EDRM XML file gives each document with its tags, custodians, locations, files, and digests, and gives the folders and a privilege log.
+
+The checks find Bates numbers that a file does not have or has two times, wrong families, wrong page counts, digests that are not valid, and names of documents that do not exist. The names of the Concordance fields are not a part of the format. The plugin knows the names that review programs write, which `src/discovery/concordance.rs` lists.
+
+## BagIt
+
+The plugin reads bags of RFC 8493 and of the earlier versions, in a ZIP archive, a tar archive, or a tar archive with gzip compression. It compares the MD5, SHA-1, SHA-256, SHA-384, and SHA-512 digests of the payload files and of the tag files with the bytes of the files. It also checks `Payload-Oxum`, and files that no manifest names.
+
+The fuel of one run is not sufficient for the digests of a large bag. The plugin then checks the strongest algorithm first, gives the result `not checked` for the other digests, and does not call the bag valid. A Rust program can call `provenance::bagit::verify` with `Budget::unlimited()`.
+
+## PREMIS and METS
+
+PREMIS gives tables of the objects, events, and agents. METS gives its agents, its Dublin Core description, its files with their checksums, its structural map, and the PREMIS metadata in it. The checks find links to items that do not exist, digests that are not valid, and events that did not succeed. A digest with an algorithm that the plugin does not know gets the result `not checked`.
+
+## C2PA
+
+C2PA Content Credentials are statements about the origin of a file, with a signature. The plugin gives each manifest with its claim generator, actions, ingredients, assertions, signature algorithm, certificate names, and time stamp. It checks the digest of each assertion, of each ingredient manifest, and of the file (`c2pa.hash.data`).
+
+The plugin does not verify the value of the signature, and does not decide if the signer is trusted. The output says so in each document.
+
+## Audit trails and privilege logs
+
+This format is a format of Weavon. A file is one JSON object with the lists `events` and `privilege_log`, or NDJSON, which has one JSON object on each line.
+
+```json
+{"time":"2026-12-22T08:30:00Z","actor":"weavon","action":"redact","object":"memo.docx","before":"v1","after":"v2"}
+{"control_number":"ABC0000004","date":"2026-03-02","author":"A. Byron","basis":"Attorney-client","description":"Email that asks for legal advice","prev":"5f0c…"}
+```
+
+| Object | Keys |
+| --- | --- |
+| An event has the key `action`. | `time`, `actor`, `action`, `object`, `detail`, `before`, `after` |
+| An entry of a privilege log has the key `basis`. | `control_number`, `date`, `type`, `author`, `recipients`, `basis`, `treatment`, `description` |
+
+In NDJSON, `prev` is the SHA-256 digest of the line before, without its line end. The digests make a chain, so a change of a line, or a line that a person removed, gives an error. The chain does not show a line that a person removed from the end. The plugin also checks the order of the times, and compares `before` with the last `after` of the same object.
+
+## Builders
+
+The interface has only readers, so `weavon` cannot call these functions. They are ready for a writer interface and for other Rust programs.
+
+| Function | Output |
+| --- | --- |
+| `discovery::production::Production::build` | the Bates numbers of the pages, a Concordance file, and an Opticon file |
+| `discovery::edrm::Package::to_xml` | an EDRM XML file |
+| `bagit::BagBuilder::zip` | a bag of BagIt 1.0 in a ZIP archive |
+| `preservation::premis::Premis::to_xml`, `preservation::mets::Mets::to_xml` | PREMIS 3.0 and METS files |
+| `c2pa::ManifestBuilder::build` | a manifest store. The caller gives the certificates and a function that signs. |
+| `audit::to_ndjson` | an audit trail with a chain |
+| `spacing::Fingerprint::steps` | small changes of the word spaces that identify the recipient of a copy |
+
+The same input gives the same bytes, because the functions use no clock and no random numbers.
+
+`spacing::trace` finds the recipient of a copy from its measured word spaces. In each pair of spaces, one becomes wider and the other one becomes narrower, so the line keeps its width. The text does not change, and the fingerprint adds no character.
+
+## Statuses
+
+The status of `weavon_plugin_run` is 0 for success, or the status of the `Failure`.
+
+| `Failure` | Status | Meaning |
+| --- | --- | --- |
+| `UnknownFormat` | 1 | The input is in no format of the plugin. |
+| `Malformed` | 2 | The input breaks a rule of its format, and the plugin cannot read it. |
+| `Limit` | 3 | The input passes a cap of the plugin. |
+| `Input` | 4 | The host refused a read. |
+| `Output` | 5 | The host refused a write. |
+| `Encrypted` | 6 | An entry of the ZIP archive is encrypted. |
+
+## Caps
+
+An input that passes a cap ends with the failure `Limit`.
+
+| Cap | Constant |
+| --- | --- |
+| Rows of all tables, and documents, images, events, and lines of a manifest | `MAX_ROWS` in `src/lib.rs` |
+| Size of a text file | `MAX_TEXT_BYTES` in `src/lib.rs` |
+| Size and depth of an XML file | `MAX_XML_BYTES` and `MAX_DEPTH` in `weavon-plugin-kit/src/xml.rs` |
+| Fields of a Concordance file | `MAX_FIELDS` in `src/discovery/concordance.rs` |
+| Files of a bag, and size of a manifest and of a compressed tar archive | the constants in `src/bagit/source.rs` |
+| Size of a manifest store | `MAX_STORE_BYTES` in `src/c2pa/container.rs` |
+| Number and depth of JUMBF boxes | `MAX_BOXES` and `MAX_DEPTH` in `src/c2pa/jumbf.rs` |
+| Number and depth of CBOR values | `MAX_VALUES` and `MAX_DEPTH` in `src/c2pa/cbor.rs` |
+| JSON values of an audit trail | `MAX_VALUES` in `src/audit/mod.rs` |
+
+## Fuel
+
+The host stops a plugin that uses more fuel than its limit, and the result is `PluginError::OutOfFuel`. The fuel sets the largest file before the other caps.
+
+| Content | Fuel | Restricted limit, 25 million | Default limit, 50 million |
+| --- | --- | --- | --- |
+| Concordance document with 8 fields | approximately 42,000 | 550 | 1,100 |
+| Concordance document with 20 fields | approximately 140,000 | 170 | 340 |
+| Opticon page image | approximately 18,000 | 1,400 | 2,800 |
+| EDRM document with 3 tags and 2 files | approximately 300,000 | 80 | 160 |
+| PREMIS event | approximately 210,000 | 110 | 230 |
+| METS file with a page | approximately 92,000 | 270 | 540 |
+| Audit trail event | approximately 35,000 | 650 | 1,350 |
+| File of a bag with one manifest, without the digest | approximately 45,000 | 500 | 1,050 |
+| One byte of a SHA-512 or SHA-384 digest | approximately 100 | 150,000 | the same |
+| One byte of a SHA-256 digest | approximately 140 | 105,000 | the same |
+
+The plugin cannot read the fuel limit of the host. So the digests have a fixed budget (`Budget::plugin` in `src/digest.rs`), which fits the restricted limit.
+
+The release profile builds this module for speed (`opt-level = 3`).
+
+## Not read
+
+- The text files and the images that a load file names.
+- C2PA manifests with compression, and a manifest store in a compressed PDF stream.
+- File digests of the types `c2pa.hash.bmff`, `c2pa.hash.boxes`, and `c2pa.hash.collection.data`.
+- METS parts in other files (`mdRef`), and descriptions that are not Dublin Core.
+- Bags with SHA-3 or BLAKE digests. The output names each manifest that the plugin does not check.

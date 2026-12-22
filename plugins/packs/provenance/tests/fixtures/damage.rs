@@ -1,0 +1,302 @@
+use provenance::digest::Algorithm;
+use weavon_archive::zip::ArchiveWriter;
+use weavon_plugin_sdk::Failure;
+
+use super::{BAG_TAR, DAT, METS, complete_files, jpeg, sidecar};
+
+const SUCCESS: i32 = 0;
+const UNKNOWN: i32 = Failure::UnknownFormat.status();
+const MALFORMED: i32 = Failure::Malformed.status();
+const LIMIT: i32 = Failure::Limit.status();
+
+pub(crate) type Case = (&'static str, Vec<u8>, i32);
+
+fn zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut archive = ArchiveWriter::new();
+    for (name, bytes) in entries {
+        archive.write_deflated(name, bytes).expect("the entry fits");
+    }
+    archive.finish().expect("the archive ends")
+}
+
+fn superbox(kind: &[u8; 4], label: &str, content: &[u8]) -> Vec<u8> {
+    let sized = |name: &[u8; 4], bytes: &[u8]| {
+        let len = bytes.len() as u32 + 8;
+        [&len.to_be_bytes()[..], name, bytes].concat()
+    };
+    let suffix = [
+        0x00, 0x11, 0x00, 0x10, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71,
+    ];
+    let description = [&kind[..], &suffix, &[3], label.as_bytes(), &[0]].concat();
+    sized(
+        b"jumb",
+        &[sized(b"jumd", &description), content.to_vec()].concat(),
+    )
+}
+
+fn claim(content: &[u8]) -> Vec<u8> {
+    let len = content.len() as u32 + 8;
+    let data = [&len.to_be_bytes()[..], b"cbor", content].concat();
+    let manifest = superbox(b"c2ma", "urn:x", &superbox(b"c2cl", "c2pa.claim", &data));
+    superbox(b"c2pa", "c2pa", &manifest)
+}
+
+pub(crate) fn cases() -> Vec<Case> {
+    [text_cases(), bag_cases(), credential_cases()].concat()
+}
+
+fn text_cases() -> Vec<Case> {
+    let text = |text: &str| text.as_bytes().to_vec();
+    let digest = Algorithm::Md5.digest(b"");
+    vec![
+        ("no byte", Vec::new(), UNKNOWN),
+        ("a text", text("text"), UNKNOWN),
+        ("a table with commas", text("a,b,c,d\n1,2,3,4\n"), UNKNOWN),
+        ("other XML", text("<html/>"), UNKNOWN),
+        (
+            "an XML document that ends too early",
+            METS[..900].to_vec(),
+            MALFORMED,
+        ),
+        (
+            "PREMIS with no entity",
+            text("<premis version='3.0'/>"),
+            MALFORMED,
+        ),
+        ("METS with no part", text("<mets/>"), SUCCESS),
+        (
+            "a load file with a field that has no end",
+            DAT[..DAT.len() - 4].to_vec(),
+            MALFORMED,
+        ),
+        (
+            "a load file with only field names",
+            text("þAþ\u{14}þBþ"),
+            SUCCESS,
+        ),
+        ("too many fields", text(&"þAþ\u{14}".repeat(513)), LIMIT),
+        (
+            "an image list with a wrong line",
+            text("A1,V,a.tif,Y,,,\nA2\n"),
+            MALFORMED,
+        ),
+        (
+            "an image list with a wrong flag",
+            text("A1,V,a.tif,X,,,\n"),
+            UNKNOWN,
+        ),
+        (
+            "a manifest with a wrong line",
+            format!("{digest} a\nb\n").into_bytes(),
+            MALFORMED,
+        ),
+        ("JSON with other keys", text(r#"{"a": 1}"#), UNKNOWN),
+        (
+            "JSON that ends too early",
+            text(r#"{"events": ["#),
+            MALFORMED,
+        ),
+        (
+            "an empty list of events",
+            text(r#"{"events": []}"#),
+            SUCCESS,
+        ),
+        ("lists in too many lists", text(&"[".repeat(100_000)), LIMIT),
+        (
+            "a value of a wrong type",
+            text(r#"{"action": {"a": [null, 1, true]}, "time": 7}"#),
+            SUCCESS,
+        ),
+    ]
+}
+
+fn bag_cases() -> Vec<Case> {
+    const DECLARATION: &[u8] = b"BagIt-Version: 1.0\nTag-File-Character-Encoding: UTF-8\n";
+    let bag = |name: &str, bytes: &[u8]| zip(&[("bagit.txt", DECLARATION), (name, bytes)]);
+    vec![
+        ("an archive with no bag", zip(&[("a.txt", b"")]), UNKNOWN),
+        (
+            "a bag with no other file",
+            zip(&[("bagit.txt", b"")]),
+            SUCCESS,
+        ),
+        (
+            "a manifest that is not text",
+            bag("manifest-md5.txt", &[0xFF, 0xFE]),
+            MALFORMED,
+        ),
+        (
+            "a manifest with no digest",
+            bag("manifest-md5.txt", b"data/a"),
+            MALFORMED,
+        ),
+        (
+            "a tag with no value",
+            bag("bag-info.txt", b"Contact-Name"),
+            MALFORMED,
+        ),
+        (
+            "a list to fetch with no path",
+            bag("fetch.txt", b"http://a 1"),
+            MALFORMED,
+        ),
+        (
+            "a compressed archive that ends too early",
+            BAG_TAR[..400].to_vec(),
+            MALFORMED,
+        ),
+    ]
+}
+
+fn credential_cases() -> Vec<Case> {
+    let store = sidecar();
+    let mut long = store.clone();
+    long[3] ^= 0x40;
+    let nested = (0..20).fold(Vec::new(), |content, _| superbox(b"test", "a", &content));
+    let (mut image, range) = jpeg(&store, 400);
+    // The packet number of the second segment.
+    let second = range.start as usize + 2 + 18 + 400 + 8;
+    image[second + 3] = 9;
+    vec![
+        (
+            "half of a store",
+            store[..store.len() / 2].to_vec(),
+            MALFORMED,
+        ),
+        ("a store with a wrong length", long, MALFORMED),
+        (
+            "a box with no description",
+            b"\0\0\0\x08jumb".to_vec(),
+            MALFORMED,
+        ),
+        ("boxes in too many boxes", nested, LIMIT),
+        (
+            "a store with no manifest",
+            superbox(b"c2pa", "c2pa", b""),
+            SUCCESS,
+        ),
+        ("a claim with no content", claim(b""), MALFORMED),
+        ("a claim that is a number", claim(&[1]), SUCCESS),
+        (
+            "a claim with lists in too many lists",
+            claim(&[0x81; 40]),
+            LIMIT,
+        ),
+        (
+            "a claim with too many values",
+            claim(&[&[0x9A, 0, 2, 0, 0][..], &[1; 1 << 17]].concat()),
+            LIMIT,
+        ),
+        (
+            "a claim with a wrong length",
+            claim(&[0x9B, 255, 255, 255, 255, 255, 255, 255, 255]),
+            MALFORMED,
+        ),
+        (
+            "an image with its segments in a wrong order",
+            image,
+            MALFORMED,
+        ),
+        (
+            "an image that ends after its start",
+            vec![0xFF, 0xD8, 0xFF],
+            SUCCESS,
+        ),
+    ]
+}
+
+pub(crate) struct Numbers(u64);
+
+impl Numbers {
+    pub(crate) fn new(seed: u64) -> Self {
+        Numbers(seed | 1)
+    }
+
+    pub(crate) fn below(&mut self, end: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % end as u64) as usize
+    }
+}
+
+fn change(bytes: &mut Vec<u8>, numbers: &mut Numbers) {
+    for _ in 0..=numbers.below(4) {
+        if bytes.is_empty() {
+            return;
+        }
+        let at = numbers.below(bytes.len());
+        match numbers.below(7) {
+            0 => bytes[at] = 0,
+            1 => bytes[at] = 0xFF,
+            2 => bytes[at] ^= 1 << numbers.below(8),
+            3 => bytes[at] = numbers.below(256) as u8,
+            4 => bytes.truncate(at),
+            5 => {
+                let end = (at + 1 + numbers.below(24)).min(bytes.len());
+                bytes.drain(at..end);
+            }
+            _ => {
+                let end = (at + 1 + numbers.below(24)).min(bytes.len());
+                let part = bytes[at..end].to_vec();
+                bytes.splice(at..at, part);
+            }
+        }
+    }
+}
+
+/// The parts of an archive that a change of the archive itself does not
+/// reach, because the checksum of the entry finds the change first.
+pub(crate) fn bag_texts() -> Vec<(&'static str, Vec<u8>)> {
+    let digest = Algorithm::Sha256.digest(b"note");
+    vec![
+        (
+            "bagit.txt",
+            b"BagIt-Version: 0.97\nTag-File-Character-Encoding: UTF-8\n".to_vec(),
+        ),
+        ("bag-info.txt", b"Payload-Oxum: 4.1\nNote: a\n b\n".to_vec()),
+        (
+            "fetch.txt",
+            b"http://a 4 data/b\nhttp://a - data/c\n".to_vec(),
+        ),
+        (
+            "manifest-sha256.txt",
+            format!("{digest}  data/a%25\n{digest} data/b\n").into_bytes(),
+        ),
+    ]
+}
+
+pub(crate) fn bag_with(name: &str, bytes: &[u8]) -> Vec<u8> {
+    let mut texts = bag_texts();
+    for (known, text) in &mut texts {
+        if *known == name {
+            *text = bytes.to_vec();
+        }
+    }
+    let mut entries: Vec<(&str, &[u8])> = texts.iter().map(|(n, t)| (*n, t.as_slice())).collect();
+    entries.push(("data/a%", b"note"));
+    zip(&entries)
+}
+
+/// `count` changes of each complete file and of each text file of a bag.
+pub(crate) fn changed_files(count: usize) -> impl Iterator<Item = (String, Vec<u8>)> {
+    let files = complete_files()
+        .into_iter()
+        .map(|(name, file)| (name, file, false));
+    let texts = bag_texts()
+        .into_iter()
+        .map(|(name, text)| (name, text, true));
+    files.chain(texts).flat_map(move |(name, part, is_in_bag)| {
+        let mut numbers = Numbers::new(0x9E37_79B9_7F4A_7C15);
+        (0..count).map(move |number| {
+            let mut part = part.clone();
+            change(&mut part, &mut numbers);
+            let file = if is_in_bag {
+                bag_with(name, &part)
+            } else {
+                part
+            };
+            (format!("{name} {number}"), file)
+        })
+    })
+}

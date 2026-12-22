@@ -1,0 +1,131 @@
+//! The files of a tar archive (POSIX ustar, with the GNU long name and the
+//! pax `path` and `size` records).
+
+use weavon_plugin_sdk::Failure;
+
+use super::source::{Bytes, Item, MAX_ITEMS};
+
+const BLOCK: u64 = 512;
+const MAX_META_BYTES: u64 = 64 << 10;
+
+pub(crate) fn is_tar(head: &[u8]) -> bool {
+    let header = head.first_chunk::<512>();
+    header.is_some_and(|header| header[257..262] == *b"ustar" && has_checksum(header))
+}
+
+fn has_checksum(header: &[u8; 512]) -> bool {
+    let bytes = header.iter().enumerate().map(|(index, &byte)| match index {
+        148..156 => u64::from(b' '),
+        _ => u64::from(byte),
+    });
+    number(&header[148..156]) == Some(bytes.sum())
+}
+
+/// Reads an octal number, or a base-256 number when the high bit of the first
+/// byte is set.
+fn number(field: &[u8]) -> Option<u64> {
+    let (&first, rest) = field.split_first()?;
+    if first & 0x80 != 0 {
+        return rest
+            .iter()
+            .try_fold(u64::from(first & 0x7F), |value, &byte| {
+                value.checked_mul(256)?.checked_add(byte.into())
+            });
+    }
+    let text = std::str::from_utf8(field).ok()?;
+    u64::from_str_radix(text.trim_matches([' ', '\0']), 8).ok()
+}
+
+fn field(bytes: &[u8]) -> String {
+    let end = bytes.iter().position(|&byte| byte == 0);
+    let text = bytes.get(..end.unwrap_or(bytes.len())).unwrap_or_default();
+    String::from_utf8_lossy(text).into_owned()
+}
+
+/// Each pax record is `LENGTH KEY=VALUE` and a line end, and `LENGTH` counts
+/// the whole record.
+fn pax(mut data: &[u8], next: &mut Next) -> Option<()> {
+    while !data.is_empty() {
+        let space = data.iter().position(|&byte| byte == b' ')?;
+        let len = std::str::from_utf8(data.get(..space)?).ok()?.parse().ok()?;
+        let record = data.get(space + 1..len)?.strip_suffix(b"\n")?;
+        if let Some(path) = record.strip_prefix(b"path=") {
+            next.path = Some(String::from_utf8_lossy(path).into_owned());
+        } else if let Some(size) = record.strip_prefix(b"size=") {
+            next.size = Some(std::str::from_utf8(size).ok()?.parse().ok()?);
+        }
+        data = data.get(len..)?;
+    }
+    Some(())
+}
+
+#[derive(Default)]
+struct Next {
+    path: Option<String>,
+    size: Option<u64>,
+}
+
+pub(super) fn items(bytes: &Bytes<'_>) -> Result<Vec<Item>, Failure> {
+    let mut items = Vec::new();
+    let mut next = Next::default();
+    let mut offset = 0u64;
+    while offset.saturating_add(BLOCK) <= bytes.len() {
+        let block = bytes.read(offset, BLOCK)?;
+        let header: &[u8; 512] = block.first_chunk().ok_or(Failure::Malformed)?;
+        if header.iter().all(|&byte| byte == 0) {
+            break;
+        }
+        if !has_checksum(header) {
+            return Err(Failure::Malformed);
+        }
+        let mut size = number(&header[124..136]).ok_or(Failure::Malformed)?;
+        offset += BLOCK;
+        let meta = || {
+            if size > MAX_META_BYTES {
+                return Err(Failure::Limit);
+            }
+            bytes.read(offset, size)
+        };
+        match header[156] {
+            b'L' => next.path = Some(field(&meta()?)),
+            b'x' => pax(&meta()?, &mut next).ok_or(Failure::Malformed)?,
+            b'g' | b'K' => {}
+            kind => {
+                let Next {
+                    path,
+                    size: pax_size,
+                } = std::mem::take(&mut next);
+                size = pax_size.unwrap_or(size);
+                if matches!(kind, b'0' | 0) {
+                    if items.len() == MAX_ITEMS {
+                        return Err(Failure::Limit);
+                    }
+                    items.push(Item {
+                        path: path.unwrap_or_else(|| header_path(header)),
+                        len: size,
+                        at: offset,
+                    });
+                }
+            }
+        }
+        let padded = size.checked_next_multiple_of(BLOCK);
+        offset = padded
+            .and_then(|size| offset.checked_add(size))
+            .ok_or(Failure::Malformed)?;
+    }
+    Ok(items)
+}
+
+/// Only a POSIX header has a prefix field.
+fn header_path(header: &[u8; 512]) -> String {
+    let name = field(&header[..100]);
+    let prefix = if header[257..263] == *b"ustar\0" {
+        field(&header[345..500])
+    } else {
+        String::new()
+    };
+    match prefix.as_str() {
+        "" => name,
+        prefix => format!("{prefix}/{name}"),
+    }
+}

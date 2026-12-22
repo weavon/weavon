@@ -1,0 +1,275 @@
+use std::fmt::Write as _;
+
+use weavon_ast::{Block, Inline};
+use weavon_plugin_kit::doc::{text_cell, words};
+use weavon_plugin_sdk::{Failure, Input, Output};
+
+use super::cbor::Value;
+use super::container::{self, Container};
+use super::jumbf::{self, Superbox};
+use super::store::{Assertion, Content, Manifest, STORE, Store};
+use crate::digest::Budget;
+use crate::finding::Level;
+use crate::page::{Page, code, code_cell, count};
+
+/// The deepest list of the data of an assertion. A deeper value shows only
+/// its number of values.
+const MAX_LIST_DEPTH: usize = 8;
+/// The longest byte string that the output shows as digits.
+const MAX_SHOWN_BYTES: usize = 64;
+
+pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
+    let (container, bytes) = container::open(input)?;
+    let Some(bytes) = bytes else {
+        let mut page = Page::start(output, "Content Credentials")?;
+        page.para(&format!(
+            "The plugin found no Content Credentials in this {} file.",
+            container.name()
+        ))?;
+        return page.finish();
+    };
+    let boxes = jumbf::parse(&bytes)?;
+    if !boxes.iter().any(|found| found.kind == STORE) {
+        return write_boxes(&boxes, output);
+    }
+    let store = Store::parse(&boxes)?;
+    let asset = (container != Container::Jumbf).then_some(input);
+    let mut budget = Budget::plugin();
+    let mut findings = store.check(&mut budget);
+    store.check_asset(asset, bytes.len(), &mut budget, &mut findings)?;
+
+    let title = store.active().map(|active| active.text("dc:title"));
+    let title = title.filter(|title| !title.is_empty());
+    let mut page = Page::start(output, title.unwrap_or("Content Credentials"))?;
+    page.para(if findings.count(Level::Error) > 0 {
+        "The Content Credentials have an error. Do not rely on them."
+    } else {
+        "The digests of the Content Credentials have no error. The plugin does not verify the value of a signature."
+    })?;
+    page.facts([
+        ("Container", words(container.name())),
+        ("Manifests", words(&store.manifests.len().to_string())),
+        (
+            "Manifest store",
+            words(&count(bytes.len(), "byte", "bytes")),
+        ),
+    ])?;
+    page.findings(&findings)?;
+    for (index, manifest) in store.manifests.iter().rev().enumerate() {
+        page.heading(
+            1,
+            if index == 0 {
+                "Active manifest"
+            } else {
+                "Earlier manifest"
+            },
+        )?;
+        write_manifest(manifest, &mut page)?;
+    }
+    page.finish()
+}
+
+fn write_manifest(manifest: &Manifest<'_>, page: &mut Page<'_>) -> Result<(), Failure> {
+    let mut facts = vec![
+        ("Label", code(manifest.label)),
+        ("Title", words(manifest.text("dc:title"))),
+        ("Format", words(manifest.text("dc:format"))),
+        ("Instance", code(manifest.text("instanceID"))),
+        ("Claim generator", words(&manifest.generator())),
+    ];
+    if manifest.is_update {
+        facts.push(("Type", words("Update manifest")));
+    }
+    if let Some(signature) = &manifest.signature {
+        facts.push((
+            "Signature algorithm",
+            words(signature.algorithm.unwrap_or("Unknown")),
+        ));
+        if let Some(signer) = signature.certificates.first() {
+            facts.push(("Signer", words(&signer.subject)));
+            facts.push(("Organization", words(&signer.organization)));
+            facts.push(("Issuer", words(&signer.issuer)));
+            let dates = format!("{} to {}", signer.not_before, signer.not_after);
+            facts.push(("Certificate validity", words(&dates)));
+        }
+        let time = signature.time.as_deref();
+        facts.push(("Time stamp", words(time.unwrap_or("None"))));
+    }
+    page.facts(facts)?;
+
+    let data = |name: &'static str| {
+        let assertions = manifest.assertions.iter();
+        assertions.filter_map(move |assertion| match &assertion.content {
+            Content::Data(data) if assertion.is(name) => Some(data),
+            _ => None,
+        })
+    };
+    let actions: Vec<_> = data("c2pa.actions")
+        .filter_map(|data| data.get("actions"))
+        .flat_map(Value::items)
+        .map(action_row)
+        .collect();
+    if !actions.is_empty() {
+        page.heading(2, "Actions")?;
+        page.table(&["Action", "Time", "Program", "Source type"], actions)?;
+    }
+    let ingredients: Vec<_> = data("c2pa.ingredient").map(ingredient_row).collect();
+    if !ingredients.is_empty() {
+        page.heading(2, "Ingredients")?;
+        page.table(
+            &["Title", "Format", "Relationship", "Manifest"],
+            ingredients,
+        )?;
+    }
+    if manifest.assertions.is_empty() {
+        return Ok(());
+    }
+    page.heading(2, "Assertions")?;
+    let rows = manifest.assertions.iter().map(|assertion| {
+        let content = match &assertion.content {
+            Content::Data(_) => "Data".to_owned(),
+            Content::File { media_type, len } => {
+                format!("{media_type}, {}", count(*len, "byte", "bytes"))
+            }
+            Content::Other => "Other".to_owned(),
+        };
+        vec![code_cell(assertion.label), text_cell(&content)]
+    });
+    page.table(&["Assertion", "Content"], rows.collect())?;
+    for assertion in &manifest.assertions {
+        write_data(assertion, page)?;
+    }
+    Ok(())
+}
+
+fn field<'v>(value: &'v Value, name: &str) -> &'v str {
+    let field = value.get(name).and_then(Value::as_text);
+    field.unwrap_or_default()
+}
+
+fn action_row(action: &Value) -> Vec<Vec<Block>> {
+    // The agent is a text, or from version 2 a map with a name and a version.
+    let program = match action.get("softwareAgent") {
+        Some(agent @ Value::Map(_)) => {
+            let text = format!("{} {}", field(agent, "name"), field(agent, "version"));
+            text.trim().to_owned()
+        }
+        _ => field(action, "softwareAgent").to_owned(),
+    };
+    let source = field(action, "digitalSourceType");
+    vec![
+        code_cell(field(action, "action")),
+        text_cell(field(action, "when")),
+        text_cell(&program),
+        text_cell(source.rsplit('/').next().unwrap_or(source)),
+    ]
+}
+
+fn ingredient_row(ingredient: &Value) -> Vec<Vec<Block>> {
+    let manifest = ingredient
+        .get("activeManifest")
+        .or(ingredient.get("c2pa_manifest"));
+    let label = manifest.map(|manifest| field(manifest, "url"));
+    let label = label.and_then(|url| url.rsplit('/').next());
+    vec![
+        text_cell(field(ingredient, "dc:title")),
+        text_cell(field(ingredient, "dc:format")),
+        text_cell(field(ingredient, "relationship")),
+        code_cell(label.unwrap_or_default()),
+    ]
+}
+
+/// Writes the data of an assertion that has no table of its own.
+fn write_data(assertion: &Assertion<'_>, page: &mut Page<'_>) -> Result<(), Failure> {
+    let Content::Data(data) = &assertion.content else {
+        return Ok(());
+    };
+    if assertion.is("c2pa.actions") || assertion.is("c2pa.ingredient") {
+        return Ok(());
+    }
+    page.heading(3, assertion.label)?;
+    for block in blocks(data, 0) {
+        page.block(&block)?;
+    }
+    Ok(())
+}
+
+fn inlines(value: &Value) -> Vec<Inline> {
+    match value {
+        Value::Int(number) => words(&number.to_string()),
+        Value::Float(number) => words(&number.to_string()),
+        Value::Bool(value) => words(if *value { "true" } else { "false" }),
+        Value::Null => words("null"),
+        Value::Text(text) => words(text),
+        Value::Bytes(bytes) if bytes.len() <= MAX_SHOWN_BYTES => {
+            let mut digits = String::with_capacity(bytes.len() * 2);
+            for byte in bytes {
+                let _ = write!(digits, "{byte:02x}");
+            }
+            code(&digits)
+        }
+        Value::Bytes(bytes) => words(&count(bytes.len(), "byte", "bytes")),
+        Value::Tag(_, value) => inlines(value),
+        Value::Array(items) => words(&count(items.len(), "value", "values")),
+        Value::Map(entries) => words(&count(entries.len(), "value", "values")),
+    }
+}
+
+fn blocks(value: &Value, depth: usize) -> Vec<Block> {
+    match value {
+        Value::Tag(_, value) => blocks(value, depth),
+        Value::Array(items) if depth < MAX_LIST_DEPTH && !items.is_empty() => {
+            let items = items.iter().map(|item| blocks(item, depth + 1));
+            vec![Block::BulletList(items.collect())]
+        }
+        Value::Map(entries) if depth < MAX_LIST_DEPTH && !entries.is_empty() => {
+            let items = entries.iter().map(|(key, value)| {
+                let mut line = vec![Inline::Strong(inlines(key))];
+                let mut nested = blocks(value, depth + 1);
+                if let [Block::Plain(text)] = nested.as_mut_slice() {
+                    if !text.is_empty() {
+                        line.push(Inline::Space);
+                        line.append(text);
+                    }
+                    return vec![Block::Plain(line)];
+                }
+                nested.insert(0, Block::Plain(line));
+                nested
+            });
+            vec![Block::BulletList(items.collect())]
+        }
+        value => vec![Block::Plain(inlines(value))],
+    }
+}
+
+/// Writes the tree of boxes that are not a manifest store.
+fn write_boxes(boxes: &[Superbox<'_>], output: &mut Output) -> Result<(), Failure> {
+    if boxes.is_empty() {
+        return Err(Failure::Malformed);
+    }
+    let mut page = Page::start(output, "JUMBF boxes")?;
+    page.block(&tree(boxes))?;
+    page.finish()
+}
+
+fn tree(boxes: &[Superbox<'_>]) -> Block {
+    let items = boxes.iter().map(|found| {
+        let name = if found.label.is_empty() {
+            "(no label)"
+        } else {
+            found.label
+        };
+        let mut line = code(name);
+        for (kind, bytes) in &found.content {
+            let kind = String::from_utf8_lossy(kind);
+            let text = format!(", {kind} {}", count(bytes.len(), "byte", "bytes"));
+            line.extend(words(&text));
+        }
+        let mut item = vec![Block::Plain(line)];
+        if !found.children.is_empty() {
+            item.push(tree(&found.children));
+        }
+        item
+    });
+    Block::BulletList(items.collect())
+}
