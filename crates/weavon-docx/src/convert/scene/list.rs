@@ -5,13 +5,13 @@ use weavon_scene::{LabelSuffix, ListId, NumberFormat};
 
 use super::props::{ParaProps, RunProps, ThemeFonts, decimal, on};
 use crate::ns::DocxNs;
-use crate::symbol::decode_symbol;
+use crate::symbol::SymbolDecoder;
 use crate::xml::{CompactDoc, ElemRef};
 
 pub(super) const LEVELS: usize = 9;
 
 /// One level of a list definition (`w:lvl`).
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(super) struct Level {
     pub(super) start: u32,
     pub(super) format: NumberFormat,
@@ -108,10 +108,7 @@ impl Lists {
         let Some(id) = decimal(ns.w_attr(def, "abstractNumId")) else {
             return;
         };
-        let mut levels = Vec::with_capacity(LEVELS);
-        for _ in 0..LEVELS {
-            levels.push(Level::default());
-        }
+        let mut levels = vec![Level::default(); LEVELS];
         for lvl in ns.w_children(def, "lvl") {
             if let Some(slot) = ilvl(ns, lvl).and_then(|at| levels.get_mut(at)) {
                 slot.read(ns, lvl);
@@ -126,10 +123,11 @@ impl Lists {
         let def = ns
             .w_child(num, "abstractNumId")
             .and_then(|el| find(defs, decimal(ns.w_attr_val(el))?));
-        let (Some(id), Some(def)) = (decimal(ns.w_attr(num, "numId")), def) else {
+        let (Some(id), Some(mut def)) = (decimal(ns.w_attr(num, "numId")), def) else {
             return;
         };
         let mut starts = [None; LEVELS];
+        let mut own_levels = None;
         for over in ns.w_children(num, "lvlOverride") {
             let start = ns
                 .w_child(over, "startOverride")
@@ -137,6 +135,22 @@ impl Lists {
             if let Some(slot) = ilvl(ns, over).and_then(|at| starts.get_mut(at)) {
                 *slot = start;
             }
+            if let Some(lvl) = ns.w_child(over, "lvl")
+                && let Some(base) = self.defs.get(def)
+                && let Some(level) = ilvl(ns, over).and_then(|at| {
+                    own_levels
+                        .get_or_insert_with(|| base.levels.clone())
+                        .get_mut(at)
+                })
+            {
+                *level = Level::default();
+                level.read(ns, lvl);
+            }
+        }
+        if let Some(levels) = own_levels {
+            def = self.defs.len();
+            let counts = [None; LEVELS];
+            self.defs.push(Def { levels, counts });
         }
         add(&mut self.index, id, self.nums.len());
         let (counts, list) = ([None; LEVELS], None);
@@ -183,7 +197,7 @@ impl Lists {
         let start = |at: usize| starts[at].unwrap_or(levels[at].start);
         counts[ilvl] = Some(counts[ilvl].map_or(start(ilvl), |n| n.saturating_add(1)));
         counts[ilvl + 1..].fill(None);
-        let font = level.run.latin_font(theme);
+        let symbols = SymbolDecoder::native(level.run.latin_font(theme));
         let mut text = String::new();
         let mut chars = level.pattern.chars().peekable();
         while let Some(c) = chars.next() {
@@ -201,8 +215,7 @@ impl Lists {
                 };
                 push_number(&mut text, format, counts[at].unwrap_or(start(at)));
             } else {
-                let symbol = decode_symbol(font, &format!("{:X}", u32::from(c)));
-                text.push_str(symbol.as_deref().unwrap_or(c.encode_utf8(&mut [0; 4])));
+                text.push(label_form(symbols.char(c)));
             }
         }
         Some(text)
@@ -238,6 +251,20 @@ fn number_format(name: &str) -> NumberFormat {
         _ => NumberFormat::Other {
             name: name.into_text(),
         },
+    }
+}
+
+/// The PDF writer selects its fonts from the text of the document tree, and
+/// a label is not in the tree. This gives a bullet that only the symbol font
+/// has the nearest form of the text font, because the writer shows `?` for it.
+fn label_form(c: char) -> char {
+    match c {
+        '➢' | '➣' | '▸' | '‣' => '►',
+        '❖' | '◆' | '⬥' | '⬧' | '⟡' => '♦',
+        '⚫' => '●',
+        '⚪' | '◉' | '◎' => '○',
+        '⇒' => '→',
+        _ => c,
     }
 }
 

@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::ops::Range;
 use weavon_core::shared::{IntoText, text_from};
 
@@ -10,8 +9,8 @@ use super::parts::{NoteKind, PartScope, choose_alternate_content};
 use super::{ChangeInfo, Converter, ParaExtra};
 use crate::ns::DocxNs;
 use crate::omml::omml_to_tex;
-use crate::styles::{RunFlag, RunProps};
-use crate::symbol::decode_symbol;
+use crate::styles::{RunFlag, RunProps, first_fonts};
+use crate::symbol::SymbolDecoder;
 use crate::xml::{ElemRef, KnownTag};
 
 #[derive(Debug)]
@@ -132,6 +131,15 @@ impl<'a, 'b> Converter<'a, 'b> {
                     }
                 }
                 KnownTag::Sdt => self.parse_sdt_inline(el, scope, mode, out, extra)?,
+                // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> drops a break outside a run. Word shows it.
+                KnownTag::Br | KnownTag::Cr if self.context.compat_mode().is_native() => {
+                    push_run_atom(
+                        &mut self.run_atoms,
+                        out,
+                        &RunProps::default(),
+                        RunAtom::LineBreak,
+                    );
+                }
                 KnownTag::SmartTag | KnownTag::CustomXml => {
                     self.parse_inline_children(el, scope, mode, out, extra)?;
                 }
@@ -362,15 +370,16 @@ impl<'a, 'b> Converter<'a, 'b> {
             if self.in_expanded_note_or_comment() {
                 self.charge_expanded_node()?;
             }
-            let text = self.run_text(first)?;
-            if !text.is_empty() {
-                push_run_text(
+            let props = RunProps::default();
+            let raw_text = self.run_text(first)?;
+            if !raw_text.is_empty() {
+                let text = self.symbols(None, ns, &props).text(&raw_text);
+                push_run_plain_str(
                     &mut self.run_atoms,
                     &mut self.run_text_buf,
                     out,
-                    &RunProps::default(),
+                    &props,
                     &text,
-                    None,
                 );
             }
             return Ok(());
@@ -387,14 +396,11 @@ impl<'a, 'b> Converter<'a, 'b> {
             if raw_text.is_empty() {
                 return Ok(());
             }
-            // In `SourceCode` paragraphs, `flatten_code_inlines` discards all
-            // `RunProps` formatting; skip `StyleSheet` resolution unless non-ASCII
-            // text contains PUA symbol codepoints needing the run's font name.
+            // `flatten_code_inlines` discards the `RunProps` of a `SourceCode` paragraph.
+            // Resolve the styles only when the run has a symbol code or its own fonts.
             if self.in_code_para
-                && (raw_text.is_ascii()
-                    || !raw_text
-                        .chars()
-                        .any(|c| (0xF000..=0xF0FF).contains(&u32::from(c))))
+                && !super::has_pua_char(&raw_text)
+                && ns.w_child_tag(first, KnownTag::RFonts).is_none()
             {
                 push_run_plain_str(
                     &mut self.run_atoms,
@@ -408,13 +414,13 @@ impl<'a, 'b> Converter<'a, 'b> {
             let props = self
                 .styles
                 .resolve_run_el(Some(first), ns, self.keep_styles(), mode.link);
-            push_run_text(
+            let text = self.symbols(Some(first), ns, &props).text(&raw_text);
+            push_run_plain_str(
                 &mut self.run_atoms,
                 &mut self.run_text_buf,
                 out,
                 &props,
-                &raw_text,
-                props.font(),
+                &text,
             );
             return Ok(());
         }
@@ -435,12 +441,11 @@ impl<'a, 'b> Converter<'a, 'b> {
                 })
             })
             .unwrap_or(el);
-        let props = self.styles.resolve_run_el(
-            ns.w_child_tag(el, KnownTag::RPr),
-            ns,
-            self.keep_styles(),
-            mode.link,
-        );
+        let r_pr = ns.w_child_tag(el, KnownTag::RPr);
+        let props = self
+            .styles
+            .resolve_run_el(r_pr, ns, self.keep_styles(), mode.link);
+        let symbols = self.symbols(r_pr, ns, &props);
 
         for child in el.elements() {
             if !ns.in_w(child) {
@@ -453,9 +458,38 @@ impl<'a, 'b> Converter<'a, 'b> {
             if self.in_expanded_note_or_comment() {
                 self.charge_expanded_node()?;
             }
+            if tag == KnownTag::T || (tag == KnownTag::DelText && mode.deleted) {
+                let raw_text = self.run_text(child)?;
+                if !raw_text.is_empty() {
+                    push_run_plain_str(
+                        &mut self.run_atoms,
+                        &mut self.run_text_buf,
+                        out,
+                        &props,
+                        &symbols.text(&raw_text),
+                    );
+                }
+                continue;
+            }
             self.push_run_child(child, scope, mode, &props, out, extra)?;
         }
         Ok(())
+    }
+
+    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> uses only the fonts of
+    /// the run itself. Word also uses the font of the character style.
+    fn symbols(&self, r_pr: Option<ElemRef<'_>>, ns: &DocxNs, props: &RunProps) -> SymbolDecoder {
+        if self.context.compat_mode().is_native() {
+            return SymbolDecoder::native(props.font());
+        }
+        let direct = r_pr
+            .filter(|_| props.font().is_some())
+            .and_then(|r_pr| first_fonts(r_pr, ns))
+            .and_then(|fonts| {
+                ns.w_attr(fonts, "ascii")
+                    .or_else(|| ns.w_attr(fonts, "hAnsi"))
+            });
+        SymbolDecoder::compat(direct)
     }
 
     fn push_run_child(
@@ -469,32 +503,6 @@ impl<'a, 'b> Converter<'a, 'b> {
     ) -> Result<()> {
         let ns = scope.ns;
         match child.known_tag() {
-            KnownTag::T => {
-                let raw_text = self.run_text(child)?;
-                if !raw_text.is_empty() {
-                    push_run_text(
-                        &mut self.run_atoms,
-                        &mut self.run_text_buf,
-                        out,
-                        props,
-                        &raw_text,
-                        props.font(),
-                    );
-                }
-            }
-            KnownTag::DelText if mode.deleted => {
-                let raw_text = self.run_text(child)?;
-                if !raw_text.is_empty() {
-                    push_run_text(
-                        &mut self.run_atoms,
-                        &mut self.run_text_buf,
-                        out,
-                        props,
-                        &raw_text,
-                        props.font(),
-                    );
-                }
-            }
             KnownTag::Tab => {
                 push_run_atom(&mut self.run_atoms, out, props, RunAtom::Tab);
             }
@@ -533,15 +541,20 @@ impl<'a, 'b> Converter<'a, 'b> {
             }
             KnownTag::Sym => {
                 let font = ns.w_attr(child, "font");
+                let symbols = if self.context.compat_mode().is_native() {
+                    SymbolDecoder::native(font)
+                } else {
+                    SymbolDecoder::compat(font)
+                };
                 if let Some(hex) = ns.w_attr(child, "char")
-                    && let Some(decoded) = decode_symbol(font, hex)
+                    && let Some(decoded) = symbols.sym(hex)
                 {
                     push_run_plain_str(
                         &mut self.run_atoms,
                         &mut self.run_text_buf,
                         out,
                         props,
-                        &decoded,
+                        decoded.encode_utf8(&mut [0; 4]),
                     );
                 }
             }
@@ -644,27 +657,6 @@ pub(super) fn push_run_plain_str(
     }
 }
 
-#[inline]
-fn push_run_text(
-    atoms: &mut Vec<RunAtom>,
-    text_buf: &mut String,
-    out: &mut Vec<RawInline>,
-    props: &RunProps,
-    text: &str,
-    font: Option<&str>,
-) {
-    if text.is_ascii()
-        || !text
-            .chars()
-            .any(|c| (0xF000..=0xF0FF).contains(&u32::from(c)))
-    {
-        push_run_plain_str(atoms, text_buf, out, props, text);
-        return;
-    }
-    let decoded = decode_pua_text(Cow::Borrowed(text), font);
-    push_run_plain_str(atoms, text_buf, out, props, &decoded);
-}
-
 pub(super) fn strip_hyperlink_underline(mut items: Vec<RawInline>) -> Vec<RawInline> {
     for item in &mut items {
         if let RawInline::Run { props, .. } = item
@@ -674,33 +666,6 @@ pub(super) fn strip_hyperlink_underline(mut items: Vec<RawInline>) -> Vec<RawInl
         }
     }
     items
-}
-
-fn decode_pua_text(text: Cow<'_, str>, font: Option<&str>) -> Text {
-    if text.is_ascii()
-        || !text
-            .chars()
-            .any(|c| (0xF000..=0xF0FF).contains(&u32::from(c)))
-    {
-        return text_from(text.as_ref());
-    }
-    let mut out = Text::with_capacity(text.len());
-    for ch in text.chars() {
-        let cp = u32::from(ch);
-        if (0xF000..=0xF0FF).contains(&cp) {
-            let f = font.or(Some("Symbol"));
-            if let Some(s) = decode_symbol(f, &format!("{cp:X}")) {
-                out.push_str(&s);
-            } else if let Some(s) = decode_symbol(Some("Symbol"), &format!("{cp:X}")) {
-                out.push_str(&s);
-            } else {
-                out.push(ch);
-            }
-        } else {
-            out.push(ch);
-        }
-    }
-    out
 }
 
 pub(super) fn parse_change_info(el: ElemRef<'_>, ns: &DocxNs) -> ChangeInfo {

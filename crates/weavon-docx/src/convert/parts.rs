@@ -842,33 +842,35 @@ impl<'a, 'b> Converter<'a, 'b> {
         let Some(resolved) = resolve_target(part_path, rel.target) else {
             return Ok(None);
         };
-        if let Some(cached) = self.media_cache.get(&resolved) {
-            return Ok(cached.as_ref().map(|key| {
-                Inline::image(
-                    Attr::new("", vec![], kvs),
-                    alt,
-                    Target::new(key.clone(), title),
-                )
-            }));
+        Ok(self
+            .load_media(resolved)?
+            .map(|key| Inline::image(Attr::new("", vec![], kvs), alt, Target::new(key, title))))
+    }
+
+    /// Returns the name of `part` in the media bag. `None` means that the package
+    /// has no such part, or that the part is not readable.
+    fn load_media(&mut self, part: String) -> Result<Option<Text>> {
+        if let Some(cached) = self.media_cache.get(&part) {
+            return Ok(cached.clone());
         }
-        let bytes = match self.archive.read(&resolved) {
+        let bytes = match self.archive.read(&part) {
             Ok(Some(bytes)) => bytes,
             Ok(None) | Err(ArchiveError::Corrupt { .. }) => {
-                self.media_cache.insert(resolved, None);
+                self.media_cache.insert(part, None);
                 return Ok(None);
             }
             Err(err) => {
-                self.media_cache.insert(resolved, None);
+                self.media_cache.insert(part, None);
                 return Err(map_read_error(err).into());
             }
         };
         // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> names the type from the extension of the part.
         let mime = if self.context.compat_mode().is_native() {
-            image_size_and_mime(&bytes, Some(&resolved)).1
+            image_size_and_mime(&bytes, Some(&part)).1
         } else {
-            mime::by_path(&resolved)
+            mime::by_path(&part)
         };
-        let key = media_name(&resolved, "word/", &bytes);
+        let key = media_name(&part, "word/", &bytes);
         let mime_type = text_from(mime.unwrap_or(OCTET_STREAM));
         self.context.media.insert(
             key.clone(),
@@ -877,12 +879,43 @@ impl<'a, 'b> Converter<'a, 'b> {
                 contents: bytes,
             },
         );
-        self.media_cache.insert(resolved, Some(key.clone()));
-        Ok(Some(Inline::image(
-            Attr::new("", vec![], kvs),
-            alt,
-            Target::new(key, title),
-        )))
+        self.media_cache.insert(part, Some(key.clone()));
+        Ok(Some(key))
+    }
+
+    /// The media name of each picture of the header or footer `part`, by
+    /// relationship identifier. An external or missing picture has no entry.
+    pub(super) fn part_images(
+        &mut self,
+        ns: &DocxNs,
+        root: ElemRef<'_>,
+        part: &str,
+        limits: &XmlBudget,
+    ) -> Result<HashMap<String, Text>> {
+        let mut images = HashMap::new();
+        let mut rels = None;
+        let mut stack = vec![root];
+        while let Some(el) = stack.pop() {
+            stack.extend(el.elements());
+            let vml = ns.is_v(el, "imagedata").then(|| ns.r_attr(el, "id"));
+            let Some(rid) = ns.r_attr(el, "embed").or(vml.flatten()) else {
+                continue;
+            };
+            let rels = match &mut rels {
+                Some(rels) => rels,
+                None => rels.insert(load_part_rels(self.archive, part, limits)?),
+            };
+            let target = rels
+                .get(rid)
+                .filter(|rel| !rel.external)
+                .and_then(|rel| resolve_target(part, rel.target));
+            if let Some(target) = target
+                && let Some(name) = self.load_media(target)?
+            {
+                images.insert(rid.to_owned(), name);
+            }
+        }
+        Ok(images)
     }
 }
 
@@ -909,7 +942,7 @@ pub(super) fn choose_alternate_content<'a>(el: ElemRef<'a>, ns: &DocxNs) -> Opti
         .or_else(|| el.elements().find(|&c| ns.is_mc(c, "Fallback")))
 }
 
-fn find_blip_rids<'a>(el: ElemRef<'a>, ns: &DocxNs) -> [Option<&'a str>; 2] {
+pub(super) fn find_blip_rids<'a>(el: ElemRef<'a>, ns: &DocxNs) -> [Option<&'a str>; 2] {
     let mut stack = vec![el];
     while let Some(cur) = stack.pop() {
         if ns.is_a(cur, "blip") {
@@ -936,7 +969,7 @@ fn find_blip_rids<'a>(el: ElemRef<'a>, ns: &DocxNs) -> [Option<&'a str>; 2] {
     [None, None]
 }
 
-fn find_txbx_content<'a>(el: ElemRef<'a>, ns: &DocxNs) -> Option<ElemRef<'a>> {
+pub(super) fn find_txbx_content<'a>(el: ElemRef<'a>, ns: &DocxNs) -> Option<ElemRef<'a>> {
     let mut stack = vec![el];
     while let Some(cur) = stack.pop() {
         if ns.is_w(cur, "txbxContent") {

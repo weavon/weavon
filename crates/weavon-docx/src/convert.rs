@@ -207,7 +207,7 @@ pub(crate) fn read_docx(
         loose_added = true;
     }
     if let Some(scene) = scene.as_mut() {
-        scene.fill_parts(conv.archive, &xml_budget);
+        scene.fill_parts(&mut conv, &xml_budget);
     }
     let facts = conv.take_facts();
     let needs_post_trim =
