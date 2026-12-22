@@ -27,7 +27,8 @@ impl Work {
         Self(dir)
     }
 
-    fn ok(&self, folder: &str, args: &[&str]) {
+    /// Runs the program and returns its messages.
+    fn ok(&self, folder: &str, args: &[&str]) -> String {
         let result = Command::new(env!("CARGO_BIN_EXE_weavon"))
             .current_dir(self.0.join(folder))
             .env_remove("WEAVON_COMPAT")
@@ -35,11 +36,9 @@ impl Work {
             .args(args)
             .output()
             .unwrap();
-        assert!(
-            result.status.success(),
-            "{args:?} {}",
-            String::from_utf8_lossy(&result.stderr)
-        );
+        let messages = String::from_utf8_lossy(&result.stderr).into_owned();
+        assert!(result.status.success(), "{args:?} {messages}");
+        messages
     }
 }
 
@@ -220,5 +219,39 @@ fn a_merged_pdf_claims_no_standard_that_one_source_does_not_claim() {
     let pdf = std::fs::read(work.0.join("out.pdf")).unwrap();
     for standard in [ComplianceStandard::PdfA2u, ComplianceStandard::PdfUa1] {
         assert!(!check_pdf_compliance(&pdf, standard).passed);
+    }
+}
+
+#[test]
+fn a_selection_of_pages_that_breaks_the_heading_order_makes_no_pdfua1_claim() {
+    let work = Work::new("selection");
+    let text = "---\ntitle: Long\nlang: en\n---\n\n# One\n\nFirst page.\n\n## Two\n\nLast page.\n";
+    std::fs::write(work.0.join("doc.md"), text).unwrap();
+    std::fs::write(work.0.join("page.css"), "h2 { break-before: page; }").unwrap();
+    work.ok(".", &["doc.md", "--css", "page.css", "-o", "a.pdf"]);
+    check(&work.0.join("a.pdf"), ComplianceStandard::All);
+
+    for (command, claims) in [
+        (["extract", "a.pdf", "1"], true),
+        (["extract", "a.pdf", "2"], false),
+        (["reorder", "a.pdf", "2,1"], false),
+        (["merge", "a.pdf", "a.pdf"], true),
+    ] {
+        let out = format!("{}.pdf", command.concat());
+        let messages = work.ok(".", &[&["pdf"][..], &command, &["-o", &out]].concat());
+        let path = work.0.join(out);
+        check(&path, ComplianceStandard::PdfA2u);
+        let pdf = std::fs::read(path).unwrap();
+        let report = check_pdf_compliance(&pdf, ComplianceStandard::PdfUa1);
+        let claim = report
+            .checks
+            .iter()
+            .find(|check| check.id == "pdfua.xmp_metadata");
+        assert_eq!(claim.unwrap().passed, claims, "{command:?}");
+        assert_eq!(
+            messages.contains("does not claim PDF/UA-1"),
+            !claims,
+            "{messages}"
+        );
     }
 }
