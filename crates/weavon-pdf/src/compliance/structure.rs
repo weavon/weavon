@@ -1,4 +1,5 @@
 use super::*;
+use crate::reader::parser::Stream;
 
 pub(super) fn check_struct_tree_root(doc: &mut Document<'_>, catalog: &Dict) -> (bool, String) {
     let Ok(root_obj) = doc.lookup(catalog, "StructTreeRoot") else {
@@ -172,24 +173,38 @@ pub(super) fn skip_inline_image_data(lexer: &mut Lexer<'_>) {
     lexer.pos = data.len();
 }
 
-pub(super) fn check_balanced_marked_content(
-    doc: &mut Document<'_>,
-    pages: &[Page],
-) -> (bool, String) {
-    let mut issues: Vec<String> = Vec::new();
-    for (page_idx, page) in pages.iter().enumerate() {
-        let streams = match page_content_bytes(doc, page) {
-            Ok(bytes) => bytes,
-            Err(reason) => {
-                issues.push(format!("page {}: {reason}", page_idx + 1));
-                continue;
-            }
-        };
+/// The scan of the marked content of all pages. Each form counts one time.
+#[derive(Default)]
+struct MarkedContent {
+    issues: Vec<String>,
+    forms: HashSet<u32>,
+}
+
+impl MarkedContent {
+    /// Reads one content stream. A form that no sequence of its stream
+    /// contains must mark its own content.
+    fn scan(
+        &mut self,
+        doc: &mut Document<'_>,
+        content: &[u8],
+        resources: &Rc<Dict>,
+        place: &str,
+        level: usize,
+    ) {
+        if level > MAX_XOBJECT_DEPTH {
+            doc.limited = true;
+            self.issues.push(weavon_ast::join_text!(
+                place,
+                ": form XObject nesting exceeded limit"
+            ));
+            return;
+        }
         let mut depth: isize = 0;
-        let mut underflow = false;
         let mut untagged_op: Option<String> = None;
         let mut in_inline_dict = false;
-        let mut lexer = Lexer::new(&streams, 0);
+        let mut name = String::new();
+        let mut forms = Vec::new();
+        let mut lexer = Lexer::new(content, 0);
         lexer.max_tokens = 2_000_000;
         loop {
             match lexer.next() {
@@ -206,7 +221,6 @@ pub(super) fn check_balanced_marked_content(
                         b"EMC" => {
                             depth -= 1;
                             if depth < 0 {
-                                underflow = true;
                                 break;
                             }
                         }
@@ -216,8 +230,15 @@ pub(super) fn check_balanced_marked_content(
                             }
                             in_inline_dict = true;
                         }
+                        b"Do" if depth == 0 => match form_of(doc, resources, &name) {
+                            Some((id, form)) if self.forms.insert(id) => {
+                                forms.push((std::mem::take(&mut name), form));
+                            }
+                            Some(_) => {}
+                            None => untagged_op = untagged_op.or_else(|| Some("Do".to_owned())),
+                        },
                         b"Tj" | b"TJ" | b"'" | b"\"" | b"S" | b"s" | b"f" | b"F" | b"f*" | b"B"
-                        | b"B*" | b"b" | b"b*" | b"Do" | b"sh"
+                        | b"B*" | b"b" | b"b*" | b"sh"
                             if depth == 0 && untagged_op.is_none() =>
                         {
                             untagged_op = Some(String::from_utf8_lossy(word).into_owned());
@@ -225,38 +246,83 @@ pub(super) fn check_balanced_marked_content(
                         _ => {}
                     }
                 }
+                Ok(Some(Token::Name(operand))) => name = operand,
                 Ok(Some(_)) => {}
                 Ok(None) => break,
                 Err(_) => {
                     doc.limited |= lexer.at_token_limit();
-                    issues.push(weavon_ast::join_text!(
-                        "page ",
-                        page_idx + 1,
+                    self.issues.push(weavon_ast::join_text!(
+                        place,
                         ": content stream tokenization exceeded limit"
                     ));
                     break;
                 }
             }
         }
-        if underflow {
-            issues.push(weavon_ast::join_text!(
-                "page ",
-                page_idx + 1,
+        if depth < 0 {
+            self.issues.push(weavon_ast::join_text!(
+                place,
                 ": unmatched EMC (closed without matching BDC/BMC)"
             ));
         } else if depth != 0 {
-            issues.push(format!(
-                "page {}: {depth} unclosed BDC/BMC sequence(s)",
-                page_idx + 1
-            ));
+            self.issues
+                .push(format!("{place}: {depth} unclosed BDC/BMC sequence(s)"));
         }
         if let Some(op) = untagged_op {
-            issues.push(format!(
-                "page {}: untagged content operator '{op}' outside BDC/BMC or /Artifact sequence",
-                page_idx + 1
+            self.issues.push(format!(
+                "{place}: untagged content operator '{op}' outside BDC/BMC or /Artifact sequence"
             ));
         }
+        for (name, form) in forms {
+            let place = weavon_ast::join_text!(place, " form /", name);
+            match doc.decode_stream(&form) {
+                Ok(Ok(content)) => {
+                    let own = doc.lookup(&form.dict, "Resources").ok();
+                    let own = own.and_then(|own| own.shared_dict().cloned());
+                    let resources = own.as_ref().unwrap_or(resources);
+                    self.scan(doc, &content, resources, &place, level + 1);
+                }
+                Ok(Err(reason)) => self.issues.push(weavon_ast::join_text!(
+                    place,
+                    ": stream decode failed: ",
+                    reason
+                )),
+                Err(error) => self.issues.push(weavon_ast::join_text!(
+                    place,
+                    ": stream budget error: ",
+                    error
+                )),
+            }
+        }
     }
+}
+
+fn form_of(doc: &mut Document<'_>, resources: &Dict, name: &str) -> Option<(u32, Rc<Stream>)> {
+    let xobjects = doc.lookup_dict(resources, "XObject").ok()?;
+    let xobject = xobjects.get(name)?;
+    let id = xobject.ref_id()?;
+    let Ok(Object::Stream(stream)) = doc.resolve(xobject) else {
+        return None;
+    };
+    let subtype = doc.lookup(&stream.dict, "Subtype").ok()?;
+    (subtype.as_name() == Some("Form")).then_some((id, stream))
+}
+
+pub(super) fn check_balanced_marked_content(
+    doc: &mut Document<'_>,
+    pages: &[Page],
+) -> (bool, String) {
+    let mut marked = MarkedContent::default();
+    for (page_idx, page) in pages.iter().enumerate() {
+        let place = weavon_ast::join_text!("page ", page_idx + 1);
+        match page_content_bytes(doc, page) {
+            Ok(content) => marked.scan(doc, &content, &page.resources, &place, 0),
+            Err(reason) => marked
+                .issues
+                .push(weavon_ast::join_text!(place, ": ", reason)),
+        }
+    }
+    let issues = marked.issues;
 
     if issues.is_empty() {
         (
