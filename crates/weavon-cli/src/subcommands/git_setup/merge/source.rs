@@ -24,8 +24,9 @@ use weavon_docx::edit::{
 };
 
 use super::super::super::diff::{MediaNames, NameMedia};
+use super::super::super::document::run_context;
 use super::comments::{self, Comments, Marker};
-use super::{change_attr, closed_context, docx_extensions};
+use super::{change_attr, docx_extensions};
 
 /// Each edit reads and checks the full file, so a merge has few edits.
 const MAX_EDITS: usize = 200;
@@ -45,7 +46,7 @@ pub(super) struct Side {
 
 impl Side {
     pub(super) fn read(bytes: Vec<u8>, names: &mut MediaNames) -> Result<Self> {
-        let mut context = closed_context();
+        let mut context = run_context(true);
         context.set_preserve_office_shadow(true);
         let doc = read_docx(&bytes, docx_extensions(), &mut context)?;
         let source = context
@@ -70,7 +71,7 @@ impl Side {
             .any(|comment| comment.text.is_empty())
         {
             let extensions = default_extensions("docx");
-            let mut doc = read_docx(&side.bytes, extensions, &mut closed_context())?;
+            let mut doc = read_docx(&side.bytes, extensions, &mut run_context(true))?;
             side.comments.extend(comments::take(&mut doc));
         }
         Ok(side)

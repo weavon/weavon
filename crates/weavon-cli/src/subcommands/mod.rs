@@ -258,6 +258,7 @@ impl Subcommand {
         match self {
             Subcommand::Check => check::OPTIONS,
             Subcommand::Diff => diff::OPTIONS,
+            Subcommand::Lint => lint::OPTIONS,
             Subcommand::GitSetup => git_setup::OPTIONS,
             Subcommand::Setup => git_setup::SETUP_COMMAND,
             _ => index::options(self),

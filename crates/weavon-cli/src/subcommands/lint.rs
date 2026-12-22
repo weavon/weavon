@@ -18,11 +18,18 @@ use weavon::{
 
 use super::args::{Arg, Args};
 use super::check::{FailOn, Report};
-use super::document::{LoadOptions, Loaded, is_stdin, load_bytes, native_context, read_bytes};
+use super::document::{LoadOptions, Loaded, is_stdin, load_bytes, read_input, run_context};
 use crate::native::config::Loaded as Project;
 
 const KNOWN: &str =
-    "from diagnostics disable no-check-files fail-on bibliography config no-config help";
+    "from diagnostics disable no-check-files fail-on bibliography config no-config sandbox help";
+
+pub(super) const OPTIONS: &str = "\
+\x20     --sandbox              Read only the inputs, and only from the current
+                             folder. This also gives --no-check-files and
+                             --no-config. W009 uses only the references of
+                             the front matter.
+";
 
 /// Maximum sibling book chapters scanned for cross-chapter target resolution.
 const MAX_BOOK_CHAPTERS: usize = 4096;
@@ -40,12 +47,18 @@ pub(super) struct Lint {
     no_config: bool,
     bibliographies: Vec<String>,
     inputs: Vec<String>,
+    sandbox: bool,
 }
 
 impl Lint {
-    pub(super) fn of_check(from: Option<String>, input: String, sandbox: bool) -> Lint {
+    pub(super) fn of_check(
+        from: Option<String>,
+        input: String,
+        sandbox: bool,
+        citations: bool,
+    ) -> Lint {
         let mut disabled = BTreeSet::new();
-        if sandbox {
+        if sandbox && !citations {
             disabled.insert("W009".to_owned());
         }
         Lint {
@@ -56,6 +69,7 @@ impl Lint {
             no_config: sandbox,
             bibliographies: Vec::new(),
             inputs: vec![input],
+            sandbox,
         }
     }
 
@@ -67,7 +81,7 @@ impl Lint {
         let mut check_files = true;
         let mut fail_on = FailOn::WARNING;
         let mut config_path = None;
-        let mut no_config = false;
+        let (mut no_config, mut sandbox) = (false, false);
         let mut bibliographies = Vec::new();
         let mut inputs = Vec::new();
         while let Some(arg) = args.next_arg() {
@@ -79,6 +93,10 @@ impl Lint {
                     "--no-config" => {
                         args.flag(name, value)?;
                         no_config = true;
+                    },
+                    "--sandbox" => {
+                        args.flag(name, value)?;
+                        sandbox = true;
                     },
                     "--diagnostics" => {
                         let value = args.text(name, value)?;
@@ -117,14 +135,20 @@ impl Lint {
         if inputs.is_empty() {
             inputs.push("-".to_owned());
         }
+        if sandbox && (config_path.is_some() || !bibliographies.is_empty()) {
+            return Err(crate::opt_err(
+                "weavon lint: --sandbox reads only the inputs. Use it without --config and --bibliography.",
+            ));
+        }
         let lint = Lint {
             from,
             disabled,
-            check_files,
+            check_files: check_files && !sandbox,
             config_path,
-            no_config,
+            no_config: no_config || sandbox,
             bibliographies,
             inputs,
+            sandbox,
         };
         Ok((format, fail_on, lint))
     }
@@ -142,6 +166,7 @@ pub(super) fn findings(
         no_config,
         bibliographies,
         inputs,
+        sandbox,
     } = lint;
     let project = if no_config {
         None
@@ -168,7 +193,7 @@ pub(super) fn findings(
     };
     let mut prepared = Vec::with_capacity(inputs.len());
     for input in &inputs {
-        let mut context = native_context();
+        let mut context = run_context(sandbox);
         // Suppress raw reader warnings (such as Duplicate identifier) on stderr
         // because lint emits structured diagnostics in human/json/sarif form.
         context.set_show_messages(false);
@@ -183,7 +208,7 @@ pub(super) fn findings(
         let bytes = match snapshot {
             Some(bytes) => bytes,
             None => {
-                raw = read_bytes(Some(input), &mut context)?;
+                raw = read_input(input, sandbox)?;
                 &raw
             }
         };
@@ -243,10 +268,14 @@ pub(super) fn findings(
                 });
                 let base_dir = (input != "-").then(|| crate::native::config::parent_folder(input));
                 let own_keys = bibliography_meta(&loaded.doc.meta)
-                    .filter(|_| !disabled.contains("W009"))
+                    .filter(|meta| {
+                        !disabled.contains("W009")
+                            && !(sandbox && meta.get("bibliography").is_some())
+                    })
                     .map_or(Keys::NoBibliography, |meta| {
                         let span = file.map(|file| ByteSpan::new(file, 0, 0));
-                        let reach = base_dir.as_deref().map_or(Reach::Nothing, |dir| {
+                        let folder = base_dir.as_deref().filter(|_| !sandbox);
+                        let reach = folder.map_or(Reach::Nothing, |dir| {
                             Reach::Folder(project_root(project.as_ref(), dir))
                         });
                         let base_dir = base_dir.as_deref().unwrap_or(".");
@@ -702,9 +731,7 @@ fn collect_book_chapter_targets(
 /// reads no file and no network resource, so an include, an input or an
 /// image of a chapter from an untrusted `weavon.yaml` stays unread.
 fn sibling_context() -> Context {
-    let mut context = Context::new(weavon::PureHost::sandboxed().boxed());
-    context.set_compat_mode(CompatMode::Native);
-    context.limits.max_nesting_depth = crate::CLI_MAX_NESTING_DEPTH;
+    let mut context = run_context(true);
     context.set_show_messages(false);
     context
 }

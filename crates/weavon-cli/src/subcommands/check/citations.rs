@@ -21,7 +21,7 @@ use weavon_align::citations::{
 use super::Detail;
 use crate::native::{NativeSettings, config};
 use crate::subcommands::args::Args;
-use crate::subcommands::document::{LoadOptions, is_stdin, load_bytes, native_context, read_bytes};
+use crate::subcommands::document::{LoadOptions, is_stdin, load_bytes, read_input, run_context};
 use crate::subcommands::excerpt;
 use crate::terminal::line_text;
 
@@ -89,7 +89,7 @@ impl<'a> CitationCheck<'a> {
         }
         let (mut quotes, mut checks) = (Vec::new(), Vec::new());
         if !diagnostics.iter().any(|one| one.code == "E_PARSE") {
-            let mut context = native_context();
+            let mut context = run_context(sandbox);
             context.set_show_messages(false);
             let name = if is_stdin(Some(input)) { "" } else { input };
             let options = LoadOptions {
@@ -99,7 +99,7 @@ impl<'a> CitationCheck<'a> {
             let doc = load_bytes(bytes, name, &options, &mut context)?.doc;
             self.check_keys(&doc, input, sandbox, diagnostics)?;
             if !self.sources.is_empty() {
-                (quotes, checks) = self.check_quotes(&doc, &context, diagnostics)?;
+                (quotes, checks) = self.check_quotes(&doc, &context, sandbox, diagnostics)?;
             }
         }
         let text = match checks.len() {
@@ -127,20 +127,21 @@ impl<'a> CitationCheck<'a> {
         if keys.0.is_empty() || diagnostics.iter().any(|one| one.code == "E_BIBLIOGRAPHY") {
             return Ok(());
         }
+        let names_references = |field: &str| match doc.meta.get(field) {
+            Some(MetaValue::MetaList(items)) => !items.is_empty(),
+            Some(value) => !stringify_meta(value).trim().is_empty(),
+            None => false,
+        };
+        let names_file = names_references("bibliography");
+        if names_file && !sandbox || !names_file && names_references("references") {
+            return Ok(());
+        }
         if sandbox {
             diagnostics.push(Diagnostic::new(
                 "W_CITATION_BIBLIOGRAPHY",
                 Severity::Warning,
                 "The citation keys have no check because the sandbox reads no bibliography.",
             ));
-            return Ok(());
-        }
-        let names_references = |field: &str| match doc.meta.get(field) {
-            Some(MetaValue::MetaList(items)) => !items.is_empty(),
-            Some(value) => !stringify_meta(value).trim().is_empty(),
-            None => false,
-        };
-        if names_references("bibliography") || names_references("references") {
             return Ok(());
         }
         let project = config::load(
@@ -171,11 +172,12 @@ impl<'a> CitationCheck<'a> {
         &self,
         doc: &Pandoc,
         context: &Context,
+        sandbox: bool,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<(Vec<Quote>, Vec<QuoteCheck>)> {
         let mut sources = Vec::with_capacity(self.sources.len());
         for (key, path) in &self.sources {
-            sources.push(read_source(key, path, diagnostics)?);
+            sources.push(read_source(key, path, sandbox, diagnostics)?);
         }
         let mut quotes = quotes_of(doc);
         let mut missing = BTreeSet::new();
@@ -229,10 +231,15 @@ impl Visitor for Keys {
     }
 }
 
-fn read_source(key: &str, path: &str, diagnostics: &mut Vec<Diagnostic>) -> Result<Source> {
-    let mut context = native_context();
+fn read_source(
+    key: &str,
+    path: &str,
+    sandbox: bool,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Result<Source> {
+    let bytes = read_input(path, sandbox)?;
+    let mut context = run_context(sandbox);
     context.set_show_messages(false);
-    let bytes = read_bytes(Some(path), &mut context)?;
     if !bytes.starts_with(b"%PDF-") {
         let doc = load_bytes(&bytes, path, &LoadOptions::default(), &mut context)?.doc;
         return Ok(Source::of_document(key, &doc));

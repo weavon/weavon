@@ -52,7 +52,8 @@ pub(super) const OPTIONS: &str = "\
   --facturx                  Check the Factur-X or ZUGFeRD invoice of a PDF file
   --citations                Check the citation keys and the cross-references
   --source [KEY=]FILE        With --citations, check the quotes of the citation KEY
-                             against FILE (default KEY: the file name)
+                             against FILE (default KEY: the file name). With
+                             --sandbox, FILE must be in the current folder
 ";
 
 const LINT: u8 = 1;
@@ -470,11 +471,16 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let snapshot = (bundle.is_some() || shared_stdin)
         .then(|| evidence::snapshot(&input))
         .transpose()?;
+    let read = || -> Result<Cow<'_, [u8]>> {
+        match &snapshot {
+            Some(bytes) => Ok(Cow::Borrowed(bytes)),
+            None => read_bytes(Some(&input), &mut native_context()).map(Cow::Owned),
+        }
+    };
     let (mut diagnostics, mut sources) = if checks & LINT != 0 || citations.wanted {
-        lint::findings(
-            Lint::of_check(settings.from.clone(), input.clone(), settings.sandbox),
-            snapshot.as_deref(),
-        )?
+        let (from, sandbox) = (settings.from.clone(), settings.sandbox);
+        let lint = Lint::of_check(from, input.clone(), sandbox, citations.wanted);
+        lint::findings(lint, Some(&read()?))?
     } else {
         (Vec::new(), SourceMap::new())
     };
@@ -497,12 +503,6 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             diagnostics.push(diagnostic);
         }
     }
-    let read = || -> Result<Cow<'_, [u8]>> {
-        match &snapshot {
-            Some(bytes) => Ok(Cow::Borrowed(bytes)),
-            None => read_bytes(Some(&input), &mut native_context()).map(Cow::Owned),
-        }
-    };
     if checks & PDF != 0 {
         let bytes = match conversion.output {
             Some(bytes) if !pdf_input => Cow::Owned(bytes),

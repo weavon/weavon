@@ -1,9 +1,9 @@
 //! `weavon diff --matrix`, the clauses of many documents side by side.
 
+use weavon::Result;
 use weavon::ast::json::JsonWriter;
 use weavon::ast::{Block, Pandoc};
 use weavon::shared::words_to_inlines;
-use weavon::{MediaBag, Result};
 use weavon_align::matrix::{MatrixOptions, clause_matrix};
 use weavon_pages::Page;
 use weavon_pages::page_diff::{
@@ -11,7 +11,7 @@ use weavon_pages::page_diff::{
 };
 
 use super::super::document::{
-    LoadOptions, load_bytes, native_context, read_bytes, refuse_output_over_input,
+    LoadOptions, load_bytes, read_input, refuse_output_over_input, run_context,
     write_regular_output,
 };
 use super::{DiffFormat, render};
@@ -29,6 +29,7 @@ pub(super) struct Request<'a> {
     pub(super) format: DiffFormat,
     pub(super) standalone: bool,
     pub(super) output: Option<&'a str>,
+    pub(super) sandbox: bool,
 }
 
 /// Writes the matrix, and returns whether a clause or a page differs.
@@ -42,8 +43,8 @@ pub(super) fn run(request: Request<'_>) -> Result<bool> {
     let mut changes = Vec::new();
     for input in request.inputs {
         refuse_output_over_input(input, request.output)?;
-        let mut context = native_context();
-        let bytes = read_bytes(Some(input), &mut context)?;
+        let bytes = read_input(input, request.sandbox)?;
+        let mut context = run_context(request.sandbox);
         let name = if input == "-" { "" } else { input };
         documents.push(load_bytes(&bytes, name, &options, &mut context)?.doc);
         if !bytes.starts_with(b"%PDF-") {
@@ -66,7 +67,7 @@ pub(super) fn run(request: Request<'_>) -> Result<bool> {
         .zip(&documents)
         .collect();
     let options = MatrixOptions {
-        limits: (&native_context().limits).into(),
+        limits: (&run_context(request.sandbox).limits).into(),
     };
     let matrix = clause_matrix(&named, &options, &mut || true).map_err(failed)?;
     let bytes = if request.format == DiffFormat::Json {
@@ -81,7 +82,7 @@ pub(super) fn run(request: Request<'_>) -> Result<bool> {
             &document,
             request.format,
             request.standalone,
-            MediaBag::default(),
+            run_context(request.sandbox),
         )?
     };
     write_regular_output(request.output, &bytes, "-o takes")?;

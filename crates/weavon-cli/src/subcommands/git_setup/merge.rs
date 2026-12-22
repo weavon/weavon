@@ -9,14 +9,14 @@ use weavon::ast::walk::{VisitorMut, query_blocks, walk_mut};
 use weavon::ast::{Attr, Block, Inline, ListAttributes, MetaValue, Pandoc, Row, Text};
 use weavon::shared::{archive_timestamp, stringify_blocks, stringify_meta};
 use weavon::{
-    CompatMode, Context, Error, Extension, Extensions, MediaBag, OfficeShadow, PureHost, Result,
-    WriterOptions, default_extensions, formats,
+    CompatMode, Error, Extension, Extensions, MediaBag, OfficeShadow, Result, WriterOptions,
+    default_extensions, formats,
 };
 use weavon_align::merge3::{Conflict, ConflictKind, MergeOptions, merge};
 use weavon_docx::edit::Attribution;
 
 use super::super::diff::MediaNames;
-use super::super::document::{native_context, note, read_bytes, write_regular_output};
+use super::super::document::{native_context, note, read_bytes, run_context, write_regular_output};
 use super::super::excerpt;
 use comments::Settled;
 use source::{Side, Unseen};
@@ -170,7 +170,7 @@ fn write_docx(
             *block = Block::div(Attr::new("", Vec::new(), vec![style]), vec![paragraph]);
         }
     }
-    let mut context = closed_context();
+    let mut context = run_context(true);
     context.media = media;
     context.office_shadow = Some(source);
     let mut options = WriterOptions::default();
@@ -196,15 +196,6 @@ fn docx_extensions() -> Extensions {
     extensions.enable(Extension::Styles);
     extensions.enable(Extension::EmptyParagraphs);
     extensions
-}
-
-fn closed_context() -> Context {
-    let mut host = PureHost::sandboxed();
-    host.time = native_context().host().current_time();
-    let mut context = Context::new(host.boxed());
-    context.set_compat_mode(CompatMode::Native);
-    context.limits.max_nesting_depth = crate::CLI_MAX_NESTING_DEPTH;
-    context
 }
 
 fn conflict_text(conflicts: &[Conflict]) -> String {
