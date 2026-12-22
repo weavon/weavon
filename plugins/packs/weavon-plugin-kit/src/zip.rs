@@ -6,7 +6,7 @@ use weavon_plugin_sdk::{Failure, Input, MAX_READ};
 use crate::charset::cp437;
 use crate::inflate::Inflater;
 use crate::work::Work;
-use crate::{read, read_failure};
+use crate::{compare, read, read_failure};
 
 /// The signature of a local file header, the first bytes of a ZIP archive.
 pub const LOCAL: &[u8; 4] = b"PK\x03\x04";
@@ -226,6 +226,8 @@ pub struct Entry {
     /// The high half of the external attributes. In an archive from Unix, it is
     /// the file type and the permissions.
     pub unix_mode: u16,
+    /// Tells whether the external attributes have the folder bit of MS-DOS.
+    pub is_dos_folder: bool,
     raw_name: Vec<u8>,
     location: Location,
 }
@@ -291,8 +293,8 @@ fn entries(directory: &[u8], count: u64) -> Result<Vec<Entry>, Failure> {
         let crc = record.u32()?;
         let (compressed, size) = (record.u32()?, record.u32()?);
         let (name_len, extra_len, comment_len) = (record.u16()?, record.u16()?, record.u16()?);
-        record.take(6)?;
-        let unix_mode = record.u16()?;
+        record.take(4)?;
+        let attributes = record.u32()?;
         let offset = record.u32()?;
         let name = record.take(name_len.into())?;
         let extra = record.take(extra_len.into())?;
@@ -309,12 +311,13 @@ fn entries(directory: &[u8], count: u64) -> Result<Vec<Entry>, Failure> {
         names.push(name);
         entries.push(Entry {
             name: entry_name(name, flags, extra),
-            unix_mode,
+            unix_mode: (attributes >> 16) as u16,
+            is_dos_folder: attributes & 0x10 != 0,
             raw_name: name.to_vec(),
             location,
         });
     }
-    names.sort_unstable();
+    names.sort_unstable_by(|a, b| compare(a, b));
     if names.windows(2).any(|pair| pair.first() == pair.get(1)) {
         return Err(Failure::Malformed);
     }
@@ -342,6 +345,16 @@ impl<'i> Archive<'i> {
     /// `limits`, and [`Failure::Malformed`] for a directory that breaks the
     /// format.
     pub fn open(input: &'i Input, limits: Limits) -> Result<Self, Failure> {
+        Self::open_with(input, limits, &Work::default())
+    }
+
+    /// Reads the central directory of `input` as [`Archive::open`] does. The
+    /// decompression of the entries uses `work`.
+    ///
+    /// # Errors
+    ///
+    /// The failures of [`Archive::open`].
+    pub fn open_with(input: &'i Input, limits: Limits, work: &Work) -> Result<Self, Failure> {
         let mut magic = [0; 4];
         match input.read_exact_at(0, &mut magic) {
             Ok(()) if magic == *LOCAL => {}
@@ -361,7 +374,7 @@ impl<'i> Archive<'i> {
             entries: entries(&bytes, directory.count)?,
             data_end: directory.offset,
             inflated: 0,
-            work: Work::default(),
+            work: work.clone(),
         })
     }
 

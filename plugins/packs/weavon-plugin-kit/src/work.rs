@@ -20,13 +20,23 @@ pub struct Work {
 
 impl Default for Work {
     fn default() -> Self {
-        Work {
-            left: Rc::new(Cell::new(UNITS)),
-        }
+        Work::new(UNITS)
     }
 }
 
 impl Work {
+    /// A budget of `units`.
+    pub fn new(units: u64) -> Self {
+        Work {
+            left: Rc::new(Cell::new(units)),
+        }
+    }
+
+    /// The units that the run can still use.
+    pub fn left(&self) -> u64 {
+        self.left.get()
+    }
+
     /// Takes `units` of fuel for each of `steps`.
     ///
     /// # Errors
@@ -59,9 +69,10 @@ mod tests {
 
     #[test]
     fn a_step_can_use_the_units_that_a_step_gave_back() {
-        let work = Work::default();
-        assert_eq!(work.spend(1, UNITS), Ok(()));
+        let work = Work::new(10);
+        assert_eq!(work.spend(5, 2), Ok(()));
         work.give_back(2);
+        assert_eq!(work.left(), 2);
         assert_eq!(work.spend(2, 1), Ok(()));
         assert_eq!(work.spend(1, 1), Err(Failure::Limit));
     }

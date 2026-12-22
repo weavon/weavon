@@ -20,6 +20,8 @@ pub mod work;
 pub mod xml;
 pub mod zip;
 
+use std::cmp::Ordering;
+
 use weavon_plugin_sdk::{Error, Failure, Input};
 
 /// Gives the failure of a plugin for an error of a read of its input.
@@ -42,6 +44,15 @@ pub fn read(input: &Input, offset: u64, len: u64, cap: u64) -> Result<Vec<u8>, F
     input.read_slice_at(offset, len, cap).map_err(read_failure)
 }
 
+/// Compares two byte strings. For strings with a long equal start, this uses
+/// much less fuel in WebAssembly than the comparison of the standard library.
+pub fn compare(a: &[u8], b: &[u8]) -> Ordering {
+    let words = a.as_chunks::<8>().0.iter().zip(b.as_chunks::<8>().0);
+    let equal = words.take_while(|(a, b)| a == b).count() * 8;
+    let rest = a.get(equal..).unwrap_or_default();
+    rest.cmp(b.get(equal..).unwrap_or_default())
+}
+
 /// Reads all of `input`.
 ///
 /// # Errors
@@ -50,4 +61,24 @@ pub fn read(input: &Input, offset: u64, len: u64, cap: u64) -> Result<Vec<u8>, F
 /// [`read`].
 pub fn read_all(input: &Input, cap: u64) -> Result<Vec<u8>, Failure> {
     read(input, 0, input.len(), cap)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compare_has_the_order_of_the_standard_library() {
+        let long = b"a long equal start, and then ";
+        let ends: [&[u8]; 7] = [b"", b"a", b"b", b"ab", b"12345678", b"12345679", b"\xFF"];
+        let strings = ends
+            .iter()
+            .flat_map(|end| [end.to_vec(), [long, *end].concat()]);
+        let strings: Vec<_> = strings.collect();
+        for a in &strings {
+            for b in &strings {
+                assert_eq!(compare(a, b), a.cmp(b), "{a:?} and {b:?}");
+            }
+        }
+    }
 }
