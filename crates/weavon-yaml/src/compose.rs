@@ -42,7 +42,9 @@ struct Use {
     alias: Option<Mark>,
 }
 
-/// A built node, its size in nodes and characters, and its height.
+/// A built node, its size in nodes and characters, and its height. The size
+/// of an anchor leaves out the anchor names of its own node.
+#[derive(Clone, Copy)]
 struct Built {
     used: Use,
     size: usize,
@@ -54,6 +56,7 @@ struct Composer<'a, 'b> {
     limits: Limits,
     budget: usize,
     added: usize,
+    anchor_name_lengths: Vec<usize>,
     arena: Vec<Entry>,
     /// The arena node, the size and the height of each complete anchor.
     anchors: Vec<Option<Built>>,
@@ -61,13 +64,22 @@ struct Composer<'a, 'b> {
     identities: HashMap<Identity, usize>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Path {
     parts: Vec<Segment>,
     shown: Option<usize>,
+    rendered: String,
+    rendered_ends: Vec<usize>,
 }
 
 impl Path {
+    fn pop(&mut self) {
+        self.parts.pop();
+        self.rendered_ends.truncate(self.parts.len());
+        self.rendered
+            .truncate(self.rendered_ends.last().copied().unwrap_or(0));
+    }
+
     fn freeze(&mut self) -> Option<usize> {
         let outer = self.shown;
         self.shown = outer.or(Some(self.parts.len()));
@@ -96,8 +108,14 @@ impl Report {
     }
 
     fn add(&mut self, error: Located) {
-        self.size = self.size.saturating_add(error.source.len());
-        self.errors.push(error);
+        self.size = self
+            .size
+            .saturating_add(error.message.len())
+            .saturating_add(error.source.len())
+            .saturating_add(size_of::<Located>() * 2);
+        if self.errors.is_empty() || !self.is_full() {
+            self.errors.push(error);
+        }
     }
 }
 
@@ -114,12 +132,13 @@ pub(crate) fn compose(
         added: 0,
         arena: Vec::new(),
         anchors: Vec::new(),
+        anchor_name_lengths: document.anchor_name_lengths,
         path: Path::default(),
         identities: HashMap::new(),
     };
     composer
         .anchors
-        .resize_with(document.anchor_name_lengths.len(), || None);
+        .resize_with(composer.anchor_name_lengths.len(), || None);
     let root = composer.walk(document.root, 0)?.used;
     let mut report = Report::default();
     let node = composer.build(root, None, &mut report);
@@ -236,32 +255,36 @@ fn path_key(key: &str) -> String {
 impl Composer<'_, '_> {
     /// Writes a message with the path of its node in front, as Pandoc does:
     /// `a.b[0]: message`.
-    fn path_message(&self, path: &Path, message: &str) -> String {
-        let mut out = String::new();
-        for part in path.parts.iter().take(path.shown.unwrap_or(usize::MAX)) {
-            match part {
-                Segment::Key(key) => {
-                    if !out.is_empty() {
-                        out.push('.');
-                    }
-                    match (key.alias, self.entry(*key).map(|e| &e.kind)) {
-                        (Some(mark), _) => {
-                            out.push('*');
-                            out.push_str(self.alias_name(mark));
-                        }
-                        (None, Some(EntryKind::Scalar { text, .. })) => {
-                            out.push_str(&path_key(text));
-                        }
-                        (None, _) => out.push('?'),
-                    }
-                }
-                Segment::Index(i) => out.push_str(&format!("[{i}]")),
-            }
+    fn path_message(&self, path: &mut Path, message: &str) -> String {
+        let shown = path.shown.unwrap_or(usize::MAX).min(path.parts.len());
+        for part in path.parts.iter().take(shown).skip(path.rendered_ends.len()) {
+            self.write_part(*part, &mut path.rendered);
+            path.rendered_ends.push(path.rendered.len());
         }
-        if out.is_empty() {
-            message.to_string()
-        } else {
-            format!("{out}: {message}")
+        let end = shown
+            .checked_sub(1)
+            .and_then(|last| path.rendered_ends.get(last));
+        match end.and_then(|end| path.rendered.get(..*end)) {
+            None | Some("") => message.to_string(),
+            Some(text) => format!("{text}: {message}"),
+        }
+    }
+
+    fn write_part(&self, part: Segment, out: &mut String) {
+        let key = match part {
+            Segment::Index(i) => return out.push_str(&format!("[{i}]")),
+            Segment::Key(key) => key,
+        };
+        if !out.is_empty() {
+            out.push('.');
+        }
+        match (key.alias, self.entry(key).map(|e| &e.kind)) {
+            (Some(mark), _) => {
+                out.push('*');
+                out.push_str(self.alias_name(mark));
+            }
+            (None, Some(EntryKind::Scalar { text, .. })) => out.push_str(&path_key(text)),
+            (None, _) => out.push('?'),
         }
     }
 
@@ -271,8 +294,8 @@ impl Composer<'_, '_> {
     }
 
     fn error(&self, pos: usize, message: &str) -> YamlError {
-        self.lines
-            .error(pos, self.path_message(&self.path, message))
+        let message = self.path_message(&mut self.path.clone(), message);
+        self.lines.error(pos, message)
     }
 
     fn entry(&self, used: Use) -> Option<&Entry> {
@@ -307,7 +330,8 @@ impl Composer<'_, '_> {
                 return Err(self.error(pos, &format!("the tag {tag} cannot be used on a {what}")));
             }
         }
-        let built = match kind {
+        let tag_size = tag.as_deref().map_or(0, full_tag_size);
+        let mut built = match kind {
             RawKind::Scalar { text, style } => {
                 if let Err(message) = resolve(&text, style, tag.as_deref()) {
                     return Err(self.error(pos, &message));
@@ -332,7 +356,7 @@ impl Composer<'_, '_> {
                 for (i, item) in items.into_iter().enumerate() {
                     self.path.parts.push(Segment::Index(i));
                     let child = self.walk(item, depth.saturating_add(1))?;
-                    self.path.parts.pop();
+                    self.path.pop();
                     size = size.saturating_add(child.size);
                     height = height.max(child.height.saturating_add(1));
                     uses.push(child.used);
@@ -354,7 +378,7 @@ impl Composer<'_, '_> {
                     self.path.shown = outer;
                     self.path.parts.push(Segment::Key(key.used));
                     let value = self.walk(value, depth.saturating_add(1))?;
-                    self.path.parts.pop();
+                    self.path.pop();
                     size = size.saturating_add(key.size).saturating_add(value.size);
                     height = height
                         .max(key.height.saturating_add(1))
@@ -371,14 +395,14 @@ impl Composer<'_, '_> {
                 Built { used, size, height }
             }
         };
+        built.size = built.size.saturating_add(tag_size);
+        let anchor = built;
         for id in anchors {
             if let Some(slot) = self.anchors.get_mut(id) {
-                *slot = Some(Built {
-                    used: built.used,
-                    size: built.size,
-                    height: built.height,
-                });
+                *slot = Some(anchor);
             }
+            let name = self.anchor_name_lengths.get(id).copied().unwrap_or(0);
+            built.size = built.size.saturating_add(name);
         }
         Ok(built)
     }
@@ -483,7 +507,8 @@ impl Composer<'_, '_> {
                 format!("duplicate key {shown}, the same value as the first key")
             };
             let marks = (self.mark_of(key), self.mark_of(first));
-            let [error, note] = self.duplicate(&self.path, marks, &message, &first_shown);
+            let [error, note] =
+                self.duplicate(&mut self.path.clone(), marks, &message, &first_shown);
             return Err(YamlError {
                 error: Box::new(error),
                 more: vec![note],
@@ -521,7 +546,7 @@ impl Composer<'_, '_> {
 
     fn duplicate(
         &self,
-        path: &Path,
+        path: &mut Path,
         (key, first): (Mark, Mark),
         message: &str,
         first_shown: &str,
@@ -532,7 +557,7 @@ impl Composer<'_, '_> {
         ]
     }
 
-    fn located(&self, path: &Path, mark: Mark, message: &str) -> Located {
+    fn located(&self, path: &mut Path, mark: Mark, message: &str) -> Located {
         self.lines
             .located(self.lines.position(mark), self.path_message(path, message))
     }
@@ -567,7 +592,7 @@ impl Composer<'_, '_> {
                 for (i, item) in items.iter().enumerate() {
                     report.path.parts.push(Segment::Index(i));
                     nodes.push(self.build(*item, alias, report));
-                    report.path.parts.pop();
+                    report.path.pop();
                 }
                 Kind::Sequence(nodes)
             }
@@ -580,7 +605,7 @@ impl Composer<'_, '_> {
                     let scalar = self.report_collection_key(*key, alias, report);
                     report.path.parts.push(Segment::Key(*key));
                     let value = self.build(*value, alias, report);
-                    report.path.parts.pop();
+                    report.path.pop();
                     if report.errors.len() == errors {
                         self.report_same_text(*key, alias, &mut texts, report);
                     }
@@ -609,7 +634,8 @@ impl Composer<'_, '_> {
         if !report.is_full() {
             let mark = alias.unwrap_or(self.mark_of(key));
             let message = format!("expected a scalar key, but got a {kind}");
-            report.add(self.located(&report.path, mark, &message));
+            let error = self.located(&mut report.path, mark, &message);
+            report.add(error);
         }
         false
     }
@@ -633,7 +659,7 @@ impl Composer<'_, '_> {
             let message = format!("{message} after conversion");
             let marks = [key, first].map(|used| alias.unwrap_or(self.mark_of(used)));
             let first_shown = self.shown_scalar(first);
-            for error in self.duplicate(&report.path, marks.into(), &message, &first_shown) {
+            for error in self.duplicate(&mut report.path, marks.into(), &message, &first_shown) {
                 report.add(error);
             }
         }

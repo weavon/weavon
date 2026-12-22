@@ -181,9 +181,14 @@ pub(crate) fn is_printable(c: char) -> bool {
     if c.is_whitespace() {
         return !(c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'));
     }
+    if c.is_ascii() {
+        return !c.is_ascii_control();
+    }
     // After a letter, the standard library escapes a combining mark only when
     // it is not printable.
-    matches!(c, '"' | '\'' | '\\') || format!("a{c}").escape_debug().count() == 2
+    let mut text = [b'a'; 5];
+    let end = 1 + c.encode_utf8(&mut text[1..]).len();
+    std::str::from_utf8(&text[..end]).is_ok_and(|text| text.escape_debug().count() == 2)
 }
 
 /// Finds the line and the column of a byte position. Positions mostly come
@@ -271,5 +276,18 @@ impl<'a> LineIndex<'a> {
 
     pub(crate) fn error(&self, pos: usize, message: impl Into<String>) -> YamlError {
         YamlError::new(self.located(pos, message))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_printable_character_after_a_letter_has_no_escape() {
+        for c in (0..=0x10_ffff).filter_map(char::from_u32) {
+            let shown = matches!(c, ' ' | '"' | '\'' | '\\')
+                || c.is_whitespace() && !c.is_control() && !matches!(c, '\u{2028}' | '\u{2029}')
+                || format!("a{c}").escape_debug().count() == 2;
+            assert_eq!(super::is_printable(c), shown, "{c:?}");
+        }
     }
 }
