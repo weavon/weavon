@@ -309,6 +309,25 @@ pub(crate) fn file(flags: u32, info: Vec<u8>, section: Vec<u8>, extra: Extra) ->
     cfb(&streams)
 }
 
+pub(crate) fn with_sections(flags: u32, sections: &[Vec<u8>]) -> Vec<u8> {
+    let document_info = if flags & COMPRESSED == 0 {
+        info()
+    } else {
+        deflate(&info())
+    };
+    let names: Vec<String> = (0..sections.len())
+        .map(|number| format!("BodyText/Section{number}"))
+        .collect();
+    let mut streams = vec![
+        ("FileHeader", file_header(flags)),
+        ("DocInfo", document_info),
+    ];
+    for (name, section) in names.iter().zip(sections) {
+        streams.push((name, section.clone()));
+    }
+    cfb(&streams)
+}
+
 type Extra = Vec<(&'static str, Vec<u8>)>;
 
 pub(crate) fn hwp(text: &[Para]) -> Vec<u8> {

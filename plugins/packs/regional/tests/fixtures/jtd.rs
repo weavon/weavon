@@ -100,19 +100,22 @@ pub(crate) fn change(flags: u32) -> Vec<u8> {
 }
 
 pub(crate) fn store(streams: &[Vec<u8>]) -> Vec<u8> {
-    const BLOCK: usize = 64;
+    store_of_blocks(64, streams)
+}
+
+pub(crate) fn store_of_blocks(block: usize, streams: &[Vec<u8>]) -> Vec<u8> {
     let mut blocks = Vec::new();
     let mut entries = Vec::new();
     for (number, stream) in streams.iter().enumerate() {
-        let first = blocks.len() / BLOCK;
-        let count = stream.len().div_ceil(BLOCK);
+        let first = blocks.len() / block;
+        let count = stream.len().div_ceil(block);
         entries.extend([number, 0, stream.len(), count, 0].map(be32).concat());
         entries.extend((first..first + count).flat_map(be32));
         blocks.extend(stream);
-        blocks.resize(blocks.len().next_multiple_of(BLOCK), 0);
+        blocks.resize(blocks.len().next_multiple_of(block), 0);
     }
     let mut store = b"SsmgV.01".to_vec();
-    let counts = [streams.len(), BLOCK, blocks.len() / BLOCK];
+    let counts = [streams.len(), block, blocks.len() / block];
     store.extend(counts.map(be32).concat());
     store.extend(blocks);
     store.extend(entries);

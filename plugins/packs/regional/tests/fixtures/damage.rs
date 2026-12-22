@@ -3,7 +3,7 @@ use weavon_plugin_sdk::Failure;
 use super::hwp::{self, COMPRESSED, Para, Tree, cell, para, table_properties};
 use super::jtd::{self, RECORD};
 use super::ofd::{self, Content, text};
-use super::{cfb, close_longest_chain};
+use super::{cfb, close_longest_chain, share_stream};
 
 const SUCCESS: i32 = 0;
 const MALFORMED: i32 = Failure::Malformed.status();
@@ -54,6 +54,27 @@ fn hwp_cases() -> Vec<Case> {
     let one_cell = |place: [u16; 4]| table(2, 2, vec![cell(place, vec![para("a")])]);
     let equation = |script: String| hwp::hwp(&[para("").equation(&script)]);
     let long_section = || hwp::deflate(&hwp::skipped_record(50 << 20));
+    let sections = |lens: &[usize]| {
+        let sections = lens
+            .iter()
+            .map(|&len| hwp::deflate(&hwp::skipped_record(len)));
+        hwp::with_sections(COMPRESSED, &sections.collect::<Vec<_>>())
+    };
+    // The cap of a short file, less `DocInfo` and the header of the record.
+    let section_cap = (1 << 20) - hwp::info().len() - 8;
+    let shared = |flags: u32, section: Vec<u8>| {
+        let mut sections = vec![vec![0]; 20];
+        sections[0] = section;
+        let mut file = hwp::with_sections(flags, &sections);
+        share_stream(&mut file, "Section");
+        file
+    };
+    let dense_section = || {
+        let mut section = hwp::skipped_record(6 << 20);
+        let mut numbers = Numbers::new(0x9E37_79B9_7F4A_7C15);
+        section[8..32 << 10].fill_with(|| numbers.below(256) as u8);
+        hwp::deflate(&section)
+    };
     let compressed = hwp::deflate(&hwp::section(&[para(&"text ".repeat(500))]));
     let mut long_record = hwp::section(&[para("text")]);
     long_record.extend([0x42, 0, 0xF0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]);
@@ -107,6 +128,36 @@ fn hwp_cases() -> Vec<Case> {
                     ("BodyText/Section2", long_section()),
                 ],
             ),
+            LIMIT,
+        ),
+        (
+            "a section that is as long as its cap",
+            sections(&[section_cap]),
+            SUCCESS,
+        ),
+        (
+            "a section that is a little longer than its cap",
+            sections(&[section_cap + 1]),
+            LIMIT,
+        ),
+        (
+            "a section after a section that is longer than its cap",
+            sections(&[section_cap + 1, 2 << 20]),
+            LIMIT,
+        ),
+        (
+            "many sections after a section that is longer than its cap",
+            sections(&[&[section_cap + 1, 2 << 20][..], &[7 << 20; 20]].concat()),
+            LIMIT,
+        ),
+        (
+            "sections that share one stream",
+            shared(COMPRESSED, dense_section()),
+            LIMIT,
+        ),
+        (
+            "sections with no compression that share one stream",
+            shared(0, hwp::skipped_record(100_000)),
             LIMIT,
         ),
         (
@@ -210,6 +261,18 @@ fn jtd_cases() -> Vec<Case> {
         let body = jtd::text_stream(&jtd::text(&"x".repeat(1_000)), &[]);
         with_streams(&[jtd::piece_list(pieces), body])
     };
+    let mixed_streams = |streams: usize, pieces: usize| {
+        let mut all = vec![Vec::new(); streams];
+        all[0] = jtd::piece_list(&vec![(0, 1); pieces]);
+        let mut store = jtd::store(&all);
+        let entries = store.len() - (streams - 2) * 20;
+        let mut numbers = Numbers::new(0x9E37_79B9_7F4A_7C15);
+        for entry in store[entries..].as_chunks_mut::<20>().0 {
+            let number = 2 + numbers.below(1 << 30) as u32;
+            entry[..4].copy_from_slice(&number.to_be_bytes());
+        }
+        jtd::file(store)
+    };
     let mut wide = jtd::top_line(20);
     for line in 0..20 {
         let posts: Vec<u16> = (0..60).map(|post| 1 + post * 11 + line % 2 * 5).collect();
@@ -224,6 +287,11 @@ fn jtd_cases() -> Vec<Case> {
         (
             "a store with too many streams",
             with_store(&|store| store[8..12].fill(0xFF)),
+            LIMIT,
+        ),
+        (
+            "a store with fewer streams than its count",
+            with_store(&|store| store[11] = 2),
             MALFORMED,
         ),
         (
@@ -252,7 +320,7 @@ fn jtd_cases() -> Vec<Case> {
         ("a piece that does not exist", pieces(&[(1, 9)]), MALFORMED),
         (
             "pieces that share their text",
-            pieces(&[(1_000, 1); 17_000]),
+            pieces(&[(1_000, 1); 4_000]),
             LIMIT,
         ),
         (
@@ -266,9 +334,64 @@ fn jtd_cases() -> Vec<Case> {
         (
             "pieces with no text that share a long stream",
             with_streams(&[
-                jtd::piece_list(&[(0, 1); 17_000]),
+                jtd::piece_list(&[(0, 1); 4_000]),
                 jtd::text_stream(&[], &jtd::keep(0).repeat(400)),
             ]),
+            LIMIT,
+        ),
+        (
+            "pieces that name the last of many empty streams",
+            with_streams(
+                &[
+                    vec![jtd::piece_list(&[(0, 19_999); 15_000])],
+                    vec![Vec::new(); 19_999],
+                ]
+                .concat(),
+            ),
+            LIMIT,
+        ),
+        (
+            "a stream that is longer than the blocks of its store",
+            with_store(&|store| {
+                store.truncate(20);
+                store[12..16].copy_from_slice(&(1_u32 << 30).to_be_bytes());
+                store[16..20].fill(0);
+                store.extend([0, 0, 1 << 30, 1, 0, 0].map(u32::to_be_bytes).concat());
+            }),
+            MALFORMED,
+        ),
+        (
+            "pieces that share an empty stream with many blocks",
+            {
+                let long = vec![0; 1 << 18];
+                let mut store = jtd::store(&[jtd::piece_list(&[(0, 1); 4_000]), long]);
+                let entry = store.len() - (20 + (1 << 18) / 64 * 4);
+                store[entry + 8..entry + 12].fill(0);
+                jtd::file(store)
+            },
+            SUCCESS,
+        ),
+        (
+            "pieces that share a stream with blocks that are too short",
+            jtd::file(jtd::store_of_blocks(
+                1,
+                &[jtd::piece_list(&[(0, 1); 20]), vec![0; 100_000]],
+            )),
+            MALFORMED,
+        ),
+        (
+            "pieces above the cap that share one empty stream",
+            with_streams(&[jtd::piece_list(&[(0, 1); 4_097]), Vec::new()]),
+            LIMIT,
+        ),
+        (
+            "empty streams in a mixed order and pieces to the cap",
+            mixed_streams(4_096, 4_096),
+            SUCCESS,
+        ),
+        (
+            "empty streams in a mixed order above the cap",
+            mixed_streams(4_097, 1),
             LIMIT,
         ),
         (
