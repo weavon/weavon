@@ -448,7 +448,7 @@ fn date_fields(record: &Record<'_>, map: &mut Fields) {
         .or_else(|| year_month_day(record))
     {
         string(map, "issued", date);
-    } else if let Some(year) = record.get("year") {
+    } else if let Some(year) = record.entry.fields.get("year").map(|year| &**year) {
         string(map, "issued", year);
         if year == "forthcoming" {
             insert(

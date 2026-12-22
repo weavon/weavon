@@ -544,7 +544,7 @@ pub(crate) mod bibliography {
         if let MetaValue::MetaMap(map) = item
             && let Some(issued) = map.get_mut("issued")
             && let MetaValue::MetaString(year) = &*issued
-            && raw_date_edtf(year).is_none()
+            && (year.trim().is_empty() || raw_date_edtf(year).is_none())
         {
             let literal = MetaValue::MetaString(year.clone());
             *issued = MetaValue::MetaMap([("literal".into(), literal)].into());
