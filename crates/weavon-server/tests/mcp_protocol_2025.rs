@@ -453,7 +453,15 @@ fn a_link_has_no_dot_parts_and_names_the_file_of_the_result() {
     work.write("a.md", "Needle.\n");
     std::fs::create_dir_all(work.root.join("deep/er")).unwrap();
     work.write("deep/b.md", "Needle.\n");
-    let mut cases = vec![
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("deep/er", work.root.join("link")).unwrap();
+    let cases = [
+        #[cfg(unix)]
+        (
+            "find",
+            json!({"path": "link/../b.md", "query": "needle"}),
+            "deep/b.md",
+        ),
         ("find", json!({"path": "./a.md", "query": "needle"}), "a.md"),
         (
             "find",
@@ -471,12 +479,6 @@ fn a_link_has_no_dot_parts_and_names_the_file_of_the_result() {
             "ed2.md",
         ),
     ];
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink("deep/er", work.root.join("link")).unwrap();
-        let through_link = json!({"path": "link/../b.md", "query": "needle"});
-        cases.push(("find", through_link, "deep/b.md"));
-    }
     for (tool, args, name) in cases {
         let reply = work.one(LATEST, call(tool, args.clone()));
         let uri = format!("weavon://doc/{name}");
