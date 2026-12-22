@@ -32,6 +32,7 @@ mod layout;
 mod math;
 mod pack_coverage;
 mod page_import;
+mod page_size;
 mod pdf;
 mod presets;
 mod source;
@@ -57,7 +58,7 @@ pub use presets::{PdfFallbackMode, PdfPreset, PdfStandard};
 use display::{Artifact, DisplayList, DrawOp, Saved};
 use font::{Font, FontFile, Fonts, Role};
 use image::{Image, ImageLimit, ImageStore};
-use latex_boundary::Macros;
+use layout::DocInfo;
 
 /// Maximum cumulative indirect objects copied across all external prepended/appended PDFs.
 const MAX_ASSEMBLY_OBJECTS: usize = 65_536;
@@ -66,10 +67,10 @@ const MAX_ASSEMBLY_OBJECTS: usize = 65_536;
 pub const MAX_ASSEMBLY_BYTES: usize = 64 << 20;
 
 /// Default maximum page count of the embedded PDF engine.
-pub const DEFAULT_EMBEDDED_MAX_PAGES: usize = 1000;
+pub const DEFAULT_EMBEDDED_MAX_PAGES: usize = layout::DEFAULT_MAX_PAGES;
 
 /// Hard upper bound on the embedded PDF page limit (`-V pdf-max-pages=N`).
-pub const MAX_EMBEDDED_MAX_PAGES: usize = 10_000;
+pub const MAX_EMBEDDED_MAX_PAGES: usize = layout::MAX_PAGE_LIMIT;
 
 use crate::{PdfResult, pdf_err};
 
@@ -77,24 +78,23 @@ mod options;
 mod render_setup;
 mod stamps;
 
-#[cfg(test)]
-use options::custom;
 pub use options::{
-    BatesSpec, EmbeddedPdfOptions, PDF_FALLBACK_DOCUMENT_CODE, PageSize, embedded_font_meta_text,
+    BatesSpec, EmbeddedPdfOptions, PDF_FALLBACK_DOCUMENT_CODE, embedded_font_meta_text,
 };
 use options::{
-    DocInfo, clean_texts, meta_flag, meta_texts, notes_setting, parse_length, parse_margin,
-    parse_pdf_max_image_mib_val, parse_pdf_max_pages_val, parse_points, translated_notes_title,
-    variable_flag, variable_texts, warn_help, warn_help_str,
+    clean_texts, doc_info, meta_flag, meta_texts, notes_setting, parse_pdf_max_image_mib_val,
+    parse_pdf_max_pages_val, translated_notes_title, variable_flag, variable_texts, warn_help,
+    warn_help_str,
 };
+pub use page_size::PageSize;
+use page_size::{parse_length, parse_margin};
 pub use render_setup::{EMBEDDED_FONT_FIELDS, embedded_font_pack_paths, embedded_font_path};
 use render_setup::{
-    apply_heading_rules, apply_preamble_page, apply_running_texts, apply_sheet_options,
-    apply_typography, check_attachment_standards, check_preamble, css_family_names, document_css,
-    explicit_fonts, first_text, load_highlight_style, parse_bates, resolve_fallback,
-    resolve_standards, settings,
+    apply_preamble_page, apply_running_texts, apply_sheet_options, apply_source_page,
+    check_attachment_standards, check_preamble, document_css, explicit_fonts, first_text,
+    load_highlight_style, parse_bates, resolve_fallback, resolve_standards, settings,
 };
-use source::{SourceLayout, apply_source_page, use_source};
+use source::{SourceLayout, use_source};
 use stamps::build_page_stamps;
 
 /// Writes a document as PDF with the embedded engine.
@@ -186,7 +186,7 @@ pub fn write_embedded_pdf(
         doc,
         &options,
         preset,
-        &DocInfo::from_meta(&doc.meta),
+        &doc_info(&doc.meta),
         &lookup,
         &flag,
         &header,
@@ -349,7 +349,7 @@ pub fn write_embedded_pdf_from_writer_options_with_assembly(
         .map(parse_pdf_max_image_mib_val)
         .transpose()?;
 
-    let mut info = DocInfo::from_meta(&doc.meta);
+    let mut info = doc_info(&doc.meta);
     for (name, field) in [
         ("title", &mut info.title),
         ("subtitle", &mut info.subtitle),
@@ -512,12 +512,12 @@ fn render(
     settings.expansion = default_microtype;
     use_source(&mut settings, source, word_defaults);
     settings.html = prepared.tables;
-    apply_typography(&mut settings, &sheet, flag, options.font_size_pt);
-    apply_heading_rules(&mut settings, &sheet, options.font_size_pt);
+    settings.apply_typography(&sheet, flag);
+    settings.apply_heading_rules(&sheet);
     // Native mode may load the installed font of a CSS family name, so only
     // native mode collects the names.
     let css_families = if native {
-        css_family_names(doc, &sheet)
+        css::family_names(doc, &sheet)
     } else {
         Vec::new()
     };
@@ -962,25 +962,6 @@ fn fallback_title(blocks: &[Block]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn parses_page_sizes_and_lengths() {
-        assert_eq!(PageSize::parse("A4paper"), Some(PageSize::A4));
-        assert_eq!(PageSize::parse(" letter "), Some(PageSize::Letter));
-        assert_eq!(PageSize::A4.dimensions(), (595.28, 841.89));
-        assert_eq!(PageSize::Letter.landscape().dimensions(), (792.0, 612.0));
-        assert_eq!(PageSize::A4.landscape().dimensions(), (841.89, 595.28));
-        assert_eq!(PageSize::parse("6in x 9in"), Some(custom(432.0, 648.0)));
-        assert_eq!(PageSize::parse("100,200"), Some(custom(100.0, 200.0)));
-        assert_eq!(PageSize::parse("tabloid"), None);
-        assert_eq!(parse_length("2.54cm"), Some(72.0));
-        assert_eq!(parse_length("-1in"), None);
-        assert_eq!(parse_length("1furlong"), None);
-        assert_eq!(parse_length("0pt"), None);
-        assert_eq!(parse_margin("0"), Some(0.0));
-        assert_eq!(parse_margin("0pt"), Some(0.0));
-        assert_eq!(parse_margin("-1pt"), None);
-    }
 
     #[test]
     fn embedded_font_meta_text_preserves_windows_backslashes_from_yaml() {

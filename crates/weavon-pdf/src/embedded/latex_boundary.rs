@@ -13,7 +13,7 @@ use weavon_ast::{Block, Inline, MetaValue, Pandoc};
 use weavon_core::FormatId;
 use weavon_core::shared::{str_from, str_range, str_to};
 
-use super::{PageSize, parse_points};
+use super::page_size::{PageSize, parse_points};
 
 /// The most expansion passes of the macros in one formula.
 const MAX_PASSES: usize = 32;

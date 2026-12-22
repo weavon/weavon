@@ -18,11 +18,12 @@ use super::cjk::{
 use super::font::Rgb;
 use super::hyphen::Hyphens;
 use super::layout::Align;
-use super::{PageSize, parse_points};
+use super::page_size::{PageSize, parse_points};
 
 mod box_declarations;
 mod box_rule;
 mod color;
+mod families;
 mod inline_style;
 mod page_at_rule;
 mod page_rules;
@@ -42,6 +43,7 @@ pub(super) use box_rule::{
 };
 pub(super) use color::parse_color;
 use color::{parse_background_color, parse_background_shorthand};
+pub(super) use families::family_names;
 pub(super) use inline_style::{FamilyName, FontFamily, GenericFamily, inline_style};
 use inline_style::{apply_emphasis_shorthand, apply_emphasis_style, line_height, size};
 #[cfg(test)]

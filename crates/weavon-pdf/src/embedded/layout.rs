@@ -56,11 +56,10 @@ use super::inline_html::{self, Event, Tag};
 use super::knuth_plass::{self, BreakConfig};
 use super::latex_boundary::{self, Macros, Tex};
 use super::math::{self, tex_to_text};
-use super::parse_points;
+use super::page_size::{PageSize, parse_points};
 use super::source::{BlockFormat, Edge, Pad, SourceLayout};
 use super::tags::{Attributes, HeaderScope, Mark, StructTree, Tagger};
 use super::text::{cat_u, cat_u2, cat_us, cat2, cat3, concat_parts, push_num};
-use super::{DocInfo, MAX_EMBEDDED_MAX_PAGES};
 use weavon_data::push_u64;
 
 mod bidi;
@@ -87,6 +86,7 @@ mod page_setup;
 mod pages;
 mod paint;
 mod paragraph;
+mod settings;
 mod table;
 mod table_widths;
 mod text_show;
@@ -122,13 +122,14 @@ use media::{image_alt, single_image};
 use notes::Footnotes;
 pub(super) use notes::{NotePlacement, note_placement};
 use page_setup::PageCounter;
-pub(super) use page_setup::{PageGeom, PageNames, Settings};
+pub(super) use page_setup::{PageGeom, PageNames};
 use paint::{
     fill, fill_rounded_rect, line_to, stroke_box_borders, stroke_cell_edges, stroke_edges,
     stroke_rect, stroke_rect_width, stroke_rounded_rect,
 };
 pub(super) use paragraph::push_words;
 use paragraph::push_words_with;
+pub(super) use settings::{DEFAULT_MAX_PAGES, DocInfo, HeadingStyle, MAX_PAGE_LIMIT, Settings};
 use table_widths::{
     BuiltTableFlows, MAX_TABLE_COLUMNS, collect_table_sections, column_widths,
     distribute_spanned_widths, estimate_table_columns, plan_table_bands, select_table_density,
@@ -154,9 +155,6 @@ const TABLE_HEAD: Rgb = [0.92, 0.94, 0.97];
 const GRID: Rgb = [0.8, 0.82, 0.85];
 const RULE: Rgb = [0.78, 0.8, 0.83];
 
-/// Heading sizes for an 11 pt body. Other body sizes scale them.
-pub(super) const HEADING_SIZES: [f64; 6] = [22.0, 17.0, 14.0, 12.5, 11.5, 11.0];
-
 /// The most raw HTML tag names in the warning.
 const MAX_SHOWN_TAGS: usize = 8;
 
@@ -172,23 +170,6 @@ const MIN_COLUMN_WIDTH: f64 = 36.0;
 /// The narrowest item body width beside a list marker before stacking the
 /// marker above its body.
 const MIN_LIST_BODY_WIDTH: f64 = 36.0;
-
-/// The style of one heading level.
-#[derive(Clone, Debug, PartialEq)]
-pub(super) struct HeadingStyle {
-    pub(super) size: f64,
-    /// The line height as a multiple of the size.
-    pub(super) line_height: f64,
-    /// The space before and after, in points.
-    pub(super) before: f64,
-    pub(super) after: f64,
-    pub(super) color: Rgb,
-    pub(super) family: Option<FontFamily>,
-    pub(super) align: Align,
-    pub(super) break_before: Option<BreakBefore>,
-    pub(super) break_after: Option<BreakAfter>,
-    pub(super) string_set: Option<StringSet>,
-}
 
 /// The pages and the navigation data of a finished layout.
 pub(super) struct Rendered {

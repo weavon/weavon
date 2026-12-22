@@ -306,7 +306,7 @@ impl<'d> Layout<'d, '_> {
                 "The document needs more than ",
                 self.s.max_pages as u64,
                 " pages. Increase the limit with -V pdf-max-pages=N (up to ",
-                MAX_EMBEDDED_MAX_PAGES as u64,
+                MAX_PAGE_LIMIT as u64,
                 ") or shorten the document.",
             )));
         }

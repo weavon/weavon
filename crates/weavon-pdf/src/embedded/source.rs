@@ -12,11 +12,10 @@ use weavon_scene::{
 
 use weavon_core::{Context, Diagnostic};
 
-use super::css::{ContentItem, CounterStyle, MarginBoxRule, PageRule, Size};
+use super::css::{ContentItem, CounterStyle, MarginBoxRule, Size};
 use super::font::Rgb;
 use super::hyphen::Hyphens;
 use super::layout::{Align, Settings};
-use super::options::{EmbeddedPdfOptions, PageSize};
 
 const HALF_EMU_PER_POINT: f64 = 25_400.0;
 
@@ -74,67 +73,13 @@ pub(super) struct FirstSectionPage {
 }
 
 impl FirstSectionPage {
-    fn fits(&self) -> bool {
+    pub(super) fn fits(&self) -> bool {
         let side = |value: f64| (72.0..=14_400.0).contains(&value);
         side(self.width)
             && side(self.height)
             && self.width - self.left - self.right >= 72.0
             && self.height - self.top - self.bottom >= 72.0
     }
-}
-
-pub(super) fn apply_source_page(
-    options: &mut EmbeddedPdfOptions,
-    rule: &mut PageRule,
-    source: &SourceLayout,
-    lookup: &dyn Fn(&str) -> Vec<String>,
-) {
-    let Some(page) = source.page.filter(FirstSectionPage::fits) else {
-        return;
-    };
-    let set = |name: &str| !lookup(name).is_empty();
-    let css_page = rule.size.is_some()
-        || rule.margin_top.is_some()
-        || rule.margin_right.is_some()
-        || rule.margin_bottom.is_some()
-        || rule.margin_left.is_some();
-    if !set("papersize") && !set("geometry") && !set("margin") && !css_page {
-        options.page_size = PageSize::Custom {
-            width_pt: page.width,
-            height_pt: page.height,
-        };
-        rule.margin_top = Some(page.top);
-        rule.margin_right = Some(page.right);
-        rule.margin_bottom = Some(page.bottom);
-        rule.margin_left = Some(page.left);
-    }
-    if options.columns == 1 {
-        options.columns = page.columns;
-    }
-    if !page.has_page_field && !set("pagestyle") {
-        options.page_numbers = false;
-    }
-    let options_text = [
-        &options.header_left,
-        &options.header_right,
-        &options.footer_left,
-        &options.footer_right,
-    ];
-    if options_text.iter().all(|text| text.is_none())
-        && !set("pagestyle")
-        && rule.boxes.iter().all(Option::is_none)
-    {
-        rule.boxes.clone_from(&source.running);
-    }
-    let body = source.first_para;
-    if !set("fontsize")
-        && let Some(size) = body
-            .map(|f| f.size)
-            .filter(|size| (4.0..=96.0).contains(size))
-    {
-        options.font_size_pt = size;
-    }
-    options.line_height = body.map_or(SINGLE_LINE, |f| f.single / f.size);
 }
 
 /// Gives `settings` the source layout. With `word_defaults`, text is flush
@@ -375,10 +320,22 @@ pub(super) struct SourceLayout {
     first_para: Option<BlockFormat>,
     entries: HashMap<usize, Entry>,
     /// The page margin boxes with the text of the Word header and footer.
-    running: [Option<MarginBoxRule>; 6],
+    pub(super) running: [Option<MarginBoxRule>; 6],
 }
 
 impl SourceLayout {
+    /// The font size of the first body paragraph with text, in points.
+    pub(super) fn body_size(&self) -> Option<f64> {
+        self.first_para.map(|format| format.size)
+    }
+
+    /// The height of a line with single spacing of the body text, as a
+    /// multiple of the font size.
+    pub(super) fn body_line_height(&self) -> f64 {
+        self.first_para
+            .map_or(SINGLE_LINE, |format| format.single / format.size)
+    }
+
     pub(super) fn for_context(context: &Context, doc: &Pandoc, native: bool) -> Self {
         match context.scene.as_deref() {
             Some(scene) if native => {

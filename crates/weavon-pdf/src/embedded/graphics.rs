@@ -97,7 +97,7 @@ fn attribute_length(value: &str, whole: f64) -> Option<f64> {
     } else if let Ok(pixels) = value.parse::<f64>() {
         pixels * 0.75
     } else {
-        super::parse_points(value)?
+        super::page_size::parse_points(value)?
     };
     (points.is_finite() && points > 0.0).then(|| points.min(MAX_POINTS))
 }

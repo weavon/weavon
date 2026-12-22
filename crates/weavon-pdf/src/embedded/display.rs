@@ -301,9 +301,11 @@ impl DisplayList {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::embedded::font::Fonts;
     use crate::embedded::graphics::NoGraphics;
-    use crate::embedded::{Context, DocInfo, EmbeddedPdfOptions, Fonts, css, layout, settings};
+    use crate::embedded::layout::{self, DocInfo, Settings};
     use weavon_ast::{Block, Inline, Pandoc};
+    use weavon_core::Context;
 
     const MODES: [WritingMode; 2] = [
         WritingMode::HorizontalTb,
@@ -517,7 +519,7 @@ mod tests {
             blocks,
             ..Default::default()
         };
-        let options = EmbeddedPdfOptions {
+        let settings = Settings {
             columns: 2,
             ..Default::default()
         };
@@ -526,7 +528,7 @@ mod tests {
         let rendered = layout::render(
             &doc,
             &DocInfo::default(),
-            &settings(&options, &css::PageRule::default())?,
+            &settings,
             Fonts::core()?,
             TEST_CANVAS,
             &mut NoGraphics,
