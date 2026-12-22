@@ -1,14 +1,19 @@
 //! Tests that each command that writes a PDF keeps PDF/A-2u and PDF/UA-1.
 //! `tools/verapdf/each_command.py` does the same check with veraPDF.
 
-#![allow(clippy::unwrap_used, reason = "a fixture error must stop the test")]
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "a fixture error must stop the test"
+)]
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use weavon::byte_source::SliceSource;
 use weavon_cos::{
-    CosDoc, CosLimits, Dict, IncrementalWriter, Indirect, ObjRef, Object, parse_object,
+    CosDoc, CosLimits, Dict, IncrementalWriter, Indirect, ObjRef, Object, StandardClaims,
+    parse_object,
 };
 use weavon_pdf::{ComplianceStandard, check_pdf_compliance, extract_pdf_audit_surface};
 
@@ -263,6 +268,70 @@ fn a_merged_pdf_claims_no_standard_that_one_source_does_not_claim() {
     let pdf = std::fs::read(work.0.join("out.pdf")).unwrap();
     for standard in [ComplianceStandard::PdfA2u, ComplianceStandard::PdfUa1] {
         assert!(!check_pdf_compliance(&pdf, standard).passed);
+    }
+}
+
+/// Writes a copy of `from` to `to` with changes to its catalog and its XMP
+/// packet.
+fn with_catalog(from: &Path, to: &Path, change: impl FnOnce(&mut Dict, &mut String)) {
+    let source = SliceSource(std::fs::read(from).unwrap());
+    let doc = CosDoc::open(&source, CosLimits::default()).unwrap();
+    let root = doc.root().unwrap();
+    let mut catalog = doc.get_object(root).unwrap().dict().unwrap().clone();
+    let metadata = catalog.get_ref(b"Metadata").unwrap();
+    let Indirect::Stream(stream) = doc.get_object(metadata).unwrap() else {
+        panic!("the metadata is not a stream");
+    };
+    let mut packet = String::from_utf8(doc.decode_stream(&stream).unwrap()).unwrap();
+    change(&mut catalog, &mut packet);
+    let mut edit = IncrementalWriter::new(&doc).unwrap();
+    edit.set_object(root, Object::Dict(catalog));
+    edit.set_stream(metadata, stream.dict.clone(), packet.into_bytes());
+    let mut out = Vec::new();
+    edit.write_to(&mut out).unwrap();
+    std::fs::write(to, out).unwrap();
+}
+
+fn claims(path: &Path) -> StandardClaims {
+    let source = SliceSource(std::fs::read(path).unwrap());
+    StandardClaims::of(&CosDoc::open(&source, CosLimits::default()).unwrap()).unwrap()
+}
+
+#[test]
+fn a_merged_pdf_makes_no_claim_that_a_source_makes_falsely() {
+    let work = Work::new("false-claims");
+    let path = |name: &str| work.0.join(name);
+    std::fs::write(path("doc.md"), DOCUMENT).unwrap();
+    std::fs::write(
+        path("low.md"),
+        "---\ntitle: Low\nlang: en\n---\n\n## Low\n\nText.\n",
+    )
+    .unwrap();
+    work.ok(".", &["doc.md", "-o", "a.pdf"]);
+    work.ok(".", &["low.md", "-o", "low.pdf"]);
+    with_catalog(&path("a.pdf"), &path("untagged.pdf"), |catalog, _| {
+        catalog.remove(b"StructTreeRoot");
+        catalog.remove(b"MarkInfo");
+    });
+    let claim = "<rdf:Description rdf:about=\"\" \
+         xmlns:pdfuaid=\"http://www.aiim.org/pdfua/ns/id/\">\
+         <pdfuaid:part>1</pdfuaid:part></rdf:Description></rdf:RDF>";
+    with_catalog(&path("low.pdf"), &path("heading.pdf"), |_, packet| {
+        *packet = packet.replace("</rdf:RDF>", claim);
+    });
+    assert!(claims(&path("heading.pdf")).is_pdfua1());
+
+    for files in [
+        ["a.pdf", "untagged.pdf"],
+        ["heading.pdf", "a.pdf"],
+        ["heading.pdf", "heading.pdf"],
+    ] {
+        let messages = work.ok(".", &["pdf", "merge", files[0], files[1], "-o", "out.pdf"]);
+        let found = claims(&path("out.pdf"));
+        assert_eq!(found.pdfua, None, "{files:?}");
+        assert!(found.pdfa.is_some(), "{files:?} {messages}");
+        check(&path("out.pdf"), ComplianceStandard::PdfA2u);
+        std::fs::remove_file(path("out.pdf")).unwrap();
     }
 }
 
