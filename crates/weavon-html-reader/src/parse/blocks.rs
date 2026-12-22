@@ -1,6 +1,7 @@
 use super::*;
+use std::fmt::Write as _;
 use weavon_ast::slicing::EditExt as _;
-use weavon_core::shared::{IntoText, text_from};
+use weavon_core::shared::{IntoText, ascii_auto_identifier_into, auto_identifier, text_from};
 
 impl<'a> Parser<'a> {
     /// Reads blocks to the end of the input.
@@ -80,7 +81,7 @@ impl<'a> Parser<'a> {
             let kinds = attribute(&clean, "epub:type").unwrap_or_default();
             let rule: Option<BlockRule<Self>> = match kinds {
                 "footnote" | "rearnote" => Some(Self::epub_note),
-                "footnotes" | "rearnotes" => Some(Self::epub_notes_division),
+                "footnotes" | "rearnotes" => Some(Self::endnotes),
                 "toc" => Some(Self::epub_contents),
                 _ if weavon_ast::is_name!(name, "section" | "aside" | "nav" | "article")
                     && kinds.contains("chapter") =>
@@ -92,6 +93,11 @@ impl<'a> Parser<'a> {
             if let Some(rule) = rule {
                 return self.attempt(out, rule);
             }
+        }
+        if self.raw_attr(attr_range, "role") == Some("doc-endnotes")
+            && (is_block_name(name) || is_either_name(name))
+        {
+            return self.attempt(out, Self::endnotes);
         }
         let divs = self.has(Extension::NativeDivs);
         match name {
@@ -123,12 +129,15 @@ impl<'a> Parser<'a> {
                 Ok(())
             }
             "pre" => self.attempt(out, Self::pre),
+            "ol" if self.in_endnotes && !self.in_note_list => self.attempt(out, Self::note_list),
             "ul" | "ol" => self.attempt(out, Self::list),
             "dl" => self.attempt(out, Self::definition_list),
             "hr" => {
                 self.pos += 1;
                 self.skip_close("hr");
-                out.push(Block::HorizontalRule);
+                if !self.in_endnotes || self.in_note_list {
+                    out.push(Block::HorizontalRule);
+                }
                 Ok(())
             }
             "table" => self.attempt(out, crate::table::table),
@@ -145,11 +154,7 @@ impl<'a> Parser<'a> {
                     Ok(())
                 }
             }
-            "div" | "section" | "header" | "aside" | "main"
-                if divs || self.raw_attr(attr_range, "role") == Some("doc-endnotes") =>
-            {
-                self.attempt(out, Self::div)
-            }
+            "div" | "section" | "header" | "aside" | "main" if divs => self.attempt(out, Self::div),
             "figure" => self.attempt(out, Self::figure),
             "script" if self.is_math_script() => self.plain_or_raw(out),
             "iframe" => self.iframe(attr_range, out),
@@ -213,7 +218,6 @@ impl<'a> Parser<'a> {
         if outcome.block.is_some() {
             // Insert the child after this document has resolved its headings
             // and notes. The child has its own identifiers and note references.
-            use std::fmt::Write as _;
             let mut idx = Text::default();
             let _ = write!(idx, "{start}");
             out.push(Block::raw_block(Format::new(IFRAME_FORMAT), idx));
@@ -259,7 +263,7 @@ impl<'a> Parser<'a> {
         rule: fn(&mut Self, &mut Vec<Block>) -> Parse<()>,
     ) -> Parse<()> {
         let saved = out.len();
-        match self.try_rule(FAILED_BLOCK, |parser| rule(parser, out)) {
+        match self.try_rule(self.block_flag(FAILED_BLOCK), |parser| rule(parser, out)) {
             Ok(()) => {}
             Err(Stop::Fail) => {
                 out.truncate(saved);
@@ -274,7 +278,7 @@ impl<'a> Parser<'a> {
     }
 
     /// Reads inlines as a `Plain` block, or one tag as unknown markup.
-    fn plain_or_raw(&mut self, out: &mut Vec<Block>) -> Parse<()> {
+    pub(super) fn plain_or_raw(&mut self, out: &mut Vec<Block>) -> Parse<()> {
         let start = self.pos;
         let was_plain = std::mem::replace(&mut self.in_plain, true);
         let mut inlines = self.take_inlines();
@@ -342,7 +346,7 @@ impl<'a> Parser<'a> {
             [b'h', d @ b'1'..=b'6'] => i64::from(d - b'0'),
             _ => return Err(Stop::Fail),
         };
-        let attr = match self.tokens.raw_attrs(attr_range) {
+        let mut attr = match self.tokens.raw_attrs(attr_range) {
             [] => Attr::default(),
             [a] if self.tokens.resolve(self.input, a.key) == "id" => Attr::new(
                 self.tokens.resolve(self.input, a.value),
@@ -356,8 +360,21 @@ impl<'a> Parser<'a> {
             self.view_at(self.pos.wrapping_sub(1)),
             Some(CompactTokenView::Close(close)) if close == name
         );
-        self.heading_ends
-            .push(if closed { self.pos - 1 } else { self.pos });
+        let end = if closed { self.pos - 1 } else { self.pos };
+        let id = std::mem::take(&mut attr.id);
+        let id = if !id.is_empty() {
+            HeadingId::Explicit(id)
+        } else if self.has(Extension::AutoIdentifiers) {
+            HeadingId::Automatic(automatic_identifier(&exact, self.extensions))
+        } else {
+            HeadingId::None
+        };
+        let _ = write!(attr.id, "{}", self.headings.len());
+        self.headings.push(Heading {
+            id,
+            end,
+            division: Text::default(),
+        });
         if self.depth > 0 {
             self.has_nested_headings = true;
         }
@@ -371,9 +388,6 @@ impl<'a> Parser<'a> {
         };
         let clean = self.clean_attrs(attr_range);
         let mut attr = to_attr(&clean);
-        if attribute(&clean, "role") == Some("doc-endnotes") {
-            return self.endnotes(name, attr, out);
-        }
         match name {
             "section" | "header" | "aside" => attr.classes.insert(0, text_from(name)),
             "main" if attr.get("role").is_none() => {
@@ -386,8 +400,12 @@ impl<'a> Parser<'a> {
             self.has_main_div = true;
         }
         let content = self.blocks_in(name)?;
-        if !attr.id.is_empty() && matches!(content.first(), Some(Block::Header(_))) {
-            self.has_id_div = true;
+        if !attr.id.is_empty()
+            && let Some(Block::Header(b)) = content.first()
+            && let Ok(index) = b.1.id.parse::<usize>()
+            && let Some(heading) = self.headings.get_mut(index)
+        {
+            heading.division = attr.id.clone();
         }
         out.push(Block::div(attr, content));
         Ok(())
@@ -401,25 +419,15 @@ impl<'a> Parser<'a> {
             return Err(Stop::Fail);
         };
         let id = text_from(attribute(&self.clean_attrs(attr_range), "id").unwrap_or_default());
-        let first = self.heading_ends.len();
         let refs_before = self.note_refs;
         let content = self.blocks_in(name)?;
-        let headings = first..self.heading_ends.len();
         let has_refs = self.note_refs > refs_before;
-        self.notes
-            .push((NoteOwner::Note(id), content, headings, has_refs));
+        self.notes.push(Note {
+            id,
+            content,
+            has_refs,
+        });
         Ok(())
-    }
-
-    /// A block or either element whose `epub:type` is exactly `footnotes` or
-    /// `rearnotes`: a `Div` without the element name as a class, also
-    /// without `native_divs`, and nothing when it has no blocks.
-    fn epub_notes_division(&mut self, out: &mut Vec<Block>) -> Parse<()> {
-        let Some(CompactTokenView::Open(name, attr_range)) = self.peek() else {
-            return Err(Stop::Fail);
-        };
-        let attr = to_attr(&self.clean_attrs(attr_range));
-        self.endnotes(name, attr, out)
     }
 
     /// A block or either element whose `epub:type` is exactly `toc`: Pandoc
@@ -442,27 +450,18 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    /// The section of the notes that the HTML writer of Pandoc makes: each
-    /// list item with an identifier is a note. The rest stays in a `Div`.
-    fn endnotes(&mut self, name: &str, attr: Attr, out: &mut Vec<Block>) -> Parse<()> {
-        let content = self.nested(|parser| {
-            parser.pos += 1;
-            let mut content = Vec::new();
-            while !parser.ends(name) {
-                parser.step()?;
-                match parser.peek() {
-                    Some(CompactTokenView::Open("ol", _)) => {
-                        parser.attempt(&mut content, Self::note_list)?;
-                    }
-                    Some(CompactTokenView::Open("hr", _)) => {
-                        parser.pos += 1;
-                        parser.skip_close("hr");
-                    }
-                    _ => parser.block(&mut content)?,
-                }
-            }
-            Ok(content)
-        })?;
+    /// A block or either element with the role `doc-endnotes`, or whose
+    /// `epub:type` is exactly `footnotes` or `rearnotes`. Each list item with
+    /// an identifier is a note. The rest stays in a `Div` without the element
+    /// name as a class, also without `native_divs`.
+    fn endnotes(&mut self, out: &mut Vec<Block>) -> Parse<()> {
+        let Some(CompactTokenView::Open(name, attr_range)) = self.peek() else {
+            return Err(Stop::Fail);
+        };
+        let attr = to_attr(&self.clean_attrs(attr_range));
+        self.in_endnotes = true;
+        let content = self.blocks_in(name)?;
+        self.in_endnotes = false;
         if !content.is_empty() {
             out.push(Block::div(attr, content));
         }
@@ -471,94 +470,63 @@ impl<'a> Parser<'a> {
 
     /// The `ol` of a note section. Each item with an identifier is a note,
     /// and the content between the items is dropped. The headings in the
-    /// dropped blocks take identifiers, except a heading that is a block of
-    /// the list after the first item.
+    /// dropped blocks take identifiers.
     ///
-    /// At the start of the list, after an item or directly after a block, a
-    /// close tag fails the list. After an item or a block that follows an
-    /// item, text fails the list, an element whose close tag comes next is
-    /// skipped, and the open tag of another inline element is skipped and
-    /// starts inline content.
-    /// The close tag of the list after that inline content fails the list,
-    /// and so does an `hr` without its close tag after the first item. The
-    /// list needs its close tag. When the list fails, its tags are unknown
-    /// markup.
+    /// Blocks can come before the first item. After it, each element between
+    /// the items only holds blocks, whatever its name is, and text fails the
+    /// list. The list needs its close tag.
     fn note_list(&mut self, _out: &mut Vec<Block>) -> Parse<()> {
         self.nested(|parser| {
             parser.pos += 1;
             if matches!(parser.peek(), Some(CompactTokenView::Text(text)) if is_blank(text)) {
                 parser.pos += 1;
             }
-            let (mut after_item, mut inline) = (false, false);
             let mut dropped = Vec::new();
             while !parser.ends("ol") {
                 parser.step()?;
-                let Some(token) = parser.peek() else {
-                    continue;
-                };
-                let closed = matches!(
-                    (token, parser.view_at(parser.pos + 1)),
-                    (CompactTokenView::Open(name, _), Some(CompactTokenView::Close(close)))
-                        if name == close
-                );
-                let headings = parser.heading_ends.len();
-                match token {
-                    CompactTokenView::Open("li", attr_range) => {
-                        let id = text_from(
-                            attribute(&parser.clean_attrs(attr_range), "id").unwrap_or_default(),
-                        );
+                let after_item = parser.in_note_list;
+                match parser.peek() {
+                    Some(CompactTokenView::Open("li", attr_range)) => {
+                        if !parser.in_endnotes {
+                            return Err(Stop::Fail);
+                        }
+                        parser.in_note_list = true;
+                        let id = parser.item_id(attr_range);
                         let refs_before = parser.note_refs;
                         let content = parser.blocks_in("li")?;
                         if !id.is_empty() {
-                            let headings = headings..parser.heading_ends.len();
                             let has_refs = parser.note_refs > refs_before;
-                            parser
-                                .notes
-                                .push((NoteOwner::Note(id), content, headings, has_refs));
+                            parser.notes.push(Note {
+                                id,
+                                content,
+                                has_refs,
+                            });
                         }
-                        (after_item, inline) = (true, false);
                         continue;
                     }
-                    CompactTokenView::Comment(_) => parser.pos += 1,
-                    CompactTokenView::Open("hr", _) if after_item && !closed => {
-                        return Err(Stop::Fail);
-                    }
-                    CompactTokenView::Open(name, _)
-                        if is_block_name(name) || is_either_name(name) =>
-                    {
-                        parser.block(&mut dropped)?;
-                        inline = false;
-                    }
-                    _ if inline => parser.block(&mut dropped)?,
-                    CompactTokenView::Text(text) if after_item && is_blank(text) => parser.pos += 1,
-                    CompactTokenView::Close(_) => return Err(Stop::Fail),
-                    CompactTokenView::Text(_) if after_item => return Err(Stop::Fail),
-                    CompactTokenView::Open(..) if after_item && closed => parser.pos += 2,
-                    CompactTokenView::Open(..) if after_item => {
+                    Some(CompactTokenView::Close(_)) => return Err(Stop::Fail),
+                    Some(CompactTokenView::Comment(_)) if after_item => parser.pos += 1,
+                    Some(CompactTokenView::Text(text)) if after_item => {
+                        if !is_blank(text) {
+                            return Err(Stop::Fail);
+                        }
                         parser.pos += 1;
-                        inline = true;
                     }
-                    _ => {
-                        parser.block(&mut dropped)?;
-                        inline = true;
+                    Some(CompactTokenView::Open(name, _)) if after_item => {
+                        dropped = parser.blocks_in(name)?;
                     }
-                }
-                let heading = matches!(token, CompactTokenView::Open(name, _) if is_heading(name));
-                if after_item && heading {
-                    parser.heading_ends.truncate(headings);
-                } else if parser.heading_ends.len() > headings {
-                    let headings = headings..parser.heading_ends.len();
-                    let blocks = std::mem::take(&mut dropped);
-                    let owner = NoteOwner::DroppedFromNoteList;
-                    parser.notes.push((owner, blocks, headings, false));
+                    Some(CompactTokenView::Text(_)) => parser.plain_or_raw(&mut dropped)?,
+                    _ => parser.block(&mut dropped)?,
                 }
                 dropped.clear();
             }
-            if parser.ended_at_eof || after_item && inline {
+            if parser.ended_at_eof {
                 return Err(Stop::Fail);
             }
             Ok(())
-        })
+        })?;
+        self.in_note_list = false;
+        Ok(())
     }
 
     fn set_lang(&mut self, attr_range: AttrRange) {
@@ -616,28 +584,17 @@ impl<'a> Parser<'a> {
                 CompactTokenView::Open("body", _) => return,
                 CompactTokenView::Close("td" | "th") => return,
                 CompactTokenView::Open(name, attr_range) => {
-                    // A title needs its close tag inside the head element.
-                    let closed_title = name == "title"
-                        && match (self.next_close("title"), self.next_close("head")) {
-                            (Some(title_end), Some(head_end)) => title_end < head_end,
-                            (Some(_), None) => true,
-                            (None, _) => false,
-                        };
                     self.pos += 1;
                     match name {
-                        "title" if closed_title => {
-                            // The title ends at the first open tag. A comment
-                            // or a close tag before it is raw HTML.
+                        "title" => {
+                            // The title ends at the first open tag or at the
+                            // end of the input. A comment or a close tag
+                            // before it is raw HTML.
                             let mut inlines = self.take_inlines();
+                            let logs = self.logs.len();
                             let mut failed = false;
                             loop {
                                 match self.peek() {
-                                    // The close tag of a table cell ends the
-                                    // head, and the title has no value.
-                                    Some(CompactTokenView::Close("td" | "th")) => {
-                                        self.recycle_inlines(inlines);
-                                        return;
-                                    }
                                     Some(CompactTokenView::Text(text)) => {
                                         self.pos += 1;
                                         self.text(text, &mut inlines);
@@ -667,6 +624,7 @@ impl<'a> Parser<'a> {
                                 let title = MetaValue::MetaInlines(exact);
                                 self.set_meta("title", title, true);
                             } else {
+                                self.logs.truncate(logs);
                                 self.recycle_inlines(inlines);
                             }
                         }
@@ -699,5 +657,15 @@ impl<'a> Parser<'a> {
                 _ => self.pos += 1,
             }
         }
+    }
+}
+
+/// The identifier of a heading before it is made unique.
+fn automatic_identifier(content: &[Inline], extensions: Extensions) -> Text {
+    let mut id = String::with_capacity(64);
+    if ascii_auto_identifier_into(content, extensions, &mut id) {
+        text_from(&id)
+    } else {
+        auto_identifier(content, extensions)
     }
 }

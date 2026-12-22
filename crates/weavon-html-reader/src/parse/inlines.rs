@@ -424,7 +424,10 @@ impl<'a> Parser<'a> {
                 && (epub_type == Some("noteref") || type_attr == Some("noteref")));
         let note_id = href.and_then(|h| h.strip_prefix('#'));
         if let (true, Some(id)) = (is_note_reference, note_id) {
-            self.pos = self.element_end("a");
+            let Some(close) = self.next_close("a") else {
+                return Err(self.fail_at_end());
+            };
+            self.pos = close + 1;
             use std::fmt::Write as _;
             let mut reference = Text::default();
             let _ = write!(reference, "{id}\u{0}{start}");
@@ -437,10 +440,7 @@ impl<'a> Parser<'a> {
             out.push(Inline::raw_inline(Format::new(NOTE_REF_FORMAT), reference));
             return Ok(());
         }
-        if role == Some("doc-backlink") {
-            self.pos = self.element_end("a");
-            return Ok(());
-        }
+        let is_dropped = self.in_endnotes && role == Some("doc-backlink");
         let build_attr = || {
             if has_other_attrs {
                 to_attr_excluding(&clean, &["title", "href"])
@@ -449,6 +449,7 @@ impl<'a> Parser<'a> {
             }
         };
         if self.depth < self.max_depth
+            && !is_dropped
             && let Some(&t1) = self.tokens.tokens.get(self.pos + 1)
             && t1.kind() == CompactKind::Text
             && let Some(&t2) = self.tokens.tokens.get(self.pos + 2)
@@ -484,6 +485,10 @@ impl<'a> Parser<'a> {
         if self.ended_at_eof {
             self.recycle_inlines(content);
             return Err(self.fail_at_end());
+        }
+        if is_dropped {
+            self.recycle_inlines(content);
+            return Ok(());
         }
         let attr = build_attr();
         let Some(href) = href else {

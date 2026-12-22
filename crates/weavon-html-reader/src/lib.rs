@@ -27,12 +27,9 @@ use std::sync::Arc;
 use weavon_ast::SortCold as _;
 
 use weavon_ast::{Block, Inline, Meta, Pandoc, Text};
-use weavon_core::shared::{
-    FastIdentifierSet, IdentifierSet, ascii_auto_identifier_into, auto_identifier,
-};
+use weavon_core::shared::FastIdentifierSet;
 use weavon_core::{
-    Context, Error, Extension, FormatId, LogMessage, Reader, ReaderOptions, Result, SourcePos,
-    Sources,
+    Context, Error, FormatId, LogMessage, Reader, ReaderOptions, Result, SourcePos, Sources,
 };
 
 pub use crate::gdocs::{is_google_docs_html, normalize_google_docs_html, unwrap_google_redirect};
@@ -190,10 +187,8 @@ fn read_document(
     identify_headings(
         &mut blocks,
         &mut notes,
-        options,
-        &parser.heading_ends,
+        std::mem::take(&mut parser.headings),
         parser.has_nested_headings,
-        parser.has_id_div,
         &position,
         &mut logs,
     );
@@ -235,7 +230,7 @@ fn read_document(
     ))
 }
 
-use weavon_html_reader_cold::post::{canonicalize_compact, heading_owners, main_content};
+use weavon_html_reader_cold::post::{canonicalize_compact, main_content};
 
 /// Fast hot-crate note resolver compiled at `opt-level = "s"`. Skips walking
 /// notes that contain no nested note references, moves single-use notes instead
@@ -243,7 +238,7 @@ use weavon_html_reader_cold::post::{canonicalize_compact, heading_owners, main_c
 /// resolved. Uses randomized `HashMap` because note IDs come from untrusted HTML.
 fn resolve_notes_fast(
     blocks: &mut [Block],
-    notes: Vec<(parse::NoteOwner, Vec<Block>, std::ops::Range<usize>, bool)>,
+    notes: Vec<parse::Note>,
     ref_counts: &std::collections::HashMap<Text, u32>,
     note_ref_blocks: &[usize],
     total_refs: usize,
@@ -252,15 +247,23 @@ fn resolve_notes_fast(
 ) {
     let mut table: std::collections::HashMap<Text, (Vec<Block>, bool)> =
         std::collections::HashMap::with_capacity(notes.len());
-    for (owner, mut content, _, has_refs) in notes {
-        let parse::NoteOwner::Note(id) = owner else {
-            continue;
-        };
+    for parse::Note {
+        id,
+        mut content,
+        has_refs,
+    } in notes
+    {
         if has_refs {
-            // A note is not read a second time, so a reference inside a note is empty.
+            // Pandoc does not read a note a second time. A reference inside
+            // a note stays its internal raw inline with the note identifier.
             weavon_ast::walk::walk_inlines_mut(&mut content, |inline| {
-                if matches!(inline, Inline::RawInline(b) if b.0.0 == parse::NOTE_REF_FORMAT) {
-                    *inline = Inline::Note(Vec::new());
+                if let Inline::RawInline(b) = inline
+                    && b.0.0 == parse::NOTE_REF_FORMAT
+                {
+                    b.0 = weavon_ast::Format::new("noteref");
+                    if let Some((id, _)) = b.1.split_once('\u{0}') {
+                        b.1 = Text::new(id);
+                    }
                 }
             });
         }
@@ -529,164 +532,63 @@ fn walk_blocks_only(blocks: &mut [Block], f: &mut dyn FnMut(&mut Block)) {
     }
 }
 
-#[cfg(test)]
-use weavon_html_reader_cold::post::OWNER_STEPS;
-
-/// Gives each heading without an identifier an automatic identifier, and
-/// reports an explicit identifier that is in use. Both go in source order, so
-/// a heading of a note comes where the note is, not where it is referenced.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the blocks, the notes, the options and the heading flags are separate inputs of one pass"
-)]
+/// Gives each heading its identifier, and reports an explicit identifier that
+/// is in use. The headings are in source order. Until this step, the
+/// identifier of each `Header` is its index in `headings`.
 fn identify_headings(
-    blocks: &mut Vec<Block>,
-    notes: &mut [(parse::NoteOwner, Vec<Block>, std::ops::Range<usize>, bool)],
-    options: &ReaderOptions,
-    ends: &[usize],
+    blocks: &mut [Block],
+    notes: &mut [parse::Note],
+    headings: Vec<parse::Heading>,
     has_nested_headings: bool,
-    has_id_div: bool,
     position: &dyn Fn(usize) -> SourcePos,
     logs: &mut Vec<(usize, LogMessage)>,
 ) {
-    if ends.is_empty() {
+    if headings.is_empty() {
         return;
     }
-    let automatic = options.extensions.contains(Extension::AutoIdentifiers);
-    // Fast single-pass path when no note holds any heading: document headings
-    // are already in source order and children are visited before enclosing divs.
-    if notes.iter().all(|(_, _, headings, _)| headings.is_empty()) {
-        let mut ids = FastIdentifierSet::default();
-        ids.reserve(ends.len());
-        let mut heading_idx = 0usize;
-        let mut scratch = String::with_capacity(64);
-        let mut handle_header = |attr: &mut weavon_ast::Attr, inlines: &[Inline]| {
-            let Some(&end) = ends.get(heading_idx) else {
-                return;
-            };
-            heading_idx += 1;
-            if !attr.id.is_empty() {
-                if !ids.register(&attr.id) {
+    let mut ids = FastIdentifierSet::default();
+    ids.reserve(headings.len());
+    let mut found: Vec<Text> = Vec::with_capacity(headings.len());
+    for heading in headings {
+        let id = match heading.id {
+            parse::HeadingId::Explicit(id) => {
+                if !ids.register(&id) {
+                    let end = heading.end;
                     logs.push((
                         end,
-                        LogMessage::DuplicateIdentifier(attr.id.clone(), position(end)),
+                        LogMessage::DuplicateIdentifier(id.clone(), position(end)),
                     ));
                 }
-            } else if automatic {
-                if ascii_auto_identifier_into(inlines, options.extensions, &mut scratch) {
-                    attr.id = ids.unique(&scratch);
-                } else {
-                    let base = auto_identifier(inlines, options.extensions);
-                    attr.id = ids.unique(&base);
-                }
+                id
             }
+            parse::HeadingId::Automatic(base) => ids.unique(&base),
+            parse::HeadingId::None => Text::default(),
         };
-        if !has_nested_headings && !has_id_div {
-            for block in blocks.iter_mut() {
-                if let Block::Header(b) = block {
-                    let (_, attr, inlines) = &mut **b;
-                    handle_header(attr, inlines);
-                }
-            }
-            return;
+        // Pandoc does not give a heading the identifier of the division
+        // around it: the section division of its HTML writer has the
+        // identifier of its heading.
+        found.push(if id == heading.division {
+            Text::default()
+        } else {
+            id
+        });
+    }
+    let mut identify = |block: &mut Block| {
+        if let Block::Header(b) = block {
+            let index = b.1.id.parse::<usize>().ok();
+            b.1.id = index
+                .and_then(|index| found.get_mut(index))
+                .map(std::mem::take)
+                .unwrap_or_default();
         }
-        walk_blocks_only(blocks, &mut |block: &mut Block| match block {
-            Block::Header(b) => {
-                let (_, attr, inlines) = &mut **b;
-                handle_header(attr, inlines);
-            }
-            Block::Div(b) if !b.0.id.is_empty() => {
-                let (attr, content) = &mut **b;
-                if let Some(Block::Header(b)) = content.first_mut()
-                    && b.1.id == attr.id
-                {
-                    let (_, heading, _) = &mut **b;
-                    heading.id.clear();
-                }
-            }
-            _ => {}
-        });
-        return;
-    }
-    enum HeadingId {
-        Explicit(Text),
-        Auto(Text),
-        None,
-    }
-    let owner = heading_owners(
-        ends.len(),
-        notes.iter().map(|(_, _, headings, _)| headings.clone()),
-    );
-    let mut order: Vec<Vec<usize>> = vec![Vec::new(); notes.len() + 1];
-    for (heading, container) in owner.iter().enumerate() {
-        if let Some(list) = order.get_mut(container.unwrap_or(0)) {
-            list.push(heading);
+    };
+    if has_nested_headings {
+        walk_blocks_only(blocks, &mut identify);
+        for note in notes {
+            walk_blocks_only(&mut note.content, &mut identify);
         }
-    }
-    // The explicit identifier or the base of an automatic identifier of each heading.
-    let mut found: Vec<HeadingId> = (0..ends.len()).map(|_| HeadingId::None).collect();
-    let mut containers: Vec<&mut Vec<Block>> = vec![blocks];
-    containers.extend(notes.iter_mut().map(|(_, content, _, _)| content));
-    for (container, list) in containers.iter_mut().zip(&order) {
-        let mut list = list.iter();
-        walk_blocks_only(container, &mut |block: &mut Block| {
-            if let Block::Header(b) = block
-                && let Some(slot) = list.next().and_then(|heading| found.get_mut(*heading))
-            {
-                let (_, attr, inlines) = &**b;
-                *slot = if !attr.id.is_empty() {
-                    HeadingId::Explicit(attr.id.clone())
-                } else if automatic {
-                    HeadingId::Auto(auto_identifier(inlines, options.extensions))
-                } else {
-                    HeadingId::None
-                };
-            }
-        });
-    }
-    let mut ids = IdentifierSet::new();
-    let mut assigned: Vec<Option<Text>> = found
-        .into_iter()
-        .zip(ends)
-        .map(|(heading, end)| match heading {
-            HeadingId::Explicit(id) => {
-                if !ids.register(&id) {
-                    logs.push((*end, LogMessage::DuplicateIdentifier(id, position(*end))));
-                }
-                None
-            }
-            HeadingId::Auto(base) => Some(ids.unique(&base)),
-            HeadingId::None => Some(Text::default()),
-        })
-        .collect();
-    for (container, list) in containers.iter_mut().zip(&order) {
-        let mut list = list.iter();
-        // The walk visits a division after its content.
-        walk_blocks_only(container, &mut |block: &mut Block| match block {
-            Block::Header(b) => {
-                let (_, attr, _) = &mut **b;
-                if let Some(Some(id)) = list
-                    .next()
-                    .and_then(|heading| assigned.get_mut(*heading))
-                    .map(Option::take)
-                {
-                    attr.id = id;
-                }
-            }
-            // Pandoc does not give a heading the identifier of the division
-            // around it: the section division of its HTML writer has the
-            // identifier of its heading.
-            Block::Div(b) if !b.0.id.is_empty() => {
-                let (attr, content) = &mut **b;
-                if let Some(Block::Header(b)) = content.first_mut()
-                    && b.1.id == attr.id
-                {
-                    let (_, heading, _) = &mut **b;
-                    heading.id.clear();
-                }
-            }
-            _ => {}
-        });
+    } else {
+        blocks.iter_mut().for_each(identify);
     }
 }
 
@@ -694,7 +596,7 @@ fn identify_headings(
 mod tests {
     use super::*;
     use weavon_ast::json;
-    use weavon_core::Extensions;
+    use weavon_core::{Extension, Extensions};
 
     fn read_with(input: &str, extensions: &[Extension]) -> (String, Vec<LogMessage>) {
         let mut options = ReaderOptions::default();
@@ -1500,59 +1402,10 @@ mod tests {
 }
 
 #[cfg(test)]
-mod owner_tests {
-    use super::*;
-
-    fn plain_owners(count: usize, ranges: &[std::ops::Range<usize>]) -> Vec<Option<usize>> {
-        let mut owner = vec![None; count];
-        for (index, range) in ranges.iter().enumerate() {
-            for slot in owner.get_mut(range.clone()).unwrap_or_default() {
-                slot.get_or_insert(index + 1);
-            }
-        }
-        owner
-    }
-
-    // N nested notes around the same N headings.
-    #[test]
-    fn nested_notes_give_each_heading_its_owner_once() {
-        let steps = |count: usize| {
-            OWNER_STEPS.with(|steps| steps.set(0));
-            let owner = heading_owners(count, (0..count).map(|_| 0..count));
-            assert!(owner.iter().all(|owner| *owner == Some(1)));
-            OWNER_STEPS.with(std::cell::Cell::get)
-        };
-        let (small, large) = (steps(500), steps(2000));
-        assert!(
-            large <= small * 5 + 8,
-            "{small} steps for 500 notes, {large} for 2000"
-        );
-        let mut seed: u64 = 3;
-        let mut next = |limit: usize| {
-            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-            usize::try_from(seed >> 33).unwrap_or(0) % limit
-        };
-        for _ in 0..2000 {
-            let count = next(12);
-            let ranges: Vec<_> = (0..next(6))
-                .map(|_| {
-                    let start = next(14);
-                    start..start + next(8)
-                })
-                .collect();
-            assert_eq!(
-                heading_owners(count, ranges.iter().cloned()),
-                plain_owners(count, &ranges),
-                "{count} {ranges:?}"
-            );
-        }
-    }
-}
-
-#[cfg(test)]
 mod gdocs_integration_tests {
     use super::*;
     use weavon_ast::json;
+    use weavon_core::Extension;
     use weavon_core::{CompatMode, Extensions};
 
     #[test]

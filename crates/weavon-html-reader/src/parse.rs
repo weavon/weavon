@@ -63,10 +63,27 @@ pub(crate) type Parse<T> = Result<T, Stop>;
 /// One item of a definition list: the term and the definitions.
 type DefinitionItem = (Vec<Inline>, Vec<Vec<Block>>);
 
-/// The owner of the blocks of an entry of `Parser::notes`.
-pub(crate) enum NoteOwner {
-    Note(Text),
-    DroppedFromNoteList,
+/// The content of a note, and whether it can hold a note reference.
+pub(crate) struct Note {
+    pub(crate) id: Text,
+    pub(crate) content: Vec<Block>,
+    pub(crate) has_refs: bool,
+}
+
+pub(crate) enum HeadingId {
+    Explicit(Text),
+    /// The identifier before it is made unique.
+    Automatic(Text),
+    None,
+}
+
+/// What the identifier of a heading comes from.
+pub(crate) struct Heading {
+    pub(crate) id: HeadingId,
+    /// The token after the content of the heading.
+    pub(crate) end: usize,
+    /// The identifier of the `div` that starts with the heading.
+    pub(crate) division: Text,
 }
 
 /// The format name of a placeholder for a note reference. Input cannot make
@@ -80,6 +97,9 @@ const FAILED_IN_PARA: u8 = 1;
 const FAILED_IN_PLAIN: u8 = 2;
 const FAILED_BLOCK: u8 = 4;
 const FAILED_DEFINITION_PART: u8 = 8;
+/// Moves the two block flags for the blocks of a note section, where an `ol`
+/// has other rules.
+const FAILED_IN_ENDNOTES_SHIFT: u32 = 2;
 
 /// The extended set includes DocBook and EPUB tags and `title`.
 /// Only the HTML set can end a paragraph with a closing tag.
@@ -300,8 +320,8 @@ fn closes(opening: &str, open: &str) -> bool {
         (_, "option" | "style" | "script" | "textarea" | "title") => true,
         (_, "select") if opening != "option" => true,
         ("thead", "colgroup") => true,
-        ("tfoot", "tbody" | "thead" | "colgroup") => true,
-        ("tbody", "tbody" | "tfoot" | "thead" | "colgroup") => true,
+        ("tfoot", "tr" | "tbody" | "tfoot" | "thead" | "colgroup") => true,
+        ("tbody", "tr" | "tbody" | "tfoot" | "thead" | "colgroup") => true,
         _ if (is_heading(opening)
             || weavon_ast::is_name!(
                 opening,
@@ -345,6 +365,8 @@ struct Snapshot {
     logs: usize,
     notes: usize,
     headings: usize,
+    in_endnotes: bool,
+    in_note_list: bool,
 }
 
 /// An internal block marker. Input cannot make a raw block with this format.
@@ -370,6 +392,12 @@ pub(crate) struct Parser<'a> {
     /// The innermost `q` element: a double quotation, or a single one inside it.
     quote_context: Option<QuoteType>,
     in_list_item: bool,
+    /// The content of a note section, where a link back to a note reference
+    /// shows nothing. The end of an inner note section also ends this state.
+    in_endnotes: bool,
+    /// The list of the notes in a note section from its first item. Lists and
+    /// rules in it are usual blocks, and not other lists of notes.
+    in_note_list: bool,
     /// The cells that the tables of the document made without input text
     /// for them. A failed rule gives them back.
     pub(crate) cell_budget: CellBudget,
@@ -383,20 +411,16 @@ pub(crate) struct Parser<'a> {
     /// For each token, the index of the next `dt` or `dd` open tag or `dl`
     /// close tag at or after it. Empty until the first definition list.
     next_definition_part: Vec<usize>,
-    /// The token after each heading, in parse order, for a duplicate identifier message.
-    pub(crate) heading_ends: Vec<usize>,
+    /// The headings in source order, also the ones in dropped content. The
+    /// identifier of a `Header` is its index here until the parse ends.
+    pub(crate) headings: Vec<Heading>,
     /// True when any heading was parsed inside a nested container (`depth > 0`).
     pub(crate) has_nested_headings: bool,
-    /// True when any parsed `Div` has a non-empty `id`.
-    pub(crate) has_id_div: bool,
     /// True when any parsed `Div` has `role="main"`.
     pub(crate) has_main_div: bool,
     /// The messages, each with the index of the token that it is about.
     pub(crate) logs: Vec<(usize, LogMessage)>,
-    /// The notes of the document: the owner, the content, the indexes in
-    /// `heading_ends` of the headings that the content holds, and whether any
-    /// note reference was parsed inside the note.
-    pub(crate) notes: Vec<(NoteOwner, Vec<Block>, std::ops::Range<usize>, bool)>,
+    pub(crate) notes: Vec<Note>,
     /// The note references that the parse made, with the ones of failed
     /// attempts. With none, no inline of the result is a note reference.
     pub(crate) note_refs: usize,
@@ -467,6 +491,8 @@ impl<'a> Parser<'a> {
             mode: TextMode::Normal,
             quote_context: None,
             in_list_item: false,
+            in_endnotes: false,
+            in_note_list: false,
             code_depth: 0,
             cell_budget: CellBudget {
                 used: 0,
@@ -476,9 +502,8 @@ impl<'a> Parser<'a> {
             furthest_failure: 0,
             close_tables: Vec::new(),
             next_definition_part: Vec::new(),
-            heading_ends: Vec::new(),
+            headings: Vec::new(),
             has_nested_headings: false,
-            has_id_div: false,
             has_main_div: false,
             logs: Vec::new(),
             notes: Vec::new(),
@@ -626,7 +651,9 @@ impl<'a> Parser<'a> {
             cell_budget: self.cell_budget,
             logs: self.logs.len(),
             notes: self.notes.len(),
-            headings: self.heading_ends.len(),
+            headings: self.headings.len(),
+            in_endnotes: self.in_endnotes,
+            in_note_list: self.in_note_list,
         }
     }
 
@@ -638,7 +665,17 @@ impl<'a> Parser<'a> {
         self.cell_budget = snapshot.cell_budget;
         self.logs.truncate(snapshot.logs);
         self.notes.truncate(snapshot.notes);
-        self.heading_ends.truncate(snapshot.headings);
+        self.headings.truncate(snapshot.headings);
+        self.in_endnotes = snapshot.in_endnotes;
+        self.in_note_list = snapshot.in_note_list;
+    }
+
+    fn block_flag(&self, flag: u8) -> u8 {
+        if self.in_endnotes && !self.in_note_list {
+            flag << FAILED_IN_ENDNOTES_SHIFT
+        } else {
+            flag
+        }
     }
 
     fn position(&self, index: usize) -> SourcePos {
@@ -789,7 +826,7 @@ impl<'a> Parser<'a> {
                         "dd" | "dt" => name == "dl",
                         "td" | "th" => name == "table",
                         "tr" => weavon_ast::is_name!(name, "tbody" | "thead" | "tfoot" | "table"),
-                        "thead" | "tbody" | "tfoot" | "caption" | "colgroup" => name == "table",
+                        "thead" | "tbody" | "tfoot" | "colgroup" => name == "table",
                         "p" => is_html_block_tag(name, false),
                         _ => false,
                     }

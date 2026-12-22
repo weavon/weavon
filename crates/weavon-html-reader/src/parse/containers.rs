@@ -77,8 +77,11 @@ impl<'a> Parser<'a> {
                 *class = text_from(language);
             }
         }
-        let end = self.element_end("pre");
-        let slice = self.tokens.tokens.get(self.pos..end).unwrap_or_default();
+        let start = self.pos;
+        while !self.ends("pre") {
+            self.pos += 1;
+        }
+        let slice = self.tokens.tokens.get(start..self.pos).unwrap_or_default();
         let cap: usize = slice
             .iter()
             .filter(|tok| tok.kind() == CompactKind::Text)
@@ -97,7 +100,6 @@ impl<'a> Parser<'a> {
         if text.ends_with('\n') {
             text.pop();
         }
-        self.pos = end;
         out.push(Block::code_block(attr, text));
         Ok(())
     }
@@ -119,6 +121,8 @@ impl<'a> Parser<'a> {
         let items = self.nested(|parser| {
             parser.pos += 1;
             let mut items: Vec<Vec<Block>> = Vec::new();
+            let mut item_id = Text::default();
+            let mut after_block = false;
             while !parser.ends(name) {
                 parser.step()?;
                 match parser.peek() {
@@ -126,25 +130,37 @@ impl<'a> Parser<'a> {
                         let start = parser.pos;
                         let item = parser.list_item(item_range)?;
                         parser.record_span(Some(weavon_core::NodeKind::Item), start);
+                        identify_item(std::mem::take(&mut item_id), items.last_mut());
                         items.push(item);
+                        item_id = parser.item_id(item_range);
+                        after_block = false;
                     }
-                    Some(CompactTokenView::Text(text)) if is_blank(text) => parser.pos += 1,
-                    Some(CompactTokenView::Comment(_)) => parser.pos += 1,
+                    Some(CompactTokenView::Text(text)) if !after_block && is_blank(text) => {
+                        parser.pos += 1;
+                    }
+                    Some(CompactTokenView::Comment(_)) if !after_block => parser.pos += 1,
                     Some(CompactTokenView::Close(_)) => return Err(Stop::Fail),
-                    _ => {
+                    view => {
                         let mut blocks = Vec::new();
-                        parser.block(&mut blocks)?;
+                        // Blank text after a block starts plain text, and
+                        // that text also takes the stray close tags.
+                        if matches!(view, Some(CompactTokenView::Text(_))) {
+                            parser.plain_or_raw(&mut blocks)?;
+                        } else {
+                            parser.block(&mut blocks)?;
+                        }
                         match items.last_mut() {
                             Some(last) => last.append(&mut blocks),
-                            None if !blocks.is_empty() => items.push(blocks),
-                            None => {}
+                            None => items.push(blocks),
                         }
+                        after_block = true;
                     }
                 }
             }
             if parser.ended_at_eof {
                 return Err(Stop::Fail);
             }
+            identify_item(item_id, items.last_mut());
             Ok(items)
         })?;
         let items = items
@@ -186,23 +202,14 @@ impl<'a> Parser<'a> {
         let was = std::mem::replace(&mut self.in_list_item, true);
         let content = self.blocks_in("li");
         self.in_list_item = was;
-        let mut content = content?;
+        content
+    }
+
+    pub(super) fn item_id(&self, attr_range: AttrRange) -> Text {
         if attr_range.is_empty() {
-            return Ok(content);
+            return Text::default();
         }
-        let id = text_from(attribute(&self.clean_attrs(attr_range), "id").unwrap_or_default());
-        if id.is_empty() {
-            return Ok(content);
-        }
-        let attr = Attr::new(id, Vec::new(), Vec::new());
-        match content.first_mut() {
-            Some(Block::Plain(inlines)) => {
-                let inner = std::mem::take(inlines);
-                inlines.push(Inline::span(attr, inner));
-                Ok(content)
-            }
-            _ => Ok(vec![Block::div(attr, content)]),
-        }
+        text_from(attribute(&self.clean_attrs(attr_range), "id").unwrap_or_default())
     }
 
     pub(super) fn definition_list(&mut self, out: &mut Vec<Block>) -> Parse<()> {
@@ -211,9 +218,10 @@ impl<'a> Parser<'a> {
         if items == Err(Stop::Fail) {
             // The rest of a definition list does not depend on its open tag.
             // A later list that reaches one of these parts fails in the same way.
+            let flag = self.block_flag(FAILED_DEFINITION_PART);
             for index in visited {
                 if let Some(flags) = self.failed.get_mut(index) {
-                    *flags |= FAILED_DEFINITION_PART;
+                    *flags |= flag;
                 }
             }
         }
@@ -225,9 +233,10 @@ impl<'a> Parser<'a> {
     /// the `dt` or `dd` element at the current token.
     fn definition_part_failed(&mut self, visited: &mut Vec<usize>) -> bool {
         visited.push(self.pos);
+        let flag = self.block_flag(FAILED_DEFINITION_PART);
         self.failed
             .get(self.pos)
-            .is_some_and(|flags| flags & FAILED_DEFINITION_PART != 0)
+            .is_some_and(|flags| flags & flag != 0)
     }
 
     fn definition_items(&mut self, visited: &mut Vec<usize>) -> Parse<Vec<DefinitionItem>> {
@@ -279,7 +288,9 @@ impl<'a> Parser<'a> {
                     if lead > 0 {
                         part.0.drain(..lead);
                     }
-                    t.0.push(Inline::LineBreak);
+                    if !t.0.is_empty() {
+                        t.0.push(Inline::LineBreak);
+                    }
                     t.append_from(&mut part);
                     self.recycle_inlines(part);
                 }
@@ -368,6 +379,7 @@ impl<'a> Parser<'a> {
                 self.pos += 1;
                 true
             }
+            Some(CompactTokenView::Close("td" | "th")) => true,
             _ => false,
         }
     }
@@ -426,6 +438,22 @@ pub(crate) fn fix_plains(mut blocks: Vec<Block>, in_list: bool) -> Vec<Block> {
 }
 
 /// The attributes of an ordered list: the start number and the number style.
+/// Puts the identifier of a list item on its first `Plain`, or on a `Div`
+/// around the item. The item includes the blocks between it and the next one.
+fn identify_item(id: Text, item: Option<&mut Vec<Block>>) {
+    let Some(item) = item else { return };
+    if id.is_empty() {
+        return;
+    }
+    let attr = Attr::new(id, Vec::new(), Vec::new());
+    if let Some(Block::Plain(inlines)) = item.first_mut() {
+        let inner = std::mem::take(inlines);
+        inlines.push(Inline::span(attr, inner));
+    } else {
+        *item = vec![Block::div(attr, std::mem::take(item))];
+    }
+}
+
 fn list_attributes(clean: &[(&str, &str)]) -> ListAttributes {
     let start = attribute(clean, "start")
         .and_then(read_integer)
