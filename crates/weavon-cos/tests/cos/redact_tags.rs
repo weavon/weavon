@@ -171,6 +171,13 @@ fn a_term_in_a_description_only_leaves_the_description() {
     let alts: Vec<Option<String>> = elements(&out).iter().map(|e| text_of(e, b"Alt")).collect();
     assert_eq!(alts[0].as_deref(), Some("Formula of "));
     assert_eq!(alts[3].as_deref(), Some("A tree"));
+
+    let targets = ["A tree", "Text of John Smith"].map(text_target);
+    let (out, _) = redacted(&tagged_page(), &targets, &RedactOptions::default());
+    let alts: Vec<Option<String>> = elements(&out).iter().map(|e| text_of(e, b"Alt")).collect();
+    assert_eq!(alts[0].as_deref(), Some("Formula of John Smith"));
+    assert_eq!(alts[3].as_deref(), Some("Redacted"));
+    assert_eq!(alts[4], None, "a paragraph needs no description");
 }
 
 /// A TrueType program with an outline table and a name table.
@@ -297,6 +304,32 @@ fn a_term_in_the_name_table_of_a_font_empties_the_table_and_keeps_the_glyphs() {
         assert_eq!((stats.streams, stats.unchecked), (0, 0), "{stats:?}");
         assert_eq!(program_of(&out).0, before, "the font program changed");
     }
+}
+
+#[test]
+fn a_term_in_the_table_directory_of_a_font_is_no_text() {
+    let before = program(&[b't'; 116], &name_table(1, b"Sans"));
+    assert!(before.windows(5).any(|part| part == b"thead"));
+    let base = with_program(&before);
+    for term in ["the", "head", "name"] {
+        let (out, stats) = redacted(&base, &[text_target(term)], &RedactOptions::default());
+        assert_eq!((stats.streams, stats.unchecked), (0, 0), "{term} {stats:?}");
+        assert_eq!(program_of(&out).0, before, "the font program changed");
+        assert!(report(&out, &[term]).unchecked.is_empty());
+    }
+    let (out, _) = redacted(&base, &[text_target("the")], &RedactOptions::default());
+    let found = report(&out, &["the"]);
+    assert!(found.clean, "{found:?}");
+}
+
+#[test]
+fn a_table_tag_that_is_not_of_the_format_is_text() {
+    let mut odd = program(b"outline data", &name_table(1, b"Sans"));
+    odd[12..16].copy_from_slice(b"John");
+    let base = with_program(&odd);
+    let (out, stats) = redacted(&base, &[text_target("John")], &RedactOptions::default());
+    assert_eq!(stats.unchecked, 1, "{stats:?}");
+    assert!(!report(&out, &["John"]).clean);
 }
 
 #[test]
