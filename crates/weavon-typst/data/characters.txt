@@ -1,0 +1,976 @@
+#\#
+$\$
+%\%
+&\&
++ +
+- -
+< <
+= =
+> >
+[\lbrack
+\\backslash
+]\rbrack
+^\hat{}
+_\_
+{\{
+}\}
+~\sim
+£\pounds
+¬\neg
+°^\circ
+± \pm
+· \cdot
+× \times
+ð\eth
+÷ \div
+ı\imath
+ȷ\jmath
+Γ\Gamma
+Δ\Delta
+Θ\Theta
+Λ\Lambda
+Ξ\Xi
+Π\Pi
+Σ\Sigma
+Υ\Upsilon
+Φ\Phi
+Ψ\Psi
+Ω\Omega
+α\alpha
+β\beta
+γ\gamma
+δ\delta
+ε\varepsilon
+ζ\zeta
+η\eta
+θ\theta
+ι\iota
+κ\kappa
+λ\lambda
+μ\mu
+ν\nu
+ξ\xi
+π\pi
+ρ\rho
+ς\varsigma
+σ\sigma
+τ\tau
+υ\upsilon
+φ\varphi
+χ\chi
+ψ\psi
+ω\omega
+ϑ\vartheta
+ϒ\mathrm{\Upsilon}
+ϕ\phi
+ϖ\varpi
+Ϝ\digamma
+ϱ\varrho
+ϵ\epsilon
+϶\backepsilon
+‖\|
+“``
+”"
+† \dagger
+‡ \ddagger
+• \bullet
+…\ldots
+′'
+″''
+‴'''
+‵\backprime
+‼!!
+⁀ ⁀
+⁄ /
+⁇??
+⁎ \ast
+⁐ ⁐
+⁒./.
+ \:
+⃖\overleftarrow{}
+⃗\vec{}
+⃛\dddot{}
+⃜\ddddot{}
+⃡\overleftrightarrow{}
+⃮\underleftarrow{}
+⃯\underrightarrow{}
+ℂ\mathbb{C}
+ℊ\mathcal{g}
+ℋ\mathcal{H}
+ℌ\mathfrak{H}
+ℍ\mathbb{H}
+ℎh
+ℏ\hslash
+ℐ\mathcal{I}
+ℑ\Im
+ℒ\mathcal{L}
+ℓ\ell
+ℕ\mathbb{N}
+℘\wp
+ℙ\mathbb{P}
+ℚ\mathbb{Q}
+ℛ\mathcal{R}
+ℜ\Re
+ℝ\mathbb{R}
+ℤ\mathbb{Z}
+Ω\mathrm{\Omega}
+ℨ\mathfrak{Z}
+Å\mathring{\mathrm{A}}
+ℬ\mathcal{B}
+ℭ\mathfrak{C}
+ℯ\mathcal{e}
+ℰ\mathcal{E}
+ℱ\mathcal{F}
+Ⅎ\Finv
+ℳ\mathcal{M}
+ℴ\mathcal{o}
+ℵ\aleph
+ℶ\beth
+ℷ\gimel
+ℸ\daleth
+ℼ\mathbb{π}
+ℽ\mathbb{γ}
+ℾ\mathbb{Γ}
+ℿ\mathbb{Π}
+⅀\mathbb{∑}
+⅁\Game
+ⅅ\mathbb{D}
+ⅆ\mathbb{d}
+ⅇ\mathbb{e}
+ⅈ\mathbb{i}
+ⅉ\mathbb{j}
+⅋ ⅋
+← \leftarrow
+↑ \uparrow
+→ \rightarrow
+↓ \downarrow
+↔ \leftrightarrow
+↕ \updownarrow
+↖ \nwarrow
+↗ \nearrow
+↘ \searrow
+↙ \swarrow
+↚ \nleftarrow
+↛ \nrightarrow
+↜ ↜
+↝ ↝
+↞ \twoheadleftarrow
+↟ ↟
+↠ \twoheadrightarrow
+↡ ↡
+↢ \leftarrowtail
+↣ \rightarrowtail
+↤ ↤
+↥ ↥
+↦ \mapsto
+↧ ↧
+↩ \hookleftarrow
+↪ \hookrightarrow
+↫ \looparrowleft
+↬ \looparrowright
+↭ \leftrightsquigarrow
+↮ \nleftrightarrow
+↯ ↯
+↰ \Lsh
+↱ \Rsh
+↲ ↲
+↳ ↳
+↶ \curvearrowleft
+↷ \curvearrowright
+↺\circlearrowleft
+↻\circlearrowright
+↼ \leftharpoonup
+↽ \leftharpoondown
+↾ \upharpoonright
+↿ \upharpoonleft
+⇀ \rightharpoonup
+⇁ \rightharpoondown
+⇂ \downharpoonright
+⇃ \downharpoonleft
+⇄ \rightleftarrows
+⇅ ⇅
+⇆ \leftrightarrows
+⇇ \leftleftarrows
+⇈ \upuparrows
+⇉ \rightrightarrows
+⇊ \downdownarrows
+⇋ \leftrightharpoons
+⇌ \rightleftharpoons
+⇍ \nLeftarrow
+⇎ \nLeftrightarrow
+⇏ \nRightarrow
+⇐ \Leftarrow
+⇑ \Uparrow
+⇒ \Rightarrow
+⇓ \Downarrow
+⇔ \Leftrightarrow
+⇕ \Updownarrow
+⇖ ⇖
+⇗ ⇗
+⇘ ⇘
+⇙ ⇙
+⇚ \Lleftarrow
+⇛ \Rrightarrow
+⇜ ⇜
+⇝ \rightsquigarrow
+⇤ ⇤
+⇥ ⇥
+⇴ ⇴
+⇵ ⇵
+⇶ ⇶
+⇷ ⇷
+⇸ ⇸
+⇹ ⇹
+⇺ ⇺
+⇻ ⇻
+⇼ ⇼
+⇽ ⇽
+⇾ ⇾
+⇿ ⇿
+∀\forall
+∁\complement
+∂\partial
+∃\exists
+∄\nexists
+∅\varnothing
+∆\mathrm{\Delta}
+∇\nabla
+∈ \in
+∉ \notin
+∊ \in
+∋ \ni
+∌ ∌
+∍ \ni
+∎\blacksquare
+∏\prod
+∐\coprod
+∑\sum
+− -
+∓ \mp
+∔ \dotplus
+∕ \slash
+∖ \smallsetminus
+∗ \ast
+∘ \circ
+∙ \bullet
+√\sqrt{}
+∛\sqrt[3]{}
+∜\sqrt[4]{}
+∝ \propto
+∞\infty
+∠\angle
+∡\measuredangle
+∢\sphericalangle
+∣ \mid
+∤ \nmid
+∥ \parallel
+∦ \nparallel
+∧ \land
+∨ \vee
+∩ \cap
+∪ \cup
+∫\int
+∬\iint
+∭\iiint
+∮\oint
+∴\therefore
+∵\because
+∶ :
+∷ ::
+∸ ∸
+∹ -:
+∺ ∺
+∻ ∻
+∼ \sim
+∽ \backsim
+∾ ∾
+≀ \wr
+≁ \nsim
+≂ \eqsim
+≃ \simeq
+≄ ≄
+≅ \cong
+≆ ≆
+≇ \ncong
+≈ \approx
+≉ ≉
+≊ \approxeq
+≋ ≋
+≌ ≌
+≍ \asymp
+≎ \Bumpeq
+≏ \bumpeq
+≐ \doteq
+≑ \Doteq
+≒ \fallingdotseq
+≓ \risingdotseq
+≔ ≔
+≕ ≕
+≖ \eqcirc
+≗ \circeq
+≘ ≘
+≙ ≙
+≚ ≚
+≛ ≛
+≜ \triangleq
+≝ ≝
+≞ ≞
+≟ ≟
+≠ \neq
+≡ \equiv
+≢ ≢
+≣ ≣
+≤ \leq
+≥ \geq
+≦ \leqq
+≧ \geqq
+≨ \lneqq
+≩ \gneqq
+≪ \ll
+≫ \gg
+≬ \between
+≭ ≭
+≮ \nless
+≯ \ngtr
+≰ \nleq
+≱ \ngeq
+≲ \lesssim
+≳ \gtrsim
+≴ ≴
+≵ ≵
+≶ \lessgtr
+≷ \gtrless
+≸ ≸
+≹ ≹
+≺ \prec
+≻ \succ
+≼ \preccurlyeq
+≽ \succcurlyeq
+≾ \precsim
+≿ \succsim
+⊀ \nprec
+⊁ \nsucc
+⊂ \subset
+⊃ \supset
+⊄ ⊄
+⊅ ⊅
+⊆ \subseteq
+⊇ \supseteq
+⊈ \nsubseteq
+⊉ \nsupseteq
+⊊ \subsetneq
+⊋ \supsetneq
+⊌ ⊌
+⊍ ⊍
+⊎ \uplus
+⊏ ⊏
+⊐ ⊐
+⊑ \sqsubseteq
+⊒ \sqsupseteq
+⊓ \sqcap
+⊔ \sqcup
+⊕ \oplus
+⊖ \ominus
+⊗ \otimes
+⊘ \oslash
+⊙ \odot
+⊚ \circledcirc
+⊛ \circledast
+⊜ ⊜
+⊝ \circleddash
+⊞ \boxplus
+⊟ \boxminus
+⊠ \boxtimes
+⊡ \boxdot
+⊢ \vdash
+⊣ \dashv
+⊤\top
+⊥\bot
+⊦ \vdash
+⊧ \models
+⊨ \vDash
+⊩ \Vdash
+⊪ \Vvdash
+⊫ ⊫
+⊬ \nvdash
+⊭ \nvDash
+⊮ \nVdash
+⊯ \nVDash
+⊰ ⊰
+⊱ ⊱
+⊲ \vartriangleleft
+⊳ \vartriangleright
+⊴ \trianglelefteq
+⊵ \trianglerighteq
+⊶ ⊶
+⊷ ⊷
+⊸ \multimap
+⊺ \intercal
+⊻ \veebar
+⊼ \barwedge
+⊽ ⊽
+⋀\bigwedge
+⋁\bigvee
+⋂\bigcap
+⋃\bigcup
+⋄ \diamond
+⋅ \cdot
+⋆ \star
+⋇ \divideontimes
+⋈ \bowtie
+⋉ \ltimes
+⋊ \rtimes
+⋋ \leftthreetimes
+⋌ \rightthreetimes
+⋍ \backsimeq
+⋎ \curlyvee
+⋏ \curlywedge
+⋐ \Subset
+⋑ \Supset
+⋒ \Cap
+⋓ \Cup
+⋔ \pitchfork
+⋕ ⋕
+⋖ \lessdot
+⋗ \gtrdot
+⋘ \lll
+⋙ \ggg
+⋚ \lesseqgtr
+⋛ \gtreqless
+⋜ ⋜
+⋝ ⋝
+⋞ \curlyeqprec
+⋟ \curlyeqsucc
+⋠ \npreceq
+⋡ \nsucceq
+⋢ ⋢
+⋣ ⋣
+⋤ ⋤
+⋥ ⋥
+⋦ \lnsim
+⋧ \gnsim
+⋨ \precnsim
+⋩ \succnsim
+⋪ \ntriangleleft
+⋫ \ntriangleright
+⋬ \ntrianglelefteq
+⋭ \ntrianglerighteq
+⋮ \vdots
+⋯\cdots
+⋰ ⋰
+⋱ \ddots
+⋲ ⋲
+⋳ ⋳
+⋴ ⋴
+⋵ ⋵
+⋶ ⋶
+⋷ ⋷
+⋸ ⋸
+⋹ ⋹
+⋺ ⋺
+⋻ ⋻
+⋼ ⋼
+⋽ ⋽
+⋾ ⋾
+⋿ \mathsf{E}
+⌀\varnothing
+⌅ \barwedge
+⌆ \doublebarwedge
+⌈\lceil
+⌉\rceil
+⌊\lfloor
+⌋\rfloor
+⌢ \frown
+⌣ \smile
+〈\langle
+〉\rangle
+⌽ ⌽
+⌿ ⌿
+⏞\overbrace{}
+⏟\underbrace{}
+■\blacksquare
+□\square
+△ \bigtriangleup
+▴ ▴
+▵ \vartriangle
+▶ ▶
+▷ \rhd
+▸ ▸
+▹ \triangleright
+▽ \bigtriangledown
+▾ ▾
+▿ \triangledown
+◀ ◀
+◁ \lhd
+◂ ◂
+◃ \triangleleft
+◇\Diamond
+◊\lozenge
+○ ○
+◎\circledcirc
+◫ ◫
+◻\square
+◼\blacksquare
+★\bigstar
+♠\spadesuit
+♡\heartsuit
+♢\diamondsuit
+♣\clubsuit
+♭\flat
+♮\natural
+♯\sharp
+⟂ \perp
+⟇ ⟇
+⟈ ⟈
+⟉ ⟉
+⟑ ⟑
+⟒ ⟒
+⟓ ⟓
+⟔ ⟔
+⟚ ⟚
+⟛ ⟛
+⟜ ⟜
+⟝ ⟝
+⟞ ⟞
+⟟ ⟟
+⟠ ⟠
+⟡ ⟡
+⟢ ⟢
+⟣ ⟣
+⟤ ⟤
+⟥ ⟥
+⟨\langle
+⟩\rangle
+⟮\lgroup
+⟯\rgroup
+⟰ ⟰
+⟱ ⟱
+⟲ ⟲
+⟳ ⟳
+⟴ ⟴
+⟵ \longleftarrow
+⟶ \longrightarrow
+⟷ \longleftrightarrow
+⟸ \Longleftarrow
+⟹ \Longrightarrow
+⟺ \Longleftrightarrow
+⟻ ⟻
+⟼ \longmapsto
+⟽ ⟽
+⟾ ⟾
+⟿ ⟿
+⤀ ⤀
+⤁ ⤁
+⤂ ⤂
+⤃ ⤃
+⤄ ⤄
+⤅ ⤅
+⤆ ⤆
+⤇ ⤇
+⤈ ⤈
+⤉ ⤉
+⤊ ⤊
+⤋ ⤋
+⤌ ⤌
+⤍ ⤍
+⤎ ⤎
+⤏ ⤏
+⤐ ⤐
+⤑ ⤑
+⤒ ⤒
+⤓ ⤓
+⤔ ⤔
+⤕ ⤕
+⤖ ⤖
+⤗ ⤗
+⤘ ⤘
+⤙ ⤙
+⤚ ⤚
+⤛ ⤛
+⤜ ⤜
+⤝ ⤝
+⤞ ⤞
+⤟ ⤟
+⤠ ⤠
+⤡ ⤡
+⤢ ⤢
+⤣ ⤣
+⤤ ⤤
+⤥ ⤥
+⤦ ⤦
+⤧ ⤧
+⤨ ⤨
+⤩ ⤩
+⤪ ⤪
+⤳ ⤳
+⤶ ⤶
+⤷ ⤷
+⤸ ⤸
+⤹ ⤹
+⤺ ⤺
+⤻ ⤻
+⤼ ⤼
+⤽ ⤽
+⤾ ⤾
+⤿ ⤿
+⥀ ⥀
+⥁ ⥁
+⥂ ⥂
+⥃ ⥃
+⥄ ⥄
+⥅ ⥅
+⥆ ⥆
+⥇ ⥇
+⥈ ⥈
+⥉ ⥉
+⥊ ⥊
+⥋ ⥋
+⥌ ⥌
+⥍ ⥍
+⥎ ⥎
+⥏ ⥏
+⥐ ⥐
+⥑ ⥑
+⥒ ⥒
+⥓ ⥓
+⥔ ⥔
+⥕ ⥕
+⥖ ⥖
+⥗ ⥗
+⥘ ⥘
+⥙ ⥙
+⥚ ⥚
+⥛ ⥛
+⥜ ⥜
+⥝ ⥝
+⥞ ⥞
+⥟ ⥟
+⥠ ⥠
+⥡ ⥡
+⥢ ⥢
+⥣ ⥣
+⥤ ⥤
+⥥ ⥥
+⥦ ⥦
+⥧ ⥧
+⥨ ⥨
+⥩ ⥩
+⥪ ⥪
+⥫ ⥫
+⥬ ⥬
+⥭ ⥭
+⥮ ⥮
+⥯ ⥯
+⥰ ⥰
+⥱ ⥱
+⥲ ⥲
+⥳ ⥳
+⥴ ⥴
+⥵ ⥵
+⥶ ⥶
+⥷ ⥷
+⥸ ⥸
+⥹ ⥹
+⥺ ⥺
+⥻ ⥻
+⥼ ⥼
+⥽ ⥽
+⥾ ⥾
+⥿ ⥿
+⦂ ⦂
+⦵ ⦵
+⦶ ⦶
+⦷ ⦷
+⦸ ⦸
+⦹ ⦹
+⧀ ⧀
+⧁ ⧁
+⧄ ⧄
+⧅ ⧅
+⧆ ⧆
+⧇ ⧇
+⧈ ⧈
+⧍ ⧍
+⧎ ⧎
+⧏ ⧏
+⧐ ⧐
+⧑ ⧑
+⧒ ⧒
+⧓ ⧓
+⧔ ⧔
+⧕ ⧕
+⧖ ⧖
+⧗ ⧗
+⧟ ⧟
+⧡ ⧡
+⧢ ⧢
+⧣ ⧣
+⧤ ⧤
+⧥ ⧥
+⧦ ⧦
+⧫ \blacklozenge
+⧴ ⧴
+⧵ \setminus
+⧶ ⧶
+⧷ ⧷
+⧺ ⧺
+⧻ ⧻
+⧾ ⧾
+⧿ ⧿
+⨀\bigodot
+⨁\bigoplus
+⨂\bigotimes
+⨄\biguplus
+⨆\bigsqcup
+⨌\iiiint
+⨝\Join
+⨢ ⨢
+⨣ ⨣
+⨤ ⨤
+⨥ ⨥
+⨦ ⨦
+⨧ ⨧
+⨨ ⨨
+⨩ ⨩
+⨪ ⨪
+⨫ ⨫
+⨬ ⨬
+⨭ ⨭
+⨮ ⨮
+⨯ \times
+⨰ ⨰
+⨱ ⨱
+⨲ ⨲
+⨳ ⨳
+⨴ ⨴
+⨵ ⨵
+⨶ ⨶
+⨷ ⨷
+⨸ ⨸
+⨹ ⨹
+⨺ ⨺
+⨻ ⨻
+⨼ ⨼
+⨽ ⨽
+⨾ ⨾
+⨿ \amalg
+⩀ ⩀
+⩁ ⩁
+⩂ ⩂
+⩃ ⩃
+⩄ ⩄
+⩅ ⩅
+⩆ ⩆
+⩇ ⩇
+⩈ ⩈
+⩉ ⩉
+⩊ ⩊
+⩋ ⩋
+⩌ ⩌
+⩍ ⩍
+⩎ ⩎
+⩏ ⩏
+⩐ ⩐
+⩑ ⩑
+⩒ ⩒
+⩓ ⩓
+⩔ ⩔
+⩕ ⩕
+⩖ ⩖
+⩗ ⩗
+⩘ ⩘
+⩙ ⩙
+⩚ ⩚
+⩛ ⩛
+⩜ ⩜
+⩝ ⩝
+⩞ \doublebarwedge
+⩟ ⩟
+⩠ ⩠
+⩡ ⩡
+⩢ ⩢
+⩣ ⩣
+⩤ ⩤
+⩥ ⩥
+⩦ ⩦
+⩧ ⩧
+⩨ ⩨
+⩩ ⩩
+⩪ ⩪
+⩫ ⩫
+⩬ ⩬
+⩭ ⩭
+⩮ ⩮
+⩯ ⩯
+⩰ ⩰
+⩱ ⩱
+⩲ ⩲
+⩳ ⩳
+⩴ ::=
+⩵ ==
+⩶ ===
+⩷ ⩷
+⩸ ⩸
+⩹ ⩹
+⩺ ⩺
+⩻ ⩻
+⩼ ⩼
+⩽ \leqslant
+⩾ \geqslant
+⩿ ⩿
+⪀ ⪀
+⪁ ⪁
+⪂ ⪂
+⪃ ⪃
+⪄ ⪄
+⪅ \lessapprox
+⪆ \gtrapprox
+⪇ \lneq
+⪈ \gneq
+⪉ \lnapprox
+⪊ \gnapprox
+⪋ \lesseqqgtr
+⪌ \gtreqqless
+⪍ ⪍
+⪎ ⪎
+⪏ ⪏
+⪐ ⪐
+⪑ ⪑
+⪒ ⪒
+⪓ ⪓
+⪔ ⪔
+⪕ \eqslantless
+⪖ \eqslantgtr
+⪗ ⪗
+⪘ ⪘
+⪙ ⪙
+⪚ ⪚
+⪛ ⪛
+⪜ ⪜
+⪝ ⪝
+⪞ ⪞
+⪟ ⪟
+⪠ ⪠
+⪡ ⪡
+⪢ ⪢
+⪣ ⪣
+⪤ ⪤
+⪥ ⪥
+⪦ ⪦
+⪧ ⪧
+⪨ ⪨
+⪩ ⪩
+⪪ ⪪
+⪫ ⪫
+⪬ ⪬
+⪭ ⪭
+⪮ ⪮
+⪯ \preceq
+⪰ \succeq
+⪱ ⪱
+⪲ ⪲
+⪳ ⪳
+⪴ ⪴
+⪵ ⪵
+⪶ ⪶
+⪷ \precapprox
+⪸ \succapprox
+⪹ \precnapprox
+⪺ \succnapprox
+⪻ ⪻
+⪼ ⪼
+⪽ ⪽
+⪾ ⪾
+⪿ ⪿
+⫀ ⫀
+⫁ ⫁
+⫂ ⫂
+⫃ ⫃
+⫄ ⫄
+⫅ \subseteqq
+⫆ \supseteqq
+⫇ ⫇
+⫈ ⫈
+⫉ ⫉
+⫊ ⫊
+⫋ \subsetneqq
+⫌ \supsetneqq
+⫍ ⫍
+⫎ ⫎
+⫏ ⫏
+⫐ ⫐
+⫑ ⫑
+⫒ ⫒
+⫓ ⫓
+⫔ ⫔
+⫕ ⫕
+⫖ ⫖
+⫗ ⫗
+⫘ ⫘
+⫙ ⫙
+⫚ ⫚
+⫛ ⫛
+⫝̸ ⫝̸
+⫝ ⫝
+⫞ ⫞
+⫟ ⫟
+⫠ ⫠
+⫢ ⫢
+⫣ ⫣
+⫤ ⫤
+⫥ ⫥
+⫦ ⫦
+⫧ ⫧
+⫨ ⫨
+⫩ ⫩
+⫪ ⫪
+⫫ ⫫
+⫬ ⫬
+⫭ ⫭
+⫮ ⫮
+⫯ ⫯
+⫰ ⫰
+⫲ ⫲
+⫳ ⫳
+⫴ ⫴
+⫵ ⫵
+⫶ ⫶
+⫷ ⫷
+⫸ ⫸
+⫹ ⫹
+⫺ ⫺
+⫻ ⫻
+⫽ ⫽
+⫾ ⫾
+⬝\centerdot
+⬧\blacklozenge
+⬨\lozenge
+⬰ ⬰
+⬱ ⬱
+⬲ ⬲
+⬳ ⬳
+⬴ ⬴
+⬵ ⬵
+⬶ ⬶
+⬷ ⬷
+⬸ ⬸
+⬹ ⬹
+⬺ ⬺
+⬻ ⬻
+⬼ ⬼
+⬽ ⬽
+⬾ ⬾
+⬿ ⬿
+⭀ ⭀
+⭁ ⭁
+⭂ ⭂
+⭃ ⭃
+⭄ ⭄
+⭅ ⭅
+⭆ ⭆
+⭇ ⭇
+⭈ ⭈
+⭉ ⭉
+⭊ ⭊
+⭋ ⭋
+⭌ ⭌

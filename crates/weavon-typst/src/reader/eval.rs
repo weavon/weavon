@@ -1,8 +1,11 @@
 mod builtins;
 mod expressions;
+mod files;
 mod markup;
+mod values;
 
 pub(super) use expressions::decode_string;
+pub(super) use files::File;
 use weavon_ast::slicing::SliceExt as _;
 
 use std::ops::Deref;
@@ -38,6 +41,12 @@ impl<V> VecMap<V> {
     pub(super) fn get(&self, key: &str) -> Option<&V> {
         self.0
             .iter()
+            .find(|(k, _)| k.as_ref() == key)
+            .map(|(_, v)| v)
+    }
+
+    fn get_mut(&mut self, key: &str) -> Option<&mut V> {
+        (self.0.iter_mut())
             .find(|(k, _)| k.as_ref() == key)
             .map(|(_, v)| v)
     }
@@ -130,6 +139,8 @@ impl<'a, V> IntoIterator for &'a VecMap<V> {
 
 pub(super) type Scope<'a> = VecMap<Value<'a>>;
 type Args<'a> = (Vec<Value<'a>>, Scope<'a>);
+/// An expression and the fields after it.
+type Place<'a> = (&'a Expr<'a>, &'a [&'a str]);
 type EvalResult<'a, T> = std::result::Result<T, Interrupt<'a>>;
 
 enum Interrupt<'a> {
@@ -233,6 +244,7 @@ impl<'a> Bindings<'a> {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Measured<T> {
     data: T,
     depth: usize,
@@ -246,6 +258,7 @@ impl<T> Deref for Measured<T> {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Dictionary<'a> {
     items: Scope<'a>,
     order: Vec<Rc<str>>,
@@ -287,6 +300,8 @@ pub(super) struct Function<'a> {
     body: &'a Expr<'a>,
     scope: Vec<Bindings<'a>>,
     name: Option<&'a str>,
+    source: &'a str,
+    path: &'a str,
 }
 
 impl Drop for Function<'_> {
@@ -356,8 +371,11 @@ struct Budget {
 }
 
 pub(super) struct Evaluator<'a, 'c> {
+    files: &'a File<'a>,
     source: &'a str,
     pub(super) path: &'a str,
+    /// The file that `read` starts from. A call of an imported function keeps it.
+    home: &'a str,
     budget: &'c mut Budget,
     options: &'c ReaderOptions,
     pub context: &'c mut Context,
@@ -387,6 +405,7 @@ pub(super) fn evaluate<'a>(
     source: &'a str,
     path: &'a str,
     marks: &'a [Mark<'a>],
+    files: &'a File<'a>,
     depth: usize,
     options: &ReaderOptions,
     context: &mut Context,
@@ -396,52 +415,26 @@ pub(super) fn evaluate<'a>(
         fuel: 1_000_000,
         expansion: (16 * 1024 * 1024).max(source.len().saturating_mul(16)),
     };
-    let (flow, meta) = evaluate_file(source, path, marks, depth, options, context, &mut budget)?;
-    Ok(Pandoc {
-        meta,
-        blocks: finish(flow),
-    })
-}
-
-fn evaluate_file<'a>(
-    source: &'a str,
-    path: &'a str,
-    marks: &'a [Mark<'a>],
-    depth: usize,
-    options: &ReaderOptions,
-    context: &mut Context,
-    budget: &mut Budget,
-) -> Result<(Flow, Meta)> {
     let mut eval = Evaluator {
+        files,
         source,
         path,
-        budget,
+        home: path,
+        budget: &mut budget,
         options,
         context,
         meta: Meta::default(),
         settings: Rc::default(),
-        scopes: vec![Bindings::default()],
+        scopes: Vec::new(),
         rules: Vec::new(),
         max_depth: depth,
     };
-    let flow = eval
-        .markup(marks, depth)
-        .map_err(|interrupt| match interrupt {
-            Interrupt::Error(error) => error,
-            Interrupt::ControlEmpty(_, pos) | Interrupt::ControlEmptyContent(_, pos) => {
-                crate::BoxError::from(eval.fail(pos, "Unexpected Typst control statement."))
-            }
-            Interrupt::ControlValue(boxed) => {
-                crate::BoxError::from(eval.fail(boxed.2, "Unexpected Typst control statement."))
-            }
-            Interrupt::ReturnValue(boxed) => {
-                crate::BoxError::from(eval.fail(boxed.1, "Unexpected Typst control statement."))
-            }
-        })?;
-    if flow.depth() > depth {
-        return Err(crate::BoxError::from(limit_error(0, source)));
-    }
-    Ok((flow, eval.meta))
+    let (flow, _) = eval.file(marks, depth)?;
+    let meta = eval.meta;
+    Ok(Pandoc {
+        meta,
+        blocks: finish(flow),
+    })
 }
 
 impl<'a> Value<'a> {
@@ -449,9 +442,7 @@ impl<'a> Value<'a> {
         match self {
             Self::Bool(b) => b.to_string(),
             Self::Number(n, unit) => weavon_ast::join_text!(n, unit),
-            Self::Float(n) if *n == f64::INFINITY => "Infinity".into(),
-            Self::Float(n) if *n == f64::NEG_INFINITY => "-Infinity".into(),
-            Self::Float(n) => format!("{n:?}"),
+            Self::Float(n) => weavon_ast::json::show_double(*n),
             Self::Text(text) => text.to_string(),
             Self::Label(id) => id.to_string(),
             Self::Content(flow) => {
@@ -469,6 +460,19 @@ impl<'a> Value<'a> {
             Self::Element(element) => element.depth,
             Self::Content(flow) => flow.depth().max(1),
             _ => 1,
+        }
+    }
+
+    /// Finds the depth again after a change of the items.
+    fn measure(&mut self) {
+        match self {
+            Self::Array(items) => {
+                Rc::make_mut(items).depth = child_depth(items.iter());
+            }
+            Self::Dict(items) => {
+                Rc::make_mut(items).depth = child_depth(items.values());
+            }
+            _ => {}
         }
     }
 
@@ -546,7 +550,21 @@ impl<'a> Evaluator<'a, '_> {
         ) {
             self.spend(weight, pos)?;
         }
+        if matches!(value, Value::Array(_) | Value::Dict(_)) {
+            return self.shown(value, pos);
+        }
         Ok(value.text())
+    }
+
+    /// The text of `repr`.
+    pub(super) fn shown(&mut self, value: &Value<'a>, pos: usize) -> Result<String> {
+        let mut text = String::new();
+        value
+            .repr(&mut text, self.budget.expansion)
+            .ok_or_else(|| limit_error(pos, self.source))?;
+        self.spend(text.len(), pos)?;
+        self.work(text.len() / 64, pos)?;
+        Ok(text)
     }
 
     pub(super) fn work(&mut self, cost: usize, pos: usize) -> Result<()> {
@@ -575,6 +593,13 @@ impl<'a> Evaluator<'a, '_> {
 
     pub(super) fn fail(&self, pos: usize, message: &str) -> Error {
         parser::with_source_name(parser::error(self.source, pos, message), self.path)
+    }
+
+    /// Stops the evaluation with an error.
+    #[cold]
+    #[inline(never)]
+    fn stop<T>(&self, pos: usize, message: &str) -> EvalResult<'a, T> {
+        Err(self.fail(pos, message).into())
     }
 
     fn step(&mut self, pos: usize, depth: usize) -> Result<()> {

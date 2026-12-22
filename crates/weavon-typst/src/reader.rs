@@ -38,7 +38,8 @@ pub(super) fn read(
     };
     let name = sources.0.first().map_or("", |source| source.name.as_str());
     let marks = parser::parse(&text, name, depth)?;
-    let mut doc = eval::evaluate(&text, name, &marks, depth, options, context)?;
+    let files = eval::File::default();
+    let mut doc = eval::evaluate(&text, name, &marks, &files, depth, options, context)?;
     let recorder = context
         .span_recorder()
         .map(|recorder| spans::record(&text, &marks, recorder));

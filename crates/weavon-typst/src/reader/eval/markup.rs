@@ -12,9 +12,12 @@ impl<'a> Evaluator<'a, '_> {
         }
         let mut out = Flow::new();
         let mut index = 0;
+        // The last expression gave content that ends with a line break.
+        let mut line_end = false;
         while let Some(mark) = marks.get(index) {
             self.step(0, depth)?;
             index += 1;
+            let after_line = std::mem::take(&mut line_end);
             let result = if let Mark::Expression(expr) = mark {
                 if let Kind::Show(None, transform) = &expr.kind {
                     self.show_rest(
@@ -26,9 +29,19 @@ impl<'a> Evaluator<'a, '_> {
                     )
                     .map(|()| marks.len())
                 } else {
-                    self.markup_expr(expr, marks.get(index), &mut out, depth)
+                    line_end = after_line;
+                    self.markup_expr(expr, marks.get(index), &mut out, &mut line_end, depth)
                         .map(|used_label| index + usize::from(used_label))
                 }
+            } else if let Mark::Space | Mark::Break(_) = mark {
+                let break_line = matches!(mark, Mark::Break(_));
+                let inline = if break_line {
+                    Inline::SoftBreak
+                } else {
+                    Inline::Space
+                };
+                out.space(inline, after_line);
+                continue;
             } else {
                 self.mark(mark, marks, index, &mut out, depth)
             };
@@ -78,8 +91,6 @@ impl<'a> Evaluator<'a, '_> {
             Mark::Escape(c) => out.push(Item::Inline(Inline::Str(
                 weavon_core::shared::text_owned(c.to_string()),
             ))),
-            Mark::Space => out.push(Item::Inline(Inline::Space)),
-            Mark::Break(_) => out.push(Item::Inline(Inline::SoftBreak)),
             Mark::Paragraph(_) => out.push(Item::Paragraph),
             Mark::Styled(name, body) => {
                 let mut flow = self.markup(body, depth - 1)?;
@@ -143,18 +154,13 @@ impl<'a> Evaluator<'a, '_> {
             }
             Mark::Term(indent, term, definition) => {
                 let term = lower::inlines(self.markup(term, depth - 1)?, true);
-                let mut definition = self.markup(definition, depth - 1)?;
-                let end = continuation(marks, index, *indent);
-                definition
-                    .append(self.markup(marks.get(index..end).unwrap_or_default(), depth - 1)?);
-                index = end;
-                let definition = finish(definition);
+                let definition = self.item(marks, &mut index, *indent, definition, depth)?;
                 if matches!(out.last(), Some(Item::Inline(Inline::SoftBreak))) {
                     out.pop();
                 }
                 out.definition(term, definition);
             }
-            Mark::Expression(_) => {}
+            Mark::Expression(_) | Mark::Space | Mark::Break(_) => {}
         }
         Ok(index)
     }
@@ -180,6 +186,7 @@ impl<'a> Evaluator<'a, '_> {
         expr: &'a Expr<'a>,
         next: Option<&Mark<'a>>,
         out: &mut Flow,
+        line_end: &mut bool,
         depth: usize,
     ) -> EvalResult<'a, bool> {
         let value = self.eval(expr, depth)?;
@@ -188,9 +195,14 @@ impl<'a> Evaluator<'a, '_> {
             && body.attach_label(id)
         {
             out.append(body);
+            *line_end = false;
             return Ok(true);
         }
-        out.append(body);
+        if !body.is_empty() {
+            let after_line = *line_end;
+            *line_end = matches!(body.last(), Some(Item::Inline(Inline::SoftBreak)));
+            out.follow(body, after_line);
+        }
         Ok(false)
     }
 
@@ -274,30 +286,43 @@ impl<'a> Evaluator<'a, '_> {
         Ok(false)
     }
 
+    /// The blocks of a list item. `index` moves after the lines of the item.
+    fn item(
+        &mut self,
+        marks: &'a [Mark<'a>],
+        index: &mut usize,
+        indent: usize,
+        contents: &'a [Mark<'a>],
+        depth: usize,
+    ) -> EvalResult<'a, Vec<Block>> {
+        let end = continuation(marks, *index, indent);
+        let rest = marks.get(*index..end).unwrap_or_default();
+        *index = end;
+        let mut flow = self.markup(contents, depth - 1)?;
+        flow.follow(self.markup(rest, depth - 1)?, true);
+        Ok(finish(flow))
+    }
+
     fn list(
         &mut self,
         marks: &'a [Mark<'a>],
         mut index: usize,
         marker: &str,
-        indent: usize,
-        contents: &'a [Mark<'a>],
+        mut indent: usize,
+        mut contents: &'a [Mark<'a>],
         depth: usize,
     ) -> EvalResult<'a, (Block, usize)> {
         self.step(0, depth)?;
-        let mut items = vec![finish(self.markup(contents, depth - 1)?)];
-        while let Some((at, next, margin, body)) = next_list(marks, index) {
-            if margin < indent || is_bullet(marker) != is_bullet(next) && margin == indent {
-                break;
-            }
-            if margin > indent {
-                let (nested, end) = self.list(marks, at + 1, next, margin, body, depth - 1)?;
-                if let Some(last) = items.last_mut() {
-                    last.push(nested);
+        let mut items = Vec::new();
+        loop {
+            items.push(self.item(marks, &mut index, indent, contents, depth)?);
+            match next_list(marks, index) {
+                Some((at, next, margin, body)) if is_bullet(marker) == is_bullet(next) => {
+                    indent = margin;
+                    contents = body;
+                    index = at + 1;
                 }
-                index = end;
-            } else {
-                items.push(finish(self.markup(body, depth - 1)?));
-                index = at + 1;
+                _ => break,
             }
         }
         let block = if is_bullet(marker) {

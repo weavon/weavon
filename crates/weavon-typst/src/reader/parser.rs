@@ -46,7 +46,8 @@ pub(super) enum Kind<'a> {
     Set(Box<Expr<'a>>, Option<Box<Expr<'a>>>),
     Show(Option<Box<Expr<'a>>>, Box<Expr<'a>>),
     Include(Box<Expr<'a>>),
-    Import(Box<Expr<'a>>, Vec<&'a str>),
+    /// The source, the name of the module, and the path and the name of each item.
+    Import(Box<Expr<'a>>, Option<&'a str>, Vec<(Vec<&'a str>, &'a str)>),
     Break,
     Continue,
     Return(Option<Box<Expr<'a>>>),
@@ -285,7 +286,8 @@ impl<'a> Parser<'a> {
         let mut marks = Vec::new();
         let mut line_start = end.is_none() || end == Some(']');
         let mut had_leading_space = false;
-        let mut indent = 0;
+        // A line that holds only a comment is not a blank line.
+        let mut comment = false;
         while let Some(c) = self.peek() {
             if Some(c) == end || c == '\n' && end == Some('\r') || c == ']' && end == Some('\r') {
                 if end != Some('\r') {
@@ -304,6 +306,7 @@ impl<'a> Parser<'a> {
                 return Ok(marks);
             }
             if self.comment()? {
+                comment = true;
                 continue;
             }
             if c == '\n' || c == '\r' {
@@ -311,23 +314,29 @@ impl<'a> Parser<'a> {
                 if c == '\r' {
                     self.take("\n");
                 }
-                indent = self.scan(|c| c == ' ' || c == '\t').len();
+                let indent = self.scan(|c| c == ' ' || c == '\t').len();
                 if matches!(marks.last(), Some(Mark::Space)) {
                     marks.pop();
                 }
+                let blank = match marks.last() {
+                    Some(Mark::Break(_)) => !comment,
+                    last => matches!(last, Some(Mark::Paragraph(_))),
+                };
                 if matches!(marks.last(), Some(Mark::Break(_) | Mark::Paragraph(_))) {
                     marks.pop();
-                    marks.push(Mark::Paragraph(indent));
-                } else {
-                    marks.push(Mark::Break(indent));
                 }
+                marks.push(if blank {
+                    Mark::Paragraph(indent)
+                } else {
+                    Mark::Break(indent)
+                });
+                comment = false;
                 line_start = true;
                 continue;
             }
             if c == ' ' || c == '\t' {
-                let n = self.scan(|c| c == ' ' || c == '\t').len();
+                self.scan(|c| c == ' ' || c == '\t');
                 if line_start {
-                    indent += n;
                     if end == Some(']') && marks.is_empty() {
                         had_leading_space = true;
                         marks.push(Mark::Space);
@@ -343,7 +352,7 @@ impl<'a> Parser<'a> {
             }
             if line_start
                 && matches!(c, '-' | '+' | '/' | '0'..='9')
-                && self.list_mark(c, &mut marks, indent, depth)?
+                && self.list_mark(c, &mut marks, depth)?
             {
                 line_start = false;
                 continue;
@@ -463,14 +472,11 @@ impl<'a> Parser<'a> {
         Ok(false)
     }
 
-    fn list_mark(
-        &mut self,
-        c: char,
-        marks: &mut Vec<Mark<'a>>,
-        indent: usize,
-        depth: usize,
-    ) -> Result<bool> {
+    fn list_mark(&mut self, c: char, marks: &mut Vec<Mark<'a>>, depth: usize) -> Result<bool> {
         let start = self.pos;
+        // The next lines of the item start after this column.
+        let before = weavon_core::shared::str_to(self.source, start).bytes();
+        let indent = before.rev().take(256).take_while(|c| *c != b'\n').count();
         let marker = if c.is_ascii_digit() {
             self.scan(|c| c.is_ascii_digit());
             if self.take(".") {
@@ -743,7 +749,11 @@ impl<'a> Parser<'a> {
         while !self.take(")") {
             let spread = self.take("..");
             let start = self.pos;
-            let name = self.word();
+            let name = if self.peek() == Some('"') {
+                self.string()?
+            } else {
+                self.word()
+            };
             self.whitespace(false)?;
             let name = if !name.is_empty() && self.take(":") {
                 Some(name)
@@ -873,7 +883,12 @@ impl<'a> Parser<'a> {
                     self.step();
                     self.scan(|c| c.is_ascii_digit());
                 }
-                self.scan(|c| c.is_ascii_alphabetic() || c == '%');
+                self.scan(|c| c.is_ascii_alphanumeric() || c == '%');
+                let number = weavon_core::shared::str_range(self.source, pos, self.pos);
+                if number.ends_with('e') && self.tail().starts_with(['+', '-']) {
+                    self.step();
+                    self.scan(|c| c.is_ascii_digit());
+                }
                 Kind::Literal(weavon_core::shared::str_range(self.source, pos, self.pos))
             }
             _ => return self.keyword_expr(depth),

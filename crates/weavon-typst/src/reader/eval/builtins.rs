@@ -1,4 +1,10 @@
-use super::{EvalResult, Evaluator, Scope, Selector, Value};
+use std::ops::Range;
+use std::rc::Rc;
+
+use weavon_ast::SortCold as _;
+
+use super::values::calc;
+use super::{Dictionary, EvalResult, Evaluator, Scope, Selector, Value};
 
 impl<'a> Evaluator<'a, '_> {
     pub(super) fn binary(
@@ -9,8 +15,23 @@ impl<'a> Evaluator<'a, '_> {
         depth: usize,
         pos: usize,
     ) -> EvalResult<'a, Value<'a>> {
-        if let (Some((a, lhs, left_float)), Some((b, rhs, right_float))) =
-            (a.numeric(), b.numeric())
+        let order = match (&a, &b) {
+            (Value::Text(a), Value::Text(b)) => Some(a.cmp(b)),
+            _ => (a.number().zip(b.number())).and_then(|(a, b)| a.partial_cmp(&b)),
+        };
+        if weavon_ast::is_name!(op, "<" | ">" | "<=" | ">=")
+            && let Some(order) = order
+        {
+            return Ok(Value::Bool(match op {
+                "<" => order.is_lt(),
+                ">" => order.is_gt(),
+                "<=" => order.is_le(),
+                _ => order.is_ge(),
+            }));
+        }
+        if op != "join"
+            && let (Some((a, lhs, left_float)), Some((b, rhs, right_float))) =
+                (a.numeric(), b.numeric())
         {
             let unit = if lhs.is_empty() { rhs } else { lhs };
             let float = unit.is_empty() && (left_float || right_float);
@@ -26,19 +47,13 @@ impl<'a> Evaluator<'a, '_> {
                 "-" => number(a - b),
                 "*" => number(a * b),
                 "/" if !float && unit.is_empty() && b == 0. => {
-                    return Err(self
-                        .fail(
-                            pos,
-                            &weavon_ast::join_text!("Can't / VInteger ", a, " and VInteger ", b),
-                        )
-                        .into());
+                    return self.stop(
+                        pos,
+                        &weavon_ast::join_text!("Can't / VInteger ", a, " and VInteger ", b),
+                    );
                 }
                 "/" if unit.is_empty() && (a / b).fract() != 0. => Value::Float(a / b),
                 "/" => number(a / b),
-                "<" => Value::Bool(a < b),
-                ">" => Value::Bool(a > b),
-                "<=" => Value::Bool(a <= b),
-                ">=" => Value::Bool(a >= b),
                 "==" => Value::Bool(a == b),
                 "!=" => Value::Bool(a != b),
                 _ => Value::None,
@@ -46,20 +61,38 @@ impl<'a> Evaluator<'a, '_> {
         }
         Ok(match (op, a, b) {
             ("and" | "or", _, b) => b,
-            ("+", Value::Array(a), Value::Array(b)) => {
-                self.spend((a.len() + b.len()).saturating_mul(32), pos)?;
-                Value::array(a.iter().chain(b.iter()).cloned().collect())
+            ("+" | "join", Value::Array(a), Value::Array(b)) => {
+                let mut items = match Rc::try_unwrap(a) {
+                    Ok(items) => items,
+                    Err(items) => {
+                        self.spend(items.len().saturating_mul(32), pos)?;
+                        items.as_ref().clone()
+                    }
+                };
+                self.spend(b.len().saturating_mul(32), pos)?;
+                items.data.extend(b.iter().cloned());
+                items.depth = items.depth.max(b.depth);
+                Value::Array(Rc::new(items))
             }
-            ("+", Value::Text(a), Value::Text(b)) => {
+            ("+" | "join", Value::Text(a), Value::Text(b)) => {
                 self.spend(a.len().saturating_add(b.len()), pos)?;
                 Value::Text(weavon_data::concat2(&a, &b).into())
             }
             ("+", Value::Builtin(a), Value::Builtin(b)) => {
                 Value::Builtin(weavon_data::concat3(&a, " + ", &b))
             }
-            ("+", a, b) => {
+            ("+" | "join", Value::Dict(a), Value::Dict(b)) => {
+                self.spend((a.len() + b.len()).saturating_mul(64), pos)?;
+                self.work((a.len() + b.len()) / 8, pos)?;
+                let mut items = a.data.clone();
+                for key in &b.order {
+                    items.insert(key, b.get(key).cloned().unwrap_or(Value::None));
+                }
+                Value::dict(items.items, items.order)
+            }
+            ("+" | "join", a, b) => {
                 let mut items = self.content(a, depth, pos)?;
-                items.append(self.content(b, depth, pos)?);
+                items.follow(self.content(b, depth, pos)?, true);
                 self.new_content(items, pos)?
             }
             ("*", Value::Text(text), Value::Number(n, ""))
@@ -74,7 +107,14 @@ impl<'a> Evaluator<'a, '_> {
                 Value::array((0..n).flat_map(|_| items.iter().cloned()).collect())
             }
             ("==" | "!=", a, b) => {
-                Value::Bool((self.text(&a, pos)? == self.text(&b, pos)?) == (op == "=="))
+                let same = a.is_none() == b.is_none() && self.key(&a, pos)? == self.key(&b, pos)?;
+                Value::Bool(same == (op == "=="))
+            }
+            (op, a, b @ (Value::Array(_) | Value::Text(_)))
+                if op == "in" || op.starts_with("not") =>
+            {
+                let found = self.method(b, "contains", vec![a], Scope::new(), depth, pos)?;
+                Value::Bool(found.truth() == (op == "in"))
             }
             (op, a, Value::Dict(dict)) if op == "in" || op.starts_with("not") => {
                 Value::Bool(dict.contains_key(self.text(&a, pos)?.as_str()) == (op == "in"))
@@ -83,95 +123,269 @@ impl<'a> Evaluator<'a, '_> {
         })
     }
 
+    /// The text that `==` compares. A type is equal to its name.
+    fn key(&mut self, value: &Value<'a>, pos: usize) -> EvalResult<'a, String> {
+        Ok(match value {
+            Value::Builtin(name) if name == "str" => "string".into(),
+            Value::Builtin(name) if name == "bool" => "boolean".into(),
+            Value::Text(text) => {
+                self.work(text.len() / 64, pos)?;
+                text.to_string()
+            }
+            value => self.text(value, pos)?,
+        })
+    }
+
+    pub(super) fn unknown<T>(&self, kind: &str, name: &str, pos: usize) -> EvalResult<'a, T> {
+        self.stop(pos, &weavon_data::wrap_debug_str(kind, name, " not found"))
+    }
+
     pub(super) fn method(
         &mut self,
         value: Value<'a>,
         key: &str,
         args: Vec<Value<'a>>,
+        named: Scope<'a>,
+        depth: usize,
+        pos: usize,
+    ) -> EvalResult<'a, Value<'a>> {
+        match value {
+            Value::Array(items) => self.array_method(&items, key, &args, named, depth, pos),
+            Value::Text(text) => self.text_method(&text, key, &args, &named, pos),
+            Value::Dict(items) => self.dictionary_method(&items, key, &args, named, pos),
+            Value::Element(element) if element.named.contains_key(key) => {
+                let function = element.named.get(key).cloned().unwrap_or(Value::None);
+                self.call(function, args, named, depth, pos)
+            }
+            _ => self.unknown("Method ", key, pos),
+        }
+    }
+
+    fn dictionary_method(
+        &mut self,
+        items: &Dictionary<'a>,
+        key: &str,
+        args: &[Value<'a>],
+        mut named: Scope<'a>,
+        pos: usize,
+    ) -> EvalResult<'a, Value<'a>> {
+        if key == "len" {
+            return Ok(Value::Number(items.len() as f64, ""));
+        }
+        if key == "at" {
+            let name = self.text(args.first().unwrap_or(&Value::None), pos)?;
+            return Ok((items.get(name.as_str()).cloned())
+                .or_else(|| named.remove("default"))
+                .unwrap_or(Value::None));
+        }
+        if !weavon_ast::is_name!(key, "keys" | "values" | "pairs") {
+            return self.unknown("Method ", key, pos);
+        }
+        self.spend(items.len().saturating_mul(64), pos)?;
+        self.work(items.len().saturating_mul(items.len()) / 16, pos)?;
+        let entries = items.order.iter().map(|name| {
+            let value = items.get(name).cloned().unwrap_or(Value::None);
+            match key {
+                "keys" => Value::Text(name.clone()),
+                "values" => value,
+                _ => Value::array(vec![Value::Text(name.clone()), value]),
+            }
+        });
+        Ok(Value::array(entries.collect()))
+    }
+
+    fn text_method(
+        &mut self,
+        text: &str,
+        key: &str,
+        args: &[Value<'a>],
+        named: &Scope<'a>,
+        pos: usize,
+    ) -> EvalResult<'a, Value<'a>> {
+        self.work(text.len() / 256, pos)?;
+        if weavon_ast::is_name!(key, "at" | "first" | "last") {
+            let index = position(key, args);
+            let mut chars = text.chars();
+            let found = if index < 0 {
+                chars.nth_back(index.unsigned_abs() - 1)
+            } else {
+                chars.nth(index.unsigned_abs())
+            };
+            if found.is_none() && key != "at" {
+                return self.stop(pos, "empty string");
+            }
+            return Ok(Value::Text(
+                found.map(String::from).unwrap_or_default().into(),
+            ));
+        }
+        if !weavon_ast::is_name!(key, "len" | "contains" | "starts-with" | "ends-with") {
+            self.spend(text.len(), pos)?;
+        }
+        let part = self.text(args.first().unwrap_or(&Value::None), pos)?;
+        Ok(weavon_ast::match_name! { key,
+            "rev" => Value::Text(text.chars().rev().collect::<String>().into()),
+            "slice" => {
+                let range = range(args, named, text.chars().count());
+                let part = text.chars().skip(range.start).take(range.len());
+                Value::Text(part.collect::<String>().into())
+            },
+            "clusters" | "codepoints" => {
+                self.spend(text.len().saturating_mul(32), pos)?;
+                Value::array(text.chars().map(|c| Value::Text(c.to_string().into())).collect())
+            },
+            "len" => Value::Number(text.chars().count() as f64, ""),
+            "contains" => Value::Bool(text.contains(&part)),
+            "starts-with" => Value::Bool(text.starts_with(&part)),
+            "ends-with" => Value::Bool(text.ends_with(&part)),
+            "replace" => {
+                let to = self.text(args.get(1).unwrap_or(&Value::None), pos)?;
+                let count = text.matches(&part).count();
+                self.spend(count.saturating_mul(to.len()), pos)?;
+                Value::Text(text.replace(&part, &to).into())
+            },
+            "display" => Value::Text(text.into()),
+            "trim" => Value::Text(text.trim().into()),
+            "split" => {
+                let parts: Vec<_> = if part.is_empty() {
+                    text.split_whitespace().collect()
+                } else {
+                    text.split(&part).collect()
+                };
+                self.spend(parts.len().saturating_mul(32), pos)?;
+                Value::array(parts.into_iter().map(|s| Value::Text(s.into())).collect())
+            },
+            _ => return self.unknown("Method ", key, pos),
+        })
+    }
+
+    fn array_method(
+        &mut self,
+        items: &[Value<'a>],
+        key: &str,
+        args: &[Value<'a>],
         mut named: Scope<'a>,
         depth: usize,
         pos: usize,
     ) -> EvalResult<'a, Value<'a>> {
-        let first = args.first().cloned().unwrap_or(Value::None);
-        Ok(match (value, key) {
-            (Value::Array(items), "len") => Value::Number(items.len() as f64, ""),
-            (Value::Dict(items), "len") => Value::Number(items.len() as f64, ""),
-            (Value::Text(text), "len") => Value::Number(text.chars().count() as f64, ""),
-            (Value::Dict(items), "at") => items
-                .get(self.text(&first, pos)?.as_str())
-                .cloned()
-                .or_else(|| named.remove("default"))
-                .unwrap_or(Value::None),
-            (Value::Array(items), "at" | "first" | "last") => {
-                let index = match key {
-                    "first" => 0,
-                    "last" => -1,
-                    _ => first.number().unwrap_or(0.) as isize,
-                };
+        if !weavon_ast::is_name!(key, "len" | "at" | "first" | "last") {
+            self.work(items.len() / 16, pos)?;
+        }
+        let first = args.first().unwrap_or(&Value::None);
+        let mut result = Vec::new();
+        weavon_ast::match_name! { key,
+            "len" => return Ok(Value::Number(items.len() as f64, "")),
+            "at" | "first" | "last" => {
+                let index = position(key, args);
                 let index = if index < 0 {
                     items.len().checked_sub(index.unsigned_abs())
                 } else {
-                    Some(index as usize)
+                    Some(index.unsigned_abs())
                 };
-                index
-                    .and_then(|i| items.get(i))
-                    .cloned()
-                    .or_else(|| named.remove("default"))
-                    .unwrap_or(Value::None)
-            }
-            (Value::Array(items), "map" | "filter") => {
-                self.spend(items.len().saturating_mul(32), pos)?;
-                let mut result = Vec::new();
-                for item in items.iter() {
+                let found = (index.and_then(|i| items.get(i)).cloned())
+                    .or_else(|| named.remove("default"));
+                if found.is_none() && key != "at" {
+                    return self.stop(pos, "empty array");
+                }
+                return Ok(found.unwrap_or(Value::None));
+            },
+            "map" | "filter" | "find" | "position" | "any" | "all" => {
+                for (index, item) in items.iter().enumerate() {
                     let mapped =
                         self.call(first.clone(), vec![item.clone()], Scope::new(), depth, pos)?;
                     if key == "map" {
                         result.push(mapped);
-                    } else if mapped.truth() {
-                        result.push(item.clone());
-                    }
-                }
-                Value::array(result)
-            }
-            (Value::Array(items), "join") => {
-                let mut result = Value::None;
-                for (index, item) in items.iter().enumerate() {
-                    self.step(pos, depth)?;
-                    if index == 0 {
-                        result = item.clone();
-                    } else {
-                        if !matches!(first, Value::None) {
-                            result = self.binary("+", result, first.clone(), depth, pos)?;
+                    } else if mapped.truth() != (key == "all") {
+                        match key {
+                            "filter" => result.push(item.clone()),
+                            "find" => return Ok(item.clone()),
+                            "position" => return Ok(Value::Number(index as f64, "")),
+                            _ => return Ok(Value::Bool(key == "any")),
                         }
-                        result = self.binary("+", result, item.clone(), depth, pos)?;
                     }
                 }
-                result
-            }
-            (Value::Text(text), "trim") => Value::Text(text.trim().into()),
-            (Value::Text(text), "split") => {
-                let separator = self.text(&first, pos)?;
-                let items: Vec<_> = if separator.is_empty() {
-                    text.split_whitespace()
-                        .map(|s| Value::Text(s.into()))
-                        .collect()
+                match key {
+                    "map" | "filter" => {}
+                    "any" | "all" => return Ok(Value::Bool(key == "all")),
+                    _ => return Ok(Value::None),
+                }
+            },
+            "pos" => result.extend_from_slice(items),
+            "rev" => result.extend(items.iter().rev().cloned()),
+            "slice" => {
+                let range = range(args, &named, items.len());
+                result.extend_from_slice(items.get(range).unwrap_or_default());
+            },
+            "contains" => {
+                let key = self.key(first, pos)?;
+                for item in items {
+                    if self.key(item, pos)? == key {
+                        return Ok(Value::Bool(true));
+                    }
+                }
+                return Ok(Value::Bool(false));
+            },
+            "enumerate" => result.extend(items.iter().enumerate().map(|(index, item)| {
+                Value::array(vec![Value::Number(index as f64, ""), item.clone()])
+            })),
+            "zip" => if let Value::Array(other) = first {
+                result.extend(
+                    (items.iter().zip(other.iter()))
+                        .map(|(a, b)| Value::array(vec![a.clone(), b.clone()])),
+                );
+            },
+            "flatten" => for item in items {
+                if let Value::Array(items) = item {
+                    self.spend(items.len().saturating_mul(32), pos)?;
+                    result.extend_from_slice(items);
                 } else {
-                    text.split(&separator)
-                        .map(|s| Value::Text(s.into()))
-                        .collect()
+                    result.push(item.clone());
+                }
+            },
+            "sorted" => {
+                let mut keys = Vec::new();
+                for item in items {
+                    keys.push((item.number(), self.text(item, pos)?, item));
+                }
+                keys.sort_cold_by(|a, b| match (a.0, b.0) {
+                    (Some(a), Some(b)) => a.total_cmp(&b),
+                    (None, None) => a.1.cmp(&b.1),
+                    (a, b) => b.is_some().cmp(&a.is_some()),
+                });
+                result.extend(keys.into_iter().map(|(_, _, item)| item.clone()));
+            },
+            "sum" | "product" | "fold" | "join" => {
+                let (total, rest) = match (key, items.split_first()) {
+                    ("fold", _) => (first.clone(), items),
+                    (_, Some((total, rest))) => (total.clone(), rest),
+                    _ => (named.remove("default").unwrap_or(Value::None), items),
                 };
-                self.spend(items.len().saturating_mul(32), pos)?;
-                Value::array(items)
-            }
-            _ => {
-                return Err(self
-                    .fail(
-                        pos,
-                        &weavon_data::wrap_debug_str("Method ", key, " not found"),
-                    )
-                    .into());
-            }
-        })
+                let mut total = total;
+                for (index, item) in rest.iter().enumerate() {
+                    self.step(pos, depth)?;
+                    let item = item.clone();
+                    if key == "fold" {
+                        let function = args.get(1).cloned().unwrap_or(Value::None);
+                        total = self.call(function, vec![total, item], Scope::new(), depth, pos)?;
+                        continue;
+                    }
+                    let op = match key {
+                        "sum" => "+",
+                        "product" => "*",
+                        _ => "join",
+                    };
+                    let last = named.get("last").filter(|_| index + 1 == rest.len());
+                    let separator = last.unwrap_or(first);
+                    if op == "join" && !separator.is_none() {
+                        total = self.binary(op, total, separator.clone(), depth, pos)?;
+                    }
+                    total = self.binary(op, total, item, depth, pos)?;
+                }
+                return Ok(total);
+            },
+            _ => return self.unknown("Method ", key, pos),
+        }
+        self.spend(result.len().saturating_mul(32), pos)?;
+        Ok(Value::array(result))
     }
 
     pub(super) fn call_builtin(
@@ -184,24 +398,40 @@ impl<'a> Evaluator<'a, '_> {
     ) -> EvalResult<'a, Value<'a>> {
         let name = name.strip_prefix("std.").unwrap_or(name);
         let first = values.first().cloned().unwrap_or(Value::None);
-        Ok(match name {
-            "regex" | "json" | "csv" | "yaml" | "toml" | "xml" => {
-                return Err(self
-                    .fail(
-                        pos,
-                        &weavon_data::concat3("The Typst function ", name, " is not supported."),
-                    )
-                    .into());
-            }
+        if let Some(function) = name.strip_prefix("calc.") {
+            return match calc(function, &values, &named) {
+                Some(value) => Ok(value),
+                None => self.stop(
+                    pos,
+                    &weavon_data::concat3("The arguments of ", name, " are not valid."),
+                ),
+            };
+        }
+        Ok(weavon_ast::match_name! { name,
+            "regex" | "json" | "csv" | "yaml" | "toml" | "xml" => return self.stop(
+                pos,
+                &weavon_data::concat3("The Typst function ", name, " is not supported."),
+            ),
             "panic" => {
                 let message = self.text(&first, pos)?;
-                return Err(self.fail(pos, &message).into());
-            }
-            "assert" if !first.truth() => {
-                return Err(self.fail(pos, "Typst assertion failed.").into());
-            }
-            "assert" => Value::None,
-            "str" | "repr" => Value::Text(self.text(&first, pos)?.into()),
+                return self.stop(pos, &message);
+            },
+            "assert" | "assert.eq" | "assert.ne" => {
+                let holds = if name == "assert" {
+                    first
+                } else {
+                    let second = values.get(1).cloned().unwrap_or(Value::None);
+                    let op = if name == "assert.eq" { "==" } else { "!=" };
+                    self.binary(op, first, second, depth, pos)?
+                };
+                if !holds.truth() {
+                    return self.stop(pos, "Typst assertion failed.");
+                }
+                Value::None
+            },
+            "type" => Value::Text(first.type_name().into()),
+            "repr" => Value::Text(self.shown(&first, pos)?.into()),
+            "str" | "symbol" => Value::Text(self.text(&first, pos)?.into()),
             "int" | "float" => {
                 let number = match first.number() {
                     Some(number) => number,
@@ -212,51 +442,26 @@ impl<'a> Evaluator<'a, '_> {
                 } else {
                     Value::Number(number.trunc(), "")
                 }
-            }
+            },
             "range" => self.builtin_range(&values, first, &named, pos)?,
-            "calc.min" | "calc.max" => {
-                let reduce = if name.ends_with("min") {
-                    f64::min
-                } else {
-                    f64::max
-                };
-                Value::Number(
-                    values
-                        .iter()
-                        .filter_map(Value::number)
-                        .reduce(reduce)
-                        .unwrap_or(0.),
-                    "",
-                )
-            }
-            "calc.even" | "calc.odd" => Value::Bool(
-                (first.number().unwrap_or(0.) as i64 % 2 == 0) == name.ends_with("even"),
-            ),
             "datetime" => {
-                let number = |key| named.get(key).and_then(Value::number).unwrap_or(0.) as i64;
-                let mut out = weavon_data::prefix_i64_padded("", number("year"), 4);
-                out.push('-');
-                weavon_data::push_i64_padded(&mut out, number("month"), 2);
-                out.push('-');
-                weavon_data::push_i64_padded(&mut out, number("day"), 2);
+                let mut out = String::new();
+                for (key, width) in [("year", 4), ("month", 2), ("day", 2)] {
+                    if key != "year" {
+                        out.push('-');
+                    }
+                    let number = named.get(key).and_then(Value::number).unwrap_or(0.);
+                    weavon_data::push_i64_padded(&mut out, number as i64, width);
+                }
                 Value::Text(out.into())
-            }
-            "label" => {
-                let text = self.text(&first, pos)?;
-                Value::Label(text.into())
-            }
+            },
+            "label" => Value::Label(self.text(&first, pos)?.into()),
             "heading.where" => Value::Builtin(if let Some(level) = named.get("level") {
                 weavon_data::concat2("heading:", &(self.text(level, pos)?))
             } else {
                 "heading".into()
             }),
             "raw.where" => Value::Builtin("raw".into()),
-            _ if name
-                .strip_suffix(".where")
-                .is_some_and(|element| builtin(element.split('.').next().unwrap_or(""))) =>
-            {
-                Value::Builtin(name.into())
-            }
             "rgb" | "luma" | "cmyk" => Value::Builtin(name.into()),
             "style" => self.transform(first, Value::None, depth, pos)?,
             "measure" => Value::dict(
@@ -271,6 +476,14 @@ impl<'a> Evaluator<'a, '_> {
             "v" | "hide" | "outline" | "metadata" | "counter" | "state" | "set" => Value::None,
             "read" => self.builtin_read(first, pos)?,
             "str.trim" => Value::Text(self.text(&first, pos)?.trim().into()),
+            "str.from-unicode" => {
+                let code = first.number().and_then(|n| char::from_u32(n as u32));
+                Value::Text(code.map(String::from).unwrap_or_default().into())
+            },
+            "str.to-unicode" => {
+                let code = self.text(&first, pos)?.chars().next();
+                Value::Number(code.map_or(0., |c| u32::from(c).into()), "")
+            },
             "lorem" => {
                 let n = first.number().unwrap_or(0.).max(0.) as usize;
                 self.spend(n.saturating_mul(16), pos)?;
@@ -284,8 +497,17 @@ impl<'a> Evaluator<'a, '_> {
                         .join(" ")
                         .into(),
                 )
-            }
-            _ if builtin(name) => {
+            },
+            _ => {
+                if name
+                    .strip_suffix(".where")
+                    .is_some_and(|element| builtin(element.split('.').next().unwrap_or("")))
+                {
+                    return Ok(Value::Builtin(name.into()));
+                }
+                if !builtin(name) {
+                    return self.unknown("Function ", name, pos);
+                }
                 let element = Value::element(name, pos, values, named);
                 if let Some(rule) = self.rule(pos, 1, |rule| {
                     matches!(&rule.selector, Selector::Element(sel) if sel.as_ref() == name)
@@ -295,15 +517,7 @@ impl<'a> Evaluator<'a, '_> {
                 } else {
                     element
                 }
-            }
-            _ => {
-                return Err(self
-                    .fail(
-                        pos,
-                        &weavon_data::wrap_debug_str("Function ", name, " not found"),
-                    )
-                    .into());
-            }
+            },
         })
     }
 
@@ -323,27 +537,27 @@ impl<'a> Evaluator<'a, '_> {
         };
         let step = named.get("step").and_then(Value::number).unwrap_or(1.) as i64;
         if step == 0 {
-            return Err(self.fail(pos, "Range step cannot be zero.").into());
+            return self.stop(pos, "Range step cannot be zero.");
         }
-        let step_size = usize::try_from(step.unsigned_abs()).unwrap_or(usize::MAX);
-        let count = usize::try_from(start.abs_diff(end))
-            .unwrap_or(usize::MAX)
-            .div_ceil(step_size);
-        self.spend(count.saturating_mul(32), pos)?;
-        let numbers: Box<dyn Iterator<Item = i64>> = if step > 0 {
-            Box::new((start..end).step_by(step_size))
+        let count = if (step > 0) == (end > start) {
+            start.abs_diff(end).div_ceil(step.unsigned_abs())
         } else {
-            Box::new((end.saturating_add(1)..=start).rev().step_by(step_size))
+            0
         };
-        Ok(Value::array(
-            numbers.map(|i| Value::Number(i as f64, "")).collect(),
-        ))
+        let count = usize::try_from(count).unwrap_or(usize::MAX);
+        self.spend(count.saturating_mul(32), pos)?;
+        let mut next = start;
+        let mut numbers = Vec::with_capacity(count);
+        for _ in 0..count {
+            numbers.push(Value::Number(next as f64, ""));
+            next = next.saturating_add(step);
+        }
+        Ok(Value::array(numbers))
     }
 
     fn builtin_h(&mut self, first: Value<'a>, pos: usize) -> EvalResult<'a, Value<'a>> {
         let (n, unit) = match first {
             Value::Number(n, unit) => (n, unit),
-            Value::Builtin(ref word) if word == "auto" => (0., ""),
             _ => (0., ""),
         };
         let em = weavon_ast::match_name! { unit,
@@ -370,35 +584,37 @@ impl<'a> Evaluator<'a, '_> {
 
     fn builtin_read(&mut self, first: Value<'a>, pos: usize) -> EvalResult<'a, Value<'a>> {
         let path = self.text(&first, pos)?;
-        if path.starts_with(['/', '@']) || path.split('/').any(|part| part == "..") {
-            return Err(self
-                .fail(pos, "The Typst read path is outside the permitted scope.")
-                .into());
-        }
-        let path = self.path.rsplit_once('/').map_or(path.clone(), |(dir, _)| {
-            weavon_data::concat3(dir, "/", &path)
-        });
-        if self.context.host().is_sandboxed() {
-            return Err(
-                weavon_core::Error::ResourceNotFound(weavon_core::shared::text_owned(path)).into(),
-            );
-        }
-        let limit = usize::try_from(self.context.limits.max_input_size)
-            .unwrap_or(usize::MAX)
-            .min(self.budget.expansion);
-        let bytes = self
-            .context
-            .read_file_limited(&path, limit)
-            .map_err(|e| self.fail(pos, &e.to_string()))?;
-        self.spend(bytes.len(), pos)?;
-        Ok(Value::Text(
-            String::from_utf8(bytes)
-                .map_err(|err| self.fail(pos, &err.to_string()))?
-                .into(),
-        ))
+        Ok(Value::Text(self.read_text(&path, pos)?.into()))
     }
+}
+
+/// The index that `at`, `first` or `last` gives. A negative index starts from the end.
+pub(super) fn position(key: &str, args: &[Value<'_>]) -> isize {
+    match key {
+        "first" => 0,
+        "last" => -1,
+        _ => args.first().and_then(Value::number).unwrap_or(0.) as isize,
+    }
+}
+
+/// The items that `slice` gives, for a value with `len` items.
+fn range(args: &[Value<'_>], named: &Scope<'_>, len: usize) -> Range<usize> {
+    let index = |value: f64| {
+        let distance = value.abs().min(len as f64) as usize;
+        if value < 0. { len - distance } else { distance }
+    };
+    let start = args.first().and_then(Value::number).map_or(0, index);
+    let count = named.get("count").and_then(Value::number);
+    let end = (args.get(1).and_then(Value::number))
+        .or_else(|| Some(start as f64 + count?.max(0.)))
+        .map_or(len, index);
+    start..end
 }
 
 pub(super) fn builtin(name: &str) -> bool {
     weavon_data::cold::contains_line(weavon_data::cold::TYPST_BUILTINS, name)
+        || weavon_ast::is_name!(
+            name,
+            "type" | "bool" | "array" | "dictionary" | "content" | "length" | "symbol"
+        )
 }

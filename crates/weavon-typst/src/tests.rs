@@ -366,6 +366,30 @@ fn read_text(input: &str) -> Result<String> {
 }
 
 #[test]
+fn reader_accepts_long_loops_over_items_and_many_files() -> Result<()> {
+    use std::fmt::Write as _;
+
+    let input = "#let xs = range(1000)\n#let s = \"abcdefghij\" * 100\n\
+        #for i in xs { if xs.at(i) + xs.len() + s.len() == 2999 { [done] } }";
+    assert_eq!(read_text(input)?, "done");
+
+    let mut input = String::new();
+    let mut files = weavon_core::PureHost::default().files;
+    for i in 0..600 {
+        let _ = write!(input, "#include \"{i}.typ\"");
+        files.insert(format!("{i}.typ").into(), format!("{i}.").into_bytes());
+    }
+    let mut context = Context::new(Box::new(weavon_core::PureHost {
+        files,
+        ..weavon_core::PureHost::default()
+    }));
+    let doc = read(&input, &options(), &mut context)?;
+    let text = weavon_core::shared::stringify_blocks(&doc.blocks).into_string();
+    assert!(text.starts_with("0.1.2.") && text.ends_with("598.599."));
+    Ok(())
+}
+
+#[test]
 fn reader_closures_use_the_bindings_at_definition() -> Result<()> {
     use std::fmt::Write as _;
 
@@ -516,13 +540,16 @@ fn reader_handles_radix_integers_and_reports_division_by_zero() -> Result<()> {
 fn reader_reports_incomplete_equations_and_disallowed_paths() {
     assert!(matches!(read_text("$1/$"), Err(Error::Parse(message))
         if message.contains("equation is incomplete")));
-    for directive in ["#include", "#import", "#read"] {
-        for path in ["/x.typ", "../x.typ", "@local/x:1.0.0"] {
-            let input = if directive == "#read" {
-                format!("{directive}(\"{path}\")")
-            } else {
-                format!("{directive} \"{path}\"")
-            };
+    for path in ["/x.typ", "../x.typ", "sub/../x.typ", "@local/x:1.0.0"] {
+        for input in [
+            format!("#include \"{path}\""),
+            format!("#import \"{path}\""),
+            format!("#import \"{path}\": *"),
+            format!("#import \"{path}\": a, b as c"),
+            format!("#import \"{path}\" as x"),
+            format!("#{{ import \"{path}\": a }}"),
+            format!("#read(\"{path}\")"),
+        ] {
             assert!(
                 matches!(read_text(&input), Err(Error::Parse(message))
                 if message.contains("outside the permitted scope")),
