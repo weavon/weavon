@@ -41,7 +41,14 @@ fn overlay_input(text: &str) -> Cow<'_, str> {
     input
 }
 
-fn parse_command(text: &str) -> Option<RawTex> {
+/// Tells whether `text` starts with `\par`, which ends inline text where no
+/// block can follow.
+pub(super) fn is_par(text: &str) -> bool {
+    text.strip_prefix("\\par")
+        .is_some_and(|rest| !rest.starts_with(char::is_alphabetic))
+}
+
+pub(super) fn parse_command(text: &str) -> Option<RawTex> {
     let input = overlay_input(text);
     let mut raw = weavon_latex_reader::raw_tex_inline(&input)?;
     if matches!(input, Cow::Owned(_)) {

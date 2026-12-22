@@ -1,7 +1,9 @@
 //! Text that ends at a block tag or at raw TeX that is a block, where no
 //! block can follow. Pandoc drops the text after the cut.
 
-use weavon_core::{Context, ReaderOptions, default_extensions};
+use std::time::Instant;
+
+use weavon_core::{Context, Error, ReaderOptions, default_extensions};
 
 /// One text for each construct that drops the text after a cut. The text
 /// `@` is the inline text of the construct.
@@ -66,5 +68,71 @@ fn a_cut_keeps_the_folders_of_the_raw_tex_blocks_at_the_cut() {
         for (construct, input) in constructs(inline) {
             assert_eq!(resource_path(&input), expected, "{construct}: {inline}");
         }
+    }
+}
+
+/// Reads the cut of `text` with a deadline that has expired. Returns the
+/// cut, the error of the read, and the work count.
+fn line_cut_after_the_deadline(text: &str) -> (Option<usize>, Option<Error>, u64) {
+    let mut options = ReaderOptions::default();
+    options.extensions = default_extensions("markdown");
+    let mut parser = crate::block::new_parser(&options, "", 128);
+    parser.split_budget = text.len();
+    parser.deadline = Some(Instant::now());
+    crate::STEPS.with(|steps| steps.set(0));
+    let cut = crate::block::Cold(&mut parser).line_cut(text);
+    (
+        cut,
+        parser.read_error.take(),
+        crate::STEPS.with(std::cell::Cell::get),
+    )
+}
+
+#[test]
+fn the_scan_for_a_cut_stops_at_the_deadline() {
+    for unit in [r"\a ", r"[\a ", r"<b>\a "] {
+        let work = |n: usize| {
+            let (cut, error, steps) = line_cut_after_the_deadline(&unit.repeat(n));
+            assert_eq!(cut, None, "{unit}");
+            assert!(matches!(error, Some(Error::Timeout)), "{unit}: {error:?}");
+            steps
+        };
+        // The scan can read the line one time to find its tokens.
+        let line = |n: usize| (unit.len() * n) as u64;
+        assert!(work(20_000) < line(20_000) + 1_000, "{unit}");
+    }
+}
+
+#[test]
+fn the_scan_for_a_cut_grows_linearly() {
+    let steps = |cell: &str| {
+        let mut options = ReaderOptions::default();
+        options.extensions = default_extensions("markdown");
+        let mut context = Context::pure();
+        crate::STEPS.with(|steps| steps.set(0));
+        crate::read_markdown(
+            &format!("| h |\n|---|\n| {cell} |\n"),
+            "",
+            &options,
+            &mut context,
+        )
+        .expect("the input is valid");
+        crate::STEPS.with(std::cell::Cell::get)
+    };
+    for (unit, end) in [
+        (r"\a ", ""),
+        (r"\section{", ""),
+        (r"[\section{", ""),
+        (r"[\begin{a} ] ", r"\end{a}"),
+        (r"\begin{", ""),
+        ("[a](b[c) ", "<div>"),
+        ("[", "<div>"),
+    ] {
+        let small = steps(&(unit.repeat(400) + end)).max(1);
+        let large = steps(&(unit.repeat(1600) + end));
+        assert!(
+            large <= small.saturating_mul(6),
+            "{unit}: {small} then {large}"
+        );
     }
 }

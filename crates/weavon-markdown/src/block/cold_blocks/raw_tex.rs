@@ -1,6 +1,7 @@
 use super::*;
 use weavon_ast::slicing::EditExt as _;
 use weavon_core::shared::{IntoText, text_from};
+use weavon_latex_reader::{CommandClass, RawKind};
 
 /// The commands that define macros for `latex_macros`.
 const DEFINITIONS: &[&str] = &[
@@ -360,79 +361,101 @@ fn argument_groups(line: &str) -> bool {
     }
 }
 
-/// Tells whether the text from byte `i` of `text` starts with raw TeX that
-/// Pandoc reads as a block in a paragraph: a command of class `Block` or an
-/// environment that is not math, with its end. `ends` gets the last
-/// position of each `\end{name}` of `text` at the first environment.
-/// `environments` gets the environments of `text` at the first one whose
-/// content `checks_nesting` checks.
-pub(in super::super) fn tex_block_at<'t>(
+/// Finds the raw TeX in an inline text that Pandoc reads as a block. The
+/// lookups of the text are made at their first use.
+pub(in super::super) struct TexBlocks<'t> {
     text: &'t str,
-    i: usize,
-    ends: &mut Option<HashMap<&'t str, usize>>,
-    environments: &mut Option<TexText>,
-) -> bool {
-    use weavon_latex_reader::{CommandClass, RawKind};
-    let rest = text.get(i..).unwrap_or("");
-    let name_len = rest
-        .get(1..)
-        .unwrap_or("")
-        .find(|c: char| !c.is_alphabetic())
-        .unwrap_or(rest.len().saturating_sub(1));
-    let name = rest.get(1..1 + name_len).unwrap_or("");
-    let window = if name == "begin" {
-        let Some(env) = rest
+    /// The last position of each `\end{name}`.
+    ends: Option<HashMap<&'t str, usize>>,
+    /// The environments, for the ones whose content `checks_nesting` checks.
+    environments: Option<TexText>,
+    /// The commands that can still read more than `RAW_TEX_WINDOW` bytes. A
+    /// command whose group does not close reads the whole text, so this
+    /// limit keeps the work of many such commands linear.
+    long_commands: usize,
+    /// No block can follow the text.
+    of_line: bool,
+}
+
+impl<'t> TexBlocks<'t> {
+    pub(in super::super) fn new(text: &'t str) -> Self {
+        Self {
+            text,
+            ends: None,
+            environments: None,
+            long_commands: 16,
+            of_line: false,
+        }
+    }
+
+    /// The text is a line that no block can follow, where `\par` is a block.
+    pub(in super::super) fn of_line(mut self) -> Self {
+        self.of_line = true;
+        self
+    }
+
+    /// Tells whether raw TeX that Pandoc reads as a block in a paragraph
+    /// starts at byte `i`: a command of class `Block` or an environment that
+    /// is not math, with its end.
+    pub(in super::super) fn starts_at(&mut self, i: usize) -> bool {
+        let rest = self.text.get(i..).unwrap_or("");
+        let name = rest.get(1..).unwrap_or("");
+        let name = name.at(..name
+            .find(|c: char| !c.is_alphabetic())
+            .unwrap_or(name.len()));
+        if name == "begin" {
+            return self.environment_starts_at(i, rest);
+        }
+        if weavon_latex_reader::command_class(name) != CommandClass::Block {
+            return self.of_line && crate::raw_tex::is_par(rest);
+        }
+        let mut raw = crate::raw_tex::inline_command(rest);
+        if raw.is_none() && rest.len() > crate::inline::RAW_TEX_WINDOW && self.long_commands > 0 {
+            self.long_commands -= 1;
+            crate::step(rest.len());
+            raw = crate::raw_tex::parse_command(rest);
+        }
+        raw.is_some_and(|raw| raw.kind == RawKind::Command(CommandClass::Block))
+    }
+
+    fn environment_starts_at(&mut self, i: usize, rest: &str) -> bool {
+        let Some((env, after)) = rest
             .strip_prefix("\\begin{")
-            .and_then(|r| r.get(..r.find('}')?))
+            .and_then(|r| r.split_once(['}', '{', '\\', '\n']))
+            .filter(|(env, _)| rest.as_bytes().get(env.len() + 7) == Some(&b'}'))
         else {
             return false;
         };
         if MATH_ENVIRONMENTS.contains(&env.trim_end_matches('*')) {
             return false;
         }
-        let ends = ends.get_or_insert_with(|| {
+        let text = self.text;
+        let ends = self.ends.get_or_insert_with(|| {
             crate::step(text.len());
             let mut ends = HashMap::new();
             for (k, _) in text.match_indices("\\end{") {
                 let after = text.get(k + 5..).unwrap_or("");
-                if let Some(close) = after.find('}') {
+                let close = after.find(['}', '{', '\\', '\n']).unwrap_or(0);
+                if after.as_bytes().get(close) == Some(&b'}') {
                     ends.insert(after.get(..close).unwrap_or(""), k);
                 }
             }
             ends
         });
-        let after = rest.get("\\begin{}".len() + env.len()..).unwrap_or("");
         if checks_nesting(env, after)
-            && environments
+            && self
+                .environments
                 .get_or_insert_with(|| TexText::new(text))
                 .env_end(i, env)
                 .is_none()
         {
             return false;
         }
-        match ends.get(env) {
-            Some(&end) if end > i => rest.get(..end - i + env.len() + 6).unwrap_or(rest),
-            _ => return false,
-        }
-    } else if weavon_latex_reader::command_class(name) == CommandClass::Block {
-        let mut window = rest.len().min(1024);
-        while !rest.is_char_boundary(window) {
-            window -= 1;
-        }
-        rest.get(..window).unwrap_or("")
-    } else {
-        return false;
-    };
-    crate::step(window.len().min(64));
-    let raw = if name == "begin" {
-        weavon_latex_reader::raw_tex_inline(window)
-    } else {
-        crate::raw_tex::inline_command(window)
-    };
-    matches!(
-        raw.map(|raw| raw.kind),
-        Some(RawKind::Environment { math: false } | RawKind::Command(CommandClass::Block))
-    )
+        // The kind of an environment depends on its name alone.
+        ends.get(env).is_some_and(|end| *end > i)
+            && weavon_latex_reader::raw_tex_inline(&format!("\\begin{{{env}}}\\end{{{env}}}"))
+                .is_some_and(|raw| raw.kind == RawKind::Environment { math: false })
+    }
 }
 
 impl Cold<'_> {

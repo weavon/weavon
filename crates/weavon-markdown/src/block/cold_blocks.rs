@@ -8,7 +8,7 @@ use weavon_core::shared::{IntoText, text_from};
 
 mod raw_tex;
 
-pub(super) use raw_tex::{raw_tex_commands, tex_block_at};
+pub(super) use raw_tex::{TexBlocks, raw_tex_commands};
 
 fn div_closer_scan(
     lines: &[Ln],
@@ -464,9 +464,17 @@ impl Cold<'_> {
         let text: Vec<&str> = slice.iter().map(|l| l.t()).collect();
         let text = text.join("\n");
         crate::step(text.len());
+        // The first `}` at or after the last name.
+        let mut close = 0;
         let (at, name) = text.match_indices("\\begin{").find_map(|(k, _)| {
+            if !self.can_read() {
+                return None;
+            }
             let rest = text.get(k + 7..)?;
-            let name = rest.get(..rest.find('}')?)?;
+            if close < k + 7 {
+                close = rest.find('}').map_or(text.len(), |n| k + 7 + n);
+            }
+            let name = text.get(k + 7..close).filter(|_| close < text.len())?;
             let marker = format!("\\end{{{name}}}");
             (!name.is_empty() && !rest.contains(&marker)).then(|| (k, text_from(name)))
         })?;
