@@ -177,6 +177,23 @@ fn the_name_of_a_font_pays_for_each_byte() {
 }
 
 #[test]
+fn a_search_for_a_font_pays_for_the_names_that_it_compares() {
+    let name = "f".repeat(6_400);
+    let searches = |fonts: usize| {
+        let steps_with = |count: usize| {
+            let known: String = (0..fonts)
+                .map(|font| format!(r"\font\x=\p{font} "))
+                .collect();
+            let again = r"\font\x=\p0 ".repeat(count);
+            steps(&format!(r"\def\p{{{name}}}{known}{again}")).expect("the run ends")
+        };
+        steps_with(20) - steps_with(10)
+    };
+    let extra = searches(100) - searches(1);
+    assert!(extra >= 10 * 99 * 100, "{extra} steps for 990 more names");
+}
+
+#[test]
 fn the_name_of_an_output_file_pays_for_each_write() {
     let name = "f".repeat(64_000);
     let steps_with = |count: usize| {
