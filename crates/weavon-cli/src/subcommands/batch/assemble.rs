@@ -248,25 +248,12 @@ pub(super) fn assemble_book(
     Ok((assembled, extensions, context.media, chapter_anchors))
 }
 
-const IMAGE_CHAPTER_EXTENSIONS: [&str; 5] = ["svg", "png", "jpg", "jpeg", "gif"];
-
 fn image_chapter(config: &ResolvedConfig, chapter_path: &str) -> Option<Pandoc> {
     if config.from.is_some() {
         return None;
     }
     let name = Path::new(chapter_path).file_name()?.to_str()?;
-    let (stem, extension) = name.rsplit_once('.')?;
-    let image = IMAGE_CHAPTER_EXTENSIONS
-        .iter()
-        .any(|known| extension.eq_ignore_ascii_case(known));
-    image.then(|| Pandoc {
-        blocks: vec![Block::Para(vec![Inline::image(
-            weavon::ast::Attr::default(),
-            vec![Inline::Str(stem.into_text())],
-            weavon::ast::Target::new(name, ""),
-        )])],
-        ..Pandoc::default()
-    })
+    crate::convert::image_document(chapter_path, name)
 }
 
 /// The reader format of the chapters. The native book extensions are on

@@ -404,6 +404,20 @@ weavon build --target pdf,docx,html,epub report.md sales.csv chart.svg
 
 A chapter with the extension `.svg`, `.png`, `.jpg`, `.jpeg`, or `.gif` becomes one paragraph with the image, as `![chart](chart.svg)` does in a Markdown chapter. The text of the image is the file name without its extension. When `from` sets the reader of the chapters, that reader also reads an image chapter.
 
+### Join files into one document
+
+`weavon build INPUT... -o FILE` joins the inputs into one document. It needs no `weavon.yaml`. Weavon reads each file in the format of its extension and writes FILE in the format of its extension. Give `-o` again to write one more output.
+
+```sh
+weavon build notes.md sales.csv chart.svg appendix.docx -o report.pdf
+```
+
+- An image file becomes one paragraph with the image, as in a book.
+- An image path in a file is relative to the folder of that file.
+- When two files have the same heading identifier, the identifier in the later file gets a number. The links in that file follow it.
+- The first file that gives a metadata value, for example `title`, sets it. The `references` and the `bibliography` of all files stay.
+- `-f FORMAT` reads each input in that format. `from` in `weavon.yaml` applies to the Markdown files and to the files whose extension names no format.
+
 ### Filters in a book with `targets`
 
 A book with `targets` runs `filters` and `lua-filters` once for each target, on its own copy of the assembled chapters. The filters run after the citations and the diagrams, and before the writer. `FORMAT` in a Lua filter, and the first argument of a JSON filter, is the format of the target, for example `html` or `epub`. A `pdf` target gives `latex`, as `weavon doc.md -o doc.pdf` does.

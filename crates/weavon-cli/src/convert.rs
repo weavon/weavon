@@ -7,6 +7,7 @@ mod ast_cache;
 pub(crate) mod clipper;
 mod depfile;
 mod input;
+mod join;
 mod metadata;
 pub(crate) mod native_steps;
 mod office_fonts;
@@ -30,6 +31,8 @@ pub use depfile::Depfile;
 pub(crate) use depfile::active as active_depfile;
 pub(crate) use input::{check_utf8, native_format_spec, read_stdin_limited, utf8_decoding_error};
 pub use input::{decode, expand_tabs};
+pub use join::JoinInputs;
+pub(crate) use join::image_document;
 pub(crate) use metadata::{citation_keys, yaml_references};
 #[cfg(feature = "lua")]
 pub(crate) use metadata::{run_lua_citeproc, with_lua_citation_hooks};

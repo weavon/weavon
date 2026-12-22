@@ -1,4 +1,5 @@
 Usage: weavon build [INPUTS...] [--output-dir DIR] [OPTIONS]
+       weavon build INPUT... -o FILE [OPTIONS]
        weavon build [--target all|pdf,epub,docx,html] [--output-dir DIR] [OPTIONS]
 
 Converts files, folders and glob patterns (*, ?, **) in parallel, or builds a
@@ -6,11 +7,15 @@ multi-target book/project from weavon.yaml (`chapters` and `targets`). The
 output folder mirrors the input tree for file batches, or receives each target
 output (PDF, EPUB, DOCX, HTML + search.json) for multi-target projects.
 
+With -o FILE, the build joins the INPUT files into one document. It reads each
+file in the format of its extension. An image file becomes one image.
+
 DIR/.weavon-generated records each file that a build writes. A build replaces
 or removes only a recorded file that did not change. It removes the output of
 a source file that is gone.
 
 Options:
+  -o, --output FILE        Join the inputs into FILE. Repeat for more outputs.
       --output-dir DIR     The output folder (default: output-dir in weavon.yaml or dist).
       --target TARGETS     Targets to build for a weavon.yaml project (all or comma list).
       --config PATH        Use a specific weavon.yaml project file.

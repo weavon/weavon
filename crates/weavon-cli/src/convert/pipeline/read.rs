@@ -165,7 +165,7 @@ pub(super) fn read_document(
             for item in &raw {
                 office_events.extend(weavon::audit::scan_office_package(
                     &item.bytes,
-                    &from_spec.name,
+                    &reader.format_of(item, &from_spec.name)?,
                     reader_options,
                     context,
                 )?);

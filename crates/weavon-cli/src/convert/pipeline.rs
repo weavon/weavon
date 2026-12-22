@@ -92,7 +92,10 @@ fn read_key(
     east_asian_line_breaks: bool,
 ) -> Option<ReadKey> {
     let from = FormatId::from_name(&format.from_spec.name);
-    if format.needs_source_layout || format.preserves_office_shadow() || from == Some(FormatId::T2t)
+    if format.needs_source_layout
+        || format.preserves_office_shadow()
+        || from == Some(FormatId::T2t)
+        || matches!(reader, InputReader::Join(join) if !join.one_read)
     {
         return None;
     }
@@ -102,7 +105,8 @@ fn read_key(
         if from != Some(FormatId::Ipynb) {
             options.output_format = None;
         }
-        if reader.is_builtin() && from != Some(FormatId::Rst) {
+        let builtin = reader.is_builtin() || matches!(reader, InputReader::Join(_));
+        if builtin && from != Some(FormatId::Rst) {
             options.standalone = false;
         }
     }
@@ -439,7 +443,8 @@ fn resolve_formats<'a>(
         (Some(_), _) => return Err(Error::ShouldNeverHappen("Expected one input file.".into())),
     };
     let mut plugin = None;
-    if settings.from.is_none()
+    let mut named = settings.from.clone().or_else(|| join::run_format(settings));
+    if named.is_none()
         && mode.is_native()
         && plugin::are_local_files(inputs)
         && inputs
@@ -447,11 +452,8 @@ fn resolve_formats<'a>(
             .all(|path| weavon::formats::native_extension_format(path).is_none())
     {
         plugin = plugin::plugin_for_inputs(inputs, context)?;
+        named = plugin.as_ref().map(|plugin| plugin.format().to_owned());
     }
-    let named = match &plugin {
-        Some(plugin) => Some(plugin.format().to_owned()),
-        None => settings.from.clone(),
-    };
     let from = match (named, &preloaded) {
         (Some(from), _) => from,
         (None, Some(input)) => {
@@ -582,7 +584,7 @@ fn resolve_formats<'a>(
     };
     let reader_setup = ReaderSetup {
         from,
-        reader,
+        reader: join::wrap_for_join(reader, settings, inputs, &format.from_spec, data_dir),
         reader_options,
         clipped_page,
         preloaded,

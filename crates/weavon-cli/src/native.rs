@@ -100,6 +100,8 @@ pub struct NativeSettings {
     /// The dependency file of `--depfile=FILE` and the files that the run
     /// read.
     pub depfile: Option<crate::convert::Depfile>,
+    /// `weavon build INPUT... -o FILE` joins the inputs into one document.
+    pub join: Option<crate::convert::JoinInputs>,
     /// Each `-o` of a command line with more than one, in order.
     pub outputs: Vec<crate::convert::OutputFile>,
     /// The `--map` steps of the output of this run.

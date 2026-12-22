@@ -22,6 +22,7 @@ mod dep_hash;
 mod files;
 mod folder;
 mod html_book;
+mod join;
 mod links;
 mod output_plan;
 mod paths;
@@ -228,9 +229,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
             || (arg.starts_with("-o") && !arg.starts_with("--"))
     });
     if let Some(arg) = output_file_arg {
-        return Err(crate::opt_err_fmt(format_args!(
-            "weavon build: '{arg}' names one output file, but 'weavon build' writes one file for each input into an output folder.\nhint: use '--output-dir DIR' to choose the folder, or 'weavon INPUT -o FILE' to convert one file."
-        )));
+        return join::run(arg, arguments, &cli, loaded);
     }
     let forwarded_args: Vec<String> = {
         let mut out = Vec::with_capacity(arguments.len());
