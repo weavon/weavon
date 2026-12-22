@@ -6,7 +6,7 @@ use std::path::Path;
 
 use weavon_core::shared::sha256;
 use weavon_core::{Host, PureHost, Timestamp};
-use weavon_tex::{Config, Engine, FormatError, Halt, Limit, Limits};
+use weavon_tex::{Config, Engine, FormatError, Halt, Item, Limit, Limits, Problem, Scaled};
 
 const TINY: &str = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \font\f=wvtext \f
     \def\pair#1#2{(#1|#2)} \toks0={a\pair} \patterns{a1b} \hyphenation{ta-ble}
@@ -180,15 +180,41 @@ fn a_changed_format_is_an_error() {
 /// The start of the contents, after the magic number and two digests.
 const CONTENTS: usize = 72;
 
+fn seal(format: &mut [u8]) {
+    let digest = sha256(&format[CONTENTS..]);
+    format[CONTENTS - digest.len()..CONTENTS].copy_from_slice(&digest);
+}
+
 fn text_after_change(
     mut format: Vec<u8>,
     place: usize,
     value: &[u8],
 ) -> Result<String, FormatError> {
     format[place..place + value.len()].copy_from_slice(value);
-    let digest = sha256(&format[CONTENTS..]);
-    format[CONTENTS - digest.len()..CONTENTS].copy_from_slice(&digest);
+    seal(&mut format);
     text_after(&format, Limits::default(), "")
+}
+
+fn places_of(format: &[u8], part: &[u8]) -> Vec<usize> {
+    let places = CONTENTS..format.len();
+    places
+        .filter(|place| format[*place..].starts_with(part))
+        .collect()
+}
+
+/// Makes the format of `program` and changes each value that is equal to the
+/// first value of a pair to the second value.
+fn saved_with<const N: usize>(program: &str, changes: &[([u8; N], [u8; N])]) -> Vec<u8> {
+    let mut format = saved(program).expect("the run is complete");
+    for (from, to) in changes {
+        let places = places_of(&format, from);
+        assert!(!places.is_empty(), "the format has {from:?}");
+        for place in places {
+            format[place..place + N].copy_from_slice(to);
+        }
+    }
+    seal(&mut format);
+    format
 }
 
 /// The formats of the programs of a case differ first in one place. The changed
@@ -285,4 +311,155 @@ fn a_format_pays_for_each_four_bytes_when_it_is_saved_and_when_it_is_loaded() {
         .map(|engine| engine.steps());
     let (new, loaded) = (new.expect("it fits"), loaded.expect("it fits"));
     assert!(loaded - new >= words - 20, "{} steps", loaded - new);
+}
+
+/// The metrics of a font that has no characters.
+fn empty_metrics() -> Vec<u8> {
+    let lengths = [12_u16, 2, 1, 0, 1, 1, 1, 1, 0, 0, 0, 0];
+    let mut file: Vec<u8> = lengths.into_iter().flat_map(u16::to_be_bytes).collect();
+    file.extend([0, 0, 0, 0, 0, 0xa0, 0, 0]);
+    file.resize(48, 0);
+    file
+}
+
+#[test]
+fn a_format_cannot_have_more_fonts_than_a_run() {
+    const MOST_FONTS: u32 = 10_000;
+    const INACCESSIBLE: [u8; 4] = [1, 0, 0, 0x80];
+    let mut host = PureHost::default();
+    for name in ["a.tfm", "b.tfm"] {
+        host.files.insert(name.into(), empty_metrics());
+    }
+    let mut saved = |font: &str| {
+        let mut engine = Engine::new(&mut host, Config::default()).expect("the primitives fit");
+        let program = format!(r"\font\a=a \font\b=b \{font}\dump");
+        engine.push_text("format", program).expect("one level");
+        engine.run_text().expect("the program is short");
+        engine.save_format().expect("the run is complete")
+    };
+    let (format, second) = (saved("a"), saved("b"));
+    let current_font = (CONTENTS..format.len())
+        .find(|place| format[*place] != second[*place])
+        .expect("the current font is different");
+    let count = places_of(&format, b"\x03\0\0\0\x08\0\0\0nullfont")[0];
+    let record_of = |name: &[u8]| {
+        let mut places = places_of(&format, &[b"\x01\0\0\0", name].concat());
+        places.retain(|place| *place > count);
+        places[0]
+    };
+    let (first, second) = (record_of(b"a"), record_of(b"b"));
+    let mut record = format[first..second].to_vec();
+    record[5..9].copy_from_slice(&INACCESSIBLE);
+    let last_font_of = |fonts: u32| {
+        let mut file = [
+            &format[..count],
+            &fonts.to_le_bytes(),
+            &format[count + 4..first],
+            &record.repeat(fonts as usize - 1),
+            &format[second + record.len()..current_font],
+            &(fonts - 1).to_le_bytes(),
+            &format[current_font + 4..],
+        ]
+        .concat();
+        seal(&mut file);
+        text_after(&file, Limits::default(), r"\fontname\font")
+    };
+    assert_eq!(last_font_of(MOST_FONTS).as_deref(), Ok("a"));
+    for fonts in [65_537, MOST_FONTS + 1] {
+        assert_eq!(last_font_of(fonts), Err(FormatError::Damaged), "{fonts}");
+    }
+}
+
+#[test]
+fn a_font_has_its_own_name_in_a_format() {
+    const PAR: [u8; 4] = [2, 0, 0, 0x80];
+    let program = r"\font\f=wvtext \font\g=wvtext scaled 2000 \dump";
+    let format = saved(program).expect("the run is complete");
+    let names = places_of(&format, b"\x06\0\0\0wvtext").into_iter();
+    let names: Vec<_> = names.map(|place| place + 10).collect();
+    let name_at = |place: usize| -> [u8; 4] { std::array::from_fn(|at| format[place + at]) };
+    let (first, second) = (name_at(names[0]), name_at(names[1]));
+    let load = |name: [u8; 4]| text_after_change(format.clone(), names[1], &name);
+    assert_eq!(load(second), Ok(String::new()));
+    for name in [PAR, first] {
+        assert_eq!(load(name), Err(FormatError::Damaged), "{name:?}");
+    }
+}
+
+fn pages_after(format: &[u8], program: &str) -> (Vec<Vec<Item>>, Vec<Problem>) {
+    let mut host = PureHost::default();
+    let engine = Engine::load_format(&mut host, Config::default(), format);
+    let mut engine = engine.expect("the format is correct");
+    engine.push_text("document", program).expect("one level");
+    let mut pages = Vec::new();
+    while let Some(page) = engine.next_page().expect("the program is short") {
+        pages.push(page.items().to_vec());
+    }
+    let problems = engine.diagnostics().iter();
+    (pages, problems.map(|found| found.problem).collect())
+}
+
+#[test]
+fn a_box_of_a_format_with_the_smallest_sizes_is_not_a_page() {
+    let program = r"\catcode`\{=1 \catcode`\}=2 \setbox1\hbox{}
+        \wd1=123456789sp \ht1=123456789sp \dp1=123456789sp \dump";
+    let change = (123_456_789_i32.to_le_bytes(), i32::MIN.to_le_bytes());
+    let format = saved_with(program, &[change]);
+    let shipped = pages_after(&format, r"\shipout\box1");
+    assert_eq!(shipped, (vec![], vec![Problem::HugePage]));
+}
+
+#[test]
+fn leaders_of_a_format_fill_the_largest_space() {
+    let program = r"\catcode`\{=1 \catcode`\}=2 \setbox1\hbox{%
+        \xleaders\hbox{\vrule height 1sp width 123456789sp}\hskip 987654321sp}\wd1=1sp \dump";
+    let changes = [(123_456_789, 1_500_000_000), (987_654_321, i32::MAX - 5)];
+    let format = saved_with(
+        program,
+        &changes.map(|(from, to): (i32, i32)| (from.to_le_bytes(), to.to_le_bytes())),
+    );
+    let (pages, problems) = pages_after(&format, r"\shipout\box1");
+    assert_eq!(problems, []);
+    let widths = pages[0].iter().filter_map(|item| match item {
+        Item::Rule { width, .. } => Some(*width),
+        _ => None,
+    });
+    assert_eq!(widths.collect::<Vec<_>>(), [Scaled(1_500_000_000)]);
+}
+
+/// A run divides two sizes to get this ratio, so it is never larger than the
+/// largest quotient of two sizes.
+#[test]
+fn a_ratio_of_glue_that_no_run_saves_is_an_error() {
+    const LARGEST: f64 = 2_147_483_648.0;
+    let program = r"\catcode`\{=1 \catcode`\}=2 \setbox1\hbox to 3sp{\hskip 0pt plus 1sp}\dump";
+    let load = |ratio: f64| {
+        let change = (3_f64.to_le_bytes(), ratio.to_le_bytes());
+        text_after(&saved_with(program, &[change]), Limits::default(), "")
+    };
+    for ratio in [LARGEST, -LARGEST] {
+        assert_eq!(load(ratio), Ok(String::new()), "{ratio:e}");
+    }
+    for ratio in [-1e308, 1e308, LARGEST.next_up(), f64::NAN, f64::INFINITY] {
+        assert_eq!(load(ratio), Err(FormatError::Damaged), "{ratio:e}");
+    }
+}
+
+#[test]
+fn a_load_pays_for_the_memory_of_a_list_before_it_reads_the_list() {
+    let program = format!(
+        r"\catcode`\{{=1 \catcode`\}}=2 \toks0={{{}}}\dump",
+        "a".repeat(100_000)
+    );
+    let format = saved(&program).expect("the run is complete");
+    let load = |live_bytes| {
+        let limits = Limits {
+            live_bytes,
+            ..Limits::default()
+        };
+        text_after(&format, limits, "")
+    };
+    let halt = Err(FormatError::Halt(Halt::Limit(Limit::LiveBytes)));
+    assert_eq!(load(500_000), halt);
+    assert_eq!(load(1_000_000), Ok(String::new()));
 }
