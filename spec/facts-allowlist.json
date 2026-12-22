@@ -157,12 +157,6 @@
       "reason": "workflow or verification timeout constant (90 minutes)"
     },
     {
-      "path": ".github/workflows/release.yml",
-      "text": "# 16 KiB ELF LOAD alignment also allows direct execution on Android arm64-v8a.",
-      "class": "not-a-fact",
-      "reason": "workflow build/CI configuration constant or timeout"
-    },
-    {
       "path": ".github/workflows/ignored-tests.yml",
       "text": "- name: Get the test folder and the data folder of Pandoc 3.14",
       "class": "record",
@@ -5870,7 +5864,7 @@
     },
     {
       "path": "scripts/test_gate.py",
-      "text": "self._program(Path(tmp) / \"dist\", \"weavon\", 'echo \"weavon 0.3.0\"\\n')",
+      "text": "self._program(built, \"weavon\", 'echo \"weavon 0.3.0\"\\n')",
       "class": "history",
       "reason": "earlier release behaviour or provenance"
     },

@@ -197,26 +197,9 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
           EXE_EXT: ${{ matrix.exe_ext }}
-          WEAVON_ZOPFLI: "1"
         run: |
           set -euo pipefail
-          if [[ "$TARGET" == *-unknown-linux-* ]]; then
-            export WEAVON_DIST_LINK=1
-            host="$(rustc -vV | sed -n 's/^host: //p')"
-            gcc_ld="$(rustc --print sysroot)/lib/rustlib/$host/bin/gcc-ld"
-            test -x "$gcc_ld/ld.lld" || { echo "missing bundled lld at $gcc_ld/ld.lld"; exit 1; }
-            export RUSTFLAGS="-C link-arg=-B$gcc_ld -C link-arg=-fuse-ld=lld"
-          elif [[ "$TARGET" == aarch64-apple-darwin ]]; then
-            export MACOSX_DEPLOYMENT_TARGET=12.0
-          elif [[ "$TARGET" == *-pc-windows-msvc ]]; then
-            export RUSTFLAGS="-C link-arg=/OPT:REF -C link-arg=/OPT:ICF=5 -C link-arg=/INCREMENTAL:NO -C link-arg=/DEBUG:NONE"
-          fi
-          RUSTFLAGS="${RUSTFLAGS:-} $(python -B tools/measure/dist_build.py rustflags "$TARGET")"
-          export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}/registry/src/= --remap-path-prefix=${GITHUB_WORKSPACE:-$(pwd)}=w"
-          cargo build --locked --profile dist --target "$TARGET" -p weavon-cli --bin weavon
-          if [[ "$TARGET" == aarch64-apple-darwin ]]; then
-            bash tools/measure/sign_arm64.sh "$TARGET/dist/weavon"
-          fi
+          python -B tools/measure/dist_build.py build --target "$TARGET"
           "target/$TARGET/dist/weavon${EXE_EXT}" --version
 
       - name: Build WebAssembly bundles (core dist, core dist-wasm, pdf dist-wasm)

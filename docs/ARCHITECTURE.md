@@ -508,6 +508,13 @@ the cold code of a mixed crate moves into a separate internal crate, and the
 level. The split is temporary. When Rust stabilizes `#[optimize(size)]` and
 `#[optimize(speed)]`, the code moves back into its parent crate.
 
+`tools/measure/dist_build.py` holds the recipe of the released program. The
+release, benchmark, size and speed workflows and the size gate use it. The
+recipe adds linker flags for each target to the `dist` profile. It also builds
+the standard library again without the code for stack traces. That step needs
+`RUSTC_BOOTSTRAP=1`, which the recipe sets for this program only. A plain
+`cargo build --profile dist` works with stable Rust and gives a larger program.
+
 ## Licence boundary
 
 Pandoc is GPL-2.0-or-later. Weavon is MIT OR Apache-2.0. Do not read Pandoc
