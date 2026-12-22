@@ -27,6 +27,9 @@ impl Writer<'_> {
 
     pub(super) fn media(&mut self, blocks: &[Block], depth: usize) -> Result<Doc> {
         self.depth(depth)?;
+        if depth == 0 {
+            self.media_marker_bytes = 0;
+        }
         let mut docs = Vec::with_capacity(blocks.len());
         for block in blocks {
             docs.push(self.media_block(block, depth)?);
@@ -142,6 +145,44 @@ impl Writer<'_> {
         Ok(result? + end)
     }
 
+    /// Writes an item of a list without the space at its end. A list of wiki
+    /// markup has no space at its end, and a search for it reads each level below.
+    fn media_item(&mut self, item: &[Block], depth: usize) -> Result<Doc> {
+        self.depth(depth)?;
+        let mut docs = Vec::with_capacity(item.len());
+        for block in item {
+            docs.push(self.media_block(block, depth)?);
+        }
+        for block in item.iter().rev() {
+            let is_list = matches!(
+                block,
+                Block::BulletList(_) | Block::OrderedList(_) | Block::DefinitionList(_)
+            );
+            let Some(doc) = docs.pop() else { break };
+            let doc = if is_list && !self.media_html {
+                doc
+            } else {
+                chomp(doc)
+            };
+            if !doc.is_empty() {
+                docs.push(doc);
+                break;
+            }
+        }
+        Ok(vcat(docs))
+    }
+
+    /// The markers of the outer lists and `marker`. Each level repeats the outer
+    /// markers, so the size check comes before the page is complete.
+    fn media_marker(&mut self, marker: &str) -> Result<Doc> {
+        let outer = self.media_markers.len().saturating_sub(1);
+        let outer = weavon_core::shared::str_to(&self.media_markers, outer);
+        let text = weavon_data::concat2(outer, marker);
+        self.media_marker_bytes += text.len();
+        self.output_size(self.media_marker_bytes)?;
+        Ok(literal(text))
+    }
+
     fn media_list(
         &mut self,
         attr: Option<&ListAttributes>,
@@ -154,11 +195,13 @@ impl Writer<'_> {
         self.media_in_list(html, marker, &mut |writer| {
             let mut docs = Vec::with_capacity(items.len());
             for item in items {
-                let body = chomp(writer.media(item, depth)?);
                 docs.push(if writer.media_html {
+                    let body = writer.media_item(item, depth)?;
                     literal_static("<li>") + body + literal_static("</li>")
                 } else {
-                    literal(writer.media_markers.as_str()) + space() + body
+                    let marker = if attr.is_some() { "#" } else { "*" };
+                    let marker = writer.media_marker(marker)?;
+                    marker.spaced(writer.media_item(item, depth)?)
                 });
             }
             let docs = vcat(docs);
@@ -177,29 +220,24 @@ impl Writer<'_> {
         let html = self.media_html
             || !self.media_checked && terms.iter().any(|(_, bodies)| needs_html(None, bodies));
         self.media_in_list(html, ';', &mut |writer| {
-            let markers = weavon_core::shared::str_to(
-                &writer.media_markers,
-                writer.media_markers.len().saturating_sub(1),
-            )
-            .to_owned();
             let mut docs = Vec::with_capacity(terms.len());
             for (term, bodies) in terms {
                 writer.media_in_term = true;
-                let term = writer.media_inlines(term, depth)?;
+                let term = chomp(writer.media_inlines(term, depth)?);
                 // Pandoc keeps no outer value, so the text after a list in a
                 // note of a term is not term text.
                 writer.media_in_term = false;
                 docs.push(if writer.media_html {
-                    literal_static("<dt>") + chomp(term) + literal_static("</dt>")
+                    literal_static("<dt>") + term + literal_static("</dt>")
                 } else {
-                    literal(weavon_data::concat2(&markers, ";")) + space() + term
+                    writer.media_marker(";")?.spaced(term)
                 });
                 for body in bodies {
-                    let body = chomp(writer.media(body, depth)?);
                     docs.push(if writer.media_html {
+                        let body = writer.media_item(body, depth)?;
                         literal_static("<dd>") + body + literal_static("</dd>")
                     } else {
-                        literal(weavon_data::concat2(&markers, ": ")) + body
+                        writer.media_marker(": ")? + writer.media_item(body, depth)?
                     });
                 }
             }
@@ -437,7 +475,10 @@ impl Writer<'_> {
         thumb: Option<&str>,
         depth: usize,
     ) -> Result<Doc> {
+        // The page can have no label, so its markers do not count.
+        let marker_bytes = self.media_marker_bytes;
         let label = self.media_inlines(alt, depth)?;
+        self.media_marker_bytes = marker_bytes;
         let label = self.media_text(&label)?;
         let url = &target.url;
         if is_external(url) {

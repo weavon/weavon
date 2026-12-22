@@ -61,6 +61,11 @@ fn mediawiki_writer_spaces_blocks_and_lists_like_pandoc() -> TestResult {
         ),
         (
             "mediawiki",
+            r#"[{"t":"BulletList","c":[[{"t":"Plain","c":[{"t":"Space"}]},{"t":"BulletList","c":[[{"t":"Plain","c":[{"t":"Str","c":"z"}]}]]}]]}]"#,
+            "*\n** z\n",
+        ),
+        (
+            "mediawiki",
             r#"[{"t":"BulletList","c":[[{"t":"Plain","c":[{"t":"Str","c":"x"},{"t":"LineBreak"}]}]]}]"#,
             "* x<br />\n",
         ),

@@ -35,6 +35,7 @@ pub(crate) fn write(
         media_html: false,
         media_checked: false,
         media_markers: String::new(),
+        media_marker_bytes: 0,
         doku_in_list: false,
         doku_in_cell: false,
         doku_outer_cell: false,
@@ -124,6 +125,7 @@ struct Writer<'a> {
     media_checked: bool,
     /// The markers of the MediaWiki lists around the text.
     media_markers: String,
+    media_marker_bytes: usize,
     doku_in_list: bool,
     doku_in_cell: bool,
     /// The text is in a cell of a table that is not in a list.
