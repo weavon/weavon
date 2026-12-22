@@ -46,3 +46,34 @@ fn the_budget_counts_nodes_scalar_text_anchor_names_and_tags() {
         .collect();
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// The largest number of aliases of `a` that the oracle accepts for each node.
+#[test]
+fn a_copy_counts_the_tags_and_the_anchor_names_of_its_nodes() {
+    let v = "v".repeat(999);
+    let name = "n".repeat(1_000);
+    let tag = format!("!{}", "t".repeat(999));
+    let cases = [
+        (format!("&a {v}"), 100),
+        (format!("&a ! {v}"), 100),
+        (format!("&a !{} {v}", "t".repeat(99)), 90),
+        (format!("&a {tag} {v}"), 50),
+        (format!("&a !<tag:{}> {v}", "u".repeat(996)), 50),
+        (format!("&a {tag} [{v}]"), 49),
+        (format!("&a [{tag} {v}]"), 49),
+        (format!("&a [&{name} {v}]"), 49),
+        (format!("&a {{{tag} k: {v}}}"), 49),
+        (format!("&a [{}v]", "!!str v, ".repeat(39)), 111),
+    ];
+    for (node, most) in cases {
+        let text = |count| format!("a: {node}\nb: [{}]\n", vec!["*a"; count].join(", "));
+        let shown = &node[..node.len().min(24)];
+        assert_eq!(budget(&text(most)), None, "{most} copies of {shown}");
+        assert_eq!(
+            budget(&text(most + 1)),
+            Some(100_000),
+            "{} copies of {shown}",
+            most + 1
+        );
+    }
+}
