@@ -2,13 +2,12 @@
 //! The parser uses the error text of `xml-conduit` in `tests/replay/parse-errors.txt`.
 
 use std::collections::{BTreeSet, HashMap};
-use weavon_ast::slicing::EditExt as _;
 
 use weavon_core::shared::show_string;
 use weavon_core::shared::xml_scan::{self, Error as ScanError, Kind, Scanner};
 
 mod subset;
-use subset::parse_subset;
+use subset::{after_external_id, parse_subset};
 
 /// The largest number of bytes that entity references can add to one document.
 const MAX_ENTITY_BYTES: usize = 16 << 20;
@@ -162,12 +161,18 @@ impl<'a> Parser<'a> {
     }
 
     fn run(mut self) -> Result<XmlElement, XmlError> {
-        let mut reader = Scanner::new(self.input.as_bytes()).open_dtd_markup();
+        let mut reader = Scanner::new(self.input.as_bytes());
         loop {
             let start = reader.position();
+            let rest = self.input.get(start..).unwrap_or("");
+            if rest.starts_with("<!DOCTYPE") {
+                let end = self.doctype(start)?;
+                reader.seek(end);
+                continue;
+            }
             let event = reader
                 .read()
-                .map_err(|error| self.scan_error(error, start, reader.position()))?;
+                .map_err(|error| self.scan_error(error, start))?;
             let end = reader.position();
             let tag = self.input.get(event.body.start..end).unwrap_or("");
             let body = self.input.get(event.body).unwrap_or("");
@@ -194,7 +199,7 @@ impl<'a> Parser<'a> {
                     }
                     None => self.content_entity(body, start, end)?,
                 },
-                Kind::Doctype => self.doctype(start, end)?,
+                Kind::Doctype => return Err(self.scan_error(ScanError::Doctype, start)),
                 Kind::Pi => {
                     if xml_scan::split_name(body).0.is_empty() {
                         return Err(parse_error(
@@ -421,33 +426,31 @@ impl<'a> Parser<'a> {
         self.namespaces.get(key).cloned()
     }
 
-    /// Reads a document type declaration: checks its place and reads the
-    /// `ENTITY` declarations of the internal subset in one pass.
-    fn doctype(&mut self, start: usize, end: usize) -> Result<(), XmlError> {
-        let raw = self.input.get(start..end).unwrap_or("");
-        if !raw.starts_with("<!DOCTYPE") {
-            return Err(parse_error(
-                &["DOCTYPE"],
-                "string",
-                &position(self.input, start + 2),
-            ));
-        }
-        let body = raw
-            .get("<!DOCTYPE".len()..raw.len().saturating_sub(1))
-            .unwrap_or("");
-        let rest = skip_space(body);
+    /// Reads the document type declaration at `start` and returns its end.
+    fn doctype(&mut self, start: usize) -> Result<usize, XmlError> {
+        let input = self.input;
+        let offset = |rest: &str| input.len() - rest.len();
+        let head = input.get(start + "<!DOCTYPE".len()..).unwrap_or("");
+        let rest = skip_space(head);
         let (name, tail) = rest.split_at(name_length(rest));
         if name.is_empty() {
-            return Err(self.name_error("DOCTYPE", end - 1 - rest.len()));
+            return Err(self.name_error("DOCTYPE", offset(rest)));
         }
-        let tail = skip_space(tail);
-        if !tail.is_empty()
-            && !["[", "PUBLIC", "SYSTEM"]
-                .iter()
-                .any(|part| tail.starts_with(part))
-        {
-            return Err(self.expected_error(&["DOCTYPE", "'>'"], end - 1 - tail.len()));
+        let mut tail = skip_space(tail);
+        if let Some(rest) = after_external_id(tail) {
+            tail = skip_space(rest);
         }
+        let mut entities = Vec::new();
+        if tail.starts_with('[') {
+            let (declared, end) = parse_subset(input, offset(tail) + 1)
+                .map_err(|(at, contexts)| self.expected_error(contexts, at))?;
+            entities = declared;
+            tail = skip_space(input.get(end..).unwrap_or(""));
+        }
+        let Some(rest) = tail.strip_prefix('>') else {
+            return Err(self.expected_error(&["DOCTYPE", "'>'"], offset(tail)));
+        };
+        let end = offset(rest);
         let shown = weavon_data::concat3("EventBeginDoctype ", &show_string(name), " Nothing");
         if let Some(open) = self.stack.last() {
             return Err(XmlError::new(weavon_data::concat5(
@@ -466,33 +469,18 @@ impl<'a> Parser<'a> {
             )));
         }
         self.seen_doctype = true;
-        let base = start + "<!DOCTYPE".len();
-        let Some(open) = body.find('[') else {
-            return Ok(());
-        };
-        let entities = parse_subset(body, open + 1).map_err(|(at, contexts)| {
-            parse_error(
-                contexts,
-                "Failed reading: satisfy",
-                &position(self.input, base + at),
-            )
-        })?;
-        for (name, value) in entities {
-            if self.entities.len() >= MAX_ENTITIES {
-                return Err(XmlError::new(weavon_data::wrap_u64(
-                    "the style declares more than ",
-                    (MAX_ENTITIES) as u64,
-                    " entities (a Weavon limit)",
-                )));
-            }
-            if let Err(idx) = self
-                .entities
-                .binary_search_by(|(k, _)| k.as_str().cmp(name.as_str()))
-            {
-                self.entities.insert_at(idx, (name, value));
-            }
+        // The first declaration of a name counts.
+        entities.sort_by(|(a, _), (b, _)| a.cmp(b));
+        entities.dedup_by(|(later, _), (first, _)| later == first);
+        if entities.len() > MAX_ENTITIES {
+            return Err(XmlError::new(weavon_data::wrap_u64(
+                "the style declares more than ",
+                (MAX_ENTITIES) as u64,
+                " entities (a Weavon limit)",
+            )));
         }
-        Ok(())
+        self.entities = entities;
+        Ok(end)
     }
 
     /// A character reference or one of the five predefined entities, or
@@ -732,7 +720,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn scan_error(&self, error: ScanError, start: usize, end: usize) -> XmlError {
+    fn scan_error(&self, error: ScanError, start: usize) -> XmlError {
         let eof = position(self.input, self.input.len());
         match error {
             ScanError::Bang
@@ -744,27 +732,12 @@ impl<'a> Parser<'a> {
                 let at = position(self.input, start + 2);
                 parse_error(&["DOCTYPE"], "not enough input", &at)
             }
-            ScanError::Comment | ScanError::CData | ScanError::Bang => {
+            ScanError::Comment
+            | ScanError::CData
+            | ScanError::Bang
+            | ScanError::Doctype
+            | ScanError::DoctypeName => {
                 parse_error(&["DOCTYPE"], "string", &position(self.input, start + 2))
-            }
-            ScanError::Doctype if self.input.get(start + 9..).map(skip_space) == Some("") => {
-                self.name_error("DOCTYPE", self.input.len())
-            }
-            ScanError::Doctype => {
-                // With an internal subset, the recursive upstream parser
-                // reports the first item of the subset.
-                match self.input.get(start..).and_then(|rest| rest.find('[')) {
-                    Some(open) => {
-                        let first = start + open + 1;
-                        let message = if first >= self.input.len() {
-                            "not enough input"
-                        } else {
-                            "Failed reading: satisfy"
-                        };
-                        parse_error(&["DOCTYPE"], message, &position(self.input, first))
-                    }
-                    None => self.expected_error(&["DOCTYPE", "'>'"], self.input.len()),
-                }
             }
             ScanError::Declaration => {
                 parse_error(&["instruction", "'?'"], "not enough input", &eof)
@@ -786,7 +759,6 @@ impl<'a> Parser<'a> {
                     Err(error) => self.tag_error(error, start + 1),
                 }
             }
-            ScanError::DoctypeName => self.name_error("DOCTYPE", end - 1),
         }
     }
 }
@@ -1118,6 +1090,24 @@ mod tests {
                 .collect();
             format!("<!DOCTYPE s [{decls}]>{BODY}")
         };
+        let repeated: [fn(usize) -> String; 6] = [
+            |n| format!("{}-->", "<!-- a -> ".repeat(n)),
+            |n| format!("{} <", "<!-- 'a' --> ".repeat(n)),
+            |n| format!("{} <", "<!--'--><!--\"-->".repeat(n)),
+            |n| format!("{} <", "<!-- '\"--> \" ".repeat(n)),
+            |n| format!("{} <", "<!-- a --><!ENTITY f 'v'>".repeat(n)),
+            |n| format!("{}{}", "<!-- \" -> ".repeat(n), "'-->".repeat(n)),
+        ];
+        for make in repeated {
+            let subset = |n| format!("<!DOCTYPE s [{} ]>{BODY}", make(n));
+            let (small, large) = (subset(1_000), subset(4_000));
+            let (a, b) = (steps_of(&small), steps_of(&large));
+            assert!(
+                a <= 6 * small.len() && b <= 6 * large.len(),
+                "{a} {b} {}",
+                make(1)
+            );
+        }
         for make in [overlap, many] {
             let (small, large) = (make(1_000), make(4_000));
             let (a, b) = (steps_of(&small), steps_of(&large));

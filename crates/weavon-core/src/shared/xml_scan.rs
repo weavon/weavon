@@ -89,7 +89,6 @@ impl Error {
 pub struct Scanner<'a> {
     bytes: &'a [u8],
     at: usize,
-    open_dtd_markup: bool,
 }
 
 impl<'a> Scanner<'a> {
@@ -100,23 +99,17 @@ impl<'a> Scanner<'a> {
         } else {
             0
         };
-        Self {
-            bytes,
-            at,
-            open_dtd_markup: false,
-        }
-    }
-
-    /// Accepts an internal subset with an unclosed comment (`<!-- a ->`) or
-    /// instruction (`<?a>`), which then ends at its `>`.
-    pub fn open_dtd_markup(mut self) -> Self {
-        self.open_dtd_markup = true;
-        self
+        Self { bytes, at }
     }
 
     /// Returns the current byte offset in the input.
     pub fn position(&self) -> usize {
         self.at
+    }
+
+    /// Moves to byte offset `at` after a caller read an event itself.
+    pub fn seek(&mut self, at: usize) {
+        self.at = at;
     }
 
     /// Reads one event. Offsets are valid string boundaries for UTF-8 input.
@@ -125,7 +118,7 @@ impl<'a> Scanner<'a> {
         let bytes = self.bytes.get(start..).unwrap_or_default();
         let (kind, head, tail, length) = match bytes.first() {
             None => (Kind::Eof, 0, 0, 0),
-            Some(b'<') => match markup(bytes, self.open_dtd_markup) {
+            Some(b'<') => match markup(bytes) {
                 Ok(event) => event,
                 Err(error) => {
                     self.at = self.bytes.len();
@@ -167,7 +160,7 @@ impl<'a> Scanner<'a> {
     }
 }
 
-fn markup(bytes: &[u8], open_dtd_markup: bool) -> Result<(Kind, usize, usize, usize), Error> {
+fn markup(bytes: &[u8]) -> Result<(Kind, usize, usize, usize), Error> {
     let (kind, head, delimiter, error) = match bytes.get(1) {
         Some(b'?') => {
             let body = bytes.get(2..).unwrap_or_default();
@@ -201,23 +194,7 @@ fn markup(bytes: &[u8], open_dtd_markup: bool) -> Result<(Kind, usize, usize, us
                 return Err(Error::Bang);
             }
             let body = bytes.get(9..).unwrap_or_default();
-            let end = if open_dtd_markup {
-                let mut later_comment_can_end = true;
-                doctype_end(body, |markup| {
-                    if later_comment_can_end && markup.starts_with(b"<!--") {
-                        let len = comment_len(markup);
-                        later_comment_can_end = len.is_some();
-                        if later_comment_can_end {
-                            return len;
-                        }
-                    }
-                    tag_len(markup)
-                })
-                .or_else(|| doctype_end(body, tag_len))
-            } else {
-                doctype_end(body, dtd_markup_len)
-            };
-            let end = end.ok_or(Error::Doctype)?;
+            let end = doctype_end(body).ok_or(Error::Doctype)?;
             return Ok((Kind::Doctype, 9, 1, 9 + end + 1));
         }
         Some(b'/') => {
@@ -270,7 +247,7 @@ fn unquoted_end(bytes: &[u8], doctype_head: bool) -> Result<usize, Error> {
     Err(Error::Tag)
 }
 
-fn doctype_end(bytes: &[u8], mut markup_len: impl FnMut(&[u8]) -> Option<usize>) -> Option<usize> {
+fn doctype_end(bytes: &[u8]) -> Option<usize> {
     let mut at = unquoted_end(bytes, true).ok()?;
     if bytes.get(at) == Some(&b'>') {
         return Some(at);
@@ -284,7 +261,7 @@ fn doctype_end(bytes: &[u8], mut markup_len: impl FnMut(&[u8]) -> Option<usize>)
         if bytes.get(at) == Some(&b']') {
             return Some(at + 1 + find_byte(bytes.get(at + 1..)?, b'>')?);
         }
-        at += markup_len(bytes.get(at..)?)?;
+        at += dtd_markup_len(bytes.get(at..)?)?;
     }
 }
 
@@ -302,27 +279,19 @@ pub fn doctype_subset(bytes: &[u8]) -> Option<std::ops::Range<usize>> {
     if body.get(open) != Some(&b'[') {
         return None;
     }
-    let end = doctype_end(body, dtd_markup_len)?;
+    let end = doctype_end(body)?;
     let close = body.at(..end).iter().rposition(|&b| b == b']')?;
     Some(KEYWORD.len() + open..KEYWORD.len() + close + 1)
 }
 
 /// Returns the byte length of a declaration, comment, or instruction in a DTD subset.
 pub fn dtd_markup_len(bytes: &[u8]) -> Option<usize> {
-    if bytes.starts_with(b"<!--") {
-        return comment_len(bytes);
+    if let Some(body) = bytes.strip_prefix(b"<!--") {
+        return terminated(body, b"-->").map(|len| len + 4);
     }
     if let Some(body) = bytes.strip_prefix(b"<?") {
         return terminated(body, b"?>").map(|len| len + 2);
     }
-    tag_len(bytes)
-}
-
-fn comment_len(bytes: &[u8]) -> Option<usize> {
-    terminated(bytes.strip_prefix(b"<!--")?, b"-->").map(|len| len + 4)
-}
-
-fn tag_len(bytes: &[u8]) -> Option<usize> {
     Some(1 + unquoted_end(bytes.strip_prefix(b"<")?, false).ok()? + 1)
 }
 
@@ -601,26 +570,7 @@ impl<'a> AttributeNames<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{BadReference, Error, Kind, Scanner, predefined_or_char_reference};
-
-    #[test]
-    fn unclosed_dtd_markup_is_an_error_by_default() {
-        for markup in ["<!-- c ->", "<!-->", "<?p a>"] {
-            let input = format!("<!DOCTYPE a [{markup}]><a/>");
-            let read = |scanner: Scanner<'_>| {
-                let mut scanner = scanner;
-                scanner.read().map(|token| (token.kind, token.body))
-            };
-            let strict = read(Scanner::new(input.as_bytes()));
-            assert!(matches!(strict, Err(Error::Doctype)), "{input}");
-            let open = read(Scanner::new(input.as_bytes()).open_dtd_markup());
-            let body = 9..input.len() - "><a/>".len();
-            assert!(
-                matches!(&open, Ok((Kind::Doctype, range)) if *range == body),
-                "{input}: {open:?}"
-            );
-        }
-    }
+    use super::{BadReference, predefined_or_char_reference};
 
     #[test]
     fn resolves_predefined_entities_and_character_references() {
