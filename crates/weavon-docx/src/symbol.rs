@@ -42,7 +42,6 @@ impl SymbolFont {
     }
 }
 
-/// Decodes the text of one font.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SymbolDecoder {
     font: Option<SymbolFont>,
@@ -60,7 +59,7 @@ impl SymbolDecoder {
     }
 
     /// The decoder of native mode. A code from `U+F020` to `U+F0FF` in a
-    /// different font reads as Symbol, because no text font has a glyph there.
+    /// different font reads as Symbol.
     pub(crate) fn native(font: Option<&str>) -> Self {
         let find = |font: &str| match font.trim() {
             "MT Extra" => Some(SymbolFont::Symbol),

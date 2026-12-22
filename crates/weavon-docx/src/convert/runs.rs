@@ -396,9 +396,8 @@ impl<'a, 'b> Converter<'a, 'b> {
             if raw_text.is_empty() {
                 return Ok(());
             }
-            // In `SourceCode` paragraphs, `flatten_code_inlines` discards all
-            // `RunProps` formatting. Skip `StyleSheet` resolution unless the
-            // text can have symbols.
+            // `flatten_code_inlines` discards the `RunProps` of a `SourceCode` paragraph.
+            // Resolve the styles only when the run has a symbol code or its own fonts.
             if self.in_code_para
                 && !super::has_pua_char(&raw_text)
                 && ns.w_child_tag(first, KnownTag::RFonts).is_none()
@@ -477,7 +476,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         Ok(())
     }
 
-    /// The decoder for the text of a run. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> uses only the fonts of
+    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> uses only the fonts of
     /// the run itself. Word also uses the font of the character style.
     fn symbols(&self, r_pr: Option<ElemRef<'_>>, ns: &DocxNs, props: &RunProps) -> SymbolDecoder {
         if self.context.compat_mode().is_native() {

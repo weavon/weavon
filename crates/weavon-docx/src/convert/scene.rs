@@ -31,8 +31,8 @@ const MAX_DEPTH: usize = 64;
 struct SourcePara {
     para: ParaId,
     runs: u32,
-    /// The paragraph has text or a drawing. The reader gives no block to a
-    /// paragraph with neither.
+    /// The paragraph has a drawing, or text that is not only ASCII white space.
+    /// Without `empty_paragraphs`, the reader gives no block to other paragraphs.
     has_content: bool,
 }
 
@@ -42,7 +42,6 @@ struct SourceCell {
     paras: Vec<SourcePara>,
 }
 
-/// A table in a story.
 struct StoryTable {
     table: TableId,
     /// The index in [`weavon_scene::Table::cells`] of each `w:tc`.
@@ -200,7 +199,6 @@ impl SceneFill {
         Some(SourceItem::Table { table, cells })
     }
 
-    /// Adds the table `tbl` to `story`.
     fn story_table(&mut self, ns: &DocxNs, tbl: ElemRef<'_>, story: StoryId) -> Option<StoryTable> {
         let name = ns
             .w_child(tbl, "tblPr")
@@ -346,7 +344,6 @@ impl SceneFill {
         set
     }
 
-    /// Fills the stories of the headers and the footers.
     pub(super) fn fill_parts(&mut self, conv: &mut Converter<'_, '_>, limits: &XmlBudget) {
         for (path, story) in std::mem::take(&mut self.pending_story_parts) {
             if self.failed {
@@ -363,8 +360,6 @@ impl SceneFill {
         }
     }
 
-    /// Adds the paragraphs and the tables of `parent` to `story`, and adds
-    /// the paragraphs to `found`.
     fn story_items(
         &mut self,
         ns: &DocxNs,
@@ -641,8 +636,8 @@ impl SceneFill {
         }
     }
 
-    /// Adds the pictures and the text boxes of a `w:drawing`, a `w:pict` or
-    /// a `w:object` of a header or a footer.
+    /// Adds the pictures and the text boxes of a header or a footer. In the body,
+    /// it only records that the paragraph has a drawing.
     fn drawings(&mut self, ns: &DocxNs, el: ElemRef<'_>, format: RunFormatId, out: &mut ParaRuns) {
         out.has_drawing = true;
         if self.images.is_none() {
@@ -784,8 +779,8 @@ impl SceneFill {
         }
     }
 
-    /// Joins the leaves of a block or of a cell to the paragraphs that they
-    /// come from. One leaf can come from many paragraphs.
+    /// One leaf can come from many paragraphs. When there are many leaves and the
+    /// counts are not equal, no leaf gets a source.
     fn attach_leaves(&mut self, leaves: Vec<TreePath>, paras: &[SourcePara]) {
         let with_content: Vec<_> = paras.iter().filter(|p| p.has_content).copied().collect();
         let equal = [paras, &with_content]
@@ -845,9 +840,9 @@ fn leaf_paths(block: &Block, path: TreePath, out: &mut Vec<TreePath>, depth: usi
     }
 }
 
-/// The children of `parent` that a page shows. An `mc:AlternateContent`
-/// stands for the children of its `mc:Choice`, or of its `mc:Fallback` when
-/// the choice has no element that this reader knows.
+/// The WordprocessingML children of `parent`. An `mc:AlternateContent` gives
+/// the children of its first `mc:Choice` that has such an element. If there is
+/// none, it gives the children of its `mc:Fallback`.
 fn shown_children<'a>(ns: &DocxNs, parent: ElemRef<'a>) -> impl Iterator<Item = ElemRef<'a>> {
     parent
         .elements()
@@ -899,7 +894,6 @@ fn positional_tab(ns: &DocxNs, ptab: ElemRef<'_>) -> RunKind {
     }
 }
 
-/// The break of a `w:br` or of a `w:cr`, which has no type.
 fn break_run(ns: &DocxNs, el: ElemRef<'_>) -> RunKind {
     RunKind::Break {
         kind: match el.attr_w(ns.w_uri, "type") {

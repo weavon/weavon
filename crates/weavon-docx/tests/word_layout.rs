@@ -22,7 +22,6 @@ const PACKAGE: &str = "http://schemas.openxmlformats.org/package/2006/relationsh
 
 const PNG: &[u8] = b"\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\x0d\x49\x44\x41\x54\x78\xda\x63\xfc\xcf\xc0\x50\x0f\x00\x04\x85\x01\x80\x84\xa9\x8c\x21\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82";
 
-/// A package with a main part and the parts that it needs.
 #[derive(Default)]
 struct Docx {
     body: String,
@@ -364,8 +363,6 @@ fn anchor(attrs: &str, content: &str) -> String {
     )
 }
 
-/// A document with a header of a table, pictures and text boxes, and with
-/// a footer that has positional tabs.
 fn letterhead() -> Docx {
     let text_box = |text: &str| {
         format!("<w:txbxContent><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:txbxContent>")
@@ -509,8 +506,7 @@ fn a_footer_keeps_its_positional_tabs() -> TestResult {
     Ok(())
 }
 
-/// The table styles are based on each other. `Tight` sets the spacing after
-/// the paragraphs of its cells and the size of their text.
+/// `TightChild` sets no format. It inherits the formats of `Tight`.
 const TABLE_STYLES: &str = r#"<w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="22"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:before="40" w:after="160"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"/><w:style w:type="paragraph" w:styleId="Loose"><w:pPr><w:spacing w:after="300"/></w:pPr></w:style><w:style w:type="table" w:default="1" w:styleId="TableNormal"/><w:style w:type="table" w:styleId="Tight"><w:basedOn w:val="TableNormal"/><w:pPr><w:spacing w:after="0"/></w:pPr><w:rPr><w:sz w:val="16"/></w:rPr></w:style><w:style w:type="table" w:styleId="TightChild"><w:basedOn w:val="Tight"/></w:style>"#;
 
 fn table_docx(table: &str) -> Docx {
@@ -710,8 +706,7 @@ fn a_cell_takes_the_conditional_format_of_its_place_in_the_table() -> TestResult
     Ok(())
 }
 
-/// The tree has no block for a paragraph with no text and no picture. The
-/// other paragraphs of the list or of the cell keep their source.
+/// The tree has no block for a paragraph with no text and no picture.
 #[test]
 fn a_paragraph_with_no_text_does_not_hide_the_format_of_the_others() -> TestResult {
     let content = |numbered: &str| {

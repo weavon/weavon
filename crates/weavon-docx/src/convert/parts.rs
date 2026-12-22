@@ -847,8 +847,8 @@ impl<'a, 'b> Converter<'a, 'b> {
             .map(|key| Inline::image(Attr::new("", vec![], kvs), alt, Target::new(key, title))))
     }
 
-    /// Puts the package part `part` in the media bag, and returns its name
-    /// there. `None` means that the package has no such part.
+    /// Returns the name of `part` in the media bag. `None` means that the package
+    /// has no such part, or that the part is not readable.
     fn load_media(&mut self, part: String) -> Result<Option<Text>> {
         if let Some(cached) = self.media_cache.get(&part) {
             return Ok(cached.clone());
@@ -883,8 +883,8 @@ impl<'a, 'b> Converter<'a, 'b> {
         Ok(Some(key))
     }
 
-    /// Loads the pictures of the header or footer `part`, and returns the
-    /// media name of each relationship that one of its pictures uses.
+    /// The media name of each picture of the header or footer `part`, by
+    /// relationship identifier. An external or missing picture has no entry.
     pub(super) fn part_images(
         &mut self,
         ns: &DocxNs,

@@ -116,10 +116,9 @@ pub(super) struct SourceTable {
     pub(super) regions: Vec<Regions>,
 }
 
-/// Reads a `w:tbl` over its table style. Each side of a cell takes the side
-/// of its `w:tcBorders`. Else it takes the outer or the inner border of
-/// `w:tblPr`, and then the border of the style. Returns `None` for a table
-/// with no columns.
+/// Reads a `w:tbl` over its table style. A cell side comes from `w:tcBorders`,
+/// then from `w:tblPr`, then from the style. Returns `None` for a table with
+/// no columns.
 pub(super) fn read(
     ns: &DocxNs,
     tbl: ElemRef<'_>,
@@ -256,9 +255,8 @@ fn number(ns: &DocxNs, el: Option<ElemRef<'_>>) -> Option<u32> {
     ns.w_attr_val(el?)?.trim().parse().ok()
 }
 
-/// The number of columns that a row uses, for a table with no `w:tblGrid`.
 fn row_columns(ns: &DocxNs, tr: ElemRef<'_>) -> usize {
-    /// The most columns that a table has in Word.
+    /// The column limit of Word. It limits the grid that a `w:gridSpan` can make.
     const MAX_COLUMNS: u32 = 63;
     let count = |el, pr, name| {
         let pr = ns.w_child(el, pr).and_then(|pr| ns.w_child(pr, name));
@@ -271,7 +269,7 @@ fn row_columns(ns: &DocxNs, tr: ElemRef<'_>) -> usize {
             .sum::<usize>()
 }
 
-/// Reads a `w:trHeight`. With no rule, the row is at least that high.
+/// Word reads a height with no `w:hRule` as a minimum height.
 fn row_height(ns: &DocxNs, el: ElemRef<'_>) -> RowHeight {
     let Some(length) = ns.w_attr_val(el).and_then(twips).map(length) else {
         return RowHeight::Auto;

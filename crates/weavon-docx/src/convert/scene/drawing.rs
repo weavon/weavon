@@ -9,7 +9,6 @@ use crate::convert::parts::{find_blip_rids, find_txbx_content};
 use crate::ns::DocxNs;
 use crate::xml::ElemRef;
 
-/// The place and the size of a drawing.
 #[derive(Clone)]
 pub(super) struct Frame {
     pub(super) placement: DrawingPlacement,
@@ -17,7 +16,6 @@ pub(super) struct Frame {
 }
 
 impl Frame {
-    /// Reads a `wp:inline` or a `wp:anchor`.
     pub(super) fn of_drawing(ns: &DocxNs, container: ElemRef<'_>) -> Option<Self> {
         let placement = if ns.is_wp(container, "inline") {
             DrawingPlacement::Inline
@@ -63,7 +61,7 @@ impl Frame {
     }
 }
 
-/// A picture or a text box in a group, with its place in the group.
+/// A picture or a text box, with its offset in the outermost group.
 pub(super) struct GroupPart<'a> {
     pub(super) shape: ElemRef<'a>,
     pub(super) offset: Extent,
@@ -133,7 +131,7 @@ impl Xfrm {
     }
 }
 
-/// The place of the coordinates of a group in the outer group.
+/// Maps the child coordinates of a group to the outermost group.
 #[derive(Clone, Copy)]
 struct Scale {
     zero: [f64; 2],
@@ -141,7 +139,7 @@ struct Scale {
 }
 
 impl Scale {
-    /// The outer group starts at zero, because its drawing gives its place.
+    /// The outermost group starts at zero, because its drawing gives its place.
     fn of_group(outer: Option<Self>, xfrm: &Xfrm) -> Self {
         let (start, outer_factor) = outer.map_or(([0.0; 2], [1.0; 2]), |outer| {
             ([0, 1].map(|i| outer.at(i, xfrm.off[i])), outer.factor)
@@ -160,9 +158,8 @@ impl Scale {
         self.zero[axis] + value * self.factor[axis]
     }
 
-    /// The offset and the extent of a shape in the outer group. A shape that
-    /// starts before the group gets the offset zero, because the offset of the
-    /// scene has no sign.
+    /// The offset and the extent of a shape in the outermost group. A negative
+    /// offset becomes zero, because `Extent` has no sign.
     fn place(self, xfrm: Option<Xfrm>) -> [Extent; 2] {
         let xfrm = xfrm.unwrap_or_default();
         let side = |value: f64| Length::emu(value.round() as u64).unwrap_or_default();

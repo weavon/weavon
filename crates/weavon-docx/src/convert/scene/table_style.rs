@@ -48,7 +48,6 @@ impl Region {
     }
 }
 
-/// The format of one region (`w:tblStylePr`).
 #[derive(Debug, Clone)]
 struct RegionFormat {
     region: Region,
@@ -58,7 +57,6 @@ struct RegionFormat {
     shading: Option<Option<Shading>>,
 }
 
-/// The properties that a table style gives to a table and to its cells.
 #[derive(Debug, Clone, Default)]
 pub(super) struct TableStyle {
     pub(super) table: TableProps,
@@ -105,7 +103,6 @@ impl TableStyle {
         }
     }
 
-    /// Puts the text properties of `regions` on `para` and `run`.
     pub(super) fn text(&self, regions: Regions, para: &mut ParaProps, run: &mut RunProps) {
         for format in self.regions.iter().filter(|f| regions.has(f.region)) {
             para.over(&format.para);
@@ -143,7 +140,6 @@ impl RegionFormat {
     }
 }
 
-/// The regions of one cell.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Regions(u16);
 
@@ -213,7 +209,6 @@ impl Look {
 /// or its columns.
 type Lines = [u32; 2];
 
-/// A table with the size and the look that select the regions of its cells.
 pub(super) struct StyledTable<'a> {
     style: &'a TableStyle,
     look: Look,
@@ -237,8 +232,6 @@ impl<'a> StyledTable<'a> {
         }
     }
 
-    /// Finds the regions of a cell, and the borders and the shading that the
-    /// table style gives to the cell.
     pub(super) fn cell(&self, cell: &Cell) -> (Regions, [Side; 4], Option<Shading>) {
         let mut regions = Regions::default();
         let mut borders = edges(
@@ -277,7 +270,7 @@ impl<'a> StyledTable<'a> {
     }
 }
 
-/// The rows or the columns of a table, and the ones of one cell.
+/// The place of one cell in the rows or in the columns of its table.
 #[derive(Clone, Copy)]
 struct Axis {
     at: u32,
@@ -301,8 +294,8 @@ impl Axis {
         (self.has_last && self.end == self.count).then_some([self.count - 1, self.count])
     }
 
-    /// The band of the cell, when its number is odd (0) or even (1). The
-    /// first band starts after the first row or column.
+    /// `parity` is 0 for `band1Horz` and `band1Vert`, and 1 for `band2Horz` and
+    /// `band2Vert`. The bands skip a first or last line that `w:tblLook` uses.
     fn band(self, parity: u32) -> Option<Lines> {
         let start = u32::from(self.has_first);
         let end = self.count - u32::from(self.has_last);
