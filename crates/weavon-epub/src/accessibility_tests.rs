@@ -748,10 +748,31 @@ fn epub_a11y_counts_the_entities_of_each_file() {
     assert_eq!(check_within(&markup, 2 * entity + row), Ok(vec![]));
     assert!(check_within(&markup, 2 * entity + row - 1).is_err());
 
+    let broken = with_entities(3, 4, "<p>&lol4;</p><br>");
+    assert_eq!(check_within(&broken, 3 * entity).unwrap().len(), 3);
+    let error = check_within(&broken, 3 * entity - 1).unwrap_err();
+    assert!(error.to_string().contains("OPS/p2.xhtml"), "{error}");
+
     let mut package = with_entities(1, 4, "<p>&lol4;</p>").edit(PACKAGE, ">Book<", ">&lol4;<");
     package.0[1].1.insert_str(0, &nested_entities(4));
     assert_eq!(check_within(&package, 2 * entity), Ok(vec![]));
     assert!(check_within(&package, 2 * entity - 1).is_err());
+}
+
+#[test]
+fn epub_a11y_reads_entities_that_never_end() {
+    let mut chain =
+        "<!DOCTYPE html [<!ENTITY self \"&self;\"><!ENTITY amp \"&#38;#38;\">".to_owned();
+    for level in 0..20_000 {
+        chain += &format!("<!ENTITY n{level} \"&n{};\">", level + 1);
+    }
+    chain += "]><html";
+    for html in ["<p><br></p>&n0;", "<p>&self;</p>", "<p title=\"&self;\"/>"] {
+        let book = epub3().page(html).edit(PAGE, "<html", &chain);
+        assert_eq!(book.ids(), ["epub-a11y-unreadable-file"], "{html}");
+    }
+    let amp = epub3().page("<p>&amp;</p>").edit(PAGE, "<html", &chain);
+    assert_eq!(amp.findings(), []);
 }
 
 #[test]

@@ -24,14 +24,15 @@ mod rules;
 
 use std::collections::{HashMap, HashSet};
 
-use weavon_archive::xml::{XmlBudget, XmlElement, XmlOptions};
+use weavon_archive::xml::{XmlElement, XmlError, XmlOptions, XmlParseError, decode_utf8};
 use weavon_archive::zip::Archive;
 use weavon_core::{Context, Diagnostic, Severity};
 
 use self::navigation::Navigation;
 use self::page::Pages;
 pub use self::rules::Rule;
-use crate::reader::{Item, Package, archive_error, manifest};
+use crate::book_xml::BookXml;
+use crate::reader::{Item, Package, archive_error, manifest, xml_error};
 use crate::{CrateResult, path};
 
 const MAX_FINDINGS_OF_RULE: usize = 1000;
@@ -92,8 +93,10 @@ impl From<Finding> for Diagnostic {
 /// # Errors
 ///
 /// Returns an error when the archive or the package document cannot be read,
-/// or when the book needs more than a limit of `context`. A page that cannot
-/// be read gives a finding.
+/// when the book needs more than a limit of `context`, or when it uses an
+/// external entity in native mode. The entities of all files together can add at most
+/// [`Limits::max_input_size`](weavon_core::Limits::max_input_size) bytes. A
+/// page that is missing or is not correct XML gives a finding.
 pub fn check(bytes: &[u8], context: &mut Context) -> weavon_core::Result<Vec<Finding>> {
     run(bytes, context).map_err(Into::into)
 }
@@ -101,7 +104,7 @@ pub fn check(bytes: &[u8], context: &mut Context) -> weavon_core::Result<Vec<Fin
 fn run(bytes: &[u8], context: &mut Context) -> CrateResult<Vec<Finding>> {
     let Package {
         archive,
-        budget,
+        xml,
         path: opf,
         root,
     } = Package::open(bytes, context, context.limits.max_nesting_depth)?;
@@ -112,7 +115,7 @@ fn run(bytes: &[u8], context: &mut Context) -> CrateResult<Vec<Finding>> {
     let by_id: HashMap<&str, &Item<'_>> = items.iter().map(|item| (item.id, item)).collect();
     let mut book = Book {
         archive,
-        budget,
+        xml,
         dir: path::parent(&opf),
         read: HashSet::new(),
     };
@@ -163,7 +166,7 @@ fn run(bytes: &[u8], context: &mut Context) -> CrateResult<Vec<Finding>> {
 
 struct Book<'a> {
     archive: Archive<'a>,
-    budget: XmlBudget,
+    xml: BookXml,
     dir: &'a str,
     read: HashSet<String>,
 }
@@ -194,20 +197,22 @@ impl Book<'_> {
             html_entities: true,
             ..XmlOptions::default()
         };
-        let parsed = weavon_archive::xml::decode_utf8(&bytes)
-            .map_err(|error| error.to_string())
-            .and_then(|text| {
-                let parsed = self.budget.parse(text, options);
-                parsed.map_err(|error| error.to_string())
-            });
+        let parsed = decode_utf8(&bytes)
+            .map_err(XmlParseError::from)
+            .and_then(|text| self.xml.parse(text, options));
         match parsed {
-            Ok(document) => Ok(Some((name, document.root))),
-            Err(error) => {
+            Ok(root) => Ok(Some((name, root))),
+            Err(XmlParseError::Xml(
+                error @ (XmlError::Syntax { .. }
+                | XmlError::UnknownEntity { .. }
+                | XmlError::NotUtf8 { .. }),
+            )) => {
                 report.add(Rule::Unreadable, &name, || {
-                    weavon_data::concat2("The file is not correct XML: ", &error)
+                    weavon_data::concat2("The file is not correct XML: ", &error.format_pandoc())
                 });
                 Ok(None)
             }
+            Err(refused) => Err(xml_error(&refused, &name).into()),
         }
     }
 }

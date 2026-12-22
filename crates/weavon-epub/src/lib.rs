@@ -4,6 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 pub mod accessibility;
+mod book_xml;
 mod path;
 mod reader;
 mod tree;

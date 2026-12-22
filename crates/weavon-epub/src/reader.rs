@@ -6,7 +6,7 @@ use weavon_ast::SortCold as _;
 
 use crate::CrateResult as Result;
 use weavon_archive::media::{image_size_and_mime, mime_from_extension};
-use weavon_archive::xml::{self, XmlBudget, XmlElement, XmlError, XmlOptions};
+use weavon_archive::xml::{self, XmlBudget, XmlElement, XmlError, XmlOptions, XmlParseError};
 use weavon_archive::zip::{Archive, ArchiveLimits};
 use weavon_ast::walk::{VisitorMut, walk_blocks_mut, walk_inlines_mut, walk_mut};
 use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Target, Text};
@@ -14,6 +14,7 @@ use weavon_core::{
     BinaryReader, Context, Error, Extension, MediaItem, Reader, ReaderOptions, Sources,
 };
 
+use crate::book_xml::BookXml;
 use crate::{path, tree, xhtml};
 
 const CONTAINER: &str = "META-INF/container.xml";
@@ -70,17 +71,16 @@ fn utf8(bytes: &[u8]) -> Result<&str> {
     .map_err(Into::into)
 }
 
-fn document(bytes: &[u8], name: &str, budget: &XmlBudget) -> Result<XmlElement> {
-    (budget
-        .parse(utf8(bytes)?, XmlOptions::default())
-        .map(|doc| doc.root)
-        .map_err(|err| {
-            err.native_refusal("EPUB").unwrap_or_else(|| Error::Xml {
-                file: weavon_core::shared::text_owned(weavon_data::concat3("'", &*name, "'")),
-                message: err.format_pandoc(),
-            })
-        }))
-    .map_err(Into::into)
+fn document(bytes: &[u8], name: &str, xml: &mut BookXml) -> Result<XmlElement> {
+    xml.parse(utf8(bytes)?, XmlOptions::default())
+        .map_err(|error| xml_error(&error, name).into())
+}
+
+pub(crate) fn xml_error(error: &XmlParseError, name: &str) -> Error {
+    error.native_refusal("EPUB").unwrap_or_else(|| Error::Xml {
+        file: weavon_core::shared::text_owned(weavon_data::concat3("'", name, "'")),
+        message: error.format_pandoc(),
+    })
 }
 
 /// Refuses a chapter that uses an external entity of its internal DTD
@@ -103,7 +103,7 @@ fn refuse_external_entities(text: &str, budget: &XmlBudget) -> Result<()> {
 
 pub(crate) struct Package<'a> {
     pub archive: Archive<'a>,
-    pub budget: XmlBudget,
+    pub xml: BookXml,
     pub path: String,
     pub root: XmlElement,
 }
@@ -117,9 +117,8 @@ impl<'a> Package<'a> {
                     err.native_refusal("EPUB", mode)
                         .unwrap_or_else(|| archive_error(err))
                 })?;
-        let mut budget = XmlBudget::for_document(context);
-        budget.limits.max_depth = budget.limits.max_depth.min(max_depth);
-        let container = document(&entry(&mut archive, CONTAINER)?, CONTAINER, &budget)?;
+        let mut xml = BookXml::new(context, max_depth);
+        let container = document(&entry(&mut archive, CONTAINER)?, CONTAINER, &mut xml)?;
         let rootfile = container
             .child(CONTAINER_NS, "rootfiles")
             .and_then(|files| files.child(CONTAINER_NS, "rootfile"))
@@ -132,10 +131,10 @@ impl<'a> Package<'a> {
             })?;
         let opf = rootfile.attr_unqualified("full-path").unwrap_or_default();
         let opf = path::resolve("", opf).ok_or_else(|| missing(opf))?;
-        let root = document(&entry(&mut archive, &opf)?, &opf, &budget)?;
+        let root = document(&entry(&mut archive, &opf)?, &opf, &mut xml)?;
         Ok(Self {
             archive,
-            budget,
+            xml,
             path: opf,
             root,
         })
@@ -159,7 +158,7 @@ pub(crate) fn manifest(package: &XmlElement) -> Vec<Item<'_>> {
 fn read(bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
     let Package {
         mut archive,
-        budget: xml_budget,
+        xml,
         path: opf,
         root: package,
     } = Package::open(bytes, context, tree::STACK_DEPTH)?;
@@ -243,7 +242,7 @@ fn read(bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<
         let depth = original.max_nesting_depth.min(tree::STACK_DEPTH);
         let text = utf8(&bytes)?;
         if context.compat_mode().is_native() {
-            refuse_external_entities(text, &xml_budget)?;
+            refuse_external_entities(text, &xml.limits)?;
         }
         let sources = if options.extensions.contains(Extension::EpubHtmlExts) {
             Sources::from_text(xhtml::select_switches(text, depth)?.into_owned())
