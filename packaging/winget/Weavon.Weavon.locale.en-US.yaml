@@ -2,7 +2,7 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
 
 PackageIdentifier: Weavon.Weavon
-PackageVersion: 0.3.1
+PackageVersion: 0.3.2
 PackageLocale: en-US
 Publisher: Weavon
 PublisherUrl: https://weavon.org/
@@ -21,6 +21,6 @@ Tags:
   - converter
   - documentation
   - rust
-ReleaseNotesUrl: https://github.com/weavon/weavon/releases/tag/v0.3.1
+ReleaseNotesUrl: https://github.com/weavon/weavon/releases/tag/v0.3.2
 ManifestType: defaultLocale
 ManifestVersion: 1.6.0

@@ -9,8 +9,8 @@
   "language": "Rust",
   "license": "MIT OR Apache-2.0",
   "affiliation": "Independent project. Not affiliated with or endorsed by John MacFarlane or the Pandoc project.",
-  "siteCommit": "0ce1977",
-  "updated": "2026-12-13",
+  "siteCommit": "41bbdc4",
+  "updated": "2026-12-22",
   "ideas": "https://github.com/weavon/weavon/discussions/new?category=ideas",
   "issues": "https://github.com/weavon/weavon/issues",
   "values": {
@@ -19,8 +19,8 @@
       "source": "Cargo.toml"
     },
     "measuredVersion": {
-      "value": "0.3.1",
-      "source": "benchmarks/results/0ce1977-macos-arm64.json"
+      "value": "0.3.2",
+      "source": "benchmarks/results/41bbdc4-macos-arm64.json"
     },
     "releaseDate": {
       "value": "2026-12-21",
@@ -139,16 +139,16 @@
       "source": "spec/server-summary.json"
     },
     "binaryBytes": {
-      "value": 10185888,
-      "source": "benchmarks/results/0ce1977-macos-arm64.json"
+      "value": 11359856,
+      "source": "benchmarks/results/41bbdc4-macos-arm64.json"
     },
     "speedupRange": {
-      "value": "28x to 125x",
-      "source": "benchmarks/results/0ce1977-macos-arm64.json"
+      "value": "22x to 115x",
+      "source": "benchmarks/results/41bbdc4-macos-arm64.json"
     },
     "rssReductionRange": {
-      "value": "7x to 27x",
-      "source": "benchmarks/results/0ce1977-macos-arm64.json"
+      "value": "7x to 24x",
+      "source": "benchmarks/results/41bbdc4-macos-arm64.json"
     }
   },
   "facts": [
@@ -185,16 +185,16 @@
       "source": "crates/weavon-lua/MODULES.md"
     },
     {
-      "claim": "On a GitHub Actions macos15 runner with Apple M1 (Virtual), 3 cores, and Darwin 24.6.0, across 11 workloads (1 MB inputs, 106 KB DOCX) on 2026-12-13, Weavon 0.3.1 is 28 to 125 times faster than Pandoc 3.14, uses 7 to 27 times lower peak RSS, and writes byte-identical output in all 11 cases.",
-      "source": "benchmarks/results/0ce1977-macos-arm64.json"
+      "claim": "On a GitHub Actions macos15 runner with Apple M1 (Virtual), 3 cores, and Darwin 24.6.0, across 11 workloads (1 MB inputs, 106 KB DOCX) on 2026-12-22, Weavon 0.3.2 is 22 to 115 times faster than Pandoc 3.14, uses 7 to 24 times lower peak RSS, and writes byte-identical output in all 11 cases.",
+      "source": "benchmarks/results/41bbdc4-macos-arm64.json"
     },
     {
-      "claim": "The macOS ARM64 release binary of Weavon 0.3.1 is 10,185,888 bytes (10.19 MB, 9.71 MiB), 19.3 times smaller than Pandoc 3.14 (196.96 MB), and links only /usr/lib/libSystem.B.dylib on macOS.",
-      "source": "benchmarks/results/0ce1977-macos-arm64.json"
+      "claim": "The macOS ARM64 release binary of Weavon 0.3.2 is 11,359,856 bytes (11.36 MB, 10.83 MiB), 17.3 times smaller than Pandoc 3.14 (196.96 MB), and links only /usr/lib/libSystem.B.dylib on macOS.",
+      "source": "benchmarks/results/41bbdc4-macos-arm64.json"
     },
     {
-      "claim": "On cold start (--version), Weavon 0.3.1 takes 4.46 ms and 2.34 MiB RSS, and Pandoc 3.14 takes 56.35 ms and 34.08 MiB.",
-      "source": "benchmarks/results/0ce1977-macos-arm64.json"
+      "claim": "On cold start (--version), Weavon 0.3.2 takes 3.36 ms and 2.52 MiB RSS, and Pandoc 3.14 takes 55.21 ms and 34.17 MiB.",
+      "source": "benchmarks/results/41bbdc4-macos-arm64.json"
     },
     {
       "claim": "64 of 68 workspace crates enforce #![forbid(unsafe_code)], and only weavon-c, weavon-lua, weavon-wasm, and weavon-alloc hold audited unsafe code, at an FFI or WebAssembly boundary or in the global allocator. The publish workflow publishes 67 crates to crates.io.",
@@ -236,7 +236,7 @@
   ],
   "data": {
     "compatibility": "https://weavon.org/data/latest.json",
-    "benchmarks": "https://weavon.org/data/benchmarks-0.3.1.json",
+    "benchmarks": "https://weavon.org/data/benchmarks-0.3.2.json",
     "proof": "https://weavon.org/data/proof.json",
     "llms": "https://weavon.org/llms.txt",
     "llmsFull": "https://weavon.org/llms-full.txt",

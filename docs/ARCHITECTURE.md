@@ -168,7 +168,7 @@ limit, and the output limit while it runs. The crate has
 
 ADRs 28 through 34 in [`ADR.md`](ADR.md) define the seven areas that extend
 the conversion pipeline beyond Pandoc compatibility. Most of this architecture
-shipped in <!-- fact:release_binary_version_v -->v0.3.1<!-- /fact --> or an earlier release. The list below notes the remaining items.
+shipped in <!-- fact:release_binary_version_v -->v0.3.2<!-- /fact --> or an earlier release. The list below notes the remaining items.
 
 - **Dual conversion modes (ADR 28, shipped).** `--compat=pandoc` and `pandoc` symlink
   invocations preserve strict
@@ -414,8 +414,8 @@ embedded PDF engine, and `all-formats` adds all formats.
    export, and copies the result out. After a trap, the instance refuses
    later calls.
 
-With the `dist` profile, the module with the `pdf` feature is <!-- fact:wasm.pdf_dist_wasm.raw_mb -->6.88 MB<!-- /fact -->, or
-<!-- fact:wasm.pdf_dist_wasm.gzip_mb -->2.92 MB<!-- /fact --> with gzip. The `pdf` feature has the PDF writer and the PDF reader
+With the `dist` profile, the module with the `pdf` feature is <!-- fact:wasm.pdf_dist_wasm.raw_mb -->6.89 MB<!-- /fact -->, or
+<!-- fact:wasm.pdf_dist_wasm.gzip_mb -->3.00 MB<!-- /fact --> with gzip. The `pdf` feature has the PDF writer and the PDF reader
 (ADR 32).
 
 ## PDF reader
