@@ -180,6 +180,17 @@ const ROUND_3_FORMS: &[Round3Form] = &[
     ("bare URI parentheses", "markdown+autolink_bare_uris", |n| {
         format!("https://x/{}", ")".repeat(n))
     }),
+    ("bare URIs of marks", "markdown+autolink_bare_uris", |n| {
+        "http:..".repeat(n)
+    }),
+    (
+        "bare URIs with marks at the end",
+        "markdown+autolink_bare_uris",
+        |n| "http://a..".repeat(n),
+    ),
+    ("bare URI commas", "markdown+autolink_bare_uris", |n| {
+        format!("http://a{}b", ",".repeat(n))
+    }),
     (
         "unclosed backslash math",
         "markdown+tex_math_single_backslash",
