@@ -154,6 +154,91 @@ pub struct PolicyHost<H> {
     write_roots: Vec<PathBuf>,
 }
 
+/// A root folder that a program permits to more than one [`PolicyHost`].
+///
+/// A host that gets this root after a different folder took its path gives no
+/// access to that folder. On Unix, the root is the folder with the device and
+/// the inode number that [`PinnedRoot::new`] found, and each file read through
+/// a native host checks them again. On other systems, only the canonical path
+/// of the root is compared.
+///
+/// ```
+/// use weavon_core::{CapabilityPolicy, NativeHost, PinnedRoot, PolicyHost};
+///
+/// let root = PinnedRoot::new(&std::env::temp_dir())?;
+/// let host = PolicyHost::new(NativeHost, CapabilityPolicy::deny_all());
+/// let host = host.allow_pinned_read_root(&root);
+/// assert_eq!(host.policy().read_roots.len(), 1);
+/// # Ok::<(), std::io::Error>(())
+/// ```
+#[derive(Debug, Clone)]
+pub struct PinnedRoot {
+    path: PathBuf,
+    #[cfg(unix)]
+    folder: pinned_folder::PinnedFolder,
+}
+
+impl PinnedRoot {
+    /// Records the canonical path and the identity of the folder `root`.
+    ///
+    /// # Errors
+    ///
+    /// The path does not name a folder, or a folder of the path does not open.
+    pub fn new(root: &Path) -> io::Result<Self> {
+        let path = super::canonicalize_real_path(root)?;
+        #[cfg(unix)]
+        let folder = pinned_folder::PinnedFolder::nearest_existing(&path)?;
+        #[cfg(unix)]
+        let is_folder = folder.path == path;
+        #[cfg(not(unix))]
+        let is_folder = path.is_dir();
+        if !is_folder {
+            return Err(io::Error::from(io::ErrorKind::NotADirectory));
+        }
+        Ok(PinnedRoot {
+            path,
+            #[cfg(unix)]
+            folder,
+        })
+    }
+
+    /// Makes the root that a different process recorded, from its
+    /// [`PinnedRoot::path`] and its [`PinnedRoot::identity`].
+    pub fn from_parts(path: PathBuf, identity: [u64; 2]) -> Self {
+        #[cfg(not(unix))]
+        let _ = identity;
+        PinnedRoot {
+            #[cfg(unix)]
+            folder: pinned_folder::PinnedFolder {
+                path: path.clone(),
+                id: identity,
+            },
+            path,
+        }
+    }
+
+    /// The canonical path of the root.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The device and the inode number of the root on Unix, and zeros on
+    /// other systems.
+    pub fn identity(&self) -> [u64; 2] {
+        #[cfg(unix)]
+        return self.folder.id;
+        #[cfg(not(unix))]
+        [0; 2]
+    }
+
+    fn is_in_place(&self) -> bool {
+        #[cfg(unix)]
+        return matches!(self.folder.open_if_same_folder(), Ok(Some(_)));
+        #[cfg(not(unix))]
+        super::canonicalize_real_path(&self.path).is_ok_and(|path| path == self.path)
+    }
+}
+
 #[derive(Debug)]
 struct ReadRule {
     path: PathBuf,
@@ -220,6 +305,35 @@ impl<H: Host> PolicyHost<H> {
             read_rules,
             write_roots,
         }
+    }
+
+    /// Permits reads in `root` and below it. Adds no permission when the root
+    /// is not in its place at this call. [`PinnedRoot`] tells what is compared.
+    #[must_use]
+    pub fn allow_pinned_read_root(mut self, root: &PinnedRoot) -> Self {
+        if root.is_in_place() {
+            let path = root.path.to_string_lossy().into_owned();
+            self.policy.read_roots.push(path);
+            self.read_rules.push(ReadRule {
+                path: root.path.clone(),
+                is_root: true,
+                #[cfg(unix)]
+                folder: Some(root.folder.clone()),
+            });
+        }
+        self
+    }
+
+    /// Permits writes in `root` and below it. Adds no permission when the root
+    /// is not in its place at this call. [`PinnedRoot`] tells what is compared.
+    #[must_use]
+    pub fn allow_pinned_write_root(mut self, root: &PinnedRoot) -> Self {
+        if root.is_in_place() {
+            let path = root.path.to_string_lossy().into_owned();
+            self.policy.write_roots.push(path);
+            self.write_roots.push(root.path.clone());
+        }
+        self
     }
 
     /// Returns the policy.
@@ -1227,6 +1341,54 @@ mod tests {
                 );
             }
         }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn a_new_host_gives_no_access_to_a_folder_that_replaced_a_pinned_root() {
+        let dir = scratch("pinned");
+        for folder in ["above", "other"] {
+            std::fs::create_dir_all(dir.join(folder).join("root")).unwrap();
+            std::fs::write(dir.join(folder).join("root/a.md"), folder).unwrap();
+        }
+        let link = dir.join("link");
+        std::os::unix::fs::symlink("other", &link).unwrap();
+        let above = dir.join("above");
+        let root = above.join("root");
+        let pinned = PinnedRoot::new(&root).unwrap();
+        let sent = PinnedRoot::from_parts(pinned.path().to_path_buf(), pinned.identity());
+        let host = |root: &PinnedRoot| {
+            PolicyHost::new(NativeHost, CapabilityPolicy::deny_all())
+                .allow_pinned_read_root(root)
+                .allow_pinned_write_root(root)
+        };
+        let file = text(&root.join("a.md"));
+        let new_file = text(&root.join("new.md"));
+        for root in [&pinned, &sent] {
+            for other in [&link, &dir.join("other")] {
+                exchange(&above, other);
+                let mut replaced = host(root);
+                let list = replaced.list_directory(&text(pinned.path()));
+                let results = [
+                    replaced.read_file(&file).map(drop),
+                    replaced.write_file(&new_file, b"n"),
+                    list.map(drop),
+                ];
+                exchange(&above, other);
+                for result in results {
+                    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+                }
+                assert_eq!(host(root).read_file(&file).unwrap(), b"above");
+            }
+        }
+        assert!(!dir.join("other/root/new.md").exists());
+        host(&pinned).write_file(&new_file, b"n").unwrap();
+        assert_eq!(std::fs::read(&new_file).unwrap(), b"n");
+        assert_eq!(
+            PinnedRoot::new(Path::new(&file)).unwrap_err().kind(),
+            io::ErrorKind::NotADirectory
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

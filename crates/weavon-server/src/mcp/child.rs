@@ -3,6 +3,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use weavon::PinnedRoot;
 use weavon::ast::json::{JsonKind, JsonValue, JsonWriter};
 use weavon::memory::LimitOptions;
 
@@ -71,7 +72,7 @@ impl McpServer {
         let time_left = deadline.map_or(self.config.timeout, |deadline| {
             deadline.saturating_duration_since(Instant::now())
         });
-        let settings = ChildJob::settings(&self.config, self.root.as_deref());
+        let settings = ChildJob::settings(self);
         let head = ChildJob::job_head(time_left, version, &params);
         let kill_at = deadline.and_then(|deadline| deadline.checked_add(KILL_GRACE));
         let job = [head.as_slice(), params.as_bytes()];
@@ -112,10 +113,16 @@ const RESULT_HEAD: usize = 2 * size_of::<u64>();
 impl ChildJob {
     pub(crate) fn new(settings: &[u8], scan: super::InjectionScan) -> io::Result<Self> {
         let mut settings = Decoder(settings);
-        let has_root = settings.flag()?;
-        let root = settings.str()?;
+        let root = if settings.flag()? {
+            let root = settings.str()?.to_owned();
+            let path = settings.str()?.into();
+            let identity = [settings.u64()?, settings.u64()?];
+            Some((root, PinnedRoot::from_parts(path, identity)))
+        } else {
+            None
+        };
         let config = McpConfig {
-            root: has_root.then(|| root.into()),
+            root: root.as_ref().map(|(root, _)| root.into()),
             allow_write: settings.flag()?,
             allow_network: settings.flag()?,
             token: None,
@@ -124,13 +131,21 @@ impl ChildJob {
             max_memory: None,
             isolation: Isolation::InProcess,
         };
-        McpServer::with_scan(config, scan).map(Self)
+        Ok(Self(McpServer::with_root(config, root, scan)))
     }
 
-    fn settings(config: &McpConfig, root: Option<&str>) -> Vec<u8> {
+    fn settings(server: &McpServer) -> Vec<u8> {
+        let config = &server.config;
+        let root = server.root.as_deref().zip(server.pinned_root.as_ref());
         let mut settings = Encoder::default();
         settings.flag(root.is_some());
-        settings.str(root.unwrap_or_default());
+        if let Some((root, pinned)) = root {
+            settings.str(root);
+            settings.str(&pinned.path().to_string_lossy());
+            for number in pinned.identity() {
+                settings.u64(number);
+            }
+        }
         settings.flag(config.allow_write);
         settings.flag(config.allow_network);
         settings.u64(u64::try_from(config.timeout.as_millis()).unwrap_or(u64::MAX));
@@ -205,11 +220,9 @@ mod tests {
             max_input: 64 << 10,
             ..McpConfig::default()
         };
-        let mut job = ChildJob::new(
-            &ChildJob::settings(&config, None),
-            crate::mcp::scan_injection,
-        )
-        .unwrap();
+        let server = McpServer::new(config).unwrap();
+        let mut job =
+            ChildJob::new(&ChildJob::settings(&server), crate::mcp::scan_injection).unwrap();
         let input = "[a](#x)\n\n".repeat(7000);
         let params = serde_json::json!({"name": "lint", "arguments": {"input": input}}).to_string();
         let head = ChildJob::job_head(Duration::from_secs(30), ProtocolVersion::LATEST, &params);
@@ -236,7 +249,7 @@ mod tests {
         })
         .unwrap();
         let read = || {
-            let settings = ChildJob::settings(&server.config, server.root.as_deref());
+            let settings = ChildJob::settings(&server);
             let mut job = ChildJob::new(&settings, crate::mcp::scan_injection).unwrap();
             let params = r#"{"name":"read","arguments":{"path":"a.md"}}"#;
             let head = ChildJob::job_head(Duration::from_secs(30), ProtocolVersion::LATEST, params);

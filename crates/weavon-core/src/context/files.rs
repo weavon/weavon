@@ -309,7 +309,7 @@ pub fn open_regular_nofollow(path: &Path) -> io::Result<std::fs::File> {
 
 #[cfg(unix)]
 pub(super) fn open_regular_in(
-    folder: &std::os::fd::OwnedFd,
+    folder: &std::fs::File,
     name: &std::ffi::OsStr,
     path: &Path,
 ) -> io::Result<std::fs::File> {

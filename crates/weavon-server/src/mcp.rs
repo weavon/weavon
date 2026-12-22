@@ -3,7 +3,8 @@
 //! HTTP.
 //!
 //! Each tool call gets a new [`Context`] with a deadline. With a root, a
-//! [`PolicyHost`] limits reads (and writes, with `allow_write`) to the root.
+//! [`PolicyHost`] limits reads (and writes, with `allow_write`) to the root,
+//! which is a [`PinnedRoot`] from the start of the server.
 //! Without a root (sandbox mode), the host has no files and no network.
 
 use std::io;
@@ -16,7 +17,7 @@ use weavon::memory::MemoryLimit;
 use weavon::parts::is_ods_format;
 use weavon::{
     CapabilityPolicy, CompatMode, ConfiguredNativeHost, Context, ConversionLimits,
-    LOCAL_SERVER_INPUT, NetworkPolicy, PolicyHost, Reader, formats,
+    LOCAL_SERVER_INPUT, NetworkPolicy, PinnedRoot, PolicyHost, Reader, formats,
 };
 
 use crate::rpc::{
@@ -176,6 +177,7 @@ impl Default for McpConfig {
 pub struct McpServer {
     config: McpConfig,
     root: Option<String>,
+    pinned_root: Option<PinnedRoot>,
     children: AtomicUsize,
     scan: InjectionScan,
 }
@@ -269,7 +271,8 @@ impl McpServer {
     ///
     /// # Errors
     ///
-    /// The server cannot resolve the configured root path.
+    /// The configured root path does not resolve, does not name a folder, or
+    /// does not open.
     pub fn new(config: McpConfig) -> io::Result<Self> {
         Self::with_scan(config, scan_injection)
     }
@@ -278,18 +281,31 @@ impl McpServer {
     ///
     /// # Errors
     ///
-    /// The server cannot resolve the configured root path.
+    /// The configured root path does not resolve, does not name a folder, or
+    /// does not open.
     pub fn with_scan(config: McpConfig, scan: InjectionScan) -> io::Result<Self> {
-        let root = match &config.root {
-            Some(root) => Some(std::fs::canonicalize(root)?.to_string_lossy().into_owned()),
-            None => None,
+        let Some(root) = &config.root else {
+            return Ok(Self::with_root(config, None, scan));
         };
-        Ok(McpServer {
+        let root = std::fs::canonicalize(root)?;
+        let pinned = PinnedRoot::new(&root)?;
+        let root = root.to_string_lossy().into_owned();
+        Ok(Self::with_root(config, Some((root, pinned)), scan))
+    }
+
+    fn with_root(
+        config: McpConfig,
+        root: Option<(String, PinnedRoot)>,
+        scan: InjectionScan,
+    ) -> Self {
+        let (root, pinned_root) = root.unzip();
+        McpServer {
             config,
             root,
+            pinned_root,
             children: AtomicUsize::new(0),
             scan,
-        })
+        }
     }
 
     /// Returns the settings.
@@ -392,13 +408,10 @@ impl McpServer {
     }
 
     fn context(&self, deadline: Option<Instant>, tool: &Tool) -> Context {
-        let mut context = match &self.root {
+        let mut context = match &self.pinned_root {
             None => Context::pure(),
             Some(root) => {
-                let mut policy = CapabilityPolicy::deny_all().allow_read_root(root.as_str());
-                if self.config.allow_write && tool.writes() {
-                    policy = policy.allow_write_root(root.as_str());
-                }
+                let mut policy = CapabilityPolicy::deny_all();
                 let mut network = NetworkPolicy::Disabled;
                 if self.config.allow_network && tool.open_world() {
                     network = NetworkPolicy::Enabled;
@@ -406,7 +419,11 @@ impl McpServer {
                         policy = policy.allow_network_host(*host);
                     }
                 }
-                let host = PolicyHost::new(ConfiguredNativeHost::new(network), policy);
+                let mut host = PolicyHost::new(ConfiguredNativeHost::new(network), policy)
+                    .allow_pinned_read_root(root);
+                if self.config.allow_write && tool.writes() {
+                    host = host.allow_pinned_write_root(root);
+                }
                 Context::new(Box::new(host))
             }
         };

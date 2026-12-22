@@ -1,12 +1,11 @@
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io;
-use std::os::fd::OwnedFd;
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Component, Path, PathBuf};
 
 use nix::fcntl::{OFlag, open, openat};
-use nix::libc::{dev_t, ino_t};
-use nix::sys::stat::{Mode, fstat};
+use nix::sys::stat::Mode;
 
 use super::super::files::open_regular_in;
 use super::changed;
@@ -25,16 +24,16 @@ const FOLDER: OFlag = SEARCH
     .union(OFlag::O_NOFOLLOW)
     .union(OFlag::O_CLOEXEC);
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) struct PinnedFolder {
-    path: PathBuf,
-    id: (dev_t, ino_t),
+    pub(super) path: PathBuf,
+    pub(super) id: [u64; 2],
 }
 
 impl PinnedFolder {
     pub(super) fn nearest_existing(permitted: &Path) -> io::Result<Self> {
         let mut path = PathBuf::from("/");
-        let mut folder = open(&path, FOLDER, Mode::empty())?;
+        let mut folder = open_file_system_root()?;
         for name in names(permitted) {
             folder = match open_folder(&folder, name) {
                 Ok(next) => next,
@@ -60,15 +59,19 @@ impl PinnedFolder {
         let (parent, name) = below
             .and_then(|below| Some((below.parent()?, below.file_name()?)))
             .ok_or_else(|| changed(canonical))?;
-        // `O_NOFOLLOW` checks only the last part of a path, so the walk opens
-        // each folder in the folder before it.
-        let root = open("/", FOLDER, Mode::empty())?;
-        let pinned = names(&self.path).try_fold(root, |folder, name| open_folder(&folder, name))?;
-        if identity(&pinned)? != self.id {
-            return Err(changed(canonical));
-        }
+        let pinned = self
+            .open_if_same_folder()?
+            .ok_or_else(|| changed(canonical))?;
         let folder = names(parent).try_fold(pinned, |folder, name| open_folder(&folder, name))?;
         open_regular_in(&folder, name, path)
+    }
+
+    pub(super) fn open_if_same_folder(&self) -> io::Result<Option<File>> {
+        // `O_NOFOLLOW` checks only the last part of a path, so the walk opens
+        // each folder in the folder before it.
+        let root = open_file_system_root()?;
+        let folder = names(&self.path).try_fold(root, |folder, name| open_folder(&folder, name))?;
+        Ok((identity(&folder)? == self.id).then_some(folder))
     }
 }
 
@@ -79,11 +82,15 @@ fn names(path: &Path) -> impl Iterator<Item = &OsStr> {
     })
 }
 
-fn open_folder(parent: &OwnedFd, name: &OsStr) -> io::Result<OwnedFd> {
-    Ok(openat(parent, name, FOLDER, Mode::empty())?)
+fn open_file_system_root() -> io::Result<File> {
+    Ok(open("/", FOLDER, Mode::empty())?.into())
 }
 
-fn identity(folder: &OwnedFd) -> io::Result<(dev_t, ino_t)> {
-    let stat = fstat(folder)?;
-    Ok((stat.st_dev, stat.st_ino))
+fn open_folder(parent: &File, name: &OsStr) -> io::Result<File> {
+    Ok(openat(parent, name, FOLDER, Mode::empty())?.into())
+}
+
+fn identity(folder: &File) -> io::Result<[u64; 2]> {
+    let meta = folder.metadata()?;
+    Ok([meta.dev(), meta.ino()])
 }

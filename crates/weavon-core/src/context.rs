@@ -61,7 +61,7 @@ pub use net::{
 };
 #[cfg(any(unix, windows))]
 pub use pack_store::FsPackStore;
-pub use policy::{CapabilityPolicy, PolicyHost};
+pub use policy::{CapabilityPolicy, PinnedRoot, PolicyHost};
 pub use recording::{DependencyLog, ReadDigest, RecordingHost};
 pub use scoped::ScopedNativeHost;
 pub use start::{StartGuard, StartRefusal, find_on_absolute_path};
