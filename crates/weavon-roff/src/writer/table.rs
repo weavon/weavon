@@ -68,6 +68,7 @@ impl Renderer<'_> {
             for (index, row) in rows.iter().enumerate() {
                 let heading = part == 0 && index == 0;
                 let limits = ms && fixed && !heading;
+                let bytes_left = self.cell_bytes_left;
                 let cells = self.row(row, &widths, limits, &mut occupancy, index)?;
                 if !heading {
                     out = out.above(cells);
@@ -78,6 +79,8 @@ impl Renderer<'_> {
                     .any(|cell| !cell.content.is_empty())
                 {
                     out = out.above(cells).above(literal("_"));
+                } else {
+                    self.cell_bytes_left = bytes_left;
                 }
             }
         }
@@ -89,6 +92,13 @@ impl Renderer<'_> {
             out = out.above(literal(".ad"));
         }
         Ok(out)
+    }
+
+    fn charge_cell(&mut self) -> Result<()> {
+        self.ctx.check_deadline()?;
+        let left = self.cell_bytes_left.checked_sub("T{\nT}\n".len());
+        self.cell_bytes_left = left.ok_or_else(super::too_long)?;
+        Ok(())
     }
 
     fn row(
@@ -104,11 +114,13 @@ impl Renderer<'_> {
             &mut self.cells,
         )?;
         if widths.is_empty() {
+            self.charge_cell()?;
             return Ok(literal("T{\nT}"));
         }
         let mut cells = row.cells.iter();
         let mut out = Doc::default();
         for (index, width) in widths.iter().enumerate() {
+            self.charge_cell()?;
             if index > 0 {
                 out += literal(if self.format == Format::Ms { "\t" } else { "@" });
             }

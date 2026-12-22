@@ -38,6 +38,7 @@ pub(crate) fn write(
     options: &WriterOptions,
     ctx: &mut Context,
 ) -> Result<String> {
+    let output_limit = usize::try_from(ctx.limits.max_output_size).unwrap_or(usize::MAX);
     let mut renderer = Renderer {
         format,
         options,
@@ -56,6 +57,7 @@ pub(crate) fn write(
         sentence_end: false,
         level: 0,
         cells: ctx.limits.max_table_cells,
+        cell_bytes_left: output_limit,
         limit: ctx.limits.max_nesting_depth,
         ctx,
     };
@@ -72,13 +74,11 @@ pub(crate) fn write(
     // The notes of the title are the first notes, also without a template.
     let title_doc = chomp(renderer.text(title, Breaks::Lines)?);
     let Some(template) = &options.template else {
-        let max = usize::try_from(renderer.ctx.limits.max_output_size).unwrap_or(usize::MAX);
-        let mut out = Stream::limited(width, max).with_stop(renderer.ctx.layout_stop());
+        let mut out = Stream::limited(width, output_limit).with_stop(renderer.ctx.layout_stop());
         renderer.document(&doc.blocks, &mut out)?;
         let text = out.finish_limited();
         renderer.ctx.check_deadline()?;
-        return text
-            .ok_or_else(|| crate::app_err("The roff document exceeds the output limit.").into());
+        return text.ok_or_else(too_long);
     };
     let mut vars = renderer.metadata(doc, title, title_doc)?;
     let mut body = Doc::default();
@@ -108,6 +108,7 @@ struct Renderer<'a> {
     sentence_end: bool,
     level: usize,
     cells: usize,
+    cell_bytes_left: usize,
     limit: usize,
 }
 
@@ -533,6 +534,10 @@ fn words(text: &str) -> Vec<Inline> {
 
 fn too_deep() -> crate::BoxError {
     crate::app_err("The roff nesting depth exceeds the writer limit.").into()
+}
+
+fn too_long() -> crate::BoxError {
+    crate::app_err("The roff document exceeds the output limit.").into()
 }
 
 fn enclosed(start: Doc, body: Doc, end: &'static str) -> Doc {
