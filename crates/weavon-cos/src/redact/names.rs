@@ -249,11 +249,13 @@ impl<'p> Names<'p> {
                 Object::String(text::text_string(&clean))
             }
             Object::Array(items) => {
-                let new: Vec<Option<Object>> = items.iter().map(|item| self.clean(item)).collect();
-                return new.iter().any(Option::is_some).then(|| {
-                    let pairs = new.into_iter().zip(items);
-                    Object::Array(pairs.map(|(new, old)| new.unwrap_or(old.clone())).collect())
-                });
+                let mut new = None;
+                for (index, item) in items.iter().enumerate() {
+                    if let Some(item) = self.clean(item) {
+                        new.get_or_insert_with(|| items.clone())[index] = item;
+                    }
+                }
+                return new.map(Object::Array);
             }
             Object::Dict(dict) => return self.clean_dict(dict).map(Object::Dict),
             _ => return None,
@@ -266,7 +268,7 @@ impl<'p> Names<'p> {
     /// language that holds the text goes with its key.
     pub(crate) fn clean_dict(&mut self, dict: &Dict) -> Option<Dict> {
         let mut changed = false;
-        let mut new = Dict::new();
+        let mut new = Vec::with_capacity(dict.len());
         for (key, value) in dict.iter() {
             let new_key = self.escaped(key);
             let new_value = match value {
@@ -283,11 +285,11 @@ impl<'p> Names<'p> {
             if is_typed && matches!(new_value, Some(Object::String(_))) {
                 continue;
             }
-            new.insert(
+            new.push((
                 new_key.unwrap_or_else(|| key.clone()),
                 new_value.unwrap_or_else(|| value.clone()),
-            );
+            ));
         }
-        changed.then_some(new)
+        changed.then(|| new.into_iter().collect())
     }
 }

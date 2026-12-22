@@ -223,11 +223,11 @@ pub(crate) fn image_text(codec: &Codec, data: &[u8]) -> Option<Vec<Range<usize>>
 /// image and from the comments of a character map. A date, a language and an
 /// XMP property with a fixed syntax go as a whole. The redaction empties the
 /// `name` table of a font file and each other stream that holds the text. A
-/// name that holds the text gets a new name when it names a destination or
-/// when its bytes need an escape. A region target removes each glyph, path, image,
-/// shading and annotation that the rectangle overlaps. A page with a removed
-/// area gets a box of [`RedactOptions::fill`], which is an artifact, and the
-/// page thumbnail goes.
+/// name that holds the text gets a new name, except a word of the PDF syntax,
+/// the name of a glyph and the name of an encoding. A region target removes
+/// each glyph, path, image, shading and annotation that the rectangle
+/// overlaps. A page with a removed area gets a box of
+/// [`RedactOptions::fill`], which is an artifact, and the page thumbnail goes.
 ///
 /// Each page gets the resources that it inherits, and the page tree nodes
 /// lose theirs. The resources of a changed page or form keep only the

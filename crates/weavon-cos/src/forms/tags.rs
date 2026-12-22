@@ -110,17 +110,15 @@ impl Tags {
     }
 
     pub(crate) fn write(self, overlay: &mut Overlay<'_, '_>) -> Result<()> {
+        let mut pairs = Vec::with_capacity(2 * self.parents.len());
+        for (key, value) in self.parents {
+            if value != Object::Null {
+                pairs.push(Object::Int(key));
+                pairs.push(value);
+            }
+        }
         let mut numbers = Dict::new();
-        numbers.insert(
-            "Nums",
-            Object::Array(
-                self.parents
-                    .into_iter()
-                    .filter(|(_, value)| *value != Object::Null)
-                    .flat_map(|(key, value)| [Object::Int(key), value])
-                    .collect(),
-            ),
-        );
+        numbers.insert("Nums", Object::Array(pairs));
         let numbers = overlay.add(Node::Object(Object::Dict(numbers)))?;
         update(overlay, self.root, |tree| {
             tree.insert("ParentTree", Object::Ref(numbers));
