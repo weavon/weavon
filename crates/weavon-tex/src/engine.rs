@@ -356,12 +356,12 @@ impl<'h> Engine<'h> {
         let mut detail = ClippedDetail::new();
         if let Some(token) = token {
             let _ = self.write_token(&mut detail, token);
-            self.charge(detail.len())?;
         }
         self.add_diagnostic(problem, detail)
     }
 
-    fn add_diagnostic(&mut self, problem: Problem, detail: ClippedDetail) -> Run<()> {
+    pub(crate) fn add_diagnostic(&mut self, problem: Problem, detail: ClippedDetail) -> Run<()> {
+        self.charge(detail.len())?;
         if self.diagnostics.len() >= self.config.limits.problems {
             return Err(Halt::Limit(Limit::Problems));
         }

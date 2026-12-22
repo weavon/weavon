@@ -1,10 +1,58 @@
 use std::fmt::{self, Write};
 
 use crate::engine::{Cmd, Engine, Meaning, Run};
+use crate::error::{ClippedDetail, Halt, Limit, Problem};
 use crate::primitives::{Expand, IntParam, Primitive};
 use crate::scaled::write_scaled;
 use crate::store::{Glues, Kind, Lists, Scalars, Value, Var};
 use crate::token::{Cat, Macro, Name, Op, Spelling, Token};
+
+/// A text that refuses each write above its size.
+#[derive(Debug)]
+pub(crate) struct LimitedText {
+    text: String,
+    size: usize,
+    limit: Limit,
+}
+
+impl LimitedText {
+    pub(crate) fn into_string(self) -> String {
+        self.text
+    }
+}
+
+impl Write for LimitedText {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        if text.len() > self.size - self.text.len() {
+            return Err(fmt::Error);
+        }
+        self.text.push_str(text);
+        Ok(())
+    }
+}
+
+/// Writes `\newlinechar` as a line end, and a different control character in
+/// the form `^^M`.
+struct Printed<'a, W> {
+    out: &'a mut W,
+    newline: Option<char>,
+}
+
+impl<W: Write> Write for Printed<'_, W> {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        text.chars().try_for_each(|ch| self.write_char(ch))
+    }
+
+    fn write_char(&mut self, ch: char) -> fmt::Result {
+        if Some(ch) == self.newline {
+            self.out.write_char('\n')
+        } else if ch.is_ascii_control() {
+            write!(self.out, "^^{}", char::from(ch as u8 ^ 0x40))
+        } else {
+            self.out.write_char(ch)
+        }
+    }
+}
 
 impl Engine<'_> {
     fn write_command(&self, out: &mut impl Write, name: &str) -> fmt::Result {
@@ -48,71 +96,133 @@ impl Engine<'_> {
         Ok(())
     }
 
-    pub(crate) fn write_tokens(&mut self, out: &mut String, tokens: &[Token]) -> Run<()> {
-        for token in tokens {
-            let start = out.len();
-            let _ = self.write_token(out, *token);
-            self.check_pending(out.len())?;
-            self.charge(out.len() - start)?;
+    /// An empty text of a token list.
+    pub(crate) fn empty_text(&self) -> LimitedText {
+        LimitedText {
+            text: String::new(),
+            size: self.config.limits.pending_tokens.saturating_sub(1),
+            limit: Limit::PendingTokens,
         }
-        Ok(())
     }
 
-    fn write_macro(&mut self, out: &mut String, code: &Macro) -> Run<()> {
-        for (set, word) in [
-            (code.prefixes.protected, "protected"),
-            (code.prefixes.long, "long"),
-            (code.prefixes.outer, "outer"),
-        ] {
-            if set {
-                let _ = self.write_command(out, word);
+    /// An empty text for a message or a file.
+    pub(crate) fn empty_output(&self) -> LimitedText {
+        let text = self.empty_text();
+        let limits = self.config.limits;
+        let size = limits.output_bytes.saturating_sub(self.output_bytes);
+        if size > text.size {
+            return text;
+        }
+        LimitedText {
+            size,
+            limit: Limit::OutputBytes,
+            ..text
+        }
+    }
+
+    /// Pays for each byte that `write` adds to `out`.
+    pub(crate) fn write_paid(
+        &mut self,
+        out: &mut LimitedText,
+        write: impl FnOnce(&Self, &mut LimitedText) -> fmt::Result,
+    ) -> Run<()> {
+        let start = out.text.len();
+        let written = write(self, out);
+        self.charge(out.text.len() - start)?;
+        written.map_err(|_| Halt::Limit(out.limit))
+    }
+
+    pub(crate) fn write_tokens(&mut self, out: &mut LimitedText, tokens: &[Token]) -> Run<()> {
+        tokens.iter().try_for_each(|token| {
+            self.write_paid(out, |engine, out| engine.write_token(out, *token))
+        })
+    }
+
+    pub(crate) fn text_of(&mut self, tokens: &[Token]) -> Run<String> {
+        let mut text = self.empty_text();
+        self.write_tokens(&mut text, tokens)?;
+        Ok(text.into_string())
+    }
+
+    pub(crate) fn output_text(&mut self, tokens: &[Token]) -> Run<String> {
+        let newline = self.char_param(IntParam::NewLineChar);
+        let mut text = self.empty_output();
+        for token in tokens {
+            self.write_paid(&mut text, |engine, out| {
+                engine.write_token(&mut Printed { out, newline }, *token)
+            })?;
+        }
+        Ok(text.into_string())
+    }
+
+    pub(crate) fn report_message(&mut self, tokens: &[Token]) -> Run<()> {
+        let mut detail = ClippedDetail::new();
+        let mut out = Printed {
+            out: &mut detail,
+            newline: self.char_param(IntParam::NewLineChar),
+        };
+        let _ = tokens
+            .iter()
+            .try_for_each(|token| self.write_token(&mut out, *token));
+        self.add_diagnostic(Problem::ErrorMessage, detail)
+    }
+
+    fn write_macro(&mut self, out: &mut LimitedText, code: &Macro) -> Run<()> {
+        self.write_paid(out, |engine, out| {
+            for (set, word) in [
+                (code.prefixes.protected, "protected"),
+                (code.prefixes.long, "long"),
+                (code.prefixes.outer, "outer"),
+            ] {
+                if set {
+                    engine.write_command(out, word)?;
+                }
             }
-        }
-        if code.prefixes != Default::default() {
-            out.push(' ');
-        }
-        out.push_str("macro:");
+            if code.prefixes != Default::default() {
+                out.write_char(' ')?;
+            }
+            out.write_str("macro:")
+        })?;
         let mut parameter = 0;
         let mut sign = '#';
         for (index, word) in code.code.iter().enumerate() {
-            let start = out.len();
-            if index == code.replacement_start {
-                out.push_str("->");
-            }
-            match word.op() {
-                Op::Token(token) => {
-                    let _ = self.write_token(out, token);
+            self.write_paid(out, |engine, out| {
+                if index == code.replacement_start {
+                    out.write_str("->")?;
                 }
-                Op::Argument(number) => {
-                    let _ = write!(out, "{sign}{}", number + 1);
+                match word.op() {
+                    Op::Token(token) => engine.write_token(out, token),
+                    Op::Argument(number) => write!(out, "{sign}{}", number + 1),
+                    Op::Undelimited | Op::Delimited(_) => {
+                        parameter += 1;
+                        write!(out, "{sign}{parameter}")
+                    }
+                    Op::Sign(ch) => {
+                        sign = ch;
+                        Ok(())
+                    }
                 }
-                Op::Undelimited | Op::Delimited(_) => {
-                    parameter += 1;
-                    let _ = write!(out, "{sign}{parameter}");
-                }
-                Op::Sign(ch) => sign = ch,
-            }
-            self.check_pending(out.len())?;
-            self.charge(out.len() - start)?;
+            })?;
         }
         if code.replacement_start == code.code.len() {
-            out.push_str("->");
+            self.write_paid(out, |_, out| out.write_str("->"))?;
         }
         Ok(())
     }
 
-    pub(crate) fn write_meaning(&mut self, out: &mut String, token: Token) -> Run<()> {
-        let cmd = match self.meaning(token) {
-            Meaning::Macro(code) => return self.write_macro(out, &code),
-            Meaning::Cmd(cmd) => cmd,
-        };
+    pub(crate) fn write_meaning(&mut self, out: &mut LimitedText, token: Token) -> Run<()> {
+        match self.meaning(token) {
+            Meaning::Macro(code) => self.write_macro(out, &code),
+            Meaning::Cmd(cmd) => self.write_paid(out, |engine, out| engine.write_cmd(out, cmd)),
+        }
+    }
+
+    fn write_cmd(&self, out: &mut impl Write, cmd: Cmd) -> fmt::Result {
         match cmd {
-            Cmd::Undefined | Cmd::Macro => out.push_str("undefined"),
-            Cmd::Frozen => {
-                let _ = self.write_command(out, "relax");
-            }
+            Cmd::Undefined | Cmd::Macro => out.write_str("undefined"),
+            Cmd::Frozen => self.write_command(out, "relax"),
             Cmd::Char(ch, cat) => {
-                out.push_str(match cat {
+                out.write_str(match cat {
                     Cat::BeginGroup => "begin-group character ",
                     Cat::EndGroup => "end-group character ",
                     Cat::MathShift => "math shift character ",
@@ -123,11 +233,11 @@ impl Engine<'_> {
                     Cat::Space => "blank space ",
                     Cat::Letter => "the letter ",
                     _ => "the character ",
-                });
-                out.push(ch);
+                })?;
+                out.write_char(ch)
             }
             Cmd::Primitive(primitive) => {
-                let _ = self.write_command(out, primitive.name());
+                self.write_command(out, primitive.name())?;
                 // The text of the mark follows the colon, and the engine has
                 // no marks.
                 if let Primitive::Expand(
@@ -138,16 +248,17 @@ impl Engine<'_> {
                     | Expand::SplitBotMark,
                 ) = primitive
                 {
-                    out.push(':');
+                    out.write_char(':')?;
                 }
+                Ok(())
             }
             Cmd::CharDef(ch) => {
-                let _ = self.write_command(out, "char");
-                let _ = write!(out, "\"{:X}", ch as u32);
+                self.write_command(out, "char")?;
+                write!(out, "\"{:X}", ch as u32)
             }
             Cmd::MathCharDef(code) => {
-                let _ = self.write_command(out, "mathchar");
-                let _ = write!(out, "\"{code:X}");
+                self.write_command(out, "mathchar")?;
+                write!(out, "\"{code:X}")
             }
             Cmd::Var(var) => {
                 let (name, index) = match var {
@@ -157,15 +268,14 @@ impl Engine<'_> {
                     Var::Glue(_, index) => ("skip", index),
                     Var::Toks(Lists::Param | Lists::Toks, index) => ("toks", index),
                 };
-                let _ = self.write_command(out, name);
-                let _ = write!(out, "{index}");
+                self.write_command(out, name)?;
+                write!(out, "{index}")
             }
             Cmd::Font(font) => {
-                out.push_str("select font ");
-                self.write_font_name(out, font);
+                out.write_str("select font ")?;
+                self.write_font_name(out, font)
             }
         }
-        Ok(())
     }
 
     pub(crate) fn write_value(&self, out: &mut String, value: &Value) {

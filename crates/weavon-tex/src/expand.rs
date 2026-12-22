@@ -77,10 +77,13 @@ impl Engine<'_> {
                 let next = self.fetch()?;
                 self.scanning = outer;
                 let Some(next) = next else { return Ok(()) };
-                let mut text = String::new();
                 if code == Expand::Meaning {
+                    let mut text = self.empty_text();
                     self.write_meaning(&mut text, next)?;
-                } else if let Some(name) = next.as_name() {
+                    return self.push_string(&text.into_string());
+                }
+                let mut text = String::new();
+                if let Some(name) = next.as_name() {
                     let _ = self.write_name(&mut text, name);
                 } else if let Some((ch, _)) = next.as_char() {
                     text.push(ch);
@@ -111,7 +114,7 @@ impl Engine<'_> {
             Expand::FontName => {
                 let font = self.scan_font()?;
                 let mut text = String::new();
-                self.write_font_name(&mut text, font);
+                let _ = self.write_font_name(&mut text, font);
                 self.push_string(&text)
             }
             Expand::Input => self.run_input(),
@@ -261,7 +264,7 @@ impl Engine<'_> {
             }
             _ => {
                 let list = self.scan_text(false)?;
-                self.write_tokens(&mut text, list.tokens())?;
+                text = self.text_of(list.tokens())?;
             }
         }
         if place == Place::Input {
@@ -274,15 +277,12 @@ impl Engine<'_> {
 
     pub(crate) fn scan_string(&mut self) -> Run<String> {
         let list = self.scan_text(true)?;
-        let mut text = String::new();
-        self.write_tokens(&mut text, list.tokens())?;
-        Ok(text)
+        self.text_of(list.tokens())
     }
 
     fn scan_tokens(&mut self) -> Run<()> {
         let list = self.scan_text(false)?;
-        let mut text = String::new();
-        self.write_tokens(&mut text, list.tokens())?;
+        let text = self.text_of(list.tokens())?;
         self.charge(text.len())?;
         let mut bytes = Vec::with_capacity(text.len());
         let newline = self.char_param(IntParam::NewLineChar);
@@ -307,26 +307,6 @@ impl Engine<'_> {
                 chars.next().filter(|_| chars.next().is_none())
             }
         }
-    }
-
-    /// Writes tokens for a message or a file. `\newlinechar` starts a new
-    /// line, and a different control character has the form `^^M`.
-    pub(crate) fn output_text(&mut self, tokens: &[Token]) -> Run<String> {
-        let mut text = String::new();
-        self.write_tokens(&mut text, tokens)?;
-        let newline = self.char_param(IntParam::NewLineChar);
-        let mut output = String::with_capacity(text.len());
-        for ch in text.chars() {
-            if Some(ch) == newline {
-                output.push('\n');
-            } else if ch.is_ascii_control() {
-                output.push_str("^^");
-                output.push(char::from(ch as u8 ^ 0x40));
-            } else {
-                output.push(ch);
-            }
-        }
-        Ok(output)
     }
 
     /// Reads an operand of `\if` or `\ifcat`. A control sequence that is not a

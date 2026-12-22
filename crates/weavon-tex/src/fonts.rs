@@ -1,3 +1,5 @@
+use std::fmt::{self, Write};
+
 use crate::budget::{Meter, MeteredVec};
 use crate::engine::{Cmd, Engine, Run};
 use crate::error::Problem;
@@ -49,13 +51,15 @@ impl Engine<'_> {
         self.vars.scalar(Scalars::CurrentFont, 0) as u32
     }
 
-    pub(crate) fn write_font_name(&self, out: &mut String, font: u32) {
+    pub(crate) fn write_font_name(&self, out: &mut impl Write, font: u32) -> fmt::Result {
         let font = &self.fonts[font as usize];
-        out.push_str(&font.name);
+        out.write_str(&font.name)?;
         if font.size != ASSUMED_DESIGN_SIZE && font.size != 0 {
-            out.push_str(" at ");
-            write_scaled(out, font.size, "pt");
+            let mut size = " at ".to_owned();
+            write_scaled(&mut size, font.size, "pt");
+            out.write_str(&size)?;
         }
+        Ok(())
     }
 
     pub(crate) fn scan_font(&mut self) -> Run<u32> {

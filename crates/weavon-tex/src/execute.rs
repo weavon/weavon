@@ -1,3 +1,5 @@
+use std::fmt::Write;
+
 use crate::command::{Operand, Texts};
 use crate::engine::{Cmd, Engine, Run, Scanning};
 use crate::error::{Halt, Problem};
@@ -351,10 +353,10 @@ impl Engine<'_> {
             }
             Action::Message | Action::ErrMessage => {
                 let list = self.scan_text(true)?;
-                let text = self.output_text(list.tokens())?;
                 if action == Action::ErrMessage {
-                    return self.report(Problem::ErrorMessage, text);
+                    return self.report_message(list.tokens());
                 }
+                let text = self.output_text(list.tokens())?;
                 self.add_message(text)?;
             }
             Action::UpperCase => self.change_case(CodeTable::Upper)?,
@@ -398,15 +400,18 @@ impl Engine<'_> {
                 let next = self.fetch()?;
                 self.scanning = outer;
                 let Some(next) = next else { return Ok(()) };
-                let mut text = "> ".to_owned();
-                if let Some(name) = next.as_name() {
-                    let _ = self.write_name(&mut text, name);
-                    text.push('=');
-                }
-                self.charge(text.len())?;
+                let mut text = self.empty_output();
+                self.write_paid(&mut text, |engine, out| {
+                    out.write_str("> ")?;
+                    if let Some(name) = next.as_name() {
+                        engine.write_name(out, name)?;
+                        out.write_char('=')?;
+                    }
+                    Ok(())
+                })?;
                 self.write_meaning(&mut text, next)?;
-                text.push('.');
-                self.add_message(text)?;
+                self.write_paid(&mut text, |_, out| out.write_char('.'))?;
+                self.add_message(text.into_string())?;
             }
             Action::ShowThe | Action::ShowTokens => {
                 let base = self.scratch.len();
@@ -417,10 +422,11 @@ impl Engine<'_> {
                 };
                 self.copy_text(code, Place::Text)?;
                 let list = self.take_scratch(base)?;
-                let mut text = "> ".to_owned();
+                let mut text = self.empty_output();
+                self.write_paid(&mut text, |_, out| out.write_str("> "))?;
                 self.write_tokens(&mut text, list.tokens())?;
-                text.push('.');
-                self.add_message(text)?;
+                self.write_paid(&mut text, |_, out| out.write_char('.'))?;
+                self.add_message(text.into_string())?;
             }
             Action::ShowBox => {
                 self.scan_register()?;

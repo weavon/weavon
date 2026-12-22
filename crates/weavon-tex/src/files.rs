@@ -249,13 +249,14 @@ impl Engine<'_> {
         if !balanced {
             self.report(Problem::BadWrite, "")?;
         }
-        let mut text = self.output_text(list.tokens())?;
         if stream == SHELL_STREAM {
             return self.report(Problem::NotAllowed, "write18");
         }
+        let mut text = self.output_text(list.tokens())?;
         let Some(name) = self.write_streams.get(&stream).cloned() else {
             return self.add_message(text);
         };
+        self.charge(1 + name.len() / BYTES_PER_STEP)?;
         text.push('\n');
         self.add_output(text.len())?;
         if let Some(file) = self.written.get_mut(&name) {
