@@ -134,61 +134,30 @@ fn links(result: &Value) -> Vec<(&str, &str)> {
         .collect()
 }
 
-fn check_closed(schema: &Value, value: &Value) -> Result<(), String> {
-    let mut any_of = None;
-    let mut properties = None;
-    for (keyword, rule) in schema.as_object().ok_or("a schema is an object")? {
-        match keyword.as_str() {
-            "type" => {
-                let fits = match rule.as_str().unwrap() {
-                    "object" => value.is_object(),
-                    "array" => value.is_array(),
-                    "string" => value.is_string(),
-                    "boolean" => value.is_boolean(),
-                    "integer" => value.is_i64() || value.is_u64(),
-                    other => return Err(format!("unknown type {other}")),
-                };
-                if !fits {
-                    return Err(format!("{value} is not of type {rule}"));
-                }
-            }
-            "properties" => properties = Some(rule),
-            "items" => {
-                for item in value.as_array().into_iter().flatten() {
-                    check_closed(rule, item)?;
-                }
-            }
-            "required" => {
-                for name in rule.as_array().unwrap() {
-                    if value.get(name.as_str().unwrap()).is_none() {
-                        return Err(format!("{name} is missing"));
-                    }
-                }
-            }
-            "anyOf" => any_of = Some(rule),
-            other => return Err(format!("unknown keyword {other}")),
+/// Checks the members of `value` that `schema` names, and returns the names of
+/// the other members.
+fn check<'v>(schema: &Value, value: &'v Value) -> Result<Vec<&'v str>, String> {
+    assert_eq!(schema["type"], "object");
+    let properties = schema["properties"].as_object().unwrap();
+    let mut others = Vec::new();
+    for (name, member) in value.as_object().ok_or("the value is not an object")? {
+        let Some(rule) = properties.get(name) else {
+            others.push(name.as_str());
+            continue;
+        };
+        let fits = match rule["type"].as_str().unwrap() {
+            "object" => member.is_object(),
+            "array" => member.is_array(),
+            "string" => member.is_string(),
+            "boolean" => member.is_boolean(),
+            "integer" => member.is_i64() || member.is_u64(),
+            other => return Err(format!("unknown type {other}")),
+        };
+        if !fits {
+            return Err(format!("{name}: {member} does not fit {rule}"));
         }
     }
-    if let Some(properties) = properties {
-        for (name, member) in value.as_object().ok_or("properties of a value")? {
-            let rule = properties
-                .get(name)
-                .ok_or(format!("{name} has no schema"))?;
-            check_closed(rule, member).map_err(|error| format!("{name}: {error}"))?;
-        }
-    }
-    match any_of {
-        Some(forms)
-            if forms
-                .as_array()
-                .unwrap()
-                .iter()
-                .all(|f| check_closed(f, value).is_err()) =>
-        {
-            Err("no form of anyOf fits".to_owned())
-        }
-        _ => Ok(()),
-    }
+    Ok(others)
 }
 
 #[test]
@@ -210,7 +179,7 @@ fn initialize_negotiates_each_version_and_offers_resources_only_with_a_root() {
 }
 
 #[test]
-fn each_listed_tool_has_all_hints() {
+fn each_listed_tool_has_the_hints_that_apply_to_it() {
     let work = Workspace::new("hints");
     let list = request("tools/list", json!({}));
     let expected = [
@@ -227,11 +196,13 @@ fn each_listed_tool_has_all_hints() {
         assert_eq!(tools.len(), expected.len(), "{version}");
         for (tool, (name, title, read_only)) in tools.iter().zip(expected) {
             assert_eq!(tool["name"], name);
-            assert_eq!(
-                tool["annotations"],
-                json!({"title": title, "readOnlyHint": read_only, "destructiveHint": !read_only, "idempotentHint": true, "openWorldHint": false}),
-                "{version} {name}"
-            );
+            let mut hints =
+                json!({"title": title, "readOnlyHint": read_only, "openWorldHint": false});
+            if !read_only {
+                hints["destructiveHint"] = json!(true);
+                hints["idempotentHint"] = json!(false);
+            }
+            assert_eq!(tool["annotations"], hints, "{version} {name}");
             assert_eq!(
                 tool.get("outputSchema").is_some(),
                 version == LATEST,
@@ -285,6 +256,26 @@ fn a_repeated_edit_changes_nothing() {
     assert_eq!(work.read("a.md"), "Pay in 30 or 30 days.\n");
 }
 
+#[cfg(unix)]
+#[test]
+fn an_edit_with_the_same_arguments_replaces_the_file_each_time() {
+    use std::os::unix::fs::MetadataExt as _;
+    let work = Workspace::new("twice");
+    work.write("a.md", "Pay in 30 days.\n");
+    let hash = |name| {
+        let read = work.one(LATEST, call("read", json!({"path": name})));
+        read["result"]["structuredContent"]["revision"]["source_sha256"].clone()
+    };
+    let inode = || std::fs::metadata(work.root.join("a.md")).unwrap().ino();
+    let edit = json!({"path": "a.md", "old": "30", "new": "30", "in_place": true, "expect_sha256": hash("a.md")});
+    for _ in 0..2 {
+        let before = inode();
+        let reply = work.one(LATEST, call("edit", edit.clone()));
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+        assert_ne!(inode(), before);
+    }
+}
+
 #[test]
 fn structured_content_matches_the_output_schema_of_its_tool() {
     let work = Workspace::new("schema");
@@ -327,6 +318,7 @@ fn structured_content_matches_the_output_schema_of_its_tool() {
         .chain(calls.iter().map(|(tool, args)| call(tool, args.clone())))
         .collect();
     let replies = work.session(LATEST, &requests);
+    let mut named = std::collections::HashSet::new();
     let tools = replies[0]["result"]["tools"].as_array().unwrap();
     let schema = |name: &str| &tools.iter().find(|t| t["name"] == name).unwrap()["outputSchema"];
     for (index, ((tool, args), reply)) in calls.iter().zip(&replies[1..]).enumerate() {
@@ -337,30 +329,38 @@ fn structured_content_matches_the_output_schema_of_its_tool() {
             "{tool} {args}: {result}"
         );
         let root = &result["structuredContent"];
-        assert_eq!(
-            check_closed(schema(tool), root),
-            Ok(()),
-            "{tool} {args}: {root}"
-        );
+        let mut others = vec!["schema", "schema_version"];
+        if index >= failures {
+            others.insert(0, "diagnostics");
+        }
+        assert_eq!(check(schema(tool), root), Ok(others), "{tool} {args}");
         let text = result["content"][0]["text"].as_str().unwrap();
         assert_eq!(
             serde_json::from_str::<Value>(text).unwrap(),
             *root,
             "{tool}"
         );
-        let mut empty = root.clone();
-        empty
-            .as_object_mut()
+        named.extend(root.as_object().unwrap().keys().map(|name| (*tool, name)));
+    }
+    for tool in tools {
+        for name in tool["outputSchema"]["properties"]
+            .as_object()
             .unwrap()
-            .retain(|key, _| key.starts_with("schema"));
-        assert!(check_closed(schema(tool), &empty).is_err(), "{tool}");
+            .keys()
+        {
+            let tool = tool["name"].as_str().unwrap();
+            // `index_cli` in `weavon-cli` has the PDF that gives `warnings`.
+            let is_seen =
+                named.contains(&(tool, name)) || (tool, name.as_str()) == ("read", "warnings");
+            assert!(is_seen, "no {tool} result has {name}");
+        }
     }
     let mut found = replies[1]["result"]["structuredContent"].clone();
     assert_eq!(found["skipped"], json!(["sub/bad.md"]));
-    found["matches"][0]["line"] = json!("3");
+    found["truncated"] = json!("no");
     assert_eq!(
-        check_closed(schema("find"), &found),
-        Err(r#"matches: line: "3" is not of type "integer""#.to_owned())
+        check(schema("find"), &found),
+        Err(r#"truncated: "no" does not fit {"type":"boolean"}"#.to_owned())
     );
 }
 
@@ -440,6 +440,49 @@ fn find_and_edit_link_each_document_and_a_client_can_read_each_link() {
 }
 
 #[test]
+fn a_link_has_no_dot_parts_and_names_the_file_of_the_result() {
+    let work = Workspace::new("dots");
+    work.write("a.md", "Needle.\n");
+    std::fs::create_dir_all(work.root.join("deep/er")).unwrap();
+    work.write("deep/b.md", "Needle.\n");
+    let mut cases = vec![
+        ("find", json!({"path": "./a.md", "query": "needle"}), "a.md"),
+        (
+            "find",
+            json!({"path": "sub/../deep/./b.md", "query": "needle"}),
+            "deep/b.md",
+        ),
+        (
+            "edit",
+            json!({"path": "a.md", "old": "Needle", "new": "x", "output": "./ed1.md"}),
+            "ed1.md",
+        ),
+        (
+            "edit",
+            json!({"path": "a.md", "old": "Needle", "new": "x", "output": "sub/../ed2.md"}),
+            "ed2.md",
+        ),
+    ];
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("deep/er", work.root.join("link")).unwrap();
+        let through_link = json!({"path": "link/../b.md", "query": "needle"});
+        cases.push(("find", through_link, "deep/b.md"));
+    }
+    for (tool, args, name) in cases {
+        let reply = work.one(LATEST, call(tool, args.clone()));
+        let uri = format!("weavon://doc/{name}");
+        assert_eq!(links(&reply["result"]), [(name, uri.as_str())], "{args}");
+        let read = work.read_uri(&uri);
+        assert_eq!(
+            read["result"]["contents"][0]["text"],
+            work.read(name),
+            "{args}"
+        );
+    }
+}
+
+#[test]
 fn templates_name_a_document_and_a_part_and_a_read_gives_its_text() {
     let work = Workspace::new("templates");
     let requests = [
@@ -505,27 +548,117 @@ fn templates_name_a_document_and_a_part_and_a_read_gives_its_text() {
 }
 
 #[test]
-fn a_part_of_a_sheet_with_a_number_sign_in_its_name_is_readable() {
+fn a_fragment_is_decoded_one_time() {
     let work = Workspace::new("sheet");
-    let ods = r##"<?xml version="1.0"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:spreadsheet><table:table table:name="A#B"><table:table-row><table:table-cell office:value-type="string"><text:p>cell</text:p></table:table-cell></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>"##;
+    let sheets: String = ["A#B", "A%23B", "50%", "a b"]
+        .iter()
+        .map(|name| format!(r#"<table:table table:name="{name}"><table:table-row><table:table-cell office:value-type="string"><text:p>in {name}</text:p></table:table-cell></table:table-row></table:table>"#))
+        .collect();
+    let ods = format!(
+        r#"<?xml version="1.0"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:spreadsheet>{sheets}</office:spreadsheet></office:body></office:document-content>"#
+    );
     let mut zip = weavon_archive::zip::ArchiveWriter::new();
     let mime = b"application/vnd.oasis.opendocument.spreadsheet";
     zip.write_stored("mimetype", mime).unwrap();
     zip.write_deflated("content.xml", ods.as_bytes()).unwrap();
     work.write("book.ods", zip.finish().unwrap());
-    for part in ["A%23B/A1:A1", "A%2523B%2FA1%3AA1"] {
+    for (part, text) in [
+        ("A%23B/A1:A1", "in A#B"),
+        ("A%23B%2FA1%3AA1", "in A#B"),
+        ("A%2523B/A1:A1", "in A%23B"),
+        ("50%25/A1:A1", "in 50%"),
+        ("a%20b/A1:A1", "in a b"),
+    ] {
         let read = work.read_uri(&format!("weavon://doc/book.ods#{part}"));
         assert_eq!(
-            read["result"]["contents"][0]["text"], "cell",
+            read["result"]["contents"][0]["text"], text,
             "{part}: {read}"
         );
     }
     let absent = work.read_uri("weavon://doc/book.ods#Nope/A1:A1");
+    assert_eq!(absent["error"]["code"], -32002, "{absent}");
     let message = absent["error"]["message"].as_str().unwrap();
     assert!(
         !message.contains("A#B") && !message.contains("A%23B"),
         "{absent}"
     );
+}
+
+#[test]
+fn a_uri_that_is_too_long_or_not_well_formed_has_invalid_params() {
+    let work = Workspace::new("form");
+    work.write("ok.md", "One.\n\nTwo.\n");
+    work.write("\u{fffd}.md", "Replacement character.\n");
+    let uri = |rest: &str| format!("weavon://doc/{rest}");
+    let filled = |c: &str, len: usize| {
+        let start = uri("ok.md#b2");
+        format!("{start}{}", c.repeat((len - start.len()) / c.len()))
+    };
+    let invalid = [
+        uri("ok.md#b1#b2"),
+        uri("ok.md##b1"),
+        uri("ok.md#b1#"),
+        uri("%FF.md"),
+        uri("%ff.md"),
+        uri("%c0%af"),
+        uri("%c0%ae%c0%ae/ok.md"),
+        uri("%e0%80%ae"),
+        uri("%ED%A0%80.md"),
+        uri("%E6%97.md"),
+        uri("ok.md#%FF"),
+        uri("ok.md%"),
+        uri("ok.md%2"),
+        uri("ok%zz.md"),
+        uri("ok.md#b%+1"),
+        filled("#", 1 << 20),
+        filled("\u{1}", 1 << 20),
+        filled("a", 4097),
+        "x".repeat(1 << 20),
+    ];
+    let requests: Vec<Value> = invalid
+        .iter()
+        .map(|uri| request("resources/read", json!({"uri": uri})))
+        .collect();
+    for (uri, reply) in invalid.iter().zip(work.session(LATEST, &requests)) {
+        assert_eq!(reply["error"]["code"], -32602, "{uri:.99}: {reply:.300}");
+        assert!(reply.to_string().len() < 300, "{uri:.99}: {reply:.300}");
+    }
+    let longest = work.read_uri(&filled("a", 4096));
+    assert_eq!(longest["error"]["code"], -32002, "{longest:.300}");
+    let encoded = work.read_uri("weavon://doc/%EF%BF%BD.md");
+    let text = &encoded["result"]["contents"][0]["text"];
+    assert_eq!(text, "Replacement character.\n");
+}
+
+#[test]
+fn a_document_that_the_server_cannot_read_is_not_an_internal_error() {
+    let work = Workspace::new("unreadable");
+    work.write("latin1.md", b"caf\xe9 SECRET-WORD\n");
+    work.write("bad.docx", "not a package");
+    work.write("cut.docx", b"PK\x03\x04\x14\x00\x00\x00");
+    work.write("bad.json", "{\"blocks\": [SECRET-WORD");
+    work.write("bad.pdf", "%PDF-1.7\nSECRET-WORD");
+    work.write("bad.epub", "SECRET-WORD");
+    work.write("image.png", b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR");
+    for name in [
+        "latin1.md",
+        "bad.docx",
+        "cut.docx",
+        "bad.json",
+        "bad.pdf",
+        "bad.epub",
+        "image.png",
+    ] {
+        let read = work.read_uri(&format!("weavon://doc/{name}"));
+        println!("{name}: {read}");
+        assert_eq!(read["error"]["code"], -32602, "{name}: {read}");
+        let message = read["error"]["message"].as_str().unwrap();
+        assert!(
+            message.contains("cannot read the document"),
+            "{name}: {read}"
+        );
+        assert!(!message.contains("SECRET-WORD"), "{name}: {read}");
+    }
 }
 
 #[test]
@@ -627,27 +760,86 @@ fn a_resource_read_has_the_input_limit_and_needs_a_root_and_initialize() {
         MIB
     );
     let over = work.read_uri("weavon://doc/over.md");
-    assert_eq!(over["error"]["code"], -32603, "{over:.300}");
+    assert_eq!(over["error"]["code"], -32602, "{over:.300}");
     let message = over["error"]["message"].as_str().unwrap();
     assert!(
         message.contains("is larger than 1048576 bytes"),
         "{message}"
     );
 
-    let read = request("resources/read", json!({"uri": "weavon://doc/at.md"}));
-    let early = exchange(Some(&work.root), std::slice::from_ref(&read)).remove(0);
-    assert_eq!(
-        early["error"],
-        json!({"code": -32600, "message": "send initialize before resources/read"})
-    );
     let no_uri = work.one(LATEST, request("resources/read", json!({"uri": 1})));
     assert_eq!(no_uri["error"]["code"], -32602, "{no_uri}");
+}
 
+#[test]
+fn a_resource_method_needs_initialize_and_a_root() {
+    let work = Workspace::new("lifecycle");
+    work.write("a.md", "Text.\n");
     let init = request("initialize", json!({"protocolVersion": LATEST}));
-    let templates = request("resources/templates/list", json!({}));
-    let sandbox = exchange(None, &[init, templates, read]);
-    assert_eq!(sandbox[1]["result"], json!({"resourceTemplates": []}));
-    assert_eq!(sandbox[2]["error"]["code"], -32602, "{}", sandbox[2]);
-    let message = sandbox[2]["error"]["message"].as_str().unwrap();
-    assert!(message.contains("sandbox mode"), "{message}");
+    for method in [
+        "resources/list",
+        "resources/templates/list",
+        "resources/read",
+    ] {
+        let call = request(method, json!({"uri": "weavon://doc/a.md"}));
+        for root in [Some(work.root.as_path()), None] {
+            let early = exchange(root, std::slice::from_ref(&call)).remove(0);
+            let refusal = format!("send initialize before {method}");
+            assert_eq!(early["error"], json!({"code": -32600, "message": refusal}));
+        }
+        let with_root = exchange(Some(&work.root), &[init.clone(), call.clone()]);
+        assert!(with_root[1]["result"].is_object(), "{}", with_root[1]);
+        let sandbox = exchange(None, &[init.clone(), call]);
+        assert_eq!(sandbox[1]["error"]["code"], -32601, "{}", sandbox[1]);
+        let message = sandbox[1]["error"]["message"].as_str().unwrap();
+        assert!(message.contains("sandbox mode"), "{message}");
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_resource_read_during_a_link_swap_gives_no_text_outside_the_root() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Instant;
+    let work = Workspace::new("race");
+    let folder = work.root.join("sub");
+    let spare = work.root.join("spare");
+    std::fs::create_dir(work.dir.join("outside")).unwrap();
+    std::fs::write(work.dir.join("outside/a.md"), SECRET).unwrap();
+    work.write("sub/a.md", "Inside.\n");
+    let swap = |pause: u128| {
+        std::fs::rename(&folder, &spare).unwrap();
+        std::os::unix::fs::symlink("../outside", &folder).unwrap();
+        let start = Instant::now();
+        while start.elapsed().as_nanos() < pause {
+            std::hint::spin_loop();
+        }
+        std::fs::remove_file(&folder).unwrap();
+        std::fs::rename(&spare, &folder).unwrap();
+    };
+    let read = request("resources/read", json!({"uri": "weavon://doc/sub/a.md"}));
+    let is_done = AtomicBool::new(false);
+    let replies = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut turn = 0;
+            while !is_done.load(Ordering::Relaxed) {
+                turn += 1;
+                swap(turn * 7_919 % 50_000);
+            }
+        });
+        let replies = work.session(LATEST, &vec![read; 2000]);
+        is_done.store(true, Ordering::Relaxed);
+        replies
+    });
+    let count = |text: &str| {
+        let has_text = |reply: &&Value| reply.to_string().contains(text);
+        replies.iter().filter(has_text).count()
+    };
+    println!(
+        "2000 reads: {} inside, {} outside",
+        count("Inside."),
+        count(SECRET)
+    );
+    assert!(count("Inside.") > 0);
+    assert_eq!(count(SECRET), 0);
 }

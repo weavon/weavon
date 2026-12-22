@@ -835,7 +835,7 @@ mod tests {
     use weavon::document_tools::upper_token_estimate;
 
     use super::*;
-    use crate::mcp::{MIB, McpConfig, PROTOCOL_VERSION, call, session, temp_root, tool_call};
+    use crate::mcp::{MIB, McpConfig, call, session, temp_root, tool_call};
 
     const LISTED: [&str; 6] = ["find", "inspect", "read", "edit", "check", "convert"];
 
@@ -1339,42 +1339,23 @@ mod tests {
         }
     }
 
-    const MAX_NAME_DESCRIPTION_INPUT_TOKENS: usize = 1000;
-    const MAX_TOOLS_LIST_TOKENS: usize = 3300;
-
     #[test]
     fn mcp_tool_tokens() {
-        let for_model = |tool: &Value| {
-            let mut tool = tool.clone();
-            let members = tool.as_object_mut().unwrap();
-            members.remove("outputSchema");
-            members.remove("annotations");
-            upper_token_estimate(&tool.to_string())
-        };
-        let result = list(ProtocolVersion::LATEST);
-        let tools: Value = serde_json::from_str(&result).unwrap();
-        println!("tools/list at protocol version {PROTOCOL_VERSION}");
-        println!(
-            "{:<20} {:>6} {:>7} {:>7}",
-            "tool", "bytes", "tokens", "model"
-        );
-        let mut model = 0;
-        for tool in tools["tools"].as_array().unwrap() {
-            let json = tool.to_string();
-            let (tokens, part) = (upper_token_estimate(&json), for_model(tool));
-            model += part;
-            let name = tool["name"].as_str().unwrap();
-            println!("{name:<20} {:>6} {tokens:>7} {part:>7}", json.len());
+        for (version, limit) in [
+            (ProtocolVersion::V2025_03_26, 1200),
+            (ProtocolVersion::V2025_06_18, 1800),
+            (ProtocolVersion::V2024_11_05, 1000),
+        ] {
+            let result = list(version);
+            println!("tools/list at protocol version {}", version.as_str());
+            for tool in TOOLS {
+                let json = tool.json(version);
+                let tokens = upper_token_estimate(&json);
+                println!("{:<20} {:>6} {tokens:>7}", tool.tool.name, json.len());
+            }
+            let tokens = upper_token_estimate(&result);
+            println!("{:<20} {:>6} {tokens:>7}", "all", result.len());
+            assert!(tokens <= limit, "{version:?}: {tokens} tokens");
         }
-        let tokens = upper_token_estimate(&result);
-        println!("{:<20} {:>6} {tokens:>7} {model:>7}", "all", result.len());
-        assert!(
-            model <= MAX_NAME_DESCRIPTION_INPUT_TOKENS,
-            "{model} tokens for a model"
-        );
-        assert!(
-            tokens <= MAX_TOOLS_LIST_TOKENS,
-            "tools/list has {tokens} tokens"
-        );
     }
 }
