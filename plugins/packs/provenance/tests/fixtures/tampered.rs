@@ -4,7 +4,7 @@ use provenance::bagit::{BagBuilder, Payload};
 use provenance::c2pa::cbor::Value;
 use provenance::digest::Algorithm;
 
-use super::archive::{FILE, PAX, pax, tar, tar_entry, zip};
+use super::archive::{FILE, FOLDER, PAX, gzip, pax, tar, tar_entry, with_unix_mode, zip};
 use super::credential::{Draft, actions, data_hash, embedded, range, store};
 use super::{LABEL, LATER_LABEL, covered, jpeg, pdf, png, signer, with_store};
 
@@ -20,6 +20,8 @@ pub(crate) struct Tampered {
 
 pub(crate) fn cases() -> Vec<Tampered> {
     let mut cases = bags();
+    cases.extend(bag_paths());
+    cases.extend(bag_archives());
     cases.extend(credentials());
     cases.extend(removals());
     cases
@@ -149,6 +151,105 @@ fn bags() -> Vec<Tampered> {
             name: "a wrong payload size and a list of files that are in the bag",
             file: zip(&borrowed(&wrong_size)),
             finding: "Error | Payload-Oxum | The value is 9.9, and the payload has 4.1.",
+        },
+    ]
+}
+
+/// Bags with a path that two programs can read as two different files.
+fn bag_paths() -> Vec<Tampered> {
+    let with = |kind, path| bag_tar(&[tar_entry(kind, path, 4, b"more")]);
+    let mut wrong_size = bag_files();
+    wrong_size.retain(|(path, _)| path != "bag/bag-info.txt");
+    wrong_size.push(("bag/./bag-info.txt".into(), b"Payload-Oxum: 9.9\n".to_vec()));
+    vec![
+        Tampered {
+            name: "a payload file with a dot in its path, in a ZIP archive",
+            file: bag_zip("bag/./data/b.txt"),
+            finding: "Error | ./data/b.txt | A part of the path is empty or is a dot.",
+        },
+        Tampered {
+            name: "a payload file with a dot in its path, in a tar archive",
+            file: with(FILE, "bag/./data/b.txt"),
+            finding: "Error | ./data/b.txt | A part of the path is empty or is a dot.",
+        },
+        Tampered {
+            name: "a payload file with two dots at the start of its path",
+            file: with(FILE, "././bag/data/b.txt"),
+            finding: "Error | ./bag/data/b.txt | A part of the path is empty or is a dot.",
+        },
+        Tampered {
+            name: "a file with two slashes in its path",
+            file: with(FILE, "bag/notes//b.txt"),
+            finding: "Error | notes//b.txt | A part of the path is empty or is a dot.",
+        },
+        Tampered {
+            name: "a file with a slash at the end of its path",
+            file: with(FILE, "bag/notes/"),
+            finding: "Error | notes/ | A part of the path is empty or is a dot.",
+        },
+        Tampered {
+            name: "a folder with a dot in its path",
+            file: bag_tar(&[tar_entry(FOLDER, "bag/./data/b/", 0, b"")]),
+            finding: "Error | ./data/b/ | A part of the path is empty or is a dot.",
+        },
+        Tampered {
+            name: "a payload size in a file with a dot in its path",
+            file: tar(&borrowed(&wrong_size), &[]),
+            finding: "Error | ./bag-info.txt | A part of the path is empty or is a dot.",
+        },
+    ]
+}
+
+/// Bags with an entry that only some programs write to the disk.
+fn bag_archives() -> Vec<Tampered> {
+    let with_mode = |path, mode| with_unix_mode(bag_zip(path), path, mode);
+    let hidden = || tar_entry(FILE, "bag/data/b.txt", 4, b"more");
+    let all = bag_tar(&[hidden()]);
+    let first_member = bag_tar(&[]).len() - 1_024;
+    let sparse = [
+        pax(PAX, "GNU.sparse.name=bag/data/b.txt"),
+        tar_entry(FILE, "bag/b.txt", 4, b"more"),
+    ];
+    vec![
+        Tampered {
+            name: "a symbolic link in a ZIP archive",
+            file: with_mode("bag/b.txt", 0o120_777),
+            finding: "Error | b.txt | A bag cannot have a link.",
+        },
+        Tampered {
+            name: "a symbolic link that is not in the folder of the bag, in a ZIP archive",
+            file: with_mode("b.txt", 0o120_777),
+            finding: "Error | b.txt | A bag cannot have a link.",
+        },
+        Tampered {
+            name: "a pipe in a ZIP archive",
+            file: with_mode("bag/b.txt", 0o010_644),
+            finding: "Error | b.txt | The entry is not a file or a folder.",
+        },
+        Tampered {
+            name: "a device in a ZIP archive",
+            file: with_mode("bag/b.txt", 0o060_644),
+            finding: "Error | b.txt | The entry is not a file or a folder.",
+        },
+        Tampered {
+            name: "a folder with data in a ZIP archive",
+            file: bag_zip("bag/data/b/"),
+            finding: "Error | data/b/ | The entry is not a file or a folder.",
+        },
+        Tampered {
+            name: "a folder with data in a tar archive",
+            file: bag_tar(&[tar_entry(FOLDER, "bag/data/b/", 1_024, &hidden())]),
+            finding: "Error | data/b/ | The entry is not a file or a folder.",
+        },
+        Tampered {
+            name: "a file with a different name for GNU tar",
+            file: bag_tar(&sparse),
+            finding: "Error | b.txt | The entry is not a file or a folder.",
+        },
+        Tampered {
+            name: "a payload file in the second part of a compressed archive",
+            file: [gzip(&all[..first_member]), gzip(&all[first_member..])].concat(),
+            finding: "Error | data/b.txt | The SHA-256 manifest does not name the file.",
         },
     ]
 }

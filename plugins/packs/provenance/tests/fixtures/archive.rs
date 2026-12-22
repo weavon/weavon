@@ -8,6 +8,20 @@ pub(crate) fn zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
     archive.finish().expect("the archive ends")
 }
 
+/// Gives the entry `name` of a ZIP archive a Unix file type and permissions.
+pub(crate) fn with_unix_mode(mut zip: Vec<u8>, name: &str, mode: u16) -> Vec<u8> {
+    const HEADER: usize = 46;
+    const UNIX: u8 = 3;
+    let name = name.as_bytes();
+    let is_header =
+        |at: &usize| zip[*at..].starts_with(b"PK\x01\x02") && zip[at + HEADER..].starts_with(name);
+    let at = (0..zip.len() - HEADER).find(is_header);
+    let at = at.expect("the archive has the entry");
+    zip[at + 5] = UNIX;
+    zip[at + 40..at + 42].copy_from_slice(&mode.to_le_bytes());
+    zip
+}
+
 /// Moves each size and offset of the central directory and of its end record to
 /// the ZIP64 fields (APPNOTE 4.3.14, 4.3.15, and 4.5.3). `zip` has no archive
 /// comment.
@@ -59,6 +73,7 @@ pub(crate) fn zip64(zip: &[u8]) -> Vec<u8> {
 }
 
 pub(crate) const FILE: u8 = b'0';
+pub(crate) const FOLDER: u8 = b'5';
 pub(crate) const PAX: u8 = b'x';
 pub(crate) const GLOBAL_PAX: u8 = b'g';
 

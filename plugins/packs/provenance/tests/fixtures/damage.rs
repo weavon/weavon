@@ -145,6 +145,30 @@ fn bag_cases() -> Vec<Case> {
             bag_tar(&[pax(GLOBAL_PAX, "path=data/b"), long_file[1].clone()]),
             MALFORMED,
         ),
+        (
+            "a tar archive with two paths for one file",
+            bag_tar(&[
+                pax(PAX, "path=bag/data/b.txt"),
+                tar_entry(b'L', "", 9, b"bag/b.txt"),
+                long_file[1].clone(),
+            ]),
+            MALFORMED,
+        ),
+        (
+            "a tar archive that continues after an empty block",
+            bag_tar(&[vec![0; 512], long_file[1].clone()]),
+            MALFORMED,
+        ),
+        (
+            "a compressed archive with other data at its end",
+            [BAG_TAR, b"more"].concat(),
+            MALFORMED,
+        ),
+        (
+            "a compressed archive with too many parts",
+            [BAG_TAR.to_vec(), gzip(b"").repeat(1_000)].concat(),
+            LIMIT,
+        ),
     ]
 }
 

@@ -1,7 +1,8 @@
 use weavon_archive::zip::ArchiveWriter;
 use weavon_plugin_sdk::{Failure, Input, Output, run_on_bytes};
 
-use super::fixtures::archive::{tar, tar_entry, zip64};
+use super::fixtures::archive::{FOLDER, gzip, tar, tar_entry, with_unix_mode, zip, zip64};
+use super::fixtures::tampered::{bag_files, borrowed};
 use super::fixtures::{BAG, BAG_TAR};
 use super::{convert, fact, findings};
 use crate::bagit::{BagBuilder, Check, Payload, Report, Summary, verify};
@@ -91,6 +92,39 @@ td: `data/report.txt` | 480 | SHA-512 matches, SHA-256 matches
     assert_eq!(fact(&outline, "Payload"), Some("2 files, 488 bytes"));
     assert_eq!(convert(BAG_TAR), outline);
     assert_eq!(convert(&zip64(BAG)), outline);
+}
+
+#[test]
+fn bag_with_the_folders_and_the_modes_of_an_archive_program_is_valid() {
+    let files = bag_files();
+    let folder = |path: &str| tar_entry(FOLDER, path, 0, b"");
+    let start = |root: &str| {
+        let mut files = files.clone();
+        for (path, _) in &mut files {
+            *path = path.replacen("bag/", "./", 1);
+        }
+        [folder(root), folder("./data/"), tar(&borrowed(&files), &[])].concat()
+    };
+    let whole = tar(&borrowed(&files), &[folder("bag/data/")]);
+    let (first, second) = whole.split_at(1_024);
+    let mut with_folder = borrowed(&files);
+    with_folder.push(("bag/data/", b""));
+    let mut modes = zip(&with_folder);
+    for (path, mode) in [("bag/bagit.txt", 0o100_644), ("bag/data/", 0o040_755)] {
+        modes = with_unix_mode(modes, path, mode);
+    }
+    let archives = [
+        ("the folder ./", start("./")),
+        ("the folder .", start(".")),
+        ("Unix modes", modes),
+        ("two members", [gzip(first), gzip(second)].concat()),
+        ("a zero at the end", [gzip(&whole), vec![0; 512]].concat()),
+    ];
+    for (name, archive) in archives {
+        let outline = convert(&archive);
+        assert!(outline.contains("The bag is valid."), "{name}: {outline}");
+        assert_eq!(findings(&outline), "", "{name}");
+    }
 }
 
 #[test]
