@@ -3,6 +3,7 @@ pub(crate) mod docbook;
 mod fb2;
 mod inlines;
 mod metadata;
+mod trace;
 
 use blocks::code_block;
 use inlines::{is_inline_element, is_math, jats_nested_block};
@@ -60,7 +61,12 @@ fn read_xml_inner(
         }
         input.push_str(&source.text);
     }
-    let input = input.strip_prefix('\u{feff}').unwrap_or(&input);
+    let recorder = context.span_recorder();
+    if recorder.is_some() {
+        input = sources.concat().into_string();
+    }
+    let source = input;
+    let input = source.strip_prefix('\u{feff}').unwrap_or(&source);
     let budget = XmlBudget::for_document(context);
     let mut raw_table_widths: Vec<(usize, f64)> = Vec::new();
     let parsed = if dialect == Dialect::Fb2 {
@@ -95,8 +101,10 @@ fn read_xml_inner(
         None if dialect == Dialect::Fb2 => fb2_xml_error(error.into(), input),
         None => xml_error(error.into()),
     })?;
+    let trace = recorder.and_then(|recorder| trace::Trace::new(recorder, &source, &nodes));
     let mut state = Read {
         dialect,
+        trace,
         ids: Vec::new(),
         active: Vec::new(),
         quote_depth: 0,
@@ -121,14 +129,15 @@ fn read_xml_inner(
     if dialect == Dialect::Fb2 {
         state.media(&nodes)?;
     }
-    Ok(Pandoc {
-        blocks,
-        meta: state.meta,
-    })
+    let meta = state.meta;
+    let recorder = state.trace.take().map(|trace| trace.recorder);
+    state.context.store_spans(recorder, &blocks);
+    Ok(Pandoc { blocks, meta })
 }
 
 pub(crate) struct Read<'a, 'c> {
     pub(crate) dialect: Dialect,
+    trace: Option<trace::Trace>,
     ids: Vec<(&'a str, &'a Element)>,
     active: Vec<&'a str>,
     quote_depth: usize,
@@ -401,11 +410,14 @@ pub(crate) fn plain_caption(title: Vec<Inline>) -> Vec<Block> {
     blocks
 }
 
-fn flush_plain(inlines: &mut Vec<Inline>, blocks: &mut Vec<Block>) {
+/// Moves the inlines to a block. Returns `true` when there is a block.
+fn flush_plain(inlines: &mut Vec<Inline>, blocks: &mut Vec<Block>) -> bool {
     trim(inlines);
-    if !inlines.is_empty() {
+    let content = !inlines.is_empty();
+    if content {
         blocks.push(Block::Plain(std::mem::take(inlines)));
     }
+    content
 }
 
 fn descendant<'a>(el: &'a Element, tag: &str) -> Option<&'a Element> {

@@ -1,5 +1,6 @@
 use super::*;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_ast::source::{NodeKind, SourceSpan};
 
 impl<'a> Read<'a, '_> {
     pub(crate) fn inlines(&mut self, nodes: &'a [Node], depth: usize) -> Result<Vec<Inline>> {
@@ -20,6 +21,9 @@ impl<'a> Read<'a, '_> {
             wrap: Option<fn(Vec<Inline>) -> Inline>,
             out: Vec<Inline>,
             depth: usize,
+            element: Option<&'a Element>,
+            /// The mark at the end of `out`, which the next mark can join.
+            last: Option<(NodeKind, SourceSpan)>,
         }
         let in_link = std::mem::take(&mut self.in_link);
         let mut stack = vec![Frame {
@@ -27,6 +31,8 @@ impl<'a> Read<'a, '_> {
             wrap: None,
             out: Vec::new(),
             depth,
+            element: None,
+            last: None,
         }];
         loop {
             let in_link = in_link && stack.len() == 1;
@@ -50,8 +56,12 @@ impl<'a> Read<'a, '_> {
                                     wrap: Some(wrap),
                                     out: Vec::new(),
                                     depth,
+                                    element: Some(el),
+                                    last: None,
                                 });
                             } else {
+                                let last = frame.last.take();
+                                self.mark_nested(last);
                                 self.inline(el, depth, &mut frame.out)?;
                             }
                         }
@@ -61,11 +71,26 @@ impl<'a> Read<'a, '_> {
                     let Some(finished) = stack.pop() else {
                         break;
                     };
+                    self.mark_nested(finished.last);
                     let Some(parent) = stack.last_mut() else {
                         return Ok(finished.out);
                     };
-                    if let Some(wrap) = finished.wrap {
-                        append(&mut parent.out, [wrap(finished.out)]);
+                    if let (Some(wrap), Some(el)) = (finished.wrap, finished.element) {
+                        let before = parent.out.len();
+                        let mark = wrap(finished.out);
+                        let kind = NodeKind::of_inline(&mark);
+                        append(&mut parent.out, [mark]);
+                        let span = self.trace.as_ref().and_then(|trace| trace.element(el));
+                        if let Some(span) = span {
+                            let joined = parent.out.len() == before;
+                            let last = parent.last.replace((kind, span));
+                            match &mut parent.last {
+                                Some((_, mark)) if joined => {
+                                    *mark = last.map_or(span, |(_, last)| last.cover(span));
+                                }
+                                _ => self.mark_nested(last),
+                            }
+                        }
                     }
                 }
             }
@@ -120,7 +145,11 @@ impl<'a> Read<'a, '_> {
             }
             "equation" | "informalequation" if docbook => {
                 let math = self.docbook_equation(el);
+                if !math.is_empty() {
+                    self.mark(NodeKind::Math, el);
+                }
                 if let Some(role) = el.attr_local("role") {
+                    self.mark(NodeKind::Span, el);
                     out.push(Inline::span(docbook::role_wrapper(role), math));
                 } else {
                     out.extend(math);
@@ -140,6 +169,7 @@ impl<'a> Read<'a, '_> {
             "imagedata" | "inlinemediaobject" | "mediaobject" | "graphic" | "inline-graphic"
             | "image" => {
                 if self.dialect == Dialect::Fb2 {
+                    self.mark(NodeKind::Image, el);
                     out.push(fb2::image(el, false));
                     return Ok(());
                 }
@@ -231,6 +261,7 @@ impl<'a> Read<'a, '_> {
                 }
             }
         };
+        self.mark(NodeKind::of_inline(&item), el);
         append(out, [item]);
         Ok(())
     }
@@ -491,7 +522,9 @@ impl<'a> Read<'a, '_> {
             cost
         };
         consume_expansion(&mut self.expansions_left, cost)?;
+        let trace = self.trace.take();
         let result = self.blocks_skipping(&el.children, 1, depth, &["label", "title"]);
+        self.trace = trace;
         self.active.pop();
         Ok(Some(Inline::Note(result?)))
     }

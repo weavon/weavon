@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use crate::CrateResult as Result;
+use weavon_ast::source::NodeKind;
 use weavon_ast::{Attr, Block, Inline, MetaValue};
 
 use super::{Element, Read, attr, name, words};
@@ -24,9 +25,11 @@ impl<'a> Read<'a, '_> {
             el = info;
             pending.push((el, depth));
         }
+        let trace = self.trace.take();
         for (el, depth) in pending.into_iter().rev() {
             self.docbook_meta_fields(el, depth)?;
         }
+        self.trace = trace;
         Ok(())
     }
 
@@ -76,6 +79,13 @@ impl<'a> Read<'a, '_> {
     }
 
     pub(super) fn jats_meta(&mut self, el: &'a Element, depth: usize) -> Result<()> {
+        let trace = self.trace.take();
+        self.jats_meta_fields(el, depth)?;
+        self.trace = trace;
+        Ok(())
+    }
+
+    fn jats_meta_fields(&mut self, el: &'a Element, depth: usize) -> Result<()> {
         if let Some(group) = el
             .child_local("title-group")
             .or_else(|| el.child_local("book-title-group"))
@@ -362,7 +372,9 @@ impl<'a> Read<'a, '_> {
                 Attr::default(),
                 self.inlines(&title.children, depth)?,
             ));
+            self.mark(NodeKind::Header, title);
         }
+        self.mark_open(NodeKind::Div, el);
         out.push(Block::div(placeholder, Vec::new()));
         Ok(())
     }

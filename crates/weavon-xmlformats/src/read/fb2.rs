@@ -1,5 +1,6 @@
 use crate::CrateResult as Result;
 use weavon_archive::media::{base64_decode_lenient, media_key};
+use weavon_ast::source::NodeKind;
 use weavon_ast::{Attr, Block, Inline, MetaValue, Target};
 use weavon_core::{LogMessage, MediaItem};
 
@@ -24,7 +25,9 @@ impl<'a> Read<'a, '_> {
             }
             "description" => {
                 if let Some(info) = el.child_local("title-info") {
+                    let trace = self.trace.take();
                     self.fb2_meta(info, depth)?;
+                    self.trace = trace;
                 }
                 return Ok(());
             }
@@ -62,7 +65,10 @@ impl<'a> Read<'a, '_> {
                 Block::LineBlock(lines)
             }
             "empty-line" => Block::HorizontalRule,
-            "image" => Block::Para(vec![image(el, true)]),
+            "image" => {
+                self.mark(NodeKind::Image, el);
+                Block::Para(vec![image(el, true)])
+            }
             "table" if self.context.compat_mode().is_native() => {
                 crate::table::read_fb2(self, el, level, depth)?
             }
@@ -75,6 +81,7 @@ impl<'a> Read<'a, '_> {
                 return Ok(());
             }
         };
+        self.mark(NodeKind::of_block(&block), el);
         out.push(block);
         Ok(())
     }

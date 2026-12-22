@@ -1,7 +1,10 @@
 use crate::CrateResult as Result;
+use weavon_ast::source::NodeKind;
 use weavon_ast::{Attr, Block, Inline, MathType};
 
-use super::{Element, Node, Read, append, attr, class, id, mathml_to_tex, name, space};
+use super::{
+    Element, Node, Read, append, attr, class, id, mathml_to_tex, name, plain_caption, space,
+};
 
 pub(super) fn parse_table_width(mut attrs: &str) -> Option<f64> {
     loop {
@@ -53,15 +56,6 @@ pub(super) fn role_wrapper(role: &str) -> Attr {
     )
 }
 
-pub(super) fn title_div(title: Vec<Inline>) -> Block {
-    let blocks = if title.is_empty() {
-        Vec::new()
-    } else {
-        vec![Block::Plain(title)]
-    };
-    Block::div(class("title"), blocks)
-}
-
 pub(super) fn layout_text(out: &mut Vec<Inline>, value: &str) {
     for (index, line) in value.replace("\r\n", "\n").split(['\r', '\n']).enumerate() {
         if index > 0 {
@@ -78,6 +72,21 @@ pub(super) fn layout_text(out: &mut Vec<Inline>, value: &str) {
 }
 
 impl<'a> Read<'a, '_> {
+    /// The title of an element as a block. The block is empty without a title.
+    pub(super) fn title_div(&mut self, el: &'a Element, depth: usize) -> Result<Block> {
+        let mut blocks = Vec::new();
+        if let Some(title) = el.child_local("title") {
+            blocks = plain_caption(self.inlines(&title.children, depth)?);
+            if !blocks.is_empty() {
+                self.mark(NodeKind::Plain, title);
+            }
+            self.mark(NodeKind::Div, title);
+        } else {
+            self.mark_open(NodeKind::Div, el);
+        }
+        Ok(Block::div(class("title"), blocks))
+    }
+
     pub(super) fn docbook_equation(&self, el: &Element) -> Vec<Inline> {
         el.elements()
             .filter_map(|child| {
@@ -108,8 +117,8 @@ impl<'a> Read<'a, '_> {
     ) -> Result<Block> {
         let attributes = element_attr(el);
         let mut children = Vec::new();
-        if let Some(title) = el.child_local("title") {
-            children.push(title_div(self.inlines(&title.children, depth)?));
+        if el.child_local("title").is_some() {
+            children.push(self.title_div(el, depth)?);
         }
         children.extend(self.blocks_skipping(&el.children, level, depth, &["title"])?);
         Ok(Block::div(attributes, children))
@@ -151,6 +160,7 @@ impl<'a> Read<'a, '_> {
                 Inline::Str(weavon_core::shared::text_from(" ")),
             ];
             append(&mut lines, std::mem::take(first));
+            self.mark_label(el);
             *first = lines;
         }
         out.extend(blocks);

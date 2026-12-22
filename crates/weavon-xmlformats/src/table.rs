@@ -1,6 +1,7 @@
 use crate::CrateResult as Result;
 use weavon_archive::xml::XmlElement;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_ast::source::NodeKind;
 use weavon_ast::*;
 
 use crate::limit_error;
@@ -181,10 +182,13 @@ pub(crate) fn read<'a>(
     };
     if let Some(caption) = el.child_local(if docbook { "title" } else { "caption" }) {
         table.caption.long = if docbook {
-            plain_caption(state.inlines(&caption.children, depth)?)
+            let blocks = plain_caption(state.inlines(&caption.children, depth)?);
+            state.mark(NodeKind::Plain, caption);
+            blocks
         } else {
             state.blocks(&caption.children, level, depth)?
         };
+        state.mark(NodeKind::Caption, caption);
     }
     let names: Vec<(&str, usize)> = columns
         .iter()
@@ -338,6 +342,7 @@ fn convert_rows<'a>(
                 col_span: colspan as i64,
                 content: state.cell_blocks(cell, level, depth)?,
             });
+            state.mark(NodeKind::Cell, cell);
         }
         out.cells.extend(
             (col..cols)
