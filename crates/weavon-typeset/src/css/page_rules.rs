@@ -43,6 +43,8 @@ pub(crate) enum StringPolicy {
     First,
     Last,
     Start,
+    /// The value of the pages before, and nothing on a page that sets one.
+    FirstExcept,
 }
 
 /// The counter style of `counter(page, style)` and `target-counter(..., page, style)`.
@@ -334,66 +336,65 @@ impl PageRules {
         }
     }
 
-    /// Resolves only page size and margins for 0-based `page_index` with zero
-    /// heap allocations.
-    pub(crate) fn page_dims(&self, page_index: usize, group: PageGroup<'_>) -> PageDims {
+    /// Gives `apply` each rule that selects 0-based `page_index`, from the
+    /// weakest to the strongest: `@page`, then `:left` or `:right`, then
+    /// `:first`, then the rules of the page name in the same order, then
+    /// `:nth(An+B of <name>)`.
+    fn cascade<'a>(
+        &'a self,
+        page_index: usize,
+        group: PageGroup<'_>,
+        mut apply: impl FnMut(&'a PageRule),
+    ) {
+        // 1-based page 1, 3, 5, ... are right-hand (recto) pages.
         let right_hand = page_index.is_multiple_of(2);
         let named = group.name.and_then(|name| self.named_rule(name));
-        let rules = [
-            named.filter(|_| group.position == 1).map(|r| &r.first),
-            named.map(|r| if right_hand { &r.right } else { &r.left }),
-            named.map(|r| &r.base),
-            (page_index == 0).then_some(&self.first),
-            Some(if right_hand { &self.right } else { &self.left }),
-            Some(&self.default),
-        ];
-        let pick =
-            |f: fn(&PageRule) -> Option<f64>| rules.iter().flatten().find_map(|rule| f(rule));
-        PageDims {
-            size: rules.iter().flatten().find_map(|rule| rule.size),
-            margin_top: pick(|r| r.margin_top),
-            margin_right: pick(|r| r.margin_right),
-            margin_bottom: pick(|r| r.margin_bottom),
-            margin_left: pick(|r| r.margin_left),
+        apply(&self.default);
+        apply(if right_hand { &self.right } else { &self.left });
+        if page_index == 0 {
+            apply(&self.first);
         }
-    }
-
-    /// Resolves the effective `@page` rule for 0-based `page_index`:
-    /// `@page` < named rule < `@page :left` (even) / `@page :right` (odd) <
-    /// `@page :first` < `:nth(An+B of <name>)`.
-    pub(crate) fn resolve(&self, page_index: usize, group: PageGroup<'_>) -> PageRule {
-        let mut out = self.default.clone();
-        if let Some(named) = group.name.and_then(|name| self.named_rule(name)) {
-            out.merge(&named.base);
-            if page_index.is_multiple_of(2) {
-                out.merge(&named.right);
+        if let Some(named) = named {
+            apply(&named.base);
+            apply(if right_hand {
+                &named.right
             } else {
-                out.merge(&named.left);
-            }
+                &named.left
+            });
             if group.position == 1 {
-                out.merge(&named.first);
+                apply(&named.first);
             }
             for (nth, rule) in &named.nth {
                 if nth.matches(group.position) {
-                    out.merge(rule);
+                    apply(rule);
                 }
             }
         }
-        if page_index.is_multiple_of(2) {
-            // 1-based page 1, 3, 5, ... are right-hand (recto) pages.
-            out.merge(&self.right);
-        } else {
-            // 1-based page 2, 4, 6, ... are left-hand (verso) pages.
-            out.merge(&self.left);
-        }
-        if page_index == 0 {
-            out.merge(&self.first);
-        }
         for (nth, name, rule) in &self.nth {
             if name.as_deref() == group.name && nth.matches(group.position) {
-                out.merge(rule);
+                apply(rule);
             }
         }
+    }
+
+    /// Resolves only the page size and the margins of 0-based `page_index`,
+    /// without a heap allocation.
+    pub(crate) fn page_dims(&self, page_index: usize, group: PageGroup<'_>) -> PageDims {
+        let mut out = PageDims::default();
+        self.cascade(page_index, group, |rule| {
+            out.size = rule.size.or(out.size);
+            out.margin_top = rule.margin_top.or(out.margin_top);
+            out.margin_right = rule.margin_right.or(out.margin_right);
+            out.margin_bottom = rule.margin_bottom.or(out.margin_bottom);
+            out.margin_left = rule.margin_left.or(out.margin_left);
+        });
+        out
+    }
+
+    /// Resolves the effective `@page` rule for 0-based `page_index`.
+    pub(crate) fn resolve(&self, page_index: usize, group: PageGroup<'_>) -> PageRule {
+        let mut out = PageRule::default();
+        self.cascade(page_index, group, |rule| out.merge(rule));
         out
     }
 }

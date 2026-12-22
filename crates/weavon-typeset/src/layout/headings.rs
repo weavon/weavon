@@ -163,7 +163,12 @@ impl<'d> Layout<'d, '_> {
         self.resolve_element_box_rule(tag, attr).display == Some(Display::None)
     }
 
+    /// Tells whether the text leaves `block` out, because a style hides it or
+    /// because it is a float with a place of its own.
     pub(super) fn is_hidden_block(&self, block: &Block) -> bool {
+        if self.foot.floats.is_taken(block) {
+            return true;
+        }
         match block {
             Block::Div(b) => self.is_hidden_attr("div", &b.0),
             Block::Header(b) => {
@@ -357,6 +362,7 @@ impl<'d> Layout<'d, '_> {
         let size = heading.size;
         let lh = size * heading.line_height;
         if index < self.s.heading_break && !self.at_top() {
+            self.flush_floats()?;
             self.new_page()?;
             self.pending_gap = 0.0;
         }

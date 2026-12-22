@@ -488,6 +488,7 @@ pub(crate) fn parse_content(value: &str) -> Option<Option<Vec<ContentItem>>> {
                         {
                             "last" => StringPolicy::Last,
                             "start" => StringPolicy::Start,
+                            "first-except" => StringPolicy::FirstExcept,
                             _ => StringPolicy::First,
                         };
                         items.push(ContentItem::StringRef(name.to_owned(), policy));

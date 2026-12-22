@@ -687,3 +687,55 @@ fn collects_the_distinct_font_family_names_of_the_sheet() {
         ]
     );
 }
+
+#[test]
+fn a_named_page_rule_wins_over_the_page_side_and_the_first_page() {
+    let sheet = parse_sheet(
+        r#"
+            @page { margin: 50pt; @bottom-right { content: "all" } }
+            @page :right { margin-left: 60pt; @bottom-right { content: "right" } }
+            @page :first { margin-left: 70pt; }
+            @page cover { margin-left: 80pt; @bottom-right { content: none } }
+            @page :nth(2 of cover) { margin-left: 90pt }
+        "#,
+    );
+    let group = |position| PageGroup {
+        name: Some("cover"),
+        position,
+    };
+    let bottom_right = MarginBoxPos::BottomRight.index();
+    let first = sheet.page.resolve(0, group(1));
+    assert_eq!(first.margin_left, Some(80.0));
+    let content = first.boxes[bottom_right]
+        .as_ref()
+        .map(|b| b.content.clone());
+    assert_eq!(content, Some(Some(None)));
+    for (page, position) in [(0, 1), (1, 2), (2, 3)] {
+        let rule = sheet.page.resolve(page, group(position));
+        let dims = sheet.page.page_dims(page, group(position));
+        assert_eq!(dims.margin_left, rule.margin_left, "page {page}");
+    }
+    assert_eq!(sheet.page.page_dims(1, group(2)).margin_left, Some(90.0));
+}
+
+#[test]
+fn parses_page_floats_recto_breaks_and_first_except_strings() {
+    let sheet = parse_sheet(
+        "table { float: top } figure { float: left; break-before: recto } \
+         .foot { float: bottom } @page { @top-left { content: string(name, first-except) } }",
+    );
+    let float = |tag: &str, class: &str| {
+        let attr = Attr::new("", vec![class.into()], vec![]);
+        sheet.resolve_box(tag, &attr, &[]).float
+    };
+    assert_eq!(float("table", ""), Some(PageFloat::Top));
+    assert_eq!(float("figure", ""), None);
+    assert_eq!(float("figure", "foot"), Some(PageFloat::Bottom));
+    let figure = sheet.resolve_box("figure", &Attr::default(), &[]);
+    assert_eq!(figure.break_before, Some(BreakBefore::Right));
+    let content = sheet.page.default.boxes[0]
+        .as_ref()
+        .map(|b| b.content.clone());
+    let name = ContentItem::StringRef("name".to_owned(), StringPolicy::FirstExcept);
+    assert_eq!(content, Some(Some(Some(vec![name]))));
+}

@@ -71,6 +71,7 @@ mod divs;
 mod finish;
 mod fit_height;
 mod flex;
+mod floats;
 mod flow;
 mod headings;
 mod inline_tex;
@@ -737,7 +738,7 @@ struct Layout<'d, 'c> {
     /// The `/Link` structure element of each link, by link index.
     link_elems: Vec<Option<usize>>,
     notes: Vec<&'d [Block]>,
-    /// The note areas at the foot of the pages.
+    /// The notes and the floats, which have a place outside the text.
     foot: Footnotes<'d>,
     max_depth: usize,
     /// The combined byte length of every page other than `self.page`.

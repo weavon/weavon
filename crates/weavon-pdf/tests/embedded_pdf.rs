@@ -1139,6 +1139,8 @@ mod css_paged_media;
 mod css_probes;
 #[path = "embedded_pdf/document.rs"]
 mod document;
+#[path = "embedded_pdf/float_placement.rs"]
+mod float_placement;
 #[path = "embedded_pdf/font_collections.rs"]
 mod font_collections;
 #[path = "embedded_pdf/fonts_math_and_svg.rs"]

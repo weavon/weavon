@@ -138,13 +138,14 @@ impl<'d> Layout<'d, '_> {
             self.place_marker()?;
         }
         let frame_pad = self.reserved_bottom_pad();
-        let page_room = (self.top() - self.bottom() - 2.0 * frame_pad).max(1.0);
+        let limit = self.foot.floats.image_room.unwrap_or(f64::INFINITY);
+        let page_room = (self.top() - self.bottom() - 2.0 * frame_pad).clamp(1.0, limit);
         let cur_w = self.effective_width(x, w);
         let (mut iw, mut ih) = fit((piece.width, piece.height), cur_w, page_room);
-        self.ensure(ih)?;
+        self.ensure_whole(ih)?;
         let ew = self.effective_width(x, w);
         let new_page_room =
-            (self.top() - self.bottom() - 2.0 * self.reserved_bottom_pad()).max(1.0);
+            (self.top() - self.bottom() - 2.0 * self.reserved_bottom_pad()).clamp(1.0, limit);
         if (ew - cur_w).abs() >= 0.5 || (new_page_room - page_room).abs() >= 0.5 {
             (iw, ih) = fit((piece.width, piece.height), ew, new_page_room);
         }

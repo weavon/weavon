@@ -129,16 +129,17 @@ impl<'d> Layout<'d, '_> {
         }
     }
 
-    /// Gives the page name that the last named box restores to the page of
-    /// `block`. A block with a name of its own takes the restore with that
-    /// name in [`Self::start_page_group`].
-    pub(super) fn restore_page_name(&mut self, block: &Block) -> Result<()> {
+    /// Starts `block` in the flow. Gives the page name that the last named box
+    /// restores to the page of `block`, and takes a float out of the text. A
+    /// block with a name of its own takes the restore with that name in
+    /// [`Self::start_page_group`].
+    pub(super) fn restore_page_name(&mut self, block: &'d Block) -> Result<()> {
         if !matches!(self.block_page_property(block), Some(Some(_)))
             && let Some(name) = self.page_after.take()
         {
             self.switch_page_name(name.as_deref())?;
         }
-        Ok(())
+        self.take_float(block)
     }
 
     /// Moves the flow to a page with `name`. A page that has content ends
@@ -151,6 +152,7 @@ impl<'d> Layout<'d, '_> {
             return Ok(false);
         }
         if !self.at_physical_page_top() {
+            self.flush_floats()?;
             self.new_physical_page()?;
             self.pending_gap = 0.0;
             if !self.at_physical_page_top() {
@@ -216,7 +218,10 @@ impl<'d> Layout<'d, '_> {
                     .map(|(_, text)| text.clone())
                     .unwrap_or_default()
             }
-            StringPolicy::Last => entries
+            StringPolicy::FirstExcept if entries.iter().any(|(p, _)| *p == page_index) => {
+                String::new()
+            }
+            StringPolicy::Last | StringPolicy::FirstExcept => entries
                 .iter()
                 .rev()
                 .find(|(p, _)| *p <= page_index)
@@ -302,6 +307,9 @@ impl<'d> Layout<'d, '_> {
     }
 
     pub(super) fn apply_break_before(&mut self, br: Option<BreakBefore>) -> Result<()> {
+        if !matches!(br, Some(BreakBefore::Auto) | None) && !self.at_physical_page_top() {
+            self.flush_floats()?;
+        }
         match br {
             Some(BreakBefore::Page) => {
                 if !self.at_physical_page_top() {
@@ -352,16 +360,18 @@ impl<'d> Layout<'d, '_> {
         let keeps = |block| source.block(block).filter(|f| f.keep_next).copied();
         let room = self.fresh_room();
         let (mut height, mut at) = (0.0, idx);
-        while let Some(next) = blocks.get(at + 1) {
+        while let Some(index) = self.next_in_text(blocks, at)
+            && let Some(next) = blocks.get(index)
+        {
             let format = blocks.get(at).and_then(keeps);
             let gap = format.map_or(0.0, |f| f.after);
-            let chained = format.is_some() && keeps(next).is_some() && at + 2 < blocks.len();
+            let chained = format.is_some() && keeps(next).is_some() && index + 1 < blocks.len();
             if !chained || height > room {
                 let (first, _) = self.block_initial_fit_height(next, w, 0.0, depth)?;
                 return Ok(height + gap + first);
             }
             height += gap + self.measure_block_height(next, w, depth)?;
-            at += 1;
+            at = index;
         }
         Ok(height)
     }
@@ -379,7 +389,7 @@ impl<'d> Layout<'d, '_> {
             return Ok(());
         }
         if full_height <= self.fresh_room() + 0.01 {
-            self.new_page()?;
+            self.ensure_whole(full_height)?;
             self.pending_gap = 0.0;
         }
         Ok(())

@@ -136,6 +136,7 @@ pub(crate) fn parse_box_declarations(decls: &[(String, String)], out: &mut BoxRu
             "break-after" | "page-break-after" => {
                 out.break_after = parse_break_after(value).or(out.break_after);
             },
+            "float" => out.float = parse_page_float(&lower).or(out.float),
             "string-set" => {
                 out.string_set = parse_string_set(value).or_else(|| out.string_set.clone());
             },
@@ -435,12 +436,23 @@ pub(super) fn parse_calc_basis(inner: &str) -> Option<FlexBasis> {
     })
 }
 
+/// Parses the `float` values of a page float. The side values `left` and
+/// `right` place no page float.
+fn parse_page_float(lower: &str) -> Option<PageFloat> {
+    match lower {
+        "none" => Some(PageFloat::None),
+        "top" => Some(PageFloat::Top),
+        "bottom" => Some(PageFloat::Bottom),
+        _ => None,
+    }
+}
+
 pub(super) fn parse_break_before(value: &str) -> Option<BreakBefore> {
     weavon_ast::match_name! { value.trim().to_ascii_lowercase().as_str(),
         "auto" => Some(BreakBefore::Auto),
         "page" | "always" => Some(BreakBefore::Page),
-        "left" => Some(BreakBefore::Left),
-        "right" => Some(BreakBefore::Right),
+        "left" | "verso" => Some(BreakBefore::Left),
+        "right" | "recto" => Some(BreakBefore::Right),
         _ => None,
     }
 }
