@@ -1,9 +1,11 @@
 //! A ZIP archive (PKWARE APPNOTE) that reads each entry at its offset.
 
-use flate2::{Crc, Decompress, FlushDecompress, Status};
+use flate2::Crc;
 use weavon_plugin_sdk::{Failure, Input, MAX_READ};
 
 use crate::charset::cp437;
+use crate::inflate::Inflater;
+use crate::work::Work;
 use crate::{read, read_failure};
 
 /// The signature of a local file header, the first bytes of a ZIP archive.
@@ -322,6 +324,7 @@ pub struct Archive<'i> {
     entries: Vec<Entry>,
     data_end: u64,
     inflated: u64,
+    work: Work,
 }
 
 impl<'i> Archive<'i> {
@@ -353,7 +356,13 @@ impl<'i> Archive<'i> {
             entries: entries(&bytes, directory.count)?,
             data_end: directory.offset,
             inflated: 0,
+            work: Work::default(),
         })
+    }
+
+    /// The budget of the run. The decompression of the entries uses it.
+    pub fn work(&self) -> &Work {
+        &self.work
     }
 
     /// The entries, in the order of the central directory.
@@ -405,7 +414,7 @@ impl<'i> Archive<'i> {
             }
             read(self.input, start, location.size, cap)?
         } else {
-            inflate(self.input, start, end, location.size)?
+            inflate(self.input, start, end, location.size, &self.work)?
         };
         let mut crc = Crc::new();
         crc.update(&data);
@@ -435,13 +444,22 @@ impl<'i> Archive<'i> {
     }
 }
 
-fn inflate(input: &Input, mut offset: u64, end: u64, size: u64) -> Result<Vec<u8>, Failure> {
-    let room = usize::try_from(size).map_err(|_| Failure::Limit)?;
-    let compressed = end - offset;
-    let mut out = Vec::with_capacity(room);
-    let mut inflater = Decompress::new(false);
-    let mut chunk = vec![0; compressed.min(MAX_READ as u64) as usize];
-    let (mut start, mut filled) = (0, 0);
+fn inflate(
+    input: &Input,
+    mut offset: u64,
+    end: u64,
+    size: u64,
+    work: &Work,
+) -> Result<Vec<u8>, Failure> {
+    let size = usize::try_from(size).map_err(|_| Failure::Limit)?;
+    let mut out = Vec::new();
+    // Data that is longer than its size writes the last byte.
+    out.try_reserve_exact(size.saturating_add(1))
+        .map_err(|_| Failure::Limit)?;
+    out.resize(size.saturating_add(1), 0);
+    let mut inflater = Inflater::raw(work);
+    let mut chunk = vec![0; (end - offset).min(MAX_READ as u64) as usize];
+    let (mut start, mut filled, mut len) = (0, 0, 0);
     loop {
         if start == filled && offset < end {
             filled = (end - offset).min(chunk.len() as u64) as usize;
@@ -451,20 +469,17 @@ fn inflate(input: &Input, mut offset: u64, end: u64, size: u64) -> Result<Vec<u8
             start = 0;
         }
         let pending = chunk.get(start..filled).ok_or(Failure::Malformed)?;
-        let (before_in, before_out) = (inflater.total_in(), inflater.total_out());
-        let status = inflater
-            .decompress_vec(pending, &mut out, FlushDecompress::None)
-            .map_err(|_| Failure::Malformed)?;
-        start += (inflater.total_in() - before_in) as usize;
-        if status == Status::StreamEnd {
-            return if out.len() as u64 == size && inflater.total_in() == compressed {
-                Ok(out)
-            } else {
-                Err(Failure::Malformed)
-            };
-        }
-        if inflater.total_in() == before_in && inflater.total_out() == before_out {
+        let room = out.get_mut(len..).unwrap_or_default();
+        let step = inflater.step(pending, room)?;
+        start += step.taken;
+        len += step.written;
+        if len > size {
             return Err(Failure::Malformed);
+        }
+        if step.is_end {
+            out.truncate(size);
+            let is_complete = len == size && start == filled && offset == end;
+            return is_complete.then_some(out).ok_or(Failure::Malformed);
         }
     }
 }

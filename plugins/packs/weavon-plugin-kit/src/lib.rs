@@ -1,6 +1,7 @@
 //! The parts that the Weavon plugins share. These are a Pandoc JSON writer
 //! that writes each block when it ends ([`doc`]), a bounded XML parse
-//! ([`xml`]), a ZIP reader that reads entries at their offsets ([`zip`]),
+//! ([`xml`]), a ZIP reader that reads entries at their offsets ([`zip`]) with
+//! a decompressor ([`inflate`]), a budget for the fuel of a run ([`work`]),
 //! and a converter from XML elements to Pandoc blocks with a table of
 //! element roles ([`markup`]).
 //!
@@ -11,9 +12,11 @@
 
 mod charset;
 pub mod doc;
+pub mod inflate;
 pub mod markup;
 #[cfg(feature = "testing")]
 pub mod testing;
+pub mod work;
 pub mod xml;
 pub mod zip;
 

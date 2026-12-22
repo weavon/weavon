@@ -470,6 +470,7 @@ dependencies = [
  "weavon-core",
  "weavon-plugin-sdk",
  "weavon-wasm-filter",
+ "zlib-rs",
 ]
 
 [[package]]
