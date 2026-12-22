@@ -7,3 +7,4 @@
 - `weavon scan` reads a PDF object stream that needs an object of a different object stream, and reports an incomplete scan when it cannot read an object stream.
 - `weavon scan` uses the cross-reference data of a PDF file to select the objects of an object stream, and reports an incomplete scan when the file has no such data and viewers do not agree about the copy of an object.
 - `weavon scan` gives its two readings of a PDF file the same limits.
+- `weavon scan` reads an object that the cross-reference data of a PDF file marks as free when a page still refers to the object.

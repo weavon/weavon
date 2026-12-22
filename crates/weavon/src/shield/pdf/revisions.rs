@@ -7,6 +7,7 @@ use weavon_cos::is_whitespace;
 
 use super::object::{Dict, Lexer, Object, Token, after_white, get, whole};
 use super::outside::KeywordSearch;
+use super::streams::DisputedForm;
 use super::{Document, Message, Revision, note, sorted};
 use crate::shield::{Sink, Site};
 
@@ -26,16 +27,25 @@ pub(super) struct Table {
     pub(super) found: bool,
     pub(super) corrupt: bool,
     not_at_offset: HashSet<usize>,
+    marked_free: HashSet<usize>,
+    ignores_free: bool,
     startxref_end: usize,
 }
 
 impl Table {
     fn record(&mut self, number: u32, entry: Entry) {
-        self.index.entry(number as usize).or_insert_with(|| {
-            let idx = self.entries.len();
-            self.entries.push(entry);
-            idx
-        });
+        let number = number as usize;
+        if self.index.contains_key(&number) {
+            return;
+        }
+        if entry == Entry::Free {
+            self.marked_free.insert(number);
+            if self.ignores_free {
+                return;
+            }
+        }
+        self.index.insert(number, self.entries.len());
+        self.entries.push(entry);
     }
 
     pub(super) fn entry(&self, number: usize) -> Option<Entry> {
@@ -75,7 +85,10 @@ impl Table {
 
 #[inline(never)]
 pub(super) fn parse(document: &Document<'_>, sink: &mut Sink<'_>) -> Table {
-    let mut table = Table::default();
+    let mut table = Table {
+        ignores_free: document.streams.reads_disputed,
+        ..Table::default()
+    };
     let Some((startxref_end, start)) = last_startxref(document) else {
         return table;
     };
@@ -332,6 +345,10 @@ pub(super) fn load(document: &mut Document<'_>, sink: &mut Sink<'_>) -> Table {
 
 #[inline(never)]
 pub(super) fn select(document: &mut Document<'_>, table: &Table) {
+    let mut numbers = document.revisions.iter().map(|copy| copy.number as usize);
+    if numbers.any(|number| table.marked_free.contains(&number)) {
+        document.streams.record(DisputedForm::FreeObject);
+    }
     document.current.clear();
     document.older.clear();
     for (index, revision) in document.revisions.iter().enumerate() {

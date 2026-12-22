@@ -132,7 +132,7 @@ pub(super) struct Streams {
 }
 
 impl Streams {
-    fn record(&self, form: DisputedForm) {
+    pub(super) fn record(&self, form: DisputedForm) {
         let mut disputed = self.disputed.borrow_mut();
         if !disputed.contains(&form) {
             disputed.push(form);
@@ -140,10 +140,10 @@ impl Streams {
     }
 }
 
-/// A form of a stream dictionary that some viewers read and other viewers
-/// ignore.
+/// A form that some viewers read and other viewers ignore.
 #[derive(PartialEq, Eq)]
 pub(super) enum DisputedForm {
+    FreeObject,
     /// The keys `/F` and `/Filter` do not name the same filters.
     OtherFilters,
     Predictor {
