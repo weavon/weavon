@@ -11,7 +11,7 @@ use std::fmt::Write as _;
 
 use weavon_ast::SortCold as _;
 
-use super::pdf::Num;
+use super::display::{Artifact, DisplayList, DrawOp, Saved};
 
 /// A child of a structure element.
 #[derive(Clone, Copy, Debug)]
@@ -66,8 +66,8 @@ pub(super) struct Tagger {
     artifact_depth: usize,
     /// For each page, the element of each marked-content identifier.
     parents: Vec<Vec<usize>>,
-    /// The horizontal offset of the content, for a second column. Each
-    /// marked-content sequence applies it inside itself (`q ... cm`), so
+    /// The inline offset of the content, for a second column. Each
+    /// marked-content sequence applies it inside itself, so
     /// the graphics state stays balanced within the sequence.
     offset: f64,
     /// `true` while the open sequence has the offset applied.
@@ -203,9 +203,7 @@ impl Tagger {
         self.artifact_depth = self.artifact_depth.saturating_sub(1);
     }
 
-    /// Makes sure that the content stream `out` of page `page` has the
-    /// right marked-content sequence open for the next content.
-    pub(super) fn mark(&mut self, out: &mut String, page: usize, mark: Mark) {
+    pub(super) fn mark(&mut self, out: &mut DisplayList, page: usize, mark: Mark) {
         let want = match mark {
             _ if self.artifact_depth > 0 => Open::Artifact,
             Mark::Artifact => Open::Artifact,
@@ -217,7 +215,7 @@ impl Tagger {
         }
         self.close(out);
         match want {
-            Open::Artifact => out.push_str("/Artifact BMC\n"),
+            Open::Artifact => out.push(DrawOp::BeginArtifact(Artifact::Layout)),
             Open::Tagged(id) => {
                 if self.parents.len() <= page {
                     self.parents.resize_with(page + 1, Vec::new);
@@ -227,12 +225,13 @@ impl Tagger {
                     let mcid = p.len();
                     p.push(id);
                     elem.kids.push(Kid::Mcid { page, mcid });
-                    let _ = writeln!(out, "/{} <</MCID {mcid}>> BDC", elem.tag);
+                    let tag = elem.tag;
+                    out.push(DrawOp::BeginTagged { tag, mcid });
                 }
             }
         }
         if self.offset != 0.0 {
-            let _ = writeln!(out, "q 1 0 0 1 {} 0 cm", Num(self.offset));
+            out.push(DrawOp::Save(Saved::Shift(self.offset)));
             self.shifted = true;
         }
         self.open = Some(want);
@@ -240,19 +239,17 @@ impl Tagger {
 
     /// Closes the open marked-content sequence, for example at the end of
     /// a page.
-    pub(super) fn close(&mut self, out: &mut String) {
+    pub(super) fn close(&mut self, out: &mut DisplayList) {
         if self.open.take().is_some() {
             if self.shifted {
-                out.push_str("Q\n");
+                out.push(DrawOp::Restore);
                 self.shifted = false;
             }
-            out.push_str("EMC\n");
+            out.push(DrawOp::End);
         }
     }
 
-    /// Closes the open sequence and sets the horizontal offset of the
-    /// content that follows.
-    pub(super) fn set_offset(&mut self, out: &mut String, offset: f64) {
+    pub(super) fn set_offset(&mut self, out: &mut DisplayList, offset: f64) {
         self.close(out);
         self.offset = offset;
     }
@@ -466,11 +463,12 @@ impl StructTree {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::embedded::pdf::{PAGE_CANVAS, content_stream};
 
     #[test]
     fn balances_marked_content_and_prunes_empty_elements() {
         let mut tagger = Tagger::default();
-        let mut out = String::new();
+        let mut out = DisplayList::new(PAGE_CANVAS);
         let para = tagger.begin("P");
         tagger.mark(&mut out, 0, Mark::Content);
         tagger.mark(&mut out, 0, Mark::Content);
@@ -481,7 +479,7 @@ mod tests {
         tagger.end();
         tagger.close(&mut out);
         assert_eq!(
-            out,
+            content_stream(&out),
             "/P <</MCID 0>> BDC\nEMC\n/Artifact BMC\nEMC\n/P <</MCID 1>> BDC\nEMC\n"
         );
         let tree = tagger.finish(1);
@@ -520,7 +518,7 @@ mod tests {
     #[test]
     fn gives_each_note_an_id_in_a_sorted_id_tree() {
         let mut tagger = Tagger::default();
-        let mut out = String::new();
+        let mut out = DisplayList::new(PAGE_CANVAS);
         for _ in 0..11 {
             tagger.begin("Note");
             tagger.mark(&mut out, 0, Mark::Content);
@@ -571,7 +569,7 @@ mod tests {
     #[test]
     fn a_tree_without_notes_has_no_ids() {
         let mut tagger = Tagger::default();
-        let mut out = String::new();
+        let mut out = DisplayList::new(PAGE_CANVAS);
         tagger.begin("P");
         tagger.mark(&mut out, 0, Mark::Content);
         tagger.end();

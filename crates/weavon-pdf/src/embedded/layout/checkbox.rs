@@ -1,3 +1,4 @@
+use super::super::display::{Cap, HiddenGlyph, Join, PaintOp, Path, Pen, Segment, Shape, Symbol};
 use super::*;
 
 /// Measures text at `size`, using BiDi-aware shaping when RTL is present and
@@ -77,7 +78,7 @@ pub(super) fn measure_text_with_checkboxes(
 )]
 pub(super) fn draw_text_with_checkboxes(
     fonts: &mut Fonts,
-    out: &mut String,
+    out: &mut DisplayList,
     text: &str,
     font: Font,
     size: f64,
@@ -153,7 +154,7 @@ pub(super) fn draw_text_with_checkboxes(
                 }
                 SvgPart::Box(kind) => {
                     let advance = Checkbox::advance(size);
-                    write_checkbox_ops(
+                    draw_checkbox_symbol(
                         out,
                         fonts,
                         kind,
@@ -177,23 +178,19 @@ pub(super) fn checkbox_stroke_width(size: f64, side: f64) -> f64 {
     (size * 0.08).max(0.45).min(side * 0.14)
 }
 
-/// Emits crisp vector PDF operators for one ballot-box checkbox (`☐`, `☑`, `☒`).
-///
-/// The entire drawing stays on one content-stream line inside `q ... Q` and,
-/// when not inside artifact content, wraps the vector strokes AND an invisible
-/// (`3 Tr`) space glyph in `/Span << /ActualText <FEFF261X> >> BDC ... EMC`
-/// for PDF/UA accessibility, Poppler `pdftotext` extraction, and copy-paste.
+/// Poppler `pdftotext` drops the character of an `/ActualText` span that has
+/// no glyph, so the symbol has a hidden space glyph.
 #[expect(
     clippy::too_many_arguments,
     reason = "checkbox drawing requires geometry, font table, color, and artifact state"
 )]
-pub(super) fn write_checkbox_ops(
-    out: &mut String,
+pub(super) fn draw_checkbox_symbol(
+    out: &mut DisplayList,
     fonts: &mut Fonts,
     kind: Checkbox,
     size: f64,
     advance: f64,
-    [r, g, b]: Rgb,
+    color: Rgb,
     (x, y): (f64, f64),
     artifact: bool,
 ) {
@@ -213,77 +210,76 @@ pub(super) fn write_checkbox_ops(
             &runs
         };
         active.first().and_then(|run| {
-            run.glyphs.first().map(|&(gid, _)| {
-                let name = fonts
-                    .variants
-                    .get(run.variant)
-                    .map_or_else(String::new, |v| v.name.clone());
+            run.glyphs.first().and_then(|&(glyph, _)| {
+                let font = fonts.variants.get(run.variant)?.id;
                 let glyph_em = if !runs.is_empty() {
                     fonts.measure(" ", Font::REGULAR)
                 } else {
                     fonts.measure(".", Font::REGULAR)
                 };
-                let sx = if glyph_em > 0.0 && size > 0.0 {
+                let inline_scale = if glyph_em > 0.0 && size > 0.0 {
                     (advance / (glyph_em * size)).clamp(0.1, 10.0)
                 } else {
                     1.0
                 };
-                (name, gid, sx)
+                Some(HiddenGlyph {
+                    font,
+                    size,
+                    inline_scale,
+                    at: (x, y).into(),
+                    glyph,
+                })
             })
         })
     } else {
         None
     };
-    out.push_str("q ");
-    if !artifact {
-        let hex = text_string(kind.as_str());
-        super::super::pdf::push_parts(out, &["/Span << /ActualText ", &hex, " >> BDC "]);
-    }
-    super::super::pdf::push_pdf_op_sp(out, &[r, g, b], "RG");
-    super::super::pdf::push_pdf_op_sp(out, &[stroke], "w 0 J 0 j");
-    super::super::pdf::push_pdf_op_with(out, &[bx, by, side, side], "re S", ' ');
-    out.pop();
+    let mut paths = vec![Path {
+        pen: Pen::stroke(color, stroke).with_ends(Cap::Butt, Join::Miter),
+        shape: Shape::Rect([bx, by, side, side].into()),
+        paint: PaintOp::Stroke,
+    }];
+    let at = |dx: f64, dy: f64| (bx + dx, by + dy).into();
+    let mut mark = |join: Option<Join>, segments: Vec<Segment>| {
+        paths.push(Path {
+            pen: Pen {
+                cap: Some(Cap::Round),
+                join,
+                ..Pen::default()
+            },
+            shape: Shape::Segments(segments),
+            paint: PaintOp::Stroke,
+        });
+    };
     match kind {
         Checkbox::Unchecked => {}
-        Checkbox::Checked => {
-            let x1 = bx + side * 0.20;
-            let y1 = by + side * 0.50;
-            let x2 = bx + side * 0.42;
-            let y2 = by + side * 0.24;
-            let x3 = bx + side * 0.80;
-            let y3 = by + side * 0.74;
-            out.push_str(" 1 J 1 j ");
-            super::super::pdf::push_pdf_op_sp(out, &[x1, y1], "m");
-            super::super::pdf::push_pdf_op_sp(out, &[x2, y2], "l");
-            super::super::pdf::push_pdf_op_sp(out, &[x3, y3], "l S");
-            out.pop();
-        }
+        Checkbox::Checked => mark(
+            Some(Join::Round),
+            vec![
+                Segment::Move(at(side * 0.20, side * 0.50)),
+                Segment::Line(at(side * 0.42, side * 0.24)),
+                Segment::Line(at(side * 0.80, side * 0.74)),
+            ],
+        ),
         Checkbox::Crossed => {
             let lo = side * 0.22;
             let hi = side * 0.78;
-            out.push_str(" 1 J ");
-            super::super::pdf::push_pdf_op_sp(out, &[bx + lo, by + lo], "m");
-            super::super::pdf::push_pdf_op_sp(out, &[bx + hi, by + hi], "l");
-            super::super::pdf::push_pdf_op_sp(out, &[bx + lo, by + hi], "m");
-            super::super::pdf::push_pdf_op_sp(out, &[bx + hi, by + lo], "l S");
-            out.pop();
+            mark(
+                None,
+                vec![
+                    Segment::Move(at(lo, lo)),
+                    Segment::Line(at(hi, hi)),
+                    Segment::Move(at(lo, hi)),
+                    Segment::Line(at(hi, lo)),
+                ],
+            );
         }
     }
-    if let Some((font_name, gid, sx)) = invisible {
-        super::super::pdf::push_parts(out, &[" BT 3 Tr /", &font_name, " "]);
-        super::super::pdf::push_num(out, size);
-        out.push_str(" Tf ");
-        super::super::pdf::push_num(out, sx);
-        out.push_str(" 0 0 1 ");
-        super::super::pdf::push_pdf_op_sp(out, &[x, y], "Tm <");
-        out.pop();
-        super::super::pdf::push_hex_u16(out, gid);
-        out.push_str("> Tj ET");
-    }
-    if !artifact {
-        out.push_str(" EMC");
-    }
-    out.push_str(" Q\n");
+    out.push(DrawOp::Symbol(Symbol {
+        actual: (!artifact).then(|| kind.as_str()),
+        paths,
+        glyph: invisible,
+    }));
 }
 
 impl<'d> Layout<'d, '_> {
@@ -306,7 +302,7 @@ impl<'d> Layout<'d, '_> {
             return;
         };
         self.tags.mark(&mut page.fg, index, mark);
-        write_checkbox_ops(
+        draw_checkbox_symbol(
             &mut page.fg,
             &mut self.ts.fonts,
             kind,

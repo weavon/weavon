@@ -13,17 +13,9 @@ impl Num {
 
 impl fmt::Display for Num {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let value = if self.0.is_finite() {
-            self.0.clamp(-Self::LIMIT, Self::LIMIT)
-        } else {
-            0.0
-        };
-        let value = (value * 100.0).round() / 100.0;
-        if value.fract() == 0.0 {
-            return write!(f, "{}", value as i64);
-        }
-        let text = format!("{value:.2}");
-        f.write_str(text.trim_end_matches('0'))
+        let mut text = String::new();
+        push_num(&mut text, self.0);
+        f.write_str(&text)
     }
 }
 
@@ -81,17 +73,6 @@ pub(crate) fn push_i64(out: &mut String, v: i64) {
     push_u64(out, v.unsigned_abs());
 }
 
-/// Appends 4 lowercase hex digits for `v` without `core::fmt`.
-#[inline(never)]
-pub(crate) fn push_hex_u16(out: &mut String, v: u16) {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    out.push(HEX[((v >> 12) & 0x0f) as usize] as char);
-    out.push(HEX[((v >> 8) & 0x0f) as usize] as char);
-    out.push(HEX[((v >> 4) & 0x0f) as usize] as char);
-    out.push(HEX[(v & 0x0f) as usize] as char);
-}
-
-/// Formats a PDF number (`Num`) into `out` without `core::fmt`.
 #[inline(never)]
 pub(crate) fn push_num(out: &mut String, value: f64) {
     if !value.is_finite() {
@@ -120,29 +101,6 @@ pub(crate) fn push_num(out: &mut String, value: f64) {
             out.push((b'0' + (frac % 10) as u8) as char);
         }
     }
-}
-
-/// Appends `nums` formatted with `push_num`, separated by spaces, followed by `op` and `term`.
-#[inline(never)]
-pub(crate) fn push_pdf_op_with(out: &mut String, nums: &[f64], op: &str, term: char) {
-    for &n in nums {
-        push_num(out, n);
-        out.push(' ');
-    }
-    out.push_str(op);
-    out.push(term);
-}
-
-/// Appends a PDF content-stream operator line: `n0 n1 ... op\n`.
-#[inline(never)]
-pub(crate) fn push_pdf_op(out: &mut String, nums: &[f64], op: &str) {
-    push_pdf_op_with(out, nums, op, '\n');
-}
-
-/// Appends a PDF content-stream operator followed by a space: `n0 n1 ... op `.
-#[inline(never)]
-pub(crate) fn push_pdf_op_sp(out: &mut String, nums: &[f64], op: &str) {
-    push_pdf_op_with(out, nums, op, ' ');
 }
 
 /// Appends `[x1 y1 x2 y2]` formatted with `push_num`.

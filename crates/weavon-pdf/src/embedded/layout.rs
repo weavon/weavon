@@ -40,7 +40,6 @@ use weavon_highlight::{
     Color as HlColor, HighlightError, Registry as HighlightRegistry, SourceLine,
     Style as HighlightStyle, TokenType,
 };
-use weavon_math::layout::DisplayList;
 use weavon_vector::{
     Fill as VecFill, MAX_PDF_OPS_BYTES, Paint, PdfResources, PdfTextEmitter, Stroke as VecStroke,
     TextAnchor, TextChunk, TextItem, emit_pdf_with_resources, parse_svg,
@@ -53,6 +52,7 @@ use super::css::{
     LinkPseudoPos, MarginBoxPos, MarginBoxRule, PageGroup, PageRules, Sheet, Size, StringPolicy,
     StringSet, VerticalAlign,
 };
+use super::display::{Canvas, DisplayList, DrawOp};
 use super::font::{FamilyId, Font, Fonts, Rgb};
 use super::html::{CellRole, HtmlTables};
 use super::hyphen::{self, HyphenLang, Hyphens};
@@ -64,8 +64,8 @@ use super::math::{self, tex_to_text};
 use super::page_import;
 use super::parse_points;
 use super::pdf::{
-    cat_u, cat_u2, cat_us, cat2, cat3, concat_parts, push_i64, push_num, push_parts, push_pdf_op,
-    push_rect, push_u64, text_string,
+    PAGE_CANVAS, cat_u, cat_u2, cat_us, cat2, cat3, concat_parts, content_stream, push_num,
+    push_rect, push_u64,
 };
 use super::presets::PdfFallbackMode;
 use super::source::{BlockFormat, Edge, Pad, SourceLayout};
@@ -206,8 +206,7 @@ pub(super) struct Rendered {
     pub(super) height: f64,
     /// Dimensions `(width, height)` for each page in points.
     pub(super) page_sizes: Vec<(f64, f64)>,
-    /// One content stream for each page.
-    pub(super) pages: Vec<String>,
+    pub(super) pages: Vec<DisplayList>,
     pub(super) annots: Vec<Annot>,
     pub(super) outlines: Vec<Outline>,
     /// Named destinations `(name, page_index, x, y)` sorted by name for `/Names /Dests`.
@@ -504,19 +503,27 @@ impl FlowPos {
     }
 }
 
-#[derive(Default)]
 struct PageBuf {
     /// Background drawing, with a layer number and the column offset.
     /// Deeper frames draw later.
-    bg: Vec<(usize, f64, String)>,
+    bg: Vec<(usize, f64, DisplayList)>,
     /// The bytes of each background entry before the last one.
     bg_done: usize,
-    fg: String,
+    fg: DisplayList,
 }
 
 impl PageBuf {
-    fn len(&self) -> usize {
-        self.fg.len() + self.bg_done + self.bg.last().map_or(0, |(_, _, ops)| ops.len())
+    fn new(canvas: Canvas) -> Self {
+        Self {
+            bg: Vec::new(),
+            bg_done: 0,
+            fg: DisplayList::new(canvas),
+        }
+    }
+
+    fn byte_len(&self) -> usize {
+        let last = (self.bg.last()).map_or(0, |(_, _, ops)| ops.byte_len());
+        self.fg.byte_len() + self.bg_done + last
     }
 }
 
@@ -626,6 +633,7 @@ pub(super) fn render(
     info: &DocInfo,
     settings: &Settings,
     mut fonts: Fonts,
+    canvas: Canvas,
     context: &mut Context,
 ) -> Result<Rendered> {
     let max_depth = context.limits.max_nesting_depth.clamp(8, 96);
@@ -645,6 +653,7 @@ pub(super) fn render(
             images,
             max_depth,
             output_limit,
+            canvas,
             HashMap::new(),
             0,
             PageNames::default(),
@@ -670,6 +679,7 @@ pub(super) fn render(
             images,
             max_depth,
             output_limit,
+            canvas,
             anchor_pages.clone(),
             known_pages,
             known_page_names.clone(),
@@ -746,6 +756,7 @@ struct Layout<'d, 'c> {
     /// The combined byte length of every page other than `self.page`.
     content_bytes: usize,
     output_limit: usize,
+    canvas: Canvas,
     /// The first line position of the current page, inside the open frames.
     page_top: f64,
     images: ImageStore,

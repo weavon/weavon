@@ -144,23 +144,23 @@ impl Fonts {
         {
             return known;
         }
-        let name = match (face, bold, italic) {
-            (0, false, false) => "F1".to_owned(),
-            (1, false, false) => "F2".to_owned(),
-            (0, false, true) => "F3".to_owned(),
-            (1, false, true) => "F4".to_owned(),
-            (2, false, false) => "F5".to_owned(),
-            (2, true, false) => "F6".to_owned(),
+        let id = FontId(match (face, bold, italic) {
+            (0, false, false) => 1,
+            (1, false, false) => 2,
+            (0, false, true) => 3,
+            (1, false, true) => 4,
+            (2, false, false) => 5,
+            (2, true, false) => 6,
             _ => {
-                self.extra_names += 1;
-                weavon_ast::join_text!("F", 6 + self.extra_names)
+                self.extra_ids += 1;
+                6 + self.extra_ids
             }
-        };
+        });
         self.variants.push(Variant {
             face,
             bold,
             italic,
-            name,
+            id,
         });
         let index = self.variants.len() - 1;
         self.by_variant.push(((face, bold, italic), index));
@@ -461,16 +461,14 @@ impl Fonts {
         data.kern(GlyphId(ga), GlyphId(gb)) == 0
     }
 
-    /// Resolves a single plain LTR character directly to `(variant_idx, gid)`
-    /// and records its glyph use without shaping or string formatting. Returns
-    /// `None` when the character requires `/ActualText`, synthetic styling,
-    /// an optical size, or the general shaping path.
+    /// Returns `None` when the character requires `/ActualText`, synthetic
+    /// styling, an optical size, or the general shaping path.
     pub(in super::super) fn resolve_single_glyph_cjk(
         &mut self,
         c: char,
         font: Font,
         prefer_cjk: bool,
-    ) -> Option<(usize, u16)> {
+    ) -> Option<(FontId, u16)> {
         let (face_idx, gid, _) = self.resolve_char_fast(c, font, prefer_cjk)?;
         let face_entry = self
             .faces
@@ -488,11 +486,6 @@ impl Fonts {
         if variant.bold || variant.italic {
             return None;
         }
-        Some((variant_idx, gid))
-    }
-
-    /// Returns the PDF resource name (e.g. `"F7"`) of a font variant.
-    pub(in super::super) fn variant_name(&self, variant_idx: usize) -> Option<&str> {
-        self.variants.get(variant_idx).map(|v| v.name.as_str())
+        Some((variant.id, gid))
     }
 }

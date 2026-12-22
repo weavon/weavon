@@ -420,7 +420,7 @@ impl Fonts {
             char_fast: HashMap::new(),
             missing: Vec::new(),
             complex: Vec::new(),
-            extra_names: 0,
+            extra_ids: 0,
             extras: all_extras,
             families,
         })

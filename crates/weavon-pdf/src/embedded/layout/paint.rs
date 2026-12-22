@@ -1,28 +1,49 @@
+use super::super::display::{Cap, PaintOp, Path, Pen, Saved, Segment, Shape};
 use super::*;
 
 #[inline(never)]
-pub(super) fn fill(out: &mut String, [r, g, b]: Rgb, x: f64, y: f64, w: f64, h: f64) {
-    super::super::pdf::push_pdf_op_sp(out, &[r, g, b], "rg");
-    super::super::pdf::push_pdf_op(out, &[x, y, w, h], "re f");
+pub(super) fn fill(out: &mut DisplayList, color: Rgb, x: f64, y: f64, w: f64, h: f64) {
+    draw(
+        out,
+        Pen::fill(color),
+        Shape::Rect([x, y, w, h].into()),
+        PaintOp::Fill,
+    );
 }
 
-pub(super) fn stroke_rect(out: &mut String, color: Rgb, x: f64, y: f64, w: f64, h: f64) {
+pub(super) fn stroke_rect(out: &mut DisplayList, color: Rgb, x: f64, y: f64, w: f64, h: f64) {
     stroke_rect_width(out, color, 0.5, x, y, w, h);
 }
 
 #[inline(never)]
 pub(super) fn stroke_rect_width(
-    out: &mut String,
-    [r, g, b]: Rgb,
+    out: &mut DisplayList,
+    color: Rgb,
     width: f64,
     x: f64,
     y: f64,
     w: f64,
     h: f64,
 ) {
-    super::super::pdf::push_pdf_op_sp(out, &[r, g, b], "RG");
-    super::super::pdf::push_pdf_op_sp(out, &[width], "w");
-    super::super::pdf::push_pdf_op(out, &[x, y, w, h], "re S");
+    draw(
+        out,
+        Pen::stroke(color, width),
+        Shape::Rect([x, y, w, h].into()),
+        PaintOp::Stroke,
+    );
+}
+
+fn draw(out: &mut DisplayList, pen: Pen, shape: Shape, paint: PaintOp) {
+    out.push(DrawOp::Path(Path { pen, shape, paint }));
+}
+
+fn stroke_lines(out: &mut DisplayList, pen: Pen, lines: &[[f64; 4]]) {
+    let mut segments = Vec::with_capacity(2 * lines.len());
+    for &[x1, y1, x2, y2] in lines {
+        segments.push(Segment::Move((x1, y1).into()));
+        segments.push(Segment::Line((x2, y2).into()));
+    }
+    draw(out, pen, Shape::Segments(segments), PaintOp::Stroke);
 }
 
 #[expect(
@@ -31,8 +52,8 @@ pub(super) fn stroke_rect_width(
 )]
 #[inline(never)]
 pub(super) fn stroke_cell_edges(
-    out: &mut String,
-    [r, g, b]: Rgb,
+    out: &mut DisplayList,
+    color: Rgb,
     x: f64,
     y: f64,
     w: f64,
@@ -42,25 +63,19 @@ pub(super) fn stroke_cell_edges(
 ) {
     let x2 = x + w;
     let y2 = y + h;
-    super::super::pdf::push_pdf_op_sp(out, &[r, g, b], "RG 0.5 w");
-    super::super::pdf::push_pdf_op_sp(out, &[x, y], "m");
-    super::super::pdf::push_pdf_op_sp(out, &[x, y2], "l");
-    super::super::pdf::push_pdf_op_sp(out, &[x2, y], "m");
-    super::super::pdf::push_pdf_op_sp(out, &[x2, y2], "l");
+    let mut lines = vec![[x, y, x, y2], [x2, y, x2, y2]];
     if top {
-        super::super::pdf::push_pdf_op_sp(out, &[x, y2], "m");
-        super::super::pdf::push_pdf_op_sp(out, &[x2, y2], "l");
+        lines.push([x, y2, x2, y2]);
     }
     if bottom {
-        super::super::pdf::push_pdf_op_sp(out, &[x, y], "m");
-        super::super::pdf::push_pdf_op_sp(out, &[x2, y], "l");
+        lines.push([x, y, x2, y]);
     }
-    out.push_str("S\n");
+    stroke_lines(out, Pen::stroke(color, 0.5), &lines);
 }
 
 /// Strokes the sides of a box border that have a stroke.
 pub(super) fn stroke_box_borders(
-    out: &mut String,
+    out: &mut DisplayList,
     borders: &[Option<(Rgb, f64)>; 4],
     rect: [f64; 4],
 ) {
@@ -78,7 +93,7 @@ pub(super) fn stroke_box_borders(
 /// line ends so that the corners close. `top` and `bottom` say whether to
 /// draw those two borders.
 pub(super) fn stroke_edges(
-    out: &mut String,
+    out: &mut DisplayList,
     edges: &[Option<Edge>; 4],
     [x, y, w, h]: [f64; 4],
     top: bool,
@@ -99,46 +114,48 @@ pub(super) fn stroke_edges(
     if drawn.peek().is_none() {
         return;
     }
-    out.push_str("q 2 J\n");
-    for (edge, [x1, y1, x2, y2]) in drawn {
-        super::super::pdf::push_pdf_op_sp(out, &edge.color, "RG");
-        super::super::pdf::push_pdf_op_sp(out, &[edge.width], "w");
-        super::super::pdf::push_pdf_op_sp(out, &[x1, y1], "m");
-        super::super::pdf::push_pdf_op(out, &[x2, y2], "l S");
+    out.push(DrawOp::Save(Saved::Cap(Cap::Square)));
+    for (edge, line) in drawn {
+        stroke_lines(out, Pen::stroke(edge.color, edge.width), &[line]);
     }
-    out.push_str("Q\n");
+    out.push(DrawOp::Restore);
 }
 
 #[inline(never)]
-pub(super) fn rounded_rect_path(out: &mut String, x: f64, y: f64, w: f64, h: f64, radius: f64) {
+fn rounded_rect([x, y, w, h]: [f64; 4], radius: f64) -> Shape {
     let r = radius.min(w * 0.5).min(h * 0.5).max(0.0);
     let k = 0.552_284_749_8 * r;
     let x1 = x + w;
     let y1 = y + h;
-    super::super::pdf::push_pdf_op_sp(out, &[x + r, y], "m");
-    super::super::pdf::push_pdf_op_sp(out, &[x1 - r, y], "l");
-    super::super::pdf::push_pdf_op_sp(out, &[x1 - r + k, y, x1, y + r - k, x1, y + r], "c");
-    super::super::pdf::push_pdf_op_sp(out, &[x1, y1 - r], "l");
-    super::super::pdf::push_pdf_op_sp(out, &[x1, y1 - r + k, x1 - r + k, y1, x1 - r, y1], "c");
-    super::super::pdf::push_pdf_op_sp(out, &[x + r, y1], "l");
-    super::super::pdf::push_pdf_op_sp(out, &[x + r - k, y1, x, y1 - r + k, x, y1 - r], "c");
-    super::super::pdf::push_pdf_op_sp(out, &[x, y + r], "l");
-    super::super::pdf::push_pdf_op_sp(out, &[x, y + r - k, x + r - k, y, x + r, y], "c");
-    out.push('h');
+    let line = |x: f64, y: f64| Segment::Line((x, y).into());
+    let curve = |[x1, y1, x2, y2, x, y]: [f64; 6]| {
+        Segment::Curve((x1, y1).into(), (x2, y2).into(), (x, y).into())
+    };
+    Shape::Segments(vec![
+        Segment::Move((x + r, y).into()),
+        line(x1 - r, y),
+        curve([x1 - r + k, y, x1, y + r - k, x1, y + r]),
+        line(x1, y1 - r),
+        curve([x1, y1 - r + k, x1 - r + k, y1, x1 - r, y1]),
+        line(x + r, y1),
+        curve([x + r - k, y1, x, y1 - r + k, x, y1 - r]),
+        line(x, y + r),
+        curve([x, y + r - k, x + r - k, y, x + r, y]),
+        Segment::Close,
+    ])
 }
 
 pub(super) fn fill_rounded_rect(
-    out: &mut String,
-    [r, g, b]: Rgb,
+    out: &mut DisplayList,
+    color: Rgb,
     x: f64,
     y: f64,
     w: f64,
     h: f64,
     radius: f64,
 ) {
-    super::super::pdf::push_pdf_op_sp(out, &[r, g, b], "rg");
-    rounded_rect_path(out, x, y, w, h, radius);
-    out.push_str(" f\n");
+    let shape = rounded_rect([x, y, w, h], radius);
+    draw(out, Pen::fill(color), shape, PaintOp::Fill);
 }
 
 #[expect(
@@ -146,8 +163,8 @@ pub(super) fn fill_rounded_rect(
     reason = "rounded rect stroke needs color, width, box and radius"
 )]
 pub(super) fn stroke_rounded_rect(
-    out: &mut String,
-    [r, g, b]: Rgb,
+    out: &mut DisplayList,
+    color: Rgb,
     width: f64,
     x: f64,
     y: f64,
@@ -155,16 +172,11 @@ pub(super) fn stroke_rounded_rect(
     h: f64,
     radius: f64,
 ) {
-    super::super::pdf::push_pdf_op_sp(out, &[r, g, b], "RG");
-    super::super::pdf::push_pdf_op_sp(out, &[width], "w");
-    rounded_rect_path(out, x, y, w, h, radius);
-    out.push_str(" S\n");
+    let shape = rounded_rect([x, y, w, h], radius);
+    draw(out, Pen::stroke(color, width), shape, PaintOp::Stroke);
 }
 
 #[inline(never)]
-pub(super) fn line_to(out: &mut String, [r, g, b]: Rgb, width: f64, x1: f64, y: f64, x2: f64) {
-    super::super::pdf::push_pdf_op_sp(out, &[r, g, b], "RG");
-    super::super::pdf::push_pdf_op_sp(out, &[width], "w");
-    super::super::pdf::push_pdf_op_sp(out, &[x1, y], "m");
-    super::super::pdf::push_pdf_op(out, &[x2, y], "l S");
+pub(super) fn line_to(out: &mut DisplayList, color: Rgb, width: f64, x1: f64, y: f64, x2: f64) {
+    stroke_lines(out, Pen::stroke(color, width), &[[x1, y, x2, y]]);
 }

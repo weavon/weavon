@@ -73,9 +73,10 @@ impl PdfTextEmitter for SvgText<'_> {
             TextAnchor::Middle => -width / 2.0,
             TextAnchor::End => -width,
         };
+        let mut list = DisplayList::new(PAGE_CANVAS);
         draw_text_with_checkboxes(
             self.fonts,
-            out,
+            &mut list,
             &item.text,
             font,
             size,
@@ -84,6 +85,7 @@ impl PdfTextEmitter for SvgText<'_> {
             false,
             base_dir,
         );
+        out.push_str(&content_stream(&list));
         true
     }
 
@@ -108,13 +110,14 @@ impl PdfTextEmitter for SvgText<'_> {
             TextAnchor::Middle => -total_width / 2.0,
             TextAnchor::End => -total_width,
         };
+        let mut list = DisplayList::new(PAGE_CANVAS);
         for (span, font, size, base_dir, width, rgb) in prepared {
             pen_x += span.dx;
             if let Some(rgb) = rgb {
                 // Local PDF text space has Y growing upward, so SVG Y-down `y_offset` negates.
                 draw_text_with_checkboxes(
                     self.fonts,
-                    out,
+                    &mut list,
                     &span.text,
                     font,
                     size,
@@ -126,6 +129,7 @@ impl PdfTextEmitter for SvgText<'_> {
             }
             pen_x += width;
         }
+        out.push_str(&content_stream(&list));
         true
     }
 }
@@ -248,20 +252,8 @@ impl<'d> Layout<'d, '_> {
         } else {
             Mark::Artifact
         };
-        let fg = self.fg(mark);
-        {
-            fg.push_str("q ");
-            push_num(fg, x2 - x1);
-            fg.push_str(" 0 0 ");
-            push_num(fg, y2 - y1);
-            fg.push(' ');
-            push_num(fg, x1);
-            fg.push(' ');
-            push_num(fg, y1);
-            fg.push_str(" cm /Im");
-            push_u64(fg, (index + 1) as u64);
-            fg.push_str(" Do Q\n");
-        }
+        let rect = [x1, y1, x2 - x1, y2 - y1].into();
+        self.fg(mark).push(DrawOp::Image { index, rect });
     }
 
     /// Places an image on its own line, centered, at most `w` wide. The

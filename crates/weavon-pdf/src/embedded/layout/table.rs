@@ -666,8 +666,8 @@ impl<'d> Layout<'d, '_> {
         } = *geometry;
         let top = self.y;
         let (cell_tops, height) = self.segment_metrics(row, geometry, from, to);
-        let mut grid = String::new();
-        let mut fills = String::new();
+        let mut grid = DisplayList::new(self.canvas);
+        let mut fills = DisplayList::new(self.canvas);
         for (index, cell) in row.cells.iter().enumerate() {
             let tops = cell_tops.of(index);
             let cell_x = lefts.get(cell.col).copied().unwrap_or(0.0);
@@ -739,9 +739,9 @@ impl<'d> Layout<'d, '_> {
         }
         if !fills.is_empty() {
             let z = self.frame_z + self.frames.len() + 1;
-            self.bg(z).push_str(&fills);
+            self.bg(z).append(fills);
         }
-        self.fg(Mark::Artifact).push_str(&grid);
+        self.fg(Mark::Artifact).append(grid);
         self.y -= height;
         self.check_size()
     }

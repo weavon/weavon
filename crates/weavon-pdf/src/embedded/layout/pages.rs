@@ -110,7 +110,7 @@ impl<'d> Layout<'d, '_> {
     /// Returns the foreground of the current page, with the marked-content
     /// sequence of `mark` open.
     #[inline(never)]
-    pub(super) fn fg(&mut self, mark: Mark) -> &mut String {
+    pub(super) fn fg(&mut self, mark: Mark) -> &mut DisplayList {
         let index = self.page;
         let page = self.pages.at_mut(index);
         self.tags.mark(&mut page.fg, index, mark);
@@ -138,13 +138,14 @@ impl<'d> Layout<'d, '_> {
     }
 
     #[inline(never)]
-    pub(super) fn bg(&mut self, z: usize) -> &mut String {
+    pub(super) fn bg(&mut self, z: usize) -> &mut DisplayList {
         let dx = self.col_dx;
+        let layer = DisplayList::new(self.canvas);
         let page = self.page();
         if let Some((_, _, ops)) = page.bg.last() {
-            page.bg_done += ops.len();
+            page.bg_done += ops.byte_len();
         }
-        page.bg.push((z, dx, String::new()));
+        page.bg.push((z, dx, layer));
         let last = page.bg.len() - 1;
         &mut page.bg[last].2
     }
@@ -171,11 +172,11 @@ impl<'d> Layout<'d, '_> {
         if old != target {
             let old_len = if let Some(p) = self.pages.get_mut(old) {
                 self.tags.close(&mut p.fg);
-                p.len()
+                p.byte_len()
             } else {
                 0
             };
-            let target_len = self.pages.get(target).map_or(0, PageBuf::len);
+            let target_len = self.pages.get(target).map_or(0, PageBuf::byte_len);
             self.content_bytes = self
                 .content_bytes
                 .saturating_add(old_len)
@@ -318,7 +319,7 @@ impl<'d> Layout<'d, '_> {
         }
         let fresh = next >= self.pages.len();
         if fresh {
-            self.pages.push(PageBuf::default());
+            self.pages.push(PageBuf::new(self.canvas));
         }
         self.switch_page(next);
         self.check_size()?;
@@ -386,7 +387,7 @@ impl<'d> Layout<'d, '_> {
     /// Stops the layout when the finished pages and the current page
     /// together pass the output limit.
     pub(super) fn check_size(&mut self) -> Result<()> {
-        let current = self.page().len();
+        let current = self.page().byte_len();
         if self.content_bytes.saturating_add(current) > self.output_limit {
             return Err(pdf_err(cat_u(
                 "The PDF output exceeds ",

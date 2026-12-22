@@ -135,7 +135,7 @@ pub(super) fn write_imported_documents(
     font_entries: &str,
     watermark_gs_id: Option<u32>,
     maps: &GlyphMaps,
-    overlays: &[String],
+    overlays: &[DisplayList],
     global_page_idx: &mut usize,
     context: &Context,
 ) -> Result<()> {
@@ -156,19 +156,13 @@ pub(super) fn write_imported_documents(
 
         for (page, &(page_id, content_id)) in doc.pages.iter().zip(doc_page_ids) {
             context.check_deadline()?;
-            let overlay = overlays
-                .get(*global_page_idx)
-                .map(String::as_str)
-                .unwrap_or("");
+            let overlay = overlays.get(*global_page_idx).filter(|ops| !ops.is_empty());
             *global_page_idx += 1;
 
             let imported_resources =
                 doc.serialize(&page.resources, &obj_ids, &imported_page_obj_ids);
             let [mx1, my1, mx2, my2] = page.media_box;
-            let resources_str = if overlay.is_empty() {
-                file.flate_stream(content_id, "", &page.content)?;
-                imported_resources
-            } else {
+            let resources_str = if let Some(overlay) = overlay {
                 // Wrap imported page content in a Form XObject so its graphics state and
                 // resource namespace are completely isolated from our watermark/Bates stamps.
                 let form_id = file.alloc();
@@ -187,7 +181,7 @@ pub(super) fn write_imported_documents(
                     &page.content,
                 )?;
 
-                let remapped = remap_glyphs(overlay, maps);
+                let remapped = subset_content(overlay, maps);
                 let mut content = String::with_capacity(remapped.len() + 32);
                 content.push_str("q\n/WvnImpPage Do\nQ\n");
                 content.push_str(&remapped);
@@ -205,6 +199,9 @@ pub(super) fn write_imported_documents(
                 format!(
                     "<< /XObject << /WvnImpPage {form_id} 0 R >> /Font <<{font_entries} >>{gs_entry} /ProcSet [/PDF /Text /ImageB /ImageC /ImageI] >>"
                 )
+            } else {
+                file.flate_stream(content_id, "", &page.content)?;
+                imported_resources
             };
 
             let media_box = rect_text(page.media_box);

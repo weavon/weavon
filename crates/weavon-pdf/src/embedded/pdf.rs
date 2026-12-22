@@ -29,6 +29,7 @@ use weavon_font::{
 };
 
 use super::DocInfo;
+use super::display::DisplayList;
 use super::font::{Face, Fonts};
 use super::image::{Filter, Form, Image, deflate};
 use super::layout::{Action, Outline, Rendered};
@@ -37,11 +38,14 @@ use super::tags::AnnotRef;
 pub(crate) use weavon_data::push_u64;
 use weavon_vector::PdfResources;
 
+mod content;
 mod fonts;
 mod metadata;
 mod syntax;
 mod xobjects;
 
+pub(super) use content::{PAGE_CANVAS, content_stream};
+use content::{push_font_name, subset_content};
 #[cfg(test)]
 use fonts::cid_system_info;
 use fonts::{GlyphMaps, WrittenFonts, write_fonts};
@@ -51,8 +55,7 @@ use metadata::xml_escape;
 use metadata::{Real, language_tag, write_outlines, xmp};
 pub(super) use syntax::{Num, pdf_date, push_literal, text_string};
 pub(crate) use syntax::{
-    cat_u, cat_u2, cat_us, cat2, cat3, concat_parts, push_hex_u16, push_i64, push_num, push_parts,
-    push_pdf_op, push_pdf_op_sp, push_pdf_op_with, push_rect,
+    cat_u, cat_u2, cat_us, cat2, cat3, concat_parts, push_i64, push_num, push_parts, push_rect,
 };
 use syntax::{date_parts, uri_string};
 use xobjects::{rect_text, write_form, write_image, write_imported_documents};
@@ -64,12 +67,12 @@ pub(super) struct AssemblyDocs {
     pub(super) append: Vec<ImportedDocument>,
 }
 
-/// Per-page watermark and Bates stamp overlay content streams in global page
+/// Per-page watermark and Bates stamp overlays in global page
 /// order (prepended pages, then body pages, then appended pages).
 #[derive(Default)]
 pub(super) struct PageStamps {
-    /// One overlay content stream per global page (empty string if unstamped).
-    pub(super) overlays: Vec<String>,
+    /// One overlay per global page (empty if unstamped).
+    pub(super) overlays: Vec<DisplayList>,
     /// Whether any overlay references the translucent watermark graphics state `/WvnWmGs`.
     pub(super) has_watermark: bool,
 }
@@ -621,12 +624,12 @@ fn write_page_tree(
         .enumerate()
     {
         context.check_deadline()?;
-        let mut combined = remap_glyphs(content, maps);
+        let mut combined = subset_content(content, maps);
         if let Some(overlay) = stamps.overlays.get(global_page_idx)
             && !overlay.is_empty()
         {
             combined.push('\n');
-            combined.push_str(&remap_glyphs(overlay, maps));
+            combined.push_str(&subset_content(overlay, maps));
         }
         global_page_idx += 1;
         file.flate_stream(content_id, "", combined.as_bytes())?;
@@ -750,10 +753,7 @@ mod tests {
             (0.5, "0.5"),
         ];
         for (value, expected) in cases {
-            assert_eq!(Num(value).to_string(), expected, "Num({value})");
-            let mut buf = String::new();
-            push_num(&mut buf, value);
-            assert_eq!(buf, expected, "push_num({value})");
+            assert_eq!(Num(value).to_string(), expected, "{value}");
         }
     }
 

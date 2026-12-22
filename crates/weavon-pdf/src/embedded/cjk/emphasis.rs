@@ -1,3 +1,4 @@
+use super::super::display::{DisplayList, DrawOp, PaintOp, Path, Pen, Segment, Shape, Symbol};
 use super::*;
 use weavon_ast::slicing::SliceExt as _;
 
@@ -136,16 +137,12 @@ pub(super) fn receives_emphasis_mark(c: char) -> bool {
 
 /// Draws CJK emphasis marks (`text-emphasis`) for each eligible character in
 /// `text` starting at `(x, baseline)`.
-///
-/// Geometric shapes (`dot`, `circle`, `double-circle`, `triangle`, `sesame`)
-/// are emitted as resolution-independent PDF vector paths so they render cleanly
-/// regardless of which font is loaded. Custom character marks use `fonts.show`.
 #[expect(
     clippy::too_many_arguments,
     reason = "emphasis mark drawing needs full run geometry and font state"
 )]
 pub(in super::super) fn draw_emphasis_marks(
-    out: &mut String,
+    out: &mut DisplayList,
     text: &str,
     emphasis: &EmphasisStyle,
     x: f64,
@@ -157,7 +154,6 @@ pub(in super::super) fn draw_emphasis_marks(
     fonts: &mut Fonts,
 ) {
     let color = emphasis.color.unwrap_or(default_color);
-    let [r, g, b] = color;
     let tz_scale = tz / 100.0;
     let mark_y = match emphasis.position {
         EmphasisPosition::Over => baseline + size * 0.99,
@@ -179,59 +175,22 @@ pub(in super::super) fn draw_emphasis_marks(
         let cw = fonts.measure(s, font) * size * tz_scale;
         if receives_emphasis_mark(c) && cw > 0.01 {
             let mid_x = cx + cw * 0.5;
+            let filled = emphasis.fill == EmphasisFill::Filled;
+            let center = (mid_x, mark_y);
+            let circle = |radius| Segment::circle(&|x, y| (x, y).into(), center, radius);
             match emphasis.shape {
                 EmphasisShape::Dot | EmphasisShape::Circle => {
-                    draw_circle_mark(
-                        out,
-                        mid_x,
-                        mark_y,
-                        radius,
-                        emphasis.fill == EmphasisFill::Filled,
-                        stroke_w,
-                        [r, g, b],
-                    );
+                    draw_mark(out, circle(radius), filled, stroke_w, color);
                 }
                 EmphasisShape::DoubleCircle => {
-                    draw_circle_mark(
-                        out,
-                        mid_x,
-                        mark_y,
-                        radius,
-                        false,
-                        stroke_w * 0.85,
-                        [r, g, b],
-                    );
-                    draw_circle_mark(
-                        out,
-                        mid_x,
-                        mark_y,
-                        radius * 0.52,
-                        emphasis.fill == EmphasisFill::Filled,
-                        stroke_w * 0.75,
-                        [r, g, b],
-                    );
+                    draw_mark(out, circle(radius), false, stroke_w * 0.85, color);
+                    draw_mark(out, circle(radius * 0.52), filled, stroke_w * 0.75, color);
                 }
                 EmphasisShape::Triangle => {
-                    draw_triangle_mark(
-                        out,
-                        mid_x,
-                        mark_y,
-                        radius,
-                        emphasis.fill == EmphasisFill::Filled,
-                        stroke_w,
-                        [r, g, b],
-                    );
+                    draw_mark(out, triangle(center, radius), filled, stroke_w, color);
                 }
                 EmphasisShape::Sesame => {
-                    draw_sesame_mark(
-                        out,
-                        mid_x,
-                        mark_y,
-                        radius,
-                        emphasis.fill == EmphasisFill::Filled,
-                        stroke_w,
-                        [r, g, b],
-                    );
+                    draw_mark(out, sesame(center, radius), filled, stroke_w, color);
                 }
                 EmphasisShape::Char(mark_ch) => {
                     let mut mbuf = [0u8; 4];
@@ -259,143 +218,56 @@ pub(in super::super) fn draw_emphasis_marks(
     }
 }
 
-/// Draws a circle approximation using 4 cubic Bézier curves (κ ≈ 0.55228475).
-pub(super) fn draw_circle_mark(
-    out: &mut String,
-    cx: f64,
-    cy: f64,
-    rad: f64,
+fn draw_mark(
+    out: &mut DisplayList,
+    segments: Vec<Segment>,
     filled: bool,
     stroke_w: f64,
-    [r, g, b]: Rgb,
+    color: Rgb,
 ) {
-    let k = rad * 0.552_284_75;
-    let _ = write!(out, "q ");
-    if filled {
-        let _ = write!(out, "{} {} {} rg ", Num(r), Num(g), Num(b));
+    let (pen, paint) = if filled {
+        (Pen::fill(color), PaintOp::Fill)
     } else {
-        let _ = write!(
-            out,
-            "{} {} {} RG {} w ",
-            Num(r),
-            Num(g),
-            Num(b),
-            Num(stroke_w)
-        );
-    }
-    let _ = writeln!(
-        out,
-        "{} {} m {} {} {} {} {} {} c {} {} {} {} {} {} c {} {} {} {} {} {} c {} {} {} {} {} {} c {} Q",
-        Num(cx + rad),
-        Num(cy),
-        Num(cx + rad),
-        Num(cy + k),
-        Num(cx + k),
-        Num(cy + rad),
-        Num(cx),
-        Num(cy + rad),
-        Num(cx - k),
-        Num(cy + rad),
-        Num(cx - rad),
-        Num(cy + k),
-        Num(cx - rad),
-        Num(cy),
-        Num(cx - rad),
-        Num(cy - k),
-        Num(cx - k),
-        Num(cy - rad),
-        Num(cx),
-        Num(cy - rad),
-        Num(cx + k),
-        Num(cy - rad),
-        Num(cx + rad),
-        Num(cy - k),
-        Num(cx + rad),
-        Num(cy),
-        if filled { "f" } else { "s" }
-    );
+        (Pen::stroke(color, stroke_w), PaintOp::CloseStroke)
+    };
+    out.push(DrawOp::Symbol(Symbol {
+        actual: None,
+        paths: vec![Path {
+            pen,
+            shape: Shape::Segments(segments),
+            paint,
+        }],
+        glyph: None,
+    }));
 }
 
-pub(super) fn draw_triangle_mark(
-    out: &mut String,
-    cx: f64,
-    cy: f64,
-    rad: f64,
-    filled: bool,
-    stroke_w: f64,
-    [r, g, b]: Rgb,
-) {
+fn triangle((cx, cy): (f64, f64), rad: f64) -> Vec<Segment> {
     let half_w = rad * 0.95;
     let top_y = cy + rad * 0.95;
     let bot_y = cy - rad * 0.70;
-    let _ = write!(out, "q ");
-    if filled {
-        let _ = write!(out, "{} {} {} rg ", Num(r), Num(g), Num(b));
-    } else {
-        let _ = write!(
-            out,
-            "{} {} {} RG {} w ",
-            Num(r),
-            Num(g),
-            Num(b),
-            Num(stroke_w)
-        );
-    }
-    let _ = writeln!(
-        out,
-        "{} {} m {} {} l {} {} l h {} Q",
-        Num(cx),
-        Num(top_y),
-        Num(cx - half_w),
-        Num(bot_y),
-        Num(cx + half_w),
-        Num(bot_y),
-        if filled { "f" } else { "s" }
-    );
+    vec![
+        Segment::Move((cx, top_y).into()),
+        Segment::Line((cx - half_w, bot_y).into()),
+        Segment::Line((cx + half_w, bot_y).into()),
+        Segment::Close,
+    ]
 }
 
-/// Draws a slanted sesame mark (`﹅` / `﹆`, JLReq §3.3.9) as a crisp PDF vector drop.
-pub(super) fn draw_sesame_mark(
-    out: &mut String,
-    cx: f64,
-    cy: f64,
-    rad: f64,
-    filled: bool,
-    stroke_w: f64,
-    [r, g, b]: Rgb,
-) {
+fn sesame((cx, cy): (f64, f64), rad: f64) -> Vec<Segment> {
     let dx = rad * 0.55;
     let dy = rad * 1.10;
-    let _ = write!(out, "q ");
-    if filled {
-        let _ = write!(out, "{} {} {} rg ", Num(r), Num(g), Num(b));
-    } else {
-        let _ = write!(
-            out,
-            "{} {} {} RG {} w ",
-            Num(r),
-            Num(g),
-            Num(b),
-            Num(stroke_w)
-        );
-    }
-    let _ = writeln!(
-        out,
-        "{} {} m {} {} {} {} {} {} c {} {} {} {} {} {} c h {} Q",
-        Num(cx + dx * 0.6),
-        Num(cy + dy),
-        Num(cx - dx * 0.3),
-        Num(cy + dy * 0.3),
-        Num(cx - dx),
-        Num(cy - dy * 0.5),
-        Num(cx - dx * 0.45),
-        Num(cy - dy),
-        Num(cx + dx * 0.45),
-        Num(cy - dy * 0.7),
-        Num(cx + dx * 0.95),
-        Num(cy + dy * 0.2),
-        Num(cx + dx * 0.6),
-        Num(cy + dy),
-        if filled { "f" } else { "s" }
-    );
+    vec![
+        Segment::Move((cx + dx * 0.6, cy + dy).into()),
+        Segment::Curve(
+            (cx - dx * 0.3, cy + dy * 0.3).into(),
+            (cx - dx, cy - dy * 0.5).into(),
+            (cx - dx * 0.45, cy - dy).into(),
+        ),
+        Segment::Curve(
+            (cx + dx * 0.45, cy - dy * 0.7).into(),
+            (cx + dx * 0.95, cy + dy * 0.2).into(),
+            (cx + dx * 0.6, cy + dy).into(),
+        ),
+        Segment::Close,
+    ]
 }

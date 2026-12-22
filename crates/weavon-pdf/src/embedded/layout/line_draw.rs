@@ -1,3 +1,4 @@
+use super::text_show::LinePiece;
 use super::*;
 use weavon_ast::slicing::EditExt as _;
 
@@ -191,8 +192,7 @@ impl<'d> Layout<'d, '_> {
                 self.draw_pill(&style, ld.cursor, advance, baseline, size, pill_z);
             }
             if (want_tz - ld.active_tz).abs() >= 0.005 {
-                let fg = self.fg(mark);
-                push_pdf_op(fg, &[want_tz], "Tz");
+                self.fg(mark).push(DrawOp::ScaleText(want_tz));
                 ld.active_tz = want_tz;
             }
             self.draw_seg(&sd, &ld, part, range, advance);
@@ -212,7 +212,7 @@ impl<'d> Layout<'d, '_> {
         if (ld.active_tz - 100.0).abs() >= 0.005
             && let Some(p) = self.pages.get_mut(page)
         {
-            p.fg.push_str("100 Tz\n");
+            p.fg.push(DrawOp::ScaleText(100.0));
         }
         if !self.tags.is_artifact() {
             let dx = self.col_dx;
@@ -277,13 +277,12 @@ impl<'d> Layout<'d, '_> {
             return None;
         }
         if (want_tz - ld.active_tz).abs() >= 0.005 {
-            let fg = self.fg(mark);
-            push_pdf_op(fg, &[want_tz], "Tz");
+            self.fg(mark).push(DrawOp::ScaleText(want_tz));
             ld.active_tz = want_tz;
         }
         let start_cursor = ld.cursor;
         let mut group_total = 0.0;
-        let mut pieces_to_show: Vec<(&str, f64, f64, f64, f64)> = Vec::with_capacity(end_pos - pos);
+        let mut pieces_to_show = Vec::with_capacity(end_pos - pos);
         let tz_scale = want_tz / 100.0;
         for &(g_idx, ref g_range, _) in ordered.get(pos..end_pos).unwrap_or(&[]) {
             let Some(g_seg) = line.segs.get(g_idx) else {
@@ -319,7 +318,12 @@ impl<'d> Layout<'d, '_> {
             } else {
                 0.0
             };
-            pieces_to_show.push((g_part, ld.cursor, g_lead, g_raw_scaled, g_extra));
+            pieces_to_show.push(LinePiece {
+                text: g_part,
+                start: ld.cursor + g_lead,
+                width: g_raw_scaled,
+                space_after: g_extra,
+            });
             ld.cursor += g_scaled + g_extra;
             group_total += g_scaled + g_extra;
         }
@@ -336,13 +340,13 @@ impl<'d> Layout<'d, '_> {
             seg.prefer_cjk_font,
         );
         if let Some(emphasis) = style.emphasis {
-            let mut em_ops = String::new();
-            for (g_part, gx, g_lead, _, _) in &pieces_to_show {
+            let mut marks = DisplayList::new(self.canvas);
+            for piece in &pieces_to_show {
                 cjk::draw_emphasis_marks(
-                    &mut em_ops,
-                    g_part,
+                    &mut marks,
+                    piece.text,
                     &emphasis,
-                    *gx + *g_lead,
+                    piece.start,
                     y,
                     size,
                     want_tz,
@@ -351,7 +355,7 @@ impl<'d> Layout<'d, '_> {
                     &mut self.ts.fonts,
                 );
             }
-            self.fg(Mark::Artifact).push_str(&em_ops);
+            self.fg(Mark::Artifact).append(marks);
         }
         let thickness = (size * 0.06).max(0.5);
         if style.underline {
@@ -535,9 +539,9 @@ impl<'d> Layout<'d, '_> {
             );
         }
         if let Some(emphasis) = style.emphasis {
-            let mut em_ops = String::new();
+            let mut marks = DisplayList::new(self.canvas);
             cjk::draw_emphasis_marks(
-                &mut em_ops,
+                &mut marks,
                 part,
                 &emphasis,
                 draw_x,
@@ -548,7 +552,7 @@ impl<'d> Layout<'d, '_> {
                 style.font(),
                 &mut self.ts.fonts,
             );
-            self.fg(Mark::Artifact).push_str(&em_ops);
+            self.fg(Mark::Artifact).append(marks);
         }
         let thickness = (size * 0.06).max(0.5);
         if style.underline {

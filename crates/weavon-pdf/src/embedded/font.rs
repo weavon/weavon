@@ -11,7 +11,6 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::fmt::Write as _;
 use std::sync::{Arc, OnceLock};
 
 use weavon_ast::walk::{Visitor, query};
@@ -27,8 +26,8 @@ use weavon_font::{
 };
 
 use super::css::FamilyName;
+use super::display::{DisplayList, DrawOp, Gap, Origin, TextObject, TextRun};
 use super::font_index;
-use super::pdf::{Num, text_string};
 use super::system_fonts;
 
 mod cascade;
@@ -391,9 +390,11 @@ pub(super) struct Variant {
     pub(super) bold: bool,
     /// Synthetic oblique: a skewed text matrix.
     pub(super) italic: bool,
-    /// The resource name, for example `F1`.
-    pub(super) name: String,
+    pub(super) id: FontId,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct FontId(pub(super) usize);
 
 /// A run of glyphs of one font resource. Each glyph has its adjustment
 /// after it in 1/1000 em, as the `TJ` operator takes it.
@@ -489,8 +490,7 @@ pub(super) struct Fonts {
     char_fast: CharCache<(usize, u16, f64)>,
     missing: Vec<char>,
     complex: Vec<&'static str>,
-    /// The number of resource names after `F6`.
-    extra_names: usize,
+    extra_ids: usize,
     /// The faces after the core faces, to make the set again without a
     /// face.
     extras: Vec<(Role, Arc<FaceData>, f64)>,
@@ -520,6 +520,7 @@ fn core_faces() -> Result<&'static [Arc<FaceData>; 3]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::embedded::pdf::{PAGE_CANVAS, content_stream};
 
     #[test]
     fn measures_the_core_faces_like_helvetica_and_courier() {
@@ -532,7 +533,7 @@ mod tests {
     #[test]
     fn names_the_core_resources_and_records_glyphs() {
         let mut fonts = Fonts::core().unwrap();
-        let mut out = String::new();
+        let mut out = DisplayList::new(PAGE_CANVAS);
         fonts.show(
             &mut out,
             "Ab",
@@ -543,8 +544,9 @@ mod tests {
             Direction::Ltr,
             1.0,
         );
-        assert!(out.contains("/F3 10 Tf"), "{out}");
-        assert!(out.contains("Tm"), "{out}");
+        let first = content_stream(&out);
+        assert!(first.contains("/F3 10 Tf"), "{first}");
+        assert!(first.contains("Tm"), "{first}");
         fonts.show(
             &mut out,
             "x",
@@ -555,6 +557,7 @@ mod tests {
             Direction::Ltr,
             1.0,
         );
+        let out = content_stream(&out);
         assert!(out.contains("/F6 10 Tf") && out.contains("2 Tr"), "{out}");
         assert_eq!(fonts.faces[0].used.len(), 2);
     }
@@ -568,7 +571,7 @@ mod tests {
             fraction.is_some() && fraction == division,
             "Arimo shares the glyph"
         );
-        let mut out = String::new();
+        let mut out = DisplayList::new(PAGE_CANVAS);
         fonts.show(
             &mut out,
             "1\u{2044}2 1\u{2215}2",
@@ -579,6 +582,7 @@ mod tests {
             Direction::Ltr,
             1.0,
         );
+        let out = content_stream(&out);
         assert_eq!(out.matches(" BDC ").count(), 1, "{out}");
         assert_eq!(out.matches("EMC ").count(), 1, "{out}");
         assert!(
@@ -591,7 +595,7 @@ mod tests {
             Some(&vec!['\u{2044}'])
         );
         // The same character again needs no `/ActualText`.
-        let mut again = String::new();
+        let mut again = DisplayList::new(PAGE_CANVAS);
         fonts.show(
             &mut again,
             "\u{2044}",
@@ -602,6 +606,7 @@ mod tests {
             Direction::Ltr,
             1.0,
         );
+        let again = content_stream(&again);
         assert!(!again.contains("BDC"), "{again}");
     }
 

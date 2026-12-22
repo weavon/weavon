@@ -1,3 +1,4 @@
+use super::super::display::{Artifact, Saved};
 use super::*;
 
 impl<'d> Layout<'d, '_> {
@@ -148,8 +149,8 @@ impl<'d> Layout<'d, '_> {
         count: usize,
         counters: &PageCounter,
         family_faces: &[MarginFamily],
-    ) -> String {
-        let mut out = String::new();
+    ) -> DisplayList {
+        let mut out = DisplayList::new(self.canvas);
         let geom = self.page_geom(index);
         let group = self.page_names.group(index);
         let page_rule = self.s.sheet.page.resolve(index, group);
@@ -182,7 +183,7 @@ impl<'d> Layout<'d, '_> {
         let suppress_first_header = index == 0 && self.has_title_on_page_1;
         let rows = [
             (
-                "Header",
+                Artifact::Header,
                 true,
                 [
                     (
@@ -203,7 +204,7 @@ impl<'d> Layout<'d, '_> {
                 ],
             ),
             (
-                "Footer",
+                Artifact::Footer,
                 false,
                 [
                     (
@@ -349,17 +350,14 @@ impl<'d> Layout<'d, '_> {
 
     fn draw_decoration_row(
         &mut self,
-        out: &mut String,
-        kind: &str,
+        out: &mut DisplayList,
+        kind: Artifact,
         items: Vec<BoxEntry>,
         y: f64,
         (left_x, right_x): (f64, f64),
     ) {
         let content_w = (right_x - left_x).max(1.0);
-        push_parts(
-            out,
-            &["/Artifact <</Type /Pagination /Subtype /", kind, ">> BDC\n"],
-        );
+        out.push(DrawOp::BeginArtifact(kind));
         let single = items.len() == 1;
         let has_center = items.iter().any(|item| item.slot_align == Align::Center);
         for item in items {
@@ -402,10 +400,8 @@ impl<'d> Layout<'d, '_> {
                 if clip {
                     let clip_y = y - item.size * 0.5;
                     let clip_h = item.size * 2.0;
-                    {
-                        out.push_str("q ");
-                        push_pdf_op(out, &[box_x1, clip_y, box_w, clip_h], "re W n");
-                    }
+                    let area = [box_x1, clip_y, box_w, clip_h].into();
+                    out.push(DrawOp::Save(Saved::Clip(area)));
                 }
                 draw_text_with_checkboxes(
                     &mut self.ts.fonts,
@@ -419,7 +415,7 @@ impl<'d> Layout<'d, '_> {
                     box_dir,
                 );
                 if clip {
-                    out.push_str("Q\n");
+                    out.push(DrawOp::Restore);
                 }
             }
             if let Some((color, bwidth)) = item.border_bottom {
@@ -429,7 +425,7 @@ impl<'d> Layout<'d, '_> {
                 line_to(out, color, bwidth, box_x1, y + item.size * 1.1, box_x2);
             }
         }
-        out.push_str("EMC\n");
+        out.push(DrawOp::End);
     }
 
     pub(super) fn finish(mut self) -> Result<Rendered> {
@@ -473,30 +469,28 @@ impl<'d> Layout<'d, '_> {
         for (index, mut page) in std::mem::take(&mut self.pages).into_iter().enumerate() {
             self.ctx.check_deadline()?;
             page.bg.sort_cold_by_key(|(z, _, _)| *z);
-            let mut content = String::with_capacity(page.len() + 160);
-            if page.bg.iter().any(|(_, _, ops)| !ops.is_empty()) {
-                content.push_str("/Artifact BMC\n");
-                for (_, dx, ops) in &page.bg {
-                    if ops.is_empty() {
-                        continue;
-                    }
-                    if *dx != 0.0 {
-                        {
-                            content.push_str("q 1 0 0 1 ");
-                            push_num(&mut content, *dx);
-                            content.push_str(" 0 cm\n");
-                        }
-                        content.push_str(ops);
-                        content.push_str("Q\n");
-                    } else {
-                        content.push_str(ops);
-                    }
+            let mut content = DisplayList::new(self.canvas);
+            for (_, dx, ops) in page.bg {
+                if ops.is_empty() {
+                    continue;
                 }
-                content.push_str("EMC\n");
+                if content.is_empty() {
+                    content.push(DrawOp::BeginArtifact(Artifact::Layout));
+                }
+                if dx != 0.0 {
+                    content.push(DrawOp::Save(Saved::Shift(dx)));
+                    content.append(ops);
+                    content.push(DrawOp::Restore);
+                } else {
+                    content.append(ops);
+                }
             }
-            content.push_str(&page.fg);
-            content.push_str(&self.decorations(index, count, &counters, &family_faces));
-            total_bytes = total_bytes.saturating_add(content.len());
+            if !content.is_empty() {
+                content.push(DrawOp::End);
+            }
+            content.append(page.fg);
+            content.append(self.decorations(index, count, &counters, &family_faces));
+            total_bytes = total_bytes.saturating_add(content.byte_len());
             if total_bytes > self.output_limit {
                 return Err(pdf_err(cat_u(
                     "The PDF output exceeds ",

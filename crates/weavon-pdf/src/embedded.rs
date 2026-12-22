@@ -16,6 +16,7 @@
 
 mod cjk;
 mod css;
+mod display;
 pub(crate) mod font;
 mod font_index;
 mod html;
@@ -35,8 +36,6 @@ mod source;
 mod system_fonts;
 mod tags;
 
-use std::fmt::Write as _;
-
 use weavon_ast::{Block, Inline, Meta, MetaValue, Pandoc};
 use weavon_core::shared::{stringify, stringify_blocks, stringify_meta};
 use weavon_core::templates::Val;
@@ -51,6 +50,7 @@ pub use html::{HtmlCoverage, visit_embedded_html};
 pub use latex_boundary::FRAGMENT_ENGINES;
 pub use presets::{PdfFallbackMode, PdfPreset, PdfStandard};
 
+use display::{Artifact, DisplayList, DrawOp, Saved};
 use font::{Font, FontFile, Fonts, Role};
 use latex_boundary::Macros;
 
@@ -712,7 +712,14 @@ fn layout_with_font_retry(
     let mut unusable = Vec::new();
     let rendered = loop {
         context.check_deadline()?;
-        let rendered = layout::render(doc, effective_info, settings, fonts, context)?;
+        let rendered = layout::render(
+            doc,
+            effective_info,
+            settings,
+            fonts,
+            pdf::PAGE_CANVAS,
+            context,
+        )?;
         let Some((face, error)) = pdf::unusable_face(&rendered.fonts) else {
             break rendered;
         };

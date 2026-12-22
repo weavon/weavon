@@ -80,11 +80,13 @@ pub(super) fn write_fonts(
         let Some(objects) = slot.as_ref() else {
             continue;
         };
+        let mut resource = String::new();
+        push_font_name(&mut resource, variant.id);
         if let Some(map) = &objects.map {
-            if let Some(slot) = maps.iter_mut().find(|(k, _)| k == &variant.name) {
+            if let Some(slot) = maps.iter_mut().find(|(k, _)| k == &resource) {
                 slot.1 = map.clone();
             } else {
-                maps.push((variant.name.clone(), map.clone()));
+                maps.push((resource.clone(), map.clone()));
             }
         }
         let mono = face.mono;
@@ -140,7 +142,7 @@ pub(super) fn write_fonts(
                 objects.to_unicode
             ),
         )?;
-        let _ = write!(entries, " /{} {type0} 0 R", variant.name);
+        let _ = write!(entries, " /{resource} {type0} 0 R");
     }
     Ok(WrittenFonts { entries, maps })
 }

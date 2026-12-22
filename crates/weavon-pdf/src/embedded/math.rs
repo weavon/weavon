@@ -1,22 +1,18 @@
 //! TeX math for the embedded engine.
 //!
 //! `weavon_math::layout_tex` lays out each formula with the glyph metrics of
-//! the embedded fonts. The display list draws as glyphs of the embedded CID
-//! fonts, filled rectangles (`re f`) and vector paths. A formula that does
-//! not lay out falls back to a plain text form: symbol commands become
-//! characters, `\frac{a}{b}` becomes `a/b`, and style commands keep only
-//! their argument.
+//! the embedded fonts. A formula that does not lay out falls back to a plain
+//! text form: symbol commands become characters, `\frac{a}{b}` becomes `a/b`,
+//! and style commands keep only their argument.
 
 use std::borrow::Cow;
 use weavon_ast::slicing::SliceExt as _;
 
 use weavon_font::Direction;
-use weavon_math::layout::{
-    DisplayList, GlyphMetrics, MathFont, MathItem, MathMetrics, MathPathSeg,
-};
+use weavon_math::layout::{GlyphMetrics, MathFont, MathItem, MathMetrics, MathPathSeg};
 
+use super::display::{Cap, DisplayList, DrawOp, Join, PaintOp, Path, Pen, Segment, Shape, Symbol};
 use super::font::{Font, Fonts, Rgb};
-use super::pdf::{push_parts, push_pdf_op, push_pdf_op_sp, text_string};
 
 /// Lays out TeX math for the embedded PDF engine, normalizing `\mathbf` so
 /// bold identifiers render in upright bold roman (`Font::BOLD`) rather than
@@ -26,7 +22,7 @@ pub(super) fn layout_tex(
     display: bool,
     max_depth: usize,
     fonts: &Fonts,
-) -> Result<DisplayList, weavon_math::MathError> {
+) -> Result<weavon_math::layout::DisplayList, weavon_math::MathError> {
     let normalized = normalize_mathbf(tex);
     weavon_math::layout_tex(&normalized, display, max_depth, &FaceMetrics(fonts))
 }
@@ -345,74 +341,8 @@ fn vector_symbol_ops(c: char) -> Option<&'static [i16]> {
     })
 }
 
-fn emit_circle(
-    out: &mut String,
-    origin: (f64, f64),
-    size: f64,
-    center: (f64, f64),
-    rad: f64,
-    op: &str,
-) {
-    let (ox, oy) = origin;
-    let (cx, cy) = center;
-    let k = rad * 0.552_284_75;
-    let px = |u: f64| ox + u * size;
-    let py = |v: f64| oy + v * size;
-    push_pdf_op_sp(out, &[px(cx + rad), py(cy)], "m");
-    push_pdf_op_sp(
-        out,
-        &[
-            px(cx + rad),
-            py(cy + k),
-            px(cx + k),
-            py(cy + rad),
-            px(cx),
-            py(cy + rad),
-        ],
-        "c",
-    );
-    push_pdf_op_sp(
-        out,
-        &[
-            px(cx - k),
-            py(cy + rad),
-            px(cx - rad),
-            py(cy + k),
-            px(cx - rad),
-            py(cy),
-        ],
-        "c",
-    );
-    push_pdf_op_sp(
-        out,
-        &[
-            px(cx - rad),
-            py(cy - k),
-            px(cx - k),
-            py(cy - rad),
-            px(cx),
-            py(cy - rad),
-        ],
-        "c",
-    );
-    push_pdf_op_sp(
-        out,
-        &[
-            px(cx + k),
-            py(cy - rad),
-            px(cx + rad),
-            py(cy - k),
-            px(cx + rad),
-            py(cy),
-        ],
-        "c",
-    );
-    out.push_str(op);
-    out.push(' ');
-}
-
 fn draw_vector_symbol(
-    out: &mut String,
+    out: &mut DisplayList,
     c: char,
     (ox, oy): (f64, f64),
     size: f64,
@@ -422,19 +352,21 @@ fn draw_vector_symbol(
     let Some(ops) = vector_symbol_ops(c) else {
         return false;
     };
-    let [r, g, b] = color;
-    let lw = (size * 0.068).max(0.35);
-    let px = |u: f64| ox + u * size;
-    let py = |v: f64| oy + v * size;
-    if !artifact {
-        let mut buf = [0u8; 4];
-        let hex = text_string(c.encode_utf8(&mut buf));
-        push_parts(out, &["/Span << /ActualText ", &hex, " >> BDC "]);
+    let mut pen = Pen {
+        fill: Some(color),
+        ..Pen::stroke(color, (size * 0.068).max(0.35))
     }
-    out.push_str("q ");
-    push_pdf_op_sp(out, &[r, g, b], "RG");
-    push_pdf_op_sp(out, &[r, g, b], "rg");
-    push_pdf_op_sp(out, &[lw], "w 1 J 1 j");
+    .with_ends(Cap::Round, Join::Round);
+    let mut paths = Vec::new();
+    let mut paint = |segments: &mut Vec<Segment>, paint: PaintOp| {
+        paths.push(Path {
+            pen: std::mem::take(&mut pen),
+            shape: Shape::Segments(std::mem::take(segments)),
+            paint,
+        });
+    };
+    let at = |u: f64, v: f64| (ox + u * size, oy + v * size).into();
+    let mut segments = Vec::new();
     let mut i = 0;
     // Divide by exact 1000.0 (not `* 0.001`) so IEEE 754 single rounding
     // reproduces exact decimal literals like `0.35_f64` with zero drift.
@@ -442,47 +374,44 @@ fn draw_vector_symbol(
     while i < ops.len() {
         match ops[i] {
             OP_M => {
-                push_pdf_op_sp(out, &[px(u(i + 1)), py(u(i + 2))], "m");
+                segments.push(Segment::Move(at(u(i + 1), u(i + 2))));
                 i += 3;
             }
             OP_L => {
-                push_pdf_op_sp(out, &[px(u(i + 1)), py(u(i + 2))], "l");
+                segments.push(Segment::Line(at(u(i + 1), u(i + 2))));
                 i += 3;
             }
             OP_C => {
-                push_pdf_op_sp(
-                    out,
-                    &[
-                        px(u(i + 1)),
-                        py(u(i + 2)),
-                        px(u(i + 3)),
-                        py(u(i + 4)),
-                        px(u(i + 5)),
-                        py(u(i + 6)),
-                    ],
-                    "c",
-                );
+                segments.push(Segment::Curve(
+                    at(u(i + 1), u(i + 2)),
+                    at(u(i + 3), u(i + 4)),
+                    at(u(i + 5), u(i + 6)),
+                ));
                 i += 7;
             }
             OP_H => {
-                out.push_str("h ");
+                segments.push(Segment::Close);
                 i += 1;
             }
             OP_S => {
-                out.push_str("S ");
+                paint(&mut segments, PaintOp::Stroke);
                 i += 1;
             }
             OP_SEG => {
-                push_pdf_op_sp(out, &[px(u(i + 1)), py(u(i + 2))], "m");
-                push_pdf_op_sp(out, &[px(u(i + 3)), py(u(i + 4))], "l S");
+                segments.push(Segment::Move(at(u(i + 1), u(i + 2))));
+                segments.push(Segment::Line(at(u(i + 3), u(i + 4))));
+                paint(&mut segments, PaintOp::Stroke);
                 i += 5;
             }
-            OP_CIRC => {
-                emit_circle(out, (ox, oy), size, (u(i + 1), u(i + 2)), u(i + 3), "S");
-                i += 4;
-            }
-            OP_DOT => {
-                emit_circle(out, (ox, oy), size, (u(i + 1), u(i + 2)), u(i + 3), "f");
+            op @ (OP_CIRC | OP_DOT) => {
+                let center = (u(i + 1), u(i + 2));
+                segments.extend(Segment::circle(&at, center, u(i + 3)));
+                let ink = if op == OP_CIRC {
+                    PaintOp::Stroke
+                } else {
+                    PaintOp::Fill
+                };
+                paint(&mut segments, ink);
                 i += 4;
             }
             OP_CARC => {
@@ -490,41 +419,37 @@ fn draw_vector_symbol(
                 let ym = 0.5 * (y_bot + y_top);
                 let ry = 0.5 * (y_top - y_bot);
                 let x_mid = x_back + (x_open - x_back) * 0.48;
-                push_pdf_op_sp(out, &[px(x_open), py(y_top)], "m");
-                push_pdf_op_sp(out, &[px(x_mid), py(y_top)], "l");
-                push_pdf_op_sp(
-                    out,
-                    &[
-                        px(x_back),
-                        py(y_top),
-                        px(x_back),
-                        py(ym + ry * 0.55),
-                        px(x_back),
-                        py(ym),
-                    ],
-                    "c",
-                );
-                push_pdf_op_sp(
-                    out,
-                    &[
-                        px(x_back),
-                        py(ym - ry * 0.55),
-                        px(x_back),
-                        py(y_bot),
-                        px(x_mid),
-                        py(y_bot),
-                    ],
-                    "c",
-                );
-                push_pdf_op_sp(out, &[px(x_open), py(y_bot)], "l S");
+                segments.extend([
+                    Segment::Move(at(x_open, y_top)),
+                    Segment::Line(at(x_mid, y_top)),
+                    Segment::Curve(
+                        at(x_back, y_top),
+                        at(x_back, ym + ry * 0.55),
+                        at(x_back, ym),
+                    ),
+                    Segment::Curve(
+                        at(x_back, ym - ry * 0.55),
+                        at(x_back, y_bot),
+                        at(x_mid, y_bot),
+                    ),
+                    Segment::Line(at(x_open, y_bot)),
+                ]);
+                paint(&mut segments, PaintOp::Stroke);
                 i += 5;
             }
             _ => break,
         }
     }
-    out.push_str("Q\n");
     if !artifact {
-        out.push_str("EMC\n");
+        out.push(DrawOp::BeginActual(c.to_string()));
+    }
+    out.push(DrawOp::Symbol(Symbol {
+        actual: None,
+        paths,
+        glyph: None,
+    }));
+    if !artifact {
+        out.push(DrawOp::End);
     }
     true
 }
@@ -561,21 +486,19 @@ fn plain_letter(c: char) -> Option<char> {
     }
 }
 
-/// Draws a display list with its origin at `(x, baseline)`. One em is
-/// `size` points. When `artifact` is `false`, any substituted fallback glyph
-/// preserves the original Unicode text in `/ActualText`.
+/// One em is `size` points. When `artifact` is `false`, any substituted
+/// fallback glyph preserves the original Unicode text in `/ActualText`.
 #[inline(never)]
 pub(super) fn draw(
-    list: &DisplayList,
+    list: &weavon_math::layout::DisplayList,
     fonts: &mut Fonts,
-    out: &mut String,
+    out: &mut DisplayList,
     (x, baseline): (f64, f64),
     size: f64,
     color: Rgb,
     artifact: bool,
 ) -> Option<(char, char)> {
     let mut alphabet = None;
-    let [r, g, b] = color;
     let at = |px: f64, py: f64| (x + px * size, baseline - py * size);
     for item in &list.items {
         match item {
@@ -635,12 +558,12 @@ pub(super) fn draw(
                 height,
             } => {
                 let (left, top) = at(*rx, *ry);
-                push_pdf_op_sp(out, &[r, g, b], "rg");
-                push_pdf_op(
-                    out,
-                    &[left, top - height * size, width * size, height * size],
-                    "re f",
-                );
+                let rect = [left, top - height * size, width * size, height * size];
+                out.push(DrawOp::Path(Path {
+                    pen: Pen::fill(color),
+                    shape: Shape::Rect(rect.into()),
+                    paint: PaintOp::Fill,
+                }));
             }
             MathItem::Path {
                 x: px,
@@ -650,55 +573,52 @@ pub(super) fn draw(
                 segs,
                 stroke_width,
             } => {
-                let point = |sx: f64, sy: f64| at(px + sx * scale_x, py + sy * scale_y);
-                match stroke_width {
-                    Some(width) => {
-                        push_pdf_op_sp(out, &[r, g, b], "RG");
-                        push_pdf_op_sp(out, &[width * size], "w 1 J 1 j");
-                    }
-                    None => {
-                        push_pdf_op_sp(out, &[r, g, b], "rg");
-                    }
-                }
+                let point = |sx: f64, sy: f64| at(px + sx * scale_x, py + sy * scale_y).into();
                 let mut current = (0.0, 0.0);
-                for seg in segs {
-                    match *seg {
+                let segments = segs
+                    .iter()
+                    .map(|seg| match *seg {
                         MathPathSeg::MoveTo(sx, sy) => {
                             current = (sx, sy);
-                            let (ex, ey) = point(sx, sy);
-                            push_pdf_op_sp(out, &[ex, ey], "m");
+                            Segment::Move(point(sx, sy))
                         }
                         MathPathSeg::LineTo(sx, sy) => {
                             current = (sx, sy);
-                            let (ex, ey) = point(sx, sy);
-                            push_pdf_op_sp(out, &[ex, ey], "l");
+                            Segment::Line(point(sx, sy))
                         }
                         MathPathSeg::QuadTo(cx, cy, sx, sy) => {
                             // A quadratic curve is a cubic curve with control
                             // points two thirds of the way to the control point.
-                            let (ox, oy) = current;
-                            let c1 = point(ox + 2.0 / 3.0 * (cx - ox), oy + 2.0 / 3.0 * (cy - oy));
-                            let c2 = point(sx + 2.0 / 3.0 * (cx - sx), sy + 2.0 / 3.0 * (cy - sy));
-                            let end = point(sx, sy);
-                            current = (sx, sy);
-                            write_curve(out, c1, c2, end);
+                            let (ox, oy) = std::mem::replace(&mut current, (sx, sy));
+                            Segment::Curve(
+                                point(ox + 2.0 / 3.0 * (cx - ox), oy + 2.0 / 3.0 * (cy - oy)),
+                                point(sx + 2.0 / 3.0 * (cx - sx), sy + 2.0 / 3.0 * (cy - sy)),
+                                point(sx, sy),
+                            )
                         }
                         MathPathSeg::CubicTo(x1, y1, x2, y2, sx, sy) => {
                             current = (sx, sy);
-                            write_curve(out, point(x1, y1), point(x2, y2), point(sx, sy));
+                            Segment::Curve(point(x1, y1), point(x2, y2), point(sx, sy))
                         }
-                        MathPathSeg::Close => out.push_str("h "),
-                    }
-                }
-                out.push_str(if stroke_width.is_some() { "S\n" } else { "f\n" });
+                        MathPathSeg::Close => Segment::Close,
+                    })
+                    .collect();
+                let (pen, paint) = match stroke_width {
+                    Some(width) => (
+                        Pen::stroke(color, width * size).with_ends(Cap::Round, Join::Round),
+                        PaintOp::Stroke,
+                    ),
+                    None => (Pen::fill(color), PaintOp::Fill),
+                };
+                out.push(DrawOp::Path(Path {
+                    pen,
+                    shape: Shape::Segments(segments),
+                    paint,
+                }));
             }
         }
     }
     alphabet
-}
-
-fn write_curve(out: &mut String, (x1, y1): (f64, f64), (x2, y2): (f64, f64), (x, y): (f64, f64)) {
-    push_pdf_op_sp(out, &[x1, y1, x2, y2, x, y], "c");
 }
 
 /// The deepest group nesting that the cleanup follows. Deeper groups become
@@ -941,6 +861,7 @@ fn symbol(name: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::embedded::pdf::{PAGE_CANVAS, content_stream};
 
     #[test]
     fn lays_out_with_the_embedded_fonts_and_draws_vector_operators() {
@@ -948,7 +869,7 @@ mod tests {
         let list =
             weavon_math::layout_tex(r"\frac{a}{\sqrt{b}}", true, 64, &FaceMetrics(&fonts)).unwrap();
         assert!(list.width > 0.0);
-        let mut out = String::new();
+        let mut out = DisplayList::new(PAGE_CANVAS);
         draw(
             &list,
             &mut fonts,
@@ -958,6 +879,7 @@ mod tests {
             [0.0; 3],
             false,
         );
+        let out = content_stream(&out);
         assert!(out.contains(" re f"), "{out}");
         assert!(out.contains(" Tj") || out.contains(" TJ"), "{out}");
         assert!(out.contains(" m ") && out.contains(" l "), "{out}");
@@ -998,7 +920,7 @@ mod tests {
             r"a \mid b \parallel c \setminus d \ast e \star f \circ g \bullet h",
             r"\sum \prod \int \partial \infty \cap \neg",
         ];
-        let mut out = String::new();
+        let mut out = DisplayList::new(PAGE_CANVAS);
         for tex in formulas {
             let list = weavon_math::layout_tex(tex, false, 64, &FaceMetrics(&fonts))
                 .unwrap_or_else(|e| panic!("failed to layout {tex}: {e:?}"));
@@ -1013,6 +935,7 @@ mod tests {
                 false,
             );
         }
+        let out = content_stream(&out);
         let mut context = weavon_core::Context::pure();
         fonts.report(&mut context);
         assert!(
@@ -1027,7 +950,7 @@ mod tests {
         );
         // Artifact mode omits `/Span << /ActualText ... >> BDC`.
         let list = weavon_math::layout_tex(r"a \cdot b", false, 64, &FaceMetrics(&fonts)).unwrap();
-        let mut artifact_out = String::new();
+        let mut artifact_out = DisplayList::new(PAGE_CANVAS);
         draw(
             &list,
             &mut fonts,
@@ -1037,6 +960,7 @@ mod tests {
             [0.0; 3],
             true,
         );
+        let artifact_out = content_stream(&artifact_out);
         assert!(!artifact_out.contains("/ActualText"), "{artifact_out}");
     }
 
@@ -1058,7 +982,7 @@ mod tests {
             r"u \oplus v \otimes w \perp n",
             r"x \mapsto f(x)",
         ];
-        let mut out = String::new();
+        let mut out = DisplayList::new(PAGE_CANVAS);
         for tex in formulas {
             let list = layout_tex(tex, false, 64, &fonts)
                 .unwrap_or_else(|e| panic!("failed to layout {tex}: {e:?}"));
@@ -1073,6 +997,7 @@ mod tests {
                 false,
             );
         }
+        let out = content_stream(&out);
         let mut ctx = weavon_core::Context::pure();
         fonts.report(&mut ctx);
         assert!(
@@ -1131,7 +1056,7 @@ mod tests {
 
     #[test]
     fn vector_nabla_at_4_1pt_matches_exact_decimal_rounding() {
-        let mut out = String::new();
+        let mut out = DisplayList::new(PAGE_CANVAS);
         assert!(draw_vector_symbol(
             &mut out,
             '\u{2207}',
@@ -1140,6 +1065,7 @@ mod tests {
             [0.0; 3],
             true,
         ));
+        let out = content_stream(&out);
         assert!(
             out.contains("0.33 2.62 m 2.54 2.62 l 1.43 0.16 l h S "),
             "unexpected nabla path at 4.1pt: {out}"

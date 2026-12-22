@@ -2,27 +2,6 @@ use super::*;
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 
-/// Appends glyph IDs as a `Tj` hex string, or as a `TJ` array when a glyph
-/// has an adjustment.
-pub(in super::super) fn push_glyphs(out: &mut String, glyphs: &[(u16, i32)]) {
-    if glyphs.iter().all(|(_, adjust)| *adjust == 0) {
-        out.push('<');
-        for (glyph, _) in glyphs {
-            let _ = write!(out, "{glyph:04X}");
-        }
-        out.push_str("> Tj ");
-        return;
-    }
-    out.push_str("[<");
-    for (index, (glyph, adjust)) in glyphs.iter().enumerate() {
-        let _ = write!(out, "{glyph:04X}");
-        if *adjust != 0 && index + 1 < glyphs.len() {
-            let _ = write!(out, "> {adjust} <");
-        }
-    }
-    out.push_str(">] TJ ");
-}
-
 impl Fonts {
     /// Returns the width of a text at size 1, resolving shared CJK punctuation
     /// from CJK fallback faces first when fallback faces are loaded.
@@ -202,15 +181,13 @@ impl Fonts {
         runs
     }
 
-    /// Writes a text object that shows `text` with its baseline origin at
-    /// `(x, y)`. `stretch` scales the glyphs vertically.
     #[expect(
         clippy::too_many_arguments,
         reason = "one text object needs each value"
     )]
     pub(in super::super) fn show(
         &mut self,
-        out: &mut String,
+        out: &mut DisplayList,
         text: &str,
         font: Font,
         size: f64,
@@ -219,40 +196,21 @@ impl Fonts {
         dir: Direction,
         stretch: f64,
     ) {
-        self.show_inner(out, text, None, font, size, color, at, dir, stretch, false);
+        if let Some(object) = self.text_object(text, font, size, color, at, dir, stretch, false) {
+            out.push(DrawOp::Text(object));
+        }
     }
 
-    /// Writes a text object like [`Fonts::show`], resolving shared CJK marks
-    /// (`——`, `……`, `“”`, `‘’`, `·`) from the CJK fallback faces first.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "one text object needs each value"
-    )]
-    pub(in super::super) fn show_prefer_cjk(
-        &mut self,
-        out: &mut String,
-        text: &str,
-        font: Font,
-        size: f64,
-        color: Rgb,
-        at: (f64, f64),
-        dir: Direction,
-        stretch: f64,
-    ) {
-        self.show_inner(out, text, None, font, size, color, at, dir, stretch, true);
-    }
-
-    /// Writes a text object that renders `text` visually while wrapping each
-    /// glyph run in `/Span << /ActualText ... >> BDC ... EMC` with `actual`
-    /// (for example `U+00AD` on discretionary line-break hyphens per ISO
-    /// 32000-1 §14.8.2.2.3).
+    /// Draws a text object like [`Fonts::show`] for glyphs that stand for the
+    /// characters `actual`, for example `U+00AD` for a hyphen at a line break
+    /// (ISO 32000-1 §14.8.2.2.3).
     #[expect(
         clippy::too_many_arguments,
         reason = "one text object needs each value"
     )]
     pub(in super::super) fn show_with_actual(
         &mut self,
-        out: &mut String,
+        out: &mut DisplayList,
         text: &str,
         actual: &str,
         font: Font,
@@ -262,146 +220,92 @@ impl Fonts {
         dir: Direction,
         stretch: f64,
     ) {
-        self.show_inner(
-            out,
-            text,
-            Some(actual),
-            font,
-            size,
-            color,
-            at,
-            dir,
-            stretch,
-            false,
-        );
+        if let Some(mut object) = self.text_object(text, font, size, color, at, dir, stretch, false)
+        {
+            object.actual = Some(actual.to_owned());
+            for run in &mut object.runs {
+                run.actual = None;
+            }
+            out.push(DrawOp::Text(object));
+        }
     }
 
     #[expect(
         clippy::too_many_arguments,
         reason = "one text object needs each value"
     )]
-    pub(super) fn show_inner(
+    pub(in super::super) fn text_object(
         &mut self,
-        out: &mut String,
         text: &str,
-        actual_override: Option<&str>,
         font: Font,
         size: f64,
         color: Rgb,
-        (x, y): (f64, f64),
+        at: (f64, f64),
         dir: Direction,
         stretch: f64,
         prefer_cjk: bool,
-    ) {
+    ) -> Option<TextObject> {
         let runs = self.runs_with_cjk_pref(text, font, dir, prefer_cjk);
         if runs.is_empty() {
-            return;
+            return None;
         }
-        let synthetic = runs
-            .iter()
-            .any(|run| self.variants.get(run.variant).is_some_and(|v| v.bold));
-        let [r, g, b] = color;
-        if synthetic {
-            out.push_str("q ");
+        let (mut bold, mut any_italic, mut all_italic) = (false, false, true);
+        for variant in runs.iter().filter_map(|run| self.variants.get(run.variant)) {
+            bold |= variant.bold;
+            any_italic |= variant.italic;
+            all_italic &= variant.italic;
         }
-        let _ = write!(out, "BT {} {} {} rg ", Num(r), Num(g), Num(b));
-        if synthetic {
-            let _ = write!(
-                out,
-                "{} {} {} RG {} w ",
-                Num(r),
-                Num(g),
-                Num(b),
-                Num((size * 0.03).max(0.1))
-            );
-        }
-        let any_italic = runs
-            .iter()
-            .any(|run| self.variants.get(run.variant).is_some_and(|v| v.italic));
-        let all_italic = runs
-            .iter()
-            .all(|run| self.variants.get(run.variant).is_some_and(|v| v.italic));
         let mixed_italic = any_italic && !all_italic;
-        let initial_skew = if all_italic { OBLIQUE * stretch } else { 0.0 };
-        if !mixed_italic {
-            if initial_skew != 0.0 || (stretch - 1.0).abs() > 1e-6 {
-                let _ = write!(
-                    out,
-                    "1 0 {} {} {} {} Tm ",
-                    Num(initial_skew),
-                    Num(stretch),
-                    Num(x),
-                    Num(y)
-                );
-            } else {
-                let _ = write!(out, "{} {} Td ", Num(x), Num(y));
-            }
-        }
-        if let Some(actual) = actual_override {
-            let _ = write!(out, "/Span << /ActualText {} >> BDC ", text_string(actual));
-        }
-        let mut mode = 0;
-        let mut cur_x = x;
-        for run in &runs {
+        let origin = |inline: f64, italic: bool| Origin {
+            at: (inline, at.1).into(),
+            skew: if italic { OBLIQUE * stretch } else { 0.0 },
+            block_scale: stretch,
+        };
+        let mut cursor = at.0;
+        let mut shown = Vec::with_capacity(runs.len());
+        for run in runs {
             let Some(variant) = self.variants.get(run.variant) else {
                 continue;
             };
-            if mixed_italic {
-                let run_skew = if variant.italic {
-                    OBLIQUE * stretch
-                } else {
-                    0.0
-                };
-                let _ = write!(
-                    out,
-                    "1 0 {} {} {} {} Tm ",
-                    Num(run_skew),
-                    Num(stretch),
-                    Num(cur_x),
-                    Num(y)
-                );
-            }
-            let want = if variant.bold { 2 } else { 0 };
-            if want != mode {
-                let _ = write!(out, "{want} Tr ");
-                mode = want;
-            }
-            let actual = if actual_override.is_none() {
-                run.actual.as_deref()
-            } else {
-                None
-            };
-            if let Some(actual) = actual {
-                let _ = write!(out, "/Span << /ActualText {} >> BDC ", text_string(actual));
-            }
-            let run_size = if run.scale == 1.0 {
-                size
-            } else {
-                size * run.scale
-            };
-            let _ = write!(out, "/{} {} Tf ", variant.name, Num(run_size));
-            push_glyphs(out, &run.glyphs);
-            if actual.is_some() {
-                out.push_str("EMC ");
-            }
+            let start = cursor;
             if mixed_italic && let Some(face_entry) = self.faces.get(variant.face) {
                 let data = face_entry.data.face();
                 let upem = f64::from(data.units_per_em().max(1));
                 for &(gid, adjust) in &run.glyphs {
                     let adv =
                         f64::from(data.advance(GlyphId(gid))) / upem - f64::from(adjust) / 1000.0;
-                    cur_x += adv * size;
+                    cursor += adv * size;
                 }
             }
+            let mut glyphs = Vec::with_capacity(run.glyphs.len());
+            let mut gaps = Vec::new();
+            for (glyph, adjust) in run.glyphs {
+                glyphs.push(glyph);
+                if adjust != 0 {
+                    gaps.push(Gap {
+                        glyphs_before: glyphs.len(),
+                        adjust,
+                    });
+                }
+            }
+            shown.push(TextRun {
+                font: variant.id,
+                size: size * run.scale,
+                bold: variant.bold,
+                origin: mixed_italic.then(|| origin(start, variant.italic)),
+                letter_spacing: None,
+                actual: run.actual,
+                glyphs,
+                gaps,
+            });
         }
-        if actual_override.is_some() {
-            out.push_str("EMC ");
-        }
-        out.push_str("ET");
-        if synthetic {
-            out.push_str(" Q");
-        }
-        out.push('\n');
+        Some(TextObject {
+            color,
+            bold_width: bold.then(|| (size * 0.03).max(0.1)),
+            origin: (!mixed_italic).then(|| origin(at.0, all_italic)),
+            actual: None,
+            runs: shown,
+        })
     }
 
     /// Reports the missing glyphs and the scripts that need a complex

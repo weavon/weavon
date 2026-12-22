@@ -7,15 +7,12 @@
 //! word-space preference (KLReq §2.3 & §2.6), and CJK emphasis marks
 //! (`text-emphasis`, CSS Text Decoration, CLReq §3.2.4, JLReq §3.3.9).
 
-use std::fmt::Write as _;
-
 use weavon_font::{
     Direction, LineBreakStrictness, WordBreak, is_indivisible_pair, is_no_line_end,
     is_no_line_start,
 };
 
 use super::font::{Font, Fonts, Rgb};
-use super::pdf::Num;
 
 mod emphasis;
 

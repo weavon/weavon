@@ -349,7 +349,7 @@ pub(in super::super) struct MathPiece {
 
 /// A formula of the document.
 pub(super) struct Formula {
-    pub(super) list: DisplayList,
+    pub(super) list: weavon_math::layout::DisplayList,
     pub(super) tex: String,
     pub(super) display: bool,
 }
