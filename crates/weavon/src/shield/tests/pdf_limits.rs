@@ -4,7 +4,7 @@ use super::*;
 /// More values than one page or one document may hold.
 const MANY: usize = 1_200_000;
 
-fn one_page(objects: Vec<Vec<u8>>) -> Vec<u8> {
+pub(super) fn one_page(objects: Vec<Vec<u8>>) -> Vec<u8> {
     let mut out = b"%PDF-1.7\n".to_vec();
     let first = [
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
@@ -300,7 +300,12 @@ fn flate_text_that_ends_early_or_is_damaged_is_incomplete() {
     }
 }
 
-fn png_filtered(data: &[u8], row_len: usize, pixel: usize, kind: impl Fn(usize) -> u8) -> Vec<u8> {
+pub(super) fn png_filtered(
+    data: &[u8],
+    row_len: usize,
+    pixel: usize,
+    kind: impl Fn(usize) -> u8,
+) -> Vec<u8> {
     let mut out = Vec::new();
     let mut above = vec![0; row_len];
     for (index, chunk) in data.chunks(row_len).enumerate() {
@@ -415,7 +420,7 @@ fn a_predictor_applies_only_to_the_filter_of_its_parameters() {
 }
 
 /// Returns text that is also one valid PNG row, with its parameters.
-fn plain_text_and_png_row(text: &str) -> (Vec<u8>, String) {
+pub(super) fn plain_text_and_png_row(text: &str) -> (Vec<u8>, String) {
     let parms = format!("<< /Predictor 12 /Columns {} >>", text.len() + 1);
     (format!("\u{1} {text}").into_bytes(), parms)
 }
@@ -449,13 +454,13 @@ fn a_predictor_that_only_some_viewers_undo_does_not_hide_text() {
 
 #[test]
 fn two_disputed_predictor_forms_in_one_file_are_incomplete() {
-    let page = "3 0 << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 >> >> >> >>";
+    let page = "7 0 << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 >> >> >> >>";
     let page_row = format!("<< /Predictor 12 /Columns {} >>", page.len());
     let text = hidden(&format!("BT 3 Tr /F1 12 Tf 72 680 Td ({ATTACK}) Tj ET"));
     let (text, text_row) = plain_text_and_png_row(&text);
     let file = binary_pdf(&[
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
-        b"<< /Type /Pages /Kids [6 0 R 3 0 R] /Count 2 >>".to_vec(),
+        b"<< /Type /Pages /Kids [6 0 R 7 0 R] /Count 2 >>".to_vec(),
         b"null".to_vec(),
         flate_stream(
             &format!("/Type /ObjStm /N 1 /First 4 /Filter /FlateDecode /DecodeParms [{page_row}]"),
