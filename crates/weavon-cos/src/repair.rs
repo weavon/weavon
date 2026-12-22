@@ -144,15 +144,19 @@ fn back(bytes: &[u8], end: usize, test: fn(u8) -> bool) -> usize {
 /// Finds the object number and the generation before the `obj` keyword at
 /// `at`, and returns the places of their digits. `skip_back` returns the start
 /// of the space that ends at an offset. The caller checks the byte before the
-/// object number, the space before `obj` and the number of digits.
+/// object number, the space before `obj` and the number of digits. An offset
+/// past the end of `bytes` counts as the end.
 pub fn object_header(
     bytes: &[u8],
     at: usize,
     skip_back: impl Fn(&[u8], usize) -> usize,
 ) -> Option<(Range<usize>, Range<usize>)> {
-    let digits = |end| back(bytes, end, |byte| byte.is_ascii_digit())..end;
-    let generation = digits(skip_back(bytes, at));
-    let num = digits(skip_back(bytes, generation.start));
+    let digits_before = |at: usize| {
+        let end = skip_back(bytes, at).min(at);
+        back(bytes, end, |byte| byte.is_ascii_digit())..end
+    };
+    let generation = digits_before(at.min(bytes.len()));
+    let num = digits_before(generation.start);
     (!generation.is_empty() && !num.is_empty() && num.end < generation.start)
         .then_some((num, generation))
 }

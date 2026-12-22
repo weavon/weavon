@@ -233,7 +233,16 @@ impl<'a> Cursor<'a> {
     }
 
     fn buffered(&self) -> Option<u8> {
-        let index = usize::try_from(self.pos.checked_sub(self.start)?).ok()?;
+        self.window_byte(self.pos)
+    }
+
+    /// Returns the byte before the place of the cursor, after a token.
+    pub(crate) fn last_byte(&self) -> Option<u8> {
+        self.window_byte(self.pos.checked_sub(1)?)
+    }
+
+    fn window_byte(&self, at: u64) -> Option<u8> {
+        let index = usize::try_from(at.checked_sub(self.start)?).ok()?;
         self.window.get(index).copied()
     }
 }

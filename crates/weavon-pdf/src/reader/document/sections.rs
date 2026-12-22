@@ -240,9 +240,9 @@ impl<'a> Document<'a> {
                 }),
                 _ => None,
             };
-            match (row.num, entry) {
-                (Some(num), Some(entry)) => self.insert_entry(num, entry),
-                _ => Some(()),
+            match entry {
+                Some(entry) => self.insert_entry(row.num, entry),
+                None => Some(()),
             }
         });
         Some(())

@@ -920,6 +920,30 @@ fn pdf_indirect_type_on_xref_still_flags_encrypt() {
 }
 
 #[test]
+fn a_stream_subsection_past_the_last_object_number_is_incomplete() {
+    let words = "cross-reference table of the PDF is corrupt";
+    for (index, corrupt) in [("4294967295 1", false), ("4294967295 2", true)] {
+        let row = "\0\0\0\0\0";
+        let index = format!("/Type /XRef /Size 2 /W [1 3 1] /Index [{index} 1 1] /Root 1 0 R");
+        let content = Page {
+            content: "BT /F1 12 Tf 72 700 Td (Clean note) Tj ET",
+            extra: vec![stream(&index, &row.repeat(3))],
+            ..Page::default()
+        };
+        let mut bytes = content.bytes();
+        let at = bytes
+            .windows(7)
+            .position(|text| text == b"6 0 obj")
+            .unwrap_or(0);
+        bytes.extend_from_slice(
+            format!("5 0 obj\n{HELVETICA}\nendobj\nstartxref\n{at}\n%%EOF\n").as_bytes(),
+        );
+        let report = report(&bytes, None);
+        assert_eq!(has_note(&report, words), corrupt, "{index}");
+    }
+}
+
+#[test]
 fn pdf_objstm_with_indirect_n_and_first_is_scanned() {
     let objstm_data = "10 0 << /S /JavaScript /JS (app.alert(1)) >>";
     let objstm_pdf = pdf(

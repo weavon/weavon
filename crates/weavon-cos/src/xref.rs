@@ -354,6 +354,19 @@ pub struct TableRow<'t> {
 trait Tokens<'t> {
     fn next(&mut self) -> Result<Option<Token<'t>>>;
     fn offset(&self) -> u64;
+    fn last_byte(&self) -> Option<u8>;
+
+    /// With [`ParsePolicy::Repair`], a sign without a digit is the token 0.
+    fn is_after_digit(&self) -> bool {
+        self.last_byte().is_some_and(|byte| byte.is_ascii_digit())
+    }
+
+    fn next_int(&mut self) -> Result<Option<i64>> {
+        match self.next()? {
+            Some(Token::Int(value)) if self.is_after_digit() => Ok(Some(value)),
+            _ => Ok(None),
+        }
+    }
 }
 
 impl Tokens<'static> for Cursor<'_> {
@@ -364,6 +377,10 @@ impl Tokens<'static> for Cursor<'_> {
     fn offset(&self) -> u64 {
         self.pos()
     }
+
+    fn last_byte(&self) -> Option<u8> {
+        self.last_byte()
+    }
 }
 
 impl<'t> Tokens<'t> for Lexer<'t> {
@@ -373,6 +390,10 @@ impl<'t> Tokens<'t> for Lexer<'t> {
 
     fn offset(&self) -> u64 {
         self.pos as u64
+    }
+
+    fn last_byte(&self) -> Option<u8> {
+        self.data.get(self.pos.checked_sub(1)?).copied()
     }
 }
 
@@ -411,10 +432,10 @@ fn table_rows<'t>(
         };
         let first = match tokens.next()? {
             Some(Token::Keyword(b"trailer")) => return Ok(()),
-            Some(Token::Int(first)) => first,
+            Some(Token::Int(first)) if tokens.is_after_digit() => first,
             _ => return Err(not_subsection()),
         };
-        let Some(Token::Int(count)) = tokens.next()? else {
+        let Some(count) = tokens.next_int()? else {
             return Err(not_subsection());
         };
         let subsection = Subsection::new(first, count).ok_or_else(|| {
@@ -428,17 +449,15 @@ fn table_rows<'t>(
         }
         for num in subsection.nums() {
             let at = tokens.offset();
-            let row = match (tokens.next()?, tokens.next()?, tokens.next()?) {
-                (
-                    Some(Token::Int(field)),
-                    Some(Token::Int(generation)),
-                    Some(Token::Keyword(kind)),
-                ) => Some(TableRow {
-                    num,
-                    field,
-                    generation,
-                    kind,
-                }),
+            let row = match (tokens.next_int()?, tokens.next_int()?, tokens.next()?) {
+                (Some(field), Some(generation), Some(Token::Keyword(kind @ (b"n" | b"f")))) => {
+                    Some(TableRow {
+                        num,
+                        field,
+                        generation,
+                        kind,
+                    })
+                }
                 _ => None,
             };
             row.and_then(&mut *visit).ok_or_else(|| {
@@ -545,8 +564,8 @@ fn read_stream_section(
 /// One row of a cross-reference stream (ISO 32000-1, 7.5.8.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StreamRow {
-    /// The object number of the row, or `None` when it is above `u32::MAX`.
-    pub num: Option<u32>,
+    /// The object number of the row.
+    pub num: u32,
     /// The type of the entry, which is 1 when the first width is 0.
     pub kind: u64,
     /// The offset (type 1), the number of the object stream (type 2), or the
@@ -562,7 +581,8 @@ pub struct StreamRow {
 /// the number of rows of each subsection. Returns `None` for a width above 8,
 /// for a row without bytes, for data that ends before the last row, or when
 /// `visit` returns `None`. `visit` then has the rows before that place. A
-/// subsection ends at its first row without an object number.
+/// subsection ends at the object number `u32::MAX`, also when it declares more
+/// rows. The next subsection then starts at the next row of `data`.
 pub fn stream_rows(
     widths: [usize; 3],
     subsections: &[(u32, u32)],
@@ -575,19 +595,15 @@ pub fn stream_rows(
     let [first_len, second_len, _] = widths;
     let mut rows = data.chunks_exact(widths.iter().sum());
     for &(first, count) in subsections {
-        for place in 0..count {
+        for num in (first..=u32::MAX).take(count as usize) {
             let (kind, rest) = rows.next()?.split_at_checked(first_len)?;
             let (second, third) = rest.split_at_checked(second_len)?;
-            let num = first.checked_add(place);
             visit(StreamRow {
                 num,
                 kind: if first_len == 0 { 1 } else { be(kind) },
                 second: be(second),
                 third: be(third),
             })?;
-            if num.is_none() {
-                break;
-            }
         }
     }
     Some(())
@@ -676,7 +692,7 @@ impl RowLayout {
             .collect();
         let mut entries = Vec::new();
         stream_rows(self.widths, &subsections, data, &mut |row| {
-            entries.push((row.num?, row_entry(&row, policy)?));
+            entries.push((row.num, row_entry(&row, policy)?));
             Some(())
         })
         .ok_or_else(|| {

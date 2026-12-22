@@ -215,10 +215,12 @@ fn read_stream(
             left.is_some()
         })
         .count();
-    let complete = permitted == subsections.len();
+    let past_last_number = |&(first, count): &(u32, u32)| {
+        u64::from(first) + u64::from(count) > u64::from(u32::MAX) + 1
+    };
+    let complete = permitted == subsections.len() && !subsections.iter().any(past_last_number);
     subsections.truncate(permitted);
     let rows = weavon_cos::stream_rows(widths, &subsections, &data, &mut |row| {
-        let number = row.num?;
         let entry = match row.kind {
             0 => Entry::Free,
             1 => Entry::Offset(after_white(
@@ -228,7 +230,7 @@ fn read_stream(
             2 => Entry::Compressed(u32::try_from(row.second).ok()?),
             _ => return Some(()),
         };
-        table.record(number, entry);
+        table.record(row.num, entry);
         Some(())
     });
     complete && rows.is_some()

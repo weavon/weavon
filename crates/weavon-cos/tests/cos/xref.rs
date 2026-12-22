@@ -654,7 +654,7 @@ fn a_short_cross_reference_stream_gives_the_rows_before_its_end() {
         (result, rows)
     };
     let row = |num, kind, second, third| StreamRow {
-        num: Some(num),
+        num,
         kind,
         second,
         third,

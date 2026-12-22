@@ -681,6 +681,28 @@ fn an_older_table_that_declares_too_many_rows_still_gives_its_rows() {
 }
 
 #[test]
+fn a_table_row_that_is_not_n_or_f_starts_a_scan_of_the_file() {
+    let mut whole = updated_pdf(&|offsets| {
+        let mut table = "xref\n0 6\n0000000000 65535 f \n".to_owned();
+        for offset in offsets {
+            table.push_str(&format!("{offset:010} 00000 n \n"));
+        }
+        table.push_str("trailer\n<< /Size 6 /Root 1 0 R >>");
+        table.into_bytes()
+    });
+    let find = |text: &[u8]| whole.windows(text.len()).position(|part| part == text);
+    let (table, row) = (find(b"xref\n0 6").unwrap(), find(b" 00000 n").unwrap());
+    whole.truncate(find(b"\n6 0 obj").unwrap());
+    whole.extend(format!("\nstartxref\n{table}\n%%EOF\n").bytes());
+    for text in [" 00000 n", " 00000nn", " 00000 x", " +     n"] {
+        let mut file = whole.clone();
+        file[row..row + text.len()].copy_from_slice(text.as_bytes());
+        let (doc, _) = read(&file);
+        assert_eq!(doc.blocks, vec![Block::Para(words("Older text"))], "{text}");
+    }
+}
+
+#[test]
 fn a_stream_subsection_past_the_last_object_number_takes_no_more_rows() {
     let file = updated_pdf(&|offsets| {
         let mut rows = [0u8; 7].to_vec();
