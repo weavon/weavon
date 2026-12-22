@@ -101,9 +101,18 @@ pub(super) enum Width {
     Set(Option<i16>),
 }
 
-impl Font<'_> {
+impl<'a> Font<'a> {
+    /// Returns the outline of glyph `gid`.
+    pub(super) fn steps(&self, gid: u16) -> Result<Vec<Step<(i64, i64)>>, FontError> {
+        Ok(self.run(gid, Width::Keep)?.drawn)
+    }
+
     /// Returns the rewritten charstring of glyph `gid`.
     pub(super) fn rewrite(&self, gid: u16, width: Width) -> Result<Vec<u8>, FontError> {
+        Ok(self.run(gid, width)?.out)
+    }
+
+    fn run(&self, gid: u16, width: Width) -> Result<Run<'_, 'a>, FontError> {
         let mut run = Run::new(self, gid, Mode::Glyph(width), (0, 0))?;
         let code = self.char_strings.get(usize::from(gid), self.kind)?;
         if run.exec(code, 0)? == Flow::Return {
@@ -116,7 +125,7 @@ impl Font<'_> {
         if run.out.len() > MAX_OUTPUT {
             return Err(FontError::Overflow(tag::CFF));
         }
-        Ok(run.out)
+        Ok(run)
     }
 
     /// Returns the glyph ID of the standard encoding code `code`, for
@@ -183,6 +192,24 @@ enum Seg {
     Curve([i32; 6]),
 }
 
+/// One step of an outline with its points in font units.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Step<P> {
+    Move(P),
+    Line(P),
+    Curve(P, P, P),
+}
+
+impl<P> Step<P> {
+    pub(super) fn map<Q>(self, f: impl Fn(P) -> Q) -> Step<Q> {
+        match self {
+            Self::Move(p) => Step::Move(f(p)),
+            Self::Line(p) => Step::Line(f(p)),
+            Self::Curve(p1, p2, p) => Step::Curve(f(p1), f(p2), f(p)),
+        }
+    }
+}
+
 /// The state of the rewrite of one glyph.
 struct Run<'f, 'a> {
     font: &'f Font<'a>,
@@ -207,6 +234,8 @@ struct Run<'f, 'a> {
     vsindex: usize,
     steps: usize,
     segs: Vec<Seg>,
+    /// The outline that the charstring draws, in 16.16 fixed.
+    drawn: Vec<Step<(i64, i64)>>,
 }
 
 impl<'f, 'a> Run<'f, 'a> {
@@ -242,6 +271,7 @@ impl<'f, 'a> Run<'f, 'a> {
             vsindex: local.vsindex,
             steps: 0,
             segs: Vec::new(),
+            drawn: Vec::new(),
         })
     }
 
@@ -599,6 +629,7 @@ impl<'f, 'a> Run<'f, 'a> {
             }
         }
         self.moved = true;
+        self.drawn.push(Step::Move(self.point));
     }
 
     /// Writes a path operator, and moves the current point. An operator
@@ -613,15 +644,15 @@ impl<'f, 'a> Run<'f, 'a> {
         expand(op, args, &mut segs)
             .ok_or(self.bad("a path operator has a wrong number of operands"))?;
         for seg in &segs {
-            let (dx, dy) = match *seg {
-                Seg::Line([dx, dy]) => (i64::from(dx), i64::from(dy)),
-                Seg::Curve(c) => (
-                    i64::from(c[0]) + i64::from(c[2]) + i64::from(c[4]),
-                    i64::from(c[1]) + i64::from(c[3]) + i64::from(c[5]),
-                ),
+            let mut to = |dx: i32, dy: i32| {
+                self.point.0 += i64::from(dx);
+                self.point.1 += i64::from(dy);
+                self.point
             };
-            self.point.0 += dx;
-            self.point.1 += dy;
+            self.drawn.push(match *seg {
+                Seg::Line([dx, dy]) => Step::Line(to(dx, dy)),
+                Seg::Curve([x1, y1, x2, y2, x, y]) => Step::Curve(to(x1, y1), to(x2, y2), to(x, y)),
+            });
         }
         let limit = self.limit();
         if args.len() <= limit {
@@ -711,6 +742,7 @@ impl<'f, 'a> Run<'f, 'a> {
             part.exec(code, 0)?;
             self.steps = part.steps;
             self.out.extend_from_slice(&part.out);
+            self.drawn.append(&mut part.drawn);
             point = part.point;
         }
         self.point = point;
