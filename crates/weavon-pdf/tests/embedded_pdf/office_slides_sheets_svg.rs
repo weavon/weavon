@@ -6,8 +6,8 @@ mod office_deck;
 use weavon_scene::tree::{PandocCell, TreePath};
 use weavon_scene::{
     Attach, Breaks, CellPos, CellRange, CellValue, ColIx, DocSettings, Family, GridIndex as _,
-    Orientation, PageOrder, PageSetup, RowIx, SceneBuilder, Section, SectionKind, SheetCell,
-    SheetGrid, SheetScaling, SheetSection, Span,
+    Length, Orientation, PageOrder, PageSetup, RowHeight, RowIx, SceneBuilder, Section,
+    SectionKind, SheetCell, SheetGrid, SheetScaling, SheetSection, Span,
 };
 
 fn svg_pdf(svg: &str) -> (Vec<u8>, Context) {
@@ -223,6 +223,43 @@ fn xlsx_to_pdf_skips_a_page_without_a_value() {
         [["A1."], ["A200."], ["Z1."]]
     );
     assert_eq!(sheet_pages(SheetSection::default()), [[""; 0]]);
+}
+
+fn last_cell_of_the_grid() -> SheetSection {
+    let last = CellPos::new(RowIx::new(1_048_575).unwrap(), ColIx::new(16_383).unwrap());
+    let mut sheet = SheetSection::default();
+    let cell = SheetCell::new(last, CellValue::Text, "Last.".to_owned().into());
+    sheet.grid = SheetGrid::from_source(vec![cell], vec![]);
+    sheet
+}
+
+#[test]
+fn xlsx_to_pdf_prints_the_last_cell_of_each_sheet_of_a_workbook_before_the_deadline() {
+    let mut scene = SceneBuilder::new(Family::Xlsx, DocSettings::default(), 1 << 26);
+    for _ in 0..100 {
+        let sheet = last_cell_of_the_grid();
+        let section = Section::new(SectionKind::Sheet { sheet });
+        scene.end_section(section).unwrap();
+    }
+    let doc = doc(&[], vec![]);
+    let mut context = context_with_files(&[]);
+    context.scene = Some(std::sync::Arc::new(scene.finish(&doc).scene));
+    context.set_deadline(Some(Instant::now() + std::time::Duration::from_secs(5)));
+    let pdf = render_with(&doc, &mut context);
+    assert_eq!(cells_of_pages(&pdf), vec![["Last."]; 100]);
+}
+
+#[test]
+fn xlsx_to_pdf_refuses_rows_that_need_too_many_pages() {
+    let mut sheet = last_cell_of_the_grid();
+    sheet.default_height = RowHeight::Exact {
+        length: Length::hundredth_points(4_000_000_000),
+    };
+    let (doc, mut context) = workbook(sheet, vec![]);
+    let options = EmbeddedPdfOptions::default();
+    let error = write_embedded_pdf(&doc, &options, &mut context).unwrap_err();
+    let error = error.to_string();
+    assert!(error.contains("needs more than"), "{error}");
 }
 
 #[test]

@@ -16,9 +16,9 @@ use weavon_core::{CompatMode, Context, Reader, ReaderOptions};
 use weavon_scene::tree::{NodeRef, PandocCell};
 use weavon_scene::{
     Attach, Baseline, Border, BorderStyle, CellHAlign, CellPos, CellRange, CellRotation, CellText,
-    CellVAlign, CellValue, ColIx, Color, ColorRef, ColumnWidth, FieldKind, Fill, Fraction,
-    GridIndex, Length, Orientation, RowHeight, RowIx, RunKind, SceneDoc, SheetCell, SheetScaling,
-    SheetSection, SheetStyle, SignedLength, Span, StoryId, Strike,
+    CellVAlign, CellValue, ColIx, Color, ColorRef, ColumnWidth, DigitWidths, FieldKind, Fill,
+    Fraction, GridIndex, Length, Orientation, RowHeight, RowIx, RunKind, SceneDoc, SheetCell,
+    SheetScaling, SheetSection, SheetStyle, SignedLength, Span, StoryId, Strike,
 };
 
 const S: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
@@ -357,6 +357,24 @@ fn columns_and_rows_have_their_sizes() {
     assert_eq!(rows[1].size, least(1875));
     assert!(rows[2].hidden);
     assert_eq!(rows[2].span, Span::new(row(4), row(5)));
+}
+
+#[test]
+fn a_size_above_the_limit_of_excel_gets_the_limit() {
+    let scene = scene_of(
+        r#"<sheetFormatPr defaultColWidth="9000000" defaultRowHeight="40000000"/>
+<cols><col min="1" max="1" width="256"/></cols>
+<sheetData><row r="1" ht="500" customHeight="1"/></sheetData>"#,
+    );
+    let section = sheet(&scene, 0);
+    let widest = ColumnWidth::Chars {
+        width: DigitWidths::new(255 * 256),
+    };
+    assert_eq!(section.default_width, widest);
+    assert_eq!(section.columns.get()[0].size, widest);
+    let length = Length::hundredth_points(40_950);
+    assert_eq!(section.default_height, RowHeight::AtLeast { length });
+    assert_eq!(section.rows.get()[0].size, RowHeight::Exact { length });
 }
 
 const STYLES: &str = r#"<numFmts count="1"><numFmt numFmtId="164" formatCode="yyyy\-mm\-dd"/></numFmts>
