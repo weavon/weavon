@@ -296,8 +296,6 @@ mod tests {
     const CORE: [&str; 7] = [
         "de-DE", "en-GB", "en-US", "es-ES", "fr-FR", "it-IT", "zh-CN",
     ];
-    /// Locales with month names, marks and page terms only.
-    const PARTIAL: [&str; 2] = ["bal-PK", "brh-PK"];
     const EXTENDED: bool = cfg!(feature = "full-csl-locales");
 
     fn has_dates(tag: &str) -> bool {
@@ -332,10 +330,10 @@ mod tests {
             if missing.is_empty() {
                 full += 1;
             } else {
-                assert!(!EXTENDED || PARTIAL.contains(&tag), "{tag}: {missing:?}");
+                assert!(!EXTENDED, "{tag}: {missing:?}");
             }
         }
-        assert_eq!(full, if EXTENDED { 58 } else { 7 });
+        assert_eq!(full, if EXTENDED { 60 } else { 7 });
     }
 
     #[test]

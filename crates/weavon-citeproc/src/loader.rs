@@ -738,7 +738,12 @@ mod tests {
         };
         assert_eq!(term("sv", "page"), "s.");
         assert_eq!(term("bal-PK", "page"), "تاکدیم");
-        assert_eq!(term("bal-PK", "et-al"), "et al.");
+        let et_al = if cfg!(feature = "full-csl-locales") {
+            "ءُ دگہ"
+        } else {
+            "et al."
+        };
+        assert_eq!(term("bal-PK", "et-al"), et_al);
     }
 
     #[test]
