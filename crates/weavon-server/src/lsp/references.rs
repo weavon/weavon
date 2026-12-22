@@ -1,105 +1,126 @@
+use weavon::FormatId;
 use weavon_ast::slicing::SliceExt as _;
 
-/// A heading of a Markdown source.
+/// The deepest heading level. A heading below it has this level.
+pub(super) const MAX_LEVEL: usize = 6;
+
+/// A heading of a source text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Heading {
     pub(crate) level: usize,
+    /// The identifier that the reader gives the heading.
+    pub(crate) id: String,
     pub(crate) title: String,
     /// The byte range of the heading line (both lines of a setext heading).
     pub(crate) start: usize,
     pub(crate) end: usize,
 }
 
+/// Returns the byte offset of the end of a section: the start of the next
+/// heading that is not below its heading, or else the end of the text.
+pub(super) fn section_end(heads: &[Heading], index: usize, text_end: usize) -> usize {
+    let level = heads.at(index).level;
+    let mut after = heads.at(index + 1..).iter();
+    let next = after.find(|next| next.level <= level);
+    next.map_or(text_end, |next| next.start)
+}
+
 /// Returns the ATX and setext headings of Markdown text, outside YAML
 /// front matter and fenced code.
 pub(crate) fn headings(text: &str) -> Vec<Heading> {
+    outline(text, None)
+}
+
+/// Returns the headings of a text. The formats without a rule of their own
+/// have the rules of Markdown.
+pub(super) fn outline(text: &str, format: Option<FormatId>) -> Vec<Heading> {
+    // The marker of a heading line, or 0, and the underlines of a title. The
+    // level of a reStructuredText heading is the rank of its underline.
+    let (marker, mut underlines) = match format {
+        Some(FormatId::Org) => (b'*', Vec::new()),
+        Some(FormatId::Asciidoc | FormatId::Mediawiki | FormatId::Typst) => (b'=', Vec::new()),
+        Some(FormatId::Rst) => (0, Vec::new()),
+        _ => (b'#', b"=-".to_vec()),
+    };
+    let markdown = marker == b'#';
     let mut out = Vec::new();
-    let mut fence: Option<&str> = None;
+    let mut end_marker = "";
+    let mut previous = (0, "");
     let mut offset = 0;
-    let mut previous: Option<(usize, &str)> = None;
-    let mut front = text.starts_with("---\n") || text.starts_with("---\r\n");
     for (index, raw) in text.split_inclusive('\n').enumerate() {
         let start = offset;
         offset += raw.len();
         let line = raw.trim_end_matches(['\n', '\r']);
-        let trimmed = line.trim_start();
-        if front {
-            front = index == 0 || !matches!(line, "---" | "...");
-            continue;
-        }
-        if let Some(marker) = fence {
-            if trimmed.starts_with(marker) {
-                fence = None;
+        let trimmed = line.trim();
+        if !end_marker.is_empty() {
+            if trimmed.starts_with(end_marker) || end_marker == "---" && line == "..." {
+                end_marker = "";
             }
             continue;
         }
-        if let Some(marker) = ["```", "~~~"].into_iter().find(|m| trimmed.starts_with(m)) {
-            fence = Some(marker);
-            previous = None;
-            continue;
-        }
-        let hashes = trimmed.bytes().take_while(|b| *b == b'#').count();
-        let indent = line.len() - trimmed.len();
-        if indent < 4
-            && (1..=6).contains(&hashes)
-            && trimmed
-                .at(hashes..)
-                .chars()
-                .next()
-                .is_none_or(char::is_whitespace)
-        {
-            let mut title = trimmed.at(hashes..).trim();
-            if let Some(cut) = title.rfind(" {").filter(|_| title.ends_with('}')) {
-                title = title.at(..cut);
+        if markdown {
+            let fence = |mark: &&str| trimmed.starts_with(*mark);
+            end_marker = ["```", "~~~"].into_iter().find(fence).unwrap_or_default();
+            if index == 0 && line == "---" {
+                end_marker = line;
             }
-            out.push(Heading {
-                level: hashes,
-                title: title.trim_end_matches('#').trim().to_owned(),
-                start,
-                end: start + line.len(),
-            });
-            previous = None;
-            continue;
+            if !end_marker.is_empty() {
+                previous = (0, "");
+                continue;
+            }
         }
-        let underline = !trimmed.is_empty()
-            && indent < 4
-            && (trimmed.bytes().all(|b| b == b'=') || trimmed.bytes().all(|b| b == b'-'));
-        match previous {
-            Some((first, title)) if underline => {
-                out.push(Heading {
-                    level: if trimmed.starts_with('=') { 1 } else { 2 },
-                    title: title.trim().to_owned(),
-                    start: first,
-                    end: start + line.len(),
+        let first = trimmed.bytes().next().unwrap_or_default();
+        let rest = trimmed.trim_start_matches(char::from(first));
+        let run = trimmed.len() - rest.len();
+        let indent = line.len() - line.trim_start().len();
+        let mut found = None;
+        if first == marker {
+            let level = if markdown {
+                run <= 6 && indent < 4 && (rest.is_empty() || rest.starts_with(char::is_whitespace))
+            } else {
+                indent == 0 && rest.starts_with(' ')
+            };
+            if level {
+                let attributes = rest.rfind(" {").filter(|_| markdown && rest.ends_with('}'));
+                let title = rest.at(..attributes.unwrap_or(rest.len())).trim_end();
+                let title = title.trim_end_matches(['#', '=']);
+                found = Some((run, start, title));
+            }
+        } else if first.is_ascii_punctuation() && run == trimmed.len() && indent < 4 {
+            let title: &str = previous.1;
+            let mut rank = underlines.iter().position(|byte| *byte == first);
+            if marker == 0 && run >= title.chars().count() && title.contains(char::is_alphanumeric)
+            {
+                rank = rank.or_else(|| {
+                    underlines.push(first);
+                    Some(underlines.len() - 1)
                 });
-                previous = None;
             }
-            _ => previous = (!trimmed.is_empty()).then_some((start, line)),
+            found = rank
+                .filter(|_| !title.is_empty())
+                .map(|rank| (rank + 1, previous.0, title));
+        }
+        previous = (start, trimmed);
+        if let Some((level, start, title)) = found {
+            out.push(Heading {
+                level: level.min(MAX_LEVEL),
+                id: String::new(),
+                title: title.trim().to_owned(),
+                start,
+                end: offset - raw.len() + line.len(),
+            });
+            previous = (0, "");
         }
     }
     out
-}
-
-/// Returns each `{#label ...}` identifier with the byte offset of its first
-/// character.
-pub(super) fn labels(text: &str) -> Vec<(&str, usize)> {
-    text.match_indices("{#")
-        .filter_map(|(at, _)| {
-            let rest = text.at(at + 2..);
-            let len = rest
-                .find(|c: char| c.is_whitespace() || c == '}')
-                .unwrap_or(rest.len());
-            (len > 0).then(|| (rest.at(..len), at + 2))
-        })
-        .collect()
 }
 
 /// One BibTeX entry.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct BibEntry {
     pub(crate) key: String,
-    /// The line of the entry, from 0.
-    pub(crate) line: usize,
+    /// The byte offset of the key.
+    pub(crate) start: usize,
     pub(crate) title: String,
     pub(crate) author: String,
     pub(crate) year: String,
@@ -108,201 +129,162 @@ pub(crate) struct BibEntry {
 /// Returns the entries of BibTeX or BibLaTeX text, without `@string`,
 /// `@preamble` and `@comment`.
 pub(crate) fn bib_entries(text: &str) -> Vec<BibEntry> {
-    let mut out = Vec::new();
-    let mut line_no = 0usize;
-    let mut last_at = 0usize;
-    for (at, _) in text.match_indices('@') {
-        line_no += text.at(last_at..at).bytes().filter(|&b| b == b'\n').count();
-        last_at = at;
-        let rest = text.at(at + 1..);
-        let Some(open) = rest.find(['{', '(']) else {
-            continue;
-        };
-        let kind = rest.at(..open).trim();
-        if kind.is_empty()
-            || !kind.bytes().all(|b| b.is_ascii_alphabetic())
-            || ["string", "preamble", "comment"]
-                .iter()
-                .any(|k| kind.eq_ignore_ascii_case(k))
+    BibReader { text, at: 0 }.collect()
+}
+
+/// Reads the entries of BibTeX text one after the other. An entry without its
+/// closing delimiter ends before the next line that starts an entry.
+pub(super) struct BibReader<'t> {
+    pub(super) text: &'t str,
+    pub(super) at: usize,
+}
+
+impl<'t> BibReader<'t> {
+    fn peek(&self) -> Option<u8> {
+        self.text.as_bytes().get(self.at).copied()
+    }
+
+    fn skip(&mut self, wanted: impl Fn(u8) -> bool) -> &'t str {
+        let start = self.at;
+        while self.peek().is_some_and(&wanted) {
+            self.at += 1;
+        }
+        self.text.at(start..self.at)
+    }
+
+    /// Reads `@kind{` or `@kind(` and returns the kind.
+    fn header(&mut self) -> Option<&'t str> {
+        self.at += 1;
+        self.skip(|byte| byte.is_ascii_whitespace());
+        let kind = self.skip(|byte| byte.is_ascii_alphabetic());
+        self.skip(|byte| byte.is_ascii_whitespace());
+        if kind.is_empty() || !matches!(self.peek(), Some(b'{' | b'(')) {
+            return None;
+        }
+        self.at += 1;
+        Some(kind)
+    }
+
+    fn at_header(&self) -> bool {
+        let mut ahead = BibReader { ..*self };
+        self.peek() == Some(b'@') && ahead.header().is_some()
+    }
+
+    /// Returns `true` at an entry that is the first text of its line.
+    fn at_next_entry(&self) -> bool {
+        self.at_header() && {
+            let before = self.text.at(..self.at).trim_end_matches([' ', '\t']);
+            before.is_empty() || before.ends_with('\n')
+        }
+    }
+
+    fn key(&mut self) -> Option<&'t str> {
+        let start = self.at;
+        while self
+            .peek()
+            .is_some_and(|byte| !byte.is_ascii_whitespace() && !matches!(byte, b',' | b'{' | b'}'))
+            && !self.at_header()
         {
-            continue;
+            self.at += 1;
         }
-        let body = rest.at(open + 1..);
-        let end = body.find("\n@").unwrap_or(body.len());
-        let entry = body.at(..end);
-        let Some(comma) = entry.find(',') else {
-            continue;
-        };
-        let key = entry.at(..comma).trim();
-        if key.is_empty() || key.contains(char::is_whitespace) {
-            continue;
-        }
-        let fields = entry.at(comma..);
-        out.push(BibEntry {
-            key: key.to_owned(),
-            line: line_no,
-            title: bib_field(fields, "title"),
-            author: bib_field(fields, "author"),
-            year: bib_field(fields, "year"),
-        });
+        let key = self.text.at(start..self.at);
+        self.skip(|byte| byte.is_ascii_whitespace());
+        (!key.is_empty() && !key.starts_with('@') && self.peek() == Some(b',')).then_some(key)
     }
-    out
+
+    /// Reads a value in braces or quotation marks, or a value that ends at a
+    /// comma, a line end, `}` or `close`.
+    fn value(&mut self, close: u8) -> &'t str {
+        let open = self.peek().filter(|byte| matches!(byte, b'{' | b'"'));
+        self.at += usize::from(open.is_some());
+        let start = self.at;
+        let mut depth = 0_usize;
+        while let Some(byte) = self.peek().filter(|_| !self.at_next_entry()) {
+            let last = match open {
+                Some(b'{') => byte == b'}',
+                Some(_) => byte == b'"',
+                None => matches!(byte, b',' | b'\n' | b'}') || byte == close,
+            };
+            if last && depth == 0 {
+                let value = self.text.at(start..self.at);
+                self.at += usize::from(open.is_some());
+                return value;
+            }
+            match byte {
+                b'{' => depth += 1,
+                b'}' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            self.at += 1;
+        }
+        self.text.at(start..self.at)
+    }
 }
 
-fn bib_field(fields: &str, name: &str) -> String {
-    let lower = fields.to_ascii_lowercase();
-    let mut from = 0;
-    while let Some(found) = lower.at(from..).find(name) {
-        let at = from + found;
-        from = at + name.len();
-        let before = lower.at(..at).chars().next_back();
-        let after = lower.at(from..).trim_start();
-        if !before.is_some_and(|c| c == ',' || c.is_whitespace()) || !after.starts_with('=') {
-            continue;
-        }
-        let value = after.at(1..).trim_start();
-        let offset = fields.len() - value.len();
-        let value = fields.at(offset..);
-        let text = match value.chars().next() {
-            Some('{') => {
-                let mut depth = 0;
-                let end = value
-                    .char_indices()
-                    .find(|&(_, c)| {
-                        depth += i32::from(c == '{') - i32::from(c == '}');
-                        depth == 0
-                    })
-                    .map_or(value.len(), |(i, _)| i);
-                value.at(1..end)
-            }
-            Some('"') => value.at(1..).split('"').next().unwrap_or_default(),
-            _ => value.split([',', '\n', '}']).next().unwrap_or_default(),
-        };
-        return text
-            .replace(['{', '}'], "")
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
-    }
-    String::new()
-}
+impl Iterator for BibReader<'_> {
+    type Item = BibEntry;
 
-/// Extracts bibliography file names from YAML front matter, supporting scalars,
-/// block lists (`- a.bib`), and inline flow sequences (`[a.bib, "b.bib"]`),
-/// including multi-line flow sequences.
-pub(super) fn front_matter_bibliography_names(text: &str) -> Vec<String> {
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let mut lines = text.lines();
-    let Some(first) = lines.next() else {
-        return Vec::new();
-    };
-    if first.trim() != "---" {
-        return Vec::new();
-    }
-    let mut names = Vec::new();
-    let mut in_block_list = false;
-    let mut flow_buf: Option<String> = None;
-    for line in lines.take(200) {
-        let trimmed = line.trim();
-        if trimmed == "---" || trimmed == "..." {
-            break;
-        }
-        if let Some(buf) = flow_buf.as_mut() {
-            buf.push(' ');
-            buf.push_str(trimmed);
-            if buf.contains(']') {
-                parse_inline_yaml_list(buf, &mut names);
-                flow_buf = None;
+    fn next(&mut self) -> Option<BibEntry> {
+        loop {
+            self.at += self.text.at(self.at..).find('@')?;
+            let Some(kind) = self.header() else {
+                continue;
+            };
+            if ["string", "preamble", "comment"]
+                .iter()
+                .any(|other| kind.eq_ignore_ascii_case(other))
+            {
+                continue;
             }
-            continue;
-        }
-        if let Some(value) = line.strip_prefix("bibliography:") {
-            let value = value.trim();
-            if value.is_empty() {
-                in_block_list = true;
-            } else if value.starts_with('[') {
-                in_block_list = false;
-                if value.contains(']') {
-                    parse_inline_yaml_list(value, &mut names);
-                } else {
-                    flow_buf = Some(value.to_owned());
-                }
+            let close = if self.text.at(..self.at).ends_with('(') {
+                b')'
             } else {
-                in_block_list = false;
-                let cleaned = strip_yaml_scalar(value);
-                if !cleaned.is_empty() {
-                    names.push(cleaned);
+                b'}'
+            };
+            self.skip(|byte| byte.is_ascii_whitespace());
+            let start = self.at;
+            let Some(key) = self.key() else {
+                continue;
+            };
+            let mut entry = BibEntry {
+                key: key.to_owned(),
+                start,
+                ..BibEntry::default()
+            };
+            while let Some(byte) = self.peek().filter(|_| !self.at_next_entry()) {
+                if byte == close {
+                    self.at += 1;
+                    break;
+                }
+                if matches!(byte, b'{' | b'"') {
+                    self.value(close);
+                    continue;
+                }
+                let name =
+                    self.skip(|byte| !byte.is_ascii_whitespace() && !b",=#@{}()\"".contains(&byte));
+                if name.is_empty() {
+                    self.at += 1;
+                    continue;
+                }
+                self.skip(|byte| byte.is_ascii_whitespace());
+                if self.peek() != Some(b'=') {
+                    continue;
+                }
+                self.at += 1;
+                self.skip(|byte| byte.is_ascii_whitespace());
+                let value = self.value(close);
+                let field = match name {
+                    name if name.eq_ignore_ascii_case("title") => &mut entry.title,
+                    name if name.eq_ignore_ascii_case("author") => &mut entry.author,
+                    name if name.eq_ignore_ascii_case("year") => &mut entry.year,
+                    _ => continue,
+                };
+                if field.is_empty() {
+                    let words = value.replace(['{', '}'], "");
+                    *field = words.split_whitespace().collect::<Vec<_>>().join(" ");
                 }
             }
-        } else if in_block_list && let Some(item) = line.trim_start().strip_prefix("- ") {
-            let cleaned = strip_yaml_scalar(item.trim());
-            if !cleaned.is_empty() {
-                names.push(cleaned);
-            }
-        } else if !trimmed.is_empty() && !trimmed.starts_with('#') {
-            in_block_list = false;
+            return Some(entry);
         }
     }
-    if let Some(buf) = flow_buf {
-        parse_inline_yaml_list(&buf, &mut names);
-    }
-    names
-}
-
-fn parse_inline_yaml_list(raw: &str, out: &mut Vec<String>) {
-    let inner = raw.trim().strip_prefix('[').unwrap_or(raw);
-    let inner = inner.split_once(']').map_or(inner, |(head, _)| head);
-    let mut current = String::new();
-    let mut quote: Option<char> = None;
-    let mut escape = false;
-    for ch in inner.chars() {
-        if escape {
-            current.push(ch);
-            escape = false;
-            continue;
-        }
-        if let Some(q) = quote {
-            if q == '"' && ch == '\\' {
-                escape = true;
-            } else if ch == q {
-                quote = None;
-            } else {
-                current.push(ch);
-            }
-        } else {
-            match ch {
-                '"' | '\'' => quote = Some(ch),
-                ',' => {
-                    let item = current.trim();
-                    if !item.is_empty() {
-                        out.push(item.to_owned());
-                    }
-                    current.clear();
-                }
-                _ => current.push(ch),
-            }
-        }
-    }
-    let item = current.trim();
-    if !item.is_empty() {
-        out.push(item.to_owned());
-    }
-}
-
-fn strip_yaml_scalar(value: &str) -> String {
-    let trimmed = value.trim();
-    if let Some(stripped) = trimmed.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
-        return stripped.to_owned();
-    }
-    if let Some(stripped) = trimmed
-        .strip_prefix('\'')
-        .and_then(|s| s.strip_suffix('\''))
-    {
-        return stripped.to_owned();
-    }
-    // Strip trailing YAML inline comment preceded by whitespace.
-    let without_comment = trimmed
-        .split_once(" #")
-        .map_or(trimmed, |(head, _)| head.trim_end());
-    without_comment.to_owned()
 }
