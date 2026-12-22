@@ -1,5 +1,8 @@
 //! Converts presentation MathML to TeX.
 
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::Limits;
 
@@ -18,16 +21,19 @@ pub fn mathml_str_to_tex(src: &str, limits: &XmlLimits, html_entities: bool) -> 
 /// Converts a MathML element into a TeX string.
 /// Returns `None` if the element has no convertible MathML content (e.g. StarMath-only `<semantics>`).
 pub fn mathml_to_tex(el: &XmlElement, max_depth: usize) -> Option<String> {
+    mathml_content_to_tex(el, max_depth).filter(|tex| !tex.is_empty())
+}
+
+/// Converts a MathML element into TeX, which is empty for an element that
+/// shows nothing. Returns `None` for an element with no TeX and for
+/// elements nested deeper than `max_depth`, with `el` as the first level.
+pub fn mathml_content_to_tex(el: &XmlElement, max_depth: usize) -> Option<String> {
     let mut ctx = MmlCtx {
         max_depth,
         unsupported: false,
     };
-    let tokens = ctx.parse_children(el, 0);
-    if ctx.unsupported || tokens.is_empty() {
-        return None;
-    }
-    let out = strip_outer_braces(render_tokens(&tokens));
-    if out.is_empty() { None } else { Some(out) }
+    let tokens = ctx.parse_children(el, 2);
+    (!ctx.unsupported).then(|| strip_outer_braces(render_tokens(&tokens)))
 }
 
 #[derive(Debug, Clone)]
@@ -74,6 +80,8 @@ impl Tok {
     }
 }
 
+/// Each `depth` of a method is the nesting level of its first argument, and
+/// for `parse_children` the level of the children.
 struct MmlCtx {
     max_depth: usize,
     unsupported: bool,
@@ -82,6 +90,7 @@ struct MmlCtx {
 impl MmlCtx {
     fn parse_node(&mut self, el: &XmlElement, depth: usize, out: &mut Vec<Tok>) {
         if depth > self.max_depth {
+            self.unsupported = true;
             return;
         }
         weavon_ast::match_name! { el.name.local.as_str(),
@@ -374,7 +383,7 @@ impl MmlCtx {
                 row.elements()
                     .filter(|cell| cell.name.local == "mtd")
                     .map(|cell| {
-                        let tokens = self.parse_children(cell, depth + 1);
+                        let tokens = self.parse_children(cell, depth + 3);
                         let tex = render_tokens(&tokens);
                         if tokens.len() > 1 && !tex.is_empty() {
                             format!("{{{tex}}}")
@@ -417,12 +426,9 @@ impl MmlCtx {
     }
 
     fn parse_children(&mut self, parent: &XmlElement, depth: usize) -> Vec<Tok> {
-        if depth > self.max_depth {
-            return Vec::new();
-        }
         let mut out = Vec::new();
         for child in parent.elements() {
-            self.parse_node(child, depth + 1, &mut out);
+            self.parse_node(child, depth, &mut out);
         }
         resolve_row_fence(&mut out);
         out
@@ -431,7 +437,7 @@ impl MmlCtx {
     fn parse_single_as_toks(&mut self, el: &XmlElement, depth: usize) -> Vec<Tok> {
         // When an element is `<mrow>`, unwrap its children directly for script/frac arguments.
         if el.name.local == "mrow" {
-            self.parse_children(el, depth)
+            self.parse_children(el, depth + 1)
         } else {
             let mut out = Vec::new();
             self.parse_node(el, depth, &mut out);
@@ -478,20 +484,18 @@ impl MmlCtx {
         if trimmed.is_empty() {
             return;
         }
-        let mut parts = crate::cold_tables::get(crate::cold_tables::MATHML_MO).split('\0');
-        while let (Some(k), Some(v)) = (parts.next(), parts.next()) {
-            if k == trimmed {
-                let (tag, tex) = (v.as_bytes().copy_at(0), v.at(1..).to_owned());
-                out.push(match tag {
-                    1 => Tok::Bin(tex),
-                    2 => Tok::Rel(tex),
-                    3 => Tok::Ident(tex),
-                    4 => Tok::Op(tex),
-                    5 => Tok::Punct(tex),
-                    _ => Tok::Raw(tex),
-                });
-                return;
-            }
+        static OPERATORS: Table = OnceLock::new();
+        if let Some(value) = lookup(&OPERATORS, crate::cold_tables::MATHML_MO, trimmed) {
+            let (tag, tex) = (value.as_bytes().copy_at(0), value.at(1..).to_owned());
+            out.push(match tag {
+                1 => Tok::Bin(tex),
+                2 => Tok::Rel(tex),
+                3 => Tok::Ident(tex),
+                4 => Tok::Op(tex),
+                5 => Tok::Punct(tex),
+                _ => Tok::Raw(tex),
+            });
+            return;
         }
         weavon_ast::match_name! { trimmed,
             "+" | "-" | "\u{2212}" => {
@@ -885,15 +889,25 @@ fn escape_tex_text(s: &str) -> String {
 }
 
 fn unicode_to_tex_symbol(ch: char) -> Option<&'static str> {
+    static TABLE: Table = OnceLock::new();
     let mut buf = [0u8; 4];
-    let key = ch.encode_utf8(&mut buf);
-    let mut parts = crate::cold_tables::get(crate::cold_tables::MATHML_TEX).split('\0');
-    while let (Some(k), Some(v)) = (parts.next(), parts.next()) {
-        if k == key {
-            return Some(v);
-        }
-    }
-    None
+    lookup(
+        &TABLE,
+        crate::cold_tables::MATHML_TEX,
+        ch.encode_utf8(&mut buf),
+    )
+}
+
+type Table = OnceLock<HashMap<&'static str, &'static str>>;
+
+/// Returns the value of `key` in the cold table `id`, a list of keys and
+/// values in turn.
+fn lookup(table: &'static Table, id: usize, key: &str) -> Option<&'static str> {
+    let table = table.get_or_init(|| {
+        let mut fields = crate::cold_tables::get(id).split('\0');
+        std::iter::from_fn(|| Some((fields.next()?, fields.next()?))).collect()
+    });
+    table.get(key).copied()
 }
 
 #[cfg(test)]
@@ -930,6 +944,29 @@ mod tests {
         );
         assert_eq!(mathml_str_to_tex(source, &limits, false), None);
         assert_eq!(mathml_str_to_tex("<math><mi></math>", &limits, false), None);
+    }
+
+    #[test]
+    fn each_element_is_one_nesting_level() {
+        let limits = XmlLimits::default();
+        for (source, levels) in [
+            ("<math><mi>x</mi></math>", 2),
+            ("<math><mrow><mi>x</mi></mrow></math>", 3),
+            (
+                "<math><mfrac><mrow><mi>x</mi></mrow><mi>y</mi></mfrac></math>",
+                4,
+            ),
+            (
+                "<math><mtable><mtr><mtd><mi>x</mi></mtd></mtr></mtable></math>",
+                5,
+            ),
+        ] {
+            let root = xml::parse(source, &limits, XmlOptions::default())
+                .unwrap()
+                .root;
+            assert!(mathml_to_tex(&root, levels).is_some(), "{source}");
+            assert_eq!(mathml_to_tex(&root, levels - 1), None, "{source}");
+        }
     }
 }
 
