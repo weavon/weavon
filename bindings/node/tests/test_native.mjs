@@ -575,18 +575,20 @@ test("a request above the size limit is an error before a copy of its files", ()
     const { convert } = await import(${JSON.stringify(new URL("../index.mjs", import.meta.url).href)});
     const options = { from: "markdown", to: "html" };
     convert("a", options);
-    const file = new Uint8Array(30 * 2 ** 20).fill(1);
-    const files = Object.fromEntries(Array.from({ length: 6 }, (_, index) => ["f" + index, file]));
+    const bytes = Buffer.alloc(30 * 2 ** 20, "a");
+    const text = bytes.toString("latin1");
     const before = process.resourceUsage().maxRSS;
-    let code;
-    try {
-      convert("a", { ...options, files });
-    } catch (error) {
-      code = error.code;
-    }
-    console.log(JSON.stringify({ code, growth: process.resourceUsage().maxRSS - before }));`;
-  const { code, growth } = JSON.parse(execFileSync(process.execPath, ["--input-type=module", "--eval", script]));
-  assert.equal(code, ResultCode.INVALID_ARG);
+    const codes = [["files", bytes], ["files", text], ["media", bytes], ["media", text]].map(([name, file]) => {
+      const files = Object.fromEntries(Array.from({ length: 6 }, (_, index) => ["f" + index, file]));
+      try {
+        convert("a", { ...options, [name]: files });
+      } catch (error) {
+        return error.code;
+      }
+    });
+    console.log(JSON.stringify({ codes, growth: process.resourceUsage().maxRSS - before }));`;
+  const { codes, growth } = JSON.parse(execFileSync(process.execPath, ["--input-type=module", "--eval", script]));
+  assert.deepEqual(codes, Array(4).fill(ResultCode.INVALID_ARG));
   assert.ok(growth < 20 * 1024, `the process grew by ${growth} KiB`);
 });
 
@@ -595,7 +597,7 @@ test("a reply that is not valid ends the call", { skip: addon === null && "needs
   const request = { operation: "convert", body, names: [], values: [], hooks: 1 << 1 };
   const replies = [undefined, 5, { status: "no" }, { status: 0, info: 12345 }, { status: 0, body: {} }];
   for (const reply of replies) {
-    const call = addon.requestAsync(request, new addon.CancelToken(), () => call.reply(reply));
+    const call = addon.requestAsync(request, () => call.reply(reply));
     const late = new Promise((resolve) => setTimeout(resolve, 5_000, { code: "no end" }).unref());
     assert.equal((await Promise.race([call.promise, late])).code, ResultCode.CONVERT, JSON.stringify(reply));
   }
@@ -620,7 +622,7 @@ test("Document.parse has the options of a conversion to a document tree", () => 
     ["# A", { shiftHeadingLevelBy: 1 }],
     ["    a", { indentedCodeClasses: ["rust"] }],
     ["[a](b.md)", { baseUrl: "https://example.org/" }],
-    ["<!DOCTYPE html><p>a</p>", { compat: "pandoc-3.14", from: undefined }],
+    ["<!DOCTYPE html><p>a</p>", { compat: `pandoc-${version().pandoc_version}`, from: undefined }],
     ["<nav>menu</nav><article><p>text</p></article>", { from: "html", mainContent: true }],
   ];
   const tree = (input, options) => JSON.parse(Document.parse(input, { from: "markdown", ...options }).toJson());

@@ -10,7 +10,7 @@ use weavon_core::CancelToken;
 use weavon_wasm::api::{CODE_CONVERT, CODE_INVALID_ARG, WasmOutput, catch_panic};
 use weavon_wasm::session::{CallHost, Callback, Reply, Session};
 
-use crate::engine::{MAX_NESTING_DEPTH, to_py_err};
+use crate::engine::to_py_err;
 
 const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
@@ -74,6 +74,7 @@ impl HostCalls {
 pub fn run<T: Send + 'static>(
     py: Python<'_>,
     call: HostCalls,
+    mut session: Session,
     work: impl FnOnce(Session) -> Result<T, WasmOutput> + Send + 'static,
 ) -> PyResult<T> {
     let result = call.stop(py).and_then(|stop| {
@@ -82,9 +83,8 @@ pub fn run<T: Send + 'static>(
             let host: CallHost = Arc::new(move |callback, argument, payload| {
                 ask_python(&ask, callback, argument, payload)
             });
-            let mut session = Session::library(MAX_NESTING_DEPTH);
-            session.cancel_token.clone_from(&stop.token);
             session.deadline = stop.deadline;
+            let cancel = session.cancel_token();
             let work = move |host: &CallHost| {
                 session.set_host(hooks, host);
                 catch_panic(move || work(session))
@@ -92,7 +92,9 @@ pub fn run<T: Send + 'static>(
             if stop.token.is_none() && stop.deadline.is_none() {
                 work(&host)
             } else {
-                run_until_stopped(&stop, &host, work)
+                let result = run_until_stopped(&stop, &host, work);
+                cancel.cancel();
+                result
             }
         })
     });

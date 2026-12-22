@@ -18,6 +18,7 @@ use weavon_wasm::api::{
     CODE_CANCELLED, CODE_CONVERT, CODE_INVALID_ARG, CODE_PANIC, CODE_TIMEOUT, CODE_UTF8,
     WasmOutput, set_default_template,
 };
+use weavon_wasm::session::Session;
 
 /// Maximum nesting depth safe on default host thread stacks (matching `ast_bridge::MAX_DEPTH`).
 pub const MAX_NESTING_DEPTH: usize = 256;
@@ -202,6 +203,10 @@ pub fn parse_document(
 }
 
 /// Renders an in-memory `Pandoc` AST directly to the requested format.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each argument is one option of `Document.to_format`"
+)]
 pub fn render_document(
     doc: &Pandoc,
     to: &str,
@@ -209,6 +214,7 @@ pub fn render_document(
     standalone: bool,
     math: HtmlMathMethod,
     toc: bool,
+    session: &Session,
     context: &mut Context,
 ) -> Result<Output, EngineError> {
     context.set_compat_mode(compat);
@@ -223,7 +229,9 @@ pub fn render_document(
         let mut options = WriterOptions::default();
         options.native_features = true;
         options.table_of_contents = toc;
-        let bytes = weavon_pdf::write_embedded_pdf_from_writer_options(doc, &options, context)?;
+        let bytes = session.with_remote_images(context, |context| {
+            weavon_pdf::write_embedded_pdf_from_writer_options(doc, &options, context)
+        })?;
         check_output_size(&bytes)?;
         return Ok(Output::Binary(bytes));
     }
@@ -252,6 +260,7 @@ pub fn render_pdf(
     preset: Option<&str>,
     standards: Option<&[String]>,
     css: Option<String>,
+    session: &Session,
     context: &mut Context,
 ) -> Result<Vec<u8>, EngineError> {
     context.set_compat_mode(CompatMode::Native);
@@ -292,7 +301,9 @@ pub fn render_pdf(
     };
     context.report_progress(&ProgressEvent::new(Stage::Write));
     context.check_deadline()?;
-    let bytes = write_embedded_pdf(doc, &options, context)?;
+    let bytes = session.with_remote_images(context, |context| {
+        write_embedded_pdf(doc, &options, context)
+    })?;
     check_output_size(&bytes)?;
     Ok(bytes)
 }

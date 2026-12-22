@@ -13,7 +13,7 @@ use std::time::Instant;
 use weavon_ast::Text;
 use weavon_core::{
     CancelToken, CompatMode, Context, ConversionLimits, Error, FetchRequest, FetchResponse, Host,
-    PathKind, ProgressEvent, ProgressSink, PureHost,
+    LentHost, PathKind, ProgressEvent, ProgressSink, PureHost,
 };
 
 use crate::api::{MAX_INPUT_BYTES, MAX_NESTING_DEPTH, MAX_OUTPUT_BYTES};
@@ -97,8 +97,8 @@ pub type CallHost = Arc<dyn Fn(Callback, u32, &str) -> Reply + Send + Sync>;
 pub struct Session {
     /// The limits of the conversion.
     pub limits: ConversionLimits,
-    /// Stops the operation with [`crate::api::CODE_CANCELLED`].
-    pub cancel_token: Option<CancelToken>,
+    cancel_token: CancelToken,
+    can_fetch: bool,
     /// Stops the operation with [`crate::api::CODE_TIMEOUT`]. It must be
     /// `None` on `wasm32-unknown-unknown`, which has no clock.
     pub deadline: Option<Instant>,
@@ -137,12 +137,21 @@ impl Session {
     fn with_limits(limits: ConversionLimits) -> Self {
         Session {
             limits,
-            cancel_token: None,
+            cancel_token: CancelToken::new(),
+            can_fetch: false,
             deadline: None,
             progress: None,
             hooks: Hooks::default(),
             parts: BTreeMap::new(),
         }
+    }
+
+    /// Returns the token that stops the operation with
+    /// [`crate::api::CODE_CANCELLED`]. Only this operation has the token. A
+    /// caller can use its own token for more than one operation, so the host
+    /// cancels this token when it sees a cancel of the caller.
+    pub fn cancel_token(&self) -> CancelToken {
+        self.cancel_token.clone()
     }
 
     /// Takes each callback whose bit `1 << callback` is in `offered` from
@@ -191,8 +200,11 @@ impl Session {
             }) as DocumentFilter
         });
         if let Some(ask) = ask(Callback::Progress) {
-            let token = self.cancel_token.get_or_insert_default().clone();
+            let token = self.cancel_token();
             self.progress = Some(Arc::new(move |event: &ProgressEvent| {
+                if token.is_cancelled() {
+                    return;
+                }
                 let payload = serde_json::json!({
                     "stage": event.stage.as_str(),
                     "message": event.message,
@@ -228,6 +240,7 @@ impl Session {
                 .environment
                 .insert("SOURCE_DATE_EPOCH".into(), epoch.to_string().into());
         }
+        self.can_fetch = self.hooks.fetch.is_some();
         let host = HookHost {
             memory,
             read_file: self.hooks.read_file.take(),
@@ -239,12 +252,75 @@ impl Session {
         context.set_conversion_limits(self.limits);
         context.set_compat_mode(mode);
         context.set_deadline(self.deadline);
-        context.set_cancel_token(self.cancel_token.clone());
+        context.set_cancel_token(Some(self.cancel_token()));
         context.set_progress_sink(self.progress.clone());
         if source_date_epoch.is_some() {
             context.set_source_date_epoch(source_date_epoch);
         }
         context
+    }
+
+    /// Runs `write`, which writes a PDF with a context of this session. The
+    /// PDF writer refuses each remote image in a sandbox, so `write` runs
+    /// outside the sandbox when the host has a [`Hooks::fetch`] callback.
+    pub fn with_remote_images<T>(
+        &self,
+        context: &mut Context,
+        write: impl FnOnce(&mut Context) -> T,
+    ) -> T {
+        if self.can_fetch {
+            context.with_host_layer(|host| Box::new(PdfHost(host)), write)
+        } else {
+            write(context)
+        }
+    }
+}
+
+/// The host of [`Session::with_remote_images`]. It has the same files as the
+/// session, no fonts of the system and no programs.
+struct PdfHost(LentHost);
+
+impl Host for PdfHost {
+    fn environment_variable(&mut self, name: &str) -> Option<Text> {
+        if name == "WEAVON_NO_SYSTEM_FONTS" {
+            return Some("1".into());
+        }
+        self.0.environment_variable(name)
+    }
+
+    fn read_file(&mut self, path: &str) -> io::Result<Vec<u8>> {
+        self.0.read_file(path)
+    }
+
+    fn read_file_limited(&mut self, path: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
+        self.0.read_file_limited(path, max_bytes)
+    }
+
+    fn file_exists(&mut self, path: &str) -> bool {
+        self.0.file_exists(path)
+    }
+
+    fn path_kind(&mut self, path: &str, follow_links: bool) -> io::Result<PathKind> {
+        self.0.path_kind(path, follow_links)
+    }
+
+    fn fetch(&mut self, request: &FetchRequest<'_>) -> weavon_core::Result<FetchResponse> {
+        self.0.fetch(request)
+    }
+
+    fn fetch_url(
+        &mut self,
+        url: &str,
+        headers: &[(Text, Text)],
+    ) -> weavon_core::Result<(Vec<u8>, Option<Text>)> {
+        self.0.fetch_url(url, headers)
+    }
+
+    fn create_temporary_directory(&mut self, _parent: &str, _template: &str) -> io::Result<Text> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "the sandbox does not permit external programs",
+        ))
     }
 }
 
@@ -258,7 +334,7 @@ struct HookHost {
 
 impl Host for HookHost {
     fn is_sandboxed(&self) -> bool {
-        self.fetch.is_none()
+        self.memory.is_sandboxed()
     }
 
     fn environment_variable(&mut self, name: &str) -> Option<Text> {

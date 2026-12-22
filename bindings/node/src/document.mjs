@@ -1,4 +1,4 @@
-import { ResultCode, WeavonError } from "../core.mjs";
+import { HostCalls, ResultCode, WeavonError } from "../core.mjs";
 import { stringify, walk } from "../ast.mjs";
 import { addon, getDefaultCore } from "./backend.mjs";
 import { textOrBuffer, toBuffer } from "./output.mjs";
@@ -17,7 +17,6 @@ const DOC_BUSY_MSG = "Document is busy (active operation or walk in progress)";
 const NATIVE_CODES = Object.freeze({
   InvalidArg: ResultCode.INVALID_ARG,
   StringExpected: ResultCode.UTF8,
-  Cancelled: ResultCode.CANCELLED,
   GenericFailure: ResultCode.CONVERT,
 });
 
@@ -56,14 +55,8 @@ function nativeOptions(options) {
 }
 
 function enterStage(options, stage) {
-  if (options?.cancelToken?.isCancelled) {
-    throw new WeavonError("The conversion was cancelled.", ResultCode.CANCELLED);
-  }
-  try {
-    options?.progress?.({ stage, fileIndex: undefined, fileTotal: undefined, message: undefined });
-  } catch (error) {
-    throw new WeavonError(`progress callback failed: ${error?.message ?? error}`, ResultCode.CONVERT, { cause: error });
-  }
+  const { progress, cancelToken } = options ?? {};
+  new HostCalls({ progress: progress ?? undefined, cancelToken }, new Map()).enter(stage);
 }
 
 function metaValueToPlain(value) {
@@ -166,40 +159,38 @@ export class Document {
 
   /** Parses text or binary input into a managed `Document`. */
   static parse(input, options) {
-    if (addon !== null) {
-      const inner = callNative(() =>
-        addon.Document.parse(nativeInput(input), nativeOptions(options)),
-      );
-      return new Document(inner, null);
-    }
     enterStage(options, "read");
     const { progress, ...request } = options ?? {};
-    return new Document(null, JSON.parse(getDefaultCore().convert({ ...request, input, to: "json" })));
+    const core = getDefaultCore();
+    return addon === null
+      ? new Document(null, JSON.parse(core.convert({ ...request, input, to: "json" })))
+      : new Document(core.readDocument({ ...request, input }), null);
   }
 
-  #run(method, stage, options, tree = this.#ast) {
-    this.#assertNotBusy();
-    enterStage(options, stage);
+  #run(method, options, tree = this.#ast) {
     const { progress, ...request } = options;
     return getDefaultCore()[method]({ ...request, input: JSON.stringify(tree), from: "json" });
   }
 
   /** Renders this document to `to` format (`string` for text, `Buffer` for binary). */
   toFormat(to, options) {
+    this.#assertNotBusy();
+    enterStage(options, "write");
     if (this.#native !== null) {
       return callNative(() => this.#native.toFormat(to, nativeOptions(options)));
     }
-    return textOrBuffer(this.#run("convertBytes", "write", { ...options, to }), to);
+    return textOrBuffer(this.#run("convertBytes", { ...options, to }), to);
   }
 
   /** Renders this document to PDF bytes using the embedded PDF engine. */
   toPdf(options) {
+    this.#assertNotBusy();
+    enterStage(options, "layout");
+    enterStage(options, "write");
     if (this.#native !== null) {
       return callNative(() => this.#native.toPdf(nativeOptions(options)));
     }
-    this.#assertNotBusy();
     const { preset, standard, css, ...request } = options ?? {};
-    enterStage(request, "layout");
     const text = (value) => ({ t: "MetaString", c: String(value) });
     const meta = {
       "pdf-preset": preset === undefined ? undefined : text(preset),
@@ -207,7 +198,7 @@ export class Document {
       "pdf-css": css === undefined ? undefined : text(css),
     };
     const tree = { ...this.#ast, meta: { ...this.#ast.meta, ...meta } };
-    return toBuffer(this.#run("convertBytes", "write", { ...request, to: "pdf" }, tree));
+    return toBuffer(this.#run("convertBytes", { ...request, to: "pdf" }, tree));
   }
 
   /** Serializes this document to Pandoc JSON text. */
@@ -260,18 +251,22 @@ export class Document {
 
   /** Splits this document into RAG chunks. */
   chunks(options) {
+    this.#assertNotBusy();
+    enterStage(options, "chunk");
     if (this.#native !== null) {
       return callNative(() => this.#native.chunks(options));
     }
     const { overlap = 0, ...request } = options ?? {};
-    return this.#run("chunk", "read", { ...request, overlapTokens: request.overlapTokens ?? overlap });
+    return this.#run("chunk", { ...request, overlapTokens: request.overlapTokens ?? overlap });
   }
 
   /** Lints this document and returns findings (or SARIF/human output). */
   lint(options) {
+    this.#assertNotBusy();
+    enterStage(options, "lint");
     if (this.#native !== null) {
       return callNative(() => this.#native.lint(options));
     }
-    return this.#run("lint", "read", options ?? {});
+    return this.#run("lint", options ?? {});
   }
 }

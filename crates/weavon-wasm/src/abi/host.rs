@@ -118,11 +118,9 @@ pub(super) fn with_session(operation: impl FnOnce(Session) -> WasmOutput) -> Was
     });
     let offered = hooks();
     let mut session = Session::wasm();
-    let token = (offered & POLL_HOOK != 0).then(CancelToken::new);
-    session.cancel_token.clone_from(&token);
     session.set_host(offered, &(Arc::new(call_host) as CallHost));
-    let outer_call = replace_active(token.map(|token| ActiveCall {
-        token,
+    let outer_call = replace_active((offered & POLL_HOOK != 0).then(|| ActiveCall {
+        token: session.cancel_token(),
         stop_code: 0,
     }));
     let output = operation(session);
@@ -169,6 +167,9 @@ fn call_host(callback: Callback, argument: u32, payload: &str) -> Reply {
             owned_buffer(raw.info, raw.info_len),
         )
     };
+    // A callback can cancel the call, and a small document makes fewer than
+    // `ALLOCATIONS_PER_POLL` allocations.
+    ask_for_stop();
     Reply::new(status, body, &info)
 }
 

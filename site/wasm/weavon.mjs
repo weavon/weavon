@@ -148,8 +148,13 @@ function invalid(message, options) {
   return new WeavonError(message, ResultCode.INVALID_ARG, options);
 }
 
+/** Returns text for each value that a callback can throw, also for one that has no text form. */
 function errorText(error) {
-  return error instanceof Error ? error.message : String(error);
+  try {
+    return String(error instanceof Error ? error.message : error);
+  } catch {
+    return "the error has no message";
+  }
 }
 
 function isBinary(value) {
@@ -257,6 +262,16 @@ export class HostCalls {
     return new WeavonError(text, code, { cause: this.#options.signal?.reason });
   }
 
+  /** Starts a stage that has only synchronous work. */
+  enter(stage) {
+    this.throwIfStopped();
+    if (this.#options.progress !== undefined) {
+      this.call(PROGRESS, 0, JSON.stringify({ stage }));
+      this.unwrap({ code: ResultCode.OK });
+      this.throwIfStopped();
+    }
+  }
+
   watch() {
     const { cancelToken, signal } = this.#options;
     let stop;
@@ -332,7 +347,11 @@ export class HostCalls {
     if (hook === READ_FILE || typeof value === "string" || isBinary(value)) {
       return { status: REPLIED, body: toBytes(value, "the result of the callback") };
     }
-    return { status: REPLIED, body: toBytes(value.body, "the body"), info: value.contentType ?? "" };
+    const { body, contentType = "" } = value;
+    if (typeof contentType !== "string") {
+      throw invalid("the contentType of the callback must be a string.");
+    }
+    return { status: REPLIED, body: toBytes(body, "the body"), info: contentType };
   }
 
   #failed(hook, error) {
@@ -442,14 +461,25 @@ function filesByPath(name, value) {
   return Object.entries(value);
 }
 
-function prepareCall(options, documents) {
+/** Encodes the parts after a check of all sizes, so a request above the limit makes no copy. */
+function encodeParts(given, maxBytes, media = {}) {
+  const sizes = [...given.map(([, value]) => value), ...Object.values(media)].map(
+    (value) => (typeof value === "string" ? value.length : value?.byteLength) ?? 0,
+  );
+  if (sizes.reduce((total, size) => total + size, 0) > maxBytes) {
+    throw invalid(`the request is larger than the limit of ${maxBytes} bytes.`);
+  }
+  return new Map(given.map(([name, value, label]) => [name, toBytes(value, label)]));
+}
+
+function prepareCall(options, documents, maxBytes) {
   if (options === null || typeof options !== "object" || Array.isArray(options)) {
     throw invalid("the options must be an object.");
   }
   // The request has no prototype, so a `__proto__` key is a plain field.
   const fields = Object.create(null);
   const keyByField = Object.create(null);
-  const parts = new Map();
+  const given = [];
   const filters = new Map();
   const hostOptions = {};
   for (const [key, value] of Object.entries(options)) {
@@ -466,26 +496,26 @@ function prepareCall(options, documents) {
     }
     keyByField[field] = key;
     if (documents.includes(field)) {
-      parts.set(field, toBytes(value, field));
+      given.push([field, value, field]);
     } else if (field === "referenceDoc") {
-      parts.set("reference_doc", toBytes(value, "referenceDoc"));
+      given.push(["reference_doc", value, "referenceDoc"]);
     } else if (field === "media") {
       fields.media = {};
       for (const [path, file] of filesByPath("media", value)) {
         if (isBinary(file)) {
-          parts.set(`media/${path}`, toBytes(file, path));
+          given.push([`media/${path}`, file, path]);
         } else {
           fields.media[path] = file;
         }
       }
     } else if (field === "files") {
       for (const [path, file] of filesByPath("files", value)) {
-        parts.set(`files/${path}`, toBytes(file, path));
+        given.push([`files/${path}`, file, path]);
       }
     } else if (field === "bibliography") {
       fields.bibliography = [value].flat();
     } else if (field === "filters") {
-      fields.filters = [value].flat().map((filter, index) => filterStep(filter, index, options.to, parts, filters));
+      fields.filters = [value].flat().map((filter, index) => filterStep(filter, index, options.to, given, filters));
     } else {
       fields[field] = value;
     }
@@ -498,11 +528,12 @@ function prepareCall(options, documents) {
       throw invalid(`give ${keyByField[first]} or ${keyByField[second]}, not both.`);
     }
   }
+  const parts = encodeParts(given, maxBytes, fields.media);
   const body = encoder.encode(JSON.stringify(fields));
   return { fields, body, parts, host: new HostCalls(hostOptions, filters) };
 }
 
-function filterStep(filter, index, to, parts, filters) {
+function filterStep(filter, index, to, given, filters) {
   if (typeof filter === "function") {
     filters.set(index, { filter, to });
     return { type: "host", name: filter.name || undefined };
@@ -511,7 +542,7 @@ function filterStep(filter, index, to, parts, filters) {
     return { type: "citeproc" };
   }
   if (isBinary(filter?.wasm)) {
-    parts.set(`filters/${index}`, toBytes(filter.wasm, "wasm"));
+    given.push([`filters/${index}`, filter.wasm, "wasm"]);
     return { type: "wasm", name: filter.name };
   }
   if (typeof filter?.lua === "string") {
@@ -564,17 +595,26 @@ const METHODS = Object.freeze({
 });
 
 export class WeavonCore {
-  call(name, options) {
-    const [operation, decode, documents = ["input"]] = METHODS[name];
-    const call = prepareCall(options, documents);
+  /** The largest size of the documents and the files of one call. */
+  get maxBytes() {
+    return MAX_REQUEST_BYTES;
+  }
+
+  prepare(options, documents = ["input"]) {
+    const call = prepareCall(options, documents, this.maxBytes);
     call.host.throwIfStopped();
+    return call;
+  }
+
+  call(name, options) {
+    const [operation, decode, documents] = METHODS[name];
+    const call = this.prepare(options, documents);
     return decode(call.host.unwrap(this.send(operation, call)), options);
   }
 
   async callAsync(name, options) {
-    const [operation, decode, documents = ["input"]] = METHODS[name];
-    const call = prepareCall(options, documents);
-    call.host.throwIfStopped();
+    const [operation, decode, documents] = METHODS[name];
+    const call = this.prepare(options, documents);
     return decode(call.host.unwrap(await this.sendAsync(operation, call)), options);
   }
 

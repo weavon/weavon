@@ -1,9 +1,9 @@
 // Weavon for Node.js and browsers. It converts documents in the process, with
 // no subprocess and no npm dependency (ADR 29).
 
-import { MAX_INPUT_BYTES, MAX_REQUEST_BYTES, ResultCode, WeavonError } from "./core.mjs";
+import { CancelToken, MAX_INPUT_BYTES, MAX_REQUEST_BYTES, ResultCode, WeavonError } from "./core.mjs";
 import { walk } from "./ast.mjs";
-import { CancelToken, addon, getDefaultCore, loadModule, readWasm } from "./src/backend.mjs";
+import { addon, getDefaultCore, loadModule, readWasm } from "./src/backend.mjs";
 import { Document } from "./src/document.mjs";
 import { textOrBuffer, toBuffer } from "./src/output.mjs";
 

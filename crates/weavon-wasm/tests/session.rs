@@ -12,10 +12,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use weavon_core::{CancelToken, CompatMode, ProgressEvent};
+use weavon_ast::json::to_json;
+use weavon_core::{CompatMode, ProgressEvent};
 use weavon_wasm::api::{
-    CODE_CANCELLED, CODE_CONVERT, CODE_INVALID_ARG, CODE_PANIC, CODE_TIMEOUT, Operation,
-    WasmOutput, run,
+    CODE_CANCELLED, CODE_CONVERT, CODE_INVALID_ARG, CODE_PANIC, CODE_TIMEOUT, MAX_REQUEST_BYTES,
+    Operation, WasmOutput, copy_request, read_document, run,
 };
 use weavon_wasm::session::{FetchedBody, Session};
 use weavon_wasm_filter::PluginLimits;
@@ -134,12 +135,57 @@ fn a_lua_filter_needs_the_lua_feature() {
 }
 
 #[test]
+fn a_document_for_the_host_is_the_document_that_json_output_has() {
+    let request =
+        json!({ "input": "!include a.md", "to": "json", "enable_include": true }).to_string();
+    let session = || {
+        let mut session = Session::library(100);
+        session.hooks.read_file = Some(Box::new(|_, _| Ok(b"*a*".to_vec())));
+        session
+    };
+    let document = read_document(request.as_bytes(), session()).unwrap();
+    let output = run(Operation::Convert, request.as_bytes(), session());
+    assert_eq!(format!("{}\n", to_json(&document)), text(&output));
+    let failed = read_document(request.as_bytes(), Session::library(100)).unwrap_err();
+    assert_eq!(failed.code, CODE_CONVERT);
+}
+
+#[test]
+fn a_request_above_the_limits_makes_no_copy() {
+    let mut session = Session::library(100);
+    session.limits.limits.max_input_size = 10;
+    let mut copy = |operation, request: &[u8], parts: &[(&str, &[u8])]| {
+        let parts: Vec<_> = parts.iter().map(|&(n, b)| (n.to_owned(), b)).collect();
+        session.parts.clear();
+        let copied = copy_request(operation, request, &parts, &mut session);
+        assert_eq!(
+            session.parts.len(),
+            copied.as_ref().map_or(0, |_| parts.len())
+        );
+        copied.map_err(|output| (output.code, output.message()))
+    };
+    let five = [0; 5].as_slice();
+    let six = [0; 6].as_slice();
+    let ten = [0; 10].as_slice();
+    let convert = Operation::Convert;
+    let two = [("input", five), ("files/a", five)];
+    assert_eq!(copy(convert, b"{}", &two), Ok(b"{}".to_vec()));
+    let (code, message) = copy(convert, b"{}", &[("input", five), ("files/a", six)]).unwrap_err();
+    assert_eq!(code, CODE_INVALID_ARG);
+    assert!(message.contains("the other files"), "{message}");
+    assert!(copy(convert, b"{}", &[("files/a", [0; 11].as_slice())]).is_err());
+    let documents = [("old", ten), ("new", ten), ("files/a", five)];
+    assert!(copy(Operation::Diff, b"{}", &documents[..2]).is_ok());
+    assert!(copy(Operation::Diff, b"{}", &documents).is_err());
+    assert!(copy(convert, &vec![b' '; MAX_REQUEST_BYTES + 1], &[]).is_err());
+    assert!(copy(Operation::SniffFormat, &[0; 11], &[]).is_err());
+}
+
+#[test]
 fn a_cancel_and_a_deadline_have_their_own_codes() {
     let request = json!({ "input": "a", "to": "html" });
-    let mut session = Session::library(100);
-    let token = CancelToken::new();
-    token.cancel();
-    session.cancel_token = Some(token);
+    let session = Session::library(100);
+    session.cancel_token().cancel();
     assert_eq!(convert(&request, session).code, CODE_CANCELLED);
     let mut session = Session::library(100);
     session.deadline = Some(Instant::now());

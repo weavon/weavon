@@ -2,27 +2,19 @@
 //! for the Node.js N-API native addon.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 use napi::{Error as NapiError, Status};
 
-use weavon::crossref::{CrossrefOptions, chapters_from_meta, resolve_crossrefs};
 use weavon::formats;
 use weavon::lint::{LintOptions, lint_document};
-use weavon::rag::{
-    ChunkOptions, DocChunk, chunk_document, clean_ast_for_llm, resolve_relative_urls,
-};
+use weavon::rag::{ChunkOptions, DocChunk, chunk_document, clean_ast_for_llm};
 use weavon_ast::{Pandoc, drop_deep};
 use weavon_core::{
-    CancelToken, CompatMode, Context, Diagnostic, DiagnosticFormat, Error, Extension,
-    HtmlMathMethod, Limits, MediaItem, Output, ProgressEvent, ProgressSink, Reader, ReaderOptions,
-    Source, SourceMap, Sources, Stage, WriterOptions, is_safe_media_segment, render_human,
-    render_sarif, sniff_format,
+    CompatMode, Context, Diagnostic, DiagnosticFormat, Error, HtmlMathMethod, Limits, MediaItem,
+    Output, SourceMap, WriterOptions, is_safe_media_segment, render_human, render_sarif,
 };
 use weavon_pdf::{EmbeddedPdfOptions, PdfPreset, PdfStandard, write_embedded_pdf};
-use weavon_wasm::api::{
-    CODE_CANCELLED, CODE_INVALID_ARG, CODE_UTF8, WasmOutput, set_default_template,
-};
+use weavon_wasm::api::{CODE_INVALID_ARG, CODE_UTF8, WasmOutput, set_default_template};
 use weavon_wasm::session::Session;
 
 /// Maximum nesting depth safe on default host and libuv worker thread stacks
@@ -35,7 +27,6 @@ pub enum EngineError {
     InvalidArg(String),
     Utf8(String),
     Convert(String),
-    Cancelled(String),
 }
 
 impl From<WasmOutput> for EngineError {
@@ -44,7 +35,6 @@ impl From<WasmOutput> for EngineError {
         match output.code {
             CODE_INVALID_ARG => EngineError::InvalidArg(message),
             CODE_UTF8 => EngineError::Utf8(message),
-            CODE_CANCELLED => EngineError::Cancelled(message),
             _ => EngineError::Convert(message),
         }
     }
@@ -62,7 +52,6 @@ impl From<EngineError> for NapiError {
             EngineError::InvalidArg(m) => NapiError::new(Status::InvalidArg, m),
             EngineError::Utf8(m) => NapiError::new(Status::StringExpected, m),
             EngineError::Convert(m) => NapiError::new(Status::GenericFailure, m),
-            EngineError::Cancelled(m) => NapiError::new(Status::Cancelled, m),
         }
     }
 }
@@ -93,34 +82,29 @@ pub fn parse_math(value: Option<&str>, mode: CompatMode) -> Result<HtmlMathMetho
     }
 }
 
-/// Builds a restricted sandboxed context with optional cancel token, progress sink,
-/// source date epoch, and in-memory media entries.
+/// Builds a restricted sandboxed context with an optional source date epoch and
+/// in-memory media entries.
 pub fn build_context(
     mode: CompatMode,
-    cancel_token: Option<CancelToken>,
-    progress: Option<Arc<dyn ProgressSink>>,
     source_date_epoch: Option<i64>,
-    media: Option<&BTreeMap<String, Vec<u8>>>,
+    media: BTreeMap<String, Vec<u8>>,
 ) -> Result<Context, EngineError> {
-    let mut session = Session::library(MAX_NESTING_DEPTH);
-    session.cancel_token = cancel_token;
-    session.progress = progress;
-    let mut ctx = session.context(mode, source_date_epoch, BTreeMap::new());
-    if let Some(files) = media {
-        for (path, contents) in files {
-            if path.is_empty() || !path.split('/').all(is_safe_media_segment) {
-                return Err(EngineError::InvalidArg(format!(
-                    "the media path \"{path}\" is not a safe relative path."
-                )));
-            }
-            ctx.media.insert(
-                path.as_str(),
-                MediaItem {
-                    mime_type: media_type(path).into(),
-                    contents: contents.clone(),
-                },
-            );
+    let mut ctx =
+        Session::library(MAX_NESTING_DEPTH).context(mode, source_date_epoch, BTreeMap::new());
+    for (path, contents) in media {
+        if path.is_empty() || !path.split('/').all(is_safe_media_segment) {
+            return Err(EngineError::InvalidArg(format!(
+                "the media path \"{path}\" is not a safe relative path."
+            )));
         }
+        let mime_type = media_type(&path).into();
+        ctx.media.insert(
+            path,
+            MediaItem {
+                mime_type,
+                contents,
+            },
+        );
     }
     Ok(ctx)
 }
@@ -138,16 +122,6 @@ fn media_type(path: &str) -> &'static str {
     }
 }
 
-fn check_input_size(name: &str, input: &[u8]) -> Result<(), EngineError> {
-    let limit = Limits::restricted().max_input_size;
-    if input.len() as u64 > limit {
-        return Err(EngineError::InvalidArg(format!(
-            "{name} is larger than the limit of {limit} bytes."
-        )));
-    }
-    Ok(())
-}
-
 fn check_output_size(bytes: &[u8]) -> Result<(), EngineError> {
     let limit = Limits::restricted().max_output_size;
     if bytes.len() as u64 > limit {
@@ -156,109 +130,6 @@ fn check_output_size(bytes: &[u8]) -> Result<(), EngineError> {
         )));
     }
     Ok(())
-}
-
-fn decode_utf8(bytes: &[u8], name: &str) -> Result<String, EngineError> {
-    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
-    match std::str::from_utf8(bytes) {
-        Ok(text) => Ok(text.to_owned()),
-        Err(error) => {
-            let offset = error.valid_up_to();
-            Err(EngineError::from(Error::Utf8Decoding {
-                source: name.into(),
-                offset: offset as u64,
-                byte: bytes.get(offset).copied().unwrap_or_default(),
-            }))
-        }
-    }
-}
-
-/// Options for parsing input directly into a Rust `Pandoc` AST.
-pub struct ParseOpts {
-    pub from: Option<String>,
-    pub compat: CompatMode,
-    pub standalone: bool,
-    pub main_content: bool,
-    pub clean: bool,
-    pub base_url: Option<String>,
-}
-
-/// Parses input bytes directly into a Rust `Pandoc` AST without any JSON round-trip.
-pub fn parse_document(
-    input: &[u8],
-    opts: &ParseOpts,
-    context: &mut Context,
-) -> Result<Pandoc, EngineError> {
-    check_input_size("input", input)?;
-    let mode = opts.compat;
-    if !mode.is_native() && (opts.main_content || opts.clean || opts.base_url.is_some()) {
-        return Err(EngineError::InvalidArg(
-            "main_content, clean and base_url need native mode. Remove compat or set it to \"native\"."
-                .to_owned(),
-        ));
-    }
-    context.set_compat_mode(mode);
-    context.report_progress(&ProgressEvent::new(Stage::Read));
-    context.check_deadline()?;
-
-    let from_text = match &opts.from {
-        Some(from) if !from.is_empty() => from.clone(),
-        _ if mode.is_native() => sniff_format(input).format.to_owned(),
-        _ => "markdown".to_owned(),
-    };
-    let from_spec = formats::format_spec_with_mode(&from_text, mode);
-    let from = from_spec.name.to_string();
-    let reader = formats::reader_with_mode(&from, mode)
-        .ok_or_else(|| Error::UnknownReader(from.as_str().into()))?;
-
-    let mut reader_options = ReaderOptions::default();
-    reader_options.extensions = from_spec.extensions_with_mode(mode)?;
-    reader_options.standalone = opts.standalone;
-    reader_options.native_features = mode.is_native();
-    reader_options.preserve_yaml_types &= mode.is_native();
-
-    let mut doc = match reader {
-        Reader::Binary(reader) => reader.read(input, &reader_options, context)?,
-        Reader::Text(reader) => {
-            let text = decode_utf8(input, "input")?;
-            let sources = Sources(vec![Source {
-                name: "input".into(),
-                text: text.into(),
-            }]);
-            if mode.is_native() && context.source_map().is_empty() {
-                *context.source_map_mut() = SourceMap::from_sources(&sources);
-            }
-            if mode.is_native() && opts.main_content && from == "html" {
-                formats::read_html_main_content(&sources, &reader_options, context)?
-            } else {
-                reader.read(&sources, &reader_options, context)?
-            }
-        }
-    };
-
-    let run_native = |doc: &mut Pandoc, context: &mut Context| -> Result<(), EngineError> {
-        if mode.is_native() {
-            if reader_options.extensions.contains(Extension::XCrossref) {
-                context.check_deadline()?;
-                let crossref = CrossrefOptions {
-                    chapters: chapters_from_meta(&doc.meta),
-                    number_sections: false,
-                };
-                resolve_crossrefs(doc, &crossref, context)?;
-            }
-            if opts.clean {
-                clean_ast_for_llm(doc, opts.base_url.as_deref());
-            } else if let Some(base) = &opts.base_url {
-                resolve_relative_urls(doc, base);
-            }
-        }
-        Ok(())
-    };
-    if let Err(err) = run_native(&mut doc, context) {
-        drop_deep(doc);
-        return Err(err);
-    }
-    Ok(doc)
 }
 
 /// Renders an in-memory `Pandoc` AST directly to `to` format.
@@ -271,8 +142,6 @@ pub fn render_document(
     context: &mut Context,
 ) -> Result<Output, EngineError> {
     context.set_compat_mode(compat);
-    context.report_progress(&ProgressEvent::new(Stage::Write));
-    context.check_deadline()?;
 
     let to_spec = formats::format_spec_with_mode(to, compat);
     if to_spec.name == "pdf" {
@@ -322,8 +191,6 @@ pub fn render_pdf(
     context: &mut Context,
 ) -> Result<Vec<u8>, EngineError> {
     context.set_compat_mode(CompatMode::Native);
-    context.report_progress(&ProgressEvent::new(Stage::Layout));
-    context.check_deadline()?;
 
     let parsed_preset = match preset {
         Some(text) => Some(PdfPreset::parse(text).ok_or_else(|| {
@@ -357,8 +224,6 @@ pub fn render_pdf(
         css,
         ..EmbeddedPdfOptions::default()
     };
-    context.report_progress(&ProgressEvent::new(Stage::Write));
-    context.check_deadline()?;
     let bytes = write_embedded_pdf(doc, &options, context)?;
     check_output_size(&bytes)?;
     Ok(bytes)
@@ -373,7 +238,6 @@ pub fn chunk_doc(
     context: &mut Context,
 ) -> Result<Vec<DocChunk>, EngineError> {
     context.set_compat_mode(CompatMode::Native);
-    context.check_deadline()?;
     let max_tokens = max_tokens.max(1);
     let overlap_tokens = overlap_tokens.min(max_tokens - 1);
     let options = ChunkOptions {
@@ -412,7 +276,6 @@ pub fn lint_doc(
         ))
     })?;
     context.set_compat_mode(CompatMode::Native);
-    context.check_deadline()?;
     let findings = lint_document(doc, raw_source, &LintOptions::default(), context);
     let sources = context.source_map().clone();
     match diag_format {

@@ -126,7 +126,7 @@ pub(super) fn diff(request: DiffRequest, session: &mut Session) -> Result<Vec<u8
         Some(name) if name == FormatId::Pdf => {
             let mut options = WriterOptions::default();
             options.native_features = true;
-            write_pdf(&document, &options, &mut context).map(Output::Binary)
+            write_pdf(&document, &options, session, &mut context).map(Output::Binary)
         }
         Some(name) => {
             formats::write_native(&document, name, extra, &mut context).map_err(Failure::from)

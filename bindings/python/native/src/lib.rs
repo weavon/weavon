@@ -10,7 +10,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyList};
 
 use weavon_ast::{Pandoc, drop_deep, json};
-use weavon_core::{CompatMode, Context, Output};
+use weavon_core::{CompatMode, Context, Limits, Output};
 use weavon_wasm::api::{CODE_CONVERT, WasmOutput, catch_panic};
 use weavon_wasm::session::Session;
 
@@ -18,8 +18,8 @@ use crate::ast_bridge::{
     chunks_to_py, diagnostics_to_py, json_value_to_py, meta_to_py, walk_document_py,
 };
 use crate::engine::{
-    EngineError, LintOutput, ParseOpts, chunk_doc, lint_doc, parse_compat, parse_document,
-    parse_math, render_document, render_pdf, to_py_err,
+    EngineError, LintOutput, MAX_NESTING_DEPTH, ParseOpts, chunk_doc, lint_doc, parse_compat,
+    parse_document, parse_math, render_document, render_pdf, to_py_err,
 };
 use crate::host::HostCalls;
 
@@ -154,7 +154,8 @@ impl Document {
     ) -> PyResult<Self> {
         let mode = parse_compat(compat).map_err(|error| to_py_err(py, &error))?;
         let input = data.to_vec();
-        let doc = host::run(py, call, move |mut session| {
+        let session = Session::library(MAX_NESTING_DEPTH);
+        let doc = host::run(py, call, session, move |mut session| {
             let options = ParseOpts {
                 from: from_format,
                 compat: mode,
@@ -191,8 +192,8 @@ impl Document {
     ) -> PyResult<Py<PyAny>> {
         let settings = parse_compat(compat).and_then(|mode| Ok((mode, parse_math(math, mode)?)));
         let (mode, math) = settings.map_err(|error| to_py_err(py, &error))?;
-        let output = self.with_doc(py, call, mode, move |doc, context| {
-            render_document(doc, &to, mode, standalone, math, toc, context)
+        let output = self.with_doc(py, call, mode, move |doc, session, context| {
+            render_document(doc, &to, mode, standalone, math, toc, session, context)
         })?;
         output_to_py(py, output)
     }
@@ -205,9 +206,21 @@ impl Document {
         css: Option<String>,
         call: HostCalls,
     ) -> PyResult<Bound<'py, PyBytes>> {
-        let bytes = self.with_doc(py, call, CompatMode::Native, move |doc, context| {
-            render_pdf(doc, preset.as_deref(), standards.as_deref(), css, context)
-        })?;
+        let bytes = self.with_doc(
+            py,
+            call,
+            CompatMode::Native,
+            move |doc, session, context| {
+                render_pdf(
+                    doc,
+                    preset.as_deref(),
+                    standards.as_deref(),
+                    css,
+                    session,
+                    context,
+                )
+            },
+        )?;
         Ok(PyBytes::new(py, &bytes))
     }
 
@@ -257,14 +270,14 @@ impl Document {
         clean: bool,
         call: HostCalls,
     ) -> PyResult<Bound<'py, PyList>> {
-        let chunks = self.with_doc(py, call, CompatMode::Native, move |doc, context| {
+        let chunks = self.with_doc(py, call, CompatMode::Native, move |doc, _, context| {
             chunk_doc(doc, max_tokens, overlap, clean, context)
         })?;
         chunks_to_py(py, &chunks)
     }
 
     fn lint(&self, py: Python<'_>, format: String, call: HostCalls) -> PyResult<Py<PyAny>> {
-        let output = self.with_doc(py, call, CompatMode::Native, move |doc, context| {
+        let output = self.with_doc(py, call, CompatMode::Native, move |doc, _, context| {
             lint_doc(doc, &format, context)
         })?;
         lint_output_to_py(py, output)
@@ -281,13 +294,14 @@ impl Document {
         py: Python<'_>,
         call: HostCalls,
         mode: CompatMode,
-        work: impl FnOnce(&Pandoc, &mut Context) -> Result<T, EngineError> + Send + 'static,
+        work: impl FnOnce(&Pandoc, &Session, &mut Context) -> Result<T, EngineError> + Send + 'static,
     ) -> PyResult<T> {
         let checkout = self.checkout(py)?;
         let tree = Arc::clone(&checkout.tree);
-        host::run(py, call, move |mut session: Session| {
+        let session = Session::library(MAX_NESTING_DEPTH);
+        host::run(py, call, session, move |mut session| {
             let mut context = session.context(mode, None, BTreeMap::new());
-            work(&tree.0, &mut context)
+            work(&tree.0, &session, &mut context)
         })
     }
 }
@@ -300,6 +314,8 @@ fn version() -> &'static str {
 
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    // A comparison has two documents, and each other request has one.
+    m.add("MAX_BYTES", 2 * Limits::restricted().max_input_size)?;
     m.add_class::<CancelToken>()?;
     m.add_class::<Document>()?;
     m.add_function(wrap_pyfunction!(version, m)?)?;

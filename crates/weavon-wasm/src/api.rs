@@ -12,7 +12,7 @@
 //!   network or read the environment;
 //! - rejects an input and an output that are larger than the limits of the
 //!   session ([`MAX_INPUT_BYTES`] and [`MAX_OUTPUT_BYTES`] in the module);
-//! - frees each document tree with [`drop_deep`](weavon_ast::drop_deep), so a deep tree does not
+//! - frees each document tree with [`drop_deep`], so a deep tree does not
 //!   overflow the small stack of a WebAssembly module.
 
 #![forbid(unsafe_code)]
@@ -24,11 +24,9 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use weavon::document_tools::ExtractError;
-use weavon::formats;
 use weavon_ast::json::JsonWriter;
-use weavon_core::{
-    CompatMode, Context, Error, FormatId, SniffConfidence, WriterOptions, templates::Val,
-};
+use weavon_ast::{Pandoc, drop_deep};
+use weavon_core::{Context, Error, SniffConfidence, WriterOptions};
 
 use crate::base64;
 use crate::session::Session;
@@ -42,13 +40,7 @@ mod pipeline;
 mod template;
 
 use filters::FilterStep;
-use options::{
-    convert_metadata_map, convert_variables_map, parse_request_options, reader_options,
-    writer_options,
-};
-use pipeline::{
-    Transform, add_media, check_pdf_request, input_bytes, run_conversion_pipeline, virtual_files,
-};
+use pipeline::Conversion;
 
 /// The call succeeded.
 pub const CODE_OK: i32 = 0;
@@ -75,7 +67,6 @@ pub const MAX_REQUEST_BYTES: usize = MAX_INPUT_BYTES * 2;
 pub const MAX_OUTPUT_BYTES: usize = 32 << 20;
 /// The maximum nesting depth accepted by WebAssembly calls (matching the C ABI).
 pub const MAX_NESTING_DEPTH: usize = 512;
-const REFERENCE_DOC: &str = "\u{0}reference";
 /// The largest number of media files in one request.
 pub const MAX_MEDIA_FILES: usize = 256;
 /// The largest token count of one chunk that [`chunk`] accepts. A larger
@@ -214,14 +205,19 @@ fn finish(result: Result<Vec<u8>, Failure>, max_bytes: usize) -> WasmOutput {
     }
 }
 
-/// Decodes a JSON request. An unknown field is an error, so a typing error
-/// in a field name does not go unseen.
-fn parse<T: DeserializeOwned>(request: &[u8]) -> Result<T, Failure> {
+fn check_request(request: &[u8]) -> Result<(), Failure> {
     if request.len() > MAX_REQUEST_BYTES {
         return Err(invalid(format!(
             "the request is larger than the limit of {MAX_REQUEST_BYTES} bytes."
         )));
     }
+    Ok(())
+}
+
+/// Decodes a JSON request. An unknown field is an error, so a typing error
+/// in a field name does not go unseen.
+fn parse<T: DeserializeOwned>(request: &[u8]) -> Result<T, Failure> {
+    check_request(request)?;
     let text = std::str::from_utf8(request)
         .map_err(|_| Failure::Utf8("the request is not valid UTF-8.".to_owned()))?;
     serde_json::from_str(text).map_err(|error| {
@@ -237,6 +233,57 @@ fn check_input(name: &str, input: &[u8], max_bytes: usize) -> Result<(), Failure
         return Err(invalid(format!(
             "{name} is larger than the limit of {max_bytes} bytes."
         )));
+    }
+    Ok(())
+}
+
+fn too_large(max_bytes: usize) -> Failure {
+    invalid(format!(
+        "the input and the other files are larger than the limit of {max_bytes} bytes."
+    ))
+}
+
+/// Copies a request from memory that the host owns. It returns the bytes of
+/// `request` and puts the parts into `session`. It checks each size before
+/// the first copy, so a request above the limits needs no memory.
+///
+/// # Errors
+///
+/// Returns [`CODE_INVALID_ARG`] for a request above the limits of `session`.
+pub fn copy_request(
+    operation: Operation,
+    request: &[u8],
+    parts: &[(String, &[u8])],
+    session: &mut Session,
+) -> Result<Vec<u8>, WasmOutput> {
+    check_sizes(operation, request, parts, session.max_input_bytes())?;
+    session.parts = parts
+        .iter()
+        .map(|(name, bytes)| (name.clone(), bytes.to_vec()))
+        .collect();
+    Ok(request.to_vec())
+}
+
+fn check_sizes(
+    operation: Operation,
+    request: &[u8],
+    parts: &[(String, &[u8])],
+    max_bytes: usize,
+) -> Result<(), Failure> {
+    match operation {
+        Operation::SniffFormat => check_input("input", request, max_bytes)?,
+        _ => check_request(request)?,
+    }
+    // A comparison has two documents, and each other operation has one.
+    let documents = if operation == Operation::Diff { 2 } else { 1 };
+    let max_total = max_bytes.saturating_mul(documents);
+    let mut total = 0_usize;
+    for (name, bytes) in parts {
+        check_input(name, bytes, max_bytes)?;
+        total = total.saturating_add(bytes.len());
+    }
+    if total > max_total {
+        return Err(too_large(max_total));
     }
     Ok(())
 }
@@ -690,103 +737,28 @@ fn convert_with_log_request(
 }
 
 fn convert_request(
-    mut request: ConvertRequest,
+    request: ConvertRequest,
     session: &mut Session,
 ) -> Result<(ConvertedOutput, Context), Failure> {
-    let options = parse_request_options(&request)?;
-    let mode = options.mode;
-    let mut metadata_overrides = convert_metadata_map(&request.metadata)?;
-    metadata_overrides.extend(filters::citation_metadata(&request));
-    let variable_overrides = convert_variables_map(&request.variables)?;
+    let mut conversion = Conversion::new(request, session)?;
+    let doc = conversion.read()?;
+    let output = conversion.write(&doc, session);
+    drop_deep(doc);
+    Ok((output?, conversion.context))
+}
 
-    let standalone =
-        request.standalone || request.title_prefix.is_some() || request.template.is_some();
-    let pdf = formats::format_spec_with_mode(&request.to, CompatMode::Native).name == FormatId::Pdf;
-    check_pdf_request(pdf, mode, request.pdf_engine.as_deref())?;
-    let input = input_bytes(
-        request.input.take(),
-        request.input_base64.as_deref(),
-        session,
-    )?;
-    let mut budget = session.max_input_bytes() - input.len();
-    let files = virtual_files(&request, session, &mut budget)?;
-    let has_reference_doc = files.contains_key(REFERENCE_DOC);
-    let steps = filters::prepare(&request, session, &mut budget)?;
-    let filter_hook = session.hooks.filter.take();
-    let mut context = session.context(mode, request.source_date_epoch, files);
-    add_media(&request.media, session, &mut budget, &mut context)?;
-
-    let from_text = match format_name(request.from.as_deref()) {
-        Some(from) => from.to_owned(),
-        None if mode.is_native() => weavon_core::sniff_format(&input).format.to_owned(),
-        None => "markdown".to_owned(),
-    };
-    let from_spec = formats::format_spec_with_mode(&from_text, mode);
-    let to_spec = formats::format_spec_with_mode(&request.to, mode);
-
-    let reader_options = reader_options(&request, &options, &from_spec, standalone)?;
-    let mut writer_options = writer_options(&request, options, &to_spec, pdf)?;
-    for (key, value) in variable_overrides {
-        writer_options.variables.insert(key, value);
-    }
-    if has_reference_doc {
-        writer_options.reference_doc = Some(REFERENCE_DOC.into());
-    }
-    if let Some(title_prefix) = &request.title_prefix {
-        writer_options
-            .variables
-            .insert("title-prefix", Val::text(title_prefix.as_str()));
-    }
-    if !pdf && standalone {
-        let custom = request.template.as_deref().map(|text| template::Custom {
-            name: request.template_name.as_deref(),
-            text,
-        });
-        let writer = to_spec.name.as_str();
-        template::set_standalone(&mut writer_options, writer, custom.as_ref(), &mut context)?;
-    }
-
-    let previous_shadow = context.preserve_office_shadow();
-    if mode.is_native() {
-        context.set_preserve_office_shadow(
-            matches!(
-                FormatId::from_name(from_spec.name.as_str()),
-                Some(FormatId::Docx | FormatId::Pptx)
-            ) && from_spec.name == to_spec.name,
-        );
-    }
-
-    let transform = Transform {
-        metadata: metadata_overrides,
-        steps,
-        filter_hook,
-        enable_include: request.enable_include,
-        shift_heading_level_by: request.shift_heading_level_by.unwrap_or(0),
-        clean: request.clean,
-        base_url: request.base_url.as_deref(),
-    };
-    let result = run_conversion_pipeline(
-        &input,
-        mode,
-        &from_spec,
-        &to_spec,
-        &request.to,
-        pdf,
-        standalone,
-        request.preserve_tabs,
-        request.main_content,
-        transform,
-        reader_options,
-        &writer_options,
-        &mut context,
-    );
-
-    context.office_shadow = None;
-    if mode.is_native() {
-        context.set_preserve_office_shadow(previous_shadow);
-    }
-
-    result.map(|output| (output, context))
+/// Reads a document for a host that keeps the document tree. The request has
+/// the fields of [`convert`], and the tree is the tree that `to` gets.
+///
+/// # Errors
+///
+/// Returns the failed result that [`run`] gives for the same request.
+pub fn read_document(request: &[u8], mut session: Session) -> Result<Pandoc, WasmOutput> {
+    catch_panic(move || {
+        parse(request)
+            .and_then(|request| Conversion::new(request, &mut session)?.read())
+            .map_err(WasmOutput::from)
+    })
 }
 
 /// Sets the default template of the format `writer`, for a host that calls a

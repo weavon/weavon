@@ -1,5 +1,4 @@
 import {
-  CancelToken as WasmCancelToken,
   ResultCode,
   WeavonCore,
   WeavonError,
@@ -53,9 +52,11 @@ function loadAddon(require) {
 
 export const addon = isNode ? loadAddon(nodeModule.createRequire(import.meta.url)) : null;
 
-export const CancelToken = addon?.CancelToken ?? WasmCancelToken;
-
 class WeavonNative extends WeavonCore {
+  get maxBytes() {
+    return addon.maxBytes();
+  }
+
   #request(operation, { body, parts = new Map(), host = null }) {
     return {
       operation,
@@ -67,35 +68,34 @@ class WeavonNative extends WeavonCore {
     };
   }
 
-  #token(host) {
-    return host?.cancelToken instanceof CancelToken ? host.cancelToken : new CancelToken();
+  #answer({ host }) {
+    return (...question) => ({ ...host.call(...question), stop: host.stopCode() !== 0 });
   }
 
   send(operation, call) {
-    const { host } = call;
-    const token = this.#token(host);
-    return addon.request(this.#request(operation, call), token, (hook, argument, payload) => {
-      const reply = host.call(hook, argument, payload);
-      if (host.stopCode() !== 0) {
-        token.cancel();
-      }
-      return reply;
-    });
+    return addon.request(this.#request(operation, call), this.#answer(call));
+  }
+
+  /** Reads a document into the memory of the addon. */
+  readDocument(options) {
+    const call = this.prepare({ ...options, to: "json" });
+    const result = addon.Document.parse(this.#request("convert", call), this.#answer(call));
+    return call.host.unwrap(result instanceof addon.Document ? { code: ResultCode.OK, data: result } : result);
   }
 
   async sendAsync(operation, call) {
     const { host } = call;
-    const token = this.#token(host);
     const { stopped, clear } = host.watch();
+    let cancel = () => {};
     try {
-      const { promise, reply } = addon.requestAsync(
-        this.#request(operation, call),
-        token,
-        (hook, argument, payload) => void host.callAsync(hook, argument, payload).then(reply),
-      );
-      return await Promise.race([promise, stopped]);
+      const started = addon.requestAsync(this.#request(operation, call), (...question) => {
+        const failed = () => started.reply({ status: 1, info: "the callback failed" });
+        host.callAsync(...question).then(started.reply, failed);
+      });
+      cancel = started.cancel;
+      return await Promise.race([started.promise, stopped]);
     } catch (error) {
-      token.cancel();
+      cancel();
       host.unwrap({ code: ResultCode.OK });
       throw error;
     } finally {
