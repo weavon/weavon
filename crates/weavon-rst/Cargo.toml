@@ -16,5 +16,8 @@ weavon-layout = { workspace = true }
 weavon-native = { workspace = true }
 weavon-templates = { workspace = true }
 
+[dev-dependencies]
+serde_json = { workspace = true }
+
 [lints]
 workspace = true

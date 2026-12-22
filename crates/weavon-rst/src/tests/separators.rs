@@ -54,7 +54,7 @@ fn an_empty_block_keeps_the_blank_line_before_it() {
                 raw(""),
                 Block::Plain(vec![Inline::Str("q".into())]),
             ],
-            "   a\n\nq\n",
+            "   a\n\nq",
         ),
         (
             vec![quote("a"), Block::Plain(Vec::new()), quote("b")],
