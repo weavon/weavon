@@ -47,7 +47,7 @@ impl Invoked {
     }
 }
 
-/// A property list of marked content that lost its text.
+/// A property list of marked content that lost its content.
 enum Stripped {
     /// The `BDC` operation with the new property list in the content.
     Inline(Item),
@@ -234,24 +234,33 @@ impl<'p> Redactor<'p> {
                         }
                     }
                 }
-                Mark::Marked(glyphs) => {
-                    let lost = removed[glyphs.clone()].iter().any(|&gone| gone);
-                    match self.marked_content(overlay, &items[index], lost, &resources)? {
-                        Some(Stripped::Inline(item)) => {
-                            replace.insert(index, vec![item]);
-                        }
-                        Some(Stripped::Named(name, kept)) => {
-                            let mut named = overlay
-                                .dict(resources.get(b"Properties"))?
-                                .unwrap_or_default();
-                            named.insert(name, Object::Dict(kept));
-                            resources.insert("Properties", Object::Dict(named));
-                            properties_changed = true;
-                        }
-                        None => {}
-                    }
-                }
                 _ => {}
+            }
+        }
+        let gone: BTreeSet<usize> = drop.iter().chain(replace.keys()).copied().collect();
+        for (&index, mark) in &found.marks {
+            let Mark::Marked {
+                glyphs,
+                items: held,
+            } = mark
+            else {
+                continue;
+            };
+            let lost = removed[glyphs.clone()].contains(&true)
+                || gone.range(held.clone()).next().is_some();
+            match self.marked_content(overlay, &items[index], lost, &resources)? {
+                Some(Stripped::Inline(item)) => {
+                    replace.insert(index, vec![item]);
+                }
+                Some(Stripped::Named(name, kept)) => {
+                    let mut named = overlay
+                        .dict(resources.get(b"Properties"))?
+                        .unwrap_or_default();
+                    named.insert(name, Object::Dict(kept));
+                    resources.insert("Properties", Object::Dict(named));
+                    properties_changed = true;
+                }
+                None => {}
             }
         }
         let mut start = 0;

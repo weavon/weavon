@@ -18,7 +18,7 @@ use crate::pages::Page;
 use crate::redact::pattern::{self, Pattern};
 use crate::redact::walk::{Fonts, Glyph, Mark, reading_order, walk};
 use crate::redact::{
-    GlyphData, RedactTarget, cmap_text, glyph_data, image_text, inline_image, readable,
+    GlyphData, RedactTarget, cmap_text, font_file, glyph_data, image_text, inline_image, readable,
 };
 use crate::repair;
 use crate::stream::Codec;
@@ -110,7 +110,7 @@ const MAX_OFFSETS: usize = 32;
 /// In an image, the check reads the data that the filters before the image
 /// codec give. In a JPEG image, it reads the application and comment
 /// segments and the data after the image. In a character map, it ignores
-/// the words of the syntax.
+/// the words of the syntax. In a font file, it ignores the table directory.
 ///
 /// For a region target, the check reads the content of the page with its
 /// form XObjects, and finds each glyph, image, shading and annotation that
@@ -350,7 +350,11 @@ impl Check<'_> {
             self.unchecked.insert(r);
             return Ok(());
         };
-        self.data(r, &data, &codec, is_map);
+        let text = match program {
+            true => font_file::searchable(&data),
+            false => &data,
+        };
+        self.data(r, text, &codec, is_map);
         if codec.is_empty()
             && !program
             && !attached

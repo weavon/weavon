@@ -1,4 +1,5 @@
 mod cmap_text;
+mod font_file;
 mod jpeg;
 mod names;
 mod pattern;
@@ -104,7 +105,7 @@ pub struct RedactStats {
     pub streams: u64,
     /// The streams and the inline images that the redaction cannot decode
     /// or parse, and the font programs and the images whose data holds the
-    /// text in a place that the redaction cannot change. A match in them
+    /// text in a place that the redaction cannot change, such as an outline. A match in them
     /// stays, and [`verify_redaction`] reports them.
     pub unchecked: u64,
 }
@@ -116,10 +117,10 @@ const GLYPH_DATA_KEYS: [&[u8]; 4] = [b"FontFile", b"FontFile2", b"FontFile3", b"
 
 #[derive(Default)]
 pub(crate) struct GlyphData {
-    /// The streams that hold glyph data and not text. A redaction cannot
-    /// change them, because a font with no program breaks all the text
-    /// that uses it, so a term in their decoded bytes stays and counts as
-    /// unchecked.
+    /// The streams that hold glyph data. A redaction empties only the
+    /// `name` table of a font file. A term in other data stays and counts
+    /// as unchecked, because new glyph data changes all the text that uses
+    /// the font.
     pub(crate) programs: BTreeSet<ObjRef>,
     /// The CMap streams (ISO 32000-1, 9.7.5.3 and 9.10.3).
     pub(crate) maps: BTreeSet<ObjRef>,
@@ -220,20 +221,22 @@ pub(crate) fn image_text(codec: &Codec, data: &[u8]) -> Option<Vec<Range<usize>>
 /// its operations. A text target also removes the text from each string, such
 /// as the document information, an outline title or an annotation `/Contents`,
 /// from the XMP metadata, from the application and comment segments of a JPEG
-/// image and from the comments of a character map, and it empties each other
-/// stream that holds the text. A name that holds the text gets a new name when
+/// image and from the comments of a character map. It empties the `name` table
+/// of a font file and each other stream that holds the text. A name that holds the text gets a new name when
 /// it names a destination or when its bytes need an escape. A region target
 /// removes each glyph, path, image, shading and annotation that the rectangle
 /// overlaps. A page with a removed area gets a box of [`RedactOptions::fill`],
-/// and the page thumbnail goes.
+/// which is an artifact, and the page thumbnail goes.
 ///
 /// Each page gets the resources that it inherits, and the page tree nodes
 /// lose theirs. The resources of a changed page or form keep only the
 /// XObjects and the shadings that its content draws, so a removed image
 /// and the form that a redacted copy replaces leave the file. The
 /// replacement text, the alternate description and the expansion of
-/// marked content that lost glyphs go, in the content, in its property
+/// marked content that lost content go, in the content, in its property
 /// list and in the structure tree, with the structure elements above it.
+/// A figure or a formula that loses its description gets `Redacted`,
+/// because PDF/UA-1 needs one.
 /// The structure tree loses each reference to a removed annotation. A
 /// stream that the redaction cannot decode or parse stays, and
 /// [`RedactStats::unchecked`] counts it.
@@ -338,6 +341,7 @@ pub fn redact_pdf(
         annotations: &run.removed,
         lost_spans: &run.redactor.lost,
         copies: &run.redactor.copies,
+        patterns: &patterns,
     };
     run.stats.strings += redact_structure(&mut overlay, &removed)?;
     if !patterns.is_empty() {
@@ -491,7 +495,7 @@ impl Run<'_> {
         boxes: &[(Bounds, bool)],
     ) -> Result<()> {
         let mut edit = PageEdit::new(overlay, page)?;
-        let mut drawn = b"q\n".to_vec();
+        let mut drawn = b"/Artifact BMC\nq\n".to_vec();
         drawn.extend(content::op_bytes(b"rg", &fill.map(number)));
         for (area, _) in boxes {
             drawn.extend(content::op_bytes(
@@ -537,7 +541,7 @@ impl Run<'_> {
                 drawn.extend_from_slice(b"ET\n");
             }
         }
-        drawn.extend_from_slice(b"Q\n");
+        drawn.extend_from_slice(b"Q\nEMC\n");
         edit.draw_over(&drawn);
         edit.finish(overlay)
     }
@@ -568,12 +572,14 @@ impl Run<'_> {
                         stream.dict = clean;
                         changed = true;
                     }
-                    if glyph_data.programs.contains(&r) {
-                        self.check_program(overlay, &stream)?;
-                    } else if !self.redactor.redacted.contains(&r)
-                        && let Some(clean) =
-                            self.scrub_stream(overlay, &stream, glyph_data.maps.contains(&r))?
-                    {
+                    let clean = if glyph_data.programs.contains(&r) {
+                        self.scrub_program(overlay, &stream)?
+                    } else if self.redactor.redacted.contains(&r) {
+                        None
+                    } else {
+                        self.scrub_stream(overlay, &stream, glyph_data.maps.contains(&r))?
+                    };
+                    if let Some(clean) = clean {
                         stream = clean;
                         changed = true;
                     }
@@ -677,13 +683,30 @@ impl Run<'_> {
         }
     }
 
-    /// Counts a glyph program that holds a text as unchecked, because a new
-    /// program would change the glyphs of each text that uses the font.
-    fn check_program(&mut self, overlay: &Overlay<'_, '_>, stream: &Stream) -> Result<()> {
-        let held = skip_damage(overlay.decode(stream))?
-            .is_none_or(|data| self.redactor.holds_pattern(&data));
-        self.stats.unchecked += u64::from(held);
-        Ok(())
+    /// Empties the `name` table of a font file that holds a text. A text in
+    /// the glyph data counts as unchecked, because new glyph data changes
+    /// each text that uses the font.
+    fn scrub_program(
+        &mut self,
+        overlay: &Overlay<'_, '_>,
+        stream: &Stream,
+    ) -> Result<Option<Stream>> {
+        let data = skip_damage(overlay.decode(stream))?;
+        let holds = |data: &[u8]| self.redactor.holds_pattern(font_file::searchable(data));
+        if data.as_ref().is_some_and(|data| !holds(data)) {
+            return Ok(None);
+        }
+        let Some(clean) = data
+            .and_then(|data| font_file::without_names(&data))
+            .filter(|clean| !holds(clean))
+        else {
+            self.stats.unchecked += 1;
+            return Ok(None);
+        };
+        self.stats.streams += 1;
+        let mut dict = without_filters(&stream.dict);
+        dict.insert("Filter", Object::Name(Name::from("FlateDecode")));
+        Ok(Some(Stream::owned(dict, flate_encode(&clean)?)))
     }
 
     fn scrub_stream(
@@ -696,10 +719,7 @@ impl Run<'_> {
             self.stats.unchecked += 1;
             return Ok(None);
         };
-        let mut dict = stream.dict.clone();
-        for key in [&b"Filter"[..], b"DecodeParms", b"Length", b"DL"] {
-            dict.remove(key);
-        }
+        let mut dict = without_filters(&stream.dict);
         if !codec.is_empty() {
             return Ok(self.scrub_image(dict, &data, &codec));
         }
@@ -762,4 +782,12 @@ impl Run<'_> {
         }
         Some(Stream::owned(dict, clean))
     }
+}
+
+fn without_filters(dict: &Dict) -> Dict {
+    let mut dict = dict.clone();
+    for key in [&b"Filter"[..], b"DecodeParms", b"Length", b"DL"] {
+        dict.remove(key);
+    }
+    dict
 }

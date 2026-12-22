@@ -42,8 +42,12 @@ pub(crate) enum Mark {
     Shading {
         clip: Bounds,
     },
-    /// A `BDC` operation and the glyphs before its `EMC`.
-    Marked(Range<usize>),
+    /// A `BDC` operation, with the glyphs and the operations before its
+    /// `EMC`.
+    Marked {
+        glyphs: Range<usize>,
+        items: Range<usize>,
+    },
 }
 
 pub(crate) struct Walk {
@@ -379,8 +383,11 @@ impl Walker<'_, '_, '_, '_> {
             })),
             b"EMC" => {
                 if let Some(Some(open)) = self.marked.pop() {
-                    let range = open.first_glyph..self.out.glyphs.len();
-                    self.out.marks.insert(open.item, Mark::Marked(range));
+                    let mark = Mark::Marked {
+                        glyphs: open.first_glyph..self.out.glyphs.len(),
+                        items: open.item + 1..index,
+                    };
+                    self.out.marks.insert(open.item, mark);
                 }
             }
             _ => {}
