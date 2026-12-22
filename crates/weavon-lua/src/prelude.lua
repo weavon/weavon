@@ -14,7 +14,7 @@ local c_wrap, c_slot_wrap, pandoc_error = native.c_wrap, native.c_slot_wrap, nat
 local error, type, rawget, rawset, rawequal, select, tostring, setmetatable, getmetatable =
   error, type, rawget, rawset, rawequal, select, tostring, setmetatable, getmetatable
 local next, pairs, ipairs = next, pairs, ipairs
-local math_type, string_format = math.type, string.format
+local string_format = string.format
 
 -- Returns a C function that runs the Rust operation `op`.
 local function operation(op)
@@ -22,7 +22,6 @@ local function operation(op)
 end
 
 local typename = operation('typename')
-local cache = operation('cache')
 local userdata_name = operation('userdata_name')
 
 local protected_names = {}
@@ -45,191 +44,19 @@ local function described(value)
   return type(value)
 end
 
-local function argerror(position, name, message)
-  error(string_format("bad argument #%d to '%s' (%s)", position, name, message), 0)
-end
-
-local function checktable(value, position, name)
-  if type(value) ~= 'table' then
-    argerror(position, name, 'table expected, got ' .. described(value))
-  end
-end
-
-local function checkcallable(value, position, name)
-  if type(value) == 'function' then return end
-  local mt = getmetatable(value)
-  if type(mt) == 'table' and rawget(mt, '__call') ~= nil then return end
-  argerror(position, name, 'function expected, got ' .. described(value))
-end
-
-local function optinteger(value, default, position, name)
-  if value == nil then return default end
-  if math_type(value) == 'integer' then return value end
-  local number = math.tointeger(value)
-  if number == nil then
-    if type(value) == 'number' then
-      argerror(position, name, 'number has no integer representation')
-    end
-    argerror(position, name, 'number expected, got ' .. described(value))
-  end
-  return number
-end
-
-local function posrelat(pos, len)
-  if pos >= 0 then return pos end
-  if -pos > len then return 0 end
-  return len + pos + 1
-end
-
 --
 -- List
 --
--- `prefix` is the start of each function name in the message of a bad
--- argument: Lua finds the functions of `pandoc.List` in the table of
--- loaded modules and shows the full name.
-local function new_list_metatable(name, prefix)
-  local P = prefix or ''
-  local List = { __name = name }
+local function new_list_metatable(name, is_list)
+  local List = native.set_list_functions({ __name = name }, is_list)
   List.__index = List
-
-  function List.new(mt, items, state, control)
-    if items == nil then
-      items = {}
-    elseif type(items) == 'function' then
-      local result, i = {}, 0
-      repeat
-        control = items(state, control)
-        i = i + 1
-        rawset(result, i, control)
-      until control == nil
-      items = result
-    else
-      checktable(items, 2, P .. 'new')
-    end
-    return setmetatable(items, mt)
-  end
-
-  function List.at(list, index, default)
-    index = optinteger(index, nil, 2, P .. 'at')
-    if index == nil then argerror(2, P .. 'at', 'number expected, got no value') end
-    local len = #list
-    if index < -len or index > len then return default end
-    if index < 0 then index = len + index + 1 end
-    local value = rawget(list, index)
-    if value == nil then return default end
-    return value
-  end
-
-  function List.clone(list)
-    checktable(list, 1, P .. 'clone')
-    local result = setmetatable({}, getmetatable(list))
-    for i = 1, #list do result[i] = list[i] end
-    return result
-  end
-
-  function List.__concat(first, second)
-    checktable(first, 1, P .. '__concat')
-    checktable(second, 2, P .. '__concat')
-    local len = #first
-    local result = setmetatable({}, getmetatable(first))
-    for i = 1, len do result[i] = first[i] end
-    for i = 1, #second do result[len + i] = second[i] end
-    return result
-  end
-
-  function List.__eq(first, second)
-    local mt1, mt2 = getmetatable(first), getmetatable(second)
-    if not (mt1 and mt2 and rawequal(mt1, mt2)) then return false end
-    local len = #first
-    if len ~= #second then return false end
-    for i = 1, len do
-      if first[i] ~= second[i] then return false end
-    end
-    return true
-  end
-
-  function List.extend(list, other)
-    checktable(list, 1, P .. 'extend')
-    checktable(other, 2, P .. 'extend')
-    local len = #list
-    for i = 1, #other do list[len + i] = other[i] end
-    return list
-  end
-
-  function List.filter(list, predicate)
-    checktable(list, 1, P .. 'filter')
-    checkcallable(predicate, 2, P .. 'filter')
-    local result = setmetatable({}, getmetatable(list) or native.metatables.List)
-    local count = 0
-    for i = 1, #list do
-      if predicate(list[i], i) then
-        count = count + 1
-        result[count] = list[i]
-      end
-    end
-    return result
-  end
-
-  function List.find(list, needle, init)
-    checktable(list, 1, P .. 'find')
-    local len = #list
-    for i = posrelat(optinteger(init, 1, 3, P .. 'find'), len), len do
-      local item = list[i]
-      if needle == item then return item, i end
-    end
-    return nil
-  end
-
-  function List.find_if(list, predicate, init)
-    checktable(list, 1, P .. 'find_if')
-    checkcallable(predicate, 2, P .. 'find_if')
-    local len = #list
-    for i = posrelat(optinteger(init, 1, 3, P .. 'find_if'), len), len do
-      if predicate(list[i], i) then return list[i], i end
-    end
-    return nil
-  end
-
-  function List.includes(list, needle, init)
-    return (List.find(list, needle, init)) and true or false
-  end
-
-  function List.iter(list, step, start)
-    checktable(list, 1, P .. 'iter')
-    step = optinteger(step, 1, 2, P .. 'iter')
-    local len = #list
-    local i = optinteger(start, (step > 0 or len <= 0) and 1 or len, 3, P .. 'iter')
-    if step == 0 then error('List.iter: step size must not be 0', 0) end
-    return function()
-      local item = list[i]
-      i = i + step
-      return item
-    end
-  end
-
-  function List.map(list, fn)
-    checktable(list, 1, P .. 'map')
-    checkcallable(fn, 2, P .. 'map')
-    local result = setmetatable({}, native.metatables.List)
-    for i = 1, #list do result[i] = fn(list[i], i) end
-    return result
-  end
-
-  function List.__tostring(list)
-    local parts = {}
-    for i = 1, #list do parts[i] = tostring(list[i]) end
-    local mt = getmetatable(list)
-    local prefix = (mt and rawget(mt, '__name') ~= nil) and (tostring(rawget(mt, '__name')) .. ' ') or ''
-    return prefix .. '{' .. table.concat(parts, ', ') .. '}'
-  end
-
   List.insert = table.insert
   List.remove = table.remove
   List.sort = table.sort
   return List
 end
 
-local List = new_list_metatable('List', 'pandoc.List.')
+local List = new_list_metatable('List', true)
 setmetatable(List, { __call = List.new })
 
 local function new_element_list_metatable(name)
@@ -263,7 +90,6 @@ end
 protected_names.AttributeList = true
 protected_names.Version = true
 
-local get = operation('get')
 local attributes = operation('attributes')
 local version = operation('version')
 
@@ -274,66 +100,12 @@ local function version_must_be_at_least(self, minimum, message)
   end
 end
 
-local metamethods = {}
-
-function metamethods.__index(self, key)
-  local type_name = typename(self)
-  if type_name == 'AttributeList' then return attributes('index', self, key) end
-  if type_name == 'Version' then
-    if key == 'must_be_at_least' then return version_must_be_at_least end
-    return version('index', self, key)
-  end
-  local cached = cache(self)
-  local value = rawget(cached, key)
-  if value ~= nil then return value end
-  local spec = TYPES[type_name]
-  if spec.getters[key] then
-    value = get(self, key)
-    if value ~= nil then rawset(cached, key, value) end
-    return value
-  end
-  local alias = spec.aliases[key]
-  if alias then
-    local object = self
-    for i = 1, #alias do
-      object = object[alias[i]]
-      if object == nil then break end
-    end
-    return object
-  end
-  return spec.methods[key]
-end
-
-function metamethods.__newindex(self, key, value)
-  local type_name = typename(self)
-  if type_name == 'AttributeList' then return attributes('newindex', self, key, value) end
-  if type_name == 'Version' then
-    if type(key) == 'number' then return version('set', self, key, value) end
-    error('Cannot set unknown property.', 0)
-  end
-  local spec = TYPES[type_name]
-  local alias = spec.aliases[key]
-  if alias then
-    local object = self
-    for i = 1, #alias - 1 do object = object[alias[i]] end
-    if object == nil then error('attempt to index a nil value', 0) end
-    object[alias[#alias]] = value
-    return
-  end
-  if spec.setters[key] then
-    rawset(cache(self), key, value)
-    return
-  end
-  if spec.readonly[key] then
-    error("'" .. key .. "' is a read-only property.", 0)
-  end
-  error('Cannot set unknown property.', 0)
-end
-
 local concat = operation('concat')
 
-metamethods.__eq = operation('eq')
-metamethods.__tostring = operation('tostring')
+local metamethods = {
+  __eq = operation('eq'),
+  __tostring = operation('tostring'),
+}
 
 function metamethods.__concat(first, second)
   if typename(first) ~= 'Pandoc' and typename(second) ~= 'Pandoc' then
@@ -416,7 +188,24 @@ function metamethods.__le(first, second)
   return compare(first, second, function(order) return order <= 0 end)
 end
 
-native.metamethods = metamethods
+local get = c_wrap(native.get)
+local function object_type(name, index, newindex)
+  local mt = { __index = index, __newindex = newindex }
+  for key, value in pairs(metamethods) do mt[key] = value end
+  native.typed[name] = mt
+end
+for name, spec in pairs(TYPES) do
+  object_type(name, native.make_object_access(
+    spec.getters, spec.setters, spec.aliases, spec.methods, get, spec.readonly))
+end
+object_type('AttributeList', c_wrap(call, 'attributes', 'index'), c_wrap(call, 'attributes', 'newindex'))
+object_type('Version', function(self, key)
+  if key == 'must_be_at_least' then return version_must_be_at_least end
+  return version('index', self, key)
+end, function(self, key, value)
+  if type(key) == 'number' then return version('set', self, key, value) end
+  error('Cannot set unknown property.', 0)
+end)
 
 --
 -- The module `pandoc`

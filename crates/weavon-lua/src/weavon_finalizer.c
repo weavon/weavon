@@ -35,7 +35,7 @@ static int weavon_refuses_finalizer (lua_State *L, GCObject *o, Table *mt) {
 }
 
 
-static int weavon_finalizer_message (lua_State *L, int mt) {
+int weavon_finalizer_message (lua_State *L, int mt) {
   int refused;
   if (lua_rawgetp(L, LUA_REGISTRYINDEX, &weavon_finalizer_key) != LUA_TTABLE) {
     lua_pop(L, 1);

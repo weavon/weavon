@@ -71,7 +71,7 @@ impl Cx<'_> {
         let read = || match value {
             Value::String(text) => Ok(Attr::new(self.lua_text(text)?, Vec::new(), Vec::new())),
             Value::UserData(_) => match self.object("Attr", value)? {
-                Node::Attr(attr) => Ok(attr.get().clone()),
+                Node::Attr(attr) => Ok(attr.into_attr()),
                 _ => Err(mismatch("Attr", value)),
             },
             Value::Table(table) => self.attr_table(value, table),
@@ -94,7 +94,7 @@ impl Cx<'_> {
             Value::Table(table) => self.attr_table(id, table).map_err(PeekError::thrown),
             Value::UserData(_) => {
                 let attr = match self.object("Attr", id) {
-                    Ok(Node::Attr(attr)) => Ok(attr.get().clone()),
+                    Ok(Node::Attr(attr)) => Ok(attr.into_attr()),
                     Ok(_) => Err(mismatch("Attr", id)),
                     Err(error) => Err(error),
                 };

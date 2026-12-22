@@ -333,7 +333,7 @@ const INSTRUMENTED_FILES: &[(&str, &[(&str, &str)])] = &[
         &[
             (
                 "#include \"lualib.h\"\n",
-                "#include \"lualib.h\"\n#include \"weavon_poll.h\"\n\nstatic int weavon_finalizer_message (lua_State *L, int mt);\n",
+                "#include \"lualib.h\"\n#include \"weavon_poll.h\"\n\nint weavon_finalizer_message (lua_State *L, int mt);\n",
             ),
             (
                 "    return luaL_error(L, \"cannot change a protected metatable\");\n  lua_settop(L, 2);\n",

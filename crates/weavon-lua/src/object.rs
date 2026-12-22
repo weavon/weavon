@@ -9,10 +9,12 @@
 //! copies the base and applies each cached property with the setter of that
 //! property; a bad value gives its error at that time.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
+use std::rc::Rc;
 use weavon_ast::slicing::CellExt as _;
 
+use crate::bridge::ChangedObjects;
 use crate::peek::{Cx, LuaText, Peek, PeekError, depth_message, mismatch};
 use crate::properties::set_property;
 use crate::tree::{
@@ -227,48 +229,35 @@ fn create_object<K: Kind>(lua: &Lua, node: Node) -> mlua::Result<Value> {
 }
 
 kinds! {
-    InlineKind: "Inline" [],
-    BlockKind: "Block" [],
-    PandocKind: "Pandoc" ["__concat"],
-    AttrKind: "Attr" [],
-    AttributeListKind: "AttributeList" ["__len"],
-    CitationKind: "Citation" [],
-    ListAttributesKind: "ListAttributes" [],
-    CellKind: "Cell" [],
-    RowKind: "Row" [],
-    TableHeadKind: "TableHead" [],
-    TableFootKind: "TableFoot" [],
-    TableBodyKind: "TableBody" [],
-    CaptionKind: "Caption" [],
-    VersionKind: "Version" ["__len", "__lt", "__le"],
+    InlineKind: "Inline" ["__eq"],
+    BlockKind: "Block" ["__eq"],
+    PandocKind: "Pandoc" ["__eq", "__concat"],
+    AttrKind: "Attr" ["__eq"],
+    AttributeListKind: "AttributeList" ["__eq", "__len"],
+    CitationKind: "Citation" ["__eq"],
+    ListAttributesKind: "ListAttributes" ["__eq"],
+    CellKind: "Cell" ["__eq"],
+    RowKind: "Row" ["__eq"],
+    TableHeadKind: "TableHead" ["__eq"],
+    TableFootKind: "TableFoot" ["__eq"],
+    TableBodyKind: "TableBody" ["__eq"],
+    CaptionKind: "Caption" ["__eq"],
+    VersionKind: "Version" ["__eq", "__len", "__lt", "__le"],
 }
 
-/// The name of the registry value that holds the metamethods of [`Object`].
-/// The prelude sets it before the first object exists.
-pub(crate) const METAMETHODS: &str = "weavon.metamethods";
-
-/// The metamethods that the prelude defines for each object type.
+/// The metamethods that the prelude defines for each type.
 ///
-/// They are Lua functions, not Rust functions: `mlua` raises an error of a
-/// Rust function as a userdata value, and a script must get a string.
-const COMMON_METAMETHODS: [&str; 5] = ["__index", "__newindex", "__eq", "__tostring", "__pairs"];
-const TYPED_METAMETHODS: [&str; 4] = ["__index", "__newindex", "__tostring", "__pairs"];
+/// They are Lua functions or C functions, not Rust functions, because `mlua`
+/// raises an error of a Rust function as a userdata value, and a script must
+/// get a string.
+const METAMETHODS: [&str; 4] = ["__index", "__newindex", "__tostring", "__pairs"];
 
 #[inline(never)]
-fn meta_field_value(
-    lua: &Lua,
-    table_key: Option<&str>,
-    type_name: &str,
-    method: Option<&str>,
-) -> mlua::Result<Value> {
+fn meta_field_value(lua: &Lua, type_name: &str, method: Option<&str>) -> mlua::Result<Value> {
     match method {
         Some(name) => {
-            let metamethods: Table = match table_key {
-                Some(key) => lua.named_registry_value(key)?,
-                None => {
-                    lua.named_registry_value(&weavon_ast::join_text!("weavon.typed.", type_name))?
-                }
-            };
+            let metamethods: Table =
+                lua.named_registry_value(&weavon_ast::join_text!("weavon.typed.", type_name))?;
             crate::push::get_value(&metamethods, name)
         }
         None => lua.create_string(type_name).map(Value::String),
@@ -276,45 +265,27 @@ fn meta_field_value(
 }
 
 fn make_meta_getter(
-    table_key: Option<&'static str>,
     type_name: &'static str,
     method: Option<&'static str>,
 ) -> impl Fn(&Lua) -> mlua::Result<Value> + 'static {
-    move |lua| meta_field_value(lua, table_key, type_name, method)
+    move |lua| meta_field_value(lua, type_name, method)
 }
 
-fn register_meta_fields<T: UserData, F: UserDataFields<T>>(
-    fields: &mut F,
-    table_key: Option<&'static str>,
-    type_name: &'static str,
-    common: &'static [&'static str],
-    extra: &'static [&'static str],
-) {
-    for &name in common.iter().chain(extra.iter()) {
-        fields.add_meta_field_with(name, make_meta_getter(table_key, type_name, Some(name)));
-    }
-    fields.add_meta_field_with("__name", make_meta_getter(table_key, type_name, None));
-}
-
-impl<K: Kind> UserData for Object<K> {
-    fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
-        register_meta_fields(
-            fields,
-            Some(METAMETHODS),
-            K::NAME,
-            &COMMON_METAMETHODS,
-            K::EXTRA,
-        );
-    }
-}
-
-/// Adds the Lua metamethods registered for a typed userdata.
 pub(crate) fn typed_fields<T: UserData, F: UserDataFields<T>>(
     fields: &mut F,
     type_name: &'static str,
     extra: &'static [&'static str],
 ) {
-    register_meta_fields(fields, None, type_name, &TYPED_METAMETHODS, extra);
+    for &name in METAMETHODS.iter().chain(extra) {
+        fields.add_meta_field_with(name, make_meta_getter(type_name, Some(name)));
+    }
+    fields.add_meta_field_with("__name", make_meta_getter(type_name, None));
+}
+
+impl<K: Kind> UserData for Object<K> {
+    fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
+        typed_fields(fields, K::NAME, K::EXTRA);
+    }
 }
 
 /// Returns the Pandoc type name of an object without borrowing its contents.
@@ -447,6 +418,9 @@ impl Cx<'_> {
                 "internal error: no list of active objects".into(),
             ));
         };
+        if active.shallow.get() {
+            return self.apply_cache(&active, base()?, address, &cache);
+        }
         let (done, outermost) = {
             let converted = active.converted.read_ref();
             let done = converted
@@ -462,100 +436,64 @@ impl Cx<'_> {
                 });
             (done, converted.is_none())
         };
-        drop(active);
         if let Some(done) = done {
             return done;
         }
         let node = base()?;
         if outermost {
-            let Some(order) = self.inner_objects(&cache)? else {
-                // A converter of Lua code can give a new value at each
-                // call, so each occurrence converts again, in order.
-                return self.apply_cache(node, address, &cache);
+            let order = match crate::bridge::changed_objects(self.lua, &cache, self.max_depth)? {
+                ChangedObjects::InnermostFirst(order) => order,
+                ChangedObjects::UniqueAndShallow => {
+                    let _shallow = ShallowConversion::enter(&active);
+                    return self.apply_cache(&active, node, address, &cache);
+                }
+                // A converter of Lua code can give a new value at each call, so
+                // each occurrence converts again, in order.
+                ChangedObjects::NoneOrConverter => {
+                    return self.apply_cache(&active, node, address, &cache);
+                }
+                ChangedObjects::TooDeep => {
+                    return Err(PeekError::throw(depth_message(self.max_depth)));
+                }
             };
-            let _conversion = ConversionCache::install(self.lua);
-            for value in &order {
-                if let Some(type_name) = node_type_name(value) {
+            let _conversion = ConversionCache::install(&active);
+            for index in 1..=order.raw_len() {
+                let value = crate::push::raw_get_index(&order, index)?;
+                if let Some(type_name) = node_type_name(&value) {
                     // Errors are cached per inner object in `converted` so an outer
                     // chain deeper than MAX_ACTIVE_OBJECTS still surfaces the exact
                     // inner error without triggering the recursion bound (I-LUA-21).
-                    let _ = self.object(type_name, value);
+                    let _ = self.object(type_name, &value);
                     self.check_budget()?;
                 }
             }
-            return self.apply_cache(node, address, &cache);
+            return self.apply_cache(&active, node, address, &cache);
         }
-        let result = self.apply_cache(node, address, &cache);
-        store_converted(self.lua, address, result.clone());
+        let result = self.apply_cache(&active, node, address, &cache);
+        active.store(address, result.clone());
         result
     }
 
-    fn apply_cache(&self, mut node: Node, address: usize, cache: &Table) -> Peek<Node> {
-        let _active = ActiveObject::enter(self, address)?;
-        for pair in cache.pairs::<Value, Value>() {
-            let (key, cached) = pair?;
-            let Value::String(key) = key else { continue };
-            node = set_property(self, node, &key.text(), &cached)?;
+    fn apply_cache(
+        &self,
+        active: &ActiveObjects,
+        mut node: Node,
+        address: usize,
+        cache: &Table,
+    ) -> Peek<Node> {
+        let _active = ActiveObject::enter(active, address)?;
+        let mut properties = Vec::new();
+        cache.for_each(|key: Value, value: Value| {
+            properties.push((key, value));
+            Ok(())
+        })?;
+        for (key, value) in &properties {
+            if let Value::String(key) = key {
+                node = set_property(self, node, &key.text(), value)?;
+            }
         }
         check_node(self, &node)?;
         Ok(node)
-    }
-
-    /// The objects with changed properties inside the cached values of an
-    /// object, the innermost first. The outer conversion converts them first
-    /// and keeps each result, so that the conversion of each outer object
-    /// finds its inner objects done and does not recurse for each level. A
-    /// search on the heap finds them. The shortcut is correct only when the
-    /// conversion runs no Lua code: `None` when a table has a converter
-    /// (`__toinline` or `__toblock`).
-    fn inner_objects(&self, cache: &Table) -> Peek<Option<Vec<Value>>> {
-        let mut seen: Vec<usize> = Vec::new();
-        let mut order = Vec::new();
-        // A value, its depth in changed objects, and whether its inner
-        // values are done (the second visit of an object).
-        let mut work: Vec<(Value, usize, bool)> = vec![(Value::Table(cache.clone()), 0, false)];
-        while let Some((value, depth, done)) = work.pop() {
-            match &value {
-                Value::UserData(userdata) if done => order.push(Value::UserData(userdata.clone())),
-                Value::UserData(userdata) => {
-                    let Some(inner) = cache_of(userdata).filter(|cache| !cache.is_empty()) else {
-                        continue;
-                    };
-                    let ptr = userdata.to_pointer() as usize;
-                    if seen.contains(&ptr) {
-                        continue;
-                    }
-                    seen.push(ptr);
-                    if depth >= self.max_depth {
-                        return Err(PeekError::throw(depth_message(self.max_depth)));
-                    }
-                    work.push((value.clone(), depth, true));
-                    work.push((Value::Table(inner), depth + 1, false));
-                }
-                Value::Table(table) => {
-                    let ptr = table.to_pointer() as usize;
-                    if seen.contains(&ptr) {
-                        continue;
-                    }
-                    seen.push(ptr);
-                    if let Some(metatable) = table.metatable()
-                        && CONVERTERS.iter().any(|name| {
-                            !matches!(crate::push::raw_get_value(&metatable, name), Ok(Value::Nil))
-                        })
-                    {
-                        return Ok(None);
-                    }
-                    for pair in table.pairs::<Value, Value>() {
-                        let (_, item) = pair?;
-                        if matches!(item, Value::Table(_) | Value::UserData(_)) {
-                            work.push((item, depth, false));
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        Ok(Some(order))
     }
 }
 
@@ -563,71 +501,55 @@ impl Cx<'_> {
 /// conversion reads inside each other. The conversion of each such object
 /// uses much stack in a debug build: this bound keeps the conversion in a
 /// thread stack of 2 MB. The conversion reads the inner objects first
-/// (`Cx::inner_objects`), so a tree that a script builds level by
+/// (`crate::bridge::changed_objects`), so a tree that a script builds level by
 /// level stays far below the bound.
 pub(crate) const MAX_ACTIVE_OBJECTS: usize = 24;
-
-/// The metamethods that convert a table to an object with Lua code.
-const CONVERTERS: [&str; 2] = ["__toinline", "__toblock"];
 
 /// The addresses of the objects with changed properties that the
 /// conversions read now, outermost first. It finds an object that contains
 /// itself. `converted` holds the result of each inner object while the
-/// outermost conversion runs.
+/// outermost conversion runs. `shallow` is true while a conversion runs that
+/// needs no such results (`ChangedObjects::UniqueAndShallow`).
 type ConvertedEntries = Vec<(usize, Peek<Node>)>;
 
 #[derive(Default)]
 pub(crate) struct ActiveObjects {
     addresses: RefCell<Vec<usize>>,
     converted: RefCell<Option<ConvertedEntries>>,
+    shallow: Cell<bool>,
 }
 
 impl ActiveObjects {
     pub(crate) fn clear(&self) {
         self.addresses.write_ref().clear();
         *self.converted.write_ref() = None;
+        self.shallow.set(false);
     }
-}
 
-#[inline(never)]
-fn active_objects(lua: &Lua) -> Option<mlua::AppDataRef<'_, ActiveObjects>> {
-    lua.app_data_ref::<ActiveObjects>()
-}
-
-#[inline(never)]
-fn store_converted(lua: &Lua, address: usize, result: Peek<Node>) {
-    if let Some(active) = active_objects(lua)
-        && let Some(list) = active.converted.write_ref().as_mut()
-    {
-        match list.binary_search_by_key(&address, |&(a, _)| a) {
-            Ok(i) => {
-                if let Some(slot) = list.get_mut(i) {
-                    slot.1 = result;
+    fn store(&self, address: usize, result: Peek<Node>) {
+        if let Some(list) = self.converted.write_ref().as_mut() {
+            match list.binary_search_by_key(&address, |&(a, _)| a) {
+                Ok(i) => {
+                    if let Some(slot) = list.get_mut(i) {
+                        slot.1 = result;
+                    }
                 }
+                Err(i) => list.insert(i, (address, result)),
             }
-            Err(i) => list.insert(i, (address, result)),
         }
     }
 }
 
 #[inline(never)]
-fn set_converted(lua: &Lua, value: Option<ConvertedEntries>) {
-    if let Some(active) = active_objects(lua) {
-        *active.converted.write_ref() = value;
-    }
+fn active_objects(lua: &Lua) -> Option<Rc<ActiveObjects>> {
+    lua.app_data_ref::<Rc<ActiveObjects>>()
+        .map(|active| Rc::clone(&active))
 }
 
-struct ActiveObject<'a> {
-    lua: &'a Lua,
-}
+struct ActiveObject<'a>(&'a ActiveObjects);
 
 impl<'a> ActiveObject<'a> {
-    fn enter(cx: &Cx<'a>, address: usize) -> Peek<Self> {
-        let Some(active) = active_objects(cx.lua) else {
-            return Err(PeekError::throw(
-                "internal error: no list of active objects".into(),
-            ));
-        };
+    fn enter(active: &'a ActiveObjects, address: usize) -> Peek<Self> {
         let mut addresses = active.addresses.write_ref();
         if addresses.contains(&address) {
             // The text of Pandoc, whose conversion of such a value ends
@@ -644,29 +566,42 @@ impl<'a> ActiveObject<'a> {
             )));
         }
         addresses.push(address);
-        Ok(ActiveObject { lua: cx.lua })
+        Ok(ActiveObject(active))
     }
 }
 
 impl Drop for ActiveObject<'_> {
     fn drop(&mut self) {
-        if let Some(active) = active_objects(self.lua) {
-            active.addresses.write_ref().pop();
-        }
+        self.0.addresses.write_ref().pop();
     }
 }
 
-struct ConversionCache<'a>(&'a Lua);
+struct ConversionCache<'a>(&'a ActiveObjects);
 
 impl<'a> ConversionCache<'a> {
-    fn install(lua: &'a Lua) -> Self {
-        set_converted(lua, Some(Vec::new()));
-        Self(lua)
+    fn install(active: &'a ActiveObjects) -> Self {
+        *active.converted.write_ref() = Some(Vec::new());
+        Self(active)
     }
 }
 
 impl Drop for ConversionCache<'_> {
     fn drop(&mut self) {
-        set_converted(self.0, None);
+        *self.0.converted.write_ref() = None;
+    }
+}
+
+struct ShallowConversion<'a>(&'a ActiveObjects);
+
+impl<'a> ShallowConversion<'a> {
+    fn enter(active: &'a ActiveObjects) -> Self {
+        active.shallow.set(true);
+        Self(active)
+    }
+}
+
+impl Drop for ShallowConversion<'_> {
+    fn drop(&mut self) {
+        self.0.shallow.set(false);
     }
 }

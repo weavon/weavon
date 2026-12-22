@@ -454,11 +454,13 @@ fn main() -> std::io::Result<()> {
     std::fs::write(&lpeg_one, lpeg_one_src)?;
     build.file(&lpeg_one);
     println!("cargo:rerun-if-changed=src/bridge.c");
+    println!("cargo:rerun-if-changed=src/list.c");
     println!("cargo:rerun-if-changed=src/debug_guard.c");
     println!("cargo:rerun-if-changed=src/weavon_debt.c");
     println!("cargo:rerun-if-changed=src/weavon_finalizer.c");
     println!("cargo:rerun-if-changed=src/weavon_stack.c");
     build.file("src/bridge.c");
+    build.file("src/list.c");
     build.file("src/weavon_stack.c");
     optimize_for_size(&mut build);
     // rustc puts the archive directly after the rlib of this crate, before

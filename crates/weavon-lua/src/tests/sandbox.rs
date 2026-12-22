@@ -874,6 +874,42 @@ fn each_log_message_counts_against_the_instruction_limit() {
 }
 
 #[test]
+fn the_instruction_limit_stops_the_loop_of_each_list_function() {
+    let limits = RuntimeLimits {
+        max_instructions: Some(1_000_000),
+        max_memory: Some(64 << 20),
+    };
+    let mut missed = Vec::new();
+    for call in [
+        "find(list, 1)",
+        "includes(list, 1)",
+        "clone(list)",
+        "extend({}, list)",
+        "__concat({}, list)",
+        "__eq(list, list)",
+        "map(list, none)",
+        "filter(list, none)",
+        "find_if(list, none)",
+    ] {
+        let result = filtered_with(
+            Mode::Sandboxed,
+            &format!(
+                "local none = function() end \
+                 local list = setmetatable({{}}, {{ __len = function() return 1 << 40 end }}) \
+                 pandoc.List.{call} return 'ended'"
+            ),
+            &mut sandbox_context(),
+            limits,
+        );
+        let text = format!("{result:?}");
+        if !text.contains(crate::INSTRUCTION_LIMIT_MESSAGE) {
+            missed.push(format!("{call}: {text}"));
+        }
+    }
+    assert!(missed.is_empty(), "{}", missed.join("\n"));
+}
+
+#[test]
 fn a_template_reads_its_partials_through_the_policy() {
     let compile = |path: &str| {
         run(&format!(

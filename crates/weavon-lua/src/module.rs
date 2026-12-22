@@ -2,18 +2,18 @@
 
 use std::cell::Cell;
 
-use mlua::{Lua, MultiValue, Table, Value, Variadic};
+use mlua::{Lua, LuaString, MultiValue, Table, Value, Variadic};
 use weavon_ast::{MetaValue, Pandoc, Row, Text};
 use weavon_core::shared::{stringify, stringify_blocks, stringify_meta};
 
 use crate::construct::{Call, construct, version};
 use crate::object::{
-    METAMETHODS, Node, attribute_list_pairs, cache_of, ensure_cache, new_object, node_type_name,
+    Node, attribute_list_pairs, cache_of, ensure_cache, new_object, node_type_name,
     set_attribute_list, with_node,
 };
 use crate::peek::{Cx, LuaText, Peek, PeekError, is_none_or_nil, mismatch, none, retrieving};
 use crate::properties::get_property;
-use crate::push::{self, METATABLE_PREFIX};
+use crate::push;
 use crate::show::{show_blocks, show_inlines, show_node, show_version};
 use crate::tree::{
     SAttributeList, SBlock, SInline, SPandoc, SPandocData, SVersion, blocks_to_ast, inlines_to_ast,
@@ -59,7 +59,7 @@ pub(crate) fn install(lua: &Lua, max_depth: usize) -> mlua::Result<()> {
         max_depth,
         active_walks: Cell::new(0),
     });
-    lua.set_app_data(crate::peek::ActiveObjects::default());
+    lua.set_app_data(std::rc::Rc::new(crate::peek::ActiveObjects::default()));
     let native = lua.create_table()?;
     push::set_value(&native, "metatables", Value::Table(lua.create_table()?))?;
     push::set_value(&native, "typed", Value::Table(lua.create_table()?))?;
@@ -140,6 +140,21 @@ pub(crate) fn install(lua: &Lua, max_depth: usize) -> mlua::Result<()> {
             Ok(MultiValue::from_vec(results))
         })?),
     )?;
+    push::set_value(
+        &native,
+        "get",
+        Value::Function(lua.create_function(
+            |lua, (object, key, has_changes): (Value, LuaString, bool)| match property(
+                &cx(lua),
+                &object,
+                &key.text(),
+                has_changes,
+            ) {
+                Ok(value) => Ok((true, value)),
+                Err(error) => Ok((false, error.to_lua_value(lua)?)),
+            },
+        )?),
+    )?;
     lua.load(crate::chunks::prelude())
         .set_name(weavon_ast::join_text!("=", PRELUDE_NAME))
         .call::<()>(native.clone())?;
@@ -147,10 +162,7 @@ pub(crate) fn install(lua: &Lua, max_depth: usize) -> mlua::Result<()> {
     let metatables = push::get_table(&native, "metatables")?;
     for pair in metatables.pairs::<Value, Value>() {
         if let (Value::String(name), Value::Table(metatable)) = pair? {
-            lua.set_named_registry_value(
-                &weavon_ast::join_text!(METATABLE_PREFIX, name.text()),
-                metatable,
-            )?;
+            crate::bridge::keep_metatable(lua, name.text().to_string(), metatable)?;
         }
     }
     let typed = push::get_table(&native, "typed")?;
@@ -174,7 +186,6 @@ pub(crate) fn install(lua: &Lua, max_depth: usize) -> mlua::Result<()> {
     {
         push::raw_set_value(&loaded, "pandoc.cli", Value::Table(cli))?;
     }
-    lua.set_named_registry_value(METAMETHODS, push::get_table(&native, "metamethods")?)?;
     lua.set_named_registry_value(
         crate::script::WRITE_CLASSIC,
         push::get_function(&native, "write_classic_pcall")?,
@@ -206,7 +217,7 @@ pub(crate) fn reset_runtime_state(lua: &Lua) -> mlua::Result<()> {
     if let Some(settings) = lua.app_data_ref::<Settings>() {
         settings.active_walks.set(0);
     }
-    if let Some(active) = lua.app_data_ref::<crate::peek::ActiveObjects>() {
+    if let Some(active) = lua.app_data_ref::<std::rc::Rc<crate::peek::ActiveObjects>>() {
         active.clear();
     }
     let globals = lua.globals();
@@ -320,10 +331,6 @@ fn dispatch(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
                 None => one(Value::Nil),
             }
         },
-        "cache" => match argument(rest, 0) {
-            Value::UserData(object) => one(Value::Table(ensure_cache(lua, &object)?)),
-            other => Err(mismatch("userdata", &other)),
-        },
         "repl_terminal" => one(Value::Boolean(crate::repl::is_terminal())),
         "repl_banner" => {
             crate::repl::banner_stdout(lua);
@@ -343,7 +350,6 @@ fn dispatch(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
             }
             one(value)
         },
-        "get" => get_operation(cx, rest),
         "method" => {
             let type_name = name_argument(rest, 0)?;
             let name = name_argument(rest, 1)?;
@@ -443,26 +449,17 @@ fn error_operation(rest: &[Value]) -> Peek<Vec<Value>> {
     }
 }
 
-fn get_operation(cx: &Cx, rest: &[Value]) -> Peek<Vec<Value>> {
-    let lua = cx.lua;
-    let object = argument(rest, 0);
-    let key = name_argument(rest, 1)?;
-    let cached = match &object {
-        Value::UserData(userdata) => cache_of(userdata).is_some_and(|t| !t.is_empty()),
-        _ => false,
-    };
+fn property(cx: &Cx, object: &Value, key: &str, has_changes: bool) -> Peek<Value> {
     // The getter of Pandoc reads the object with its cached
     // properties first, so a bad cached value gives its error here.
-    let value = if cached {
-        let type_name = node_type_name(&object).unwrap_or("");
-        let node = cx.object(type_name, &object).map_err(PeekError::thrown)?;
-        get_property(lua, &node, &key)?
-    } else {
-        with_node(&object, |node| get_property(lua, node, &key))
-            .transpose()?
-            .unwrap_or(Value::Nil)
-    };
-    one(value)
+    if has_changes {
+        let type_name = node_type_name(object).unwrap_or("");
+        let node = cx.object(type_name, object).map_err(PeekError::thrown)?;
+        return Ok(get_property(cx.lua, &node, key)?);
+    }
+    Ok(with_node(object, |node| get_property(cx.lua, node, key))
+        .transpose()?
+        .unwrap_or(Value::Nil))
 }
 
 fn eq_operation(cx: &Cx, rest: &[Value]) -> Peek<Vec<Value>> {

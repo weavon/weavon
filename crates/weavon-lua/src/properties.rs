@@ -4,7 +4,7 @@
 //! This is a port of the property tables of `pandoc-lua-marshal` 0.3.2.1.
 
 use mlua::{Lua, Value};
-use weavon_ast::Target;
+use weavon_ast::{Attr, Target};
 
 use crate::object::{Node, new_object};
 use crate::peek::{Cx, Peek, PeekError, SDefinitionItem};
@@ -575,13 +575,22 @@ pub(crate) fn set_property(cx: &Cx, node: Node, key: &str, value: &Value) -> Pee
             Ok(Node::Pandoc(SPandoc::new(cx, data)?))
         }
         Node::Attr(attr) => {
-            let mut updated = attr.get().clone();
-            weavon_ast::match_name! { key,
-                "identifier" => updated.id = force(cx.text(value))?,
-                "classes" => updated.classes = force(cx.list(value, |item| cx.text(item)))?,
-                "attributes" => updated.attributes = force(cx.attribute_list(value))?,
+            let old = attr.get();
+            let updated = weavon_ast::match_name! { key,
+                "identifier" => {
+                    let id = force(cx.text(value))?;
+                    Attr::new(id, old.classes.clone(), old.attributes.clone())
+                },
+                "classes" => {
+                    let classes = force(cx.list(value, |item| cx.text(item)))?;
+                    Attr::new(old.id.clone(), classes, old.attributes.clone())
+                },
+                "attributes" => {
+                    let attributes = force(cx.attribute_list(value))?;
+                    Attr::new(old.id.clone(), old.classes.clone(), attributes)
+                },
                 _ => return Ok(Node::Attr(attr)),
-            }
+            };
             Ok(Node::Attr(SAttr::new(cx, updated)?))
         }
         Node::Citation(citation) => {
