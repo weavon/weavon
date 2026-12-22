@@ -2,7 +2,7 @@
 
 use super::chart::{
     Chart, NO_BORDER, Statements, after_word, draw_legend, number, plain_text, series_color,
-    split_list, text_size, tick_step, ticks, value_text, wrap,
+    split_list, text_size, tick_step, tick_text, ticks, value_text, wrap,
 };
 use super::svg::{Anchor, Paint, Stroke, Svg, TextPaint, text_width};
 
@@ -147,7 +147,8 @@ struct Plot<'a> {
     length: f64,
     low: f64,
     high: f64,
-    ticks: Vec<f64>,
+    /// The values of the ticks on the value axis and their labels.
+    ticks: Vec<(f64, String)>,
 }
 
 impl<'a> Plot<'a> {
@@ -214,7 +215,7 @@ impl<'a> Plot<'a> {
                     .into_iter()
                     .map(|tick| {
                         let place = band / 2.0 + (tick - low) / (high - low) * span;
-                        (place, vec![value_text(tick)])
+                        (place, vec![tick_text(tick, step)])
                     })
                     .collect();
             }
@@ -271,11 +272,16 @@ impl<'a> Plot<'a> {
                 (low, high) = (0.0, 1.0);
             }
             let step = tick_step(low, high, 5.0);
-            self.low = (low / step + 1e-9).floor() * step;
-            self.high = (high / step - 1e-9).ceil() * step;
+            let first = (low / step + 1e-9).floor();
+            let last = (high / step - 1e-9).ceil().max(first + 1.0);
+            (self.low, self.high) = (first * step, last * step);
         }
         let (low, high) = (self.low.min(self.high), self.low.max(self.high));
-        self.ticks = ticks(low, high, tick_step(low, high, 5.0));
+        let step = tick_step(low, high, 5.0);
+        self.ticks = ticks(low, high, step)
+            .into_iter()
+            .map(|tick| (tick, tick_text(tick, step)))
+            .collect();
     }
 
     /// The place of a value on the value axis, from 0 at the category axis.
@@ -295,7 +301,7 @@ impl<'a> Plot<'a> {
     fn draw(&self, chart: &Chart<'_>, statements: &Statements<'_>) -> crate::StrResult<String> {
         let theme = &chart.theme;
         let mut svg = chart.svg();
-        for &tick in &self.ticks {
+        for &(tick, _) in &self.ticks {
             let along = self.along(tick);
             let (from, to) = (self.point(0.0, along), self.point(self.length, along));
             svg.line_styled(from, to, theme.grid, false);
@@ -410,7 +416,7 @@ impl<'a> Plot<'a> {
         let values = self
             .ticks
             .iter()
-            .map(|&tick| (self.along(tick), vec![value_text(tick)]));
+            .map(|(tick, text)| (self.along(*tick), vec![text.clone()]));
         let (under, beside): (Vec<_>, Vec<_>) = if self.horizontal {
             (values.collect(), self.labels.clone())
         } else {

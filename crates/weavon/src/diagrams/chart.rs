@@ -217,9 +217,12 @@ pub(super) fn text_size(lines: &[String], font: f64) -> (f64, f64) {
 }
 
 /// The distance between two axis ticks, for about `count` ticks between
-/// `low` and `high`. It is 1, 2 or 5 times a power of ten.
+/// `low` and `high`. It is 1, 2 or 5 times a power of ten. The lower limit
+/// keeps the number of steps from zero small enough for an exact count.
 pub(super) fn tick_step(low: f64, high: f64, count: f64) -> f64 {
-    let raw = ((high - low).abs() / count).max(1e-4);
+    let raw = ((high - low).abs() / count)
+        .max(low.abs().max(high.abs()) * 1e-12)
+        .max(f64::MIN_POSITIVE);
     let power = 10f64.powf(raw.log10().floor());
     let part = raw / power;
     let factor = if part <= 1.0 {
@@ -243,6 +246,18 @@ pub(super) fn ticks(low: f64, high: f64, step: f64) -> Vec<f64> {
         .take_while(|&tick| tick <= last)
         .map(|tick| tick * step)
         .collect()
+}
+
+/// Writes a tick with the digits that its step needs: `0.3`, `20`, `1.2e-14`.
+pub(super) fn tick_text(tick: f64, step: f64) -> String {
+    let place = |value: f64| value.abs().log10().floor();
+    if tick == 0.0 {
+        return "0".to_owned();
+    }
+    let digits = (place(tick) - place(step)).max(0.0) as usize;
+    let rounded = format!("{tick:.digits$e}").parse().unwrap_or(tick);
+    let text = format!("{rounded:?}");
+    text.strip_suffix(".0").unwrap_or(&text).to_owned()
 }
 
 pub(super) const NO_BORDER: Paint<'static> = Paint {
