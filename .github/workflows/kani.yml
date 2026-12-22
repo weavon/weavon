@@ -44,4 +44,5 @@ jobs:
           cargo install --locked "$KANI"
           cargo kani setup
       - name: Prove ${{ matrix.crate }}
-        run: cargo kani -p "${{ matrix.crate }}"
+        # More threads need more memory than the runner has.
+        run: cargo kani -p "${{ matrix.crate }}" -j 2 --output-format=terse
