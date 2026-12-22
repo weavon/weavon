@@ -114,7 +114,7 @@ fn a_note_in_a_citation_keeps_the_next_warning_span() {
 
 #[test]
 fn a_moved_block_still_gets_its_warning_span() {
-    let text = "```mermaid\njourney\n title x\n```\n\n```pikchr\nbox \"x\"\n```\n";
+    let text = "```mermaid\njourney\n title x\n```\n\n```pikchr\nrocket \"x\"\n```\n";
     let mut context = Context::pure();
     let mut doc = markdown(text, &mut context, false);
     doc.blocks.swap(0, 1);
@@ -123,6 +123,6 @@ fn a_moved_block_still_gets_its_warning_span() {
         .iter()
         .map(|span| span.start as usize)
         .collect();
-    let expected = [text.find("box").unwrap(), text.find("journey").unwrap()];
+    let expected = [text.find("rocket").unwrap(), text.find("journey").unwrap()];
     assert_eq!(starts, expected, "{:?}", context.diagnostics());
 }

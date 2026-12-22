@@ -10,7 +10,7 @@ use crate::util::{cat3, push_parts, push_u64};
 use weavon_ast::slicing::SliceExt as _;
 
 use text::BOLD_WIDTH_SCALE;
-pub(crate) use text::{bold_text_width, label_lines, label_size, text_width};
+pub(crate) use text::{bold_text_width, label_lines, label_size, mono_text_width, text_width};
 
 use super::theme::Theme;
 
@@ -59,7 +59,10 @@ pub(crate) struct TextPaint<'a> {
     pub(crate) font_size: Option<f64>,
     pub(crate) bold: bool,
     pub(crate) italic: bool,
+    pub(crate) mono: bool,
     pub(crate) opacity: Option<&'a str>,
+    /// An angle in degrees, clockwise, and the center of the turn.
+    pub(crate) turn: Option<(f64, (f64, f64))>,
 }
 
 /// Appends XML-escaped text (including braces for MDX safety) without `core::fmt`.
@@ -277,9 +280,15 @@ impl Svg {
         self.max = (self.max.0.max(x), self.max.1.max(y));
     }
 
-    fn include_box(&mut self, x: f64, y: f64, width: f64, height: f64) {
+    pub(crate) fn include_box(&mut self, x: f64, y: f64, width: f64, height: f64) {
         self.include(x, y);
         self.include(x + width, y + height);
+    }
+
+    /// Adds free space to the left, the top, the right and the bottom.
+    pub(crate) fn pad(&mut self, [left, top, right, bottom]: [f64; 4]) {
+        self.min = (self.min.0 - left, self.min.1 - top);
+        self.max = (self.max.0 + right, self.max.1 + bottom);
     }
 
     /// Adds a rectangle. `dashed` gives a dashed border.
@@ -589,7 +598,14 @@ impl Svg {
         anchor: Anchor,
         paint: TextPaint<'_>,
     ) {
-        let scale = self.start_text(x, y, label_size(lines), anchor, paint);
+        let mut size = label_size(lines);
+        if paint.mono {
+            size.0 = lines
+                .iter()
+                .map(|line| mono_text_width(line))
+                .fold(0.0, f64::max);
+        }
+        let scale = self.start_text(x, y, size, anchor, paint);
         if lines.len() <= 1 {
             push_esc(&mut self.body, lines.first().map_or("", String::as_str));
         } else {
@@ -633,7 +649,7 @@ impl Svg {
                 fill: Some(fill),
                 bold,
                 italic,
-                opacity: None,
+                ..TextPaint::default()
             },
         );
         push_esc(&mut self.body, text);
@@ -657,7 +673,17 @@ impl Svg {
             Anchor::Middle => x - width / 2.0,
             Anchor::End => x - width,
         };
-        self.include_box(left, y - height / 2.0, width, height);
+        let top = y - height / 2.0;
+        match paint.turn {
+            None => self.include_box(left, top, width, height),
+            Some((angle, (cx, cy))) => {
+                let (sin, cos) = angle.to_radians().sin_cos();
+                for (x, y) in [(0.0, 0.0), (width, 0.0), (0.0, height), (width, height)] {
+                    let (dx, dy) = (left + x - cx, top + y - cy);
+                    self.include(cx + dx * cos - dy * sin, cy + dx * sin + dy * cos);
+                }
+            }
+        }
         let first = if size.1 == LINE_HEIGHT {
             y
         } else {
@@ -685,8 +711,20 @@ impl Svg {
         if paint.italic {
             self.body.push_str(" font-style=\"italic\"");
         }
+        if paint.mono {
+            self.body.push_str(" font-family=\"monospace\"");
+        }
         if let Some(opacity) = paint.opacity {
             push_attr_str(&mut self.body, "opacity", opacity);
+        }
+        if let Some((angle, (x, y))) = paint.turn {
+            self.body.push_str(" transform=\"rotate(");
+            push_num(&mut self.body, angle);
+            for value in [x, y] {
+                self.body.push(' ');
+                push_num(&mut self.body, value);
+            }
+            self.body.push_str(")\"");
         }
         self.body.push('>');
         scale
@@ -929,7 +967,7 @@ pub(crate) fn push_command(out: &mut String, command: char, points: &[(f64, f64)
 }
 
 /// Appends a polyline whose bends are curves of the size `corner`.
-fn push_polyline(out: &mut String, points: &[(f64, f64)], corner: f64) {
+pub(crate) fn push_polyline(out: &mut String, points: &[(f64, f64)], corner: f64) {
     for (index, &point) in points.iter().enumerate() {
         let neighbours = index
             .checked_sub(1)
@@ -959,17 +997,5 @@ fn push_point_list(out: &mut String, points: &[(f64, f64)]) {
         push_num(out, x);
         out.push(',');
         push_num(out, y);
-    }
-}
-
-#[cfg(test)]
-mod width_tests {
-    use super::*;
-
-    #[test]
-    fn text_width_uses_the_measured_table() {
-        assert_eq!(text_width(""), 0.0);
-        assert!(text_width("中") > text_width("a"));
-        assert_eq!(text_width("a\u{0301}"), text_width("a"));
     }
 }

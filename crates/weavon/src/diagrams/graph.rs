@@ -613,29 +613,7 @@ fn draw_node(svg: &mut Svg, node: &Node, style: &Style, place: NodeBox) {
             );
         }
         Shape::Database => {
-            let ry = 6.0;
-            let right = left + width;
-            let bottom = top + height;
-            let mut data = String::with_capacity(96);
-            let mut push_pt = |cmd: &str, px: f64, py: f64| {
-                data.push_str(cmd);
-                super::svg::push_num(&mut data, px);
-                data.push(' ');
-                super::svg::push_num(&mut data, py);
-            };
-            let t1 = top + ry;
-            let b1 = bottom - ry;
-            let rx = width / 2.0;
-            push_pt("M", left, t1);
-            push_pt(" A", rx, ry);
-            push_pt(" 0 0 1 ", right, t1);
-            push_pt(" L", right, b1);
-            push_pt(" A", rx, ry);
-            push_pt(" 0 0 1 ", left, b1);
-            push_pt(" Z M", left, t1);
-            push_pt(" A", rx, ry);
-            push_pt(" 0 0 0 ", right, t1);
-            svg.raw_path(&data, fill, paint, (left, top, width, height));
+            draw_cylinder(svg, (left, top, width, height), 6.0, fill, paint);
         }
     }
     let lines = label_lines(&node.label);
@@ -657,6 +635,36 @@ fn draw_node(svg: &mut Svg, node: &Node, style: &Style, place: NodeBox) {
         bold,
         italic: style.get(Property::FontStyle) == Some("italic"),
         opacity: style.get(Property::Opacity),
+        ..TextPaint::default()
     };
     svg.text_painted(x, y + offset, &lines, Anchor::Middle, text);
+}
+
+/// Draws an upright cylinder. `rim` is the half height of its end ellipses.
+pub(super) fn draw_cylinder(
+    svg: &mut Svg,
+    (left, top, width, height): (f64, f64, f64, f64),
+    rim: f64,
+    fill: &str,
+    paint: Paint<'_>,
+) {
+    let mut data = String::with_capacity(96);
+    let mut push_pt = |cmd: &str, px: f64, py: f64| {
+        data.push_str(cmd);
+        super::svg::push_num(&mut data, px);
+        data.push(' ');
+        super::svg::push_num(&mut data, py);
+    };
+    let (right, middle) = (left + width, width / 2.0);
+    let (upper, lower) = (top + rim, top + height - rim);
+    push_pt("M", left, upper);
+    push_pt(" A", middle, rim);
+    push_pt(" 0 0 1 ", right, upper);
+    push_pt(" L", right, lower);
+    push_pt(" A", middle, rim);
+    push_pt(" 0 0 1 ", left, lower);
+    push_pt(" Z M", left, upper);
+    push_pt(" A", middle, rim);
+    push_pt(" 0 0 0 ", right, upper);
+    svg.raw_path(&data, fill, paint, (left, top, width, height));
 }

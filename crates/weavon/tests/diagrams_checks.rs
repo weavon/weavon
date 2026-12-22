@@ -123,6 +123,25 @@ pub(crate) fn check_svg(name: &str, svg: &str) {
     }
 }
 
+/// The place of a point after the `rotate` of its tag.
+fn turned(tag: &str, (x, y): (f64, f64)) -> (f64, f64) {
+    let Some(turn) = attribute(tag, "transform") else {
+        return (x, y);
+    };
+    let values: Vec<f64> = turn
+        .trim_start_matches("rotate(")
+        .trim_end_matches(')')
+        .split(' ')
+        .map(|value| value.parse().expect("a number"))
+        .collect();
+    let (sin, cos) = values[0].to_radians().sin_cos();
+    let (dx, dy) = (x - values[1], y - values[2]);
+    (
+        values[1] + dx * cos - dy * sin,
+        values[2] + dx * sin + dy * cos,
+    )
+}
+
 /// The texts of a drawing. A line of a longer label is one text.
 pub(crate) fn texts(svg: &str) -> Vec<Text> {
     let mut out = Vec::new();
@@ -146,12 +165,19 @@ pub(crate) fn texts(svg: &str) -> Vec<Text> {
                 Some("end") => x - width,
                 _ => x - width / 2.0,
             };
+            let corners = [0.0, width].into_iter().flat_map(|dx| {
+                [-size / 2.0, size / 2.0].map(|dy| turned(tag, (left + dx, y + dy)))
+            });
+            let corners: Vec<(f64, f64)> = corners.collect();
+            let limit = |pick: fn(&(f64, f64)) -> f64, of: fn(f64, f64) -> f64| {
+                corners.iter().map(pick).reduce(of).expect("a corner")
+            };
             out.push(Text {
                 content,
-                left,
-                right: left + width,
-                top: y - size / 2.0,
-                bottom: y + size / 2.0,
+                left: limit(|p| p.0, f64::min),
+                right: limit(|p| p.0, f64::max),
+                top: limit(|p| p.1, f64::min),
+                bottom: limit(|p| p.1, f64::max),
             });
         };
         if inner.starts_with("<tspan") {
@@ -246,13 +272,17 @@ pub(crate) fn mutate(source: &str, tokens: &[&str], rng: &mut Rng) -> String {
 }
 
 /// Draws changed copies of the sources. Each one gives a correct drawing or
-/// a message.
+/// a message. `WEAVON_DIAGRAM_ROUNDS` sets another number of rounds.
 pub(crate) fn fuzz(sources: &[(&str, &str)], tokens: &[&str], rounds: usize) {
     let options = DiagramOptions {
         max_nodes: 64,
         max_edges: 128,
         ..DiagramOptions::default()
     };
+    let rounds = std::env::var("WEAVON_DIAGRAM_ROUNDS")
+        .ok()
+        .and_then(|rounds| rounds.parse().ok())
+        .unwrap_or(rounds);
     let mut rng = Rng(7);
     let mut drawn = 0;
     for round in 0..rounds {

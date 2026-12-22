@@ -724,7 +724,7 @@ fn the_output_is_deterministic() {
 #[test]
 fn unsupported_diagrams_warn_and_keep_the_code_block() {
     let journey = code_block("mermaid", "journey\n  title Plan\n  Make tea: 5: Me");
-    let pikchr = code_block("pikchr", "box \"x\"");
+    let pikchr = code_block("pikchr", "rocket \"x\"");
     let mut doc = Pandoc {
         meta: Default::default(),
         blocks: vec![journey.clone(), pikchr.clone()],
@@ -964,6 +964,10 @@ fn the_cache_accepts_each_drawing_and_refuses_unsafe_files() {
         (
             "d2",
             "c: Cloud {\n  a -> b: x\n}\ndb.shape: cylinder\nc.a -> db",
+        ),
+        (
+            "pikchr",
+            "cylinder \"<b>\" mono; arrow up right \"{a} & b\" aligned above dashed; file fill red",
         ),
     ] {
         let svg = render(kind, source);

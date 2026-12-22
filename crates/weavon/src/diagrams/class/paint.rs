@@ -36,6 +36,7 @@ pub(super) fn text_paint<'a>(
         bold: bold || weight_is_bold(style.get(Property::FontWeight)),
         italic: italic || style.get(Property::FontStyle) == Some("italic"),
         opacity: style.get(Property::Opacity),
+        ..TextPaint::default()
     }
 }
 

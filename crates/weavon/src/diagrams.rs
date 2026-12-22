@@ -1,7 +1,7 @@
 //! Diagram code blocks, the native extension `x_diagrams` (ADR 34 item 11).
 //!
 //! [`expand_diagrams`] replaces each code block with the class `mermaid`,
-//! `dot`, `graphviz` or `d2` with an SVG drawing. The renderers are pure
+//! `dot`, `graphviz`, `d2` or `pikchr` with an SVG drawing. The renderers are pure
 //! Rust: no browser, no Node.js and no Graphviz program. The supported
 //! languages are:
 //!
@@ -10,10 +10,11 @@
 //! | `mermaid`           | `flowchart`, `graph`, `sequenceDiagram`, `erDiagram`, `classDiagram`, `stateDiagram`, `stateDiagram-v2`, `gantt`, `pie`, `mindmap`, `gitGraph`, `timeline`, `quadrantChart`, `xychart`, `sankey`, and the C4 diagrams |
 //! | `dot`, `graphviz`   | `graph` and `digraph`                                                |
 //! | `d2`                | nodes, connections, labels and containers                            |
+//! | `pikchr`            | all objects and attributes, positions, blocks, variables and macros  |
 //!
-//! Another diagram type (for example a Mermaid `journey` chart, or the class
-//! `pikchr`) and text that the parser cannot read give the warning
-//! `W_DIAGRAM_UNSUPPORTED`. The code block then stays as it is.
+//! Another diagram type (for example a Mermaid `journey` chart) and text
+//! that the parser cannot read give the warning `W_DIAGRAM_UNSUPPORTED`. The
+//! code block then stays as it is.
 //!
 //! The same input gives the same bytes on each run: no random value goes
 //! into the output. A cache keys each drawing by the SHA-256 of the
@@ -39,6 +40,7 @@ mod graph;
 mod mermaid;
 mod mindmap;
 mod pie;
+mod pikchr;
 mod quadrant;
 mod sankey;
 mod sequence;
@@ -163,7 +165,8 @@ pub struct DiagramStats {
 
 /// Renders the source of one diagram to SVG text.
 ///
-/// `kind` is the code block class: `mermaid`, `dot`, `graphviz` or `d2`.
+/// `kind` is the code block class: `mermaid`, `dot`, `graphviz`, `d2` or
+/// `pikchr`.
 /// The function is pure: the same arguments give the same bytes.
 ///
 /// # Errors
@@ -215,6 +218,7 @@ fn render_diagram_svg_until(
             .and_then(|graph| graph::render(&graph, "Graphviz diagram", ids, &theme, budget)),
         "d2" => d2::parse_d2(source, limits, budget)
             .and_then(|graph| graph::render(&graph, "D2 diagram", ids, &theme, budget)),
+        "pikchr" => pikchr::render_pikchr(source, limits, ids, &theme, budget),
         other => Err(
             weavon_ast::join_text!("the diagram language '", other, "' is not supported").into(),
         ),
@@ -437,7 +441,7 @@ fn safe_cache_dir(dir: &str) -> bool {
 const SVG_ELEMENTS: &str = "svg defs marker path rect circle ellipse polygon line text tspan";
 
 /// The attributes of a drawing.
-const SVG_ATTRIBUTES: &str = "xmlns viewBox width height role aria-label font-family font-size font-weight font-style id refX refY markerWidth markerHeight orient d fill fill-opacity stroke stroke-opacity stroke-width stroke-dasharray opacity x y rx ry cx cy r points x1 y1 x2 y2 dy text-anchor dominant-baseline marker-start marker-end";
+const SVG_ATTRIBUTES: &str = "xmlns viewBox width height role aria-label font-family font-size font-weight font-style id refX refY markerWidth markerHeight orient d fill fill-opacity stroke stroke-opacity stroke-width stroke-dasharray opacity x y rx ry cx cy r points x1 y1 x2 y2 dy text-anchor dominant-baseline marker-start marker-end transform";
 
 /// Returns `true` when `text` has the form of a drawing of the renderers:
 /// only their elements and attributes, no comment, no blank line (which
