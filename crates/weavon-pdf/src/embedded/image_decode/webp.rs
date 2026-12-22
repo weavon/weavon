@@ -195,3 +195,15 @@ fn decode_webp_alph(
     }
     Ok(plane.iter().any(|&a| a != 255).then_some(plane))
 }
+
+pub(super) fn ycbcr_to_rgb(y: u8, cb: u8, cr: u8) -> (u8, u8, u8) {
+    let yf = f64::from(y);
+    let cbf = f64::from(cb) - 128.0;
+    let crf = f64::from(cr) - 128.0;
+    let r = (yf + 1.402 * crf).round().clamp(0.0, 255.0) as u8;
+    let g = (yf - 0.344_136 * cbf - 0.714_136 * crf)
+        .round()
+        .clamp(0.0, 255.0) as u8;
+    let b = (yf + 1.772 * cbf).round().clamp(0.0, 255.0) as u8;
+    (r, g, b)
+}
