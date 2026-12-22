@@ -17,5 +17,20 @@ weavon-core = { workspace = true }
 [build-dependencies]
 weavon-buildutil.workspace = true
 
-[lints]
-workspace = true
+# A crate cannot add to the workspace lints. So this table repeats them and
+# adds the `kani` configuration of `cargo kani`.
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+unreachable_pub = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
+
+[lints.clippy]
+allow_attributes_without_reason = "deny"
+unwrap_used = "warn"
+expect_used = "warn"
+todo = "warn"
+unimplemented = "warn"
+panic = "warn"
+dbg_macro = "warn"
+disallowed_methods = "allow"

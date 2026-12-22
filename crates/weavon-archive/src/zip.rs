@@ -15,6 +15,7 @@ use weavon_core::{CompatMode, Error, Limits};
 
 use weavon_core::cfb::CompoundFile;
 
+mod budget;
 mod directory;
 mod overlay;
 mod raw;

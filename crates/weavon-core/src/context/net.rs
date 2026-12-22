@@ -655,6 +655,10 @@ pub(crate) fn pin_address(
 }
 
 /// Resolves a host name with the resolver of the system.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the network policy of the native host checks the real addresses"
+)]
 pub(crate) fn system_resolve(host: &str, port: u16) -> io::Result<Vec<IpAddr>> {
     use std::net::ToSocketAddrs;
     Ok((host, port)
