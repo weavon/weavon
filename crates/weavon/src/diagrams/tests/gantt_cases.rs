@@ -438,58 +438,66 @@ fn gantt_day_tick_interval_ticks_each_day() {
     );
     let daily = render(
         "mermaid",
-        "gantt\n  dateFormat YYYY-MM-DD\n  tickInterval 1day\n  A : 2024-01-03, 20d\n",
+        "gantt\n  dateFormat YYYY-MM-DD\n  tickInterval 1day\n  axisFormat %d\n  A : 2024-01-03, 20d\n",
     );
     assert_svg(&daily);
     assert!(plain.contains(">2024-01-03<"), "{plain}");
-    assert!(plain.contains(">2024-01-05<"), "{plain}");
-    assert!(!plain.contains(">2024-01-04<"), "{plain}");
-    assert!(daily.contains(">2024-01-04<"), "{daily}");
+    assert!(!plain.contains(">2024-01-06<"), "{plain}");
+    assert!(daily.contains(">06<"), "{daily}");
 }
 
 #[test]
 fn gantt_default_ticks_match_d3_time_intervals() {
+    // A short axis format leaves room for the label of each tick.
     let tick_labels = |days: &str| -> Vec<String> {
-        let source = format!("gantt\n  dateFormat YYYY-MM-DD\n  A : 2024-01-01, {days}d\n");
+        let source = format!(
+            "gantt\n  dateFormat YYYY-MM-DD\n  axisFormat %y%j\n  A : 2024-01-01, {days}d\n"
+        );
         let svg = render("mermaid", &source);
         assert_svg(&svg);
         svg.split("<text ")
             .skip(1)
             .filter_map(|part| {
                 let text = part.split_once('>')?.1.split_once("</text>")?.0;
-                (text.len() == 10 && text.as_bytes().get(4) == Some(&b'-')).then(|| text.to_owned())
+                (text.len() == 5 && text.starts_with('2')).then(|| text.to_owned())
             })
             .collect()
     };
     let daily = tick_labels("14");
-    assert!(daily.contains(&"2024-01-15".to_owned()), "{daily:?}");
+    assert!(daily.contains(&"24015".to_owned()), "{daily:?}");
     let two_days = tick_labels("15");
-    assert_eq!(two_days.first().map(String::as_str), Some("2024-01-01"));
-    assert_eq!(two_days.last().map(String::as_str), Some("2024-01-15"));
+    assert_eq!(two_days.first().map(String::as_str), Some("24001"));
+    assert_eq!(two_days.last().map(String::as_str), Some("24015"));
     assert_eq!(two_days.len(), 8);
     let weekly = tick_labels("38");
-    assert_eq!(
-        weekly,
-        [
-            "2024-01-07",
-            "2024-01-14",
-            "2024-01-21",
-            "2024-01-28",
-            "2024-02-04"
-        ]
-    );
+    assert_eq!(weekly, ["24007", "24014", "24021", "24028", "24035"]);
     let monthly = tick_labels("148");
-    assert_eq!(monthly.first().map(String::as_str), Some("2024-01-01"));
-    assert_eq!(monthly.last().map(String::as_str), Some("2024-05-01"));
+    assert_eq!(monthly.first().map(String::as_str), Some("24001"));
+    assert_eq!(monthly.last().map(String::as_str), Some("24122"));
     let quarterly = tick_labels("600");
-    assert_eq!(quarterly.first().map(String::as_str), Some("2024-01-01"));
-    assert!(
-        quarterly.contains(&"2024-04-01".to_owned()),
-        "{quarterly:?}"
-    );
+    assert_eq!(quarterly.first().map(String::as_str), Some("24001"));
+    assert!(quarterly.contains(&"24092".to_owned()), "{quarterly:?}");
     let yearly = tick_labels("2200");
-    assert_eq!(yearly.first().map(String::as_str), Some("2024-01-01"));
-    assert_eq!(yearly[1], "2025-01-01");
+    assert_eq!(yearly.first().map(String::as_str), Some("24001"));
+    assert_eq!(yearly[1], "25001");
+}
+
+#[test]
+fn gantt_tick_labels_do_not_overlap() {
+    let svg = render(
+        "mermaid",
+        "gantt\n  dateFormat YYYY-MM-DD\n  A : 2024-01-05, 27d\n",
+    );
+    let mut places: Vec<f64> = svg
+        .split("<text")
+        .filter(|tag| tag.contains(">2024-"))
+        .map(|tag| number_attr(tag, "x").unwrap())
+        .collect();
+    assert!(places.len() > 3, "{svg}");
+    places.remove(0);
+    for pair in places.windows(2) {
+        assert!(pair[1] - pair[0] > 60.0, "{places:?}");
+    }
 }
 
 #[test]

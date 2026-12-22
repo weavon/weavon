@@ -9,11 +9,11 @@ use std::collections::HashMap;
 
 use super::budget::Budget;
 use super::graph::{
-    Direction, Endpoint, Limits, check_label, compute_layout, draw_edge_label, node_boxes,
-    place_edge_labels, rect_boundary, self_loop_points,
+    Direction, Endpoint, Limits, Shape, check_label, compute_layout, draw_edge_label, label_room,
+    node_boxes, place_edge_labels, route,
 };
 use super::source::strip_comment as strip_inline_comment;
-use super::svg::{Anchor, Marker, Stroke, Svg, text_width};
+use super::svg::{Anchor, Marker, Paint, Stroke, Svg, text_width};
 use super::theme::Theme;
 
 /// Maximum attributes allowed on a single entity box.
@@ -490,14 +490,14 @@ fn layout_and_draw(
         .iter()
         .map(|r| (Endpoint::Node(r.from), Endpoint::Node(r.to)))
         .collect();
-    let has_labels = diagram.relations.iter().any(|r| r.label.is_some());
+    let label_room = label_room(diagram.relations.iter().filter_map(|r| r.label.as_deref()));
 
     let layout = compute_layout(
         diagram.direction,
         &sizes,
         &edge_pairs,
         &[],
-        has_labels,
+        label_room,
         diagram.limits,
         budget,
     )?;
@@ -506,32 +506,21 @@ fn layout_and_draw(
     let mut labels = Vec::new();
 
     // Draw relationship lines first (behind entity boxes).
-    for (idx, rel) in diagram.relations.iter().enumerate() {
+    let boxes = node_boxes(&layout.node_center, &sizes);
+    let routes = route(
+        diagram.direction,
+        &edge_pairs,
+        &layout.edge_middle,
+        |end| layout.node_end(end.node()?, &sizes, Shape::Box),
+        |index| diagram.relations.get(index)?.label.as_deref(),
+        &boxes,
+        budget,
+    )?;
+    for (rel, points) in diagram.relations.iter().zip(routes) {
         budget.step()?;
-        let from_center = layout
-            .node_center
-            .get(rel.from)
-            .copied()
-            .unwrap_or_default();
-        let to_center = layout.node_center.get(rel.to).copied().unwrap_or_default();
-        let from_size = sizes.get(rel.from).copied().unwrap_or_default();
-        let to_size = sizes.get(rel.to).copied().unwrap_or_default();
-        let mut points = if rel.from == rel.to {
-            self_loop_points(from_center, from_size)
-        } else {
-            let middle = layout.edge_middle.get(idx).map_or(&[][..], Vec::as_slice);
-            let first_toward = middle.first().copied().unwrap_or(to_center);
-            let last_from = middle.last().copied().unwrap_or(from_center);
-            let start = rect_boundary(from_size, from_center, first_toward);
-            let end = rect_boundary(to_size, to_center, last_from);
-            let mut pts = vec![start];
-            pts.extend_from_slice(middle);
-            pts.push(end);
-            pts
-        };
-        points.dedup_by(|a, b| (a.0 - b.0).abs() < 0.05 && (a.1 - b.1).abs() < 0.05);
-        svg.polyline(
+        svg.polyline_rounded(
             &points,
+            Paint::default(),
             rel.stroke,
             Some(rel.left.marker()),
             Some(rel.right.marker()),
@@ -668,7 +657,6 @@ fn layout_and_draw(
     }
 
     // Draw relationship labels on top.
-    let boxes = node_boxes(&layout.node_center, &sizes);
     let placed = place_edge_labels(labels, &boxes, budget);
     budget.check()?;
     for ((x, y), label) in placed {

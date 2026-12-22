@@ -155,6 +155,7 @@ pub(super) fn draw_ticks(svg: &mut Svg, timeline: &Timeline, is_calendar: bool, 
         axis.week_start,
         is_calendar,
     );
+    let mut label_end = f64::NEG_INFINITY;
     for day in ticks {
         let tick = day as f64;
         let x = timeline.day_to_x(tick);
@@ -168,6 +169,16 @@ pub(super) fn draw_ticks(svg: &mut Svg, timeline: &Timeline, is_calendar: bool, 
         } else {
             (x, Anchor::Middle)
         };
+        let left = match anchor {
+            Anchor::Start => label_x,
+            Anchor::Middle => label_x - label_w / 2.0,
+            Anchor::End => label_x - label_w,
+        };
+        // A label that has no room is left out, but its grid line stays.
+        if left < label_end + 6.0 {
+            continue;
+        }
+        label_end = left + label_w;
         svg.text_styled(
             label_x,
             top_y + HEADER_H / 2.0,

@@ -203,7 +203,7 @@ fn run_with_timeout(work: &Work, args: &[&str], seconds: u64) -> Option<i32> {
 }
 
 const DIAGRAMS: &str = "```mermaid\nflowchart LR\n  A[Start] --> B{Ready?}\n  B -->|yes| C((Done))\n```\n\n\
-```mermaid\nsequenceDiagram\n  Alice->>Bob: Hello\n  Bob-->>Alice: Hi\n```\n\n```mermaid\nmindmap\n  root((Plan))\n```\n";
+```mermaid\nsequenceDiagram\n  Alice->>Bob: Hello\n  Bob-->>Alice: Hi\n```\n\n```mermaid\njourney\n  title Plan\n```\n";
 
 const LOCKFILE: &str = r#"{
   "entries": {

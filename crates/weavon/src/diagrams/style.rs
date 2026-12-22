@@ -98,13 +98,16 @@ impl Style {
     }
 }
 
+/// The color names that a source can use.
+pub(super) fn color_names() -> impl Iterator<Item = &'static str> {
+    COLOR_NAMES.split_whitespace()
+}
+
 fn color(value: &str) -> Option<Value> {
     if value.len() > MAX_VALUE_LEN {
         return None;
     }
-    let allowed = value == "none"
-        || hex_color(value)
-        || COLOR_NAMES.split_whitespace().any(|name| name == value);
+    let allowed = value == "none" || hex_color(value) || color_names().any(|name| name == value);
     allowed.then(|| Value(value.to_owned()))
 }
 
