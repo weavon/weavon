@@ -98,9 +98,9 @@ pub(crate) struct Tagger {
     elems: Vec<Elem>,
     stack: Vec<usize>,
     open: Option<Open>,
-    /// While above zero, all content is artifact content, for example a
-    /// table header that repeats on a new page.
-    artifact_depth: usize,
+    /// While not empty, all content is artifact content of the last type, for
+    /// example a table header that repeats on a new page.
+    artifacts: Vec<Artifact>,
     /// For each page, the element of each marked-content identifier.
     parents: Vec<Vec<usize>>,
     /// The inline offset of the content, for a second column. Each
@@ -126,7 +126,7 @@ impl Default for Tagger {
             }],
             stack: vec![DOCUMENT],
             open: None,
-            artifact_depth: 0,
+            artifacts: Vec::new(),
             parents: Vec::new(),
             offset: 0.0,
             shifted: false,
@@ -215,24 +215,24 @@ impl Tagger {
         }
     }
 
-    /// Makes the content that follows artifact content until the matching
-    /// [`Tagger::end_artifact`].
-    pub(crate) fn begin_artifact(&mut self) {
-        self.artifact_depth += 1;
+    /// Makes the content that follows artifact content of the type `kind`
+    /// until the matching [`Tagger::end_artifact`].
+    pub(crate) fn begin_artifact(&mut self, kind: Artifact) {
+        self.artifacts.push(kind);
     }
 
     /// Returns `true` while all content is artifact content.
     pub(crate) fn is_artifact(&self) -> bool {
-        self.artifact_depth > 0
+        !self.artifacts.is_empty()
     }
 
     pub(crate) fn end_artifact(&mut self) {
-        self.artifact_depth = self.artifact_depth.saturating_sub(1);
+        self.artifacts.pop();
     }
 
     pub(crate) fn mark(&mut self, out: &mut DisplayList, page: usize, mark: Mark) {
         let want = match mark {
-            _ if self.artifact_depth > 0 => Open::Artifact,
+            _ if self.is_artifact() => Open::Artifact,
             Mark::Artifact => Open::Artifact,
             Mark::Content => Open::Tagged(self.top()),
             Mark::Elem(id) => Open::Tagged(id),
@@ -242,7 +242,10 @@ impl Tagger {
         }
         self.close(out);
         match want {
-            Open::Artifact => out.push(DrawOp::BeginArtifact(Artifact::Layout)),
+            Open::Artifact => {
+                let kind = self.artifacts.last().copied();
+                out.push(DrawOp::BeginArtifact(kind.unwrap_or(Artifact::Layout)));
+            }
             Open::Tagged(id) => {
                 if self.parents.len() <= page {
                     self.parents.resize_with(page + 1, Vec::new);

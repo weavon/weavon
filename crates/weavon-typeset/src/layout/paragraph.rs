@@ -228,8 +228,22 @@ impl<'d> Layout<'d, '_> {
         align: Align,
         cell_dir: Direction,
     ) -> Vec<Line> {
+        self.wrap_cell_para(pieces, w, 0.0, base, align, cell_dir)
+    }
+
+    /// The lines of a cell paragraph whose first line has the indent `first`.
+    pub(super) fn wrap_cell_para(
+        &mut self,
+        pieces: &[Piece],
+        w: f64,
+        first: f64,
+        base: f64,
+        align: Align,
+        cell_dir: Direction,
+    ) -> Vec<Line> {
         let resolved_align = align.resolve(cell_dir);
-        let cfg = self.table_cell_break_config(w, base, resolved_align);
+        let mut cfg = self.table_cell_break_config(w, base, resolved_align);
+        cfg.text_indent = first;
         let mut lines = knuth_plass::break_paragraph(pieces, cfg, &mut self.ts);
         for line in &mut lines {
             line.base_dir = cell_dir;

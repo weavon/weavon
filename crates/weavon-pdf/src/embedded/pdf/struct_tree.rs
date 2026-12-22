@@ -54,6 +54,15 @@ pub(super) fn tree_objects(
             *slot = true;
         }
     }
+    // A kept table keeps its empty cells, so each row has the same columns.
+    for (id, elem) in tree.elems.iter().enumerate() {
+        if weavon_ast::is_name!(elem.tag, "TR" | "TH" | "TD")
+            && kept.get(elem.parent).copied().unwrap_or(false)
+            && let Some(slot) = kept.get_mut(id)
+        {
+            *slot = true;
+        }
+    }
     let root = alloc();
     let parent_tree = alloc();
     let mut ids = vec![0u32; count];

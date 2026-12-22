@@ -48,6 +48,9 @@ impl<'d> Layout<'d, '_> {
             if br_before.is_some() {
                 self.apply_break_before(br_before)?;
             }
+            if let Some(section) = self.s.source.section_start(block) {
+                self.start_section(section);
+            }
             let mut page_before = None;
             let (mut bx, mut bw) = if depth == 0 {
                 page_before = self.start_page_group(self.block_page_property(block).as_ref())?;

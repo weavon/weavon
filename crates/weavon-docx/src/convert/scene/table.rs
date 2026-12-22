@@ -1,18 +1,19 @@
 use std::num::NonZeroU32;
 
 use weavon_scene::{
-    Border, BorderStyle, Cell, CellAlign, CellFormat, ColorRef, Fiftieths, Length, Row, Shading,
-    Table, TableFormat, Width,
+    Border, BorderStyle, Cell, CellAlign, CellFormat, ColorRef, Fiftieths, Insets, Length, Row,
+    RowHeight, Shading, SignedLength, Table, TableFormat, Width,
 };
 
-use super::props::{color, length, on, twips};
+use super::props::{color, length, on, signed_length, twips};
+use super::table_style::{Regions, StyledTable, TableStyle, edges};
 use crate::convert::tables::collect_table_children;
 use crate::ns::DocxNs;
 use crate::xml::ElemRef;
 
 /// A border side as the source sets it. `None` means that the source does not
 /// set the side. `Some(None)` means that the side draws no line.
-type Side = Option<Option<Border>>;
+pub(super) type Side = Option<Option<Border>>;
 
 /// The sides of `w:tblBorders`, `w:tcBorders` and `w:pBdr`, in the order of
 /// [`side`].
@@ -22,8 +23,8 @@ pub(super) const TOP: usize = 0;
 pub(super) const START: usize = 1;
 pub(super) const BOTTOM: usize = 2;
 pub(super) const END: usize = 3;
-const INSIDE_H: usize = 4;
-const INSIDE_V: usize = 5;
+pub(super) const INSIDE_H: usize = 4;
+pub(super) const INSIDE_V: usize = 5;
 
 /// The cell margins at the top, the start, the bottom and the end when no
 /// table style and no `w:tblCellMar` sets them. These are the margins of
@@ -50,9 +51,13 @@ fn side(local: &str) -> Option<usize> {
 /// The table properties of a table style or of `w:tblPr`.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct TableProps {
-    borders: Sides,
-    margins: [Option<Length>; 4],
+    pub(super) borders: Sides,
+    margins: Margins,
+    indent: Option<SignedLength>,
 }
+
+/// The margins of `w:tblCellMar` or `w:tcMar`, in the order of [`side`].
+type Margins = [Option<Length>; 4];
 
 impl TableProps {
     pub(super) fn read(ns: &DocxNs, tbl_pr: ElemRef<'_>) -> Self {
@@ -61,68 +66,105 @@ impl TableProps {
             props.borders = sides(ns, borders);
         }
         if let Some(mar) = ns.w_child(tbl_pr, "tblCellMar") {
-            for child in mar.elements().filter(|c| ns.in_w(*c)) {
-                if let Some(slot) = side(child.local()).and_then(|i| props.margins.get_mut(i)) {
-                    *slot = child.attr_w(ns.w_uri, "w").and_then(twips).map(length);
-                }
-            }
+            props.margins = margins(ns, mar);
         }
+        props.indent = ns
+            .w_child(tbl_pr, "tblInd")
+            .filter(|ind| ns.w_attr(*ind, "type").is_none_or(|unit| unit == "dxa"))
+            .and_then(|ind| ns.w_attr(ind, "w").and_then(twips))
+            .map(signed_length);
         props
     }
 
     pub(super) fn over(&mut self, top: &Self) {
         over_sides(&mut self.borders, &top.borders);
-        for (slot, value) in self.margins.iter_mut().zip(top.margins) {
-            if value.is_some() {
-                *slot = value;
-            }
-        }
+        over_margins(&mut self.margins, &top.margins);
+        self.indent = top.indent.or(self.indent);
     }
 }
 
-/// Reads a `w:tbl` over the properties `props` of its table style. Each side
-/// of a cell takes the side of its `w:tcBorders`. Else it takes the outer or
-/// the inner border of the table. Returns the table and the index in
-/// [`Table::cells`] of each `w:tc`, or `None` for a table with no
-/// `w:tblGrid`.
+fn over_margins(margins: &mut Margins, top: &Margins) {
+    for (slot, value) in margins.iter_mut().zip(top) {
+        *slot = value.or(*slot);
+    }
+}
+
+fn margins(ns: &DocxNs, el: ElemRef<'_>) -> Margins {
+    let mut out = Margins::default();
+    for child in el.elements().filter(|c| ns.in_w(*c)) {
+        if let Some(slot) = side(child.local()).and_then(|i| out.get_mut(i)) {
+            *slot = child.attr_w(ns.w_uri, "w").and_then(twips).map(length);
+        }
+    }
+    out
+}
+
+fn insets(margins: &Margins) -> Insets {
+    let margin = |side: usize| margins[side].unwrap_or(CELL_MARGINS[side]);
+    let mut out = Insets::default();
+    (out.top, out.start) = (margin(TOP), margin(START));
+    (out.bottom, out.end) = (margin(BOTTOM), margin(END));
+    out
+}
+
+/// A table with the data that the scene does not keep.
+pub(super) struct SourceTable {
+    pub(super) table: Table,
+    /// The index in [`Table::cells`] of each `w:tc`.
+    pub(super) owners: Vec<Option<u32>>,
+    /// The regions of each cell.
+    pub(super) regions: Vec<Regions>,
+}
+
+/// Reads a `w:tbl` over its table style. A cell side comes from `w:tcBorders`,
+/// then from `w:tblPr`, then from the style. Returns `None` for a table with
+/// no columns.
 pub(super) fn read(
     ns: &DocxNs,
     tbl: ElemRef<'_>,
-    mut props: TableProps,
-    style: Option<&str>,
-) -> Option<(Table, Vec<Option<u32>>)> {
+    style: &TableStyle,
+    style_id: Option<&str>,
+) -> Option<SourceTable> {
     let tbl_pr = ns.w_child(tbl, "tblPr");
-    if let Some(pr) = tbl_pr {
-        props.over(&TableProps::read(ns, pr));
-    }
-    let number = |el: Option<ElemRef<'_>>| el.and_then(|el| ns.w_attr_val(el)?.trim().parse().ok());
-    let mut grid = Vec::new();
-    for col in ns.w_children(ns.w_child(tbl, "tblGrid")?, "gridCol") {
-        grid.push(
+    let own = tbl_pr
+        .map(|pr| TableProps::read(ns, pr))
+        .unwrap_or_default();
+    let mut props = style.table;
+    props.over(&own);
+    let trs = collect_table_children(tbl, ns, "tr");
+    let mut grid: Vec<Length> = ns
+        .w_child(tbl, "tblGrid")
+        .into_iter()
+        .flat_map(|grid| ns.w_children(grid, "gridCol"))
+        .map(|col| {
             ns.w_attr(col, "w")
                 .and_then(twips)
-                .map_or(Length::ZERO, length),
-        );
+                .map_or(Length::ZERO, length)
+        })
+        .collect();
+    if grid.is_empty() {
+        let widest = trs.iter().map(|tr| row_columns(ns, *tr)).max();
+        grid = vec![Length::ZERO; widest.unwrap_or(0)];
     }
     let columns = u32::try_from(grid.len()).ok().filter(|n| *n > 0)?;
     let (mut rows, mut cells, mut direct, mut owners) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut top_cell_by_column: Vec<Option<usize>> = vec![None; grid.len()];
-    for (r, tr) in collect_table_children(tbl, ns, "tr")
-        .into_iter()
-        .enumerate()
-    {
+    for (r, tr) in trs.into_iter().enumerate() {
         let r = u32::try_from(r).ok()?;
         let tr_pr = ns.w_child(tr, "trPr");
         let row_prop = |name| tr_pr.and_then(|pr| ns.w_child(pr, name));
+        let is_on = |name| row_prop(name).is_some_and(|el| on(ns, el));
         let mut row = Row::default();
-        row.header = row_prop("tblHeader").is_some_and(|h| on(ns, h));
+        (row.header, row.cant_split, row.hidden) =
+            (is_on("tblHeader"), is_on("cantSplit"), is_on("hidden"));
+        row.height = row_prop("trHeight").map_or(RowHeight::Auto, |el| row_height(ns, el));
         rows.push(row);
-        let mut col = number(row_prop("gridBefore")).unwrap_or(0);
+        let mut col = number(ns, row_prop("gridBefore")).unwrap_or(0);
         for tc in collect_table_children(tr, ns, "tc") {
             let tc_pr = ns.w_child(tc, "tcPr");
             let prop = |name| tc_pr.and_then(|pr| ns.w_child(pr, name));
-            let span = number(prop("gridSpan"))
+            let span = number(ns, prop("gridSpan"))
                 .unwrap_or(1)
                 .max(1)
                 .min(columns.saturating_sub(col));
@@ -147,7 +189,13 @@ pub(super) fn read(
                 let mut cell = Cell::new(r, col);
                 cell.cols = cols;
                 cell.format = cell_format(ns, tc_pr);
-                direct.push(prop("tcBorders").map_or_else(Sides::default, |b| sides(ns, b)));
+                cell.format.margins = prop("tcMar").map(|mar| {
+                    let mut sides = props.margins;
+                    over_margins(&mut sides, &margins(ns, mar));
+                    insets(&sides)
+                });
+                let borders = prop("tcBorders").map(|borders| sides(ns, borders));
+                direct.push((borders.unwrap_or_default(), prop("shd").is_some()));
                 if let Some(top) = top_cell_by_column.get_mut(col as usize) {
                     *top = Some(cells.len());
                 }
@@ -158,11 +206,9 @@ pub(super) fn read(
         }
     }
     let last_row = rows.len() as u32;
-    let edges = props.borders;
-    let pick = |own: Side, outer: bool, edge: usize, inside: usize| {
-        own.or(edges[if outer { edge } else { inside }]).flatten()
-    };
-    for (cell, own) in cells.iter_mut().zip(direct) {
+    let styled = StyledTable::new(ns, tbl_pr, style, [last_row, columns]);
+    let mut regions = Vec::with_capacity(cells.len());
+    for (cell, (borders, has_shading)) in cells.iter_mut().zip(direct) {
         if let (1, Width::Abs { length }) = (cell.cols.get(), cell.format.width)
             && let Some(slot) = grid
                 .get_mut(cell.col as usize)
@@ -170,33 +216,69 @@ pub(super) fn read(
         {
             *slot = length;
         }
-        let end = cell.col + cell.cols.get();
+        let (found, from_style, shading) = styled.cell(cell);
+        regions.push(found);
+        if !has_shading {
+            cell.format.shading = shading;
+        }
+        let from_table = edges(&own.borders, cell, [[0, last_row], [0, columns]]);
+        let pick = |side: usize| {
+            borders[side]
+                .or(from_table[side])
+                .or(from_style[side])
+                .flatten()
+        };
         let borders = &mut cell.format.borders;
-        borders.top = pick(own[TOP], cell.row == 0, TOP, INSIDE_H);
-        borders.bottom = pick(
-            own[BOTTOM],
-            cell.row + cell.rows.get() == last_row,
-            BOTTOM,
-            INSIDE_H,
-        );
-        borders.start = pick(own[START], cell.col == 0, START, INSIDE_V);
-        borders.end = pick(own[END], end == columns, END, INSIDE_V);
+        (borders.top, borders.start) = (pick(TOP), pick(START));
+        (borders.bottom, borders.end) = (pick(BOTTOM), pick(END));
     }
     let mut format = TableFormat::default();
     format.width = tbl_pr
         .and_then(|pr| ns.w_child(pr, "tblW"))
         .map_or(Width::Auto, |w| width(ns, w));
-    let borders = &mut format.borders;
+    let (borders, edges) = (&mut format.borders, props.borders);
     (borders.top, borders.start) = (edges[TOP].flatten(), edges[START].flatten());
     (borders.bottom, borders.end) = (edges[BOTTOM].flatten(), edges[END].flatten());
     (borders.inside_h, borders.inside_v) = (edges[INSIDE_H].flatten(), edges[INSIDE_V].flatten());
-    let margin = |side: usize| props.margins[side].unwrap_or(CELL_MARGINS[side]);
-    let margins = &mut format.cell_margins;
-    (margins.top, margins.start) = (margin(TOP), margin(START));
-    (margins.bottom, margins.end) = (margin(BOTTOM), margin(END));
-    format.style = style.map(Into::into);
+    format.cell_margins = insets(&props.margins);
+    format.indent = props.indent.unwrap_or_default();
+    format.style = style_id.map(Into::into);
     let table = Table::new(grid, rows, cells, format).ok()?;
-    Some((table, owners))
+    Some(SourceTable {
+        table,
+        owners,
+        regions,
+    })
+}
+
+fn number(ns: &DocxNs, el: Option<ElemRef<'_>>) -> Option<u32> {
+    ns.w_attr_val(el?)?.trim().parse().ok()
+}
+
+fn row_columns(ns: &DocxNs, tr: ElemRef<'_>) -> usize {
+    /// The column limit of Word. It limits the grid that a `w:gridSpan` can make.
+    const MAX_COLUMNS: u32 = 63;
+    let count = |el, pr, name| {
+        let pr = ns.w_child(el, pr).and_then(|pr| ns.w_child(pr, name));
+        number(ns, pr).map(|n| n.min(MAX_COLUMNS) as usize)
+    };
+    let cells = collect_table_children(tr, ns, "tc").into_iter();
+    count(tr, "trPr", "gridBefore").unwrap_or(0)
+        + cells
+            .map(|tc| count(tc, "tcPr", "gridSpan").unwrap_or(1).max(1))
+            .sum::<usize>()
+}
+
+/// Word reads a height with no `w:hRule` as a minimum height.
+fn row_height(ns: &DocxNs, el: ElemRef<'_>) -> RowHeight {
+    let Some(length) = ns.w_attr_val(el).and_then(twips).map(length) else {
+        return RowHeight::Auto;
+    };
+    match ns.w_attr(el, "hRule") {
+        Some("auto") => RowHeight::Auto,
+        Some("exact") => RowHeight::Exact { length },
+        _ => RowHeight::AtLeast { length },
+    }
 }
 
 fn cell_format(ns: &DocxNs, tc_pr: Option<ElemRef<'_>>) -> CellFormat {
@@ -517,11 +599,18 @@ mod tests {
     }
 
     #[test]
-    fn a_table_with_no_grid_gets_no_scene_table() {
-        let body = format!("<w:tbl><w:tr>{}</w:tr></w:tbl>", cell("A", ""));
-        let (doc, scene) = read_scene(&package(&body, &format!(r#"<w:styles xmlns:w="{W}"/>"#)));
-        assert!(matches!(doc.blocks[0], weavon_ast::Block::Table(_)));
-        let node = scene.node(scene.node_ix(0).unwrap());
-        assert!(node.attach.is_none(), "w:tblGrid is required");
+    fn a_table_with_no_grid_has_the_columns_of_its_widest_row() {
+        let span = r#"<w:tcW w:w="900" w:type="dxa"/>"#;
+        let body = format!(
+            r#"<w:tbl><w:tr><w:trPr><w:gridBefore w:val="1"/></w:trPr>{}{}</w:tr><w:tr>{}</w:tr></w:tbl>"#,
+            cell("A", span),
+            cell("B", ""),
+            cell("C", r#"<w:gridSpan w:val="2"/>"#),
+        );
+        let (_, scene) = read_scene(&package(&body, &format!(r#"<w:styles xmlns:w="{W}"/>"#)));
+        let (_, table) = scene_table(&scene, 0);
+        assert_eq!(table.grid(), [0, 900, 0].map(Length::twips));
+        let places: Vec<(u32, u32)> = table.cells().iter().map(|c| (c.row, c.col)).collect();
+        assert_eq!(places, [(0, 1), (0, 2), (1, 0)]);
     }
 }
