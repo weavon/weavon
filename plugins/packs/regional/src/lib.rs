@@ -54,10 +54,12 @@ pub const MAX_RATIO: u64 = 200;
 /// The largest sum in bytes of the formulas of one document. A part of a
 /// formula counts each time that the plugin copies it to a larger part.
 pub const MAX_FORMULA_BYTES: usize = 1 << 20;
-/// The largest number of elements in the tag files of one OFD document, and
-/// of the objects that they name. An object counts each time.
+/// The largest number of elements in the tag files of one OFD file, and of the
+/// pieces of text that the tags name. A piece counts one time for each tag that
+/// names it.
 pub const MAX_TAGS: usize = 1 << 14;
-/// The largest sum in bytes of the texts of all tags of one OFD document.
+/// The largest sum in bytes of the names and the texts of all tags of one OFD
+/// file.
 pub const MAX_TAG_BYTES: usize = 256 << 10;
 /// The largest number of places in the grids of all tables of one document.
 pub const MAX_TABLE_CELLS: usize = 1 << 20;

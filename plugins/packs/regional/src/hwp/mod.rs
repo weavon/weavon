@@ -98,7 +98,6 @@ pub(crate) fn write(container: &Container<'_>, output: &mut Output) -> Result<()
     doc.finish()
 }
 
-/// The sums in bytes of the streams that the plugin decompressed.
 #[derive(Default)]
 struct Sizes {
     compressed: u64,

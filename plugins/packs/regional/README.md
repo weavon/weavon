@@ -110,7 +110,7 @@ An input that passes a cap ends with the failure `Limit`.
 | Formulas of all equations | `MAX_FORMULA_BYTES` in `src/lib.rs` |
 | Tables, text boxes, and notes in each other | `MAX_NESTING` in `src/lib.rs` |
 | Pages of an OFD document | `MAX_PAGES` in `src/lib.rs` |
-| Elements of the tag files of an OFD document, the objects that they name, and the texts of the tags | `MAX_TAGS` and `MAX_TAG_BYTES` in `src/lib.rs` |
+| Elements of the tag files of an OFD document, the pieces of text that the tags name, and the texts of the tags | `MAX_TAGS` and `MAX_TAG_BYTES` in `src/lib.rs` |
 | Changes of the style in an Ichitaro text, and reads of its text store | `MAX_STYLES` and `MAX_STORE_READS` in `src/jtd/store.rs` |
 | Data records of an HWP stream | `MAX_RECORDS` in `src/hwp/record.rs` |
 

@@ -52,14 +52,11 @@ impl Bytes<'_> {
     }
 }
 
-/// The kind of an entry of an archive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
     File,
     Folder,
-    /// A symbolic link or a hard link.
     Link,
-    /// For example a device or a pipe.
     Other,
 }
 
@@ -100,7 +97,6 @@ fn gunzip(input: &Input) -> Result<Vec<u8>, Failure> {
     Ok(bytes)
 }
 
-/// The reason why a program must not write a file with this path.
 pub(super) fn path_problem(path: &str) -> Option<&'static str> {
     if path.contains('\0') {
         Some("The path has a zero byte.")
@@ -135,10 +131,10 @@ fn base(items: &[Item]) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Adds a finding for each entry that a bag cannot have. `items` has the full
-/// path of each entry of the archive, in the order of the archive.
+/// Sorts `items` by path, and adds a finding for each entry that a bag cannot
+/// have. `items` has the full path of each entry of the archive.
 fn check_entries(items: &mut [Item], base: &str, findings: &mut Findings) {
-    // At the start of the folder, `~` is a part of a name and not a home folder.
+    // The name of the folder of the bag can start with `~`, for example `~bag/`.
     let base_problem = path_problem(base.trim_start_matches('~'));
     items.sort_by(|a, b| parts(&a.path).cmp(parts(&b.path)));
     let mut others = 0;

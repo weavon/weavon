@@ -83,8 +83,6 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
     page.finish()
 }
 
-/// Writes a manifest. It does not write the content of an assertion that is not
-/// a part of the claim.
 fn write_manifest(
     manifest: &Manifest<'_>,
     checks: &[Check],
@@ -178,7 +176,6 @@ fn field<'v>(value: &'v Value, name: &str) -> &'v str {
     field.unwrap_or_default()
 }
 
-/// A table with no text in this column does not show the column.
 fn check_cell(check: Check) -> Cell {
     text_cell(match check {
         Check::Match => "",

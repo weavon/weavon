@@ -45,7 +45,6 @@ impl Defaults<'_> {
     }
 }
 
-/// The questions and the bytes of copied choices that a quiz can still have.
 struct Budget {
     questions: usize,
     copied_bytes: usize,

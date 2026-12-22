@@ -92,11 +92,9 @@ pub(crate) fn entry(package: &[u8], name: &str) -> Vec<u8> {
     entry.expect("the package has the entry")
 }
 
-/// A block of a Zstandard frame.
 #[derive(Clone)]
 pub(crate) enum ZstdBlock {
     Raw(Vec<u8>),
-    /// A byte and its count.
     Repeated(u8, usize),
     Compressed(Vec<u8>),
 }
@@ -104,7 +102,6 @@ pub(crate) enum ZstdBlock {
 /// The largest content of a Zstandard block.
 pub(crate) const ZSTD_BLOCK: usize = 128 << 10;
 
-/// A Zstandard frame, which can tell the size of its content.
 pub(crate) fn zstd_frame(size: Option<usize>, blocks: &[ZstdBlock]) -> Vec<u8> {
     let mut frame = vec![0x28, 0xB5, 0x2F, 0xFD];
     match size {
@@ -136,13 +133,13 @@ pub(crate) fn zstd(bytes: &[u8]) -> Vec<u8> {
     zstd_frame(Some(bytes.len()), &raw_blocks(bytes))
 }
 
-/// The Huffman weights of 255 symbols, as a finite state entropy code. Each
-/// weight is 1, but one is 0. The last symbol has no weight in the data.
+/// The Huffman weights of the first 255 symbols of a table with 256 symbols, as
+/// a finite state entropy code. One weight is 0, and each other weight is 1.
 pub(crate) const WEIGHTS_255: [u8; 5] = [0x00, 0x7E, 0x2D, 0x40, 0x96];
-/// The same for 256 symbols, so the last symbol has no byte value.
+/// The same for the first 256 symbols of a table with 257 symbols. The last
+/// symbol has no byte value.
 pub(crate) const WEIGHTS_256: [u8; 5] = [0x00, 0x7E, 0x33, 0x40, 0xB5];
 
-/// A frame with one byte, which has the Huffman code `code`.
 pub(crate) fn huffman_frame(weights: [u8; 5], code: &[u8]) -> Vec<u8> {
     let body = [&[5], &weights[..], code].concat();
     let literals = (body.len() as u32) << 14 | 1 << 4 | 2;

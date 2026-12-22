@@ -15,8 +15,9 @@ const MAX_BLOCK: usize = 128 << 10;
 const MAX_HUFFMAN_BITS: u32 = 11;
 /// The last of the 256 byte values has no weight in the data.
 const MAX_WEIGHTS: usize = 255;
-/// A frame gets the memory for its size at once when the size is not more
-/// than this number of times the compressed data. A larger size can be false.
+/// Before it decompresses a frame, the reader takes memory for the size in the
+/// header, but at most this number of times the compressed data. The size can be
+/// false.
 const TRUSTED_RATIO: usize = 16;
 
 const LITERAL_LENGTHS: Code = Code {
@@ -351,11 +352,11 @@ impl Huffman {
     }
 }
 
-/// The decompressed bytes. They grow only to `cap`.
 struct Content {
     bytes: Vec<u8>,
     cap: usize,
-    /// The length after the current frame, if the frame tells it.
+    /// The length after the current frame, or `cap` when the frame does not tell
+    /// its size.
     expected: usize,
 }
 

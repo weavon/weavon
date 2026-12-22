@@ -1,5 +1,3 @@
-//! Manifest stores that the builder of the plugin does not make.
-
 use provenance::c2pa::cbor::Value;
 use provenance::c2pa::{Exclusion, jumbf};
 use provenance::digest::Algorithm;
@@ -34,8 +32,6 @@ pub(crate) fn range(start: u64, len: u64) -> Value {
     ])
 }
 
-/// The assertion `c2pa.hash.data` of a file that has `exclusions`, with the
-/// digest of `covered`.
 pub(crate) fn data_hash(covered: &[u8], exclusions: Value) -> Value {
     Value::map([
         ("exclusions", exclusions),
@@ -44,16 +40,11 @@ pub(crate) fn data_hash(covered: &[u8], exclusions: Value) -> Value {
     ])
 }
 
-/// A manifest that is not in a store.
 pub(crate) struct Draft<'b> {
     pub(crate) label: &'b str,
-    /// The claim names each of these assertions with its digest.
     pub(crate) named: Vec<(&'b str, Value)>,
-    /// Assertions that the claim does not name.
     pub(crate) other: Vec<(&'b str, Value)>,
-    /// The labels in `named` of assertions that the manifest does not have.
     pub(crate) removed: Vec<&'b str>,
-    /// More fields of the claim.
     pub(crate) claim: Vec<(&'b str, Value)>,
 }
 
@@ -100,9 +91,9 @@ pub(crate) fn store(drafts: &[Draft<'_>]) -> Vec<u8> {
     superbox(b"c2pa", "c2pa", &manifests)
 }
 
-/// Puts the store that `make` gives in a file with `embed`. The length of the
-/// store must be known before the digest of the file, so the function makes
-/// the store until its length stays the same.
+/// Puts the store that `make` gives in a file with `embed`. The digest of the
+/// file depends on the length of the store, and the store has the digest. So the
+/// function makes the store again until its length stays the same.
 pub(crate) fn embedded(
     embed: impl Fn(&[u8]) -> (Vec<u8>, Exclusion),
     make: impl Fn(&[u8], Exclusion) -> Vec<u8>,

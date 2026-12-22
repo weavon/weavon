@@ -49,8 +49,8 @@ pub fn run(input: &Input, output: &mut Output) -> Result<(), Failure> {
     quiz::write(input, output)
 }
 
-/// Makes place for `len` more bytes. The memory doubles, so that many small
-/// calls copy the bytes only a few times, but it does not pass `expected`.
+/// Makes room for `len` more bytes. The capacity doubles, but it does not pass
+/// `expected` unless the `len` bytes need it.
 fn grow(bytes: &mut Vec<u8>, len: usize, expected: usize) -> Result<(), Failure> {
     const SMALLEST: usize = 64 << 10;
     if bytes.capacity() - bytes.len() >= len {

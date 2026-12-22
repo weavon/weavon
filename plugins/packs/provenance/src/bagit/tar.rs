@@ -103,7 +103,8 @@ pub(super) fn items(bytes: &Bytes<'_>) -> Result<Vec<Item>, Failure> {
             b'L' => next.path = Some(field(&meta()?)),
             b'x' => pax(&meta()?, &mut next).ok_or(Failure::Malformed)?,
             b'g' => {
-                // A path or a size for all files would hide files.
+                // A global record applies to each later entry. One path or one
+                // size cannot be correct for all entries.
                 let mut all = Next::default();
                 pax(&meta()?, &mut all).ok_or(Failure::Malformed)?;
                 if all.path.is_some() || all.size.is_some() {

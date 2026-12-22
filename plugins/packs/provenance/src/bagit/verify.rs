@@ -259,7 +259,6 @@ fn manifests(
 
 fn check_names(manifests: &[Manifest], files: &[FileReport], report: &mut Report) {
     let findings = &mut report.findings;
-    // `Source::open` checks the path of each file that the bag has.
     let missing = files.iter().filter(|file| file.len.is_none());
     let mut paths: BTreeSet<&str> = missing.map(|file| file.path.as_str()).collect();
     paths.extend(report.fetch.iter().map(|fetch| fetch.path.as_str()));
@@ -299,7 +298,6 @@ fn check_names(manifests: &[Manifest], files: &[FileReport], report: &mut Report
     }
 }
 
-/// The files that the receiver must get.
 fn fetched(fetch: &[Fetch]) -> HashSet<&str> {
     fetch.iter().map(|fetch| fetch.path.as_str()).collect()
 }

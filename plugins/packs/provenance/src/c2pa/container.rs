@@ -1,7 +1,6 @@
 //! The manifest store in a file. A JPEG file has the store in the segments
-//! APP11, and a PNG file and a RIFF file have it in a chunk. In each other
-//! file, the store is one range of bytes, and [`scan`] finds it by the type of
-//! its first superbox.
+//! APP11, and a PNG file and a RIFF file have it in a chunk. A JUMBF file has
+//! only boxes. In each other file, [`scan`] searches for the type of the store.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -16,22 +15,19 @@ use crate::digest::Budget;
 pub(super) const MAX_STORE_BYTES: u64 = 4 << 20;
 /// The length of the headers of the boxes `jumb` and `jumd` and of the type.
 const STORE_HEAD_LEN: usize = 32;
-/// The largest number of segments before the image data of a JPEG file.
+/// The largest number of segments and fill bytes before the image data of a
+/// JPEG file.
 const MAX_SEGMENTS: usize = 1 << 14;
-/// The largest number of segments with a part of a box.
 const MAX_BOX_SEGMENTS: usize = 1 << 12;
-/// The largest number of chunks of a PNG file or a RIFF file.
 const MAX_CHUNKS: usize = 1 << 16;
 
-/// A manifest store in a file.
 pub(super) struct Found {
-    /// The box of the store.
     pub(super) bytes: Vec<u8>,
-    /// The ranges of the file that hold the box and the headers around it. A
-    /// digest of the file cannot cover them.
+    /// The ranges of the file that hold the box and the headers around it. The
+    /// digest of the file can exclude only these ranges.
     pub(super) places: Vec<Range<u64>>,
-    /// The number of manifest stores in the file. The other fields are of the
-    /// last one.
+    /// The number of stores in a JPEG, PNG, RIFF, or PDF file. It is 1 for each
+    /// other file, because the search ends at the first store.
     pub(super) count: usize,
 }
 
@@ -80,8 +76,9 @@ pub(crate) fn is_container(head: &[u8]) -> bool {
     Container::of(head).is_some()
 }
 
-/// Finds the container of `input` and reads its last manifest store, or `None`
-/// for a file with no store. The search takes its fuel from `budget`.
+/// Finds the container of `input` and reads its manifest store, or gives `None`
+/// when the search finds no store. For a JPEG, PNG, RIFF, or PDF file, it reads
+/// the last store. For a TIFF or ISO base media file, it reads the first store.
 pub(super) fn open(
     input: &Input,
     budget: &mut Budget,
@@ -104,8 +101,6 @@ pub(super) fn open(
 }
 
 impl Found {
-    /// Reads the box in the range `store`. `around` has the ranges of the
-    /// headers around the box.
     pub(super) fn read(
         input: &Input,
         store: Range<u64>,
@@ -126,7 +121,7 @@ impl Found {
 
 /// The length of the store whose box starts with `head`, or `None` for a
 /// different box. A box with the length 0 continues to the end of the data
-/// around it. A store below the cap needs no long header.
+/// around it. The function gives `None` for a box with a long header.
 fn store_len(head: &[u8]) -> Option<u32> {
     let (len, rest) = head.split_first_chunk()?;
     let (name, rest) = rest.split_first_chunk::<4>()?;
@@ -141,7 +136,6 @@ pub(super) fn store_len_at(input: &Input, start: u64) -> Result<Option<u32>, Fai
     Ok(store_len(&head))
 }
 
-/// The range of a store in data that ends at `end`.
 pub(super) fn store_range(start: u64, len: u32, end: u64) -> Range<u64> {
     match len {
         0 => start..end,
@@ -156,7 +150,6 @@ struct Chunk {
     tail: u64,
 }
 
-/// The chunk with the header `head`, or `None` for the last chunk.
 fn png_chunk(head: [u8; 8]) -> Option<Chunk> {
     let [l0, l1, l2, l3, name @ ..] = head;
     (name != *b"IEND").then_some(Chunk {
@@ -176,7 +169,6 @@ fn riff_chunk(head: [u8; 8]) -> Option<Chunk> {
     })
 }
 
-/// Finds the last store in the chunks of the range `chunks` of the file.
 fn chunks(
     input: &Input,
     chunks: Range<u64>,
@@ -213,19 +205,15 @@ fn chunks(
     found.transpose()
 }
 
-/// A segment APP11 with a part of a box.
 struct Segment {
-    /// The number of the box.
     number: u16,
     /// The number of earlier boxes with the same `number`.
-    copy: usize,
+    earlier_boxes: usize,
     packet: u32,
-    /// The offset of the marker.
     start: u64,
     data: Range<u64>,
 }
 
-/// Reads the segments APP11 up to the image data.
 fn segments(input: &Input) -> Result<Vec<Segment>, Failure> {
     const APP11: u8 = 0xEB;
     const START_OF_SCAN: u8 = 0xDA;
@@ -286,14 +274,15 @@ fn segments(input: &Input) -> Result<Vec<Segment>, Failure> {
             if segments.len() == MAX_BOX_SEGMENTS {
                 return Err(Failure::Limit);
             }
-            let (copy, packets): &mut (usize, HashSet<u32>) = boxes.entry(number).or_default();
+            let (earlier_boxes, packets): &mut (usize, HashSet<u32>) =
+                boxes.entry(number).or_default();
             if !packets.insert(packet) {
-                *copy += 1;
+                *earlier_boxes += 1;
                 *packets = HashSet::from([packet]);
             }
             segments.push(Segment {
                 number,
-                copy: *copy,
+                earlier_boxes: *earlier_boxes,
                 packet,
                 start: offset,
                 data,
@@ -304,8 +293,8 @@ fn segments(input: &Input) -> Result<Vec<Segment>, Failure> {
     Ok(segments)
 }
 
-/// Reads the first `len` bytes of the box in `parts`, and gives the ranges of
-/// the file that hold them and the headers of their segments.
+/// Reads the first `len` bytes of the box in `parts`. The ranges are the places
+/// in the file of these bytes and of the headers of their segments.
 fn join(input: &Input, parts: &[Segment], len: u64) -> Result<(Vec<u8>, Vec<Range<u64>>), Failure> {
     let lens = parts.iter().map(|part| part.data.end - part.data.start);
     let mut left = len.min(lens.sum());
@@ -333,9 +322,11 @@ fn join(input: &Input, parts: &[Segment], len: u64) -> Result<(Vec<u8>, Vec<Rang
 /// first segment of a box has the packet number 1.
 fn jpeg(input: &Input) -> Result<Option<Found>, Failure> {
     let mut segments = segments(input)?;
-    segments.sort_by_key(|segment| (segment.number, segment.copy, segment.packet));
+    segments.sort_by_key(|segment| (segment.number, segment.earlier_boxes, segment.packet));
     let mut stores = Vec::new();
-    for parts in segments.chunk_by(|a, b| (a.number, a.copy) == (b.number, b.copy)) {
+    for parts in
+        segments.chunk_by(|a, b| (a.number, a.earlier_boxes) == (b.number, b.earlier_boxes))
+    {
         let (head, _) = join(input, parts, STORE_HEAD_LEN as u64)?;
         if let Some(len) = store_len(&head) {
             stores.push((parts, len));

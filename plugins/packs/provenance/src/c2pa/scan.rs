@@ -1,5 +1,3 @@
-//! The search for a manifest store in all bytes of a file.
-
 use std::ops::Range;
 
 use weavon_plugin_kit::{read, read_failure};
@@ -17,52 +15,59 @@ const FUEL_PER_BYTE: u64 = 3;
 /// PDF file.
 const MAX_OBJECT_HEAD_BYTES: u64 = 1_024;
 
-/// A Horspool search.
-struct Search<'i> {
+struct Horspool<'i> {
     input: &'i Input,
     needle: &'static [u8],
-    /// The number of bytes that the search can skip after each byte.
+    /// The number of bytes that the window moves, for each value of its last
+    /// byte.
     steps: [u8; 256],
-    /// The bytes of `input` from the offset `start`.
     buffer: Vec<u8>,
+    /// The offset of `buffer`.
     start: u64,
+    /// The offset where the search continues. It is not before `start`.
+    from: u64,
 }
 
-impl<'i> Search<'i> {
-    fn new(input: &'i Input, needle: &'static [u8]) -> Self {
+impl<'i> Horspool<'i> {
+    fn new(input: &'i Input, needle: &'static [u8], from: u64) -> Self {
         let mut steps = [needle.len() as u8; 256];
         for (rest, byte) in needle.iter().rev().enumerate().skip(1).rev() {
             steps[usize::from(*byte)] = rest as u8;
         }
-        Search {
+        Horspool {
             input,
             needle,
             steps,
             buffer: Vec::new(),
-            start: 0,
+            start: from,
+            from,
         }
     }
 
-    /// The offset of the first match from the offset `from`, which must not
-    /// decrease between two calls.
-    fn next(&mut self, mut from: u64) -> Result<Option<u64>, Failure> {
+    fn skip_to(&mut self, offset: u64) {
+        self.from = self.from.max(offset);
+    }
+
+    fn next(&mut self) -> Result<Option<u64>, Failure> {
         let needle = self.needle;
         let last = needle.len() - 1;
         let needle_end = needle[last];
         let steps = &self.steps;
         loop {
             let bytes = self.buffer.as_slice();
-            let mut at = (from - self.start).min(bytes.len() as u64) as usize;
+            let mut at = (self.from - self.start).min(bytes.len() as u64) as usize;
             while let Some(&end) = bytes.get(at + last) {
                 if end == needle_end && bytes.get(at..=at + last) == Some(needle) {
-                    return Ok(Some(self.start + at as u64));
+                    let found = self.start + at as u64;
+                    self.from = found + 1;
+                    return Ok(Some(found));
                 }
                 at += usize::from(steps[usize::from(end)]);
             }
-            from = from.max(self.start + at as u64);
-            self.start = from;
+            self.from = self.from.max(self.start + at as u64);
+            self.start = self.from;
             self.buffer.resize(MAX_READ, 0);
-            let len = self.input.read_at(from, &mut self.buffer);
+            let len = self.input.read_at(self.start, &mut self.buffer);
             self.buffer.truncate(len.map_err(read_failure)?);
             if self.buffer.len() <= last {
                 return Ok(None);
@@ -70,24 +75,20 @@ impl<'i> Search<'i> {
         }
     }
 
-    /// The offset and the length of the first store whose type is at the
-    /// offset `from` or after it.
-    fn store(&mut self, mut from: u64) -> Result<Option<(u64, u32)>, Failure> {
-        while let Some(at) = self.next(from)? {
+    fn store(&mut self) -> Result<Option<(u64, u32)>, Failure> {
+        while let Some(at) = self.next()? {
             if let Some(start) = at.checked_sub(TYPE_AT)
                 && let Some(len) = store_len_at(self.input, start)?
             {
                 return Ok(Some((start, len)));
             }
-            from = at + 1;
         }
         Ok(None)
     }
 }
 
-/// Finds the first store.
 pub(super) fn first(input: &Input, budget: &mut Budget) -> Result<Option<Found>, Failure> {
-    let store = Search::new(input, &STORE).store(0)?;
+    let store = Horspool::new(input, &STORE, 0).store()?;
     let searched = store.map_or(input.len(), |(start, _)| start);
     budget.reserve(searched.saturating_mul(FUEL_PER_BYTE));
     let store = store.map(|(start, len)| store_range(start, len, input.len()));
@@ -100,14 +101,15 @@ pub(super) fn first(input: &Input, budget: &mut Budget) -> Result<Option<Found>,
 /// stream. The function uses such a store only when no stream has a store.
 pub(super) fn pdf(input: &Input, budget: &mut Budget) -> Result<Option<Found>, Failure> {
     budget.reserve(input.len().saturating_mul(FUEL_PER_BYTE));
-    let mut search = Search::new(input, &STORE);
+    let mut search = Horspool::new(input, &STORE, 0);
     let mut streams = (0, None);
     let mut others = (0, None);
-    let mut from = 0;
-    while let Some((start, len)) = search.store(from)? {
+    while let Some((start, len)) = search.store()? {
         // A file in the store can have a store of its own.
-        let end = store_range(start, len, u64::MAX).end;
-        from = if end <= input.len() { end } else { start + 1 } + TYPE_AT;
+        let end = store_range(start, len, start).end;
+        if end <= input.len() {
+            search.skip_to(end + TYPE_AT);
+        }
         let stores = if is_stream(input, start)? {
             &mut streams
         } else {
@@ -139,7 +141,7 @@ fn is_stream(input: &Input, start: u64) -> Result<bool, Failure> {
 /// The end of the data of the stream that has the offset `start`. A line end
 /// comes after the data.
 fn stream_end(input: &Input, start: u64) -> Result<u64, Failure> {
-    let Some(end) = Search::new(input, b"endstream").next(start)? else {
+    let Some(end) = Horspool::new(input, b"endstream", start).next()? else {
         return Ok(input.len());
     };
     let from = end.saturating_sub(2).max(start);
@@ -152,7 +154,6 @@ fn stream_end(input: &Input, start: u64) -> Result<u64, Failure> {
     Ok(end - line_end)
 }
 
-/// The ranges before and after `store` that belong to its PDF object.
 fn object(input: &Input, store: &Range<u64>) -> Result<Vec<Range<u64>>, Failure> {
     let from = store.start.saturating_sub(MAX_OBJECT_HEAD_BYTES);
     let before = read(input, from, store.start - from, MAX_OBJECT_HEAD_BYTES)?;

@@ -157,8 +157,8 @@ fn compression_cases() -> Vec<Case> {
     ]
 }
 
-/// The old collection with one long note, which continues on the page
-/// `next`. The other pages of the file are zero.
+/// A new package that has the old collection with one long note. The note
+/// continues on the page `next`, and each page after the old collection is zero.
 fn note_with_overflow(next: u32) -> Vec<u8> {
     const LEAF: u8 = 13;
     const CELL: usize = 12;

@@ -32,7 +32,6 @@ pub(crate) const CERTIFICATE: &[u8] = include_bytes!("signer.der");
 pub(crate) const LABEL: &str = "urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20";
 pub(crate) const LATER_LABEL: &str = "urn:c2pa:5d1f7f0a-8b0c-4c7c-9a52-6a6f5b1f0e77";
 
-/// The bytes of `asset` that are not in `exclusions`.
 pub(crate) fn covered(asset: &[u8], exclusions: &[Exclusion]) -> Vec<u8> {
     let mut covered = Vec::new();
     let mut at = 0;
@@ -84,8 +83,6 @@ pub(crate) fn sidecar() -> Vec<u8> {
     builder.build(&signer()).expect("the store builds")
 }
 
-/// Puts a store of the builder in a file with `embed`, which gives the file
-/// and the range of the store.
 pub(crate) fn with_store(
     signer: &Signer<'_>,
     embed: impl Fn(&[u8]) -> (Vec<u8>, Exclusion),
@@ -113,7 +110,6 @@ pub(crate) fn insert(asset: &[u8], at: usize, bytes: &[u8]) -> (Vec<u8>, Exclusi
     ([&asset[..at], bytes, &asset[at..]].concat(), range)
 }
 
-/// Segments with `part` bytes of `store` in each one.
 pub(crate) fn jpeg_segments(store: &[u8], part: usize) -> Vec<u8> {
     let (header, content) = store.split_at(8);
     let mut segments = Vec::new();
@@ -129,7 +125,6 @@ pub(crate) fn jpeg_segments(store: &[u8], part: usize) -> Vec<u8> {
     segments
 }
 
-/// Puts `store` after the start of the image.
 pub(crate) fn jpeg(store: &[u8], part: usize) -> (Vec<u8>, Exclusion) {
     insert(JPEG, 2, &jpeg_segments(store, part))
 }
@@ -144,7 +139,6 @@ fn png_chunk(store: &[u8]) -> Vec<u8> {
     chunk
 }
 
-/// Puts `store` in a chunk `caBX` after the header chunk.
 pub(crate) fn png(store: &[u8]) -> (Vec<u8>, Exclusion) {
     insert(PNG, 33, &png_chunk(store))
 }
@@ -155,7 +149,6 @@ fn riff_chunk(store: &[u8]) -> Vec<u8> {
     chunk
 }
 
-/// Puts `store` in a chunk `C2PA` before the last chunk.
 pub(crate) fn riff(store: &[u8]) -> (Vec<u8>, Exclusion) {
     let chunk = riff_chunk(store);
     let len = (4 + chunk.len() + 12) as u32;
@@ -163,8 +156,6 @@ pub(crate) fn riff(store: &[u8]) -> (Vec<u8>, Exclusion) {
     insert(&file, 12, &chunk)
 }
 
-/// Files with two manifest stores. The digest of the second store covers the
-/// first one.
 pub(crate) fn revised_files() -> Vec<(&'static str, Vec<u8>)> {
     let last_chunk = PNG.len() - 12;
     let image = JPEG.len() - 2;
@@ -188,7 +179,6 @@ pub(crate) fn revised_files() -> Vec<(&'static str, Vec<u8>)> {
     ]
 }
 
-/// Images with a store, and with a second store after their last chunk.
 pub(crate) fn images_with_more_data() -> [Vec<u8>; 2] {
     [
         revised(with_store(&signer(), png), 0, png_chunk),
@@ -196,7 +186,6 @@ pub(crate) fn images_with_more_data() -> [Vec<u8>; 2] {
     ]
 }
 
-/// Puts a second store before the last `rest` bytes of `first`.
 fn revised(first: Vec<u8>, rest: usize, wrap: fn(&[u8]) -> Vec<u8>) -> Vec<u8> {
     let at = first.len() - rest;
     credential::embedded(
@@ -209,7 +198,6 @@ fn revised(first: Vec<u8>, rest: usize, wrap: fn(&[u8]) -> Vec<u8>) -> Vec<u8> {
     )
 }
 
-/// A PDF file with a store, and with a photo that has a store of its own.
 pub(crate) fn pdf_with_photo() -> Vec<u8> {
     let photo = signed_jpeg();
     let head = format!("2 0 obj\n<</Length {}>>\nstream\n", photo.len());

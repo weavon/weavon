@@ -1,5 +1,4 @@
-//! Files that a person changed after a program made them, and the finding
-//! that each one must have.
+//! Files with a changed or wrong part, and the finding that each one must have.
 
 use provenance::bagit::{BagBuilder, Payload};
 use provenance::c2pa::cbor::Value;
@@ -9,7 +8,6 @@ use super::archive::{FILE, PAX, pax, tar, tar_entry, zip};
 use super::credential::{Draft, actions, data_hash, embedded, range, store};
 use super::{LABEL, LATER_LABEL, covered, jpeg, pdf, png, signer, with_store};
 
-/// The name of the action that a person added. The output must not show it.
 pub(crate) const FORGED: &str = "c2pa.forgery";
 const ACTIONS: &str = "c2pa.actions.v2";
 const HASH: &str = "c2pa.hash.data";
@@ -27,7 +25,6 @@ pub(crate) fn cases() -> Vec<Tampered> {
     cases
 }
 
-/// The files of a valid bag with the file `data/a.txt`, in the folder `bag/`.
 pub(crate) fn bag_files() -> Vec<(String, Vec<u8>)> {
     let payload = Payload {
         path: "a.txt",
@@ -156,8 +153,6 @@ fn bags() -> Vec<Tampered> {
     ]
 }
 
-/// A PNG file with the manifests that `drafts` gives for the digest of the
-/// file.
 fn image<'b>(drafts: impl Fn(Value) -> Vec<Draft<'b>>) -> Vec<u8> {
     embedded(png, |file, place| {
         let exclusions = Value::Array(vec![range(place.start, place.len)]);
@@ -321,8 +316,6 @@ fn address(label: &str, assertion: &str) -> Value {
     ))
 }
 
-/// Two manifests. One of them does not have its assertion `missing`, and
-/// `remover` gives the number of the manifest that removes it.
 pub(crate) fn removal(owner: usize, missing: &'static str, remover: usize) -> Vec<u8> {
     let labels = [LABEL, LATER_LABEL];
     image(|hash| {

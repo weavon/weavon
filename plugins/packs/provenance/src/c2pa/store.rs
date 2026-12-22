@@ -98,8 +98,9 @@ pub struct Asset<'a> {
 pub enum Check {
     /// The claim names the assertion, and the digest matches.
     Match,
-    /// The digest does not match, or the claim does not name the assertion one
-    /// time. The assertion is not a part of the claim.
+    /// The assertion is not a part of the claim. The digest does not match, the
+    /// claim does not name the label exactly one time, or two assertions have
+    /// the label.
     Failed,
     /// The plugin did not compare the digest.
     NotChecked,
@@ -197,7 +198,7 @@ impl<'b> Manifest<'b> {
             bytes: found.bytes,
         };
         for kind in [CLAIM, SIGNATURE, ASSERTIONS] {
-            // A second box would hide its content from the checks.
+            // C2PA permits one box of each of these kinds.
             if found
                 .children
                 .iter()
@@ -331,8 +332,8 @@ impl<'b> Store<'b> {
     }
 
     /// Checks the claims, the digests of the assertions and of the ingredient
-    /// manifests, the dates of the signatures, and the digest of the file in
-    /// the active manifest. The checks do not include the value of a
+    /// manifests, and the dates of the signatures. In the active manifest, it
+    /// also checks the digest of the file. It does not check the value of a
     /// signature.
     ///
     /// `asset` is `None` for a store in a file of its own.
@@ -374,8 +375,6 @@ impl<'b> Store<'b> {
         Ok(report)
     }
 
-    /// The assertions that a later manifest removed. Each one is the number of
-    /// its manifest and its label. `numbers` has the number of each manifest.
     fn removed(
         &self,
         numbers: &HashMap<&str, usize>,
@@ -455,16 +454,13 @@ impl<'b> Store<'b> {
     }
 }
 
-/// The reference of an ingredient to its manifest. The name of the field is
-/// different in each version.
+/// The reference of an ingredient to its manifest. A newer ingredient has the
+/// field `activeManifest`, and an older one has `c2pa_manifest`.
 pub(super) fn ingredient_manifest(ingredient: &Value) -> Option<&Value> {
     let manifest = ingredient.get("activeManifest");
     manifest.or_else(|| ingredient.get("c2pa_manifest"))
 }
 
-/// Compares each assertion of `manifest` with the claim, and gives the result
-/// for each assertion. `is_removed` tells whether a later manifest removed the
-/// assertion with a label.
 fn check_assertions(
     manifest: &Manifest<'_>,
     is_removed: impl Fn(&str) -> bool,
@@ -476,12 +472,10 @@ fn check_assertions(
         report.findings.error(manifest.label, text);
         return vec![Check::Failed; manifest.assertions.len()];
     }
-    // `None` is an assertion that the claim does not name.
     let mut checks = vec![None; manifest.assertions.len()];
     let mut numbers = HashMap::new();
     for (number, assertion) in manifest.assertions.iter().enumerate() {
         if let Some(earlier) = numbers.insert(assertion.label, number) {
-            // The label does not tell which assertion the claim names.
             checks[earlier] = Some(Check::Failed);
             checks[number] = Some(Check::Failed);
             let text = "The manifest has more than one assertion with this label.";
@@ -552,7 +546,6 @@ fn check_assertions(
     checks.collect()
 }
 
-/// Checks the digest of the file in the manifest `active`.
 fn check_asset(
     active: &Manifest<'_>,
     asset: Option<Asset<'_>>,
@@ -592,7 +585,6 @@ fn check_asset(
     Ok(())
 }
 
-/// Sorts and joins `ranges`, and cuts them at `len`.
 fn merge(ranges: impl IntoIterator<Item = Range<u64>>, len: u64) -> Vec<Range<u64>> {
     let ranges = ranges.into_iter();
     let ranges = ranges.map(|range| range.start.min(len)..range.end.min(len));
@@ -612,9 +604,9 @@ fn total(ranges: &[Range<u64>]) -> u64 {
     ranges.iter().map(|range| range.end - range.start).sum()
 }
 
-/// Compares the digest `data` with the file. A person can change a part of the
-/// file that the digest does not cover, so the digest must cover all bytes
-/// that do not hold the store.
+/// Compares the digest `data` with the file. A person can change a byte that
+/// the digest does not cover. So the digest must cover each byte that is not in
+/// `places`.
 fn check_data(
     Asset { file, places }: Asset<'_>,
     label: &str,
@@ -673,8 +665,6 @@ fn check_data(
     Ok(())
 }
 
-/// The ranges that the digest `data` does not cover, or `None` for data that
-/// is not a list of ranges.
 fn exclusions(data: &Value) -> Option<Vec<Range<u64>>> {
     let list = match data.get("exclusions") {
         None => &[],

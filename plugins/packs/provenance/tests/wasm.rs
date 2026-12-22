@@ -57,7 +57,6 @@ fn module_gives_the_output_of_the_native_reader() {
     }
 }
 
-/// The status and the output of the module, or the error of the host.
 fn status(input: &[u8], limits: &PluginLimits) -> Result<(i32, Vec<u8>), PluginError> {
     let context = Context::new(Box::new(PureHost::sandboxed()));
     let mut output = Vec::new();

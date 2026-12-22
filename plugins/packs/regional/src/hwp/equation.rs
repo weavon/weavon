@@ -12,7 +12,8 @@ use weavon_plugin_sdk::Failure;
 use crate::Budget;
 
 const MAX_DEPTH: usize = 32;
-/// The part of the formula budget that one place of a matrix uses.
+/// The bytes of the formula budget that one place uses in a matrix that has its
+/// columns as groups.
 const PLACE_BYTES: usize = 16;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,8 +109,6 @@ struct Parser<'b> {
     budget: &'b mut Budget,
 }
 
-/// Gives `None` for a script that is not a formula, or that has too many
-/// groups in each other.
 pub(crate) fn latex(script: &str, budget: &mut Budget) -> Result<Option<String>, Failure> {
     let parser = Parser {
         tokens: tokens(script).into_iter().peekable(),

@@ -1,5 +1,3 @@
-//! Builders of ZIP and tar archives.
-
 use weavon_archive::zip::ArchiveWriter;
 
 pub(crate) fn zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
@@ -10,8 +8,9 @@ pub(crate) fn zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
     archive.finish().expect("the archive ends")
 }
 
-/// Moves each size and offset of the ZIP archive `zip`, which has no
-/// comment, to the ZIP64 fields (APPNOTE 4.3.14, 4.3.15, and 4.5.3).
+/// Moves each size and offset of the central directory and of its end record to
+/// the ZIP64 fields (APPNOTE 4.3.14, 4.3.15, and 4.5.3). `zip` has no archive
+/// comment.
 pub(crate) fn zip64(zip: &[u8]) -> Vec<u8> {
     const END: usize = 22;
     const HEADER: usize = 46;
@@ -59,13 +58,10 @@ pub(crate) fn zip64(zip: &[u8]) -> Vec<u8> {
     out
 }
 
-/// The type of a tar entry.
 pub(crate) const FILE: u8 = b'0';
 pub(crate) const PAX: u8 = b'x';
 pub(crate) const GLOBAL_PAX: u8 = b'g';
 
-/// An entry of a tar archive. `size` can be different from the length of
-/// `bytes`.
 pub(crate) fn tar_entry(kind: u8, path: &str, size: usize, bytes: &[u8]) -> Vec<u8> {
     let mut header = [0; 512];
     header[..path.len()].copy_from_slice(path.as_bytes());
@@ -92,7 +88,6 @@ pub(crate) fn pax(kind: u8, record: &str) -> Vec<u8> {
     tar_entry(kind, "pax", record.len(), record.as_bytes())
 }
 
-/// The tar entries of files, and then the entries `more`.
 pub(crate) fn tar(files: &[(&str, &[u8])], more: &[Vec<u8>]) -> Vec<u8> {
     let files = files
         .iter()
