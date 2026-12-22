@@ -22,8 +22,8 @@ pub use text::{
 use text::{SPECIAL_BYTE, drain_merged, join_in_place};
 use weavon_ast::slicing::SliceExt as _;
 
+use lookup::{Gap, MAX_RETAINED_CODE_RUN_LENGTHS, SEQ_FAST_STOP};
 pub use lookup::{Index, Tables, TablesCell, build_plain_table, build_seq_table};
-use lookup::{MAX_RETAINED_CODE_RUN_LENGTHS, SEQ_FAST_STOP, find_slot};
 pub use slice::Slice;
 
 use crate::block::SPACE;

@@ -30,30 +30,16 @@ impl<'s> Inl<'_, 's> {
     }
 
     pub fn find_in_buffer(&mut self, kind: Find, from: usize) -> Option<usize> {
-        let slot = find_slot(kind);
-        let known = {
-            let tables = self.ix.tables.borrow();
-            match slot {
-                Some(slot) => {
-                    (tables.finds_valid & (1 << slot) != 0).then(|| tables.finds_fast[slot])
-                }
-                None => tables.finds_extra.get(&kind).copied(),
-            }
+        let gap = match self.ix.tables.borrow_mut().searches(kind).get(from) {
+            Ok(result) => return result,
+            Err(gap) => gap,
         };
-        let result = match known {
-            Some((start, result)) if from >= start && result.is_none_or(|r| r >= from) => {
-                return result;
-            }
-            Some((start, result)) if from < start => self.scan_find(kind, from, start).or(result),
-            _ => self.scan_find(kind, from, self.s.len()),
-        };
-        let mut tables = self.ix.tables.borrow_mut();
-        if let Some(slot) = slot {
-            tables.finds_fast[slot] = (from, result);
-            tables.finds_valid |= 1 << slot;
-        } else {
-            tables.finds_extra.insert(kind, (from, result));
-        }
+        let result = self.scan_find(kind, from, gap.end).or(gap.result);
+        self.ix
+            .tables
+            .borrow_mut()
+            .searches(kind)
+            .keep(from, result);
         result
     }
 
@@ -224,18 +210,18 @@ impl<'s> Inl<'_, 's> {
 
     pub fn find_pattern_in_buffer(&mut self, pat: &str, from: usize) -> Option<usize> {
         let tables = Rc::clone(&self.ix.tables);
-        if let Some(&(start, result)) = tables.borrow().patterns.get(pat)
-            && from >= start
-            && result.is_none_or(|r| r >= from)
-        {
-            return result;
-        }
-        let limit = match tables.borrow().patterns.get(pat) {
-            Some(&(start, None)) if from < start => self
-                .s
-                .ceil_char_boundary(start.saturating_add(pat.len().saturating_sub(1))),
-            _ => self.s.hi,
+        let known = tables
+            .borrow()
+            .patterns
+            .get(pat)
+            .map_or(Err(Gap::ALL), |searches| searches.get(from));
+        let gap = match known {
+            Ok(result) => return result,
+            Err(gap) => gap,
         };
+        let limit = self
+            .s
+            .ceil_char_boundary(gap.end.saturating_add(pat.len().saturating_sub(1)));
         let result = self
             .s
             .all
@@ -244,10 +230,13 @@ impl<'s> Inl<'_, 's> {
             .map(|rel| from + rel);
         let scanned = result.map_or(limit.saturating_sub(from), |at| at - from + 1);
         crate::step(scanned);
+        let result = result.or(gap.result);
         tables
             .borrow_mut()
             .patterns
-            .insert(text_from(pat), (from, result));
+            .entry(text_from(pat))
+            .or_default()
+            .keep(from, result);
         result
     }
 }
