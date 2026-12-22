@@ -833,6 +833,19 @@ mod tests {
     }
 
     #[test]
+    fn a_length_above_the_limit_is_an_error_and_makes_no_slice() {
+        let byte = 0u8;
+        let limit = usize::try_from(Limits::restricted().max_input_size).unwrap();
+        for len in [limit + 1, isize::MAX as usize, usize::MAX] {
+            // SAFETY: `bytes_arg` rejects the length before it reads the buffer.
+            let status = unsafe { bytes_arg("input", &raw const byte, len) }
+                .map(<[u8]>::len)
+                .map_err(|failure| failure.status());
+            assert_eq!(status, Err(WEAVON_ERR_INVALID_ARG));
+        }
+    }
+
+    #[test]
     fn an_output_above_the_limit_is_a_conversion_error() {
         let limit = Limits::restricted().max_output_size;
         let mut result = finish(Ok(Ok(vec![b'x'; limit as usize + 1])));
