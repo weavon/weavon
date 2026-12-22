@@ -800,25 +800,13 @@ fn diagrams_pikchr_a_negative_size_variable_counts_as_zero() {
             );
         }
     }
-    // A zero size keeps the next object at the same place.
     for source in [
         "linewid = -2; line; dot",
         "movewid = -2; move; dot",
         "arcrad = -2; arc; dot",
         "boxwid = -2; box; dot",
     ] {
-        let first = svg("dot; right; line wid 0; dot");
-        let dots = |svg: &str| {
-            tags(svg, "ellipse")
-                .iter()
-                .map(|tag| (number(tag, "cx"), number(tag, "cy")))
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            dots(&svg(&format!("dot; {source}"))),
-            dots(&first),
-            "{source}"
-        );
+        assert_eq!(svg(source), svg(&source.replace("-2", "0")), "{source}");
     }
 }
 

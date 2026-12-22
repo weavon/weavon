@@ -9,7 +9,7 @@ use super::shape::{
 
 /// The largest number of texts of one object.
 const MAX_TEXTS: usize = 5;
-const MAX_THICKNESS: f64 = 10.0;
+pub(super) const MAX_THICKNESS: f64 = 10.0;
 /// The number of points that give the box of an arc.
 const ARC_POINTS: u32 = 16;
 
@@ -416,7 +416,7 @@ impl Parser<'_> {
             .from
             .or(before.map(|last| self.objects[last].anchor(Edge::End)));
         let start = start.unwrap_or_default();
-        let arc_radius = self.variable("arcrad");
+        let arc_radius = self.variable("arcrad").max(0.0);
         let object = &mut self.objects[index];
         let has_path = !path.steps.is_empty();
         let mut points = vec![start];

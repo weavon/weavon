@@ -19,7 +19,7 @@ use super::budget::Budget;
 use super::error::ParseError;
 use super::graph::Limits;
 use super::theme::Theme;
-use attribute::{Path, Place};
+use attribute::{MAX_THICKNESS, Path, Place};
 use lex::{Parsed, Tok, Token};
 use shape::{Class, Direction, Metrics, Object, Point, add, sub};
 use value::{DEFAULT_INK, Value};
@@ -483,7 +483,8 @@ impl Parser<'_> {
         bounds.unwrap_or_default()
     }
 
-    /// An object with the default values of its class.
+    /// An object with the default values of its class. A negative size counts
+    /// as zero.
     fn new_object(&self, class: Class) -> Object {
         let value = |name| self.variable(name);
         let mut object = Object::new(class, self.direction);
@@ -510,11 +511,12 @@ impl Parser<'_> {
             Class::Oval => (value("ovalwid"), value("ovalht"), 0.0),
             Class::Text | Class::Block | Class::Place => (0.0, 0.0, 0.0),
         };
-        (object.width, object.height, object.radius) = (width, height, radius);
+        (object.width, object.height) = (width.max(0.0), height.max(0.0));
+        object.radius = radius.max(0.0);
         if class.is_line() {
-            object.step = (width, height);
+            object.step = (object.width, object.height);
         }
-        object.thickness = value("thickness").max(0.0);
+        object.thickness = value("thickness").clamp(0.0, MAX_THICKNESS);
         object.color = value("color");
         object.fill = value("fill");
         object.invisible = class == Class::Move;
