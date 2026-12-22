@@ -1,6 +1,4 @@
-//! Measures the memory of the process while programs run. Each test holds
-//! `ALONE`, because a different test in the same process changes the
-//! measurement.
+//! Measures the memory of the process while programs run.
 #![cfg(unix)]
 
 use std::process::Command;
@@ -13,7 +11,7 @@ use weavon_tex::{Config, Engine, Halt, Limit, Limits};
 const LIVE_BYTES: usize = 64 << 10;
 const MARGIN: usize = 4 << 20;
 
-static ALONE: Mutex<()> = Mutex::new(());
+static ONE_MEASUREMENT_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 fn resident_bytes() -> Option<usize> {
     let own = std::process::id().to_string();
@@ -24,7 +22,7 @@ fn resident_bytes() -> Option<usize> {
 
 #[test]
 fn the_live_bytes_limit_the_memory_of_the_process() {
-    let _alone = ALONE.lock();
+    let _measurement = ONE_MEASUREMENT_AT_A_TIME.lock();
     let tables = r"\catcode\lccode\uccode\sfcode\mathcode\delcode";
     let codes: String = tables
         .split_inclusive("code")
@@ -104,7 +102,7 @@ fn largest_growth(run: impl FnOnce()) -> Option<usize> {
 
 #[test]
 fn a_text_above_its_limit_does_not_fill_the_memory() {
-    let _alone = ALONE.lock();
+    let _measurement = ONE_MEASUREMENT_AT_A_TIME.lock();
     let name = "\u{1}".repeat(1 << 20);
     let setup = format!(
         r"\catcode`\{{=1 \catcode`\}}=2 \catcode1=11

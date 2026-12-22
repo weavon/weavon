@@ -7,7 +7,6 @@ use crate::scaled::write_scaled;
 use crate::store::{Glues, Kind, Lists, Scalars, Value, Var};
 use crate::token::{Cat, Macro, Name, Op, Spelling, Token};
 
-/// A text that refuses each write above its size.
 #[derive(Debug)]
 pub(crate) struct LimitedText {
     text: String,
@@ -31,8 +30,6 @@ impl Write for LimitedText {
     }
 }
 
-/// Writes `\newlinechar` as a line end, and a different control character in
-/// the form `^^M`.
 struct Printed<'a, W> {
     out: &'a mut W,
     newline: Option<char>,
@@ -96,7 +93,6 @@ impl Engine<'_> {
         Ok(())
     }
 
-    /// An empty text of a token list.
     pub(crate) fn empty_text(&self) -> LimitedText {
         LimitedText {
             text: String::new(),
@@ -105,7 +101,6 @@ impl Engine<'_> {
         }
     }
 
-    /// An empty text for a message or a file.
     pub(crate) fn empty_output(&self) -> LimitedText {
         let text = self.empty_text();
         let limits = self.config.limits;
@@ -120,7 +115,6 @@ impl Engine<'_> {
         }
     }
 
-    /// Pays for each byte that `write` adds to `out`.
     pub(crate) fn write_paid(
         &mut self,
         out: &mut LimitedText,
