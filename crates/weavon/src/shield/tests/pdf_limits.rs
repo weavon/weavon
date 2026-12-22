@@ -401,7 +401,8 @@ fn a_predictor_applies_only_to_the_filter_of_its_parameters() {
     assert_rule(&plain, None, "SHIELD-PDF-INVISIBLE");
     for dict in [
         format!("/Filter [/FlateDecode /ASCIIHexDecode] /DecodeParms {one_row}"),
-        format!("/Filter [/FlateDecode] /DP << /Predictor 1 >> /DecodeParms {one_row}"),
+        format!("/Filter /FlateDecode /DP << /Predictor 1 >> /DecodeParms {one_row}"),
+        format!("/Filter /FlateDecode /DP {one_row} /DecodeParms << /Predictor 1 >>"),
     ] {
         let report = report(
             &one_page(vec![flate_stream(&dict, marked.as_bytes(), 1)]),
