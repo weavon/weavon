@@ -33,8 +33,8 @@ pub fn missing(subsystem: Subsystem) -> Error {
 
 /// Returns a default data file of Pandoc.
 ///
-/// Only the templates of `weavon-data` are embedded. A name that Pandoc does not know gives the
-/// error of Pandoc.
+/// A file that Pandoc has and Weavon does not embed gives a "does not support" error. A name that
+/// Pandoc does not know gives the error of Pandoc.
 pub fn default_data_file(name: &str) -> Result<Vec<u8>> {
     let normal = crate::defaults::normalize(name);
     if normal == weavon_citeproc::DEFAULT_STYLE_FILE {
