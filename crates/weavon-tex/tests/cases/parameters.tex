@@ -1,0 +1,21 @@
+\input setup.inc
+\def\I#1{\say{\string#1=\the#1}{\global#1=7 #1=8 }\say{\the#1}}
+\I\pdfmajorversion \I\pdfminorversion \I\pdfcompresslevel \I\pdfobjcompresslevel
+\I\pdfdecimaldigits \I\pdfpagebox \I\pdfforcepagebox \I\pdfoptionalwaysusepdfpagebox \I\pdfinclusionerrorlevel
+\I\pdfinclusioncopyfonts \I\pdfimageresolution \I\pdfimagehicolor \I\pdfimageapplygamma \I\pdfimagegamma
+\I\pdfgamma \I\pdfpkresolution \I\pdfuniqueresname \I\pdfgentounicode \I\pdfdraftmode \I\pdfomitcharset
+\I\pdfomitinfodict \I\pdfomitprocset \I\pdfinfoomitdate \I\pdfsuppressptexinfo \I\pdfsuppresswarningdupdest
+\I\pdfsuppresswarningdupmap \I\pdfsuppresswarningpagegroup
+\def\D#1{\say{\string#1=\the#1}{\global#1=7pt \advance#1 by 1pt }\say{\the#1}}
+\count1=\pdfhorigin \say{\number\count1}\D\pdfhorigin \D\pdfvorigin \D\pdflinkmargin \D\pdfdestmargin \D\pdfthreadmargin
+\def\T#1{\say{\string#1=\the#1}{\global#1={/a [#1]}#1={b}}\say{\the#1}}
+\T\pdfpageattr \T\pdfpagesattr \T\pdfpageresources \T\pdfpkmode
+\def\M#1{\say{\string#1,\meaning#1}}
+\M\pdfliteral \M\pdfcolorstack \M\pdfsetmatrix \M\pdfsave \M\pdfrestore \M\pdfobj \M\pdfrefobj \M\pdfxform
+\M\pdfrefxform \M\pdfximage \M\pdfrefximage \M\pdfannot \M\pdfstartlink \M\pdfendlink \M\pdfoutline \M\pdfdest
+\M\pdfthread \M\pdfstartthread \M\pdfendthread \M\pdfinfo \M\pdfcatalog \M\pdfnames \M\pdftrailer
+\M\pdftrailerid \M\pdfmapfile \M\pdfmapline \M\pdffontattr \M\pdfincludechars \M\pdfspacefont
+\M\pdfinterwordspaceon \M\pdfinterwordspaceoff \M\pdffakespace \M\pdfrunninglinkon \M\pdfrunninglinkoff
+\M\pdfsnapy \M\pdfsnapycomp \M\pdfsnaprefpoint \M\pdfnobuiltintounicode
+\def\x{1F}\pdfglyphtounicode{A}{\x00}\pdfglyphtounicode\space\relax{A}\bgroup\x}\say{\meaning\pdfglyphtounicode}\pdfglyphtounicode A}{C}\say{x}
+\end

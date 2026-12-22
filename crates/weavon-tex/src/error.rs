@@ -36,11 +36,17 @@ pub enum Limit {
 pub enum Halt {
     /// The run reached a limit.
     Limit(Limit),
+    /// The run reached a command that only writes a PDF file, for example
+    /// `\pdfximage`. pdfTeX also stops here when `\pdfoutput` is zero.
+    PdfMode,
 }
 
 impl fmt::Display for Halt {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Halt::Limit(limit) = self;
+        let limit = match self {
+            Halt::Limit(limit) => limit,
+            Halt::PdfMode => return f.write_str("the TeX run needs the PDF mode of pdfTeX"),
+        };
         let name = match limit {
             Limit::Steps => "steps",
             Limit::Nesting => "nested expansions",
@@ -153,6 +159,7 @@ problems! {
     MisplacedLimits "Limit controls must follow a math operator"
     ExtraFence "Extra \\middle or \\right"
     BadSpecial "Incorrect \\special for a drawing, a color or a character"
+    NeedsPdfMode "The command is only for the PDF mode of pdfTeX"
     ErrorMessage "\\errmessage"
 }
 

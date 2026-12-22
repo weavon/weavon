@@ -45,7 +45,10 @@ fn run(program: &str, limits: Limits) -> (u64, Option<Limit>) {
     let steps = engine.steps();
     assert!(steps <= limits.steps, "{program}: too many steps");
     assert!(pages <= steps, "{program}: pages that cost no step");
-    let limit = result.err().map(|Halt::Limit(limit)| limit);
+    let limit = match result {
+        Err(Halt::Limit(limit)) => Some(limit),
+        _ => None,
+    };
     if limit == Some(Limit::Steps) {
         assert_eq!(steps, limits.steps, "{program}: an early stop");
     }

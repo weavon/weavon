@@ -75,6 +75,21 @@ fn a_pattern_obeys_the_limits() {
     assert_eq!(run(&slow, short), Err(Halt::Limit(Limit::Steps)));
 }
 
+#[test]
+fn a_command_that_writes_a_pdf_file_stops_the_run() {
+    for command in ["pdfliteral", "pdfobj", "pdfximage", "pdfinfo", "pdfmapfile"] {
+        let mut host = PureHost::default();
+        let mut engine = Engine::new(&mut host, Config::default()).expect("the primitives fit");
+        let program = format!(r"{SETUP}/ifdefined/{command} a/fi/setbox0/hbox{{/{command}{{}}}}");
+        engine.push_text("test", program).expect("one level");
+        assert_eq!(engine.run_text(), Err(Halt::PdfMode), "{command}");
+        let found = engine.diagnostics();
+        assert_eq!(found.len(), 1, "{command}");
+        assert_eq!(found[0].problem, Problem::NeedsPdfMode);
+        assert_eq!(found[0].detail, format!(r"\{command} "));
+    }
+}
+
 struct FontHost;
 
 impl Host for FontHost {

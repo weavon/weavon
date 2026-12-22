@@ -96,6 +96,10 @@ impl Engine<'_> {
             Cmd::EndCell => self.end_cell(token),
             Cmd::Primitive(Primitive::Action(action)) => self.run_action(token, action),
             Cmd::Primitive(Primitive::Command(command)) => self.run_command(token, command),
+            Cmd::Primitive(Primitive::PdfMode(_)) => {
+                self.report_token(Problem::NeedsPdfMode, Some(token))?;
+                Err(Halt::PdfMode)
+            }
             cmd if Self::starts_assignment(cmd) => self.run_assignment(token),
             _ => self.report_token(Problem::NotAllowed, Some(token)),
         }

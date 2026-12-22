@@ -44,6 +44,7 @@ impl Engine<'_> {
                     | Primitive::Query(_)
                     | Primitive::Action(_)
                     | Primitive::Command(_)
+                    | Primitive::PdfMode(_)
             ),
             _ => false,
         }
@@ -285,6 +286,11 @@ impl Engine<'_> {
                     self.scan_int()?;
                 }
                 self.keyword("autoexpand")?;
+            }
+            Assign::GlyphToUnicode => {
+                for _ in 0..2 {
+                    self.scan_text(true)?;
+                }
             }
             Assign::NoLigatures => {
                 let font = self.scan_font()?;

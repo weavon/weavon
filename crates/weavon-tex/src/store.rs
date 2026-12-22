@@ -501,6 +501,7 @@ impl Vars {
 }
 
 const BIG_POINT: i32 = 65_782;
+const INCH: i32 = 4_736_287;
 const MOST_EXPANSION: i32 = 1000;
 
 /// The values that a TeX with no format has, from the TeXbook, chapter 7 and
@@ -552,6 +553,14 @@ fn initial_scalar(table: usize, index: usize) -> i32 {
         const DEAD_CYCLES: usize = IntParam::MaxDeadCycles as usize;
         const ESCAPE: usize = IntParam::EscapeChar as usize;
         const END_LINE: usize = IntParam::EndLineChar as usize;
+        const MAJOR_VERSION: usize = IntParam::PdfMajorVersion as usize;
+        const MINOR_VERSION: usize = IntParam::PdfMinorVersion as usize;
+        const COMPRESS_LEVEL: usize = IntParam::PdfCompressLevel as usize;
+        const DECIMAL_DIGITS: usize = IntParam::PdfDecimalDigits as usize;
+        const IMAGE_RESOLUTION: usize = IntParam::PdfImageResolution as usize;
+        const IMAGE_HI_COLOR: usize = IntParam::PdfImageHiColor as usize;
+        const IMAGE_GAMMA: usize = IntParam::PdfImageGamma as usize;
+        const GAMMA: usize = IntParam::PdfGamma as usize;
         match index {
             MAG => 1000,
             TOLERANCE => 10_000,
@@ -559,12 +568,26 @@ fn initial_scalar(table: usize, index: usize) -> i32 {
             DEAD_CYCLES => 25,
             ESCAPE => i32::from(b'\\'),
             END_LINE => i32::from(b'\r'),
+            MAJOR_VERSION | IMAGE_HI_COLOR => 1,
+            MINOR_VERSION => 4,
+            COMPRESS_LEVEL => 9,
+            DECIMAL_DIGITS => 3,
+            IMAGE_RESOLUTION => 72,
+            IMAGE_GAMMA => 2200,
+            GAMMA => 1000,
             _ => 0,
         }
     } else if table == Scalars::Expansion as usize {
         MOST_EXPANSION
-    } else if table == Scalars::DimenParam as usize && index == DimenParam::PdfPxDimen as usize {
-        BIG_POINT
+    } else if table == Scalars::DimenParam as usize {
+        const PIXEL: usize = DimenParam::PdfPxDimen as usize;
+        const LEFT: usize = DimenParam::PdfHOrigin as usize;
+        const TOP: usize = DimenParam::PdfVOrigin as usize;
+        match index {
+            PIXEL => BIG_POINT,
+            LEFT | TOP => INCH,
+            _ => 0,
+        }
     } else {
         0
     }

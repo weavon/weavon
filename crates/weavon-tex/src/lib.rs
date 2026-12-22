@@ -27,7 +27,9 @@
 //!   example `\pdfprotrudechars`, `\letterspacefont`, `\pdfmatch` and
 //!   `\pdfsavepos`. The commands `\pdffontexpand` and `\pdfadjustspacing` and
 //!   the codes of the space between words are correct input, but no line
-//!   changes.
+//!   changes. A command that only writes a PDF file, for example `\pdfximage`,
+//!   stops the run with [`Halt::PdfMode`], as in pdfTeX when `\pdfoutput` is
+//!   zero.
 //! - [`Encoding::Utf8`] makes each character one token. The LaTeX kernel reads
 //!   UTF-8 text as bytes and thus needs [`Encoding::Bytes`].
 //!

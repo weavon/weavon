@@ -174,6 +174,33 @@ family! {
         AppendKern "pdfappendkern"
         TracingFonts "pdftracingfonts"
         ParTokenContext "partokencontext"
+        PdfMajorVersion "pdfmajorversion"
+        PdfMinorVersion "pdfminorversion"
+        PdfCompressLevel "pdfcompresslevel"
+        PdfObjCompressLevel "pdfobjcompresslevel"
+        PdfDecimalDigits "pdfdecimaldigits"
+        PdfPageBox "pdfpagebox"
+        PdfForcePageBox "pdfforcepagebox"
+        PdfAlwaysUsePageBox "pdfoptionalwaysusepdfpagebox"
+        PdfInclusionErrorLevel "pdfinclusionerrorlevel"
+        PdfInclusionCopyFonts "pdfinclusioncopyfonts"
+        PdfImageResolution "pdfimageresolution"
+        PdfImageHiColor "pdfimagehicolor"
+        PdfImageApplyGamma "pdfimageapplygamma"
+        PdfImageGamma "pdfimagegamma"
+        PdfGamma "pdfgamma"
+        PdfPkResolution "pdfpkresolution"
+        PdfUniqueResName "pdfuniqueresname"
+        PdfGenToUnicode "pdfgentounicode"
+        PdfDraftMode "pdfdraftmode"
+        PdfOmitCharSet "pdfomitcharset"
+        PdfOmitInfoDict "pdfomitinfodict"
+        PdfOmitProcSet "pdfomitprocset"
+        PdfInfoOmitDate "pdfinfoomitdate"
+        PdfSuppressPtexInfo "pdfsuppressptexinfo"
+        PdfSuppressDupDest "pdfsuppresswarningdupdest"
+        PdfSuppressDupMap "pdfsuppresswarningdupmap"
+        PdfSuppressPageGroup "pdfsuppresswarningpagegroup"
     }
 }
 
@@ -203,6 +230,11 @@ family! {
         PdfPxDimen "pdfpxdimen"
         PdfPageWidth "pdfpagewidth"
         PdfPageHeight "pdfpageheight"
+        PdfHOrigin "pdfhorigin"
+        PdfVOrigin "pdfvorigin"
+        PdfLinkMargin "pdflinkmargin"
+        PdfDestMargin "pdfdestmargin"
+        PdfThreadMargin "pdfthreadmargin"
     }
 }
 
@@ -242,6 +274,10 @@ family! {
         EveryCr "everycr"
         ErrHelp "errhelp"
         EveryEof "everyeof"
+        PdfPageAttr "pdfpageattr"
+        PdfPagesAttr "pdfpagesattr"
+        PdfPageResources "pdfpageresources"
+        PdfPkMode "pdfpkmode"
     }
 }
 
@@ -386,6 +422,7 @@ family! {
         CopyFont "pdfcopyfont"
         LetterSpaceFont "letterspacefont"
         FontExpand "pdffontexpand"
+        GlyphToUnicode "pdfglyphtounicode"
         NoLigatures "pdfnoligatures"
         BatchMode "batchmode"
         NonStopMode "nonstopmode"
@@ -575,6 +612,51 @@ family! {
     }
 }
 
+family! {
+    /// The commands that write a PDF file. pdfTeX stops at each of them when
+    /// `\pdfoutput` is zero.
+    pub(crate) enum PdfMode {
+        Literal "pdfliteral"
+        ColorStack "pdfcolorstack"
+        SetMatrix "pdfsetmatrix"
+        Save "pdfsave"
+        Restore "pdfrestore"
+        Object "pdfobj"
+        RefObject "pdfrefobj"
+        Form "pdfxform"
+        RefForm "pdfrefxform"
+        Image "pdfximage"
+        RefImage "pdfrefximage"
+        Annotation "pdfannot"
+        StartLink "pdfstartlink"
+        EndLink "pdfendlink"
+        Outline "pdfoutline"
+        Destination "pdfdest"
+        Thread "pdfthread"
+        StartThread "pdfstartthread"
+        EndThread "pdfendthread"
+        Info "pdfinfo"
+        Catalog "pdfcatalog"
+        Names "pdfnames"
+        Trailer "pdftrailer"
+        TrailerId "pdftrailerid"
+        MapFile "pdfmapfile"
+        MapLine "pdfmapline"
+        FontAttr "pdffontattr"
+        IncludeChars "pdfincludechars"
+        SpaceFont "pdfspacefont"
+        InterwordSpaceOn "pdfinterwordspaceon"
+        InterwordSpaceOff "pdfinterwordspaceoff"
+        FakeSpace "pdffakespace"
+        RunningLinkOn "pdfrunninglinkon"
+        RunningLinkOff "pdfrunninglinkoff"
+        SnapY "pdfsnapy"
+        SnapYComp "pdfsnapycomp"
+        SnapRefPoint "pdfsnaprefpoint"
+        NoBuiltinToUnicode "pdfnobuiltintounicode"
+    }
+}
+
 macro_rules! primitives {
     ($($family:ident)*) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -625,5 +707,5 @@ macro_rules! primitives {
 primitives! {
     Expand Test IntParam DimenParam GlueParam ToksParam CodeTable FontTable Registers Shorthand
     Definition Prefix Arithmetic MathFont BoxSize Shape PageInt PageDimen Assign Query
-    Action Command
+    Action Command PdfMode
 }
