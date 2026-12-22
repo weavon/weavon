@@ -1,5 +1,6 @@
 //! The identifiers of a source text and the places that use them.
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 use weavon_ast::SortCold as _;
 use weavon_ast::slicing::SliceExt as _;
@@ -75,6 +76,7 @@ pub(super) fn marks(text: &str, format: Option<FormatId>, parsed: &Parsed) -> Ve
         code: code(text, format, parsed),
         out: Vec::new(),
     };
+    let mut lists = Vec::new();
     let rules = match format {
         Some(FormatId::Bibtex | FormatId::Biblatex) => {
             for entry in bib_entries(text) {
@@ -90,7 +92,10 @@ pub(super) fn marks(text: &str, format: Option<FormatId>, parsed: &Parsed) -> Ve
         Some(FormatId::Typst) => TYPST,
         Some(FormatId::Html) => HTML,
         _ => {
-            scan.attributes();
+            lists = attribute_lists(text, format == Some(FormatId::CommonmarkX));
+            for id in lists.iter().filter_map(|list| list.id.clone()) {
+                scan.push(Kind::Label, id.start - 1, id.start, id.end);
+            }
             MARKDOWN
         }
     };
@@ -120,13 +125,18 @@ pub(super) fn marks(text: &str, format: Option<FormatId>, parsed: &Parsed) -> Ve
             let line = line.unwrap_or_default();
             let end = heading.start + line.len();
             let last = heading.start + line.trim_end().len();
-            let place = id_place(line).filter(|_| inlines.binary_search(&last).is_err());
+            let list = lists.binary_search_by_key(&last, |list| list.end).ok();
+            let list = list.filter(|_| inlines.binary_search(&last).is_err());
+            let place = list.map(|index| {
+                let list = lists.at(index);
+                list.id.as_ref().map_or(list.start, |id| id.start)
+            });
             scan.out.push(Mark {
                 kind: Kind::Heading,
                 file: String::new(),
                 name: heading.id.clone(),
                 full: heading.start..end,
-                start: place.map_or(end, |place| heading.start + place),
+                start: place.unwrap_or(end),
             });
         }
     }
@@ -134,62 +144,105 @@ pub(super) fn marks(text: &str, format: Option<FormatId>, parsed: &Parsed) -> Ve
     scan.out
 }
 
-/// Returns the byte offset of the identifier in the attribute list at the end
-/// of a Markdown heading line, or else of the start of the list.
-fn id_place(line: &str) -> Option<usize> {
-    let line = line.trim_end().strip_suffix('}')?;
-    line.rmatch_indices('{').find_map(|(open, _)| {
-        let before = line.at(..open);
-        let escapes = before.len() - before.trim_end_matches('\\').len();
-        let id = list_id(line.at(open + 1..)).filter(|_| escapes % 2 == 0)?;
-        Some(open + 1 + id.unwrap_or(0))
-    })
+struct AttributeList {
+    /// The byte offset after the opening brace.
+    start: usize,
+    /// The byte range of the identifier that the format keeps.
+    id: Option<Range<usize>>,
+    /// The byte offset after the closing brace.
+    end: usize,
 }
 
-/// Returns the byte offset of the last identifier in the text of an attribute
-/// list. The result is `None` when the text is not an attribute list.
-fn list_id(list: &str) -> Option<Option<usize>> {
-    let mut id = None;
-    let mut rest = list.trim_start();
-    while let Some(first) = rest.chars().next() {
-        let tail = rest.at(first.len_utf8()..);
-        let name = tail.find(|c: char| !c.is_alphanumeric() && !"-_:.".contains(c));
-        let name = name.unwrap_or(tail.len());
-        let after = tail.at(name..);
-        let len = match first {
-            '#' if name > 0 => {
-                id = Some(list.len() - rest.len() + 1);
-                1 + name
+/// Returns the attribute lists of a text in text order. A list has no blank
+/// line. `first_id` tells if the first identifier of a list applies, and not
+/// the last one.
+fn attribute_lists(text: &str, first_id: bool) -> Vec<AttributeList> {
+    let mut lists = Vec::new();
+    let mut visited = BTreeSet::new();
+    let (mut at, mut end) = (0, 0);
+    for line in text.split_inclusive('\n') {
+        end += line.len();
+        if end < text.len() && !line.trim_start_matches(is_margin).is_empty() {
+            continue;
+        }
+        let block = text.at(..end);
+        while let Some(open) = block.at(at..).find('{') {
+            let before = block.at(..at + open);
+            let escapes = before.len() - before.trim_end_matches('\\').len();
+            at += open + 1;
+            if escapes % 2 == 0
+                && let Some(list) = attribute_list(block, at, first_id, &mut visited)
+            {
+                at = list.end;
+                lists.push(list);
             }
-            '.' if name > 0 => 1 + name,
-            '-' if name == 0 => 1,
-            _ if (first == '_' || first.is_alphabetic()) && after.starts_with('=') => {
-                let value = after.at(1..);
-                match value.chars().next().filter(|c| matches!(c, '"' | '\'')) {
-                    Some(quote) => {
-                        let mut escaped = true;
-                        let end = value.find(|c| {
-                            let end = c == quote && !escaped;
-                            escaped = c == '\\' && !escaped;
-                            end
-                        })?;
-                        rest.len() - value.len() + end + 1
-                    }
-                    None => {
-                        let end = |c: char| c.is_whitespace() || matches!(c, '{' | '}');
-                        rest.find(end).unwrap_or(rest.len())
-                    }
-                }
-            }
-            _ => return None,
-        };
-        rest = rest.at(len..);
-        if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+        }
+        at = end;
+    }
+    lists
+}
+
+/// Tells if a character can come before the text of a line in a block quote.
+fn is_margin(c: char) -> bool {
+    c == '>' || c.is_whitespace()
+}
+
+/// Reads the attribute list whose text starts at `start`. An attribute in
+/// `visited` is part of a text that is not a list, thus no list has it.
+fn attribute_list(
+    text: &str,
+    start: usize,
+    first_id: bool,
+    visited: &mut BTreeSet<usize>,
+) -> Option<AttributeList> {
+    let (mut at, mut id) = (start, None);
+    loop {
+        let rest = text.at(at..);
+        let mut item = rest.trim_start();
+        let space = rest.at(..rest.len() - item.len());
+        if space.contains('\n') {
+            item = item.trim_start_matches(is_margin);
+        }
+        let from = text.len() - item.len();
+        if item.starts_with('}') {
+            let end = from + 1;
+            return Some(AttributeList { start, id, end });
+        }
+        if at > start && space.is_empty() || !visited.insert(from) {
             return None;
         }
-        rest = rest.trim_start();
+        at = from + attribute_len(item)?;
+        if item.starts_with('#') && !(first_id && id.is_some()) {
+            id = Some(from + 1..at);
+        }
     }
-    Some(id)
+}
+
+/// Returns the number of bytes of the attribute at the start of a text.
+fn attribute_len(text: &str) -> Option<usize> {
+    let first = text.chars().next()?;
+    let tail = text.at(first.len_utf8()..);
+    let name = tail.find(|c: char| !c.is_alphanumeric() && !"-_:.".contains(c));
+    let name = name.unwrap_or(tail.len());
+    match first {
+        '#' | '.' if name > 0 => return Some(1 + name),
+        '-' if name == 0 => return Some(1),
+        _ if first == '_' || first.is_alphabetic() => {}
+        _ => return None,
+    }
+    let value = tail.at(name..).strip_prefix('=')?;
+    let Some(quote) = value.chars().next().filter(|c| matches!(c, '"' | '\'')) else {
+        let end = |c: char| c.is_whitespace() || matches!(c, '{' | '}');
+        return Some(text.len() - value.len() + value.find(end).unwrap_or(value.len()));
+    };
+    let value = value.at(1..);
+    let mut escaped = false;
+    let end = value.find(|c| {
+        let end = c == quote && !escaped;
+        escaped = c == '\\' && !escaped;
+        end
+    })?;
+    Some(text.len() - value.len() + end + 1)
 }
 
 /// Returns the byte range and the new text of the edit that gives a heading
@@ -282,23 +335,6 @@ impl Scan<'_> {
                 full: full..end,
                 start,
             });
-        }
-    }
-
-    /// Adds the identifier of each `{...}` attribute list of Markdown.
-    fn attributes(&mut self) {
-        let text = self.text;
-        for (open, _) in text.match_indices('{') {
-            let list = text.at(open + 1..);
-            let list = list.at(..list.find(['}', '{', '\n']).unwrap_or(0));
-            for (at, _) in list.match_indices('#') {
-                if at == 0 || list.at(..at).ends_with(' ') {
-                    let name = list.at(at + 1..).split(' ').next().unwrap_or_default();
-                    let start = open + at + 2;
-                    self.push(Kind::Label, start - 1, start, start + name.len());
-                    break;
-                }
-            }
         }
     }
 
@@ -421,21 +457,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn id_place_follows_the_pandoc_attribute_syntax() {
-        let cases = [
-            ("# A \\{.a}", None),
-            ("# A {.a,.b}", None),
-            ("# A {.a} b", None),
-            ("# A {.a} {.b}", Some("# A {.a} {".len())),
-            ("# A {k=\"{.b}\" .a}", Some("# A {".len())),
-            (
-                "# A {k=\"a\\\"} b\" #c}",
-                Some("# A {k=\"a\\\"} b\" #".len()),
-            ),
-            ("# A {#new{.a}", Some("# A {#new{".len())),
+    fn attribute_lists_follow_the_pandoc_syntax() {
+        let cases: [(&str, &[(&str, &str)]); 13] = [
+            ("# A \\{#a}", &[]),
+            ("# A {#a,.b}", &[]),
+            ("# A {#a/b}", &[]),
+            ("# A {#a", &[]),
+            ("# A {#a} {.b #c}", &[("{#a}", "a"), ("{.b #c}", "c")]),
+            ("{k=\"{#b}\" #a}", &[("{k=\"{#b}\" #a}", "a")]),
+            ("{k=\"a\\\"} b\" #c}", &[("{k=\"a\\\"} b\" #c}", "c")]),
+            ("{#new{.a}", &[("{.a}", "")]),
+            ("{#a k=\"b\nc\"}", &[("{#a k=\"b\nc\"}", "a")]),
+            ("{#a k=\"b\n\nc\" }", &[]),
+            ("> {#a\n>\n> .b}", &[]),
+            ("{k=\"a {#b}", &[("{#b}", "b")]),
+            ("{k='{#a .b", &[]),
         ];
-        for (line, place) in cases {
-            assert_eq!(id_place(line), place, "{line}");
+        for (text, expected) in cases {
+            let lists = attribute_lists(text, false);
+            let lists = lists.into_iter().map(|list| {
+                let id = list.id.unwrap_or_default();
+                (text.at(list.start - 1..list.end), text.at(id))
+            });
+            assert_eq!(lists.collect::<Vec<_>>(), expected, "{text}");
         }
     }
 }
