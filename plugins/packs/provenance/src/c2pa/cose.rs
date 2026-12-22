@@ -5,6 +5,7 @@ use weavon_plugin_sdk::Failure;
 use super::cbor::{self, Value};
 use super::der;
 pub use super::der::Certificate;
+use super::jumbf;
 
 const ALGORITHM: i128 = 1;
 const CERTIFICATES: i128 = 33;
@@ -33,6 +34,9 @@ pub struct Signature {
     pub time: Option<String>,
     /// The length of the signature value in bytes.
     pub len: usize,
+    /// Tells whether the padding, or the place of a claim in the message, has
+    /// data. The signature does not cover such data.
+    pub has_other_data: bool,
 }
 
 impl Signature {
@@ -47,7 +51,13 @@ impl Signature {
             Value::Tag(SIGN1_TAG, message) => *message,
             message => message,
         };
-        let [Value::Bytes(protected), unprotected, _, Value::Bytes(value)] = message.items() else {
+        let [
+            Value::Bytes(protected),
+            unprotected,
+            claim,
+            Value::Bytes(value),
+        ] = message.items()
+        else {
             return Err(Failure::Malformed);
         };
         let protected = if protected.is_empty() {
@@ -87,7 +97,19 @@ impl Signature {
             certificates,
             time,
             len: value.len(),
+            has_other_data: [Some(claim), unprotected.get("pad"), unprotected.get("pad2")]
+                .into_iter()
+                .flatten()
+                .any(|value| !is_padding(value)),
         })
+    }
+}
+
+fn is_padding(value: &Value) -> bool {
+    match value {
+        Value::Null => true,
+        Value::Bytes(bytes) => jumbf::is_padding(bytes),
+        _ => false,
     }
 }
 

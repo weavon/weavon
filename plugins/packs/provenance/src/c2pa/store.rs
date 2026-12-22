@@ -7,7 +7,7 @@ use weavon_plugin_sdk::{Failure, Input, MAX_READ};
 
 use super::cbor::{self, Value};
 use super::cose::Signature;
-use super::jumbf::{Kind, Superbox, kind};
+use super::jumbf::{Kind, Superbox, is_padding, kind};
 use crate::digest::{Algorithm, Budget};
 use crate::finding::{Findings, Level};
 
@@ -15,6 +15,7 @@ pub(super) const STORE: Kind = kind(b"c2pa");
 pub(super) const MANIFEST: Kind = kind(b"c2ma");
 const UPDATE_MANIFEST: Kind = kind(b"c2um");
 const COMPRESSED_MANIFEST: Kind = kind(b"c2cm");
+const MANIFESTS: [Kind; 3] = [MANIFEST, UPDATE_MANIFEST, COMPRESSED_MANIFEST];
 pub(super) const ASSERTIONS: Kind = kind(b"c2as");
 pub(super) const CLAIM: Kind = kind(b"c2cl");
 pub(super) const SIGNATURE: Kind = kind(b"c2cs");
@@ -26,6 +27,54 @@ const MAX_JSON_VALUES: usize = 1 << 14;
 pub struct Store<'b> {
     /// The manifests, in the order of the store.
     pub manifests: Vec<Manifest<'b>>,
+    others: Vec<Other<'b>>,
+}
+
+/// A part of a store that is not a part of a claim, an assertion, or a
+/// signature.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Other<'b> {
+    /// A superbox with this label.
+    Superbox(&'b str),
+    /// Content of the type `kind` in the superbox `parent`.
+    Content { parent: &'b str, kind: [u8; 4] },
+}
+
+impl<'b> Other<'b> {
+    /// Adds each other part of `found` to `others`. Content with only zeros is
+    /// padding.
+    fn find(found: &Superbox<'b>, others: &mut Vec<Other<'b>>) {
+        let children: Option<&[Kind]> = match found.kind {
+            STORE => Some(&MANIFESTS),
+            MANIFEST | UPDATE_MANIFEST => Some(&[CLAIM, SIGNATURE, ASSERTIONS]),
+            CLAIM | SIGNATURE => Some(&[]),
+            // The claim must name each assertion.
+            ASSERTIONS => None,
+            // The plugin does not read a manifest with compression.
+            _ => return,
+        };
+        let mut has_message = matches!(found.kind, CLAIM | SIGNATURE);
+        for (kind, bytes) in &found.content {
+            if has_message && kind == b"cbor" {
+                has_message = false;
+            } else if !is_padding(bytes) {
+                others.push(Other::Content {
+                    parent: found.name(),
+                    kind: *kind,
+                });
+            }
+        }
+        let Some(children) = children else {
+            return;
+        };
+        for child in &found.children {
+            if children.contains(&child.kind) {
+                Other::find(child, others);
+            } else {
+                others.push(Other::Superbox(child.name()));
+            }
+        }
+    }
 }
 
 /// A manifest, which is a claim about a file with its assertions and its
@@ -119,7 +168,7 @@ pub struct Report {
 }
 
 impl Report {
-    fn unchecked_digest(&mut self, item: &str, text: impl Into<String>) {
+    pub(super) fn unchecked_digest(&mut self, item: &str, text: impl Into<String>) {
         self.has_unchecked_digest = true;
         self.findings.add(Level::NotChecked, item, text);
     }
@@ -318,11 +367,14 @@ impl<'b> Store<'b> {
     /// [`Failure::Limit`] for data that passes a cap.
     pub fn parse(boxes: &[Superbox<'b>]) -> Result<Store<'b>, Failure> {
         let store = boxes.iter().rfind(|found| found.kind == STORE);
-        let manifests = store.ok_or(Failure::UnknownFormat)?.children.iter();
-        let manifests = manifests
-            .filter(|found| [MANIFEST, UPDATE_MANIFEST, COMPRESSED_MANIFEST].contains(&found.kind));
+        let store = store.ok_or(Failure::UnknownFormat)?;
+        let manifests = store.children.iter();
+        let manifests = manifests.filter(|found| MANIFESTS.contains(&found.kind));
+        let mut others = Vec::new();
+        Other::find(store, &mut others);
         Ok(Store {
             manifests: manifests.map(Manifest::parse).collect::<Result<_, _>>()?,
+            others,
         })
     }
 
@@ -332,9 +384,9 @@ impl<'b> Store<'b> {
     }
 
     /// Checks the claims, the digests of the assertions and of the ingredient
-    /// manifests, and the dates of the signatures. In the active manifest, it
-    /// also checks the digest of the file. It does not check the value of a
-    /// signature.
+    /// manifests, and the dates of the signatures. It also finds the parts of the
+    /// store that no check covers. In the active manifest, it also checks the
+    /// digest of the file. It does not check the value of a signature.
     ///
     /// `asset` is `None` for a store in a file of its own.
     ///
@@ -346,6 +398,18 @@ impl<'b> Store<'b> {
         if self.manifests.is_empty() {
             let text = "The store has no manifest.";
             report.findings.error("Manifest store", text);
+        }
+        for other in &self.others {
+            match other {
+                Other::Superbox(label) => {
+                    report.unchecked_digest(label, "The plugin does not check this box.");
+                }
+                Other::Content { parent, kind } => {
+                    let kind = String::from_utf8_lossy(kind);
+                    let text = format!("C2PA does not permit the content {kind} in this box.");
+                    report.findings.error(*parent, text);
+                }
+            }
         }
         let mut numbers = HashMap::new();
         for (number, manifest) in self.manifests.iter().enumerate() {
@@ -687,6 +751,10 @@ fn check_signature(manifest: &Manifest<'_>, findings: &mut Findings) {
     };
     if signature.algorithm.is_none() {
         findings.error(item, "C2PA does not permit the algorithm of the signature.");
+    }
+    if signature.has_other_data {
+        let text = "C2PA does not permit the data in the padding of the signature.";
+        findings.error(item, text);
     }
     let Some(signer) = signature.certificates.first() else {
         findings.error(item, "The signature has no certificate.");

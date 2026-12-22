@@ -1,6 +1,7 @@
 //! The manifest store in a file. A JPEG file has the store in the segments
-//! APP11, and a PNG file and a RIFF file have it in a chunk. A JUMBF file has
-//! only boxes. In each other file, [`scan`] searches for the type of the store.
+//! APP11, a PNG file and a RIFF file have it in a chunk, a TIFF file has it in a
+//! tag, and an ISO base media file has it in a box. A JUMBF file has only boxes.
+//! In a PDF file, [`scan`] searches for the type of the store.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -19,16 +20,26 @@ const STORE_HEAD_LEN: usize = 32;
 /// JPEG file.
 const MAX_SEGMENTS: usize = 1 << 14;
 const MAX_BOX_SEGMENTS: usize = 1 << 12;
+/// The largest number of chunks, and of boxes of an ISO base media file.
 const MAX_CHUNKS: usize = 1 << 16;
+/// The number of other boxes that need the fuel of one box `uuid`.
+const UUID_BOX_COST: usize = 4;
+/// The largest number of tags in all directories of a TIFF file.
+const MAX_TAGS: u64 = 1 << 18;
+/// The number of tags that need the fuel of one directory.
+const DIRECTORY_COST: u64 = 16;
+/// The measured fuel to read one tag.
+const FUEL_PER_TAG: u64 = 60;
 
 pub(super) struct Found {
     pub(super) bytes: Vec<u8>,
     /// The ranges of the file that hold the box and the headers around it. The
     /// digest of the file can exclude only these ranges.
     pub(super) places: Vec<Range<u64>>,
-    /// The number of stores in a JPEG, PNG, RIFF, or PDF file. It is 1 for each
-    /// other file, because the search ends at the first store.
+    /// The number of stores. It is 1 for a JUMBF file.
     pub(super) count: usize,
+    /// Tells whether the file has one more store, with only update manifests.
+    pub(super) has_updates: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,9 +87,8 @@ pub(crate) fn is_container(head: &[u8]) -> bool {
     Container::of(head).is_some()
 }
 
-/// Finds the container of `input` and reads its manifest store, or gives `None`
-/// when the search finds no store. For a JPEG, PNG, RIFF, or PDF file, it reads
-/// the last store. For a TIFF or ISO base media file, it reads the first store.
+/// Finds the container of `input` and reads its last manifest store, or gives
+/// `None` when the file has no store.
 pub(super) fn open(
     input: &Input,
     budget: &mut Budget,
@@ -95,7 +105,8 @@ pub(super) fn open(
             chunks(input, 12..end, riff_chunk)?
         }
         Container::Pdf => scan::pdf(input, budget)?,
-        Container::Tiff | Container::Media => scan::first(input, budget)?,
+        Container::Tiff => tiff(input, head.starts_with(b"II"), budget)?,
+        Container::Media => media(input)?,
     };
     Ok((container, found))
 }
@@ -115,6 +126,7 @@ impl Found {
             bytes,
             places,
             count,
+            has_updates: false,
         })
     }
 }
@@ -130,9 +142,15 @@ fn store_len(head: &[u8]) -> Option<u32> {
     (name == b"jumb" && kind == STORE).then_some(u32::from_be_bytes(*len))
 }
 
+/// The `N` bytes at `offset`. A byte after the end of the file is zero.
+fn bytes_at<const N: usize>(input: &Input, offset: u64) -> Result<[u8; N], Failure> {
+    let mut bytes = [0; N];
+    input.read_at(offset, &mut bytes).map_err(read_failure)?;
+    Ok(bytes)
+}
+
 pub(super) fn store_len_at(input: &Input, start: u64) -> Result<Option<u32>, Failure> {
-    let mut head = [0; STORE_HEAD_LEN];
-    input.read_at(start, &mut head).map_err(read_failure)?;
+    let head: [u8; STORE_HEAD_LEN] = bytes_at(input, start)?;
     Ok(store_len(&head))
 }
 
@@ -141,6 +159,19 @@ pub(super) fn store_range(start: u64, len: u32, end: u64) -> Range<u64> {
         0 => start..end,
         len => start..start + u64::from(len),
     }
+}
+
+/// The store at the start of `place`, which holds the data of a chunk, a tag,
+/// or a box.
+fn store_in(input: &Input, place: Range<u64>) -> Result<Option<Range<u64>>, Failure> {
+    let Some(len) = store_len_at(input, place.start)? else {
+        return Ok(None);
+    };
+    let store = store_range(place.start, len, place.end);
+    if store.is_empty() || store.end > place.end {
+        return Err(Failure::Malformed);
+    }
+    Ok(Some(store))
 }
 
 struct Chunk {
@@ -190,12 +221,8 @@ fn chunks(
         let start = offset + 8;
         let end = start + u64::from(chunk.len);
         if chunk.is_store
-            && let Some(len) = store_len_at(input, start)?
+            && let Some(store) = store_in(input, start..end)?
         {
-            let store = store_range(start, len, end);
-            if store.end > end {
-                return Err(Failure::Malformed);
-            }
             count += 1;
             last = Some((store, [offset..start, end..end + chunk.tail]));
         }
@@ -203,6 +230,121 @@ fn chunks(
     }
     let found = last.map(|(store, around)| Found::read(input, store, around.to_vec(), count));
     found.transpose()
+}
+
+/// Reads the store in a tag of a TIFF file (C2PA 2.2, A.3.5).
+fn tiff(
+    input: &Input,
+    is_little_endian: bool,
+    budget: &mut Budget,
+) -> Result<Option<Found>, Failure> {
+    const STORE_TAG: u16 = 0xCD41;
+    const UNDEFINED: u16 = 7;
+    let short = |bytes| match is_little_endian {
+        true => u16::from_le_bytes(bytes),
+        false => u16::from_be_bytes(bytes),
+    };
+    let long = |bytes| match is_little_endian {
+        true => u64::from(u32::from_le_bytes(bytes)),
+        false => u64::from(u32::from_be_bytes(bytes)),
+    };
+    let mut last = None;
+    let mut count = 0;
+    let mut tags_left = MAX_TAGS;
+    let mut directory = long(bytes_at(input, 4)?);
+    let mut bytes = Vec::new();
+    while directory != 0 {
+        let tags = short(bytes_at(input, directory)?);
+        let cost = DIRECTORY_COST + u64::from(tags);
+        tags_left = tags_left.checked_sub(cost).ok_or(Failure::Limit)?;
+        budget.reserve(cost * FUEL_PER_TAG);
+        bytes.resize(usize::from(tags) * 12 + 4, 0);
+        input
+            .read_exact_at(directory + 2, &mut bytes)
+            .map_err(read_failure)?;
+        let (tags, next) = bytes.as_chunks();
+        let mut places = tags.iter().filter_map(|tag| {
+            let [t0, t1, k0, k1, l0, l1, l2, l3, s0, s1, s2, s3] = *tag;
+            let start = long([s0, s1, s2, s3]);
+            let is_store = short([t0, t1]) == STORE_TAG && short([k0, k1]) == UNDEFINED;
+            is_store.then_some(start..start + long([l0, l1, l2, l3]))
+        });
+        if let Some(place) = places.next()
+            && let Some(store) = store_in(input, place)?
+        {
+            count += 1;
+            last = Some(store);
+        }
+        if places.next().is_some() {
+            return Err(Failure::Malformed);
+        }
+        directory = long(*next.first_chunk().ok_or(Failure::Malformed)?);
+    }
+    let found = last.map(|store| Found::read(input, store, Vec::new(), count));
+    found.transpose()
+}
+
+/// The name and the data of the box at `offset` in an ISO base media file.
+fn media_box(input: &Input, offset: u64) -> Result<([u8; 4], Range<u64>), Failure> {
+    let [l0, l1, l2, l3, name @ ..]: [u8; 8] = bytes_at(input, offset)?;
+    let start = offset + 8;
+    let (start, end) = match u32::from_be_bytes([l0, l1, l2, l3]) {
+        // The box continues to the end of the file.
+        0 => (start, Some(input.len())),
+        1 => {
+            let len = u64::from_be_bytes(bytes_at(input, start)?);
+            (start + 8, offset.checked_add(len))
+        }
+        len => (start, Some(offset + u64::from(len))),
+    };
+    let end = end.filter(|end| *end >= start).ok_or(Failure::Malformed)?;
+    Ok((name, start..end))
+}
+
+/// Reads the store in a box `uuid` of an ISO base media file (C2PA 2.2, A.5).
+fn media(input: &Input) -> Result<Option<Found>, Failure> {
+    const STORE_BOX: [u8; 16] = [
+        0xD8, 0xFE, 0xC3, 0xD6, 0x1B, 0x0E, 0x48, 0x3C, 0x92, 0x97, 0x58, 0x28, 0x87, 0x7E, 0xC4,
+        0x81,
+    ];
+    let mut last = None;
+    let mut count = 0;
+    let mut has_updates = false;
+    let mut boxes_left = MAX_CHUNKS;
+    let mut offset = 0;
+    while input.len() - offset >= 8 {
+        let (name, data) = media_box(input, offset)?;
+        let is_uuid = name == *b"uuid";
+        let cost = if is_uuid { UUID_BOX_COST } else { 1 };
+        boxes_left = boxes_left.checked_sub(cost).ok_or(Failure::Limit)?;
+        offset = data.end.min(input.len());
+        if !is_uuid {
+            continue;
+        }
+        // The type, a version, the purpose up to a zero byte, and an offset
+        // are before the store.
+        let head: [u8; 32] = bytes_at(input, data.start)?;
+        let Some([_, _, _, _, purpose @ ..]) = head.strip_prefix(&STORE_BOX) else {
+            continue;
+        };
+        let purpose = purpose.split(|&byte| byte == 0).next().unwrap_or_default();
+        let start = data.start + 16 + 4 + purpose.len() as u64 + 1 + 8;
+        if purpose == b"update" {
+            has_updates = true;
+        } else if let Some(store) = store_in(input, start..data.end)? {
+            count += 1;
+            last = Some(store);
+        }
+    }
+    if has_updates && last.is_none() {
+        // Update manifests refer to a store in an earlier box.
+        return Err(Failure::Malformed);
+    }
+    let found = last.map(|store| Found::read(input, store, Vec::new(), count));
+    Ok(found.transpose()?.map(|found| Found {
+        has_updates,
+        ..found
+    }))
 }
 
 struct Segment {
@@ -344,5 +486,6 @@ fn jpeg(input: &Input) -> Result<Option<Found>, Failure> {
         bytes,
         places,
         count,
+        has_updates: false,
     }))
 }

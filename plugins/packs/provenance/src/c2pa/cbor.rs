@@ -3,6 +3,8 @@
 
 use weavon_plugin_sdk::Failure;
 
+use super::jumbf::is_padding;
+
 /// The deepest nesting of arrays, maps, and tags.
 pub const MAX_DEPTH: usize = 32;
 /// The largest number of values of one item.
@@ -176,7 +178,10 @@ pub fn parse(bytes: &[u8]) -> Result<Value, Failure> {
         rest: bytes,
         values_left: MAX_VALUES,
     };
-    reader.value(0)
+    let value = reader.value(0)?;
+    is_padding(reader.rest)
+        .then_some(value)
+        .ok_or(Failure::Malformed)
 }
 
 struct Reader<'b> {

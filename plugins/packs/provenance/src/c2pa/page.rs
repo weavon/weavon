@@ -48,6 +48,10 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
         let text = format!("The file has {stores} manifest stores. The plugin reads the last one.");
         report.findings.warning("Manifest store", text);
     }
+    if found.has_updates {
+        let text = "The plugin does not read the second store, which has the update manifests.";
+        report.unchecked_digest("Manifest store", text);
+    }
 
     let title = store.active().map(|active| active.text("dc:title"));
     let title = title.filter(|title| !title.is_empty());
@@ -290,12 +294,7 @@ fn write_boxes(boxes: &[Superbox<'_>], output: &mut Output) -> Result<(), Failur
 
 fn tree(boxes: &[Superbox<'_>]) -> Block {
     let items = boxes.iter().map(|found| {
-        let name = if found.label.is_empty() {
-            "(no label)"
-        } else {
-            found.label
-        };
-        let mut line = code(name);
+        let mut line = code(found.name());
         for (kind, bytes) in &found.content {
             let kind = String::from_utf8_lossy(kind);
             let text = format!(", {kind} {}", count(bytes.len(), "byte", "bytes"));

@@ -11,6 +11,8 @@ use crate::digest::Budget;
 const TYPE_AT: u64 = 16;
 /// The measured fuel to search one byte.
 const FUEL_PER_BYTE: u64 = 3;
+/// The largest number of places that one search finds.
+const MAX_MATCHES: usize = 1 << 12;
 /// The largest number of bytes of `1 0 obj <<...>> stream` before a store in a
 /// PDF file.
 const MAX_OBJECT_HEAD_BYTES: u64 = 1_024;
@@ -26,6 +28,7 @@ struct Horspool<'i> {
     start: u64,
     /// The offset where the search continues. It is not before `start`.
     from: u64,
+    matches_left: usize,
 }
 
 impl<'i> Horspool<'i> {
@@ -41,6 +44,7 @@ impl<'i> Horspool<'i> {
             buffer: Vec::new(),
             start: from,
             from,
+            matches_left: MAX_MATCHES,
         }
     }
 
@@ -60,6 +64,8 @@ impl<'i> Horspool<'i> {
                 if end == needle_end && bytes.get(at..=at + last) == Some(needle) {
                     let found = self.start + at as u64;
                     self.from = found + 1;
+                    let left = self.matches_left.checked_sub(1);
+                    self.matches_left = left.ok_or(Failure::Limit)?;
                     return Ok(Some(found));
                 }
                 at += usize::from(steps[usize::from(end)]);
@@ -85,15 +91,6 @@ impl<'i> Horspool<'i> {
         }
         Ok(None)
     }
-}
-
-pub(super) fn first(input: &Input, budget: &mut Budget) -> Result<Option<Found>, Failure> {
-    let store = Horspool::new(input, &STORE, 0).store()?;
-    let searched = store.map_or(input.len(), |(start, _)| start);
-    budget.reserve(searched.saturating_mul(FUEL_PER_BYTE));
-    let store = store.map(|(start, len)| store_range(start, len, input.len()));
-    let found = store.map(|store| Found::read(input, store, Vec::new(), 1));
-    found.transpose()
 }
 
 /// Finds the store of the last revision of a PDF file. The store is a stream.

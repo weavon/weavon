@@ -89,8 +89,10 @@ C2PA Content Credentials are statements about the origin of a file, with a signa
 
 - The claim must name each assertion one time, and two assertions of a manifest cannot have the same label. The output does not show the content of an assertion that fails.
 - The digest of the file must cover each byte that is not a part of the manifest store or of the headers around the store.
+- The manifest store must be in its place in the file, for example in a tag of a TIFF file or in a box of an MP4 file. It cannot continue after its place. The plugin does not find a store in a different place.
+- Data in the manifest store that is not a part of C2PA is an error. A box with a type that the plugin does not know gets the result `not checked`.
 - Only a later manifest can remove an assertion. It cannot remove the actions or a digest of the file.
-- When a file has more than one manifest store, for example a PDF file with two revisions, the plugin reads the last one and gives a warning. In a TIFF, MP4, HEIC, or AVIF file, the plugin reads the first one.
+- When a file has more than one manifest store, for example a PDF file with two revisions, the plugin reads the last one and gives a warning.
 
 The plugin does not verify the value of the signature, and does not decide if the signer is trusted. The output says so in each document.
 
@@ -152,7 +154,8 @@ An input that passes a cap ends with the failure `Limit`.
 | Size and depth of an XML file | `MAX_XML_BYTES` and `MAX_DEPTH` in `weavon-plugin-kit/src/xml.rs` |
 | Fields of a Concordance file | `MAX_FIELDS` in `src/discovery/concordance.rs` |
 | Files of a bag, and size of a manifest and of a compressed tar archive | the constants in `src/bagit/source.rs` |
-| Size of a manifest store, and segments and chunks of an image | the constants in `src/c2pa/container.rs` |
+| Size of a manifest store, and segments, chunks, tags, and boxes of an image or a video | the constants in `src/c2pa/container.rs` |
+| Places in a PDF file with the type of a manifest store | `MAX_MATCHES` in `src/c2pa/scan.rs` |
 | Number and depth of JUMBF boxes | `MAX_BOXES` and `MAX_DEPTH` in `src/c2pa/jumbf.rs` |
 | Number and depth of CBOR values | `MAX_VALUES` and `MAX_DEPTH` in `src/c2pa/cbor.rs` |
 | JSON values of an audit trail | `MAX_VALUES` in `src/audit/mod.rs` |
@@ -173,7 +176,7 @@ The host stops a plugin that uses more fuel than its limit, and the result is `P
 | File of a bag with one manifest, without the digest | approximately 45,000 | 500 | 1,050 |
 | One byte of a SHA-512 or SHA-384 digest | approximately 100 | 150,000 | the same |
 | One byte of a SHA-256 digest | approximately 140 | 105,000 | the same |
-| One byte of a PDF, TIFF, MP4, HEIC, or AVIF file, to find the manifest store | approximately 3 | 8,000,000 | 16,000,000 |
+| One byte of a PDF file, to find the manifest store | approximately 3 | 8,000,000 | 16,000,000 |
 
 The plugin cannot read the fuel limit of the host. So the digests have a fixed budget (`Budget::plugin` in `src/digest.rs`), which fits the restricted limit.
 
@@ -183,6 +186,7 @@ The release profile builds this module for speed (`opt-level = 3`).
 
 - The text files and the images that a load file names.
 - C2PA manifests with compression, and a manifest store in a compressed PDF stream.
+- The update manifests of an MP4, HEIC, or AVIF file, which are in a second manifest store.
 - File digests of the types `c2pa.hash.bmff`, `c2pa.hash.boxes`, and `c2pa.hash.collection.data`.
 - METS parts in other files (`mdRef`), and descriptions that are not Dublin Core.
 - Bags with SHA-3 or BLAKE digests. The output names each manifest that the plugin does not check.
