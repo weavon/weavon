@@ -31,8 +31,8 @@ use crate::parse::{Cold, Stop, new_parser};
 
 pub use crate::raw::{
     CommandClass, Macros, RawKind, RawTex, RawUse, command_class, graphicspath_folders,
-    graphicspath_folders_by_use, raw_tex_block, raw_tex_block_until, raw_tex_inline,
-    raw_tex_inline_until,
+    graphicspath_folders_by_use, graphicspath_folders_within, raw_tex_block, raw_tex_block_until,
+    raw_tex_inline, raw_tex_inline_until,
 };
 
 /// Returns the reader when the format name is `latex`.
@@ -48,7 +48,9 @@ fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Re
     if let [source] = sources.0.as_slice() {
         parser.source_name.clone_from(&source.name);
     }
-    let blocks = Cold(&mut parser).document().map_err(|stop| {
+    let blocks = Cold(&mut parser).document();
+    parser.context.check_deadline()?;
+    let blocks = blocks.map_err(|stop| {
         if matches!(stop, Stop::Loop(_)) && parser.budget_spent.get() {
             report_macro_limit(parser.context);
         }

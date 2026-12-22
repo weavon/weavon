@@ -4,7 +4,7 @@
 use weavon_ast::Text;
 use weavon_core::{Context, Extension, Extensions};
 
-use super::{CommandClass, MAX_RAW_LENGTH, bounded, command_class};
+use super::{Caller, CommandClass, MAX_RAW_LENGTH, bounded, command_class};
 use crate::parse::{self, COLD_HOOKS, Cold, MacroState, Parser, R, Rounds, new_parser};
 use crate::tokens::{Kind, KindTag, Tok};
 
@@ -37,6 +37,18 @@ pub fn graphicspath_folders_by_use<'t>(
     texts: impl IntoIterator<Item = (&'t str, RawUse)>,
     latex_macros: bool,
 ) -> Vec<Text> {
+    graphicspath_folders_within(texts, latex_macros, &Context::pure())
+}
+
+/// Does the work of [`graphicspath_folders_by_use`] with the deadline, the
+/// cancel token and the limits of `context`. After a stop, the result has only
+/// the folders so far.
+pub fn graphicspath_folders_within<'t>(
+    texts: impl IntoIterator<Item = (&'t str, RawUse)>,
+    latex_macros: bool,
+    context: &Context,
+) -> Vec<Text> {
+    let caller = Caller::new(context);
     let mut extensions = Extensions::empty();
     if latex_macros {
         extensions.enable(Extension::LatexMacros);
@@ -49,7 +61,9 @@ pub fn graphicspath_folders_by_use<'t>(
             RawUse::Kept => text,
             RawUse::Dropped => bounded(text),
         };
-        let mut context = Context::pure();
+        let Some(mut context) = caller.context() else {
+            break;
+        };
         let start = context.state.resource_path.len();
         if let Ok(mut parser) = new_parser(text, extensions, &mut context)
             && Cold(&mut parser)
@@ -202,6 +216,26 @@ fn space_follows_argument(parser: &mut Parser, start: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use weavon_core::CancelToken;
+
+    #[test]
+    fn a_cancel_of_the_caller_stops_the_search_for_folders() {
+        let mut context = Context::pure();
+        let texts = [r"\graphicspath{{a/}}", r"\graphicspath{{b/}}"];
+        let mut folders = |cancel_at: usize| {
+            let token = CancelToken::new();
+            context.set_cancel_token(Some(token.clone()));
+            let texts = texts.iter().enumerate().map(|(i, text)| {
+                if i == cancel_at {
+                    token.cancel();
+                }
+                (*text, RawUse::Kept)
+            });
+            graphicspath_folders_within(texts, true, &context)
+        };
+        assert_eq!(folders(2), ["a/", "b/"]);
+        assert_eq!(folders(1), ["a/"]);
+    }
 
     #[test]
     fn a_dropped_text_is_read_to_the_first_command_that_makes_no_block() {

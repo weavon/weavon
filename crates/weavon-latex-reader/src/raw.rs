@@ -5,15 +5,19 @@
 
 mod graphicspath;
 
-pub use graphicspath::{RawUse, graphicspath_folders, graphicspath_folders_by_use};
+pub use graphicspath::{
+    RawUse, graphicspath_folders, graphicspath_folders_by_use, graphicspath_folders_within,
+};
+
+use std::time::Instant;
 
 use weavon_ast::Text;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::IntoText;
-use weavon_core::{Context, Extension, Extensions};
+use weavon_core::{CancelToken, Context, Extension, Extensions, Limits};
 
 use crate::parse::translations::caption_term;
-use crate::parse::{self, Cold, MacroState, new_parser};
+use crate::parse::{self, Cold, MacroState, R, new_parser};
 
 /// The longest text that one call reads. A longer raw TeX text is no raw TeX.
 const MAX_RAW_LENGTH: usize = 1 << 20;
@@ -703,32 +707,76 @@ fn closing(
     None
 }
 
+/// The deadline, the cancel token and the limits that a read of raw TeX has
+/// from its caller.
+#[derive(Clone, Debug, Default)]
+struct Caller {
+    deadline: Option<Instant>,
+    cancel: Option<CancelToken>,
+    limits: Limits,
+}
+
+impl Caller {
+    fn new(context: &Context) -> Self {
+        Self {
+            deadline: context.deadline(),
+            cancel: context.cancel_token().cloned(),
+            limits: context.limits,
+        }
+    }
+
+    /// Returns a context without resources, or `None` when the read must stop.
+    fn context(&self) -> Option<Context> {
+        if self.cancel.as_ref().is_some_and(CancelToken::is_cancelled) {
+            return None;
+        }
+        Context::check_deadline_at(self.deadline).ok()?;
+        let mut context = Context::pure();
+        context.limits = self.limits;
+        context.set_deadline(self.deadline);
+        context.set_cancel_token(self.cancel.clone());
+        Some(context)
+    }
+}
+
 /// The macro definitions of the raw TeX of a document, for the extension
 /// `latex_macros`. Definitions apply to the math that follows them.
 #[derive(Debug, Default)]
 pub struct Macros {
     state: MacroState,
+    caller: Caller,
 }
 
 impl Macros {
+    /// Makes an empty state with the deadline, the cancel token and the limits
+    /// of `context`. After a stop, each text stays as it is.
+    pub fn with_limits_of(context: &Context) -> Self {
+        Self {
+            state: MacroState::default(),
+            caller: Caller::new(context),
+        }
+    }
+
+    /// Reads `tex` with the definitions so far, and keeps its definitions.
+    fn expand(&mut self, tex: &str, read: fn(&mut Cold) -> R<Text>) -> Option<Text> {
+        let mut context = self.caller.context()?;
+        let mut parser = new_parser(tex, macro_extensions(), &mut context).ok()?;
+        let mut cold = Cold(&mut parser);
+        cold.set_macro_state(std::mem::take(&mut self.state)).ok()?;
+        let expanded = read(&mut cold);
+        if let Ok(state) = cold.take_macro_state() {
+            self.state = state;
+        }
+        expanded.ok()
+    }
+
     /// Keeps the definitions in a raw TeX block and expands later commands.
     pub fn expand_block(&mut self, raw: &str) -> Text {
         if raw.len() > MAX_RAW_LENGTH || !raw.contains('\\') {
             return raw.into_text();
         }
-        let mut context = Context::pure();
-        let Ok(mut parser) = new_parser(raw, macro_extensions(), &mut context) else {
-            return raw.into_text();
-        };
-        let state = std::mem::take(&mut self.state);
-        if Cold(&mut parser).set_macro_state(state).is_err() {
-            return raw.into_text();
-        }
-        let expanded = Cold(&mut parser).expanded_raw_block();
-        if let Ok(state) = Cold(&mut parser).take_macro_state() {
-            self.state = state;
-        }
-        expanded.unwrap_or_else(|_| raw.into_text())
+        self.expand(raw, |cold| cold.expanded_raw_block())
+            .unwrap_or_else(|| raw.into_text())
     }
 
     /// Keeps the definitions in the raw TeX.
@@ -762,19 +810,8 @@ impl Macros {
         if self.state.is_empty() || !math.contains('\\') || math.len() > MAX_RAW_LENGTH {
             return math.into_text();
         }
-        let mut context = Context::pure();
-        let Ok(mut parser) = new_parser(math, macro_extensions(), &mut context) else {
-            return math.into_text();
-        };
-        let state = std::mem::take(&mut self.state);
-        if Cold(&mut parser).set_macro_state(state).is_err() {
-            return math.into_text();
-        }
-        let expanded = Cold(&mut parser).expanded_input();
-        if let Ok(state) = Cold(&mut parser).take_macro_state() {
-            self.state = state;
-        }
-        expanded.unwrap_or_else(|_| math.into_text())
+        self.expand(math, |cold| cold.expanded_input())
+            .unwrap_or_else(|| math.into_text())
     }
 }
 
@@ -1062,6 +1099,19 @@ mod tests {
         assert_eq!(macros.expand_math("x \\in \\R"), "x \\in \\mathbb{R}");
         assert_eq!(macros.expand_math("\\vect{x}"), "\\mathbf{x}");
         assert_eq!(macros.expand_math("\\x"), "y");
+    }
+
+    #[test]
+    fn a_macro_expansion_stops_at_a_cancel_of_the_caller() {
+        let token = CancelToken::new();
+        let mut context = Context::pure();
+        context.set_cancel_token(Some(token.clone()));
+        let mut macros = Macros::with_limits_of(&context);
+        macros.define(r"\def\a{b}");
+        assert_eq!(macros.expand_math(r"\a"), "b");
+        token.cancel();
+        assert_eq!(macros.expand_math(r"\a"), r"\a");
+        assert_eq!(macros.expand_block(r"\a"), r"\a");
     }
 
     #[test]

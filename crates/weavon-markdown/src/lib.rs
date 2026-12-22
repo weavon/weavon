@@ -128,16 +128,15 @@ fn parse(text: &str, mut parser: block::Parser, context: &mut Context) -> Result
     parser.cancel = context.cancel_token().cloned();
     parser.max_table_cells = context.limits.max_table_cells;
     parser.track_spans = context.track_source_spans();
+    block::Cold(&mut parser).cold_state_mut().macros =
+        weavon_latex_reader::Macros::with_limits_of(context);
     let mut result = parser.parse_document(text);
     let texts = std::mem::take(&mut block::Cold(&mut parser).cold_state_mut().graphicspath_texts);
     if result.is_ok() && !texts.is_empty() {
-        let deadline = context.deadline();
-        let folders = weavon_latex_reader::graphicspath_folders_by_use(
-            texts
-                .iter()
-                .take_while(|_| Context::check_deadline_at(deadline).is_ok())
-                .map(|(text, raw_use)| (&**text, *raw_use)),
+        let folders = weavon_latex_reader::graphicspath_folders_within(
+            texts.iter().map(|(text, raw_use)| (&**text, *raw_use)),
             parser.ext(Extension::LatexMacros),
+            context,
         );
         context.state.resource_path.extend(folders);
         if let Err(error) = context.check_deadline() {
