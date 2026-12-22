@@ -5,6 +5,10 @@ use weavon_core::shared::text_from;
 /// The format name of a placeholder inline that indexes `Parser::pending_inlines`.
 pub const PLACEHOLDER: &str = "\u{0}markdown";
 
+/// `can_read` reads the time at each 256th call. A longer text gets its own
+/// check, because 256 of them take too long.
+const LONG_TEXT: usize = 1 << 14;
+
 /// Encodes a pending inline index as a compact ASCII decimal `Text` (inline in
 /// `CompactString`, zero heap allocation).
 #[inline]
@@ -193,6 +197,9 @@ impl Parser {
         shared: Option<(&Rc<str>, usize, usize)>,
         may_block_eager: bool,
     ) -> Vec<Inline> {
+        if text.len() > LONG_TEXT && !self.can_read_now() {
+            return Vec::new();
+        }
         if self.depth + 8 < self.max_depth && !self.ext(Extension::RebaseRelativePaths) {
             // When the line-scanner already flagged a potential eager blocker
             // (`[@\$<^{`) on a contiguous paragraph slice, check for it first
