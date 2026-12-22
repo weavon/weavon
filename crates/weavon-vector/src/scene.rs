@@ -5,8 +5,13 @@
 
 use std::sync::Arc;
 
+mod group;
 mod pattern;
 
+pub(crate) use group::{Bounds, Extent, clip_bounds, intersect, items_bounds, rect_bounds};
+pub use group::{
+    CompositeOperator, Filter, FilterEffect, FilterInput, FilterPrimitive, Group, Mask, MaskKind,
+};
 pub use pattern::Pattern;
 pub(crate) use pattern::fit_view_box;
 
@@ -901,6 +906,8 @@ pub enum Item {
         /// Opacity multiplier in `[0.0, 1.0]`.
         opacity: f64,
     },
+    /// Items that share a clip, a mask, a filter or an opacity.
+    Group(Group),
 }
 
 /// A complete 2D vector graphic scene ready for PDF emission or rasterization.

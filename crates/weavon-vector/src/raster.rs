@@ -16,8 +16,12 @@ use crate::{SvgLimits, VectorError};
 
 mod dash;
 mod fill;
+mod filter;
 mod flatten;
+mod group;
 mod stroke;
+
+pub(crate) use group::{Layer, LayerSource, rasterize_layer};
 
 use fill::{PaintSampler, blit_image, rasterize_fill, rasterize_single_clip};
 use flatten::{Edge, flatten_to_edges, polygons_to_edges};
@@ -36,9 +40,16 @@ const MAX_TILE_PIXELS: f64 = 1024.0;
 /// Scanline strip height for analytic coverage accumulation.
 const STRIP_HEIGHT: usize = 64;
 
-struct FlattenBudget {
+pub(crate) struct FlattenBudget {
     remaining: usize,
     work_bytes: usize,
+    layers: group::LayerBudget,
+}
+
+impl Default for FlattenBudget {
+    fn default() -> Self {
+        Self::new(MAX_TOTAL_FLATTENED_POINTS)
+    }
 }
 
 impl FlattenBudget {
@@ -46,6 +57,7 @@ impl FlattenBudget {
         Self {
             remaining: max_points,
             work_bytes: 0,
+            layers: group::LayerBudget::default(),
         }
     }
 
@@ -234,7 +246,7 @@ pub fn render(
         data: vec![0u8; byte_len],
     };
     let root_xform = Transform::scale(scale, scale).multiply(scene.view_box_transform());
-    let mut budget = FlattenBudget::new(MAX_TOTAL_FLATTENED_POINTS);
+    let mut budget = FlattenBudget::default();
     draw_items(&scene.items, root_xform, outliner, &mut budget, &mut image)?;
     Ok(image)
 }
@@ -308,6 +320,7 @@ fn draw_items(
                     canvas.image,
                 );
             }
+            Item::Group(group) => canvas.draw_group(group)?,
         }
     }
     Ok(())

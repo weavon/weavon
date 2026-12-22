@@ -5,7 +5,7 @@ use crate::scene::{
     ClipPath, Color, Fill, FillRule, GradientStop, GradientUnits, LinearGradient, Paint, PathSeg,
     Pattern, RadialGradient, SpreadMethod, Stroke, Transform,
 };
-use crate::svg_path::{obb_transform, parse_transform, path_bounds, transform_seg};
+use crate::svg_path::{obb_transform, parse_transform, transform_seg};
 
 use super::style::{
     PaintSpec, StyleState, apply_properties, parse_fraction, parse_length, parse_view_box,
@@ -363,17 +363,17 @@ impl SvgParser<'_> {
     pub(super) fn resolve_obb_clip(
         &mut self,
         id: &str,
-        segs: &[PathSeg],
+        bounds: Option<[f64; 4]>,
         item_xform: Transform,
         depth: usize,
     ) -> VecResult<Option<ClipPath>> {
-        let Some(bounds) = path_bounds(segs) else {
+        if bounds.is_none() {
             return Ok(None);
-        };
+        }
         let Some((paths, clip_xform, _)) = self.resolve_clip_path(id, depth)? else {
             return Ok(None);
         };
-        let obb = obb_transform(GradientUnits::ObjectBoundingBox, Some(bounds));
+        let obb = obb_transform(GradientUnits::ObjectBoundingBox, bounds);
         Ok(Some(ClipPath {
             paths,
             transform: item_xform.multiply(obb).multiply(clip_xform),
@@ -436,7 +436,7 @@ impl SvgParser<'_> {
     }
 }
 
-fn units_or(attr: Option<&str>, default: GradientUnits) -> GradientUnits {
+pub(super) fn units_or(attr: Option<&str>, default: GradientUnits) -> GradientUnits {
     match attr {
         Some(v) if v.eq_ignore_ascii_case("userSpaceOnUse") => GradientUnits::UserSpaceOnUse,
         Some(v) if v.eq_ignore_ascii_case("objectBoundingBox") => GradientUnits::ObjectBoundingBox,
@@ -445,7 +445,7 @@ fn units_or(attr: Option<&str>, default: GradientUnits) -> GradientUnits {
 }
 
 /// Parses a coordinate of a gradient or a pattern in `units`.
-fn server_length(raw: &str, units: GradientUnits, reference: f64) -> Option<f64> {
+pub(super) fn server_length(raw: &str, units: GradientUnits, reference: f64) -> Option<f64> {
     match units {
         GradientUnits::ObjectBoundingBox => parse_fraction(raw),
         GradientUnits::UserSpaceOnUse => parse_length(raw, reference, 16.0),

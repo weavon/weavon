@@ -3,7 +3,8 @@
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use crate::scene::{Item, PathSeg, Pattern, Transform};
+use crate::raster::FlattenBudget;
+use crate::scene::{Item, PathSeg, Pattern, Scene, Transform};
 use crate::svg_path::path_bounds;
 
 use super::{Content, emit_items, is_valid_pdf_cm, scaled_pdf_num, write_cm, write_nums};
@@ -34,13 +35,55 @@ pub struct PdfPattern {
     pub content: String,
 }
 
-/// The resources that the operators of [`emit_pdf_with_resources`](crate::emit_pdf_with_resources) name.
+/// A form or an image that a `/Xn Do` operator or another resource paints.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PdfXObject {
+    /// Resource dictionary key name without leading slash (for example `"X1"`).
+    pub name: String,
+    /// The entries of the stream dictionary, without `/Resources`, `/SMask`,
+    /// `/Filter` and `/Length`. Each entry starts with a space.
+    pub entries: String,
+    /// The stream data.
+    pub data: PdfXObjectData,
+    /// The index in [`PdfResources::xobjects`] of the image that the `/SMask`
+    /// entry of this image names.
+    pub soft_mask: Option<usize>,
+}
+
+/// The uncompressed stream data of a [`PdfXObject`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum PdfXObjectData {
+    /// The content stream of a form. It names the same resources as the
+    /// stream that uses the form, so the form needs their `/Resources` entry.
+    Form(String),
+    /// The samples of an image.
+    Image(Vec<u8>),
+}
+
+/// A graphics state that `/SMn gs` operators select, for example
+/// `<< /Type /ExtGState /SMask << /Type /Mask /S /Luminosity /G 7 0 R >> >>`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PdfSoftMask {
+    /// Resource dictionary key name without leading slash (for example `"SM1"`).
+    pub name: String,
+    /// The value of `/S`, which is `"Luminosity"` or `"Alpha"`.
+    pub subtype: &'static str,
+    /// The index in [`PdfResources::xobjects`] of the form that `/G` names.
+    pub group: usize,
+}
+
+/// The resources that the operators of [`emit_pdf_with_resources`](crate::emit_pdf_with_resources)
+/// and [`emit_pdf_with_effects`](crate::emit_pdf_with_effects) name.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PdfResources {
     /// Entries of `/Resources /ExtGState`.
     pub gstates: Vec<PdfExtGState>,
     /// Entries of `/Resources /Pattern`.
     pub patterns: Vec<PdfPattern>,
+    /// Entries of `/Resources /XObject`. Only `emit_pdf_with_effects` adds them.
+    pub xobjects: Vec<PdfXObject>,
+    /// More entries of `/Resources /ExtGState`. Only `emit_pdf_with_effects` adds them.
+    pub soft_masks: Vec<PdfSoftMask>,
 }
 
 /// The tile content and the content transform of a tiling pattern. Uses with
@@ -53,6 +96,27 @@ pub(super) struct ResourceTable {
     alphas: Vec<(u16, u16)>,
     /// The key of each entry of `resources.patterns`.
     pattern_keys: Vec<PatternKey>,
+    pub(super) effects: Option<EffectState>,
+}
+
+impl ResourceTable {
+    pub(super) fn with_effects(scene: &Scene) -> Self {
+        let [a, b, c, d, ..] = scene.view_box_transform().0;
+        Self {
+            effects: Some(EffectState {
+                raster: FlattenBudget::default(),
+                image_bytes: 0,
+                scale: (a * d - b * c).abs().sqrt(),
+            }),
+            ..Self::default()
+        }
+    }
+}
+
+pub(super) struct EffectState {
+    pub(super) raster: FlattenBudget,
+    pub(super) image_bytes: usize,
+    pub(super) scale: f64,
 }
 
 pub(super) fn quantize_alpha(alpha: f32) -> u16 {
@@ -65,6 +129,12 @@ pub(super) fn quantize_alpha(alpha: f32) -> u16 {
 }
 
 impl Content<'_, '_> {
+    pub(super) fn has_effects(&self) -> bool {
+        self.table
+            .as_ref()
+            .is_some_and(|table| table.effects.is_some())
+    }
+
     /// Selects a graphics state with these alphas, unless both are opaque.
     pub(super) fn alpha(&mut self, fill: f32, stroke: f32) {
         let (fill, stroke) = (quantize_alpha(fill), quantize_alpha(stroke));
@@ -125,11 +195,28 @@ impl Content<'_, '_> {
         }) {
             return Some(index + 1);
         }
-        let mut cell = String::new();
+        let cell = self.nested(|inner| {
+            write_cm(inner, content);
+            emit_items(inner, &pattern.items, content);
+        })?;
+        let table = self.table.as_mut()?;
+        let number = table.pattern_keys.len() + 1;
+        table.resources.patterns.push(PdfPattern {
+            name: weavon_ast::join_text!("P", number),
+            entries,
+            content: cell,
+        });
+        table
+            .pattern_keys
+            .push((Arc::clone(&pattern.items), content));
+        Some(number)
+    }
+
+    pub(super) fn nested(&mut self, write: impl FnOnce(&mut Content<'_, '_>)) -> Option<String> {
+        let mut stream = String::new();
         let budget = self.end - self.out.len();
-        let mut inner = Content::new(&mut cell, budget, self.text.take(), self.table.take());
-        write_cm(&mut inner, content);
-        emit_items(&mut inner, &pattern.items, content);
+        let mut inner = Content::new(&mut stream, budget, self.text.take(), self.table.take());
+        write(&mut inner);
         let Content {
             exceeded,
             text,
@@ -142,18 +229,7 @@ impl Content<'_, '_> {
             self.exceeded = true;
             return None;
         }
-        let nested = budget - end;
-        self.end -= nested + cell.len();
-        let table = self.table.as_mut()?;
-        let number = table.pattern_keys.len() + 1;
-        table.resources.patterns.push(PdfPattern {
-            name: weavon_ast::join_text!("P", number),
-            entries,
-            content: cell,
-        });
-        table
-            .pattern_keys
-            .push((Arc::clone(&pattern.items), content));
-        Some(number)
+        self.end -= budget - end + stream.len();
+        Some(stream)
     }
 }
