@@ -16,6 +16,9 @@
 //! - `w h x0 y0 x1 y1` and stops before `axial`, and `w h fx fy x y r` and
 //!   stops before `radial`, paint a [`Shading`]. A stop has its distance from
 //!   the start, and its red, green and blue.
+//!
+//! `packs/latex/shims/CJK.sty` writes `weavon:char:`, the code point and
+//! the size in scaled points, both as decimal numbers.
 
 #![allow(
     unexpected_cfgs,
@@ -25,6 +28,7 @@
 use std::rc::Rc;
 
 use crate::budget::{Meter, MeteredVec};
+use crate::color::{color_named, color_of, number, part};
 use crate::drawing::{
     Color, Dash, Drawing, Fill, FillRule, Gradient, Ink, LineCap, LineJoin, Matrix, Paint, Segment,
     Shading, Stroke, Tiles,
@@ -213,48 +217,13 @@ fn length(value: f64) -> Scaled {
     Scaled(value.clamp(-max, max) as i32)
 }
 
-/// Returns the nearest number to `value` from 0 to 1.
-fn part(value: f64) -> f32 {
-    value.clamp(0.0, 1.0) as f32
-}
-
-fn color_of(numbers: &[f64]) -> Option<Color> {
-    match *numbers {
-        [gray] => Some(Color::Gray(part(gray))),
-        [r, g, b] => Some(Color::Rgb([r, g, b].map(part))),
-        [c, m, y, k] => Some(Color::Cmyk([c, m, y, k].map(part))),
-        _ => None,
-    }
-}
-
-/// Changes a hue, a saturation and a brightness to red, green and blue.
-fn from_hsb(numbers: &[f64]) -> Option<Color> {
-    let [hue, saturation, brightness] = *<&[f64; 3]>::try_from(numbers).ok()?;
-    let channel = |offset: f64| {
-        let place = (offset + 6.0 * hue.clamp(0.0, 1.0)) % 6.0;
-        let dark = saturation.clamp(0.0, 1.0) * place.min(4.0 - place).clamp(0.0, 1.0);
-        part(brightness.clamp(0.0, 1.0) * (1.0 - dark))
-    };
-    Some(Color::Rgb([5.0, 3.0, 1.0].map(channel)))
-}
-
-/// Reads a color in the form of dvips, such as `rgb 1 0 0`.
-fn color_named(text: &str) -> Option<Color> {
-    let (model, rest) = text.trim_start().split_once(' ')?;
-    let numbers: Vec<f64> = rest
-        .split_ascii_whitespace()
-        .take(5)
-        .map(number)
-        .collect::<Option<_>>()?;
-    match (model, numbers.len()) {
-        ("hsb", _) => from_hsb(&numbers),
-        ("gray", 1) | ("rgb", 3) | ("cmyk", 4) => color_of(&numbers),
-        _ => None,
-    }
-}
-
-fn number(text: &str) -> Option<f64> {
-    text.parse().ok().filter(|value: &f64| value.is_finite())
+/// Reads a code point and a size.
+fn character_of(text: &str) -> Option<(char, Scaled)> {
+    let (code, size) = text.split_once(' ')?;
+    let character = char::from_u32(code.parse().ok()?)?;
+    let size = Scaled(size.parse().ok()?);
+    let is_shown = !character.is_control() && Scaled::ZERO < size && size <= Scaled::MAX;
+    is_shown.then_some((character, size))
 }
 
 /// Reads the stops of a shading. The last place becomes 1.
@@ -275,6 +244,18 @@ impl Engine<'_> {
     pub(crate) fn draw_special(&mut self, canvas: &mut Canvas, at: Point, text: &str) -> Run<bool> {
         if let Some(operations) = text.strip_prefix("weavon:pgf:") {
             self.draw(canvas, at, operations)?;
+        } else if let Some(text) = text.strip_prefix("weavon:char:") {
+            match character_of(text) {
+                Some((character, size)) => {
+                    let item = Item::Character {
+                        character,
+                        size,
+                        at,
+                    };
+                    canvas.add_text(item, self.text_color.current)?;
+                }
+                None => self.report(Problem::BadSpecial, text)?,
+            }
         } else if let Some(color) = text.strip_prefix("color ") {
             self.set_text_color(color)?;
         } else {

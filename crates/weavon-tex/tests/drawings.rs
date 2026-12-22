@@ -381,7 +381,8 @@ fn a_text_has_the_color_of_the_specials_of_dvips() -> Tested<()> {
           \shipout\hbox{e\special{color pop}f\special{color gray 0.5}g%
             \pgfsys@beginscope\pgfsys@fill@opacity{0.5}h\pgfsys@endscope i%
             \special{color push hsb 0.5 1 1}j\pgfsys@color@unstacked{x}k%
-            \special{color pop}l}",
+            \special{color pop}l}%
+          \shipout\hbox{\special{color push ForestGreen}m\special{color pop}l}",
     )?;
     let solid = |color| Ink {
         color,
@@ -409,6 +410,8 @@ fn a_text_has_the_color_of_the_specials_of_dvips() -> Tested<()> {
         (1, 'j', solid(Color::Rgb([0.0, 1.0, 1.0]))),
         (1, 'k', solid(Color::Rgb([0.5; 3]))),
         (1, 'l', gray),
+        (2, 'm', solid(Color::Cmyk([0.91, 0.0, 0.88, 0.12]))),
+        (2, 'l', gray),
     ];
     assert_eq!(colors, expected);
     Ok(())
@@ -559,7 +562,14 @@ fn an_incorrect_special_is_a_problem_and_draws_nothing() -> Tested<()> {
         ("weavon:pgf:1 1 0 0 1 1 0 1 1 1 axial", "axial"),
         ("color pop", "color pop"),
         ("color push rgb 1 0", "push rgb 1 0"),
-        ("color Red", "Red"),
+        ("color red", "red"),
+        ("color push Red Green", "push Red Green"),
+        ("weavon:char:20013", "20013"),
+        ("weavon:char:a 65536", "a 65536"),
+        ("weavon:char:55296 65536", "55296 65536"),
+        ("weavon:char:10 65536", "10 65536"),
+        ("weavon:char:20013 0", "20013 0"),
+        ("weavon:char:20013 1073741824", "20013 1073741824"),
     ] {
         let (pages, problems) = run(&format!(r"\shipout\hbox{{\special{{{text}}}}}"))?;
         let problems: Vec<_> = problems
@@ -579,6 +589,25 @@ fn a_page_closes_each_scope_that_is_open() -> Tested<()> {
     let count = |kind: &Item| pages[0].items().iter().filter(|item| *item == kind).count();
     assert_eq!([count(&Item::Save), count(&Item::Restore)], [2, 2]);
     assert_eq!(problems.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn a_character_of_the_special_has_a_size_a_place_and_the_color_of_the_text() -> Tested<()> {
+    let drawn = items(
+        r"\special{color push rgb 1 0 0}\kern2pt\special{weavon:char:20013 655360}%
+          \special{color pop}",
+    )?;
+    let red = Ink {
+        color: Color::Rgb([1.0, 0.0, 0.0]),
+        opacity: 1.0,
+    };
+    let character = Item::Character {
+        character: '中',
+        size: Scaled(655_360),
+        at: at(2.0, 0.0),
+    };
+    assert_eq!(drawn, [Item::Ink(red), character]);
     Ok(())
 }
 

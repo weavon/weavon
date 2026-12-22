@@ -1,0 +1,942 @@
+% xy.sty: matrices of formulas with arrows, for the Weavon TeX engine.
+%
+% SPDX-License-Identifier: MIT
+% Copyright (c) 2026 The Weavon contributors
+%
+% The commands follow the public user guide and the reference manual of the
+% package xypic. The file has no text and no font of that package. The README
+% of this folder lists the commands that the file knows.
+%
+% The lines are `weavon:pgf:' specials. Such a special has its lengths in
+% scaled points from the current point.
+
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{xy}[2026/12/22 Weavon replacement for xy]
+
+\newif\ifwxy@cm
+\newif\ifwxy@hidden
+\newif\ifwxy@invisible
+\newif\ifwxy@found
+\newif\ifwxy@math
+\newif\ifwxy@picture
+\newif\ifwxy@cell
+\DeclareOption{cmtip}{\wxy@cmtrue}
+\DeclareOption*{\expandafter\wxy@option\expandafter{\CurrentOption}}
+\def\wxy@option#1{%
+  \in@{,#1,}{,all,matrix,arrow,curve,frame,tips,cmactex,line,color,ps,dvips,%
+    pdf,pdftex,dvipdfm,dvipdfmx,import,rotate,poly,knot,graph,arc,2cell,web,%
+    v2,barr,}%
+  \ifin@
+    \in@{,#1,}{,poly,knot,graph,arc,2cell,web,barr,v2,}%
+    \ifin@\wxy@warn{option `#1'}\fi
+  \else
+    \PackageError{xy}{Unknown option `#1'}\@ehc
+  \fi}
+\def\wxy@warn#1{%
+  \PackageWarning{xy}{The \detokenize{#1} is not available}}
+\newcommand\xyoption[1]{\wxy@checkoption{#1}}
+\newcommand\xyrequire[1]{\wxy@checkoption{#1}}
+\def\wxy@checkoption#1{%
+  \edef\wxy@name{#1}\def\wxy@text{cmtip}%
+  \ifx\wxy@name\wxy@text\wxy@cmtrue\else
+    \expandafter\wxy@option\expandafter{\wxy@name}\fi}
+
+% ---------------------------------------------------------------- numbers
+
+\newdimen\wxy@X \newdimen\wxy@Y \newdimen\wxy@L \newdimen\wxy@R
+\newdimen\wxy@D \newdimen\wxy@U
+\newdimen\wxy@dx \newdimen\wxy@dy \newdimen\wxy@len
+\newdimen\wxy@a \newdimen\wxy@b \newdimen\wxy@m \newdimen\wxy@n
+\newdimen\wxy@r \newdimen\wxy@s
+\newdimen\wxy@x \newdimen\wxy@y \newdimen\wxy@t
+\newdimen\wxy@ox \newdimen\wxy@oy
+\newdimen\wxy@from \newdimen\wxy@to \newdimen\wxy@f
+\newdimen\wxy@left \newdimen\wxy@right \newdimen\wxy@low \newdimen\wxy@high
+\newcount\wxy@i \newcount\wxy@j \newcount\wxy@k
+\newcount\Row \newcount\Col
+\newbox\wxy@box \newbox\wxy@picture
+\ProcessOptions\relax
+
+% The product of two lengths, where 1pt is the number 1.
+\def\wxy@times#1#2{\dimexpr(#1)*\number\dimexpr#2\relax/65536\relax}
+\def\wxy@sp#1{\number\dimexpr#1\relax\space}
+\def\wxy@special#1{\special{weavon:pgf:#1}}
+
+% Sets the direction to that of the vector #1, #2 and \wxy@len to its length.
+\def\wxy@direct#1#2{%
+  \wxy@a\dimexpr#1\relax \wxy@b\dimexpr#2\relax
+  \wxy@m\ifdim\wxy@a<\z@-\fi\wxy@a
+  \wxy@n\ifdim\wxy@b<\z@-\fi\wxy@b
+  \ifdim\wxy@m<\wxy@n
+    \wxy@s\wxy@m \wxy@m\wxy@n \wxy@n\wxy@s
+  \fi
+  \wxy@len\z@
+  \ifdim\wxy@m>\z@
+    \wxy@s\dimexpr\p@*\number\wxy@n/\number\wxy@m\relax
+    \wxy@s\dimexpr\p@+\wxy@times\wxy@s\wxy@s\relax
+    \wxy@r1.2\p@
+    \wxy@root\wxy@root\wxy@root\wxy@root
+    \wxy@len\wxy@times\wxy@m\wxy@r
+    \wxy@dx\dimexpr\p@*\number\wxy@a/\number\wxy@len\relax
+    \wxy@dy\dimexpr\p@*\number\wxy@b/\number\wxy@len\relax
+  \fi}
+\def\wxy@root{\wxy@r\dimexpr(\wxy@r+\wxy@s*65536/\number\wxy@r)/2\relax}
+
+% Sets the direction to the angle #1 in degrees.
+\def\wxy@angle#1{%
+  \wxy@i\numexpr#1\relax
+  \loop\ifnum\wxy@i<\z@\advance\wxy@i360 \repeat
+  \loop\ifnum\wxy@i>359 \advance\wxy@i-360 \repeat
+  \wxy@j\z@
+  \loop\ifnum\wxy@i>89 \advance\wxy@i-90 \advance\wxy@j\@ne\repeat
+  \wxy@dy\wxy@sine\wxy@i
+  \wxy@dx\wxy@sine{90-\wxy@i}%
+  \loop\ifnum\wxy@j>\z@\wxy@turn\advance\wxy@j\m@ne\repeat}
+\def\wxy@sine#1{\wxy@series{\dimexpr\p@*(#1)*1144/65536\relax}}
+\def\wxy@series#1{%
+  \wxy@times{#1}{\p@-\wxy@times{\wxy@times{#1}{#1}/6}%
+    {\p@-\wxy@times{\wxy@times{#1}{#1}/20}%
+      {\p@-\wxy@times{\wxy@times{#1}{#1}/42}%
+        {\p@-\wxy@times{#1}{#1}/72}}}}}
+
+% Turns the direction to the left.
+\def\wxy@turn{\wxy@s\wxy@dx \wxy@dx-\wxy@dy \wxy@dy\wxy@s}
+
+% ----------------------------------------------------------------- objects
+
+% A place of a picture has a point, the distances to the four sides of its
+% object, and the form of the edge: 0 a point, 1 a rectangle, 2 a circle.
+\def\wxy@open#1{\expandafter\wxy@set#1}
+\def\wxy@set#1#2#3#4#5#6#7{%
+  \wxy@X#1\wxy@Y#2\wxy@L#3\wxy@R#4\wxy@D#5\wxy@U#6\def\wxy@edge{#7}}
+\def\wxy@close#1{%
+  \edef#1{{\the\wxy@X}{\the\wxy@Y}{\the\wxy@L}{\the\wxy@R}{\the\wxy@D}%
+    {\the\wxy@U}{\wxy@edge}}}
+\def\wxy@point#1#2{%
+  \wxy@X\dimexpr#1\relax \wxy@Y\dimexpr#2\relax
+  \wxy@L\z@\wxy@R\z@\wxy@D\z@\wxy@U\z@\def\wxy@edge{0}}
+\def\wxy@zero{{0pt}{0pt}{0pt}{0pt}{0pt}{0pt}{0}}
+\def\wxy@Xof#1#2#3#4#5#6#7{#1}
+\def\wxy@Yof#1#2#3#4#5#6#7{#2}
+
+% The objects p and c, the base, and the last connection.
+\def\wxy@start{%
+  \let\wxy@p\wxy@zero \let\wxy@c\wxy@zero
+  \def\wxy@base{{0pt}{0pt}{1mm}{0pt}{0pt}{1mm}}%
+  \let\wxy@curve\@empty \let\wxy@from@object\wxy@zero
+  \let\wxy@to@object\wxy@zero
+  \wxy@dx\z@ \wxy@dy\p@}
+
+% Adds the object of the registers to the size of the picture.
+\def\wxy@cover{%
+  \wxy@extend{\wxy@X-\wxy@L}{\wxy@Y-\wxy@D}%
+  \wxy@extend{\wxy@X+\wxy@R}{\wxy@Y+\wxy@U}}
+\def\wxy@extend#1#2{%
+  \wxy@a\dimexpr#1\relax \wxy@b\dimexpr#2\relax
+  \ifdim\wxy@a<\wxy@left\global\wxy@left\wxy@a\fi
+  \ifdim\wxy@a>\wxy@right\global\wxy@right\wxy@a\fi
+  \ifdim\wxy@b<\wxy@low\global\wxy@low\wxy@b\fi
+  \ifdim\wxy@b>\wxy@high\global\wxy@high\wxy@b\fi}
+
+% Paints the object at c and makes it the new c.
+\def\wxy@place{\expandafter\wxy@put\wxy@c}
+\def\wxy@put#1#2#3#4#5#6#7{%
+  \wxy@X#1\wxy@Y#2\ifwxy@invisible\else
+    \wxy@a\dimexpr\wxy@X+\wxy@ox\relax
+    \wxy@b\dimexpr\wxy@Y+\wxy@oy\relax
+    \wd\wxy@box\z@
+    \kern\wxy@a\raise\wxy@b\box\wxy@box\kern-\wxy@a
+  \fi
+  \ifwxy@hidden\else\wxy@cover\fi
+  \wxy@close\wxy@c}
+
+% -------------------------------------------------------------- pictures
+
+\def\xy{\wxy@begin\wxy@pos{}}
+\def\wxy@begin{%
+  \begingroup
+  \ifmmode\wxy@mathtrue\else\wxy@mathfalse\fi
+  \edef\wxy@outer{%
+    \global\wxy@left\the\wxy@left \global\wxy@right\the\wxy@right
+    \global\wxy@low\the\wxy@low \global\wxy@high\the\wxy@high
+    \fontdimen5\nullfont\the\fontdimen5\nullfont
+    \fontdimen6\nullfont\the\fontdimen6\nullfont}%
+  \expandafter\let\expandafter\wxy@font\the\font
+  \setbox\wxy@picture\hbox\bgroup
+    \wxy@start
+    \global\wxy@left\maxdimen \global\wxy@right-\maxdimen
+    \global\wxy@low\maxdimen \global\wxy@high-\maxdimen
+    % Letters and spaces around the commands have no size in this font, but the
+    % units ex and em are those of the text.
+    \fontdimen5\nullfont\fontdimen5\font
+    \fontdimen6\nullfont\fontdimen6\font
+    \nullfont
+    \wxy@picturetrue \wxy@cellfalse}
+\def\endxy{%
+  \egroup
+  \ifdim\wxy@left>\wxy@right
+    \global\wxy@left\z@\global\wxy@right\z@
+    \global\wxy@low\z@\global\wxy@high\z@
+  \fi
+  % The lowest point of a picture is not above the line of the text.
+  \wxy@y\ifdim\wxy@low>\z@-\wxy@low\else\z@\fi
+  \ifwxy@math\advance\wxy@y\fontdimen22\textfont2 \fi
+  \wd\wxy@picture\wxy@right \ht\wxy@picture\wxy@high \dp\wxy@picture-\wxy@low
+  \setbox\wxy@picture\hbox{%
+    \kern-\wxy@left\raise\wxy@y\box\wxy@picture}%
+  \wxy@outer
+  \box\wxy@picture
+  \endgroup}
+
+% Runs a list of positions and commands with its own p and base.
+\def\wxy@group#1{%
+  \begingroup
+    \wxy@pos{}#1\relax
+    \xdef\wxy@result{%
+      \def\noexpand\wxy@inner@p{\wxy@p}\def\noexpand\wxy@inner@c{\wxy@c}}%
+  \endgroup
+  \wxy@result}
+
+% A command of a picture ends the text of an entry of a matrix.
+\def\wxy@in#1#2{%
+  \ifwxy@cell\expandafter\@firstoftwo\else\expandafter\@secondoftwo\fi
+    {\wxy@decoration#1}{#2}}
+\newcommand\POS{\wxy@in\POS{\wxy@pos{}}}
+\newcommand\afterPOS{\wxy@in\afterPOS\wxy@pos}
+\def\save{\wxy@in\save{%
+  \edef\wxy@saved{\def\noexpand\wxy@p{\wxy@p}\def\noexpand\wxy@c{\wxy@c}%
+    \def\noexpand\wxy@base{\wxy@base}%
+    \def\noexpand\wxy@saved{\unexpanded\expandafter{\wxy@saved}}}%
+  \wxy@pos{}}}
+\let\wxy@saved\@empty
+\def\restore{\wxy@in\restore{\wxy@saved\ignorespaces}}
+\newcommand\drop{\wxy@in\drop{\wxy@object{\wxy@place\wxy@pos{}}}}
+\newcommand\connect{\wxy@in\connect{\wxy@connect{\wxy@pos{}}}}
+
+% ------------------------------------------------------------- positions
+
+% Reads a position and then runs #1. The position ends at the first token that
+% does not continue it.
+\def\wxy@pos#1{%
+  \def\wxy@done{#1}%
+  \wxy@coord{\wxy@close\wxy@c\wxy@operator}}
+\def\wxy@peek#1{%
+  \def\wxy@case{#1}%
+  \futurelet\wxy@next\wxy@peeked}
+\def\wxy@peeked{%
+  \ifx\wxy@next\@sptoken
+    \expandafter\wxy@skip
+  \else
+    \expandafter\wxy@case
+  \fi}
+\def\wxy@skip{\afterassignment\wxy@again\let\wxy@next= }
+\def\wxy@again{\futurelet\wxy@next\wxy@peeked}
+
+% \wxy@is TOKEN {ACTION} runs an action that takes the token.
+\def\wxy@is#1#2{%
+  \ifx\wxy@next#1\wxy@foundtrue\def\wxy@action{\wxy@take{#2}}\fi}
+\def\wxy@take#1{\def\wxy@run{#1}\afterassignment\wxy@run\let\wxy@next= }
+% The same for the character @, which is a letter only in a package.
+\begingroup
+  \lccode`\!=`\@
+  \lowercase{\endgroup\def\wxy@is@at#1{\wxy@is!{#1}\wxy@is @{#1}}}
+% The same for an action that leaves the token in the input.
+\def\wxy@starts#1#2{%
+  \ifx\wxy@next#1\wxy@foundtrue\def\wxy@action{#2}\fi}
+\def\wxy@else#1{%
+  \ifwxy@found\else\def\wxy@action{#1}\fi
+  \wxy@foundfalse
+  \wxy@action}
+
+\def\wxy@operator{\wxy@peek\wxy@operator@}
+\def\wxy@operator@{%
+  \wxy@is+{\wxy@coord{\wxy@add{}}}%
+  \wxy@is-{\wxy@coord{\wxy@add-}}%
+  \wxy@is!{\wxy@coord\wxy@skew}%
+  \wxy@is.{\wxy@coord\wxy@union}%
+  \wxy@is,{\wxy@coord\wxy@new}%
+  \wxy@is;{\let\wxy@result\wxy@p\let\wxy@p\wxy@c\let\wxy@c\wxy@result
+    \wxy@coord\wxy@new}%
+  \wxy@is:{\wxy@peek\wxy@colon}%
+  \wxy@is*{\wxy@peek\wxy@star}%
+  \wxy@is?{\wxy@pick\wxy@operator}%
+  \wxy@is={\wxy@peek\wxy@name@}%
+  \wxy@is@at{\wxy@fail{a position with a stack}\wxy@operator}%
+  \wxy@else\wxy@done}
+\def\wxy@fail#1{%
+  \PackageError{xy}{The syntax of \detokenize{#1} is not available}%
+    {See the README of the shims for the commands that this package knows.}}
+\def\wxy@new{\wxy@close\wxy@c\wxy@operator}
+\def\wxy@add#1{%
+  \advance\wxy@X#1\z@
+  \wxy@X\dimexpr\expandafter\wxy@Xof\wxy@c+#1\wxy@X\relax
+  \wxy@Y\dimexpr\expandafter\wxy@Yof\wxy@c+#1\wxy@Y\relax
+  \wxy@new}
+\def\wxy@skew{%
+  \wxy@a\wxy@X \wxy@b\wxy@Y
+  \wxy@open\wxy@c
+  \advance\wxy@X\wxy@a \advance\wxy@Y\wxy@b
+  \wxy@shift
+  \wxy@new}
+% Moves the reference point of the object by \wxy@a and \wxy@b.
+\def\wxy@shift{%
+  \advance\wxy@L\wxy@a \advance\wxy@R-\wxy@a
+  \advance\wxy@D\wxy@b \advance\wxy@U-\wxy@b}
+\def\wxy@union{%
+  \wxy@x\dimexpr\wxy@X-\wxy@L\relax \wxy@y\dimexpr\wxy@Y-\wxy@D\relax
+  \wxy@m\dimexpr\wxy@X+\wxy@R\relax \wxy@n\dimexpr\wxy@Y+\wxy@U\relax
+  \wxy@open\wxy@c
+  \wxy@grow\wxy@L{\wxy@X-\wxy@x}\wxy@grow\wxy@D{\wxy@Y-\wxy@y}%
+  \wxy@grow\wxy@R{\wxy@m-\wxy@X}\wxy@grow\wxy@U{\wxy@n-\wxy@Y}%
+  \def\wxy@edge{1}%
+  \wxy@new}
+\def\wxy@grow#1#2{\ifdim#1<\dimexpr#2\relax#1\dimexpr#2\relax\fi}
+
+\def\wxy@colon{%
+  \wxy@is:{\wxy@setbase{y}\wxy@coord\wxy@new}%
+  \wxy@else{\wxy@setbase{x}\wxy@coord\wxy@new}}
+\def\wxy@setbase#1{%
+  \wxy@open\wxy@c
+  \if x#1\wxy@x\wxy@X \wxy@y\wxy@Y
+    \wxy@open\wxy@p
+    \advance\wxy@x-\wxy@X \advance\wxy@y-\wxy@Y
+    \edef\wxy@base{{\the\wxy@X}{\the\wxy@Y}{\the\wxy@x}{\the\wxy@y}%
+      {\the\dimexpr-\wxy@y\relax}{\the\wxy@x}}%
+  \else
+    \expandafter\wxy@setybase\wxy@base
+  \fi}
+\def\wxy@setybase#1#2#3#4#5#6{%
+  \edef\wxy@base{{#1}{#2}{#3}{#4}{\the\dimexpr\wxy@X-#1\relax}%
+    {\the\dimexpr\wxy@Y-#2\relax}}}
+
+\def\wxy@star{%
+  \wxy@is*{\wxy@connect\wxy@operator}%
+  \wxy@else{\wxy@object{\wxy@place\wxy@operator}}}
+
+\def\wxy@name@{%
+  \wxy@starts"{\wxy@saveas}%
+  \wxy@is:{\wxy@savebase}%
+  \wxy@else{\wxy@fail{a name of a macro}\wxy@operator}}
+\def\wxy@saveas"#1"{\wxy@global{#1}\wxy@c\wxy@operator}
+\def\wxy@global#1#2{\expandafter\global\expandafter\let\csname wxy@id@#1\endcsname#2}
+\def\wxy@savebase"#1"{%
+  \expandafter\xdef\csname wxy@id@#1\endcsname{\relax{\wxy@base}}\wxy@operator}
+
+% ------------------------------------------------------------ coordinates
+
+% Reads a coordinate into the registers and then runs #1.
+\def\wxy@coord#1{\def\wxy@after{#1}\wxy@peek\wxy@coord@}
+\def\wxy@coord@{%
+  \wxy@starts\bgroup{\wxy@bracegroup}%
+  \wxy@starts<{\wxy@absolute}%
+  \wxy@starts({\wxy@relative}%
+  \wxy@starts"{\wxy@recall}%
+  \wxy@starts[{\wxy@hop}%
+  \wxy@is/{\wxy@directed\wxy@vector}%
+  \wxy@is0{\wxy@point\z@\z@\wxy@after}%
+  \wxy@is a{\wxy@angled}%
+  \wxy@is c{\wxy@open\wxy@c\wxy@after}%
+  \wxy@is p{\wxy@open\wxy@p\wxy@after}%
+  \wxy@is x{\wxy@axis x}%
+  \wxy@is y{\wxy@axis y}%
+  \wxy@is s{\wxy@fail{a position on a stack}\wxy@after}%
+  \wxy@is A{\wxy@point\z@{\fontdimen22\textfont2}\wxy@after}%
+  \wxy@is E{\wxy@edgepoint}%
+  \wxy@is P{\wxy@corner P}%
+  \wxy@is L{\wxy@corner L}\wxy@is R{\wxy@corner R}%
+  \wxy@is U{\wxy@corner U}\wxy@is D{\wxy@corner D}%
+  \wxy@is C{\wxy@corner C}%
+  \wxy@else{\wxy@open\wxy@c\wxy@after}}
+\def\wxy@bracegroup#1{%
+  \wxy@group{#1}\wxy@open\wxy@inner@c\wxy@after}
+\def\wxy@absolute<#1>{\wxy@pair#1,\relax\wxy@after}
+\def\wxy@pair#1,#2\relax{%
+  \ifx\relax#2\relax\wxy@point{#1}{#1}\else\wxy@pair@#1,#2\fi}
+\def\wxy@pair@#1,#2,{\wxy@point{#1}{#2}}
+\def\wxy@relative({\wxy@peek\wxy@relative@}
+\def\wxy@relative@{%
+  \wxy@is*{\wxy@stargroup}%
+  \wxy@else\wxy@factors}
+\def\wxy@stargroup#1*){\wxy@bracegroup{#1}}
+\def\wxy@factors#1,#2){%
+  \expandafter\wxy@based\wxy@base{#1}{#2}\wxy@after}
+\def\wxy@based#1#2#3#4#5#6#7#8{%
+  \wxy@m#7\p@ \wxy@n#8\p@
+  \wxy@point{#1+\wxy@times{#3}\wxy@m+\wxy@times{#5}\wxy@n}%
+    {#2+\wxy@times{#4}\wxy@m+\wxy@times{#6}\wxy@n}}
+\def\wxy@angled(#1){%
+  \wxy@angle{#1}%
+  \expandafter\wxy@based\wxy@base{\strip@pt\wxy@dx}{\strip@pt\wxy@dy}\wxy@after}
+\def\wxy@recall"#1"{%
+  \ifcsname wxy@id@#1\endcsname
+    \expandafter\expandafter\expandafter\wxy@recalled
+      \csname wxy@id@#1\endcsname\@nil
+  \else
+    \PackageError{xy}{There is no position with the name `#1'}\@ehc
+    \wxy@point\z@\z@
+  \fi
+  \wxy@after}
+\def\wxy@recalled#1#2\@nil{%
+  \ifx\relax#1\def\wxy@base#2\wxy@open\wxy@c\else\wxy@set{#1}#2\fi}
+\def\wxy@vector#1/{%
+  \wxy@s\ifx\relax#1\relax.5pc\else#1\fi\relax
+  \wxy@point{\wxy@times\wxy@s\wxy@dx}{\wxy@times\wxy@s\wxy@dy}\wxy@after}
+
+% The point where the line from p to c meets an axis of the base.
+\def\wxy@axis#1{%
+  \expandafter\wxy@axis@\wxy@base#1\wxy@after}
+\def\wxy@axis@#1#2#3#4#5#6#7{%
+  \wxy@open\wxy@p \wxy@x\wxy@X \wxy@y\wxy@Y
+  \wxy@open\wxy@c \advance\wxy@X-\wxy@x \advance\wxy@Y-\wxy@y
+  \if x#7\wxy@meet{#1}{#2}{#3}{#4}\else\wxy@meet{#1}{#2}{#5}{#6}\fi
+  \wxy@point{\wxy@x+\wxy@times\wxy@X\wxy@t}{\wxy@y+\wxy@times\wxy@Y\wxy@t}}
+% Sets \wxy@t to the place on the line from \wxy@x, \wxy@y with the vector
+% \wxy@X, \wxy@Y where it meets the line through #1, #2 with the vector #3, #4.
+\def\wxy@meet#1#2#3#4{%
+  {\wxy@direct{#3}{#4}%
+   \wxy@m\dimexpr\wxy@times\wxy@X\wxy@dy-\wxy@times\wxy@Y\wxy@dx\relax
+   \wxy@n\dimexpr\wxy@times{#1-\wxy@x}\wxy@dy-\wxy@times{#2-\wxy@y}\wxy@dx\relax
+   \ifdim\wxy@m=\z@\wxy@t\z@
+   \else\wxy@t\dimexpr\p@*\number\wxy@n/\number\wxy@m\relax\fi
+   \global\wxy@t\wxy@t}}
+
+% A corner is a vector from the reference point of c to a point on its edge.
+\def\wxy@corner#1{%
+  \wxy@open\wxy@c
+  \wxy@x\z@ \wxy@y\z@
+  \wxy@corner@#1\wxy@peek\wxy@morecorner}
+\def\wxy@corner@#1{%
+  \if L#1\wxy@x-\wxy@L\fi
+  \if R#1\wxy@x\wxy@R\fi
+  \if D#1\wxy@y-\wxy@D\fi
+  \if U#1\wxy@y\wxy@U\fi
+  \if C#1\wxy@x\dimexpr(\wxy@R-\wxy@L)/2\relax
+    \wxy@y\dimexpr(\wxy@U-\wxy@D)/2\relax\fi
+  \if P#1\wxy@open\wxy@p \wxy@a\wxy@X \wxy@b\wxy@Y \wxy@open\wxy@c
+    \wxy@direct{\wxy@a-\wxy@X}{\wxy@b-\wxy@Y}\wxy@proportional\fi}
+\def\wxy@morecorner{%
+  \wxy@is L{\wxy@corner@L\wxy@peek\wxy@morecorner}%
+  \wxy@is R{\wxy@corner@R\wxy@peek\wxy@morecorner}%
+  \wxy@is U{\wxy@corner@U\wxy@peek\wxy@morecorner}%
+  \wxy@is D{\wxy@corner@D\wxy@peek\wxy@morecorner}%
+  \wxy@is C{\wxy@peek\wxy@morecorner}%
+  \wxy@starts({\wxy@cornerfactor}%
+  \wxy@else{\wxy@point\wxy@x\wxy@y\wxy@after}}
+\def\wxy@cornerfactor(#1){\wxy@point{#1\wxy@x}{#1\wxy@y}\wxy@after}
+\def\wxy@edgepoint{%
+  \wxy@open\wxy@p \wxy@a\wxy@X \wxy@b\wxy@Y \wxy@open\wxy@c
+  \wxy@direct{\wxy@a-\wxy@X}{\wxy@b-\wxy@Y}%
+  \wxy@distance
+  \wxy@x\wxy@times\wxy@s\wxy@dx \wxy@y\wxy@times\wxy@s\wxy@dy
+  \wxy@peek\wxy@morecorner}
+
+% Sets \wxy@x and \wxy@y to the point of the edge that has the same place on
+% the object as the direction has on a square.
+\def\wxy@proportional{%
+  \wxy@m\ifdim\wxy@dx<\z@-\fi\wxy@dx
+  \wxy@n\ifdim\wxy@dy<\z@-\fi\wxy@dy
+  \ifdim\wxy@m<\wxy@n\wxy@m\wxy@n\fi
+  \wxy@x\dimexpr\wxy@dx*\number\ifdim\wxy@dx<\z@\wxy@L\else\wxy@R\fi
+    /\number\wxy@m\relax
+  \wxy@y\dimexpr\wxy@dy*\number\ifdim\wxy@dy<\z@\wxy@D\else\wxy@U\fi
+    /\number\wxy@m\relax}
+
+% Sets \wxy@s to the distance from the reference point to the edge.
+\def\wxy@distance{%
+  \wxy@m\ifdim\wxy@dx<\z@-\fi\wxy@dx
+  \wxy@n\ifdim\wxy@dy<\z@-\fi\wxy@dy
+  \wxy@a\ifdim\wxy@dx<\z@\wxy@L\else\wxy@R\fi
+  \wxy@b\ifdim\wxy@dy<\z@\wxy@D\else\wxy@U\fi
+  \ifcase\wxy@edge\relax
+    \wxy@s\z@
+  \or
+    \wxy@s\maxdimen
+    \wxy@side\wxy@a\wxy@m \wxy@side\wxy@b\wxy@n
+  \else
+    \ifdim\wxy@a<\p@\wxy@s\z@\else\ifdim\wxy@b<\p@\wxy@s\z@\else
+      {\wxy@direct{\wxy@m*65536/\number\wxy@a}{\wxy@n*65536/\number\wxy@b}%
+       \global\wxy@s\dimexpr\p@*65536/\number\wxy@len\relax}%
+    \fi\fi
+  \fi}
+\def\wxy@side#1#2{%
+  \ifdim#2>0.0005\p@
+    \wxy@r\ifdim#1<\wxy@times{8000\p@}{#2}%
+      \dimexpr#1*65536/\number#2\relax\else\maxdimen\fi
+    \ifdim\wxy@r<\wxy@s\wxy@s\wxy@r\fi
+  \fi}
+
+% ------------------------------------------------------------- directions
+
+% Reads a direction and then runs #1. An empty direction is the last one.
+\def\wxy@directed#1{%
+  \def\wxy@afterdirection{#1}\let\wxy@letters\@empty
+  \wxy@peek\wxy@directed@}
+\def\wxy@directed@{%
+  \wxy@is u{\wxy@letter\z@\p@}\wxy@is d{\wxy@letter\z@{-\p@}}%
+  \wxy@is l{\wxy@letter{-\p@}\z@}\wxy@is r{\wxy@letter\p@\z@}%
+  \wxy@is^{\wxy@turn\wxy@peek\wxy@directed@}%
+  \wxy@is_{\wxy@turn\wxy@turn\wxy@turn\wxy@peek\wxy@directed@}%
+  \wxy@is v{\let\wxy@aftervector\wxy@after\wxy@coord\wxy@ofvector}%
+  \wxy@is:{\wxy@peek\wxy@turned}%
+  \wxy@else\wxy@afterdirection}
+\def\wxy@letter#1#2{%
+  \ifx\wxy@letters\@empty\wxy@dx\z@\wxy@dy\z@\fi
+  \def\wxy@letters{1}%
+  \advance\wxy@dx#1\relax \advance\wxy@dy#2\relax
+  \wxy@peek\wxy@secondletter}
+\def\wxy@secondletter{%
+  \wxy@is u{\wxy@letter\z@\p@}\wxy@is d{\wxy@letter\z@{-\p@}}%
+  \wxy@is l{\wxy@letter{-\p@}\z@}\wxy@is r{\wxy@letter\p@\z@}%
+  \wxy@else{\wxy@direct\wxy@dx\wxy@dy\wxy@unletter}}
+\def\wxy@unletter{\let\wxy@letters\@empty\wxy@peek\wxy@directed@}
+\def\wxy@ofvector{%
+  \let\wxy@after\wxy@aftervector
+  \wxy@direct\wxy@X\wxy@Y\wxy@peek\wxy@directed@}
+\def\wxy@turned{%
+  \wxy@is a{\wxy@turnangle}%
+  \wxy@starts({\wxy@turnvector}%
+  \wxy@else\wxy@afterdirection}
+\def\wxy@turnangle(#1){%
+  \wxy@x\wxy@dx \wxy@y\wxy@dy \wxy@angle{#1}\wxy@combine}
+\def\wxy@turnvector(#1,#2){%
+  \wxy@x\wxy@dx \wxy@y\wxy@dy \wxy@direct{#1\p@}{#2\p@}\wxy@combine}
+\def\wxy@combine{%
+  \wxy@m\dimexpr\wxy@times\wxy@x\wxy@dx-\wxy@times\wxy@y\wxy@dy\relax
+  \wxy@dy\dimexpr\wxy@times\wxy@x\wxy@dy+\wxy@times\wxy@y\wxy@dx\relax
+  \wxy@dx\wxy@m
+  \wxy@peek\wxy@directed@}
+
+% ----------------------------------------------------- objects with content
+
+\newdimen\wxy@margin \newdimen\wxy@width \newdimen\wxy@height
+\newdimen\wxy@labelmargin
+\wxy@margin3\p@
+\def\wxy@parameter#1{\wxy@peek{\wxy@parameter@#1}}
+\def\wxy@parameter@#1{%
+  \wxy@is={\wxy@assign{#1}{}}%
+  \wxy@is+{\wxy@peek{\wxy@relativeassign#1+}}%
+  \wxy@is-{\wxy@peek{\wxy@relativeassign#1-}}%
+  \wxy@else{\wxy@assign{#1}{}}}
+\def\wxy@relativeassign#1#2{%
+  \wxy@is={\wxy@assign{#1}{#1#2}}%
+  \wxy@else{\wxy@assign{#1}{#1#2}}}
+\def\wxy@assign#1#2#3{#1\dimexpr#2#3\relax\ignorespaces}
+\newcommand\objectmargin{\wxy@parameter\wxy@margin}
+\newcommand\objectwidth{\wxy@parameter\wxy@width}
+\newcommand\objectheight{\wxy@parameter\wxy@height}
+\newcommand\labelmargin{%
+  \let\wxy@labeldistance\wxy@labelmargin\wxy@parameter\wxy@labelmargin}
+\let\wxy@labeldistance\wxy@margin
+
+\newcommand\objectstyle{\textstyle}
+\newcommand\labelstyle{\scriptstyle}
+\newcommand\objectbox[1]{\hbox{$\m@th\objectstyle{#1}$}}
+\newcommand\labelbox[1]{\hbox{$\m@th\labelstyle{#1}$}}
+
+% These commands are the start of an object only.
+\@for\wxy@name:=dir,crv,frm,cir,composite\do{%
+  \expandafter\edef\csname\wxy@name\endcsname{%
+    \noexpand\wxy@fail{the command \wxy@name\space outside of an object}}}
+
+% Reads an object, puts it into \wxy@box and its size into the registers, and
+% then runs #1. The changes before the object apply after its content.
+\def\wxy@object#1{%
+  \def\wxy@afterobject{#1}\let\wxy@changes\@empty
+  \wxy@hiddenfalse\wxy@invisiblefalse
+  \wxy@peek\wxy@object@}
+\def\wxy@object@{%
+  \wxy@is+{\wxy@peek{\wxy@addequal+}}%
+  \wxy@is-{\wxy@peek{\wxy@addequal-}}%
+  \wxy@is={\wxy@sized{\wxy@resize{=}}}%
+  \wxy@is!{\wxy@peek\wxy@shifted}%
+  \wxy@starts[{\wxy@shape}%
+  \wxy@is h{\wxy@hiddentrue\wxy@peek\wxy@object@}%
+  \wxy@is i{\wxy@invisibletrue\wxy@peek\wxy@object@}%
+  \wxy@starts u\wxy@facing\wxy@starts d\wxy@facing
+  \wxy@starts l\wxy@facing\wxy@starts r\wxy@facing
+  \wxy@starts v\wxy@facing\wxy@starts^\wxy@facing
+  \wxy@starts_\wxy@facing\wxy@starts:\wxy@facing
+  \wxy@starts\bgroup{\wxy@content\objectbox}%
+  \wxy@is@at{\wxy@directional\wxy@tipobject}%
+  \wxy@is\dir{\wxy@directional\wxy@tipobject}%
+  \wxy@is\object{\wxy@peek\wxy@object@}%
+  \wxy@is\frm{\wxy@framed}%
+  \wxy@is\cir{\wxy@circled}%
+  \wxy@is\composite{\wxy@composite}%
+  \wxy@is\entrybox{\wxy@peek\wxy@entrybox@}%
+  \wxy@is\hole{\wxy@content@{}\hole}%
+  \wxy@else\wxy@content}
+\def\wxy@entrybox@{%
+  \wxy@starts\bgroup{\wxy@content\entrybox}%
+  \wxy@else{\wxy@peek\wxy@object@}}
+\def\wxy@facing{\wxy@directed{\wxy@peek\wxy@object@}}
+\def\wxy@change#1{%
+  \expandafter\def\expandafter\wxy@changes\expandafter{\wxy@changes#1}}
+
+\def\wxy@addequal#1{%
+  \wxy@is={\wxy@sized{\wxy@resize{#1=}}}%
+  \wxy@else{\wxy@sized{\wxy@resize{#1}}}}
+\def\wxy@sized#1{\def\wxy@sizing{#1}\wxy@peek\wxy@sized@}
+\def\wxy@sized@{%
+  \wxy@starts<{\wxy@withsize}%
+  \wxy@else{\expandafter\wxy@change\expandafter{\wxy@sizing{}}%
+    \wxy@peek\wxy@object@}}
+\def\wxy@withsize<#1>{%
+  \expandafter\wxy@change\expandafter{\wxy@sizing{#1}}\wxy@peek\wxy@object@}
+\def\wxy@resize#1#2{%
+  \ifx\relax#2\relax
+    \@nameuse{wxy@default@#1}%
+  \else
+    \begingroup
+      \wxy@pair#2,\relax
+      \global\wxy@x\wxy@X \global\wxy@y\wxy@Y
+    \endgroup
+  \fi
+  \@nameuse{wxy@resize@#1}%
+  \if0\wxy@edge\def\wxy@edge{1}\fi}
+\@namedef{wxy@default@+}{\wxy@x2\wxy@margin \wxy@y\wxy@x}
+\@namedef{wxy@default@-}{\wxy@x2\wxy@margin \wxy@y\wxy@x}
+\@namedef{wxy@default@=}{\wxy@x\wxy@width \wxy@y\wxy@height}
+\@namedef{wxy@default@+=}{%
+  \wxy@x\dimexpr\wxy@L+\wxy@R\relax \wxy@y\dimexpr\wxy@U+\wxy@D\relax
+  \ifdim\wxy@x<\wxy@y\wxy@x\wxy@y\fi \wxy@y\wxy@x}
+\@namedef{wxy@default@-=}{%
+  \wxy@x\dimexpr\wxy@L+\wxy@R\relax \wxy@y\dimexpr\wxy@U+\wxy@D\relax
+  \ifdim\wxy@x>\wxy@y\wxy@x\wxy@y\fi \wxy@y\wxy@x}
+\@namedef{wxy@resize@+}{\wxy@widen{.5\wxy@x}{.5\wxy@y}}
+\@namedef{wxy@resize@-}{\wxy@widen{-.5\wxy@x}{-.5\wxy@y}}
+\@namedef{wxy@resize@=}{%
+  \wxy@widen{(\wxy@x-\wxy@L-\wxy@R)/2}{(\wxy@y-\wxy@U-\wxy@D)/2}}
+\@namedef{wxy@resize@+=}{%
+  \wxy@grow\wxy@x{\wxy@L+\wxy@R}\wxy@grow\wxy@y{\wxy@U+\wxy@D}%
+  \@nameuse{wxy@resize@=}}
+\@namedef{wxy@resize@-=}{%
+  \ifdim\wxy@x>\dimexpr\wxy@L+\wxy@R\relax\wxy@x\dimexpr\wxy@L+\wxy@R\relax\fi
+  \ifdim\wxy@y>\dimexpr\wxy@U+\wxy@D\relax\wxy@y\dimexpr\wxy@U+\wxy@D\relax\fi
+  \@nameuse{wxy@resize@=}}
+% Adds #1 to the left and to the right, and #2 to the top and to the bottom.
+% The reference point keeps its relative place.
+\def\wxy@widen#1#2{%
+  \wxy@a\dimexpr#1\relax \wxy@b\dimexpr#2\relax
+  \wxy@scaled\wxy@L\wxy@R\wxy@a \wxy@scaled\wxy@D\wxy@U\wxy@b}
+\def\wxy@scaled#1#2#3{%
+  \wxy@m\dimexpr#1+#2\relax \wxy@n\dimexpr\wxy@m+#3*2\relax
+  \ifdim\wxy@n<\z@\wxy@n\z@\fi
+  #1\ifdim\wxy@m=\z@.5\wxy@n
+    \else\dimexpr#1*\number\wxy@n/\number\wxy@m\relax\fi
+  #2\dimexpr\wxy@n-#1\relax}
+
+% The reference point moves by a vector, or it returns to the base line.
+\def\wxy@shifted{%
+  \wxy@is C{\wxy@change{\wxy@move
+    {(\wxy@R-\wxy@L)/2}{(\wxy@U-\wxy@D)/2}}\wxy@peek\wxy@object@}%
+  \wxy@is V{\wxy@change{\wxy@move\z@\wxy@oy}\wxy@peek\wxy@object@}%
+  \wxy@is\wxy@toaxis{\wxy@change\wxy@toaxis\wxy@peek\wxy@object@}%
+  \wxy@starts L\wxy@tocorner\wxy@starts R\wxy@tocorner
+  \wxy@starts U\wxy@tocorner\wxy@starts D\wxy@tocorner
+  \wxy@starts A\wxy@byvector\wxy@starts/\wxy@byvector
+  \wxy@starts<\wxy@byvector\wxy@starts(\wxy@byvector
+  \wxy@starts0\wxy@byvector\wxy@starts a\wxy@byvector
+  \wxy@else{\wxy@change{\wxy@move
+    {\wxy@ox+.5\wxy@natural}{\wxy@oy}}\wxy@peek\wxy@object@}}
+\def\wxy@byvector{%
+  \wxy@coord{%
+    \edef\wxy@text{\noexpand\wxy@move{\the\wxy@X}{\the\wxy@Y}}%
+    \expandafter\wxy@change\expandafter{\wxy@text}%
+    \wxy@peek\wxy@object@}}
+\def\wxy@tocorner{\let\wxy@letters\@empty\wxy@peek\wxy@tocorner@}
+\def\wxy@tocorner@{%
+  \wxy@is L{\wxy@addcorner L}\wxy@is R{\wxy@addcorner R}%
+  \wxy@is U{\wxy@addcorner U}\wxy@is D{\wxy@addcorner D}%
+  \wxy@starts({\wxy@cornertimes}%
+  \wxy@else{\wxy@cornertimes(1)}}
+\def\wxy@addcorner#1{%
+  \edef\wxy@letters{\wxy@letters#1}\wxy@peek\wxy@tocorner@}
+\def\wxy@cornertimes(#1){%
+  \edef\wxy@text{\noexpand\wxy@movecorner{\wxy@letters}{#1}}%
+  \expandafter\wxy@change\expandafter{\wxy@text}\wxy@peek\wxy@object@}
+\def\wxy@movecorner#1#2{%
+  \wxy@x\z@ \wxy@y\z@
+  \@tfor\wxy@letters:=#1\do{\expandafter\wxy@corner@\wxy@letters}%
+  \wxy@move{#2\wxy@x}{#2\wxy@y}}
+\def\wxy@move#1#2{%
+  \wxy@a\dimexpr#1\relax \wxy@b\dimexpr#2\relax
+  \advance\wxy@ox-\wxy@a \advance\wxy@oy-\wxy@b
+  \wxy@shift}
+% The reference point of an entry is the axis of its formula. An entry that is
+% lower than the axis keeps its size.
+\def\wxy@toaxis{%
+  \wxy@m\dimexpr\wxy@oy+\fontdimen22\textfont2\relax
+  \wxy@n\dimexpr\ht\wxy@box-\fontdimen22\textfont2\relax
+  \ifdim\wxy@n>\z@\wxy@n\z@\fi
+  \wxy@a\z@ \wxy@b\dimexpr\wxy@m+.5\wxy@n\relax
+  \wxy@shift
+  \advance\wxy@oy-\wxy@m}
+
+\def\wxy@shape[#1]{%
+  \ifcsname wxy@shape@#1\endcsname
+    \expandafter\let\expandafter\wxy@text\csname wxy@shape@#1\endcsname
+    \expandafter\wxy@change\expandafter{\wxy@text}%
+  \else
+    \@ifundefined{\string\color @#1}%
+      {\wxy@frameshape#1:<\z@>:\@nil}%
+      {\wxy@change{\wxy@colored{#1}}}%
+  \fi
+  \wxy@peek\wxy@object@}
+\def\wxy@colored#1{\setbox\wxy@box\hbox{%
+  \begingroup\color{#1}\box\wxy@box\endgroup}}
+\def\wxy@frameshape#1:<#2>:#3\@nil{%
+  \wxy@frameshape@#1-\@nil{#2}{#1}}
+\def\wxy@frameshape@#1#2-#3\@nil#4#5{%
+  \if F#1\wxy@change{\wxy@frameobject{#5}{#4}}%
+  \else\wxy@warn{form [#5]}\fi}
+\@namedef{wxy@shape@}{\def\wxy@edge{1}}
+\@namedef{wxy@shape@.}{\def\wxy@edge{0}}
+\@namedef{wxy@shape@o}{\def\wxy@edge{2}}
+\@namedef{wxy@shape@c}{%
+  \wxy@move{(\wxy@R-\wxy@L)/2}{(\wxy@U-\wxy@D)/2}}
+\@namedef{wxy@shape@l}{%
+  \wxy@move{(\wxy@R-\wxy@L)/2+\wxy@longer\wxy@U\wxy@D\wxy@L\wxy@R}{\z@}}
+\@namedef{wxy@shape@r}{%
+  \wxy@move{(\wxy@R-\wxy@L)/2-\wxy@longer\wxy@U\wxy@D\wxy@L\wxy@R}{\z@}}
+\@namedef{wxy@shape@d}{%
+  \wxy@move{\z@}{(\wxy@U-\wxy@D)/2+\wxy@longer\wxy@L\wxy@R\wxy@D\wxy@U}}
+\@namedef{wxy@shape@u}{%
+  \wxy@move{\z@}{(\wxy@U-\wxy@D)/2-\wxy@longer\wxy@L\wxy@R\wxy@D\wxy@U}}
+% The half of the difference of #3+#4 and #1+#2, when #3+#4 is larger.
+\def\wxy@longer#1#2#3#4{%
+  \ifdim\dimexpr#3+#4\relax>\dimexpr#1+#2\relax
+    \dimexpr(#3+#4-#1-#2)/2\relax
+  \else\z@\fi}
+
+% The content of an object is the argument of #1, which is a command that
+% makes a box.
+\def\wxy@content#1#{\wxy@content@{#1}}
+\def\wxy@content@#1#2{%
+  \wxy@boxed{#1{#2}}%
+  \wxy@changes
+  \wxy@afterobject}
+\def\wxy@boxed#1{%
+  \setbox\wxy@box\hbox{\wxy@outside#1}%
+  \wxy@natural\wd\wxy@box
+  \wxy@L.5\wd\wxy@box \wxy@R\wxy@L
+  \wxy@U\dimexpr(\ht\wxy@box+\dp\wxy@box)/2\relax \wxy@D\wxy@U
+  \wxy@ox-\wxy@L \wxy@oy\dimexpr\dp\wxy@box-\wxy@D\relax
+  \def\wxy@edge{1}}
+\newdimen\wxy@natural
+\def\wxy@outside{\wxy@font\wxy@picturefalse\let\wxy@saved\@empty}
+
+\newcommand\xybox[1]{\xy#1\endxy}
+\newcommand\object[1]{\hbox{\xy*#1\endxy}}
+\newcommand\hole{%
+  \hbox{\vrule\@height3\p@\@depth3\p@\@width\z@\kern6\p@}}
+\def\wxy@composite#1{%
+  \wxy@boxed{\xy\wxy@composed#1\relax\endxy}%
+  \wxy@changes\wxy@afterobject}
+\def\wxy@composed{\wxy@object{\wxy@place\wxy@peek\wxy@composed@}}
+\def\wxy@composed@{\wxy@is*\wxy@composed\wxy@else\relax}
+
+% Text with rows that `\\' ends. The rows have their centers above each other.
+% A row that is wider than the text is a paragraph with the parameters of
+% \raggedcenter in The TeXbook. A blank row at the end is not a row.
+\newcommand\txt{\@ifnextchar<\wxy@txt{\wxy@txt<>}}
+\def\wxy@txt<#1>#2#{\wxy@txt@{#1}{#2}}
+\def\wxy@txt@#1#2#3{%
+  \hbox{%
+    \let\par\@empty
+    \setbox\z@\hbox{#2{\global\wxy@s\f@size\p@}}%
+    \baselineskip1.1\wxy@s \lineskip.2\wxy@s \lineskiplimit\lineskip
+    \wxy@m\z@ \wxy@n\maxdimen
+    \ifx\relax#1\relax\else\wxy@m#1\relax\wxy@n\wxy@m\fi
+    \let\wxy@blankrow\@empty \let\wxy@skipspaces\@empty
+    \setbox\z@\vbox{%
+      \wxy@txtrow{#2}#3\\\wxy@txtrow\\%
+      \global\wxy@s\wxy@m}%
+    \lower\dimexpr(\ht\z@-\dp\z@)/2\relax
+      \hbox to\wxy@s{\hss\box\z@\hss}}}
+\def\wxy@txtrow#1#2\\{%
+  \def\wxy@text{#2}%
+  \ifx\wxy@text\wxy@lastrow\else
+    \wxy@blankrow \let\wxy@blankrow\@empty
+    \ifx\wxy@text\space\let\wxy@text\@empty\fi
+    \ifx\wxy@text\@empty
+      \def\wxy@blankrow{\hbox{}}%
+    \else
+      \setbox\z@\hbox{#1{\wxy@skipspaces#2}\unskip}%
+      \ifdim\wd\z@>\wxy@n
+        \setbox\z@\vbox{%
+          \hsize\wxy@n \leftskip\z@\@plus4em \rightskip\leftskip
+          \parfillskip\z@skip \parindent\z@
+          \spaceskip.3333em \xspaceskip.5em
+          \pretolerance9999 \tolerance9999
+          \hyphenpenalty9999 \exhyphenpenalty9999
+          \noindent#1{\wxy@skipspaces#2\@@par}}%
+      \fi
+      \ifdim\wd\z@>\wxy@m\wxy@m\wd\z@\fi
+      \hbox to\z@{\hss\box\z@\hss}%
+    \fi
+    \wxy@nextrow{#1}%
+  \fi}
+\def\wxy@nextrow#1\fi{\fi\let\wxy@skipspaces\ignorespaces\wxy@txtrow{#1}}
+\def\wxy@lastrow{\wxy@txtrow}
+
+% ------------------------------------------------------------ directionals
+
+% Reads a variant and a name, and runs #1 with both.
+\def\wxy@directional#1{%
+  \def\wxy@afterdir{#1}\def\wxy@variant{}\wxy@peek\wxy@directional@}
+\def\wxy@directional@{%
+  \wxy@starts\bgroup{\wxy@dirname}%
+  \wxy@is*{\wxy@peek\wxy@object@}%
+  \wxy@else\wxy@dirvariant}
+\def\wxy@dirvariant#1{%
+  \edef\wxy@variant{\detokenize{#1}}\wxy@peek\wxy@directional@}
+\def\wxy@dirname#1{%
+  \edef\wxy@text{\noexpand\wxy@afterdir{\wxy@variant}{\detokenize{#1}}}%
+  \wxy@text}
+\def\wxy@tipobject#1#2{%
+  \wxy@tip{#1}{#2}\wxy@changes\wxy@afterobject}
+
+% Makes a tip and its size. A tip of the table has no size. A tip of \newdir has
+% the size of its objects, and its center is the reference point.
+\def\wxy@tip#1#2{%
+  \wxy@point\z@\z@ \wxy@ox\z@ \wxy@oy\z@
+  \ifcsname wxy@new@#1@#2\endcsname
+    \wxy@boxed{%
+      \edef\wxy@text{\wxy@dx\the\wxy@dx\wxy@dy\the\wxy@dy}%
+      \expandafter\expandafter\expandafter\wxy@newtip
+        \csname wxy@new@#1@#2\endcsname\@nil}%
+  \else
+    \setbox\wxy@box\hbox{%
+      \ifcsname wxy@tip@#1@#2\endcsname
+        \wxy@rotated{\csname wxy@tip@#1@#2\endcsname}%
+      \else\ifcsname wxy@tip@@#2\endcsname
+        \wxy@rotated{\csname wxy@tip@@#2\endcsname}%
+      \else\ifx\relax#2\relax\else
+        \wxy@warn{tip #1{#2}}%
+      \fi\fi\fi}%
+  \fi}
+\def\wxy@newtip#1\@nil{%
+  \wxy@begin\wxy@text\wxy@composed#1\relax\endxy}
+% The specials of a tip have the direction of the line as their first axis.
+\def\wxy@rotated#1{%
+  \wxy@special{q \strip@pt\wxy@dx\space\strip@pt\wxy@dy\space
+    \strip@pt\dimexpr-\wxy@dy\relax\space\strip@pt\wxy@dx\space 0 0 cm
+    #1Q}}
+% \wxy@definepath{NAME}{PATH} changes the points of PATH to scaled points.
+\def\wxy@definepath#1#2{%
+  \let\wxy@text\@empty
+  \wxy@word#2 \relax{} %
+  \expandafter\let\csname wxy@path@#1\endcsname\wxy@text}
+\def\wxy@word#1#2 {%
+  \ifx\relax#1\else
+    \ifcat A#1\edef\wxy@text{\wxy@text#1#2 }%
+    \else
+      \edef\wxy@text{\wxy@text\wxy@sp{#1#2\p@}}%
+    \fi
+    \expandafter\wxy@word
+  \fi}
+\wxy@definepath{upper}{0 0 m -1.7 .1 -3.6 .8 -5 1.6 c S}
+\wxy@definepath{lower}{0 0 m -1.7 -.1 -3.6 -.8 -5 -1.6 c S}
+\wxy@definepath{cmupper}{0 0 m -.9 .4 -1.7 1.3 -2 2.6 c S}
+\wxy@definepath{cmlower}{0 0 m -.9 -.4 -1.7 -1.3 -2 -2.6 c S}
+\wxy@definepath{wide}{%
+  -4.6 2.8 m -3.4 1.5 -1.9 .5 0 0 c -1.9 -.5 -3.4 -1.5 -4.6 -2.8 c S}
+\wxy@definepath{bar}{0 -2.5 m 0 2.5 l S}
+\wxy@definepath{widebar}{0 -3.5 m 0 3.5 l S}
+\wxy@definepath{widestbar}{0 -4.5 m 0 4.5 l S}
+\wxy@definepath{upperbar}{0 0 m 0 5 l S}
+\wxy@definepath{lowerbar}{0 0 m 0 -5 l S}
+\wxy@definepath{stem}{0 0 m 5 0 l S}
+\wxy@definepath{twostems}{0 1 m 5 1 l 0 -1 m 5 -1 l S}
+\wxy@definepath{threestems}{0 2 m 5 2 l 0 0 m 5 0 l 0 -2 m 5 -2 l S}
+\wxy@definepath{cup}{2.5 -2.5 m 1.12 -2.5 0 -1.38 0 0 c 0 1.38 1.12 2.5 2.5 2.5 c S}
+\wxy@definepath{upperhook}{%
+  0 0 m -1.38 0 -2.5 1.12 -2.5 2.5 c -2.5 3.88 -1.38 5 0 5 c S}
+\wxy@definepath{lowerhook}{%
+  0 0 m -1.38 0 -2.5 -1.12 -2.5 -2.5 c -2.5 -3.88 -1.38 -5 0 -5 c S}
+\wxy@definepath{upperturn}{0 0 m 1.38 0 2.5 1.12 2.5 2.5 c S}
+\wxy@definepath{lowerturn}{0 0 m 1.38 0 2.5 -1.12 2.5 -2.5 c S}
+\wxy@definepath{plus}{0 -2.5 m 0 2.5 l -2.5 0 m 2.5 0 l S}
+\wxy@definepath{cross}{-1.8 -1.8 m 1.8 1.8 l -1.8 1.8 m 1.8 -1.8 l S}
+\wxy@definepath{slash}{-.65 -2.4 m .65 2.4 l S}
+\wxy@definepath{circle}{%
+  1.35 0 m 1.35 .75 .75 1.35 0 1.35 c -.75 1.35 -1.35 .75 -1.35 0 c
+  -1.35 -.75 -.75 -1.35 0 -1.35 c .75 -1.35 1.35 -.75 1.35 0 c h S}
+\wxy@definepath{disc}{%
+  1.5 0 m 1.5 .83 .83 1.5 0 1.5 c -.83 1.5 -1.5 .83 -1.5 0 c
+  -1.5 -.83 -.83 -1.5 0 -1.5 c .83 -1.5 1.5 -.83 1.5 0 c h f}
+
+% The table of the tips. The key is the variant, a `@' and the name.
+\def\wxy@definetip#1#2{%
+  \expandafter\def\csname wxy@tip@\detokenize{#1}\endcsname{#2}}
+\def\wxy@use#1{\csname wxy@path@#1\endcsname}
+\def\wxy@barb#1{\wxy@use{\ifwxy@cm cm\fi#1}}
+\def\wxy@barbs{\wxy@barb{upper}\wxy@barb{lower}}
+\def\wxy@mirrored#1{q -1 0 0 1 0 0 cm #1Q }
+\def\wxy@moved#1#2{q 1 0 0 1 \wxy@sp{#1\p@}0 cm #2Q }
+% \wxy@definetips{VARIANT}{BARBS}{BAR}{STEMS}
+\def\wxy@definetips#1#2#3#4{%
+  \wxy@definetip{#1@>}{#2}\wxy@definetip{#1@<}{\wxy@mirrored{#2}}%
+  \wxy@definetip{#1@>>}{#2\wxy@moved{-3}{#2}}%
+  \wxy@definetip{#1@<<}{\wxy@mirrored{#2\wxy@moved{-3}{#2}}}%
+  \wxy@definetip{#1@|}{#3}\wxy@definetip{#1@||}{#3\wxy@moved{-2}{#3}}%
+  \wxy@definetip{#1@|-}{#3#4}}
+% \wxy@definestops{VARIANT}{BARBS}{BAR}
+\def\wxy@definestops#1#2#3{%
+  \wxy@definetip{#1@>|}{#2#3}\wxy@definetip{#1@|<}{#3\wxy@mirrored{#2}}%
+  \wxy@definetip{#1@>>|}{#2\wxy@moved{-3}{#2}#3}%
+  \wxy@definetip{#1@|<<}{#3\wxy@mirrored{#2\wxy@moved{-3}{#2}}}}
+\wxy@definetips{}\wxy@barbs{\wxy@use{bar}}{\wxy@use{stem}}
+\wxy@definetips^{\wxy@barb{upper}}{\wxy@use{upperbar}}{\wxy@use{stem}}
+\wxy@definetips_{\wxy@barb{lower}}{\wxy@use{lowerbar}}{\wxy@use{stem}}
+\wxy@definetips2{\wxy@use{wide}}{\wxy@use{widebar}}{\wxy@use{twostems}}
+\def\wxy@threebarbs{\wxy@use{wide}\wxy@mirrored{\wxy@use{stem}}}
+\wxy@definetips3\wxy@threebarbs{\wxy@use{widestbar}}{\wxy@use{threestems}}
+\wxy@definestops{}\wxy@barbs{\wxy@use{bar}}
+\wxy@definestops2{\wxy@use{wide}}{\wxy@use{widebar}}
+\wxy@definestops3\wxy@threebarbs{\wxy@use{widestbar}}
+\wxy@definetip{@(}{\wxy@use{cup}}
+\wxy@definetip{@)}{\wxy@mirrored{\wxy@use{cup}}}
+\wxy@definetip{^@(}{\wxy@use{upperhook}}
+\wxy@definetip{_@(}{\wxy@use{lowerhook}}
+\wxy@definetip{^@)}{\wxy@mirrored{\wxy@use{upperhook}}}
+\wxy@definetip{_@)}{\wxy@mirrored{\wxy@use{lowerhook}}}
+\wxy@definetip{^@'}{\wxy@use{upperturn}}
+\wxy@definetip{_@'}{\wxy@use{lowerturn}}
+\wxy@definetip{^@`}{\wxy@mirrored{\wxy@use{upperturn}}}
+\wxy@definetip{_@`}{\wxy@mirrored{\wxy@use{lowerturn}}}
+\wxy@definetip{@+}{\wxy@use{plus}}
+\wxy@definetip{@x}{\wxy@use{cross}}
+\wxy@definetip{@/}{\wxy@use{slash}}
+\wxy@definetip{@//}{\wxy@use{slash}\wxy@moved{-2}{\wxy@use{slash}}}
+\wxy@definetip{@o}{\wxy@use{circle}}
+\wxy@definetip{@*}{\wxy@use{disc}}
+
+% The names of the styles of the tips are xy, cm, eu and lu.
+\newcommand\SelectTips[2]{%
+  \wxy@cmfalse\in@{,#1,}{,cm,eu,lu,}\ifin@\wxy@cmtrue\fi}
+\newcommand\UseTips{}
+\newcommand\NoTips{\wxy@cmfalse}
+\newcommand\UseComputerModernTips{\wxy@cmtrue}
+
+% \newdir VARIANT {NAME}{OBJECTS} defines a tip.
+\newcommand\newdir{\wxy@newdir}
+\def\wxy@newdir#1#{\wxy@newdir@{#1}}
+\def\wxy@newdir@#1#2#3{%
+  \expandafter\def\csname wxy@new@\detokenize{#1}@\detokenize{#2}\endcsname{#3}}
+
+% ------------------------------------------- commands that have no effect here
+
+\@for\wxy@name:=xyquiet,xyverbose,xytracing,CompileMatrices,NoCompileMatrices,%
+  SilentMatrices,CompileAllDiagrams,NoCompileAllDiagrams,NoComputerModernTips,%
+  UseCrayolaColors,NoRules,UseRules,xyShowOutlines,NoPSspecials,%
+  UsePSspecials,xywarnifemulating\do{%
+  \expandafter\let\csname\wxy@name\endcsname\relax}
+
+\RequirePackage{weavon-xyarrows}
+\RequirePackage{weavon-xymatrix}
+\let\xymatrixcompile\xymatrix
+\let\xymatrixnocompile\xymatrix
+
+\endinput

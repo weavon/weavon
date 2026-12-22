@@ -38,7 +38,8 @@ pub(crate) fn page_text(engine: &Engine, page: &Page) -> String {
     let mut line = None;
     for item in page.items() {
         let start = match item {
-            Item::Glyph { font, at, .. } => Some((*font, at.y)),
+            Item::Glyph { font, at, .. } => Some((i32::from(*font), at.y)),
+            Item::Character { size, at, .. } => Some((-size.0, at.y)),
             Item::Rule { .. } | Item::Special { .. } => None,
             _ => continue,
         };
@@ -61,6 +62,15 @@ pub(crate) fn page_text(engine: &Engine, page: &Page) -> String {
                 }
                 .and_then(|()| write!(text, "{code}@{}", at.x.0))
             }
+            Item::Character {
+                character,
+                size,
+                at,
+            } => match text.ends_with('\n') {
+                true => write!(text, "{} unicode {}: ", at.y.0, size.0),
+                false => Ok(()),
+            }
+            .and_then(|()| write!(text, "{:x}@{}", u32::from(*character), at.x.0)),
             Item::Rule { at, width, height } => {
                 writeln!(text, "{} rule {} {} {}", at.y.0, at.x.0, width.0, height.0)
             }

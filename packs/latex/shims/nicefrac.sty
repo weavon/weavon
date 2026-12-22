@@ -1,0 +1,63 @@
+% nicefrac.sty: fractions with a slash, for the Weavon TeX engine.
+%
+% SPDX-License-Identifier: MIT
+% Copyright (c) 2026 The Weavon contributors
+%
+% The command follows the public manual of the packages units and nicefrac. The
+% file has no text of these packages.
+
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{nicefrac}[2026/12/22 Weavon replacement for nicefrac]
+
+\newif\ifweavon@ugly
+\DeclareOption{nice}{\weavon@uglyfalse}
+\DeclareOption{ugly}{\weavon@uglytrue}
+\ExecuteOptions{nice}
+\ProcessOptions\relax
+
+% \nicefrac[FONT]{NUMERATOR}{DENOMINATOR}
+\DeclareRobustCommand*\nicefrac[3][]{%
+  \ifweavon@ugly
+    \ifmmode\frac{#1{#2}}{#1{#3}}\else\weavon@uglytext{#1}{#2}{#3}\fi
+  \else
+    \ifmmode\weavon@nicemath{#1}{#2}{#3}\else\weavon@nicetext{#1}{#2}{#3}\fi
+  \fi}
+
+\newcommand*\weavon@uglytext[3]{%
+  \PackageWarning{nicefrac}{A fraction in text has the option `ugly'. Make sure
+    that the denominator is clear}%
+  \leavevmode#1{#2}/#1{#3}}
+
+% The numerator goes up, so the top of a small M is at the top of a normal M.
+% #1 and #2 make the normal M and the small M, and #3 makes the numerator.
+\newcommand*\weavon@numerator[3]{%
+  \setbox\z@\hbox{#1}%
+  \setbox\tw@\hbox{#2}%
+  \dimen@\ht\z@
+  \advance\dimen@-\ht\tw@
+  \raise\dimen@\hbox{#3}}
+\newcommand*\weavon@small{\fontsize{\sf@size}{\z@}\selectfont}
+\newcommand*\weavon@nicetext[3]{%
+  \leavevmode
+  \begingroup
+    % LaTeX sets \sf@size with the fonts of the formulas.
+    \check@mathfonts
+    \weavon@numerator{#1{M}}{\weavon@small#1{M}}{\weavon@small#1{#2}}%
+    $\m@th\mkern-2mu$/$\m@th\mkern-1mu$%
+    \hbox{\weavon@small#1{#3}}%
+  \endgroup}
+% The smallest style has no smaller style, so its numerator goes up as in
+% \scriptstyle.
+\newcommand*\weavon@nicemath[3]{%
+  \mathchoice
+    {\weavon@styled\displaystyle\displaystyle\scriptstyle{#1}{#2}{#3}}%
+    {\weavon@styled\textstyle\textstyle\scriptstyle{#1}{#2}{#3}}%
+    {\weavon@styled\scriptstyle\scriptstyle\scriptscriptstyle{#1}{#2}{#3}}%
+    {\weavon@styled\scriptscriptstyle\scriptstyle\scriptscriptstyle
+      {#1}{#2}{#3}}}
+% #1 is the style of the slash, #2 the style of the normal M, and #3 the style
+% of the small M, the numerator and the denominator.
+\newcommand*\weavon@styled[6]{#1\weavon@numerator{$\m@th#2#4{M}$}{$\m@th#3#4{M}$}{$\m@th#3#4{#5}$}%
+  \mkern-2mu/\mkern-1mu{#3#4{#6}}}
+
+\endinput

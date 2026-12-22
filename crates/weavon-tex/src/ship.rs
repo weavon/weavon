@@ -41,6 +41,17 @@ pub enum Item {
         /// The reference point, which is at the left on the baseline.
         at: Point,
     },
+    /// A character that has no font. The packages `CJK` and `CJKutf8` in
+    /// `packs/latex/shims` give the Chinese, Japanese and Korean text in this
+    /// form, and the program that paints the page selects a font.
+    Character {
+        /// The character.
+        character: char,
+        /// The size of the font. The character has a square with this side.
+        size: Scaled,
+        /// The reference point, which is at the left on the baseline.
+        at: Point,
+    },
     /// A filled rectangle.
     Rule {
         /// The lower left corner.

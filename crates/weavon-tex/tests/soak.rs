@@ -146,7 +146,11 @@ fn check_items(items: &[Item]) {
                 assert!(places.len() > 1 && places.is_sorted());
                 assert_eq!(places.last(), Some(&1.0));
             }
-            Item::Glyph { .. } | Item::Rule { .. } | Item::Special { .. } | Item::Ink(_) => {}
+            Item::Glyph { .. }
+            | Item::Character { .. }
+            | Item::Rule { .. }
+            | Item::Special { .. }
+            | Item::Ink(_) => {}
         }
     }
     assert_eq!(open, 0);

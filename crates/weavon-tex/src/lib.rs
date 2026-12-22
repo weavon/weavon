@@ -21,6 +21,8 @@
 //!   TikZ as specials. The engine reads them and gives each path as a
 //!   [`Drawing`], with a [`Matrix`], a clip and a [`Shading`] where the picture
 //!   has one. The `color` specials of dvips set the [`Ink`] of the text.
+//! - The packages in `packs/latex/shims` replace LaTeX packages that have only
+//!   a licence of the GPL. Their CJK text is an [`Item::Character`].
 //! - [`Encoding::Utf8`] makes each character one token. The LaTeX kernel reads
 //!   UTF-8 text as bytes and thus needs [`Encoding::Bytes`].
 //!
@@ -57,6 +59,7 @@ mod assign;
 mod boxes;
 mod budget;
 mod canvas;
+mod color;
 mod command;
 mod conditional;
 mod display;

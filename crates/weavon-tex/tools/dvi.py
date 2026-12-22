@@ -1,6 +1,11 @@
 """Reads the positions of the characters, rules and specials of a DVI file."""
 
+import re
 import struct
+
+# A font of the CJK package has the last 8 bits of a code point as its codes and
+# the other bits at the end of its name.
+CJK_FONT = re.compile("(?:gbsn|gkai|bsmi|bkai)u([0-9a-f]{2,4})")
 
 
 def widths(data, size):
@@ -40,11 +45,14 @@ def pages(data, metrics):
     def glyph(code, moves):
         nonlocal line
         name, size = fonts[font]
-        start = (font, state[1])
+        shown = code
+        if cjk := CJK_FONT.fullmatch(name):
+            name, shown = "unicode", f"{int(cjk[1], 16) << 8 | code:x}"
+        start = (name, size, state[1])
         if start != line:
             text.append(f"{state[1]} {name} {size}:")
         line = start
-        text[-1] += f" {code}@{state[0]}"
+        text[-1] += f" {shown}@{state[0]}"
         if moves:
             state[0] += cached[font].get(code, 0)
 

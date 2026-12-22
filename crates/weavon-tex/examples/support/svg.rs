@@ -118,6 +118,19 @@ impl Svg<'_, '_> {
                     "<use href=\"#{name}-{code}\" {ink} transform=\"{place}\"/>"
                 )
             }
+            Item::Character {
+                character,
+                size,
+                at,
+            } => {
+                let (x, y, size) = (points(at.x), points(at.y), points(*size));
+                let ink = inked("fill", self.ink);
+                let code = u32::from(*character);
+                writeln!(
+                    self.text,
+                    "<text x=\"{x}\" y=\"{y}\" font-size=\"{size}\" {ink}>&#{code};</text>"
+                )
+            }
             Item::Rule { at, width, height } => {
                 let ink = inked("fill", self.ink);
                 self.rectangle(*at, *width, *height, &ink)

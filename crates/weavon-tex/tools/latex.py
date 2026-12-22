@@ -8,19 +8,35 @@ the example `tex` has to be a release build. Set `WEAVON_TEX_EXAMPLE` to its
 path. It loads a format that this tool makes one time from the LaTeX kernel.
 Both programs run one time in a copy of the folder of the document.
 `WEAVON_TEX_STUBS` can name a folder with a stand-in for each package that the
-installation does not have. `WEAVON_TEX_RESULTS` can name a folder for the
-positions and the problems.
+installation does not have. `WEAVON_TEX_SHIMS` can name a folder with packages
+that only the example uses, so a shim runs against the original package. Both
+programs read the packages and the fonts of the tree that `TEXMFHOME` names.
+`WEAVON_TEX_RESULTS` can name a folder for the positions and the problems.
+
+In a document with CJK characters, the tool compares only the horizontal
+positions. The shim `CJK.sty` gives one height to all these characters. In a
+document with the fonts of xypic, the tool compares only the characters of the
+other fonts, in each order and with a tolerance. The shim `xy.sty` draws lines
+in place of the characters and the rules of xypic.
 """
 
+import math
+import operator
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from dvi import pages
+
+# The lines of xypic have a width of 0.4pt.
+THIN = 26_214
+TOLERANCE = 6_554
 
 
 def find(name):
@@ -28,14 +44,17 @@ def find(name):
     return Path(done.stdout.strip())
 
 
-def stubs():
-    folder = os.environ.get("WEAVON_TEX_STUBS")
+def folder_of(variable):
+    folder = os.environ.get(variable)
     return [folder] if folder else []
 
 
 def run_own(folder, *arguments):
     dist = find("latex.ltx").parents[3]
-    trees = [*stubs(), dist.parent / "texmf-var" / "tex", dist / "tex", dist / "fonts" / "tfm"]
+    own = [*folder_of("WEAVON_TEX_SHIMS"), *folder_of("WEAVON_TEX_STUBS")]
+    roots = [*folder_of("TEXMFHOME"), dist]
+    kinds = [Path(root, kind) for root in roots for kind in ("tex", "fonts/tfm")]
+    trees = [*own, dist.parent / "texmf-var" / "tex", *kinds]
     options = [option for tree in trees for option in ("--texmf", tree)]
     done = subprocess.run(
         [os.environ["WEAVON_TEX_EXAMPLE"], "--quiet", *options, *arguments],
@@ -55,10 +74,11 @@ def own_pages(source, folder, kernel):
 
 
 def latex_pages(source, _folder, _kernel):
+    inputs = ":".join([".", *folder_of("WEAVON_TEX_STUBS"), ""])
     done = subprocess.run(
         ["latex", "-interaction=nonstopmode", source.name],
         cwd=source.parent,
-        env=dict(os.environ, TEXINPUTS=":".join([".", *stubs(), ""]), max_print_line="10000"),
+        env=dict(os.environ, TEXINPUTS=inputs, max_print_line="10000"),
         stdin=subprocess.DEVNULL,
         capture_output=True,
         check=False,
@@ -71,7 +91,41 @@ def latex_pages(source, _folder, _kernel):
     return text, [line for line in log if line.startswith("! ")]
 
 
+def characters(text):
+    """Returns the places of each character and of each thick rule of a page."""
+    places = defaultdict(list)
+    for line in text.splitlines():
+        words = line.split()
+        if words[1] == "rule":
+            if min(int(words[3]), int(words[4])) > THIN:
+                places["rule", *words[3:]].append((int(words[2]), int(words[0])))
+        elif words[1] != "special" and not words[1].startswith("xy"):
+            for character in words[3:]:
+                code, x = character.split("@")
+                places[words[1], words[2], code].append((int(x), int(words[0])))
+    return places
+
+
+def is_near(theirs, own):
+    """Compares two pages, where the places of a character have no order."""
+    theirs, own = (characters(text.partition("\n")[2]) for text in (theirs, own))
+    if theirs.keys() != own.keys():
+        return False
+    for name, places in theirs.items():
+        others = own[name]
+        if len(places) != len(others):
+            return False
+        for place in places:
+            nearest = min(others, key=lambda other: math.dist(place, other))
+            if math.dist(place, nearest) > TOLERANCE:
+                return False
+            others.remove(nearest)
+    return True
+
+
 def page_list(text):
+    if " unicode " in text:
+        text = re.sub(r"(?m)^-?\d+ (?:(rule \S+ \S+) \S+)?", r"\1", text)
     return text.split("page [")[1:]
 
 
@@ -82,9 +136,10 @@ def compare(source, kernel):
             shutil.copytree(source.parent, folder, dirs_exist_ok=True)
             texts.append(run(Path(folder, source.name), folder, kernel))
     (theirs, errors), (own, problems) = texts
+    is_equal = is_near if re.search(r"(?m)^-?\d+ xy", theirs) else operator.eq
     pairs = list(zip(page_list(theirs), page_list(own)))
-    same = sum(page == other for page, other in pairs)
-    is_same = theirs == own
+    same = sum(is_equal(page, other) for page, other in pairs)
+    is_same = same == len(page_list(theirs)) == len(page_list(own))
     print(
         f"{source.parent.name}/{source.name}: {'same' if is_same else 'different'}, "
         f"{same} of {len(page_list(theirs))} pages same, {len(page_list(own))} own pages, "

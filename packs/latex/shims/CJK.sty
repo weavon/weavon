@@ -1,0 +1,198 @@
+% CJK.sty: Chinese, Japanese and Korean text, for the Weavon TeX engine.
+%
+% SPDX-License-Identifier: MIT
+% Copyright (c) 2026 The Weavon contributors
+%
+% The commands follow the public manual of the package CJK. The file has no
+% text and no table of that package. The lists of the punctuation follow the
+% line break classes of the Unicode Standard Annex 14.
+%
+% The package reads UTF-8 only. A character has a square with the size of the
+% font as its box, and the special `weavon:char:' gives its code point to the
+% engine. The program that paints the page selects a font for it.
+
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{CJK}[2026/12/22 Weavon replacement for CJK]
+
+\newcommand\CJKglue{\hskip\z@\@plus.08\baselineskip}
+\newcommand\CJKtolerance{400}
+\newcommand\CJKboldshift{.015\weavon@em}
+
+\newcount\weavon@code
+\newif\ifweavon@cjk
+\newif\ifweavon@cjk@skips
+\newif\ifweavon@cjk@bold
+
+% The size of the font, which is the width of a character.
+\def\weavon@em{\dimexpr\f@size\p@\relax}
+
+% A line does not start with the first characters, and it does not end with
+% the second ones.
+\@for\weavon@item:=%
+  12289,12290,12293,12297,12299,12301,12303,12305,12309,12311,12313,12315,%
+  12316,12318,12319,12353,12355,12357,12359,12361,12387,12419,12421,12423,%
+  12430,12443,12444,12445,12446,12449,12451,12453,12455,12457,12483,12515,%
+  12517,12519,12526,12533,12534,12539,12540,12541,12542,65281,65285,65289,%
+  65292,65294,65306,65307,65311,65341,65373,65377,65379,65380,65381\do
+  {\@namedef{weavon@cjk@\weavon@item}{\nobreak}}
+\@for\weavon@item:=%
+  12296,12298,12300,12302,12304,12308,12310,12312,12314,12317,65284,65288,%
+  65339,65371,65375,65378,65505,65509\do
+  {\@namedef{weavon@cjk@\weavon@item}{}}
+
+% A kern of 1sp marks the end of a character, and a kern of 2sp also forbids a
+% line break before the next character.
+\def\weavon@cjk@mark#1{\kern-#1sp\kern#1sp\relax}
+\newcommand\CJKkern{\weavon@cjk@mark2}
+
+\newcommand\CJKCJKchar{%
+  \def\weavon@cjk@before##1{%
+    \ifdim\lastkern=2sp\nobreak\CJKglue\nobreak
+    \else\ifdim\lastkern=1sp##1\CJKglue##1\fi\fi}%
+  \let\weavon@cjk@after\weavon@cjk@mark}
+\newcommand\CJKhangulchar{%
+  \tolerance\CJKtolerance\relax
+  \let\weavon@cjk@before\@gobble
+  \def\weavon@cjk@after##1{\discretionary{}{}{}}}
+\newcommand\CJKlatinchar{%
+  \let\weavon@cjk@before\@gobble
+  \let\weavon@cjk@after\@gobble}
+\CJKCJKchar
+
+% The height is not more than the height of a strut with the normal distance of
+% the lines, so a character does not make the row of a table higher.
+\def\weavon@cjk@box{%
+  \hb@xt@\weavon@em{%
+    \vrule\@width\z@\@height.84\weavon@em\@depth.16\weavon@em
+    \special{weavon:char:\the\weavon@code\space\number\weavon@em}\hss}}
+
+% The bold form is three copies with a small distance.
+\def\weavon@cjk@glyph{%
+  \weavon@cjk@box
+  \expandafter\in@\expandafter b\expandafter{\f@series}%
+  \ifweavon@cjk@bold\in@true\fi
+  \ifin@
+    \hb@xt@\CJKboldshift{\hss\weavon@cjk@box}%
+    \hb@xt@\CJKboldshift{\hss\weavon@cjk@box}%
+  \fi}
+
+\def\weavon@cjk@character#1{%
+  \ifmmode
+    \bgroup\mbox{\weavon@code\numexpr#1\relax\weavon@cjk@glyph}\egroup
+  \else
+    \leavevmode
+    \weavon@code\numexpr#1\relax
+    \ifcsname weavon@cjk@\the\weavon@code\endcsname
+      \expandafter\let\expandafter\weavon@item
+        \csname weavon@cjk@\the\weavon@code\endcsname
+      \weavon@cjk@before\weavon@item
+      \weavon@cjk@glyph
+      \weavon@cjk@after{\ifx\weavon@item\@empty2\else1\fi}%
+    \else
+      \weavon@cjk@before{}%
+      \weavon@cjk@glyph
+      \weavon@cjk@after1%
+    \fi
+    \ifweavon@cjk@skips\ignorespaces\fi
+  \fi}
+
+% The code point of a character from its three or four parts in UTF-8.
+\def\weavon@cjk@three@code#1#2#3{%
+  \number\numexpr(#1-224)*4096+(`#2-128)*64+`#3-128\relax}
+\def\weavon@cjk@four@code#1#2#3#4{%
+  \number\numexpr(#1-240)*262144+(`#2-128)*4096+(`#3-128)*64+`#4-128\relax}
+
+% #1 is the active form of the first byte, and #2 is its number.
+\def\weavon@cjk@three#1#2#3#4{%
+  \ifincsname\string#1\string#3\string#4\else
+    \expandafter\weavon@cjk@select\expandafter
+      {\weavon@cjk@three@code{#2}#3#4}{#2}{#3#4}%
+  \fi}
+\def\weavon@cjk@four#1#2#3#4#5{%
+  \ifincsname\string#1\string#3\string#4\string#5\else
+    \expandafter\weavon@cjk@select\expandafter
+      {\weavon@cjk@four@code{#2}#3#4#5}{#2}{#3#4#5}%
+  \fi}
+
+% A character that is not Chinese, Japanese or Korean keeps the definition of
+% LaTeX. #1 is the code point, #2 is the number of the first byte, and #3 has
+% the other bytes.
+\def\weavon@cjk@select#1#2#3{%
+  \ifnum0%
+    \ifnum#1<"2E80
+      \ifnum#1>"245F \ifnum#1<"25E6 1\fi\fi
+      \ifnum#1="2605 1\fi
+      \ifnum#1="2606 1\fi
+    \else\ifnum#1<"FB00 1
+    \else\ifnum#1<"FE30
+    \else\ifnum#1<"FE50 1
+    \else\ifnum#1<"FF00
+    \else\ifnum#1<"FFF0 1
+    \else\ifnum#1>"FFFF 1
+    \fi\fi\fi\fi\fi\fi\fi>0
+    \weavon@cjk@character{#1}%
+  \else
+    \csname weavon@byte@#2\endcsname#3\fi}
+
+\def\weavon@cjk@activate#1{%
+  \begingroup\lccode`\~=#1 \lowercase{\endgroup\weavon@cjk@define~}{#1}}
+\def\weavon@cjk@define#1#2{%
+  \expandafter\let\csname weavon@byte@#2\endcsname#1\ifnum#2<240
+    \protected\def#1{\weavon@cjk@three#1{#2}}%
+  \else
+    \protected\def#1{\weavon@cjk@four#1{#2}}%
+  \fi}
+
+% The strings of a PDF file have the code points.
+\AtBeginDocument{%
+  \@ifpackageloaded{hyperref}%
+    {\pdfstringdefDisableCommands{%
+      \def\weavon@cjk@three#1#2#3#4{%
+        \unichar{\weavon@cjk@three@code{#2}#3#4}}%
+      \def\weavon@cjk@four#1#2#3#4#5{%
+        \unichar{\weavon@cjk@four@code{#2}#3#4#5}}}}%
+    {}}
+
+\newcommand\CJKenc[1]{%
+  \def\weavon@item{#1}%
+  \ifx\weavon@item\weavon@utf\else
+    \PackageError{CJK}{The encoding `#1' is not available}%
+      {This package reads UTF-8 text only. Change the file to UTF-8 and use
+       the encoding UTF8.}%
+  \fi
+  \ifweavon@cjk\else
+    \weavon@cjktrue
+    \@for\weavon@item:=%
+      226,227,228,229,230,231,232,233,234,235,236,237,239,240,241,242,243\do
+      {\expandafter\weavon@cjk@activate\expandafter{\weavon@item}}%
+  \fi}
+\def\weavon@utf{UTF8}
+
+% The name of a family has no effect, because the engine has no CJK font.
+\newcommand\CJKfamily[1]{}
+\newcommand\CJKfontenc[2]{}
+\newcommand\CJKencfamily[3][]{}
+
+\newcommand\CJKspace{\weavon@cjk@skipsfalse}
+\newcommand\CJKnospace{\weavon@cjk@skipstrue}
+\newcommand\CJKbold{\global\weavon@cjk@boldtrue}
+\newcommand\CJKnormal{\global\weavon@cjk@boldfalse}
+
+\newenvironment{CJK}[3][]{\CJKenc{#2}\CJKfamily{#3}\CJKspace}{}
+\newenvironment{CJK*}[3][]{\CJKenc{#2}\CJKfamily{#3}\CJKnospace}{}
+
+\newcommand\CJKchar[3][]{\weavon@cjk@character{(#2)*256+(#3)}}
+\newcommand\Unicode[2]{\weavon@cjk@character{(#1)*256+(#2)}}
+
+\newcommand\nbs{\nobreakspace}
+\newcommand\CJKtilde{\def~{\hspace{.25em plus .125em minus .08em}}}
+\newcommand\standardtilde{\def~{\nobreakspace{}}}
+
+\newcommand\CJKcaption[1]{%
+  \PackageWarning{CJK}{The captions `#1' are not available}}
+
+\newcommand\CJKverbatim{%
+  \@ifundefined{every@verbatim}{}%
+    {\every@verbatim\expandafter{\the\every@verbatim\let\CJKglue\relax}}}
+
+\endinput

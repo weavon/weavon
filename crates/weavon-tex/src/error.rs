@@ -151,7 +151,7 @@ problems! {
     AmbiguousFraction "Ambiguous fraction"
     MisplacedLimits "Limit controls must follow a math operator"
     ExtraFence "Extra \\middle or \\right"
-    BadSpecial "Incorrect \\special for a drawing or a color"
+    BadSpecial "Incorrect \\special for a drawing, a color or a character"
     ErrorMessage "\\errmessage"
 }
 

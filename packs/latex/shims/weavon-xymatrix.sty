@@ -1,0 +1,300 @@
+% weavon-xymatrix.sty: the matrices of xy.sty.
+%
+% SPDX-License-Identifier: MIT
+% Copyright (c) 2026 The Weavon contributors
+%
+% xy.sty loads this file and has the positions and the objects.
+
+\ProvidesPackage{weavon-xymatrix}[2026/12/22 Matrices for xy.sty]
+
+\newdimen\wxy@rowsep \newdimen\wxy@colsep
+\wxy@rowsep2pc \wxy@colsep2pc
+\newcommand\xymatrixrowsep{\wxy@parameter\wxy@rowsep}
+\newcommand\xymatrixcolsep{\wxy@parameter\wxy@colsep}
+\newtoks\everyentry
+\newtoks\entrymodifiers
+\entrymodifiers{%
+  +=<\wxy@width,\wxy@height>+<2\wxy@entrymargin>!\wxy@toaxis}
+\newcommand\entrybox[1]{\hbox{$\m@th\objectstyle{#1}$}}
+\newcount\wxy@rows \newcount\wxy@cols
+\newcount\wxy@level
+\newcount\wxy@boxes \wxy@boxes20000
+\newdimen\wxy@gx \newdimen\wxy@gy
+\newdimen\wxy@entrymargin
+
+\newcommand\xymatrix{%
+  \begingroup
+  \wxy@gx\p@ \wxy@gy\z@ \wxy@entrymargin\wxy@margin
+  \def\wxy@rowsize{\wxy@get{y@\the\Row}}\def\wxy@colsize{\wxy@get{x@\the\Col}}%
+  \let\wxy@prefix\@empty \let\wxy@common\@empty
+  \wxy@setup}
+\def\wxy@setup{\wxy@peek\wxy@setup@}
+\def\wxy@setup@{%
+  \wxy@is@at{\wxy@peek\wxy@switch}%
+  \wxy@starts"{\wxy@prefixed}%
+  \wxy@starts\bgroup{\wxy@matrix}%
+  \wxy@else\wxy@badsetup}
+\def\wxy@badsetup#1#{\wxy@fail{the setup #1 of a matrix}\wxy@matrix}
+\def\wxy@switch{%
+  \wxy@is R{\wxy@spacing\wxy@rowsep}%
+  \wxy@is C{\wxy@spacing\wxy@colsep}%
+  \wxy@is M{\wxy@spacing\wxy@entrymargin}%
+  \wxy@is W{\wxy@spacing\wxy@width}%
+  \wxy@is H{\wxy@spacing\wxy@height}%
+  \wxy@is L{\let\wxy@labeldistance\wxy@labelmargin
+    \wxy@spacing\wxy@labelmargin}%
+  \wxy@starts=\wxy@bothspacings\wxy@starts+\wxy@bothspacings
+  \wxy@starts-\wxy@bothspacings
+  \wxy@is1{\wxy@entrymargin\p@\wxy@setup}%
+  \wxy@is!{\wxy@peek\wxy@fixed}%
+  \wxy@is*{\wxy@peek\wxy@allentries}%
+  \wxy@starts"{\wxy@prefixed}%
+  \wxy@else{\wxy@directed{\wxy@gx\wxy@dx \wxy@gy\wxy@dy \wxy@setup}}}
+\def\wxy@prefixed"#1"{\def\wxy@prefix{#1}\wxy@setup}
+\def\wxy@bothspacings{\wxy@spacing{\wxy@rowsep\wxy@colsep}}
+\def\wxy@spacing#1{\def\wxy@registers{#1}\wxy@peek\wxy@spacing@}
+\def\wxy@spacing@{%
+  \wxy@is={\wxy@spaced{}}%
+  \wxy@is+{\wxy@spaced{\wxy@name+}}\wxy@is-{\wxy@spaced{\wxy@name-}}%
+  \wxy@else{\wxy@spaced{}}}
+\def\wxy@spaced#1{\def\wxy@oldspace{#1}\wxy@peek\wxy@spaced@}
+\def\wxy@spaced@{%
+  \wxy@is R{\wxy@s\wxy@rowsep\wxy@setspaces}%
+  \wxy@is C{\wxy@s\wxy@colsep\wxy@setspaces}%
+  \wxy@else{\afterassignment\wxy@setspaces\wxy@s=}}
+\def\wxy@setspaces{%
+  \expandafter\@tfor\expandafter\wxy@name\expandafter:\expandafter=%
+    \wxy@registers\do{\wxy@name\dimexpr\wxy@oldspace\wxy@s\relax}%
+  \wxy@setup}
+% @! gives all rows and columns the size of the largest entry. A size of zero
+% applies to the rows and to the columns.
+\def\wxy@fixed{%
+  \wxy@is R{\wxy@fix\wxy@rowsize{height}}%
+  \wxy@is C{\wxy@fix\wxy@colsize{width}}%
+  \wxy@else{\wxy@fix{\wxy@rowsize\wxy@colsize}{size}}}
+\def\wxy@fix#1#2{%
+  \def\wxy@sizes{#1}\def\wxy@size{\wxy@get{#2}}\wxy@peek\wxy@fix@}
+\def\wxy@fix@{%
+  \wxy@is0{\wxy@s\z@\wxy@setfixed}%
+  \wxy@is={\afterassignment\wxy@setfixed\wxy@s=}%
+  \wxy@else\wxy@setsizes}
+\def\wxy@setfixed{%
+  \edef\wxy@fixedsize{\the\wxy@s}\def\wxy@size{\wxy@fixedsize}%
+  \ifdim\wxy@s=\z@\def\wxy@sizes{\wxy@rowsize\wxy@colsize}\fi
+  \wxy@setsizes}
+\def\wxy@setsizes{%
+  \expandafter\@tfor\expandafter\wxy@name\expandafter:\expandafter=%
+    \wxy@sizes\do{\expandafter\let\wxy@name\wxy@size}%
+  \wxy@setup}
+\def\wxy@allentries{%
+  \wxy@starts[{\wxy@allshapes}%
+  \wxy@else\wxy@allsizes}
+\def\wxy@allshapes[#1]{\wxy@addcommon{[#1]}\wxy@setup}
+\def\wxy@allsizes#1<#2>{\wxy@addcommon{#1<#2>}\wxy@setup}
+\def\wxy@addcommon#1{\edef\wxy@common{\unexpanded\expandafter{\wxy@common#1}}}
+
+% The entries of a matrix are boxes first. Then they get their places, and the
+% arrows and the other commands of each entry run. The braces permit a matrix
+% in an alignment.
+\def\wxy@matrix#1{%
+  \ifwxy@picture
+    \let\wxy@scope\global
+    \def\wxy@finish{\endgroup\let\wxy@c\wxy@result}%
+  \else
+    \wxy@begin
+    \ifx\wxy@prefix\@empty\let\wxy@scope\relax\else\let\wxy@scope\global\fi
+    \def\wxy@finish{\endxy\endgroup}%
+  \fi
+  {\advance\wxy@level\@ne
+  \Row\z@ \wxy@rows\z@ \wxy@cols\z@
+  \wxy@celltrue
+  \wxy@row\@empty#1\\\wxy@stop\\%
+  \wxy@cellfalse
+  \wxy@layout\Col\wxy@cols{x}\wxy@colsep\wxy@colsize
+  \wxy@layout\Row\wxy@rows{y}\wxy@rowsep\wxy@rowsize
+  \wxy@cx\expandafter\wxy@Xof\wxy@c \wxy@cy\expandafter\wxy@Yof\wxy@c
+  \edef\wxy@total{{\the\wxy@cx}{\the\wxy@cy}{0pt}{0pt}{0pt}{0pt}{1}}%
+  \wxy@each\Row\wxy@rows{\wxy@each\Col\wxy@cols{\wxy@ifentry\wxy@placeentry}}%
+  \wxy@each\Row\wxy@rows{\wxy@each\Col\wxy@cols{\wxy@ifentry\wxy@decorate}}%
+  \global\let\wxy@result\wxy@total}%
+  \wxy@finish}
+\def\wxy@each#1#2#3{%
+  #1\@ne
+  \wxy@each@#1#2{#3}}
+\def\wxy@each@#1#2#3{%
+  \ifnum#1>#2\expandafter\@gobble\else
+    #3\advance#1\@ne
+    \expandafter\@firstofone
+  \fi
+  {\wxy@each@#1#2{#3}}}
+
+% A blank row at the end is not a row. The token \@empty keeps the braces of
+% the first and of the last text.
+\def\wxy@stop{\wxy@stop@}
+\def\wxy@row#1\\{%
+  \def\wxy@text{#1}%
+  \ifx\wxy@text\wxy@laststop\else
+    \advance\Row\@ne \Col\z@
+    \ifx\wxy@text\@empty\else\ifx\wxy@text\wxy@blank\else\wxy@rows\Row\fi\fi
+    \wxy@cells#1&\wxy@stop&%
+    \expandafter\wxy@row\expandafter\@empty
+  \fi}
+\def\wxy@laststop{\@empty\wxy@stop}
+\def\wxy@blank{\@empty}
+\def\wxy@cells#1&{%
+  \def\wxy@text{#1}%
+  \ifx\wxy@text\wxy@laststop\else
+    \wxy@cell{#1}%
+    \expandafter\wxy@cells\expandafter\@empty
+  \fi}
+\def\wxy@cell#1{%
+  \advance\Col\@ne
+  \ifnum\wxy@cols<\Col\wxy@cols\Col\fi
+  \global\let\wxy@rest\@empty
+  \let\wxy@shapes\wxy@common
+  \edef\wxy@text{\the\everyentry\unexpanded\expandafter{#1}}%
+  \expandafter\wxy@entry\wxy@text\wxy@endcell}
+\def\wxy@entry{\wxy@peek\wxy@entry@}
+\def\wxy@entry@{%
+  \wxy@is*{\wxy@peek\wxy@starredentry}%
+  \wxy@else\wxy@plainentry}
+\def\wxy@starredentry{%
+  \wxy@is*{\wxy@peek\wxy@shapedentry}%
+  \wxy@else{\wxy@object\wxy@decorated}}
+\def\wxy@shapedentry{%
+  \wxy@starts[{\wxy@entryshape}%
+  \wxy@else\wxy@entryform}
+\def\wxy@entryshape[#1]{\wxy@entryform{[#1]}}
+\def\wxy@entryform#1{%
+  \edef\wxy@shapes{\unexpanded{#1}\unexpanded\expandafter{\wxy@shapes}}%
+  \wxy@entry}
+\def\wxy@plainentry#1\wxy@endcell{%
+  \edef\wxy@text{\the\entrymodifiers\unexpanded\expandafter{\wxy@shapes}}%
+  \wxy@objectof\wxy@text\entrybox{#1\wxy@endcell}}
+\def\wxy@objectof{%
+  \expandafter\wxy@object\expandafter\wxy@storeentry}
+% A command that starts the decoration of an entry takes the rest of the entry.
+\def\wxy@decoration#1\wxy@endcell{\gdef\wxy@rest{#1}}
+\def\wxy@decorated#1\wxy@endcell{\gdef\wxy@rest{#1}\wxy@storeentry}
+\let\wxy@endcell\relax
+
+\def\wxy@key#1{wxy@\the\wxy@level @#1}
+\def\wxy@get#1{%
+  \ifcsname\wxy@key{#1}\endcsname\csname\wxy@key{#1}\endcsname\else\z@\fi}
+\def\wxy@max#1#2{%
+  \wxy@s\dimexpr#2\relax
+  \ifdim\wxy@get{#1}<\wxy@s
+    \expandafter\edef\csname\wxy@key{#1}\endcsname{\the\wxy@s}%
+  \fi}
+\def\wxy@storeentry{%
+  \advance\wxy@boxes\@ne
+  \setbox\wxy@boxes\hbox{%
+    \ifwxy@invisible\else\kern\wxy@ox\raise\wxy@oy\box\wxy@box\fi}%
+  \wd\wxy@boxes\z@
+  \expandafter\edef\csname\wxy@key{box\wxy@place@}\endcsname
+    {\the\wxy@boxes}%
+  \wxy@X\z@ \wxy@Y\z@
+  \expandafter\wxy@close\csname\wxy@key{\wxy@place@}\endcsname
+  \expandafter\let\csname\wxy@key{rest\wxy@place@}\endcsname\wxy@rest
+  \wxy@max{x@\the\Col}{\wxy@extent\wxy@gx\wxy@gy}%
+  \wxy@max{width}{\wxy@L+\wxy@R}\wxy@max{height}{\wxy@U+\wxy@D}%
+  \wxy@max{size}{\wxy@get{width}}\wxy@max{size}{\wxy@get{height}}%
+  \ifdim\wxy@gy=\z@
+    \wxy@max{up\the\Row}\wxy@U \wxy@max{down\the\Row}\wxy@D
+    \wxy@max{y@\the\Row}{\wxy@get{up\the\Row}+\wxy@get{down\the\Row}}%
+  \else
+    \wxy@max{y@\the\Row}{\wxy@extent\wxy@gy\wxy@gx}%
+  \fi}
+% The length of the line in the direction #1, #2 through the object.
+\def\wxy@extent#1#2{%
+  \ifdim#2=\z@\wxy@L+\wxy@R\else\ifdim#1=\z@\wxy@U+\wxy@D\else
+    \ifdim\wxy@across\wxy@L\wxy@R#1<\wxy@across\wxy@U\wxy@D#2
+      \wxy@across\wxy@L\wxy@R#1\else\wxy@across\wxy@U\wxy@D#2\fi
+  \fi\fi}
+\def\wxy@across#1#2#3{\dimexpr(#1+#2)*65536/\ifdim#3<\z@-\fi\number#3\relax}
+\def\wxy@place@{\the\Row,\the\Col}
+% Sets the places of the columns or of the rows. The distance of two centers is
+% the separation and the half of both sizes.
+\def\wxy@layout#1#2#3#4#5{%
+  \wxy@x\z@
+  \wxy@each#1#2{%
+    \wxy@s#5\relax
+    \ifnum#1>\@ne\advance\wxy@x\dimexpr#4+(\wxy@s+\wxy@y)/2\relax\fi
+    \wxy@y\wxy@s
+    \expandafter\edef\csname\wxy@key{#3\the#1}\endcsname{\the\wxy@x}}}
+\def\wxy@ifentry#1{\ifcsname\wxy@key{\wxy@place@}\endcsname#1\fi}
+\def\wxy@placeentry{%
+  \expandafter\wxy@open\csname\wxy@key{\wxy@place@}\endcsname
+  \wxy@m\wxy@get{x\the\Col}\relax \wxy@n\wxy@get{y\the\Row}\relax
+  \wxy@X\dimexpr\wxy@cx
+    +\wxy@times\wxy@m\wxy@gx+\wxy@times\wxy@n\wxy@gy\relax
+  \wxy@Y\dimexpr\wxy@cy
+    +\wxy@times\wxy@m\wxy@gy-\wxy@times\wxy@n\wxy@gx\relax
+  \kern\wxy@X
+  \raise\wxy@Y\box\csname\wxy@key{box\wxy@place@}\endcsname
+  \kern-\wxy@X
+  \wxy@cover
+  \wxy@close\wxy@c
+  \wxy@scope\expandafter\let\csname wxy@id@\wxy@prefix\wxy@place@\endcsname\wxy@c
+  \begingroup
+    \let\wxy@c\wxy@total \let\wxy@new\relax
+    \wxy@union
+    \wxy@close\wxy@total
+  \expandafter\endgroup\expandafter\def\expandafter\wxy@total\expandafter
+    {\wxy@total}}
+\def\wxy@decorate{%
+  \begingroup
+  \expandafter\let\expandafter\wxy@c
+    \csname wxy@id@\wxy@prefix\wxy@place@\endcsname
+  \let\wxy@p\wxy@c
+  \wxy@dx\z@ \wxy@dy\p@
+  \expandafter\let\expandafter\wxy@rest
+    \csname\wxy@key{rest\wxy@place@}\endcsname
+  \expandafter\wxy@decoratewith\expandafter{\wxy@rest}%
+  \endgroup}
+\def\wxy@decoratewith#1{\wxy@pos{}#1\relax}
+
+% [HOPS] is an entry near the current one. [ROWS,COLUMNS] is the same with
+% numbers, and a prefix before the hops names another matrix.
+\def\wxy@hop[{\let\wxy@hopprefix\wxy@prefix\wxy@peek\wxy@hop@}
+\def\wxy@hop@{%
+  \wxy@starts"{\wxy@otherhop}%
+  \wxy@else\wxy@hops}
+\def\wxy@otherhop"#1"{\def\wxy@hopprefix{#1}\wxy@hops}
+\def\wxy@hops#1]{%
+  \wxy@i\Row \wxy@j\Col
+  \in@,{#1}%
+  \ifin@
+    \wxy@hopnumbers#1\@nil
+  \else
+    \wxy@hopletters#1(1)\@nil
+  \fi
+  \wxy@after}
+\def\wxy@hopnumbers#1,#2\@nil{%
+  \advance\wxy@i#1\relax \advance\wxy@j#2\relax \wxy@openentry}
+\def\wxy@hopletters#1(#2)#3\@nil{%
+  \@tfor\wxy@name:=#1\do{%
+    \if d\wxy@name\advance\wxy@i\@ne\else
+    \if u\wxy@name\advance\wxy@i\m@ne\else
+    \if r\wxy@name\advance\wxy@j\@ne\else
+    \if l\wxy@name\advance\wxy@j\m@ne\else
+      \wxy@fail{the hop #1}%
+    \fi\fi\fi\fi}%
+  \wxy@openentry
+  \ifdim#2\p@=\p@\else
+    \wxy@x\wxy@X \wxy@y\wxy@Y \wxy@s#2\p@
+    \wxy@open\wxy@c
+    \wxy@point{\wxy@X+\wxy@times\wxy@s{\wxy@x-\wxy@X}}%
+      {\wxy@Y+\wxy@times\wxy@s{\wxy@y-\wxy@Y}}%
+  \fi}
+\def\wxy@openentry{%
+  \edef\wxy@name{\wxy@hopprefix\the\wxy@i,\the\wxy@j}%
+  \ifcsname wxy@id@\wxy@name\endcsname
+    \expandafter\wxy@open\csname wxy@id@\wxy@name\endcsname
+  \else
+    \PackageError{xy}{There is no entry \wxy@name\space for an arrow of the
+      entry \wxy@place@}{The arrow leaves the matrix.}%
+    \wxy@open\wxy@c
+  \fi}
+
+\endinput

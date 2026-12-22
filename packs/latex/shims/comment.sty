@@ -1,0 +1,62 @@
+% comment.sty: environments that a document can remove, for the Weavon TeX
+% engine.
+%
+% SPDX-License-Identifier: MIT
+% Copyright (c) 2026 The Weavon contributors
+%
+% The commands follow the public manual of the package comment. The file has no
+% text of that package.
+
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{comment}[2026/12/22 Weavon replacement for comment]
+
+\newwrite\weavon@cut
+\def\CommentCutFile{comment.cut}
+\def\ProcessCutFile{\input{\CommentCutFile}\relax}
+\newcommand\WriteCommentLine[1]{\immediate\write\weavon@cut{\unexpanded{#1}}}
+\def\weavon@writeline#1{\WriteCommentLine{#1}}
+
+% \weavon@comment{NAME}{BEFORE}{AFTER} defines the environment NAME. The macro
+% \NAME reads all lines to the end of the environment, so TeX never runs the
+% command \end. It thus has to end the group of \begin.
+\newcommand\weavon@comment[3]{%
+  \@namedef{#1}{%
+    \endgroup#2\begingroup
+    \edef\weavon@last{\@backslashchar end\string{#1\string}}%
+    \weavon@verbatim
+    \weavon@firstline{#3}}%
+  \expandafter\let\csname end#1\endcsname\relax}
+
+\begingroup
+  \@makeother\^^M%
+  \gdef\weavon@verbatim{%
+    \let\do\@makeother\dospecials\@makeother\^^I\@makeother\^^M%
+    \count@=128 \loop\catcode\count@=12 \ifnum\count@<255 \advance\count@ by1 \repeat}%
+  % The text after \begin{NAME} on the same line has no effect.
+  \gdef\weavon@firstline#1#2^^M{\weavon@nextline{#1}}%
+  \long\gdef\weavon@nextline#1#2^^M{%
+    \def\weavon@line{#2}%
+    \ifx\weavon@line\weavon@last%
+      \expandafter\@firstoftwo%
+    \else%
+      \expandafter\@secondoftwo%
+    \fi%
+    {\endgroup#1}%
+    {\ThisComment{#2}\weavon@nextline{#1}}}%
+\endgroup
+
+% \processcomment{NAME}{EACH LINE}{BEFORE}{AFTER}
+\newcommand\processcomment[4]{%
+  \weavon@comment{#1}%
+    {\let\ThisComment\weavon@writeline#2#3\immediate
+     \openout\weavon@cut=\CommentCutFile\relax}%
+    {\immediate\closeout\weavon@cut\ProcessCutFile#4}}
+\newcommand\specialcomment[1]{\processcomment{#1}{}}
+\let\generalcomment\specialcomment
+\newcommand\includecomment[1]{\processcomment{#1}{}{}{}}
+\newcommand\excludecomment[1]{%
+  \weavon@comment{#1}{\let\ThisComment\@gobble}{}}
+
+\excludecomment{comment}
+
+\endinput
