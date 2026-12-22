@@ -233,11 +233,11 @@ fn inflate(input: &mut dyn Read, limits: &CosLimits, out: &mut Vec<u8>) -> Resul
 /// result of [`Filter::decode_ending`]. The count is at most one more than
 /// [`CosLimits::max_decoded_len`]. The function also stops at
 /// [`CosLimits::cancel`] and [`CosLimits::deadline`]. With
-/// [`ParsePolicy::Strict`], it does not keep the output in memory.
+/// [`ParsePolicy::Strict`], it does not keep the output in memory, and the
+/// count of damaged data can differ from the output before the error.
 pub fn flate_len(data: &[u8], limits: &CosLimits) -> (u64, Result<DataEnd>) {
     if limits.policy == ParsePolicy::Repair {
-        // The output before the damage depends on the size of each read, so
-        // the count needs the same reads as the decoder.
+        // The count needs the reads of `pump`, on which the output depends.
         let parms = FilterParms::new(|_| None);
         let mut out = Vec::new();
         let input = || Checked::new(data, limits);

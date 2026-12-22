@@ -144,7 +144,7 @@ fn back(bytes: &[u8], end: usize, test: fn(u8) -> bool) -> usize {
 /// Finds the object number and the generation before the `obj` keyword at
 /// `at`, and returns the places of their digits. `skip_back` returns the start
 /// of the space that ends at an offset. The caller checks the byte before the
-/// object number, the space before `obj` and the number of digits. An offset
+/// object number, the space before `obj` and the number of digits. An `at`
 /// past the end of `bytes` counts as the end.
 pub fn object_header(
     bytes: &[u8],

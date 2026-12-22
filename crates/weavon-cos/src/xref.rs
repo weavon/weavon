@@ -354,16 +354,16 @@ pub struct TableRow<'t> {
 trait Tokens<'t> {
     fn next(&mut self) -> Result<Option<Token<'t>>>;
     fn offset(&self) -> u64;
-    fn last_byte(&self) -> Option<u8>;
+    fn last_token_byte(&self) -> Option<u8>;
 
-    /// With [`ParsePolicy::Repair`], a sign without a digit is the token 0.
-    fn is_after_digit(&self) -> bool {
-        self.last_byte().is_some_and(|byte| byte.is_ascii_digit())
+    fn int_has_digits(&self) -> bool {
+        self.last_token_byte()
+            .is_some_and(|byte| byte.is_ascii_digit())
     }
 
     fn next_int(&mut self) -> Result<Option<i64>> {
         match self.next()? {
-            Some(Token::Int(value)) if self.is_after_digit() => Ok(Some(value)),
+            Some(Token::Int(value)) if self.int_has_digits() => Ok(Some(value)),
             _ => Ok(None),
         }
     }
@@ -378,8 +378,8 @@ impl Tokens<'static> for Cursor<'_> {
         self.pos()
     }
 
-    fn last_byte(&self) -> Option<u8> {
-        self.last_byte()
+    fn last_token_byte(&self) -> Option<u8> {
+        self.last_token_byte()
     }
 }
 
@@ -392,7 +392,7 @@ impl<'t> Tokens<'t> for Lexer<'t> {
         self.pos as u64
     }
 
-    fn last_byte(&self) -> Option<u8> {
+    fn last_token_byte(&self) -> Option<u8> {
         self.data.get(self.pos.checked_sub(1)?).copied()
     }
 }
@@ -432,7 +432,7 @@ fn table_rows<'t>(
         };
         let first = match tokens.next()? {
             Some(Token::Keyword(b"trailer")) => return Ok(()),
-            Some(Token::Int(first)) if tokens.is_after_digit() => first,
+            Some(Token::Int(first)) if tokens.int_has_digits() => first,
             _ => return Err(not_subsection()),
         };
         let Some(count) = tokens.next_int()? else {

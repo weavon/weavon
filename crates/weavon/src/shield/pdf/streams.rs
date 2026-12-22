@@ -114,11 +114,9 @@ fn limits(policy: ParsePolicy, max_decoded_len: u64) -> CosLimits {
     }
 }
 
-/// The rows that a PNG predictor made (ISO 32000-1, 7.4.4.4).
-#[derive(Clone, Copy)]
 struct PngRows {
-    len: usize,
-    pixel: usize,
+    row_bytes: usize,
+    pixel_bytes: usize,
 }
 
 /// What a file and all its embedded files share to decode their streams.
@@ -174,9 +172,8 @@ impl<'a> Document<'a> {
         names
     }
 
-    /// Returns the PNG rows in the output of each filter. Returns `None` for a
-    /// predictor that the scan does not undo, and for a predictor that viewers
-    /// do not apply to the same filter.
+    /// Returns the PNG rows in the output of each filter, or `None` for a
+    /// predictor that the scan cannot undo.
     fn png_rows(&self, dict: &Dict, names: &[&str]) -> Option<Vec<Option<PngRows>>> {
         let [long, short] = ["DecodeParms", "DP"].map(|key| self.items(dict, key));
         let is_shared = names.len() > 1
@@ -185,6 +182,7 @@ impl<'a> Document<'a> {
             let parms = self.resolve(item).dict();
             parms.and_then(|parms| self.whole(parms, "Predictor")) > Some(1)
         };
+        // Viewers do not agree on the filter that gets such a predictor.
         if (is_shared || !(long.is_empty() || short.is_empty()))
             && long.iter().chain(short).any(predicts)
         {
@@ -204,10 +202,12 @@ impl<'a> Document<'a> {
             if !(10..=15).contains(&predictor) || ![1, 2, 4, 8, 16].contains(&bits) {
                 return None;
             }
-            let pixel = parameter("Colors", 1).checked_mul(bits)?;
-            let len = pixel.checked_mul(parameter("Columns", 1))?.div_ceil(8);
-            let pixel = pixel.div_ceil(8);
-            (len > 0).then_some(Some(PngRows { len, pixel }))
+            let pixel_bits = parameter("Colors", 1).checked_mul(bits)?;
+            let row_bits = pixel_bits.checked_mul(parameter("Columns", 1))?;
+            (row_bits > 0).then_some(Some(PngRows {
+                row_bytes: row_bits.div_ceil(8),
+                pixel_bytes: pixel_bits.div_ceil(8),
+            }))
         };
         names.iter().enumerate().map(rows).collect()
     }
@@ -249,8 +249,8 @@ impl<'a> Document<'a> {
                 let mut out = decoded(self.streams.spare.take());
                 let input = data.as_deref().unwrap_or(raw);
                 self::decode(name, input, limit, budget, &mut out.bytes)?;
-                if let Some(PngRows { len, pixel }) = *rows {
-                    let bytes = decode_pixel_rows(&out, len, pixel);
+                if let Some(rows) = rows {
+                    let bytes = decode_pixel_rows(&out, rows.row_bytes, rows.pixel_bytes);
                     out = decoded(bytes.ok_or(FilterError::Corrupt("Predictor"))?);
                 }
                 data = Some(out);

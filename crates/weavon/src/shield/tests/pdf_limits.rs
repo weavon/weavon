@@ -300,8 +300,6 @@ fn flate_text_that_ends_early_or_is_damaged_is_incomplete() {
     }
 }
 
-/// Applies the PNG filter `kind(row)` to each row of `data` (PNG, clause 9).
-/// The last row gets spaces to its end.
 fn png_filtered(data: &[u8], row_len: usize, pixel: usize, kind: impl Fn(usize) -> u8) -> Vec<u8> {
     let mut out = Vec::new();
     let mut above = vec![0; row_len];

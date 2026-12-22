@@ -236,8 +236,7 @@ impl<'a> Cursor<'a> {
         self.window_byte(self.pos)
     }
 
-    /// Returns the byte before the place of the cursor, after a token.
-    pub(crate) fn last_byte(&self) -> Option<u8> {
+    pub(crate) fn last_token_byte(&self) -> Option<u8> {
         self.window_byte(self.pos.checked_sub(1)?)
     }
 
