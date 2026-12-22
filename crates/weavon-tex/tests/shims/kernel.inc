@@ -7,7 +7,7 @@
 \chardef\@ne=1 \chardef\tw@=2 \chardef\thr@@=3 \countdef\m@ne=20 \m@ne=-1
 \countdef\count@=255 \dimendef\dimen@=0 \dimendef\z@=20 \z@=0pt
 \dimendef\p@=21 \p@=1pt \dimendef\maxdimen=22 \maxdimen=16383.99999pt
-\skipdef\z@skip=20 \z@skip=0pt
+\skipdef\z@skip=20 \z@skip=0pt \dimendef\jot=23 \jot=3pt
 \def\newwrite#1{\chardef#1=3 }
 
 \def\@empty{}\def\@height{height}\def\@depth{depth}\def\@width{width}\def\@plus{plus}

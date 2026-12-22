@@ -508,9 +508,11 @@
 
 % ----------------------------------------------------- objects with content
 
-\newdimen\wxy@margin \newdimen\wxy@width \newdimen\wxy@height
-\newdimen\wxy@labelmargin
-\wxy@margin3\p@
+% The margins of an object and of a label are \jot until the document sets them.
+\newdimen\wxy@objectmargin \newdimen\wxy@labelmargin
+\newdimen\wxy@width \newdimen\wxy@height
+\let\wxy@margin\jot
+\let\wxy@labeldistance\jot
 \def\wxy@parameter#1{\wxy@peek{\wxy@parameter@#1}}
 \def\wxy@parameter@#1{%
   \wxy@is={\wxy@assign{#1}{}}%
@@ -521,12 +523,13 @@
   \wxy@is={\wxy@assign{#1}{#1#2}}%
   \wxy@else{\wxy@assign{#1}{#1#2}}}
 \def\wxy@assign#1#2#3{#1\dimexpr#2#3\relax\ignorespaces}
-\newcommand\objectmargin{\wxy@parameter\wxy@margin}
+\newcommand\objectmargin{%
+  \wxy@objectmargin\wxy@margin
+  \let\wxy@margin\wxy@objectmargin\wxy@parameter\wxy@margin}
 \newcommand\objectwidth{\wxy@parameter\wxy@width}
 \newcommand\objectheight{\wxy@parameter\wxy@height}
 \newcommand\labelmargin{%
   \let\wxy@labeldistance\wxy@labelmargin\wxy@parameter\wxy@labelmargin}
-\let\wxy@labeldistance\wxy@margin
 
 \newcommand\objectstyle{\textstyle}
 \newcommand\labelstyle{\scriptstyle}

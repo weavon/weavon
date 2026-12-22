@@ -321,9 +321,38 @@ fn the_entries_of_a_matrix_have_equal_distances() -> Tested<()> {
     let row = 3.0 + 24.0 + 3.0 + HEIGHT;
     assert_near(&[c.0, c.1], &[3.0 + (A - C) / 2.0, -row]);
 
+    let (shown, ..) = diagram(r"\jot=5pt $\xymatrix{A & B}$")?;
+    let (a, b) = (shown.place('A')?, shown.place('B')?);
+    assert_near(&[a.0, b.0], &[5.0, 5.0 + A + 5.0 + 24.0 + 5.0]);
+
     let (shown, ..) = diagram(r"$\xymatrix@R=5pt@C=30pt@M=0pt{A & B\\ C}$")?;
     let (b, c) = (shown.place('B')?, shown.place('C')?);
     assert_near(&[b.0, c.1], &[A + 30.0, -HEIGHT - 5.0]);
+    Ok(())
+}
+
+#[test]
+fn a_blank_text_after_the_last_row_of_a_matrix_is_not_a_row() -> Tested<()> {
+    let height = |matrix: &str| -> Tested<f64> {
+        let text = format!(
+            r"\setbox0\hbox{{$\xymatrix{{{matrix}}}$}}\vrule height\ht0 depth\dp0 width1pt"
+        );
+        let (shown, ..) = diagram(&text)?;
+        match &shown.items[..] {
+            [Item::Rule { height, .. }] => Ok(points(*height)),
+            items => Err(format!("not one rule: {items:?}").into()),
+        }
+    };
+    let (two, three) = (height(r"A\\ B")?, height(r"A\\ B\\ {}")?);
+    assert!(three > two + 24.0, "{two} {three}");
+    assert_near(
+        &[
+            height(r"A\\ B\\")?,
+            height("A\\\\ B\\\\\n")?,
+            height(r"A\\ B\\ \\ ")?,
+        ],
+        &[two, two, three],
+    );
     Ok(())
 }
 

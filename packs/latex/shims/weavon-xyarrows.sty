@@ -266,10 +266,10 @@
       \wxy@t\dimexpr(\wxy@from+\wxy@to)/2\relax \wxy@peek\wxy@pick@}%
   \fi
   \wxy@else\wxy@picked}
-% The first < or > goes to the edge, and each other one 3pt from there.
+% The first < or > goes to the edge, and each other one \jot from there.
 \def\wxy@shave#1#2#3#4{%
   \csname ifwxy@shaved#1\endcsname
-    \wxy@at#2#2\dimexpr#2#4+\wxy@parameterof{3\p@}\relax
+    \wxy@at#2#2\dimexpr#2#4+\wxy@parameterof\jot\relax
   \else
     \csname wxy@shaved#1true\endcsname #2#3\fi
   \wxy@t#2\wxy@peek\wxy@pick@}

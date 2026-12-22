@@ -128,19 +128,21 @@
   \fi
   {\wxy@each@#1#2{#3}}}
 
-% A blank row at the end is not a row. The token \@empty keeps the braces of
-% the first and of the last text.
+% A blank text after the last \\ is not a row. The token \@empty keeps the
+% braces of the first and of the last text.
 \def\wxy@stop{\wxy@stop@}
 \def\wxy@row#1\\{%
   \def\wxy@text{#1}%
   \ifx\wxy@text\wxy@laststop\else
+    \wxy@rows\Row
     \advance\Row\@ne \Col\z@
-    \ifx\wxy@text\@empty\else\ifx\wxy@text\wxy@blank\else\wxy@rows\Row\fi\fi
+    \ifx\wxy@text\wxy@blank\else\ifx\wxy@text\wxy@space\else\wxy@rows\Row\fi\fi
     \wxy@cells#1&\wxy@stop&%
     \expandafter\wxy@row\expandafter\@empty
   \fi}
 \def\wxy@laststop{\@empty\wxy@stop}
 \def\wxy@blank{\@empty}
+\edef\wxy@space{\noexpand\@empty\space}
 \def\wxy@cells#1&{%
   \def\wxy@text{#1}%
   \ifx\wxy@text\wxy@laststop\else
