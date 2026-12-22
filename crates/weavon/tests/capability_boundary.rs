@@ -376,10 +376,7 @@ fn each_way_to_name_a_capability_is_a_use() {
         ("paths.any(PathBuf::is_file)", "::is_file"),
         ("<Path>::metadata(p)", "::metadata"),
         ("<std::path::Path>::is_dir(p)", "::is_dir"),
-        (
-            "use std::path::Path as P; P::try_exists(p);",
-            "::try_exists",
-        ),
+        ("P::try_exists(p)", "::try_exists"),
         ("p.metadata()", ".metadata()"),
         ("p.read_link()", ".read_link()"),
         ("m!(std, net, TcpListener::bind(a))", "std"),
@@ -390,6 +387,55 @@ fn each_way_to_name_a_capability_is_a_use() {
         (
             "use std::os::unix; unix::fs::symlink(a, b);",
             "std::os::unix",
+        ),
+        ("m!(std.fs.read)", "std"),
+        ("m!(std.$module.read)", "std"),
+        ("p::exists(q)", "::exists"),
+        ("paths.any(p::is_file)", "::is_file"),
+        ("use a::{b::{c}, metadata}; p::metadata(q);", "::metadata"),
+        ("m!(use a, p::exists(q))", "::exists"),
+        ("use std::path::Path as p;", "std::path::Path as"),
+        (
+            "use std::path::{self, PathBuf as p};",
+            "std::path::PathBuf as",
+        ),
+        ("use crate::Path as p;", "Path as"),
+        ("macro_rules! m { ($m:ident) => { Path::$m(p) } }", "::$"),
+        ("macro_rules! m { ($m:ident) => { <Path>::$m(p) } }", "::$"),
+        ("m! { { #![cfg(test)] std::fs::read(p) } }", "std::fs::read"),
+        ("m! { #[cfg(test)] std::fs::read(p); }", "std::fs::read"),
+        (
+            "m!(a, { #[cfg(test)] { std::fs::read(p) } })",
+            "std::fs::read",
+        ),
+        (
+            "macro_rules! m { ($i:item) => { #[cfg(test)] $i fn f() { std::fs::read(p); } } }",
+            "std::fs::read",
+        ),
+        ("(#[cfg(test)] r#type, std::fs::read(p))", "std::fs::read"),
+        (
+            "(#[cfg(test)] r#type as u8, std::fs::read(p))",
+            "std::fs::read",
+        ),
+        (
+            "struct S { #[cfg(test)] pub a: u8, pub b: std::fs::File }",
+            "std::fs::File",
+        ),
+        (
+            "struct S { #[cfg(test)] pub(crate) a: u8, b: std::fs::File }",
+            "std::fs::File",
+        ),
+        (
+            "struct S(#[cfg(test)] pub fn(u8) -> u8, std::fs::File);",
+            "std::fs::File",
+        ),
+        (
+            "(#[cfg(test)] async || 1, std::fs::read(p))",
+            "std::fs::read",
+        ),
+        (
+            "fn f<#[cfg(test)] const N: usize, T>() { std::fs::read(p); }",
+            "std::fs::read",
         ),
     ] {
         assert_eq!(ambient_paths(source), [expected], "{source}");
@@ -417,6 +463,10 @@ fn text_test_code_and_pure_types_are_not_a_use() {
         "#[cfg(all(test, unix))] mod tests { use std::fs; }",
         "mod t { #![cfg(test)] use std::fs; }",
         "use crate::writer::metadata; metadata::core(m);",
+        "use crate::{a::{b}, writer::metadata}; use super::metadata as m;",
+        "#[cfg(test)] pub fn f<A, B>() -> A { std::fs::read(p); }",
+        "#[cfg(test)] pub(crate) struct S<A, B>(std::fs::File);",
+        "#[cfg(test)] impl<A, B> T for S where A: C, B: D { type F = std::fs::File; }",
         "self.metadata(map); host.read_link(path);",
         "use std::{os::unix::ffi::OsStrExt, path::{Path, PathBuf}};",
     ] {
@@ -598,7 +648,14 @@ fn each_crate_with_the_clippy_rule_has_the_list_of_methods() {
     let list = disallowed_methods("weavon-archive");
     for method in [
         "std::fs::read",
+        "std::fs::soft_link",
         "std::net::TcpStream::connect",
+        "std::os::unix::net::UnixDatagram::bind",
+        "std::os::unix::net::UnixDatagram::pair",
+        "std::os::unix::net::UnixDatagram::unbound",
+        "std::os::unix::net::UnixListener::bind",
+        "std::os::unix::net::UnixStream::connect",
+        "std::os::unix::net::UnixStream::pair",
         "std::path::absolute",
         "std::process::Command::new",
     ] {
