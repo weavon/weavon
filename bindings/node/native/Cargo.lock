@@ -1029,6 +1029,7 @@ dependencies = [
  "weavon-data",
  "weavon-highlight",
  "weavon-math",
+ "weavon-scene",
  "weavon-vector",
 ]
 
