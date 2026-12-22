@@ -8,9 +8,10 @@ use weavon_archive::zip::ArchiveWriter;
 use weavon_ast::{Block, Inline, Pandoc};
 use weavon_core::{CompatMode, Context, Reader, ReaderOptions};
 use weavon_scene::{
-    Attach, BreakKind, Content, DrawingContent, DrawingPlacement, FieldKind, HAlign, HPos, HRef,
-    Insets, Length, ParaFormat, ParaId, PtabAlign, RowHeight, RunFormat, RunKind, SceneDoc,
-    SectionKind, SignedLength, Space, StoryId, TabAlign, TabLeader, Table, VPos, VRef, WordSection,
+    Align, Attach, BreakKind, ColorRef, Content, DrawingContent, DrawingPlacement, FieldKind,
+    HAlign, HPos, HRef, Insets, Length, ParaFormat, ParaId, PtabAlign, RowHeight, RunFormat,
+    RunKind, SceneDoc, SectionKind, SignedLength, Space, StoryId, TabAlign, TabLeader, TableId,
+    VPos, VRef, WordSection,
 };
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -439,9 +440,9 @@ fn table_docx(table: &str) -> Docx {
     docx
 }
 
-fn first_table(scene: &SceneDoc) -> TestResult<&Table> {
+fn first_table(scene: &SceneDoc) -> TestResult<TableId> {
     match scene.node(scene.node_ix(0).ok_or("no block")?).attach {
-        Some(Attach::Table { table }) => Ok(scene.table(table)),
+        Some(Attach::Table { table }) => Ok(table),
         ref other => Err(format!("{other:?}").into()),
     }
 }
@@ -504,7 +505,7 @@ fn a_table_keeps_its_row_rules_indent_and_cell_margins() -> TestResult {
     ]
     .concat();
     let scene = table_docx(&table).scene()?;
-    let table = first_table(&scene)?;
+    let table = scene.table(first_table(&scene)?);
     assert_eq!(table.format().indent, SignedLength::twips(-108));
     let rows = table.rows().iter();
     let rows: Vec<_> = rows
@@ -554,5 +555,72 @@ fn a_paragraph_adds_and_removes_the_tab_stops_of_its_style() -> TestResult {
             (SignedLength::twips(9360), TabAlign::End, TabLeader::Dot),
         ]
     );
+    Ok(())
+}
+
+#[test]
+fn a_cell_takes_the_conditional_format_of_its_place_in_the_table() -> TestResult {
+    let region = |kind: &str, fill: &str, props: &str| {
+        format!(
+            r#"<w:tblStylePr w:type="{kind}">{props}<w:tcPr><w:tcBorders><w:bottom w:val="single" w:sz="8" w:color="{fill}"/></w:tcBorders><w:shd w:val="clear" w:color="auto" w:fill="{fill}"/></w:tcPr></w:tblStylePr>"#
+        )
+    };
+    let styles = [
+        r#"<w:style w:type="table" w:styleId="Bands"><w:pPr><w:spacing w:after="0"/></w:pPr>"#
+            .to_owned(),
+        region("band1Horz", "0000AA", ""),
+        region("band2Horz", "0000BB", ""),
+        region("firstCol", "0000CC", ""),
+        region(
+            "firstRow",
+            "0000DD",
+            r#"<w:pPr><w:jc w:val="center"/></w:pPr><w:rPr><w:b/></w:rPr>"#,
+        ),
+        region("lastRow", "0000EE", ""),
+        "</w:style>".to_owned(),
+    ]
+    .concat();
+    let cell = |props: &str| {
+        format!("<w:tc><w:tcPr>{props}</w:tcPr><w:p><w:r><w:t>a</w:t></w:r></w:p></w:tc>")
+    };
+    let row = |last: &str| format!("<w:tr>{}{}</w:tr>", cell(""), cell(last));
+    let plain = r#"<w:shd w:val="clear" w:color="auto" w:fill="auto"/><w:tcBorders><w:bottom w:val="nil"/></w:tcBorders>"#;
+    let table = |look: &str| {
+        let rows = [row(""), row(""), row(""), row(plain)].concat();
+        let mut docx = Docx::body(format!(
+            r#"<w:tbl><w:tblPr><w:tblStyle w:val="Bands"/>{look}</w:tblPr><w:tblGrid><w:gridCol w:w="4500"/><w:gridCol w:w="4500"/></w:tblGrid>{rows}</w:tbl>"#
+        ));
+        docx.styles = styles.clone();
+        docx
+    };
+    let blue = |fill: Option<ColorRef>| match fill {
+        Some(ColorRef::Rgb { color }) => format!("{:X}", color.b),
+        _ => "-".to_owned(),
+    };
+    let fills = |scene: &SceneDoc| -> TestResult<Vec<String>> {
+        let cells = scene.table(first_table(scene)?).cells().iter();
+        Ok(cells
+            .map(|cell| {
+                let line = cell.format.borders.bottom.map(|line| line.color);
+                let fill = blue(cell.format.shading.map(|shading| shading.fill));
+                assert_eq!(fill, blue(line), "the fill and the line are of one region");
+                fill
+            })
+            .collect())
+    };
+
+    let look = r#"<w:tblLook w:firstRow="1" w:lastRow="0" w:firstColumn="1" w:lastColumn="0" w:noHBand="0" w:noVBand="1"/>"#;
+    let scene = table(look).scene()?;
+    let with_bands = ["CC", "DD", "CC", "AA", "CC", "BB", "CC", "-"];
+    assert_eq!(fills(&scene)?, with_bands);
+    let head = scene.cell_story(first_table(&scene)?, 1).ok_or("no cell")?;
+    let (para, run) = formats(&scene, paras(&scene, head)[0]);
+    assert!(run.bold && para.align == Align::Center, "{para:?} {run:?}");
+    let body = scene.cell_story(first_table(&scene)?, 3).ok_or("no cell")?;
+    let (para, run) = formats(&scene, paras(&scene, body)[0]);
+    assert!(!run.bold && para.align == Align::Start, "{para:?} {run:?}");
+
+    let no_bands = table(r#"<w:tblLook w:val="0240"/>"#).scene()?;
+    assert_eq!(fills(&no_bands)?, ["-", "-", "-", "-", "-", "-", "EE", "-"]);
     Ok(())
 }
