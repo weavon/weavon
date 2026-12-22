@@ -1,4 +1,6 @@
 use super::*;
+use weavon_core::byte_source::SliceSource;
+use weavon_cos::{CosDoc, CosLimits, Dict, IncrementalWriter, Object};
 use weavon_pdf::{
     ComplianceStandard, check_pdf_compliance, write_embedded_pdf_from_writer_options_with_assembly,
 };
@@ -59,6 +61,23 @@ fn assembled(
         append,
         context,
     )
+}
+
+/// Changes the dictionary of the first page of `pdf`.
+fn with_page(
+    pdf: Vec<u8>,
+    change: impl FnOnce(&mut IncrementalWriter<'_, '_>, &mut Dict),
+) -> Vec<u8> {
+    let source = SliceSource(pdf);
+    let doc = CosDoc::open(&source, CosLimits::default()).unwrap();
+    let page = doc.pages().unwrap().remove(0);
+    let mut writer = IncrementalWriter::new(&doc).unwrap();
+    let mut dict = page.materialized();
+    change(&mut writer, &mut dict);
+    writer.set_object(page.r, Object::Dict(dict));
+    let mut out = Vec::new();
+    writer.write_to(&mut out).unwrap();
+    out
 }
 
 fn assert_passes(pdf: &[u8], standard: ComplianceStandard) {
@@ -173,6 +192,28 @@ fn assembly_tagged_output_can_be_part_of_another_assembly() {
         let bodies = order.iter().filter(|text| *text == "Body item").count();
         assert_eq!((covers, bodies), (1, 2), "{order:?}");
     }
+}
+
+#[test]
+fn assembly_tagged_files_can_have_indirect_annotations_and_resources() {
+    let cover = with_page(render(&part("Cover")), |writer, page| {
+        let annotations = page.get(b"Annots").unwrap().clone();
+        assert!(matches!(annotations, Object::Array(_)));
+        page.insert("Annots", Object::Ref(writer.add_object(annotations)));
+        assert!(matches!(page.get(b"Resources"), Some(Object::Ref(_))));
+    });
+    let mut context = Context::pure();
+    let pdf = assembled(
+        &[("pdf-standard", "pdfa-2u,pdfua-1")],
+        vec![cover],
+        Vec::new(),
+        &mut context,
+    )
+    .unwrap();
+
+    assert_eq!(codes(&context), Vec::<String>::new());
+    assert_passes(&pdf, ComplianceStandard::All);
+    assert_eq!(reading_order(&pdf), order_of(&["Cover", "Body"]));
 }
 
 #[test]
