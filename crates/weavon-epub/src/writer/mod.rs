@@ -10,6 +10,8 @@ mod page;
 mod resources;
 mod values;
 
+use std::collections::{HashMap, HashSet};
+
 use crate::CrateResult as Result;
 use weavon_archive::media::image_size_and_mime;
 use weavon_archive::zip::ArchiveWriter;
@@ -20,11 +22,11 @@ use weavon_html::{EpubVersion, write_epub_chapter};
 use weavon_templates::{Context as TemplateContext, Template, Val};
 
 use self::chapters::Chapter;
-use self::conform::Conform;
+use self::conform::{Conform, Content};
 pub(crate) use self::metadata::language_tag;
-use self::metadata::{DC, Form, Metadata, OPF};
+use self::metadata::{Form, Metadata};
 use self::page::Page;
-use self::resources::{Resource, Resources, value_text};
+use self::resources::{FALLBACK, FALLBACK_SVG, Resource, Resources, value_text};
 use self::values::Values;
 use crate::{path, tree};
 
@@ -114,15 +116,14 @@ fn write(
     for source in &options.epub_fonts {
         let font = resources::font(source, context)?;
         resources.charge(font.bytes.len())?;
-        if native {
-            fonts.retain(|other: &Resource| other.href != font.href);
+        if !native || !fonts.iter().any(|other: &Resource| other.href == font.href) {
+            fonts.push(font);
         }
-        fonts.push(font);
     }
-    let (mut base, mut document_fields) =
+    let (mut base, document_fields) =
         page_fields(&doc.meta, &metadata.language, options, context, version)?;
     if native {
-        base.0.append(&mut document_fields.0);
+        merge(&mut base, &document_fields);
     }
     let page_limit = usize::try_from(context.limits.max_archive_size).unwrap_or(usize::MAX);
     let pages = Pages {
@@ -151,10 +152,10 @@ fn write(
         .get("epub-cover-image")
         .and_then(value_text)
         .or_else(|| metadata::text(&doc.meta, "cover-image"));
-    let mut cover_page = match cover_source.as_deref() {
+    let cover_page = match cover_source.as_deref() {
         Some(source) => {
             let mut fields = pages.context(page_title, None, "../");
-            fields.0.extend(document_fields.0.clone());
+            merge(&mut fields, &document_fields);
             Some(render_cover(
                 &pages,
                 fields,
@@ -166,15 +167,10 @@ fn write(
         None => None,
     };
 
-    if native && resources.media.iter().any(Resource::needs_fallback) {
-        let end = resources.media.len() - usize::from(cover_page.is_some());
-        resources.media.insert(end, resources::fallback());
-    }
-
     let mut title_page = None;
     if options.epub_title_page {
         let mut fields = pages.context(page_title, Some("frontmatter"), "../");
-        fields.0.append(&mut document_fields.0);
+        merge(&mut fields, &document_fields);
         let page = render_title_page(&pages, fields, &doc.meta, options, context, version)?;
         title_page = Some(page);
     }
@@ -193,14 +189,29 @@ fn write(
     let mut nav = Page::new("nav.xhtml", nav);
     let mut content = None;
     if native {
-        let media = resources.media.iter().map(|file| file.href.clone());
-        let pages = chapters
-            .iter_mut()
-            .chain(title_page.as_mut().map(|(page, _)| page))
-            .chain([&mut nav]);
-        let mut found = Conform::new(modern, media).book(pages, cover_page.as_mut(), context);
-        found.headings = !headings.is_empty();
-        content = Some(found);
+        let mut conform = Conform {
+            modern,
+            media: HashSet::new(),
+            targets: HashMap::new(),
+            content: Content::default(),
+        };
+        for file in &resources.media {
+            conform.media.insert(file.href.clone());
+        }
+        conform
+            .targets
+            .insert("text/cover.xhtml".into(), String::new());
+        let mut each = |step: &mut dyn FnMut(&mut Page)| {
+            chapters.iter_mut().for_each(&mut *step);
+            if let Some((page, _)) = &mut title_page {
+                step(page);
+            }
+            step(&mut nav);
+        };
+        each(&mut |page| conform.page(page));
+        each(&mut |page| conform.resolve(page, context));
+        conform.content.headings = !headings.is_empty();
+        content = Some(conform.content);
     }
     let (cover, body_media) = if cover_page.is_some() {
         resources
@@ -224,6 +235,7 @@ fn write(
         cover,
         body_media,
         fonts,
+        has_fallback: native && resources.media.iter().any(Resource::needs_fallback),
         ncx,
         nav,
     };
@@ -234,6 +246,12 @@ fn write(
         metadata::text(&doc.meta, "page-progression-direction").as_deref(),
     );
     files.write_package(context, metadata.timestamp, subdir, &opf)
+}
+
+fn merge(fields: &mut TemplateContext, more: &TemplateContext) {
+    for (key, value) in &more.0 {
+        fields.insert(key.as_str(), value.clone());
+    }
 }
 
 /// Returns the template fields of each page, and the fields that Pandoc
@@ -311,7 +329,7 @@ fn render_title_page(
     let content = values.title_page(meta, context)?;
     let has_title = content.get("title").is_some();
     fields.insert("titlepage", Val::Bool(true));
-    fields.0.extend(content.0);
+    merge(&mut fields, &content);
     let mut text = pages.render(&fields, context)?;
     // Pandoc writes no section for the notes of the title page.
     if context.compat_mode().is_native()
@@ -382,7 +400,7 @@ fn render_chapters(
             }
         }
         resources.charge(output.len())?;
-        let mut page = Page::new(weavon_data::concat2("text/", &name), output);
+        let mut page = Page::new(&weavon_data::concat2("text/", &name), output);
         page.math = html.has_math;
         page.svg = html.has_svg;
         rendered.push(page);
@@ -444,6 +462,7 @@ struct Files<'a> {
     cover: Option<&'a Resource>,
     body_media: &'a [Resource],
     fonts: Vec<Resource>,
+    has_fallback: bool,
     ncx: String,
     nav: Page,
 }
@@ -494,6 +513,9 @@ impl Files<'_> {
         for entry in &self.fonts {
             opf.resource(entry, "");
         }
+        if self.has_fallback {
+            opf.item("fallback", FALLBACK, "image/svg+xml", "");
+        }
         opf.finish(direction, self.cover_page.is_some())
     }
 
@@ -532,6 +554,9 @@ impl Files<'_> {
         {
             add(&entry.href, &entry.bytes)?;
         }
+        if self.has_fallback {
+            add(FALLBACK, FALLBACK_SVG.as_bytes())?;
+        }
         if let Some(page) = self.cover_page {
             add("text/cover.xhtml", page.text.as_bytes())?;
         }
@@ -549,10 +574,7 @@ impl Files<'_> {
                 add(&entry.href, &entry.bytes)?;
             }
         }
-        (zip.archive
-            .finish()
-            .map_err(|error| Error::App(weavon_core::shared::text_owned(error.to_string()))))
-        .map_err(Into::into)
+        zip.archive.finish().map_err(|error| app_error(&error))
     }
 }
 
@@ -640,7 +662,7 @@ impl<'a> PackageZip<'a> {
         let timestamp = Some(timestamp);
         archive
             .write_stored_with_time("mimetype", b"application/epub+zip", timestamp)
-            .map_err(|error| Error::App(weavon_core::shared::text_owned(error.to_string())))?;
+            .map_err(|error| app_error(&error))?;
         Ok(Self {
             archive,
             context,
@@ -654,13 +676,27 @@ impl<'a> PackageZip<'a> {
             .remaining
             .checked_sub(1)
             .ok_or_else(|| crate::app_err("The EPUB exceeds the archive entry limit."))?;
-        (self
-            .archive
+        self.archive
             .write_deflated_checked(name, bytes, self.timestamp, || {
                 self.context.check_deadline()
             })?
-            .map_err(|error| Error::App(weavon_core::shared::text_owned(error.to_string()))))
-        .map_err(Into::into)
+            .map_err(|error| app_error(&error))
+    }
+}
+
+#[cold]
+fn app_error(error: &dyn std::fmt::Display) -> crate::BoxError {
+    Error::App(weavon_core::shared::text_owned(error.to_string())).into()
+}
+
+/// Appends the template with a value in place of each `{}`.
+fn fill(out: &mut String, template: &str, values: &[&str]) {
+    let mut values = values.iter();
+    for (index, text) in template.split("{}").enumerate() {
+        if index > 0 {
+            out.push_str(values.next().copied().unwrap_or_default());
+        }
+        out.push_str(text);
     }
 }
 
@@ -692,16 +728,13 @@ impl<'a> PackageDocument<'a> {
         if self.modern && props == "cover-image" {
             self.manifest.push_str(" properties=\"cover-image\"");
         }
-        weavon_data::push_slices(
+        fill(
             &mut self.manifest,
+            " id=\"{}\" href=\"{}\" media-type=\"{}\"",
             &[
-                " id=\"",
                 &escape_package(id),
-                "\" href=\"",
                 &escape_package(href),
-                "\" media-type=\"",
                 &escape_package(mime),
-                "\"",
             ],
         );
         if self.modern && !props.is_empty() && props != "cover-image" {
@@ -711,16 +744,18 @@ impl<'a> PackageDocument<'a> {
     }
 
     fn page(&mut self, id: &str, page: &Page, role: &str) {
-        let properties: Vec<&str> = [
-            (!role.is_empty(), role),
+        let mut properties = role.to_owned();
+        for (has, name) in [
             (page.math, "mathml"),
             (page.svg, "svg"),
             (page.script, "scripted"),
-        ]
-        .into_iter()
-        .filter_map(|(has, name)| has.then_some(name))
-        .collect();
-        self.item(id, &page.path, XHTML, &properties.join(" "));
+        ] {
+            if has {
+                let space = if properties.is_empty() { "" } else { " " };
+                weavon_data::push2(&mut properties, space, name);
+            }
+        }
+        self.item(id, &page.path, XHTML, &properties);
     }
 
     fn resource(&mut self, entry: &Resource, properties: &str) {
@@ -732,9 +767,10 @@ impl<'a> PackageDocument<'a> {
     }
 
     fn spine(&mut self, id: &str, linear: &str) {
-        weavon_data::push_slices(
+        fill(
             &mut self.spine,
-            &["    <itemref idref=\"", id, "\"", linear, " />\n"],
+            "    <itemref idref=\"{}\"{} />\n",
+            &[id, linear],
         );
     }
 
@@ -765,34 +801,23 @@ impl<'a> PackageDocument<'a> {
             ""
         };
         let title = escape_package(&self.metadata.title);
-        weavon_data::concat_slices(&[
-            XML,
-            "<package version=\"",
-            version,
-            "\" xmlns=\"",
-            OPF,
-            "\"",
-            &language,
-            " unique-identifier=\"epub-id-1\"",
-            prefix,
-            ">\n  <metadata xmlns:dc=\"",
-            DC,
-            "\" xmlns:opf=\"",
-            OPF,
-            "\">\n",
-            &self.metadata.xml,
-            "  </metadata>\n  <manifest>\n",
-            &self.manifest,
-            "  </manifest>\n  <spine toc=\"ncx\"",
-            direction,
-            ">\n",
-            &self.spine,
-            "  </spine>\n  <guide>\n    <reference type=\"toc\" title=\"",
-            &title,
-            "\" href=\"nav.xhtml\" />\n",
-            cover,
-            "  </guide>\n</package>\n",
-        ])
+        let mut out = String::from(XML);
+        fill(
+            &mut out,
+            "<package version=\"{}\" xmlns=\"http://www.idpf.org/2007/opf\"{} unique-identifier=\"epub-id-1\"{}>\n  <metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:opf=\"http://www.idpf.org/2007/opf\">\n{}  </metadata>\n  <manifest>\n{}  </manifest>\n  <spine toc=\"ncx\"{}>\n{}  </spine>\n  <guide>\n    <reference type=\"toc\" title=\"{}\" href=\"nav.xhtml\" />\n{}  </guide>\n</package>\n",
+            &[
+                version,
+                &language,
+                prefix,
+                &self.metadata.xml,
+                &self.manifest,
+                direction,
+                &self.spine,
+                &title,
+                cover,
+            ],
+        );
+        out
     }
 }
 

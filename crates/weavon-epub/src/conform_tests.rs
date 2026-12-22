@@ -110,6 +110,14 @@ fn raw_html_becomes_xhtml() {
             "<div style=\"font-weight: bold\"><p>x</p></div>",
         ),
         (
+            "<b class=k id=i>a<p>b</p>c</b>",
+            "<b class=\"k\" id=\"i\">a</b><div class=\"k\" style=\"font-weight: bold\"><p>b</p>c</div>",
+        ),
+        (
+            "<svg viewBox='0 0 1 1'><linearGradient A:B=1 /><c:d>t</c:d></svg>",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1 1\"><linearGradient></linearGradient>t</svg>",
+        ),
+        (
             "<details>x</details>",
             "<details><summary>Details</summary>x</details>",
         ),
@@ -429,7 +437,17 @@ fn language_tags_follow_bcp_47() {
     ] {
         assert!(language_tag(tag), "{tag}");
     }
-    for tag in ["", "e", "english_UK!", "en-", "en-US-US", "en-a", "12", "x"] {
+    for tag in [
+        "",
+        "e",
+        "english_UK!",
+        "en-",
+        "en-US-US",
+        "en-US-Latn",
+        "en-a",
+        "12",
+        "x",
+    ] {
         assert!(!language_tag(tag), "{tag}");
     }
 }

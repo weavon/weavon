@@ -36,9 +36,11 @@ impl Sheet<'_> {
             out.push_str(before);
             let after_name = out.ends_with(|c: char| c.is_alphanumeric() || c == '-' || c == '_');
             if !after_name && let Some((url, end)) = url_function(tail) {
-                match self.url(url, source)? {
-                    Some(url) => weavon_data::push3(&mut out, "url(\"", &url, "\")"),
-                    None => out.push_str("none"),
+                let url = self.url(url, source)?;
+                if url.is_empty() {
+                    out.push_str("none");
+                } else {
+                    weavon_data::push3(&mut out, "url(\"", &url, "\")");
                 }
                 rest = end;
             } else if let Some((url, media, end)) = import(tail) {
@@ -55,15 +57,15 @@ impl Sheet<'_> {
         Ok(out)
     }
 
-    fn url(&mut self, url: &str, source: &str) -> Result<Option<String>> {
+    fn url(&mut self, url: &str, source: &str) -> Result<String> {
         let font = url.strip_prefix("../fonts/").map(path::decode);
         if let Some(name) = font
             && self.fonts.iter().any(|font| path::basename(font) == name)
         {
-            return Ok(Some(weavon_data::concat2("../fonts/", &font_file(&name))));
+            return Ok(weavon_data::concat2("../fonts/", &font_file(&name)));
         }
         if url.starts_with('#') || url.starts_with("data:") {
-            return Ok(Some(url.to_owned()));
+            return Ok(url.to_owned());
         }
         self.resources
             .package(&relative_to(source, url), self.context)

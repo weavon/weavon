@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{HashMap, HashSet};
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::IntoText;
 
@@ -441,9 +441,9 @@ fn is_linear(itemref: &XmlElement) -> bool {
         .is_some_and(|value| value.eq_ignore_ascii_case("no"))
 }
 
-fn native_chapter_ids(dir: &str, spine: &[(&Item<'_>, &XmlElement)]) -> BTreeMap<String, String> {
-    let mut ids = BTreeMap::new();
-    let mut used = BTreeSet::new();
+fn native_chapter_ids(dir: &str, spine: &[(&Item<'_>, &XmlElement)]) -> HashMap<String, String> {
+    let mut ids = HashMap::new();
+    let mut used = HashSet::new();
     let mut suffix = 0;
     for (item, itemref) in spine {
         if item.mime == "application/xhtml+xml"
@@ -462,7 +462,7 @@ fn native_chapter_ids(dir: &str, spine: &[(&Item<'_>, &XmlElement)]) -> BTreeMap
     ids
 }
 
-fn rewrite_native_link(url: &mut Text, file: &str, chapters: &BTreeMap<String, String>) {
+fn rewrite_native_link(url: &mut Text, file: &str, chapters: &HashMap<String, String>) {
     if path::external(url) {
         return;
     }

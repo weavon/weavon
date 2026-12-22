@@ -20,36 +20,34 @@ use Rule::{Keep, Rename, Skip, Unwrap};
 const TABLE_CELL: &str = "colspan rowspan headers";
 
 pub(super) const GLOBAL: &str = "class title";
-const GLOBAL_EPUB3: &str = "accesskey contenteditable draggable hidden inputmode itemid itemprop \
-    itemref itemscope itemtype spellcheck tabindex translate epub:type role";
+pub(super) const GLOBAL_EPUB3: &str = "accesskey contenteditable draggable hidden inputmode \
+    itemid itemprop itemref itemscope itemtype spellcheck tabindex translate epub:type role";
 
-pub(super) fn permits(own: &str, key: &str, modern: bool) -> bool {
-    let lists = [own, GLOBAL, if modern { GLOBAL_EPUB3 } else { "" }];
-    lists
-        .iter()
-        .any(|list| list.split_ascii_whitespace().any(|name| name == key))
+pub(super) fn has_word(words: &str, word: &str) -> bool {
+    !word.is_empty() && words.split(' ').any(|other| other == word)
 }
 
 pub(super) fn rule(name: &str, parent: &str, modern: bool) -> Rule {
-    let misplaced = weavon_ast::match_name! { name,
-        "li" => (!matches!(parent, "ul" | "ol" | "menu" | "dir")).then_some(Rename("div", "")),
-        "dt" | "dd" => (parent != "dl").then_some(Rename("div", "")),
-        "option" | "optgroup" => {
-            (!matches!(parent, "select" | "datalist" | "optgroup")).then_some(Unwrap)
-        },
-        "caption" | "colgroup" | "thead" | "tbody" | "tfoot" => {
-            (parent != "table").then_some(Unwrap)
-        },
-        "tr" => (!matches!(parent, "table" | "thead" | "tbody" | "tfoot")).then_some(Unwrap),
-        "td" | "th" => (parent != "tr").then_some(Unwrap),
-        "col" => (!matches!(parent, "colgroup" | "table")).then_some(Skip),
-        "source" | "track" => (!matches!(parent, "audio" | "video")).then_some(Skip),
-        "summary" => (parent != "details").then_some(Rename("div", "")),
-        "figcaption" => (parent != "figure").then_some(Rename("div", "")),
-        "rt" | "rp" => (parent != "ruby").then_some(Unwrap),
-        _ => None,
+    let block = Rename("div", "");
+    let (parents, misplaced) = weavon_ast::match_name! { name,
+        "li" => ("ul ol menu dir", block),
+        "dt" | "dd" => ("dl", block),
+        "option" | "optgroup" => ("select datalist optgroup", Unwrap),
+        "caption" | "colgroup" | "thead" | "tbody" | "tfoot" => ("table", Unwrap),
+        "tr" => ("table thead tbody tfoot", Unwrap),
+        "td" | "th" => ("tr", Unwrap),
+        "col" => ("colgroup table", Skip),
+        "source" | "track" => ("audio video", Skip),
+        "summary" => ("details", block),
+        "figcaption" => ("figure", block),
+        "rt" | "rp" => ("ruby", Unwrap),
+        _ => return base_rule(name, modern),
     };
-    misplaced.unwrap_or_else(|| base_rule(name, modern))
+    if has_word(parents, parent) {
+        base_rule(name, modern)
+    } else {
+        misplaced
+    }
 }
 
 pub(super) fn base_rule(name: &str, modern: bool) -> Rule {
@@ -162,8 +160,10 @@ pub(super) fn is_block(name: &str) -> bool {
             | "details"
             | "dialog"
             | "dir"
+            | "dd"
             | "div"
             | "dl"
+            | "dt"
             | "fieldset"
             | "figcaption"
             | "figure"
@@ -178,6 +178,7 @@ pub(super) fn is_block(name: &str) -> bool {
             | "header"
             | "hgroup"
             | "hr"
+            | "li"
             | "main"
             | "menu"
             | "nav"
@@ -239,47 +240,41 @@ pub(super) fn text_look(name: &str) -> &'static str {
 }
 
 pub(super) fn refuses_block(parent: &str, child: &str) -> bool {
-    match parent {
-        "p" | "pre" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "legend" => true,
-        "summary" => !matches!(child, "h1" | "h2" | "h3" | "h4" | "h5" | "h6"),
-        _ => false,
-    }
+    has_word("p pre h1 h2 h3 h4 h5 h6 legend", parent)
+        || (parent == "summary" && !has_word("h1 h2 h3 h4 h5 h6", child))
 }
 
 /// The name that stands for text in place of an element.
 pub(super) const TEXT: &str = "";
 
 pub(super) fn implied_child(parent: &str, name: &str, modern: bool) -> Option<&'static str> {
-    let (child, holds): (&str, &[&str]) = match parent {
-        "ul" | "ol" => ("li", &["li"]),
-        "dl" => ("dd", &["dt", "dd", "div"]),
-        "tr" => ("td", &["td", "th"]),
-        "thead" | "tbody" | "tfoot" => ("tr", &["tr"]),
-        "table" => (
-            "tr",
-            &[
-                "caption", "colgroup", "col", "thead", "tbody", "tfoot", "tr",
-            ],
-        ),
-        "blockquote" if !modern && !is_block(name) => ("p", &[]),
+    let (child, holds) = weavon_ast::match_name! { parent,
+        "ul" | "ol" => ("li", "li"),
+        "dl" => ("dd", "dt dd div"),
+        "tr" => ("td", "td th"),
+        "thead" | "tbody" | "tfoot" => ("tr", "tr"),
+        "table" => ("tr", "caption colgroup col thead tbody tfoot tr"),
+        "blockquote" => return (!modern && !is_block(name)).then_some("p"),
         _ => return None,
     };
-    (!holds.contains(&name)).then_some(child)
+    (!has_word(holds, name)).then_some(child)
 }
 
-pub(super) fn ends_and_limits(name: &str) -> (&'static [&'static str], &'static [&'static str]) {
-    match name {
-        "li" => (&["li"], &["ul", "ol", "menu", "dir"]),
-        "dt" | "dd" => (&["dt", "dd"], &["dl"]),
-        "td" | "th" => (&["td", "th"], &["table"]),
-        "tr" => (&["tr", "caption", "colgroup"], &["table"]),
-        "thead" | "tbody" | "tfoot" => (
-            &["thead", "tbody", "tfoot", "caption", "colgroup"],
-            &["table"],
-        ),
-        "option" | "optgroup" => (&["option"], &["select", "datalist"]),
-        "rt" | "rp" => (&["rt", "rp"], &["ruby"]),
-        _ if is_block(name) => (&["p"], &["td", "th", "caption", "button", "object"]),
-        _ => (&[], &[]),
+/// Returns the open elements that end at the start of an element, and the
+/// elements that hide more of them.
+pub(super) fn ends_and_limits(name: &str) -> (&'static str, &'static str) {
+    weavon_ast::match_name! { name,
+        "li" => ("li", "ul ol menu dir"),
+        "dt" | "dd" => ("dt dd", "dl"),
+        "td" | "th" => ("td th", "table"),
+        "tr" => ("tr caption colgroup", "table"),
+        "thead" | "tbody" | "tfoot" => ("thead tbody tfoot caption colgroup", "table"),
+        "option" | "optgroup" => ("option", "select datalist"),
+        "rt" | "rp" => ("rt rp", "ruby"),
+        _ => if is_block(name) {
+            ("p", "td th caption button object")
+        } else {
+            ("", "")
+        },
     }
 }

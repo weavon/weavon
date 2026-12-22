@@ -3,31 +3,26 @@
 //! The HTML writer gives the HTML of a web page, and a document can hold raw
 //! HTML of any quality. This pass reads the tags of a page once and writes
 //! each element, attribute, identifier and link in a form that EPUB permits.
-//! The last step, [`resolve_links`], needs the identifiers of all pages.
+//! The last step, [`Conform::resolve`], needs the identifiers of all pages.
 
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use weavon_core::Context;
 use weavon_core::shared::{Quotes, escape_html_into};
-use weavon_tagsoup::{BorrowedAttr, BorrowedTokenKind, tokenize_borrowed};
+use weavon_core::{Context, LogMessage};
+use weavon_tagsoup::{BorrowedAttr, BorrowedTokenKind, BorrowedTokens, tokenize_borrowed};
 
 use super::elements::{
-    Rule, TEXT, base_rule, ends_and_limits, implied_child, is_block, is_text_element, is_void,
-    permits, refuses_block, rule, text_look,
+    GLOBAL, GLOBAL_EPUB3, Rule, TEXT, base_rule, ends_and_limits, has_word, implied_child,
+    is_block, is_text_element, is_void, refuses_block, rule, text_look,
 };
 use super::metadata::language_tag;
-use super::page::{Link, Page, identifier, resolve_links};
+use super::page::{Link, Page, attribute, identifier};
 use crate::path;
 
 /// The limits for raw HTML. Web browsers have the same limit for the depth.
 const MAX_DEPTH: usize = 512;
 const MAX_ATTRIBUTES: usize = 256;
-const MAX_PREFIXES: usize = 64;
-
-/// The namespace prefixes that an attribute can use without a declaration in
-/// the page. The pass declares `xlink`.
-const RESERVED_PREFIXES: [&str; 3] = ["xml", "xmlns", "xlink"];
 
 #[derive(Default)]
 pub(super) struct Content {
@@ -43,157 +38,196 @@ pub(super) struct Content {
 }
 
 pub(super) struct Conform {
-    modern: bool,
-    media: HashSet<String>,
-    content: Content,
+    pub modern: bool,
+    pub media: HashSet<String>,
+    /// The key `PATH#ID` for each identifier of each page, the key `PATH` for
+    /// each page, and the key `#ID` with the first page that has it.
+    pub targets: HashMap<String, String>,
+    pub content: Content,
 }
 
+type Attributes<'a> = &'a [BorrowedAttr<'a>];
+
+#[derive(Clone, Copy)]
 struct Numbering<'a> {
     next: u64,
     style: &'a str,
 }
 
+/// An open element. The pass writes its start tag with the first content, so
+/// that the content can still change the element.
+#[derive(Clone, Copy, Default)]
 struct Element<'a> {
-    source: Cow<'a, str>,
-    output: Option<Cow<'a, str>>,
+    source: &'a str,
+    output: Option<&'a str>,
+    own: &'static str,
+    look: &'static str,
+    attributes: Attributes<'a>,
+    leading_space: &'a str,
+    written: bool,
     foreign: bool,
     number: Option<Numbering<'a>>,
-    outer_prefixes: usize,
-    tag_start: usize,
-    filled: bool,
 }
 
 impl Conform {
-    pub(super) fn new(modern: bool, media: impl Iterator<Item = String>) -> Self {
-        Self {
-            modern,
-            media: media.collect(),
-            content: Content::default(),
-        }
-    }
-
-    pub(super) fn book<'a>(
-        mut self,
-        pages: impl Iterator<Item = &'a mut Page>,
-        cover: Option<&'a mut Page>,
-        context: &mut Context,
-    ) -> Content {
-        let mut pages: Vec<&mut Page> = pages.collect();
-        for page in &mut pages {
-            self.page(page);
-        }
-        pages.extend(cover);
-        resolve_links(&mut pages, context);
-        self.content
-    }
-
-    fn page(&mut self, page: &mut Page) {
+    pub(super) fn page(&mut self, page: &mut Page) {
+        self.targets.insert(page.path.clone(), String::new());
         let source = std::mem::take(&mut page.text);
-        let body = source
-            .find("<body")
-            .and_then(|start| Some(start + source.get(start..)?.find('>')? + 1))
-            .zip(source.rfind("</body>"))
-            .and_then(|(start, end)| {
-                Some((
-                    source.get(..start)?,
-                    source.get(start..end)?,
-                    source.get(end..)?,
-                ))
-            });
-        let Some((head, body, tail)) = body else {
+        let Some((mut head, body, tail)) = split_body(&source) else {
             page.text = source;
             return;
         };
         (page.math, page.svg, page.script) = (false, false, false);
-        let tokens = tokenize_borrowed(body);
+        let mut tokens = tokenize_borrowed(body);
+        lowercase_names(&mut tokens);
+        let up = if page.path.contains('/') { "../" } else { "" };
         let mut writer = Writer {
             conform: self,
-            up: "../".repeat(page.path.matches('/').count()),
             page,
+            up,
             open: Vec::new(),
             hidden_from: None,
-            prefixes: Vec::new(),
             styles: String::new(),
             pending_label: String::new(),
             lost_description: None,
             has_loose_content: false,
             last_level: 0,
         };
-        writer.page.text.reserve(source.len());
-        let mut rest = tokens.tokens.iter().peekable();
-        while let Some(token) = rest.next() {
+        let mut previous = None;
+        for (index, token) in tokens.tokens.iter().enumerate() {
             match &token.kind {
                 BorrowedTokenKind::Open(name, attributes) => {
-                    let empty = rest
-                        .next_if(|next| {
-                            next.bytes == token.bytes
-                                && matches!(next.kind, BorrowedTokenKind::Close(_))
-                        })
-                        .is_some();
+                    let empty = tokens.tokens.get(index + 1).is_some_and(|next| {
+                        next.bytes == token.bytes
+                            && matches!(next.kind, BorrowedTokenKind::Close(_))
+                    });
                     writer.start(name, tokens.attrs(*attributes), empty);
+                    previous = empty.then_some(token.bytes);
                 }
+                BorrowedTokenKind::Close(_) if previous == Some(token.bytes) => {}
                 BorrowedTokenKind::Close(name) => writer.end(name),
                 BorrowedTokenKind::Text(text) => writer.text(text),
                 BorrowedTokenKind::Comment(text) => writer.comment(text),
             }
         }
         writer.close_to(0);
-        let Writer {
-            styles,
-            has_loose_content,
-            ..
-        } = writer;
-        self.assemble(page, head, tail, &styles, has_loose_content);
+        let (styles, loose) = (writer.styles, writer.has_loose_content);
+        self.content.script |= page.script;
+        self.content.math |= page.math;
+
+        let body = std::mem::take(&mut page.text);
+        if !styles.is_empty()
+            && let Some((start, end)) = head.split_once("</head>")
+        {
+            weavon_data::push2(&mut page.text, start, "  <style type=\"text/css\">");
+            escape_html_into(&styles, Quotes::None, &mut page.text);
+            page.text.push_str("</style>\n</head>");
+            head = end;
+        }
+        // The body of an EPUB 2 page needs one or more block elements.
+        let (open, close) = if !self.modern && (loose || body.trim().is_empty()) {
+            ("\n<div>", "</div>\n")
+        } else {
+            ("", "")
+        };
+        weavon_data::push2(&mut page.text, head, open);
+        page.body = page.text.len();
+        weavon_data::push3(&mut page.text, &body, close, tail);
     }
 
-    fn assemble(&self, page: &mut Page, head: &str, tail: &str, styles: &str, loose: bool) {
-        let body = std::mem::take(&mut page.text);
-        // The body of an EPUB 2 page needs one or more block elements.
-        let wrap = !self.modern && (loose || body.trim().is_empty());
-        page.text.reserve(head.len() + body.len() + tail.len() + 32);
-        match head.split_once("</head>") {
-            Some((start, end)) if !styles.is_empty() => {
-                page.text.push_str(start);
-                page.text.push_str("  <style type=\"text/css\">");
-                escape_html_into(styles, Quotes::None, &mut page.text);
-                weavon_data::push2(&mut page.text, "</style>\n</head>", end);
+    /// Corrects or removes each link to a place that the book does not have.
+    pub(super) fn resolve(&self, page: &mut Page, context: &mut Context) {
+        let text = std::mem::take(&mut page.text);
+        let mut rest = 0;
+        for link in &page.links {
+            let mut target = weavon_data::concat2(&link.page, &link.fragment);
+            if self.targets.contains_key(&target) {
+                continue;
             }
-            _ => page.text.push_str(head),
+            let start = page.body + link.start;
+            page.text
+                .push_str(text.get(rest..start).unwrap_or_default());
+            rest = page.body + link.end;
+            let owner = self.targets.get(&link.fragment);
+            if let Some(owner) = owner.filter(|_| link.page == page.path) {
+                let near = path::parent(owner) == path::parent(&page.path);
+                let url = if near { path::basename(owner) } else { owner };
+                target = weavon_data::concat2(url, &link.fragment);
+                attribute(&mut page.text, link.name, &target);
+                continue;
+            }
+            if link.name == "xlink:href" {
+                // A link of SVG needs a target.
+                attribute(&mut page.text, link.name, path::basename(&page.path));
+            }
+            context.report(LogMessage::CouldNotFetchResource(
+                target.into(),
+                "The book has no such page or identifier. The text has no link.".into(),
+            ));
         }
-        if wrap {
-            page.text.push_str("\n<div>");
-        }
-        let shift = page.text.len();
-        for link in &mut page.links {
-            link.attribute.start += shift;
-            link.attribute.end += shift;
-        }
-        page.text.push_str(&body);
-        if wrap {
-            page.text.push_str("</div>\n");
-        }
-        page.text.push_str(tail);
+        page.text.push_str(text.get(rest..).unwrap_or_default());
     }
+}
+
+fn split_body(page: &str) -> Option<(&str, &str, &str)> {
+    let (_, body) = page.split_once("<body")?;
+    let (_, body) = body.split_once('>')?;
+    let head = page.get(..page.len() - body.len())?;
+    let (body, tail) = body.split_at_checked(body.rfind("</body>")?)?;
+    Some((head, body, tail))
+}
+
+/// HTML permits capital letters in names, and XHTML does not. SVG and MathML
+/// have names with capital letters.
+fn lowercase_names(tokens: &mut BorrowedTokens<'_>) {
+    let lower = |name: &mut Cow<'_, str>| {
+        if name.bytes().any(|c| c.is_ascii_uppercase()) {
+            name.to_mut().make_ascii_lowercase();
+        }
+    };
+    let mut foreign = false;
+    let mut all = std::mem::take(&mut tokens.tokens);
+    for token in &mut all {
+        let (name, attributes) = match &mut token.kind {
+            BorrowedTokenKind::Open(name, attributes) => (name, Some(*attributes)),
+            BorrowedTokenKind::Close(name) => (name, None),
+            _ => continue,
+        };
+        let root = ["svg", "math"]
+            .iter()
+            .any(|root| name.eq_ignore_ascii_case(root));
+        if root {
+            foreign = attributes.is_some();
+            lower(name);
+        }
+        if foreign {
+            continue;
+        }
+        lower(name);
+        if let Some(attributes) = attributes {
+            for (key, _) in tokens.attrs_mut(attributes) {
+                lower(key);
+            }
+        }
+    }
+    tokens.tokens = all;
 }
 
 struct Writer<'a, 'b> {
     conform: &'b mut Conform,
     page: &'b mut Page,
-    up: String,
+    up: &'static str,
     open: Vec<Element<'a>>,
     hidden_from: Option<usize>,
-    prefixes: Vec<&'a str>,
     styles: String,
     pending_label: String,
-    lost_description: Option<String>,
+    lost_description: Option<&'a str>,
     has_loose_content: bool,
     last_level: u8,
 }
 
-type Attributes<'a> = &'a [BorrowedAttr<'a>];
-
 impl<'a> Writer<'a, '_> {
-    fn text(&mut self, text: &str) {
+    fn text(&mut self, text: &'a str) {
         if self.hidden_from.is_some() {
             if self.open.last().is_some_and(|open| open.source == "style") {
                 self.styles.push_str(text);
@@ -204,105 +238,96 @@ impl<'a> Writer<'a, '_> {
             self.begin(TEXT);
             self.page.text.push_str(&self.pending_label);
             self.pending_label.clear();
+        } else if let Some(open) = self.open.last_mut().filter(|open| !open.written) {
+            open.leading_space = text;
+            return;
         }
         escape_html_into(text, Quotes::None, &mut self.page.text);
     }
 
-    fn parent(&self) -> Option<&str> {
+    /// Returns the name of the parent element in the output, and whether its
+    /// start tag is in the output.
+    fn parent(&self) -> (&'a str, bool) {
         self.open
             .iter()
             .rev()
-            .find_map(|open| open.output.as_deref())
+            .find_map(|open| Some((open.output?, open.written)))
+            .unwrap_or_default()
+    }
+
+    fn inside_link(&self) -> bool {
+        self.open.iter().any(|open| open.source == "a")
     }
 
     fn begin(&mut self, name: &str) {
         let modern = self.conform.modern;
-        while let Some(child) = self
-            .parent()
-            .and_then(|parent| implied_child(parent, name, modern))
-        {
-            self.fill();
-            self.push(Cow::Borrowed(child), Some(Cow::Borrowed(child)));
-            weavon_data::push3(&mut self.page.text, "<", child, ">");
+        while let Some(child) = implied_child(self.parent().0, name, modern) {
+            self.open.push(Element {
+                source: child,
+                output: Some(child),
+                ..Element::default()
+            });
         }
-        match self.parent() {
-            None => self.has_loose_content |= !is_block(name),
-            Some("details")
-                if name != "summary" && self.open.last().is_some_and(|open| !open.filled) =>
-            {
-                self.page.text.push_str("<summary>Details</summary>");
-            }
-            _ => {}
-        }
-        self.fill();
-    }
-
-    fn fill(&mut self) {
-        for open in self.open.iter_mut().rev() {
-            open.filled = true;
-            if open.output.is_some() {
-                break;
-            }
+        let (parent, written) = self.parent();
+        self.has_loose_content |= parent.is_empty() && !is_block(name);
+        self.write_open();
+        if parent == "details" && !written && name != "summary" {
+            self.page.text.push_str("<summary>Details</summary>");
         }
     }
 
+    fn write_open(&mut self) {
+        let written = self.open.iter().rposition(|open| open.written);
+        let mut index = written.map_or(0, |last| last + 1);
+        while let Some(open) = self.open.get_mut(index) {
+            let element = *open;
+            (open.written, open.leading_space) = (true, "");
+            if let Some(output) = element.output {
+                weavon_data::push2(&mut self.page.text, "<", output);
+                self.attributes(element);
+                self.page.text.push('>');
+            }
+            self.page.text.push_str(element.leading_space);
+            index += 1;
+        }
+    }
+
+    /// Prepares the open elements for a block element. A text element cannot
+    /// hold one, so it ends and a `div` with the same look starts.
     fn begin_block(&mut self) {
-        let mut index = self.open.len();
-        let mut text_elements = Vec::new();
-        while let Some(open) = index.checked_sub(1).and_then(|last| self.open.get(last)) {
-            index -= 1;
-            match open.output.as_deref() {
+        let modern = self.conform.modern;
+        let mut first = self.open.len();
+        for index in (0..self.open.len()).rev() {
+            match self.open.get(index).and_then(|open| open.output) {
                 None => {}
-                Some("a" | "ins" | "del") if self.conform.modern => {}
+                Some("a" | "ins" | "del") if modern => {}
                 Some("a") => {
                     self.close_to(index);
-                    text_elements.clear();
+                    first = index;
                 }
-                Some(name) if is_text_element(name) => text_elements.push(index),
+                Some(name) if is_text_element(name) => first = index,
                 Some(_) => break,
             }
         }
-        for index in text_elements {
-            self.rename_to_div(index);
-        }
-    }
-
-    fn rename_to_div(&mut self, index: usize) {
-        let Some(open) = self.open.get_mut(index) else {
-            return;
-        };
-        let Some(old) = open.output.replace(Cow::Borrowed("div")) else {
-            return;
-        };
-        let tag = open.tag_start;
-        let look = text_look(&old);
-        let text = &mut self.page.text;
-        let before = text.len();
-        text.replace_range(tag + 1..tag + 1 + old.len(), "div");
-        if !look.is_empty() {
-            let start = text.get(tag..).and_then(|text| text.split('>').next());
-            match start.and_then(|start| start.find(" style=\"")) {
-                Some(at) => text.insert_str(tag + at + 8, &weavon_data::concat2(look, ";")),
-                None => {
-                    text.insert_str(tag + 4, &weavon_data::concat3(" style=\"", look, "\""));
+        for open in self.open.iter_mut().skip(first).rev() {
+            if let Some(name) = open.output {
+                if open.written {
+                    weavon_data::push3(&mut self.page.text, "</", name, ">");
+                }
+                if is_text_element(name) {
+                    if open.look.is_empty() {
+                        open.look = text_look(name);
+                    }
+                    open.output = Some("div");
                 }
             }
-        }
-        let after = text.len();
-        let moved = |place: usize| place + after - before;
-        for open in self.open.iter_mut().skip(index + 1) {
-            open.tag_start = moved(open.tag_start);
-        }
-        for link in self.page.links.iter_mut().rev() {
-            if link.attribute.start < tag {
-                break;
-            }
-            link.attribute = moved(link.attribute.start)..moved(link.attribute.end);
+            open.written = false;
         }
     }
 
     fn comment(&mut self, text: &str) {
         if self.hidden_from.is_none() {
+            self.write_open();
             // XML permits no `--` in a comment.
             let text = text.replace("--", "- -").replace("--", "- -");
             let end = if text.ends_with('-') { " -->" } else { "-->" };
@@ -311,11 +336,7 @@ impl<'a> Writer<'a, '_> {
     }
 
     fn end(&mut self, name: &str) {
-        let index = self
-            .open
-            .iter()
-            .rposition(|open| open.source.eq_ignore_ascii_case(name));
-        if let Some(index) = index {
+        if let Some(index) = self.open.iter().rposition(|open| open.source == name) {
             self.close_to(index);
         }
     }
@@ -325,38 +346,35 @@ impl<'a> Writer<'a, '_> {
             if self.open.last().is_some_and(|open| open.source == "figure")
                 && let Some(description) = self.lost_description.take()
             {
-                self.text(&description);
+                self.text(description);
             }
             self.complete();
-            let Some(open) = self.open.pop() else { break };
-            if let Some(name) = open.output {
-                weavon_data::push3(&mut self.page.text, "</", &name, ">");
+            let output = self.open.pop().and_then(|open| open.output);
+            if let Some(name) = output {
+                weavon_data::push3(&mut self.page.text, "</", name, ">");
             }
-            self.prefixes.truncate(open.outer_prefixes);
             if self.hidden_from == Some(self.open.len()) {
                 self.hidden_from = None;
             }
         }
     }
 
+    /// Writes an element without content in a form that EPUB permits.
     fn complete(&mut self) {
-        let Some(open) = self
-            .open
-            .last()
-            .filter(|open| !open.filled && !open.foreign)
-        else {
+        let Some(open) = self.open.last_mut().filter(|open| !open.written) else {
             return;
         };
-        match open.output.as_deref() {
-            Some("details") => self.begin(TEXT),
+        let mut content = "";
+        match open.output {
+            Some("details") => return self.begin(TEXT),
             _ if self.conform.modern => {}
-            Some("tr") => self.page.text.push_str("<td></td>"),
-            Some("thead" | "tbody") => self.page.text.push_str("<tr><td></td></tr>"),
-            Some("ul" | "ol" | "dl" | "table" | "blockquote") => {
-                self.rename_to_div(self.open.len() - 1);
-            }
+            Some("tr") => content = "<td></td>",
+            Some("thead" | "tbody") => content = "<tr><td></td></tr>",
+            Some("ul" | "ol" | "dl" | "table" | "blockquote") => open.output = Some("div"),
             _ => {}
         }
+        self.write_open();
+        self.page.text.push_str(content);
     }
 
     fn start(&mut self, name: &'a str, attributes: Attributes<'a>, empty: bool) {
@@ -364,287 +382,224 @@ impl<'a> Writer<'a, '_> {
         if is_declaration || self.open.len() >= MAX_DEPTH {
             return;
         }
-        let attributes = attributes.get(..MAX_ATTRIBUTES).unwrap_or(attributes);
-        let inside = self.open.last().is_some_and(|open| open.foreign);
-        if inside && self.hidden_from.is_none() {
-            return self.foreign(Cow::Borrowed(name), attributes, empty, false);
-        }
-        let name = lowercase(name);
+        let mut open = Element {
+            source: name,
+            attributes: attributes.get(..MAX_ATTRIBUTES).unwrap_or(attributes),
+            ..Element::default()
+        };
+        let empty = empty || is_void(name);
         if self.hidden_from.is_some() {
-            if !empty && !is_void(&name) {
-                self.push(name, None);
+            if !empty {
+                self.open.push(open);
             }
             return;
         }
-        if name == "svg" || (name == "math" && self.conform.modern) {
-            return self.foreign(name, attributes, empty, true);
+        let modern = self.conform.modern;
+        let inside = self.open.last().is_some_and(|open| open.foreign);
+        if inside || name == "svg" || (name == "math" && modern) {
+            return self.foreign(open, empty, !inside);
         }
-        let (targets, limits) = ends_and_limits(&name);
-        let ended = self.open.iter().rposition(|open| {
-            let source = &*open.source;
-            targets.contains(&source) || limits.contains(&source)
-        });
+        let (targets, limits) = ends_and_limits(name);
+        let ended = self
+            .open
+            .iter()
+            .rposition(|open| has_word(targets, open.source) || has_word(limits, open.source));
         if let Some(index) = ended
-            && let Some(open) = self.open.get(index)
-            && targets.contains(&&*open.source)
+            && self
+                .open
+                .get(index)
+                .is_some_and(|open| has_word(targets, open.source))
         {
             self.close_to(index);
         }
-        let known = !matches!(
-            base_rule(&name, self.conform.modern),
-            Rule::Unwrap | Rule::Skip
-        );
-        if known {
-            if is_block(&name) || matches!(self.rule(&name), Rule::Rename("div", _)) {
+        if !matches!(base_rule(name, modern), Rule::Unwrap | Rule::Skip) {
+            if is_block(name) {
                 self.begin_block();
             }
-            self.begin(&name);
+            self.begin(name);
         }
-        let rule = self.rule(&name);
-        self.html(name, attributes, rule, empty);
-    }
-
-    fn rule(&self, name: &str) -> Rule {
-        let mut parents = self.open.iter().rev().map(|open| &*open.source);
-        let parent = match (parents.next(), parents.next()) {
-            (Some("div"), Some("dl")) => "dl",
-            (parent, _) => parent.unwrap_or_default(),
-        };
-        let rule = rule(name, parent, self.conform.modern);
-        if name == "a" && self.open.iter().any(|open| open.source == "a") {
-            return Rule::Unwrap;
-        }
-        let output = match rule {
-            Rule::Keep(_) => name,
-            Rule::Rename(output, _) => output,
-            Rule::Unwrap | Rule::Skip => return rule,
-        };
-        if is_block(output)
-            && self
-                .parent()
-                .is_some_and(|parent| refuses_block(parent, name))
-        {
-            return Rule::Rename("span", "display: block");
-        }
-        rule
-    }
-
-    fn push(&mut self, source: Cow<'a, str>, output: Option<Cow<'a, str>>) {
-        self.open.push(Element {
-            source,
-            output,
-            foreign: false,
-            number: None,
-            outer_prefixes: self.prefixes.len(),
-            tag_start: self.page.text.len(),
-            filled: false,
-        });
-    }
-
-    fn html(
-        &mut self,
-        name: Cow<'a, str>,
-        mut attributes: Attributes<'a>,
-        rule: Rule,
-        empty: bool,
-    ) {
-        let empty = empty || is_void(&name);
-        let modern = self.conform.modern;
-        let (output, own, mut look) = match rule {
-            Rule::Keep(own) => (Some(name.clone()), own, ""),
-            Rule::Rename(name, look) => (Some(Cow::Borrowed(name)), "", look),
-            Rule::Unwrap => (None, "", ""),
+        match self.rule(name) {
+            Rule::Keep(own) => (open.output, open.own) = (Some(name), own),
+            Rule::Rename(name, look) => (open.output, open.look) = (Some(name), look),
+            Rule::Unwrap => {}
             Rule::Skip => {
                 if name == "iframe" {
                     self.frame(attributes);
                 }
                 if !empty {
                     self.hidden_from = Some(self.open.len());
-                    self.push(name, None);
+                    self.open.push(open);
                 }
                 return;
             }
+        }
+        self.html(open, empty);
+    }
+
+    fn rule(&self, name: &str) -> Rule {
+        let mut parents = self.open.iter().rev().map(|open| open.source);
+        let parent = match (parents.next(), parents.next()) {
+            (Some("div"), Some("dl")) => "dl",
+            (parent, _) => parent.unwrap_or_default(),
         };
-        let source = find(attributes, "src").and_then(|url| self.resource(url));
-        match &*name {
+        if name == "a" && self.inside_link() {
+            return Rule::Unwrap;
+        }
+        let rule = rule(name, parent, self.conform.modern);
+        let output = match rule {
+            Rule::Keep(_) => name,
+            Rule::Rename(output, _) => output,
+            Rule::Unwrap | Rule::Skip => return rule,
+        };
+        if is_block(output) && refuses_block(self.parent().0, name) {
+            return Rule::Rename("span", "display: block");
+        }
+        rule
+    }
+
+    fn html(&mut self, mut open: Element<'a>, empty: bool) {
+        let modern = self.conform.modern;
+        let attributes = open.attributes;
+        let missing = find(attributes, "src").is_none_or(|url| self.resource(url).is_none());
+        weavon_ast::match_name! { open.source,
             "img" => {
-                let alt = find(attributes, "alt").unwrap_or_default();
-                if source.is_none() {
+                if missing {
+                    let alt = find(attributes, "alt").unwrap_or_default();
                     if self.open.last().is_some_and(|open| open.source == "figure") {
-                        self.lost_description = Some(alt.to_owned());
+                        self.lost_description = Some(alt);
                     } else {
                         self.text(alt);
                     }
                     return;
                 }
                 self.count_image(attributes);
-            }
-            "embed" | "source" if source.is_none() => return,
-            "input" if !modern => {
-                let checked = find(attributes, "checked").is_some();
-                if find(attributes, "type") == Some("checkbox") {
+            },
+            "embed" | "source" => {
+                if missing {
+                    return;
+                }
+            },
+            "input" => {
+                if !modern && find(attributes, "type") == Some("checkbox") {
+                    let checked = find(attributes, "checked").is_some();
                     self.text(if checked { "\u{2611} " } else { "\u{2610} " });
                 }
-            }
+            },
             "figcaption" => {
                 if let Some(description) = self.lost_description.take() {
                     if find(attributes, "aria-hidden").is_some() {
-                        attributes = &[];
+                        open.attributes = &[];
                     } else {
-                        self.text(&description);
+                        self.text(description);
                     }
                 }
-            }
+            },
+            "audio" => self.conform.content.audio = true,
+            "video" => self.conform.content.video = true,
+            "script" => self.page.script = true,
+            "ol" => {
+                if !modern
+                    && let Some(next) = find(attributes, "start").and_then(weavon_data::parse_u64)
+                    && next != 1
+                {
+                    let style = find(attributes, "type").or_else(|| find(attributes, "style"));
+                    let style = style.unwrap_or_default();
+                    open.number = Some(Numbering { next, style });
+                    open.look = "list-style-type: none";
+                }
+            },
+            "li" => {
+                if let Some(list) = self.open.last_mut().and_then(|list| list.number.as_mut()) {
+                    self.pending_label = list_label(list.next, list.style);
+                    list.next = list.next.saturating_add(1);
+                }
+            },
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
-                let level = name.as_bytes().last().map_or(0, |level| level - b'0');
+                let level = open.source.as_bytes().last().map_or(0, |level| level - b'0');
                 self.conform.content.skipped_level |=
                     self.last_level != 0 && level > self.last_level + 1;
                 self.last_level = level;
-            }
-            "audio" => self.conform.content.audio = true,
-            "video" => self.conform.content.video = true,
-            "script" => {
-                self.page.script = true;
-                self.conform.content.script = true;
-            }
+            },
             _ => {}
         }
-        let mut number = None;
-        if name == "ol"
-            && !modern
-            && let Some(start) = find(attributes, "start").and_then(|start| start.parse().ok())
-            && start != 1
-        {
-            let style = find(attributes, "type").or_else(|| find(attributes, "style"));
-            number = Some(Numbering {
-                next: start,
-                style: style.unwrap_or_default(),
-            });
-            look = "list-style-type: none";
-        }
-        let tag = self.page.text.len();
-        if let Some(output) = &output {
-            weavon_data::push2(&mut self.page.text, "<", output);
-            self.attributes(&name, own, look, attributes);
-            self.page.text.push_str(if empty { " />" } else { ">" });
-        }
+        self.open.push(open);
         if empty {
-            return;
-        }
-        if name == "li"
-            && let Some(Numbering { next, style }) =
-                self.open.last_mut().and_then(|list| list.number.as_mut())
-        {
-            self.pending_label = list_label(*next, style);
-            *next = next.saturating_add(1);
-        }
-        self.push(name, output);
-        if let Some(open) = self.open.last_mut() {
-            open.number = number;
-            open.tag_start = tag;
+            self.write_open();
+            self.open.pop();
+            if open.output.is_some() {
+                self.page.text.pop();
+                self.page.text.push_str(" />");
+            }
         }
     }
 
     /// Writes a link in place of a frame. An EPUB cannot show another site.
     fn frame(&mut self, attributes: Attributes<'a>) {
-        let Some(url) = find(attributes, "src").filter(|url| path::external(url)) else {
+        let url = find(attributes, "src").unwrap_or_default();
+        if !path::external(url) || self.inside_link() {
             return;
-        };
-        let title = find(attributes, "title").filter(|title| !title.trim().is_empty());
-        if self.open.iter().all(|open| open.source != "a") {
-            self.begin("a");
-            self.page.text.push_str("<a");
-            self.link("href", url);
-            self.page.text.push('>');
-            self.text(title.unwrap_or(url));
-            self.page.text.push_str("</a>");
         }
+        let title = find(attributes, "title").filter(|title| !title.trim().is_empty());
+        self.begin("a");
+        self.page.text.push_str("<a");
+        self.link("href", url);
+        self.page.text.push('>');
+        self.text(title.unwrap_or(url));
+        self.page.text.push_str("</a>");
     }
 
     fn count_image(&mut self, attributes: Attributes<'a>) {
-        let named = |key| find(attributes, key).is_some_and(|value| !value.trim().is_empty());
         let decorative = matches!(find(attributes, "role"), Some("presentation" | "none"))
             || find(attributes, "aria-hidden") == Some("true");
+        let named = ["alt", "aria-label", "aria-labelledby"]
+            .iter()
+            .any(|key| find(attributes, key).is_some_and(|value| !value.trim().is_empty()));
         let content = &mut self.conform.content;
         content.images += 1;
-        if !decorative
-            && !["alt", "aria-label", "aria-labelledby"]
-                .into_iter()
-                .any(named)
-        {
-            content.undescribed_images += 1;
-        }
+        content.undescribed_images += usize::from(!decorative && !named);
     }
 
     /// Writes the attributes of an HTML element. The first value of an
     /// attribute wins.
-    fn attributes(&mut self, name: &str, own: &str, look: &str, attributes: Attributes<'a>) {
+    fn attributes(&mut self, open: Element<'a>) {
         let modern = self.conform.modern;
+        let attributes = open.attributes;
         let mut style = String::new();
-        let mut look_like = |property: &str, value: &str| {
-            if !style.is_empty() && !style.ends_with(';') {
-                style.push(';');
-            }
-            style.push_str(property);
-            style.push_str(value.trim());
-        };
-        let language = ["xml:lang", "lang"]
-            .into_iter()
-            .filter_map(|key| find(attributes, key))
-            .find(|tag| language_tag(tag));
         for (index, (key, value)) in attributes.iter().enumerate() {
-            let key = lowercase(key);
-            let before = attributes.get(..index).unwrap_or_default();
-            if find(before, &key).is_some() {
+            let (key, value) = (&**key, &**value);
+            if find(attributes.get(..index).unwrap_or_default(), key).is_some() {
                 continue;
             }
-            let value = &**value;
-            match &*key {
-                "id" => self.identifier(value),
-                "name" if name == "a" && find(attributes, "id").is_none() => {
-                    self.identifier(value);
-                }
-                "lang" | "xml:lang" => {
-                    if let Some(language) = language {
-                        self.attribute(&key, language);
-                    }
-                }
-                "dir" => {
-                    let value = value.trim().to_ascii_lowercase();
-                    if matches!(&*value, "ltr" | "rtl") || (modern && value == "auto") {
-                        self.attribute("dir", &value);
-                    }
-                }
-                "style" => look_like("", value),
-                "align" if name != "img" => look_like("text-align: ", value),
-                "valign" => look_like("vertical-align: ", value),
-                "bgcolor" => look_like("background-color: ", value),
-                "color" if name == "font" => look_like("color: ", value),
+            let own = has_word(open.own, key);
+            let mut unit = "";
+            let property = weavon_ast::match_name! { key,
+                "style" => "",
+                "align" => "text-align: ",
+                "valign" => "vertical-align: ",
+                "bgcolor" => "background-color: ",
+                "color" => "color: ",
                 "width" | "height" => {
-                    let number = !value.is_empty() && value.bytes().all(|c| c.is_ascii_digit());
-                    if number && permits(own, &key, modern) {
-                        self.attribute(&key, value);
-                    } else if value.starts_with(|c: char| c.is_ascii_digit()) {
-                        let unit = if number { "px" } else { "" };
-                        look_like("", &weavon_data::concat4(&key, ": ", value, unit));
+                    if !value.starts_with(|c: char| c.is_ascii_digit()) {
+                        continue;
                     }
-                }
-                "href" if permits(own, "href", modern) => self.link("href", value),
-                "src" | "poster" if permits(own, &key, modern) => {
-                    if let Some(url) = self.resource(value) {
-                        self.attribute(&key, &url);
+                    if weavon_data::parse_u64(value).is_some() {
+                        if own {
+                            self.attribute(key, value);
+                            continue;
+                        }
+                        unit = "px";
                     }
-                }
-                key if permits(own, key, modern) || (modern && is_custom(key)) => {
-                    self.attribute(key, value);
-                }
-                _ => {}
-            }
+                    if key == "width" { "width: " } else { "height: " }
+                },
+                _ => {
+                    self.kept_attribute(open, key, value, own);
+                    continue;
+                },
+            };
+            push_style(&mut style, property, value.trim(), unit);
         }
-        if !look.is_empty() {
-            look_like("", look);
-        }
-        if name == "img" && !modern && find(attributes, "alt").is_none() {
+        push_style(&mut style, "", open.look, "");
+        if open.source == "img" && !modern && find(attributes, "alt").is_none() {
             self.attribute("alt", "");
         }
         if !style.is_empty() {
@@ -652,18 +607,62 @@ impl<'a> Writer<'a, '_> {
         }
     }
 
+    fn kept_attribute(&mut self, open: Element<'a>, key: &str, value: &str, own: bool) {
+        let modern = self.conform.modern;
+        let kept = weavon_ast::match_name! { key,
+            "id" => return self.identifier(value),
+            "name" => {
+                if open.source == "a" && find(open.attributes, "id").is_none() {
+                    self.identifier(value);
+                }
+                own
+            },
+            "lang" | "xml:lang" => {
+                let language = find(open.attributes, "xml:lang").unwrap_or(value);
+                if language_tag(language) {
+                    self.attribute(key, language);
+                }
+                false
+            },
+            "dir" => has_word("ltr rtl", value) || (modern && value == "auto"),
+            "href" => {
+                if own {
+                    self.link("href", value);
+                }
+                false
+            },
+            "src" | "poster" => {
+                if own && let Some(url) = self.resource(value) {
+                    self.attribute(key, &url);
+                }
+                false
+            },
+            _ => own
+                || has_word(GLOBAL, key)
+                || (modern && (has_word(GLOBAL_EPUB3, key) || is_custom(key))),
+        };
+        if kept {
+            self.attribute(key, value);
+        }
+    }
+
     fn attribute(&mut self, key: &str, value: &str) {
-        weavon_data::push3(&mut self.page.text, " ", key, "=\"");
-        escape_html_into(value, Quotes::Double, &mut self.page.text);
-        self.page.text.push('"');
+        attribute(&mut self.page.text, key, value);
     }
 
     fn identifier(&mut self, value: &str) {
         let id = identifier(value, self.conform.modern);
-        if !id.is_empty() && !self.page.ids.contains(&id) {
-            self.attribute("id", &id);
-            self.page.ids.insert(id);
+        let fragment = weavon_data::concat2("#", &id);
+        let target = weavon_data::concat2(&self.page.path, &fragment);
+        let targets = &mut self.conform.targets;
+        if id.is_empty() || targets.contains_key(&target) {
+            return;
         }
+        targets.insert(target, String::new());
+        if let std::collections::hash_map::Entry::Vacant(e) = targets.entry(fragment) {
+            e.insert(self.page.path.clone());
+        }
+        self.attribute("id", &id);
     }
 
     fn resource(&mut self, url: &str) -> Option<String> {
@@ -673,17 +672,16 @@ impl<'a> Writer<'a, '_> {
         }
         self.page.svg |= file.ends_with(".svg");
         self.conform.content.animation |= file.ends_with(".gif");
-        Some(weavon_data::concat2(&self.up, file))
+        Some(weavon_data::concat2(self.up, file))
     }
 
     fn link(&mut self, name: &'static str, url: &str) {
         let url = url.trim();
-        if url.starts_with("//") {
-            return self.attribute(name, &weavon_data::concat2("https:", url));
-        }
         if path::external(url) {
-            let scheme = url.split(':').next().unwrap_or_default();
-            if !["file", "data", "javascript"]
+            let (scheme, _) = url.split_once(':').unwrap_or_default();
+            if url.starts_with("//") {
+                self.attribute(name, &weavon_data::concat2("https:", url));
+            } else if !["file", "data", "javascript"]
                 .iter()
                 .any(|refused| scheme.eq_ignore_ascii_case(refused))
             {
@@ -704,15 +702,15 @@ impl<'a> Writer<'a, '_> {
             path::resolve(path::parent(&self.page.path), &path::decode(target))
                 .unwrap_or_else(|| target.to_owned())
         };
-        let fragment = identifier(&path::decode(fragment), self.conform.modern);
-        let start = self.page.text.len();
-        if fragment.is_empty() {
-            self.attribute(name, target);
-        } else {
-            self.attribute(name, &weavon_data::concat3(target, "#", &fragment));
+        let mut fragment = identifier(&path::decode(fragment), self.conform.modern);
+        if !fragment.is_empty() {
+            fragment.insert(0, '#');
         }
+        let start = self.page.text.len();
+        self.attribute(name, &weavon_data::concat2(target, &fragment));
         self.page.links.push(Link {
-            attribute: start..self.page.text.len(),
+            start,
+            end: self.page.text.len(),
             name,
             page,
             fragment,
@@ -720,119 +718,90 @@ impl<'a> Writer<'a, '_> {
     }
 
     /// Writes an element of SVG or MathML. EPUB takes each element and
-    /// attribute there that has a declared namespace.
-    fn foreign(&mut self, name: Cow<'a, str>, attributes: Attributes<'a>, empty: bool, root: bool) {
-        let outside = self.prefixes.len();
-        for (key, _) in attributes {
-            if let Some(prefix) = key.strip_prefix("xmlns:")
-                && outside < MAX_PREFIXES
-            {
-                self.prefixes.push(prefix);
-            }
-        }
+    /// attribute there that has no other namespace.
+    fn foreign(&mut self, mut open: Element<'a>, empty: bool, root: bool) {
+        let name = open.source;
+        self.page.script |= name == "script";
+        let mut namespace = "";
         if root {
-            self.begin(&name);
-        }
-        match &*name {
-            "svg" if root => self.page.svg = true,
-            "math" if root => {
+            self.begin(name);
+            if name == "svg" {
+                self.page.svg = true;
+                namespace = "http://www.w3.org/2000/svg";
+            } else {
                 self.page.math = true;
-                self.conform.content.math = true;
+                namespace = "http://www.w3.org/1998/Math/MathML";
             }
-            "script" => {
-                self.page.script = true;
-                self.conform.content.script = true;
-            }
-            _ => {}
         }
-        let prefix = name.split_once(':').map(|(prefix, _)| prefix);
-        let named =
-            is_xml_name(&name) && prefix.is_none_or(|prefix| self.prefixes.contains(&prefix));
-        if named {
-            weavon_data::push2(&mut self.page.text, "<", &name);
-            if root && find(attributes, "xmlns").is_none() {
-                let namespace = if name == "svg" {
-                    "http://www.w3.org/2000/svg"
-                } else {
-                    "http://www.w3.org/1998/Math/MathML"
-                };
+        if is_xml_name(name) && !name.contains(':') {
+            weavon_data::push2(&mut self.page.text, "<", name);
+            if root {
                 self.attribute("xmlns", namespace);
             }
-            self.foreign_attributes(&name, attributes);
+            self.foreign_attributes(name, open.attributes);
             self.page.text.push_str(if empty { " />" } else { ">" });
+            open.output = Some(name);
         }
-        if empty {
-            self.prefixes.truncate(outside);
-        } else {
-            self.open.push(Element {
-                output: named.then(|| name.clone()),
-                source: name,
-                foreign: true,
-                number: None,
-                outer_prefixes: outside,
-                tag_start: self.page.text.len(),
-                filled: true,
-            });
+        if !empty {
+            (open.foreign, open.written) = (true, true);
+            self.open.push(open);
         }
     }
 
     fn foreign_attributes(&mut self, name: &str, attributes: Attributes<'a>) {
-        if !self.prefixes.contains(&"xlink")
-            && attributes.iter().any(|(key, _)| key.starts_with("xlink:"))
-        {
-            self.attribute("xmlns:xlink", "http://www.w3.org/1999/xlink");
-        }
+        let modern = self.conform.modern;
+        let mut has_xlink = false;
         for (index, (key, value)) in attributes.iter().enumerate() {
-            let before = attributes.get(..index).unwrap_or_default();
-            let declared = key.split_once(':').is_none_or(|(prefix, _)| {
-                RESERVED_PREFIXES.contains(&prefix) || self.prefixes.contains(&prefix)
-            });
-            if !declared || !is_xml_name(key) || before.iter().any(|(other, _)| other == key) {
+            let key = &**key;
+            let (prefix, local) = key.split_once(':').unwrap_or(("", key));
+            let custom = key.starts_with("data-") || key.starts_with("aria-");
+            if !is_xml_name(key)
+                || !(prefix.is_empty() || has_word("xml xlink", prefix))
+                || key == "xmlns"
+                || key.starts_with("on")
+                || (key == "role" && !modern)
+                || (custom && !(modern && is_custom(key)))
+                || find(attributes.get(..index).unwrap_or_default(), key).is_some()
+            {
                 continue;
             }
-            let link = match &**key {
-                "id" => {
-                    self.identifier(value);
-                    continue;
-                }
-                "href" => "href",
-                "xlink:href" => "xlink:href",
-                key if key.starts_with("on") => continue,
-                "role" if !self.conform.modern => continue,
-                key if (key.starts_with("data-") || key.starts_with("aria-"))
-                    && !(self.conform.modern && is_custom(key)) =>
-                {
-                    continue;
-                }
-                _ => {
-                    self.attribute(key, value);
-                    continue;
-                }
-            };
-            if name == "a" || value.starts_with('#') {
-                self.link(link, value);
-            } else if value.starts_with("data:image/") {
-                self.attribute(link, value);
+            if prefix == "xlink" && !has_xlink {
+                self.attribute("xmlns:xlink", "http://www.w3.org/1999/xlink");
+                has_xlink = true;
+            }
+            if key == "id" {
+                self.identifier(value);
+            } else if local != "href" || value.starts_with("data:image/") {
+                self.attribute(key, value);
+            } else if name == "a" || value.starts_with('#') {
+                let key = if prefix == "xlink" {
+                    "xlink:href"
+                } else {
+                    "href"
+                };
+                self.link(key, value);
             } else if let Some(url) = self.resource(value) {
-                self.attribute(link, &url);
+                self.attribute(key, &url);
             }
         }
     }
 }
 
-fn find<'a>(attributes: &'a [BorrowedAttr<'_>], key: &str) -> Option<&'a str> {
-    attributes
-        .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case(key))
-        .map(|(_, value)| &**value)
+fn push_style(style: &mut String, property: &str, value: &str, unit: &str) {
+    if value.is_empty() {
+        return;
+    }
+    if !style.is_empty() && !style.ends_with(';') {
+        style.push(';');
+    }
+    weavon_data::push3(style, property, value, unit);
 }
 
-fn lowercase(name: &str) -> Cow<'_, str> {
-    if name.bytes().any(|c| c.is_ascii_uppercase()) {
-        Cow::Owned(name.to_ascii_lowercase())
-    } else {
-        Cow::Borrowed(name)
-    }
+fn find<'a>(attributes: Attributes<'a>, key: &str) -> Option<&'a str> {
+    attributes
+        .iter()
+        .find(|(name, _)| name == key)
+        .map(|(_, value)| &**value)
 }
 
 fn is_custom(key: &str) -> bool {
@@ -853,35 +822,25 @@ pub(super) fn is_xml_name(name: &str) -> bool {
 }
 
 fn list_label(number: u64, style: &str) -> String {
-    let roman = style == "i" || style == "I" || style.contains("roman");
-    let alpha = style == "a" || style == "A" || style.contains("alpha");
+    let is = |letter: &str, name: &str| style.eq_ignore_ascii_case(letter) || style.contains(name);
     let mut label = String::new();
-    if roman && (1..4000).contains(&number) {
+    if is("i", "roman") && (1..4000).contains(&number) {
         let mut rest = number;
-        for (value, numeral) in [
-            (1000, "m"),
-            (900, "cm"),
-            (500, "d"),
-            (400, "cd"),
-            (100, "c"),
-            (90, "xc"),
-            (50, "l"),
-            (40, "xl"),
-            (10, "x"),
-            (9, "ix"),
-            (5, "v"),
-            (4, "iv"),
-            (1, "i"),
-        ] {
-            while rest >= value {
-                rest -= value;
-                label.push_str(numeral);
+        let numerals = "m1000 cm900 d500 cd400 c100 xc90 l50 xl40 x10 ix9 v5 iv4 i1";
+        for numeral in numerals.split(' ') {
+            let letters = numeral.trim_end_matches(|c: char| c.is_ascii_digit());
+            let value = numeral
+                .get(letters.len()..)
+                .and_then(weavon_data::parse_u64);
+            while let Some(left) = value.and_then(|value| rest.checked_sub(value)) {
+                rest = left;
+                label.push_str(letters);
             }
         }
-    } else if alpha && (1..=26).contains(&number) {
+    } else if is("a", "alpha") && (1..=26).contains(&number) {
         label.push(char::from(b'a' + (number - 1) as u8));
     } else {
-        label = number.to_string();
+        weavon_data::push_u64(&mut label, number);
     }
     if style == "I" || style == "A" || style.contains("upper") {
         label.make_ascii_uppercase();

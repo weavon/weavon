@@ -29,21 +29,13 @@ impl<'a> Values<'a> {
         meta: &Meta,
         context: &mut Context,
     ) -> Result<TemplateContext> {
-        let mut keys = [
-            "title",
-            "subtitle",
-            "author",
-            "creator",
-            "publisher",
-            "date",
-            "rights",
-            "abstract",
-        ];
-        if !context.compat_mode().is_native() {
-            keys.sort_unstable();
-        }
+        let keys = if context.compat_mode().is_native() {
+            "title subtitle author creator publisher date rights abstract"
+        } else {
+            "abstract author creator date publisher rights subtitle title"
+        };
         let mut fields = TemplateContext::new();
-        for key in keys {
+        for key in keys.split(' ') {
             if let Some(value) = self.options.variables.get(key) {
                 fields.insert(key, value.clone());
             } else if let Some(value) = meta.get(key) {
@@ -95,9 +87,8 @@ impl<'a> Values<'a> {
         }
         let markers = Block::Para(self.notes.into_iter().map(Inline::Note).collect());
         let html = write_epub_chapter(&[markers], self.options, context, self.version)?.body;
-        Ok(html
-            .split_once("</p>")
-            .map_or_else(String::new, |(_, notes)| notes.trim_start().to_owned()))
+        let (_, notes) = html.split_once("</p>").unwrap_or_default();
+        Ok(notes.trim_start().to_owned())
     }
 }
 
@@ -108,20 +99,11 @@ fn note_marker(number: usize, options: &WriterOptions, version: EpubVersion) -> 
         EpubVersion::Epub2 => "",
         EpubVersion::Epub3 => " epub:type=\"noteref\" role=\"doc-noteref\"",
     };
-    let html = weavon_data::concat_slices(&[
-        "<a href=\"#",
-        &prefix,
-        "fn",
-        &number,
-        "\" class=\"footnote-ref\" id=\"",
-        &prefix,
-        "fnref",
-        &number,
-        "\"",
-        semantics,
-        ">",
-        &number,
-        "</a>",
-    ]);
+    let mut html = String::new();
+    super::fill(
+        &mut html,
+        "<a href=\"#{}fn{}\" class=\"footnote-ref\" id=\"{}fnref{}\"{}>{}</a>",
+        &[&prefix, &number, &prefix, &number, semantics, &number],
+    );
     Inline::raw_inline(Format::new("html"), html.into())
 }
