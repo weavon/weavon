@@ -6,7 +6,9 @@ use crate::redact::page_content;
 use crate::redact_tags::{text_of, untagged_paint};
 
 const CLAIM: &str = "<x:xmpmeta xmlns:x='adobe:ns:meta/'>\
-    <pdfuaid:part xmlns:pdfuaid='http://www.aiim.org/pdfua/ns/id/'>1</pdfuaid:part></x:xmpmeta>";
+    <rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'>\
+    <rdf:Description rdf:about='' xmlns:pdfuaid='http://www.aiim.org/pdfua/ns/id/'>\
+    <pdfuaid:part>1</pdfuaid:part></rdf:Description></rdf:RDF></x:xmpmeta>";
 
 /// One tagged page with a text field, a check box with no appearance, a
 /// hidden text field, and a text field that is in no structure element. The
