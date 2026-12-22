@@ -319,6 +319,31 @@ fn an_assembly_claims_pdfa_only_when_each_file_claims_it() {
     assert!(assemble("pdfa-2u").is_err());
 }
 
+fn with_annotation(entries: &str) -> Vec<u8> {
+    with_page(render(&part("Cover")), |writer, page| {
+        let annotation = format!("<</Type /Annot /Rect [10 10 50 50] /Contents (x) {entries}>>");
+        let annotation = parse_object(annotation.as_bytes(), &CosLimits::default()).unwrap();
+        let mut all = page.get(b"Annots").unwrap().as_array().unwrap().to_vec();
+        all.push(Object::Ref(writer.add_object(annotation)));
+        page.insert("Annots", Object::Array(all));
+    })
+}
+
+#[test]
+fn an_annotation_without_a_structure_tag_removes_the_pdfua1_claim() {
+    for (entries, is_claimed) in [
+        ("/Subtype /Square /F 4", false),
+        ("/Subtype /Widget /F 4", false),
+        ("/Subtype /Link /F 4", false),
+        ("/Subtype /Square /F 2", true),
+        ("/Subtype /Popup /F 4", true),
+    ] {
+        let file = with_annotation(entries);
+        let pdf = assembled(&[], vec![file], Vec::new(), &mut Context::pure()).unwrap();
+        assert_eq!(claims(&pdf).is_pdfua1(), is_claimed, "{entries}");
+    }
+}
+
 #[test]
 fn an_annotation_that_pdfa_does_not_permit_removes_the_claim() {
     for entries in [
@@ -327,14 +352,7 @@ fn an_annotation_that_pdfa_does_not_permit_removes_the_claim() {
         "/Subtype /Link",
         "/Subtype /Link /F 6",
     ] {
-        let file = with_page(render(&part("Cover")), |writer, page| {
-            let annotation =
-                format!("<</Type /Annot /Rect [10 10 50 50] /Contents (x) {entries}>>");
-            let annotation = parse_object(annotation.as_bytes(), &CosLimits::default()).unwrap();
-            let mut all = page.get(b"Annots").unwrap().as_array().unwrap().to_vec();
-            all.push(Object::Ref(writer.add_object(annotation)));
-            page.insert("Annots", Object::Array(all));
-        });
+        let file = with_annotation(entries);
         let report = check_pdf_compliance(&file, ComplianceStandard::PdfA2u);
         let failed = report.checks.iter().filter(|check| !check.passed);
         let failed: Vec<&str> = failed.map(|check| &*check.id).collect();
