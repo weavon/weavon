@@ -1,7 +1,7 @@
 use super::*;
 
 /// Resolved dimensions and four-sided margins of one page.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct PageGeom {
     pub(crate) width: f64,
     pub(crate) height: f64,

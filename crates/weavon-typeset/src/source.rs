@@ -502,11 +502,15 @@ impl StoryWalk {
     }
 
     /// Moves the walk into the section `at`. Returns true when `at` is a
-    /// new section that starts on a new page.
+    /// new section that starts on a new page. One page has one size, so a
+    /// section with another page size also starts on a new page.
     fn enter(&mut self, scene: &SceneDoc, at: SectionId) -> bool {
-        let before = self.section.replace(at);
-        before.is_some_and(|before| before != at)
-            && word_section(scene, at).is_some_and(|s| s.start != SectionStart::Continuous)
+        let Some(before) = self.section.replace(at).filter(|before| *before != at) else {
+            return false;
+        };
+        let size = |id| word_section(scene, id).map(|section| section.page.size());
+        word_section(scene, at).is_some_and(|s| s.start != SectionStart::Continuous)
+            || size(before) != size(at)
     }
 }
 
@@ -670,19 +674,16 @@ pub fn column_losses(context: &Context, columns: usize) -> Vec<Diagnostic> {
 
 fn page(scene: &SceneDoc, running: &Running) -> Option<FirstSectionPage> {
     let section = word_section(scene, scene.first_section())?;
-    let setup = &section.page;
-    let size = setup.size();
-    let margins = setup.margins();
     let columns = column_count(section);
     let stories = [section.headers, section.footers];
-    let [top, bottom] = running.margins(running.first_page())?;
+    let page = running.page(running.first_page())?;
     Some(FirstSectionPage {
-        width: points(size.width.get()),
-        height: points(size.height.get()),
-        top,
-        right: points(margins.right),
-        bottom,
-        left: points(margins.left) + points(margins.gutter),
+        width: page.width,
+        height: page.height,
+        top: page.top,
+        right: page.right,
+        bottom: page.bottom,
+        left: page.left,
         columns: columns.clamp(1, 2),
         has_page_field: stories
             .iter()

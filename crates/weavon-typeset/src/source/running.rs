@@ -8,6 +8,7 @@ use weavon_scene::{
 
 use crate::css::{ContentItem, CounterStyle, StringPolicy};
 use crate::font::Font;
+use crate::layout::PageGeom;
 
 use super::table::{RowRule, SourceCell, cell_items, row_rule, source_cell};
 use super::*;
@@ -131,9 +132,9 @@ struct Section {
     footers: HeaderSet,
     /// The distances of the header and the footer from the edges of the page.
     distance: [f64; 2],
-    /// The top and the bottom margin. A negative margin does not move for a
-    /// high header.
-    margins: [f64; 2],
+    /// The page, with a negative top or bottom margin when the margin does
+    /// not move for a high header or footer.
+    page: PageGeom,
     start: Option<u64>,
     style: CounterStyle,
 }
@@ -201,8 +202,9 @@ impl Running {
                 continue;
             };
             let margins = section.page.margins();
-            let sides = points(margins.left) + points(margins.gutter) + points(margins.right);
-            let width = points(section.page.size().width.get()) - sides;
+            let size = section.page.size();
+            let left = points(margins.left) + points(margins.gutter);
+            let width = points(size.width.get()) - left - points(margins.right);
             for set in [&section.headers, &section.footers] {
                 for id in [set.default, set.first, set.even].into_iter().flatten() {
                     out.stories.entry(id).or_insert_with(|| {
@@ -219,7 +221,14 @@ impl Running {
                 headers: section.headers,
                 footers: section.footers,
                 distance: [points(margins.header), points(margins.footer)],
-                margins: [signed_points(margins.top), signed_points(margins.bottom)],
+                page: PageGeom {
+                    width: points(size.width.get()),
+                    height: points(size.height.get()),
+                    top: signed_points(margins.top),
+                    right: points(margins.right),
+                    bottom: signed_points(margins.bottom),
+                    left,
+                },
                 start: section.numbering.start.map(u64::from),
                 style: weavon_ast::match_name! { format,
                     "lowerRoman" => CounterStyle::LowerRoman,
@@ -293,21 +302,24 @@ impl Running {
         style.unwrap_or_default().format(at.number)
     }
 
-    /// The space above and below the body of a page. A high header or footer
-    /// takes space from the body.
-    pub(crate) fn margins(&self, at: PagePlace) -> Option<[f64; 2]> {
+    /// The size and the margins of a page. A high header or footer takes space
+    /// from the body.
+    pub(crate) fn page(&self, at: PagePlace) -> Option<PageGeom> {
         let section = self.sections.get(at.section)?;
-        let story = [
-            self.pick(at, |section| &section.headers),
-            self.pick(at, |section| &section.footers),
-        ];
-        Some(std::array::from_fn(|side| {
-            let margin = section.margins[side];
-            match story[side] {
-                Some((_, height)) if margin >= 0.0 => margin.max(section.distance[side] + height),
-                _ => margin.abs(),
-            }
-        }))
+        let room = |margin: f64, distance: f64, story: Option<&(Story, f64)>| match story {
+            Some((_, height)) if margin >= 0.0 => margin.max(distance + height),
+            _ => margin.abs(),
+        };
+        let (page, [above, below]) = (section.page, section.distance);
+        Some(PageGeom {
+            top: room(page.top, above, self.pick(at, |section| &section.headers)),
+            bottom: room(
+                page.bottom,
+                below,
+                self.pick(at, |section| &section.footers),
+            ),
+            ..page
+        })
     }
 }
 
@@ -652,7 +664,7 @@ mod tests {
             headers: HeaderSet::default(),
             footers: HeaderSet::default(),
             distance: [0.0; 2],
-            margins: [0.0; 2],
+            page: PageGeom::default(),
             start,
             style: CounterStyle::Decimal,
         };

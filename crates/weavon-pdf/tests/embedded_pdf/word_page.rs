@@ -2,8 +2,8 @@
 //! its sections.
 
 use weavon_scene::{
-    Align, Border, Fiftieths, Fill, ImageFill, PctThousandths, RelativeRect, ShapeFormat,
-    TableFormat, Width,
+    Align, Border, Fiftieths, Fill, ImageFill, Orientation, PageMargins, PageSetup, PageSize,
+    PctThousandths, RelativeRect, SectionStart, ShapeFormat, TableFormat, Width,
 };
 
 use super::*;
@@ -166,4 +166,61 @@ fn a_tab_with_no_tab_stop_in_a_word_header_goes_to_the_default_stop() {
         let x = |text: &str| text_xy(page, &format!("({text}) Tj")).unwrap().0;
         assert_eq!((x("One"), x("Two")), (72.0 + step, 72.0 + 3.0 * step));
     }
+}
+
+/// The widths and the heights of the pages of `pdf`.
+fn page_boxes(pdf: &[u8]) -> Vec<String> {
+    let file = text(pdf);
+    let boxes = file.split("/MediaBox [").skip(1);
+    boxes
+        .map(|rest| rest[..rest.find(']').unwrap()].to_owned())
+        .collect()
+}
+
+/// A page setup with a size and the margins at the left and the right.
+fn page_setup(size: [u16; 2], sides: [u16; 2]) -> PageSetup {
+    let [width, height] = size.map(|side| PositiveLength::new(Length::points(side)).unwrap());
+    let mut margins = PageMargins::default();
+    [margins.left, margins.right] = sides.map(Length::points);
+    let size = PageSize::new(width, height);
+    PageSetup::new(size, margins, Orientation::Portrait)
+}
+
+#[test]
+fn each_word_section_has_its_own_page_size_and_side_margins() {
+    let mut word = Word::new();
+    let sections = [
+        ("Portrait", page_setup([612, 792], [72, 72])),
+        ("Landscape", page_setup([792, 612], [36, 100])),
+        ("Narrow", page_setup([612, 792], [200, 200])),
+    ];
+    for (index, (text, page)) in sections.into_iter().enumerate() {
+        if index > 0 {
+            word.end_section();
+        }
+        word.section.page = page;
+        // The new page size starts a new page.
+        word.section.start = SectionStart::Continuous;
+        word.section.footers.default = word.story(false, vec![run_text("Foot")]);
+        word.body(line_format(), text);
+        word.body(line_format(), &"word ".repeat(60));
+    }
+    let pdf = word.pdf(&mut Context::pure());
+    assert_eq!(
+        page_boxes(&pdf),
+        ["0 0 612 792", "0 0 792 612", "0 0 612 792"]
+    );
+    let shown = content_streams(&pdf);
+    let shown = shown.iter().zip(["Portrait", "Landscape", "Narrow"]);
+    let places = shown.map(|(page, text)| {
+        let (x, y) = text_xy(page, &format!("({text}) Tj")).unwrap();
+        let foot = text_xy(page, "(Foot) Tj").unwrap().0;
+        (x, foot, y, page.matches("word) Tj").count())
+    });
+    let expected = [
+        (72.0, 72.0, 707.2, 4),
+        (36.0, 36.0, 527.2, 3),
+        (200.0, 200.0, 707.2, 8),
+    ];
+    assert_eq!(places.collect::<Vec<_>>(), expected, "text, footer, lines");
 }

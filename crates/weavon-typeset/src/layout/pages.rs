@@ -1,5 +1,5 @@
 use super::*;
-use crate::source::{PagePlace, has_stories};
+use crate::source::PagePlace;
 use weavon_ast::slicing::SliceExt as _;
 
 /// The name of the running string with the [`PagePlace`] of the pages where a
@@ -10,23 +10,33 @@ impl<'d> Layout<'d, '_> {
     // Geometry.
 
     pub(super) fn page_geom(&self, page_index: usize) -> PageGeom {
-        let mut geom = if page_index <= self.page {
+        let geom = if page_index <= self.page {
             self.s.page_geom(page_index, &self.page_names)
         } else {
             // Pages ahead of this pass use the names of the previous pass.
             self.s.page_geom(page_index, &self.known_page_names)
         };
-        if let Some(page) = &self.s.source.page
-            && has_stories(&self.s.sheet.page.default.boxes)
-            && geom.top == page.top
-            && geom.bottom == page.bottom
-            && let place = self.page_place(page_index)
-            && let Some([top, bottom]) = self.s.source.stories.margins(place)
-            && geom.height - top - bottom >= 72.0
+        let Some(first) = &self.s.source.page else {
+            return geom;
+        };
+        let Some(own) = self.s.source.stories.page(self.page_place(page_index)) else {
+            return geom;
+        };
+        // The values of an option or a page rule are not the values of the
+        // first section, and they stay.
+        let mut page = geom;
+        if (geom.width, geom.height) == (first.width, first.height)
+            && (geom.left, geom.right) == (first.left, first.right)
         {
-            (geom.top, geom.bottom) = (top, bottom);
+            (page.width, page.height) = (own.width, own.height);
+            (page.left, page.right) = (own.left, own.right);
         }
-        geom
+        if (geom.top, geom.bottom) == (first.top, first.bottom) {
+            (page.top, page.bottom) = (own.top, own.bottom);
+        }
+        let has_body = page.width - page.left - page.right >= 72.0
+            && page.height - page.top - page.bottom >= 72.0;
+        if has_body { page } else { geom }
     }
 
     pub(super) fn page_place(&self, page_index: usize) -> PagePlace {
