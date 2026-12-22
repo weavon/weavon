@@ -164,14 +164,8 @@ impl<'a, 'c> Parser<'a, 'c> {
                 }
                 out.push(Inline::LineBreak);
             }
-            '(' => {
-                let text = self.math_until(Kind::Symbol(')'))?;
-                out.push(Inline::Math(MathType::InlineMath, text));
-            }
-            '[' => {
-                let text = self.math_until(Kind::Symbol(']'))?;
-                out.push(Inline::Math(MathType::DisplayMath, text));
-            }
+            '(' => out.push(self.math_until(Kind::Symbol(')'), MathType::InlineMath)?),
+            '[' => out.push(self.math_until(Kind::Symbol(']'), MathType::DisplayMath)?),
             '^' | '~'
                 if self.code_text > 0
                     && self
@@ -191,16 +185,12 @@ impl<'a, 'c> Parser<'a, 'c> {
             .peek_raw()
             .is_some_and(|tok| tok.tag() == KindTag::Dollar)
         {
-            if self.field.is_none()
-                && self.macros.is_empty()
-                && !self.scan().skip(1).any(|tok| tok.tag() == KindTag::Dollar)
-            {
-                self.bump();
+            self.bump();
+            if !self.dollar_ahead() {
                 out.push(Inline::Math(MathType::InlineMath, Text::default()));
                 return Ok(());
             }
-            self.bump();
-            let text = self.math_until(Kind::Dollar)?;
+            let math = self.math_until(Kind::Dollar, MathType::DisplayMath)?;
             if !self
                 .peek_raw()
                 .is_some_and(|tok| tok.tag() == KindTag::Dollar)
@@ -208,23 +198,47 @@ impl<'a, 'c> Parser<'a, 'c> {
                 return Err(self.unexpected());
             }
             self.bump();
-            out.push(Inline::Math(MathType::DisplayMath, text));
+            out.push(math);
         } else {
-            let text = self.math_until(Kind::Dollar)?;
-            out.push(Inline::Math(MathType::InlineMath, text));
+            out.push(self.math_until(Kind::Dollar, MathType::InlineMath)?);
         }
         Ok(())
     }
 
-    /// The source text up to a closing token, which it consumes.
-    fn math_until(&mut self, close: Kind) -> R<Text> {
-        let previous = self.math_mode.replace(true);
-        let result = self.math_tokens_until(close);
-        self.math_mode = previous;
-        result
+    /// False when no `$` ends the math that starts at the next token.
+    /// Pandoc then reads the `$$` before it as empty math. The braces of the
+    /// math must be in pairs. True for a macro, because its text can hold a
+    /// `$` or a brace.
+    fn dollar_ahead(&self) -> bool {
+        let mut groups = 0usize;
+        for tok in self.scan() {
+            match tok.literal_kind() {
+                Kind::Dollar if groups == 0 => return true,
+                Kind::Open => groups += 1,
+                Kind::Close if groups == 0 => return false,
+                Kind::Close => groups -= 1,
+                Kind::Word
+                    if self
+                        .tok_word(tok)
+                        .is_some_and(|word| self.macros.contains_key(word)) =>
+                {
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        false
     }
 
-    fn math_tokens_until(&mut self, close: Kind) -> R<Text> {
+    /// The math up to a closing token, which it consumes.
+    fn math_until(&mut self, close: Kind, math: MathType) -> R<Inline> {
+        let previous = self.math_mode.replace(true);
+        let result = self.math_tokens_until(close, math);
+        self.math_mode = previous;
+        Ok(Inline::Math(math, result?))
+    }
+
+    fn math_tokens_until(&mut self, close: Kind, math: MathType) -> R<Text> {
         let mut text = Text::default();
         let mut previous_word = false;
         let mut escaped_space_end = 0;
@@ -237,14 +251,21 @@ impl<'a, 'c> Parser<'a, 'c> {
                 if self.field.is_some() {
                     return Err(self.unexpected());
                 }
-                self.ends_inside("unexpected end of input")?;
+                // Pandoc reads `$$` without its end again as empty math, and
+                // stops at the group that is open.
+                self.ends_inside(if groups > 0 && math == MathType::DisplayMath {
+                    "unexpected ()"
+                } else {
+                    "unexpected end of input"
+                })?;
                 break;
             };
             if groups == 0 && tok.kind() == close {
                 break;
             }
-            match tok.kind() {
-                Kind::Open => groups += 1,
+            match tok.literal_kind() {
+                // Only the braces of `$` math must be in pairs.
+                Kind::Open if close == Kind::Dollar => groups += 1,
                 Kind::Close => groups = groups.saturating_sub(1),
                 _ => {}
             }
@@ -351,11 +372,9 @@ impl<'a, 'c> Parser<'a, 'c> {
         else {
             // Pandoc gives the character of a symbol accent, and the
             // combining mark of the other accents.
-            if grouped || self.field.is_some() {
-                match accent {
-                    '~' | '\'' | '`' | '^' => out.push_char(accent),
-                    _ => out.push_char(combining),
-                }
+            match accent {
+                '~' | '\'' | '`' | '^' => out.push_char(accent),
+                _ => out.push_char(combining),
             }
             return Ok(());
         };
