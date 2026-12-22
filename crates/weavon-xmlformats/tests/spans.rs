@@ -1,9 +1,20 @@
 //! The source spans that the reader records.
 
 use weavon_ast::source::{LineIndex, resolve};
-use weavon_core::{Context, Reader, ReaderOptions, Sources, default_extensions};
+use weavon_core::{Context, Reader, ReaderOptions, Source, Sources, default_extensions};
 
 fn spans(format: &str, text: &str) -> Vec<String> {
+    spans_of(format, &[text])
+}
+
+fn spans_of(format: &str, texts: &[&str]) -> Vec<String> {
+    let source = |text: &&str| Source {
+        name: "".into(),
+        text: (*text).into(),
+    };
+    let sources = Sources(texts.iter().map(source).collect());
+    let joined = sources.concat();
+    let text = joined.as_str();
     let Some(Reader::Text(reader)) = weavon_xmlformats::reader(format) else {
         unreachable!("no text reader for {format}");
     };
@@ -13,7 +24,7 @@ fn spans(format: &str, text: &str) -> Vec<String> {
         let mut context = Context::pure();
         context.set_track_source_spans(track);
         let doc = reader
-            .read(&Sources::from_text(text), &options, &mut context)
+            .read(&sources, &options, &mut context)
             .unwrap_or_else(|error| unreachable!("{error}"));
         (doc, context.span_table().clone())
     };
@@ -162,4 +173,37 @@ fn fictionbook_blocks_and_inlines_have_exact_spans() {
             "/0/5/0 Image 4:73-4:91 <image href=\"#i\"/>",
         ]
     );
+}
+
+#[test]
+fn a_document_in_two_sources_has_the_same_text_with_spans() {
+    for (format, before, after, span) in [
+        (
+            "docbook",
+            "<article><programlisting>\u{e9}",
+            "b</programlisting></article>",
+            "/0 CodeBlock 1:10-3:18 <programlisting>\u{e9}\n\nb</programlisting>",
+        ),
+        (
+            "jats",
+            "<article><body><preformat>\u{e9}",
+            "b</preformat></body></article>",
+            "/0 CodeBlock 1:16-3:14 <preformat>\u{e9}\n\nb</preformat>",
+        ),
+        (
+            "bits",
+            "<book><book-body><preformat>\u{e9}",
+            "b</preformat></book-body></book>",
+            "/0 CodeBlock 1:18-3:14 <preformat>\u{e9}\n\nb</preformat>",
+        ),
+        (
+            "fb2",
+            "<FictionBook><body><section><p><code>\u{e9}",
+            "b</code></p></section></body></FictionBook>",
+            "/0/0/0 Code 1:32-3:9 <code>\u{e9}\n\nb</code>",
+        ),
+    ] {
+        let spans = spans_of(format, &[before, after]);
+        assert!(spans.iter().any(|entry| entry == span), "{spans:?}");
+    }
 }

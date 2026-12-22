@@ -1,9 +1,20 @@
 //! The source spans that the reader records.
 
 use weavon_ast::source::{LineIndex, resolve};
-use weavon_core::{Context, Reader, ReaderOptions, Sources, default_extensions};
+use weavon_core::{Context, Reader, ReaderOptions, Source, Sources, default_extensions};
 
 fn spans(format: &str, text: &str) -> Vec<String> {
+    spans_of(format, &[text])
+}
+
+fn spans_of(format: &str, texts: &[&str]) -> Vec<String> {
+    let source = |text: &&str| Source {
+        name: "".into(),
+        text: (*text).into(),
+    };
+    let sources = Sources(texts.iter().map(source).collect());
+    let joined = sources.concat();
+    let text = joined.as_str();
     let Some(Reader::Text(reader)) = weavon_pod::reader(format) else {
         unreachable!("no text reader for {format}");
     };
@@ -13,7 +24,7 @@ fn spans(format: &str, text: &str) -> Vec<String> {
         let mut context = Context::pure();
         context.set_track_source_spans(track);
         let doc = reader
-            .read(&Sources::from_text(text), &options, &mut context)
+            .read(&sources, &options, &mut context)
             .unwrap_or_else(|error| unreachable!("{error}"));
         (doc, context.span_table().clone())
     };
@@ -90,6 +101,42 @@ fn definition_lists_have_spans_of_terms_and_items() {
             "/0/1/0 Term 7:1-9:12 =item\n\nterm I<two>",
             "/0/1/1/0 Para 11:1-11:7 second",
             "/1 Para 15:1-15:4 end",
+        ]
+    );
+}
+
+#[test]
+fn each_source_has_its_place_in_the_joined_text() {
+    let pod = "=pod\n\n\u{1f600}";
+    assert_eq!(spans_of("pod", &["", pod]), ["/0 Para 4:1-4:2 \u{1f600}"]);
+    assert_eq!(
+        spans_of("pod", &["", "", pod]),
+        ["/0 Para 5:1-5:2 \u{1f600}"]
+    );
+    assert_eq!(
+        spans_of("pod", &[pod, "", "=pod\n\n\u{e9}\r"]),
+        ["/0 Para 3:1-3:2 \u{1f600}", "/1 Para 8:1-8:2 \u{e9}"]
+    );
+    assert_eq!(
+        spans_of("pod", &["=pod\n\na\n\r", "b"]),
+        ["/0 Para 3:1-3:2 a", "/1 Para 6:1-6:2 b"]
+    );
+}
+
+#[test]
+fn a_wide_space_is_a_part_of_the_paragraph() {
+    assert_eq!(
+        spans("pod", "=pod\n\n=for :foo \u{3000}x\n\n=cut\n"),
+        [
+            "/0 Div 3:1-3:13 =for :foo \u{3000}x",
+            "/0/0 Para 3:11-3:13 \u{3000}x",
+        ]
+    );
+    assert_eq!(
+        spans("pod", "=pod\n\n=for :foo x\u{3000}\n\n=cut\n"),
+        [
+            "/0 Div 3:1-3:13 =for :foo x\u{3000}",
+            "/0/0 Para 3:11-3:13 x\u{3000}",
         ]
     );
 }

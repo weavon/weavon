@@ -147,3 +147,45 @@ fn joined_marks_and_removed_spaces_keep_exact_spans() {
         ]
     );
 }
+
+#[test]
+fn a_position_attribute_of_the_document_is_not_a_place() {
+    for label in ["[click]", "![click]"] {
+        let kind = if label.starts_with('!') {
+            "Image"
+        } else {
+            "Link"
+        };
+        let end = label.len() + 4;
+        for value in [
+            "2:18446744073709551615-2:1",
+            "2:18446744073709551611-2:1",
+            "1:1-1:5",
+            "user",
+        ] {
+            let text =
+                format!("line1\n\n{label}[k]\n\n{{data-pos=\"{value}\"}}\n[k]: https://x.org\n");
+            assert_eq!(
+                spans("djot", &text),
+                [
+                    "/0 Para 1:1-1:6 line1".to_owned(),
+                    format!("/1 Para 3:1-3:{end} {label}[k]"),
+                    format!("/1/0 {kind} 3:1-3:{end} {label}[k]"),
+                ],
+                "{value}"
+            );
+        }
+    }
+    assert_eq!(
+        spans(
+            "djot",
+            "{data-pos=\"1:1-1:2\"}\npara [a]{data-pos=\"9:9-9:9\"} `b`{data-pos=x}\n"
+        ),
+        [
+            "/0 Div 1:1-2:47 {data-pos=\"1:1-1:2\"}\npara [a]{data-pos=\"9:9-9:9\"} `b`{data-pos=x}",
+            "/0/0 Para 2:1-2:47 para [a]{data-pos=\"9:9-9:9\"} `b`{data-pos=x}",
+            "/0/0/2 Span 2:6-2:30 [a]{data-pos=\"9:9-9:9\"}",
+            "/0/0/4 Code 2:31-2:46 `b`{data-pos=x}",
+        ]
+    );
+}

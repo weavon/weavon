@@ -1,9 +1,20 @@
 //! The source spans that the reader records.
 
 use weavon_ast::source::{LineIndex, resolve};
-use weavon_core::{Context, Reader, ReaderOptions, Sources, default_extensions};
+use weavon_core::{Context, Reader, ReaderOptions, Source, Sources, default_extensions};
 
 fn spans(format: &str, text: &str) -> Vec<String> {
+    spans_of(format, &[text])
+}
+
+fn spans_of(format: &str, texts: &[&str]) -> Vec<String> {
+    let source = |text: &&str| Source {
+        name: "".into(),
+        text: (*text).into(),
+    };
+    let sources = Sources(texts.iter().map(source).collect());
+    let joined = sources.concat();
+    let text = joined.as_str();
     let Some(Reader::Text(reader)) = weavon_asciidoc::reader(format) else {
         unreachable!("no text reader for {format}");
     };
@@ -13,7 +24,7 @@ fn spans(format: &str, text: &str) -> Vec<String> {
         let mut context = Context::pure();
         context.set_track_source_spans(track);
         let doc = reader
-            .read(&Sources::from_text(text), &options, &mut context)
+            .read(&sources, &options, &mut context)
             .unwrap_or_else(|error| unreachable!("{error}"));
         (doc, context.span_table().clone())
     };
@@ -163,6 +174,36 @@ fn lists_and_tables_have_exact_spans() {
             "/5 Para 27:1-27:25 last image:b.png[] *end*",
             "/5/2 Image 27:6-27:19 image:b.png[]",
             "/5/4 Strong 27:20-27:25 *end*",
+        ]
+    );
+}
+
+#[test]
+fn each_source_has_its_place_in_the_joined_text() {
+    for first in ["== One", "== One\n"] {
+        assert_eq!(
+            spans_of("asciidoc", &[first, "\u{1f600}"]),
+            ["/0 Header 1:1-1:7 == One", "/1 Para 3:1-3:2 \u{1f600}"]
+        );
+    }
+    assert_eq!(
+        spans_of("asciidoc", &["", "a", "", "*\u{e9}*\n", "b"]),
+        [
+            "/0 Para 2:1-2:2 a",
+            "/1 Para 5:1-5:4 *\u{e9}*",
+            "/1/0 Strong 5:1-5:4 *\u{e9}*",
+            "/2 Para 7:1-7:2 b",
+        ]
+    );
+}
+
+#[test]
+fn a_line_break_includes_the_full_line_end() {
+    assert_eq!(
+        spans("asciidoc", "a +\r\n\u{1f600}"),
+        [
+            "/0 Para 1:1-2:2 a +\r\n\u{1f600}",
+            "/0/1 LineBreak 1:3-2:1 +\r\n"
         ]
     );
 }
