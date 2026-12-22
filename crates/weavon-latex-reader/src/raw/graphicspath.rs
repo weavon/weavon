@@ -41,8 +41,8 @@ pub fn graphicspath_folders_by_use<'t>(
 }
 
 /// Does the work of [`graphicspath_folders_by_use`] with the deadline, the
-/// cancel token and the limits of `context`. After a stop, the result has only
-/// the folders so far.
+/// cancel token and the limits of `context`. After the deadline or a cancel, the
+/// result has only the folders so far.
 pub fn graphicspath_folders_within<'t>(
     texts: impl IntoIterator<Item = (&'t str, RawUse)>,
     latex_macros: bool,
@@ -88,7 +88,7 @@ enum DroppedCommand {
     Raw { groups: usize },
     /// A block of the LaTeX reader.
     Block,
-    /// A command that starts a run of unknown commands, or goes on with one.
+    /// A command that starts a run of unknown commands.
     Unknown,
     /// Content that makes no block.
     Inline,
@@ -117,8 +117,9 @@ fn read_block_commands(parser: &mut Parser) -> R<()> {
     parser.math_mode = Some(false);
     let mut blocks = Vec::new();
     let mut rounds = Rounds::default();
-    // The commands since an unknown command on this line. Pandoc reads them
-    // as one raw text, and a space after an argument ends the attempt.
+    // True after an unknown command, until a line end, `\graphicspath` or
+    // `\newtheorem`. Pandoc reads the commands of this run as one raw text.
+    // A space after an argument in the run ends the read.
     let mut in_run = false;
     loop {
         parser.round(&mut rounds)?;
@@ -165,7 +166,8 @@ fn read_block_commands(parser: &mut Parser) -> R<()> {
     }
 }
 
-/// Reads a command with its star, its options and `groups` groups at most.
+/// Reads a command with its star, its options and `groups` groups at most. With
+/// `usize::MAX`, it reads the arguments that `raw_inline_suffix` reads.
 fn raw_arguments(parser: &mut Parser, groups: usize) -> R<()> {
     parser.bump();
     parser.skip_spaces();
@@ -185,9 +187,9 @@ fn raw_arguments(parser: &mut Parser, groups: usize) -> R<()> {
     Ok(())
 }
 
-/// Gives back the blanks behind the command at `start`, which Pandoc reads
-/// before the next command. Returns true when a space follows an argument that
-/// is no option.
+/// Gives back the blanks and the comments after the command at `start`, so that
+/// the loop reads them. Returns true when a space follows the last argument and
+/// that argument is no option.
 fn space_follows_argument(parser: &mut Parser, start: usize) -> bool {
     let is_blank = |tok: &Tok| {
         matches!(

@@ -28,7 +28,7 @@ impl Clock {
         !self.stopped.get()
     }
 
-    /// Does the work of `can_read` and always reads the time.
+    /// Does the work of `can_read`, but does not wait for the 256th call.
     pub fn can_read_now(&self) -> bool {
         self.steps.set(0);
         self.can_read()
@@ -37,7 +37,7 @@ impl Clock {
 
 impl Parser {
     /// Returns a clock with the deadline and the cancel token of the parser.
-    /// Call `can_read_now` after the scan, so that the parser stops too.
+    /// Call [`Parser::can_read_now`] after the scan, so that the parser stops too.
     pub fn clock(&self) -> Clock {
         Clock {
             deadline: self.deadline,
@@ -47,7 +47,7 @@ impl Parser {
         }
     }
 
-    /// Does the work of `can_read` and always reads the time.
+    /// Does the work of `can_read`, but does not wait for the 256th call.
     pub fn can_read_now(&mut self) -> bool {
         self.deadline_steps = 0;
         self.can_read()

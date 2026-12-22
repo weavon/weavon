@@ -654,8 +654,9 @@ fn has_parameter(group: &str) -> bool {
 }
 
 /// The length of the group from `open` at the start of `text` to its
-/// closing character, with escapes and nested braces. With `option`, the
-/// group ends at no blank line. Returns `None` when `can_read` returns `false`.
+/// closing character, with escapes and nested braces. Returns `None` when the
+/// group has no end, when an option has a blank line in it, or when `can_read`
+/// returns `false`.
 fn closing(
     text: &str,
     open: char,
@@ -707,8 +708,6 @@ fn closing(
     None
 }
 
-/// The deadline, the cancel token and the limits that a read of raw TeX has
-/// from its caller.
 #[derive(Clone, Debug, Default)]
 struct Caller {
     deadline: Option<Instant>,
@@ -725,7 +724,8 @@ impl Caller {
         }
     }
 
-    /// Returns a context without resources, or `None` when the read must stop.
+    /// Returns a context with no access to the system, or `None` after the
+    /// deadline or a cancel.
     fn context(&self) -> Option<Context> {
         if self.cancel.as_ref().is_some_and(CancelToken::is_cancelled) {
             return None;
@@ -749,7 +749,7 @@ pub struct Macros {
 
 impl Macros {
     /// Makes an empty state with the deadline, the cancel token and the limits
-    /// of `context`. After a stop, each text stays as it is.
+    /// of `context`. After the deadline or a cancel, no macro expands.
     pub fn with_limits_of(context: &Context) -> Self {
         Self {
             state: MacroState::default(),
@@ -757,7 +757,6 @@ impl Macros {
         }
     }
 
-    /// Reads `tex` with the definitions so far, and keeps its definitions.
     fn expand(&mut self, tex: &str, read: fn(&mut Cold) -> R<Text>) -> Option<Text> {
         let mut context = self.caller.context()?;
         let mut parser = new_parser(tex, macro_extensions(), &mut context).ok()?;

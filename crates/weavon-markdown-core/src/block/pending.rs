@@ -5,8 +5,8 @@ use weavon_core::shared::text_from;
 /// The format name of a placeholder inline that indexes `Parser::pending_inlines`.
 pub const PLACEHOLDER: &str = "\u{0}markdown";
 
-/// `can_read` reads the time at each 256th call. A longer text gets its own
-/// check, because 256 of them take too long.
+/// A text with more bytes than this gets its own look at the time. `can_read`
+/// looks at each 256th call only, and 256 long texts take too long.
 const LONG_TEXT: usize = 1 << 14;
 
 /// Encodes a pending inline index as a compact ASCII decimal `Text` (inline in

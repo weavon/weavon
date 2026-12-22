@@ -53,16 +53,18 @@ pub fn mathml_content_to_tex(el: &XmlElement, max_depth: usize) -> Option<String
 }
 
 /// Returns the child that `maction` shows, or `None` when it has no child at
-/// the position of its `selection` attribute. A position that is no positive
-/// integer is the first one.
+/// the position of its `selection` attribute. The first child is the default,
+/// also for zero and for a negative position. The lowest number of 64 bits
+/// wraps to a position without a child, as in Pandoc.
 fn action_child(el: &XmlElement) -> Option<&XmlElement> {
     let position = el.attr_local("selection").and_then(selection_position);
     let index = position.unwrap_or_default().wrapping_sub(1).max(0);
     el.elements().nth(usize::try_from(index).ok()?)
 }
 
-/// Reads a decimal, `0x` or `0o` number as Pandoc does, with parentheses
-/// around it and a minus sign before its digits. The number wraps at 64 bits.
+/// Reads a decimal, `0x` or `0o` number as Pandoc does. A minus sign can come
+/// before the number, and parentheses can enclose both. The number wraps at
+/// 64 bits.
 fn selection_position(text: &str) -> Option<i64> {
     let is_space = |c: char| c.is_whitespace() && !matches!(c, '\u{85}' | '\u{2028}' | '\u{2029}');
     let mut text = text.trim_matches(is_space);

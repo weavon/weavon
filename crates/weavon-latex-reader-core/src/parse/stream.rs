@@ -341,7 +341,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.pending.extend(tokens.into_iter().rev());
     }
 
-    /// The guard of each parser loop that calls other rules: call it at the
+    /// The guard of each parser loop that calls other rules. Call it at the
     /// start of each round. It stops the parser when the last round of the
     /// loop consumed no token, or when all rounds together pass the step
     /// budget, so that no loop can run without an end. It also stops the
@@ -360,7 +360,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
         if self.rounds.is_multiple_of(256) && self.context.check_deadline().is_err() {
             return Err(Stop::Stuck(
-                "the latex reader stopped at its deadline".into(),
+                "the latex reader stopped at the deadline or at a cancel".into(),
             ));
         }
         Ok(())
