@@ -1,5 +1,4 @@
 use std::fmt::{self, Write};
-use std::rc::Rc;
 
 use crate::budget::{Meter, MeteredVec};
 use crate::engine::{Cmd, Engine, Run};
@@ -18,7 +17,7 @@ pub(crate) const NULL_FONT: u32 = 0;
 
 const MAX_FAMILY: i32 = 15;
 
-const MAX_FONTS: usize = 10_000;
+pub(crate) const MAX_FONTS: usize = 10_000;
 
 const TEN_POINTS: Scaled = Scaled(10 << 16);
 
@@ -113,23 +112,23 @@ impl Font {
 
     pub(crate) fn load(input: &mut Reader<'_>, number: usize) -> Formatted<Font> {
         let meter = input.meter.clone();
-        let name = Rc::<str>::load(input)?;
-        meter.keep(name.len())?;
         let mut font = Font::null(&meter)?;
-        font.name = (*name).into();
+        let name = input.text()?;
+        meter.keep(name.len())?;
+        font.name = name.into();
         font.identifier = Name::load(input)?;
         font.hyphen_char = i32::load(input)?;
         font.skew_char = i32::load(input)?;
-        font.file.extend_from_slice(input.text()?)?;
+        font.file.extend_from_slice(input.bytes()?)?;
         let size = Scaled::load(input)?;
         if number != NULL_FONT as usize {
             let read = Metrics::read(&font.file, FontSize::At(size), &meter)?;
             (font.metrics, _) = read.ok_or(FormatError::Damaged)?;
         }
         font.add_spacing(Scaled::load(input)?);
-        let suffix = Rc::<str>::load(input)?;
+        let suffix = input.text()?;
         meter.keep(suffix.len())?;
-        font.suffix = (*suffix).into();
+        font.suffix = suffix.into();
         if !bool::load(input)? {
             font.remove_ligatures();
         }

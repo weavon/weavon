@@ -137,11 +137,12 @@ impl Hyphenation {
             self.patterns.push(node)?;
         }
         for _ in 0..input.count()? {
-            let word = input.text()?.to_vec();
-            require(!self.exceptions.contains_key(&word))?;
+            let word = input.bytes()?;
+            require((3..=1 + MAX_LETTERS).contains(&word.len()))?;
+            require(!self.exceptions.contains_key(word))?;
             let hyphens = Shared::load(input)?;
             let meter = input.meter.clone();
-            self.add_exception(word, hyphens, &meter)?;
+            self.add_exception(word.to_vec(), hyphens, &meter)?;
         }
         for _ in 0..input.count()? {
             let language = u8::load(input)?;

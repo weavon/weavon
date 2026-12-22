@@ -252,7 +252,10 @@ impl Names {
         if let Some(name) = self.find(text) {
             return Ok(name);
         }
-        let text: Rc<str> = text.into();
+        self.add_control(text.into())
+    }
+
+    fn add_control(&mut self, text: Rc<str>) -> Result<Name, Halt> {
         let name = self.add(Spelling::Control(text.clone()))?;
         self.controls.insert(text, name);
         Ok(name)
@@ -299,6 +302,10 @@ impl Names {
         &self.spellings[name.index()]
     }
 
+    pub(crate) fn is_font(&self, name: Name) -> bool {
+        matches!(self.spelling(name), Spelling::Font(_))
+    }
+
     pub(crate) fn save(&self, out: &mut Writer) -> Formatted<()> {
         out.count(self.spellings.len())?;
         out.count(self.par.index())?;
@@ -318,7 +325,8 @@ impl Names {
                 }
                 (Some(known), spelling) => require(*known == spelling)?,
                 (None, Spelling::Control(text)) => {
-                    self.intern(&text)?;
+                    require(self.find(&text).is_none())?;
+                    self.add_control(text)?;
                 }
                 (None, Spelling::Active(ch)) => {
                     self.active(ch)?;

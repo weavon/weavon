@@ -3,6 +3,7 @@
 
 use std::rc::Rc;
 
+use crate::budget::MeteredVec;
 use crate::engine::{Cmd, Meaning};
 use crate::error::{Halt, Limit};
 use crate::format::{FormatError, Formatted, Reader, Stored, Writer, require};
@@ -152,6 +153,9 @@ macro_rules! integers {
 
 integers! { u8 u16 u32 u64 i32 }
 
+/// A run makes the ratio of a [`GlueSet`] from two sizes with 32 bits.
+const LARGEST_RATIO: f64 = -(i32::MIN as f64);
+
 macro_rules! converted {
     ($($type:ty as $form:ty: |$value:ident| $save:expr, |$saved:ident, $context:pat_param| $load:expr;)*) => {$(
         impl Stored for $type {
@@ -173,7 +177,7 @@ converted! {
     bool as u8: |value| u8::from(*value), |saved, _| (saved < 2).then_some(saved == 1);
     usize as u32: |value| u32::try_from(*value).unwrap_or(u32::MAX), |saved, _| Some(saved as usize);
     char as u32: |value| u32::from(*value), |saved, _| char::from_u32(saved);
-    f64 as u64: |value| value.to_bits(), |saved, _| Some(f64::from_bits(saved)).filter(|ratio| ratio.is_finite());
+    f64 as u64: |value| value.to_bits(), |saved, _| Some(f64::from_bits(saved)).filter(|ratio| ratio.abs() <= LARGEST_RATIO);
     Scaled as i32: |value| value.0, |saved, _| Some(Scaled(saved));
     Cat as u8: |value| *value as u8, |saved, _| Cat::of_token(saved);
     Name as Token: |value| Token::name(*value), |saved, _| saved.as_name();
@@ -189,8 +193,9 @@ impl Stored for Rc<str> {
     }
 
     fn load(input: &mut Reader<'_>) -> Formatted<Self> {
-        let text = std::str::from_utf8(input.text()?);
-        Ok(text.map_err(|_| FormatError::Damaged)?.into())
+        let text = input.text()?;
+        let _room = input.meter.lease(text.len())?;
+        Ok(text.into())
     }
 }
 
@@ -220,11 +225,14 @@ fn save_items<T: Stored>(items: &[T], out: &mut Writer) -> Formatted<()> {
     items.iter().try_for_each(|item| item.save(out))
 }
 
-/// Reads items to a vector. The memory of the vector does not count for the
-/// limits, but it is not much larger than the contents.
-fn load_items<T: Stored>(input: &mut Reader<'_>) -> Formatted<Vec<T>> {
+fn load_items<T: Stored>(input: &mut Reader<'_>) -> Formatted<MeteredVec<T>> {
     let count = input.count()?;
-    (0..count).map(|_| T::load(input)).collect()
+    let mut items = MeteredVec::new(&input.meter);
+    items.reserve(count)?;
+    for _ in 0..count {
+        items.push(T::load(input)?)?;
+    }
+    Ok(items)
 }
 
 impl<T: Stored + Clone> Stored for Shared<T> {
@@ -282,7 +290,7 @@ impl Stored for Rc<Macro> {
         let replacement_start = usize::load(input)?;
         let code = load_items(input)?;
         require(Macro::is_program(&code, replacement_start))?;
-        let code = Macro::new(prefixes, replacement_start, code, &input.meter)?;
+        let code = Macro::new(prefixes, replacement_start, code.into_vec(), &input.meter)?;
         Ok(Rc::new(code))
     }
 }

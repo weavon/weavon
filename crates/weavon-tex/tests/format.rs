@@ -204,8 +204,11 @@ fn places_of(format: &[u8], part: &[u8]) -> Vec<usize> {
 
 /// Makes the format of `program` and changes each value that is equal to the
 /// first value of a pair to the second value.
-fn saved_with<const N: usize>(program: &str, changes: &[([u8; N], [u8; N])]) -> Vec<u8> {
-    let mut format = saved(program).expect("the run is complete");
+fn saved_with<const N: usize>(
+    program: &str,
+    changes: &[([u8; N], [u8; N])],
+) -> Result<Vec<u8>, FormatError> {
+    let mut format = saved(program)?;
     for (from, to) in changes {
         let places = places_of(&format, from);
         assert!(!places.is_empty(), "the format has {from:?}");
@@ -214,7 +217,7 @@ fn saved_with<const N: usize>(program: &str, changes: &[([u8; N], [u8; N])]) -> 
         }
     }
     seal(&mut format);
-    format
+    Ok(format)
 }
 
 /// The formats of the programs of a case differ first in one place. The changed
@@ -386,17 +389,48 @@ fn a_font_has_its_own_name_in_a_format() {
     }
 }
 
-fn pages_after(format: &[u8], program: &str) -> (Vec<Vec<Item>>, Vec<Problem>) {
+#[test]
+fn a_word_of_a_format_has_as_many_letters_as_a_word_of_a_run() {
+    let format = saved(r"\catcode`\{=1 \catcode`\}=2 \hyphenation{abc}\dump");
+    let format = format.expect("the run is complete");
+    let word = b"\x04\0\0\0\0abc";
+    let place = places_of(&format, word)[0];
+    let load = |letters: usize| {
+        let mut file = [
+            &format[..place],
+            &(1 + letters as u32).to_le_bytes(),
+            &[0],
+            &vec![b'a'; letters],
+            &format[place + word.len()..],
+        ]
+        .concat();
+        seal(&mut file);
+        text_after(&file, Limits::default(), "")
+    };
+    for letters in [2, 63] {
+        assert_eq!(load(letters), Ok(String::new()), "{letters} letters");
+    }
+    for letters in [1, 64, 100_000] {
+        assert_eq!(
+            load(letters),
+            Err(FormatError::Damaged),
+            "{letters} letters"
+        );
+    }
+}
+
+type Shipped = (Vec<Vec<Item>>, Vec<Problem>);
+
+fn pages_after(format: &[u8], program: &str) -> Result<Shipped, FormatError> {
     let mut host = PureHost::default();
-    let engine = Engine::load_format(&mut host, Config::default(), format);
-    let mut engine = engine.expect("the format is correct");
-    engine.push_text("document", program).expect("one level");
+    let mut engine = Engine::load_format(&mut host, Config::default(), format)?;
+    engine.push_text("document", program)?;
     let mut pages = Vec::new();
-    while let Some(page) = engine.next_page().expect("the program is short") {
+    while let Some(page) = engine.next_page()? {
         pages.push(page.items().to_vec());
     }
     let problems = engine.diagnostics().iter();
-    (pages, problems.map(|found| found.problem).collect())
+    Ok((pages, problems.map(|found| found.problem).collect()))
 }
 
 #[test]
@@ -404,9 +438,9 @@ fn a_box_of_a_format_with_the_smallest_sizes_is_not_a_page() {
     let program = r"\catcode`\{=1 \catcode`\}=2 \setbox1\hbox{}
         \wd1=123456789sp \ht1=123456789sp \dp1=123456789sp \dump";
     let change = (123_456_789_i32.to_le_bytes(), i32::MIN.to_le_bytes());
-    let format = saved_with(program, &[change]);
+    let format = saved_with(program, &[change]).expect("the run is complete");
     let shipped = pages_after(&format, r"\shipout\box1");
-    assert_eq!(shipped, (vec![], vec![Problem::HugePage]));
+    assert_eq!(shipped, Ok((vec![], vec![Problem::HugePage])));
 }
 
 #[test]
@@ -414,11 +448,10 @@ fn leaders_of_a_format_fill_the_largest_space() {
     let program = r"\catcode`\{=1 \catcode`\}=2 \setbox1\hbox{%
         \xleaders\hbox{\vrule height 1sp width 123456789sp}\hskip 987654321sp}\wd1=1sp \dump";
     let changes = [(123_456_789, 1_500_000_000), (987_654_321, i32::MAX - 5)];
-    let format = saved_with(
-        program,
-        &changes.map(|(from, to): (i32, i32)| (from.to_le_bytes(), to.to_le_bytes())),
-    );
-    let (pages, problems) = pages_after(&format, r"\shipout\box1");
+    let changes = changes.map(|(from, to): (i32, i32)| (from.to_le_bytes(), to.to_le_bytes()));
+    let format = saved_with(program, &changes).expect("the run is complete");
+    let shipped = pages_after(&format, r"\shipout\box1");
+    let (pages, problems) = shipped.expect("the program is short");
     assert_eq!(problems, []);
     let widths = pages[0].iter().filter_map(|item| match item {
         Item::Rule { width, .. } => Some(*width),
@@ -435,7 +468,8 @@ fn a_ratio_of_glue_that_no_run_saves_is_an_error() {
     let program = r"\catcode`\{=1 \catcode`\}=2 \setbox1\hbox to 3sp{\hskip 0pt plus 1sp}\dump";
     let load = |ratio: f64| {
         let change = (3_f64.to_le_bytes(), ratio.to_le_bytes());
-        text_after(&saved_with(program, &[change]), Limits::default(), "")
+        let format = saved_with(program, &[change]).expect("the run is complete");
+        text_after(&format, Limits::default(), "")
     };
     for ratio in [LARGEST, -LARGEST] {
         assert_eq!(load(ratio), Ok(String::new()), "{ratio:e}");

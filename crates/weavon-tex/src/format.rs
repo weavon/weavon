@@ -11,15 +11,18 @@
     reason = "the Kani verifier sets the configuration `kani`"
 )]
 
+use std::collections::HashSet;
+
 use weavon_core::Host;
 use weavon_core::shared::{sha256, sha256_parts};
 
 use crate::budget::{Meter, MeteredVec};
 use crate::engine::{Config, Engine};
 use crate::error::{Halt, Limit};
-use crate::fonts::Font;
+use crate::fonts::{Font, MAX_FONTS};
 use crate::mouth::Encoding;
 use crate::primitives::{PageInt, Primitive};
+use crate::token::Name;
 
 const MAGIC: [u8; 8] = *b"WVTEXFMT";
 
@@ -186,9 +189,13 @@ impl<'a> Reader<'a> {
         Ok(count)
     }
 
-    pub(crate) fn text(&mut self) -> Formatted<&'a [u8]> {
+    pub(crate) fn bytes(&mut self) -> Formatted<&'a [u8]> {
         let count = self.count()?;
         self.raw(count)
+    }
+
+    pub(crate) fn text(&mut self) -> Formatted<&'a str> {
+        std::str::from_utf8(self.bytes()?).map_err(|_| FormatError::Damaged)
     }
 
     fn finish(self) -> Formatted<()> {
@@ -274,11 +281,18 @@ impl<'h> Engine<'h> {
         engine.config.encoding = Encoding::load(&mut input)?;
         input.names = engine.names.load(&mut input)?;
         input.fonts = input.count()?;
+        require((1..=MAX_FONTS).contains(&input.fonts))?;
         engine.fonts.truncate(0);
+        let mut identifiers = HashSet::new();
         for number in 0..input.fonts {
-            engine.fonts.push(Font::load(&mut input, number)?)?;
+            let font = Font::load(&mut input, number)?;
+            let name = font.identifier;
+            require(
+                name == Name::INACCESSIBLE
+                    || engine.names.is_font(name) && identifiers.insert(name),
+            )?;
+            engine.fonts.push(font)?;
         }
-        require(!engine.fonts.is_empty())?;
         engine.meanings.load(&mut input, |_, _, _| true)?;
         engine.vars.load(&mut input)?;
         engine.shapes.load(&mut input, |_, _, _| true)?;
