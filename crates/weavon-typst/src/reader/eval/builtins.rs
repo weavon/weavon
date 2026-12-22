@@ -121,9 +121,9 @@ impl<'a> Evaluator<'a, '_> {
         })
     }
 
-    /// Tells whether two values are equal. A type is equal to its name, but no
-    /// other values of two types are equal. With `exact`, an integer is not
-    /// equal to a float or a ratio.
+    /// Tells whether two values are equal. A type is equal to its name. With
+    /// `exact`, an integer is not equal to a float or a ratio. Without
+    /// `exact`, a label is not equal to itself, as in Pandoc.
     fn same(&mut self, a: &Value<'a>, b: &Value<'a>, exact: bool, pos: usize) -> Result<bool> {
         self.work(1 + a.weight() / 64, pos)?;
         if let (Some(a), Some(b)) = (a.numeric(), b.numeric()) {
@@ -137,6 +137,7 @@ impl<'a> Evaluator<'a, '_> {
             (Value::None, Value::None) => true,
             (Value::Bool(a), Value::Bool(b)) => a == b,
             (Value::Text(a), Value::Text(b)) => a == b,
+            (Value::Label(a), Value::Label(b)) => exact && a == b,
             (Value::Builtin(a), Value::Builtin(b)) => a == b,
             (Value::Text(text), Value::Builtin(name))
             | (Value::Builtin(name), Value::Text(text)) => weavon_ast::match_name! { &**name,

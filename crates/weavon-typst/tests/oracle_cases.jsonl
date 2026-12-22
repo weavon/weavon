@@ -594,3 +594,5 @@
 {"group":"indent","input":"#[- a]#[- b\n- c]","blocks":[{"t":"BulletList","c":[[{"t":"Para","c":[{"t":"Str","c":"a"}]}]]},{"t":"BulletList","c":[[{"t":"Para","c":[{"t":"Str","c":"b"}]}],[{"t":"Para","c":[{"t":"Str","c":"c"}]}]]}]}
 {"group":"equality","repr":"(1, 2) in ((1, 2.0), 3)","text":"false"}
 {"group":"equality","repr":"1.0 in (1, 2)","text":"false"}
+{"group":"equality","repr":"<a> == <a>","text":"false"}
+{"group":"equality","repr":"(<a>, <b>).contains(<b>)","text":"true"}
