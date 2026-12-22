@@ -79,6 +79,12 @@ BLOCK_LAYOUT = ("-Cllvm-args=-apply-ext-tsp-for-size",)
 # and `csel` pair and no size attribute. The linker fills the space before the
 # function. This value leaves out that alignment.
 FUNCTION_ALIGNMENT = ("-Cllvm-args=-aarch64-code-layout-opt-enable=fcmp-fcsel",)
+LOOP_SETUP = (
+    "-Cllvm-args=-disable-machine-licm",
+    "-Cllvm-args=-disable-lsr",
+    "-Cllvm-args=-enable-load-pre=false",
+    "-Cllvm-args=-split-spill-mode=size",
+)
 
 SIZE_STEPS = (
     SizeStep("merge-functions", "aarch64-apple-darwin", MERGE_FUNCTIONS),
@@ -91,6 +97,7 @@ SIZE_STEPS = (
     SizeStep("aarch64-outliner", "aarch64-", ("-Cllvm-args=-homogeneous-prolog-epilog", "-Cllvm-args=-machine-outliner-reruns=1")),
     SizeStep("apple-silicon-copies", "aarch64-apple-darwin", ("-Cllvm-args=-max-store-memcpy=2",)),
     SizeStep("function-alignment", "aarch64-apple-darwin", FUNCTION_ALIGNMENT),
+    SizeStep("loop-setup", "aarch64-apple-darwin", LOOP_SETUP),
     SizeStep(
         "linux-frame-pointers",
         "x86_64-unknown-linux-gnu",
