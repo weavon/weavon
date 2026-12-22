@@ -1,5 +1,6 @@
+use crate::Result;
 use weavon_ast::{Attr, Block, Caption, Inline, Target};
-use weavon_core::Result;
+
 use weavon_pages::{PageImage, Rect};
 
 use crate::BlockKind;
