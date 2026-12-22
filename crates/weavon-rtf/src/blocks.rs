@@ -7,6 +7,8 @@ pub(crate) struct ListItem {
     pub(crate) level: usize,
     pub(crate) ordered: Option<ListAttributes>,
     pub(crate) marker: bool,
+    /// A return from a deeper level starts a separate list.
+    pub(crate) separate: bool,
 }
 
 struct List {
@@ -46,9 +48,12 @@ impl Blocks {
         child_depth: usize,
         budget: &Budget,
     ) -> Result<usize> {
+        let mut returned = false;
         while self.lists.last().is_some_and(|list| {
-            list.key.level > key.level || (list.key.level == key.level && list.key.id != key.id)
+            list.key.level > key.level
+                || (list.key.level == key.level && (returned || list.key.id != key.id))
         }) {
+            returned = key.separate;
             self.close_list();
         }
         let new_list = self

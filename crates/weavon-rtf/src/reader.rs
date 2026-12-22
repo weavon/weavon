@@ -59,93 +59,112 @@ const MONO: u8 = 128;
 
 #[derive(Default)]
 struct Runs {
-    root: Vec<Inline>,
-    frames: Vec<(u8, Vec<Inline>)>,
+    /// The parts of the paragraph with their marks.
+    parts: Vec<(u8, Vec<Inline>)>,
     text: String,
     style: u8,
+    /// The bookmark around each run. Native mode wraps all runs in one span instead.
+    anchor: Option<String>,
+    /// The outline level of the first run and the marks that all runs have.
+    first: Option<(Option<i64>, u8)>,
+    /// The marks that a heading does not show, because all its runs have them.
+    plain: u8,
 }
 
 impl Runs {
-    fn current(&mut self) -> &mut Vec<Inline> {
-        self.frames
-            .last_mut()
-            .map_or(&mut self.root, |(_, items)| items)
-    }
-
-    fn close(&mut self) {
-        if let Some((flag, items)) = self.frames.pop()
-            && !items.is_empty()
-        {
-            let item = match flag {
-                BOLD => Inline::Strong(items),
-                ITALIC => Inline::Emph(items),
-                UNDERLINE => Inline::Underline(items),
-                STRIKE => Inline::Strikeout(items),
-                SUPER => Inline::Superscript(items),
-                SUB => Inline::Subscript(items),
-                _ => Inline::SmallCaps(items),
-            };
-            self.current().push(item);
-        }
-    }
-
     fn flush(&mut self, link: Option<&str>) {
         if self.text.is_empty() {
             return;
         }
         let text = std::mem::take(&mut self.text);
-        let mut items = if self.style & MONO != 0 {
+        let items = if self.style & MONO != 0 {
             vec![Inline::code(Attr::default(), text.into_text())]
         } else {
             words(&text)
         };
-        if let Some(url) = link
-            && !items.is_empty()
-        {
+        self.push(items, self.style, link);
+    }
+
+    fn note_run(&mut self, level: Option<i64>, style: u8) {
+        self.first.get_or_insert((level, style)).1 &= style;
+    }
+
+    fn push(&mut self, mut items: Vec<Inline>, style: u8, link: Option<&str>) {
+        if let Some(id) = &self.anchor {
+            items = vec![Inline::span(Attr::new(id, vec![], vec![]), items)];
+        }
+        if let Some(url) = link {
             items = vec![Inline::link(Attr::default(), items, Target::new(url, ""))];
         }
-        self.current().append(&mut items);
+        self.parts.push((style, items));
     }
 
     fn set_style(&mut self, style: u8, link: Option<&str>) {
-        if self.style == style {
-            return;
+        if self.style != style {
+            self.flush(link);
+            self.style = style;
         }
-        self.flush(link);
-        let changed = self.style ^ style;
-        let first = 1 << changed.trailing_zeros();
-        while self.frames.last().is_some_and(|(flag, _)| *flag >= first) {
-            self.close();
-        }
-        for flag in [BOLD, ITALIC, UNDERLINE, STRIKE, SUPER, SUB, CAPS] {
-            if flag >= first && style & flag != 0 {
-                self.frames.push((flag, Vec::new()));
-            }
-        }
-        self.style = style;
     }
 
     fn inline(&mut self, inline: Inline, style: u8, link: Option<&str>) {
-        if matches!(inline, Inline::LineBreak) {
-            if style & MONO != 0 {
-                self.set_style(style, link);
-                self.text.push('\n');
-            } else {
-                self.set_style(0, link);
-                self.flush(link);
-                self.root.push(inline);
-            }
+        self.flush(link);
+        if matches!(inline, Inline::LineBreak | Inline::Note(_)) {
+            self.parts.push((0, vec![inline]));
         } else {
-            self.set_style(style, link);
-            self.flush(link);
-            self.current().push(inline);
+            self.push(vec![inline], style, link);
         }
     }
 
     fn take(&mut self, link: Option<&str>) -> Vec<Inline> {
         self.flush(link);
-        self.set_style(0, link);
-        std::mem::take(&mut self.root)
+        let mut inlines = Vec::new();
+        for (style, mut items) in std::mem::take(&mut self.parts) {
+            for (flag, mark) in MARKS {
+                if style & !self.plain & flag != 0 {
+                    items = vec![mark(items)];
+                }
+            }
+            append(&mut inlines, items);
+        }
+        inlines
+    }
+}
+
+type Mark = fn(Vec<Inline>) -> Inline;
+
+/// The marks of a run, from the innermost mark to the outermost mark.
+const MARKS: [(u8, Mark); 7] = [
+    (UNDERLINE, Inline::Underline),
+    (CAPS, Inline::SmallCaps),
+    (SUPER, Inline::Superscript),
+    (SUB, Inline::Subscript),
+    (STRIKE, Inline::Strikeout),
+    (ITALIC, Inline::Emph),
+    (BOLD, Inline::Strong),
+];
+
+/// Appends a run and joins its outer mark with the same mark before it.
+fn append(items: &mut Vec<Inline>, mut run: Vec<Inline>) {
+    if let (Some(last), [first]) = (items.last_mut(), &mut run[..])
+        && std::mem::discriminant(last) == std::mem::discriminant(first)
+        && let (
+            Inline::Strong(before)
+            | Inline::Emph(before)
+            | Inline::Strikeout(before)
+            | Inline::Superscript(before)
+            | Inline::Subscript(before)
+            | Inline::Underline(before),
+            Inline::Strong(after)
+            | Inline::Emph(after)
+            | Inline::Strikeout(after)
+            | Inline::Superscript(after)
+            | Inline::Subscript(after)
+            | Inline::Underline(after),
+        ) = (last, first)
+    {
+        before.append(after);
+    } else {
+        items.append(&mut run);
     }
 }
 
@@ -173,14 +192,31 @@ fn words(text: &str) -> Vec<Inline> {
     inlines
 }
 
+/// The text of a paragraph that has only code and line breaks.
+fn code_text(items: &[Inline]) -> Option<weavon_ast::Text> {
+    let mut text = String::new();
+    for item in items {
+        match item {
+            Inline::Code(code) => text.push_str(&code.1),
+            Inline::LineBreak => text.push('\n'),
+            _ => return None,
+        }
+    }
+    Some(text.into_text())
+}
+
 fn trim(items: &mut Vec<Inline>) {
     if items.first() == Some(&Inline::Space) {
         items.remove(0);
     }
-    items.dedup_by(|current, prior| match (&*current, &*prior) {
+    items.dedup_by(|current, prior| match (&mut *current, &mut *prior) {
         (Inline::Space, Inline::Space | Inline::LineBreak) => true,
         (Inline::LineBreak, Inline::Space) => {
             std::mem::swap(current, prior);
+            true
+        }
+        (Inline::Str(after), Inline::Str(before)) => {
+            before.push_str(after);
             true
         }
         _ => false,
@@ -197,7 +233,7 @@ struct Output {
     bookmark: Option<String>,
     marker: bool,
     high_surrogate: Option<u16>,
-    inline_code: bool,
+    prose: bool,
     para: Paragraph,
     flow: Flow,
     inline_depth: usize,
@@ -216,11 +252,13 @@ impl Output {
         }
     }
 
-    fn inlines(&mut self, link: Option<&str>) -> Vec<Inline> {
+    /// The inlines of the paragraph, and `true` when the paragraph had content before the trim.
+    fn inlines(&mut self, link: Option<&str>) -> (Vec<Inline>, bool) {
         self.bookmark_part(link);
         let mut items = std::mem::take(&mut self.inlines);
+        let content = !items.is_empty();
         trim(&mut items);
-        items
+        (items, content)
     }
 }
 
@@ -409,24 +447,22 @@ impl Parser<'_> {
 
     fn paragraph(&mut self, output: &mut Output, link: Option<&str>) -> Result<()> {
         let depth = std::mem::take(&mut output.inline_depth);
-        let items = output.inlines(link);
-        if items.is_empty() {
+        let compat = self.context.compat_mode().is_compat();
+        let (outline, marks) = output.runs.first.take().unwrap_or_default();
+        let outline = outline.filter(|_| !compat || output.para.list.is_none());
+        output.runs.plain = outline.map_or(0, |_| marks & (BOLD | ITALIC));
+        let (items, content) = output.inlines(link);
+        let shown = compat && content && (outline.is_some() || output.para.list.is_some());
+        if items.is_empty() && !shown {
             return Ok(());
         }
-        let inline_code = std::mem::take(&mut output.inline_code);
-        let block = match (output.para.level, &items[..]) {
-            (Some(level), _) => {
-                let mut items = items;
-                if let [Inline::Strong(whole)] = &mut items[..] {
-                    items = std::mem::take(whole);
-                }
-                Block::header(level.saturating_add(1), Attr::default(), items)
-            }
-            (None, [Inline::Code(b)]) if !inline_code => {
-                let (_, code) = &**b;
-                Block::code_block(Attr::default(), code.clone())
-            }
-            _ => Block::Para(items),
+        let prose = std::mem::take(&mut output.prose);
+        let block = if let Some(level) = outline {
+            Block::header(level.saturating_add(1), Attr::default(), items)
+        } else if let Some(code) = (!prose).then(|| code_text(&items)).flatten() {
+            Block::code_block(Attr::default(), code)
+        } else {
+            Block::Para(items)
         };
         let block = if output.para.rtl && self.context.compat_mode().is_native() {
             Block::div(
@@ -439,11 +475,13 @@ impl Parser<'_> {
         let level = output.para.list_level;
         let marker = std::mem::take(&mut output.marker);
         let list = output.para.list.and_then(|id| {
-            self.definitions.list(id, level).map(|props| ListItem {
+            let props = self.definitions.list(id, level);
+            (compat || props.is_some()).then(|| ListItem {
                 id,
                 level,
+                separate: compat,
                 marker: marker || self.definitions.legacy.iter().any(|(k, _)| *k == id),
-                ordered: props.attributes(),
+                ordered: props.and_then(Level::attributes),
             })
         });
         output
@@ -467,17 +505,12 @@ impl Parser<'_> {
         if state.hidden {
             return;
         }
-        if state.fallback != 1 && self.style(state) & MONO != 0 {
-            output.inline_code = true;
-            self.inline(
-                output,
-                state,
-                Inline::code(Attr::default(), weavon_core::shared::text_from(text)),
-                link,
-            );
-        } else if !text.is_empty() {
+        let style = self.style(state);
+        output.prose |= state.fallback != 1 || style & MONO == 0;
+        if !text.is_empty() {
             output.para = state.para;
-            output.runs.set_style(self.style(state), link);
+            output.runs.note_run(state.para.level, style);
+            output.runs.set_style(style, link);
             if state.uppercase {
                 output
                     .runs
@@ -486,14 +519,20 @@ impl Parser<'_> {
             } else {
                 output.runs.text.push_str(text);
             }
+            if self.context.compat_mode().is_compat() {
+                output.runs.flush(link);
+            }
         }
     }
 
     fn inline(&self, output: &mut Output, state: State, inline: Inline, link: Option<&str>) {
         output.high_surrogate = None;
         if !state.hidden {
+            let style = self.style(state);
+            output.prose |= style & MONO == 0;
             output.para = state.para;
-            output.runs.inline(inline, self.style(state), link);
+            output.runs.note_run(state.para.level, style);
+            output.runs.inline(inline, style, link);
         }
     }
 
@@ -546,7 +585,13 @@ impl Parser<'_> {
             match token {
                 Token::Open(close) => {
                     let (name, content, starred) = destination(tokens, index, close);
-                    if self.group(tokens, name, content, close, state, output, link)? || starred {
+                    // The oracle reads a note only when its group has no star.
+                    let ignored =
+                        starred && name == "footnote" && self.context.compat_mode().is_compat();
+                    if ignored
+                        || self.group(tokens, name, content, close, state, output, link)?
+                        || starred
+                    {
                         index = close + 1;
                     } else {
                         stack.push(state);
@@ -706,7 +751,7 @@ impl Parser<'_> {
                 state.hidden = false;
                 state.uppercase = false;
             }
-            "outlinelevel" => state.para.level = Some(value),
+            "outlinelevel" => state.para.level = number,
             "rtlpar" => state.para.rtl = true,
             "ltrpar" => state.para.rtl = false,
             "ls" => state.para.list = Some(value),

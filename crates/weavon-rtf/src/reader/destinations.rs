@@ -86,9 +86,17 @@ impl Parser<'_> {
             "generator" => self.metadata(name, tokens, start, end, state)?,
             "bkmkstart" | "bkmkend" => {
                 let id = self.destination_text(tokens, start, end, state)?;
-                if name == "bkmkstart" || output.bookmark.as_ref() == Some(&id) {
-                    output.bookmark_part(link);
-                    output.bookmark = if name == "bkmkstart" { Some(id) } else { None };
+                let compat = self.context.compat_mode().is_compat();
+                let open = if compat { &output.runs.anchor } else { &output.bookmark };
+                if name == "bkmkstart" || open.as_ref() == Some(&id) {
+                    let id = (name == "bkmkstart").then_some(id);
+                    if compat {
+                        output.runs.flush(link);
+                        output.runs.anchor = id;
+                    } else {
+                        output.bookmark_part(link);
+                        output.bookmark = id;
+                    }
                 }
             },
             "footnote" => {
@@ -118,6 +126,7 @@ impl Parser<'_> {
                 // Include the note depth when the paragraph enters that container.
                 output.inline_depth = output.inline_depth.max(note_depth + 1);
                 output.para = state.para;
+                output.runs.note_run(state.para.level, 0);
                 output.runs.inline(Inline::Note(blocks), 0, link);
             },
             "field" => {
@@ -293,7 +302,7 @@ impl Parser<'_> {
         let mut output = Box::<Output>::default();
         self.walk(tokens, start, end, state, &mut output, None, false)?;
         self.meta
-            .insert(name, MetaValue::MetaInlines(output.inlines(None)));
+            .insert(name, MetaValue::MetaInlines(output.inlines(None).0));
         Ok(())
     }
 
@@ -306,7 +315,7 @@ impl Parser<'_> {
     ) -> Result<String> {
         let mut output = Box::<Output>::default();
         self.walk(tokens, start, end, state, &mut output, None, false)?;
-        Ok((weavon_core::shared::stringify(&output.inlines(None))).into_string())
+        Ok((weavon_core::shared::stringify(&output.inlines(None).0)).into_string())
     }
 
     fn field(
