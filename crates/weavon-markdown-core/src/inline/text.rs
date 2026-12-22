@@ -69,7 +69,10 @@ impl Inl<'_, '_> {
         }
         self.i = i;
         let slice = self.s.all.get(start..i).unwrap_or("");
-        if let Some(Inline::Str(prev)) = out.last_mut() {
+        // For a bracket, the last item can be before the emphasis around it.
+        if !slice.starts_with(['[', '!'])
+            && let Some(Inline::Str(prev)) = out.last_mut()
+        {
             prev.push_str(slice);
         } else {
             out.push(Inline::Str(Text::new(slice)));

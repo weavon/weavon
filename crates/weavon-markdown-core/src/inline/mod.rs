@@ -750,7 +750,19 @@ impl<'s> Inl<'_, 's> {
         let start = self.i;
         // A nested call takes an empty list and gives back its own one.
         let mut out = std::mem::take(&mut self.spare);
+        // A bracket writes into the buffer itself. A list for each bracket
+        // would move the text of nested brackets at each level.
+        let bracket = matches!(
+            (self.cur_byte(), self.s.byte(start + 1)),
+            (Some(b'['), _) | (Some(b'!'), Some(b'['))
+        );
+        if bracket {
+            std::mem::swap(&mut self.buf, &mut out);
+        }
         self.inline(InlineDestination::EmphasisBuffer, &mut out);
+        if bracket {
+            std::mem::swap(&mut self.buf, &mut out);
+        }
         crate::step(out.len());
         self.buf.append(&mut out);
         self.spare = out;
