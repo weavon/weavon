@@ -169,7 +169,12 @@ impl<'d> Layout<'d, '_> {
         if ih > room {
             (iw, ih) = fit((iw, ih), ew, room.max(1.0));
         }
-        let left = sx + ((ew - iw) / 2.0).max(0.0);
+        let share = match self.drawn_para_format.map(|format| format.align) {
+            None | Some(Align::Center) => 0.5,
+            Some(Align::Right | Align::End) => 1.0,
+            Some(Align::Left | Align::Start | Align::Justify) => 0.0,
+        };
+        let left = sx + (ew - iw).max(0.0) * share;
         let bottom = self.y - ih;
         let link = self.ts.style(piece.style).link;
         let link_elem = link.and_then(|link| self.link_elem(link));

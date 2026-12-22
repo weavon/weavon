@@ -28,7 +28,7 @@ fn clips(page: &str) -> Vec<(&str, &str)> {
 }
 
 /// A Word file with a picture in the header and two pictures in the body.
-fn word_with_cropped_pictures() -> Word {
+fn word_with_cropped_pictures(align: Align) -> Word {
     let mut word = Word::new();
     let story = word.b.header().unwrap();
     let drawing = Drawing::new(floating(500, 10), size(40, 60), cropped([20, 0, 0, 25]));
@@ -39,11 +39,9 @@ fn word_with_cropped_pictures() -> Word {
     for (index, crop) in (0..).zip([[0, 0, 0, 0], [50, -10, 0, 10]]) {
         let picture = Drawing::new(DrawingPlacement::Inline, size(100, 100), cropped(crop));
         let (drawing, _) = word.b.drawing(body, picture).unwrap();
-        let id = word.add(
-            body,
-            ParaFormat::default(),
-            vec![RunKind::Drawing { drawing }],
-        );
+        let mut format = ParaFormat::default();
+        format.align = align;
+        let id = word.add(body, format, vec![RunKind::Drawing { drawing }]);
         let pieces = NonEmpty::one(ParaPiece::new(id, 0..1));
         let path = TreePath::top(index);
         word.b.attach(path, Attach::Paras { pieces }).unwrap();
@@ -59,7 +57,7 @@ fn word_with_cropped_pictures() -> Word {
 fn a_cropped_word_picture_shows_only_its_part() {
     let logo = png(1, 1, 8, 2, &[0, 0, 0, 255], &[]);
     let mut context = media_context(&[("logo.png", &logo)]);
-    let pdf = word_with_cropped_pictures().pdf(&mut context);
+    let pdf = word_with_cropped_pictures(Align::Center).pdf(&mut context);
     let page = &content_streams(&pdf)[0];
     let header = ("q 500 722 40 60 re W n", "q 50 0 0 80 490 702 cm /Im1 Do Q");
     let body = (
@@ -71,11 +69,27 @@ fn a_cropped_word_picture_shows_only_its_part() {
 }
 
 #[test]
+fn a_word_picture_has_the_alignment_of_its_paragraph() {
+    let logo = png(1, 1, 8, 2, &[0, 0, 0, 255], &[]);
+    for (align, clip) in [
+        (Align::Start, "q 72 517 100 100 re W n"),
+        (Align::Center, "q 256 517 100 100 re W n"),
+        (Align::End, "q 440 517 100 100 re W n"),
+    ] {
+        let mut context = media_context(&[("logo.png", &logo)]);
+        let pdf = word_with_cropped_pictures(align).pdf(&mut context);
+        let page = &content_streams(&pdf)[0];
+        let body = clips(page).last().map(|(clip, _)| *clip);
+        assert_eq!(body, Some(clip), "{align:?}");
+    }
+}
+
+#[test]
 fn a_cropped_picture_stands_upright_in_vertical_lines() {
     let logo = png(1, 1, 8, 2, &[0, 0, 0, 255], &[]);
     let mut context = media_context(&[("logo.png", &logo)]);
     let meta = [("writing-mode", meta_text("vertical-rl"))];
-    let pdf = word_with_cropped_pictures().pdf_with(&meta, &mut context);
+    let pdf = word_with_cropped_pictures(Align::Center).pdf_with(&meta, &mut context);
     let page = &content_streams(&pdf)[0];
     let body = (
         "q 337 346 100 100 re W n",

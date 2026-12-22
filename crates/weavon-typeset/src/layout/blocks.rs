@@ -286,9 +286,11 @@ impl<'d> Layout<'d, '_> {
             .para
             .margin_bottom
             .map_or(gap, |margin| margin.resolve(size));
+        self.drawn_para_format = source;
         if let Some((attr, alt, target)) = single_image(inlines)
             && self.figure_image(attr, alt, target, x, w, depth)?
         {
+            self.drawn_para_format = None;
             self.gap(gap);
             return Ok(());
         }
