@@ -238,4 +238,135 @@ mod tests {
             "[ Para\n    [ Cite\n        [ Citation\n            { citationId = \"k\"\n            , citationPrefix = [ Str \"see\" , Space ]\n            , citationSuffix =\n                [ Space , Str \"p.\" , Space , Str \"3\" , Space ]\n            , citationMode = NormalCitation\n            , citationNoteNum = 0\n            , citationHash = 0\n            }\n        ]\n        [ RawInline (Format \"latex\") \"\\\\citep[see ][ p. 3 ]{k}\" ]\n    ]\n]\n",
         );
     }
+
+    #[test]
+    fn an_option_of_a_line_break_a_paragraph_or_an_item_without_an_end_is_text() {
+        assert_ok("latex", "\\\\[o\n", "[ Para [ LineBreak , Str \"[o\" ] ]\n");
+        assert_ok("latex", "\\par[o\n", "[ Para [ Str \"[o\" ] ]\n");
+        assert_ok(
+            "latex",
+            "\\begin{itemize}\\item[o a\\end{itemize}\n",
+            "[ BulletList [ [ Para [ Str \"[o\" , Space , Str \"a\" ] ] ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\begin{enumerate}\\item [o\\item c\\end{enumerate}\n",
+            "[ OrderedList\n    ( 1 , DefaultStyle , DefaultDelim )\n    [ [ Para [ Str \"[o\" ] ] , [ Para [ Str \"c\" ] ] ]\n]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\begin{Shaded}[o\nx\\end{Shaded}\n",
+            "[ Div\n    ( \"\" , [ \"Shaded\" ] , [] )\n    [ Para [ Str \"[o\" , SoftBreak , Str \"x\" ] ]\n]\n",
+        );
+    }
+
+    #[test]
+    fn a_brace_in_paren_math_needs_no_end() {
+        assert_ok(
+            "latex",
+            "\\(a{b\\) c\n",
+            "[ Para [ Math InlineMath \"a{b\" , Space , Str \"c\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\[a{b\\] c\n",
+            "[ Para [ Math DisplayMath \"a{b\" , Space , Str \"c\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\emph{\\(a{b\\)} c\n",
+            "[ Para [ Emph [ Math InlineMath \"a{b\" ] , Space , Str \"c\" ]\n]\n",
+        );
+    }
+
+    #[test]
+    fn dollar_math_ends_outside_each_group() {
+        for input in ["$a{b$$\n", "$a{b$ c$\n"] {
+            assert_err(
+                "latex",
+                input,
+                "Error at (line 2, column 2):\nunexpected end of input\n\n ^\n",
+            );
+        }
+        for input in ["$$a{b$$\n", "$$a{b$$ c\n", "$$a{b\n", "\\emph{$$a{b$$} c\n"] {
+            assert_err(
+                "latex",
+                input,
+                "Error at (line 2, column 2):\nunexpected ()\n\n ^\n",
+            );
+        }
+        for input in [
+            "\\def\\x{}\n$$a{b\n",
+            "\\def\\x{}\n$$a{b$$\n",
+            "\\def\\x{y}\n$$\\x{b$$ c\n",
+            "\\def\\x{$$}\n$$a{b\\x c\n",
+        ] {
+            assert_err(
+                "latex",
+                input,
+                "Error at (line 3, column 2):\nunexpected ()\n\n ^\n",
+            );
+        }
+        assert_ok(
+            "latex",
+            "$$a\\bgroup b$$ c\n",
+            "[ Para [ Math DisplayMath \"a\\\\bgroup b\" , Space , Str \"c\" ]\n]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\def\\x{$$}\n$$a\\x b\n",
+            "[ Para [ Math DisplayMath \"a\" , Str \"b\" ] ]\n",
+        );
+    }
+
+    #[test]
+    fn two_dollars_without_an_end_in_their_group_are_empty_math() {
+        assert_ok(
+            "latex",
+            "\\def\\x{}\n$$a\n",
+            "[ Para [ Math InlineMath \"\" , Str \"a\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "$$a{$$}b\n",
+            "[ Para\n    [ Math InlineMath \"\"\n    , Str \"a\"\n    , Span ( \"\" , [] , [] ) [ Math InlineMath \"\" ]\n    , Str \"b\"\n    ]\n]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\textbf{$$a} b$$c$$\n",
+            "[ Para\n    [ Strong [ Math InlineMath \"\" , Str \"a\" ]\n    , Space\n    , Str \"b\"\n    , Math DisplayMath \"c\"\n    ]\n]\n",
+        );
+        assert_err(
+            "latex",
+            "$$a}b$$ c\n",
+            "Error at (line 1, column 4):\nunexpected Tok (line 1, column 4) Symbol \"}\"\nexpecting end of input\n$$a}b$$ c\n   ^\n",
+        );
+    }
+
+    #[test]
+    fn a_symbol_accent_without_an_argument_is_its_mark() {
+        assert_ok("latex", "\\\"\n", "[ Para [ Str \"\\776\" ] ]\n");
+        assert_ok("latex", "\\'\n", "[ Para [ Str \"'\" ] ]\n");
+        assert_ok("latex", "\\^\n", "[ Para [ Str \"^\" ] ]\n");
+        assert_ok("latex", "\\~\n", "[ Para [ Str \"~\" ] ]\n");
+        assert_ok("latex", "\\`\n", "[ Para [ Str \"`\" ] ]\n");
+        assert_ok("latex", "\\=\n", "[ Para [ Str \"\\772\" ] ]\n");
+        assert_ok("latex", "\\.\n", "[ Para [ Str \"\\775\" ] ]\n");
+        assert_ok("latex", "a\\\"\n", "[ Para [ Str \"a\\776\" ] ]\n");
+        assert_ok(
+            "latex",
+            "{\\\"}\n",
+            "[ Para [ Span ( \"\" , [] , [] ) [ Str \"\\776\" ] ] ]\n",
+        );
+        assert_ok("latex", "\\H\\\"\n", "[ Para [ Str \"\\776\\779\" ] ]\n");
+    }
+
+    #[test]
+    fn a_conditional_ends_at_the_fi_of_its_own_expansion() {
+        assert_ok(
+            "latex",
+            "\\def\\d{\\iffalse z}\\def\\c{\\iffalse x\\fi}a\\d w\\fi \\c b\n",
+            "[ Para [ Str \"ab\" ] ]\n",
+        );
+    }
 }

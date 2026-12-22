@@ -1206,6 +1206,10 @@ mod tests {
         "\\MakeUppercase{\\MakeLowercase{Two words}} ",
         "\\begin{alltt}a b\\end{alltt}",
         "MISSING DELIMITER",
+        "LONG OPTIONS",
+        "OPEN OPTIONS OF A MACRO",
+        "OPEN OPTIONS AND GROUPS OF A MACRO",
+        "{$$a} ",
     ];
 
     fn wrap_unit(unit: &str, n: usize) -> String {
@@ -1223,6 +1227,16 @@ mod tests {
                 .collect(),
             "IF WITHOUT FI" => format!("\\def\\a{{{}}}\\a", "\\iftrue ".repeat(n)),
             "SCOPED FLAGS" => format!("\\newif\\iffoo{}", "{\\footrue}".repeat(n)),
+            "LONG OPTIONS" => {
+                let option = format!("[{}]", "a~".repeat(140));
+                format!("\\cite{}{{k}}", option.repeat(n / 20))
+            }
+            "OPEN OPTIONS OF A MACRO" => {
+                format!("\\def\\m{{{}}}\\m", "\\textfrench[a ".repeat(n))
+            }
+            "OPEN OPTIONS AND GROUPS OF A MACRO" => {
+                format!("\\def\\m{{{}}}\\m", "\\textfrench[{a}[ ".repeat(n))
+            }
             _ => unit.repeat(n),
         }
     }
@@ -1326,6 +1340,14 @@ mod tests {
             "\\eg ",
             "\\begingroup ",
             "\\endgroup ",
+            "[",
+            "]",
+            "\\par",
+            "\\\\",
+            "\\linebreak",
+            "\\cite[{f] g}",
+            "\\def\\o{\\linebreak[h {\\par[i] \\linebreak}[}",
+            "\\o ",
         ];
         let mut state = 12_345u64;
         let mut next = |bound: usize| {
@@ -1334,7 +1356,7 @@ mod tests {
                 .wrapping_add(1_442_695_040_888_963_407);
             usize::try_from(state >> 33).unwrap_or(0) % bound
         };
-        for _ in 0..3_000 {
+        for _ in 0..6_000 {
             let length = 1 + next(12);
             let input: String = (0..length).map(|_| PARTS[next(PARTS.len())]).collect();
             let with_caches = format!("{:?}", convert(&input, "latex"));
@@ -1400,6 +1422,21 @@ mod tests {
             matches!(err, Error::Parse(ref msg) if msg.contains("size limit")),
             "unexpected error: {err:?}"
         );
+    }
+
+    #[test]
+    fn cites_reads_an_option_of_each_length() {
+        for length in [3, 300] {
+            let input = format!("\\cites{{a}}[{}]{{b}}", "x~".repeat(length));
+            let doc = convert(&input, "latex").expect("convert");
+            let [Block::Para(inlines)] = &doc.blocks[..] else {
+                panic!("{:?}", doc.blocks);
+            };
+            let [Inline::Cite(cite)] = &inlines[..] else {
+                panic!("{inlines:?}");
+            };
+            assert_eq!(cite.0.len(), 2);
+        }
     }
 
     #[test]
