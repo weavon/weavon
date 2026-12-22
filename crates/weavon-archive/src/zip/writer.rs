@@ -441,5 +441,7 @@ fn unix_seconds_to_dos_datetime(unix_seconds: i64) -> (u16, u16) {
     (time, date)
 }
 
+#[cfg(kani)]
+mod proofs;
 #[cfg(test)]
 mod tests;
