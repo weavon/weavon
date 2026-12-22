@@ -183,7 +183,8 @@ fn content_form(
 }
 
 /// Makes each reference in `copy` the stand-in of the reference at the same
-/// place in `value`.
+/// place in `value`. One of the two can be a reference to a value that the
+/// other holds.
 fn pair<'a, 's>(
     copier: &mut Copier<'a, 's>,
     source: Source<'a, 's>,
@@ -191,7 +192,16 @@ fn pair<'a, 's>(
     value: Option<&Object>,
     copy: Option<&Object>,
 ) -> Result<()> {
-    let mut stack: Vec<(Object, Object)> = value.cloned().into_iter().zip(copy.cloned()).collect();
+    let first = match (value.cloned(), copy.cloned()) {
+        (Some(Object::Ref(r)), Some(copy @ (Object::Array(_) | Object::Dict(_)))) => {
+            read(source.doc, r)?.zip(Some(copy))
+        }
+        (Some(value @ (Object::Array(_) | Object::Dict(_))), Some(Object::Ref(r))) => {
+            Some(value).zip(read(main.doc, r)?)
+        }
+        (value, copy) => value.zip(copy),
+    };
+    let mut stack = Vec::from_iter(first);
     while let Some(next) = stack.pop() {
         copier.check()?;
         let next = match next {
