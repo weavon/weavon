@@ -1,5 +1,3 @@
-//! Cross-platform system font index and on-disk cache.
-//!
 //! Discovers installed system fonts outside `--sandbox` and without
 //! `WEAVON_NO_SYSTEM_FONTS` on macOS, Linux (fontconfig XML `<dir>` and
 //! `<include>` declarations parsed in pure Rust plus the standard font folders),

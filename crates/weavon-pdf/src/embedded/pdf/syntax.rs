@@ -1,6 +1,5 @@
 use super::*;
 
-/// A number in a content stream or a dictionary, in the form of [`push_num`].
 pub(in super::super) struct Num(pub(in super::super) f64);
 
 impl fmt::Display for Num {

@@ -7,7 +7,6 @@ impl Fonts {
         Self::with_extras(Vec::new())
     }
 
-    /// Makes the font set without a document text.
     #[cfg(test)]
     pub(crate) fn load(
         context: &mut Context,

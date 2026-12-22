@@ -208,8 +208,7 @@ impl Tagger {
         }
     }
 
-    /// Records the inline direction of an element that has no attributes.
-    pub(crate) fn set_direction(&mut self, id: usize, direction: Direction) {
+    pub(crate) fn set_default_direction(&mut self, id: usize, direction: Direction) {
         if let Some(elem) = self.elems.get_mut(id) {
             elem.attributes
                 .get_or_insert(Attributes::Direction(direction));
@@ -382,8 +381,8 @@ mod tests {
     fn a_direction_does_not_replace_other_attributes() {
         let mut tagger = Tagger::default();
         let cell = tagger.begin("TD");
-        tagger.set_direction(cell, Direction::Rtl);
-        tagger.set_direction(cell, Direction::Ltr);
+        tagger.set_default_direction(cell, Direction::Rtl);
+        tagger.set_default_direction(cell, Direction::Ltr);
         let span = Attributes::Cell {
             scope: None,
             columns: 2,
@@ -394,7 +393,7 @@ mod tests {
             Some(Attributes::Direction(Direction::Rtl))
         );
         tagger.set_attributes(cell, span);
-        tagger.set_direction(cell, Direction::Rtl);
+        tagger.set_default_direction(cell, Direction::Rtl);
         assert_eq!(tagger.elems[cell].attributes, Some(span));
     }
 }

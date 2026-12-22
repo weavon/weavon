@@ -1,5 +1,3 @@
-//! Discovery of installed system fonts.
-//!
 //! The engine uses a system font only in native mode, only outside
 //! `--sandbox`, and only for the CJK language of the document whose font
 //! pack is absent. Every read goes through [`Context::host`], so the engine

@@ -1,5 +1,3 @@
-//! The tables that few documents need, in one compressed block.
-
 use std::ops::Range;
 use std::sync::OnceLock;
 

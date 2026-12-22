@@ -1,5 +1,3 @@
-//! The content streams of the SVG images.
-
 use weavon_core::{Context, Diagnostic};
 use weavon_font::paragraph_direction;
 use weavon_vector::{
@@ -15,13 +13,9 @@ use weavon_typeset::display::DisplayList;
 use weavon_typeset::font::{Font, Fonts, Rgb};
 use weavon_typeset::layout::{draw_text_with_checkboxes, measure_text_with_checkboxes_dir};
 
-/// What the PDF shows for an SVG image that is too large, in a unit square.
 const PLACEHOLDER: &str =
     "q 0.5 G 0.01 w 0.01 0.01 0.98 0.98 re S 0.01 0.01 m 0.99 0.99 l 0.01 0.99 m 0.99 0.01 l S Q\n";
 
-/// Writes the content stream of each SVG image. The text uses `fonts`, so
-/// this runs before the PDF writer makes the font subsets. The streams use
-/// at most `budget` bytes.
 pub(super) fn write_content_streams(
     images: &mut [Image],
     fonts: &mut Fonts,
@@ -41,14 +35,14 @@ pub(super) fn write_content_streams(
         let mut ops = String::new();
         let mut text = SvgText {
             fonts,
-            pattern: false,
+            has_pattern: false,
         };
         let emitted = parse_svg(data, limits).ok().and_then(|(scene, _)| {
             emit_pdf_with_resources(&scene, &mut ops, Some(&mut text), budget)
                 .ok()
                 .map(|resources| (scene.width, scene.height, resources))
         });
-        if emitted.is_some() && text.pattern {
+        if emitted.is_some() && text.has_pattern {
             context.emit_diagnostic(pattern_text_warning(source));
         }
         let (width, height, resources) = match emitted {
@@ -89,8 +83,7 @@ pub(super) fn write_content_streams(
 /// Writes the text of an SVG image with the embedded fonts.
 struct SvgText<'a> {
     fonts: &'a mut Fonts,
-    /// `true` after a text with a pattern as its paint.
-    pattern: bool,
+    has_pattern: bool,
 }
 
 fn pattern_text_warning(source: &str) -> Diagnostic {
@@ -134,7 +127,7 @@ impl SvgText<'_> {
                     .filter(|s| s.width > 0.0 && s.opacity > 0.0)
                     .map(|s| &s.paint)
             })?;
-        self.pattern |= matches!(paint, Paint::Pattern(_));
+        self.has_pattern |= matches!(paint, Paint::Pattern(_));
         let color = paint.representative_color();
         if color.a == 0 {
             return None;

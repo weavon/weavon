@@ -46,7 +46,6 @@ pub trait Graphics {
     ) -> std::result::Result<Graphic, String>;
 }
 
-/// Graphics for a test document that has none.
 #[cfg(test)]
 pub(crate) struct NoGraphics;
 

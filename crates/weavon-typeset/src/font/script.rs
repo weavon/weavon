@@ -288,12 +288,6 @@ impl CjkLang {
     }
 }
 
-/// Returns the CJK language of `doc`: the language tag when it names one,
-/// else the script of the text.
-///
-/// Hiragana decides first, then Hangul, then Han. Katakana alone does not
-/// select Japanese, because a Chinese document often quotes Japanese names
-/// in katakana.
 /// `true` for a character of a run of Chinese or Japanese text: a Han
 /// ideograph, a kana letter or a CJK punctuation mark. Hangul is not in the
 /// set, as a Korean face, and not the Chinese or Japanese face of the run,
@@ -308,8 +302,12 @@ pub fn is_cjk_lang_tag(tag: &str) -> bool {
     CjkLang::from_tag(tag).is_some()
 }
 
-/// Returns the CJK language that `tag` names, or else the CJK language that the
-/// text of `doc` shows.
+/// Returns the CJK language of `doc`: the language tag when it names one,
+/// else the script of the text.
+///
+/// Hiragana decides first, then Hangul, then Han. Katakana alone does not
+/// select Japanese, because a Chinese document often quotes Japanese names
+/// in katakana.
 pub fn document_cjk_lang(doc: &Pandoc, tag: &str) -> Option<CjkLang> {
     if let Some(lang) = CjkLang::from_tag(tag) {
         return Some(lang);

@@ -95,13 +95,13 @@ pub struct Font {
 }
 
 impl Font {
-    /// The main family.
+    /// The regular face of the main family.
     pub const REGULAR: Font = Font::of(Style::Regular);
     /// The bold face of the main family.
     pub const BOLD: Font = Font::of(Style::Bold);
     pub(crate) const OBLIQUE: Font = Font::of(Style::Oblique);
     pub(crate) const BOLD_OBLIQUE: Font = Font::of(Style::BoldOblique);
-    /// The monospaced family.
+    /// The regular face of the monospaced family.
     pub const MONO: Font = Font::of(Style::Mono);
     #[cfg(test)]
     pub(crate) const MONO_BOLD: Font = Font::of(Style::MonoBold);

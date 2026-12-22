@@ -1,5 +1,3 @@
-//! The objects of the structure tree (PDF/UA).
-
 use super::*;
 use weavon_typeset::tags::{Attributes, DOCUMENT, HeaderScope, Kid, StructTree};
 
@@ -19,10 +17,6 @@ pub(super) struct TreeObjects {
     pub(super) objects: Vec<(u32, String)>,
 }
 
-/// Returns the PDF objects of the tree. `alloc` gives new object numbers,
-/// `page_ids` has the object number of each page, and `annots` has an entry
-/// for each annotation of the layout. Elements without content do not go into
-/// the file.
 pub(super) fn tree_objects(
     tree: &StructTree,
     alloc: &mut dyn FnMut() -> u32,
@@ -172,7 +166,6 @@ pub(super) fn tree_objects(
     TreeObjects { root, objects }
 }
 
-/// Appends the entries of an attribute dictionary.
 fn push_attributes(out: &mut String, attributes: &Attributes) {
     match attributes {
         Attributes::Direction(direction) => {
@@ -223,8 +216,6 @@ mod tests {
         }
     }
 
-    /// Returns the object bodies of a document with `elems` as its children
-    /// and one page.
     fn bodies(elems: Vec<Elem>) -> Vec<(u32, String)> {
         let document = elem("Document", (1..=elems.len()).map(Kid::Elem).collect());
         let mut parents = Vec::new();

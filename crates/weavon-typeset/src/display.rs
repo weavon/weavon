@@ -334,7 +334,6 @@ pub struct Canvas {
     pub write: fn(&mut String, &DrawOp, WritingMode),
 }
 
-/// A canvas that writes the debug form of each operation.
 #[cfg(test)]
 pub(crate) const TEST_CANVAS: Canvas = Canvas {
     mode: WritingMode::HorizontalTb,

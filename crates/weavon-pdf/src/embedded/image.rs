@@ -320,11 +320,8 @@ pub(super) struct ImageStore {
     images: Vec<Image>,
     by_digest: HashMap<String, usize>,
     by_url: Vec<(String, Option<usize>)>,
-    /// The graphic or the failure reason of each LaTeX fragment, by the digest
-    /// of its source.
     by_fragment: Vec<(String, std::result::Result<Graphic, String>)>,
-    /// The LaTeX header includes for the fragments.
-    preamble: String,
+    fragment_preamble: String,
     /// The stored bytes of the images in `images`.
     stored: u64,
     /// The decoded bytes of all images that passed the budget check before
@@ -345,15 +342,14 @@ pub(super) struct ImageStore {
 
 impl ImageStore {
     /// Returns an empty store. With `pdfa`, a CMYK image gives
-    /// `W_PDF_PDFA_CMYK_IMAGE` and the PDF shows its alt text. `preamble` has
-    /// the LaTeX header includes for the fragments.
-    pub(super) fn new(pdfa: bool, limit: ImageLimit, preamble: String) -> Self {
+    /// `W_PDF_PDFA_CMYK_IMAGE` and the PDF shows its alt text.
+    pub(super) fn new(pdfa: bool, limit: ImageLimit, fragment_preamble: String) -> Self {
         ImageStore {
             images: Vec::new(),
             by_digest: HashMap::new(),
             by_url: Vec::new(),
             by_fragment: Vec::new(),
-            preamble,
+            fragment_preamble,
             stored: 0,
             work: 0,
             limit,
@@ -569,13 +565,12 @@ impl ImageStore {
         Ok(index)
     }
 
-    /// Compiles raw LaTeX and adds its first page as a form XObject image.
     fn add_fragment(
         &mut self,
         context: &mut Context,
         source: &str,
     ) -> std::result::Result<Graphic, String> {
-        let page = compile_page(context, &self.preamble, source)?;
+        let page = compile_page(context, &self.fragment_preamble, source)?;
         let [x1, y1, x2, y2] = page.bbox;
         let natural = (x2 - x1, y2 - y1);
         if self.images.len() >= MAX_IMAGES {

@@ -1,5 +1,3 @@
-//! TeX math for the layout.
-//!
 //! `weavon_math::layout_tex` lays out each formula with the glyph metrics of
 //! the embedded fonts. A formula that does not lay out falls back to a plain
 //! text form: symbol commands become characters, `\frac{a}{b}` becomes `a/b`,

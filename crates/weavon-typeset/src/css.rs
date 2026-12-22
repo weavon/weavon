@@ -458,9 +458,7 @@ impl Targets {
 ///
 /// The work is linear in the size of the style sheet: each declaration
 /// block is parsed once, and only when a selector of the rule is one that
-/// the engine uses. `MAX_CSS_BYTES`, `MAX_RULES`, `MAX_SELECTORS`,
-/// `MAX_DECLARATIONS`, `MAX_BOX_RULES` and `MAX_LINK_PSEUDO_RULES`
-/// bound the input.
+/// the engine uses. Fixed limits bound the input.
 pub fn parse_sheet(css: &str) -> Sheet {
     let mut sheet = Sheet::default();
     let mut cut = css.len().min(MAX_CSS_BYTES);

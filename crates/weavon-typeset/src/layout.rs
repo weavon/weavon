@@ -2,9 +2,9 @@
 //!
 //! The layout walks the AST one time. It wraps text at the line break
 //! opportunities of UAX #14 with the shaped widths of the embedded fonts,
-//! orders each line with the bidirectional algorithm, and makes a
-//! list of typed drawing operations for each page. Each run style is interned once in a
-//! style table, and the text pieces hold a compact `StyleId`. Each
+//! orders each line with the bidirectional algorithm, and makes a list of
+//! typed drawing operations for each page. Each run style is interned once in
+//! a style table, and the text pieces hold a compact `StyleId`. Each
 //! page has a background layer and a foreground layer: fills such as code
 //! boxes and callouts go to the background, and text goes to the
 //! foreground, so text is always on top.

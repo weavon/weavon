@@ -47,7 +47,7 @@ mod syntax;
 mod xobjects;
 
 pub(super) use content::PAGE_CANVAS;
-use content::{push_font_name, subset_content};
+use content::{push_font_name, push_image_name, subset_content};
 #[cfg(test)]
 use fonts::cid_system_info;
 use fonts::{GlyphMaps, WrittenFonts, write_fonts};
@@ -253,8 +253,6 @@ impl PdfFile {
 
 /// Writes the pages, the links, the outline, the images, the structure
 /// tree and the metadata as a PDF file.
-///
-/// The XObject names `/Im1`, `/Im2`, ... follow the order of `images`.
 #[expect(
     clippy::too_many_arguments,
     reason = "the pages and the images come from different stages"
@@ -308,7 +306,9 @@ pub(super) fn assemble(
     } else {
         resource_dict.push_str(" /XObject <<");
         for (index, (id, _)) in image_ids.iter().enumerate() {
-            let _ = write!(resource_dict, " /Im{} {id} 0 R", index + 1);
+            resource_dict.push(' ');
+            push_image_name(&mut resource_dict, index);
+            let _ = write!(resource_dict, " {id} 0 R");
         }
         resource_dict.push_str(" >> /ProcSet [/PDF /Text /ImageB /ImageC] >>");
     }

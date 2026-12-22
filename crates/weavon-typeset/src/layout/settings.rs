@@ -98,7 +98,7 @@ pub struct Settings {
     pub color: Rgb,
     /// The deepest heading level that starts a new page, or 0.
     pub heading_break: usize,
-    /// Compile raw LaTeX that the layout cannot typeset with
+    /// `true` when raw LaTeX that the layout cannot typeset goes to
     /// [`Graphics::fragment`].
     pub compile_fragments: bool,
     /// The `\newcommand` macros for math.

@@ -2,13 +2,11 @@
 
 use weavon_data::push_u64;
 
-/// The largest absolute value that [`push_num`] writes. It is far above any
-/// page coordinate and far below the integer limit of PDF readers.
+/// A PDF reader can limit an integer to 2147483647 (ISO 32000-1, Annex C).
 const MAX_NUMBER: f64 = 1e9;
 
 /// Appends a number with at most two decimals and no trailing zeros. A value
-/// that is not finite gives `0`, and a very large value gives 1000000000, so
-/// the output is always a valid decimal number.
+/// that is not finite gives `0`. The largest absolute value is 1000000000.
 #[inline(never)]
 pub fn push_num(out: &mut String, value: f64) {
     if !value.is_finite() {

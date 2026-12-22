@@ -68,12 +68,17 @@ fn write_op(out: &mut String, op: &DrawOp, mode: WritingMode) {
         DrawOp::Image { index, rect } => {
             let [x, y, w, h] = paper_rect(mode, rect);
             out.push_str("q ");
-            push_op(out, &[w, 0.0, 0.0, h, x, y], "cm /Im");
-            push_u64(out, *index as u64 + 1);
+            push_op(out, &[w, 0.0, 0.0, h, x, y], "cm ");
+            push_image_name(out, *index);
             out.push_str(" Do Q\n");
         }
         DrawOp::Text(text) => write_text(out, text, mode),
     }
+}
+
+pub(super) fn push_image_name(out: &mut String, index: usize) {
+    out.push_str("/Im");
+    push_u64(out, index as u64 + 1);
 }
 
 /// Returns the position on the paper, from its left and bottom edges.

@@ -107,7 +107,6 @@ fn renders_cdot_less_greater_and_common_operators_without_missing_glyphs() {
         "expected no missing glyph diagnostics, got: {:?}",
         context.diagnostics()
     );
-    // `\cdot` keeps U+22C5 as its actual text while drawing U+00B7 (`·`).
     assert!(actual_texts(&out).contains(&"\u{22C5}"), "{out:?}");
     let list = weavon_math::layout_tex(r"a \cdot b", false, 64, &FaceMetrics(&fonts)).unwrap();
     let mut artifact_out = DisplayList::new(TEST_CANVAS);

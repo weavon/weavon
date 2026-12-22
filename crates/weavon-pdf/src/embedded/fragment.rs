@@ -1,5 +1,3 @@
-//! Raw LaTeX that an external engine compiles as a standalone fragment.
-
 use std::io::ErrorKind;
 
 use weavon_core::shared::{text_from, text_owned, text_words};
@@ -7,11 +5,8 @@ use weavon_core::{Context, ProcessRequest, Text};
 
 use super::page_import::{ImportedPage, import_first_page};
 
-/// The most objects that the page of a fragment can use.
 const MAX_FRAGMENT_OBJECTS: usize = 20_000;
 
-/// Compiles raw LaTeX and returns the first page, or the reason of the
-/// failure.
 pub(super) fn compile_page(
     context: &mut Context,
     preamble: &str,

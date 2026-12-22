@@ -114,7 +114,8 @@ impl<'d> Layout<'d, '_> {
             && (line.base_dir == Direction::Rtl
                 || line.segs.iter().any(|seg| seg.text.chars().any(is_rtl)))
         {
-            self.tags.set_direction(self.tags.top(), line.base_dir);
+            self.tags
+                .set_default_direction(self.tags.top(), line.base_dir);
         }
         let pill_z = self.frame_z + self.frames.len() + 1;
         let mut ld = LineDraw {
