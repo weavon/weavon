@@ -629,3 +629,33 @@ impl Cold<'_> {
         self.cold_state_mut().macros.expand_block(text)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use weavon_core::CancelToken;
+
+    #[test]
+    fn no_long_command_starts_after_a_stop() {
+        let tail = "a".repeat(20_000);
+        for text in [
+            format!("{}{tail}", r"\section{".repeat(16)),
+            format!("{}{}", r"\section{".repeat(16), "<a ".repeat(7_000)),
+        ] {
+            let mut parser = crate::block::new_parser(&ReaderOptions::default(), "", 128);
+            let token = CancelToken::new();
+            parser.cancel = Some(token.clone());
+            let clock = parser.clock();
+            assert!(clock.can_read());
+            token.cancel();
+            crate::STEPS.with(|steps| steps.set(0));
+            let mut blocks = TexBlocks::new(&text);
+            for (i, _) in text.match_indices('\\') {
+                assert!(!blocks.starts_at(i, &clock));
+            }
+            let steps = crate::STEPS.with(std::cell::Cell::get);
+            // Each command reads a short window before the long scan.
+            assert!(steps < text.len() as u64, "{steps} steps");
+        }
+    }
+}
