@@ -615,6 +615,38 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_date_field_is_an_empty_date() {
+        for format in [BibFormat::BibTeX, BibFormat::BibLaTeX] {
+            for (fields, name, expected) in [
+                ("date={}", "issued", Some("")),
+                ("date={   }", "issued", Some("")),
+                ("date={}, year={2024}", "issued", Some("")),
+                ("date={}, year={2024}, month=may", "issued", Some("")),
+                ("date={}, year={forthcoming}", "issued", Some("")),
+                ("date={}, year={forthcoming}", "status", None),
+                ("date={x}", "issued", None),
+                ("date={x}, year={2024}", "issued", Some("2024")),
+                ("origdate={}", "original-date", Some("")),
+                ("origdate={}, origyear={1999}", "original-date", Some("")),
+                (
+                    "origdate={x}, origyear={1999}",
+                    "original-date",
+                    Some("1999"),
+                ),
+                ("origyear={}", "original-date", Some("")),
+                ("origyear={x}", "original-date", Some("x")),
+                ("urldate={}", "accessed", Some("")),
+                ("urldate={x}", "accessed", None),
+                ("eventdate={ }", "event-date", Some("")),
+            ] {
+                let items = bib(&format!("@book{{k, {fields}}}"), format).unwrap();
+                let expected = expected.map(|date| MetaValue::MetaString(date.into()));
+                assert_eq!(map(&items[0]).get(name), expected.as_ref(), "{fields}");
+            }
+        }
+    }
+
+    #[test]
     fn ids_are_aliases_that_only_bibtex_inherits() {
         let source = "@book{p,ids={ old,older },title={P}} @inbook{c,crossref={p}}
             @book{e,ids={},title={E}}";

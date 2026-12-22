@@ -24,6 +24,9 @@ BIB = ("@book{lamp, ids={light,torch bulb}, title={Lamp}, date={1996/2004}}\n"
 YEARS = ["1996_2004", "1996-05_2004", "1996_", "in press", "c. 1996", "a_b", "2001", "2003", "", "   ", " x "]
 YEARS_BIB = "\n".join(f"@book{{y{n}, title={{T{n}}}, year={{{year}}}}}" for n, year in enumerate(YEARS))
 YEARS_RIS = "".join(f"TY  - BOOK\nID  - y{n}\nTI  - T{n}\nPY  - {year}\nER  - \n" for n, year in enumerate(YEARS))
+DATES = ["date={}", "date={   }", "date={}, year={2001}", "date={}, year={forthcoming}", "date={x}, year={2001}",
+         "origdate={}", "origdate={}, origyear={1999}", "origdate={x}", "origyear={}", "origyear={x}", "urldate={}", "eventdate={}"]
+DATES_BIB = "\n".join(f"@book{{d{n}, title={{T{n}}}, {fields}}}" for n, fields in enumerate(DATES))
 TITLE = '<text variable="title"/>'
 DATE = '<date variable="issued"><date-part name="month"/><date-part name="year" prefix="/"/></date>'
 LISTED = f"<bibliography><layout>{TITLE}</layout></bibliography>"
@@ -51,6 +54,12 @@ def cases():
     md = "[@y0; @y1; @y2; @y3; @y4; @y5; @y6; @y7; @y8; @y9; @y10; @y11] @y0 [p. 33; @y3]"
     for kind in ["bib", "bibtex", "ris"]:
         yield f"date-year-{kind}", cite(TITLE + DATE, f"<bibliography><layout>{TITLE}{DATE}</layout></bibliography>"), md, [f"years.{kind}"], {}
+    each = "".join(
+        f'<choose><if variable="{name}"><date variable="{name}" prefix=" {name}:"><date-part name="year"/></date>'
+        f'<text value="+"/></if></choose>' for name in ["issued", "original-date", "accessed", "event-date"])
+    for kind in ["bib", "bibtex"]:
+        md = "[" + "; ".join(f"@d{n}" for n in range(len(DATES))) + "]"
+        yield f"date-empty-{kind}", cite(TITLE + each), md, [f"dates.{kind}"], {}
     subset = '<!DOCTYPE style [<!ENTITY e "p<![CDATA[x]]><b>q</b><!-- c -->r">]>'
     yield "xml-entity-cdata", subset + cite('<text value="[&e;]"/>'), "[@new]", [], {}
     yield "xml-attribute-line-feed", cite('<text value="a&#10;b" prefix="( "/>'), "[@new]", [], {}
@@ -71,4 +80,5 @@ def cases():
 if __name__ == "__main__":
     write("edge-engine.txt", cases, REFS, {
         "lamp.bib": ("biblatex", BIB), "years.bib": ("biblatex", YEARS_BIB), "years.bibtex": ("bibtex", YEARS_BIB),
-        "years.ris": ("ris", YEARS_RIS)})
+        "years.ris": ("ris", YEARS_RIS),
+        "dates.bib": ("biblatex", DATES_BIB), "dates.bibtex": ("bibtex", DATES_BIB)})
