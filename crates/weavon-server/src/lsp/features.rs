@@ -7,6 +7,7 @@ use weavon::CancelToken;
 use weavon::ast::source::NodeKind;
 
 use super::document::{Doc, Lines};
+use super::references::section_end;
 use super::scan::Kind;
 use super::{Lsp, json_str};
 
@@ -47,11 +48,7 @@ pub(super) fn folding(doc: &Doc, lines: &Lines<'_>) -> Vec<String> {
     let mut ranges: Vec<Range<usize>> = front_matter(text).into_iter().collect();
     let heads = &doc.parsed.outline;
     for (index, head) in heads.iter().enumerate() {
-        let next = heads
-            .at(index + 1..)
-            .iter()
-            .find(|next| next.level <= head.level);
-        ranges.push(head.start..next.map_or(text.len(), |next| next.start));
+        ranges.push(head.start..section_end(heads, index, text.len()));
     }
     for (kind, range) in &doc.parsed.nodes {
         if matches!(

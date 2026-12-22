@@ -14,7 +14,7 @@ use weavon::pipeline::{ReadDocument, read_bytes};
 use weavon::{Context, Diagnostic, FormatId, Result};
 use weavon_core::shared::{stringify, stringify_meta};
 
-use super::references::{Heading, outline};
+use super::references::{Heading, MAX_LEVEL, outline};
 use super::scan::{Mark, marks};
 use super::{json_str, num_at};
 
@@ -339,7 +339,7 @@ impl Parsed {
                 NodeRef::Block(weavon::ast::Block::Header(b)) => {
                     let (level, attr, inlines) = &**b;
                     parsed.outline.push(Heading {
-                        level: usize::try_from(*level).unwrap_or(1).clamp(1, 6),
+                        level: usize::try_from(*level).unwrap_or(1).clamp(1, MAX_LEVEL),
                         id: attr.id.to_string(),
                         title: stringify(inlines).trim().to_owned(),
                         start,

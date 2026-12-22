@@ -8,7 +8,7 @@ use crate::rpc::{self, Call, METHOD_NOT_FOUND, quote as json_str};
 use super::document::{Lines, key_char, line_start, token, uri_path};
 use super::features::{TOKEN_TYPES, folding, semantic_tokens};
 use super::format::format;
-use super::references::Heading;
+use super::references::{Heading, section_end};
 use super::scan::Kind;
 use super::workspace::Root;
 use super::{CROSSREF_PREFIXES, Fail, Lsp, diagnostic, num_at, str_at, value_at, x_options};
@@ -256,31 +256,35 @@ pub(super) fn include(text: &str, at: usize) -> Option<&str> {
 }
 
 /// Returns the heading outline as nested document symbols.
-fn symbols(heads: &[Heading], lines: &Lines<'_>, end: usize) -> String {
-    let mut items = Vec::new();
-    let mut i = 0;
-    while let Some(head) = heads.get(i) {
-        let next = heads[i + 1..]
-            .iter()
-            .position(|h| h.level <= head.level)
-            .map_or(heads.len(), |n| i + 1 + n);
-        let stop = heads.get(next).map_or(end, |h| h.start);
+fn symbols(heads: &[Heading], lines: &Lines<'_>, text_end: usize) -> String {
+    let mut out = String::from("[");
+    // The levels of the symbols whose `children` list has no end yet.
+    let mut open: Vec<usize> = Vec::new();
+    for (index, head) in heads.iter().enumerate() {
+        while open.pop_if(|level| *level >= head.level).is_some() {
+            out.push_str("]}");
+        }
+        if out.ends_with('}') {
+            out.push(',');
+        }
         let name = if head.title.is_empty() {
             "(empty)"
         } else {
             &head.title
         };
-        items.push(format!(
-            r#"{{"name":{},"kind":15,"detail":"{}","range":{},"selectionRange":{},"children":{}}}"#,
+        let end = section_end(heads, index, text_end);
+        out.push_str(&format!(
+            r#"{{"name":{},"kind":15,"detail":"{}","range":{},"selectionRange":{},"children":["#,
             json_str(name),
             "#".repeat(head.level),
-            lines.range(head.start, stop.max(head.end)),
+            lines.range(head.start, end.max(head.end)),
             lines.range(head.start, head.end),
-            symbols(&heads[i + 1..next], lines, stop)
         ));
-        i = next;
+        open.push(head.level);
     }
-    weavon_data::concat3("[", &(items.join(",")), "]")
+    out.push_str(&"]}".repeat(open.len()));
+    out.push(']');
+    out
 }
 
 #[cfg(test)]

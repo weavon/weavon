@@ -1,6 +1,9 @@
 use weavon::FormatId;
 use weavon_ast::slicing::SliceExt as _;
 
+/// The deepest heading level. A heading below it has this level.
+pub(super) const MAX_LEVEL: usize = 6;
+
 /// A heading of a source text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Heading {
@@ -11,6 +14,15 @@ pub(crate) struct Heading {
     /// The byte range of the heading line (both lines of a setext heading).
     pub(crate) start: usize,
     pub(crate) end: usize,
+}
+
+/// Returns the byte offset of the end of a section: the start of the next
+/// heading that is not below its heading, or else the end of the text.
+pub(super) fn section_end(heads: &[Heading], index: usize, text_end: usize) -> usize {
+    let level = heads.at(index).level;
+    let mut after = heads.at(index + 1..).iter();
+    let next = after.find(|next| next.level <= level);
+    next.map_or(text_end, |next| next.start)
 }
 
 /// Returns the ATX and setext headings of Markdown text, outside YAML
@@ -79,8 +91,10 @@ pub(super) fn outline(text: &str, format: Option<FormatId>) -> Vec<Heading> {
             let mut rank = underlines.iter().position(|byte| *byte == first);
             if marker == 0 && run >= title.chars().count() && title.contains(char::is_alphanumeric)
             {
-                rank = rank.or(Some(underlines.len()));
-                underlines.push(first);
+                rank = rank.or_else(|| {
+                    underlines.push(first);
+                    Some(underlines.len() - 1)
+                });
             }
             found = rank
                 .filter(|_| !title.is_empty())
@@ -89,7 +103,7 @@ pub(super) fn outline(text: &str, format: Option<FormatId>) -> Vec<Heading> {
         previous = (start, trimmed);
         if let Some((level, start, title)) = found {
             out.push(Heading {
-                level,
+                level: level.min(MAX_LEVEL),
                 id: String::new(),
                 title: title.trim().to_owned(),
                 start,
