@@ -57,16 +57,19 @@ pub(super) fn pdfx(
     };
     for &profile in profiles {
         let found = check_pdfx_source(&source, limits(), profile).map_err(failed)?;
-        let mut rules = found.findings.iter().map(|finding| finding.rule);
-        let is_of_file = !rules.any(|rule| rule == PdfXRuleId::Identification);
-        if is_of_file || matches!(wanted, Profile::Named(_)) {
-            report = Some(found);
+        let has = |rule| found.findings.iter().any(|finding| finding.rule == rule);
+        // The check does not read the metadata of an encrypted file.
+        let is_encrypted = has(PdfXRuleId::Encryption);
+        let is_of_file = !is_encrypted && !has(PdfXRuleId::Identification);
+        let is_named = is_of_file || matches!(wanted, Profile::Named(_));
+        if is_named || is_encrypted {
+            report = Some((is_named.then(|| profile.name()), found));
         }
         if is_of_file {
             break;
         }
     }
-    let Some(report) = report else {
+    let Some((profile, report)) = report else {
         diagnostics.push(Diagnostic::new(
             "W_PDFX_IDENTIFICATION",
             Severity::Error,
@@ -78,7 +81,7 @@ pub(super) fn pdfx(
             text: String::new(),
         });
     };
-    let name = report.profile.name();
+    let name = profile.unwrap_or("PDF/X");
     diagnostics.extend(
         report
             .findings
@@ -87,7 +90,7 @@ pub(super) fn pdfx(
     );
     let mut json = JsonWriter::new();
     json.object(|out| {
-        out.field_str("profile", name)
+        out.field_opt_str("profile", profile)
             .field_bool("conforming", report.is_conforming());
         findings(out, &report.findings);
     });
