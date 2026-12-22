@@ -45,6 +45,18 @@ async function failure(run) {
   throw new assert.AssertionError({ message: "expected a WeavonError" });
 }
 
+async function settled(promise) {
+  let timer;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error("the call did not end")), 10_000);
+  });
+  try {
+    return await Promise.race([promise, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function largeMarkdown(bytes) {
   const part = "## Part\n\nSome *text* with `code`, [a link](#p) and **more** text.\n\n- one\n- two\n\n";
   return part.repeat(Math.ceil(bytes / part.length));
@@ -111,6 +123,29 @@ export function coreChecks(core, { ResultCode, lua }) {
     assert.equal(later, "<p>From <em>part</em>.</p>\n");
     const error = await failure(() => core.convert({ ...options, readFile: async () => "a" }));
     assert.match(error.message, /ends in Async/);
+  });
+
+  check("a file path with a NUL character is an error", async () => {
+    const reference = { "\0reference": Buffer.from("x") };
+    for (const options of [{ files: reference }, { media: reference }, { files: reference, referenceDoc: "x" }]) {
+      const error = await failure(() => core.convert({ input: "a", from: "markdown", to: "html", ...options }));
+      assert.equal(error.code, ResultCode.INVALID_ARG);
+      assert.match(error.message, /path/);
+    }
+  });
+
+  check("a callback can throw each type of value", async () => {
+    const options = { input: "!include part.md", from: "markdown", to: "html", enableInclude: true };
+    for (const thrown of [Object.create(null), Object.assign(new Error("x"), { message: 5 }), Symbol("s"), undefined]) {
+      const readFile = () => {
+        throw thrown;
+      };
+      for (const run of [() => core.convert({ ...options, readFile }), () => core.convertAsync({ ...options, readFile })]) {
+        const error = await failure(() => settled(run()));
+        assert.equal(error.code, ResultCode.CONVERT);
+        assert.match(error.message, /part\.md/);
+      }
+    }
   });
 
   check("function filters change the document in order", async () => {
@@ -249,7 +284,42 @@ export function coreChecks(core, { ResultCode, lua }) {
     });
   }
 
+  if (has("all-formats")) {
+    check("fetch does not give the files to an include of the document", () => {
+      const asked = [];
+      const readFile = (path) => void asked.push(path);
+      const options = { input: '#+INCLUDE: "note.txt"\n', from: "org", to: "html", files: { "note.txt": "harbour" }, readFile };
+      const expected = core.convert(options);
+      assert.doesNotMatch(expected, /harbour/);
+      assert.equal(core.convert({ ...options, fetch: () => null }), expected);
+      assert.deepEqual(asked, []);
+    });
+  }
+
+  if (has("pdf")) {
+    check("fetch gives a remote image to a PDF", async () => {
+      const options = { input: "![a](https://example.org/a.png)", from: "markdown", to: "pdf" };
+      const image = (bytes) => Buffer.from(bytes).includes("/Subtype /Image");
+      assert.equal(image(core.convertBytes(options)), false);
+      const fetch = () => ({ body: PNG, contentType: "image/png" });
+      assert.equal(image(core.convertBytes({ ...options, fetch })), true);
+      const { output, diagnostics } = core.convertWithLog({ ...options, fetch: () => null });
+      assert.equal(image(output), false);
+      assert.match(diagnostics[0].message, /the callback gave no data/);
+    });
+  }
+
   if (has("office")) {
+    check("a fetch result of a wrong type gives no image", async () => {
+      const options = { input: "![a](https://example.org/a.png)", from: "markdown", to: "docx" };
+      const expected = core.convertBytes(options);
+      for (const value of [{ body: PNG, contentType: 12345 }, { body: 5 }, { contentType: "image/png" }, 5]) {
+        const fetch = () => value;
+        assert.deepEqual(core.convertBytes({ ...options, fetch }), expected);
+        assert.deepEqual(await settled(core.convertBytesAsync({ ...options, fetch })), expected);
+      }
+    });
+
     check("fetch gives a remote image, and no callback gives no access", async () => {
       const options = { input: "![a](https://example.org/a.png)", from: "markdown", to: "docx" };
       const media = (bytes) => Buffer.from(bytes).includes("word/media/");

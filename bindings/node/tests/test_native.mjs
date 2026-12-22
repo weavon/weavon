@@ -8,6 +8,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 
 import {
@@ -26,7 +27,7 @@ import {
   space,
   code,
 } from "../index.mjs";
-import { getDefaultCore } from "../src/backend.mjs";
+import { addon, getDefaultCore } from "../src/backend.mjs";
 import { coreChecks } from "../../../crates/weavon-wasm/tests/core_checks.mjs";
 
 const SAMPLE = `---
@@ -489,9 +490,7 @@ test("convertAsync rejects promise and cancels conversion when progress callback
     }),
     (err) => err instanceof WeavonError && /async progress boom/.test(err.message),
   );
-  if (backend() === "native") {
-    assert.equal(token.isCancelled, true);
-  }
+  assert.equal(token.isCancelled, false);
 
   // Also test with a heavier PDF conversion and no explicit user CancelToken.
   const medium = Array.from({ length: 60 }, (_, i) => `## Sec ${i}\n\nParagraph ${i}.\n`).join("\n");
@@ -524,11 +523,115 @@ test("sync convert short-circuits and cancels on first progress callback throw",
     (err) => /sync progress boom/.test(err.message),
   );
   assert.equal(calls, 1, "progress callback must not be invoked again after throwing");
-  if (backend() === "native") {
-    assert.equal(token.isCancelled, true);
-  }
+  assert.equal(token.isCancelled, false);
   // Subsequent calls must succeed cleanly with no lingering pending JS exception.
   assert.ok(convert("# After", { from: "markdown", to: "html" }).includes("After"));
+});
+
+test("a call that stops does not cancel the token of its caller", async () => {
+  const cancelToken = new CancelToken();
+  const options = { from: "markdown", to: "html", cancelToken };
+  const large = "Some *text*.\n\n".repeat(200_000);
+  const failed = {
+    cancelToken,
+    progress() {
+      throw new Error("full");
+    },
+  };
+  const document = Document.parse("a", { from: "markdown" });
+  const calls = {
+    convert: () => convert("a", { ...options, ...failed }),
+    convertAsync: () => convertAsync("a", { ...options, ...failed }),
+    timeoutMs: () => convertAsync(large, { ...options, timeoutMs: 1 }),
+    signal: () => convertAsync(large, { ...options, signal: AbortSignal.timeout(1) }),
+    parse: () => Document.parse("a", { from: "markdown", ...failed }),
+    toFormat: () => document.toFormat("html", failed),
+    toPdf: () => document.toPdf(failed),
+    chunks: () => document.chunks(failed),
+    lint: () => document.lint(failed),
+  };
+  for (const [name, call] of Object.entries(calls)) {
+    await assert.rejects(async () => call(), WeavonError, name);
+    assert.equal(cancelToken.isCancelled, false, name);
+  }
+  assert.equal(convert("a", options), "<p>a</p>\n");
+});
+
+test("a cancel in a callback stops the call", () => {
+  const document = Document.parse("a", { from: "markdown" });
+  const cancelled = (call) => {
+    const cancelToken = new CancelToken();
+    const options = { cancelToken, progress: () => cancelToken.cancel() };
+    assert.throws(() => call(options), { code: ResultCode.CANCELLED }, String(call));
+  };
+  cancelled((options) => convert("a", { from: "markdown", to: "html", ...options }));
+  cancelled((options) => Document.parse("a", { from: "markdown", ...options }));
+  cancelled((options) => document.toFormat("html", options));
+  cancelled((options) => document.toPdf(options));
+});
+
+test("a request above the size limit is an error before a copy of its files", () => {
+  const script = `
+    const { convert } = await import(${JSON.stringify(new URL("../index.mjs", import.meta.url).href)});
+    const options = { from: "markdown", to: "html" };
+    convert("a", options);
+    const file = new Uint8Array(30 * 2 ** 20).fill(1);
+    const files = Object.fromEntries(Array.from({ length: 6 }, (_, index) => ["f" + index, file]));
+    const before = process.resourceUsage().maxRSS;
+    let code;
+    try {
+      convert("a", { ...options, files });
+    } catch (error) {
+      code = error.code;
+    }
+    console.log(JSON.stringify({ code, growth: process.resourceUsage().maxRSS - before }));`;
+  const { code, growth } = JSON.parse(execFileSync(process.execPath, ["--input-type=module", "--eval", script]));
+  assert.equal(code, ResultCode.INVALID_ARG);
+  assert.ok(growth < 20 * 1024, `the process grew by ${growth} KiB`);
+});
+
+test("a reply that is not valid ends the call", { skip: addon === null && "needs the addon" }, async () => {
+  const body = new TextEncoder().encode(JSON.stringify({ input: "!include a.md", to: "html", enable_include: true }));
+  const request = { operation: "convert", body, names: [], values: [], hooks: 1 << 1 };
+  const replies = [undefined, 5, { status: "no" }, { status: 0, info: 12345 }, { status: 0, body: {} }];
+  for (const reply of replies) {
+    const call = addon.requestAsync(request, new addon.CancelToken(), () => call.reply(reply));
+    const late = new Promise((resolve) => setTimeout(resolve, 5_000, { code: "no end" }).unref());
+    assert.equal((await Promise.race([call.promise, late])).code, ResultCode.CONVERT, JSON.stringify(reply));
+  }
+});
+
+test("Document.parse has the options of a conversion to a document tree", () => {
+  const files = {
+    "part.md": "*in*",
+    "refs.bib": "@book{quill, author={Quill, Ada}, title={Lighthouse keeping}, year={2024}}",
+  };
+  const readFile = (path) => files[path] ?? null;
+  const cases = [
+    ["!include part.md", { enableInclude: true, readFile }],
+    ["!include part.md", { enableInclude: true, files }],
+    ["a\n\n<!-- note -->", { stripComments: true }],
+    ["~~~\na\tb\n~~~", { tabStop: 8 }],
+    ["~~~\na\tb\n~~~", { preserveTabs: true }],
+    ["[@quill]", { citeproc: true, bibliography: "refs.bib", files }],
+    ["a", { metadata: { title: "T" } }],
+    ["a", { filters: [(tree) => void tree.blocks.push({ t: "HorizontalRule" })] }],
+    ["![a](b)", { defaultImageExtension: "png" }],
+    ["# A", { shiftHeadingLevelBy: 1 }],
+    ["    a", { indentedCodeClasses: ["rust"] }],
+    ["[a](b.md)", { baseUrl: "https://example.org/" }],
+    ["<!DOCTYPE html><p>a</p>", { compat: "pandoc-3.14", from: undefined }],
+    ["<nav>menu</nav><article><p>text</p></article>", { from: "html", mainContent: true }],
+  ];
+  const tree = (input, options) => JSON.parse(Document.parse(input, { from: "markdown", ...options }).toJson());
+  for (const [input, options] of cases) {
+    const name = JSON.stringify([input, Object.keys(options)]);
+    const expected = convert(input, { from: "markdown", ...options, to: "json" });
+    assert.deepEqual(tree(input, options), JSON.parse(expected), name);
+    assert.notDeepEqual(tree(input, options), tree(input, { from: options.from }), name);
+  }
+  assert.throws(() => tree("a", { notAnOption: 1 }), { code: ResultCode.INVALID_ARG });
+  assert.throws(() => tree("Some *text*.\n\n".repeat(200_000), { timeoutMs: 5 }), { code: ResultCode.TIMEOUT });
 });
 
 test("depth 256 nesting is safe on host thread stack", () => {

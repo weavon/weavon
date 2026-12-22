@@ -11,9 +11,16 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const { createWeavon, createWeavonOnDemand, createWeavonSync, WeavonError, WeavonWasm, ResultCode } = await import(
-  join(here, "..", "js", "weavon.mjs")
-);
+const {
+  createWeavon,
+  createWeavonOnDemand,
+  createWeavonSync,
+  createWeavonWorker,
+  serveWorker,
+  WeavonError,
+  WeavonWasm,
+  ResultCode,
+} = await import(join(here, "..", "js", "weavon.mjs"));
 const { nodeWorker } = await import("./backends.mjs");
 const { coreChecks } = await import("./core_checks.mjs");
 
@@ -572,6 +579,70 @@ await check("a worker reports each error and works again", async () => {
   }
 });
 await worker.close();
+
+function localWorker(terminate = () => {}) {
+  const port = { postMessage: (data) => queueMicrotask(() => local.onmessage({ data })) };
+  const local = { terminate, postMessage: (data) => setTimeout(() => port.onmessage({ data })) };
+  serveWorker(port);
+  return local;
+}
+
+await check("a thread that does not end releases its place", async () => {
+  const unhandled = [];
+  const record = (reason) => unhandled.push(reason);
+  process.on("unhandledRejection", record);
+  const spawn = () => localWorker(() => Promise.reject(new Error("no end")));
+  const local = await createWeavonWorker(wasmBytes, { spawn });
+  const options = { input: "a", to: "html", timeoutMs: 2_000 };
+  for (let call = 0; call < 5; call += 1) {
+    const controller = new AbortController();
+    const stopped = local.convertAsync({ ...options, signal: controller.signal });
+    setTimeout(() => controller.abort());
+    await assert.rejects(stopped, { code: ResultCode.CANCELLED });
+  }
+  assert.equal(await local.convertAsync(options), "<p>a</p>\n");
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  process.off("unhandledRejection", record);
+  assert.deepEqual(unhandled, []);
+});
+
+await check("a trap in a worker ends the call before its callbacks run", async () => {
+  const { Instance, RuntimeError } = WebAssembly;
+  let traps = 1;
+  WebAssembly.Instance = class {
+    constructor(...parts) {
+      const { exports } = new Instance(...parts);
+      const convert = (...request) => {
+        const result = exports.weavon_wasm_convert(...request);
+        if (traps > 0) {
+          traps -= 1;
+          throw new RuntimeError("unreachable");
+        }
+        return result;
+      };
+      return { exports: { ...exports, weavon_wasm_convert: convert } };
+    }
+  };
+  const asked = [];
+  const options = {
+    input: "!include part.md",
+    from: "markdown",
+    to: "html",
+    enableInclude: true,
+    readFile: async (path) => {
+      asked.push(path);
+      return "*a*";
+    },
+  };
+  try {
+    const local = await createWeavonWorker(wasmBytes, { spawn: () => localWorker() });
+    await assert.rejects(local.convertAsync(options), { code: ResultCode.PANIC });
+    assert.deepEqual(asked, []);
+    assert.equal(await local.convertAsync(options), "<p><em>a</em></p>\n");
+  } finally {
+    WebAssembly.Instance = Instance;
+  }
+});
 
 await check("an on-demand client loads the complete module on the first call that needs it", async () => {
   const names = async () => ({ input: ["html", "markdown"], output: ["html", "markdown"] });
