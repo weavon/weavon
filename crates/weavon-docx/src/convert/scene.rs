@@ -31,6 +31,9 @@ const MAX_DEPTH: usize = 64;
 struct SourcePara {
     para: ParaId,
     runs: u32,
+    /// The paragraph has text or a drawing. The reader gives no block to a
+    /// paragraph with neither.
+    has_content: bool,
 }
 
 struct SourceCell {
@@ -84,6 +87,7 @@ struct ParaRuns {
     story: StoryId,
     runs: Vec<Run>,
     fields: Vec<usize>,
+    has_drawing: bool,
 }
 
 impl SceneFill {
@@ -424,14 +428,22 @@ impl SceneFill {
             story,
             runs: Vec::new(),
             fields: Vec::new(),
+            has_drawing: false,
         };
         self.inlines(ns, p, &base, &mut runs, 0);
         let count = u32::try_from(runs.runs.len()).ok()?;
+        let has_text =
+            |run: &Run| matches!(&run.kind, RunKind::Text { text } if !text.trim().is_empty());
+        let has_content = runs.has_drawing || runs.runs.iter().any(has_text);
         let mut para = Paragraph::new(format, mark);
         para.runs = runs.runs;
         para.list = list;
         match self.b.para(story, para) {
-            Ok(para) => Some(SourcePara { para, runs: count }),
+            Ok(para) => Some(SourcePara {
+                para,
+                runs: count,
+                has_content,
+            }),
             Err(_) => {
                 self.failed = true;
                 None
@@ -633,6 +645,7 @@ impl SceneFill {
     /// Adds the pictures and the text boxes of a `w:drawing`, a `w:pict` or
     /// a `w:object` of a header or a footer.
     fn drawings(&mut self, ns: &DocxNs, el: ElemRef<'_>, format: RunFormatId, out: &mut ParaRuns) {
+        out.has_drawing = true;
         if self.images.is_none() {
             return;
         }
@@ -734,13 +747,7 @@ impl SceneFill {
             }
             let mut leaves = Vec::new();
             leaf_paths(block, TreePath::top(index), &mut leaves, 0);
-            if leaves.len() == paras.len() {
-                for (path, para) in leaves.into_iter().zip(paras) {
-                    self.attach(path, &[para]);
-                }
-            } else if let [path] = leaves.as_slice() {
-                self.attach(path.clone(), &paras);
-            }
+            self.attach_leaves(leaves, &paras);
         }
         if self.failed {
             return None;
@@ -774,14 +781,23 @@ impl SceneFill {
             for (index, block) in (0..).zip(&content.content) {
                 leaf_paths(block, path.clone().child(slot, index), &mut leaves, 0);
             }
-            let all = cell.paras.as_slice();
-            let with_runs: Vec<SourcePara> = all.iter().filter(|p| p.runs > 0).copied().collect();
-            let paras = [all, &with_runs]
-                .into_iter()
-                .find(|paras| paras.len() == leaves.len());
-            for (leaf, para) in leaves.into_iter().zip(paras.unwrap_or_default()) {
-                self.attach(leaf, &[*para]);
+            self.attach_leaves(leaves, &cell.paras);
+        }
+    }
+
+    /// Joins the leaves of a block or of a cell to the paragraphs that they
+    /// come from. One leaf can come from many paragraphs.
+    fn attach_leaves(&mut self, leaves: Vec<TreePath>, paras: &[SourcePara]) {
+        let with_content: Vec<_> = paras.iter().filter(|p| p.has_content).copied().collect();
+        let equal = [paras, &with_content]
+            .into_iter()
+            .find(|paras| paras.len() == leaves.len());
+        if let Some(paras) = equal {
+            for (path, para) in leaves.into_iter().zip(paras) {
+                self.attach(path, &[*para]);
             }
+        } else if let [path] = leaves.as_slice() {
+            self.attach(path.clone(), paras);
         }
     }
 
