@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use super::*;
 
 const PAGES: [&str; 5] = [
@@ -233,6 +235,11 @@ fn native_epub_refuses_each_use_of_an_external_entity() {
         (&*doctype, "<p title=\"&x;\">x</p>", "&x;"),
         (&*doctype, "<p>&in;</p>", "&x;"),
         (public, "<p>&x;</p>", "&x;"),
+        (
+            "<!DOCTYPE html [<!ENTITY x \u{A0}SYSTEM 'x.txt'>]>",
+            "<p>&x;</p>",
+            "&x;",
+        ),
         (parameter, "<p>x</p>", "%x;"),
         (
             &*format!("<!-- <!DOCTYPE a [ <? -->{doctype}"),
@@ -324,6 +331,87 @@ fn native_epub_checks_the_entities_after_html_that_is_not_xml() {
                 let error = native_error(&chapter(&prologue, &body));
                 assert!(error.contains(message), "{prologue} {body}: {error}");
             }
+        }
+    }
+}
+
+#[test]
+fn native_epub_finds_the_dtd_after_a_comment_that_names_a_doctype() {
+    let external = "<!DOCTYPE html [<!ENTITY x SYSTEM \"x.txt\">]>";
+    let nested = nested_entities(8);
+    let google = "<style></style><b id=\"docs-internal-guid-1\">one</b>";
+    for (before, after) in [
+        ("<!-- <!DOCTYPE -->", ""),
+        ("<!-- <!DOCTYPE a [ <? -->", "<?a ?>]>"),
+        ("\n<?a <!DOCTYPE a [ <? ?>\n", "<?a ?>]>"),
+        ("<script>'<!DOCTYPE a [ <? '</script>", "<?a ?>]>"),
+        ("<!><!-- <!DOCTYPE a [ <? -->", "<?a ?>]>"),
+        ("<!--><!DOCTYPE> --><!DOCTYPE a [<?a>", "?>]>"),
+    ] {
+        for (doctype, reference, message) in [
+            (external, "&x;", "external entity &x;"),
+            (&*nested, "&lol8;", "entity expansion"),
+        ] {
+            let prologue = format!("{before}{doctype}");
+            for html in ["<br>", "<!>", "<p title=it's>one</p>", google] {
+                let body = format!("{html}<p>{reference}</p><br>{after}");
+                let error = read(&chapter(&prologue, &body), CompatMode::Native, 1 << 20)
+                    .expect_err(&body)
+                    .to_string();
+                assert!(error.contains(message), "{prologue} {body}: {error}");
+            }
+        }
+    }
+    let unused = "<!DOCTYPE html [<!ENTITY x SYSTEM 'x.txt'><!ENTITY in '&x;'>]>";
+    for before in ["", "<?xml version='1.0'?>\n<!-- one --><?a?>\r\n"] {
+        let error = native_error(&chapter(&format!("{before}{unused}"), "<br><p>one"));
+        assert_eq!(error, "no error", "{before}");
+    }
+}
+
+#[test]
+fn native_epub_reads_an_entity_declaration_with_xml_spaces_only() {
+    for (space, refused) in [
+        (" ", true),
+        ("\t\r\n", true),
+        ("\u{A0}", false),
+        ("\u{C}", false),
+    ] {
+        for declaration in [
+            format!("<!ENTITY{space}x SYSTEM 'x.txt'>"),
+            format!("<!ENTITY x {space}SYSTEM 'x.txt'>"),
+        ] {
+            let error = native_error(&chapter(&declaration, "<br><p>&x;</p>"));
+            assert_eq!(
+                error.contains("external entity &x;"),
+                refused,
+                "{declaration:?}: {error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn native_epub_checks_entity_declarations_in_linear_time() {
+    for part in [
+        "<!ENTITY\u{A0}x",
+        "<!ENTITY\u{C}x",
+        "<!ENTITY x",
+        "<!ENTITY %",
+    ] {
+        let run = |count| {
+            let book = chapter(&part.repeat(count), "<br><p>&x;</p>");
+            let start = Instant::now();
+            assert_eq!(native_error(&book), "no error");
+            start.elapsed()
+        };
+        let small = run(2_000);
+        let large = run(32_000);
+        if std::env::var_os("WEAVON_TIMING").is_some() {
+            assert!(
+                large < small * 32 + Duration::from_millis(150),
+                "{part:?}: {small:?} for the small input, {large:?} for the large input"
+            );
         }
     }
 }

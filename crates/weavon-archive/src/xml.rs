@@ -723,6 +723,8 @@ fn count_unquoted_eq(bytes: &[u8]) -> usize {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use super::*;
 
     fn native() -> XmlBudget {
@@ -752,6 +754,41 @@ mod tests {
                 doc,
                 XmlBudget::default().parse(&input, XmlOptions::default())
             );
+        }
+    }
+
+    #[test]
+    fn parameter_references_are_checked_in_linear_time() {
+        let parse = |references: &str| {
+            let input = format!(
+                "<!DOCTYPE r [<!ENTITY % x SYSTEM 'x.txt'><!ENTITY a '1'>{references}]><r>&a;</r>"
+            );
+            native().parse(&input, XmlOptions::default())
+        };
+        for references in ["%x;", "%%x;", "%a%none;%x;", "%x%x;"] {
+            assert!(
+                matches!(
+                    parse(references),
+                    Err(XmlParseError::ExternalEntity { ref name, .. }) if &**name == "%x"
+                ),
+                "{references}"
+            );
+        }
+        for end in ["", ";"] {
+            let run = |count| {
+                let references = "%".repeat(count) + end;
+                let start = Instant::now();
+                assert!(parse(&references).is_ok());
+                start.elapsed()
+            };
+            let small = run(8_000);
+            let large = run(128_000);
+            if std::env::var_os("WEAVON_TIMING").is_some() {
+                assert!(
+                    large < small * 32 + Duration::from_millis(150),
+                    "{end:?}: {small:?} for the small input, {large:?} for the large input"
+                );
+            }
         }
     }
 

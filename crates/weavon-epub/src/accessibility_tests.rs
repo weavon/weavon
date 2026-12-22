@@ -5,6 +5,7 @@ use weavon_core::{CompatMode, Context, Diagnostic, Severity, SourceMap, WriterOp
 use super::accessibility::{Finding, Rule, check};
 use super::native_tests::{heading, para, titled, write_with};
 
+#[cfg(test)]
 mod entities;
 
 #[derive(Clone)]
