@@ -1,6 +1,8 @@
 use crate::CrateResult as Result;
+use std::ops::Range;
 use weavon_archive::xml::{XmlBudget, XmlElement, XmlError, XmlNode, XmlOptions};
 use weavon_ast::{Inline, MetaValue, Pandoc, Text};
+use weavon_core::shared::{str_from, str_to};
 use weavon_core::{Context, Error, ReaderOptions, Sources};
 
 use crate::{Fields, charge, document, names, string};
@@ -49,10 +51,12 @@ pub(super) fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) 
     // Consume the DOM with an explicit stack.
     let mut pending = vec![XmlNode::Element(root)];
     let mut references = Vec::new();
+    let mut places = records(&input);
     while let Some(element) = pop_element(&mut pending) {
         if has_name(&element, "record") {
             if !has_extra_content {
-                references.push(reference(&element));
+                let place = places.next().unwrap_or_default();
+                references.push((place, reference(&element)));
             }
             drop_nodes(element.children);
         } else {
@@ -64,7 +68,38 @@ pub(super) fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) 
             weavon_core::shared::text_from("unexpected content after the root XML element"),
         )));
     }
-    Ok(document(references))
+    Ok(document(references, context))
+}
+
+/// The places of the `record` elements in the text of a well-formed document.
+fn records(input: &str) -> impl Iterator<Item = Range<usize>> + '_ {
+    let mut offset = 0;
+    std::iter::from_fn(move || {
+        loop {
+            let rest = str_from(input, offset);
+            let start = offset + rest.find('<')?;
+            let tag = str_from(input, start);
+            let skip = |end: &str| tag.find(end).map(|at| start + at + end.len());
+            if tag.starts_with("<!--") {
+                offset = skip("-->")?;
+            } else if tag.starts_with("<![CDATA[") {
+                offset = skip("]]>")?;
+            } else if tag
+                .strip_prefix("<record")
+                .is_some_and(|rest| rest.starts_with(['>', ' ', '\t', '\n', '\r', '/']))
+            {
+                let open = skip(">")?;
+                offset = if str_to(input, open).ends_with("/>") {
+                    open
+                } else {
+                    skip("</record>")?
+                };
+                return Some(start..offset);
+            } else {
+                offset = start + 1;
+            }
+        }
+    })
 }
 
 fn pop_element(nodes: &mut Vec<XmlNode>) -> Option<XmlElement> {

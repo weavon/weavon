@@ -1,3 +1,4 @@
+use std::ops::Range;
 use std::sync::Arc;
 use weavon_ast::slicing::SliceExt as _;
 
@@ -58,6 +59,8 @@ pub(crate) struct Entry {
     pub kind: String,
     pub id: String,
     pub fields: Values,
+    /// The bytes of the entry in the text.
+    pub place: Range<usize>,
 }
 
 struct Parser<'a> {
@@ -92,8 +95,14 @@ pub(crate) fn parse(
         match c {
             '%' => parser.comment(),
             '@' => {
-                if let Some(entry) = parser.entry()? {
-                    entries.push(entry);
+                let start = parser.offset - 1;
+                if let Some((kind, id, fields)) = parser.entry()? {
+                    entries.push(Entry {
+                        kind,
+                        id,
+                        fields,
+                        place: start..parser.offset,
+                    });
                 }
             }
             _ => {}
@@ -187,7 +196,7 @@ impl Parser<'_> {
         self.token("{},=#()\"%@")
     }
 
-    fn entry(&mut self) -> Result<Option<Entry>> {
+    fn entry(&mut self) -> Result<Option<(String, String, Values)>> {
         self.space();
         let kind = self.identifier()?.to_lowercase();
         self.space();
@@ -236,7 +245,7 @@ impl Parser<'_> {
             }
             self.require(',')?;
         }
-        Ok(Some(Entry { kind, id, fields }))
+        Ok(Some((kind, id, fields)))
     }
 
     fn binding(&mut self) -> Result<bool> {

@@ -7,14 +7,14 @@ use weavon_citeproc::types::TextCase;
 use weavon_core::Limits;
 use weavon_latex_reader::FieldOptions;
 
-use crate::{Fields, Locations, charge, depth_error, names, parse_field, string, syntax};
+use crate::{Fields, Located, Locations, charge, depth_error, names, parse_field, string, syntax};
 
 pub(crate) fn read(
     text: &str,
     limits: &Limits,
     latex: bool,
     locations: &Locations<'_>,
-) -> Result<Vec<MetaValue>> {
+) -> Result<Vec<Located>> {
     let (entries, mut budget) = syntax::parse(text, limits, latex, locations)?;
     let mut out = Vec::with_capacity(entries.len());
     for entry in &entries {
@@ -25,7 +25,7 @@ pub(crate) fn read(
         for value in entry.fields.values() {
             charge(&mut budget, value.len())?;
         }
-        out.push(convert(entry, latex, limits)?);
+        out.push((entry.place.clone(), convert(entry, latex, limits)?));
     }
     Ok(out)
 }

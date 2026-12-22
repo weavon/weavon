@@ -3,11 +3,12 @@ use std::collections::{HashMap, HashSet};
 use crate::CrateResult as Result;
 use weavon_ast::MetaValue;
 
-use crate::{EndOfInput, Fields, Locations, diagnostic, names, string, words};
+use crate::{EndOfInput, Fields, Located, Locations, diagnostic, names, string, words};
 
-pub(crate) fn read(text: &str, locations: &Locations<'_>) -> Result<Vec<MetaValue>> {
+pub(crate) fn read(text: &str, locations: &Locations<'_>) -> Result<Vec<Located>> {
     let mut out = Vec::new();
     let mut fields = Vec::new();
+    let mut start = 0;
     let mut used = HashSet::new();
     let mut counters = HashMap::new();
     let mut offset = text.len() - text.trim_start_matches('\u{feff}').len();
@@ -27,9 +28,13 @@ pub(crate) fn read(text: &str, locations: &Locations<'_>) -> Result<Vec<MetaValu
     }
     for line in body.split_inclusive('\n') {
         if !(fields.is_empty() && line.trim().is_empty()) {
+            if fields.is_empty() {
+                start = offset;
+            }
             let (tag, value) = tag_value(text, offset, line, fields.is_empty(), locations)?;
             if tag == "ER" {
-                out.push(reference(&fields, &mut used, &mut counters));
+                let end = offset + line.trim_end().len();
+                out.push((start..end, reference(&fields, &mut used, &mut counters)));
                 fields.clear();
             } else {
                 fields.push((tag, value));

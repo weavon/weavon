@@ -11,9 +11,11 @@ mod syntax;
 mod write;
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::sync::Arc;
 use weavon_ast::slicing::SliceExt as _;
 
+use weavon_ast::source::{NodeKind, NodePath, SourceSpan};
 use weavon_ast::{Citation, CitationMode, Inline, Meta, MetaValue, Pandoc, Text};
 use weavon_citeproc::filter::BibFormat;
 use weavon_core::shared::ascii_words_to_inlines as words;
@@ -24,6 +26,9 @@ use weavon_core::{
 use weavon_latex_reader::{FieldOptions, parse_field_inlines};
 
 type Fields = BTreeMap<Text, MetaValue>;
+
+/// A reference with the bytes of its entry in the text.
+type Located = (Range<usize>, MetaValue);
 
 /// Returns the text reader for BibTeX, BibLaTeX or RIS.
 pub fn reader(format: &str) -> Option<Reader> {
@@ -66,7 +71,8 @@ pub fn reader(format: &str) -> Option<Reader> {
                     })
                     .collect(),
             );
-            read_references(context, &text, format, &locations).map(document)
+            let references = read_references(context, &text, format, &locations)?;
+            Ok(document(references, context))
         },
     )))
 }
@@ -94,7 +100,8 @@ pub fn references(
     file: &str,
     format: BibFormat,
 ) -> Result<Vec<MetaValue>> {
-    read_references(context, text, format, &Locations::Bibliography(file))
+    let references = read_references(context, text, format, &Locations::Bibliography(file))?;
+    Ok(references.into_iter().map(|(_, value)| value).collect())
 }
 
 fn read_references(
@@ -102,7 +109,7 @@ fn read_references(
     text: &str,
     format: BibFormat,
     locations: &Locations<'_>,
-) -> Result<Vec<MetaValue>> {
+) -> Result<Vec<Located>> {
     let mut remaining = context.limits.max_input_size;
     charge(&mut remaining, text.len())?;
     match format {
@@ -118,7 +125,21 @@ fn read_references(
     }
 }
 
-fn document(references: Vec<MetaValue>) -> Pandoc {
+/// Makes the document of a bibliography. When the context tracks source spans,
+/// the span of each reference has the path of its index in `references`.
+fn document(references: Vec<Located>, context: &mut Context) -> Pandoc {
+    if context.track_source_spans() {
+        for (index, (place, _)) in (0..).zip(&references) {
+            if let Some(span) =
+                SourceSpan::from_range(place.clone()).filter(|span| !span.is_empty())
+            {
+                let path = NodePath::from_indices([index]);
+                let table = context.span_table_mut();
+                table.insert(path, NodeKind::Cite, span);
+            }
+        }
+    }
+    let references = references.into_iter().map(|(_, value)| value).collect();
     let mut meta = Meta::default();
     let citation = Citation {
         id: weavon_core::shared::text_from("*"),
