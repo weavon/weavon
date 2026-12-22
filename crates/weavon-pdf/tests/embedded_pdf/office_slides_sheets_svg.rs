@@ -392,6 +392,36 @@ fn xlsx_to_pdf_keeps_the_text_of_a_merge_with_a_hidden_first_cell() {
 }
 
 #[test]
+fn xlsx_to_pdf_does_not_print_the_text_of_a_hidden_column() {
+    let pos = |row, col| CellPos::new(RowIx::new(row).unwrap(), ColIx::new(col).unwrap());
+    let long = "Hidden text that is wider than its column.";
+    let cell = |pos, text: &str| SheetCell::new(pos, CellValue::Text, text.to_owned().into());
+    let cells = vec![
+        cell(pos(0, 0), "First."),
+        cell(pos(1, 9), long),
+        cell(pos(2, 11), "Last."),
+    ];
+    let mut sheet = SheetSection::default();
+    sheet.grid = SheetGrid::from_source(cells, vec![]);
+    sheet.columns = hidden(&[(9, 9)]);
+    sheet.col_breaks = Breaks::from_source(vec![ColIx::new(10).unwrap()]);
+    assert_eq!(sheet_pages(sheet), [["First."], ["Last."]]);
+}
+
+#[test]
+fn xlsx_to_pdf_gives_the_same_file_each_time() {
+    let sheet = || {
+        let merges = [("A1", "B2"), ("C1", "D2"), ("A4", "B5"), ("C4", "D5")];
+        let mut sheet = with_merges(&["A1", "C1", "A4", "C4", "A7"], &merges);
+        sheet.page.gridlines = true;
+        sheet
+    };
+    let content = || content_streams(&sheet_pdf(sheet()).0);
+    let first = content();
+    assert!((0..8).all(|_| content() == first));
+}
+
+#[test]
 fn xlsx_to_pdf_skips_the_hidden_rows_of_a_page_before_the_deadline() {
     let mut sheet = last_cell_of_the_grid();
     let mut cells = sheet.grid.cells().to_vec();
