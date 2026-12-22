@@ -33,6 +33,7 @@ pub(crate) fn cases() -> Vec<Case> {
         package_cases(),
         compression_cases(),
         overflow_cases(),
+        schema_cases(),
         quiz_cases(),
     ]
     .concat()
@@ -157,33 +158,35 @@ fn compression_cases() -> Vec<Case> {
     ]
 }
 
-/// A new package that has the old collection with one long note. The note
-/// continues on the page `next`, and each page after the old collection is zero.
-fn note_with_overflow(next: u32) -> Vec<u8> {
+/// The old collection with one note. The note has the bytes `start`, and it
+/// continues on `pages` pages from the page `next`.
+fn one_long_note(start: &[u8], pages: usize, next: u32) -> (Vec<u8>, usize) {
     const LEAF: u8 = 13;
     const CELL: usize = 12;
     const LOCAL: usize = 39;
-    const PAGES: usize = 14_000;
-    const RAW_LEN: usize = 5 * ZSTD_BLOCK;
-    let len = LOCAL + PAGES * (PAGE - 4);
-    let digit = |shift: u32| (len >> shift) as u8 & 0x7F;
+    let len = LOCAL + pages * (PAGE - 4);
+    let mut cell = varint(len);
     let rowid = 1;
-    let head = [
-        digit(21) | 0x80,
-        digit(14) | 0x80,
-        digit(7) | 0x80,
-        digit(0),
-        rowid,
-    ];
-    let mut raw = entry(OLD, "collection.anki2");
-    let root = &mut raw[(NOTES_ROOT - 1) * PAGE..NOTES_ROOT * PAGE];
+    cell.push(rowid);
+    let end = cell.len() + LOCAL;
+    cell.extend(start);
+    cell.resize(end, 0);
+    cell.extend(next.to_be_bytes());
+    let mut collection = entry(OLD, "collection.anki2");
+    let root = &mut collection[(NOTES_ROOT - 1) * PAGE..NOTES_ROOT * PAGE];
     root.fill(0);
     root[0] = LEAF;
     root[4] = 1;
     root[9] = CELL as u8;
-    root[CELL..CELL + head.len()].copy_from_slice(&head);
-    let end = CELL + head.len() + LOCAL;
-    root[end..end + 4].copy_from_slice(&next.to_be_bytes());
+    root[CELL..CELL + cell.len()].copy_from_slice(&cell);
+    (collection, len)
+}
+
+/// A new package that has the old collection with one long note. The note
+/// continues on the page `next`, and each page after the old collection is zero.
+fn note_with_overflow(next: u32) -> Vec<u8> {
+    const RAW_LEN: usize = 5 * ZSTD_BLOCK;
+    let (mut raw, len) = one_long_note(&[], 14_000, next);
     raw.resize(RAW_LEN, 0);
     let zeros = len.div_ceil(ZSTD_BLOCK);
     let mut blocks = raw_blocks(&raw);
@@ -194,6 +197,91 @@ fn note_with_overflow(next: u32) -> Vec<u8> {
         .write_stored("collection.anki21b", &zstd_frame(Some(size), &blocks))
         .expect("the entry fits");
     archive.finish().expect("the archive ends")
+}
+
+/// A package with one note of only NULL values.
+fn note_with_many_values() -> Vec<u8> {
+    const PAGES: usize = 2_000;
+    let (_, len) = one_long_note(&[], PAGES, 0);
+    let first = entry(OLD, "collection.anki2").len() / PAGE + 1;
+    let (mut collection, _) = one_long_note(&varint(len), PAGES, first as u32);
+    for page in 1..=PAGES {
+        let next = if page == PAGES { 0 } else { first + page };
+        collection.extend((next as u32).to_be_bytes());
+        collection.resize(collection.len() + PAGE - 4, 0);
+    }
+    old_package(&collection)
+}
+
+fn varint(value: usize) -> Vec<u8> {
+    let digits = [21, 14, 7, 0].map(|shift| (value >> shift) as u8 | 0x80);
+    let mut digits = digits.to_vec();
+    digits[3] &= 0x7F;
+    digits
+}
+
+/// A collection of one page. It has only the table of the tables, which has
+/// `count` rows for a table with this name and this statement.
+fn schema(count: usize, name: &str, statement: &str) -> Vec<u8> {
+    const LEAF: u8 = 13;
+    const HEAD: usize = 100;
+    const PAGE: usize = 1 << 16;
+    let text = |value: &str| varint(13 + 2 * value.len());
+    let (null, byte) = (0, 1);
+    let kinds = [text("table"), text(name), vec![null, byte], text(statement)].concat();
+    let root = "\u{2}";
+    let values = ["table", name, root, statement].concat().into_bytes();
+    let record = [varint(4 + kinds.len()), kinds, values].concat();
+    let cell = [varint(record.len()), vec![1], record].concat();
+    let start = PAGE - cell.len();
+    let mut page = entry(OLD, "collection.anki2")[..HEAD].to_vec();
+    page[16..18].copy_from_slice(&[0, 1]);
+    let utf8 = 1;
+    page[59] = utf8;
+    page.extend([LEAF, 0, 0]);
+    page.extend((count as u16).to_be_bytes());
+    page.extend([0; 3]);
+    for _ in 0..count {
+        page.extend((start as u16).to_be_bytes());
+    }
+    page.resize(start, 0);
+    page.extend(cell);
+    old_package(&page)
+}
+
+fn schema_cases() -> Vec<Case> {
+    let table = |columns: &str| {
+        let statement = format!("CREATE TABLE notetypes ({columns})");
+        schema(1, "notetypes", &statement)
+    };
+    vec![
+        (
+            "a note with too many values",
+            note_with_many_values(),
+            LIMIT,
+        ),
+        ("too many tables", schema(1_025, "a", ""), LIMIT),
+        (
+            "a table with a long name",
+            schema(1, &"a".repeat(60_000), ""),
+            LIMIT,
+        ),
+        (
+            "a table with a long statement",
+            table(&"(".repeat(60_000)),
+            LIMIT,
+        ),
+        (
+            "a table with too many columns",
+            table(&["a"; 65].join(",")),
+            LIMIT,
+        ),
+        (
+            "a table with the largest number of columns",
+            table(&["a"; 64].join(",")),
+            MALFORMED,
+        ),
+    ]
 }
 
 fn overflow_cases() -> Vec<Case> {
