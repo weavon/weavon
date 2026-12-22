@@ -2,10 +2,11 @@ use weavon_scene::{
     Border, CellAlign, Content, Insets, RowHeight, StoryId, Table as SourceTable, TableId,
 };
 
-use super::stage::{ARIAL_LINE, Area, BLACK, Look, Stage, WHITE, points};
+use super::stage::{Area, BLACK, Look, Stage, WHITE, points};
 use super::text::{self, Fit, Laid, Para, Piece, Tagging, source_para};
 use crate::PdfResult as Result;
 use crate::font::Font;
+use crate::font::office::Metrics;
 use crate::layout::Align;
 use crate::tags::{Attributes, HeaderScope, Mark};
 
@@ -254,7 +255,7 @@ pub(crate) fn draw_note(stage: &mut Stage, area: Area, note: &str) {
     let look = Look {
         font: Font::REGULAR,
         size: 10.0,
-        line: ARIAL_LINE,
+        line: Metrics::of("").line(),
         color: BLACK,
         underline: false,
         strike: false,

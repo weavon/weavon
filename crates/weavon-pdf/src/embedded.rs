@@ -32,13 +32,11 @@ use weavon_font::{Direction, reorder_bidi};
 use weavon_highlight::{MAX_THEME_BYTES, Registry, Style as HighlightStyle};
 use weavon_scene::SceneDoc;
 use weavon_typeset::display::{Artifact, DisplayList, DrawOp, Saved};
-use weavon_typeset::font::{self, Font, FontFile, Fonts, Role};
+use weavon_typeset::font::{self, Font, FontFile, Fonts, Role, ShownText};
 use weavon_typeset::layout::{self, DocInfo};
 use weavon_typeset::page_size::{parse_length, parse_margin};
 use weavon_typeset::source::{self, SourceLayout, use_source};
-use weavon_typeset::{
-    SceneText, css, html, hyphen, inline_html, latex_boundary, render_scene_sections,
-};
+use weavon_typeset::{css, html, hyphen, inline_html, latex_boundary, render_scene_sections};
 
 pub use fragment::FRAGMENT_ENGINES;
 pub use presets::{PdfFallbackMode, PdfPreset, PdfStandard};
@@ -504,7 +502,7 @@ fn render(
     // Native mode may load the installed font of a CSS family name, so only
     // native mode collects the names.
     let css_families = native.then(|| css::family_names(doc, &sheet));
-    let mut css_families = css_families.unwrap_or_default();
+    let css_families = css_families.unwrap_or_default();
     settings.sheet = sheet;
     apply_running_texts(&mut settings, &options, info);
 
@@ -537,33 +535,27 @@ fn render(
         }
     }
 
-    let explicit_suppress = flag("weavon-suppress-title")
-        .as_deref()
-        .and_then(css::parse_bool_flag)
-        == Some(true);
-    let explicit_empty_title = doc.meta.0.contains_key("title") && info.title.is_none();
-    let suppress_title = explicit_suppress || explicit_empty_title;
-    let mut effective_info = info.clone();
-    if explicit_suppress {
-        effective_info.title = None;
-    }
+    let (mut effective_info, suppress_title) = shown_info(doc, info, flag);
 
     // Only native mode searches the system fonts for the text, so only
     // native mode walks the document for it.
     let marks = [watermark.as_deref(), bates_raw.as_deref()];
-    let mut doc_text = if native {
-        collect_document_text(doc, &effective_info, &options, marks)
-    } else {
-        String::new()
-    };
-    scene_pages::add_text(scene.as_deref(), &mut doc_text, &mut css_families);
-    if settings.source.page.is_some()
-        && let Some(word) = context.scene.as_deref()
-    {
-        doc_text.push_str(&SceneText::of(word).text);
+    let word = context.scene.clone();
+    let word = word.filter(|_| settings.source.page.is_some());
+    let shown = scene.as_deref().or(word.as_deref()).map(ShownText::of);
+    let mut shown = shown.unwrap_or_default();
+    if native {
+        let text = collect_document_text(doc, &effective_info, &options, marks);
+        shown.text.insert_str(0, &text);
     }
-    let mut fonts = Fonts::load_for_text(context, &explicit, cjk, &doc_text, &css_families)?;
-    settings.source.fit_labels(&fonts);
+    if word.is_some() && !lookup("mainfont").is_empty() {
+        settings.source.use_main_font();
+        shown.fonts.clear();
+    }
+    let mut fonts = Fonts::load_for_text(context, &explicit, cjk, &shown, &css_families)?;
+    if let Some(word) = &word {
+        settings.source.use_fonts(word, &fonts, context);
+    }
     fonts.set_cjk_runs(!font::is_cjk_lang_tag(&info.lang));
 
     let image_limit = ImageLimit::new(image_mib, context.limits.max_output_size);
@@ -635,6 +627,25 @@ fn render(
         );
     }
     Ok(bytes)
+}
+
+/// The metadata that the pages show, and `true` when they show no title. The
+/// flag `weavon-suppress-title` and an empty title have this effect.
+fn shown_info(
+    doc: &Pandoc,
+    info: &DocInfo,
+    flag: &dyn Fn(&str) -> Option<String>,
+) -> (DocInfo, bool) {
+    let suppressed = flag("weavon-suppress-title")
+        .as_deref()
+        .and_then(css::parse_bool_flag)
+        == Some(true);
+    let empty = doc.meta.0.contains_key("title") && info.title.is_none();
+    let mut shown = info.clone();
+    if suppressed {
+        shown.title = None;
+    }
+    (shown, suppressed || empty)
 }
 
 fn import_attachments(

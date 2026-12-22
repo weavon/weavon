@@ -17,8 +17,9 @@ use weavon_scene::{
 
 use crate::PdfResult as Result;
 use crate::display::Artifact;
+use crate::font::office::Metrics;
 use crate::layout::{Align, accepts_link};
-use crate::slides::stage::{Area, Metrics, Stage, points, signed_points};
+use crate::slides::stage::{Area, Stage, points, signed_points};
 use crate::slides::text::{self, Fit, Tagging, story_paras};
 use pane::TableTags;
 use style::Styles;
@@ -319,7 +320,7 @@ fn row_height(sheet: &SheetSection, styles: &Styles, row: u32) -> f64 {
 }
 
 fn digit_pixels(name: &str, size: Length) -> f64 {
-    (Metrics::of(name).digit * points(size) / POINTS_PER_PIXEL)
+    (Metrics::of(name).digit() * points(size) / POINTS_PER_PIXEL)
         .round()
         .max(1.0)
 }

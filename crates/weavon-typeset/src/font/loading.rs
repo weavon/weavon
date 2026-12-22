@@ -1,5 +1,16 @@
+use weavon_scene::FontFace;
+
 use super::*;
 use weavon_ast::slicing::EditExt as _;
+
+/// The text that needs fonts.
+#[derive(Debug, Default)]
+pub struct ShownText {
+    /// All text of the pages.
+    pub text: String,
+    /// The fonts that the source file names for the text, each one time.
+    pub fonts: Vec<FontFace>,
+}
 
 impl Fonts {
     /// Makes the font set with the core faces only.
@@ -13,7 +24,7 @@ impl Fonts {
         explicit: &[(Role, FontFile)],
         lang: Option<CjkLang>,
     ) -> Result<Self> {
-        Self::load_for_text(context, explicit, lang, "", &[])
+        Self::load_for_text(context, explicit, lang, &ShownText::default(), &[])
     }
 
     /// Makes the font set with the core faces, the font packs in the user
@@ -26,14 +37,15 @@ impl Fonts {
     /// lets an installed system font take its place. Compat mode reads no
     /// font files.
     ///
-    /// A grapheme cluster of `doc_text` that these fonts do not cover gets a
+    /// A grapheme cluster of `shown` that these fonts do not cover gets a
     /// system fallback face. A name in `css_families` that no loaded face
-    /// covers gets the installed system font of that family.
+    /// covers gets the installed system font of that family. Each font of
+    /// `shown` gets the faces that draw its text.
     pub fn load_for_text(
         context: &mut Context,
         explicit: &[(Role, FontFile)],
         lang: Option<CjkLang>,
-        doc_text: &str,
+        shown: &ShownText,
         css_families: &[String],
     ) -> Result<Self> {
         let mut extras: Vec<(Role, Arc<FaceData>)> = Vec::new();
@@ -168,16 +180,17 @@ impl Fonts {
         }
 
         add_css_family_faces(context, css_families, &mut extras, read_limit);
+        let sources = office::source_fonts(context, &shown.fonts, &mut extras, read_limit)?;
 
         let mut scaled_extras: Vec<(Role, Arc<FaceData>, f64)> = extras
             .into_iter()
             .map(|(role, face)| (role, face, 1.0))
             .collect();
 
-        // Multi-script on-demand discovery: only runs when `doc_text` contains
+        // Multi-script on-demand discovery: only runs when the text contains
         // at least one grapheme cluster uncovered by the current fonts. Pure
         // Latin documents with default fonts skip this completely.
-        if !doc_text.is_empty() {
+        if !shown.text.is_empty() {
             let core = core_faces()?;
             let primary_face = main_explicit
                 .clone()
@@ -201,7 +214,7 @@ impl Fonts {
             }
             let extra_fallbacks = font_index::discover_for_uncovered_clusters(
                 context,
-                doc_text,
+                &shown.text,
                 &existing_regular,
                 &primary_face,
                 primary_cjk.as_ref(),
@@ -214,7 +227,7 @@ impl Fonts {
             scaled_extras.extend(extra_fallbacks);
         }
 
-        Self::with_extras_scaled(scaled_extras)
+        Self::with_extras_scaled(scaled_extras, sources)
     }
 
     /// Makes the font set from the core faces and extra faces.
@@ -224,12 +237,16 @@ impl Fonts {
                 .into_iter()
                 .map(|(role, data)| (role, data, 1.0))
                 .collect(),
+            Vec::new(),
         )
     }
 
-    /// Makes the font set from the core faces and extra faces with per-face
-    /// optical size multipliers.
-    pub(crate) fn with_extras_scaled(extras: Vec<(Role, Arc<FaceData>, f64)>) -> Result<Self> {
+    /// Makes the font set from the core faces, extra faces with per-face
+    /// optical size multipliers and the fonts of the source file.
+    pub(super) fn with_extras_scaled(
+        extras: Vec<(Role, Arc<FaceData>, f64)>,
+        sources: Vec<SourceFont>,
+    ) -> Result<Self> {
         let core = core_faces()?;
         let all_extras = extras.clone();
         let mut faces: Vec<Face> = core
@@ -304,6 +321,8 @@ impl Fonts {
             }
             in_main_file = selects_main || (in_main_file && role == Role::MainBold);
         }
+        let named = faces.len();
+        let mut families = office::place(&sources, &mut faces);
         let chain = |first: &[Option<usize>],
                      pre_core: &[usize],
                      core: &[usize],
@@ -347,12 +366,13 @@ impl Fonts {
         let stacks = orders.map(&build_stack);
         // A core face never answers a `font-family` name, so a name of a
         // bundled family keeps the bundled stacks.
-        let mut families: Vec<(String, Vec<usize>)> = Vec::new();
-        for (index, face) in faces.iter().enumerate().skip(CORE_FACE_COUNT) {
+        let sourced = families.len();
+        for (index, face) in faces.iter().enumerate().take(named).skip(CORE_FACE_COUNT) {
             let mut keys = Vec::new();
             push_face_keys(&face.data, &mut keys);
             for key in keys {
-                match families.iter_mut().find(|(known, _)| *known == key) {
+                let own = &mut families[sourced..];
+                match own.iter_mut().find(|(known, _)| *known == key) {
                     Some((_, indexes)) => indexes.push(index),
                     None => families.push((key, vec![index])),
                 }
@@ -418,6 +438,7 @@ impl Fonts {
             complex: Vec::new(),
             extra_ids: 0,
             extras: all_extras,
+            sources,
             families,
             math,
         })
@@ -426,12 +447,14 @@ impl Fonts {
     /// Makes the font set again, without glyph use and without the face
     /// `face`. The text then uses the next face of each fallback chain.
     pub fn without(&self, face: &Arc<FaceData>) -> Result<Self> {
+        let extras = self.extras.iter();
+        let sources = self.sources.iter().map(|source| source.without(face));
         let mut fonts = Self::with_extras_scaled(
-            self.extras
-                .iter()
+            extras
                 .filter(|(_, data, _)| !Arc::ptr_eq(data, face))
                 .cloned()
                 .collect(),
+            sources.collect::<Result<_>>()?,
         )?;
         fonts.cjk_runs = self.cjk_runs;
         Ok(fonts)

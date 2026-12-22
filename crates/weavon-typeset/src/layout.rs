@@ -39,6 +39,7 @@ use weavon_highlight::{
     Color as HlColor, HighlightError, Registry as HighlightRegistry, SourceLine,
     Style as HighlightStyle, TokenType,
 };
+use weavon_scene::FontId;
 
 use super::cjk::tategaki::UprightGraphics;
 use super::cjk::{self, EmphasisPosition, EmphasisStyle, TextAutospace, TextSpacingTrim};

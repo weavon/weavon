@@ -34,7 +34,7 @@ use weavon_core::error::BoxError;
 use weavon_core::{Error, Text};
 
 pub use font_index::system_font_covering;
-pub use slides::{SceneText, has_scene_sections, render_scene_sections, unchanged_scene};
+pub use slides::{has_scene_sections, render_scene_sections, unchanged_scene};
 
 /// The result of a layout step.
 pub type PdfResult<T> = std::result::Result<T, BoxError>;

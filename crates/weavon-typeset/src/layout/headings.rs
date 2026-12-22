@@ -366,7 +366,7 @@ impl<'d> Layout<'d, '_> {
         }
         self.gap(heading.before);
         self.flush_gap();
-        let mut style = self.style(size);
+        let mut style = self.style_in(size, source.and_then(|format| format.font));
         style.bold = source.is_none_or(|format| format.bold);
         style.italic |= source.is_some_and(|format| format.italic);
         style.color = heading.color;

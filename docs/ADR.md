@@ -1670,12 +1670,14 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   pinned by URL and SHA-256. Liberation and Selawik exist only as release
   archives, so the installer reads one file from a `.tar.gz` or `.zip`
   archive, and follows one redirect from `github.com` to the release file
-  host of GitHub. A Word to PDF conversion uses the Regular and Bold faces
-  of the open font of the body font as `mainfont` when they are installed.
-  A matching open font causes no warning. Other substitutions give
-  `W_FONT_SUBSTITUTED`. If the page count differs from the value in
-  `docProps/app.xml`, Weavon gives `W_PAGE_COUNT_DRIFT` as information.
-  Aptos has no entry.
+  host of GitHub. In a Word to PDF conversion, each paragraph takes the font
+  that the file names when it is installed, then the open font. Without
+  both, the core font takes the size that gives the text the width of the
+  named font, from a table of 16 rows in `weavon-typeset`. `mainfont` and a
+  style sheet come first. A matching open font causes no warning. Other
+  substitutions give `W_FONT_SUBSTITUTED`. If the page count differs from
+  the value in `docProps/app.xml`, Weavon gives `W_PAGE_COUNT_DRIFT` as
+  information. Aptos has no entry.
 - **Rejected options.** The compatifont, Intos and open-metric-fonts
   projects have equal widths for more fonts, but two of them copy layout
   values from the Microsoft font files, so Weavon only measures them

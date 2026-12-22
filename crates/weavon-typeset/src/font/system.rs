@@ -1,3 +1,6 @@
+use weavon_data::fonts::OFFICE_FONTS;
+
+use super::packs::font_pack_path;
 use super::*;
 
 /// Adds the normalised family and PostScript names of `face` to `keys`,
@@ -39,11 +42,7 @@ pub(super) fn add_css_family_faces(
     for (_, face) in extras.iter() {
         push_face_keys(face, &mut covered);
     }
-    let mut reader = FamilyReader {
-        files: Vec::new(),
-        budget,
-    };
-    let mut index: Option<Arc<font_index::FontIndex>> = None;
+    let mut reader = FamilyReader::new(budget);
     let mut companions: Vec<FontFile> = Vec::new();
     let mut skipped: Vec<&str> = Vec::new();
     let mut added = 0usize;
@@ -52,8 +51,7 @@ pub(super) fn add_css_family_faces(
         if key.is_empty() || covered.contains(&key) || is_bundled_core_family(Role::Family, name) {
             continue;
         }
-        let index = index.get_or_insert_with(|| font_index::load_or_build(context).0);
-        let mut files = index.family_files(name).into_iter();
+        let mut files = reader.installed(context, name).into_iter();
         let Some(regular) = files.next() else {
             continue;
         };
@@ -93,13 +91,60 @@ pub(super) fn add_css_family_faces(
 
 /// Reads the faces of installed families. A file of several faces is read
 /// one time.
-struct FamilyReader {
+pub(super) struct FamilyReader {
+    index: Option<Arc<font_index::FontIndex>>,
     files: Vec<(String, Arc<Vec<u8>>)>,
     /// The bytes that are left for new files.
     budget: usize,
 }
 
 impl FamilyReader {
+    pub(super) fn new(budget: usize) -> Self {
+        Self {
+            index: None,
+            files: Vec::new(),
+            budget,
+        }
+    }
+
+    /// The regular, bold, italic and bold italic files of an installed family.
+    fn installed(&mut self, context: &mut Context, family: &str) -> Vec<FontFile> {
+        let index = self
+            .index
+            .get_or_insert_with(|| font_index::load_or_build(context).0);
+        index.family_files(family)
+    }
+
+    /// The faces of `family` from the office font pack in the user data
+    /// folder, or else from the installed fonts.
+    pub(super) fn family(&mut self, context: &mut Context, family: &str) -> Vec<Arc<FaceData>> {
+        let pack = OFFICE_FONTS.iter().find(|font| font.open == family);
+        let dir = context.state.user_data_dir.clone();
+        let files: Vec<FontFile> = match (pack, &dir) {
+            (Some(pack), Some(dir)) => pack
+                .files()
+                .map(|spec| FontFile {
+                    path: font_pack_path(dir, spec),
+                    index: None,
+                    lang: None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        let faces: Vec<_> = files
+            .iter()
+            .filter_map(|file| self.face(context, file))
+            .collect();
+        if !faces.is_empty() {
+            return faces;
+        }
+        let files = self.installed(context, family);
+        files
+            .iter()
+            .filter_map(|file| self.face(context, file))
+            .collect()
+    }
+
     fn face(&mut self, context: &mut Context, file: &FontFile) -> Option<Arc<FaceData>> {
         let bytes = match self.files.iter().find(|(path, _)| *path == file.path) {
             Some((_, bytes)) => Arc::clone(bytes),

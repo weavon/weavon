@@ -475,7 +475,8 @@ fn a_word_table_keeps_the_body_text_and_the_cell_margins() {
         .filter_map(|part| part.split_whitespace().next_back())
         .take(6)
         .collect();
-    assert_eq!(sizes, ["11"; 6], "the cells keep the body size");
+    // The core font at 10.07 points has the width of Calibri at 11 points.
+    assert_eq!(sizes, ["10.07"; 6], "the cells keep the body size");
     let origins = text_origins(&pdf);
     let xs: Vec<f64> = origins[1..5].iter().map(|(x, _)| *x).collect();
     assert_eq!(xs, [77.4, 167.4, 77.4, 167.4], "a cell margin of 5.4 pt");

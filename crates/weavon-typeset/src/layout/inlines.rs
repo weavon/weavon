@@ -268,7 +268,14 @@ impl Layout<'_, '_> {
 impl<'d> Layout<'d, '_> {
     // Styles and inline flattening.
 
+    /// The style of text with the font of the body.
     pub(super) fn style(&mut self, size: f64) -> RunStyle {
+        self.style_in(size, None)
+    }
+
+    /// The style of text with the font `font` of the source file. The style
+    /// sheet can select another family.
+    pub(super) fn style_in(&mut self, size: f64, font: Option<FontId>) -> RunStyle {
         let mut style = RunStyle {
             cjk: 0,
             size,
@@ -293,7 +300,8 @@ impl<'d> Layout<'d, '_> {
             .para
             .family
             .as_ref()
-            .or(self.s.sheet.body.family.as_ref());
+            .or(self.s.sheet.body.family.as_ref())
+            .or_else(|| self.s.source.family(font));
         if let Some(family) = family {
             style.set_family(self.ts.fonts_mut(), family);
         }

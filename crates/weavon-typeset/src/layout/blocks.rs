@@ -89,10 +89,10 @@ impl<'d> Layout<'d, '_> {
         Ok(())
     }
 
-    /// The run style of a paragraph, with the colour, the bold and the
-    /// italic of its source.
+    /// The run style of a paragraph, with the font, the colour, the bold and
+    /// the italic of its source.
     pub(super) fn para_style(&mut self, size: f64, source: Option<BlockFormat>) -> RunStyle {
-        let mut style = self.style(size);
+        let mut style = self.style_in(size, source.and_then(|format| format.font));
         if let Some(format) = source {
             style.color = format.color.unwrap_or(style.color);
             style.bold |= format.bold;

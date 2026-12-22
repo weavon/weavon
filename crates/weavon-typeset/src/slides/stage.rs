@@ -9,16 +9,17 @@ use std::collections::HashMap;
 use weavon_core::Context;
 use weavon_font::Direction;
 use weavon_scene::{
-    Baseline, BasicBorder, Border, Color, ColorRef, FontFace, FontId, Fraction, Length, Paint,
-    RunFormat, SceneDoc, SignedLength, Strike, ThemeColors,
+    Baseline, BasicBorder, Border, Color, ColorRef, FontId, Fraction, Length, Paint, RunFormat,
+    SceneDoc, SignedLength, Strike, ThemeColors,
 };
 
-use crate::css::{FamilyName, GenericFamily};
+use crate::css::FamilyName;
 use crate::display::{
     Artifact, Canvas, Cap, DisplayList, DrawOp, Join, PaintOp, Path, Pen, Rect, Saved, Segment,
     Shape,
 };
-use crate::font::{Font, FontClass, Fonts, Rgb, classify_font_name};
+use crate::font::office::Metrics;
+use crate::font::{Font, Fonts, Rgb};
 use crate::graphics::Graphics;
 use crate::layout::{Action, Annot, MAX_PAGE_LIMIT, Outline, Rendered};
 use crate::tags::{Mark, Tagger};
@@ -98,7 +99,6 @@ pub(crate) struct Look {
 #[derive(Clone, Copy, Debug)]
 struct Substitute {
     font: Font,
-    scale: f64,
     line: (f64, f64),
 }
 
@@ -420,7 +420,7 @@ impl<'a> Stage<'a> {
         let fonts = &format.fonts;
         let face = fonts.ascii.or(fonts.h_ansi).or(fonts.east_asia);
         let substitute = self.substitute(face, format.bold, format.italic)?;
-        let full = points(format.size.get()).clamp(1.0, MAX_FONT_SIZE) * scale * substitute.scale;
+        let full = points(format.size.get()).clamp(1.0, MAX_FONT_SIZE) * scale;
         let (size, rise) = match format.baseline {
             Baseline::Super => (full * SCRIPT_SIZE, full * 0.33),
             Baseline::Sub => (full * SCRIPT_SIZE, full * -0.14),
@@ -447,26 +447,16 @@ impl<'a> Stage<'a> {
         }
         let mut found = Substitute {
             font: Font::pick(bold, italic, false),
-            scale: 1.0,
-            line: ARIAL_LINE,
+            line: Metrics::of("").line(),
         };
         if let Some(face) = face {
-            let FontFace { name, alt_name, .. } = self.scene.font(face);
-            let mut names: Vec<FamilyName> = [Some(name), alt_name.as_ref()]
-                .into_iter()
-                .flatten()
-                .map(|name| FamilyName::Literal(name.to_string()))
-                .collect();
-            let metrics = Metrics::of(name);
-            if self.fonts.resolve_family(&names).is_none() {
-                found.scale = metrics.substitute_scale;
-            }
-            let (above, below) = metrics.line;
-            found.line = (above / found.scale, below / found.scale);
-            names.push(FamilyName::Generic(metrics.generic));
-            let mono = matches!(metrics.generic, GenericFamily::Monospace);
-            let family = self.fonts.resolve_family(&names);
+            let name = &self.scene.font(face).name;
+            let family = self
+                .fonts
+                .resolve_family(&[FamilyName::Literal(name.to_string())]);
+            let mono = family.is_some_and(|id| self.fonts.family_mono(id));
             found.font = Font::pick(bold, italic, mono).with_family(family);
+            found.line = Metrics::of(name).line();
             self.fonts.prepare_stack(found.font)?;
         }
         self.substitutes.insert(key, found);
@@ -530,41 +520,6 @@ impl<'a> Stage<'a> {
 
     pub(crate) fn takes_links(&self) -> bool {
         self.rotation_depth == 0 && !self.running
-    }
-}
-
-pub(crate) const ARIAL_LINE: (f64, f64) = (0.938, 0.212);
-
-pub(crate) struct Metrics {
-    generic: GenericFamily,
-    substitute_scale: f64,
-    line: (f64, f64),
-    pub(crate) digit: f64,
-}
-
-impl Metrics {
-    pub(crate) fn of(name: &str) -> Self {
-        let lower = name.to_ascii_lowercase();
-        let has = |parts: &[&str]| parts.iter().any(|part| lower.contains(part));
-        let (generic, substitute_scale, line, digit) = if has(&["consol", "inconsolata"]) {
-            (GenericFamily::Monospace, 0.916, (0.906, 0.264), 0.55)
-        } else if has(&["courier", "mono", "menlo", "lucida console"]) {
-            (GenericFamily::Monospace, 1.0, (0.833, 0.3), 0.6)
-        } else if has(&["calibri", "carlito", "aptos narrow", "candara", "corbel"]) {
-            (GenericFamily::SansSerif, 0.91, (0.952, 0.269), 0.507)
-        } else if has(&["narrow", "condensed"]) {
-            (GenericFamily::SansSerif, 0.82, ARIAL_LINE, 0.456)
-        } else if classify_font_name(name) == Some(FontClass::Serif) {
-            (GenericFamily::Serif, 0.9, (0.933, 0.216), 0.5)
-        } else {
-            (GenericFamily::SansSerif, 1.0, ARIAL_LINE, 0.556)
-        };
-        Self {
-            generic,
-            substitute_scale,
-            line,
-            digit,
-        }
     }
 }
 

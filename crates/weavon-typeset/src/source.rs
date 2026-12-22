@@ -1,6 +1,6 @@
 //! The page and paragraph formats of a Word source, for the layout.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use weavon_align::{TreeIx, link};
 use weavon_ast::walk::query_inlines;
@@ -8,14 +8,16 @@ use weavon_ast::{Attr, Block, Inline, Pandoc, Table, Text};
 use weavon_scene::tree::{NodeRef, Slot, TreeNode};
 use weavon_scene::{
     Align as SourceAlign, Attach, Border, BreakKind, ColorRef, Columns, Content, DrawingContent,
-    FieldKind, Fill, HeaderSet, Indent, LabelSuffix, Length, LineSpacing, NodeIx, ParaFormat,
-    ParaId, Paragraph, RelativeRect, Run, RunKind, SceneDoc, SectionId, SectionKind, SectionStart,
-    SignedLength, Space, StoryId, WordSection,
+    FieldKind, Fill, FontId, HeaderSet, Indent, LabelSuffix, Length, LineSpacing, NodeIx,
+    ParaFormat, ParaId, Paragraph, RelativeRect, Run, RunFormat, RunFormatId, RunKind, SceneDoc,
+    SectionId, SectionKind, SectionStart, SignedLength, Space, StoryId, WordSection,
 };
 
 use weavon_core::{Context, Diagnostic};
+use weavon_data::fonts::office_font;
 
-use super::css::MarginBoxRule;
+use super::css::{FontFamily, MarginBoxRule};
+use super::font::office::{Metrics, first_name, has_widths_of, is_symbol_font};
 use super::font::{Fonts, Rgb};
 use super::hyphen::Hyphens;
 use super::layout::{Align, Settings};
@@ -35,34 +37,6 @@ const HALF_EMU_PER_POINT: f64 = 25_400.0;
 
 /// The narrowest text column that a source indent leaves, in points.
 const MIN_INDENTED_WIDTH: f64 = 36.0;
-
-/// The height of a line with single spacing, as a factor of the font size,
-/// for a font with no entry in [`LINE_FACTORS`]. It is the factor of Times
-/// New Roman, Arial and their metric twins.
-const SINGLE_LINE: f64 = 1.15;
-
-/// The height of a line with single spacing of a Word font, as a factor of
-/// the font size. Word takes the height from the font metrics, as
-/// (ascent + descent + line gap) / units per em.
-const LINE_FACTORS: [(&str, f64); 10] = [
-    ("Calibri", 1.2207),
-    ("Calibri Light", 1.2207),
-    ("Carlito", 1.2207),
-    ("Cambria", 1.1724),
-    ("Caladea", 1.1724),
-    ("Segoe UI", 1.3301),
-    ("Verdana", 1.2153),
-    ("Tahoma", 1.207),
-    ("Georgia", 1.1362),
-    ("Courier New", 1.1328),
-];
-
-fn line_factor(font: Option<&str>) -> f64 {
-    LINE_FACTORS
-        .iter()
-        .find(|(name, _)| font.is_some_and(|font| font.eq_ignore_ascii_case(name)))
-        .map_or(SINGLE_LINE, |(_, factor)| *factor)
-}
 
 /// The largest font size of Word, 1,638 points.
 const MAX_SIZE: f64 = 1638.0;
@@ -136,6 +110,8 @@ pub(crate) struct BlockFormat {
     pub(crate) align: Align,
     pub(crate) line: LineRule,
     pub(crate) size: f64,
+    /// The font of the text. A paragraph has one font.
+    pub(crate) font: Option<FontId>,
     /// The height of a line with single spacing, in points.
     pub(crate) single: f64,
     pub(crate) color: Option<Rgb>,
@@ -237,6 +213,10 @@ pub struct SourceLayout {
     /// The distance between the default tab stops, in points.
     pub(crate) tab: f64,
     first_para: Option<BlockFormat>,
+    /// The family of each font of the text.
+    families: HashMap<FontId, FontFamily>,
+    /// Each font that the text names, with the font that the layout uses.
+    named: Vec<(FontId, Option<FontId>)>,
     entries: HashMap<usize, Entry>,
     /// The crop of each cropped image, by the address of its attributes.
     crops: HashMap<usize, RelativeRect>,
@@ -255,7 +235,7 @@ impl SourceLayout {
     /// multiple of the font size.
     pub fn body_line_height(&self) -> f64 {
         self.first_para
-            .map_or(SINGLE_LINE, |format| format.single / format.size)
+            .map_or(single_line(""), |format| format.single / format.size)
     }
 
     /// Reads the scene of `context`. The result is empty without a scene or
@@ -348,7 +328,13 @@ impl SourceLayout {
             }
         }
         let stories = Running::new(scene);
+        let named = named_fonts(scene, &stories);
+        let used = named.iter().filter_map(|(_, used)| *used);
         Self {
+            families: used
+                .map(|id| (id, FontFamily::named(&scene.font(id).name)))
+                .collect(),
+            named,
             page: page(scene, &stories),
             tab: Some(points(scene.settings().default_tab))
                 .filter(|tab| *tab > 0.0)
@@ -361,9 +347,16 @@ impl SourceLayout {
         }
     }
 
+    /// Reports the fonts of `scene` whose place another font takes. Changes
+    /// the labels to symbols that `fonts` can draw.
+    pub fn use_fonts(&mut self, scene: &SceneDoc, fonts: &Fonts, context: &mut Context) {
+        self.fit_labels(fonts);
+        self.report_fonts(scene, fonts, context);
+    }
+
     /// Gives each label symbol with no outline in `fonts` the nearest symbol
     /// of the text font.
-    pub fn fit_labels(&mut self, fonts: &Fonts) {
+    fn fit_labels(&mut self, fonts: &Fonts) {
         for label in self.entries.values_mut().filter_map(|e| e.label.as_mut()) {
             let shown = |c| {
                 if fonts.has_outline(c) {
@@ -373,6 +366,50 @@ impl SourceLayout {
                 }
             };
             label.text = label.text.chars().map(shown).collect();
+        }
+    }
+
+    /// Gives the text the main font of the options in place of its own fonts.
+    pub fn use_main_font(&mut self) {
+        self.families.clear();
+    }
+
+    /// The family of the font `font`, or of the body text without a font.
+    pub(crate) fn family(&self, font: Option<FontId>) -> Option<&FontFamily> {
+        let body = || self.first_para.and_then(|format| format.font);
+        self.families.get(&font.or_else(body)?)
+    }
+
+    /// Reports each font of the text whose place another font takes.
+    fn report_fonts(&self, scene: &SceneDoc, fonts: &Fonts, context: &mut Context) {
+        let mut told = HashSet::new();
+        let mut helps = !context.host().is_sandboxed();
+        for (named, used) in &self.named {
+            let name = first_name(&scene.font(*named).name);
+            let family = self.family(*used).and_then(|family| family.names.first());
+            let drawn = fonts.drawn_family(family);
+            if name.is_empty() || has_widths_of(drawn, name) || !told.insert((name, drawn)) {
+                continue;
+            }
+            let mut warning = Diagnostic::warning(
+                "W_FONT_SUBSTITUTED",
+                weavon_ast::join_text!("The PDF uses ", drawn, " in place of the font ", name, "."),
+            );
+            if helps
+                && family.is_some()
+                && *used == Some(*named)
+                && let Some(font) = office_font(name)
+            {
+                helps = false;
+                warning = warning.with_help(weavon_ast::join_text!(
+                    "Run `weavon setup --fonts office` to use ",
+                    font.open,
+                    ", an open font in place of ",
+                    font.office,
+                    "."
+                ));
+            }
+            context.emit_diagnostic(warning);
         }
     }
 
@@ -709,6 +746,38 @@ fn stories_have_page_field(scene: &SceneDoc, set: &HeaderSet) -> bool {
     })
 }
 
+/// Each font that the text of `scene` names, with the font that the layout
+/// uses. Only a header or a footer has a font for each run.
+fn named_fonts(scene: &SceneDoc, running: &Running) -> Vec<(FontId, Option<FontId>)> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for story in scene.story_ids() {
+        let each_run = running.has(story);
+        for item in scene.story(story).items() {
+            let Content::Para { para } = item else {
+                continue;
+            };
+            let para = scene.para(*para);
+            let main = text_font(scene, main_format(scene, para));
+            for run in para.runs.iter().filter(|run| has_text(run)) {
+                let format = scene.run_format(run.format);
+                let used = if each_run {
+                    text_font(scene, format)
+                } else {
+                    main
+                };
+                let pair = latin_font(format).map(|named| (named, used));
+                out.extend(pair.filter(|pair| seen.insert(*pair)));
+            }
+        }
+    }
+    out
+}
+
+fn has_text(run: &Run) -> bool {
+    matches!(&run.kind, RunKind::Text { text } if !text.trim().is_empty())
+}
+
 /// The [`block_format`] of the paragraph `id` between the paragraphs of its
 /// story. Contextual spacing drops its space to a paragraph of the same style.
 fn placed_format(scene: &SceneDoc, id: ParaId) -> (BlockFormat, bool) {
@@ -732,12 +801,28 @@ fn placed_format(scene: &SceneDoc, id: ParaId) -> (BlockFormat, bool) {
     (format, page)
 }
 
+/// The format that has the most text of `para`, or the format of its mark
+/// when it has no text.
+fn main_format<'s>(scene: &'s SceneDoc, para: &Paragraph) -> &'s RunFormat {
+    let mut lengths: HashMap<RunFormatId, usize> = HashMap::new();
+    let mut main = (0, para.mark);
+    for run in para.runs.iter().filter(|run| has_text(run)) {
+        let RunKind::Text { text } = &run.kind else {
+            continue;
+        };
+        let length = lengths.entry(run.format).or_default();
+        *length += text.len();
+        if *length > main.0 {
+            main = (*length, run.format);
+        }
+    }
+    scene.run_format(main.1)
+}
+
 /// The format of the paragraph `para`, and whether a page break comes
 /// before its text.
 fn block_format(scene: &SceneDoc, para: &Paragraph) -> (BlockFormat, bool) {
     let p = scene.para_format(para.format);
-    let has_text =
-        |run: &Run| matches!(&run.kind, RunKind::Text { text } if !text.trim().is_empty());
     let first_text = para.runs.iter().position(has_text);
     let last_text = para.runs.iter().rposition(has_text);
     let text_formats = || {
@@ -746,15 +831,10 @@ fn block_format(scene: &SceneDoc, para: &Paragraph) -> (BlockFormat, bool) {
             .filter(|run| has_text(run))
             .map(|run| scene.run_format(run.format))
     };
-    let first_text_format = text_formats()
-        .next()
-        .unwrap_or_else(|| scene.run_format(para.mark));
-    let size = points(first_text_format.size.get()).clamp(1.0, MAX_SIZE);
-    let font = first_text_format
-        .fonts
-        .ascii
-        .map(|id| &*scene.font(id).name);
-    let single = size * line_factor(font);
+    let main = main_format(scene, para);
+    let size = points(main.size.get()).clamp(1.0, MAX_SIZE);
+    let name = latin_font(main).map_or("", |id| &*scene.font(id).name);
+    let single = size * single_line(name);
     let page_break = |run: &Run| {
         matches!(
             run.kind,
@@ -780,11 +860,11 @@ fn block_format(scene: &SceneDoc, para: &Paragraph) -> (BlockFormat, bool) {
         align: align(p),
         line: line(p.line),
         size,
+        font: text_font(scene, main),
         single,
-        color: rgb(first_text_format.color)
-            .filter(|_| text_formats().all(|f| f.color == first_text_format.color)),
-        bold: first_text_format.bold && text_formats().all(|f| f.bold),
-        italic: first_text_format.italic && text_formats().all(|f| f.italic),
+        color: rgb(main.color).filter(|_| text_formats().all(|f| f.color == main.color)),
+        bold: main.bold && text_formats().all(|f| f.bold),
+        italic: main.italic && text_formats().all(|f| f.italic),
         break_after,
         keep_next: p.keep_next,
         keep_lines: p.keep_lines,
@@ -792,6 +872,22 @@ fn block_format(scene: &SceneDoc, para: &Paragraph) -> (BlockFormat, bool) {
         edges: [edge(b.top), edge(b.end), edge(b.bottom), edge(b.start)],
     };
     (format, p.page_break_before || break_before)
+}
+
+/// The height of a line with single spacing of the font `name`, as a factor
+/// of the font size.
+fn single_line(name: &str) -> f64 {
+    let (above, below) = Metrics::of(name).line();
+    above + below
+}
+
+fn latin_font(format: &RunFormat) -> Option<FontId> {
+    format.fonts.ascii.or(format.fonts.h_ansi)
+}
+
+/// The font that `format` gives to letters. A symbol font has none.
+fn text_font(scene: &SceneDoc, format: &RunFormat) -> Option<FontId> {
+    latin_font(format).filter(|id| !is_symbol_font(&scene.font(*id).name))
 }
 
 fn points(length: Length) -> f64 {

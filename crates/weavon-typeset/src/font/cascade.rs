@@ -110,6 +110,22 @@ impl Fonts {
         }
     }
 
+    /// The family that draws the text of the family `name`, or of text with
+    /// no family.
+    pub(crate) fn drawn_family(&self, name: Option<&FamilyName>) -> &str {
+        if let Some(FamilyName::Literal(name)) = name
+            && let Some(source) = self.sources.iter().find(|source| source.name == *name)
+        {
+            return &source.drawn;
+        }
+        let main = self.stacks[0]
+            .1
+            .first()
+            .and_then(|face| self.faces.get(*face));
+        main.and_then(|face| face.data.family_name())
+            .unwrap_or("Arimo")
+    }
+
     /// Returns `true` when the first choice of the list `id` is monospaced.
     /// A later `monospace` keeps the proportional spacing of an earlier name.
     pub(crate) fn family_mono(&self, id: FamilyId) -> bool {

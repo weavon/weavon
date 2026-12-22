@@ -4,9 +4,9 @@ use weavon_pdf::{ComplianceStandard, check_pdf_compliance};
 use weavon_scene::tree::{PandocCell, Slot, TreePath};
 use weavon_scene::{
     self as scene, Attach, Color, ColorRef, DocSettings, Drawing, DrawingContent, DrawingPlacement,
-    Extent, Family, FieldKind, Floating, HPos, HRef, Indent, Length, LevelDef, LineSpacing,
-    ListDef, ListInstance, ListLevel, ListMark, ListRef, NonEmpty, ParaFormat, ParaId, ParaPiece,
-    Paragraph, PositiveLength, PtabAlign, PtabBase, RowHeight, Run, RunFormat, RunKind,
+    Extent, Family, FieldKind, Floating, FontFace, HPos, HRef, Indent, Length, LevelDef,
+    LineSpacing, ListDef, ListInstance, ListLevel, ListMark, ListRef, NonEmpty, ParaFormat, ParaId,
+    ParaPiece, Paragraph, PositiveLength, PtabAlign, PtabBase, RowHeight, Run, RunFormat, RunKind,
     SceneBuilder, Section, SectionKind, SignedLength, Space, StoryId, TabLeader, VPos, VRef,
     WordSection,
 };
@@ -248,6 +248,8 @@ struct Word {
     b: SceneBuilder,
     section: WordSection,
     blocks: Vec<Block>,
+    /// The font of the next paragraphs.
+    font: Option<&'static str>,
 }
 
 fn line_format() -> ParaFormat {
@@ -274,6 +276,7 @@ impl Word {
             b: SceneBuilder::new(Family::Docx, settings, 1 << 24),
             section: WordSection::default(),
             blocks: Vec::new(),
+            font: None,
         }
     }
 
@@ -290,6 +293,9 @@ impl Word {
     ) -> ParaId {
         let mut run = RunFormat::default();
         run.size = PositiveLength::new(Length::points(10)).unwrap();
+        if let Some(font) = self.font {
+            run.fonts.ascii = Some(self.b.font(FontFace::new(font.into())).unwrap());
+        }
         let run = self.b.run_format(run).unwrap();
         let format = self.b.para_format(format).unwrap();
         let mut para = Paragraph::new(format, run);

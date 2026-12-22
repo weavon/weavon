@@ -29,6 +29,14 @@ const RUN_FONTS: [&str; 11] = [
     "Book Antiqua",
 ];
 
+/// The program without the fonts of the system, so each machine gives the same
+/// result.
+fn weavon() -> Command {
+    let mut command = Command::new(WEAVON);
+    command.env("WEAVON_NO_SYSTEM_FONTS", "1");
+    command
+}
+
 struct TempDir(PathBuf);
 
 impl TempDir {
@@ -58,6 +66,7 @@ fn docx(pages: u32, fonts: &[&str]) -> Vec<u8> {
     let parts = [
         ("[Content_Types].xml", r#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#.to_owned()),
         ("_rels/.rels", r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#.to_owned()),
+        ("word/_rels/document.xml.rels", r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/></Relationships>"#.to_owned()),
         ("word/document.xml", format!(r#"<?xml version="1.0" encoding="UTF-8"?><w:document {W}><w:body><w:p><w:r><w:t xml:space="preserve">Body text. </w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>Bold text.</w:t></w:r></w:p><w:p>{runs}</w:p></w:body></w:document>"#)),
         ("word/styles.xml", format!(r#"<?xml version="1.0" encoding="UTF-8"?><w:styles {W}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:asciiTheme="minorHAnsi" w:hAnsiTheme="minorHAnsi"/></w:rPr></w:rPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style></w:styles>"#)),
         ("word/theme/theme1.xml", r#"<?xml version="1.0" encoding="UTF-8"?><a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:themeElements><a:fontScheme name="Office"><a:majorFont><a:latin typeface="Calibri Light"/></a:majorFont><a:minorFont><a:latin typeface="Calibri"/></a:minorFont></a:fontScheme></a:themeElements></a:theme>"#.to_owned()),
@@ -72,7 +81,7 @@ fn docx(pages: u32, fonts: &[&str]) -> Vec<u8> {
 
 fn convert(dir: &Path, pages: u32, extra: &[&str]) -> (Output, Vec<u8>) {
     fs::write(dir.join("in.docx"), docx(pages, &RUN_FONTS)).unwrap();
-    let output = Command::new(WEAVON)
+    let output = weavon()
         .current_dir(dir)
         .args(["in.docx", "-o", "out.pdf", "--data-dir", "data"])
         .args(extra)
@@ -116,7 +125,7 @@ fn contains(haystack: &[u8], needle: &str) -> bool {
 #[test]
 fn a_docx_on_standard_input_produces_a_pdf() {
     let dir = TempDir::new("stdin");
-    let mut child = Command::new(WEAVON)
+    let mut child = weavon()
         .current_dir(&dir.0)
         .args(["-f", "docx", "-", "-o", "out.pdf", "--data-dir", "data"])
         .stdin(Stdio::piped())
@@ -143,7 +152,7 @@ fn a_matching_office_font_and_a_changed_page_count_pass_fail_if_warnings() {
     let dir = TempDir::new("matching");
     install_carlito(&dir.0);
     fs::write(dir.0.join("in.docx"), docx(7, &[])).unwrap();
-    let output = Command::new(WEAVON)
+    let output = weavon()
         .current_dir(&dir.0)
         .args([
             "in.docx",
@@ -205,7 +214,7 @@ fn check_names_each_font() {
     let dir = TempDir::new("check");
     fs::write(dir.0.join("in.docx"), docx(1, &RUN_FONTS)).unwrap();
     let check = |fail_on: &[&str]| {
-        Command::new(WEAVON)
+        weavon()
             .current_dir(&dir.0)
             .args(["check", "--format", "json", "--data-dir", "data", "in.docx"])
             .args(fail_on)
@@ -256,7 +265,7 @@ fn an_installed_open_font_becomes_the_body_font_with_its_bold_face() {
         "{stderr}"
     );
     assert!(
-        stderr.contains("The PDF uses Carlito in place of the font Cambria."),
+        stderr.contains("The PDF uses Arimo in place of the font Cambria."),
         "{stderr}"
     );
     assert!(contains(&pdf, "Cousine"), "no Regular face");

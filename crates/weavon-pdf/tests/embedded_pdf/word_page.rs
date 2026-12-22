@@ -186,6 +186,39 @@ fn page_setup(size: [u16; 2], sides: [u16; 2]) -> PageSetup {
     PageSetup::new(size, margins, Orientation::Portrait)
 }
 
+/// The font sizes and the distance of the first two lines of a Word file
+/// whose text has the size 10 and the font `font`, with no installed font.
+fn core_text(font: &'static str) -> (Vec<String>, f64) {
+    let mut word = Word::new();
+    word.font = Some(font);
+    word.body(ParaFormat::default(), "First");
+    word.body(ParaFormat::default(), "Second");
+    let pdf = word.pdf(&mut Context::pure());
+    let page = &content_streams(&pdf)[0];
+    let sizes = page
+        .split(" Tf")
+        .filter_map(|part| part.split(' ').next_back());
+    let line = |text: &str| text_xy(page, &format!("({text}) Tj")).unwrap().1;
+    let sizes = sizes.take(2).map(str::to_owned).collect();
+    (sizes, line("First") - line("Second"))
+}
+
+#[test]
+fn a_core_font_takes_the_width_and_the_line_height_of_an_absent_word_font() {
+    for (font, size, line) in [
+        ("Calibri", "9.15", 12.21),
+        ("Times New Roman", "9.1", 11.5),
+        ("Cambria", "9.77", 11.72),
+        ("Verdana", "11.5", 12.15),
+        ("Arial", "10", 11.5),
+        ("Courier New", "10", 11.33),
+    ] {
+        let (sizes, pitch) = core_text(font);
+        assert_eq!(sizes, [size; 2], "{font}");
+        assert!((pitch - line).abs() < 0.02, "{font}: {pitch}");
+    }
+}
+
 #[test]
 fn each_word_section_has_its_own_page_size_and_side_margins() {
     let mut word = Word::new();

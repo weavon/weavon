@@ -273,7 +273,7 @@ impl Layout<'_, '_> {
     }
 
     fn story_style(&mut self, span: &SpanStyle) -> RunStyle {
-        let mut style = self.style(span.size);
+        let mut style = self.style_in(span.size, span.font);
         style.color = span.color;
         style.bold = span.bold;
         style.italic = span.italic;

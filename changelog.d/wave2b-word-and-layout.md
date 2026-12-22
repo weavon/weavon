@@ -1,3 +1,7 @@
+### Added
+
+- Give each paragraph of a Word file its own font in a PDF. Weavon takes the font that the file names when it is installed, then an open font with the same widths, and then the core font at the size that gives the text the width of the named font. The PDF had one font for all the text, so its lines and pages broke at other places than in Word.
+
 ### Fixed
 
 - Move a tall line or formula to the next page when the floats of a page leave no room for it. The line covered the bottom margin of the PDF page.

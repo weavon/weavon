@@ -232,7 +232,7 @@ pub(super) fn glyph_warnings(context: &Context) -> Vec<String> {
 }
 
 /// Returns the file with each compressed stream in decompressed form.
-fn inflated(pdf: &[u8]) -> String {
+pub(super) fn inflated(pdf: &[u8]) -> String {
     let mut out = String::new();
     let mut pos = 0usize;
     while let Some(rel) = find_subslice(&pdf[pos..], b"stream\n") {

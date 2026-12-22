@@ -344,9 +344,10 @@ rendering possible.
   pack with `weavon setup --fonts cjk`, `arabic`, `math`, or `all`.
   `weavon setup --fonts office` installs open fonts in place of Calibri,
   Cambria, Arial, Times New Roman, Courier New, Georgia, and Segoe UI. A Word
-  to PDF conversion then uses the open font of the Word body font. The widths
-  of some pairs differ, and [`tools/fonts/README.md`](tools/fonts/README.md)
-  gives the measurements.
+  to PDF conversion gives each paragraph its own font when it is installed, or
+  else the open font. Without both, the core font takes the size that gives the
+  width of the Word font. The widths of some pairs differ, and
+  [`tools/fonts/README.md`](tools/fonts/README.md) gives the measurements.
   You can also give your own font file, for example `-V mainfont=/fonts/Inter.ttf`.
   TrueType, OpenType CFF, CID-keyed CFF and CFF2 variable fonts and font
   collections (`.ttc` and `.otc`) work.

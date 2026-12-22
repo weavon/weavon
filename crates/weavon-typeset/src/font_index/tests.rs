@@ -170,7 +170,7 @@ fn a_family_name_finds_the_regular_face_of_an_indexed_font() {
 }
 
 #[test]
-fn a_family_name_finds_each_style_and_a_postscript_name_one_face() {
+fn a_family_name_finds_each_style_and_the_name_of_a_bold_face_one_face() {
     let mut host = PureHost::default();
     host.files
         .insert("/fonts/b.ttf".into(), arimo_bold().to_vec());
@@ -183,10 +183,13 @@ fn a_family_name_finds_each_style_and_a_postscript_name_one_face() {
         index: Some(0),
         lang: None,
     };
-    assert_eq!(
-        index.family_files("Arimo"),
-        [file("/fonts/r.ttf"), file("/fonts/b.ttf")]
-    );
+    for name in ["Arimo", "Arimo-Regular"] {
+        assert_eq!(
+            index.family_files(name),
+            [file("/fonts/r.ttf"), file("/fonts/b.ttf")],
+            "{name}"
+        );
+    }
     assert_eq!(index.family_files("Arimo-Bold"), [file("/fonts/b.ttf")]);
 }
 

@@ -1,13 +1,14 @@
 //! The headers and the footers of a Word source.
 
 use weavon_scene::{
-    Baseline, DrawingContent, DrawingId, DrawingPlacement, FieldKind, Fill, HAlign, HPos, HRef,
-    HeaderSet, Position, PtabAlign, RunFormatId, Strike, TabAlign, TableId, VAlign, VPos, VRef,
-    Width,
+    Baseline, DrawingContent, DrawingId, DrawingPlacement, FieldKind, Fill, FontId, HAlign, HPos,
+    HRef, HeaderSet, Position, PtabAlign, RunFormatId, Strike, TabAlign, TableId, VAlign, VPos,
+    VRef, Width,
 };
 
 use crate::css::{ContentItem, CounterStyle, StringPolicy};
 use crate::font::Font;
+use crate::font::office::Metrics;
 use crate::layout::PageGeom;
 
 use super::table::{RowRule, SourceCell, cell_items, row_rule, source_cell};
@@ -58,6 +59,9 @@ pub(crate) enum Span {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SpanStyle {
     pub(crate) size: f64,
+    pub(crate) font: Option<FontId>,
+    /// The width of the text, relative to a core face.
+    width: f64,
     pub(crate) color: Rgb,
     pub(crate) bold: bool,
     pub(crate) italic: bool,
@@ -256,6 +260,11 @@ impl Running {
         boxes
     }
 
+    /// Tells whether `story` is a header or a footer.
+    pub(super) fn has(&self, story: StoryId) -> bool {
+        self.stories.contains_key(&story)
+    }
+
     pub(crate) fn first_page(&self) -> PagePlace {
         self.start(0, 1, true)
     }
@@ -411,8 +420,12 @@ fn para_of(scene: &SceneDoc, id: ParaId, depth: usize) -> StoryPara {
 
 fn span_style(scene: &SceneDoc, id: RunFormatId) -> SpanStyle {
     let format = scene.run_format(id);
+    let font = text_font(scene, format);
+    let name = font.map_or("", |id| &*scene.font(id).name);
     SpanStyle {
         size: points(format.size.get()).clamp(1.0, MAX_SIZE),
+        font,
+        width: Metrics::of(name).width(format.bold),
         color: rgb(format.color).unwrap_or_default(),
         bold: format.bold,
         italic: format.italic,
@@ -649,7 +662,7 @@ fn text_width(text: &str, style: &SpanStyle) -> f64 {
         Err(_) if c >= '\u{2E80}' => 1000,
         Err(_) => 556,
     };
-    text.chars().map(width).map(f64::from).sum::<f64>() * style.size / 1000.0
+    text.chars().map(width).map(f64::from).sum::<f64>() * style.size * style.width / 1000.0
 }
 
 #[cfg(test)]

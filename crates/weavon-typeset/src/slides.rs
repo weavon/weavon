@@ -17,7 +17,7 @@ use weavon_scene::{
 
 use crate::PdfResult as Result;
 use crate::display::{Artifact, Canvas};
-use crate::font::Fonts;
+use crate::font::{Fonts, ShownText};
 use crate::graphics::Graphics;
 use crate::layout::Rendered;
 use crate::sheets;
@@ -108,16 +108,7 @@ pub fn render_scene_sections(
     Ok(stage.finish())
 }
 
-/// The text and the font names of a scene, for the search of its fonts.
-#[derive(Debug, Default)]
-pub struct SceneText {
-    /// All text of the scene.
-    pub text: String,
-    /// The names of the fonts of the text, each one time.
-    pub families: Vec<String>,
-}
-
-impl SceneText {
+impl ShownText {
     /// Reads the shown text of `scene`.
     pub fn of(scene: &SceneDoc) -> Self {
         let mut out = Self::default();
@@ -137,7 +128,7 @@ impl SceneText {
             } = scene.run_format(format).fonts;
             for font in [ascii, h_ansi, east_asia].into_iter().flatten() {
                 if fonts.insert(font) {
-                    out.families.push(scene.font(font).name.to_string());
+                    out.fonts.push(scene.font(font).clone());
                 }
             }
         };

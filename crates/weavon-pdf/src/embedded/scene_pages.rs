@@ -3,7 +3,7 @@ use std::sync::Arc;
 use weavon_ast::Pandoc;
 use weavon_core::Context;
 use weavon_scene::SceneDoc;
-use weavon_typeset::{SceneText, has_scene_sections, unchanged_scene};
+use weavon_typeset::{has_scene_sections, unchanged_scene};
 
 use super::EmbeddedPdfOptions;
 
@@ -38,12 +38,4 @@ pub(super) fn source_pages(
         && has_scene_sections(scene)
         && unchanged_scene(scene, doc, context.conversion_limits().max_xml_memory);
     shown.then(|| Arc::clone(scene))
-}
-
-pub(super) fn add_text(scene: Option<&SceneDoc>, text: &mut String, families: &mut Vec<String>) {
-    if let Some(scene) = scene {
-        let shown = SceneText::of(scene);
-        text.push_str(&shown.text);
-        families.extend(shown.families);
-    }
 }

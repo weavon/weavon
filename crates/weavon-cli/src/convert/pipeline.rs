@@ -76,7 +76,8 @@ struct WriterSetup {
     highlight_theme: Option<weavon::LoadedFile>,
     includes: Includes,
     file_metadata: Option<weavon::ast::Meta>,
-    word_fonts: Option<weavon_docx::WordFonts>,
+    /// The page count that Word stored in the source file.
+    word_pages: Option<u32>,
     citeproc_enabled: bool,
 }
 
@@ -772,7 +773,7 @@ fn prepare_writer(
         highlight_theme,
         includes,
         file_metadata,
-        word_fonts: None,
+        word_pages: None,
         citeproc_enabled,
     })
 }
@@ -899,15 +900,11 @@ fn write_document(
     }
     if embedded_pdf {
         apply_embedded_pdf_css(settings, writer_options, context)?;
-        let word_pdf = setup
-            .word_fonts
-            .take()
-            .map(|fonts| office_fonts::choose(fonts, &doc, writer_options, context));
         let converted = write_embedded_pdf_output(
             &doc,
             writer_options,
             settings,
-            word_pdf.as_ref(),
+            setup.word_pages,
             &mut template_messages,
             context,
         );
