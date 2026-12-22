@@ -8,6 +8,7 @@ mod uri;
 
 use crate::CrateResult as Result;
 use inline::{Breaks, Font};
+use weavon_ast::walk::{query_blocks, query_inlines};
 use weavon_ast::{
     Attr, Block, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MetaValue, Pandoc,
 };
@@ -82,8 +83,21 @@ pub(crate) fn write(
     };
     let mut vars = renderer.metadata(doc, title, title_doc)?;
     let mut body = Doc::default();
-    renderer.document(&doc.blocks, &mut body)?;
-    renderer.add_body(&mut vars, body);
+    if renderer.needs_complete_body(&doc.blocks) {
+        renderer.document(&doc.blocks, &mut body)?;
+        renderer.add_variables(&mut vars);
+    } else {
+        renderer.add_variables(&mut vars);
+        if let Some(mut parts) = renderer.ctx.template_body(template, &mut vars, width) {
+            renderer.document(&doc.blocks, &mut parts)?;
+            if let Some(text) = renderer.ctx.finish_template_body(parts)? {
+                return Ok(text);
+            }
+        } else {
+            renderer.document(&doc.blocks, &mut body)?;
+        }
+    }
+    vars.insert("body", Val::Simple(body));
     (renderer.ctx)
         .render_template_owned(template, vars, width)
         .map_err(Into::into)
@@ -455,7 +469,30 @@ impl Renderer<'_> {
         Ok(vars)
     }
 
-    fn add_body(&self, vars: &mut Vars, body: Doc) {
+    fn needs_complete_body(&self, blocks: &Vec<Block>) -> bool {
+        let man = self.format == Format::Man;
+        self.notes.iter().chain([blocks]).any(|blocks| {
+            if self.check_nesting(blocks).is_err() {
+                return true;
+            }
+            let mut found = false;
+            query_blocks(blocks, |block| {
+                found |= match block {
+                    Block::Table(_) => man,
+                    Block::CodeBlock(_) => !man,
+                    _ => false,
+                };
+            });
+            if !man {
+                query_inlines(blocks, |inline| {
+                    found |= matches!(inline, Inline::Code(_) | Inline::Math(..));
+                });
+            }
+            found
+        })
+    }
+
+    fn add_variables(&self, vars: &mut Vars) {
         if self.format == Format::Man {
             vars.insert("has-tables", Val::Bool(self.table));
         } else {
@@ -467,7 +504,7 @@ impl Renderer<'_> {
             }
         }
         vars.0.extend(self.options.variables.0.clone());
-        vars.insert("body", Val::Simple(body));
+        vars.0.remove("body");
     }
 
     fn meta(&mut self, value: &MetaValue) -> Result<Val> {
