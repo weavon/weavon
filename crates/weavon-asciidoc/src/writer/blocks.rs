@@ -2,7 +2,8 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Block, Caption, Inline, ListAttributes, ListNumberStyle, MathType};
 use weavon_core::{Extension, FormatId, shared};
 use weavon_layout::{
-    Doc, Parts, blankline, cr, empty, hcat, literal, nest, nowrap, remove_final_newline, vcat,
+    Doc, Parts, blankline, chomp, cr, empty, flush, hcat, literal, nest, nowrap,
+    remove_final_newline, vcat,
 };
 
 use super::ordered::{asciidoctor_list, may_start_ordered, starts_ordered};
@@ -35,6 +36,49 @@ pub(super) struct ListDepth {
     bullet: usize,
     ordered: usize,
     definition: usize,
+    /// Whether a quotation or a figure holds the block.
+    held: bool,
+}
+
+impl ListDepth {
+    const fn is_nested(self) -> bool {
+        self.held || self.is_open()
+    }
+
+    const fn is_open(self) -> bool {
+        self.bullet + self.ordered + self.definition > 0
+    }
+}
+
+fn starts_with_class(attr: &Attr, class: &str) -> bool {
+    attr.classes.first().is_some_and(|first| first == class)
+}
+
+/// Whether Pandoc reads a division as the section of its first heading. At the
+/// top level the division must hold no heading of the same or a higher rank.
+fn opens_section(attr: &Attr, level: i64, rest: &[Block], top: bool) -> bool {
+    fn is_below(level: i64, blocks: &[Block]) -> bool {
+        blocks.iter().all(|block| match block {
+            Block::Header(b) => b.0 > level,
+            Block::Div(b) => is_below(level, &b.1),
+            _ => true,
+        })
+    }
+    starts_with_class(attr, "section")
+        || top
+            && !["column", "columns", "cell"]
+                .iter()
+                .any(|class| attr.has_class(class))
+            && is_below(level, rest)
+}
+
+fn is_blank(block: &Block) -> bool {
+    matches!(block, Block::Plain(inlines) | Block::Para(inlines)
+        if inlines.iter().all(|inline| matches!(inline, Inline::Space | Inline::SoftBreak)))
+}
+
+const fn is_formula(inline: Option<&Inline>) -> bool {
+    matches!(inline, Some(Inline::Math(MathType::DisplayMath, _)))
 }
 
 impl Renderer<'_> {
@@ -63,14 +107,8 @@ impl Renderer<'_> {
         list: ListDepth,
         table: usize,
     ) -> Doc {
-        let body = self.guard_paragraph(place, inlines, self.paragraph(inlines, table > 0));
-        if list.ordered + list.bullet + list.definition > 0
-            && matches!(inlines, [Inline::Math(MathType::DisplayMath, _)])
-        {
-            vcat([literal("+"), body])
-        } else {
-            body
-        }
+        self.in_list = list.is_open();
+        self.guard_paragraph(place, inlines, self.lead(inlines, table > 0))
     }
 
     /// Puts `{empty}` before a paragraph whose text starts like an ordered
@@ -101,39 +139,27 @@ impl Renderer<'_> {
     }
 
     fn block(&mut self, block: &Block, list: ListDepth, table: usize) -> Doc {
+        self.in_list = list.is_open();
         match block {
             Block::Plain(inlines) => self.paragraph_block(inlines, Place::Plain, list, table),
             Block::Para(inlines) => self.paragraph_block(inlines, Place::Para, list, table),
             Block::LineBlock(lines) => {
-                let mut verse = literal("[verse]\n--");
+                let mut verse = literal("[verse]\n--\n");
                 for line in lines {
-                    let line = remove_final_newline(self.inlines(line, false, table > 0));
-                    verse = verse + literal("\n") + nowrap(line);
+                    let text = remove_final_newline(self.inlines(line, false, table > 0));
+                    verse += if !text.is_empty() || self.options.native_features {
+                        nowrap(text) + literal("\n")
+                    } else if line.is_empty() {
+                        blankline()
+                    } else {
+                        empty()
+                    };
                 }
-                verse + literal("\n--")
+                verse + literal("--")
             }
             Block::Header(b) => {
                 let (level, attr, title) = &**b;
-                let extension = self.options.extensions;
-                let id = if (extension.contains(Extension::AutoIdentifiers)
-                    || self.dialect != Dialect::Modern)
-                    && !extension.contains(Extension::AsciiIdentifiers)
-                {
-                    let mut extensions = extension;
-                    extensions.disable(Extension::GfmAutoIdentifiers);
-                    let candidate = shared::auto_identifier(title, extensions);
-                    self.ids.unique(&candidate)
-                } else {
-                    weavon_ast::Text::default()
-                };
-                let markers = "=".repeat((level.saturating_add(1)).clamp(1, 64) as usize);
-                vcat([
-                    anchor(if attr.id != id { &attr.id } else { "" }),
-                    nowrap(hcat([
-                        literal(weavon_data::concat2(&markers, " ")),
-                        self.inlines(title, false, table > 0),
-                    ])),
-                ])
+                self.heading(*level, &attr.id, title, table)
             }
             Block::HorizontalRule => hcat([blankline(), literal("'''''")]),
             Block::RawBlock(b) if b.0.0.eq_ignore_ascii_case(FormatId::Asciidoc.as_str()) => {
@@ -171,13 +197,14 @@ impl Renderer<'_> {
                     weavon_data::push2(&mut output, code, "\n");
                 }
                 output.push_str(marker);
-                literal(output)
+                flush(literal(output))
             }
             Block::BlockQuote(blocks) => {
                 let nested = blocks
                     .iter()
                     .any(|block| matches!(block, Block::BlockQuote(_)));
-                let body = self.blocks(blocks, list, table);
+                let held = ListDepth { held: true, ..list };
+                let body = chomp(self.blocks(blocks, held, table));
                 let body = if nested {
                     vcat([literal("--"), body, blankline(), literal("--")])
                 } else {
@@ -197,6 +224,7 @@ impl Renderer<'_> {
             Block::DefinitionList(items) => {
                 let marker = ["::", ";;"][list.definition % 2];
                 vcat(items.iter().map(|(term, definitions)| {
+                    self.in_list = true;
                     let label = hcat([self.inlines(term, false, table > 0), literal(marker)]);
                     let depth = ListDepth {
                         definition: list.definition + 1,
@@ -230,11 +258,34 @@ impl Renderer<'_> {
                     };
                     vcat([caption, id, image])
                 } else {
-                    self.blocks(blocks, list, table)
+                    self.blocks(blocks, ListDepth { held: true, ..list }, table)
                 }
             }
             Block::Table(value) => self.table(value, list, table),
         }
+    }
+
+    fn heading(&mut self, level: i64, own_id: &str, title: &[Inline], table: usize) -> Doc {
+        let extension = self.options.extensions;
+        let id = if (extension.contains(Extension::AutoIdentifiers)
+            || self.dialect != Dialect::Modern)
+            && !extension.contains(Extension::AsciiIdentifiers)
+        {
+            let mut extensions = extension;
+            extensions.disable(Extension::GfmAutoIdentifiers);
+            let candidate = shared::auto_identifier(title, extensions);
+            self.ids.unique(&candidate)
+        } else {
+            weavon_ast::Text::default()
+        };
+        let markers = "=".repeat((level.saturating_add(1)).clamp(1, 64) as usize);
+        vcat([
+            anchor(if own_id != id { own_id } else { "" }),
+            nowrap(hcat([
+                literal(weavon_data::concat2(&markers, " ")),
+                self.inlines(title, false, table > 0),
+            ])),
+        ])
     }
 
     /// Writes a caption as a block title. Native mode writes one line without
@@ -297,25 +348,52 @@ impl Renderer<'_> {
     }
 
     fn division(&mut self, attr: &Attr, blocks: &[Block], list: ListDepth, table: usize) -> Doc {
-        let style = attr.classes.iter().find(|class| {
+        let native = self.options.native_features;
+        let top = !list.is_nested() && table == 0;
+        if !native
+            && let Some((Block::Header(heading), rest)) = blocks.split_first()
+            && opens_section(attr, heading.0, rest, top)
+        {
+            let (level, own, title) = &**heading;
+            let id = if attr.id.is_empty() && top {
+                &own.id
+            } else {
+                &attr.id
+            };
+            let heading = self.heading(*level, id, title, table);
+            return chomp(heading.above_blank(self.blocks(rest, list, table)));
+        }
+        let is_style = |class: &weavon_ast::Text| {
             weavon_ast::is_name!(
                 class.as_str(),
-                "note" | "tip" | "important" | "warning" | "caution" | "sidebar" | "example"
-            )
-        });
-        let Some(style) = style else {
-            return vcat([anchor(&attr.id), self.blocks(blocks, list, table)]);
+                "note" | "tip" | "important" | "warning" | "caution" | "sidebar"
+            ) || native && class == "example"
+        };
+        let count = if native { usize::MAX } else { 1 };
+        let Some(style) = attr
+            .classes
+            .iter()
+            .take(count)
+            .find(|class| is_style(class))
+        else {
+            return vcat([anchor(&attr.id), chomp(self.blocks(blocks, list, table))]);
         };
         let mut body = blocks;
         let mut title = empty();
         if let Some((Block::Div(b), rest)) = blocks.split_first()
             && b.0.has_class("title")
+            && (native || b.0.classes.len() == 1)
         {
             let (_, title_blocks) = &**b;
             body = rest;
             let value = shared::stringify_blocks(title_blocks);
             if !value.eq_ignore_ascii_case(style) {
-                title = literal(weavon_data::concat2(".", &value));
+                title = literal(".")
+                    + if native {
+                        literal(value)
+                    } else {
+                        self.blocks(title_blocks, list, table)
+                    };
             }
         }
         let marker = if style == "sidebar" { "****" } else { "====" };
@@ -388,27 +466,11 @@ impl Renderer<'_> {
     }
 
     fn definition(&mut self, blocks: &[Block], level: ListDepth, table: usize) -> Doc {
-        vcat(blocks.iter().enumerate().map(|(index, block)| {
-            let body = match block {
-                Block::OrderedList(b) => {
-                    let (options, items) = &**b;
-                    nest(
-                        2,
-                        self.list(items, Some(options), ListDepth::default(), table),
-                    )
-                }
-                Block::BulletList(items) => {
-                    nest(2, self.list(items, None, ListDepth::default(), table))
-                }
-                Block::CodeBlock(..) | Block::DefinitionList(_) => self.block(block, level, table),
-                _ => nest(2, self.block(block, level, table)),
-            };
-            if index == 0 || matches!(block, Block::DefinitionList(_)) {
-                body
-            } else {
-                vcat([literal("  +"), body])
-            }
-        }))
+        let blocks = blocks.iter().enumerate().map(|(index, block)| {
+            let join = if index == 0 { empty() } else { literal("+") };
+            vcat([join, self.block(block, level, table)])
+        });
+        nest(2, vcat(blocks))
     }
 
     fn item(&mut self, blocks: &[Block], level: ListDepth, table: usize) -> Doc {
@@ -416,7 +478,7 @@ impl Renderer<'_> {
             matches!(
                 block,
                 Block::Plain(inlines) | Block::Para(inlines)
-                    if !matches!(inlines.as_slice(), [Inline::Math(MathType::DisplayMath, _)])
+                    if !is_formula(inlines.first())
             )
         };
         let starts_inline = blocks.first().is_some_and(opens_item);
@@ -427,7 +489,11 @@ impl Renderer<'_> {
         }
         let mut written = offset;
         for (index, block) in blocks.iter().enumerate() {
+            self.in_list = true;
             let opens = written == 0 && opens_item(block);
+            if opens && is_blank(block) {
+                continue;
+            }
             let block_doc = match block {
                 Block::Plain(inlines) | Block::Para(inlines) if opens => self.guard_paragraph(
                     if matches!(block, Block::Para(_)) {
@@ -436,17 +502,7 @@ impl Renderer<'_> {
                         Place::Inline
                     },
                     inlines,
-                    if let Some(split) = inlines
-                        .iter()
-                        .position(|inline| matches!(inline, Inline::Math(MathType::DisplayMath, _)))
-                        && split > 0
-                    {
-                        vcat([
-                            self.inlines(&inlines[..split], false, table > 0),
-                            literal("+"),
-                            self.paragraph(inlines.get(split..).unwrap_or_default(), table > 0),
-                        ])
-                    } else if index == 0
+                    if index == 0
                         && self.dialect != Dialect::Legacy
                         && let Some(Inline::Str(mark)) = inlines.first()
                         && matches!(mark.as_str(), "☒" | "☐")
@@ -480,8 +536,12 @@ impl Renderer<'_> {
                         }
                         _ => true,
                     };
+                    let follows_list = matches!(
+                        blocks.get(index.wrapping_sub(1)),
+                        Some(Block::BulletList(_) | Block::OrderedList(_))
+                    );
                     hcat([
-                        if written > 1 && plain {
+                        if written > 1 && plain && !follows_list {
                             blankline()
                         } else {
                             cr()
@@ -489,9 +549,7 @@ impl Renderer<'_> {
                         block_doc,
                     ])
                 }
-                Block::Plain(inlines) | Block::Para(inlines)
-                    if matches!(inlines.as_slice(), [Inline::Math(MathType::DisplayMath, _)]) =>
-                {
+                Block::Plain(inlines) | Block::Para(inlines) if is_formula(inlines.first()) => {
                     hcat([cr(), block_doc])
                 }
                 Block::HorizontalRule => hcat([cr(), literal("+"), block_doc]),

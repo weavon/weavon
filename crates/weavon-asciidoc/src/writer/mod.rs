@@ -33,6 +33,7 @@ pub(super) fn write(
         dialect,
         messages: Vec::new(),
         ids: Default::default(),
+        in_list: false,
     };
     let mut stream = Stream::new(renderer.width());
     renderer.blocks_into(&doc.blocks, blocks::ListDepth::default(), 0, &mut stream);
@@ -43,6 +44,7 @@ pub(super) fn write(
             dialect,
             messages: Vec::new(),
             ids: Default::default(),
+            in_list: false,
         });
         let mut variables = TemplateContext::from_meta(
             &doc.meta,
@@ -93,6 +95,8 @@ struct Renderer<'a> {
     dialect: Dialect,
     messages: Vec<LogMessage>,
     ids: weavon_core::shared::IdentifierSet,
+    /// Whether a list holds the block, where `+` joins a formula to its item.
+    in_list: bool,
 }
 
 impl Renderer<'_> {
