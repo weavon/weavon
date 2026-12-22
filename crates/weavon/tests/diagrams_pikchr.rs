@@ -770,6 +770,85 @@ fn diagrams_pikchr_a_number_that_is_too_large_gives_a_message() {
     }
 }
 
+fn assert_above_the_size_limit(sources: &[&str]) {
+    for source in sources {
+        let error =
+            render_diagram_svg("pikchr", source, &DiagramOptions::default()).expect_err(source);
+        assert!(error.contains("the size limit"), "{source:?}: {error}");
+    }
+}
+
+#[test]
+fn diagrams_pikchr_a_line_that_is_too_far_away_gives_a_message() {
+    assert_above_the_size_limit(&[
+        "line from (1e308, 0) to (1e307, 0)",
+        "arrow from (1e308, 0) to (1e307, 0)",
+        "spline from (1e308, 0) to (1e307, 0) to (1e308, 0)",
+        "line from (1e20, 0) to (1e20 + 1, 0)",
+        "arrow from (0, 1e20) to (0, 1e20)",
+        "arc from (1e20, 0) to (1e20 + 1, 0)",
+        "scale = 1e308; line from (1, 1) right 1",
+        "scale = 1e308; arrow from (1, 1) to (2, 1)",
+        "scale = 1e308; arc from (1, 1) to (2, 2)",
+    ]);
+    let nearby = "box; line from (50, 50) to (50, 50)";
+    assert_eq!(svg(nearby), svg("box"));
+}
+
+#[test]
+fn diagrams_pikchr_an_arc_that_is_too_large_gives_a_message() {
+    assert_above_the_size_limit(&[
+        "arc from (-1e308, 0) to (1e308, 0)",
+        "arc rad 1e200 from (0, 0) to (1, 0)",
+        "arc rad 1e308 from (0, 0) to (1, 0)",
+        "arc rad 10000 from (0, 0) to (1, 0)",
+    ]);
+    let flat = draw("flat arc", "pikchr", "arc rad 5000 from (0, 0) to (1, 0)");
+    assert!(
+        flat.contains("d=\"M0 0 A640000 640000 0 0 0 128 0\""),
+        "{flat}"
+    );
+}
+
+#[test]
+fn diagrams_pikchr_a_scale_that_is_too_large_gives_a_message() {
+    assert_above_the_size_limit(&[
+        "scale = 1e7; text \"hi\"",
+        "scale = 1e20; thickness = 1e-22; arc from (0, 0) to (1e-20, 0)",
+    ]);
+    let path = |source: &str| {
+        let svg = svg(source);
+        attribute(tags(&svg, "path")[0], "d").map(str::to_owned)
+    };
+    assert_eq!(
+        path("scale = 1e6; thickness = 1e-8; arc from (0, 0) to (1e-6, 0)"),
+        path("arc from (0, 0) to (1, 0)"),
+    );
+}
+
+#[test]
+fn diagrams_pikchr_a_border_that_is_wider_than_a_drawing_gives_a_message() {
+    assert_above_the_size_limit(&[
+        "scale = 1e6; box wid 1e-6 ht 1e-6",
+        "scale = 1e6; box invis fill red wid 1e-6 ht 1e-6",
+        "scale = 1e6; line from (0, 0) to (1e-6, 0)",
+        "scale = 1e6; arc from (0, 0) to (1e-6, 0)",
+        "scale = 1e20; box wid 1e-20 ht 1e-20",
+        "scale = 1e300; circle rad 1e-300",
+        "scale = 1e300; line from (0, 0) to (1e-300, 0)",
+        "scale = 1e300; arc from (0, 0) to (1e-300, 0)",
+        "scale = 1e306; thickness = 10; box wid 1e-306 ht 1e-306",
+    ]);
+    let thick = draw("thick border", "pikchr", "thickness = 10; box");
+    assert!(thick.contains("stroke-width=\"1280\""), "{thick}");
+    for source in [
+        "scale = 1e6; text \"hi\"",
+        "scale = 1e6; box invis wid 1e-6 ht 1e-6 \"hi\"",
+    ] {
+        assert!(draw(source, "pikchr", source).contains(">hi</text>"));
+    }
+}
+
 #[test]
 fn diagrams_pikchr_a_long_gap_leaves_one_dot() {
     let gap = |source: &str| {

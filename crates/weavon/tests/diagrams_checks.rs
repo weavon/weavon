@@ -114,6 +114,14 @@ pub(crate) fn check_svg(name: &str, svg: &str) {
     }
     let body = svg.split_once("</defs>").map_or(svg, |(_, body)| body);
     for tag in body.split('<') {
+        for attribute_name in ["d", "stroke-width"] {
+            let largest = attribute(tag, attribute_name)
+                .unwrap_or_default()
+                .split(|sign: char| !sign.is_ascii_digit() && sign != '.')
+                .filter_map(|number| number.parse().ok())
+                .fold(0.0, f64::max);
+            assert!(largest <= 1_000_000.0, "{name}: {tag}");
+        }
         let value = |name| number(tag, name).unwrap_or(0.0);
         let round = |rx, ry| [value("cx") - rx, value("cy") - ry, 2.0 * rx, 2.0 * ry];
         let [x, y, width, height] = match tag.split(' ').next() {
