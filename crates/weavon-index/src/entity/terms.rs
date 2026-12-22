@@ -3,7 +3,7 @@ use std::ops::Range;
 use weavon_ast::slicing::SliceExt as _;
 
 use super::{EntityKind, Found, Scan, ceil_boundary, floor_boundary, key_text};
-use crate::error::IndexError;
+use crate::error::Result;
 
 const MAX_TERM_CHARS: usize = 100;
 const MAX_PARENTHETICAL_BYTES: usize = 240;
@@ -59,10 +59,7 @@ struct Parenthetical {
     terms: Vec<Range<usize>>,
 }
 
-pub(super) fn defined_terms_and_parties(
-    scan: &Scan<'_>,
-    found: &mut Found<'_>,
-) -> Result<(), IndexError> {
+pub(super) fn defined_terms_and_parties(scan: &Scan<'_>, found: &mut Found<'_>) -> Result<()> {
     let text = scan.text;
     let quoted = quoted_texts(text);
     let parentheticals = parentheticals(text, &quoted);
@@ -203,7 +200,7 @@ fn parties(
     after: usize,
     parentheticals: &[Parenthetical],
     found: &mut Found<'_>,
-) -> Result<(), IndexError> {
+) -> Result<()> {
     let first = parentheticals.partition_point(|paren| paren.open < after);
     let mut cursor = after;
     let mut count = 0;

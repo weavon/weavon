@@ -9,7 +9,8 @@ use weavon_ast::SortCold as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::FastHashSet;
 
-use crate::error::IndexError;
+use crate::analyze::ascii_words;
+use crate::error::Result;
 use crate::fold::fold;
 use crate::limits::{Interrupt, check_limit};
 
@@ -112,8 +113,8 @@ pub(crate) fn extract(
     entities_before: u64,
     max_entities: u64,
     interrupt: &Interrupt,
-) -> Result<Vec<Entity>, IndexError> {
-    type Pass = fn(&Scan<'_>, &mut Found<'_>) -> Result<(), IndexError>;
+) -> Result<Vec<Entity>> {
+    type Pass = fn(&Scan<'_>, &mut Found<'_>) -> Result<()>;
     let scan = Scan::new(text);
     let mut found = Found {
         entities: Vec::new(),
@@ -128,7 +129,7 @@ pub(crate) fn extract(
         amount::amounts,
         xref::cross_references,
     ] {
-        interrupt.check()?;
+        interrupt.poll()?;
         pass(&scan, &mut found)?;
     }
     let mut entities = found.entities;
@@ -145,7 +146,7 @@ pub(super) struct Found<'a> {
 }
 
 impl Found<'_> {
-    fn push(&mut self, entity: Entity) -> Result<(), IndexError> {
+    fn push(&mut self, entity: Entity) -> Result<()> {
         if !self
             .seen
             .insert((entity.kind, entity.span.start, entity.span.end))
@@ -155,7 +156,7 @@ impl Found<'_> {
         let count = self.entities_before + self.entities.len() as u64 + 1;
         check_limit("max_entities", count, self.max_entities)?;
         if self.entities.len().is_multiple_of(ENTITIES_PER_CHECK) {
-            self.interrupt.check()?;
+            self.interrupt.poll()?;
         }
         self.entities.push(entity);
         Ok(())
@@ -166,25 +167,57 @@ pub(crate) fn key_text(raw: &str) -> String {
     fold(raw).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+const LETTERS: usize = 26;
+
+fn letter_index(byte: u8) -> usize {
+    usize::from(byte.wrapping_sub(b'a'))
+}
+
 pub(super) struct Scan<'a> {
     text: &'a str,
     lower: String,
+    /// The starts of the words in `lower`, one list for each first letter from `a` to `z`.
+    word_starts: [Vec<usize>; LETTERS],
 }
 
 impl<'a> Scan<'a> {
     fn new(text: &'a str) -> Self {
+        let lower = text.to_ascii_lowercase();
+        let mut word_starts = [const { Vec::new() }; LETTERS];
+        let mut add = |start: usize| {
+            let letter = letter_index(lower.as_bytes()[start]);
+            if let Some(starts) = word_starts.get_mut(letter) {
+                starts.push(start);
+            }
+        };
+        if text.is_ascii() {
+            for word in ascii_words(text.as_bytes()) {
+                add(word.start);
+            }
+        } else {
+            let mut in_word = false;
+            for (start, c) in text.char_indices() {
+                let after_word = std::mem::replace(&mut in_word, c.is_alphanumeric());
+                if in_word && !after_word {
+                    add(start);
+                }
+            }
+        }
         Scan {
             text,
-            lower: text.to_ascii_lowercase(),
+            lower,
+            word_starts,
         }
     }
 
     fn words(&self, word: &'static str) -> impl Iterator<Item = usize> + '_ {
-        self.lower
-            .match_indices(word)
-            .map(|(start, _)| start)
+        self.word_starts
+            .get(letter_index(word.as_bytes()[0]))
+            .into_iter()
+            .flatten()
+            .copied()
             .filter(move |&start| {
-                self.boundary_before(start) && self.boundary_after(start + word.len())
+                self.lower.at(start..).starts_with(word) && self.boundary_after(start + word.len())
             })
     }
 
