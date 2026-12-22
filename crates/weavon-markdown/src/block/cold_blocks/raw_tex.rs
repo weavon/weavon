@@ -399,6 +399,7 @@ impl<'t> TexBlocks<'t> {
         if raw.is_none()
             && rest.len() > crate::inline::RAW_TEX_WINDOW
             && self.long_commands_left > 0
+            && clock.can_read_now()
         {
             self.long_commands_left -= 1;
             raw = crate::raw_tex::parse_command(rest, &mut || clock.can_read());

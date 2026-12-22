@@ -27,6 +27,12 @@ impl Clock {
         }
         !self.stopped.get()
     }
+
+    /// Does the work of `can_read` and always reads the time.
+    pub fn can_read_now(&self) -> bool {
+        self.steps.set(0);
+        self.can_read()
+    }
 }
 
 impl Parser {

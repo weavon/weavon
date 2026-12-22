@@ -86,12 +86,29 @@ pub fn command_class(name: &str) -> CommandClass {
 /// environment without its end, `\end`, or an argument group without its
 /// closing brace.
 pub fn raw_tex_inline(text: &str) -> Option<RawTex> {
-    raw_tex_with_letters(bounded(text), false)
+    raw_tex_inline_until(text, &mut || true)
 }
 
-fn raw_tex_with_letters(text: &str, at_letter: bool) -> Option<RawTex> {
+/// Does the work of [`raw_tex_inline`] and calls `can_read` at the start of
+/// each argument group and option, and again after each 64 bytes of it.
+/// Returns `None` when `can_read` returns `false`.
+pub fn raw_tex_inline_until(text: &str, can_read: &mut dyn FnMut() -> bool) -> Option<RawTex> {
+    let mut stopped = false;
+    let mut can_read = || {
+        stopped = stopped || !can_read();
+        !stopped
+    };
+    let raw = raw_tex_with_letters(bounded(text), false, &mut can_read);
+    raw.filter(|_| !stopped)
+}
+
+fn raw_tex_with_letters(
+    text: &str,
+    at_letter: bool,
+    can_read: &mut dyn FnMut() -> bool,
+) -> Option<RawTex> {
     let name = control_word(text, at_letter)?;
-    let mut scan = Scan::new(text, 1 + name.len());
+    let mut scan = Scan::new(text, 1 + name.len(), can_read);
     scan.at_letter = at_letter;
     let kind = match name {
         "begin" => return environment(text),
@@ -138,11 +155,17 @@ pub fn raw_tex_block(text: &str) -> Option<(usize, Text)> {
 }
 
 /// Does the work of [`raw_tex_block`] and calls `can_read` before each
-/// command. Returns `None` when `can_read` returns `false`.
+/// command and as [`raw_tex_inline_until`] does. Returns `None` when `can_read`
+/// returns `false`.
 pub fn raw_tex_block_until(
     text: &str,
     can_read: &mut dyn FnMut() -> bool,
 ) -> Option<(usize, Text)> {
+    let mut stopped = false;
+    let mut can_read = || {
+        stopped = stopped || !can_read();
+        !stopped
+    };
     let text = bounded(text);
     let mut pos = 0;
     // The end of the last command in `text`, and the length of `out` there.
@@ -158,7 +181,7 @@ pub fn raw_tex_block_until(
             return None;
         }
         let rest = text.get(pos..)?;
-        let (len, raw, block) = match raw_tex_with_letters(rest, at_letter) {
+        let (len, raw, block) = match raw_tex_with_letters(rest, at_letter, &mut can_read) {
             Some(RawTex {
                 len,
                 text,
@@ -216,7 +239,7 @@ pub fn raw_tex_block_until(
         out.push_str(after.get(..gap)?);
         pos += gap;
     }
-    if out.is_empty() {
+    if stopped || out.is_empty() {
         return None;
     }
     out.truncate(kept);
@@ -274,20 +297,22 @@ fn environment(text: &str) -> Option<RawTex> {
 }
 
 /// The argument reader of one command.
-struct Scan<'t> {
+struct Scan<'t, 'c> {
     text: &'t str,
     pos: usize,
     out: Text,
     at_letter: bool,
+    can_read: &'c mut dyn FnMut() -> bool,
 }
 
-impl<'t> Scan<'t> {
-    fn new(text: &'t str, pos: usize) -> Self {
+impl<'t, 'c> Scan<'t, 'c> {
+    fn new(text: &'t str, pos: usize, can_read: &'c mut dyn FnMut() -> bool) -> Self {
         Scan {
             text,
             pos,
             out: text.get(..pos).unwrap_or("").into_text(),
             at_letter: false,
+            can_read,
         }
     }
 
@@ -327,14 +352,14 @@ impl<'t> Scan<'t> {
     }
 
     /// The length of the brace group at the start, with its braces.
-    fn group_len(&self) -> Option<usize> {
-        closing(self.rest(), '{', '}', false)
+    fn group_len(&mut self) -> Option<usize> {
+        closing(self.rest(), '{', '}', false, self.can_read)
     }
 
     /// The length of the option at the start, with its brackets. An option
     /// does not span a blank line.
-    fn option_len(&self) -> Option<usize> {
-        closing(self.rest(), '[', ']', true)
+    fn option_len(&mut self) -> Option<usize> {
+        closing(self.rest(), '[', ']', true, self.can_read)
     }
 
     /// Options, a dimension if present, then adjacent argument groups.
@@ -453,7 +478,7 @@ impl<'t> Scan<'t> {
             }
             folders = match folders.strip_prefix('%') {
                 Some(comment) => comment.split_once('\n').map_or("", |(_, after)| after),
-                None => folders.get(closing(folders, '{', '}', false)?..)?,
+                None => folders.get(closing(folders, '{', '}', false, self.can_read)?..)?,
             };
         }
         self.take(len);
@@ -623,16 +648,29 @@ fn has_parameter(group: &str) -> bool {
 
 /// The length of the group from `open` at the start of `text` to its
 /// closing character, with escapes and nested braces. With `option`, the
-/// group ends at no blank line.
-fn closing(text: &str, open: char, close: char, option: bool) -> Option<usize> {
+/// group ends at no blank line. Returns `None` when `can_read` returns `false`.
+fn closing(
+    text: &str,
+    open: char,
+    close: char,
+    option: bool,
+    can_read: &mut dyn FnMut() -> bool,
+) -> Option<usize> {
     if !text.starts_with(open) {
         return None;
     }
+    let mut next_look = 0;
     let mut depth = 0usize;
     let mut braces = 0usize;
     let mut chars = text.char_indices();
     let mut blank_line = false;
     while let Some((i, c)) = chars.next() {
+        if i >= next_look {
+            if !can_read() {
+                return None;
+            }
+            next_look = i + 64;
+        }
         match c {
             '\\' => {
                 chars.next();
@@ -698,7 +736,8 @@ impl Macros {
     /// Expands one raw inline, including a string comparison.
     pub fn expand_inline(&mut self, raw: &str) -> Text {
         if control_word(raw, false) == Some("ifstrequal") {
-            let mut scan = Scan::new(raw, 1 + "ifstrequal".len());
+            let can_read = &mut || true;
+            let mut scan = Scan::new(raw, 1 + "ifstrequal".len(), can_read);
             let mut arguments = [""; 4];
             for argument in &mut arguments {
                 scan.spaces();
@@ -954,6 +993,35 @@ mod tests {
         assert_eq!(read(2), None);
         assert_eq!(read(3), raw_tex_block(text));
         assert!(read(3).is_some());
+    }
+
+    #[test]
+    fn the_scan_of_a_long_command_stops_in_its_argument() {
+        let long = "a".repeat(10_000);
+        for text in [
+            format!(r"\section{{{long}}}"),
+            format!(r"\section[{long}]{{b}}"),
+            format!(r"\emph{{{long}}}"),
+            format!(r"\parbox{{b}}{{{long}}}"),
+            format!(r"\def\b{{{long}}}"),
+            format!(r"\graphicspath{{{{{long}}}}}"),
+            format!(r"\foo{}", "{b}".repeat(300)),
+        ] {
+            let read = |limit: usize| {
+                let mut looks = 0;
+                let raw = raw_tex_inline_until(&text, &mut || {
+                    looks += 1;
+                    looks <= limit
+                });
+                (raw, looks)
+            };
+            let (raw, looks) = read(usize::MAX);
+            assert_eq!(raw, raw_tex_inline(&text));
+            assert!(raw.is_some_and(|raw| raw.len == text.len()));
+            assert!(looks > 100, "{looks} looks");
+            assert_eq!(read(100), (None, 101));
+            assert_eq!(raw_tex_block_until(&text, &mut || false), None);
+        }
     }
 
     #[test]

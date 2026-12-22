@@ -51,7 +51,7 @@ fn overlay_input<'t>(text: &'t str, can_read: &mut dyn FnMut() -> bool) -> Optio
 
 pub(super) fn parse_command(text: &str, can_read: &mut dyn FnMut() -> bool) -> Option<RawTex> {
     let input = overlay_input(text, can_read)?;
-    let mut raw = weavon_latex_reader::raw_tex_inline(&input)?;
+    let mut raw = weavon_latex_reader::raw_tex_inline_until(&input, can_read)?;
     if matches!(input, Cow::Owned(_)) {
         raw.text = text_from(text.get(..raw.len)?);
     }
