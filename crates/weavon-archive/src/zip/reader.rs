@@ -2,12 +2,12 @@
 
 use std::collections::{HashMap, HashSet};
 use weavon_ast::slicing::SliceExt as _;
-use weavon_core::shared::IntoText;
 
 use flate2::{Decompress, FlushDecompress, Status};
 use weavon_core::CompatMode;
 use weavon_core::cfb;
 
+use super::budget::Budget;
 use super::directory::{
     Directory, EndRecord, Entry, ends_file, eocd_start, extra_field, missing_directory, next_eocd,
     orphans_data, parse_directory, set_entry_ends,
@@ -15,7 +15,7 @@ use super::directory::{
 use super::{
     ArchiveError, ArchiveLimits, ArchiveOpenError, DEFLATED, FLAG_DESCRIPTOR, FLAG_ENCRYPTED,
     FLAGS_MUST_MATCH, Fields, LOCAL_SIG, MAX_EOCD_ATTEMPTS, RATIO_CHECK_MIN_BYTES, SENTINEL32,
-    STORED, ZIP64_EXTRA_ID, corrupt, crc32_bytes, excess_ratio, sequential,
+    STORED, ZIP64_EXTRA_ID, corrupt, crc32_bytes, sequential,
 };
 
 /// How an [`Archive`] found its entries.
@@ -32,12 +32,11 @@ pub(super) enum Layout {
 /// A bounded, read-only ZIP archive backed by an in-memory byte slice.
 pub struct Archive<'a> {
     pub(super) bytes: &'a [u8],
-    limits: ArchiveLimits,
+    budget: Budget,
     pub(super) layout: Layout,
     pub(super) entries: Vec<Entry<'a>>,
     index: HashMap<&'a str, usize>,
     eocd: usize,
-    used: u64,
 }
 
 impl<'a> Archive<'a> {
@@ -87,12 +86,11 @@ impl<'a> Archive<'a> {
             }
             return Ok(Self {
                 bytes,
-                limits,
+                budget: Budget::new(limits),
                 layout: Layout::Sequential,
                 entries,
                 index,
                 eocd,
-                used: 0,
             });
         }
         let (mut cursor, first) = eocd_start(bytes);
@@ -160,12 +158,11 @@ impl<'a> Archive<'a> {
             .collect();
         Ok(Self {
             bytes,
-            limits,
+            budget: Budget::new(limits),
             layout: Layout::Directory,
             entries,
             index,
             eocd,
-            used: 0,
         })
     }
 
@@ -190,7 +187,7 @@ impl<'a> Archive<'a> {
 
     /// Returns the cumulative decompressed bytes read so far.
     pub fn used_bytes(&self) -> u64 {
-        self.used
+        self.budget.used()
     }
 
     /// Returns `true` if an addressable entry with exact raw name `name` exists.
@@ -265,41 +262,12 @@ impl<'a> Archive<'a> {
             None if entry.method == STORED => compressed,
             None => 0,
         };
-        let remaining_total = self.limits.max_total.saturating_sub(self.used);
-        self.check_declared(name, declared, compressed, remaining_total)?;
-        let read_cap = self.limits.max_entry.min(remaining_total);
+        self.budget.check_declared(name, declared, compressed)?;
+        let read_cap = self.budget.read_cap();
         if entry.method == STORED {
             return self.read_stored(name, data, expected, declared, read_cap);
         }
         self.inflate_entry(name, data, expected, read_cap)
-    }
-
-    fn check_declared(
-        &self,
-        name: &str,
-        declared: u64,
-        compressed: u64,
-        remaining_total: u64,
-    ) -> Result<(), ArchiveError> {
-        if let Some((ratio, limit)) = excess_ratio(self.limits.max_ratio, declared, compressed) {
-            return Err(ArchiveError::CompressionRatioExceeded {
-                name: name.into_text(),
-                ratio,
-                limit,
-            });
-        }
-        if declared > self.limits.max_entry {
-            return Err(ArchiveError::EntryTooLarge {
-                name: name.into_text(),
-                limit: self.limits.max_entry,
-            });
-        }
-        if declared > remaining_total {
-            return Err(ArchiveError::TotalTooLarge {
-                limit: self.limits.max_total,
-            });
-        }
-        Ok(())
     }
 
     fn read_stored(
@@ -312,7 +280,7 @@ impl<'a> Archive<'a> {
     ) -> Result<Vec<u8>, ArchiveError> {
         let compressed = data.len() as u64;
         if compressed == declared {
-            self.used = self.used.saturating_add(declared);
+            self.budget.charge(declared);
             if let Some((_, crc)) = expected
                 && crc32_bytes(data) != crc
             {
@@ -322,35 +290,12 @@ impl<'a> Archive<'a> {
         }
         let read_limit = declared.min(read_cap).saturating_add(1);
         let actual = compressed.min(read_limit);
-        self.used = self.used.saturating_add(actual);
-        self.check_actual(name, actual, compressed)?;
+        self.budget.charge(actual);
+        self.budget.check_actual(name, actual, compressed)?;
         Err(corrupt(
             name,
             "entry size does not match the declared uncompressed size",
         ))
-    }
-
-    #[inline]
-    fn check_actual(&self, name: &str, actual: u64, compressed: u64) -> Result<(), ArchiveError> {
-        if actual > self.limits.max_entry {
-            return Err(ArchiveError::EntryTooLarge {
-                name: name.into_text(),
-                limit: self.limits.max_entry,
-            });
-        }
-        if let Some((ratio, limit)) = excess_ratio(self.limits.max_ratio, actual, compressed) {
-            return Err(ArchiveError::CompressionRatioExceeded {
-                name: name.into_text(),
-                ratio,
-                limit,
-            });
-        }
-        if self.used > self.limits.max_total {
-            return Err(ArchiveError::TotalTooLarge {
-                limit: self.limits.max_total,
-            });
-        }
-        Ok(())
     }
 
     #[inline(always)]
@@ -362,9 +307,7 @@ impl<'a> Archive<'a> {
         read_cap: u64,
     ) -> Result<Vec<u8>, ArchiveError> {
         let compressed = data.len() as u64;
-        let ratio_cap = self.limits.max_ratio.map_or(u64::MAX, |max_ratio| {
-            RATIO_CHECK_MIN_BYTES.max(max_ratio.saturating_mul(compressed.max(1)))
-        });
+        let ratio_cap = self.budget.ratio_cap(compressed);
         // Maximum valid output bytes that can satisfy declared, entry/total,
         // and compression-ratio limits before a 1-byte overflow probe.
         let target = expected.map_or(u64::MAX, |(size, _)| size);
@@ -398,7 +341,7 @@ impl<'a> Archive<'a> {
             actual = actual.saturating_add(produced);
             // Charge inflated bytes immediately so failed reads (CRC/ratio/limit)
             // cannot escape the cumulative archive budget.
-            self.used = self.used.saturating_add(produced);
+            self.budget.charge(produced);
             if buf.len() > prev_len {
                 crc.update(buf.at(prev_len..));
             }
@@ -437,8 +380,8 @@ impl<'a> Archive<'a> {
                 let produced = decomp.total_out() - prev_out;
                 in_pos += consumed;
                 actual = actual.saturating_add(produced);
-                self.used = self.used.saturating_add(produced);
-                self.check_actual(name, actual, compressed)?;
+                self.budget.charge(produced);
+                self.budget.check_actual(name, actual, compressed)?;
                 if produced > 0 {
                     break;
                 }
