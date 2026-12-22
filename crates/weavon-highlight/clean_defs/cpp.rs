@@ -22,8 +22,6 @@ pub(crate) fn iso_cpp() -> Syntax {
     family(Lang::new(super::ISO_CPP), false)
 }
 
-/// The words of the GNU compilers. An attribute is one token to `))` that
-/// does not close a single parenthesis.
 #[cold]
 pub(crate) fn gcc_extensions() -> Syntax {
     Lang::new(super::GCC)
@@ -134,7 +132,6 @@ fn family(lang: Lang, qt: bool) -> Syntax {
         .context("Include", Preprocessor, |c| {
             directive_comments(c.rule(M::Re(HEADER), Import, PopPush(1, "Directive End")))
         })
-        // Text after a complete directive is an error.
         .context("Disabled", Comment, |c| {
             disabled(
                 c.rule_with(
@@ -200,11 +197,8 @@ fn family(lang: Lang, qt: bool) -> Syntax {
         .build()
 }
 
-/// A replacement field of `std::format`, or a brace pair.
 const FIELD: &str = r#"\{\{|\}\}|\{[0-9]*(?::(?:[^{}%"\\]|\{[0-9]{0,3}\})*)?\}"#;
 
-/// The preprocessor lines of C++. A directive without its argument is an
-/// error.
 #[cold]
 fn directives(c: Ctx) -> Ctx {
     let line = |c: Ctx, re, context| {

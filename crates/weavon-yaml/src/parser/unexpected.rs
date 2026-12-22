@@ -4,22 +4,17 @@
 use super::flow::{is_blank, is_flow_indicator, starts_item};
 use super::{Parser, Result, YamlError, marker, shown};
 
-/// Returns `true` when the line looks like a key and its value: no bracket is
-/// open before the first `:` that separates.
 fn starts_with_key(line: &str) -> bool {
     let end = [": ", ":\t"].iter().filter_map(|c| line.find(c)).min();
     end.and_then(|end| line.get(..end))
         .is_some_and(|key| key.matches(['[', '{']).count() <= key.matches([']', '}']).count())
 }
 
-/// Returns `true` for the header of a block scalar, for example `|2-`.
 fn is_block_header(word: &str) -> bool {
     word.strip_prefix(['|', '>'])
         .is_some_and(|rest| rest.bytes().all(|b| matches!(b, b'0'..=b'9' | b'+' | b'-')))
 }
 
-/// Returns `true` when `text` ends with a word of a plain scalar, and not with
-/// text that looks like the end of another node.
 fn ends_plain(text: &str) -> bool {
     let word = text
         .rsplit([' ', '\t', ',', '[', ']', '{', '}'])
@@ -31,8 +26,6 @@ fn ends_plain(text: &str) -> bool {
 }
 
 impl<'a> Parser<'a, '_> {
-    /// The indentation and the text of the nearest line with content above
-    /// the position that has at most `col` spaces of indentation.
     fn line_above(&self, col: usize) -> Option<(usize, &'a str)> {
         self.slice(0, self.pos)
             .split('\n')
@@ -46,8 +39,6 @@ impl<'a> Parser<'a, '_> {
             })
     }
 
-    /// The indicator that opens the collection at `col`, when no line above
-    /// starts at that column.
     pub(super) fn opener(&self, col: usize) -> Option<char> {
         let (indent, line) = self.line_above(col)?;
         if indent == col {
@@ -56,18 +47,15 @@ impl<'a> Parser<'a, '_> {
         line.get(..col)?.trim_end().chars().next_back()
     }
 
-    /// Returns `true` when only spaces are before `at` on its line.
     pub(super) fn starts_line(&self, at: usize) -> bool {
         let before = self.slice(0, at).trim_end_matches(' ');
         before.is_empty() || before.ends_with('\n')
     }
 
-    /// Returns `true` when properties at `at` are all the text of their line.
     pub(super) fn lone_on_line(&self, at: usize) -> bool {
         self.starts_line(at) && self.lone_properties(at)
     }
 
-    /// Returns `true` when the text from `at` to the line end is properties.
     fn lone_properties(&self, at: usize) -> bool {
         let line = self
             .slice(at, self.text.len())
@@ -89,8 +77,6 @@ impl<'a> Parser<'a, '_> {
         )
     }
 
-    /// The error at the start of a line that no open collection can take.
-    /// `commented` is the text of the plain scalar that a comment ended.
     pub(super) fn unexpected_line(&self, commented: Option<&str>) -> YamlError {
         if self.lone_properties(self.pos) {
             return self.lone_properties_error(self.pos);
@@ -128,7 +114,6 @@ impl<'a> Parser<'a, '_> {
         self.error(self.pos, "unexpected indentation")
     }
 
-    /// The indentation of the line below a node of a list or of a mapping.
     /// Pandoc names the token after a tab when the collection cannot take it.
     pub(super) fn indent_after_node(&mut self, list: bool) -> Result<usize> {
         let start = self.pos;
@@ -150,8 +135,6 @@ impl<'a> Parser<'a, '_> {
         Err(error)
     }
 
-    /// Returns `true` when the node above at `col` has a `:` that looks like
-    /// the separator of a key, for example in `[a: b]`.
     fn below_key_text(&self, col: usize) -> bool {
         self.line_above(col).is_some_and(|(_, line)| {
             let (before, node) = line.split_at_checked(col).unwrap_or((line, ""));
@@ -162,15 +145,11 @@ impl<'a> Parser<'a, '_> {
         })
     }
 
-    /// Returns `true` when the line at the position has a `:` that looks like
-    /// the separator of a key.
     fn line_has_key(&self) -> bool {
         let line = self.rest().split('\n').next().unwrap_or("").trim_end();
         line.contains(": ") || line.contains(":\t") || line.ends_with(':')
     }
 
-    /// The error at an entry of a mapping that cannot be a key. `lone_key` is
-    /// `true` after an explicit key without a value.
     pub(super) fn unexpected_entry(&self, lone_key: bool) -> Option<YamlError> {
         let c = self.peek()?;
         let item = self.at_dash_item();
@@ -198,7 +177,6 @@ impl<'a> Parser<'a, '_> {
         Some(self.error(self.pos, message))
     }
 
-    /// Returns `true` when the nearest line above at `col` is a list item.
     fn follows_item(&self, col: usize) -> bool {
         self.line_above(col)
             .is_some_and(|(indent, line)| indent == col && line.get(col..).is_some_and(starts_item))
@@ -210,7 +188,6 @@ impl<'a> Parser<'a, '_> {
         self.follows_item(col) || matches!(self.opener(col), Some('?' | ':'))
     }
 
-    /// The error at a line at the column of a list that is not an item.
     pub(super) fn unexpected_among_items(&self) -> YamlError {
         if self.lone_properties(self.pos) {
             return self.lone_properties_error(self.pos);
@@ -235,8 +212,7 @@ impl<'a> Parser<'a, '_> {
         self.error(self.pos, message)
     }
 
-    /// The error at a `:` before a space or a line end that no key precedes.
-    /// The message depends on the text of the line before it, as in Pandoc.
+    /// The message depends on the text of the line before the `:`, as in Pandoc.
     pub(super) fn unexpected_colon(&self) -> YamlError {
         let line = self.slice(0, self.pos).rsplit('\n').next().unwrap_or("");
         let word = line.rsplit([' ', '\t']).next().unwrap_or("");
@@ -260,7 +236,6 @@ impl<'a> Parser<'a, '_> {
         self.error(self.pos, message)
     }
 
-    /// Returns `true` at a directive below the start of the document.
     fn at_directive(&self) -> bool {
         let before = self.slice(0, self.pos);
         before.ends_with('\n')
@@ -268,7 +243,6 @@ impl<'a> Parser<'a, '_> {
             && !before.trim().is_empty()
     }
 
-    /// The error at a character that cannot start a token.
     pub(super) fn token_error(&self) -> Option<YamlError> {
         let c = self.peek()?;
         let flow = !self.flow.open.is_empty();
@@ -305,8 +279,6 @@ impl<'a> Parser<'a, '_> {
         Some(self.error(self.pos, message))
     }
 
-    /// The error at a character that cannot follow a node. In a flow
-    /// collection, `next` is the text for a token that cannot be there.
     pub(super) fn unexpected_after(&self, next: Option<&'static str>) -> YamlError {
         let Some(c) = self.peek() else {
             return self.unexpected_here();
@@ -340,7 +312,6 @@ impl<'a> Parser<'a, '_> {
         self.error(self.pos, format!("unexpected {}{place}", shown(c)))
     }
 
-    /// The error at a character right after the `:` of a key.
     pub(super) fn unexpected_after_colon(&self) -> YamlError {
         match self.peek() {
             Some(':') if matches!(self.peek_second(), None | Some(' ' | '\t' | '\n')) => {

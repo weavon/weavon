@@ -91,7 +91,7 @@ pub(crate) fn syntax() -> Syntax {
         })
         .context("Bang", Comment, |c| c.rule(M::Char('>'), Comment, Pop(1)))
         .context("Tag", Keyword, |c| {
-            c.rule(M::Re(BLOCKS), Keyword, PopPush(1, "Attributes"))
+            c.rule(M::Re(NAMES_TO_WORD_END), Keyword, PopPush(1, "Attributes"))
                 .rule(M::Re(name!()), Keyword, PopPush(1, "Attributes"))
         })
         .context("Attributes", Other, |c| attributes(c, Pop(1)))
@@ -245,8 +245,7 @@ fn script_end(c: Ctx) -> Ctx {
     )
 }
 
-/// The elements whose name ends at the first character that is not a letter.
-const BLOCKS: &str = concat!(
+const NAMES_TO_WORD_END: &str = concat!(
     r"(?i:article|aside|details|div|dl|figure|footer|header|main|math|nav|ol|pre|section|svg",
     r"|table|ul)\b"
 );

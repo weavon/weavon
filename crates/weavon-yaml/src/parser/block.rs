@@ -210,9 +210,8 @@ impl Parser<'_, '_> {
         })
     }
 
-    /// Skips the space after an indicator `-`, `?` or `:`. A block collection
-    /// on the same line gets its column from this space, so that a tab cannot
-    /// be in it.
+    /// A block collection on the line of an indicator gets its column from the
+    /// space after the indicator, so a tab cannot be in that space.
     fn skip_indicator_space(&mut self) -> Result<()> {
         let start = self.pos;
         self.skip_spaces();
@@ -224,7 +223,6 @@ impl Parser<'_, '_> {
         }
     }
 
-    /// Returns `true` when the line at the position opens a block collection.
     pub(super) fn at_block_collection(&mut self) -> bool {
         match self.peek() {
             Some('-') if self.at_dash_item() => true,
@@ -593,7 +591,7 @@ impl Parser<'_, '_> {
         }
     }
 
-    /// Reads a flow collection in the place of a key. It ends on its line.
+    /// A flow collection in the place of a key ends on its line.
     fn key_collection(&mut self, depth: usize) -> Result<RawKind> {
         let start = self.pos;
         let text = self.text;
@@ -621,8 +619,6 @@ impl Parser<'_, '_> {
         key
     }
 
-    /// The error for a line with a key from `start` to `end` and no `:` after
-    /// it. The position is at the comment or at the end of the line.
     fn key_line_error(&self, start: usize, end: usize) -> YamlError {
         let line = self.slice(start, end);
         if line.contains(": ")

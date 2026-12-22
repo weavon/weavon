@@ -172,8 +172,6 @@ fn decode_tag(text: &str) -> Option<std::result::Result<String, ()>> {
     Some(String::from_utf8(bytes).map_err(|_| ()))
 }
 
-/// The anchor or alias name at the start of `text`. It ends at a space, a line
-/// break or a flow indicator.
 pub(crate) fn node_name(text: &str) -> &str {
     let end = text
         .find(|c: char| is_blank(c) || is_flow_indicator(c))

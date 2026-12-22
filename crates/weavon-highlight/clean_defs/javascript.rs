@@ -399,7 +399,6 @@ fn object_dot(c: super::Ctx, member: &'static str) -> super::Ctx {
 /// An identifier: ASCII letters, `_`, `$` and each character above ASCII.
 const IDENT: &str = r"[a-zA-Z_$\x{80}-\x{10FFFF}][\w$\x{80}-\x{10FFFF}]*";
 
-/// `function` before a name and its parameters.
 const FUNCTION_DEFINITION: &str =
     r"\bfunction(?=\s+[a-zA-Z_$\x{80}-\x{10FFFF}][\w$\x{80}-\x{10FFFF}]*\s*\()";
 

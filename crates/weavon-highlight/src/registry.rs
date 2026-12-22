@@ -1210,8 +1210,6 @@ mod tests {
         assert!(!match_glob("x", "xy"));
     }
 
-    /// The short names that Pandoc gives for a class that is a file name
-    /// extension, and the classes that name no language.
     #[test]
     fn file_extension_classes_name_the_languages_of_the_oracle() {
         for (short_name, classes) in [

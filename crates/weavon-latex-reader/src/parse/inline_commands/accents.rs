@@ -2,10 +2,9 @@ use super::*;
 use weavon_core::shared::nfc;
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
-    /// An accent command whose name is a letter. Pandoc reads one argument
-    /// as inlines and puts the accent on the first character of a leading
-    /// `Str`. The combining mark stays alone when the argument is absent or
-    /// gives no text.
+    /// Pandoc reads one argument as inlines and puts the accent on the first
+    /// character of a leading `Str`. The combining mark stays alone when the
+    /// argument is absent or gives no text.
     pub(super) fn letter_accent(&mut self, name: &str, out: &mut Inlines) -> R<()> {
         self.commit_body();
         let mark = match name {
@@ -46,8 +45,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         Ok(())
     }
 
-    /// Moves to the argument of an accent. False, with the blank lines not
-    /// read, when no argument follows.
     fn accent_argument_ahead(&mut self) -> R<bool> {
         self.skip_spaces();
         self.expand()?;

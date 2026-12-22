@@ -1,10 +1,6 @@
-//! A depth-first matcher for the patterns that the fast matcher of
-//! `weavon-highlight-core` does not accept: look-behind assertions, back
-//! references and repetitions of more than one character.
-//!
 //! The set search takes the final state with the smallest path. For the
 //! patterns of [`Program::new`], that state is the first final state of a
-//! depth-first search that tries the choices in path order (see `check`).
+//! depth-first search that tries the choices in path order (see [`build`]).
 //! When the search meets a case where the two can differ, it stops and the
 //! caller runs the set search, so the result never differs from it.
 
@@ -21,30 +17,23 @@ mod run;
 
 pub(super) use run::Bail;
 
-/// The largest capture group number plus one.
 const GROUPS: usize = 10;
 
-/// The number of programs that one thread keeps.
 const PROGRAM_SLOTS: usize = 256;
 
-/// See [`Node::one_char_passes`].
 const GENERAL_PASS: u64 = u64::MAX;
 
-/// The key of the program number in the capturing groups of a pattern. It is
-/// then the only key, because a pattern with a subroutine call has no program
-/// and each other pattern has no groups.
+/// The core crate owns `Compiled`, so the number of the program is an entry
+/// of its groups.
 const PROGRAM_KEY: usize = usize::MAX;
 
-/// A program number and its program.
 type Slot = Option<(usize, Rc<Program>)>;
 
 thread_local! {
-    /// The program with number `n` is in slot `n % PROGRAM_SLOTS`.
     static PROGRAMS: RefCell<[Slot; PROGRAM_SLOTS]> =
         const { RefCell::new([const { None }; PROGRAM_SLOTS]) };
 }
 
-/// Gives the pattern `re` a program number when a program applies to it.
 pub(super) fn register(re: &Regex, groups: &mut HashMap<usize, Regex>) {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     if Program::new(re).is_some() {
@@ -53,7 +42,6 @@ pub(super) fn register(re: &Regex, groups: &mut HashMap<usize, Regex>) {
     }
 }
 
-/// The program of a pattern that [`register`] accepted.
 pub(super) fn program(groups: &HashMap<usize, Regex>, re: &Regex) -> Option<Rc<Program>> {
     let Some((&PROGRAM_KEY, Regex::MatchDynamic(number))) = groups.iter().next() else {
         return None;
@@ -71,8 +59,6 @@ pub(super) fn program(groups: &HashMap<usize, Regex>, re: &Regex) -> Option<Rc<P
     })
 }
 
-/// A set of characters: the ASCII characters as a bitmap, and whether the
-/// set can hold other characters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Chars {
     ascii: u128,
@@ -101,16 +87,13 @@ impl Chars {
     }
 }
 
-/// One character test with a bitmap for the ASCII characters.
 #[derive(Debug)]
 struct Pred {
     ascii: u128,
-    /// `None` for `.`, which accepts each character.
     other: Option<CharPred>,
 }
 
 impl Pred {
-    /// The test of a node that consumes exactly one character.
     fn new(re: &Regex) -> Option<Pred> {
         match re {
             Regex::MatchChar(p) => Some(Pred {
@@ -156,27 +139,19 @@ impl Pred {
 enum Node {
     Char(Pred),
     Seq(Box<[Node]>),
-    /// The alternatives in order of preference.
     Alt(Box<Alt>),
-    /// A run of characters of the test.
     Repeat {
         pred: Pred,
         lazy: bool,
-        /// The run can be empty.
         empty: bool,
-        /// The next character of the pattern is not in the test, so only
-        /// the longest run can match.
         whole: bool,
     },
-    /// One or more passes of a body that gives one state.
     Loop {
         body: Box<Node>,
         lazy: bool,
-        /// See [`Node::one_char_passes`].
         tests: Box<[u64; 129]>,
     },
     Capture(usize, Box<Node>),
-    /// The text of a group, with case.
     Captured(usize),
     Ahead {
         negative: bool,
@@ -184,7 +159,6 @@ enum Node {
     },
     Behind {
         negative: bool,
-        /// The alternatives. Each part consumes at most one character.
         body: Box<[Box<[Node]>]>,
     },
     Atomic(Box<Node>),
@@ -197,11 +171,8 @@ enum Node {
 #[derive(Debug)]
 struct Alt {
     branches: Box<[Node]>,
-    /// The branches that can start with each ASCII character, as bits.
     ascii: [u64; 128],
-    /// The branches that can start with another character.
     wide: u64,
-    /// The branches that can match the empty string.
     empty: u64,
 }
 
@@ -249,15 +220,11 @@ impl Alt {
 }
 
 impl Node {
-    /// The characters that can start a match, or `None` when the node can
-    /// match the empty string.
     fn first(&self) -> Option<Chars> {
         let mut chars = Chars::NONE;
         (!self.starts(&mut chars)).then_some(chars)
     }
 
-    /// Adds the characters that can start a match that is not empty, and
-    /// returns whether the node can match the empty string.
     fn starts(&self, chars: &mut Chars) -> bool {
         match self {
             Node::Char(pred) | Node::Repeat { pred, .. } => {
@@ -288,7 +255,6 @@ impl Node {
         }
     }
 
-    /// The body of a loop without its capture, and the group of the capture.
     fn without_capture(&self) -> (&Node, Option<usize>) {
         match self {
             Node::Capture(group, inner) => (inner, Some(*group)),
@@ -296,8 +262,6 @@ impl Node {
         }
     }
 
-    /// For a body `(?:...|(?!X).)`, the alternatives of `X` and the last
-    /// character test.
     fn guarded(&self) -> Option<(&[Node], &Pred)> {
         let last = match self.without_capture().0 {
             Node::Alt(alt) => alt.branches.last()?,
@@ -322,11 +286,6 @@ impl Node {
         })
     }
 
-    /// How a pass of the loop body `self` starts with each ASCII character
-    /// and, in the last entry, with another character. With
-    /// [`GENERAL_PASS`], the search runs the body. With another value, the
-    /// pass consumes the character when none of the alternatives of the
-    /// guard with a bit in the value has a match (see [`Node::guarded`]).
     fn one_char_passes(&self) -> Box<[u64; 129]> {
         let mut tests = Box::new([GENERAL_PASS; 129]);
         let (body, _) = self.without_capture();
@@ -373,17 +332,13 @@ impl Node {
     }
 }
 
-/// A pattern in the form of the depth-first matcher.
 #[derive(Debug)]
 pub(super) struct Program {
     root: Node,
-    /// The first match of the search is the match of the set search. Without
-    /// this, only "no match" is an answer.
     exact: bool,
 }
 
 impl Program {
-    /// The program of `re`, or `None` when a part of `re` has no node.
     pub(super) fn new(re: &Regex) -> Option<Program> {
         [(ONE, true), (Kind::Exists, false)]
             .into_iter()
@@ -394,13 +349,9 @@ impl Program {
     }
 }
 
-/// The states that a node receives or gives, in path order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
-    /// Any states, of which only the existence matters: the body of an
-    /// assertion without a capture.
     Exists,
-    /// Any states.
     Many,
     /// The character at the offset of each state but the last is in the
     /// set, as after a lazy repetition of one state.
@@ -414,8 +365,6 @@ enum Kind {
 const ONE: Kind = Kind::Mono(Chars::NONE);
 
 impl Kind {
-    /// The states after a part that gives at most one state for each state
-    /// that it receives.
     fn of_group(self) -> Kind {
         match self {
             ONE | Kind::Exists => self,
@@ -424,9 +373,7 @@ impl Kind {
     }
 }
 
-/// Builds the node of `re` for the states `input`, and gives the states
-/// after it. `None` when the depth-first search can differ from the set
-/// search.
+/// `None` when the depth-first search can differ from the set search.
 ///
 /// A repetition must receive [`Kind::Mono`] states. When two of its entry
 /// states reach the same state, the set search keeps the one that got there
@@ -510,7 +457,6 @@ fn build(re: &Regex, input: Kind, depth: usize) -> Option<(Node, Kind)> {
     })
 }
 
-/// The alternatives of nested `MatchAlt` nodes in path order.
 fn alternatives<'r>(re: &'r Regex, out: &mut Vec<&'r Regex>, depth: usize) -> Option<()> {
     if depth > MAX_FIRST_DEPTH {
         return None;

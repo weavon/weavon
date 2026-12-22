@@ -200,8 +200,7 @@ fn nullable_first_into(re: &Regex, out: &mut Vec<CharPred>, depth: usize) -> Opt
 
 /// The capturing groups of a pattern by number, with the whole pattern at
 /// key 0. For a number that occurs more than once (`(?|...)`), the first
-/// group in pattern order wins, as with Haskell's left-biased union. Only a
-/// subroutine call reads a group, so a pattern without calls has no groups.
+/// group in pattern order wins, as with Haskell's left-biased union.
 #[cold]
 #[inline(never)]
 pub(crate) fn capturing_groups(re: &Regex) -> HashMap<usize, Regex> {

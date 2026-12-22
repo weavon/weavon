@@ -37,7 +37,6 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
         tok.tag() == KindTag::Par && self.tok_text(tok) == "\n"
     }
 
-    /// The `option_end` of the option that `open` starts, at any distance.
     fn far_option_end(&self, open: &Tok) -> Option<usize> {
         let offset = self.scan().position(|tok| std::ptr::eq(tok, open))?;
         self.option_end_ahead(offset)
@@ -366,7 +365,6 @@ struct ArgumentGrammar {
     pub(super) options: ArgumentOptions,
     /// The error when the input ends before the argument.
     at_end: &'static str,
-    /// The error when the input ends inside an option.
     in_option: &'static str,
     /// True when Pandoc reads the argument as text. Then only a `{` opens
     /// it, and a group word such as `\begingroup` is an error.

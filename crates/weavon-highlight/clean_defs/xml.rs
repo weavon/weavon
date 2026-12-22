@@ -134,7 +134,6 @@ fn attributes(c: Ctx) -> Ctx {
         .rule(M::Char('\''), String, Push("Single Quoted"))
 }
 
-/// A quoted value of a declaration.
 #[cold]
 fn literal(c: Ctx) -> Ctx {
     entities(

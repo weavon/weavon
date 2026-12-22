@@ -57,7 +57,6 @@ pub(crate) fn syntax() -> Syntax {
                     opts().lookahead(),
                 )
         })
-        // The scalars of the start context, which its includers do not use.
         .context("Scalar Rules", Attribute, |c| {
             scalars(c, &BLOCK_SCALARS, Push("Plain"))
                 .rule_with(
@@ -95,7 +94,6 @@ pub(crate) fn syntax() -> Syntax {
                     .rule(M::Re(r"-(?: |$)"), Keyword, Stay),
             )
         })
-        // After a quoted scalar that is not a value, and after an error.
         .context("After Quoted", Attribute, |c| {
             value(
                 c.rule(M::Re(r":(?: |$)"), Keyword, PopPush(1, "Value"))
@@ -155,7 +153,6 @@ pub(crate) fn syntax() -> Syntax {
                 .rule(M::Str("- "), Error, Stay)
                 .fallthrough(PopPush(1, "Flow Value"))
         })
-        // After a closed node or a comment, another node or a key can start.
         .context("Flow Value End", Attribute, |c| {
             quoted(quoted_keys(
                 c.rule(M::Spaces, Attribute, Stay)
@@ -209,7 +206,6 @@ pub(crate) fn syntax() -> Syntax {
         .build()
 }
 
-/// The rest of the line after a block scalar indicator.
 #[cold]
 fn header_end(c: Ctx) -> Ctx {
     c.rule(M::Re("#.*"), Comment, Stay)
@@ -236,7 +232,6 @@ fn quoted(c: Ctx) -> Ctx {
     )
 }
 
-/// The rules of a block node that cannot be a key.
 #[cold]
 fn value(c: Ctx) -> Ctx {
     let c = c
@@ -253,8 +248,6 @@ fn value(c: Ctx) -> Ctx {
         .line_end(Pop(1))
 }
 
-/// The rules at the start of an item of a flow collection: properties, keys,
-/// quoted scalars and nested collections.
 #[cold]
 fn flow_start(c: Ctx) -> Ctx {
     let c = c
@@ -271,8 +264,6 @@ fn flow_start(c: Ctx) -> Ctx {
         .rule(M::Char(','), Keyword, Stay)
 }
 
-/// The rules of a plain scalar in a flow collection. `start` is the state
-/// after a nested collection or a comment, where a new item can start.
 #[cold]
 fn flow_plain(c: Ctx, start: &'static str) -> Ctx {
     c.rule(M::Re(r"^[ \t]+"), Attribute, Stay)
@@ -332,27 +323,20 @@ macro_rules! key {
     };
 }
 
-/// A key of a block mapping, with the spaces before the colon: a quoted
-/// scalar or plain text before `: `.
 const KEY: &str = concat!(key!(), r"(?=[ \t]*:(?: |$))[ \t]*");
 
 /// The start of a block collection: a sequence entry, a complex key or a
 /// key.
 const COLLECTION: &str = concat!("[-?](?: |$)|", key!(), r"(?=[ \t]*:(?: |$))");
 
-/// A key in a flow collection, with the spaces before the colon.
 const FLOW_KEY: &str = r#"[^\s\[\]{},"'](?:[^\[\]{},:]|:(?! |$))*?(?=[ \t]*:(?: |$))[ \t]*"#;
 
-/// A colon after plain text in a flow collection.
 const FLOW_ERROR: &str = r":(?: (?:[|>][-+0-9]*)?|$)";
 
-/// An anchor, an alias or a tag.
 const PROPERTY: &str = r"[&*!](?:[^\s,\[\]{}:]|:(?! |$))*";
 
-/// A block scalar indicator with the spaces after it.
 const BLOCK_HEADER: &str = r"[|>][-+0-9]*[ \t]*";
 
-/// An escape sequence of a double-quoted scalar.
 const ESCAPE: &str =
     r#"\\(?:[0abtnvfre "/\\N_LP]|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|$)"#;
 

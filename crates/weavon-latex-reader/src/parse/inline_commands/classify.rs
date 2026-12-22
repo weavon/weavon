@@ -125,7 +125,6 @@ pub(super) fn is_size_or_fill(name: &str) -> bool {
     )
 }
 
-/// A command that only native mode reads.
 pub(in super::super) fn is_unknown_to_pandoc(name: &str) -> bool {
     weavon_ast::is_name!(
         name,

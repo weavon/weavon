@@ -741,8 +741,6 @@ def safe_for_block(text):
     return not any(line.rstrip() in ("---", "...") for line in text.split("\n"))
 
 
-# Texts that end a node, and the first tokens of a line after it. The text of the error
-# depends on both.
 ENDS = ["a: q", "a: q #c", "a: q\n #c", "a: 'q' #c", "a: q' #c", "a: q] #c", "a: q{ #c", "a: q> #c", "a: &x q #c",
         "a: q &x #c", "a: q | #c", "a: q &| #c", "a: q !<x> #c", "a: &x", "a: |\n   q\n #c", "a: #c", "- a: q #c",
         "- 'q' #c", "? q #c", "z: &z q\na: *z #c", "a: q\n  | #c", "a: q\n  - #c", "- - #c", "a: 'q\n   r' #c", "a: q ? #c"]

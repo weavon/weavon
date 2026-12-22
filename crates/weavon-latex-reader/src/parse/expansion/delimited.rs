@@ -231,9 +231,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         ahead
     }
 
-    /// The plain search of `arguments_ahead` after `skip` tokens: whether
-    /// `count` arguments follow, the arguments found, and the number of
-    /// tokens examined.
     pub(in super::super) fn count_arguments(
         &self,
         skip: usize,

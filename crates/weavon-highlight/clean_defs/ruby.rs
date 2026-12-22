@@ -14,7 +14,7 @@ pub(crate) fn syntax() -> Syntax {
         .list("access control", ACCESS_CONTROL)
         .list("attribute definitions", ATTRIBUTE_DEFINITIONS)
         .list("control flow", CONTROL_FLOW)
-        .list("openers", OPENERS)
+        .list("words before a value", WORDS_BEFORE_VALUE)
         .list("kernel methods", KERNEL_METHODS)
         .list("keywords", KEYWORDS)
         .list("pseudo variables", PSEUDO_VARIABLES)
@@ -60,7 +60,7 @@ pub(crate) fn syntax() -> Syntax {
                 )
                 .rule(M::Re(r#":(?:[A-Za-z_]\w*[?!=]?|"[^"]*")"#), Warning, AFTER)
                 .rule(M::Re(r"[A-Za-z_]\w*[?!]?:(?!:)"), Warning, AFTER)
-                .rule(M::Kw("openers"), ControlFlow, Stay)
+                .rule(M::Kw("words before a value"), ControlFlow, Stay)
                 .rule(M::Kw("control flow"), ControlFlow, AFTER)
                 .rule(M::Kw("keywords"), Keyword, AFTER)
                 .rule(M::Kw("pseudo variables"), DecVal, AFTER)
@@ -173,7 +173,7 @@ pub(crate) fn syntax() -> Syntax {
     percent_contexts(heredoc_contexts(lang)).build()
 }
 
-/// A heredoc. An escape sequence hides the end of the text, as in Pandoc.
+/// An escape sequence hides the end of the text, as in Pandoc.
 #[cold]
 fn heredoc_contexts(lang: Lang) -> Lang {
     let word = |c: Ctx, body, raw_body| {
@@ -363,9 +363,7 @@ const CONTROL_FLOW: &[&str] = &[
     "retry", "return", "yield",
 ];
 
-/// The control flow words after which a regular expression, a `%` literal
-/// or a heredoc can start.
-const OPENERS: &[&str] = &[
+const WORDS_BEFORE_VALUE: &[&str] = &[
     "BEGIN", "and", "begin", "do", "else", "elsif", "ensure", "for", "if", "not", "or", "rescue",
     "then", "unless", "until", "when", "while",
 ];

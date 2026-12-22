@@ -244,7 +244,6 @@ impl<'a> LineIndex<'a> {
         start + offset
     }
 
-    /// Returns the text from a mark on.
     pub(crate) fn after(&self, mark: Mark) -> &'a str {
         self.text.get(self.position(mark)..).unwrap_or("")
     }

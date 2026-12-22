@@ -186,9 +186,8 @@ pub(crate) fn syntax() -> Syntax {
     embedded(lang).build()
 }
 
-/// The contexts of `minted` and `lstlisting`. A listing with a known
-/// language has the code of the language only after the next `}`, which is
-/// often the `}` of its `\end`.
+/// A listing with a known language has the code of the language only after
+/// the next `}`, which is often the `}` of its `\end`.
 #[cold]
 fn embedded(lang: Lang) -> Lang {
     let lang = lang
@@ -265,7 +264,6 @@ fn embedded(lang: Lang) -> Lang {
     })
 }
 
-/// Text on the line before the code, which is an error.
 #[cold]
 fn rest(c: Ctx, body: &'static str) -> Ctx {
     c.rule(M::Spaces, Normal, Stay)
@@ -314,7 +312,6 @@ fn name(c: Ctx, body: &'static str) -> Ctx {
         .rule(M::Char('}'), Normal, PopPush(1, body))
 }
 
-/// The name argument of `\begin` with an option, then the body.
 #[cold]
 fn option_name(c: Ctx, body: &'static str) -> Ctx {
     name(
@@ -329,16 +326,12 @@ fn alternation(words: &[&str]) -> std::string::String {
     escaped.join("|")
 }
 
-/// A language of `minted` and `lstlisting`.
 struct Language {
     names: &'static str,
-    /// The option of a listing after the language.
     options: &'static str,
-    /// The rest of the line before the code.
     rest: &'static str,
     body: &'static str,
-    /// The embedded syntax. `Plain` is for the languages that Pandoc knows
-    /// but does not highlight.
+    /// `Plain` is for the languages that Pandoc knows but does not highlight.
     syntax: &'static str,
 }
 
@@ -465,7 +458,6 @@ const REFERENCES: &[&str] = &[
     "\\textcite",
 ];
 
-/// The math environments with a column argument.
 const ALIGNAT_ENVIRONMENTS: &[&str] = &["alignat", "alignat*", "xalignat", "xxalignat"];
 
 const TABLE_ENVIRONMENTS: &[&str] = &[
@@ -506,7 +498,6 @@ const MATH_ENVIRONMENTS: &[&str] = &[
     "pmatrix",
 ];
 
-/// The verbatim environments without an option.
 const VERBATIM_ENVIRONMENTS: &[&str] = &["boxedverbatim", "verbatim", "verbatim*"];
 
 const OPTION_ENVIRONMENTS: &[&str] = &["BVerbatim", "LVerbatim", "Verbatim", "Verbatim*"];

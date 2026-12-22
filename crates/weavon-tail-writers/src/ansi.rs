@@ -861,8 +861,6 @@ fn highlighted(
 
 const RESET: &str = "\x1b[0m";
 
-/// The escape sequence that selects `token`. The colours of the code block
-/// take the place of the colours that `token` does not set.
 fn style_escape(style: &Style, token: &TokenStyle) -> String {
     let mut out = String::new();
     let colors = [
@@ -888,8 +886,6 @@ fn style_escape(style: &Style, token: &TokenStyle) -> String {
     out
 }
 
-/// The foreground code of the nearest of the 16 terminal colours. The
-/// distance is the sum of the differences of the three parts.
 fn terminal_color(color: weavon_highlight::Color) -> u8 {
     const COLORS: [(u8, u32); 16] = [
         (30, 0x00_00_00),

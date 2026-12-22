@@ -1,12 +1,9 @@
-//! The `[...]` options of commands. Pandoc reads a `[` that no `]` ends as
-//! text, so each method here reads an option only when it is closed. The
-//! methods hide the methods of `Parser` with the same name, which take the
-//! rest of the input as the option.
+//! Pandoc reads a `[` that no `]` ends as text, so each method here reads an
+//! option only when it is closed.
 
 use super::*;
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
-    /// Whether a `]` ends the option that comes next, if one comes.
     pub(super) fn option_is_closed(&self) -> Option<bool> {
         let (gap, _) = self.bracket_gap()?;
         Some(self.option_end_ahead(gap).is_some())
@@ -45,7 +42,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
     }
 
-    /// `bracket_inlines` with the spaces at the ends of the option.
     pub(super) fn option_inlines(&mut self) -> R<Option<Vec<Inline>>> {
         if !self.closed_option_ahead() {
             return Ok(None);

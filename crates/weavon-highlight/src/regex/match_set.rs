@@ -22,10 +22,6 @@ pub(super) const MAX_EXEC_STACK: usize = 384 * 1024;
 /// skylighting does (its `sizeLimit`).
 pub(super) const SIZE_LIMIT: usize = 2000;
 
-/// After a failed call of a program with more steps than this, the rest of the
-/// line uses the search with the probe. The probe remembers the failed states
-/// of the line, so the work stays linear when each position of a long line
-/// fails late.
 const MAX_FAILED_STEPS: usize = 512;
 
 /// Finds a match within the work budget and returns the number of steps used.
@@ -72,7 +68,6 @@ pub(crate) fn match_budgeted(
     (found, steps + stats.steps)
 }
 
-/// True when `re` starts with one character that `input` does not start with.
 fn fails_at_first_char(re: &Regex, input: &str) -> bool {
     let mut first = re;
     while let Regex::MatchConcat(items) = first

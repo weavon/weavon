@@ -13,8 +13,6 @@ impl Parser<'_, '_> {
     // separate functions, so that the frame of `block_content`, which is on
     // the stack once for each nesting level, stays small.
 
-    /// Reads a flow collection in block context. Before a separate `:`, it is
-    /// the first key of a mapping.
     pub(super) fn flow_content(
         &mut self,
         start: usize,
@@ -34,8 +32,6 @@ impl Parser<'_, '_> {
         Ok(Parsed::Node(value, start))
     }
 
-    /// Reads the block mapping whose first key is the node from `start` to the
-    /// position, when a `:` follows the node.
     pub(super) fn mapping_from(
         &mut self,
         start: usize,
@@ -529,9 +525,9 @@ impl Parser<'_, '_> {
         state.violation = Some(self.error(self.pos + n, message));
     }
 
-    /// Ends a quoted scalar. When a line in it has too little indentation and
-    /// text that cannot follow a scalar comes after it, Pandoc takes the quote
-    /// as the start of a different scalar.
+    /// When a line of the scalar has too little indentation and text that cannot
+    /// follow a scalar comes after the scalar, Pandoc takes the quote as the
+    /// start of a different scalar.
     fn end_quoted(&self, text: String, state: QuoteState) -> Result<String> {
         let Some(violation) = state.violation else {
             return Ok(text);

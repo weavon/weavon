@@ -5,7 +5,6 @@ use super::{Ctx, Lang, M, Switch::*, opts};
 use crate::syntax::Syntax;
 use crate::token::TokenType::*;
 
-/// The suffixes of an integer.
 macro_rules! int_suffix {
     () => {
         "(?:[uU](?:ll|LL|[lL])?|(?:ll|LL|[lL])[uU]?)"
@@ -82,7 +81,6 @@ fn disabled_strings(c: Ctx) -> Ctx {
     c.rule(M::Char('"'), String, Push("String"))
 }
 
-/// The preprocessor lines of C.
 #[cold]
 fn directives(c: Ctx) -> Ctx {
     c.rule_with(
@@ -121,7 +119,6 @@ fn directives(c: Ctx) -> Ctx {
     )
 }
 
-/// The comments and literals that C and C++ share.
 #[cold]
 pub(super) fn code(c: Ctx) -> Ctx {
     c.rule(M::Str("//"), Comment, Push("Line Comment"))
@@ -134,7 +131,6 @@ pub(super) fn code(c: Ctx) -> Ctx {
         .rule(M::Re(DECIMAL), DecVal, Push("Int Suffix"))
 }
 
-/// The end and the numbers of an attribute list.
 #[cold]
 pub(super) fn attribute(c: Ctx) -> Ctx {
     c.rule(M::Str("]]"), Operator, Pop(1))
@@ -142,7 +138,6 @@ pub(super) fn attribute(c: Ctx) -> Ctx {
         .rule(M::Re(DECIMAL), DecVal, Push("Int Suffix"))
 }
 
-/// The rules of a string.
 #[cold]
 pub(super) fn string(c: Ctx) -> Ctx {
     c.rule(M::LineContinue('\\'), Operator, Stay)
@@ -153,8 +148,6 @@ pub(super) fn string(c: Ctx) -> Ctx {
         .line_end(Pop(1))
 }
 
-/// The end of a number: a word, a digit separator or a point that is not
-/// part of it is an error.
 #[cold]
 pub(super) fn suffix_end(c: Ctx) -> Ctx {
     c.rule(M::Re(r"[\w.']+"), Error, Pop(1))
@@ -162,7 +155,6 @@ pub(super) fn suffix_end(c: Ctx) -> Ctx {
         .line_end(Pop(1))
 }
 
-/// The code between `#if 0` and its `#else` or `#endif`.
 #[cold]
 pub(super) fn disabled(c: Ctx) -> Ctx {
     nested_disabled(c.rule_with(
@@ -173,7 +165,6 @@ pub(super) fn disabled(c: Ctx) -> Ctx {
     ))
 }
 
-/// A conditional block in disabled code.
 #[cold]
 pub(super) fn disabled_block(c: Ctx) -> Ctx {
     nested_disabled(c.rule_with(
@@ -197,7 +188,6 @@ fn nested_disabled(c: Ctx) -> Ctx {
     .include("##Comments")
 }
 
-/// A line continuation and the comments of a preprocessor line.
 #[cold]
 pub(super) fn directive_comments(c: Ctx) -> Ctx {
     c.rule(M::LineContinue('\\'), Operator, Stay)
@@ -206,7 +196,6 @@ pub(super) fn directive_comments(c: Ctx) -> Ctx {
         .line_end(Pop(1))
 }
 
-/// The contexts that C and C++ share.
 #[cold]
 pub(super) fn shared_contexts(lang: Lang) -> Lang {
     lang.context("Preprocessor", Preprocessor, directive_comments)
@@ -231,10 +220,8 @@ pub(super) fn shared_contexts(lang: Lang) -> Lang {
         })
 }
 
-/// A header name between brackets or quotes.
 pub(super) const HEADER: &str = r#"<[^>]*>|"[^"]*""#;
 
-/// The start of a macro definition, with the name of the macro.
 pub(super) const DEFINE: &str = r"#\s*define\b(?:\s+[A-Za-z_]\w*)?";
 
 const FLOAT: &str = concat!(

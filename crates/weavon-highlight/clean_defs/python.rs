@@ -100,7 +100,6 @@ pub(crate) fn syntax() -> Syntax {
                 .rule(M::AnyOf("!%&*+-/;<=>@^|~"), Operator, Stay)
                 .rule(M::LineContinue('\\'), Operator, Stay)
         })
-        // A word directly after a number is an error.
         .context("Number End", Normal, |c| {
             c.rule(M::Re(r"\w+"), Error, Pop(1))
                 .fallthrough(Pop(1))
@@ -222,7 +221,6 @@ fn string_body_contexts(lang: Lang) -> Lang {
         })
 }
 
-/// The contexts of the raw strings with one prefix and one kind of quote.
 /// The text is a regular expression, and its groups and bracket expressions
 /// end at the closing quote.
 struct Raw {
@@ -435,8 +433,6 @@ const FORMAT: &str = concat!(
     "[hlL]?[diouxXeEfFgGcrs%]"
 );
 
-/// The conversion and the format specification of a replacement field, with
-/// the closing brace.
 macro_rules! field_end {
     () => {
         concat!(

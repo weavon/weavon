@@ -73,7 +73,6 @@ pub(crate) fn syntax() -> Syntax {
                     .rule(M::Str("%>"), DataType, Pop(1)),
             )
         })
-        // The code after a `%` that is not in a tag, to the line end.
         .context("Ruby Line", Extension, |c| ruby(c).line_end(Pop(1)))
         .context("Scope", Extension, |c| {
             c.rule(M::Re(r"[A-Z][A-Z0-9_]*\b"), Constant, Pop(1))
@@ -174,7 +173,6 @@ fn interpolation(c: Ctx) -> Ctx {
         .rule(M::Re(r"#(?:@@?|\$)\w+"), SpecialChar, Stay)
 }
 
-/// A `%` literal.
 struct Literal {
     open: &'static str,
     close: &'static str,
@@ -203,7 +201,7 @@ macro_rules! literals {
     };
 }
 
-/// The `%` literals; the space before a literal is a part of it.
+/// The space before a literal is a part of the literal.
 const LITERALS: [Literal; 12] = literals! {
     "[wW]", "", String, false;
     "q", "", VerbatimString, false;
@@ -216,7 +214,6 @@ fn erb(c: Ctx) -> Ctx {
     c.rule(M::Re(r"<%[-=]?"), DataType, Push("Ruby"))
 }
 
-/// The content of a `script` or `style` element.
 #[cold]
 fn code(c: Ctx, end: &'static str) -> Ctx {
     erb(end_tag(c, end)).rule_with(

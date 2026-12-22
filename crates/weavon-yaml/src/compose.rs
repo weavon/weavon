@@ -6,8 +6,7 @@
 //! The composer first builds an arena of nodes. An alias is a second
 //! reference to the node of its anchor, so an anchor costs no copy. The
 //! last step builds the [`Node`] tree and copies a node at each alias; the
-//! alias budget bounds these copies. That step reports each key that is a
-//! collection and each pair of keys with the same text.
+//! alias budget bounds these copies.
 
 use std::collections::HashMap;
 
@@ -26,7 +25,6 @@ struct Entry {
     mark: Mark,
     tag: Option<String>,
     kind: EntryKind,
-    /// The number of its YAML value, for the duplicate check of keys.
     identity: Option<usize>,
 }
 
@@ -60,20 +58,16 @@ struct Composer<'a, 'b> {
     /// The arena node, the size and the height of each complete anchor.
     anchors: Vec<Option<Built>>,
     path: Path,
-    /// The number of each YAML value. Equal values have equal numbers.
     identities: HashMap<Identity, usize>,
 }
 
-/// The path of a node, for error messages.
 #[derive(Default)]
 struct Path {
     parts: Vec<Segment>,
-    /// The number of parts that an error shows, inside a key or an alias.
     shown: Option<usize>,
 }
 
 impl Path {
-    /// Keeps the shown path for the nodes below. Returns the value to restore.
     fn freeze(&mut self) -> Option<usize> {
         let outer = self.shown;
         self.shown = outer.or(Some(self.parts.len()));
@@ -81,24 +75,20 @@ impl Path {
     }
 }
 
-/// A part of the path of a node.
 #[derive(Clone, Copy)]
 enum Segment {
     Key(Use),
     Index(usize),
 }
 
-/// The errors of the last step.
 #[derive(Default)]
 struct Report {
     path: Path,
     errors: Vec<Located>,
-    /// The size of the source lines in the errors.
     size: usize,
 }
 
 impl Report {
-    /// The largest size of the source lines. More errors are not collected.
     const MAX_SIZE: usize = 1 << 24;
 
     fn is_full(&self) -> bool {
@@ -167,7 +157,6 @@ fn own_size(raw: &Raw, anchor_name_lengths: &[usize]) -> usize {
     properties.saturating_add(content).saturating_add(1)
 }
 
-/// The YAML value of a node: its type and its value.
 #[derive(PartialEq, Eq, Hash)]
 enum Identity {
     Null,
@@ -177,16 +166,12 @@ enum Identity {
     /// Each NaN is equal to each other NaN, and to no other value.
     NaN,
     String(String),
-    /// A scalar with a tag that is not a tag of the core schema.
     Tagged(String, String),
-    /// A sequence: its tag and the numbers of its items.
     Sequence(Option<String>, Vec<usize>),
-    /// A mapping: its tag and the numbers of its entries, in number order.
     Mapping(Option<String>, Vec<(usize, usize)>),
 }
 
-/// The identity of a scalar. A negative zero float is not equal to a positive
-/// zero.
+/// A negative zero float is not equal to a positive zero.
 fn scalar_identity(text: &str, style: Style, tag: Option<&str>) -> Identity {
     if let Some(tag) = local_tag(tag) {
         return Identity::Tagged(tag, text.to_string());
@@ -206,7 +191,6 @@ fn scalar_identity(text: &str, style: Style, tag: Option<&str>) -> Identity {
     }
 }
 
-/// The tag when it is not the non-specific tag and not a core tag.
 fn local_tag(tag: Option<&str>) -> Option<String> {
     tag.filter(|t| *t != "!" && !t.starts_with("!!"))
         .map(str::to_string)
@@ -236,8 +220,6 @@ fn quote_key(key: &str) -> String {
     out
 }
 
-/// Writes a scalar key as a part of a path. A key that can look like another
-/// part of the path is in quotes.
 fn path_key(key: &str) -> String {
     let plain = !key.is_empty()
         && !key.starts_with(['*', '?'])
@@ -283,7 +265,6 @@ impl Composer<'_, '_> {
         }
     }
 
-    /// The name of the alias at a mark, without its `*`.
     fn alias_name(&self, mark: Mark) -> &str {
         let rest = self.lines.after(mark);
         node_name(rest.strip_prefix('*').unwrap_or(rest))
@@ -452,7 +433,6 @@ impl Composer<'_, '_> {
             .unwrap_or_default()
     }
 
-    /// The number of the YAML value of a node.
     fn identity(&mut self, id: usize) -> usize {
         let Some(entry) = self.arena.get(id) else {
             return usize::MAX;
@@ -488,7 +468,6 @@ impl Composer<'_, '_> {
         number
     }
 
-    /// Checks the keys of a mapping for equal YAML values.
     fn check_keys(&mut self, pairs: &[(Use, Use)]) -> Result<()> {
         let mut seen: HashMap<usize, Use> = HashMap::new();
         for &(key, _) in pairs {
@@ -520,8 +499,6 @@ impl Composer<'_, '_> {
         })
     }
 
-    /// The text of a key in an error: an alias as in the source, a string in
-    /// quotes, another scalar as in the source, and no text for a collection.
     fn shown_key(&self, key: Use) -> String {
         match key.alias {
             Some(mark) => format!("*{}", self.alias_name(mark)),
@@ -542,7 +519,6 @@ impl Composer<'_, '_> {
         }
     }
 
-    /// The error at a second key and the note at the first key.
     fn duplicate(
         &self,
         path: &Path,
@@ -561,10 +537,6 @@ impl Composer<'_, '_> {
             .located(self.lines.position(mark), self.path_message(path, message))
     }
 
-    /// Builds the tree of a use, and reports its keys that are collections or
-    /// have the text of an earlier key. Each node of an alias copy has the
-    /// position and the path of the alias. The depth checks of the walk bound
-    /// the recursion.
     fn build(&self, used: Use, alias: Option<Mark>, report: &mut Report) -> Node {
         let outer = report.path.shown;
         if used.alias.is_some() {
@@ -628,7 +600,6 @@ impl Composer<'_, '_> {
         }
     }
 
-    /// Reports a key that is not a scalar. Returns `true` for a scalar key.
     fn report_collection_key(&self, key: Use, alias: Option<Mark>, report: &mut Report) -> bool {
         let kind = match self.entry(key).map(|e| &e.kind) {
             Some(EntryKind::Sequence(_)) => "list",
@@ -643,8 +614,6 @@ impl Composer<'_, '_> {
         false
     }
 
-    /// Reports a key with the text of an earlier key. `texts` has the keys
-    /// without an error in their entry.
     fn report_same_text<'s>(
         &'s self,
         key: Use,
@@ -671,7 +640,6 @@ impl Composer<'_, '_> {
     }
 }
 
-/// Writes the shown text of a key after `label`. An empty key has no text.
 fn named(label: &str, shown: &str) -> String {
     if shown.is_empty() {
         label.to_string()

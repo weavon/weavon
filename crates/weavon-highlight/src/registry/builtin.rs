@@ -388,13 +388,8 @@ pub(super) fn parse_builtin(meta: &BuiltinMeta) -> Option<Syntax> {
     Some(syntax)
 }
 
-/// The most rules that the index of one context covers.
 const MAX_INDEXED_RULES: usize = 64;
 
-/// Replaces the `IncludeRules` in the contexts that other contexts include.
-/// The tokenizer tests the rules of an included context with one lookup of
-/// the next character when that context has no includes. Each rule already
-/// has the attribute of its own context, so the tokens stay the same.
 pub(super) fn inline_nested_includes(syntax: &mut Syntax) {
     let plain_target = |rule: &Rule| match &rule.matcher {
         Matcher::IncludeRules((name, target))
@@ -411,8 +406,6 @@ pub(super) fn inline_nested_includes(syntax: &mut Syntax) {
         .collect();
     weavon_ast::SortCold::sort_cold(pending.as_mut_slice());
     pending.dedup();
-    // Each pass handles the contexts whose includes have no includes left. A
-    // cycle never gets there and keeps its includes.
     loop {
         let before = pending.len();
         pending.retain(|name| {
@@ -432,8 +425,6 @@ pub(super) fn inline_nested_includes(syntax: &mut Syntax) {
     }
 }
 
-/// The rules of a context with the rules of each included context in place.
-/// `None` when an included context has includes or is in another syntax.
 fn without_includes(syntax: &Syntax, name: &str) -> Option<Vec<Rule>> {
     let is_include = |rule: &Rule| matches!(rule.matcher, Matcher::IncludeRules(_));
     let mut rules = Vec::new();

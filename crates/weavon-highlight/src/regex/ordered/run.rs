@@ -1,28 +1,21 @@
-//! The depth-first search of a [`Program`].
-
 use std::cell::RefCell;
 
 use super::super::RegexMatch;
 use super::super::characters::is_word_char;
+use super::super::match_set::SIZE_LIMIT;
 use super::super::match_set::{MAX_EXEC_DEPTH, MAX_EXEC_STACK, stack_address};
 use super::{GENERAL_PASS, GROUPS, Node, Pred, Program};
 
-/// The offset and the length of each group.
 type Slots = [Option<(u32, u32)>; GROUPS];
 
-/// The offset and the length of a group, or `None` for a text that is too
-/// long.
 fn slot(start: usize, end: usize) -> Option<(u32, u32)> {
     Some((u32::try_from(start).ok()?, u32::try_from(end - start).ok()?))
 }
 
-/// The most choices that one search tries before it gives up. It is below
-/// the size limit of the set search.
 const MAX_TRIES: usize = 1000;
+const _: () = assert!(MAX_TRIES < SIZE_LIMIT);
 
 impl Program {
-    /// Matches at byte 0 of `input`, with the work in steps. The result is
-    /// `Err` when the search gives up.
     pub(in super::super) fn run(
         &self,
         input: &str,
@@ -57,27 +50,22 @@ impl Program {
     }
 }
 
-/// The search gave up, and the set search must give the result.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in super::super) struct Bail;
 
 type Found = Result<Option<usize>, Bail>;
 
-/// The rest of the pattern after a node.
 enum Cont<'n, 'k> {
     Done,
-    /// The parts of a sequence, then `next`.
     Seq {
         items: &'n [Node],
         next: &'k Cont<'n, 'k>,
     },
-    /// The end of capture `group` that started at `start`, then `next`.
     Capture {
         group: usize,
         start: usize,
         next: &'k Cont<'n, 'k>,
     },
-    /// The end of one pass of a loop, which must have one state.
     Pass(&'k RefCell<Option<(usize, Slots)>>),
 }
 
@@ -89,8 +77,6 @@ struct Run<'i> {
     max_steps: usize,
     depth: usize,
     stack_base: usize,
-    /// The address of the test, the start and the end of the last run of
-    /// [`Run::run_end`].
     last_run: (usize, usize, usize),
 }
 
@@ -100,7 +86,6 @@ impl Run<'_> {
         self.input.as_bytes().get(pos)
     }
 
-    /// The offset after the character at `pos` when it passes `pred`.
     #[inline(always)]
     fn step(&self, pred: &Pred, pos: usize) -> Option<usize> {
         let byte = *self.byte(pos)?;
@@ -134,8 +119,8 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// The first match of `body` alone. The set search runs such a body
-    /// with sets of its own, so it has tries of its own.
+    /// The set search runs `body` with sets of its own, so `body` has tries of
+    /// its own.
     fn alone(&mut self, body: &Node, pos: usize, k: &Cont<'_, '_>) -> Found {
         let tries = std::mem::take(&mut self.tries);
         let found = self.node(body, pos, k);
@@ -273,8 +258,6 @@ impl Run<'_> {
         Ok(out)
     }
 
-    /// The preferred match of the body of an atomic group. For a greedy
-    /// loop it is the end of the last pass, without a list of the passes.
     fn atomic(&mut self, body: &Node, pos: usize) -> Found {
         let (body, optional) = match body {
             Node::Alt(alt) => match &*alt.branches {
@@ -296,9 +279,6 @@ impl Run<'_> {
         Ok(found.or(optional.then_some(pos)))
     }
 
-    /// Runs the passes of a [`Node::Loop`] until a pass has no match or no new
-    /// state. Calls `each` with the end of each pass, or, without `all`, at
-    /// least with the end of the last pass.
     fn passes(
         &mut self,
         node: &Node,
@@ -317,8 +297,6 @@ impl Run<'_> {
             let start = pos;
             let saved = self.slots;
             let mut last = pos;
-            // The state after a run of passes of one character is the state
-            // after the last pass.
             let general = loop {
                 let Some(&byte) = self.byte(pos) else {
                     break true;
@@ -346,8 +324,6 @@ impl Run<'_> {
                 let one = RefCell::new(None);
                 self.alone(body, pos, &Cont::Pass(&one))?;
                 match one.into_inner() {
-                    // A pass that changes nothing gives a state only when it
-                    // is the first pass.
                     Some(next) if first || next != (pos, self.slots) => {
                         (pos, self.slots) = next;
                     }
@@ -371,7 +347,6 @@ impl Run<'_> {
         next.map_or(1, char::len_utf8)
     }
 
-    /// Whether one of the `nodes` with a bit in `mask` has a match at `pos`.
     #[inline(always)]
     fn any_exists(&mut self, nodes: &[Node], mut mask: u64, pos: usize) -> Result<bool, Bail> {
         while mask != 0 {
@@ -386,8 +361,6 @@ impl Run<'_> {
         Ok(false)
     }
 
-    /// Whether the text before `pos` matches the parts of one alternative
-    /// of a look-behind assertion.
     fn behind(&self, parts: &[Node], mut pos: usize) -> bool {
         parts.iter().rev().all(|part| match part {
             Node::Char(pred) => self.step_back(pred, pos).is_some_and(|before| {
@@ -412,7 +385,6 @@ impl Run<'_> {
         }
     }
 
-    /// The end of the longest run of characters of the test at `pos`.
     #[inline(always)]
     fn run_end(&mut self, pred: &Pred, pos: usize) -> Result<usize, Bail> {
         let id = std::ptr::from_ref(pred) as usize;
@@ -448,7 +420,6 @@ impl Run<'_> {
         Ok(None)
     }
 
-    /// The longest run first, then one character less each time.
     fn repeat(&mut self, node: &Node, pos: usize, k: &Cont<'_, '_>) -> Found {
         let Node::Repeat {
             pred, empty, whole, ..
@@ -475,8 +446,6 @@ impl Run<'_> {
         }
     }
 
-    /// Whether `node` has a match at `pos`. This is the test of a negative
-    /// look-ahead, which does not need the parts after the node.
     fn exists(&mut self, node: &Node, pos: usize) -> Result<bool, Bail> {
         match node {
             Node::Alt(alt) => self.any_exists(&alt.branches, alt.candidates(self.byte(pos)), pos),

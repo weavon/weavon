@@ -27,9 +27,6 @@ fn set_search(c: &Compiled, input: &str) -> Option<Found> {
     found.map(|m| (m.len, m.captures.into_iter().collect()))
 }
 
-/// The result of the fast matcher, or of the depth-first matcher for a
-/// pattern that the fast one rejects. `Err` when no matcher applies, and
-/// `Ok(None)` when the matcher gives up.
 fn quick_search(c: &Compiled, input: &str) -> Result<Option<Option<Found>>, ()> {
     if let Some(f) = &c.fast {
         return Ok(fast_search(f, input));
@@ -66,9 +63,6 @@ impl Lcg {
     }
 }
 
-/// Compares the matchers with the set search on each text of up to six
-/// characters over an alphabet, and gives the patterns that a matcher
-/// accepts with the number of texts where it gives up.
 fn compare_on_short_texts<'p>(patterns: &[&'p str], alphabet: &[char]) -> Vec<(&'p str, usize)> {
     let mut texts = vec![String::new()];
     let mut level = vec![String::new()];
@@ -106,8 +100,6 @@ fn compare_on_short_texts<'p>(patterns: &[&'p str], alphabet: &[char]) -> Vec<(&
     accepted
 }
 
-/// The patterns are near the limits of [`check`]. Some of them must give
-/// `None`: there the set search keeps a state of a worse path.
 #[test]
 fn fast_matcher_agrees_on_all_short_texts() {
     let patterns = [
@@ -142,9 +134,6 @@ fn fast_matcher_agrees_on_all_short_texts() {
     }
 }
 
-/// The patterns have look-behind assertions, back references, and
-/// repetitions of more than one character, as in the definitions of Log File
-/// and AsciiDoc.
 #[test]
 fn ordered_matcher_agrees_on_all_short_texts() {
     let patterns = [
@@ -171,15 +160,11 @@ fn ordered_matcher_agrees_on_all_short_texts() {
         r"(?:(?!_a).)+a",
     ];
     let found = compare_on_short_texts(&patterns, &['a', 'b', '_', '*', ' ', '\u{e9}']);
-    // The Log File and AsciiDoc shapes never need the set search.
     for pattern in &patterns[..4] {
         assert!(found.contains(&(pattern, 0)), "{pattern:?} of {found:?}");
     }
 }
 
-/// Compares the matchers with the set search for each pattern of the
-/// embedded definitions, at each position of the sample lines of the
-/// language and on generated text.
 #[test]
 fn matchers_agree_with_the_set_search() {
     let registry = Registry::embedded();

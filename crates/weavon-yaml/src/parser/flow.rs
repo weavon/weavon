@@ -3,18 +3,14 @@ use super::{
     empty_scalar, empty_scalar_at, scalar_raw,
 };
 
-/// The place of a node in a flow collection.
 #[derive(Clone, Copy)]
 enum FlowPlace {
     Value,
-    /// An entry of a sequence, which can be the key of a mapping.
     SequenceKey,
-    /// A key of a mapping, with the error text for an entry that cannot start.
     MappingKey(&'static str),
 }
 
-/// Returns `true` for a character that separates tokens. Pandoc takes other
-/// Unicode spaces as text.
+/// Pandoc takes the other Unicode spaces as text.
 pub(super) fn is_blank(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n')
 }
@@ -111,10 +107,6 @@ impl Parser<'_, '_> {
         Ok(self.finish_node(parsed, props))
     }
 
-    // The parts of a flow node that do not nest are separate functions, so
-    // that the frame of `flow_parsed`, which is on the stack once for each
-    // nesting level, stays small.
-
     fn flow_parsed(
         &mut self,
         depth: usize,
@@ -135,9 +127,8 @@ impl Parser<'_, '_> {
         Ok((parsed, props))
     }
 
-    /// Reads the properties of a flow node and the space after them. When a
-    /// line break separates them from the content, the content cannot be an
-    /// alias.
+    /// After a line break between the properties and the content, the content
+    /// cannot be an alias.
     fn flow_properties(&mut self, next: &'static str, place: FlowPlace) -> Result<Props> {
         let entry = self.pos;
         let mut props = match (self.properties(Some(next)), place) {
@@ -420,7 +411,6 @@ impl Parser<'_, '_> {
         }
     }
 
-    /// The error at a token that cannot follow a node in a flow collection.
     fn expected(&self, next: &'static str) -> YamlError {
         match self.peek() {
             Some(':') if self.flow.key => self.unexpected_colon(),

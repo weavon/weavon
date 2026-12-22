@@ -140,7 +140,6 @@ fn code(c: Ctx) -> Ctx {
         .rule(M::AnyOf("+-*/%^#&~|<>=(){}[];:,."), Operator, Stay)
 }
 
-/// A name in upper case.
 const CONSTANT: &str = r"[A-Z_][A-Z0-9_]*\b";
 
 macro_rules! number {
@@ -152,10 +151,9 @@ macro_rules! number {
     };
 }
 
-/// A number. All numbers are decimal values.
+/// A hexadecimal number also has the type `DecVal`, as in Pandoc.
 const NUMBER: &str = number!();
 
-/// A number with letters after it.
 const NUMBER_WITH_SUFFIX: &str = concat!("(?>", number!(), r")(?=\w)");
 
 /// An escape sequence of a string.

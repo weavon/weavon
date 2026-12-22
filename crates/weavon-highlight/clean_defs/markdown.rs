@@ -23,7 +23,6 @@ pub(crate) fn syntax() -> Syntax {
                 .fallthrough(Push("Normal Text"))
                 .line_empty(Push("Document"))
         })
-        // The text of a document that starts with an empty or a code line.
         .context("Document", Normal, |c| {
             c.rule(M::Re(CODE_LINE), Information, Stay)
                 .fallthrough(PopPush(1, "Normal Text"))
@@ -38,7 +37,7 @@ pub(crate) fn syntax() -> Syntax {
             .rule(M::Re(METADATA_KEY), Annotation, Push("Metadata Value"))
         })
         .context("Normal Text", Normal, |c| {
-            let c = c.rule(M::Re(RULE), Normal, Stay).rule_with(
+            let c = c.rule(M::Re(THEMATIC_BREAK), Normal, Stay).rule_with(
                 M::Re(LIST_MARKER),
                 Normal,
                 Push("List"),
@@ -52,11 +51,9 @@ pub(crate) fn syntax() -> Syntax {
             c.rule(M::Re(CODE_LINE), Information, Stay)
                 .fallthrough(Pop(1))
         })
-        // The items of a list, to a heading or to a line that starts in the
-        // first column after an empty line.
         .context("List", Normal, |c| {
             let c = c
-                .rule(M::Re(RULE), Normal, Pop(1))
+                .rule(M::Re(THEMATIC_BREAK), Normal, Pop(1))
                 .rule(M::Re(r"^=+\s*$"), Normal, Stay)
                 .rule(M::Re(BULLET), SpecialString, Push("List Item"))
                 .rule(M::Re(LIST_MARKER), SpecialString, Stay)
@@ -203,21 +200,17 @@ fn table_row(c: Ctx) -> Ctx {
     )
 }
 
-/// The words and the emphasis, which hides the markup in it.
 #[cold]
 fn text(c: Ctx, attr: crate::token::TokenType) -> Ctx {
     c.rule(M::Re(r"[A-Za-z0-9]\w*"), attr, Stay)
         .rule(M::Re(EMPHASIS), attr, Stay)
 }
 
-/// The `|` before a cell, with the dashes of a delimiter row.
 #[cold]
 fn cells(c: Ctx) -> Ctx {
     c.rule(M::Re(r"\|(?:\s*:?-{3,}:?)?"), Preprocessor, Stay)
 }
 
-/// The end of a fence, which has the character and at least the length of
-/// its start.
 #[cold]
 fn fence_end(c: Ctx) -> Ctx {
     c.dynamic()
@@ -235,8 +228,7 @@ fn fence_end(c: Ctx) -> Ctx {
         )
 }
 
-/// A thematic break.
-const RULE: &str = r"^\s*(?:-[ \t]*-[ \t]*-[- \t]*|\*[ \t]*\*[ \t]*\*[* \t]*)$";
+const THEMATIC_BREAK: &str = r"^\s*(?:-[ \t]*-[ \t]*-[- \t]*|\*[ \t]*\*[ \t]*\*[* \t]*)$";
 
 const EMPHASIS: &str = concat!(
     r"\*\*(?=\S)(?:\\.|[^*\\]|\*(?!\*))*\*\*|\*(?=[^\s*])(?:\\.|[^*\\]|\*\*)*\*",
@@ -266,8 +258,6 @@ const METADATA_KEY: &str = r"^[A-Za-z0-9][\w -]*:(?=\s|$)";
 
 const IMAGE: &str = r"!\[[^\]]*\](?:\([^)]*\)|\[[^\]]*\])";
 
-/// The languages of fenced code blocks: the names, the context of the
-/// content, and the embedded syntax.
 const FENCES: [(&str, &str, &str); 37] = [
     ("markdown|md", "Fence Markdown", "Normal Text"),
     ("sh|bash|shell|nix", "Fence Bash", "##Bash"),

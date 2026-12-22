@@ -156,7 +156,6 @@ enum Parsed {
 struct Props {
     anchor: Option<(String, usize)>,
     tag: Option<String>,
-    /// The position after the last property. An empty node is there.
     end: usize,
 }
 
@@ -208,7 +207,6 @@ enum FlowKind {
 #[derive(Default)]
 struct FlowState {
     indent: usize,
-    /// The kind and the start of each open collection.
     open: Vec<(FlowKind, usize)>,
     violation: Option<YamlError>,
     /// `true` in a collection in the place of a key. Pandoc reports its errors
@@ -336,7 +334,6 @@ impl<'a, 'b> Parser<'a, 'b> {
         Ok(n)
     }
 
-    /// Moves to the content of a line whose node is in a parent at `parent`.
     /// After enough spaces, a tab separates a scalar or a flow collection, but
     /// a tab cannot indent a block collection.
     fn enter_line(&mut self, parent: isize) -> Result<usize> {
