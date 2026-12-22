@@ -1,17 +1,17 @@
 {
   "schema": 1,
-  "weavonVersion": "0.3.1",
+  "weavonVersion": "0.3.2",
   "pandocVersion": "3.14",
-  "siteCommit": "0ce1977",
-  "measuredDate": "2026-12-13",
-  "source": "benchmarks/results/0ce1977-macos-arm64.json",
+  "siteCommit": "41bbdc4",
+  "measuredDate": "2026-12-22",
+  "source": "benchmarks/results/41bbdc4-macos-arm64.json",
   "platforms": [
     {
       "platform": "macOS ARM64",
-      "source": "benchmarks/results/0ce1977-macos-arm64.json",
+      "source": "benchmarks/results/41bbdc4-macos-arm64.json",
       "method": {
-        "date": "2026-12-13",
-        "commit": "0ce1977",
+        "date": "2026-12-22",
+        "commit": "41bbdc4",
         "platform": "macOS ARM64",
         "where": "a GitHub Actions macOS ARM64 runner",
         "machine": "a GitHub Actions macos15 runner with Apple M1 (Virtual), 3 cores, and Darwin 24.6.0",
@@ -28,39 +28,39 @@
         "metric": "median wall time of interleaved runs and median peak memory",
         "command": "python3 tools/bench/suite.py --suites cold-start,conversion,pdf,release-assets,wasm"
       },
-      "speedGeomean": 52.85,
-      "speedMin": 27.73,
-      "speedMax": 124.59,
-      "rssMin": 7.41,
-      "rssMax": 27.39,
+      "speedGeomean": 39.54,
+      "speedMin": 21.97,
+      "speedMax": 114.6,
+      "rssMin": 7.19,
+      "rssMax": 23.85,
       "text": {
-        "speedGeomeanText": "53x",
-        "speedRangeText": "28x to 125x",
-        "rssRangeText": "7x to 27x"
+        "speedGeomeanText": "40x",
+        "speedRangeText": "22x to 115x",
+        "rssRangeText": "7x to 24x"
       },
       "outputsEqual": 11,
       "workloads": 11,
       "coldStart": {
-        "weavonMs": 4.4645,
-        "weavonRssMiB": 2.34,
-        "pandocMs": 56.3537,
-        "pandocRssMiB": 34.08,
-        "speedup": 12.623
+        "weavonMs": 3.364,
+        "weavonRssMiB": 2.52,
+        "pandocMs": 55.206,
+        "pandocRssMiB": 34.17,
+        "speedup": 16.411
       },
-      "weavonBinaryBytes": 10185888,
+      "weavonBinaryBytes": 11359856,
       "pandocBinaryBytes": 196964448
     },
     {
       "platform": "Linux x86_64",
-      "source": "benchmarks/results/0ce1977-linux-x86_64.json",
+      "source": "benchmarks/results/41bbdc4-linux-x86_64.json",
       "method": {
-        "date": "2026-12-13",
-        "commit": "0ce1977",
+        "date": "2026-12-22",
+        "commit": "41bbdc4",
         "platform": "Linux x86_64",
         "where": "a GitHub Actions Linux x86_64 runner",
-        "machine": "a GitHub Actions ubuntu24 runner with Intel(R) Xeon(R) 6973P-C, 4 cores, and Linux 7.0.0-1020-azure",
+        "machine": "a GitHub Actions ubuntu24 runner with AMD EPYC 9V74 80-Core Processor, 4 cores, and Linux 7.0.0-1020-azure",
         "runner": "ubuntu24",
-        "cpu": "Intel(R) Xeon(R) 6973P-C",
+        "cpu": "AMD EPYC 9V74 80-Core Processor",
         "cores": 4,
         "os": "Linux 7.0.0-1020-azure",
         "runs": 15,
@@ -72,39 +72,39 @@
         "metric": "median wall time of interleaved runs and median peak memory",
         "command": "python3 tools/bench/suite.py --suites cold-start,conversion,pdf,release-assets,wasm"
       },
-      "speedGeomean": 38.73,
-      "speedMin": 16.72,
-      "speedMax": 65.78,
-      "rssMin": 5.71,
-      "rssMax": 16.8,
+      "speedGeomean": 26.69,
+      "speedMin": 15.05,
+      "speedMax": 48.97,
+      "rssMin": 5.69,
+      "rssMax": 16.13,
       "text": {
-        "speedGeomeanText": "39x",
-        "speedRangeText": "17x to 66x",
-        "rssRangeText": "6x to 17x"
+        "speedGeomeanText": "27x",
+        "speedRangeText": "15x to 49x",
+        "rssRangeText": "6x to 16x"
       },
       "outputsEqual": 11,
       "workloads": 11,
       "coldStart": {
-        "weavonMs": 0.9017,
-        "weavonRssMiB": 5.29,
-        "pandocMs": 1.8896,
+        "weavonMs": 1.2389,
+        "weavonRssMiB": 5.81,
+        "pandocMs": 2.1883,
         "pandocRssMiB": 10.28,
-        "speedup": 2.096
+        "speedup": 1.766
       },
-      "weavonBinaryBytes": 13010248,
+      "weavonBinaryBytes": 14357928,
       "pandocBinaryBytes": 169845072
     },
     {
       "platform": "Windows x86_64",
-      "source": "benchmarks/results/0ce1977-windows-x86_64.json",
+      "source": "benchmarks/results/41bbdc4-windows-x86_64.json",
       "method": {
-        "date": "2026-12-13",
-        "commit": "0ce1977",
+        "date": "2026-12-22",
+        "commit": "41bbdc4",
         "platform": "Windows x86_64",
         "where": "a GitHub Actions Windows x86_64 runner",
-        "machine": "a GitHub Actions win25-vs2026 runner with AMD EPYC 9V45 96-Core Processor, 4 cores, and Windows 2025Server",
+        "machine": "a GitHub Actions win25-vs2026 runner with AMD EPYC 9V74 80-Core Processor, 4 cores, and Windows 2025Server",
         "runner": "win25-vs2026",
-        "cpu": "AMD EPYC 9V45 96-Core Processor",
+        "cpu": "AMD EPYC 9V74 80-Core Processor",
         "cores": 4,
         "os": "Windows 2025Server",
         "runs": 15,
@@ -116,40 +116,40 @@
         "metric": "median wall time of interleaved runs and median peak memory",
         "command": "python3 tools/bench/suite.py --suites cold-start,conversion,pdf,release-assets,wasm"
       },
-      "speedGeomean": 33.76,
-      "speedMin": 18.86,
-      "speedMax": 71.61,
-      "rssMin": 5.82,
-      "rssMax": 20.92,
+      "speedGeomean": 31.34,
+      "speedMin": 15.92,
+      "speedMax": 67.95,
+      "rssMin": 5.79,
+      "rssMax": 20.49,
       "text": {
-        "speedGeomeanText": "34x",
-        "speedRangeText": "19x to 72x",
-        "rssRangeText": "6x to 21x"
+        "speedGeomeanText": "31x",
+        "speedRangeText": "16x to 68x",
+        "rssRangeText": "6x to 20x"
       },
       "outputsEqual": 11,
       "workloads": 11,
       "coldStart": {
-        "weavonMs": 4.2398,
-        "weavonRssMiB": 4.62,
-        "pandocMs": 11.6991,
-        "pandocRssMiB": 14.08,
-        "speedup": 2.759
+        "weavonMs": 6.2024,
+        "weavonRssMiB": 4.64,
+        "pandocMs": 17.6308,
+        "pandocRssMiB": 14.04,
+        "speedup": 2.843
       },
-      "weavonBinaryBytes": 13825536,
+      "weavonBinaryBytes": 15788544,
       "pandocBinaryBytes": 240978696
     }
   ],
   "coldStart": {
-    "weavonMs": 4.4645,
-    "weavonRssMiB": 2.34,
-    "pandocMs": 56.3537,
-    "pandocRssMiB": 34.08,
-    "speedup": 12.623
+    "weavonMs": 3.364,
+    "weavonRssMiB": 2.52,
+    "pandocMs": 55.206,
+    "pandocRssMiB": 34.17,
+    "speedup": 16.411
   },
   "wallTime": {
     "method": {
-      "date": "2026-12-13",
-      "commit": "0ce1977",
+      "date": "2026-12-22",
+      "commit": "41bbdc4",
       "platform": "macOS ARM64",
       "where": "a GitHub Actions macOS ARM64 runner",
       "machine": "a GitHub Actions macos15 runner with Apple M1 (Virtual), 3 cores, and Darwin 24.6.0",
@@ -170,100 +170,100 @@
     "rows": [
       {
         "name": "CommonMark to JSON",
-        "weavonMs": 24.831,
-        "pandocMs": 1222.8478,
-        "weavonPeakRssMiB": 25.08,
-        "pandocPeakRssMiB": 235.42,
-        "speedup": 49.2
+        "weavonMs": 24.4535,
+        "pandocMs": 979.2227,
+        "weavonPeakRssMiB": 25.61,
+        "pandocPeakRssMiB": 235.28,
+        "speedup": 40.0
       },
       {
         "name": "HTML to JSON",
-        "weavonMs": 13.4516,
-        "pandocMs": 1200.3487,
-        "weavonPeakRssMiB": 19.19,
-        "pandocPeakRssMiB": 353.34,
-        "speedup": 89.2
+        "weavonMs": 19.0221,
+        "pandocMs": 1160.5255,
+        "weavonPeakRssMiB": 19.62,
+        "pandocPeakRssMiB": 353.5,
+        "speedup": 61.0
       },
       {
         "name": "JSON to JSON",
-        "weavonMs": 5.5923,
-        "pandocMs": 194.7732,
-        "weavonPeakRssMiB": 5.06,
+        "weavonMs": 8.6645,
+        "pandocMs": 190.3483,
+        "weavonPeakRssMiB": 5.81,
         "pandocPeakRssMiB": 138.59,
-        "speedup": 34.8
+        "speedup": 22.0
       },
       {
         "name": "JSON to HTML",
-        "weavonMs": 9.8454,
-        "pandocMs": 406.9294,
-        "weavonPeakRssMiB": 9.09,
-        "pandocPeakRssMiB": 152.23,
-        "speedup": 41.3
+        "weavonMs": 11.1392,
+        "pandocMs": 298.2911,
+        "weavonPeakRssMiB": 9.61,
+        "pandocPeakRssMiB": 152.14,
+        "speedup": 26.8
       },
       {
         "name": "JSON to HTML, no highlighting",
-        "weavonMs": 9.4118,
-        "pandocMs": 368.8782,
-        "weavonPeakRssMiB": 8.33,
-        "pandocPeakRssMiB": 146.56,
-        "speedup": 39.2
+        "weavonMs": 9.548,
+        "pandocMs": 293.471,
+        "weavonPeakRssMiB": 9.08,
+        "pandocPeakRssMiB": 146.5,
+        "speedup": 30.7
       },
       {
         "name": "JSON to LaTeX",
-        "weavonMs": 10.1663,
-        "pandocMs": 375.1644,
-        "weavonPeakRssMiB": 8.62,
-        "pandocPeakRssMiB": 150.75,
-        "speedup": 36.9
+        "weavonMs": 11.733,
+        "pandocMs": 317.6229,
+        "weavonPeakRssMiB": 9.23,
+        "pandocPeakRssMiB": 150.69,
+        "speedup": 27.1
       },
       {
         "name": "JSON to LaTeX, no highlighting",
-        "weavonMs": 8.3428,
-        "pandocMs": 320.1265,
-        "weavonPeakRssMiB": 8.12,
-        "pandocPeakRssMiB": 149.06,
-        "speedup": 38.4
+        "weavonMs": 15.5533,
+        "pandocMs": 354.4568,
+        "weavonPeakRssMiB": 8.7,
+        "pandocPeakRssMiB": 149.0,
+        "speedup": 22.8
       },
       {
         "name": "Markdown to HTML",
-        "weavonMs": 29.4393,
-        "pandocMs": 3506.1725,
-        "weavonPeakRssMiB": 28.59,
-        "pandocPeakRssMiB": 290.42,
-        "speedup": 119.1
+        "weavonMs": 30.9939,
+        "pandocMs": 3172.8665,
+        "weavonPeakRssMiB": 29.06,
+        "pandocPeakRssMiB": 290.53,
+        "speedup": 102.4
       },
       {
         "name": "Markdown to HTML, no highlighting",
-        "weavonMs": 23.603,
-        "pandocMs": 2940.6933,
-        "weavonPeakRssMiB": 27.66,
+        "weavonMs": 24.1625,
+        "pandocMs": 2768.9194,
+        "weavonPeakRssMiB": 28.27,
         "pandocPeakRssMiB": 260.69,
-        "speedup": 124.6
+        "speedup": 114.6
       },
       {
         "name": "LaTeX to JSON",
-        "weavonMs": 34.3886,
-        "pandocMs": 953.7471,
-        "weavonPeakRssMiB": 20.59,
-        "pandocPeakRssMiB": 152.64,
-        "speedup": 27.7
+        "weavonMs": 38.6922,
+        "pandocMs": 898.551,
+        "weavonPeakRssMiB": 21.22,
+        "pandocPeakRssMiB": 152.62,
+        "speedup": 23.2
       },
       {
         "name": "DOCX (106 KB) to JSON",
-        "weavonMs": 30.848,
-        "pandocMs": 1917.076,
-        "weavonPeakRssMiB": 15.22,
-        "pandocPeakRssMiB": 362.55,
-        "speedup": 62.1
+        "weavonMs": 32.5715,
+        "pandocMs": 1622.2385,
+        "weavonPeakRssMiB": 15.77,
+        "pandocPeakRssMiB": 361.66,
+        "speedup": 49.8
       }
     ]
   },
   "binarySize": [
     {
       "key": "weavon",
-      "name": "Weavon v0.3.1 (macOS ARM64 release binary)",
-      "bytes": 10185888,
-      "mib": 9.71
+      "name": "Weavon v0.3.2 (macOS ARM64 release binary)",
+      "bytes": 11359856,
+      "mib": 10.83
     },
     {
       "key": "pandoc",
@@ -274,117 +274,117 @@
   ],
   "releaseBinaries": [
     {
-      "version": "0.3.1",
+      "version": "0.3.2",
       "platform": "macOS ARM64",
       "target": "aarch64-apple-darwin",
       "binary": "weavon",
-      "binaryBytes": 10185888,
-      "binaryMb": 10.19,
-      "binaryMiB": 9.71,
+      "binaryBytes": 11359856,
+      "binaryMb": 11.36,
+      "binaryMiB": 10.83,
       "archiveExt": ".tar.gz",
-      "archiveBytes": 6837791,
-      "archiveMb": 6.84,
-      "archiveMiB": 6.52
+      "archiveBytes": 7669099,
+      "archiveMb": 7.67,
+      "archiveMiB": 7.31
     },
     {
-      "version": "0.3.1",
+      "version": "0.3.2",
       "platform": "macOS x86_64",
       "target": "x86_64-apple-darwin",
       "binary": "weavon",
-      "binaryBytes": 13502648,
-      "binaryMb": 13.5,
-      "binaryMiB": 12.88,
+      "binaryBytes": 15231736,
+      "binaryMb": 15.23,
+      "binaryMiB": 14.53,
       "archiveExt": ".tar.gz",
-      "archiveBytes": 7540169,
-      "archiveMb": 7.54,
-      "archiveMiB": 7.19
+      "archiveBytes": 8588716,
+      "archiveMb": 8.59,
+      "archiveMiB": 8.19
     },
     {
-      "version": "0.3.1",
+      "version": "0.3.2",
       "platform": "Linux ARM64 (glibc)",
       "target": "aarch64-unknown-linux-gnu",
       "binary": "weavon",
-      "binaryBytes": 10431880,
-      "binaryMb": 10.43,
-      "binaryMiB": 9.95,
+      "binaryBytes": 11778688,
+      "binaryMb": 11.78,
+      "binaryMiB": 11.23,
       "archiveExt": ".tar.gz",
-      "archiveBytes": 6903100,
-      "archiveMb": 6.9,
-      "archiveMiB": 6.58
+      "archiveBytes": 7981083,
+      "archiveMb": 7.98,
+      "archiveMiB": 7.61
     },
     {
-      "version": "0.3.1",
+      "version": "0.3.2",
       "platform": "Linux ARM64 (static musl)",
       "target": "aarch64-unknown-linux-musl",
       "binary": "weavon",
-      "binaryBytes": 10255984,
-      "binaryMb": 10.26,
-      "binaryMiB": 9.78,
+      "binaryBytes": 11688096,
+      "binaryMb": 11.69,
+      "binaryMiB": 11.15,
       "archiveExt": ".tar.gz",
-      "archiveBytes": 6964748,
-      "archiveMb": 6.96,
-      "archiveMiB": 6.64
+      "archiveBytes": 8057389,
+      "archiveMb": 8.06,
+      "archiveMiB": 7.68
     },
     {
-      "version": "0.3.1",
+      "version": "0.3.2",
       "platform": "Linux x86_64 (glibc)",
       "target": "x86_64-unknown-linux-gnu",
       "binary": "weavon",
-      "binaryBytes": 13011240,
-      "binaryMb": 13.01,
-      "binaryMiB": 12.41,
+      "binaryBytes": 14358888,
+      "binaryMb": 14.36,
+      "binaryMiB": 13.69,
       "archiveExt": ".tar.gz",
-      "archiveBytes": 7564826,
-      "archiveMb": 7.56,
-      "archiveMiB": 7.21
+      "archiveBytes": 8689673,
+      "archiveMb": 8.69,
+      "archiveMiB": 8.29
     },
     {
-      "version": "0.3.1",
+      "version": "0.3.2",
       "platform": "Linux x86_64 (static musl)",
       "target": "x86_64-unknown-linux-musl",
       "binary": "weavon",
-      "binaryBytes": 12836424,
-      "binaryMb": 12.84,
-      "binaryMiB": 12.24,
+      "binaryBytes": 14775816,
+      "binaryMb": 14.78,
+      "binaryMiB": 14.09,
       "archiveExt": ".tar.gz",
-      "archiveBytes": 7629563,
-      "archiveMb": 7.63,
-      "archiveMiB": 7.28
+      "archiveBytes": 8826082,
+      "archiveMb": 8.83,
+      "archiveMiB": 8.42
     },
     {
-      "version": "0.3.1",
+      "version": "0.3.2",
       "platform": "Windows x86_64",
       "target": "x86_64-pc-windows-msvc",
       "binary": "weavon.exe",
-      "binaryBytes": 13825536,
-      "binaryMb": 13.83,
-      "binaryMiB": 13.19,
+      "binaryBytes": 15788544,
+      "binaryMb": 15.79,
+      "binaryMiB": 15.06,
       "archiveExt": ".zip",
-      "archiveBytes": 7630556,
-      "archiveMb": 7.63,
-      "archiveMiB": 7.28
+      "archiveBytes": 8762020,
+      "archiveMb": 8.76,
+      "archiveMiB": 8.36
     }
   ],
   "wasm": [
     {
       "name": "Core (Markdown and HTML, dist)",
-      "rawBytes": 5066908,
-      "gzipBytes": 2064908
+      "rawBytes": 5128057,
+      "gzipBytes": 2132793
     },
     {
       "name": "Core plus PDF (dist-wasm, --features pdf)",
-      "rawBytes": 6877274,
-      "gzipBytes": 2916979
+      "rawBytes": 6894063,
+      "gzipBytes": 2995835
     },
     {
       "name": "Core (Markdown and HTML, dist-wasm)",
-      "rawBytes": 4796833,
-      "gzipBytes": 1971518
+      "rawBytes": 4866916,
+      "gzipBytes": 2046189
     }
   ],
   "pdfEngines": {
     "method": {
-      "date": "2026-12-13",
+      "date": "2026-12-22",
       "machine": "a GitHub Actions macos15 runner with Apple M1 (Virtual), 3 cores, and Darwin 24.6.0",
       "pdfRuns": 11,
       "pdfWarmup": 2,
@@ -393,8 +393,8 @@
     "footprint": [
       {
         "key": "weavon-embedded",
-        "version": "weavon 0.3.1 (compatible with Pandoc 3.14)",
-        "binaryBytes": 10185888,
+        "version": "weavon 0.3.2 (compatible with Pandoc 3.14)",
+        "binaryBytes": 11359856,
         "externalEngines": 0,
         "sharedLibs": 1
       },
@@ -432,9 +432,9 @@
         "workloadKey": "cold-start",
         "workload": "PDF engines cold start (--version)",
         "engineKey": "weavon-embedded",
-        "engine": "weavon 0.3.1 (compatible with Pandoc 3.14)",
-        "medianMs": 3.6711,
-        "peakMemoryMiB": 2.34,
+        "engine": "weavon 0.3.2 (compatible with Pandoc 3.14)",
+        "medianMs": 3.3458,
+        "peakMemoryMiB": 2.52,
         "pdfBytes": null,
         "pdfPages": null
       },
@@ -443,7 +443,7 @@
         "workload": "PDF engines cold start (--version)",
         "engineKey": "typst",
         "engine": "typst 0.15.1 (9dfd3a08)",
-        "medianMs": 5.9425,
+        "medianMs": 5.5474,
         "peakMemoryMiB": 5.34,
         "pdfBytes": null,
         "pdfPages": null
@@ -453,8 +453,8 @@
         "workload": "PDF engines cold start (--version)",
         "engineKey": "pandoc-typst",
         "engine": "pandoc 3.14 + typst 0.15.1 (9dfd3a08)",
-        "medianMs": 96.7134,
-        "peakMemoryMiB": 34.05,
+        "medianMs": 68.1234,
+        "peakMemoryMiB": 34.0,
         "pdfBytes": null,
         "pdfPages": null
       },
@@ -463,7 +463,7 @@
         "workload": "PDF engines cold start (--version)",
         "engineKey": "tectonic",
         "engine": "Tectonic 0.17.0",
-        "medianMs": 7.367,
+        "medianMs": 6.8806,
         "peakMemoryMiB": 6.03,
         "pdfBytes": null,
         "pdfPages": null
@@ -473,8 +473,8 @@
         "workload": "PDF engines cold start (--version)",
         "engineKey": "pandoc-tectonic",
         "engine": "pandoc 3.14 + Tectonic 0.17.0",
-        "medianMs": 47.311,
-        "peakMemoryMiB": 34.0,
+        "medianMs": 45.6258,
+        "peakMemoryMiB": 34.17,
         "pdfBytes": null,
         "pdfPages": null
       },
@@ -482,9 +482,9 @@
         "workloadKey": "short-note",
         "workload": "Short note (1 page)",
         "engineKey": "weavon-embedded",
-        "engine": "weavon 0.3.1 (compatible with Pandoc 3.14)",
-        "medianMs": 38.2732,
-        "peakMemoryMiB": 11.61,
+        "engine": "weavon 0.3.2 (compatible with Pandoc 3.14)",
+        "medianMs": 38.2033,
+        "peakMemoryMiB": 10.73,
         "pdfBytes": 31150,
         "pdfPages": 1
       },
@@ -493,8 +493,8 @@
         "workload": "Short note (1 page)",
         "engineKey": "typst",
         "engine": "typst 0.15.1 (9dfd3a08)",
-        "medianMs": 101.8111,
-        "peakMemoryMiB": 38.09,
+        "medianMs": 93.8041,
+        "peakMemoryMiB": 38.33,
         "pdfBytes": 40645,
         "pdfPages": 1
       },
@@ -503,8 +503,8 @@
         "workload": "Short note (1 page)",
         "engineKey": "pandoc-typst",
         "engine": "pandoc 3.14 + typst 0.15.1 (9dfd3a08)",
-        "medianMs": 166.6745,
-        "peakMemoryMiB": 107.91,
+        "medianMs": 188.93,
+        "peakMemoryMiB": 107.92,
         "pdfBytes": 40616,
         "pdfPages": 1
       },
@@ -513,8 +513,8 @@
         "workload": "Short note (1 page)",
         "engineKey": "tectonic",
         "engine": "Tectonic 0.17.0",
-        "medianMs": 312.626,
-        "peakMemoryMiB": 223.7,
+        "medianMs": 274.6211,
+        "peakMemoryMiB": 225.66,
         "pdfBytes": 27164,
         "pdfPages": 1
       },
@@ -523,8 +523,8 @@
         "workload": "Short note (1 page)",
         "engineKey": "pandoc-tectonic",
         "engine": "pandoc 3.14 + Tectonic 0.17.0",
-        "medianMs": 1621.9148,
-        "peakMemoryMiB": 258.83,
+        "medianMs": 1428.0235,
+        "peakMemoryMiB": 255.16,
         "pdfBytes": 28307,
         "pdfPages": 1
       },
@@ -532,9 +532,9 @@
         "workloadKey": "tech-report",
         "workload": "Technical report (8 sections, tables, code, math)",
         "engineKey": "weavon-embedded",
-        "engine": "weavon 0.3.1 (compatible with Pandoc 3.14)",
-        "medianMs": 77.5385,
-        "peakMemoryMiB": 12.89,
+        "engine": "weavon 0.3.2 (compatible with Pandoc 3.14)",
+        "medianMs": 61.8934,
+        "peakMemoryMiB": 11.5,
         "pdfBytes": 135375,
         "pdfPages": 10
       },
@@ -543,8 +543,8 @@
         "workload": "Technical report (8 sections, tables, code, math)",
         "engineKey": "typst",
         "engine": "typst 0.15.1 (9dfd3a08)",
-        "medianMs": 169.0435,
-        "peakMemoryMiB": 48.22,
+        "medianMs": 124.6904,
+        "peakMemoryMiB": 47.81,
         "pdfBytes": 170778,
         "pdfPages": 7
       },
@@ -553,8 +553,8 @@
         "workload": "Technical report (8 sections, tables, code, math)",
         "engineKey": "pandoc-typst",
         "engine": "pandoc 3.14 + typst 0.15.1 (9dfd3a08)",
-        "medianMs": 331.5261,
-        "peakMemoryMiB": 110.39,
+        "medianMs": 221.8408,
+        "peakMemoryMiB": 110.25,
         "pdfBytes": 177571,
         "pdfPages": 9
       },
@@ -563,9 +563,9 @@
         "workload": "Technical report (8 sections, tables, code, math)",
         "engineKey": "tectonic",
         "engine": "Tectonic 0.17.0",
-        "medianMs": 407.2841,
-        "peakMemoryMiB": 226.39,
-        "pdfBytes": 64487,
+        "medianMs": 309.4097,
+        "peakMemoryMiB": 227.72,
+        "pdfBytes": 64485,
         "pdfPages": 9
       },
       {
@@ -573,8 +573,8 @@
         "workload": "Technical report (8 sections, tables, code, math)",
         "engineKey": "pandoc-tectonic",
         "engine": "pandoc 3.14 + Tectonic 0.17.0",
-        "medianMs": 1913.2585,
-        "peakMemoryMiB": 257.31,
+        "medianMs": 1541.7458,
+        "peakMemoryMiB": 259.88,
         "pdfBytes": 71407,
         "pdfPages": 10
       }

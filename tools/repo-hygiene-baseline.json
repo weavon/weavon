@@ -10,10 +10,10 @@
         "count": 1,
         "reason": "stored result of an old release, labelled with that release (0.1.0, 0.2.0 or 0.3.0)"
       },
-      "site/data/benchmarks-0.3.1.json": {
+      "site/data/benchmarks-0.3.2.json": {
         "count": 1,
         "reason": "stored result of an old release, labelled with that release (0.1.0, 0.2.0 or 0.3.0)",
-        "moved_from": "site/data/benchmarks-0.3.0.json"
+        "moved_from": "site/data/benchmarks-0.3.1.json"
       },
       "site/faster-pandoc.html": {
         "count": 1,

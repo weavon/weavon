@@ -44,8 +44,8 @@ ISSUES_URL = f"{REPO_URL}/issues"
 # Deterministic pinned commit recorded in generated JSON so `build_site.py --check`
 # stays reproducible across commits and CI runners. It names the site source,
 # not the build that the benchmarks measured.
-SITE_COMMIT = "0ce1977"
-SITE_DATE = "2026-12-13"
+SITE_COMMIT = "41bbdc4"
+SITE_DATE = "2026-12-22"
 
 DYNAMIC_LIBS_MACOS = ("/usr/lib/libSystem.B.dylib",)
 
