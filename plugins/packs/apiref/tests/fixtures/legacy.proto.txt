@@ -1,0 +1,16 @@
+term: Syntax
+: plain: proto2
+h1: Messages
+h2#type-Person: Person
+para: Extensions `100 to max`.
+th: Field | Number | Type | Label | Description
+td: `name` | 1 | `string` | required |
+td: `age` | 2 | `int32` | optional | Option `default = 18`. Deprecated.
+td: `Phone` | 3 | [`Person.Phone`](#type-Person.Phone) | repeated |
+h2#type-Person.Phone: Person.Phone
+th: Field | Number | Type | Label
+td: `number` | 4 | `string` | required
+h1: Extensions
+h2: [`Person`](#type-Person)
+th: Field | Number | Type | Label
+td: `nickname` | 100 | `string` | optional

@@ -1,0 +1,12 @@
+# SOME DESCRIPTIVE TITLE.
+#
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: PACKAGE VERSION\n"
+"Content-Type: text/plain; charset=CHARSET\n"
+
+#: main.py:3
+#, python-format
+msgid "Hello %(name)s"
+msgstr ""

@@ -1,0 +1,30 @@
+{
+  "asyncapi": "3.0.0",
+  "info": {"title": "Accounts", "version": "1.0.0"},
+  "servers": {"main": {"host": "kafka.example:9092", "protocol": "kafka"}},
+  "channels": {
+    "signup": {
+      "address": "user.signup",
+      "messages": {"created": {"$ref": "#/components/messages/Created"}}
+    }
+  },
+  "operations": {
+    "sendSignup": {
+      "action": "send",
+      "channel": {"$ref": "#/channels/signup"},
+      "summary": "Tell that an account is new",
+      "messages": [{"$ref": "#/channels/signup/messages/created"}]
+    }
+  },
+  "components": {
+    "messages": {
+      "Created": {
+        "summary": "A person made an account.",
+        "payload": {
+          "type": "object",
+          "properties": {"email": {"type": "string", "format": "email"}}
+        }
+      }
+    }
+  }
+}

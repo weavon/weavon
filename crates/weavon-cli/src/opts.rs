@@ -19,8 +19,11 @@ pub enum Arg {
 
 type Span = (u16, u16);
 
+/// Each conversion reads these names, so they are not in the compressed cold tables.
+static OPTION_NAMES: &str = include_str!("opts/names.txt");
+
 fn opt_text((start, end): Span) -> &'static str {
-    weavon_data::cold::get(weavon_data::cold::CLI_OPTION_NAMES)
+    OPTION_NAMES
         .get(usize::from(start)..usize::from(end))
         .unwrap_or_default()
 }
@@ -777,7 +780,7 @@ mod tests {
 
     #[test]
     fn each_variant_has_its_row() {
-        assert!(weavon_data::cold::get(weavon_data::cold::CLI_OPTION_NAMES).is_ascii());
+        assert!(OPTION_NAMES.is_ascii());
         for (index, def) in OPTIONS.iter().enumerate() {
             assert_eq!(def.id as usize, index, "{def:?}");
         }

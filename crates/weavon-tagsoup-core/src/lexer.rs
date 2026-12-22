@@ -25,7 +25,7 @@ struct CompactLexer<'a> {
 pub fn tokenize_compact(input: &str) -> (CompactTokens, bool) {
     // Conservative capacity estimates avoid a full pre-pass over `input` and
     // prevent adversarial over-reservation on inputs like `<=======...`.
-    let token_cap = (input.len() / 12).clamp(16, 1 << 20);
+    let token_cap = (input.len() / 8).clamp(16, 1 << 20);
     let attr_cap = (input.len() / 24).clamp(8, 1 << 19);
     let mut lexer = CompactLexer {
         input,

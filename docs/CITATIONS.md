@@ -71,6 +71,20 @@ terms, date formats, and punctuation rules.
 All 60 tags in the [locale table](../crates/weavon-data/data/csl/locales.tsv)
 supply page labels. With `--biblatex`, Weavon uses these labels to recognize
 page references in citation suffixes, so that BibLaTeX can add its own label.
+The full terms of the other locales are too large for the standard build. They
+are in the Cargo feature `full-csl-locales` of `weavon-citeproc`. To use them
+with a standard build, write the locale files into a data directory from a
+clone of the Weavon repository.
+
+```sh
+cargo run -p weavon-data --features full-csl-locales --example csl_locales -- \
+  "$HOME/.local/share/weavon/csl/locales"
+```
+
+These locales are original work. No native speaker has examined them yet.
+Balochi (`bal-PK`) and Brahui (`brh-PK`) have month names, marks and page
+labels only, and take the other terms from `en-US`.
+
 A document with no language tag, or with an invalid one, uses `en-US`. For a
 valid tag, Weavon tries the exact tag and then the primary dialect. If neither
 is available, Weavon does not recognize a page label for that tag.

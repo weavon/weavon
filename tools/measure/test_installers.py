@@ -1122,8 +1122,7 @@ class ReleaseNamesTest(unittest.TestCase):
         self.assertIn('sha256sum "$archive" > "$archive.sha256"', self.release)
         self.assertIn('cp "target/$TARGET/dist/$binary" "$name/"', self.release)
         self.assertIn("SHA256SUMS.txt", self.release)
-        self.assertIn('cargo build --locked --profile dist --target "$TARGET" -p weavon-cli '
-                      "--bin weavon", self.release)
+        self.assertIn('python -B tools/measure/dist_build.py build --target "$TARGET"', self.release)
         self.assertNotIn("profile.dist.inherits", self.release)
 
     def test_install_sh_uses_the_release_names(self):

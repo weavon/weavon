@@ -89,7 +89,7 @@ pub use spans::{
 };
 pub use weavon_ast::{SortCold, Text};
 #[doc(hidden)]
-pub use weavon_data::lzma_decompress_prefix;
+pub use weavon_data::{inflate_text, lzma_decompress_prefix};
 /// Template parser, compiler and renderer.
 pub use weavon_templates as templates;
 

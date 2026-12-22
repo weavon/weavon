@@ -1,3 +1,6 @@
+/// The lowest first weight of an ideograph.
+pub(crate) const FIRST_IDEOGRAPH: u32 = 0xFB40;
+
 /// The two primary weights of `calculateImplicitWeight`.
 pub(crate) fn implicit_primaries(cp: u32) -> [u16; 2] {
     let unified = matches!(cp,
@@ -10,7 +13,7 @@ pub(crate) fn implicit_primaries(cp: u32) -> [u16; 2] {
         0x17000..=0x18AFF | 0x18D00..=0x18D8F => (0xFB00, (cp - 0x17000) | 0x8000),
         0x1B170..=0x1B2FF => (0xFB01, (cp - 0x1B170) | 0x8000),
         0x18B00..=0x18CFF => (0xFB02, (cp - 0x18B00) | 0x8000),
-        _ if unified && core => (0xFB40 + (cp >> 15), (cp & 0x7FFF) | 0x8000),
+        _ if unified && core => (FIRST_IDEOGRAPH + (cp >> 15), (cp & 0x7FFF) | 0x8000),
         _ if unified => (0xFB80 + (cp >> 15), (cp & 0x7FFF) | 0x8000),
         _ => (0xFBC0 + (cp >> 15), (cp & 0x7FFF) | 0x8000),
     };

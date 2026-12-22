@@ -405,7 +405,7 @@ pub(crate) fn parse_with_flags<'a>(
     extra_newline: bool,
     may_have_nul: bool,
 ) -> Tree<'a> {
-    let source = if may_have_nul && text.contains('\0') {
+    let source = if may_have_nul && weavon_core::shared::has_byte(text, 0) {
         Cow::Owned(text.replace('\0', "\u{FFFD}"))
     } else {
         Cow::Borrowed(text)

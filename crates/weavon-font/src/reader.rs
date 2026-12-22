@@ -10,6 +10,10 @@ pub(crate) fn u8_at(data: &[u8], offset: usize) -> Option<u8> {
     data.get(offset).copied()
 }
 
+pub(crate) fn i8_at(data: &[u8], offset: usize) -> Option<i8> {
+    u8_at(data, offset).map(u8::cast_signed)
+}
+
 /// Reads a big-endian `u16` at `offset`.
 pub(crate) fn u16_at(data: &[u8], offset: usize) -> Option<u16> {
     let b = slice(data, offset, 2)?;
@@ -21,6 +25,12 @@ pub(crate) fn i16_at(data: &[u8], offset: usize) -> Option<i16> {
     u16_at(data, offset).map(|v| i16::from_be_bytes(v.to_be_bytes()))
 }
 
+pub(crate) fn u24_at(data: &[u8], offset: usize) -> Option<usize> {
+    let high = usize::from(u8_at(data, offset)?);
+    let low = usize::from(u16_at(data, offset.checked_add(1)?)?);
+    Some(high << 16 | low)
+}
+
 /// Reads a big-endian `u32` at `offset`.
 pub(crate) fn u32_at(data: &[u8], offset: usize) -> Option<u32> {
     let b = slice(data, offset, 4)?;
@@ -30,6 +40,10 @@ pub(crate) fn u32_at(data: &[u8], offset: usize) -> Option<u32> {
         *b.get(2)?,
         *b.get(3)?,
     ]))
+}
+
+pub(crate) fn offset32_at(data: &[u8], offset: usize) -> Option<usize> {
+    usize::try_from(u32_at(data, offset)?).ok()
 }
 
 /// Reads a 4-byte tag at `offset`.
@@ -66,4 +80,23 @@ pub(crate) fn binary_search(
         }
     }
     None
+}
+
+pub(crate) fn find_range(
+    data: &[u8],
+    start: usize,
+    count: usize,
+    size: usize,
+    value: u16,
+) -> Option<usize> {
+    binary_search(data, start, count, size, |at| {
+        let (first, last) = (u16_at(data, at)?, u16_at(data, at + 2)?);
+        Some(if last < value {
+            std::cmp::Ordering::Less
+        } else if first > value {
+            std::cmp::Ordering::Greater
+        } else {
+            std::cmp::Ordering::Equal
+        })
+    })
 }

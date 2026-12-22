@@ -461,6 +461,7 @@ pub(crate) fn meta_to_reference(
                 let value = match writer_kind(&key) {
                     WriterKind::Names => Val::Names(meta_to_names(value)),
                     WriterKind::Date => Val::Date(meta_to_date(value)),
+                    WriterKind::Text => Val::Text(meta_text(value).unwrap_or_default()),
                     WriterKind::Other => meta_to_val(value, max_depth)?,
                 };
                 reference.variables.insert(Variable::new(&key), value);
@@ -505,6 +506,7 @@ fn meta_text(value: &MetaValue) -> Option<String> {
 enum WriterKind {
     Names,
     Date,
+    Text,
     Other,
 }
 
@@ -519,6 +521,7 @@ fn writer_kind(key: &str) -> WriterKind {
         "accessed" | "container" | "event-date" | "issued" | "original-date" | "submitted" => {
             WriterKind::Date
         },
+        "other-ids" => WriterKind::Text,
         _ => WriterKind::Other,
     }
 }

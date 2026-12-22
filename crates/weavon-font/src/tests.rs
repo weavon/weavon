@@ -5,8 +5,15 @@ use std::sync::Arc;
 use crate::subset::{build_cmap, build_sfnt};
 use crate::*;
 
+mod bitmap;
 mod collection;
+mod color;
+mod embedding;
 mod fallback;
+mod math;
+#[cfg(feature = "shaper-harfrust")]
+mod shape_harfrust;
+mod variations;
 
 fn u16s(values: &[u16]) -> Vec<u8> {
     values.iter().flat_map(|v| v.to_be_bytes()).collect()

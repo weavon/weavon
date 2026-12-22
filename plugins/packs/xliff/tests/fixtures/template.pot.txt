@@ -1,0 +1,11 @@
+para: SOME DESCRIPTIVE TITLE.
+term: Project-Id-Version
+: plain: PACKAGE VERSION
+term: Content-Type
+: plain: text/plain; charset=CHARSET
+term: Messages
+: plain: 1
+term: Translated messages
+: plain: 0
+th: Source | Notes | References
+td: Hello %(name)s | `python-format` | `main.py:3`

@@ -457,13 +457,20 @@ fn an_external_bibliography_reader_can_recognize_biblatex_files() {
 
 #[test]
 fn wave10_documents_match_the_oracle() {
+    compare_documents(include_str!("replay/wave10-engine.txt"));
+}
+
+/// `tools/edge_engine.py` records the replay file.
+#[test]
+fn aliases_date_ranges_and_gbt_7714_match_the_oracle() {
+    compare_documents(include_str!("replay/edge-engine.txt"));
+}
+
+fn compare_documents(replay: &str) {
     use weavon_ast::MetaValue;
 
     let mut failures = Vec::new();
-    for line in include_str!("replay/wave10-engine.txt")
-        .lines()
-        .filter(|line| !line.starts_with('#'))
-    {
+    for line in replay.lines().filter(|line| !line.starts_with('#')) {
         let [id, style, input, files, metadata, expected] =
             line.split('\t').collect::<Vec<_>>()[..]
         else {

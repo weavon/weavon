@@ -62,6 +62,8 @@ mod pages;
 #[cfg(feature = "document")]
 mod parser;
 #[cfg(feature = "document")]
+mod pdfx;
+#[cfg(feature = "document")]
 mod redact;
 #[cfg(feature = "document")]
 mod repair;
@@ -108,6 +110,10 @@ pub use {
     page_range::{PageRange, PageRangeError},
     pages::Page,
     parser::parse_object,
+    pdfx::{
+        CheckFinding, CheckSeverity, FacturXFinding, FacturXReport, FacturXRuleId, PdfXFinding,
+        PdfXProfile, PdfXReport, PdfXRuleId, check_facturx, check_pdfx, check_pdfx_source,
+    },
     redact::{
         LeakPlace, RedactOptions, RedactStats, RedactTarget, RedactionLeak, RedactionReport,
         redact_pdf, verify_redaction,

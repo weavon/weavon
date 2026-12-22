@@ -7,6 +7,12 @@
 #[doc(hidden)]
 pub mod case_fold;
 pub mod json;
+#[doc(hidden)]
+pub mod keyword;
+#[doc(hidden)]
+pub mod pairs;
+#[doc(hidden)]
+pub mod slicing;
 mod types;
 pub mod ucd;
 
@@ -20,6 +26,7 @@ pub use types::*;
 #[doc(hidden)]
 #[inline(never)]
 pub fn _anchor_shared_generics(s: &str, needle: &str, ch: char) -> usize {
+    use slicing::SliceExt as _;
     use std::collections::HashMap;
     let mut map: HashMap<Text, usize> = HashMap::new();
     let mut str_map: HashMap<&str, usize> = HashMap::new();
@@ -65,7 +72,11 @@ pub fn _anchor_shared_generics(s: &str, needle: &str, ch: char) -> usize {
         .trim_start_matches([' ', '\t', '\n', '\r'])
         .trim_end_matches(char::is_whitespace)
         .trim_end_matches(ch);
-    acc = acc.wrapping_add(trimmed.len());
+    acc = acc
+        .wrapping_add(trimmed.len())
+        .wrapping_add(s.at(acc..).len())
+        .wrapping_add(s.at(..acc).len())
+        .wrapping_add(s.at(acc..s.len()).len());
     for part in s.split(ch) {
         acc = acc.wrapping_add(part.len());
     }
