@@ -48,10 +48,14 @@ pub(crate) fn face_covers_cluster(face: &Face<'_>, cluster: &str) -> bool {
     any
 }
 
-fn embeddable(face: &FaceData) -> bool {
-    !face.is_bitmap_only()
-        && !face.face().is_many_to_one_cmap()
-        && !(face.is_cid_keyed_cff() && face.face().cid_map().is_none())
+/// Returns `true` when `face` shows `cluster` in the form that U+FE0F asks
+/// for.
+pub(super) fn shows_cluster(face: &Face<'_>, cluster: &str) -> bool {
+    face_covers_cluster(face, cluster) && (!cluster.contains('\u{FE0F}') || face.has_pictures())
+}
+
+fn usable(face: &FaceData) -> bool {
+    (!face.is_bitmap_only() || face.face().has_pictures()) && !face.face().is_many_to_one_cmap()
 }
 
 const MAX_COVERING_CANDIDATES: usize = 8;
@@ -82,7 +86,7 @@ pub fn system_font_covering(context: &mut Context, text: &str) -> Option<FaceDat
                 .ok()?;
             FaceData::new_index(bytes, candidate.face_index, &limits).ok()
         })
-        .find(|face| embeddable(face) && face_covers_cluster(&face.face(), text))
+        .find(|face| usable(face) && face_covers_cluster(&face.face(), text))
 }
 
 /// Computes an optical size correction factor so a fallback face's x-height or
@@ -97,6 +101,10 @@ pub(crate) fn compute_fallback_scale(
     let main_upem = f64::from(main_face.units_per_em().max(1));
     let fb_upem = f64::from(fallback_face.units_per_em().max(1));
 
+    // The size of a picture is not the size of a letter.
+    if fallback_face.has_pictures() {
+        return 1.0;
+    }
     let raw = if script.is_ideographic() {
         if let Some(fb_ideo) = fallback_face.measured_ideographic_height() {
             let fb_ratio = f64::from(fb_ideo) / fb_upem;
@@ -196,7 +204,7 @@ pub(crate) fn discover_for_uncovered_clusters(
         }
         if existing_regular
             .iter()
-            .any(|face| face_covers_cluster(&face.face(), cluster))
+            .any(|face| shows_cluster(&face.face(), cluster))
         {
             continue;
         }
@@ -247,7 +255,7 @@ pub(crate) fn discover_for_uncovered_clusters(
         };
         let face = bytes
             .and_then(|bytes| FaceData::from_arc_index(bytes, face_idx, &limits).ok())
-            .filter(embeddable)
+            .filter(usable)
             .map(Arc::new);
         faces.insert(key, face.clone());
         face
@@ -276,13 +284,11 @@ pub(crate) fn discover_for_uncovered_clusters(
         if added_regular.len() >= MAX_EXTRA_FALLBACK_FACES {
             break;
         }
-        if existing_regular
-            .iter()
-            .chain(added_regular.iter())
-            .any(|face| face_covers_cluster(&face.face(), unit))
-        {
+        let known = || existing_regular.iter().chain(added_regular.iter());
+        if known().any(|face| shows_cluster(&face.face(), unit)) {
             continue;
         }
+        let has_text_form = known().any(|face| face_covers_cluster(&face.face(), unit));
         let is_cjk = matches!(
             script,
             ScriptId::Han | ScriptId::Kana | ScriptId::Hangul | ScriptId::FullwidthPunct
@@ -304,6 +310,9 @@ pub(crate) fn discover_for_uncovered_clusters(
             usize::MAX,
         );
         for cand in candidates {
+            if has_text_form && !cand.has_pictures {
+                continue;
+            }
             let key = (cand.path.clone(), cand.face_index);
             if loaded_keys.contains(&key) {
                 continue;

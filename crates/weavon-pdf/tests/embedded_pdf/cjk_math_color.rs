@@ -1,12 +1,14 @@
 //! Tests of math symbols, OpenType MATH layout, color glyphs, embedding
 //! rights and vertical text.
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use super::*;
 use weavon_ast::MathType;
 
 /// Returns the text that Poppler `pdftotext` gives, or `None` when that
 /// program is not installed.
-fn poppler_text(name: &str, pdf: &[u8]) -> Option<String> {
+fn poppler_text(pdf: &[u8]) -> Option<String> {
     let run = |args: &[&std::ffi::OsStr]| {
         std::process::Command::new("pdftotext")
             .args(args)
@@ -17,7 +19,10 @@ fn poppler_text(name: &str, pdf: &[u8]) -> Option<String> {
     if !String::from_utf8_lossy(&banner.stderr).contains("poppler") {
         return None;
     }
-    let path = std::env::temp_dir().join(format!("weavon-{name}-{}.pdf", std::process::id()));
+    static CALLS: AtomicU32 = AtomicU32::new(0);
+    let call = CALLS.fetch_add(1, Ordering::Relaxed);
+    let name = format!("weavon-poppler-{}-{call}.pdf", std::process::id());
+    let path = std::env::temp_dir().join(name);
     std::fs::write(&path, pdf).unwrap();
     let out = run(&["-raw".as_ref(), path.as_os_str(), "-".as_ref()]);
     std::fs::remove_file(&path).unwrap();
@@ -46,7 +51,7 @@ fn a_reader_extracts_each_math_symbol_that_paths_draw() {
         let pdf = render(&formula_doc(tex));
         let squeeze = |text: String| text.split_whitespace().collect::<String>();
         assert_eq!(squeeze(extracted_text(&pdf)), expected, "weavon, {tex}");
-        if let Some(text) = poppler_text("math-symbols", &pdf) {
+        if let Some(text) = poppler_text(&pdf) {
             let with_page_number = format!("{expected}1");
             assert_eq!(squeeze(text), with_page_number, "poppler, {tex}");
         }
@@ -107,7 +112,7 @@ fn embedded_math_of_a_math_table_extracts_each_symbol_one_time() {
     for (symbol, count) in [('∇', 1), ('∑', 1), ('√', 1), ('=', 2), ('(', 1), ('a', 13)] {
         assert_eq!(text.matches(symbol).count(), count, "{symbol} in {text}");
     }
-    if let Some(text) = poppler_text("math-table", &pdf) {
+    if let Some(text) = poppler_text(&pdf) {
         assert!(squeezed(&text).starts_with("∇f=0"), "{text}");
         for (symbol, count) in [('∑', 1), ('√', 1), ('(', 1), ('a', 13)] {
             assert_eq!(text.matches(symbol).count(), count, "{symbol} in {text}");
@@ -141,10 +146,283 @@ fn embedded_math_of_an_installed_font_extracts_plain_letters() {
         ],
     );
     check_formulas(&pdf, &context);
-    let text = poppler_text("installed-math", &pdf).unwrap_or_else(|| extracted_text(&pdf));
+    let text = poppler_text(&pdf).unwrap_or_else(|| extracted_text(&pdf));
     let text = squeezed(&text);
     assert!(text.starts_with("∇f=0"), "{text}");
     for part in ["∫", "dx", "ℝ", "A"] {
         assert!(text.contains(part), "{part} in {text}");
+    }
+}
+
+use math_fixture::{tables, with_table};
+use weavon_data::fonts::arimo_regular;
+use weavon_font::{Face, FontLimits};
+
+/// Writes one paragraph with `font` as the main font.
+fn text_with_font(font: Vec<u8>, text: &str) -> (Vec<u8>, Context) {
+    let mut context = context_with_files(&[("/fonts/main", font)]);
+    let meta = [("mainfont", meta_text("/fonts/main"))];
+    let pdf = write_embedded_pdf(
+        &doc(&meta, vec![para(text)]),
+        &EmbeddedPdfOptions::default(),
+        &mut context,
+    )
+    .unwrap();
+    (pdf, context)
+}
+
+/// Checks the text that Weavon and Poppler extract, without the page number.
+fn check_text(pdf: &[u8], expected: &str) {
+    assert_eq!(extracted_text(pdf), expected);
+    if let Some(text) = poppler_text(pdf) {
+        assert_eq!(text.lines().next(), Some(expected));
+    }
+}
+
+mod emoji_and_cid_charset {
+    use super::*;
+
+    fn u16s(values: &[u16]) -> Vec<u8> {
+        values.iter().flat_map(|v| v.to_be_bytes()).collect()
+    }
+
+    fn u32s(values: &[u32]) -> Vec<u8> {
+        values.iter().flat_map(|v| v.to_be_bytes()).collect()
+    }
+
+    /// The glyph of a character in Arimo Regular.
+    fn arimo_glyph(c: char) -> u16 {
+        let face = Face::parse(arimo_regular(), &FontLimits::default()).unwrap();
+        face.glyph(c).unwrap().0
+    }
+
+    /// Arimo Regular with the colors red, half transparent green and transparent
+    /// blue, and the `COLR` table.
+    fn color_font(colr: &[u8]) -> Vec<u8> {
+        let mut palettes = u16s(&[0, 3, 1, 3]);
+        palettes.extend(u32s(&[14]));
+        palettes.extend(u16s(&[0]));
+        palettes.extend([0, 0, 255, 255, 0, 255, 0, 128, 255, 0, 0, 0]);
+        with_table(
+            &with_table(arimo_regular(), *b"CPAL", &palettes),
+            *b"COLR",
+            colr,
+        )
+    }
+
+    /// `A` as a red `B` below a `C` in the color of the text.
+    fn layered_font() -> Vec<u8> {
+        let [a, b, c] = ['A', 'B', 'C'].map(arimo_glyph);
+        let mut colr = u16s(&[0, 1]);
+        colr.extend(u32s(&[14, 20]));
+        colr.extend(u16s(&[2, a, 0, 2, b, 0, c, 0xFFFF]));
+        color_font(&colr)
+    }
+
+    /// `A` as the shape of `B` with a gradient to a transparent color, mixed with
+    /// a red `C` by the composite mode `mode`.
+    fn painted_font(mode: u8) -> Vec<u8> {
+        let u24 = |value: u8| [0, 0, value];
+        let glyph = |child: Vec<u8>, c: char| {
+            let mut paint = vec![10];
+            paint.extend(u24(6));
+            paint.extend(arimo_glyph(c).to_be_bytes());
+            paint.extend(child);
+            paint
+        };
+        let mut gradient = vec![4];
+        gradient.extend(u24(16));
+        gradient.extend(u16s(&[0, 0, 1400, 0, 0, 1400]));
+        gradient.push(0);
+        gradient.extend(u16s(&[2, 0, 0, 0x4000, 0x4000, 2, 0x4000]));
+        let solid = [&[2][..], &u16s(&[0, 0x4000])].concat();
+        let (source, backdrop) = (glyph(gradient, 'B'), glyph(solid, 'C'));
+        let mut paint = vec![32];
+        paint.extend(u24(8));
+        paint.push(mode);
+        paint.extend(u24(8 + u8::try_from(source.len()).unwrap()));
+        paint.extend(source);
+        paint.extend(backdrop);
+
+        let mut colr = u16s(&[1, 0]);
+        colr.extend(u32s(&[0, 0]));
+        colr.extend(u16s(&[0]));
+        colr.extend(u32s(&[34, 0, 0, 0, 0, 1]));
+        colr.extend(arimo_glyph('A').to_be_bytes());
+        colr.extend(u32s(&[10]));
+        colr.extend(paint);
+        color_font(&colr)
+    }
+
+    /// A font with a PNG image for `A` and without outlines.
+    fn image_font() -> Vec<u8> {
+        let glyphs = Face::parse(arimo_regular(), &FontLimits::default())
+            .unwrap()
+            .num_glyphs();
+        let image = png_rows(1, 6, &[vec![10, 20, 30, 128]], 0);
+        let first = 4 + 4 * (u32::from(glyphs) + 1);
+        let end = first + 8 + u32::try_from(image.len()).unwrap();
+        let mut sbix = u16s(&[1, 1]);
+        sbix.extend(u32s(&[1, 12]));
+        sbix.extend(u16s(&[128, 72]));
+        for glyph in 0..=glyphs {
+            let after = glyph > arimo_glyph('A');
+            sbix.extend(if after { end } else { first }.to_be_bytes());
+        }
+        sbix.extend(u16s(&[0, 0]));
+        sbix.extend(b"png ");
+        sbix.extend(image);
+        let mut font = with_table(arimo_regular(), *b"sbix", &sbix);
+        let glyf = tables(&font)
+            .iter()
+            .position(|(tag, _)| tag == b"glyf")
+            .unwrap();
+        let entry = 12 + 16 * glyf;
+        font[entry..entry + 4].copy_from_slice(b"none");
+        font
+    }
+
+    /// Returns the content of the glyphs of the `Type3` fonts.
+    fn picture_programs(pdf: &[u8]) -> Vec<String> {
+        let mut programs = Vec::new();
+        for stream in raw_streams(pdf) {
+            if stream.dict.contains("/FlateDecode") && !stream.dict.contains("/Subtype") {
+                let content = inflate(&pdf[stream.data]);
+                let content = String::from_utf8_lossy(&content).into_owned();
+                if content.contains(" 0 d0\n") {
+                    programs.push(content);
+                }
+            }
+        }
+        programs
+    }
+
+    #[test]
+    fn a_glyph_with_color_layers_is_a_picture_with_text() {
+        let (pdf, context) = text_with_font(layered_font(), "AN A");
+        check_formulas(&pdf, &context);
+        check_text(&pdf, "AN A");
+        let programs = picture_programs(&pdf);
+        let [program] = programs.as_slice() else {
+            panic!("one picture, not {programs:?}");
+        };
+        // The red layer sets its color, and the text layer keeps the text color.
+        assert_eq!(program.matches(" rg ").count(), 1, "{program}");
+        assert!(program.contains("q 1 0 0 rg "), "{program}");
+        assert!(program.trim_end().ends_with(" f"), "{program}");
+    }
+
+    #[test]
+    fn a_color_glyph_keeps_its_gradient_its_transparency_and_its_blend_mode() {
+        let file = |mode: u8| {
+            let (pdf, context) = text_with_font(painted_font(mode), "A");
+            check_formulas(&pdf, &context);
+            check_text(&pdf, "A");
+            String::from_utf8_lossy(&pdf).into_owned()
+        };
+        let soft_light = file(20);
+        for part in [
+            "/BM /SoftLight",
+            "/S /Luminosity",
+            "/ShadingType 2 /ColorSpace /DeviceRGB",
+            "/ShadingType 2 /ColorSpace /DeviceGray",
+        ] {
+            assert!(soft_light.contains(part), "{part}");
+        }
+        // `SourceIn` has the shape of the backdrop, and `SourceOut` the rest.
+        let inside = file(5);
+        assert!(inside.contains("/S /Alpha") && !inside.contains("/TR"));
+        assert!(file(7).contains("/TR << /FunctionType 2"));
+    }
+
+    #[test]
+    fn a_font_of_images_shows_its_images_and_no_other_character() {
+        let (pdf, context) = text_with_font(image_font(), "AN A");
+        check_formulas(&pdf, &context);
+        check_text(&pdf, "AN A");
+        let file = String::from_utf8_lossy(&pdf);
+        assert!(file.contains("/Subtype /Image /Width 1 /Height 1"));
+        assert!(file.contains("/SMask"), "the image is half transparent");
+        let images = |program: &String| program.contains(" cm /X0 Do");
+        let programs = picture_programs(&pdf);
+        // The space of the font is a picture without content.
+        assert_eq!(programs.iter().filter(|p| images(p)).count(), 1);
+        assert_eq!(programs.len(), 2, "{programs:?}");
+    }
+
+    #[test]
+    fn a_cid_font_with_a_damaged_charset_shows_each_character() {
+        const CJK: &[u8] =
+            include_bytes!("../../../../conformance/fixtures/fonts/weavon-test-cjk.otf");
+        let mut font = CJK.to_vec();
+        // The first CIDs of the charset. Two glyphs then have the same CID.
+        let charset = [0, 1, 0, 13, 0, 15, 0, 18];
+        let at = find(&font, &charset, 0).unwrap();
+        font[at + 5] = 13;
+        let face = Face::parse(&font, &FontLimits::default()).unwrap();
+        assert!(face.is_cid_keyed_cff() && face.cid_map().is_none());
+        let (pdf, context) = text_with_font(font, "\u{65E5}\u{672C}\u{6F22}\u{5B57}");
+        check_formulas(&pdf, &context);
+        check_text(&pdf, "\u{65E5}\u{672C}\u{6F22}\u{5B57}");
+    }
+}
+
+/// Copies a font and sets `fsType`.
+fn with_rights(font: &[u8], fs_type: u16) -> Vec<u8> {
+    let mut font = font.to_vec();
+    let at = tables(&font)
+        .into_iter()
+        .find(|(tag, _)| tag == b"OS/2")
+        .unwrap()
+        .1
+        .start;
+    font[at + 8..at + 10].copy_from_slice(&fs_type.to_be_bytes());
+    font
+}
+
+const SERIF: &[u8] = include_bytes!("../../../../conformance/fixtures/fonts/weavon-test-serif.otf");
+
+#[test]
+fn a_font_that_forbids_embedding_becomes_outlines_with_text() {
+    let words = "Hamburgefonts and a line";
+    let (embedded, _) = text_with_font(SERIF.to_vec(), words);
+    assert!(String::from_utf8_lossy(&embedded).contains("WeavonTestSerif"));
+    for fs_type in [0x0002, 0x0200] {
+        let (pdf, context) = text_with_font(with_rights(SERIF, fs_type), words);
+        assert_eq!(codes(&context), ["W_PDF_FONT_OUTLINED"]);
+        check_structure(&pdf);
+        let file = text(&pdf);
+        assert!(!file.contains("WeavonTestSerif"), "no font data");
+        check_text(&pdf, words);
+        for standard in [
+            weavon_pdf::ComplianceStandard::PdfA2u,
+            weavon_pdf::ComplianceStandard::PdfUa1,
+        ] {
+            let report = weavon_pdf::check_pdf_compliance(&pdf, standard);
+            assert!(report.passed, "{}", report.format_human());
+        }
+    }
+}
+
+#[test]
+fn a_font_that_forbids_a_subset_embeds_with_all_its_glyphs() {
+    let length = |pdf: &[u8]| {
+        let programs = raw_streams(pdf).into_iter().filter(|stream| {
+            stream.dict.contains("/Length1")
+                || stream.dict.contains("/CIDFontType0C")
+                || stream.dict.contains("/Subtype /OpenType")
+        });
+        programs
+            .map(|stream| inflate(&pdf[stream.data]).len())
+            .max()
+            .unwrap()
+    };
+    for font in [arimo_regular(), SERIF] {
+        let (subset, _) = text_with_font(with_rights(font, 0), "One line");
+        let (whole, context) = text_with_font(with_rights(font, 0x0100), "One line");
+        check_formulas(&whole, &context);
+        check_text(&whole, "One line");
+        assert!(length(&subset) < length(&whole));
+        assert!(length(&whole) * 10 > font.len() * 9);
     }
 }

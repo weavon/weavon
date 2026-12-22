@@ -3,6 +3,19 @@ use super::super::font::FontId;
 use super::*;
 
 impl<'d> Layout<'d, '_> {
+    /// Draws a text object. The page gets the marked content of `mark` also
+    /// when there is no object.
+    fn show_object(&mut self, mark: Mark, object: Option<TextObject>) {
+        let index = self.page;
+        let Some(page) = self.pages.get_mut(index) else {
+            return;
+        };
+        self.tags.mark(&mut page.fg, index, mark);
+        if let Some(object) = object {
+            self.ts.fonts.draw(&mut page.fg, object);
+        }
+    }
+
     #[expect(
         clippy::too_many_arguments,
         reason = "one text object needs each value"
@@ -18,10 +31,7 @@ impl<'d> Layout<'d, '_> {
         dir: Direction,
     ) {
         let object = (self.ts.fonts).text_object(text, font, size, color, at, dir, 1.0, false);
-        let fg = self.fg(mark);
-        if let Some(object) = object {
-            fg.push(DrawOp::Text(object));
-        }
+        self.show_object(mark, object);
     }
 
     #[expect(
@@ -39,10 +49,7 @@ impl<'d> Layout<'d, '_> {
         dir: Direction,
     ) {
         let object = (self.ts.fonts).text_object(text, font, size, color, at, dir, 1.0, true);
-        let fg = self.fg(mark);
-        if let Some(object) = object {
-            fg.push(DrawOp::Text(object));
-        }
+        self.show_object(mark, object);
     }
 
     #[expect(
@@ -103,7 +110,7 @@ impl<'d> Layout<'d, '_> {
                 cjk_single_glyphs(&mut self.ts.fonts, pieces, font, prefer_cjk)
         {
             let object = cjk_glyph_run(&glyphs, font, color, size, y, tz);
-            self.fg(mark).push(DrawOp::Text(object));
+            self.show_object(mark, Some(object));
             return;
         }
         let objects: Vec<Option<TextObject>> = pieces
@@ -114,12 +121,11 @@ impl<'d> Layout<'d, '_> {
                 (self.ts.fonts).text_object(text, font, size, color, at, dir, 1.0, prefer_cjk)
             })
             .collect();
-        let fg = self.fg(mark);
         match merged_line(&objects, pieces, size, tz, cjk_precise) {
-            Some(line) => fg.push(DrawOp::Text(line)),
+            Some(line) => self.show_object(mark, Some(line)),
             None => {
-                for object in objects.into_iter().flatten() {
-                    fg.push(DrawOp::Text(object));
+                for object in objects {
+                    self.show_object(mark, object);
                 }
             }
         }

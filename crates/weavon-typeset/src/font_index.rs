@@ -15,7 +15,7 @@ use weavon_ast::SortCold as _;
 use weavon_core::{Context, PathKind, PathTimes};
 use weavon_font::{
     Collection, CoverageSummary, Face, FaceData, FaceStyle, FontLimits, ScriptId,
-    grapheme_clusters, is_cluster_visible, normalize_nfc,
+    grapheme_clusters, is_cluster_visible, normalize_nfc, prefers_picture,
 };
 
 use super::font::{
@@ -32,12 +32,12 @@ pub use fallback::system_font_covering;
 use scan::{scan_dirs, script_preference};
 
 /// Binary cache header magic and format version.
-const CACHE_MAGIC: &[u8; 8] = b"WVNFI001";
+const CACHE_MAGIC: &[u8; 8] = b"WVNFI002";
 
-/// Largest font file read during system indexing (128 MiB). Skips huge
-/// bitmap-only color emoji collections while accommodating large CJK `.ttc`
-/// files such as `Songti.ttc` and `PingFang.ttc`.
-const MAX_INDEX_FILE_BYTES: usize = 128 << 20;
+/// Largest font file read during system indexing (256 MiB, as in
+/// [`FontLimits`]). The largest file of a usual system is the color emoji
+/// collection of macOS.
+const MAX_INDEX_FILE_BYTES: usize = 256 << 20;
 
 /// Largest cached index file loaded from disk (16 MiB).
 const MAX_CACHE_BYTES: usize = 16 << 20;
@@ -99,7 +99,7 @@ pub(crate) struct DirStamp {
     pub(crate) mtime_nsec: u32,
 }
 
-/// Indexed metadata for one vector font face in a system font file.
+/// Indexed metadata for one font face in a system font file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct IndexedFace {
     /// Index into [`FontIndex::paths`].
@@ -120,6 +120,8 @@ pub(crate) struct IndexedFace {
     pub(crate) is_hidden_ui: bool,
     /// `true` for generic pan-Unicode catch-all families.
     pub(crate) is_pan_unicode: bool,
+    /// `true` for a face that draws glyphs in color layers or as images.
+    pub(crate) has_pictures: bool,
     /// Units per em from `head`.
     pub(crate) units_per_em: u16,
     /// Measured x-height (`0` if unavailable).
@@ -132,7 +134,7 @@ pub(crate) struct IndexedFace {
     pub(crate) coverage: CoverageSummary,
 }
 
-/// Cached index of embeddable vector system font faces.
+/// Cached index of the system font faces that a PDF can show.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct FontIndex {
     /// Root directories configured for this scan.
@@ -141,7 +143,7 @@ pub(crate) struct FontIndex {
     pub(crate) watched: Vec<DirStamp>,
     /// Deduplicated font file paths referenced by `IndexedFace::path_id`.
     pub(crate) paths: Vec<String>,
-    /// Indexed vector faces.
+    /// Indexed faces.
     pub(crate) faces: Vec<IndexedFace>,
 }
 
@@ -152,10 +154,12 @@ pub(crate) struct RankedCandidate {
     pub(crate) face_index: usize,
     pub(crate) family: String,
     pub(crate) class: IndexedClass,
+    pub(crate) has_pictures: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct CandidateRank<'a> {
+    picture_mismatch: bool,
     effective_tier: u8,
     hidden_rank: u8,
     class_mismatch: u8,
@@ -309,7 +313,7 @@ fn cache_file_path(context: &mut Context) -> Option<String> {
     {
         return Some(weavon_ast::join_text!(
             home.trim_end_matches('/'),
-            "/Library/Caches/weavon/font-index-v1.bin"
+            "/Library/Caches/weavon/font-index-v2.bin"
         ));
     }
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -319,7 +323,7 @@ fn cache_file_path(context: &mut Context) -> Option<String> {
         {
             return Some(weavon_ast::join_text!(
                 xdg.trim_end_matches('/'),
-                "/weavon/font-index-v1.bin"
+                "/weavon/font-index-v2.bin"
             ));
         }
         if let Some(home) = context.host().environment_variable("HOME")
@@ -327,7 +331,7 @@ fn cache_file_path(context: &mut Context) -> Option<String> {
         {
             return Some(weavon_ast::join_text!(
                 home.trim_end_matches('/'),
-                "/.cache/weavon/font-index-v1.bin"
+                "/.cache/weavon/font-index-v2.bin"
             ));
         }
     }
@@ -337,7 +341,7 @@ fn cache_file_path(context: &mut Context) -> Option<String> {
     {
         return Some(weavon_ast::join_text!(
             local.replace('\\', "/").trim_end_matches('/'),
-            "/weavon/cache/font-index-v1.bin"
+            "/weavon/cache/font-index-v2.bin"
         ));
     }
     context
@@ -345,7 +349,7 @@ fn cache_file_path(context: &mut Context) -> Option<String> {
         .user_data_dir
         .as_deref()
         .filter(|d| !d.is_empty())
-        .map(|d| weavon_ast::join_text!(d.trim_end_matches('/'), "/font-index-v1.bin"))
+        .map(|d| weavon_ast::join_text!(d.trim_end_matches('/'), "/font-index-v2.bin"))
 }
 
 /// Returns platform system font directories with search depths.
@@ -665,6 +669,7 @@ impl FontIndex {
         limit: usize,
     ) -> Vec<RankedCandidate> {
         let mut scored: Vec<(CandidateRank<'_>, usize)> = Vec::new();
+        let picture = prefers_picture(cluster);
 
         for (idx, face) in self.faces.iter().enumerate() {
             if !face.coverage.may_cover_cluster(cluster) {
@@ -716,6 +721,7 @@ impl FontIndex {
 
             scored.push((
                 CandidateRank {
+                    picture_mismatch: face.has_pictures != picture,
                     effective_tier,
                     hidden_rank,
                     class_mismatch,
@@ -742,6 +748,7 @@ impl FontIndex {
                     face_index: usize::from(face.face_index),
                     family: face.family.clone(),
                     class: face.class,
+                    has_pictures: face.has_pictures,
                 })
             })
             .collect()

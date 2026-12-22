@@ -1,4 +1,9 @@
 use super::*;
+use weavon_font::EmbeddingMethod;
+use weavon_typeset::font::Codes;
+
+mod layers;
+mod pictures;
 
 /// The subset glyph ID of each glyph, for each font resource name.
 pub(super) type GlyphMaps = Vec<(String, GidMap)>;
@@ -71,6 +76,16 @@ pub(super) fn write_fonts(
         let Some(face) = fonts.faces.get(variant.face) else {
             continue;
         };
+        let mut resource = String::new();
+        push_font_name(&mut resource, variant.id);
+        if let Codes::Pictures(first) = variant.codes {
+            let font = pictures::write_picture_font(file, face, first, context)?;
+            let _ = write!(entries, " /{resource} {font} 0 R");
+            continue;
+        }
+        if face.outlined {
+            continue;
+        }
         let Some(slot) = embedded.get_mut(variant.face) else {
             continue;
         };
@@ -80,8 +95,6 @@ pub(super) fn write_fonts(
         let Some(objects) = slot.as_ref() else {
             continue;
         };
-        let mut resource = String::new();
-        push_font_name(&mut resource, variant.id);
         if let Some(map) = &objects.map {
             if let Some(slot) = maps.iter_mut().find(|(k, _)| k == &resource) {
                 slot.1 = map.clone();
@@ -158,7 +171,7 @@ pub(in super::super) fn unusable_face(fonts: &Fonts) -> Option<(Arc<FaceData>, F
     fonts
         .faces
         .iter()
-        .filter(|face| face.data.is_cff() && !face.used.is_empty())
+        .filter(|face| face.data.is_cff() && !face.outlined && !face.used.is_empty())
         .find_map(|face| {
             let data = face.data.face();
             match subset(&data, &face.used) {
@@ -182,7 +195,8 @@ pub(super) fn whole_cff_maps(data: &weavon_font::Face<'_>) -> bool {
 /// embeds whole with the warning `W_PDF_FONT_NOT_SUBSET`. A face of a
 /// collection embeds as a standalone font. The glyphs of a whole CID-keyed
 /// CFF face go into the PDF by CID, from the charset of the font. A
-/// TrueType face that cannot be subset embeds whole.
+/// TrueType face that cannot be subset embeds whole, and also a face that
+/// does not permit a subset.
 pub(super) fn embed_face(
     file: &mut PdfFile,
     face: &Face,
@@ -220,8 +234,9 @@ pub(super) fn embed_face(
         (widths, to_unicode_cmap(&text))
     };
     let cff = face.data.is_cff();
+    let whole = data.embedding_rights().method() == EmbeddingMethod::WholeFont;
     let (kind, program, map, widths, cmap) = match subset(&data, &face.used) {
-        Ok(subset) => (
+        Ok(subset) if !whole => (
             match subset.format {
                 SubsetFormat::TrueType => Program::TrueType,
                 SubsetFormat::Cff => Program::Cff,
@@ -231,17 +246,19 @@ pub(super) fn embed_face(
             subset.widths,
             subset.to_unicode_cmap,
         ),
-        Err(error @ FontError::Overflow(_)) if cff && whole_cff_maps(&data) => {
-            context.emit_diagnostic(
-                Diagnostic::warning(
-                    "W_PDF_FONT_NOT_SUBSET",
-                    format!(
-                        "The font {} cannot be subset ({error}), so the PDF embeds the whole font.",
-                        face.data.postscript_name().unwrap_or("without a name")
-                    ),
-                )
-                .with_help("Use a font with fewer or simpler glyphs to make the PDF smaller."),
-            );
+        result @ (Ok(_) | Err(FontError::Overflow(_))) if cff && whole_cff_maps(&data) => {
+            if let Err(error) = result {
+                context.emit_diagnostic(
+                    Diagnostic::warning(
+                        "W_PDF_FONT_NOT_SUBSET",
+                        format!(
+                            "The font {} cannot be subset ({error}), so the PDF embeds the whole font.",
+                            face.data.postscript_name().unwrap_or("without a name")
+                        ),
+                    )
+                    .with_help("Use a font with fewer or simpler glyphs to make the PDF smaller."),
+                );
+            }
             match data.cid_map() {
                 // The content stream selects the glyphs of a CID-keyed face by CID.
                 Some(cids) => {
@@ -268,7 +285,7 @@ pub(super) fn embed_face(
                 face.data.postscript_name().unwrap_or("without a name")
             )));
         }
-        Err(_) => {
+        _ => {
             let (widths, cmap) = coded(&|glyph| glyph.0);
             (Program::TrueType, standalone()?, None, widths, cmap)
         }
@@ -278,19 +295,7 @@ pub(super) fn embed_face(
         .iter()
         .map(|byte| char::from(b'A' + byte % 26))
         .collect();
-    let base: String = face
-        .data
-        .postscript_name()
-        .unwrap_or("Font")
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
-        .take(48)
-        .collect();
-    let base = if base.is_empty() {
-        "Font".to_owned()
-    } else {
-        base
-    };
+    let base = base_name(&face.data);
     let program_id = file.alloc();
     let to_unicode = file.alloc();
     match kind {
@@ -342,6 +347,22 @@ pub(super) fn embed_face(
             None
         }),
     })
+}
+
+/// Returns the PostScript name of a font as a PDF name.
+fn base_name(face: &FaceData) -> String {
+    let name: String = face
+        .postscript_name()
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .take(48)
+        .collect();
+    if name.is_empty() {
+        "Font".to_owned()
+    } else {
+        name
+    }
 }
 
 /// Returns a CIDFont `/W` array for (glyph ID, advance) pairs in order.

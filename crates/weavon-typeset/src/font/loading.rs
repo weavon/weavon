@@ -236,13 +236,9 @@ impl Fonts {
             .iter()
             .enumerate()
             .map(|(index, data)| Face {
-                data: Arc::clone(data),
-                used: GlyphSet::new(),
                 bold: index == 1,
-                italic: false,
                 mono: index == 2,
-                scale: 1.0,
-                no_synthetic_italic: false,
+                ..Face::new(Arc::clone(data))
             })
             .collect();
         let mut main = None;
@@ -257,7 +253,7 @@ impl Fonts {
         let mut fallbacks_bold = Vec::new();
         let mut css_only = Vec::new();
         for (role, data, scale) in extras {
-            if data.is_bitmap_only() {
+            if data.is_bitmap_only() && !data.face().has_pictures() {
                 let label = data
                     .postscript_name()
                     .or_else(|| data.family_name())
@@ -269,23 +265,20 @@ impl Fonts {
                 )));
             }
             let name = data.postscript_name().unwrap_or("").to_ascii_lowercase();
-            let fixed = data.face().metrics().is_fixed_pitch;
             let bold = data.face().style().is_bold() || name.contains("bold");
             let italic = data.face().style().italic;
             let no_synthetic_italic =
                 matches!(role, Role::Fallback | Role::FallbackBold) && !italic;
             faces.push(Face {
-                data,
-                used: GlyphSet::new(),
                 bold,
                 italic,
-                mono: fixed,
                 scale: if scale.is_finite() && scale > 0.0 {
                     scale
                 } else {
                     1.0
                 },
                 no_synthetic_italic,
+                ..Face::new(data)
             });
             let index = faces.len() - 1;
             let selects_main = role == Role::Main && main.is_none();
@@ -404,6 +397,7 @@ impl Fonts {
             table.is_ok_and(|table| table.is_some_and(|table| table.constants().is_some()))
         });
         Ok(Fonts {
+            outlined: faces.iter().any(|face| face.outlined),
             faces,
             stacks,
             cjk_stacks,

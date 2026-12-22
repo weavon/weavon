@@ -259,6 +259,9 @@ pub(crate) const LISTS: &[(&str, &[&str])] = &[
     (
         "EMOJI",
         &[
+            "apple color emoji",
+            "noto color emoji",
+            "notocoloremoji",
             "noto emoji",
             "notoemoji",
             "segoe ui emoji",

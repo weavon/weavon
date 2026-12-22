@@ -350,6 +350,8 @@ pub struct DisplayList {
     /// The size of the output, so that the layout can stop at the output limit.
     bytes: usize,
     scratch: String,
+    /// The scale of text along the inline axis. 1 is the full width.
+    text_scale: f64,
 }
 
 impl DisplayList {
@@ -360,6 +362,7 @@ impl DisplayList {
             ops: Vec::new(),
             bytes: 0,
             scratch: String::new(),
+            text_scale: 1.0,
         }
     }
 
@@ -389,9 +392,17 @@ impl DisplayList {
         self.ops.is_empty()
     }
 
+    /// The scale that the last [`DrawOp::ScaleText`] set.
+    pub(crate) fn text_scale(&self) -> f64 {
+        self.text_scale
+    }
+
     /// Adds an operation.
     #[inline(never)]
     pub fn push(&mut self, op: DrawOp) {
+        if let DrawOp::ScaleText(percent) = op {
+            self.text_scale = percent / 100.0;
+        }
         self.scratch.clear();
         (self.canvas.write)(&mut self.scratch, &op, self.canvas.mode);
         self.bytes += self.scratch.len();
@@ -459,7 +470,7 @@ mod tests {
             block_scale: next(),
         };
         let run = TextRun {
-            font: FontId(17),
+            font: FontId::Program(17),
             size: next(),
             bold: true,
             origin: Some(origin),
@@ -507,7 +518,7 @@ mod tests {
                 actual: Some("\u{2611}"),
                 paths: vec![path],
                 glyph: Some(HiddenGlyph {
-                    font: FontId(1),
+                    font: FontId::Program(1),
                     size: next(),
                     inline_scale: next(),
                     at,

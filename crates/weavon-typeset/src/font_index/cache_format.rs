@@ -48,7 +48,7 @@ pub(super) fn take_str(cur: &mut &[u8]) -> Option<String> {
 }
 
 impl FontIndex {
-    /// Serializes the index into the compact `WVNFI001` binary format.
+    /// Serializes the index into the compact `WVNFI002` binary format.
     pub(crate) fn serialize(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(self.faces.len() * 96 + 256);
         out.extend_from_slice(CACHE_MAGIC);
@@ -78,7 +78,8 @@ impl FontIndex {
                 | (u8::from(face.is_cff) << 1)
                 | (u8::from(face.is_hidden_ui) << 2)
                 | (u8::from(face.is_pan_unicode) << 3)
-                | ((face.class as u8) << 4);
+                | ((face.class as u8) << 4)
+                | (u8::from(face.has_pictures) << 6);
             out.push(flags);
             out.extend_from_slice(&face.units_per_em.to_le_bytes());
             out.extend_from_slice(&face.x_height.to_le_bytes());
@@ -93,7 +94,7 @@ impl FontIndex {
         out
     }
 
-    /// Deserializes a `WVNFI001` cache buffer, returning `None` if corrupt or
+    /// Deserializes a `WVNFI002` cache buffer, returning `None` if corrupt or
     /// truncated.
     pub(crate) fn deserialize(bytes: &[u8]) -> Option<Self> {
         if bytes.get(..8)? != CACHE_MAGIC {
@@ -173,6 +174,7 @@ impl FontIndex {
                 is_cff: flags & 2 != 0,
                 is_hidden_ui: flags & 4 != 0,
                 is_pan_unicode: flags & 8 != 0,
+                has_pictures: flags & 0x40 != 0,
                 units_per_em,
                 x_height,
                 cap_height,

@@ -244,6 +244,7 @@ impl Fonts {
     pub(crate) fn clear_pass_usage(&mut self) {
         for face in &mut self.faces {
             face.used = GlyphSet::new();
+            face.pictures.clear();
         }
         self.variants.clear();
         self.by_variant.clear();
@@ -307,7 +308,7 @@ mod tests {
         let mut out = DisplayList::new(TEST_CANVAS);
         fonts.show(&mut out, "A", Font::REGULAR, 10.0, [0.0; 3], at, dir, 1.0);
         assert!(
-            matches!(out.ops(), [DrawOp::Text(text)] if text.runs[0].font == FontId(1)),
+            matches!(out.ops(), [DrawOp::Text(text)] if text.runs[0].font == FontId::Program(1)),
             "{out:?}"
         );
     }

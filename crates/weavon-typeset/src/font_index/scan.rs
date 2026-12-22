@@ -65,7 +65,7 @@ pub(super) fn scan_dir_rec(
         let path = weavon_ast::join_text!(prefix, "/", name);
         let lower = normalize_nfc(name).to_lowercase();
         if is_font_extension(&lower) {
-            if is_skipped_non_vector_file(&lower) || !seen_files.insert(path.clone()) {
+            if is_placeholder_file(&lower) || !seen_files.insert(path.clone()) {
                 continue;
             }
             index_font_file(context, &path, limits, index);
@@ -92,20 +92,10 @@ pub(super) fn is_font_extension(lower: &str) -> bool {
         .any(|ext| lower.ends_with(ext))
 }
 
-/// Skips known bitmap-only emoji collections and placeholder-box LastResort
-/// fonts during cold scans so indexing does not read 180+ MiB files that can
-/// never be embedded.
-pub(super) fn is_skipped_non_vector_file(lower: &str) -> bool {
-    weavon_ast::is_name!(
-        lower,
-        "lastresort.otf"
-            | "lastresort.ttf"
-            | "apple color emoji.ttc"
-            | "apple color emoji.ttf"
-            | "noto color emoji.ttf"
-            | "notocoloremoji.ttf"
-            | "notocoloremoji-regular.ttf"
-    )
+/// Returns `true` for the LastResort fonts, which have a box as the glyph of
+/// each character.
+pub(super) fn is_placeholder_file(lower: &str) -> bool {
+    weavon_ast::is_name!(lower, "lastresort.otf" | "lastresort.ttf")
 }
 
 pub(super) fn index_font_file(
@@ -125,10 +115,8 @@ pub(super) fn index_font_file(
         let Ok(face) = collection.face(face_idx) else {
             continue;
         };
-        if face.is_bitmap_only() || face.is_many_to_one_cmap() {
-            continue;
-        }
-        if face.is_cid_keyed_cff() && face.cid_map().is_none() {
+        let has_pictures = face.has_pictures();
+        if (face.is_bitmap_only() && !has_pictures) || face.is_many_to_one_cmap() {
             continue;
         }
         let family = face
@@ -173,6 +161,7 @@ pub(super) fn index_font_file(
             is_cff: face.outline_format() == weavon_font::OutlineFormat::Cff,
             is_hidden_ui,
             is_pan_unicode,
+            has_pictures,
             units_per_em: face.units_per_em(),
             x_height: face.measured_x_height().unwrap_or(0),
             cap_height: metrics.cap_height,

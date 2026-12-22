@@ -36,7 +36,10 @@ fn names_the_core_resources_and_records_glyphs() {
         panic!("{out:?}");
     };
     assert!(text.origin.is_some_and(|origin| origin.skew > 0.0));
-    assert_eq!((text.runs[0].font, text.runs[0].size), (FontId(3), 10.0));
+    assert_eq!(
+        (text.runs[0].font, text.runs[0].size),
+        (FontId::Program(3), 10.0)
+    );
     fonts.show(
         &mut out,
         "x",
@@ -50,7 +53,10 @@ fn names_the_core_resources_and_records_glyphs() {
     let [_, text] = text_objects(&out)[..] else {
         panic!("{out:?}");
     };
-    assert_eq!((text.runs[0].font, text.runs[0].size), (FontId(6), 10.0));
+    assert_eq!(
+        (text.runs[0].font, text.runs[0].size),
+        (FontId::Program(6), 10.0)
+    );
     assert!(text.runs[0].bold && text.bold_width.is_some());
     assert_eq!(fonts.faces[0].used.len(), 2);
 }

@@ -112,7 +112,7 @@ impl FamilyReader {
         };
         let face = FaceData::from_arc_index(bytes, file.index.unwrap_or(0), &FontLimits::default())
             .ok()?;
-        (!face.is_bitmap_only()).then(|| Arc::new(face))
+        (!face.is_bitmap_only() || face.face().has_pictures()).then(|| Arc::new(face))
     }
 }
 
@@ -585,7 +585,7 @@ pub(super) fn read_faces(
         } else {
             file.path.clone()
         };
-        if face.is_bitmap_only() {
+        if face.is_bitmap_only() && !face.face().has_pictures() {
             let reason = weavon_ast::join_text!(
                 "The font file ",
                 name,

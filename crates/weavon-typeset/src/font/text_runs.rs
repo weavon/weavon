@@ -79,7 +79,28 @@ impl Fonts {
 
     /// Shapes a text, records its glyphs and returns the glyph runs.
     pub(crate) fn runs(&mut self, text: &str, font: Font, dir: Direction) -> Vec<GlyphRun> {
-        self.runs_with_cjk_pref(text, font, dir, false)
+        let runs = self.runs_with_cjk_pref(text, font, dir, false);
+        // A hidden space needs a font that the document embeds.
+        let outlined = |run: &GlyphRun| {
+            let variant = self.variants.get(run.variant);
+            variant.is_some_and(|v| self.faces.get(v.face).is_some_and(|face| face.outlined))
+        };
+        if text != " " || !runs.iter().any(outlined) {
+            return runs;
+        }
+        let Some(face) = self.faces.first_mut() else {
+            return runs;
+        };
+        let Some(space) = face.data.face().glyph(' ') else {
+            return runs;
+        };
+        face.maps_to(space, &[' ']);
+        vec![GlyphRun {
+            variant: self.variant(0, Font::REGULAR),
+            glyphs: vec![(space.0, 0)],
+            scale: 1.0,
+            actual: None,
+        }]
     }
 
     pub(super) fn runs_with_cjk_pref(
@@ -136,14 +157,22 @@ impl Fonts {
                 continue;
             };
             let id = GlyphId(glyph.glyph);
-            let actual = if glyph.mirrored && !chars.is_empty() {
-                let visual = mirror_bidi_char(chars.copy_at(0)).unwrap_or(chars.copy_at(0));
-                face_entry.maps_to(id, &[visual]);
-                Some(chars.iter().collect::<String>())
+            let picture = (face_entry.pictures).record(&face_entry.data, id, &chars);
+            let (variant, code, actual) = if let Some((place, mapped)) = picture {
+                let code = place % PICTURES_PER_FONT;
+                let variant = self.picture_variant(glyph.face, place - code);
+                let actual = (!mapped).then(|| chars.iter().collect::<String>());
+                (variant, code as u16, actual)
             } else {
-                (!face_entry.maps_to(id, &chars)).then(|| chars.iter().collect())
+                let actual = if glyph.mirrored && !chars.is_empty() {
+                    let visual = mirror_bidi_char(chars.copy_at(0)).unwrap_or(chars.copy_at(0));
+                    face_entry.maps_to(id, &[visual]);
+                    Some(chars.iter().collect::<String>())
+                } else {
+                    (!face_entry.maps_to(id, &chars)).then(|| chars.iter().collect())
+                };
+                (self.variant(glyph.face, font), glyph.glyph, actual)
             };
-            let variant = self.variant(glyph.face, font);
             let adjust = -(glyph.raw_kern * 1000.0).round() as i32;
             match runs.last_mut() {
                 Some(run)
@@ -152,11 +181,11 @@ impl Fonts {
                         && run.actual.is_none()
                         && actual.is_none() =>
                 {
-                    run.glyphs.push((glyph.glyph, adjust));
+                    run.glyphs.push((code, adjust));
                 }
                 _ => runs.push(GlyphRun {
                     variant,
-                    glyphs: vec![(glyph.glyph, adjust)],
+                    glyphs: vec![(code, adjust)],
                     scale: glyph.scale,
                     actual,
                 }),
@@ -217,11 +246,16 @@ impl Fonts {
         width: f64,
         at: (f64, f64),
     ) -> Option<HiddenGlyph> {
-        let em = self.measure(" ", Font::REGULAR) * size;
         let runs = self.runs(" ", Font::REGULAR, Direction::Ltr);
         let run = runs.first()?;
+        let glyph = run.glyphs.first()?.0;
+        let variant = self.variants.get(run.variant)?;
+        let face = self.faces.get(variant.face)?;
+        let data = face.data.face();
+        let advance = data.advance(face.glyph_of(variant.codes, glyph));
+        let em = f64::from(advance) / f64::from(data.units_per_em().max(1)) * size;
         Some(HiddenGlyph {
-            font: self.variants.get(run.variant)?.id,
+            font: variant.id,
             size,
             inline_scale: if em > 0.0 {
                 (width / em).clamp(0.1, 100.0)
@@ -229,7 +263,7 @@ impl Fonts {
                 1.0
             },
             at: at.into(),
-            glyph: run.glyphs.first()?.0,
+            glyph,
         })
     }
 
@@ -251,7 +285,7 @@ impl Fonts {
         stretch: f64,
     ) {
         if let Some(object) = self.text_object(text, font, size, color, at, dir, stretch, false) {
-            out.push(DrawOp::Text(object));
+            self.draw(out, object);
         }
     }
 
@@ -280,7 +314,7 @@ impl Fonts {
             for run in &mut object.runs {
                 run.actual = None;
             }
-            out.push(DrawOp::Text(object));
+            self.draw(out, object);
         }
     }
 
@@ -325,9 +359,9 @@ impl Fonts {
             if mixed_italic && let Some(face_entry) = self.faces.get(variant.face) {
                 let data = face_entry.data.face();
                 let upem = f64::from(data.units_per_em().max(1));
-                for &(gid, adjust) in &run.glyphs {
-                    let adv =
-                        f64::from(data.advance(GlyphId(gid))) / upem - f64::from(adjust) / 1000.0;
+                for &(code, adjust) in &run.glyphs {
+                    let glyph = face_entry.glyph_of(variant.codes, code);
+                    let adv = f64::from(data.advance(glyph)) / upem - f64::from(adjust) / 1000.0;
                     cursor += adv * size;
                 }
             }
@@ -362,9 +396,25 @@ impl Fonts {
         })
     }
 
-    /// Reports the missing glyphs and the scripts that need a complex
-    /// shaper, each one time.
+    /// Reports the fonts that the document does not embed, the missing glyphs
+    /// and the scripts that need a complex shaper, each one time.
     pub fn report(&self, context: &mut Context) {
+        for face in &self.faces {
+            if !face.outlined || face.used.is_empty() {
+                continue;
+            }
+            context.emit_diagnostic(
+                Diagnostic::warning(
+                    "W_PDF_FONT_OUTLINED",
+                    weavon_ast::join_text!(
+                        "The license of the font ",
+                        face.data.postscript_name().unwrap_or("without a name"),
+                        " does not permit embedding, so the PDF draws its text as outlines."
+                    ),
+                )
+                .with_help("Use a font that permits embedding to make the PDF smaller."),
+            );
+        }
         for script in &self.complex {
             context.emit_diagnostic(
                 Diagnostic::warning(

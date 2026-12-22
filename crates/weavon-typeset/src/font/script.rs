@@ -198,7 +198,7 @@ impl Script {
             Script::Symbols => {
                 "a Unicode symbol font (Apple Symbols / DejaVu Sans / Noto Sans Symbols)"
             }
-            Script::Emoji => "a vector emoji font (Noto Emoji / Segoe UI Emoji)",
+            Script::Emoji => "an emoji font (Noto Color Emoji / Segoe UI Emoji)",
             Script::Other => "a Unicode font covering these code points",
         }
     }

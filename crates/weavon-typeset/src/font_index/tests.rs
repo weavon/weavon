@@ -189,3 +189,50 @@ fn a_family_name_finds_each_style_and_a_postscript_name_one_face() {
     );
     assert_eq!(index.family_files("Arimo-Bold"), [file("/fonts/b.ttf")]);
 }
+
+#[test]
+fn a_font_with_pictures_comes_first_for_a_pictograph_and_last_for_text() {
+    let mut host = PureHost::default();
+    // An empty `COLR` table marks a font with color layers.
+    let color = crate::math::fixture::with_table(arimo_regular(), *b"COLR", &[0; 14]);
+    host.files.insert("/fonts/z.ttf".into(), color.clone());
+    host.files
+        .insert("/fonts/a.ttf".into(), arimo_regular().to_vec());
+    let mut ctx = Context::new(Box::new(host));
+    let (index, _) = load_or_build_in(&mut ctx, &[("/fonts".to_owned(), 1)], None);
+    assert_eq!(
+        FontIndex::deserialize(&index.serialize()).as_ref(),
+        Some(&*index)
+    );
+    let first = |cluster: &str| {
+        let found = index.candidates_for_cluster(
+            cluster,
+            ScriptId::for_cluster(cluster),
+            None,
+            FontClass::Sans,
+            400,
+            false,
+            false,
+            None,
+            1,
+        );
+        found.first().map(|c| (c.path.clone(), c.has_pictures))
+    };
+    let (color_file, text_file) = (
+        ("/fonts/z.ttf".into(), true),
+        ("/fonts/a.ttf".into(), false),
+    );
+    assert_eq!(first("\u{263A}\u{FE0F}"), Some(color_file));
+    assert_eq!(first("\u{263A}"), Some(text_file.clone()));
+    assert_eq!(first("\u{263A}\u{FE0E}"), Some(text_file));
+
+    // A font without pictures has the character, but not the form that U+FE0F
+    // asks for.
+    let limits = FontLimits::default();
+    let color = FaceData::new(color, &limits).unwrap();
+    let text = FaceData::new(arimo_regular().to_vec(), &limits).unwrap();
+    let shows =
+        |cluster| [&color, &text].map(|face| fallback::shows_cluster(&face.face(), cluster));
+    assert_eq!(shows("\u{263A}\u{FE0F}"), [true, false]);
+    assert_eq!(shows("\u{263A}"), [true, true]);
+}

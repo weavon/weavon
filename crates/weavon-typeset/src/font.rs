@@ -21,8 +21,8 @@ use weavon_core::{Context, Diagnostic, PathKind};
 use crate::{PdfResult as Result, pdf_err};
 use weavon_data::fonts::{FONT_PACKS, FontPackSpec, arimo_bold, arimo_regular, cousine_regular};
 use weavon_font::{
-    Collection, Direction, FaceData, FaceStyle, FontError, FontLimits, FontStack, GlyphId,
-    GlyphSet, mirror_bidi_char, needs_complex_shaper, normalize_nfc, shape,
+    Collection, Direction, EmbeddingMethod, FaceData, FaceStyle, FontError, FontLimits, FontStack,
+    GlyphId, GlyphSet, mirror_bidi_char, needs_complex_shaper, normalize_nfc, shape,
 };
 
 use super::css::FamilyName;
@@ -32,7 +32,9 @@ use super::system_fonts;
 
 mod cascade;
 mod loading;
+mod outlines;
 mod packs;
+mod pictures;
 mod resolve;
 mod script;
 mod system;
@@ -47,6 +49,7 @@ use packs::{
     LoadedFaces, choose_system_bold_face, choose_system_font, fallback_files,
     primary_pack_matches_class,
 };
+pub use pictures::{PICTURES_PER_FONT, Picture, Pictures, picture};
 pub(crate) use script::is_han_run_char;
 pub use script::{CjkLang, document_cjk_lang, is_cjk_lang_tag};
 use script::{Script, is_format};
@@ -373,6 +376,11 @@ pub struct Face {
     pub data: Arc<FaceData>,
     /// The used glyphs with their Unicode text.
     pub used: GlyphSet,
+    /// The used glyphs that are pictures. `used` does not have them.
+    pub pictures: Pictures,
+    /// `true` when `fsType` does not let a document embed the font. The
+    /// glyphs are then paths on the page.
+    pub outlined: bool,
     /// `true` when the face has a bold design.
     pub bold: bool,
     /// `true` when the face has an italic design.
@@ -388,7 +396,48 @@ pub struct Face {
     pub(crate) no_synthetic_italic: bool,
 }
 
+/// Returns `true` when the license of a font does not let a PDF embed it. A
+/// PDF also cannot have all glyphs of some CFF fonts, and a few licenses do
+/// not permit a part of a font.
+fn must_outline(data: &FaceData) -> bool {
+    let face = data.face();
+    match face.embedding_rights().method() {
+        EmbeddingMethod::Subset => false,
+        EmbeddingMethod::Outlines => true,
+        EmbeddingMethod::WholeFont => {
+            data.is_cff()
+                && (face.is_cid_keyed_cff() && face.cid_map().is_none()
+                    || face.variations().is_ok_and(|axes| axes.is_some()))
+        }
+    }
+}
+
 impl Face {
+    pub(super) fn new(data: Arc<FaceData>) -> Self {
+        Self {
+            used: GlyphSet::new(),
+            pictures: Pictures::new(&data),
+            outlined: must_outline(&data),
+            bold: false,
+            italic: false,
+            mono: data.face().metrics().is_fixed_pitch,
+            scale: 1.0,
+            no_synthetic_italic: false,
+            data,
+        }
+    }
+
+    /// Returns the glyph that a code of a variant selects.
+    fn glyph_of(&self, codes: Codes, code: u16) -> GlyphId {
+        match codes {
+            Codes::Glyphs => GlyphId(code),
+            Codes::Pictures(first) => {
+                let glyph = self.pictures.glyph(first + usize::from(code));
+                glyph.unwrap_or(GlyphId(0))
+            }
+        }
+    }
+
     /// Records the use of `glyph` for `text`. `/ToUnicode` keeps the first
     /// text of a glyph. Returns `false` when it keeps a different text.
     fn maps_to(&mut self, glyph: GlyphId, text: &[char]) -> bool {
@@ -410,13 +459,29 @@ pub struct Variant {
     pub bold: bool,
     /// Synthetic oblique: a skewed text matrix.
     pub italic: bool,
+    /// What the glyph codes select.
+    pub codes: Codes,
     /// The name of the variant in the drawing operations.
     pub id: FontId,
 }
 
+/// What the glyph codes of a [`Variant`] select.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Codes {
+    /// The glyphs of the font program.
+    Glyphs,
+    /// The pictures of [`Face::pictures`] from this place.
+    Pictures(usize),
+}
+
 /// The name of a [`Variant`] in the drawing operations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FontId(pub usize);
+pub enum FontId {
+    /// A font with a font program. Its codes have two bytes.
+    Program(usize),
+    /// A font of pictures. Its codes have one byte.
+    Pictures(usize),
+}
 
 /// A run of glyphs of one font resource. Each glyph has its adjustment
 /// after it in 1/1000 em, as the `TJ` operator takes it.
@@ -505,7 +570,7 @@ pub struct Fonts {
     chain_entries: usize,
     /// The font resources that the text uses, in the order of first use.
     pub variants: Vec<Variant>,
-    by_variant: Vec<((usize, bool, bool), usize)>,
+    by_variant: Vec<((usize, bool, bool, Codes), usize)>,
     /// The cached widths of each font.
     widths: HashMap<Font, HashMap<String, f64>>,
     /// The number of widths in `widths`.
@@ -523,6 +588,8 @@ pub struct Fonts {
     families: Vec<(String, Vec<usize>)>,
     /// The first face that has the constants of a `MATH` table.
     math: Option<usize>,
+    /// `true` when a face has the value `true` for [`Face::outlined`].
+    outlined: bool,
 }
 
 fn core_faces() -> Result<&'static [Arc<FaceData>; 3]> {

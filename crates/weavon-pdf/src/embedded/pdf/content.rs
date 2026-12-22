@@ -181,18 +181,29 @@ fn write_symbol(out: &mut String, symbol: &Symbol, mode: WritingMode) {
         write_path(out, path, mode);
         out.push(' ');
     }
+    if symbol.actual.is_none() {
+        out.push('Q');
+    }
     if let Some(glyph) = &symbol.glyph {
+        out.push_str(if symbol.actual.is_none() { " " } else { "" });
         out.push_str("BT 3 Tr ");
         push_font(out, glyph.font, glyph.size);
         write_text_matrix(out, mode, [glyph.inline_scale, 0.0, 1.0], &glyph.at);
         out.push('<');
-        push_glyph(out, glyph.glyph, b"0123456789abcdef");
-        out.push_str("> Tj ET ");
+        push_glyph(out, glyph.font, glyph.glyph, b"0123456789abcdef");
+        out.push_str("> Tj ");
+        // Poppler reads the place of an `/ActualText` span at its end, so the
+        // text state must stay until the caller ends the span.
+        out.push_str(if symbol.actual.is_none() {
+            "0 Tr ET"
+        } else {
+            "ET "
+        });
     }
     if symbol.actual.is_some() {
-        out.push_str("EMC ");
+        out.push_str("EMC Q");
     }
-    out.push_str("Q\n");
+    out.push('\n');
 }
 
 fn write_text(out: &mut String, text: &TextObject, mode: WritingMode) {
@@ -278,7 +289,7 @@ fn write_glyphs(out: &mut String, run: &TextRun) {
             }
             out.push('<');
         }
-        push_glyph(out, glyph, b"0123456789ABCDEF");
+        push_glyph(out, run.font, glyph, b"0123456789ABCDEF");
     }
     out.push_str(if run.gaps.is_empty() {
         "> Tj "
@@ -295,8 +306,12 @@ fn begin_actual(out: &mut String, text: &str) {
 }
 
 pub(super) fn push_font_name(out: &mut String, font: FontId) {
-    out.push('F');
-    push_u64(out, font.0 as u64);
+    let (kind, number) = match font {
+        FontId::Program(number) => ('F', number),
+        FontId::Pictures(number) => ('P', number),
+    };
+    out.push(kind);
+    push_u64(out, number as u64);
 }
 
 fn push_font(out: &mut String, font: FontId, size: f64) {
@@ -306,9 +321,16 @@ fn push_font(out: &mut String, font: FontId, size: f64) {
     push_op(out, &[size], "Tf ");
 }
 
-fn push_glyph(out: &mut String, glyph: u16, digits: &[u8; 16]) {
+/// Writes a glyph code. A code of a program font has two bytes, and a code
+/// of a picture font has one.
+fn push_glyph(out: &mut String, font: FontId, glyph: u16, digits: &[u8; 16]) {
     let hex = [12, 8, 4, 0].map(|shift| digits[usize::from(glyph >> shift & 0xF)]);
-    out.push_str(std::str::from_utf8(&hex).unwrap_or_default());
+    let [_, _, low @ ..] = &hex;
+    let code = match font {
+        FontId::Program(_) => &hex[..],
+        FontId::Pictures(_) => &low[..],
+    };
+    out.push_str(std::str::from_utf8(code).unwrap_or_default());
 }
 
 #[inline(never)]
@@ -368,7 +390,7 @@ mod tests {
             origin: Some(origin),
             actual: None,
             runs: vec![TextRun {
-                font: FontId(7),
+                font: FontId::Program(7),
                 size: 11.0,
                 bold: false,
                 origin: None,

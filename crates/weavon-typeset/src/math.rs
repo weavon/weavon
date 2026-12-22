@@ -738,7 +738,7 @@ fn draw_item(
                 if artifact {
                     object.actual = None;
                 }
-                out.push(DrawOp::Text(object));
+                fonts.draw(out, object);
             }
         }
         Ink::Assembly {
@@ -753,7 +753,7 @@ fn draw_item(
                 let part = fonts.math_object(&[(glyph, *symbol)], size * em, color, at(x, y));
                 if let Some(mut object) = part {
                     object.actual = None;
-                    out.push(DrawOp::Text(object));
+                    fonts.draw(out, object);
                 }
             }
             if !artifact {

@@ -137,33 +137,44 @@ impl Fonts {
         let entry = self.faces.get(face);
         let bold = font.bold() && !entry.is_some_and(|f| f.bold);
         let italic = font.italic() && !entry.is_some_and(|f| f.italic || f.no_synthetic_italic);
-        if let Some(&(_, known)) = self
-            .by_variant
-            .iter()
-            .find(|&&(k, _)| k == (face, bold, italic))
-        {
+        self.variant_of(face, bold, italic, Codes::Glyphs)
+    }
+
+    /// Returns the font resource of the pictures from the place `first`.
+    /// A picture has no synthetic style.
+    pub(super) fn picture_variant(&mut self, face: usize, first: usize) -> usize {
+        self.variant_of(face, false, false, Codes::Pictures(first))
+    }
+
+    fn variant_of(&mut self, face: usize, bold: bool, italic: bool, codes: Codes) -> usize {
+        let key = (face, bold, italic, codes);
+        if let Some(&(_, known)) = self.by_variant.iter().find(|&&(k, _)| k == key) {
             return known;
         }
-        let id = FontId(match (face, bold, italic) {
-            (0, false, false) => 1,
-            (1, false, false) => 2,
-            (0, false, true) => 3,
-            (1, false, true) => 4,
-            (2, false, false) => 5,
-            (2, true, false) => 6,
+        let number = match key {
+            (0, false, false, Codes::Glyphs) => 1,
+            (1, false, false, Codes::Glyphs) => 2,
+            (0, false, true, Codes::Glyphs) => 3,
+            (1, false, true, Codes::Glyphs) => 4,
+            (2, false, false, Codes::Glyphs) => 5,
+            (2, true, false, Codes::Glyphs) => 6,
             _ => {
                 self.extra_ids += 1;
                 6 + self.extra_ids
             }
-        });
+        };
         self.variants.push(Variant {
             face,
             bold,
             italic,
-            id,
+            codes,
+            id: match codes {
+                Codes::Glyphs => FontId::Program(number),
+                Codes::Pictures(_) => FontId::Pictures(number),
+            },
         });
         let index = self.variants.len() - 1;
-        self.by_variant.push(((face, bold, italic), index));
+        self.by_variant.push((key, index));
         index
     }
 
@@ -473,7 +484,7 @@ impl Fonts {
         let face_entry = self
             .faces
             .get_mut(face_idx)
-            .filter(|face| face.scale == 1.0)?;
+            .filter(|face| face.scale == 1.0 && !face.pictures.possible())?;
         match face_entry.used.get(&GlyphId(gid)) {
             Some(first) if first.len() != 1 || first.copy_at(0) != c => return None,
             Some(_) => {}
