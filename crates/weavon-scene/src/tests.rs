@@ -140,6 +140,9 @@ fn each_scene_error_names_its_cause() {
     let d = b.current_defaults();
     let para = b.para(b.body(), Paragraph::new(d.para, d.run)).unwrap();
     let path = TreePath::top(2).child(Slot::Blocks, 1);
+    let body = b.body();
+    let drawing = text_box(&mut b, body);
+    let section = b.end_section(slide(vec![])).unwrap();
     let cases = [
         (SceneError::ForeignId, "an id of a different scene builder"),
         (
@@ -158,6 +161,22 @@ fn each_scene_error_names_its_cause() {
         (
             SceneError::CellOutside { cell: 3 },
             "cell 3 is outside its table",
+        ),
+        (
+            SceneError::NotAGroup { drawing },
+            "drawing 0 is not a group",
+        ),
+        (
+            SceneError::ShapeList { drawing },
+            "drawing 0 cannot be in this list of shapes",
+        ),
+        (
+            SceneError::StoryKind { story: b.body() },
+            "story 0 is of a different kind",
+        ),
+        (
+            SceneError::NotASheet { section },
+            "section 0 is not a sheet",
         ),
         (
             SceneError::Budget { max_bytes: 9 },
@@ -509,4 +528,367 @@ fn a_table_refuses_two_cells_on_one_slot() {
         outside(0),
         "after the last column"
     );
+}
+
+fn slide(shapes: Vec<DrawingId>) -> Section {
+    let slide = SlideSection {
+        shapes,
+        ..SlideSection::default()
+    };
+    Section::new(SectionKind::Slide { slide })
+}
+
+fn sheet(grid: SheetGrid) -> SheetSection {
+    SheetSection {
+        grid,
+        ..SheetSection::default()
+    }
+}
+
+fn sheet_section(sheet: SheetSection) -> Section {
+    Section::new(SectionKind::Sheet { sheet })
+}
+
+fn one_cell() -> SheetCell {
+    SheetCell::new(CellPos::default(), CellValue::Text, "x".into())
+}
+
+#[test]
+fn a_drawing_is_on_one_list_and_has_no_run() {
+    let mut b = builder();
+    let body = b.body();
+    let refused = |drawing| Err(SceneError::ShapeList { drawing });
+    let listed = text_box(&mut b, body);
+    assert_eq!(
+        b.end_section(slide(vec![listed, listed])),
+        refused(listed),
+        "two times on one list"
+    );
+    assert!(b.end_section(slide(vec![listed])).is_ok());
+    assert_eq!(
+        b.end_section(slide(vec![listed])),
+        refused(listed),
+        "on a second slide"
+    );
+    let master = SlideMaster {
+        shapes: vec![listed],
+        ..SlideMaster::default()
+    };
+    assert_eq!(
+        b.slide_master(master),
+        Err(SceneError::ShapeList { drawing: listed })
+    );
+    let d = b.current_defaults();
+    let mut para = Paragraph::new(d.para, d.run);
+    para.runs = vec![Run::new(RunKind::Drawing { drawing: listed }, d.run)];
+    assert_eq!(
+        b.para(body, para),
+        Err(SceneError::ShapeList { drawing: listed })
+    );
+
+    let anchored = text_box(&mut b, body);
+    let run = Run::new(RunKind::Drawing { drawing: anchored }, d.run);
+    para_of(&mut b, body, vec![run]);
+    assert_eq!(b.end_section(slide(vec![anchored])), refused(anchored));
+    let header = b.header().unwrap();
+    let in_header = text_box(&mut b, header);
+    assert_eq!(b.end_section(slide(vec![in_header])), refused(in_header));
+    let inline = Drawing::new(
+        DrawingPlacement::Inline,
+        Extent::default(),
+        DrawingContent::Group,
+    );
+    let (inline, _) = b.drawing(body, inline).unwrap();
+    assert_eq!(b.end_section(slide(vec![inline])), refused(inline));
+}
+
+#[test]
+fn a_group_child_names_a_group() {
+    let mut b = builder();
+    let body = b.body();
+    let child = |group| {
+        let placement = DrawingPlacement::InGroup {
+            group,
+            offset: Extent::default(),
+        };
+        Drawing::new(placement, Extent::default(), DrawingContent::Group)
+    };
+    let boxed = text_box(&mut b, body);
+    assert_eq!(
+        b.drawing(body, child(boxed)),
+        Err(SceneError::NotAGroup { drawing: boxed })
+    );
+    let floating = DrawingPlacement::Floating {
+        floating: Floating::default(),
+    };
+    let group = Drawing::new(floating, Extent::default(), DrawingContent::Group);
+    let (group, _) = b.drawing(body, group).unwrap();
+    assert!(b.drawing(body, child(group)).is_ok());
+}
+
+#[test]
+fn a_section_refuses_an_id_of_a_different_builder_or_a_story_of_a_different_kind() {
+    let mut b = builder();
+    let mut other = builder();
+    let foreign = Err(SceneError::ForeignId);
+
+    let base = SlideBase::Master {
+        master: other.slide_master(SlideMaster::default()).unwrap(),
+    };
+    let with_master = SlideSection {
+        base,
+        ..SlideSection::default()
+    };
+    assert_eq!(
+        b.end_section(Section::new(SectionKind::Slide { slide: with_master })),
+        foreign
+    );
+    let other_body = other.body();
+    let shape = text_box(&mut other, other_body);
+    assert_eq!(b.end_section(slide(vec![shape])), foreign);
+
+    let style = other
+        .sheet_style(SheetStyle::new(other.current_defaults().run))
+        .unwrap();
+    let mut styled = one_cell();
+    styled.style = Some(style);
+    let grid = SheetGrid::from_source(vec![styled], vec![]);
+    assert_eq!(b.end_section(sheet_section(sheet(grid))), foreign);
+    let mut ruled = one_cell();
+    ruled.conditional = Some(Box::new(ConditionalFormat {
+        style: Some(style),
+        ..ConditionalFormat::default()
+    }));
+    let grid = SheetGrid::from_source(vec![ruled], vec![]);
+    assert_eq!(b.end_section(sheet_section(sheet(grid))), foreign);
+    let mut band = Band::new(
+        Span::new(ColIx::default(), ColIx::default()),
+        ColumnWidth::Default,
+    );
+    band.style = Some(style);
+    let with_band = SheetSection {
+        columns: Bands::from_source(vec![band]),
+        ..SheetSection::default()
+    };
+    assert_eq!(b.end_section(sheet_section(with_band)), foreign);
+
+    let mut section = WordSection::default();
+    section.headers.first = Some(other.header().unwrap());
+    let word = |section| {
+        Section::new(SectionKind::Word {
+            section: Box::new(section),
+        })
+    };
+    assert_eq!(b.end_section(word(section.clone())), foreign);
+    let footer = b.footer().unwrap();
+    section.headers.first = Some(footer);
+    assert_eq!(
+        b.end_section(word(section)),
+        Err(SceneError::StoryKind { story: footer })
+    );
+    let with_notes = SlideSection {
+        notes: Some(footer),
+        ..SlideSection::default()
+    };
+    assert_eq!(
+        b.end_section(Section::new(SectionKind::Slide { slide: with_notes })),
+        Err(SceneError::StoryKind { story: footer })
+    );
+    let mut with_header = SheetSection::default();
+    with_header.page.footers.left.default = Some(footer);
+    with_header.page.headers.left.default = Some(footer);
+    assert_eq!(
+        b.end_section(sheet_section(with_header)),
+        Err(SceneError::StoryKind { story: footer })
+    );
+    let anchor = Floating {
+        anchor: FloatAnchor::Section {
+            section: other.end_section(slide(vec![])).unwrap(),
+        },
+        ..Floating::default()
+    };
+    let placement = DrawingPlacement::Floating { floating: anchor };
+    let drawing = Drawing::new(placement, Extent::default(), DrawingContent::Group);
+    assert_eq!(b.drawing(b.body(), drawing), Err(SceneError::ForeignId));
+
+    assert!(b.end_section(slide(vec![])).is_ok());
+}
+
+#[test]
+fn a_sheet_attach_names_a_sheet_and_a_cell_that_exists() {
+    let mut b = builder();
+    let page = b.end_section(slide(vec![])).unwrap();
+    assert_eq!(
+        b.attach(TreePath::top(0), Attach::Sheet { section: page }),
+        Err(SceneError::NotASheet { section: page })
+    );
+    let grid = SheetGrid::from_source(vec![one_cell()], vec![]);
+    let section = b.end_section(sheet_section(sheet(grid))).unwrap();
+    b.attach(TreePath::top(0), Attach::Sheet { section })
+        .unwrap();
+    b.attach(TreePath::top(1), Attach::Sheet { section })
+        .unwrap();
+    for source in [0, 1] {
+        b.attach_cell(TreePath::top(0), PandocCell::new(0, 0), source)
+            .unwrap();
+    }
+    let row = weavon_ast::Row {
+        attr: Attr::default(),
+        cells: vec![weavon_ast::Cell::default()],
+    };
+    let table = weavon_ast::Table {
+        bodies: vec![weavon_ast::TableBody {
+            body: vec![row],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let built = b.finish(&doc(vec![Block::Table(Box::new(table)), str_para(&["a"])]));
+    assert_eq!(
+        built.faults,
+        [
+            SceneError::AttachKind {
+                path: TreePath::top(1)
+            },
+            SceneError::CellOutside { cell: 1 }
+        ]
+    );
+    let node = built.scene.node_ix(0).unwrap();
+    assert_eq!(
+        built.scene.cell_source(node, PandocCell::new(0, 0)),
+        Some(0)
+    );
+}
+
+#[test]
+fn a_dropped_cell_and_a_dropped_merged_range_give_one_warning_each() {
+    let mut b = builder();
+    let pos = |row, col| CellPos::new(RowIx::new(row).unwrap(), ColIx::new(col).unwrap());
+    let area = CellRange::new(pos(0, 0), pos(1, 1));
+    let grid = SheetGrid::from_source(vec![one_cell(), one_cell()], vec![area, area]);
+    b.end_section(sheet_section(sheet(grid))).unwrap();
+    let built = b.finish(&doc(vec![]));
+    let names: Vec<&str> = built.warnings.iter().map(|w| w.name).collect();
+    assert_eq!(names, ["scene-sheet-cell", "scene-sheet-merge"]);
+}
+
+#[test]
+fn the_budget_counts_the_cells_the_shapes_and_the_styles() {
+    let budget = |max| SceneBuilder::new(Family::Xlsx, DocSettings::default(), max);
+    let over = |max_bytes| Err(SceneError::Budget { max_bytes });
+    let cells = (0..1000).map(|n| {
+        let pos = CellPos::new(RowIx::new(n).unwrap(), ColIx::default());
+        SheetCell::new(pos, CellValue::Text, "x".repeat(100).into())
+    });
+    let grid = SheetGrid::from_source(cells.collect(), vec![]);
+    let mut b = budget(100_000);
+    assert_eq!(
+        b.end_section(sheet_section(sheet(grid.clone()))),
+        over(100_000)
+    );
+    assert!(
+        budget(1_000_000)
+            .end_section(sheet_section(sheet(grid)))
+            .is_ok()
+    );
+
+    let steps = vec![
+        PathStep::Move {
+            to: Offset::default()
+        };
+        1000
+    ];
+    let path = ShapePath::new(Extent::default(), steps).unwrap();
+    let format = ShapeFormat {
+        geometry: Geometry::Custom {
+            paths: NonEmpty::one(path),
+            text_area: RelativeRect::default(),
+        },
+        ..ShapeFormat::default()
+    };
+    let shape = Drawing::new(
+        DrawingPlacement::Inline,
+        Extent::default(),
+        DrawingContent::Shape { format },
+    );
+    let mut b = budget(10_000);
+    assert_eq!(
+        b.drawing(b.body(), shape),
+        Err(SceneError::Budget { max_bytes: 10_000 })
+    );
+    let mut style = SheetStyle::new(b.current_defaults().run);
+    style.number_format = Some("0".repeat(20_000).into());
+    assert_eq!(
+        b.sheet_style(style),
+        Err(SceneError::Budget { max_bytes: 10_000 })
+    );
+}
+
+#[test]
+fn a_shape_with_an_image_fill_matches_the_image_of_the_tree() {
+    let mut b = builder();
+    let body = b.body();
+    let format = ShapeFormat {
+        fill: Some(Fill::Image {
+            image: ImageFill::new("a.png".into()),
+        }),
+        ..ShapeFormat::default()
+    };
+    let shape = Drawing::new(
+        DrawingPlacement::Inline,
+        Extent::default(),
+        DrawingContent::Shape { format },
+    );
+    let (drawing, _) = b.drawing(body, shape).unwrap();
+    let run = Run::new(RunKind::Drawing { drawing }, b.current_defaults().run);
+    let para = para_of(&mut b, body, vec![run]);
+    b.attach(TreePath::top(0), pieces(para, 0..1)).unwrap();
+    let target = weavon_ast::Target {
+        url: "a.png".into(),
+        ..Default::default()
+    };
+    let image = Inline::image(Attr::default(), vec![], target);
+    let built = b.finish(&doc(vec![Block::Para(vec![image])]));
+    let leaf = built.scene.leaf(built.scene.node_ix(0).unwrap()).unwrap();
+    assert_eq!(leaf.map(), [Some(0)]);
+}
+
+#[test]
+fn the_background_of_a_layout_covers_the_background_of_its_master() {
+    let mut b = builder();
+    let fill = |r| {
+        Fill::solid(ColorRef::Rgb {
+            color: Color::rgb(r, 0, 0),
+        })
+    };
+    let master = b
+        .slide_master(SlideMaster {
+            background: Background::Fill { fill: fill(1) },
+            ..SlideMaster::default()
+        })
+        .unwrap();
+    let mut shown = Vec::new();
+    for background in [
+        Background::Inherit,
+        Background::None,
+        Background::Fill { fill: fill(2) },
+    ] {
+        let mut layout = SlideLayout::new(master);
+        layout.background = background;
+        let layout = b.slide_layout(layout).unwrap();
+        let slide = SlideSection {
+            base: SlideBase::Layout { layout },
+            ..SlideSection::default()
+        };
+        shown.push(
+            b.end_section(Section::new(SectionKind::Slide { slide }))
+                .unwrap(),
+        );
+    }
+    let built = b.finish(&doc(vec![]));
+    let got: Vec<Option<&Fill>> = shown
+        .iter()
+        .map(|&id| built.scene.slide_background(built.scene.slide(id).unwrap()))
+        .collect();
+    assert_eq!(got, [Some(&fill(1)), None, Some(&fill(2))]);
 }
