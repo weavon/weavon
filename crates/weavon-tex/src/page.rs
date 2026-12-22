@@ -855,7 +855,6 @@ impl Engine<'_> {
 
     /// Runs the page builder again after the end of the output routine.
     pub(crate) fn finish_output_group(&mut self) -> Run<()> {
-        self.end_paragraph()?;
         let below = self.page.output.take().unwrap_or(0);
         if self.open_frames() != below {
             self.report(Problem::UnbalancedOutput, "")?;

@@ -77,7 +77,7 @@ impl Line {
                 Cat::Comment | Cat::EndOfLine => {
                     self.at = self.chars.len();
                     match (cat, state) {
-                        (Cat::EndOfLine, State::NewLine) => Token::PAR,
+                        (Cat::EndOfLine, State::NewLine) => Token::name(names.par),
                         (Cat::EndOfLine, State::MidLine) => Token::SPACE,
                         _ => break,
                     }

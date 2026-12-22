@@ -620,3 +620,33 @@ fn a_different_special_stays_a_text() -> Tested<()> {
     assert_eq!(items(r"\special{papersize=1in,1in}")?, [expected]);
     Ok(())
 }
+
+#[test]
+fn a_marked_position_is_the_distance_from_the_lower_left_corner_of_the_page() -> Tested<()> {
+    // The origin of a TeX page is one inch from the left and the top edge.
+    const INCH: i32 = 4_736_286;
+    let (pages, problems) = run(r"\def\pgfqpoint#1#2{\pgf@x=#1\pgf@y=#2}
+        \pdfpageheight=300pt \chardef\@auxout=3 \immediate\openout3=marks
+        \def\name{here}
+        \shipout\vbox{\kern20pt\hbox{\kern30pt\pgfsys@markposition{\name}}\let\name=\relax}
+        \immediate\closeout3 \let\@auxout=\undefined
+        \pgfsys@getposition{here}\early \input marks
+        \pgfsys@getposition{here}\late \pgfsys@getposition{pgfpageorigin}\origin
+        \shipout\hbox{\ifx\early\relax\late\pgfsys@moveto{\pgf@x}{\pgf@y}%
+          \origin\pgfsys@lineto{\pgf@x}{\pgf@y}\fi
+          \pgfsys@markposition{there}\pgfsys@stroke}")?;
+    assert_eq!(problems, []);
+    // The second page draws at its own origin, so its `y` is the distance up.
+    let place = Point {
+        x: Scaled(INCH + pt(30.0).0),
+        y: Scaled(INCH + pt(20.0).0 - pt(300.0).0),
+    };
+    let zero = Scaled(0);
+    let expected = [
+        Segment::Move(place),
+        Segment::Line(Point { x: zero, y: zero }),
+    ];
+    let path = pages.get(1).map(Page::items);
+    assert_eq!(path, Some(&[drawing(&expected, None, Some(line()))][..]));
+    Ok(())
+}

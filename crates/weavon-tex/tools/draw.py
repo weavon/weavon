@@ -3,7 +3,8 @@
 
     tools/draw.py FILE.tex...
 
-Each file is a LaTeX document with one page. The example `tex` writes the page
+Each file is a LaTeX document with one page. Each program runs two times,
+because a picture can use a position from the first run. The example `tex` writes the page
 as SVG with the driver `packs/latex/pgfsys-weavon.def`. `pdflatex` uses its own
 driver, and `pdftocairo` changes its page to SVG. The same programs make an
 image of each page, and the result is the part of the image that is different.
@@ -53,7 +54,9 @@ def own_pdf(source, kernel):
     result = source.with_suffix(".svg")
     text = "\\def\\pgfsysdriver{pgfsys-weavon.def}\n"
     source.write_text(text + source.read_text())
-    lines = run_own(source.parent, "--texmf", PACKS, "--load", kernel, "--svg", result, source)
+    options = ("--texmf", PACKS, "--load", kernel, "--svg", result, "--written", source.parent)
+    run_own(source.parent, *options, source)
+    lines = run_own(source.parent, *options, source)
     for line in lines[1:]:
         if "complete" not in line:
             print(f"{source.name}: {line}")
@@ -64,12 +67,13 @@ def own_pdf(source, kernel):
 
 
 def latex_pdf(source, _kernel):
-    done = subprocess.run(
-        ["pdflatex", "-interaction=nonstopmode", source.name],
-        cwd=source.parent,
-        capture_output=True,
-        check=False,
-    )
+    for _ in range(2):
+        done = subprocess.run(
+            ["pdflatex", "-interaction=nonstopmode", source.name],
+            cwd=source.parent,
+            capture_output=True,
+            check=False,
+        )
     if done.returncode:
         print(f"{source.name}: pdflatex: {done.stdout[-400:]}")
     svg, target = source.with_suffix(".svg"), source.with_suffix(".pdf")

@@ -263,7 +263,7 @@ impl Engine<'_> {
         style: Style,
     ) -> Run<()> {
         let mut accent = Field::Char(accent);
-        let Some(mut accent) = self.find_char(&mut accent, style)? else {
+        let Some(accent) = self.find_char(&mut accent, style)? else {
             return Ok(());
         };
         let mut skew = Scaled::ZERO;
@@ -279,9 +279,33 @@ impl Engine<'_> {
                 self.charge(read)?;
             }
         }
-        let boxed = self.clean_box(noad.nucleus.clone(), style.cramped())?;
-        let width = boxed.width;
-        let mut height = boxed.height;
+        let mut boxed = self.clean_box(noad.nucleus.clone(), style.cramped())?;
+        let (width, height) = (boxed.width, boxed.height);
+        let has_scripts = !noad.sub.is_empty() || !noad.sup.is_empty();
+        if has_scripts && matches!(noad.nucleus, Field::Char(_)) {
+            let mut inner = Noad::new(Atom::Ord);
+            std::mem::swap(&mut inner.nucleus, &mut noad.nucleus);
+            std::mem::swap(&mut inner.sub, &mut noad.sub);
+            std::mem::swap(&mut inner.sup, &mut noad.sup);
+            let inner = Node::Noad(self.hold(inner)?);
+            let list = self.stacked([inner])?;
+            boxed = self.clean_box(Field::List(list), style)?;
+        }
+        let stack = self.with_accent_above(boxed, accent, (width, height), skew)?;
+        noad.nucleus = Field::Box(self.boxed(stack)?);
+        Ok(())
+    }
+
+    /// Puts the largest form of an accent that is not wider than its nucleus
+    /// above `boxed`. The nucleus has the size `width` and `height`, and
+    /// `boxed` can also have its scripts.
+    fn with_accent_above(
+        &mut self,
+        boxed: BoxNode,
+        mut accent: Found,
+        (width, height): (Scaled, Scaled),
+        skew: Scaled,
+    ) -> Run<BoxNode> {
         while let Tag::Larger(code) = accent.info.tag {
             self.charge(1)?;
             match self.font(accent.font).metrics.char(code) {
@@ -296,20 +320,8 @@ impl Engine<'_> {
             }
         }
         let x_height = self.font(accent.font).text_dimen(FontDimen::XHeight);
-        let mut overlap = height.min(x_height);
-        let mut boxed = boxed;
-        let has_scripts = !noad.sub.is_empty() || !noad.sup.is_empty();
-        if has_scripts && matches!(noad.nucleus, Field::Char(_)) {
-            let mut inner = Noad::new(Atom::Ord);
-            std::mem::swap(&mut inner.nucleus, &mut noad.nucleus);
-            std::mem::swap(&mut inner.sub, &mut noad.sub);
-            std::mem::swap(&mut inner.sup, &mut noad.sup);
-            let inner = Node::Noad(self.hold(inner)?);
-            let list = self.stacked([inner])?;
-            boxed = self.clean_box(Field::List(list), style)?;
-            overlap += boxed.height - height;
-            height = boxed.height;
-        }
+        let overlap = height.min(x_height) + (boxed.height - height);
+        let height = boxed.height;
         let mut top = self.char_box(accent)?;
         top.shift = skew + (width - top.width).half();
         top.width = Scaled::ZERO;
@@ -327,8 +339,7 @@ impl Engine<'_> {
             stack.list = self.freeze(nodes)?;
             stack.height = height;
         }
-        noad.nucleus = Field::Box(self.boxed(stack)?);
-        Ok(())
+        Ok(stack)
     }
 
     /// Makes the box of a large operator (rule 13). The second value is its
@@ -506,21 +517,37 @@ impl Engine<'_> {
         correction: Scaled,
         style: Style,
     ) -> Run<BoxNode> {
-        let (mut up, mut down) = shifts;
-        let space = self.vars.size(DimenParam::ScriptSpace);
+        let above = self.script_box(sup, style.superscript())?;
+        let below = self.script_box(sub, style.subscript())?;
+        self.place_scripts(above, below, shifts, correction, style)
+    }
+
+    fn script_box(&mut self, script: Field, style: Style) -> Run<Option<BoxNode>> {
+        if script.is_empty() {
+            return Ok(None);
+        }
+        let mut boxed = self.clean_box(script, style)?;
+        boxed.width += self.vars.size(DimenParam::ScriptSpace);
+        Ok(Some(boxed))
+    }
+
+    fn place_scripts(
+        &mut self,
+        above: Option<BoxNode>,
+        below: Option<BoxNode>,
+        (mut up, mut down): (Scaled, Scaled),
+        correction: Scaled,
+        style: Style,
+    ) -> Run<BoxNode> {
         let x_height = self.symbol(style, Symbol::XHeight);
         let four_fifths = Scaled(abs(x_height.times(4)).0 / 5);
-        if sup.is_empty() {
-            let mut below = self.clean_box(sub, style.subscript())?;
-            below.width += space;
-            down = down
+        let Some(mut above) = above else {
+            let mut below = below.unwrap_or_else(|| BoxNode::empty(BoxKind::Horizontal));
+            below.shift = down
                 .max(self.symbol(style, Symbol::Sub))
                 .max(below.height - four_fifths);
-            below.shift = down;
             return Ok(below);
-        }
-        let mut above = self.clean_box(sup, style.superscript())?;
-        above.width += space;
+        };
         let least = match style.cramped {
             true => Symbol::SupCramped,
             false if style.is_display() => Symbol::SupDisplay,
@@ -529,12 +556,10 @@ impl Engine<'_> {
         up = up
             .max(self.symbol(style, least))
             .max(above.depth + Scaled(abs(x_height).0 / 4));
-        if sub.is_empty() {
+        let Some(below) = below else {
             above.shift = -up;
             return Ok(above);
-        }
-        let mut below = self.clean_box(sub, style.subscript())?;
-        below.width += space;
+        };
         down = down.max(self.symbol(style, Symbol::SubWithSup));
         let thickness = self.extension(style, Extension::RuleThickness);
         let missing = thickness.times(4) - (up - above.depth - (below.height - down));

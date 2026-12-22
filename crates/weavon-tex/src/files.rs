@@ -220,7 +220,7 @@ impl Engine<'_> {
                 self.write_streams.remove(stream);
                 Ok(())
             }
-            Whatsit::Special(_) | Whatsit::Language(_) => Ok(()),
+            Whatsit::Special(_) | Whatsit::Language(_) | Whatsit::SavePosition => Ok(()),
         }
     }
 

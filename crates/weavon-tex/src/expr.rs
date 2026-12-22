@@ -25,6 +25,19 @@ const ETEX_VERSION: i32 = 2;
 /// kernel reads it to select its engine code.
 const PDFTEX_VERSION: i32 = 140;
 
+/// Returns the part of `glue` that `query` asks for, or the glue with the
+/// other unit.
+fn glue_part(query: Query, glue: Glue) -> Value {
+    match query {
+        Query::GlueStretch => Value::Dimen(glue.stretch.0),
+        Query::GlueShrink => Value::Dimen(glue.shrink.0),
+        Query::GlueStretchOrder => Value::Int(glue.stretch_order as i32),
+        Query::GlueShrinkOrder => Value::Int(glue.shrink_order as i32),
+        Query::GlueToMu => Value::MuGlue(glue),
+        _ => Value::Glue(glue),
+    }
+}
+
 impl Engine<'_> {
     pub(crate) fn scan_query(&mut self, query: Query) -> Run<Value> {
         Ok(match query {
@@ -49,6 +62,8 @@ impl Engine<'_> {
             Query::Version => Value::Int(ETEX_VERSION),
             Query::PdfTexVersion => Value::Int(PDFTEX_VERSION),
             Query::ShellEscape => Value::Int(0),
+            Query::LastXPosition => Value::Int(self.last_position.x.0),
+            Query::LastYPosition => Value::Int(self.last_position.y.0),
             Query::GroupLevel => Value::Int(self.groups.len() as i32),
             Query::GroupType => Value::Int(self.groups.last().map_or(0, |group| group.kind as i32)),
             Query::IfLevel => Value::Int(self.conds.len() as i32),
@@ -61,12 +76,12 @@ impl Engine<'_> {
                 Branch::Then | Branch::Case => 1,
                 Branch::Else => -1,
             })),
-            Query::GlueStretch => Value::Dimen(self.scan_glue(false)?.stretch.0),
-            Query::GlueShrink => Value::Dimen(self.scan_glue(false)?.shrink.0),
-            Query::GlueStretchOrder => Value::Int(self.scan_glue(false)?.stretch_order as i32),
-            Query::GlueShrinkOrder => Value::Int(self.scan_glue(false)?.shrink_order as i32),
-            Query::GlueToMu => Value::MuGlue(self.scan_glue(false)?),
-            Query::MuToGlue => Value::Glue(self.scan_glue(true)?),
+            Query::GlueStretch
+            | Query::GlueShrink
+            | Query::GlueStretchOrder
+            | Query::GlueShrinkOrder
+            | Query::GlueToMu
+            | Query::MuToGlue => glue_part(query, self.scan_glue(query == Query::MuToGlue)?),
             Query::NumExpr => Value::Int(self.scan_expression(Kind::Int)?.width.0),
             Query::DimExpr => Value::Dimen(self.scan_expression(Kind::Dimen)?.width.0),
             Query::GlueExpr => Value::Glue(self.scan_expression(Kind::Glue)?),

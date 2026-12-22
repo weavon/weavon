@@ -328,19 +328,7 @@ impl Engine<'_> {
         }
         match noad.nucleus {
             Field::Char(_) | Field::Text(_) => {
-                let is_text = matches!(noad.nucleus, Field::Text(_));
-                if let Some(found) = self.find_char(&mut noad.nucleus, style)? {
-                    let Found { font, code, info } = found;
-                    let space = self.font(font).text_dimen(FontDimen::Space);
-                    if !is_text || space == Scaled::ZERO {
-                        correction = info.italic;
-                    }
-                    pass.nodes.push(Node::Char(Glyph { font, code }))?;
-                    if noad.sub.is_empty() && correction != Scaled::ZERO {
-                        pass.nodes.push(kern(correction))?;
-                        correction = Scaled::ZERO;
-                    }
-                }
+                correction = self.add_nucleus_character(pass, &mut noad, style)?;
             }
             Field::Empty => {}
             Field::Box(boxed) => pass.nodes.push(Node::Box(boxed))?,
@@ -351,24 +339,51 @@ impl Engine<'_> {
             }
         }
         if !noad.sub.is_empty() || !noad.sup.is_empty() {
-            let (up, down) = match &pass.nodes[start..] {
-                [Node::Char(_), ..] => (Scaled::ZERO, Scaled::ZERO),
-                nodes => {
-                    let (height, depth) = self.height_and_depth(nodes);
-                    let script = Style::new(match style.size {
-                        StyleSize::Display | StyleSize::Text => StyleSize::Script,
-                        _ => StyleSize::ScriptScript,
-                    });
-                    (
-                        height - self.symbol(script, Symbol::SupDrop),
-                        depth + self.symbol(script, Symbol::SubDrop),
-                    )
-                }
-            };
-            let boxed = self.convert_scripts(noad.sup, noad.sub, (up, down), correction, style)?;
+            let shifts = self.script_shifts(&pass.nodes[start..], style);
+            let boxed = self.convert_scripts(noad.sup, noad.sub, shifts, correction, style)?;
             return self.finish_atom(pass, class, start, boxed);
         }
         self.measure_atom(pass, class, start)
+    }
+
+    /// Adds the character of a nucleus. The value is the italic correction that
+    /// the scripts have to add.
+    fn add_nucleus_character(
+        &mut self,
+        pass: &mut Pass,
+        noad: &mut Noad,
+        style: Style,
+    ) -> Run<Scaled> {
+        let is_text = matches!(noad.nucleus, Field::Text(_));
+        let Some(Found { font, code, info }) = self.find_char(&mut noad.nucleus, style)? else {
+            return Ok(Scaled::ZERO);
+        };
+        pass.nodes.push(Node::Char(Glyph { font, code }))?;
+        let space = self.font(font).text_dimen(FontDimen::Space);
+        if is_text && space != Scaled::ZERO {
+            return Ok(Scaled::ZERO);
+        }
+        if noad.sub.is_empty() && info.italic != Scaled::ZERO {
+            pass.nodes.push(kern(info.italic))?;
+            return Ok(Scaled::ZERO);
+        }
+        Ok(info.italic)
+    }
+
+    /// The least shifts up and down of the scripts of a nucleus.
+    fn script_shifts(&self, nucleus: &[Node], style: Style) -> (Scaled, Scaled) {
+        if let [Node::Char(_), ..] = nucleus {
+            return (Scaled::ZERO, Scaled::ZERO);
+        }
+        let (height, depth) = self.height_and_depth(nucleus);
+        let script = Style::new(match style.size {
+            StyleSize::Display | StyleSize::Text => StyleSize::Script,
+            _ => StyleSize::ScriptScript,
+        });
+        (
+            height - self.symbol(script, Symbol::SupDrop),
+            depth + self.symbol(script, Symbol::SubDrop),
+        )
     }
 
     fn finish_atom(

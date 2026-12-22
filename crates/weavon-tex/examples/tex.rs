@@ -2,14 +2,15 @@
 //!
 //! ```text
 //! cargo run -p weavon-tex --example tex -- [--texmf DIR] [--pages OUT] [--quiet]
-//!     [--svg OUT] [--load FORMAT] [--dump FORMAT] FILE...
+//!     [--svg OUT] [--written DIR] [--load FORMAT] [--dump FORMAT] FILE...
 //! ```
 //!
 //! Each file continues with the macros of the file before it, so a format can
 //! come first. `--texmf` finds the files of `\input` by name in a directory
 //! tree, as the file search of a TeX installation does. `--pages` writes the
 //! positions of each page in the form of `tools/dvi.py`. `--svg` writes the
-//! first page as SVG. `--dump` saves the state after the last file, and `--load`
+//! first page as SVG. `--written` puts the files of `\write` in a directory, so
+//! a second run can read them. `--dump` saves the state after the last file, and `--load`
 //! starts with a saved state.
 
 use std::collections::HashMap;
@@ -70,7 +71,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let mut quiet = false;
     let (mut page_file, mut dump_file, mut format_file) = (None, None, None);
-    let mut svg_file = None;
+    let (mut svg_file, mut written_folder) = (None, None);
     let mut files = Vec::new();
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
@@ -78,6 +79,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--texmf" => host.index(Path::new(&arguments.next().unwrap_or_default()))?,
             "--pages" => page_file = arguments.next(),
             "--svg" => svg_file = arguments.next(),
+            "--written" => written_folder = arguments.next(),
             "--dump" => dump_file = arguments.next(),
             "--load" => format_file = arguments.next(),
             "--quiet" => quiet = true,
@@ -158,6 +160,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let format = engine.save_format()?;
         eprintln!("{file}: {:?}, {} bytes", start.elapsed(), format.len());
         std::fs::write(file, format)?;
+    }
+    if let Some(folder) = written_folder {
+        for (name, content) in engine.written() {
+            if let Some(name) = Path::new(name).file_name() {
+                std::fs::write(Path::new(&folder).join(name), content)?;
+            }
+        }
     }
     if let Some(file) = page_file {
         std::fs::write(file, pages)?;

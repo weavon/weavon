@@ -144,11 +144,17 @@ pub(crate) fn rounded(size: f64) -> Scaled {
     Scaled(size.clamp(-BILLION, BILLION).round() as i32)
 }
 
+/// The distance of the origin of TeX from the left edge and from the upper edge
+/// of the page.
+const INCH: Scaled = Scaled(4_736_286);
+
 #[derive(Debug)]
 struct Shipper {
     canvas: Canvas,
     at: Point,
     in_leaders: bool,
+    /// The height of the page for `\pdfsavepos`.
+    height: Scaled,
 }
 
 /// The place of the copies of a box in leaders.
@@ -215,6 +221,10 @@ impl Engine<'_> {
                 y: boxed.height + v_offset,
             },
             in_leaders: false,
+            height: match self.vars.size(DimenParam::PdfPageHeight) {
+                Scaled::ZERO => boxed.height + boxed.depth + (v_offset + INCH).times(2),
+                height => height,
+            },
         };
         self.ship_box(&mut ship, boxed)?;
         self.finish_canvas(&mut ship.canvas)?;
@@ -432,6 +442,13 @@ impl Engine<'_> {
                     at: ship.at,
                     text: text.into(),
                 })
+            }
+            Whatsit::SavePosition => {
+                self.last_position = Point {
+                    x: ship.at.x + INCH,
+                    y: ship.height - (ship.at.y + INCH),
+                };
+                Ok(())
             }
             _ if ship.in_leaders => Ok(()),
             whatsit => self.run_whatsit(whatsit),

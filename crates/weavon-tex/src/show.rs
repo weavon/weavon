@@ -336,6 +336,7 @@ impl Engine<'_> {
             Node::Adjust(_) => self.write_command(out, "vadjust"),
             Node::Whatsit(whatsit) => match &**whatsit {
                 Whatsit::Special(_) => self.write_command(out, "special"),
+                Whatsit::SavePosition => self.write_command(out, "pdfsavepos"),
                 Whatsit::Write(stream, _) => self.write_stream(out, "write", *stream),
                 Whatsit::OpenOut(stream, name) => {
                     self.write_stream(out, "openout", *stream)?;

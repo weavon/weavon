@@ -23,7 +23,7 @@ use crate::page::PageBuilder;
 use crate::primitives::{
     Action, Command, Expand, IntParam, PageInt, Primitive, Shape, Test, ToksParam,
 };
-use crate::ship::Page;
+use crate::ship::{Page, Point};
 use crate::store::{Meters, Store, Value, Var, Vars};
 use crate::token::{Cat, Macro, Name, Names, Op, Shared, Spelling, Token, TokenList};
 
@@ -187,6 +187,9 @@ pub struct Engine<'h> {
     pub(crate) shipped: VecDeque<Page>,
     pub(crate) text_color: TextColor,
     pub(crate) last_match: LastMatch,
+    /// The place of the last `\pdfsavepos`, from the lower left corner of the
+    /// page.
+    pub(crate) last_position: Point,
     /// The value of `\badness`.
     pub(crate) last_badness: i32,
     /// The first input line of the paragraph or the alignment that the engine
@@ -240,6 +243,7 @@ impl<'h> Engine<'h> {
             page: PageBuilder::new(&meter),
             text_color: TextColor::new(&meter),
             last_match: LastMatch::none(&meter),
+            last_position: Point::default(),
             meter,
             saved_values,
             meanings: Store::new(1, |_, _| Meaning::Cmd(Cmd::Undefined), &meters),
@@ -687,9 +691,13 @@ impl<'h> Engine<'h> {
             Scanning::Matching(name, _) => {
                 self.report_token(Problem::EndInScan, Some(name))?;
                 self.scanning = Scanning::Matching(name, Paragraph::Inserted);
-                self.back(Token::PAR)
+                self.back(self.par_token())
             }
         }
+    }
+
+    pub(crate) fn par_token(&self) -> Token {
+        Token::name(self.names.par)
     }
 
     fn next_line(&mut self) -> Run<bool> {

@@ -5,7 +5,7 @@ use crate::error::{Halt, Problem};
 use crate::expand::Place;
 use crate::list::{GroupData, GroupKind, Mode, Part};
 use crate::node::{Atom, Noad};
-use crate::primitives::{Action, CodeTable, Expand, Primitive};
+use crate::primitives::{Action, CodeTable, Expand, IntParam, Primitive};
 use crate::ship::Page;
 use crate::store::Scalars;
 use crate::token::{Cat, Name, Spelling, Token};
@@ -158,20 +158,20 @@ impl Engine<'_> {
                 self.report_token(Problem::ExtraGroupEnd, Some(token))
             }
             GroupKind::HBox | GroupKind::AdjustedHBox => self.finish_box_group(kind),
-            GroupKind::VBox | GroupKind::VTop => {
-                self.end_paragraph()?;
-                self.finish_box_group(kind)
+            GroupKind::VBox
+            | GroupKind::VTop
+            | GroupKind::VCenter
+            | GroupKind::Insert
+            | GroupKind::NoAlign
+            | GroupKind::Output
+                if !self.ends_last_paragraph(kind, token)? =>
+            {
+                Ok(())
             }
-            GroupKind::Insert => {
-                self.end_paragraph()?;
-                self.finish_insert_group()
-            }
-            GroupKind::VCenter => {
-                self.end_paragraph()?;
-                self.finish_vcenter_group()
-            }
+            GroupKind::VBox | GroupKind::VTop => self.finish_box_group(kind),
+            GroupKind::Insert => self.finish_insert_group(),
+            GroupKind::VCenter => self.finish_vcenter_group(),
             GroupKind::NoAlign => {
-                self.end_paragraph()?;
                 self.leave_group()?;
                 self.start_row_or_end()
             }
@@ -185,6 +185,24 @@ impl Engine<'_> {
             GroupKind::Math => self.finish_math_group(),
             GroupKind::MathChoice => self.finish_choice_group(),
         }
+    }
+
+    /// Ends the paragraph that is open at the end of a group. With
+    /// `\partokencontext`, the token of `\partokenname` has to end the paragraph.
+    /// This function then puts that token before `token` and returns `false`.
+    pub(crate) fn ends_last_paragraph(&mut self, kind: GroupKind, token: Token) -> Run<bool> {
+        let least = match kind {
+            GroupKind::VBox | GroupKind::VTop | GroupKind::VCenter => 1,
+            _ => 2,
+        };
+        let context = self.vars.int(IntParam::ParTokenContext);
+        if self.list.mode == Mode::Horizontal && context >= least {
+            self.back(token)?;
+            self.push_pending(self.par_token())?;
+            return Ok(false);
+        }
+        self.end_paragraph()?;
+        Ok(true)
     }
 
     /// Ends the innermost group when it does not agree with `token`, as the
@@ -244,6 +262,11 @@ impl Engine<'_> {
                 self.read_streams.remove(&stream);
             }
             Action::Immediate => self.run_immediate()?,
+            Action::ParTokenName => {
+                if let Some(name) = self.fetch()?.and_then(Token::as_name) {
+                    self.names.par = name;
+                }
+            }
             Action::Par => match self.list.mode {
                 Mode::Math | Mode::DisplayMath => self.insert_math_shift(token)?,
                 Mode::Vertical | Mode::InternalVertical => {
@@ -261,7 +284,7 @@ impl Engine<'_> {
                 Mode::Vertical => self.run_end(Some(token))?,
                 Mode::Horizontal => {
                     self.back(token)?;
-                    self.push_pending(Token::PAR)?;
+                    self.push_pending(self.par_token())?;
                 }
                 Mode::Math | Mode::DisplayMath => self.insert_math_shift(token)?,
                 Mode::RestrictedHorizontal => self.close_other_group(token)?,

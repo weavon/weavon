@@ -524,14 +524,14 @@ impl Engine<'_> {
     }
 
     pub(crate) fn scan_quantity(&mut self, token: Option<Token>) -> Run<Option<Value>> {
-        match token {
-            Some(token) => self.nested(|engine| engine.scan_quantity_of(token)),
-            None => Ok(None),
-        }
+        let Some(token) = token else { return Ok(None) };
+        self.nested(|engine| match engine.cmd(token) {
+            Cmd::Primitive(Primitive::Query(query)) => engine.scan_query(query).map(Some),
+            cmd => engine.scan_quantity_of(token, cmd),
+        })
     }
 
-    fn scan_quantity_of(&mut self, token: Token) -> Run<Option<Value>> {
-        let cmd = self.cmd(token);
+    fn scan_quantity_of(&mut self, token: Token, cmd: Cmd) -> Run<Option<Value>> {
         if let Some(var) = self.scan_variable(cmd)? {
             return Ok(Some(self.vars.get(var)));
         }
@@ -543,7 +543,6 @@ impl Engine<'_> {
             _ => return Ok(None),
         };
         Ok(Some(match primitive {
-            Primitive::Query(query) => return self.scan_query(query).map(Some),
             primitive if self.is_misplaced(primitive) => {
                 self.report_token(Problem::NotAllowed, Some(token))?;
                 Value::Int(0)

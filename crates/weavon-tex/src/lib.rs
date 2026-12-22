@@ -24,9 +24,10 @@
 //! - The packages in `packs/latex/shims` replace LaTeX packages that have only
 //!   a licence of the GPL. Their CJK text is an [`Item::Character`].
 //! - The commands of pdfTeX that work without a PDF file are available, for
-//!   example `\pdfprotrudechars`, `\letterspacefont` and `\pdfmatch`. The
-//!   commands `\pdffontexpand` and `\pdfadjustspacing` and the codes of the
-//!   space between words are correct input, but no line changes.
+//!   example `\pdfprotrudechars`, `\letterspacefont`, `\pdfmatch` and
+//!   `\pdfsavepos`. The commands `\pdffontexpand` and `\pdfadjustspacing` and
+//!   the codes of the space between words are correct input, but no line
+//!   changes.
 //! - [`Encoding::Utf8`] makes each character one token. The LaTeX kernel reads
 //!   UTF-8 text as bytes and thus needs [`Encoding::Bytes`].
 //!

@@ -7,7 +7,7 @@ use crate::error::Problem;
 use crate::files::BYTES_PER_STEP;
 use crate::format::{FormatError, Formatted, Reader, Stored, Writer, require};
 use crate::node::Glyph;
-use crate::primitives::{Assign, IntParam, MathFont, Primitive};
+use crate::primitives::{Assign, Expand, IntParam, MathFont, Primitive};
 use crate::scaled::{Glue, Scaled, write_scaled};
 use crate::store::Scalars;
 use crate::tfm::{CharInfo, FontSize, MAX_FONT_SIZE, Metrics};
@@ -197,6 +197,16 @@ impl Engine<'_> {
             out.write_str(&size)?;
         }
         Ok(())
+    }
+
+    pub(crate) fn push_font_text(&mut self, code: Expand, font: u32) -> Run<()> {
+        let mut text = String::new();
+        if code == Expand::FontSize {
+            write_scaled(&mut text, self.fonts[font as usize].metrics.size.0, "pt");
+        } else {
+            let _ = self.write_font_name(&mut text, font);
+        }
+        self.push_string(&text)
     }
 
     pub(crate) fn scan_font(&mut self) -> Run<u32> {

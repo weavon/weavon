@@ -353,6 +353,8 @@ pub(crate) enum Whatsit {
     OpenOut(i32, Shared<u8>),
     CloseOut(i32),
     Language(Language),
+    /// `\pdfsavepos`.
+    SavePosition,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

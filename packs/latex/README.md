@@ -21,7 +21,8 @@ The driver writes each operation in a `\special`, and `weavon-tex` changes the o
 | Opacity of lines and fills | Complete |
 | Patterns | Complete. The place of the first tile is one inch from the left edge and one inch from the top edge of the page. |
 | Horizontal, vertical and radial shadings | Complete. All colors change to `rgb`. |
-| Functional shadings, blend modes, transparency groups and marked positions | Not supported. PGF gives a warning. |
+| Marked positions, for example for the option `remember picture` | Complete. A document needs two runs, and the second run reads the `.aux` file of the first run. |
+| Functional shadings, blend modes and transparency groups | Not supported. PGF gives a warning. |
 | Fadings and animations | Not supported. They have no effect. |
 
 `crates/weavon-tex/tools/draw.py` compares the documents in `crates/weavon-tex/tests/drawings/` with the output of `pdflatex`.

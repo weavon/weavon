@@ -56,48 +56,20 @@ impl Engine<'_> {
     fn run_expandable(&mut self, token: Token, code: Expand) -> Run<()> {
         match code {
             Expand::ExpandAfter => self.expand_after(),
-            Expand::NoExpand => {
-                let outer = std::mem::replace(&mut self.scanning, Scanning::Normal);
-                let next = self.fetch()?;
-                self.scanning = outer;
-                match next.map(Token::plain) {
-                    Some(next) if self.is_expandable(next) => self.push_pending(next.frozen()),
-                    Some(next) => self.back(next),
-                    None => Ok(()),
-                }
-            }
+            Expand::NoExpand => match self.fetch_any()?.map(Token::plain) {
+                Some(next) if self.is_expandable(next) => self.push_pending(next.frozen()),
+                Some(next) => self.back(next),
+                None => Ok(()),
+            },
             Expand::CsName => {
                 let base = self.scratch.len();
                 self.scan_csname()?;
-                let text = self.take_text(base);
-                let name = self.names.intern(&text)?;
-                if matches!(self.cmd(Token::name(name)), Cmd::Undefined) {
-                    self.define(
-                        name,
-                        Cmd::Primitive(Primitive::Action(Action::Relax)),
-                        false,
-                    )?;
-                }
-                self.back(Token::name(name))
+                self.push_csname(base)
             }
-            Expand::String | Expand::Meaning => {
-                let outer = std::mem::replace(&mut self.scanning, Scanning::Normal);
-                let next = self.fetch()?;
-                self.scanning = outer;
-                let Some(next) = next else { return Ok(()) };
-                if code == Expand::Meaning {
-                    let mut text = self.empty_text();
-                    self.write_meaning(&mut text, next)?;
-                    return self.push_string(&text.into_string());
-                }
-                let mut text = String::new();
-                if let Some(name) = next.as_name() {
-                    let _ = self.write_name(&mut text, name);
-                } else if let Some((ch, _)) = next.as_char() {
-                    text.push(ch);
-                }
-                self.push_string(&text)
-            }
+            Expand::String | Expand::Meaning => match self.fetch_any()? {
+                Some(next) => self.push_spelling(code, next),
+                None => Ok(()),
+            },
             Expand::The | Expand::Unexpanded | Expand::Detokenize => {
                 self.copy_text(code, Place::Input)
             }
@@ -107,23 +79,15 @@ impl Engine<'_> {
             }
             Expand::RomanNumeral => {
                 let number = self.scan_int()?;
-                let base = self.scratch.len();
-                for digit in roman(number) {
-                    self.charge(1)?;
-                    self.push_scratch(Token::other(digit))?;
-                }
-                let list = self.take_scratch(base)?;
-                self.push_list(list)
+                self.push_roman(number)
             }
             Expand::JobName => {
                 let name = self.config.job_name.clone();
                 self.push_string(&name)
             }
-            Expand::FontName => {
+            Expand::FontName | Expand::FontSize => {
                 let font = self.scan_font()?;
-                let mut text = String::new();
-                let _ = self.write_font_name(&mut text, font);
-                self.push_string(&text)
+                self.push_font_text(code, font)
             }
             Expand::Input => self.run_input(),
             Expand::EndInput => {
@@ -174,15 +138,11 @@ impl Engine<'_> {
             }
             Expand::EscapeString | Expand::EscapeName | Expand::EscapeHex | Expand::UnescapeHex => {
                 let text = self.scan_string()?;
-                let bytes = self.config.encoding.to_file_bytes(text);
-                self.charge(bytes.len())?;
-                self.push_string(&escaped(code, &bytes))
+                self.push_escaped(code, text)
             }
             Expand::FileSize => {
                 let name = self.scan_string()?;
-                let name = self.config.encoding.to_host_text(name);
-                let size = self.open_file(&name)?.map(|source| source.size());
-                self.push_string(&size.map(|size| size.to_string()).unwrap_or_default())
+                self.push_file_size(name)
             }
             Expand::CreationDate => {
                 let date = self.creation_date();
@@ -205,6 +165,52 @@ impl Engine<'_> {
             | Expand::SplitFirstMark
             | Expand::SplitBotMark => self.push_list(self.mark_text(code, 0)),
         }
+    }
+
+    /// Reads a token that can be an outer macro or the end of a file.
+    fn fetch_any(&mut self) -> Run<Option<Token>> {
+        let outer = std::mem::replace(&mut self.scanning, Scanning::Normal);
+        let next = self.fetch()?;
+        self.scanning = outer;
+        Ok(next)
+    }
+
+    fn push_spelling(&mut self, code: Expand, token: Token) -> Run<()> {
+        if code == Expand::Meaning {
+            let mut text = self.empty_text();
+            self.write_meaning(&mut text, token)?;
+            return self.push_string(&text.into_string());
+        }
+        let mut text = String::new();
+        if let Some(name) = token.as_name() {
+            let _ = self.write_name(&mut text, name);
+        } else if let Some((ch, _)) = token.as_char() {
+            text.push(ch);
+        }
+        self.push_string(&text)
+    }
+
+    fn push_roman(&mut self, number: i32) -> Run<()> {
+        let base = self.scratch.len();
+        for digit in roman(number) {
+            self.charge(1)?;
+            self.push_scratch(Token::other(digit))?;
+        }
+        let list = self.take_scratch(base)?;
+        self.push_list(list)
+    }
+
+    fn push_escaped(&mut self, code: Expand, text: String) -> Run<()> {
+        let bytes = self.config.encoding.to_file_bytes(text);
+        self.charge(bytes.len())?;
+        self.push_string(&escaped(code, &bytes))
+    }
+
+    /// Gives no text for a file that does not exist.
+    fn push_file_size(&mut self, name: String) -> Run<()> {
+        let name = self.config.encoding.to_host_text(name);
+        let size = self.open_file(&name)?.map(|source| source.size());
+        self.push_string(&size.map(|size| size.to_string()).unwrap_or_default())
     }
 
     fn expand_after(&mut self) -> Run<()> {
@@ -251,6 +257,18 @@ impl Engine<'_> {
         }
         self.in_csname -= 1;
         Ok(())
+    }
+
+    /// Puts the control sequence with the name after `base` before the input. A
+    /// name that has no meaning gets the meaning of `\relax`.
+    fn push_csname(&mut self, base: usize) -> Run<()> {
+        let text = self.take_text(base);
+        let name = self.names.intern(&text)?;
+        if matches!(self.cmd(Token::name(name)), Cmd::Undefined) {
+            let relax = Cmd::Primitive(Primitive::Action(Action::Relax));
+            self.define(name, relax, false)?;
+        }
+        self.back(Token::name(name))
     }
 
     pub(crate) fn take_text(&mut self, base: usize) -> String {

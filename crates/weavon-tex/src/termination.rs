@@ -52,6 +52,18 @@ fn run(program: &str, limits: Limits) -> (u64, Option<Limit>) {
     (steps, limit)
 }
 
+/// Runs a test on a stack that is smaller than the stack of a thread, because
+/// a different target can have larger frames.
+fn on_a_small_stack(test: fn()) {
+    let thread = std::thread::Builder::new()
+        .stack_size(7 << 18)
+        .spawn(test)
+        .expect("the system starts a thread");
+    if let Err(failure) = thread.join() {
+        std::panic::resume_unwind(failure);
+    }
+}
+
 fn with_steps(steps: u64) -> Limits {
     Limits {
         steps,
@@ -131,30 +143,32 @@ fn each_short_program_ends_at_its_last_step() {
 
 #[test]
 fn an_endless_loop_of_each_primitive_ends() {
-    const STARTS: [&str; 7] = [
-        "",
-        r"\count0=",
-        r"\skip0=",
-        r"\toks0=",
-        r"\the",
-        r"\font\x=",
-        r"\edef\x{",
-    ];
-    const OPERANDS: [&str; 4] = ["", "0", "{", "=1pt "];
-    let mut runs = 0;
-    Primitive::try_each(|name, _| {
-        for (start, operand) in STARTS
-            .iter()
-            .flat_map(|start| OPERANDS.iter().map(move |operand| (start, operand)))
-        {
-            let program = format!(r"\def\q{{\{name}{operand}\q}}{start}\q");
-            run(&program, with_steps(5_000));
-            runs += 1;
-        }
-        Ok::<(), Halt>(())
-    })
-    .expect("each run ends");
-    assert!(runs > 10_000, "{runs}");
+    on_a_small_stack(|| {
+        const STARTS: [&str; 7] = [
+            "",
+            r"\count0=",
+            r"\skip0=",
+            r"\toks0=",
+            r"\the",
+            r"\font\x=",
+            r"\edef\x{",
+        ];
+        const OPERANDS: [&str; 4] = ["", "0", "{", "=1pt "];
+        let mut runs = 0;
+        Primitive::try_each(|name, _| {
+            for (start, operand) in STARTS
+                .iter()
+                .flat_map(|start| OPERANDS.iter().map(move |operand| (start, operand)))
+            {
+                let program = format!(r"\def\q{{\{name}{operand}\q}}{start}\q");
+                run(&program, with_steps(5_000));
+                runs += 1;
+            }
+            Ok::<(), Halt>(())
+        })
+        .expect("each run ends");
+        assert!(runs > 10_000, "{runs}");
+    });
 }
 
 #[test]
@@ -226,24 +240,26 @@ fn each_endless_program_stops_at_its_limit() {
 
 #[test]
 fn the_default_nesting_is_safe_on_the_stack_of_a_thread() {
-    for program in [
-        r"\def\a{\csname\a}\a",
-        r"\def\a{\count\a}\a",
-        r"\def\a{(\a}\count0=\numexpr\a",
-        r"\def\a{1pt plus\glueexpr\a}\skip0=\a",
-        r"\def\a{\ifnum\a}\a",
-        r"\def\a{\expanded{\a}}\edef\b{\a}",
-        r"\def\a{\pdfstrcmp{\a}}\a",
-        r"\def\a{\pdfmatch{\a}}\a",
-        r"\def\a{\pdfmatch{a}{\a}}\a",
-        r"\def\a{\pdflastmatch\a}\a",
-        r"\def\a{\pdfmdfivesum{\a}}\a",
-        r"\def\a{\leftmarginkern\a}\a",
-        r"\def\a{\fontdimen\a}\dimen0=\a",
-    ] {
-        let (_, limit) = run(program, Limits::default());
-        assert_eq!(limit, Some(Limit::Nesting), "{program}");
-    }
+    on_a_small_stack(|| {
+        for program in [
+            r"\def\a{\csname\a}\a",
+            r"\def\a{\count\a}\a",
+            r"\def\a{(\a}\count0=\numexpr\a",
+            r"\def\a{1pt plus\glueexpr\a}\skip0=\a",
+            r"\def\a{\ifnum\a}\a",
+            r"\def\a{\expanded{\a}}\edef\b{\a}",
+            r"\def\a{\pdfstrcmp{\a}}\a",
+            r"\def\a{\pdfmatch{\a}}\a",
+            r"\def\a{\pdfmatch{a}{\a}}\a",
+            r"\def\a{\pdflastmatch\a}\a",
+            r"\def\a{\pdfmdfivesum{\a}}\a",
+            r"\def\a{\leftmarginkern\a}\a",
+            r"\def\a{\fontdimen\a}\dimen0=\a",
+        ] {
+            let (_, limit) = run(program, Limits::default());
+            assert_eq!(limit, Some(Limit::Nesting), "{program}");
+        }
+    });
 }
 
 /// Builds a box or a formula of `levels` lists in each other, shows it and
@@ -257,55 +273,57 @@ fn nested_boxes(body: &str, levels: usize) -> String {
 
 #[test]
 fn the_default_nesting_of_boxes_is_safe_on_the_stack_of_a_thread() {
-    let most = Limits::default().box_nesting;
-    for (body, lists) in [
-        (r"\hbox{\box0}", 1),
-        (r"\vbox{\box0}", 1),
-        (r"\vbox{\moveright1pt\box0}", 1),
-        (r"\hbox{\cleaders\box0\hskip3pt}", 1),
-        (r"\vbox{\insert3{\box0}}", 2),
-        (r"\hbox{\vadjust{\box0}}", 2),
-        (r"\hbox{$\box0$}", 2),
-        (r"\hbox{$\left(\box0\right)^{\box0}$}", 4),
-        (r"\vbox{\halign{#\cr\box0\cr}}", 4),
-    ] {
-        let levels = most / lists - 1;
-        let program = nested_boxes(body, levels);
-        assert_eq!(run(&program, Limits::default()).1, None, "{body}");
-        let (_, limit) = run(&nested_boxes(body, 5 * most), Limits::default());
-        assert_eq!(limit, Some(Limit::BoxNesting), "{body}");
-    }
-    let formula = |body: &str, levels: usize| {
-        format!(
-            r"\input fonts.inc \def\b{{\ifnum\count1<{levels} \global\advance\count1 1 \a\fi x}}\def\a{{{body}}}
-              \setbox0\hbox{{$\b$}}\global\count1=0 \setbox0\hbox{{$\displaystyle\b$}}\global\count1=0 $$\b\eqno\global\count1=0 \b$$"
-        )
-    };
-    for body in [
-        r"{\b}",
-        r"x^{\b}",
-        r"x_{\b}",
-        r"\left(\b\right)",
-        r"\sqrt{\b}",
-        r"\hat{\b}",
-        r"\overline{\b}",
-        r"\mathop{\b}\limits",
-        r"{\b\over\b}",
-        r"\mathchoice{\b}{\b}{\b}{\b}",
-        r"\vcenter{\hbox{$\b$}}",
-        r"\hbox{$\b$}",
-        r"\vcenter{\halign{##\cr$\b$\cr}}",
-        r"\discretionary{\hbox{$\b$}}{}{}",
-    ] {
-        let too_deep = Some(Limit::BoxNesting);
-        let limit = |levels| run(&formula(body, levels), Limits::default()).1;
-        assert_eq!(limit(5 * most), too_deep, "{body}");
-        for lists in 1..8 {
-            let found = limit(most / lists - 1);
-            assert!(found.is_none() || found == too_deep, "{body}: {found:?}");
+    on_a_small_stack(|| {
+        let most = Limits::default().box_nesting;
+        for (body, lists) in [
+            (r"\hbox{\box0}", 1),
+            (r"\vbox{\box0}", 1),
+            (r"\vbox{\moveright1pt\box0}", 1),
+            (r"\hbox{\cleaders\box0\hskip3pt}", 1),
+            (r"\vbox{\insert3{\box0}}", 2),
+            (r"\hbox{\vadjust{\box0}}", 2),
+            (r"\hbox{$\box0$}", 2),
+            (r"\hbox{$\left(\box0\right)^{\box0}$}", 4),
+            (r"\vbox{\halign{#\cr\box0\cr}}", 4),
+        ] {
+            let levels = most / lists - 1;
+            let program = nested_boxes(body, levels);
+            assert_eq!(run(&program, Limits::default()).1, None, "{body}");
+            let (_, limit) = run(&nested_boxes(body, 5 * most), Limits::default());
+            assert_eq!(limit, Some(Limit::BoxNesting), "{body}");
         }
-        assert_eq!(limit(most / 8 - 1), None, "{body}");
-    }
+        let formula = |body: &str, levels: usize| {
+            format!(
+                r"\input fonts.inc \def\b{{\ifnum\count1<{levels} \global\advance\count1 1 \a\fi x}}\def\a{{{body}}}
+              \setbox0\hbox{{$\b$}}\global\count1=0 \setbox0\hbox{{$\displaystyle\b$}}\global\count1=0 $$\b\eqno\global\count1=0 \b$$"
+            )
+        };
+        for body in [
+            r"{\b}",
+            r"x^{\b}",
+            r"x_{\b}",
+            r"\left(\b\right)",
+            r"\sqrt{\b}",
+            r"\hat{\b}",
+            r"\overline{\b}",
+            r"\mathop{\b}\limits",
+            r"{\b\over\b}",
+            r"\mathchoice{\b}{\b}{\b}{\b}",
+            r"\vcenter{\hbox{$\b$}}",
+            r"\hbox{$\b$}",
+            r"\vcenter{\halign{##\cr$\b$\cr}}",
+            r"\discretionary{\hbox{$\b$}}{}{}",
+        ] {
+            let too_deep = Some(Limit::BoxNesting);
+            let limit = |levels| run(&formula(body, levels), Limits::default()).1;
+            assert_eq!(limit(5 * most), too_deep, "{body}");
+            for lists in 1..8 {
+                let found = limit(most / lists - 1);
+                assert!(found.is_none() || found == too_deep, "{body}: {found:?}");
+            }
+            assert_eq!(limit(most / 8 - 1), None, "{body}");
+        }
+    });
 }
 
 #[test]

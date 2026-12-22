@@ -94,7 +94,7 @@ pub(crate) struct Name(u32);
 impl Name {
     pub(crate) const FROZEN_RELAX: Name = Name(0);
     pub(crate) const INACCESSIBLE: Name = Name(1);
-    pub(crate) const PAR: Name = Name(2);
+    const PAR: Name = Name(2);
     pub(crate) const FROZEN_FI: Name = Name(3);
     pub(crate) const END_WRITE: Name = Name(4);
     pub(crate) const END_TEMPLATE: Name = Name(5);
@@ -122,7 +122,6 @@ pub(crate) struct Token(u32);
 impl Token {
     pub(crate) const SPACE: Token = Token::char(' ', Cat::Space);
     pub(crate) const RELAX: Token = Token::name(Name::FROZEN_RELAX);
-    pub(crate) const PAR: Token = Token::name(Name::PAR);
     pub(crate) const FI: Token = Token::name(Name::FROZEN_FI);
     pub(crate) const RIGHT_BRACE: Token = Token::char('}', Cat::EndGroup);
 
@@ -208,6 +207,8 @@ pub(crate) struct Names {
     spellings: Vec<Spelling>,
     controls: HashMap<Rc<str>, Name>,
     actives: HashMap<char, Name>,
+    /// The control sequence at the end of a paragraph, from `\partokenname`.
+    pub(crate) par: Name,
     limit: usize,
     meter: Meter,
 }
@@ -221,6 +222,7 @@ impl Names {
             ],
             controls: HashMap::new(),
             actives: HashMap::new(),
+            par: Name::PAR,
             limit,
             meter,
         };
@@ -283,6 +285,7 @@ impl Names {
 
     pub(crate) fn save(&self, out: &mut Writer) -> Formatted<()> {
         out.count(self.spellings.len())?;
+        out.count(self.par.index())?;
         self.spellings.iter().try_for_each(|name| name.save(out))
     }
 
@@ -290,6 +293,9 @@ impl Names {
     /// number of names.
     pub(crate) fn load(&mut self, input: &mut Reader<'_>) -> Formatted<usize> {
         let count = input.count()?;
+        let par = input.count()?;
+        require(par < count)?;
+        self.par = Name(par as u32);
         for number in 0..count {
             let spelling = Spelling::load(input)?;
             if let Some(known) = self.spellings.get(number) {

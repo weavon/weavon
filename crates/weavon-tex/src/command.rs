@@ -129,7 +129,7 @@ impl Engine<'_> {
             NoIndent => Ok(()),
             Insert | VAdjust => self.begin_insert(command),
             Mark | Marks => self.append_mark(command),
-            Special | Write | OpenOut | CloseOut => {
+            Special | Write | OpenOut | CloseOut | SavePosition => {
                 let whatsit = self.scan_whatsit(command)?;
                 self.append_whatsit(whatsit)
             }
@@ -172,7 +172,7 @@ impl Engine<'_> {
             Needs::Vertical => match self.list.mode {
                 Mode::Horizontal => {
                     self.back(token)?;
-                    self.push_pending(Token::PAR)?;
+                    self.push_pending(self.par_token())?;
                 }
                 Mode::RestrictedHorizontal if command != Command::HRule => {
                     self.close_other_group(token)?;
@@ -215,7 +215,8 @@ impl Engine<'_> {
                 let name = self.scan_file_name()?;
                 Whatsit::OpenOut(stream, Shared::new(name.as_bytes(), &self.meter)?)
             }
-            _ => Whatsit::CloseOut(self.scan_int()?),
+            Command::CloseOut => Whatsit::CloseOut(self.scan_int()?),
+            _ => Whatsit::SavePosition,
         })
     }
 

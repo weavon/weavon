@@ -350,7 +350,8 @@ impl Engine<'_> {
     }
 
     fn ends_call(&self, token: Token) -> bool {
-        token == Token::PAR && !matches!(self.scanning, Scanning::Matching(_, Paragraph::Allowed))
+        token == self.par_token()
+            && !matches!(self.scanning, Scanning::Matching(_, Paragraph::Allowed))
     }
 
     /// A left brace at the end of the parameters comes again at the end of the
@@ -366,7 +367,7 @@ impl Engine<'_> {
         self.align_state = self.align_state.wrapping_sub(open_braces);
         if self.scanning != Scanning::Matching(name, Paragraph::Inserted) {
             self.report_token(Problem::ParagraphInArgument, Some(name))?;
-            self.back(Token::PAR)?;
+            self.back(self.par_token())?;
         }
         Ok(false)
     }
@@ -379,7 +380,7 @@ impl Engine<'_> {
         self.scanning = Scanning::Matching(name, Paragraph::Problem);
         self.back(brace)?;
         self.align_state = self.align_state.wrapping_add(1);
-        self.back(Token::PAR)
+        self.back(self.par_token())
     }
 
     pub(crate) fn same_meaning(&mut self, left: Token, right: Token) -> Run<bool> {

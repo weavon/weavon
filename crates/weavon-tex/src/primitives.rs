@@ -34,6 +34,7 @@ family! {
         RomanNumeral "romannumeral"
         JobName "jobname"
         FontName "fontname"
+        FontSize "pdffontsize"
         Input "input"
         EndInput "endinput"
         Unless "unless"
@@ -172,6 +173,7 @@ family! {
         PrependKern "pdfprependkern"
         AppendKern "pdfappendkern"
         TracingFonts "pdftracingfonts"
+        ParTokenContext "partokencontext"
     }
 }
 
@@ -199,6 +201,8 @@ family! {
         VOffset "voffset"
         EmergencyStretch "emergencystretch"
         PdfPxDimen "pdfpxdimen"
+        PdfPageWidth "pdfpagewidth"
+        PdfPageHeight "pdfpageheight"
     }
 }
 
@@ -401,6 +405,8 @@ family! {
         Version "eTeXversion"
         PdfTexVersion "pdftexversion"
         ShellEscape "pdfshellescape"
+        LastXPosition "pdflastxpos"
+        LastYPosition "pdflastypos"
         GroupLevel "currentgrouplevel"
         GroupType "currentgrouptype"
         IfLevel "currentiflevel"
@@ -442,6 +448,7 @@ family! {
         OpenIn "openin"
         CloseIn "closein"
         Immediate "immediate"
+        ParTokenName "partokenname"
         Par "par"
         End "end"
         Dump "dump"
@@ -526,6 +533,7 @@ family! {
         Mark "mark"
         Marks "marks"
         Special "special"
+        SavePosition "pdfsavepos"
         Write "write"
         OpenOut "openout"
         CloseOut "closeout"

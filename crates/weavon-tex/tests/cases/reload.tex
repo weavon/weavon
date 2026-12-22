@@ -1,4 +1,4 @@
-\message{first}\S{\copy1}\S{\copy2}\S{\copy3}\S{\ifvoid4 \hbox{void}\fi\copy30001}
+\message{first}\setbox0\vbox{\parshape0 \everypar{}a}\say{\the\partokencontext}\partokencontext=0 \partokenname\par \S{\copy1}\S{\copy2}\S{\copy3}\S{\ifvoid4 \hbox{void}\fi\copy30001}
 \mean\pair\expandafter\say\expandafter{\meaning\far}\mean\safe\mean\frozen\mean\hash\mean\signs\mean~\mean\open\mean\sup\mean\blank\mean\none
 \expandafter\mean\csname odd name\endcsname
 \ifx\same\pair\say{same}\fi \say{\pair12\frozen~3~\signs xy!\hash4{}}

@@ -344,7 +344,9 @@ impl Engine<'_> {
         if self.innermost() != Some(GroupKind::Align) {
             return self.close_other_group(token);
         }
-        self.end_paragraph()?;
+        if !self.ends_last_paragraph(GroupKind::Align, token)? {
+            return Ok(());
+        }
         if self.align_state < NO_CELL / 2 {
             self.report(Problem::InterwovenAlignment, "")?;
         }

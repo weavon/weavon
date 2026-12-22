@@ -110,7 +110,7 @@ choices! {
     MathEdge { 0 On 1 Off }
     Whatsit {
         0 Special(text) 1 Write(stream, text) 2 OpenOut(stream, name) 3 CloseOut(stream)
-        4 Language(language)
+        4 Language(language) 5 SavePosition
     }
     Node {
         0 Char(glyph) 1 Ligature(ligature) 2 Kern(size, kind) 3 Glue(glue, kind)

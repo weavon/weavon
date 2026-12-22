@@ -190,5 +190,29 @@
       \weavon@last\weavon@last\weavon@last\weavon@stops radial}%
   \endgroup}
 
+% Marked positions
+%
+% The first run writes each position to the .aux file, and the second run reads
+% this file. The name can be a macro that has a value only in the picture, and
+% the numbers are complete only when the page is ready. The origin is the lower
+% left corner of the page, so the engine needs the height of the paper.
+
+\def\pgfsys@markposition#1{%
+  \pdfsavepos
+  \ifx\@auxout\undefined\else
+    \edef\weavon@next{\write\@auxout{\string\weavon@place
+      {#1}{\noexpand\number\pdflastxpos}{\noexpand\number\pdflastypos}}}%
+    \weavon@next
+  \fi}
+\def\weavon@place#1#2#3{%
+  \expandafter\gdef\csname weavon@place@#1\endcsname{\pgfqpoint{#2sp}{#3sp}}}
+\def\pgfsys@getposition#1#2{%
+  \expandafter\let\expandafter#2\csname weavon@place@#1\endcsname}
+\def\weavon@place@pgfpageorigin{\pgfqpoint{0pt}{0pt}}
+\ifx\AtBeginDocument\undefined\else
+  \AtBeginDocument{%
+    \ifdim\pdfpageheight=0pt \pdfpageheight=\paperheight\fi}
+\fi
+
 \weavon@at
 \endinput
