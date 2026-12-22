@@ -41,6 +41,10 @@ fn xmp(properties: &str) -> String {
 }
 
 fn x1a(content: &str) -> Vec<u8> {
+    older(content, "/GTS_PDFXVersion(PDF/X-1a:2003)")
+}
+
+fn older(content: &str, version: &str) -> Vec<u8> {
     let intent = "/OutputIntents[<</Type/OutputIntent/S/GTS_PDFX/Info(SWOP)\
          /OutputConditionIdentifier(CGATS TR 001)/RegistryName(http://www.color.org)>>]";
     pdf(
@@ -52,7 +56,7 @@ fn x1a(content: &str) -> Vec<u8> {
              /Resources<<>>/Contents 4 0 R>>"
                 .to_owned(),
             stream("", content),
-            format!("<<{INFO}/Trapped/False/GTS_PDFXVersion(PDF/X-1a:2003)>>"),
+            format!("<<{INFO}/Trapped/False{version}>>"),
         ],
         TRAILER,
     )
@@ -70,8 +74,14 @@ fn printer_profile() -> String {
 }
 
 fn x4(page_boxes: &str) -> Vec<u8> {
-    let id = "<rdf:Description rdf:about=\"\" xmlns:pdfxid=\"http://www.npes.org/pdfx/ns/id/\" \
-         pdfxid:GTS_PDFXVersion=\"PDF/X-4\"><pdf:Trapped>False</pdf:Trapped></rdf:Description>";
+    newer(page_boxes, "PDF/X-4")
+}
+
+fn newer(page_boxes: &str, version: &str) -> Vec<u8> {
+    let id = format!(
+        "<rdf:Description rdf:about=\"\" xmlns:pdfxid=\"http://www.npes.org/pdfx/ns/id/\" \
+         pdfxid:GTS_PDFXVersion=\"{version}\"><pdf:Trapped>False</pdf:Trapped></rdf:Description>"
+    );
     let intent = "/OutputIntents[<</Type/OutputIntent/S/GTS_PDFX/Info(Press)\
          /OutputConditionIdentifier(Press)/DestOutputProfile 7 0 R>>]";
     pdf(
@@ -85,7 +95,7 @@ fn x4(page_boxes: &str) -> Vec<u8> {
             ),
             stream("", BLACK),
             format!("<<{INFO}/Trapped/False>>"),
-            xmp(id),
+            xmp(&id),
             printer_profile(),
         ],
         TRAILER,
@@ -261,6 +271,56 @@ fn a_file_with_another_profile_or_with_none_fails() {
     let (code, stdout, stderr) = run(&path, &["--pdfx=x-9"]);
     assert_eq!((code, stdout.as_str()), (6, ""));
     assert!(stderr.contains("unknown --pdfx profile 'x-9'"), "{stderr}");
+}
+
+#[test]
+fn the_check_finds_each_profile_that_a_file_names() {
+    let first = "/GTS_PDFXVersion(PDF/X-1:2001)/GTS_PDFXConformance(PDF/X-1a:2001)";
+    for (at, (file, profile)) in [
+        (older(BLACK, first), json!("PDF/X-1a:2001")),
+        (x1a(BLACK), json!("PDF/X-1a:2003")),
+        (
+            older(BLACK, "/GTS_PDFXVersion(PDF/X-3:2002)"),
+            json!("PDF/X-3:2002"),
+        ),
+        (
+            older(BLACK, "/GTS_PDFXVersion(PDF/X-3:2003)"),
+            json!("PDF/X-3:2003"),
+        ),
+        (x4(""), json!("PDF/X-4")),
+        (newer("", "PDF/X-6"), json!("PDF/X-6")),
+        (newer("", "PDF/X-9"), Value::Null),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let path = write(&format!("profile-{at}.pdf"), &file);
+        assert_eq!(report(&path, &["--pdfx"]).1["pdfx"]["profile"], profile);
+    }
+}
+
+#[test]
+fn an_encrypted_file_names_no_profile() {
+    let file = String::from_utf8_lossy(&x1a(BLACK)).into_owned();
+    let encrypt = "/Encrypt<</Filter/Standard/V 1/R 2/P -4/O()/U()>>";
+    let file = file.replacen("/ID[", &format!("{encrypt}/ID["), 1);
+    let path = write("encrypted.pdf", file.as_bytes());
+    let (code, found) = report(&path, &["--pdfx"]);
+    assert_eq!(code, 1);
+    assert_eq!(codes(&found), ["W_PDFX_ENCRYPTION"]);
+    assert_eq!(found["pdfx"]["profile"], Value::Null);
+    assert_eq!(found["pdfx"]["conforming"], false);
+    assert_eq!(found["pdfx"]["findings"][0]["rule"], "pdfx.encryption");
+    let (_, text, _) = run(&path, &["--pdfx"]);
+    assert!(
+        text.starts_with("PDF/X: does not conform (1 error)\n"),
+        "{text}"
+    );
+
+    let (code, found) = report(&path, &["--pdfx=x-1a"]);
+    assert_eq!(code, 1);
+    assert_eq!(codes(&found), ["W_PDFX_ENCRYPTION"]);
+    assert_eq!(found["pdfx"]["profile"], "PDF/X-1a:2003");
 }
 
 #[test]
