@@ -4,7 +4,7 @@ use weavon_plugin_sdk::Failure;
 use super::archive::{FILE, GLOBAL_PAX, PAX, gzip, pax, tar, tar_entry, zip};
 use super::credential::superbox;
 use super::tampered::{bag_files, bag_tar, borrowed};
-use super::{BAG_TAR, DAT, METS, complete_files, jpeg, sidecar};
+use super::{BAG_TAR, DAT, JPEG, METS, PNG, complete_files, jpeg, sidecar};
 
 const SUCCESS: i32 = 0;
 const UNKNOWN: i32 = Failure::UnknownFormat.status();
@@ -157,6 +157,11 @@ fn credential_cases() -> Vec<Case> {
     // The packet number of the second segment.
     let second = range.start as usize + 2 + 18 + 400 + 8;
     image[second + 3] = 9;
+    let zeros = |len| superbox(b"c2pa", "c2pa", &vec![0; len]);
+    let segment = [0xFF, 0xE1, 0, 2];
+    let chunk = b"\0\0\0\0teXt\0\0\0\0";
+    let assertions = superbox(b"c2as", "c2pa.assertions", b"").repeat(2);
+    let two_lists = superbox(b"c2pa", "c2pa", &superbox(b"c2ma", "urn:x", &assertions));
     vec![
         (
             "half of a store",
@@ -201,6 +206,36 @@ fn credential_cases() -> Vec<Case> {
             "an image that ends after its start",
             vec![0xFF, 0xD8, 0xFF],
             SUCCESS,
+        ),
+        (
+            "an image with a store near the cap",
+            jpeg(&zeros((4 << 20) - 100), 65_000).0,
+            SUCCESS,
+        ),
+        (
+            "an image with a store above the cap",
+            jpeg(&zeros(4 << 20), 65_000).0,
+            LIMIT,
+        ),
+        (
+            "an image with too many segments of a store",
+            jpeg(&zeros(5_000), 1).0,
+            LIMIT,
+        ),
+        (
+            "an image with too many segments",
+            [&JPEG[..2], &segment.repeat(1 << 14), &JPEG[2..]].concat(),
+            LIMIT,
+        ),
+        (
+            "an image with too many chunks",
+            [&PNG[..33], &chunk.repeat(1 << 16), &PNG[33..]].concat(),
+            LIMIT,
+        ),
+        (
+            "a manifest with two lists of assertions",
+            two_lists,
+            MALFORMED,
         ),
     ]
 }

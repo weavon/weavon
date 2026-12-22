@@ -7,11 +7,10 @@ use provenance::digest::Algorithm;
 
 use super::archive::{FILE, PAX, pax, tar, tar_entry, zip};
 use super::credential::{Draft, actions, data_hash, embedded, range, store};
-use super::{LABEL, covered, insert, jpeg, pdf, pdf_object, png, signer, with_store};
+use super::{LABEL, LATER_LABEL, covered, jpeg, pdf, png, signer, with_store};
 
 /// The name of the action that a person added. The output must not show it.
 pub(crate) const FORGED: &str = "c2pa.forgery";
-pub(crate) const LATER_LABEL: &str = "urn:c2pa:5d1f7f0a-8b0c-4c7c-9a52-6a6f5b1f0e77";
 const ACTIONS: &str = "c2pa.actions.v2";
 const HASH: &str = "c2pa.hash.data";
 
@@ -257,6 +256,16 @@ fn credentials() -> Vec<Tampered> {
             finding: "Error | c2pa.hash.data | The digest does not cover 5 bytes that are not the manifest store.",
         },
         Tampered {
+            name: "a digest that does not cover the end of a chunk",
+            file: with_store(&signer(), |store| png(&[store, b"%more"].concat())),
+            finding: "Error | c2pa.hash.data | The digest does not cover 5 bytes that are not the manifest store.",
+        },
+        Tampered {
+            name: "a digest that does not cover the end of a segment",
+            file: with_store(&signer(), |store| jpeg(&[store, b"%more"].concat(), 400)),
+            finding: "Error | c2pa.hash.data | The digest does not cover 5 bytes that are not the manifest store.",
+        },
+        Tampered {
             name: "exclusions that are a text",
             file: image(|hash| vec![draft(with_field(hash, "exclusions", "NOT_AN_ARRAY".into()))]),
             finding: "Error | c2pa.hash.data | The exclusions are not valid.",
@@ -275,6 +284,28 @@ fn credentials() -> Vec<Tampered> {
                 }]
             }),
             finding: "Not checked | c2pa.actions.v2 | The plugin does not know the algorithm sha9.",
+        },
+        Tampered {
+            name: "a claim that names an assertion two times",
+            file: image(|hash| {
+                let url = "self#jumbf=c2pa.assertions/c2pa.actions.v2";
+                let reference = Value::map([("url", url.into())]);
+                vec![Draft {
+                    claim: vec![("gathered_assertions", Value::Array(vec![reference]))],
+                    ..draft(hash)
+                }]
+            }),
+            finding: "Error | c2pa.actions.v2 | The claim names the assertion more than one time.",
+        },
+        Tampered {
+            name: "a list of removed assertions that is a text",
+            file: image(|hash| {
+                vec![Draft {
+                    claim: vec![("redacted_assertions", "NOT_AN_ARRAY".into())],
+                    ..draft(hash)
+                }]
+            }),
+            finding: "Error | urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20 | The field redacted_assertions is not a list.",
         },
         Tampered {
             name: "two manifests with the same label",
@@ -336,18 +367,4 @@ fn removals() -> Vec<Tampered> {
             finding: "Error | self#jumbf=/c2pa/urn:c2pa:8a1f4a3c-6d0e-4b57-9a55-0c5a3f5f1d20/c2pa.assertions/c2pa.hash.data | The claim cannot remove this assertion.",
         },
     ]
-}
-
-/// A PDF file with a manifest store in each of its two revisions. The digest
-/// of the second store covers the first store.
-pub(crate) fn revised_pdf() -> Vec<u8> {
-    let first = with_store(&signer(), pdf);
-    embedded(
-        |store| insert(&first, first.len(), &pdf_object(store)),
-        |file, place| {
-            let mut builder = super::builder(file, vec![place]);
-            builder.label = LATER_LABEL;
-            builder.build(&signer()).expect("the store builds")
-        },
-    )
 }

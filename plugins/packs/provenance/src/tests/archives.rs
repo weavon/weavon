@@ -209,19 +209,19 @@ fn archive_can_have_folders_and_files_that_are_not_in_the_bag() {
     let bag = builder(vec![note()]).files().expect("the bag builds");
     let files: Vec<(String, Vec<u8>)> = bag
         .into_iter()
-        .map(|(path, bytes)| (format!("bag/{path}"), bytes))
+        .map(|(path, bytes)| (format!("~bag/{path}"), bytes))
         .collect();
     let files: Vec<(&str, &[u8])> = files
         .iter()
         .map(|(path, bytes)| (path.as_str(), bytes.as_slice()))
         .collect();
-    let folder = tar_entry(b'5', "bag/data/", 0, b"");
+    let folder = tar_entry(b'5', "~bag/data/", 0, b"");
     let other = tar_entry(b'0', "other/a.txt", 4, b"more");
     let outline = convert(&tar(&files, &[folder.clone(), folder, other]));
     assert!(outline.contains("The bag is valid."), "{outline}");
     assert_eq!(
         findings(&outline),
-        "Warning | bag/ | The archive has 1 file that is not in the folder of the bag."
+        "Warning | ~bag/ | The archive has 1 file that is not in the folder of the bag."
     );
 }
 

@@ -1,9 +1,9 @@
 use weavon_plugin_sdk::Failure;
 
-use super::fixtures::tampered::{self, LATER_LABEL, removal, revised_pdf};
+use super::fixtures::tampered::{self, removal};
 use super::fixtures::{
-    JPEG, LABEL, PNG, builder, jpeg, open_ended, pdf, png, riff, sidecar, signed_jpeg, signer,
-    with_store,
+    JPEG, LABEL, LATER_LABEL, PNG, builder, images_with_more_data, jpeg, open_ended, pdf,
+    pdf_with_photo, png, revised_files, riff, sidecar, signed_jpeg, signer, with_store,
 };
 use super::{convert, fact, findings};
 use crate::c2pa::cbor::{self, Value};
@@ -283,16 +283,40 @@ fn box_with_no_length_continues_to_the_end_of_its_place() {
 
 #[test]
 fn last_revision_of_a_file_has_the_active_store() {
-    let outline = convert(&revised_pdf());
-    let label = format!("`{LATER_LABEL}`");
-    assert_eq!(fact(&outline, "Label"), Some(label.as_str()));
-    assert!(!outline.contains(LABEL), "{outline}");
     let warning =
         "Warning | Manifest store | The file has 2 manifest stores. The plugin reads the last one.";
-    assert_eq!(
-        findings(&outline),
-        format!("{warning}\nNot checked | {LATER_LABEL} | {NOT_VERIFIED}")
-    );
+    for (name, file) in revised_files() {
+        let outline = convert(&file);
+        let label = format!("`{LATER_LABEL}`");
+        assert_eq!(fact(&outline, "Label"), Some(label.as_str()), "{name}");
+        assert!(!outline.contains(LABEL), "{name}: {outline}");
+        assert_eq!(
+            findings(&outline),
+            format!("{warning}\nNot checked | {LATER_LABEL} | {NOT_VERIFIED}"),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn chunk_after_the_end_of_an_image_is_not_its_store() {
+    for file in images_with_more_data() {
+        let outline = convert(&file);
+        let label = format!("`{LABEL}`");
+        assert_eq!(fact(&outline, "Label"), Some(label.as_str()));
+        assert_eq!(
+            findings(&outline),
+            format!(
+                "Error | c2pa.hash.data | The digest does not match the file.\n{}",
+                signature_only()
+            )
+        );
+    }
+}
+
+#[test]
+fn store_of_a_photo_in_a_file_is_not_the_store_of_the_file() {
+    assert_eq!(findings(&convert(&pdf_with_photo())), signature_only());
 }
 
 #[test]
