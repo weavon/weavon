@@ -55,6 +55,7 @@ impl<'d, 'c> Layout<'d, 'c> {
                 fonts,
                 styles: Vec::new(),
                 index: Vec::new(),
+                vertical: settings.vertical,
             },
             formulas: Vec::new(),
             math_alphabet_fallback: None,

@@ -128,6 +128,8 @@ pub(crate) struct Typeset {
     pub(super) fonts: Fonts,
     pub(super) styles: Vec<RunStyle>,
     pub(super) index: Vec<([u64; 23], StyleId)>,
+    /// `true` when the lines are vertical.
+    pub(crate) vertical: bool,
 }
 
 impl Typeset {
@@ -137,6 +139,7 @@ impl Typeset {
             fonts,
             styles: Vec::new(),
             index: Vec::new(),
+            vertical: false,
         }
     }
 

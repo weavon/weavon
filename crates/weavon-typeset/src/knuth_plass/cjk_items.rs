@@ -262,7 +262,11 @@ impl CjkItemStream<'_> {
 
     fn push_cjk_atom(&mut self, atom: &str, first_ch: char, style: AtomStyle) {
         let class = cjk::classify_char(first_ch);
-        let mut pm = if atom.chars().count() == 1 && class.is_fullwidth_punct() {
+        // The space around `！` and `？` is at their sides, and thus not on a
+        // vertical line.
+        let full_cell = self.ts.vertical && class == CjkClass::Dividing;
+        let trims = class.is_fullwidth_punct() && !full_cell;
+        let mut pm = if atom.chars().count() == 1 && trims {
             cjk::measure_punct(
                 first_ch,
                 class,

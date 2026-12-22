@@ -427,6 +427,21 @@ fn a_font_that_forbids_a_subset_embeds_with_all_its_glyphs() {
     }
 }
 
+/// Returns `font` with only the characters of `shapes`, in ascending order.
+/// Each one has the glyph of its second character.
+fn with_characters(font: &[u8], shapes: &[(char, char)]) -> Vec<u8> {
+    let face = Face::parse(font, &FontLimits::default()).unwrap();
+    let count = shapes.len() as u32;
+    let mut cmap = vec![0, 0, 0, 1, 0, 3, 0, 10];
+    let mut groups = vec![12, 0x000C_0000, 16 + 12 * count, 0, count];
+    for &(c, shape) in shapes {
+        let glyph = u32::from(face.glyph(shape).unwrap().0);
+        groups.extend([u32::from(c), u32::from(c), glyph]);
+    }
+    cmap.extend(groups.iter().flat_map(|v| v.to_be_bytes()));
+    with_table(font, *b"cmap", &cmap)
+}
+
 #[cfg(feature = "shaper-harfrust")]
 mod complex_scripts {
     use super::*;
@@ -434,22 +449,8 @@ mod complex_scripts {
     /// Arimo with a Devanagari letter and a vowel sign that have the glyphs of
     /// `k` and `i`.
     fn devanagari_font() -> Vec<u8> {
-        let arimo = Face::parse(arimo_regular(), &FontLimits::default()).unwrap();
-        let mut cmap = vec![0, 0, 0, 1, 0, 3, 0, 10];
-        cmap.extend(
-            [12, 0x000C_0000, 16 + 12 * 3, 0, 3]
-                .iter()
-                .flat_map(|v: &u32| v.to_be_bytes()),
-        );
-        for (c, shape) in [(' ', ' '), ('\u{0915}', 'k'), ('\u{093F}', 'i')] {
-            let glyph = u32::from(arimo.glyph(shape).unwrap().0);
-            cmap.extend(
-                [u32::from(c), u32::from(c), glyph]
-                    .iter()
-                    .flat_map(|v| v.to_be_bytes()),
-            );
-        }
-        with_table(arimo_regular(), *b"cmap", &cmap)
+        let shapes = [(' ', ' '), ('\u{0915}', 'k'), ('\u{093F}', 'i')];
+        with_characters(arimo_regular(), &shapes)
     }
 
     #[test]
@@ -712,22 +713,32 @@ mod vertical_and_ruby {
         assert!(left > x + 0.4 * SIZE, "{mark:?}");
     }
 
-    /// The CJK font with a `vert` feature that gives `to` for `from`.
-    fn with_vertical_form(from: char, to: char) -> Vec<u8> {
-        let face = Face::parse(CJK, &FontLimits::default()).unwrap();
-        let [from, to] = [from, to].map(|c| face.glyph(c).unwrap().0);
+    /// The CJK font with a `GSUB` or `GPOS` table of one feature. `subtable`
+    /// holds the single adjustment or the single substitution of the feature.
+    fn with_feature(table: [u8; 4], feature: &[u8; 4], subtable: &[u16]) -> Vec<u8> {
         let tag = |tag: &[u8; 4]| [0, 2].map(|at| u16::from_be_bytes([tag[at], tag[at + 1]]));
-        let ([d, flt], [ve, rt]) = (tag(b"DFLT"), tag(b"vert"));
-        let gsub = [
+        let ([d, flt], [first, last]) = (tag(b"DFLT"), tag(feature));
+        let layout = [
             &[1, 0, 10, 30, 44][..],
             &[1, d, flt, 8, 4, 0, 0, 0xFFFF, 1, 0],
-            &[1, ve, rt, 8, 0, 1, 0],
+            &[1, first, last, 8, 0, 1, 0],
             &[1, 4, 1, 0, 1, 8],
-            &[2, 8, 1, to, 1, 1, from],
+            subtable,
         ]
         .concat();
-        let bytes: Vec<u8> = gsub.iter().flat_map(|v| v.to_be_bytes()).collect();
-        with_table(CJK, *b"GSUB", &bytes)
+        let bytes: Vec<u8> = layout.iter().flat_map(|v| v.to_be_bytes()).collect();
+        with_table(CJK, table, &bytes)
+    }
+
+    fn glyph_of(c: char) -> u16 {
+        let face = Face::parse(CJK, &FontLimits::default()).unwrap();
+        face.glyph(c).unwrap().0
+    }
+
+    /// The CJK font with a `vert` feature that gives `to` for `from`.
+    fn with_vertical_form(from: char, to: char) -> Vec<u8> {
+        let [from, to] = [from, to].map(glyph_of);
+        with_feature(*b"GSUB", b"vert", &[2, 8, 1, to, 1, 1, from])
     }
 
     #[test]
@@ -744,6 +755,30 @@ mod vertical_and_ruby {
         assert!(find(&moved, "。").x > find(&moved, "日").x + 0.4 * SIZE);
         assert!(find(&moved, "。").y > find(&moved, "本").y + SIZE);
         assert_eq!(squeezed(&extracted_text(&pdf)), "日。本");
+    }
+
+    /// The `halt` feature takes a quarter of an em from each side of the marks,
+    /// but the marks have no space above and below them.
+    #[test]
+    fn an_exclamation_mark_keeps_its_full_cell_in_a_vertical_line() {
+        let [left, both] = [-250_i16, -500].map(i16::cast_unsigned);
+        let [first, second] = ['！', '？'].map(glyph_of);
+        let halt = [1, 10, 5, left, both, 1, 2, first, second];
+        let font = with_feature(*b"GPOS", b"halt", &halt);
+        let pdf = vertical(&font, vec![para("日！？A")]);
+        let shown = shown(&pdf);
+        let cells = (find(&shown, "日！？").y - find(&shown, "A").y) / SIZE;
+        assert!((cells - 3.0).abs() < 0.01, "{cells}");
+    }
+
+    #[test]
+    fn a_bopomofo_tone_mark_keeps_its_direction() {
+        let shapes = [('1', '1'), ('B', 'B'), ('ˋ', 'c'), ('ㄨ', '文')];
+        let font = with_characters(CJK, &shapes);
+        let pdf = vertical(&font, vec![para("ㄨˋ"), para("Bˋ")]);
+        let shown = shown(&pdf);
+        assert_eq!(find(&shown, "ㄨˋ").turn, UPRIGHT);
+        assert_eq!(find(&shown, "Bˋ").turn, TURNED);
     }
 
     #[test]

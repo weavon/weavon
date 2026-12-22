@@ -177,6 +177,17 @@ pub(crate) fn orientation(c: char) -> Orientation {
     }
 }
 
+/// Returns the direction of `c` after the character `before` of the same text.
+/// Unicode turns a tone mark, but a turned fourth tone of a Bopomofo syllable
+/// looks like the second tone.
+pub(crate) fn orientation_after(before: Option<char>, c: char) -> Orientation {
+    let bopomofo = |c| matches!(c, '\u{3105}'..='\u{312F}' | '\u{31A0}'..='\u{31BF}');
+    match c {
+        'ˇ' | 'ˊ' | 'ˋ' if before.is_none_or(bopomofo) => Orientation::Upright,
+        _ => orientation(c),
+    }
+}
+
 /// Returns `true` for a kana that is smaller than its cell.
 pub(crate) fn is_small_kana(c: char) -> bool {
     matches!(

@@ -2,7 +2,7 @@
 //! upright, and a Latin word lies on its side.
 
 use super::*;
-use crate::cjk::tategaki::{CELL_CENTER, Orientation, is_small_kana, orientation};
+use crate::cjk::tategaki::{CELL_CENTER, Orientation, is_small_kana, orientation_after};
 use crate::display::{Point, Turn};
 
 /// The top of a glyph cell above the baseline, in em. It is the vertical
@@ -127,6 +127,7 @@ impl Fonts {
         };
         let mut pen = origin.at.inline;
         let mut line = Line::default();
+        let mut before = None;
         let mut runs = runs.into_iter().peekable();
         while let Some(run) = runs.next() {
             if let Some(at) = run.origin {
@@ -142,7 +143,9 @@ impl Fonts {
                 || run.text != RunText::Glyphs && steps.len() > 1
                 || runs.peek().is_some_and(|run| run.text == RunText::Joined);
             let glyphs: Vec<Option<Upright>> = (steps.iter().zip(&run.glyphs))
-                .map(|(step, &code)| (!shares_text).then(|| self.upright(&run, code, step))?)
+                .map(|(step, &code)| {
+                    (!shares_text).then(|| self.upright(&run, code, step, &mut before))?
+                })
                 .collect();
             let whole = glyphs.iter().all(Option::is_none);
             line.cursor = None;
@@ -288,8 +291,15 @@ impl Fonts {
     }
 
     /// Returns the upright form of a glyph, or `None` when it lies on its
-    /// side.
-    fn upright(&mut self, run: &TextRun, code: u16, step: &Step) -> Option<Upright> {
+    /// side. `before` is the character before the glyph, and becomes the
+    /// character of the glyph.
+    fn upright(
+        &mut self,
+        run: &TextRun,
+        code: u16,
+        step: &Step,
+        before: &mut Option<char>,
+    ) -> Option<Upright> {
         let variant = self
             .variants
             .iter()
@@ -301,6 +311,7 @@ impl Fonts {
             _ => face.text_of(step.glyph, codes)?.to_vec(),
         };
         let &c = chars.first()?;
+        let before = before.replace(c);
         if let Codes::Pictures(_) = codes {
             return (!c.is_whitespace()).then(|| Upright {
                 font: run.font,
@@ -312,7 +323,7 @@ impl Fonts {
         let data = face.data.face();
         let em = f64::from(data.units_per_em().max(1));
         let form = data.gsub_single(*b"vert", step.glyph);
-        let (glyph, shift) = match orientation(c) {
+        let (glyph, shift) = match orientation_after(before, c) {
             Orientation::Sideways => return None,
             Orientation::FormOrSideways => (form?, [0.0; 2]),
             Orientation::FormOrUpright => match form {
