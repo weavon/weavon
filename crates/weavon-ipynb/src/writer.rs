@@ -79,6 +79,7 @@ pub(crate) fn write(doc: &Pandoc, options: &WriterOptions, context: &mut Context
     let mut cells = Vec::new();
     let mut blocks = doc.blocks.as_slice();
     while !blocks.is_empty() {
+        crate::check_deadline(writer.context)?;
         let run = blocks
             .iter()
             .position(|block| cell_kind(block).is_some())

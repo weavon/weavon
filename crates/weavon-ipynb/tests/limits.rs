@@ -1,16 +1,22 @@
 //! The deadline, the cancel token and the output limit of a conversion.
 
 use std::time::Instant;
-use weavon_ast::{Block, Inline, Pandoc};
+use weavon_ast::{Attr, Block, Inline, Pandoc};
 use weavon_core::{
     CancelToken, Context, Error, Reader, ReaderOptions, Sources, Writer, WriterOptions,
     default_extensions,
 };
 
-const READERS: &[(&str, &str)] = &[(
-    "ipynb",
-    r#"{"cells":[{"cell_type":"markdown","metadata":{},"source":["a"]}],"metadata":{},"nbformat":4,"nbformat_minor":5}"#,
-)];
+const READERS: &[(&str, &str)] = &[
+    (
+        "ipynb",
+        r#"{"cells":[{"cell_type":"markdown","metadata":{},"source":["a"]}],"metadata":{},"nbformat":4,"nbformat_minor":5}"#,
+    ),
+    (
+        "ipynb",
+        r#"{"cells":[{"cell_type":"code","metadata":{},"execution_count":null,"outputs":[],"source":["a"]}],"metadata":{},"nbformat":4,"nbformat_minor":5}"#,
+    ),
+];
 const WRITERS: &[&str] = &["ipynb"];
 
 fn stopped() -> [(Context, Error); 2] {
@@ -49,6 +55,15 @@ fn document() -> Pandoc {
     }
 }
 
+fn code_cell() -> Pandoc {
+    let classes = vec!["cell".into(), "code".into()];
+    let code = Block::code_block(Attr::default(), "a".into());
+    Pandoc {
+        blocks: vec![Block::div(Attr::new("", classes, Vec::new()), vec![code])],
+        ..Pandoc::default()
+    }
+}
+
 #[test]
 fn a_writer_stops_at_the_deadline_and_at_the_cancel_token() {
     for format in WRITERS {
@@ -56,8 +71,10 @@ fn a_writer_stops_at_the_deadline_and_at_the_cancel_token() {
             unreachable!("no text writer for {format}");
         };
         for (mut context, error) in stopped() {
-            let result = writer.write(&document(), &WriterOptions::default(), &mut context);
-            assert_eq!(result.map(|_| ()), Err(error), "{format}");
+            for document in [document(), code_cell()] {
+                let result = writer.write(&document, &WriterOptions::default(), &mut context);
+                assert_eq!(result.map(|_| ()), Err(error.clone()), "{format}");
+            }
         }
     }
 }

@@ -239,6 +239,7 @@ impl Notebook<'_> {
         language: &str,
         legacy: bool,
     ) -> Decoded<Block> {
+        crate::check_deadline(self.context)?;
         self.mark(&[index], NodeKind::Div, place.span());
         let kind = required(cell, "cell_type", string)?;
         let id = optional(cell, "id", string)?.unwrap_or_default();
