@@ -369,4 +369,315 @@ mod tests {
             "[ Para [ Str \"ab\" ] ]\n",
         );
     }
+
+    #[test]
+    fn a_lookahead_reads_only_the_branch_that_is_chosen() {
+        assert_ok(
+            "latex",
+            "\\iftrue \\textfrench[a \\else ]\\fi b\n",
+            "[ Para\n    [ Span ( \"\" , [] , [ ( \"lang\" , \"fr\" ) ] ) [ Str \"[\" ]\n    , Str \"a\"\n    , Space\n    , Str \"b\"\n    ]\n]\n",
+        );
+        assert_err(
+            "latex",
+            "\\iftrue \\cite[a \\else ]\\fi {k}\n",
+            "Error at (line 2, column 2):\nunexpected end of input\n\n ^\n",
+        );
+        assert_err(
+            "latex",
+            "\\iftrue \\cite[a \\else {\\fi ]{k} } c\n",
+            "Error at (line 1, column 33):\nunexpected Tok (line 1, column 33) Symbol \"}\"\nexpecting end of input\n\\iftrue \\cite[a \\else {\\fi ]{k} } c\n                                ^\n",
+        );
+        assert_ok(
+            "latex",
+            "\\iftrue \\iftrue \\cite[a \\else ]\\fi \\else ]\\fi ]{k}\n",
+            "[ Para\n    [ Cite\n        [ Citation\n            { citationId = \"k\"\n            , citationPrefix = []\n            , citationSuffix = [ Str \"a\" , Space ]\n            , citationMode = NormalCitation\n            , citationNoteNum = 0\n            , citationHash = 0\n            }\n        ]\n        [ RawInline (Format \"latex\") \"\\\\cite[a ]{k}\" ]\n    ]\n]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\iffalse ]\\else \\cite[a \\fi b]{k}\n",
+            "[ Para\n    [ Cite\n        [ Citation\n            { citationId = \"k\"\n            , citationPrefix = []\n            , citationSuffix = [ Str \"a\" , Space , Str \"b\" ]\n            , citationMode = NormalCitation\n            , citationNoteNum = 0\n            , citationHash = 0\n            }\n        ]\n        [ RawInline (Format \"latex\") \"\\\\cite[a b]{k}\" ]\n    ]\n]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\iftrue \\\\[2pt \\else ]\\fi b\n",
+            "[ Para [ LineBreak , Str \"[2pt\" , Space , Str \"b\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\begin{itemize}\\iftrue \\item[a \\else ]\\fi b\\end{itemize}\n",
+            "[ BulletList [ [ Para [ Str \"[a\" , Space , Str \"b\" ] ] ] ]\n",
+        );
+        assert_err(
+            "latex",
+            "\\def\\t{\\iftrue}\\t \\cite[a \\else ]\\fi {k}\n",
+            "Error at (line 2, column 2):\nunexpected end of input\n\n ^\n",
+        );
+        assert_ok(
+            "latex",
+            "\\iftrue $$a \\else $$\\fi b\n",
+            "[ Para [ Math InlineMath \"\" , Str \"a\" , Space , Str \"b\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\iftrue \\cites(a \\else )\\fi b){k}\n",
+            "[ Para\n    [ Cite\n        [ Citation\n            { citationId = \"k\"\n            , citationPrefix = []\n            , citationSuffix =\n                [ Str \",\" , Space , Str \"a\" , Space , Str \"b\" ]\n            , citationMode = NormalCitation\n            , citationNoteNum = 0\n            , citationHash = 0\n            }\n        ]\n        [ RawInline (Format \"latex\") \"\\\\cites(a b){k}\" ]\n    ]\n]\n",
+        );
+    }
+
+    #[test]
+    fn a_global_note_of_cites_ends_at_the_parenthesis_after_its_inlines() {
+        assert_ok(
+            "latex",
+            "\\cites(aa{b)c}d){a}\n",
+            "[ Para\n    [ Cite\n        [ Citation\n            { citationId = \"a\"\n            , citationPrefix = []\n            , citationSuffix =\n                [ Str \",\"\n                , Space\n                , Str \"aa\"\n                , Span ( \"\" , [] , [] ) [ Str \"b)c\" ]\n                , Str \"d\"\n                ]\n            , citationMode = NormalCitation\n            , citationNoteNum = 0\n            , citationHash = 0\n            }\n        ]\n        [ RawInline (Format \"latex\") \"\\\\cites(aa{b)c}d){a}\" ]\n    ]\n]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\cites(\\emph{a)})($)$){k}\n",
+            "[ Para\n    [ Cite\n        [ Citation\n            { citationId = \"k\"\n            , citationPrefix = [ Emph [ Str \"a)\" ] ]\n            , citationSuffix = [ Str \",\" , Space , Math InlineMath \")\" ]\n            , citationMode = NormalCitation\n            , citationNoteNum = 0\n            , citationHash = 0\n            }\n        ]\n        [ RawInline (Format \"latex\") \"\\\\cites(\\\\emph{a)})($)$){k}\" ]\n    ]\n]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\cites( a ){k}\n",
+            "[ Para\n    [ Cite\n        [ Citation\n            { citationId = \"k\"\n            , citationPrefix = []\n            , citationSuffix =\n                [ Str \",\" , Space , Space , Str \"a\" , Space ]\n            , citationMode = NormalCitation\n            , citationNoteNum = 0\n            , citationHash = 0\n            }\n        ]\n        [ RawInline (Format \"latex\") \"\\\\cites( a ){k}\" ]\n    ]\n]\n",
+        );
+        assert_err(
+            "latex",
+            "\\cites(a}b){k}\n",
+            "Error at (line 1, column 9):\nunexpected }\n\\cites(a}b){k}\n        ^\n",
+        );
+        assert_err(
+            "latex",
+            "\\cites(a\n\nb){k}\n",
+            "Error at (line 3, column 1):\nunexpected ()\nb){k}\n^\n",
+        );
+        assert_err(
+            "latex",
+            "\\cites(a{b){k}\n",
+            "Error at (line 2, column 2):\nunexpected ()\n\n ^\n",
+        );
+        assert_err(
+            "latex",
+            "\\cites(a) (b){k}\n",
+            "Error at (line 1, column 11):\nunexpected (\n\\cites(a) (b){k}\n          ^\n",
+        );
+        assert_err(
+            "latex",
+            "\\cites(\\section{a}){k}\n",
+            "Error at (line 1, column 16):\nunexpected {\n\\cites(\\section{a}){k}\n               ^\n",
+        );
+        assert_err(
+            "latex",
+            "\\emph{\\cites(a}b){k}\n",
+            "Error at (line 1, column 15):\nunexpected }\n\\emph{\\cites(a}b){k}\n              ^\n",
+        );
+    }
+
+    #[test]
+    fn a_global_note_of_cites_has_no_length_limit() {
+        let note = "x~".repeat(300);
+        let shown = "x\\160".repeat(300);
+        assert_ok(
+            "latex",
+            &format!("\\cites({note}){{a}}\n"),
+            &[
+                "[ Para",
+                "    [ Cite",
+                "        [ Citation",
+                "            { citationId = \"a\"",
+                "            , citationPrefix = []",
+                "            , citationSuffix =",
+                "                [ Str \",\"",
+                "                , Space",
+                "                , Str",
+                &format!("                    \"{shown}\""),
+                "                ]",
+                "            , citationMode = NormalCitation",
+                "            , citationNoteNum = 0",
+                "            , citationHash = 0",
+                "            }",
+                "        ]",
+                "        [ RawInline",
+                "            (Format \"latex\")",
+                &format!("            \"\\\\cites({note}){{a}}\""),
+                "        ]",
+                "    ]",
+                "]",
+                "",
+            ]
+            .join("\n"),
+        );
+    }
+
+    #[test]
+    fn a_language_environment_reads_only_an_option_with_an_end() {
+        assert_ok(
+            "latex",
+            "\\begin{otherlanguage}[unclosed\nfoo\\end{otherlanguage}\n",
+            "[ Div\n    ( \"\" , [ \"otherlanguage\" ] , [] )\n    [ Para [ Str \"[unclosed\" , SoftBreak , Str \"foo\" ] ]\n]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\begin{otherlanguage}[a}b\\end{otherlanguage}\n",
+            "[]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\begin{otherlanguage}[a]{french}b\\end{otherlanguage}\n",
+            "[ Div\n    ( \"\" , [] , [ ( \"lang\" , \"fr\" ) ] ) [ Para [ Str \"b\" ] ]\n]\n",
+        );
+        assert_err(
+            "latex",
+            "\\begin{otherlanguage}[a]b\\end{otherlanguage}\n",
+            "Error at (line 1, column 25):\nunexpected b\n\\begin{otherlanguage}[a]b\\end{otherlanguage}\n                        ^\n",
+        );
+    }
+
+    #[test]
+    fn two_dollars_without_an_end_before_a_macro_are_empty_math() {
+        assert_ok(
+            "latex",
+            "\\def\\x{y}\n$$\\x a\n",
+            "[ Para [ Math InlineMath \"\" , Str \"ya\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\def\\x{}\n$$a\\x\n",
+            "[ Para [ Math InlineMath \"\" , Str \"a\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\def\\x{y}\n$$a\\x b\n",
+            "[ Para [ Math InlineMath \"\" , Str \"ayb\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\def\\x{y}\n\\emph{$$a\\x}\n",
+            "[ Para [ Emph [ Math InlineMath \"\" , Str \"ay\" ] ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\def\\x{y}\n$$a{\\x}b\n",
+            "[ Para\n    [ Math InlineMath \"\"\n    , Str \"a\"\n    , Span ( \"\" , [] , [] ) [ Str \"y\" ]\n    , Str \"b\"\n    ]\n]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\def\\x{y}\n{$$a {$$\\x {$$ b\\x} c} d}\n",
+            "[ Para\n    [ Span\n        ( \"\" , [] , [] )\n        [ Math InlineMath \"\"\n        , Str \"a\"\n        , Space\n        , Span\n            ( \"\" , [] , [] )\n            [ Math InlineMath \"\"\n            , Str \"y\"\n            , Span\n                ( \"\" , [] , [] )\n                [ Math InlineMath \"\" , Space , Str \"by\" ]\n            , Space\n            , Str \"c\"\n            ]\n        , Space\n        , Str \"d\"\n        ]\n    ]\n]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\def\\x{$$}\n$$a\\x b\n",
+            "[ Para [ Math DisplayMath \"a\" , Str \"b\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\def\\x{$$}\n$$a{\\x}b\n",
+            "[ Para\n    [ Math InlineMath \"\"\n    , Str \"a\"\n    , Span ( \"\" , [] , [] ) [ Math InlineMath \"\" ]\n    , Str \"b\"\n    ]\n]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\def\\x#1{#1}\n$$a\\x{$$} c\n",
+            "[ Para [ Math DisplayMath \"a\" , Space , Str \"c\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\def\\x#1{#1}\n$$a\\x{b} c\n",
+            "[ Para [ Math InlineMath \"\" , Str \"ab\" , Space , Str \"c\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\newcommand{\\x}[1][o]{(#1)}\n$$a \\x[b {c} b\n",
+            "[ Para\n    [ Math InlineMath \"\"\n    , Str \"a\"\n    , Space\n    , Str \"[b\"\n    , Space\n    , Span ( \"\" , [] , [] ) [ Str \"c\" ]\n    , Space\n    , Str \"b\"\n    ]\n]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\def\\x{\\iftrue}\n$$a\\x b\\fi c\n",
+            "[ Para [ Math InlineMath \"\" , Str \"abc\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "$$a\\iffalse $$\\fi c\n",
+            "[ Para [ Math InlineMath \"\" , Str \"ac\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\def\\x{y}\n$$a\n\nb\\x\n",
+            "[ Para [ Math InlineMath \"\" , Str \"a\" ]\n, Para [ Str \"by\" ]\n]\n",
+        );
+        assert_err(
+            "latex",
+            "\\def\\x{}\n$$a{b\n",
+            "Error at (line 3, column 2):\nunexpected ()\n\n ^\n",
+        );
+    }
+
+    #[test]
+    fn a_brace_without_its_start_in_dollar_math_is_an_error() {
+        assert_err(
+            "latex",
+            "$a}b$\n",
+            "Error at (line 1, column 2):\nunexpected a\n$a}b$\n ^\n",
+        );
+        assert_err(
+            "latex",
+            "$}$\n",
+            "Error at (line 1, column 2):\nunexpected }\n$}$\n ^\n",
+        );
+        assert_err(
+            "latex",
+            "$a{b}}$\n",
+            "Error at (line 1, column 2):\nunexpected a\n$a{b}}$\n ^\n",
+        );
+        assert_err(
+            "latex",
+            "{$a}b$\n",
+            "Error at (line 1, column 3):\nunexpected a\n{$a}b$\n  ^\n",
+        );
+        assert_err(
+            "latex",
+            "\\def\\x{y}\n$a\\x}b$\n",
+            "Error at (line 2, column 2):\nunexpected a\n$a\\x}b$\n ^\n",
+        );
+        assert_err(
+            "latex",
+            "\\def\\x{y}\n$\\x}b$\n",
+            "Error at (line 2, column 2):\nunexpected y\n$\\x}b$\n ^\n",
+        );
+        assert_err(
+            "latex",
+            "$ a}b$\n",
+            "Error at (line 1, column 2):\nunexpected  \n$ a}b$\n ^\n",
+        );
+        assert_err(
+            "latex",
+            "$\\alpha b}c$\n",
+            "Error at (line 1, column 2):\nunexpected \\alpha \n$\\alpha b}c$\n ^\n",
+        );
+        assert_err(
+            "latex",
+            "\\emph{$a}b$}\n",
+            "Error at (line 1, column 8):\nunexpected a\n\\emph{$a}b$}\n       ^\n",
+        );
+        assert_err(
+            "latex",
+            "$a{b$$\n",
+            "Error at (line 2, column 2):\nunexpected end of input\n\n ^\n",
+        );
+        assert_ok(
+            "latex",
+            "$a{b}{c}$\n",
+            "[ Para [ Math InlineMath \"a{b}{c}\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\(a}b\\)\n",
+            "[ Para [ Math InlineMath \"a}b\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\[a}b\\]\n",
+            "[ Para [ Math DisplayMath \"a}b\" ] ]\n",
+        );
+    }
 }

@@ -1210,6 +1210,10 @@ mod tests {
         "OPEN OPTIONS OF A MACRO",
         "OPEN OPTIONS AND GROUPS OF A MACRO",
         "{$$a} ",
+        "\\cites(a{b)c}d){e} ",
+        "\\iftrue \\cite[a]\\else ]\\fi {k} ",
+        "OPEN OPTIONS IN A BRANCH",
+        "OPEN MATH BEFORE A MACRO",
     ];
 
     fn wrap_unit(unit: &str, n: usize) -> String {
@@ -1231,6 +1235,11 @@ mod tests {
                 let option = format!("[{}]", "a~".repeat(140));
                 format!("\\cite{}{{k}}", option.repeat(n / 20))
             }
+            "OPEN OPTIONS IN A BRANCH" => {
+                let conditional = "\\iftrue \\foo[a \\else ]\\fi ";
+                format!("\\iftrue {}\\else ]\\fi", conditional.repeat(n))
+            }
+            "OPEN MATH BEFORE A MACRO" => format!("\\def\\x{{y}}{}", "{$$\\x a} ".repeat(n)),
             "OPEN OPTIONS OF A MACRO" => {
                 format!("\\def\\m{{{}}}\\m", "\\textfrench[a ".repeat(n))
             }
@@ -1259,6 +1268,43 @@ mod tests {
                 };
                 let (small, large) = (steps(500).max(1), steps(2_000));
                 assert!(large <= small * 5, "{small} steps, then {large}");
+            })
+            .expect("thread")
+            .join()
+            .expect("no stack overflow");
+    }
+
+    /// Nested groups that hold two dollars without an end: four times the
+    /// depth and the text takes at most five times the steps.
+    #[test]
+    fn open_math_in_nested_groups_takes_linear_steps() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024 * 1024)
+            .spawn(|| {
+                for (macros, start) in [
+                    ("", "{$$"),
+                    ("\\def\\x{y}", "{$$\\x"),
+                    ("\\def\\x#1{y}", "{$$\\x$"),
+                ] {
+                    let steps = |n: usize| {
+                        let mut context = Context::pure();
+                        context.limits.max_nesting_depth = 100_000;
+                        let input = format!(
+                            "{macros}{}{}{}",
+                            start.repeat(n),
+                            "~".repeat(4 * n),
+                            "}".repeat(n)
+                        );
+                        let mut parser =
+                            new_parser(&input, options("latex").extensions, &mut context)
+                                .expect("parser");
+                        let blocks = Cold(&mut parser).document();
+                        assert!(blocks.is_ok(), "{start}: {blocks:?}");
+                        Cold(&mut parser).steps()
+                    };
+                    let (small, large) = (steps(500).max(1), steps(2_000));
+                    assert!(large <= small * 5, "{start}: {small} steps, then {large}");
+                }
             })
             .expect("thread")
             .join()
@@ -1348,6 +1394,12 @@ mod tests {
             "\\cite[{f] g}",
             "\\def\\o{\\linebreak[h {\\par[i] \\linebreak}[}",
             "\\o ",
+            "$",
+            "$$",
+            "\\else ",
+            "\\iftrue t[",
+            "\\newcommand{\\m}[1]{$#1}",
+            "\\m",
         ];
         let mut state = 12_345u64;
         let mut next = |bound: usize| {
