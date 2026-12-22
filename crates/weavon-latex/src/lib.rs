@@ -283,6 +283,9 @@ pub(crate) struct LatexWriter<'a> {
     pub(crate) in_definition: bool,
     /// `true` inside a command of the `soul` package.
     pub(crate) in_soul: bool,
+    /// The addresses of the children of an emphasis command that no note
+    /// splits. No note splits an emphasis command among them.
+    pub(crate) unsplit: std::ops::Range<*const Inline>,
     /// `true` inside a heading.
     pub(crate) in_heading: bool,
     /// `true` inside the term of a definition list.
@@ -351,6 +354,7 @@ impl<'a> LatexWriter<'a> {
             in_minipage_env: false,
             in_cell: false,
             in_soul: false,
+            unsplit: <[Inline]>::as_ptr_range(&[]),
             in_definition: false,
             chapter_class: false,
             slide_level: 0,

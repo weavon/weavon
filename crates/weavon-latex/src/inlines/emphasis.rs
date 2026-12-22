@@ -116,10 +116,15 @@ impl LatexWriter<'_> {
         {
             return self.write_emphasis_command(name, inlines);
         }
-        match split_emphasis(inline, self.max_depth) {
-            Some(parts) => parts.iter().try_for_each(|part| self.write_inline(part)),
-            None => self.write_emphasis_command(name, inlines),
+        if !self.unsplit.contains(&std::ptr::from_ref(inline))
+            && let Some(parts) = split_emphasis(inline, self.max_depth)
+        {
+            return parts.iter().try_for_each(|part| self.write_inline(part));
         }
+        let outer = std::mem::replace(&mut self.unsplit, inlines.as_ptr_range());
+        let result = self.write_emphasis_command(name, inlines);
+        self.unsplit = outer;
+        result
     }
 
     fn write_emphasis_command(&mut self, name: &str, inlines: &[Inline]) -> Result<()> {
