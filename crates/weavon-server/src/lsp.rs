@@ -41,9 +41,9 @@ mod workspace;
 use document::{Doc, Lines, uri_path};
 #[cfg(test)]
 use document::{path_uri, token};
+use references::{BibEntry, BibReader};
 #[cfg(test)]
-use references::headings;
-use references::{BibEntry, bib_entries};
+use references::{bib_entries, headings};
 use workspace::Root;
 
 /// The largest number of bytes of all bibliography files of a document, and of
@@ -402,8 +402,11 @@ impl Lsp<'_> {
             });
             if read.is_ok() {
                 budget -= bytes.len();
-                let mut entries = bib_entries(&String::from_utf8_lossy(&bytes));
-                out.get_or_insert_with(Vec::new).append(&mut entries);
+                let text = String::from_utf8_lossy(&bytes);
+                let entries = BibReader { text: &text, at: 0 };
+                let active = |_: &BibEntry| !cancel.is_some_and(CancelToken::is_cancelled);
+                out.get_or_insert_with(Vec::new)
+                    .extend(entries.take_while(active));
             }
         }
         out

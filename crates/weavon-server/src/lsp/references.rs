@@ -129,77 +129,164 @@ pub(crate) struct BibEntry {
 /// Returns the entries of BibTeX or BibLaTeX text, without `@string`,
 /// `@preamble` and `@comment`.
 pub(crate) fn bib_entries(text: &str) -> Vec<BibEntry> {
-    let mut out = Vec::new();
-    for (at, _) in text.match_indices('@') {
-        let rest = text.at(at + 1..);
-        let Some(open) = rest.find(['{', '(']) else {
-            continue;
-        };
-        let kind = rest.at(..open).trim();
-        if kind.is_empty()
-            || !kind.bytes().all(|b| b.is_ascii_alphabetic())
-            || ["string", "preamble", "comment"]
-                .iter()
-                .any(|k| kind.eq_ignore_ascii_case(k))
-        {
-            continue;
-        }
-        let body = rest.at(open + 1..);
-        let end = body.find("\n@").unwrap_or(body.len());
-        let entry = body.at(..end);
-        let Some(comma) = entry.find(',') else {
-            continue;
-        };
-        let key = entry.at(..comma).trim();
-        if key.is_empty() || key.contains(char::is_whitespace) {
-            continue;
-        }
-        let fields = entry.at(comma..);
-        out.push(BibEntry {
-            key: key.to_owned(),
-            start: text.len() - body.len() + entry.len() - entry.trim_start().len(),
-            title: bib_field(fields, "title"),
-            author: bib_field(fields, "author"),
-            year: bib_field(fields, "year"),
-        });
-    }
-    out
+    BibReader { text, at: 0 }.collect()
 }
 
-fn bib_field(fields: &str, name: &str) -> String {
-    let lower = fields.to_ascii_lowercase();
-    let mut from = 0;
-    while let Some(found) = lower.at(from..).find(name) {
-        let at = from + found;
-        from = at + name.len();
-        let before = lower.at(..at).chars().next_back();
-        let after = lower.at(from..).trim_start();
-        if !before.is_some_and(|c| c == ',' || c.is_whitespace()) || !after.starts_with('=') {
-            continue;
-        }
-        let value = after.at(1..).trim_start();
-        let offset = fields.len() - value.len();
-        let value = fields.at(offset..);
-        let text = match value.chars().next() {
-            Some('{') => {
-                let mut depth = 0;
-                let end = value
-                    .char_indices()
-                    .find(|&(_, c)| {
-                        depth += i32::from(c == '{') - i32::from(c == '}');
-                        depth == 0
-                    })
-                    .map_or(value.len(), |(i, _)| i);
-                value.at(1..end)
-            }
-            Some('"') => value.at(1..).split('"').next().unwrap_or_default(),
-            _ => value.split([',', '\n', '}']).next().unwrap_or_default(),
-        };
-        return text
-            .replace(['{', '}'], "")
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
+/// Reads the entries of BibTeX text one after the other. Each step moves
+/// `at` forward, so the full read takes linear time. An entry without its
+/// closing delimiter ends before the next line that starts an entry.
+pub(super) struct BibReader<'t> {
+    pub(super) text: &'t str,
+    pub(super) at: usize,
+}
+
+impl<'t> BibReader<'t> {
+    fn peek(&self) -> Option<u8> {
+        self.text.as_bytes().get(self.at).copied()
     }
-    String::new()
+
+    fn skip(&mut self, wanted: impl Fn(u8) -> bool) -> &'t str {
+        let start = self.at;
+        while self.peek().is_some_and(&wanted) {
+            self.at += 1;
+        }
+        self.text.at(start..self.at)
+    }
+
+    /// Reads `@kind{` or `@kind(` and returns the kind.
+    fn header(&mut self) -> Option<&'t str> {
+        self.at += 1;
+        self.skip(|byte| byte.is_ascii_whitespace());
+        let kind = self.skip(|byte| byte.is_ascii_alphabetic());
+        self.skip(|byte| byte.is_ascii_whitespace());
+        if kind.is_empty() || !matches!(self.peek(), Some(b'{' | b'(')) {
+            return None;
+        }
+        self.at += 1;
+        Some(kind)
+    }
+
+    /// Returns `true` at an `@` that starts an entry.
+    fn at_header(&self) -> bool {
+        let mut ahead = BibReader { ..*self };
+        self.peek() == Some(b'@') && ahead.header().is_some()
+    }
+
+    /// Returns `true` at an entry that is the first text of its line.
+    fn at_next_entry(&self) -> bool {
+        self.at_header() && {
+            let before = self.text.at(..self.at).trim_end_matches([' ', '\t']);
+            before.is_empty() || before.ends_with('\n')
+        }
+    }
+
+    fn key(&mut self) -> Option<&'t str> {
+        let start = self.at;
+        while self
+            .peek()
+            .is_some_and(|byte| !byte.is_ascii_whitespace() && !matches!(byte, b',' | b'{' | b'}'))
+            && !self.at_header()
+        {
+            self.at += 1;
+        }
+        let key = self.text.at(start..self.at);
+        self.skip(|byte| byte.is_ascii_whitespace());
+        (!key.is_empty() && !key.starts_with('@') && self.peek() == Some(b',')).then_some(key)
+    }
+
+    /// Reads a value in braces or quotation marks, or a value that ends at a
+    /// comma, a line end or `close`.
+    fn value(&mut self, close: u8) -> &'t str {
+        let open = self.peek().filter(|byte| matches!(byte, b'{' | b'"'));
+        self.at += usize::from(open.is_some());
+        let start = self.at;
+        let mut depth = 0_usize;
+        while let Some(byte) = self.peek().filter(|_| !self.at_next_entry()) {
+            let last = match open {
+                Some(b'{') => byte == b'}',
+                Some(_) => byte == b'"',
+                None => matches!(byte, b',' | b'\n' | b'}') || byte == close,
+            };
+            if last && depth == 0 {
+                let value = self.text.at(start..self.at);
+                self.at += usize::from(open.is_some());
+                return value;
+            }
+            match byte {
+                b'{' => depth += 1,
+                b'}' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            self.at += 1;
+        }
+        self.text.at(start..self.at)
+    }
+}
+
+impl Iterator for BibReader<'_> {
+    type Item = BibEntry;
+
+    fn next(&mut self) -> Option<BibEntry> {
+        loop {
+            self.at += self.text.at(self.at..).find('@')?;
+            let Some(kind) = self.header() else {
+                continue;
+            };
+            if ["string", "preamble", "comment"]
+                .iter()
+                .any(|other| kind.eq_ignore_ascii_case(other))
+            {
+                continue;
+            }
+            let close = if self.text.at(..self.at).ends_with('(') {
+                b')'
+            } else {
+                b'}'
+            };
+            self.skip(|byte| byte.is_ascii_whitespace());
+            let start = self.at;
+            let Some(key) = self.key() else {
+                continue;
+            };
+            let mut entry = BibEntry {
+                key: key.to_owned(),
+                start,
+                ..BibEntry::default()
+            };
+            while let Some(byte) = self.peek().filter(|_| !self.at_next_entry()) {
+                if byte == close {
+                    self.at += 1;
+                    break;
+                }
+                if matches!(byte, b'{' | b'"') {
+                    self.value(close);
+                    continue;
+                }
+                let name =
+                    self.skip(|byte| !byte.is_ascii_whitespace() && !b",=#@{}()\"".contains(&byte));
+                if name.is_empty() {
+                    self.at += 1;
+                    continue;
+                }
+                self.skip(|byte| byte.is_ascii_whitespace());
+                if self.peek() != Some(b'=') {
+                    continue;
+                }
+                self.at += 1;
+                self.skip(|byte| byte.is_ascii_whitespace());
+                let value = self.value(close);
+                let field = match name {
+                    name if name.eq_ignore_ascii_case("title") => &mut entry.title,
+                    name if name.eq_ignore_ascii_case("author") => &mut entry.author,
+                    name if name.eq_ignore_ascii_case("year") => &mut entry.year,
+                    _ => continue,
+                };
+                if field.is_empty() {
+                    let words = value.replace(['{', '}'], "");
+                    *field = words.split_whitespace().collect::<Vec<_>>().join(" ");
+                }
+            }
+            return Some(entry);
+        }
+    }
 }
