@@ -27,7 +27,7 @@ pub const MAX_ENTRIES: usize = 1 << 17;
 /// The size in bytes of the largest collection, before and after
 /// decompression.
 pub const MAX_COLLECTION_BYTES: usize = 256 << 20;
-/// The largest number of notes of one collection.
+/// The largest number of notes that [`package`] writes.
 pub const MAX_NOTES: usize = 1 << 20;
 
 weavon_plugin_sdk::export_plugin!(run);

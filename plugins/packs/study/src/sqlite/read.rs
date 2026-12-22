@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 
+use weavon_plugin_kit::work::Work;
 use weavon_plugin_sdk::Failure;
 
 use crate::grow;
@@ -21,6 +22,10 @@ const MAX_OBJECTS: usize = 1 << 10;
 const MAX_SCHEMA_BYTES: usize = 32 << 10;
 const MAX_STATEMENT_BYTES: usize = 4 << 10;
 
+/// The measured fuel of a row with no value, and of each byte of its header.
+const UNITS_PER_ROW: u64 = 200;
+const UNITS_PER_HEADER_BYTE: u64 = 50;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Encoding {
     Utf8,
@@ -34,6 +39,7 @@ pub(crate) struct Database<'a> {
     /// The bytes of a page that hold data. The other bytes are at the end.
     usable: usize,
     encoding: Encoding,
+    work: Work,
 }
 
 pub(crate) struct Table {
@@ -102,7 +108,7 @@ fn varint_len(bytes: &[u8], at: &mut usize) -> Result<usize> {
 
 #[derive(Debug, Clone, Copy)]
 struct Cell {
-    kind: u64,
+    kind: usize,
     start: usize,
     len: usize,
 }
@@ -115,7 +121,7 @@ pub(crate) struct Row<'r> {
 }
 
 impl<'r> Row<'r> {
-    fn cell(&self, column: usize) -> Option<(u64, &'r [u8])> {
+    fn cell(&self, column: usize) -> Option<(usize, &'r [u8])> {
         let cell = self.cells.get(column)?;
         let bytes = self.payload.get(cell.start..cell.start + cell.len)?;
         Some((cell.kind, bytes))
@@ -164,7 +170,7 @@ impl<'r> Row<'r> {
 }
 
 impl<'a> Database<'a> {
-    pub(crate) fn open(bytes: &'a [u8]) -> Result<Self> {
+    pub(crate) fn open(bytes: &'a [u8], work: &Work) -> Result<Self> {
         if !bytes.starts_with(MAGIC) {
             return Err(Failure::Malformed);
         }
@@ -188,6 +194,7 @@ impl<'a> Database<'a> {
             page_len,
             usable: page_len - reserved,
             encoding,
+            work: work.clone(),
         })
     }
 
@@ -208,10 +215,9 @@ impl<'a> Database<'a> {
             },
         };
         let mut found = None;
-        let (mut objects_left, mut bytes_left) = (MAX_OBJECTS, MAX_SCHEMA_BYTES);
-        self.rows(&schema, &mut |row| {
+        let mut objects_left = MAX_OBJECTS;
+        self.walk(&schema, MAX_SCHEMA_BYTES, &mut |row| {
             spend(&mut objects_left, 1)?;
-            spend(&mut bytes_left, row.payload.len())?;
             let is = |column: usize, text: &str| {
                 row.text(column)
                     .is_some_and(|value| value.eq_ignore_ascii_case(text))
@@ -238,11 +244,20 @@ impl<'a> Database<'a> {
         table: &Table,
         visit: &mut dyn FnMut(&Row<'_>) -> Result<()>,
     ) -> Result<()> {
+        self.walk(table, self.bytes.len(), visit)
+    }
+
+    fn walk(
+        &self,
+        table: &Table,
+        max_payload: usize,
+        visit: &mut dyn FnMut(&Row<'_>) -> Result<()>,
+    ) -> Result<()> {
         let mut walk = Walk {
             db: self,
             columns: &table.columns,
             seen: vec![false; self.bytes.len() / self.page_len + 1],
-            payload_left: self.bytes.len(),
+            payload_left: max_payload,
             cells: Vec::new(),
         };
         walk.page(table.root, 0, visit)
@@ -255,8 +270,7 @@ struct Walk<'w, 'a> {
     /// The pages of the walk. A page has one parent, so a second visit is a
     /// cycle or a shared page.
     seen: Vec<bool>,
-    /// Two cells cannot share bytes, so the payloads together cannot be
-    /// larger than the file.
+    /// The bytes that the payloads of the other cells can have together.
     payload_left: usize,
     cells: Vec<Cell>,
 }
@@ -290,6 +304,9 @@ impl<'a> Walk<'_, 'a> {
         };
         let cells = u16_at(page, head + 3)?;
         let pointers = head + if is_interior { 12 } else { 8 };
+        // Two cells cannot share bytes, so the cells together cannot be larger
+        // than the page.
+        let mut cell_bytes = page.len();
         for cell in 0..cells {
             let mut at = u16_at(page, pointers + 2 * cell)?;
             if is_interior {
@@ -297,7 +314,7 @@ impl<'a> Walk<'_, 'a> {
                 at += 4;
             }
             if kind != TABLE_INTERIOR {
-                self.cell(page, at, visit)?;
+                spend(&mut cell_bytes, self.cell(page, at, visit)?)?;
             }
         }
         if is_interior {
@@ -306,13 +323,15 @@ impl<'a> Walk<'_, 'a> {
         Ok(())
     }
 
+    /// Gives the number of bytes that the cell has in its page.
     fn cell(
         &mut self,
         page: &'a [u8],
-        mut at: usize,
+        cell: usize,
         visit: &mut dyn FnMut(&Row<'_>) -> Result<()>,
-    ) -> Result<()> {
+    ) -> Result<usize> {
         let usable = self.db.usable;
+        let mut at = cell;
         let len = varint_len(page, &mut at)?;
         let (rowid, max) = if self.columns.has_rowid {
             let rowid = varint(page, &mut at)?.cast_signed();
@@ -323,10 +342,10 @@ impl<'a> Walk<'_, 'a> {
         } else {
             (None, (usable - 12) * 64 / 255 - 23)
         };
-        self.payload_left = self
-            .payload_left
-            .checked_sub(len)
-            .ok_or(Failure::Malformed)?;
+        if len > self.db.bytes.len() {
+            return Err(Failure::Malformed);
+        }
+        spend(&mut self.payload_left, len)?;
         let local = local_len(usable, max, len);
         let start = page.get(at..at + local).ok_or(Failure::Malformed)?;
         let payload = if local == len {
@@ -341,7 +360,8 @@ impl<'a> Walk<'_, 'a> {
             payload: &payload,
             cells: &self.cells,
             encoding: self.db.encoding,
-        })
+        })?;
+        Ok(at + local - cell)
     }
 
     fn overflow(&mut self, start: &[u8], first: u32, len: usize) -> Result<Vec<u8>> {
@@ -363,8 +383,10 @@ impl<'a> Walk<'_, 'a> {
         let mut at = 0;
         let mut start = varint_len(payload, &mut at)?;
         let head = payload.get(..start).ok_or(Failure::Malformed)?;
+        self.db.work.spend(1, UNITS_PER_ROW)?;
+        self.db.work.spend(head.len(), UNITS_PER_HEADER_BYTE)?;
         while at < head.len() {
-            let kind = varint(head, &mut at)?;
+            let kind = varint_len(head, &mut at)?;
             let len = match kind {
                 0 | 8 | 9 => 0,
                 1..=4 => kind,
@@ -373,13 +395,14 @@ impl<'a> Walk<'_, 'a> {
                 10 | 11 => return Err(Failure::Malformed),
                 _ => (kind - 12) / 2,
             };
-            let len = usize::try_from(len).map_err(|_| Failure::Malformed)?;
-            let end = start.checked_add(len).filter(|&end| end <= payload.len());
             if self.cells.len() == MAX_COLUMNS {
                 return Err(Failure::Limit);
             }
             self.cells.push(Cell { kind, start, len });
-            start = end.ok_or(Failure::Malformed)?;
+            if len > payload.len() - start {
+                return Err(Failure::Malformed);
+            }
+            start += len;
         }
         Ok(())
     }

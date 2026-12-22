@@ -136,7 +136,7 @@ An input that passes a cap ends with the failure `Limit`.
 | Tables and other objects of a collection, and the size of their descriptions | `MAX_OBJECTS` and `MAX_SCHEMA_BYTES` in `src/sqlite/read.rs` |
 | SQL statement of one table | `MAX_STATEMENT_BYTES` in `src/sqlite/read.rs` |
 | Columns of one table, and values in one row | `MAX_COLUMNS` in `src/sqlite/read.rs` |
-| Notes of a collection. The cap of the cards is 8 times this number. | `MAX_NOTES` in `src/lib.rs` |
+| Rows, cards, and names of a collection, and other steps that can give no text | `Work` in `weavon-plugin-kit/src/work.rs` |
 | Inlines and blocks of one field | `MAX_NODES` in `weavon-plugin-kit/src/markup.rs` |
 | Size of a quiz file | `MAX_QUIZ_BYTES` in `src/quiz/mod.rs` |
 | Questions of a quiz | `MAX_QUESTIONS` in `src/quiz/mod.rs` |
@@ -148,6 +148,8 @@ The content of an HTML element in more elements than `MAX_DEPTH` in `src/anki/fi
 ## Fuel
 
 The host stops a plugin that uses more fuel than its limit, and the result is `PluginError::OutOfFuel`. A collection that needs more memory than the limit of the host ends with `Limit` when the plugin decompresses it.
+
+The plugin cannot read the fuel limit of the host. So the steps that can give no text have a fixed budget (`Work` in `weavon-plugin-kit/src/work.rs`), which fits the restricted limit. Examples of these steps are a row, a card, an HTML tag, and a block of compressed data. Each step takes its measured fuel from the budget, and a collection that needs more ends with `Limit`. The text that a note writes gives the fuel of the note back to the budget. With one card for each note, the budget is sufficient for each collection that fits the default limit.
 
 | Content | Fuel | Restricted limit, 25 million | Default limit, 50 million |
 | --- | --- | --- | --- |

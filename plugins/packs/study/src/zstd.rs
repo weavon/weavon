@@ -2,6 +2,7 @@
 //! uses for its collection. The decoder does not use the checksum of the
 //! content, because the ZIP archive has a checksum of the same data.
 
+use weavon_plugin_kit::work::Work;
 use weavon_plugin_sdk::Failure;
 
 use crate::grow;
@@ -20,6 +21,17 @@ const MAX_WEIGHTS: usize = 255;
 /// header, but at most this number of times the compressed data. The size can be
 /// false.
 const TRUSTED_RATIO: usize = 16;
+
+/// The measured fuel of a frame or a block with no data.
+const UNITS_PER_BLOCK: u64 = 450;
+/// The measured fuel to make the largest tables of one compressed block.
+const UNITS_PER_TABLES: u64 = 170_000;
+/// The measured fuel of a sequence that uses no bits. Four literals of one bit
+/// use less.
+const UNITS_PER_STEP: u64 = 1_100;
+const LITERALS_PER_STEP: usize = 4;
+/// Common data has more than this number of bytes for each step.
+const BYTES_PER_STEP: usize = 2;
 
 const LITERAL_LENGTHS: Code = Code {
     max_accuracy: 9,
@@ -359,11 +371,20 @@ struct Content {
     /// The length after the current frame, or `cap` when the frame does not tell
     /// its size.
     expected: usize,
+    work: Work,
+    /// The steps that the size of the data explains.
+    steps_left: usize,
 }
 
 impl Content {
     fn len(&self) -> usize {
         self.bytes.len()
+    }
+
+    fn spend_steps(&mut self, steps: usize) -> Result<()> {
+        let explained = steps.min(self.steps_left);
+        self.steps_left -= explained;
+        self.work.spend(steps - explained, UNITS_PER_STEP)
     }
 
     fn reserve(&mut self, len: usize) -> Result<()> {
@@ -409,14 +430,24 @@ struct Frame {
     literals: Vec<u8>,
 }
 
-pub(crate) fn decompress(bytes: &[u8], cap: usize) -> Result<Vec<u8>> {
+/// Decompresses the frames of `bytes`, which has `stored_len` bytes in its
+/// archive.
+pub(crate) fn decompress(
+    bytes: &[u8],
+    cap: usize,
+    stored_len: usize,
+    work: &Work,
+) -> Result<Vec<u8>> {
     let mut bytes = Bytes(bytes);
     let mut out = Content {
         bytes: Vec::new(),
         cap,
         expected: cap,
+        work: work.clone(),
+        steps_left: stored_len / BYTES_PER_STEP,
     };
     while !bytes.0.is_empty() {
+        work.spend(1, UNITS_PER_BLOCK)?;
         let magic = bytes.number(4)? as u32;
         if magic & !15 == SKIPPABLE {
             let len = bytes.number(4)?;
@@ -467,6 +498,7 @@ fn frame(bytes: &mut Bytes<'_>, out: &mut Content) -> Result<()> {
         literals: Vec::new(),
     };
     loop {
+        out.work.spend(1, UNITS_PER_BLOCK)?;
         let head = bytes.number(3)? as usize;
         let len = head >> 3;
         if len > MAX_BLOCK {
@@ -493,7 +525,8 @@ fn frame(bytes: &mut Bytes<'_>, out: &mut Content) -> Result<()> {
 
 impl Frame {
     fn block(&mut self, mut bytes: Bytes<'_>, out: &mut Content) -> Result<()> {
-        self.read_literals(&mut bytes)?;
+        out.work.spend(1, UNITS_PER_TABLES)?;
+        self.read_literals(&mut bytes, out)?;
         let count = match usize::from(bytes.byte()?) {
             few @ 0..128 => few,
             255 => bytes.number(2)? as usize + 0x7F00,
@@ -502,6 +535,7 @@ impl Frame {
         if count == 0 {
             return out.extend(&self.literals);
         }
+        out.spend_steps(count)?;
         let modes = bytes.byte()?;
         let [lengths, offsets, matches] = &mut self.tables;
         let lengths = LITERAL_LENGTHS.table(modes >> 6, &mut bytes, lengths)?;
@@ -552,7 +586,7 @@ impl Frame {
         grow(&mut self.literals, len, len)
     }
 
-    fn read_literals(&mut self, bytes: &mut Bytes<'_>) -> Result<()> {
+    fn read_literals(&mut self, bytes: &mut Bytes<'_>, out: &mut Content) -> Result<()> {
         let first = usize::from(*bytes.0.first().ok_or(Failure::Malformed)?);
         let kind = first & 3;
         let form = first >> 2 & 3;
@@ -574,6 +608,7 @@ impl Frame {
         let len = (sizes & mask) as usize;
         let mut body = Bytes(bytes.take((sizes >> width & mask) as usize)?);
         self.reserve_literals(len)?;
+        out.spend_steps(len / LITERALS_PER_STEP)?;
         if kind == 2 {
             self.huffman = Some(Huffman::read(&mut body)?);
         }

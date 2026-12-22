@@ -240,6 +240,11 @@ impl Entry {
     pub fn size(&self) -> u64 {
         self.location.size
     }
+
+    /// The size in bytes before decompression, from the central directory.
+    pub fn compressed_size(&self) -> u64 {
+        self.location.compressed
+    }
 }
 
 /// Decodes the name of an entry. An Info-ZIP Unicode Path field counts only

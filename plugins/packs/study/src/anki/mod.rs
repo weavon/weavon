@@ -30,20 +30,36 @@ const LIMITS: Limits = Limits {
     ratio: 1_000,
 };
 
+/// A collection of notes is at most this number of times as long as its
+/// compressed data. The other bytes repeat the same content.
+const COMMON_RATIO: u64 = 8;
+/// The measured fuel to decompress and to check one byte is 12. This value
+/// includes a part of the fuel to read the byte.
+const UNITS_PER_REPEATED_BYTE: u64 = 20;
+
 pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
     let mut archive = Archive::open(input, LIMITS)?;
     let mut names = COLLECTIONS.into_iter();
     let (entry, is_zstd) = names
         .find_map(|(name, is_zstd)| Some((archive.find(name)?, is_zstd)))
         .ok_or(Failure::UnknownFormat)?;
+    let sizes = archive.entries().get(entry);
+    let (size, compressed) = sizes.map_or((0, 0), |entry| (entry.size(), entry.compressed_size()));
+    let work = archive.work().clone();
+    let spend_repeated = |len: u64| {
+        let repeated = len.saturating_sub(compressed.saturating_mul(COMMON_RATIO));
+        work.spend(repeated as usize, UNITS_PER_REPEATED_BYTE)
+    };
+    spend_repeated(size)?;
     let mut bytes = archive.read(entry, LIMITS.entry_bytes)?;
     drop(archive);
     if is_zstd {
         let cap = input.len().saturating_mul(LIMITS.ratio);
         let cap = cap.clamp(RATIO_MIN_BYTES, LIMITS.entry_bytes);
-        bytes = zstd::decompress(&bytes, cap as usize)?;
+        bytes = zstd::decompress(&bytes, cap as usize, compressed as usize, &work)?;
+        spend_repeated(bytes.len() as u64)?;
     }
-    let collection = Collection::read(&Database::open(&bytes)?)?;
+    let collection = Collection::read(&Database::open(&bytes, &work)?, &work)?;
     drop(bytes);
-    page::write(collection, output)
+    page::write(collection, &work, output)
 }

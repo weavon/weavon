@@ -2,6 +2,7 @@
 mod fixtures;
 
 use weavon_plugin_kit::testing::canonical_outline;
+use weavon_plugin_kit::work::Work;
 use weavon_plugin_sdk::{Failure, run_on_bytes};
 
 use crate::package::{self, Card, Content, Deck, Media};
@@ -142,7 +143,7 @@ fn field_reads_damaged_html() {
     for (html, expected) in cases {
         assert_eq!(field(html), expected, "{html}");
     }
-    let deep = format!("{}a{}", "<b>".repeat(5_000), "</b>".repeat(5_000));
+    let deep = format!("{}a{}", "<b>".repeat(2_000), "</b>".repeat(2_000));
     assert!(field(&deep).contains('a'));
 }
 
@@ -188,10 +189,11 @@ fn package_of_the_writer_reads_back() {
 
 #[test]
 fn package_can_have_long_fields_and_many_cards() {
-    let card = |number: usize| basic(&format!("card {number}"), &"x".repeat(number % 10_000));
-    let outline = convert(&package((0..20_000).step_by(3).map(card).collect()));
-    assert_eq!(notes(&outline), 6_667);
-    let longest = format!("td: card 9999 | {}\n", "x".repeat(9_999));
+    let len = |number: usize| if number % 50 == 1 { 5 * number } else { 1 };
+    let card = |number: usize| basic(&format!("card {number}"), &"x".repeat(len(number)));
+    let outline = convert(&package((0..2_000).map(card).collect()));
+    assert_eq!(notes(&outline), 2_000);
+    let longest = format!("td: card 1951 | {}\n", "x".repeat(9_755));
     assert!(outline.contains(&longest));
 }
 
@@ -203,7 +205,7 @@ fn writer_makes_a_card_for_each_number_of_a_gap() {
     }];
     let package = package::write(&decks, &[], TIME).expect("the package is valid");
     let collection = entry(&package, "collection.anki2");
-    let database = Database::open(&collection).expect("the database is valid");
+    let database = Database::open(&collection, &Work::default()).expect("the database is valid");
     let cards = database.table("cards").expect("the schema is valid");
     let cards = cards.expect("the table is present");
     let order = cards.column("ord").expect("the column is present");
@@ -239,18 +241,23 @@ fn writer_refuses_a_cloze_text_with_no_valid_gap() {
 #[test]
 fn zstandard_data_can_have_more_than_one_frame() {
     let frame = entry(NEW, "collection.anki21b");
-    let content = zstd::decompress(&frame, 1 << 20).expect("the frame reads");
+    let decompress =
+        |bytes: &[u8], cap| zstd::decompress(bytes, cap, bytes.len(), &Work::default());
+    let content = decompress(&frame, 1 << 20).expect("the frame reads");
     assert!(content.starts_with(b"SQLite format 3\0"));
     let skippable = [&[0x5F, 0x2A, 0x4D, 0x18, 3, 0, 0, 0][..], b"abc"].concat();
     let both = [skippable, frame.clone(), fixtures::zstd(b"end")].concat();
     let expected = [&content[..], b"end"].concat();
-    assert_eq!(zstd::decompress(&both, 1 << 20), Ok(expected));
-    assert_eq!(zstd::decompress(&frame, 1 << 10), Err(Failure::Limit));
+    assert_eq!(decompress(&both, 1 << 20), Ok(expected));
+    assert_eq!(decompress(&frame, 1 << 10), Err(Failure::Limit));
 }
 
 #[test]
 fn huffman_table_has_a_symbol_for_each_byte_value_and_no_more() {
-    let read = |weights, code: &[u8]| zstd::decompress(&huffman_frame(weights, code), 1 << 10);
+    let read = |weights, code: &[u8]| {
+        let frame = huffman_frame(weights, code);
+        zstd::decompress(&frame, 1 << 10, frame.len(), &Work::default())
+    };
     assert_eq!(read(WEIGHTS_255, &[0, 1]), Ok(vec![0]));
     assert_eq!(read(WEIGHTS_255, &[0xFF]), Ok(vec![255]));
     assert_eq!(read(WEIGHTS_256, &[0, 1]), Err(Failure::Malformed));

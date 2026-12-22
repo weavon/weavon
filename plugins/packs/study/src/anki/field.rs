@@ -35,6 +35,17 @@ const FORMULAS: [(&str, &str, &str); 5] = [
     ("[latex]", "[/latex]", DISPLAY),
 ];
 
+/// The measured fuel to read the marks of `html` when they give no output.
+pub(super) fn units(html: &str) -> u64 {
+    let units = html.bytes().map(|byte| match byte {
+        b'<' => 3_200,
+        b'&' | b'[' | b'{' | b'}' | b'\\' => 1_700,
+        b'=' | b' ' | b'\t' | b'\n' | b'\r' => 300,
+        _ => 0,
+    });
+    units.sum()
+}
+
 pub(super) fn blocks(html: &str) -> Result<Vec<Block>, Failure> {
     if next_mark(html).is_none() {
         return Ok(text_cell(html));

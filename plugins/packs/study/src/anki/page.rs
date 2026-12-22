@@ -7,6 +7,7 @@ use std::io::Write;
 use weavon_ast::json::ToJson;
 use weavon_ast::{API_VERSION, Attr, Block};
 use weavon_plugin_kit::doc::{text_cell, words};
+use weavon_plugin_kit::work::Work;
 use weavon_plugin_sdk::Failure;
 
 use super::collection::{Collection, DeckPath, Note, NoteType};
@@ -14,6 +15,14 @@ use super::field;
 
 const MAX_LEVEL: usize = 6;
 const FLUSH_BYTES: usize = 64 << 10;
+
+/// The measured fuel to write one byte of a name.
+const UNITS_PER_NAME_BYTE: u64 = 120;
+/// The measured fuel of a field with no text, and of a byte of white space.
+const UNITS_PER_FIELD: u64 = 250;
+const UNITS_PER_SPACE: u64 = 55;
+/// The measured fuel to write one byte of a row with text.
+const UNITS_PER_OUTPUT_BYTE: u64 = 130;
 
 const ATTR: &str = r#"["",[],[]]"#;
 
@@ -24,9 +33,14 @@ fn encode<T: ToJson + ?Sized>(value: &T, json: &mut Vec<u8>) {
 struct Page<'a> {
     out: &'a mut dyn Write,
     json: Vec<u8>,
+    work: &'a Work,
 }
 
-pub(super) fn write(collection: Collection, out: &mut dyn Write) -> Result<(), Failure> {
+pub(super) fn write(
+    collection: Collection,
+    work: &Work,
+    out: &mut dyn Write,
+) -> Result<(), Failure> {
     let Collection { note_types, decks } = collection;
     let [major, minor, patch, build] = API_VERSION;
     let start = format!(
@@ -35,6 +49,7 @@ pub(super) fn write(collection: Collection, out: &mut dyn Write) -> Result<(), F
     let mut page = Page {
         out,
         json: start.into_bytes(),
+        work,
     };
     let mut last = DeckPath::new();
     let mut is_first = true;
@@ -101,6 +116,8 @@ impl Page<'_> {
         self.push(&vec![column; columns].join(","));
         self.push(&format!("],[{ATTR},["));
         let names = note_type.map_or(&[][..], |note_type| &note_type.fields);
+        let name_bytes = caption.len() + names.iter().map(String::len).sum::<usize>();
+        self.work.spend(name_bytes, UNITS_PER_NAME_BYTE)?;
         let names = names.iter().map(String::as_str);
         let names = names.chain(std::iter::repeat("")).take(has_text.len());
         self.row(names, has_tags.then_some("Tags"), &has_text, |name| {
@@ -118,6 +135,8 @@ impl Page<'_> {
         Ok(())
     }
 
+    /// Writes one row. A row can have much text and no output, so the work of
+    /// the text comes from the budget, and the output gives it back.
     fn row<'f>(
         &mut self,
         fields: impl Iterator<Item = &'f str>,
@@ -125,6 +144,9 @@ impl Page<'_> {
         has_text: &[bool],
         blocks: impl Fn(&str) -> Result<Vec<Block>, Failure>,
     ) -> Result<(), Failure> {
+        let row_start = self.json.len();
+        let mut units = has_text.len() as u64 * UNITS_PER_FIELD;
+        self.work.spend(1, units)?;
         self.push(r#"[["",[],[]],["#);
         let mut is_first = true;
         let fields = fields.chain(std::iter::repeat("")).zip(has_text);
@@ -133,7 +155,12 @@ impl Page<'_> {
             self.separate(&mut is_first);
             self.push(r#"[["",[],[]],{"t":"AlignDefault"},1,1,["#);
             let start = self.json.len();
+            self.work.spend(text.len(), UNITS_PER_SPACE)?;
+            units += text.len() as u64 * UNITS_PER_SPACE;
             if !self.push_words(text) {
+                let marks = field::units(text);
+                self.work.spend(1, marks)?;
+                units += marks;
                 self.json.truncate(start - 1);
                 encode(&blocks(text)?, &mut self.json);
                 self.push("]");
@@ -142,6 +169,9 @@ impl Page<'_> {
             }
         }
         self.push("]]");
+        let output = (self.json.len() - row_start) as u64;
+        self.work
+            .give_back(units.min(output * UNITS_PER_OUTPUT_BYTE));
         if self.json.len() > FLUSH_BYTES {
             self.flush()?;
         }

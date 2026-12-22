@@ -38,6 +38,11 @@ impl Work {
         self.left.set(left.ok_or(Failure::Limit)?);
         Ok(())
     }
+
+    /// Gives back `units` of a step that gave output.
+    pub fn give_back(&self, units: u64) {
+        self.left.set(self.left.get().saturating_add(units));
+    }
 }
 
 #[cfg(test)]
@@ -50,6 +55,15 @@ mod tests {
         assert_eq!(work.clone().spend(1, UNITS), Ok(()));
         assert_eq!(work.spend(1, 1), Err(Failure::Limit));
         assert_eq!(work.spend(0, 1), Ok(()));
+    }
+
+    #[test]
+    fn a_step_can_use_the_units_that_a_step_gave_back() {
+        let work = Work::default();
+        assert_eq!(work.spend(1, UNITS), Ok(()));
+        work.give_back(2);
+        assert_eq!(work.spend(2, 1), Ok(()));
+        assert_eq!(work.spend(1, 1), Err(Failure::Limit));
     }
 
     #[test]
