@@ -124,6 +124,13 @@ impl PeekError {
         matches!(self.0.as_ref(), PeekErrorKind::Failure { .. })
     }
 
+    pub(crate) fn failure_message(&self) -> Option<&str> {
+        match self.0.as_ref() {
+            PeekErrorKind::Failure { message, .. } => Some(message),
+            _ => None,
+        }
+    }
+
     /// Pops the outermost context frame if this error is a `Failure`.
     #[cold]
     #[inline(never)]
@@ -196,7 +203,7 @@ impl PeekError {
 
     #[cold]
     #[inline(never)]
-    fn with_index(self, index: usize) -> Self {
+    pub(crate) fn with_index(self, index: usize) -> Self {
         self.with_context(weavon_ast::join_text!("retrieving index ", index))
     }
 

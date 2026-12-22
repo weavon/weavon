@@ -356,8 +356,17 @@ fn dispatch(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
             method(cx, &type_name, &name, rest.get(2..).unwrap_or_default()).and_then(one)
         },
         "walk" => {
-            let type_name = name_argument(rest, 0)?;
-            method(cx, &type_name, "walk", rest.get(1..).unwrap_or_default()).and_then(one)
+            let call = Call {
+                cx,
+                name: &name_argument(rest, 0)?,
+                arguments: rest.get(1..).unwrap_or_default(),
+            };
+            let node = if call.name == "walk_inline" {
+                Node::Inline(call.required(0, "inline", |value| cx.sinline_fuzzy(value))?)
+            } else {
+                Node::Block(call.required(0, "block", |value| cx.sblock_fuzzy(value))?)
+            };
+            one(new_object(lua, walk_node(&call, node)?)?)
         },
         "eq" => eq_operation(cx, rest),
         "tostring" => tostring_operation(cx, rest),
@@ -553,16 +562,14 @@ fn list_operation(cx: &Cx, operation: &str, rest: &[Value]) -> Peek<Vec<Value>> 
         ("list_clone", ListNode::Inlines(items)) => one(push::sinlines(lua, &items)?),
         ("list_clone", ListNode::Blocks(items)) => one(push::sblocks(lua, &items)?),
         (_, ListNode::Inlines(mut items)) => {
-            let filter = Filter::peek(&call.argument(1))?;
-            walking(cx, || {
-                walk_blocks_and_inlines(cx, &filter, Subject::Inlines(&mut items))
+            walking(&call, |filter| {
+                walk_blocks_and_inlines(cx, filter, Subject::Inlines(&mut items))
             })?;
             one(push::sinlines(lua, &items)?)
         }
         (_, ListNode::Blocks(mut items)) => {
-            let filter = Filter::peek(&call.argument(1))?;
-            walking(cx, || {
-                walk_blocks_and_inlines(cx, &filter, Subject::Blocks(&mut items))
+            walking(&call, |filter| {
+                walk_blocks_and_inlines(cx, filter, Subject::Blocks(&mut items))
             })?;
             one(push::sblocks(lua, &items)?)
         }
@@ -574,8 +581,14 @@ enum ListNode {
     Blocks(Vec<SBlock>),
 }
 
-/// Runs `walk` and counts the calls of `walk` that are active.
-fn walking(cx: &Cx, walk: impl FnOnce() -> Peek<()>) -> Peek<()> {
+/// As in Pandoc, a call without a filter argument changes nothing, and a result
+/// of a filter function that does not convert gives a `PandocError`.
+fn walking(call: &Call, walk: impl FnOnce(&Filter) -> Peek<()>) -> Peek<()> {
+    let Some(filter) = call.arguments.get(1) else {
+        return Ok(());
+    };
+    let filter = Filter::peek(filter)?;
+    let cx = call.cx;
     let active = |change: fn(usize) -> usize| {
         cx.lua.app_data_ref::<Settings>().map(|settings| {
             let count = change(settings.active_walks.get());
@@ -591,9 +604,28 @@ fn walking(cx: &Cx, walk: impl FnOnce() -> Peek<()>) -> Peek<()> {
             " calls of walk are active"
         )));
     }
-    let result = walk();
+    let result = walk(&filter);
     active(|count| count.saturating_sub(1));
-    result
+    result.map_err(|error| {
+        if error.is_failure() {
+            error.thrown()
+        } else {
+            error
+        }
+    })
+}
+
+fn walk_node(call: &Call, mut node: Node) -> Peek<Node> {
+    let cx = call.cx;
+    walking(call, |filter| match &mut node {
+        Node::Pandoc(doc) => apply_fully(cx, filter, doc),
+        Node::Inline(inline) => walk_blocks_and_inlines(cx, filter, Subject::Inline(inline)),
+        Node::Block(block) => walk_blocks_and_inlines(cx, filter, Subject::Block(block)),
+        Node::Cell(cell) => walk_blocks_and_inlines(cx, filter, Subject::Cell(cell)),
+        Node::Row(row) => walk_blocks_and_inlines(cx, filter, Subject::Row(row)),
+        _ => Ok(()),
+    })?;
+    Ok(node)
 }
 
 /// Returns the name of the parameter `self` of a method, which is part of
@@ -651,19 +683,7 @@ fn method(cx: &Cx, type_name: &str, name: &str, arguments: &[Value]) -> Peek<Val
                 *doc = SPandoc::from_ast(lua, &ast)?;
             }
         }
-        "walk" => {
-            let filter = Filter::peek(&call.argument(1))?;
-            walking(cx, || match &mut node {
-                Node::Pandoc(doc) => apply_fully(cx, &filter, doc),
-                Node::Inline(inline) => {
-                    walk_blocks_and_inlines(cx, &filter, Subject::Inline(inline))
-                }
-                Node::Block(block) => walk_blocks_and_inlines(cx, &filter, Subject::Block(block)),
-                Node::Cell(cell) => walk_blocks_and_inlines(cx, &filter, Subject::Cell(cell)),
-                Node::Row(row) => walk_blocks_and_inlines(cx, &filter, Subject::Row(row)),
-                _ => Ok(()),
-            })?;
-        }
+        "walk" => node = walk_node(&call, node)?,
         other => {
             return Err(PeekError::throw(weavon_ast::join_text!(
                 "internal error: unknown method ",

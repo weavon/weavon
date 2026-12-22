@@ -249,8 +249,8 @@ local function type_of(value)
   return type(value)
 end
 
-pandoc.walk_block = c_wrap(call, 'walk', 'Block')
-pandoc.walk_inline = c_wrap(call, 'walk', 'Inline')
+pandoc.walk_block = c_wrap(call, 'walk', 'walk_block')
+pandoc.walk_inline = c_wrap(call, 'walk', 'walk_inline')
 
 local new_version = c_wrap(call, 'version', 'construct')
 
