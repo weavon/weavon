@@ -1,3 +1,5 @@
+mod tiki;
+
 use crate::CrateResult as Result;
 use weavon_ast::{Attr, Inline, MathType, QuoteType, Target};
 use weavon_core::shared::stringify;
@@ -13,7 +15,6 @@ enum Mark {
     Emph,
     StrongEmph,
     Underline,
-    Boxed,
     Strike,
     Sup,
     Sub,
@@ -41,7 +42,6 @@ fn rules(dialect: Dialect) -> &'static [Rule] {
             Rule("''", "''", Emph),
             Rule("===", "===", Underline),
             Rule("--", "--", Strike),
-            Rule("^", "^", Boxed),
         ],
         Dialect::TWiki => &[
             Rule("<!--", "-->", Comment),
@@ -109,15 +109,24 @@ fn pairs(text: &str, dialect: Dialect, smart: bool) -> Vec<Pair> {
         .rev()
         .map(|rule| (rule, PairState::default()))
         .collect();
+    let mut markers = if dialect == Dialect::Tiki {
+        tiki::markers(text)
+    } else {
+        Vec::new()
+    };
     let mut pairs = Vec::new();
     for (at, ch) in text.char_indices().rev() {
+        while markers.last().is_some_and(|marker| marker.start >= at) {
+            markers.pop();
+        }
+        let in_marker = markers.last().is_some_and(|marker| marker.end > at);
         let tail = weavon_core::shared::str_from(text, at);
         let left = weavon_core::shared::str_to(text, at).chars().next_back();
         let within_word = left.is_some_and(char::is_alphanumeric);
         for (rule, state) in &mut states {
             let Rule(open, close, mark) = *rule;
             let vim_style = dialect == Dialect::Vim && matches!(mark, Mark::Strong | Mark::Emph);
-            if ch == '\n' && (dialect == Dialect::Vim || matches!(mark, Mark::Boxed)) {
+            if ch == '\n' && dialect == Dialect::Vim {
                 state.end = None;
                 state.vim_closes.clear();
             }
@@ -127,27 +136,29 @@ fn pairs(text: &str, dialect: Dialect, smart: bool) -> Vec<Pair> {
                 state.end
             };
             let allows_repeat = dialect == Dialect::Tiki || matches!(mark, Mark::Sub);
-            let can_close = tail.strip_prefix(close).is_some_and(|after| {
-                let needs_word_end = dialect != Dialect::Tiki
-                    && open == close
-                    && matches!(
-                        mark,
-                        Mark::Strong | Mark::Emph | Mark::StrongEmph | Mark::Quote(_)
-                    )
-                    && !after.starts_with(['*', '_']);
-                (allows_repeat || !repeated(text, at, close, open, ch, left))
-                    && (!needs_word_end || !after.starts_with(char::is_alphanumeric))
-                    && (open != close
-                        || left.is_some_and(|c| !c.is_whitespace())
-                        || matches!(mark, Mark::Math | Mark::Code | Mark::Boxed))
-            });
+            let takes_text = matches!(mark, Mark::Code | Mark::Literal | Mark::Link | Mark::Image);
+            let can_close = (takes_text || !in_marker)
+                && tail.strip_prefix(close).is_some_and(|after| {
+                    let needs_word_end = dialect != Dialect::Tiki
+                        && open == close
+                        && matches!(
+                            mark,
+                            Mark::Strong | Mark::Emph | Mark::StrongEmph | Mark::Quote(_)
+                        )
+                        && !after.starts_with(['*', '_']);
+                    (allows_repeat || !repeated(text, at, close, open, ch, left))
+                        && (!needs_word_end || !after.starts_with(char::is_alphanumeric))
+                        && (open != close
+                            || left.is_some_and(|c| !c.is_whitespace())
+                            || matches!(mark, Mark::Math | Mark::Code))
+                });
             if let Some(stop) = end
-                && stop > at + open.len()
+                && (stop > at + open.len() || matches!(mark, Mark::Literal))
                 && tail.starts_with(open)
                 && (open != close
                     || !weavon_core::shared::str_from(tail, open.len())
                         .starts_with(char::is_whitespace)
-                    || matches!(mark, Mark::Math | Mark::Code | Mark::Boxed))
+                    || matches!(mark, Mark::Math | Mark::Code))
                 && (!matches!(mark, Mark::Quote(_)) || !within_word)
                 && (allows_repeat || !repeated(text, at, open, close, ch, left))
             {
@@ -296,8 +307,19 @@ pub(super) fn parse(
         };
         if dialect != Dialect::Vim && tail.starts_with(break_token) {
             flush(&mut frame.items, &mut scan.plain, dialect, smart);
+            frame.items.pop_if(|item| matches!(item, Inline::Space));
             frame.items.push(Inline::LineBreak);
             scan.at += break_token.len();
+            continue;
+        }
+        if dialect == Dialect::Tiki
+            && let Some((len, marker)) = tiki::marker(tail)
+        {
+            *copied = copied
+                .checked_sub((marker.len().saturating_sub(len)) as u64)
+                .ok_or_else(|| crate::parse_err("Wiki inline output limit exceeded"))?;
+            scan.plain.push_str(&marker);
+            scan.at += len;
             continue;
         }
         if dialect == Dialect::TWiki && scan.twiki_atom(frame, tail) {
@@ -325,7 +347,7 @@ pub(super) fn parse(
             let content = weavon_core::shared::str_range(text, start, end);
             // TWiki allows nested HTML style tags to share a closing tag.
             let resume = (end + close.len()).min(frame.end);
-            if let Some((wrapper, label)) = nested_mark(dialect, mark, content) {
+            if let Some((wrapper, label)) = nested_mark(dialect, open, mark, content) {
                 flush(&mut frame.items, &mut scan.plain, dialect, smart);
                 if frames.len() > limit {
                     return Err(crate::BoxError::from(depth_error()));
@@ -337,19 +359,6 @@ pub(super) fn parse(
                     wrapper,
                     items: Vec::new(),
                 });
-                continue;
-            }
-            if let Mark::Boxed = mark {
-                let prefix = " NOT SUPPORTED: ^ (boxed) BEGIN: ";
-                let suffix = " :END ";
-                *copied = copied
-                    .checked_sub((prefix.len() + suffix.len()) as u64)
-                    .ok_or_else(|| crate::parse_err("Wiki inline output limit exceeded"))?;
-                scan.plain.push_str(prefix);
-                scan.plain
-                    .push_str(weavon_core::shared::str_range(text, at, resume));
-                scan.plain.push_str(suffix);
-                scan.at = resume;
                 continue;
             }
             let atom = mark_atom(dialect, open, mark, content);
@@ -467,9 +476,14 @@ impl InlineScan<'_> {
     }
 }
 
-fn nested_mark(dialect: Dialect, mark: Mark, content: &str) -> Option<(Wrapper<'_>, &str)> {
+fn nested_mark<'a>(
+    dialect: Dialect,
+    open: &str,
+    mark: Mark,
+    content: &'a str,
+) -> Option<(Wrapper<'a>, &'a str)> {
     match mark {
-        Mark::Link => link_parts(dialect, content).and_then(|(attr, target, label)| {
+        Mark::Link => link_parts(dialect, open, content).and_then(|(attr, target, label)| {
             label.map(|label| (Wrapper::Link(Box::new(attr), target), label))
         }),
         Mark::Image if dialect == Dialect::Vim => {
@@ -513,7 +527,7 @@ fn mark_atom(dialect: Dialect, open: &str, mark: Mark, content: &str) -> Option<
                 code
             })
         }
-        Mark::Link => link_parts(dialect, content).and_then(|(attr, target, label)| {
+        Mark::Link => link_parts(dialect, open, content).and_then(|(attr, target, label)| {
             label.is_none().then(|| {
                 let url = if dialect == Dialect::Vim {
                     vim_target(target)
@@ -533,17 +547,7 @@ fn mark_atom(dialect: Dialect, open: &str, mark: Mark, content: &str) -> Option<
             weavon_core::shared::text_from(content),
         )),
         Mark::Literal => Some(Inline::Str(weavon_core::shared::text_from(content))),
-        Mark::Image if dialect == Dialect::Tiki => {
-            let attr = attrs(content);
-            attr.get("src").map(|src| {
-                let label = attr.get("alt").unwrap_or(src);
-                Inline::image(
-                    attr.clone(),
-                    vec![Inline::Str(weavon_core::shared::text_from(label))],
-                    Target::new(src, src),
-                )
-            })
-        }
+        Mark::Image if dialect == Dialect::Tiki => tiki::image(content),
         _ => None,
     }
 }
@@ -630,19 +634,21 @@ fn finish(
     Ok(())
 }
 
-fn link_parts(dialect: Dialect, content: &str) -> Option<(Attr, &str, Option<&str>)> {
+fn link_parts<'a>(
+    dialect: Dialect,
+    open: &str,
+    content: &'a str,
+) -> Option<(Attr, &'a str, Option<&'a str>)> {
     let separator = if dialect == Dialect::TWiki { "][" } else { "|" };
     let (target, label) = content
         .split_once(separator)
         .map_or((content, None), |(target, label)| (target, Some(label)));
-    if target.is_empty() {
+    let tiki = dialect == Dialect::Tiki;
+    if target.is_empty() || tiki && (target.contains('\n') || open == "((" && target.contains(')'))
+    {
         return None;
     }
-    let label = if dialect == Dialect::Tiki {
-        label.or(Some(target))
-    } else {
-        label
-    };
+    let label = if tiki { label.or(Some(target)) } else { label };
     let wiki_link = dialect == Dialect::Vim && !url_start(target) && !target.starts_with("file:");
     Some((
         if wiki_link {
