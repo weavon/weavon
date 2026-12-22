@@ -287,7 +287,7 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
     write(&job.op, &docs, &mut bytes).map_err(explain)?;
     let broken_claims = match job.op {
         Edit::Rotate(..) | Edit::Crop(..) | Edit::Info(..) | Edit::Repair | Edit::Optimize => None,
-        _ => claims::settle(&sources, &mut bytes)?,
+        _ => claims::settle(&mut bytes)?,
     };
     let added_revisions = 1 + usize::from(broken_claims.is_some());
     let input = Path::new(job.files[0]);

@@ -118,13 +118,18 @@ pub fn remove_claims(doc: &CosDoc<'_>, broken: &StandardClaims, out: &mut dyn Wr
 
 /// Returns the XMP packet of `doc` without each claim that a file of
 /// `others` does not make, or `None` when the packet can stay. The output
-/// intent of `doc` must also apply to the colors of the others.
+/// intent of `doc` must also apply to the colors of the others. A PDF/UA
+/// claim needs a PDF that is `tagged` as a whole.
 pub(crate) fn shared_packet<'d, 's: 'd>(
     doc: &CosDoc<'s>,
     others: impl Iterator<Item = &'d CosDoc<'s>>,
+    tagged: bool,
 ) -> Result<Option<String>> {
     let mut broken = StandardClaims::default();
     let own = StandardClaims::of(doc)?;
+    if !tagged {
+        broken.pdfua.clone_from(&own.pdfua);
+    }
     let channels = intent_channels(doc)?;
     for other in others {
         let claims = StandardClaims::of(other)?;

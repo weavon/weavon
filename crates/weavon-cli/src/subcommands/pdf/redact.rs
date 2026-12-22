@@ -96,7 +96,7 @@ pub(crate) fn redact_in_place(
             "The redaction could not read or change a stream of the PDF, so a match can remain in the file. Nothing was written.",
         ));
     }
-    let messages = claims::settle(&input, &mut out)?;
+    let messages = claims::settle(&mut out)?;
     Ok((out, messages))
 }
 

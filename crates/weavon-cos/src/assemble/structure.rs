@@ -86,6 +86,7 @@ pub(super) fn assemble<'a, 's>(
     let mut mark = Dict::new();
     let mut all_marked = true;
     let mut parts = Vec::new();
+    let mut lead_input = None;
     let mut inputs = Vec::with_capacity(sources.len());
     for &source in sources {
         limits.check()?;
@@ -155,26 +156,29 @@ pub(super) fn assemble<'a, 's>(
             return Err(invalid());
         };
         if source.index == at {
-            let others = sources.iter().skip(1).map(|other| other.doc);
-            if lead == Lead::First
-                && let Some(packet) = shared_packet(source.doc, others)?
-            {
-                let packet = copier.add_metadata(source, packet.into_bytes())?;
-                catalog.insert("Metadata", packet);
-            }
-            for key in ["Metadata", "ViewerPreferences", "OutputIntents"] {
-                if catalog.get(key.as_bytes()).is_none()
-                    && let Some(value) = input.get(key.as_bytes())
-                {
-                    catalog.insert(key, copier.remap(source, value)?);
-                }
-            }
+            lead_input = Some((source, input));
         }
         let lang = lang.filter(|lang| !same_lang(&shared, lang));
         parts.push(tree.part(copier, source, dict, to, lang, limits)?);
     }
     for part in parts {
         tree.append(copier, part, limits)?;
+    }
+    if let Some((source, input)) = lead_input {
+        let others = sources.iter().skip(1).map(|other| other.doc);
+        if lead == Lead::First
+            && let Some(packet) = shared_packet(source.doc, others, all_marked)?
+        {
+            let packet = copier.add_metadata(source, packet.into_bytes())?;
+            catalog.insert("Metadata", packet);
+        }
+        for key in ["Metadata", "ViewerPreferences", "OutputIntents"] {
+            if catalog.get(key.as_bytes()).is_none()
+                && let Some(value) = input.get(key.as_bytes())
+            {
+                catalog.insert(key, copier.remap(source, value)?);
+            }
+        }
     }
     if !mark.is_empty() {
         mark.insert("Marked", Object::Bool(all_marked));

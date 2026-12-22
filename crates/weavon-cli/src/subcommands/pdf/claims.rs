@@ -5,24 +5,40 @@ use weavon_pdf::{ComplianceStandard, check_pdf_compliance};
 
 use super::edit::{failed, limits};
 
-/// Removes a PDF/A-2 or PDF/UA-1 claim from `bytes` when each source passes
-/// the check of the standard and `bytes` does not. An edit can break a
-/// claim. For example, a selection of pages can start with a heading below
-/// level 1. Returns a message with the failed checks, or `None` when the
-/// claims stay.
-pub(super) fn settle(
-    sources: &[SliceSource<Vec<u8>>],
-    bytes: &mut Vec<u8>,
-) -> Result<Option<String>> {
+/// Removes a PDF/A-2 or PDF/UA-1 claim from `bytes` when `bytes` does not
+/// pass the check of the standard. An edit can break a claim. For example, a
+/// selection of pages can start with a heading below level 1. Returns a
+/// message with the failed checks, or `None` when the claims stay.
+pub(super) fn settle(bytes: &mut Vec<u8>) -> Result<Option<String>> {
     let source = SliceSource(&bytes[..]);
     let output = CosDoc::open(&source, limits(false)).map_err(failed)?;
-    let mut claims = StandardClaims::of(&output).map_err(failed)?;
+    let claims = StandardClaims::of(&output).map_err(failed)?;
+    let ua = claims.is_pdfua1().then_some(ComplianceStandard::PdfUa1);
+    let pdfa = claims.pdfa.as_ref().filter(|claim| claim.part == "2");
+    let archive = pdfa.map(|claim| match &*claim.conformance {
+        "B" => ComplianceStandard::PdfA2b,
+        _ => ComplianceStandard::PdfA2u,
+    });
+    let mut broken = StandardClaims::default();
     let mut messages = String::new();
-    let mut breaks = |standard, name| {
-        let check = |pdf: &[u8]| check_pdf_compliance(pdf, standard);
-        let report = check(bytes);
-        if report.passed || !sources.iter().all(|source| check(&source.0).passed) {
-            return false;
+    let mut settled = Vec::new();
+    // A PDF/UA-1 claim can break PDF/A, so its check comes first.
+    for (standard, name) in [(ua, "PDF/UA-1"), (archive, "PDF/A-2")] {
+        let Some(standard) = standard else {
+            continue;
+        };
+        let current = if settled.is_empty() {
+            &*bytes
+        } else {
+            &settled
+        };
+        let report = check_pdf_compliance(current, standard);
+        if report.passed {
+            continue;
+        }
+        match standard {
+            ComplianceStandard::PdfUa1 => broken.pdfua.clone_from(&claims.pdfua),
+            _ => broken.pdfa.clone_from(&claims.pdfa),
         }
         if !messages.is_empty() {
             messages.push('\n');
@@ -34,24 +50,12 @@ pub(super) fn settle(
             messages.push(' ');
             messages.push_str(&check.message);
         }
-        true
-    };
-    claims.pdfa = claims.pdfa.filter(|claim| {
-        let standard = match &*claim.conformance {
-            "B" => ComplianceStandard::PdfA2b,
-            _ => ComplianceStandard::PdfA2u,
-        };
-        claim.part == "2" && breaks(standard, "PDF/A-2")
-    });
-    let is_pdfua1 = claims.is_pdfua1();
-    claims.pdfua = claims
-        .pdfua
-        .filter(|_| is_pdfua1 && breaks(ComplianceStandard::PdfUa1, "PDF/UA-1"));
-    if messages.is_empty() {
+        settled.clear();
+        remove_claims(&output, &broken, &mut settled).map_err(failed)?;
+    }
+    if settled.is_empty() {
         return Ok(None);
     }
-    let mut settled = Vec::with_capacity(bytes.len());
-    remove_claims(&output, &claims, &mut settled).map_err(failed)?;
     *bytes = settled;
     Ok(Some(messages))
 }
@@ -88,7 +92,7 @@ mod tests {
         let mut bytes = Vec::new();
         edit.write_to(&mut bytes).unwrap();
 
-        let message = settle(&sources, &mut bytes).unwrap().unwrap();
+        let message = settle(&mut bytes).unwrap().unwrap();
 
         assert!(message.contains("does not claim PDF/A-2."), "{message}");
         let output = SliceSource(bytes);
