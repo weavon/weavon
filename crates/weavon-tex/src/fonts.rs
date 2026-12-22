@@ -5,13 +5,13 @@ use crate::budget::{Meter, MeteredVec};
 use crate::engine::{Cmd, Engine, Run};
 use crate::error::Problem;
 use crate::files::BYTES_PER_STEP;
-use crate::format::{FormatError, Formatted, Reader, Stored, Writer, require};
+use crate::format::{FormatError, Formatted, Reader, Stored, Writer};
 use crate::node::Glyph;
 use crate::primitives::{Assign, Expand, IntParam, MathFont, Primitive};
 use crate::scaled::{Glue, Scaled, write_scaled};
 use crate::store::Scalars;
 use crate::tfm::{CharInfo, FontSize, MAX_FONT_SIZE, Metrics};
-use crate::token::{Name, Token};
+use crate::token::Name;
 
 /// The index of `\nullfont` in [`Engine::fonts`].
 pub(crate) const NULL_FONT: u32 = 0;
@@ -48,7 +48,7 @@ pub struct FontInfo<'a> {
 #[derive(Debug)]
 pub(crate) struct Font {
     pub(crate) name: Box<str>,
-    pub(crate) identifier: Token,
+    pub(crate) identifier: Name,
     pub(crate) hyphen_char: i32,
     pub(crate) skew_char: i32,
     pub(crate) dimens: MeteredVec<Scaled>,
@@ -69,7 +69,7 @@ impl Font {
         dimens.grow_to(7, || Scaled::ZERO)?;
         Ok(Font {
             name: "nullfont".into(),
-            identifier: Token::name(Name::INACCESSIBLE),
+            identifier: Name::INACCESSIBLE,
             hyphen_char: i32::from(b'-'),
             skew_char: -1,
             dimens,
@@ -116,8 +116,7 @@ impl Font {
         meter.keep(name.len())?;
         let mut font = Font::null(&meter)?;
         font.name = (*name).into();
-        font.identifier = Token::load(input)?;
-        require(font.identifier.as_name().is_some())?;
+        font.identifier = Name::load(input)?;
         font.hyphen_char = i32::load(input)?;
         font.skew_char = i32::load(input)?;
         font.file.extend_from_slice(input.text()?)?;
@@ -323,7 +322,7 @@ impl Engine<'_> {
             Some(font) => font + 1,
             None => self.load_font(&file, size)?,
         };
-        self.fonts[font].identifier = Token::name(name);
+        self.fonts[font].identifier = name;
         self.define(name, Cmd::Font(font as u32), global)
     }
 
@@ -348,7 +347,7 @@ impl Engine<'_> {
         content.extend_from_slice(&bytes)?;
         self.fonts.push(Font {
             name: file.into(),
-            identifier: Token::name(Name::INACCESSIBLE),
+            identifier: Name::INACCESSIBLE,
             hyphen_char: self.vars.int(IntParam::DefaultHyphenChar),
             skew_char: self.vars.int(IntParam::DefaultSkewChar),
             dimens,
@@ -388,7 +387,7 @@ impl Engine<'_> {
         file.extend_from_slice(&old.file)?;
         let mut copy = Font {
             name: old.name.clone(),
-            identifier: Token::name(name),
+            identifier: name,
             hyphen_char: self.vars.int(IntParam::DefaultHyphenChar),
             skew_char: self.vars.int(IntParam::DefaultSkewChar),
             dimens,

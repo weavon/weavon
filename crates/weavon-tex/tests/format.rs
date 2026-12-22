@@ -4,6 +4,7 @@
 use std::io;
 use std::path::Path;
 
+use weavon_core::shared::sha256;
 use weavon_core::{Host, PureHost, Timestamp};
 use weavon_tex::{Config, Engine, FormatError, Halt, Limit, Limits};
 
@@ -163,4 +164,92 @@ fn a_changed_format_is_an_error() {
         file[index] ^= 1;
         assert_eq!(load(&file), Err(expected), "byte {index}");
     }
+}
+
+/// The start of the contents, after the magic number and two digests.
+const CONTENTS: usize = 72;
+
+fn text_after_change(
+    mut format: Vec<u8>,
+    place: usize,
+    value: &[u8],
+) -> Result<String, FormatError> {
+    format[place..place + value.len()].copy_from_slice(value);
+    let digest = sha256(&format[CONTENTS..]);
+    format[CONTENTS - digest.len()..CONTENTS].copy_from_slice(&digest);
+    text_after(&format, Limits::default(), "")
+}
+
+/// Each case has two programs whose formats differ first in one byte. The
+/// changed value at this place is one that no run can save.
+#[test]
+fn a_value_that_no_run_saves_is_an_error() {
+    const SETUP: &str = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \catcode`\$=3
+        \font\f=wvtext \font\g=wvtext scaled 2000 \savinghyphcodes=1 ";
+    let with =
+        |program: &str| saved(&format!(r"{SETUP}{program}\dump")).expect("the run is complete");
+    for (first, second, changed) in [
+        (r"\def\x#1#2{#2}", r"\def\x#1#2{#1}", &[2][..]),
+        (
+            r"\let\xa\relax\let\xb\relax\partokenname\xb",
+            r"\let\xa\relax\let\xb\relax\partokenname\xa",
+            &[0, 9],
+        ),
+        (r"\xa\xc", r"\xa\xb", b"a"),
+        (r"\hyphenation{aa ac}", r"\hyphenation{aa ab}", b"a"),
+        (
+            r"\patterns{}\language=3 \patterns{}\language=0 ",
+            r"\patterns{}\language=2 \patterns{}\language=0 ",
+            &[0],
+        ),
+        (r"\patterns{a1c}", r"\patterns{a1b}", &[b'c', 99]),
+        (r"\patterns{a1c}", r"\patterns{a1b}", &[b'c', 0, 0, 0, 0, 1]),
+        (r"\batchmode", r"\nonstopmode", &[4]),
+        (r"\textfont1=\f", r"\textfont1=\g", &[3]),
+        (r"\let\x=\f", r"\let\x=\g", &[3]),
+        (r"\setbox1\hbox{\f x\g x}", r"\setbox1\hbox{\g x\f x}", &[3]),
+        (r"\mathchardef\x=0", r"\mathchardef\x=1", &[0, 0, 1]),
+    ] {
+        let (format, second) = (with(first), with(second));
+        let place = (CONTENTS..format.len())
+            .find(|index| format[*index] != second[*index])
+            .expect("the formats are different");
+        let same = [format[place]];
+        assert_eq!(
+            text_after_change(format.clone(), place, &same),
+            Ok(String::new())
+        );
+        let damaged = Err(FormatError::Damaged);
+        assert_eq!(
+            text_after_change(format, place, changed),
+            damaged,
+            "{first}"
+        );
+    }
+}
+
+#[test]
+fn a_format_has_the_names_of_the_primitives() {
+    let format = saved(r"\dump").expect("the run is complete");
+    let place = format.windows(5).position(|text| text == b"relax");
+    let place = place.expect("the format has the name");
+    let damaged = Err(FormatError::Damaged);
+    assert_eq!(text_after_change(format, place, b"relay"), damaged);
+}
+
+#[test]
+fn a_format_pays_for_each_four_bytes_when_it_is_saved_and_when_it_is_loaded() {
+    let mut host = CaseHost(Timestamp::default());
+    let mut engine = Engine::new(&mut host, Config::default()).expect("the primitives fit");
+    engine.push_text("format", TINY).expect("the text is short");
+    engine.run_text().expect("the program is correct");
+    let before = engine.steps();
+    let format = engine.save_format().expect("the run is complete");
+    let words = format.len() as u64 / 4;
+    assert!(engine.steps() - before >= words);
+    let new = Engine::new(&mut PureHost::default(), Config::default()).map(|engine| engine.steps());
+    let loaded = Engine::load_format(&mut PureHost::default(), Config::default(), &format)
+        .map(|engine| engine.steps());
+    let (new, loaded) = (new.expect("it fits"), loaded.expect("it fits"));
+    assert!(loaded - new >= words - 20, "{} steps", loaded - new);
 }

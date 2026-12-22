@@ -293,7 +293,7 @@ impl Engine<'_> {
                         .try_for_each(|token| self.push_scratch(*token));
                 }
                 Value::Font(font) => {
-                    let token = self.fonts[font as usize].identifier;
+                    let token = Token::name(self.fonts[font as usize].identifier);
                     return match place {
                         Place::Input => self.back(token),
                         Place::Text => self.push_scratch(token),

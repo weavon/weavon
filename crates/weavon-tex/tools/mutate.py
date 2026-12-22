@@ -36,7 +36,7 @@ SECONDS = 900
 FAST = ["cargo", "test", "-q", "-p", "weavon-tex", "--config", "profile.test.opt-level=1"]
 TESTS = [[*FAST, "--test", "limits", "--test", "format"], [*FAST, "--lib", "--tests"]]
 PROOF = [["cargo", "kani", "-p", "weavon-tex"]]
-PROVED = ["T01", "T02", "T14", "T20", "T21", "T22", "T23"]
+PROVED = ["T01", "T02", "T14", "T20", "T21", "T22", "T23", "T41", "T45"]
 
 FAULTS = [
     (
@@ -314,13 +314,6 @@ FAULTS = [
         "if false {",
     ),
     (
-        "T39",
-        "the version of a format does not have the names of the primitives",
-        "format.rs",
-        "        names.push_str(name);\n",
-        "        let _ = name;\n",
-    ),
-    (
         "T40",
         "a run that did not end saves a format",
         "format.rs",
@@ -355,6 +348,13 @@ FAULTS = [
         "self.add_output(size_of::<Tiles>() + items.len() * size_of::<Item>())?;",
         "self.add_output(size_of::<Tiles>())?;",
     ),
+    (
+        "T45",
+        "a count in a format can be larger than the rest of the file",
+        "format.rs",
+        "        require(count <= self.rest.len())?;\n",
+        "",
+    ),
 ]
 
 # A line that is a complete statement and only pays or checks.
@@ -380,9 +380,12 @@ def hand_written() -> list:
 
 def gates() -> list:
     found = []
+    known = {old.strip() for _, _, _, old, _ in FAULTS}
     for file in sorted(Path(SRC).glob("*.rs")):
         text = file.read_text(encoding="utf-8")
         for match in GATE.finditer(text):
+            if match.group().strip() in known:
+                continue
             line = text.count("\n", 0, match.start()) + 1
             start, end = match.span()
             found.append(

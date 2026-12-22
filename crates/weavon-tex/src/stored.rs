@@ -18,7 +18,7 @@ use crate::primitives::{GlueParam, Primitive};
 use crate::scaled::{Glue, Order, Scaled};
 use crate::scan::MAX_REGISTER;
 use crate::store::{Glues, Lists, Scalars, Var};
-use crate::token::{Cat, Macro, Prefixes, Shared, Spelling, Token, TokenList, Word};
+use crate::token::{Cat, Macro, Name, Prefixes, Shared, Spelling, Token, TokenList, Word};
 
 /// A condition after `where` applies to a value that the load made.
 macro_rules! records {
@@ -176,6 +176,7 @@ converted! {
     f64 as u64: |value| value.to_bits(), |saved, _| Some(f64::from_bits(saved)).filter(|ratio| ratio.is_finite());
     Scaled as i32: |value| value.0, |saved, _| Some(Scaled(saved));
     Cat as u8: |value| *value as u8, |saved, _| Cat::of_token(saved);
+    Name as Token: |value| Token::name(*value), |saved, _| saved.as_name();
     Token as u32: |value| value.bits(), |saved, input| Token::from_bits(saved, input.names);
     Word as u32: |value| value.bits(), |saved, input| Word::from_bits(saved, input.names);
     Primitive as u16: |value| value.number(), |saved, _| Primitive::from_number(saved);

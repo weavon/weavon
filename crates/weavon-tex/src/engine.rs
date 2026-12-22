@@ -277,7 +277,7 @@ impl<'h> Engine<'h> {
         })?;
         let null_font = engine.names.intern("nullfont")?;
         engine.define(null_font, Cmd::Font(NULL_FONT), true)?;
-        engine.fonts[NULL_FONT as usize].identifier = Token::name(null_font);
+        engine.fonts[NULL_FONT as usize].identifier = null_font;
         let relax = Primitive::Action(Action::Relax);
         engine.define(Name::FROZEN_RELAX, Cmd::Primitive(relax), true)?;
         for (name, primitive) in [

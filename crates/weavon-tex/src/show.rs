@@ -144,9 +144,7 @@ impl Engine<'_> {
     }
 
     fn write_glyph(&self, out: &mut LimitedText, glyph: Glyph) -> fmt::Result {
-        if let Some(name) = self.font(glyph.font).identifier.as_name() {
-            self.write_name(out, name)?;
-        }
+        self.write_name(out, self.font(glyph.font).identifier)?;
         out.write_char(' ')?;
         self.write_code(out, glyph.code)
     }
