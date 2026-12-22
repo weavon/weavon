@@ -6,8 +6,7 @@ use weavon_core::shared::IntoText as _;
 use weavon_core::{Error, MediaItem};
 
 use super::{
-    Level, Output, Paragraph, Parser, State, Style, destination, format_enabled, format_flag,
-    vec_map_set,
+    Level, Output, Paragraph, Parser, State, Style, Table, destination, format_enabled, format_flag,
 };
 use crate::lexer::{CodePage, Token};
 
@@ -42,7 +41,7 @@ impl Parser<'_> {
                                 start: number(tokens, start, end, "levelstartat").unwrap_or(1),
                             })
                             .collect();
-                        vec_map_set(&mut self.definitions.lists, id, levels);
+                        self.definitions.lists.set(id, levels);
                     }
                 }
             },
@@ -58,7 +57,7 @@ impl Parser<'_> {
                             groups(tokens, start, end).find(|(name, _, _)| *name == "lfolevel");
                         let start = first
                             .and_then(|(_, start, end)| number(tokens, start, end, "levelstartat"));
-                        vec_map_set(&mut self.definitions.overrides, id, (list, start));
+                        self.definitions.overrides.set(id, (list, start));
                     }
                 }
             },
@@ -76,7 +75,7 @@ impl Parser<'_> {
                         };
                     }
                     let start = number(tokens, start, end, "pnstart").unwrap_or(1);
-                    vec_map_set(&mut self.definitions.legacy, id, Level { kind, start });
+                    self.definitions.legacy.set(id, Level { kind, start });
                 }
             },
             "listtext" | "pntext" => {
@@ -223,9 +222,9 @@ impl Parser<'_> {
                     style.prefix = Some((prefix, prefix_end));
                 }
             }
-            vec_map_set(&mut self.definitions.styles, id, style);
+            self.definitions.styles.set(id, style);
         }
-        self.definitions.resolved.clear();
+        self.definitions.resolved = Table::default();
     }
 
     fn info(&mut self, tokens: &[Token<'_>], start: usize, end: usize, state: State) -> Result<()> {
@@ -272,7 +271,7 @@ impl Parser<'_> {
                                 .or_else(|| charset.and_then(windows_charset_page))
                                 .and_then(CodePage::windows)
                         {
-                            self.definitions.font_pages.insert(id, page);
+                            self.definitions.font_pages.set(id, page);
                         }
                         id = font;
                         charset = None;
@@ -281,10 +280,8 @@ impl Parser<'_> {
                     Token::Word("fcharset", value) => charset = value,
                     Token::Word("cpg", value) => code_page = value,
                     Token::Word("fmodern", _) => {
-                        if let Some(id) = id
-                            && !self.definitions.fonts.contains(&id)
-                        {
-                            self.definitions.fonts.push(id);
+                        if let Some(id) = id {
+                            self.definitions.fonts.set(id, ());
                         }
                     }
                     _ => {}
@@ -447,14 +444,11 @@ impl Parser<'_> {
             }
         }
         let path = weavon_data::concat3(&sha1_hex(&media), ".", ext);
-        vec_map_set(
-            &mut self.media,
-            path.clone(),
-            MediaItem {
-                mime_type: weavon_core::shared::text_from(mime),
-                contents: media,
-            },
-        );
+        let item = MediaItem {
+            mime_type: weavon_core::shared::text_from(mime),
+            contents: media,
+        };
+        self.media.push((path.clone(), item));
         Ok(Some(Inline::image(
             attr,
             vec![Inline::Str(weavon_core::shared::text_from("image"))],

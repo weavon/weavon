@@ -2,6 +2,8 @@ use weavon_core::shared::IntoText as _;
 
 mod destinations;
 
+use std::collections::BTreeMap;
+
 use crate::CrateResult as Result;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::source::NodeKind;
@@ -363,40 +365,52 @@ fn format_enabled(name: &str, value: i64) -> bool {
 
 #[derive(Default)]
 struct Definitions {
-    fonts: Vec<i64>,
-    font_pages: std::collections::BTreeMap<i64, CodePage>,
-    styles: Vec<(i64, Style)>,
-    resolved: Vec<(i64, Style)>,
-    lists: Vec<(i64, Vec<Level>)>,
-    overrides: Vec<(i64, (i64, Option<i64>))>,
-    legacy: Vec<(i64, Level)>,
+    fonts: Table<()>,
+    font_pages: Table<CodePage>,
+    styles: Table<Style>,
+    resolved: Table<Style>,
+    lists: Table<Vec<Level>>,
+    overrides: Table<(i64, Option<i64>)>,
+    legacy: Table<Level>,
 }
 
-fn vec_map_set<K: PartialEq, V>(map: &mut Vec<(K, V)>, key: K, val: V) {
-    if let Some((_, existing)) = map.iter_mut().find(|(k, _)| *k == key) {
-        *existing = val;
-    } else {
-        map.push((key, val));
+/// Values by number. All value types share the code of one index type.
+struct Table<V> {
+    index: BTreeMap<i64, usize>,
+    values: Vec<V>,
+}
+
+impl<V> Default for Table<V> {
+    fn default() -> Self {
+        Self {
+            index: BTreeMap::new(),
+            values: Vec::new(),
+        }
     }
 }
 
-fn vec_map_get<'a, K: PartialEq, V>(map: &'a [(K, V)], key: &K) -> Option<&'a V> {
-    map.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+impl<V> Table<V> {
+    /// The last value of a number replaces the earlier values.
+    fn set(&mut self, id: i64, value: V) {
+        self.index.insert(id, self.values.len());
+        self.values.push(value);
+    }
+
+    fn get(&self, id: i64) -> Option<&V> {
+        self.values.get(*self.index.get(&id)?)
+    }
 }
 
 impl Definitions {
     fn style(&mut self, mut id: i64) -> Style {
         let mut path = Vec::new();
-        let mut seen = Vec::new();
         let mut result = loop {
-            if let Some(style) = vec_map_get(&self.resolved, &id) {
+            if let Some(style) = self.resolved.get(id) {
                 break *style;
             }
-            if seen.contains(&id) {
-                break Style::default();
-            }
-            seen.push(id);
-            let Some(style) = vec_map_get(&self.styles, &id) else {
+            // A style that is its own base has the default style as its base.
+            self.resolved.set(id, Style::default());
+            let Some(style) = self.styles.get(id) else {
                 break Style::default();
             };
             path.push((id, *style));
@@ -414,20 +428,20 @@ impl Definitions {
             result.uppercase = style.uppercase.or(result.uppercase);
             result.hidden = style.hidden.or(result.hidden);
             result.prefix = style.prefix.or(result.prefix);
-            vec_map_set(&mut self.resolved, id, result);
+            self.resolved.set(id, result);
         }
         result
     }
 
     fn list(&self, id: i64, level: usize) -> Option<Level> {
-        if let Some(&(list, start)) = vec_map_get(&self.overrides, &id) {
-            let mut properties = *vec_map_get(&self.lists, &list)?.get(level)?;
+        if let Some(&(list, start)) = self.overrides.get(id) {
+            let mut properties = *self.lists.get(list)?.get(level)?;
             if level == 0 {
                 properties.start = start.unwrap_or(properties.start);
             }
             Some(properties)
         } else {
-            vec_map_get(&self.legacy, &id).copied()
+            self.legacy.get(id).copied()
         }
     }
 }
@@ -456,6 +470,7 @@ pub(crate) fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) 
         ..Trace::default()
     };
     let ranges = trace.recorder.is_some().then_some(&mut trace.tokens);
+    context.check_deadline()?;
     let tokens = lexer::tokenize(&input, context.limits.max_nesting_depth, ranges)?;
     let mut parser = Parser {
         budget: Budget {
@@ -472,6 +487,7 @@ pub(crate) fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) 
     let (blocks, _) = parser.blocks(&tokens, 0, tokens.len(), State::default(), true)?;
     let recorder = parser.budget.trace.recorder.take();
     parser.context.store_spans(recorder, &blocks);
+    parser.context.check_deadline()?;
     for (path, item) in parser.media {
         parser.context.media.insert(path, item);
     }
@@ -533,7 +549,7 @@ impl Parser<'_> {
                 id,
                 level,
                 separate: compat,
-                marker: marker.is_some() || self.definitions.legacy.iter().any(|(k, _)| *k == id),
+                marker: marker.is_some() || self.definitions.legacy.get(id).is_some(),
                 ordered: props.and_then(Level::attributes),
             })
         });
@@ -549,7 +565,7 @@ impl Parser<'_> {
 
     fn style(&self, state: State) -> u8 {
         state.style
-            | if self.definitions.fonts.contains(&state.font) {
+            | if self.definitions.fonts.get(state.font).is_some() {
                 MONO
             } else {
                 0
@@ -619,6 +635,7 @@ impl Parser<'_> {
         let mut stack = Vec::new();
         let mut skip = 0;
         while index < end {
+            self.context.check_deadline()?;
             let token = tokens.copy_at(index);
             self.budget.trace.at = self.token_span(index);
             index += 1;
@@ -677,7 +694,7 @@ impl Parser<'_> {
                     let page = self
                         .definitions
                         .font_pages
-                        .get(&state.font)
+                        .get(state.font)
                         .copied()
                         .unwrap_or(state.code_page);
                     self.text(

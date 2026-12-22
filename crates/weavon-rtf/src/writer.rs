@@ -74,6 +74,7 @@ pub(crate) fn write(
         if !body.ends_with('\n') {
             body.push('\n');
         }
+        renderer.check(&body, 0)?;
         return Ok(body);
     };
     renderer.metadata = true;
@@ -185,7 +186,13 @@ impl Renderer<'_> {
         }
     }
 
-    fn check_depth(&self, depth: usize) -> Result<()> {
+    fn check(&self, out: &str, depth: usize) -> Result<()> {
+        self.context.check_deadline()?;
+        if out.len() as u64 > self.context.limits.max_output_size {
+            return Err(crate::BoxError::from(crate::app_err(
+                "The RTF output size limit was exceeded.",
+            )));
+        }
         if depth >= self.context.limits.max_nesting_depth {
             return Err(crate::BoxError::from(crate::app_err(
                 "The RTF document is nested too deeply.",
@@ -211,7 +218,7 @@ impl Renderer<'_> {
     }
 
     fn block(&mut self, out: &mut String, block: &Block, p: Paragraph<'_>) -> Result<()> {
-        self.check_depth(p.depth)?;
+        self.check(out, p.depth)?;
         let nested = Paragraph {
             depth: p.depth + 1,
             ..p
@@ -462,7 +469,7 @@ impl Renderer<'_> {
     }
 
     fn inlines(&mut self, out: &mut String, items: &[Inline], depth: usize) -> Result<()> {
-        self.check_depth(depth)?;
+        self.check(out, depth)?;
         for item in items {
             let group = match item {
                 Inline::Strong(items) => Some(("\\b ", items)),
